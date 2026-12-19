@@ -151,7 +151,10 @@ func TestWorkspaceGitConfiguration(t *testing.T) {
 
 	// A checkout another user owns is not read...
 	workspaceGitTestEnv = []string{"GIT_TEST_ASSUME_DIFFERENT_OWNER=1"}
-	t.Cleanup(func() { workspaceGitTestEnv = nil })
+	// The machine's system configuration is left out of what follows: a CI runner's says every
+	// folder is safe (`safe.directory = *`), which would read the checkout whoever owns it.
+	workspaceGitPersonTestEnv = []string{"GIT_CONFIG_SYSTEM=" + os.DevNull}
+	t.Cleanup(func() { workspaceGitTestEnv, workspaceGitPersonTestEnv = nil, nil })
 	if got, err := readWorkspaceGit(ctx, dir); err != nil || got != nil {
 		t.Fatalf("another user's checkout = %+v, %v", got, err)
 	}

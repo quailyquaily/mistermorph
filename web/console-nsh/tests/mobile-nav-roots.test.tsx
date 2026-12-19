@@ -140,6 +140,8 @@ for (const android of [false, true]) {
     const app = await openPhone("/e/default/settings", {}, android);
     await app.waitFor("id:settings-index");
     await expectNav(app, android);
+    // The row lies under the floating bottom navigation until the list is scrolled (nsh 0.10: a press on a covered view fails).
+    await app.scroll("id:settings-index", 300);
     await app.press("id:settings-section-system");
     await app.waitFor("id:settings-open-logs");
     await expectNoNav(app, android);

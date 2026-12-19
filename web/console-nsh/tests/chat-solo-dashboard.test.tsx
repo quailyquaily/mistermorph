@@ -929,8 +929,9 @@ test("the keyboard: a row that has the focus keeps it as the list is refreshed, 
   const { app } = await openSoloWork(w, PHONE);
   await app.press(BUTTON);
   await settle(app);
-  // See all, the first heading, the first row.
-  for (let i = 0; i < 3; i += 1) await app.keyboard.press("tab");
+  // The sheet opens with the focus on its first control, See all (nsh 0.10: an opening sheet takes
+  // the focus); then the first heading, the first row.
+  for (let i = 0; i < 2; i += 1) await app.keyboard.press("tab");
   w.topics = [thread("a", "Alpha again", 1), thread("b", "Beta", 2)];
   await poll(app);
   await app.waitFor(`${row("a")} >> text:Alpha again`);
@@ -944,8 +945,8 @@ test("the keyboard: a shut group's rows are no stops, an open one's are in the o
   const { app } = await openSoloWork(w, PHONE);
   await app.press(BUTTON);
   await settle(app);
-  // See all, Wait for you: shut by its key.
-  for (let i = 0; i < 2; i += 1) await app.keyboard.press("tab");
+  // From See all, which has the focus as the sheet opens, to Wait for you: shut by its key.
+  await app.keyboard.press("tab");
   await app.keyboard.press("space");
   await settle(app, 300);
   expect(open(app)).toEqual([]);

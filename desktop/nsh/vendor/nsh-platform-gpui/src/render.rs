@@ -291,6 +291,15 @@ impl<'a> DrawCx<'a> {
         }
     }
 
+    /// Clips what follows to `bounds` (window coordinates), as a content
+    /// mask only: for strips of the window whose edges are already snapped
+    /// to device pixels (GPUI rounds a mask outward, so strips meeting at a
+    /// fraction of a pixel would both cover that pixel).
+    pub(crate) fn push_clip_window(&mut self, bounds: Bounds<Pixels>) {
+        self.save();
+        self.clip = self.clip.intersect(&bounds);
+    }
+
     /// Clips what follows to the rounded rectangle `rect` (current
     /// coordinates): paths exactly, quads and images by rounding their
     /// corners, the rest to its rectangle.
@@ -772,14 +781,17 @@ pub(crate) fn draw_content(cx: &mut DrawCx<'_>, view: &NshView, world: Mat4) {
     }
     let natives = state.natives.clone();
     let culled = clip && cx.culled();
+    let fade = if culled {
+        None
+    } else {
+        crate::scroll::content_fade(&state)
+    };
     drop(state);
     if !culled {
-        view.with_children(|children| {
-            for child in children {
-                let local = view.state().child_matrix(&child.state());
-                draw_view(cx, child, world, local);
-            }
-        });
+        match fade {
+            Some(fade) => crate::scroll::draw_faded_children(cx, view, world, &fade),
+            None => draw_children(cx, view, world, |_| true),
+        }
     }
     cx.set_transform(world);
     for native in &natives {
@@ -800,6 +812,25 @@ pub(crate) fn draw_content(cx: &mut DrawCx<'_>, view: &NshView, world: Mat4) {
         crate::decor::draw_border(cx, &state);
     }
     crate::decor::draw_outline_of(cx, &state);
+}
+
+/// Draws the children of `view` (drawn at `world`) that `keep` keeps, in
+/// order.
+pub(crate) fn draw_children(
+    cx: &mut DrawCx<'_>,
+    view: &NshView,
+    world: Mat4,
+    keep: impl Fn(&NshView) -> bool,
+) {
+    view.with_children(|children| {
+        for child in children {
+            if !keep(child) {
+                continue;
+            }
+            let local = view.state().child_matrix(&child.state());
+            draw_view(cx, child, world, local);
+        }
+    });
 }
 
 /// The GPUI element of a surface: fills its parent's space and draws the

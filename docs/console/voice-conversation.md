@@ -229,7 +229,15 @@ A host offers the conversation by naming two features and answering their calls:
   answers `{"ok": true}` when it ended, or `{"ok": false, "error"}` (`"stopped"` after
   `morph.audio.stop`).
 
-The web page, the Android app and the desktop app have all of them. The desktop app records and
+A third feature is not needed for the conversation; a plugin's page uses it to draw the line a
+voice sings (see `can_pitch` in [Plugins](../plugins.md)):
+
+- `voicePitch`: a recording started with `level: true` and `pitch: true` sends its
+  `morph.voice.level` events about twenty a second, each `{"level": 0..1, "pitch": Hz}`: the pitch
+  of the voice in about the last 50 ms, between 60 and 800 Hz, or 0 where there is no voiced sound.
+  The web page and the desktop app name it; the Android app does not yet.
+
+The web page, the Android app and the desktop app have all of the first two. The desktop app records and
 plays with the system's programs, on Linux only for now (`pw-record` and `pw-play`, else
 PulseAudio's or ALSA's): it reads the level from the recording as it grows, and plays each clip
 from a private temporary file (`desktop/nsh/src/voice.rs`, `desktop/nsh/src/speaker.rs`).

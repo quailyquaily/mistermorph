@@ -6,6 +6,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 )
 
 // The config keys that put a kind of helper on a role set. A key that is not empty is used in
@@ -35,6 +36,10 @@ func PickFrom(r Reader, key string) Pick {
 	}
 	id := strings.TrimSpace(r.GetString(key))
 	if id == "" {
+		return Pick{}
+	}
+	// With plugins switched off (plugins.enabled: false) a plugin's set is not there to pick.
+	if strings.HasPrefix(id, plugins.RoleSetIDPrefix) && strings.EqualFold(strings.TrimSpace(r.GetString("plugins.enabled")), "false") {
 		return Pick{}
 	}
 	return Pick{ID: id, StateDir: pathutil.ResolveStateDir(r.GetString("file_state_dir"))}
@@ -78,5 +83,5 @@ func ToWorkerRoles(set *Set) *agent.WorkerRoleSet {
 
 // ToWorkerRole is role as the engine takes it.
 func ToWorkerRole(role Role) agent.WorkerRole {
-	return agent.WorkerRole{ID: role.ID, Name: role.Name, UseWhen: role.UseWhen, Prompt: role.Prompt, ModelProfile: role.ModelProfile}
+	return agent.WorkerRole{ID: role.ID, Name: role.Name, UseWhen: role.UseWhen, Prompt: role.Prompt, ModelProfile: role.ModelProfile, Tools: append([]string(nil), role.Tools...)}
 }

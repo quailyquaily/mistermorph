@@ -400,7 +400,9 @@ test("a row that has the focus keeps it as the list is refreshed, and Enter open
   const { app } = await openSoloWork(w, PHONE);
   await app.press(BUTTON);
   await settle(app);
-  for (let i = 0; i < 2; i += 1) await app.keyboard.press("tab");
+  // The sheet opens with the focus on See all (nsh 0.10: an opening sheet takes the focus), the
+  // stop after the pins: one step back is the second pin.
+  await app.keyboard.press("shift+tab");
   w.topics = [topic("a", "Alpha", 1, PINNED), topic("b", "Beta again", 2, PINNED)];
   await poll(app);
   await app.waitFor(`${pin("b")} >> text:Beta again`);

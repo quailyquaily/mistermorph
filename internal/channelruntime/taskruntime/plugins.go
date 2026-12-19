@@ -6,13 +6,15 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
 )
 
 // beginPlugins returns the installed plugins for a task's own run, nil when there are none or
-// plugins are off. Subtasks run without them: plugins speak to the agent the person talks to.
+// plugins are off. A subtask begins none: plugins speak to the agent the person talks to. Its tool
+// calls still go through the tool hooks of the run that started it (agent.ToolHooks).
 func (rt *Runtime) beginPlugins(ctx context.Context, logger *slog.Logger, req RunRequest) *plugins.Run {
 	if req.DisableRuntimeTools || agent.SubtaskDepthFromContext(ctx) > 0 {
 		return nil
@@ -39,26 +41,44 @@ func pluginEngineOptions(run *plugins.Run) []agent.Option {
 		agent.WithRunContext(func(ctx context.Context, in agent.RunInput) []string {
 			return run.PromptContext(ctx, in.Task)
 		}),
-		agent.WithToolHooks(agent.ToolHooks{
-			BeforeInput: func(ctx context.Context, tc agent.ToolCall, mapper agent.ToolInputMapper) agent.ToolHookBeforeResult {
-				res := run.BeforeToolInput(ctx, tc.Name, tc.ID, tc.Params, plugins.ToolInputMapper{
-					ToHookInput:  mapper.ToHookInput,
-					Canonicalize: mapper.Canonicalize,
-				})
-				return agent.ToolHookBeforeResult{
-					Refusal:   res.Refusal,
-					Updated:   res.Updated,
-					Params:    res.Params,
-					UpdatedBy: res.UpdatedBy,
-				}
-			},
-			AfterInput: func(ctx context.Context, tc agent.ToolCall, mapper agent.ToolInputMapper, observation string, err error) string {
-				return run.AfterToolInput(ctx, tc.Name, tc.ID, tc.Params, plugins.ToolInputMapper{
-					ToHookInput:  mapper.ToHookInput,
-					Canonicalize: mapper.Canonicalize,
-				}, observation, err)
-			},
-		}),
+		agent.WithToolHooks(PluginToolHooks(run)),
 		agent.WithStopHook(run.Stop),
 	}
+}
+
+// PluginToolHooks are a run's plugin tool hooks as the engine takes them. The engine runs them
+// around the run's own tool calls and around those of the subagents it starts; for the latter the
+// hooks are told which subagent it is.
+func PluginToolHooks(run *plugins.Run) agent.ToolHooks {
+	return agent.ToolHooks{
+		BeforeInput: func(ctx context.Context, tc agent.ToolCall, mapper agent.ToolInputMapper) agent.ToolHookBeforeResult {
+			res := run.BeforeToolInput(pluginToolContext(ctx), tc.Name, tc.ID, tc.Params, plugins.ToolInputMapper{
+				ToHookInput:  mapper.ToHookInput,
+				Canonicalize: mapper.Canonicalize,
+			})
+			return agent.ToolHookBeforeResult{
+				Refusal:   res.Refusal,
+				Updated:   res.Updated,
+				Params:    res.Params,
+				UpdatedBy: res.UpdatedBy,
+			}
+		},
+		AfterInput: func(ctx context.Context, tc agent.ToolCall, mapper agent.ToolInputMapper, observation string, err error) string {
+			return run.AfterToolInput(pluginToolContext(ctx), tc.Name, tc.ID, tc.Params, plugins.ToolInputMapper{
+				ToHookInput:  mapper.ToHookInput,
+				Canonicalize: mapper.Canonicalize,
+			}, observation, err)
+		},
+	}
+}
+
+func pluginToolContext(ctx context.Context) context.Context {
+	if agent.SubtaskDepthFromContext(ctx) == 0 {
+		return ctx
+	}
+	sub := plugins.Subagent{ID: strings.TrimSpace(llmstats.RunIDFromContext(ctx))}
+	if worker := agent.WorkerFromContext(ctx); worker != nil {
+		sub.Type = worker.Role
+	}
+	return plugins.WithSubagent(ctx, sub)
 }

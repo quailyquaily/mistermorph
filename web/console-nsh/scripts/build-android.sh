@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Builds the phone app: the console as an Android app (APK, or an App Bundle for Google Play).
 # The app is a client of a `morph console serve` elsewhere, whose address the user enters on the
-# login page (lib/mobileHost.ts). Needs nsh 0.8.0 with its Android runtime (`nsh component add
+# login page (lib/mobileHost.ts). Needs nsh 0.10.1 with its Android runtime (`nsh component add
 # android`, added here when missing) and that release's nsh.aar (embedding SDK, fetched and checked
 # here when missing), Node, a JDK, curl, unzip and the Android SDK (build tools and
 # `platforms;android-35`, found through ANDROID_HOME); no NDK, no Gradle. The app's own Java (android/src: voice input's
-# recorder, the task notifications' background watcher, saving files, and nsh 0.8.0's InputBox with
+# recorder, the task notifications' background watcher, saving files, and nsh 0.10.1's InputBox with
 # pasted images read within a bound, in place of the runtime's) goes into the runtime's classes.dex
 # (scripts/android-host.sh). nsh-extra (nsh.json) is left out of Android: the app records with its
 # native part, so the prebuilt runtime is all it needs.
@@ -173,6 +173,7 @@ EOF
 chmod +x "$tools/aapt2"
 
 node "$app/scripts/generate.mjs"
+"$app/scripts/nsh-types.sh"
 name=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).name)' "$app/nsh.json")
 built="$app/.nsh/out/$name.$format"
 rm -f "$built"

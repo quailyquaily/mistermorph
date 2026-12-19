@@ -1064,26 +1064,7 @@ func beginAwarenessPlugins(d Dependencies, logger *slog.Logger, key, projectDir,
 // are not human chat messages.
 func awarenessPluginEngineOptions(run *plugins.Run) []agent.Option {
 	return []agent.Option{
-		agent.WithToolHooks(agent.ToolHooks{
-			BeforeInput: func(ctx context.Context, tc agent.ToolCall, mapper agent.ToolInputMapper) agent.ToolHookBeforeResult {
-				res := run.BeforeToolInput(ctx, tc.Name, tc.ID, tc.Params, plugins.ToolInputMapper{
-					ToHookInput:  mapper.ToHookInput,
-					Canonicalize: mapper.Canonicalize,
-				})
-				return agent.ToolHookBeforeResult{
-					Refusal:   res.Refusal,
-					Updated:   res.Updated,
-					Params:    res.Params,
-					UpdatedBy: res.UpdatedBy,
-				}
-			},
-			AfterInput: func(ctx context.Context, tc agent.ToolCall, mapper agent.ToolInputMapper, observation string, err error) string {
-				return run.AfterToolInput(ctx, tc.Name, tc.ID, tc.Params, plugins.ToolInputMapper{
-					ToHookInput:  mapper.ToHookInput,
-					Canonicalize: mapper.Canonicalize,
-				}, observation, err)
-			},
-		}),
+		agent.WithToolHooks(taskruntime.PluginToolHooks(run)),
 		agent.WithStopHook(run.Stop),
 	}
 }

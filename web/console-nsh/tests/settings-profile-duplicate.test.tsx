@@ -90,6 +90,13 @@ async function duplicateDefault(app: any) {
   await app.waitFor("id:settings-add-profile-name");
 }
 
+/** Closes the profile pane when one is open: it is a drawer, and the list is under its scrim. */
+async function closePane(app: any) {
+  if (!app.shows("id:settings-profile-pane")) return;
+  await app.press("id:settings-profile-pane-close");
+  await app.waitFor("id:settings-profile-pane", { state: "gone" });
+}
+
 async function duplicateFromPane(app: any, name: string) {
   await app.press(`id:settings-profile-${name}`);
   await app.waitFor("id:settings-profile-duplicate");
@@ -279,6 +286,7 @@ test("The model picker in a duplicate asks for its source's models: the server h
     await app.press("id:settings-add-profile-save");
     await app.waitFor("id:settings-add-profile", { state: "gone" });
     expect(puts[puts.length - 1].llm.profile.model).toBe("gpt-listed-b");
+    await closePane(app);
     await app.press("id:settings-profile-twin");
     await app.waitUntil(() => app.value("id:settings-profile-name") === "twin");
     sent = lookups.length;
@@ -343,6 +351,7 @@ test("A secret typed in the source's pane before Duplicate goes with the copy as
     ["cheap", "twin-a", "sk-typed-over"],
     ["plain", "twin-b", "sk-typed-new"],
   ]) {
+    await closePane(app);
     await app.press(`id:settings-profile-${source}`);
     await app.waitUntil(() => app.value("id:settings-profile-name") === source);
     if (source === "cheap") await app.press(`${PANE}label:Replace`);
@@ -385,13 +394,8 @@ test("Duplicate is off while an Add Profile dialog is open, and no second draft 
   await app.waitFor("id:settings-add-profile-name");
   expect(app.enabled("id:settings-profile-duplicate")).toBe(false);
   await app.type("id:settings-add-profile-name", "twin");
-  // The default model's entry is disabled too, and Add Profile keeps the one draft.
-  await app.press("id:settings-llm-menu");
-  await app.waitFor(DUPLICATE);
-  expect(app.enabled(DUPLICATE)).toBe(false);
-  await app.press("id:settings-llm-menu");
-  await app.waitFor("role:menuitem", { state: "gone" });
-  await app.press("id:settings-profile-add");
+  // The dialog's scrim covers the page: neither the default model's menu nor Add Profile can be
+  // pressed while it is open, so there is the one draft.
   expect(app.count("id:settings-add-profile-name")).toBe(1);
   expect(app.value("id:settings-add-profile-name")).toBe("twin");
   expect(app.value(`${DIALOG}id:llm-model`)).toBe("gpt-mini");

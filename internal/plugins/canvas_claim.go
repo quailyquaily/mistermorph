@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -30,11 +31,96 @@ const (
 
 var canvasActionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
+// maxCanvasMedia is how many media sources a canvas may declare.
+const maxCanvasMedia = 8
+
+// CanvasMedia is one place a plugin's page may load audio and video from, beside what it carries
+// itself: an origin written in the manifest, or the origin of the address a setting of the plugin
+// holds (a service whose address the person gives). The page's own <audio> or <video> element
+// plays from it; the page can still fetch nothing and connect to nothing.
+type CanvasMedia struct {
+	// Origin is scheme://host[:port], https or loopback http.
+	Origin string `json:"origin,omitempty"`
+	// Config is the key of a string setting of the plugin whose value names the origin.
+	Config string `json:"config,omitempty"`
+}
+
+var canvasMediaOriginPattern = regexp.MustCompile(`^(https?)://([a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?|\[::1\])(?::([0-9]{1,5}))?$`)
+
+// canvasMediaOrigin reads an address as a media origin: https to any host, plain http to this
+// machine only (localhost, 127.0.0.1, [::1]). A path, a query and a trailing slash are dropped;
+// credentials, other schemes and anything a policy could misread are refused.
+func canvasMediaOrigin(address string) (string, error) {
+	text := strings.ToLower(strings.TrimSpace(address))
+	if at := strings.Index(text, "://"); at > 0 {
+		if cut := strings.IndexAny(text[at+3:], "/?#"); cut >= 0 {
+			text = text[:at+3+cut]
+		}
+	}
+	m := canvasMediaOriginPattern.FindStringSubmatch(text)
+	if m == nil {
+		return "", fmt.Errorf("must be an origin such as https://media.example.com")
+	}
+	scheme, host, port := m[1], m[2], m[3]
+	if port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return "", fmt.Errorf("has a port outside 1 to 65535")
+		}
+	}
+	if scheme == "http" && host != "localhost" && host != "127.0.0.1" && host != "[::1]" {
+		return "", fmt.Errorf("must use https (plain http is for localhost only)")
+	}
+	return text, nil
+}
+
+func parseCanvasMedia(raw any) ([]CanvasMedia, error) {
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("canvas.media must be a list")
+	}
+	if len(items) > maxCanvasMedia {
+		return nil, fmt.Errorf("canvas.media has more than %d entries", maxCanvasMedia)
+	}
+	seen := make(map[CanvasMedia]bool, len(items))
+	var out []CanvasMedia
+	for i, item := range items {
+		var entry CanvasMedia
+		switch value := item.(type) {
+		case string:
+			origin, err := canvasMediaOrigin(value)
+			if err != nil {
+				return nil, fmt.Errorf("canvas.media[%d]: %w", i, err)
+			}
+			// The manifest names an origin and nothing more: what a setting holds may be a longer address.
+			if origin != strings.ToLower(strings.TrimSpace(value)) {
+				return nil, fmt.Errorf("canvas.media[%d]: must be an origin without a path", i)
+			}
+			entry.Origin = origin
+		case map[string]any:
+			key, _ := value["config"].(string)
+			key = strings.TrimSpace(key)
+			if key == "" || len(value) != 1 {
+				return nil, fmt.Errorf("canvas.media[%d]: must be an origin, or {\"config\": \"<key>\"} naming a setting", i)
+			}
+			entry.Config = key
+		default:
+			return nil, fmt.Errorf("canvas.media[%d]: must be an origin, or {\"config\": \"<key>\"} naming a setting", i)
+		}
+		if seen[entry] {
+			return nil, fmt.Errorf("canvas.media[%d]: declared twice", i)
+		}
+		seen[entry] = true
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
 // canvasClaim is a manifest's `canvas` as written, before the page it names was looked at.
 type canvasClaim struct {
 	Entry        string
 	Instructions string
 	Capabilities []string
+	Media        []CanvasMedia
 	Actions      []CanvasAction
 	// StartExpanded is `start_expanded`; false when the manifest leaves it out.
 	StartExpanded bool
@@ -65,6 +151,13 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 			return canvasClaim{}, err
 		}
 		claim.Capabilities = caps
+	}
+	if fields["media"] != nil {
+		media, err := parseCanvasMedia(fields["media"])
+		if err != nil {
+			return canvasClaim{}, err
+		}
+		claim.Media = media
 	}
 	if value, ok := fields["start_expanded"].(bool); ok {
 		claim.StartExpanded = value
@@ -247,14 +340,20 @@ func validateCanvasArgs(schema map[string]any, args any) error {
 // CanvasContentSecurityPolicy is the policy of a plugin's page. The page may load nothing from the
 // network and call out to nothing: scripts, styles, images and fonts are the page's own, written
 // inline or as data: URLs. What it shows comes from the Console, over the frame's message bridge.
-func CanvasContentSecurityPolicy() string {
+// The one thing it may take from elsewhere is audio and video, from the origins its plugin
+// declared (`canvas.media`), given here already checked (canvasMediaOrigin).
+func CanvasContentSecurityPolicy(media ...string) string {
+	mediaSrc := "media-src data: blob:"
+	for _, origin := range media {
+		mediaSrc += " " + origin
+	}
 	return strings.Join([]string{
 		"default-src 'none'",
 		"script-src 'unsafe-inline'",
 		"style-src 'unsafe-inline'",
 		"img-src data: blob:",
 		"font-src data:",
-		"media-src data: blob:",
+		mediaSrc,
 		"connect-src 'none'",
 		"frame-src 'none'",
 		"worker-src 'none'",
@@ -266,6 +365,6 @@ func CanvasContentSecurityPolicy() string {
 // canvasDocument puts the policy before everything the page's author wrote, so nothing in the page
 // (a comment, an early script) can come ahead of it. The page's own doctype, now second, is
 // ignored by the parser.
-func canvasDocument(html string) string {
-	return `<!doctype html><meta http-equiv="Content-Security-Policy" content="` + CanvasContentSecurityPolicy() + `">` + "\n" + html
+func canvasDocument(html string, media ...string) string {
+	return `<!doctype html><meta http-equiv="Content-Security-Policy" content="` + CanvasContentSecurityPolicy(media...) + `">` + "\n" + html
 }

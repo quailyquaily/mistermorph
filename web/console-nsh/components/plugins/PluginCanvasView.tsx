@@ -10,11 +10,11 @@
 // says when to read it again (the chat changed, or `workspaceKey` did), and the session keeps what
 // was read. No other plugin's page is told anything of it.
 import type { WebViewRef } from "nsh";
-import { cleanup, effect, signal, untracked, View, WebView, Text } from "nsh";
+import { cleanup, effect, platform, signal, untracked, View, WebView, Text } from "nsh";
 import { Button, confirm, currentOverlayLayer, hasOverlayAbove, Spinner, type ConfirmRow } from "../ui";
 import { t } from "../knowledge/parts";
 import { endpointApiFetch } from "../../lib/core/context.js";
-import { activateWindow, externalCanvas, hasExternalCanvas, localStore } from "../../lib/platform";
+import { isDesktop, localStore } from "../../lib/platform";
 import {
   CANVAS_CAPABILITY_WORKSPACE,
   CANVAS_HOST,
@@ -36,10 +36,6 @@ import {
 
 /** The most of one value the question shows; past it, the value is cut with "…". */
 const ARGS_SHOWN_MAX = 600;
-
-/** Monotonic id counter across all `PluginCanvasView` mounts so late events from a previous
- * instance's companion window never collide with a remounted panel's window id. */
-let nextExternalWindowSeq = 0;
 
 /** A value's text in the question: text as it is, a scalar as JSON writes it, a list of text or
  * numbers as its items, anything nested as JSON with two spaces of indent (`json`, its lines kept). */
@@ -109,9 +105,9 @@ export function PluginCanvasView(props: {
   const confirming = signal(0);
   const hostOverlay = currentOverlayLayer();
   const occluded = () => confirming() > 0 || hasOverlayAbove(hostOverlay);
-  const externalMode = signal(false);
-  const externalStatus = signal<"open" | "closed" | "missing_webkit" | "error">("open");
-  const externalError = signal("");
+  // The Linux desktop app draws web views with WebKitGTK, which it loads when the first page is
+  // shown: a machine without it has none, and the view says what to install.
+  const missingWebKit = signal(false);
   let session: CanvasSession | null = null;
   // The chat and the workspace the session was last told of.
   let sessionTopic = "";
@@ -126,31 +122,15 @@ export function PluginCanvasView(props: {
   let promoted = "";
   let loadSeq = 0;
   let disposed = false;
-  let activeWindowId = "";
-  let unsubExternal: (() => void)[] = [];
 
   const path = (suffix: string, plugin: string) => `/settings/plugins/canvas${suffix}?name=${encodeURIComponent(plugin)}`;
-
-  function closeExternalWindow() {
-    for (const stop of unsubExternal) stop();
-    unsubExternal = [];
-    if (activeWindowId) {
-      const id = activeWindowId;
-      activeWindowId = "";
-      externalCanvas.close(id);
-    }
-  }
 
   function end() {
     session?.close();
     session = null;
-    closeExternalWindow();
   }
 
   async function ask(action: CanvasAction, args: Record<string, unknown>) {
-    if (untracked(externalMode)) {
-      activateWindow();
-    }
     confirming.update((n) => n + 1);
     try {
       return await confirm({
@@ -243,81 +223,6 @@ export function PluginCanvasView(props: {
     });
   }
 
-  function openExternalWindow(endpointRef: string, plugin: string, next: Canvas, beside: Parameters<typeof startSession>[3], besideRev: number) {
-    if (disposed) return;
-    end();
-    const windowId = `canvas-${++nextExternalWindowSeq}`;
-    activeWindowId = windowId;
-    let retired = false;
-    const isLiveWindow = (id: string) => !disposed && !retired && id === windowId && activeWindowId === windowId;
-    externalStatus.set("open");
-    externalError.set("");
-
-    const live = startSession(endpointRef, plugin, next, beside);
-    session = live;
-    syncAfterLoad(next, besideRev);
-    live.attach((message) => {
-      if (isLiveWindow(windowId)) externalCanvas.post(windowId, message);
-    });
-
-    unsubExternal = [
-      () => {
-        retired = true;
-      },
-      externalCanvas.onMessage((event) => {
-        if (isLiveWindow(event.id)) {
-          live.receive(event.data);
-        }
-      }),
-      externalCanvas.onClosed((id) => {
-        if (!isLiveWindow(id)) return;
-        retired = true;
-        activeWindowId = "";
-        live.close();
-        if (session === live) session = null;
-        const status = untracked(externalStatus);
-        if (status !== "missing_webkit" && status !== "error") {
-          externalStatus.set("closed");
-        }
-      }),
-      externalCanvas.onError((event) => {
-        if (!isLiveWindow(event.id)) return;
-        if (event.code === "missing_webkit") {
-          retired = true;
-          activeWindowId = "";
-          live.close();
-          if (session === live) session = null;
-          externalStatus.set("missing_webkit");
-          externalError.set(event.message);
-        } else if (event.code === "navigation_denied") {
-          console.warn("external canvas navigation denied:", event.message);
-        } else {
-          live.close();
-          if (session === live) session = null;
-          externalStatus.set("error");
-          externalError.set(event.message || t("chat_canvas_load_failed"));
-        }
-      }),
-    ];
-
-    void externalCanvas
-      .open({
-        id: windowId,
-        title: next.name || plugin,
-        html: next.html,
-        baseUrl: canvasBase(endpointRef, plugin),
-      })
-      .catch((error) => {
-        if (!isLiveWindow(windowId)) return;
-        retired = true;
-        activeWindowId = "";
-        live.close();
-        if (session === live) session = null;
-        externalStatus.set("error");
-        externalError.set((error as Error)?.message || t("chat_canvas_load_failed"));
-      });
-  }
-
   /** Syncs a freshly opened session if the host changed while load() was awaiting the opening context. */
   function syncAfterLoad(next: Canvas, besideRev: number) {
     const notified = syncHost();
@@ -334,7 +239,7 @@ export function PluginCanvasView(props: {
     end();
     canvas.set(null);
     err.set("");
-    externalError.set("");
+    missingWebKit.set(false);
     loading.set(true);
     try {
       const [rawCanvas, webViewReady] = await Promise.all([
@@ -357,17 +262,15 @@ export function PluginCanvasView(props: {
         beside.context = await readCanvasContext(() => fetchContext(endpointRef, plugin, beside.topic));
         if (disposed || seq !== loadSeq) return;
       }
-      const useExternal = !webViewReady && hasExternalCanvas();
-      externalMode.set(useExternal);
-      if (useExternal) {
-        canvas.set(next);
-        openExternalWindow(endpointRef, plugin, next, beside, besideRev);
-      } else {
-        session = startSession(endpointRef, plugin, next, beside);
-        // Sync before mounting WebView so `session` already knows the latest topic before `ready`.
-        syncAfterLoad(next, besideRev);
-        canvas.set(next);
+      if (!webViewReady && isDesktop() && platform.os === "linux") {
+        // No session: there is no page to talk to. Retry reads the canvas and asks again.
+        missingWebKit.set(true);
+        return;
       }
+      session = startSession(endpointRef, plugin, next, beside);
+      // Sync before mounting WebView so `session` already knows the latest topic before `ready`.
+      syncAfterLoad(next, besideRev);
+      canvas.set(next);
     } catch (error) {
       if (!disposed && seq === loadSeq) err.set((error as Error)?.message || t("chat_canvas_load_failed"));
     } finally {
@@ -388,8 +291,7 @@ export function PluginCanvasView(props: {
       canvas.set(null);
       loading.set(false);
       err.set("");
-      externalError.set("");
-      externalMode.set(false);
+      missingWebKit.set(false);
     });
   });
   // The page stays as it is when the chat or its workspace changes: the session is told.
@@ -416,6 +318,22 @@ export function PluginCanvasView(props: {
             <If when={loading()}>
               <Spinner size={20} />
             </If>
+            <If when={missingWebKit()}>
+              <Text role="alert" class="text-center text-sm text-(--text-sm) font-medium text-danger" testID="plugin-canvas-missing-webkit">
+                {t("chat_canvas_missing_webkit_title")}
+              </Text>
+              <Text class="text-center text-xs text-(--text-xs) text-muted-foreground" testID="plugin-canvas-missing-webkit-hint">
+                {t("chat_canvas_missing_webkit_hint")}
+              </Text>
+              <Button
+                variant="outlined"
+                size="sm"
+                align="center"
+                label={t("artifact_preview_action_retry")}
+                onPress={() => void load(props.endpointRef, props.plugin)}
+                testID="plugin-canvas-missing-webkit-retry"
+              />
+            </If>
             <If when={err()}>
               <Text role="alert" class="text-center text-sm text-(--text-sm) text-danger" testID="plugin-canvas-error">
                 {err()}
@@ -433,87 +351,19 @@ export function PluginCanvasView(props: {
         }
       >
         {(shown) => (
-          <If
-            when={externalMode()}
-            else={
-              <WebView
-                ref={(node: WebViewRef) => session?.attach((message) => node.postMessage(message))}
-                html={shown().html}
-                baseUrl={canvasBase(props.endpointRef, props.plugin)}
-                // The page's own address and nothing else: it cannot take the web view anywhere.
-                allowNavigation={[`*.${CANVAS_HOST}`]}
-                incognito
-                onMessage={(event) => session?.receive(event.data)}
-                onError={(event) => err.set(event.message || t("chat_canvas_load_failed"))}
-                accessibilityLabel={shown().name}
-                class={occluded() ? "hidden h-full w-full bg-card" : "h-full w-full bg-card"}
-                testID="plugin-canvas-web"
-              />
-            }
-          >
-            <View class="absolute inset-0 items-center justify-center gap-3 bg-card p-6" testID="plugin-canvas-external">
-              <Text class="text-center text-base text-(--text-base) font-medium text-foreground" testID="plugin-canvas-external-title">
-                {shown().name}
-              </Text>
-              <If when={externalStatus() === "open"}>
-                <Text class="text-center text-sm text-(--text-sm) text-muted-foreground" testID="plugin-canvas-external-status">
-                  {t("chat_canvas_external_open")}
-                </Text>
-                <Button
-                  variant="outlined"
-                  size="sm"
-                  align="center"
-                  label={t("chat_canvas_external_focus")}
-                  onPress={() => {
-                    if (activeWindowId) externalCanvas.focus(activeWindowId);
-                  }}
-                  testID="plugin-canvas-external-focus"
-                />
-              </If>
-              <If when={externalStatus() === "closed"}>
-                <Text class="text-center text-sm text-(--text-sm) text-muted-foreground" testID="plugin-canvas-external-status">
-                  {t("chat_canvas_external_closed")}
-                </Text>
-                <Button
-                  variant="outlined"
-                  size="sm"
-                  align="center"
-                  label={t("chat_canvas_external_reopen")}
-                  onPress={() => void load(props.endpointRef, props.plugin)}
-                  testID="plugin-canvas-external-reopen"
-                />
-              </If>
-              <If when={externalStatus() === "missing_webkit"}>
-                <Text role="alert" class="text-center text-sm text-(--text-sm) font-medium text-danger" testID="plugin-canvas-external-error">
-                  {t("chat_canvas_external_missing_webkit_title")}
-                </Text>
-                <Text class="text-center text-xs text-(--text-xs) text-muted-foreground" testID="plugin-canvas-external-hint">
-                  {t("chat_canvas_external_missing_webkit_hint")}
-                </Text>
-                <Button
-                  variant="outlined"
-                  size="sm"
-                  align="center"
-                  label={t("artifact_preview_action_retry")}
-                  onPress={() => void load(props.endpointRef, props.plugin)}
-                  testID="plugin-canvas-external-retry"
-                />
-              </If>
-              <If when={externalStatus() === "error"}>
-                <Text role="alert" class="text-center text-sm text-(--text-sm) text-danger" testID="plugin-canvas-external-error">
-                  {externalError() || t("chat_canvas_load_failed")}
-                </Text>
-                <Button
-                  variant="outlined"
-                  size="sm"
-                  align="center"
-                  label={t("artifact_preview_action_retry")}
-                  onPress={() => void load(props.endpointRef, props.plugin)}
-                  testID="plugin-canvas-external-retry"
-                />
-              </If>
-            </View>
-          </If>
+          <WebView
+            ref={(node: WebViewRef) => session?.attach((message) => node.postMessage(message))}
+            html={shown().html}
+            baseUrl={canvasBase(props.endpointRef, props.plugin)}
+            // The page's own address and nothing else: it cannot take the web view anywhere.
+            allowNavigation={[`*.${CANVAS_HOST}`]}
+            incognito
+            onMessage={(event) => session?.receive(event.data)}
+            onError={(event) => err.set(event.message || t("chat_canvas_load_failed"))}
+            accessibilityLabel={shown().name}
+            class={occluded() ? "hidden h-full w-full bg-card" : "h-full w-full bg-card"}
+            testID="plugin-canvas-web"
+          />
         )}
       </If>
     </View>

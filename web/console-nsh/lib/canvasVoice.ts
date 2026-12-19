@@ -7,6 +7,10 @@
 // submits it into the active topic, watches the reply stream, slices sentences (`nextSpeech`),
 // reads each piece aloud (`audioPlayback`), and streams the clip's loudness (`clipLevels`) back to
 // the page for lip-sync.
+//
+// A page that only wants to hear how a voice goes (a pitch drill, a loudness meter) starts a
+// listen-only recording (`voice_start` with `meter`): the levels come, with the pitch where the
+// host tells it, and the recording is thrown away. It needs no transcription route.
 import { locale, untracked } from "nsh";
 import { clipLevels } from "../components/chat/clipLevels";
 import { nextSpeech, PIECE_TARGET, speakable } from "../components/chat/speakable";
@@ -14,7 +18,8 @@ import type { ConversationReply } from "../components/chat/voiceConversation";
 import { audioPlayback, voiceRecording, type PickedFile } from "./platform";
 import type { CanvasVoiceError, CanvasVoiceEvent, CanvasVoiceHost, CanvasVoiceSnapshot, CanvasVoiceState } from "./pluginCanvas";
 
-export type CanvasVoiceRecorder = Pick<typeof voiceRecording, "available" | "support" | "levels" | "start" | "stop" | "cancel" | "onLevel" | "onEnded">;
+export type CanvasVoiceRecorder = Pick<typeof voiceRecording, "available" | "support" | "levels" | "start" | "stop" | "cancel" | "onLevel" | "onEnded"> &
+  Partial<Pick<typeof voiceRecording, "pitches">>;
 export type CanvasVoicePlayer = Pick<typeof audioPlayback, "available" | "play" | "stop">;
 
 export interface CanvasVoiceClip {
@@ -67,6 +72,10 @@ export function createCanvasVoiceController(options: CanvasVoiceOptions): Canvas
   let state: CanvasVoiceState = "idle";
   let canRecord = false;
   let canSpeak = false;
+  let canMeter = false;
+  let canPitch = false;
+  // The recording that runs is a listen-only one.
+  let metering = false;
   let probedEndpoint = "";
   let probeSeq = 0;
 
@@ -124,22 +133,33 @@ export function createCanvasVoiceController(options: CanvasVoiceOptions): Canvas
     if (disposed || seq !== probeSeq) return;
     const nextRecord = hostSupport === "" && hears === true;
     const nextSpeak = player.available() && speaks === true;
-    if (nextRecord !== canRecord || nextSpeak !== canSpeak) {
+    const nextMeter = hostSupport === "" && recorder.levels();
+    const nextPitch = nextMeter && recorder.pitches?.() === true;
+    if (nextRecord !== canRecord || nextSpeak !== canSpeak || nextMeter !== canMeter || nextPitch !== canPitch) {
       canRecord = nextRecord;
       canSpeak = nextSpeak;
-      emitVoice({ state, level: 0, can_record: canRecord, can_speak: canSpeak });
+      canMeter = nextMeter;
+      canPitch = nextPitch;
+      emitVoice({ state, level: 0, can_record: canRecord, can_speak: canSpeak, can_meter: canMeter, can_pitch: canPitch });
     }
   }
 
-  const offLevel = recorder.onLevel((raw) => {
+  const offLevel = recorder.onLevel((raw, rawPitch) => {
     if (disposed || !recording || state !== "recording") return;
     const level = Math.max(0, Math.min(1, Number(raw) || 0));
-    emitVoice({ state: "recording", level });
+    const pitch = Number(rawPitch);
+    emitVoice({
+      state: "recording",
+      level,
+      ...(canPitch && rawPitch !== undefined && Number.isFinite(pitch) ? { pitch: Math.max(0, Math.round(pitch * 10) / 10) } : {}),
+      ...(metering ? { meter: true } : {}),
+    });
   });
 
   const offEnded = recorder.onEnded((ended) => {
     if (disposed || !recording) return;
     recording = false;
+    metering = false;
     turnSeq += 1;
     state = "idle";
     if (ended.reason === "error") emitError({ code: "unsupported", ...(ended.message ? { error: ended.message } : {}) });
@@ -308,7 +328,7 @@ export function createCanvasVoiceController(options: CanvasVoiceOptions): Canvas
     }
   }
 
-  async function startRecording() {
+  async function startRecording(meter = false) {
     if (disposed) return;
     await probeAvailability();
     if (disposed) return;
@@ -319,14 +339,20 @@ export function createCanvasVoiceController(options: CanvasVoiceOptions): Canvas
       return;
     }
     const endpointRef = String(untracked(options.endpointRef) || "").trim();
-    if (!endpointRef || !recorder.available() || !canRecord) {
+    if (!endpointRef || !recorder.available() || !(meter ? canMeter : canRecord)) {
       emitError({ code: "unsupported" });
       return;
     }
     options.onBeforeRecord?.();
     const seq = ++turnSeq;
     const lang = String(untracked(locale) || "en");
-    const started = await recorder.start({ preview: false, lang, level: recorder.levels() });
+    const started = await recorder.start({
+      preview: false,
+      lang,
+      level: recorder.levels(),
+      ...(meter ? { levelOnly: true } : {}),
+      ...(canPitch ? { pitch: true } : {}),
+    });
     if (disposed || seq !== turnSeq) {
       if (started.ok) recorder.cancel();
       return;
@@ -342,12 +368,15 @@ export function createCanvasVoiceController(options: CanvasVoiceOptions): Canvas
       return;
     }
     recording = true;
+    metering = meter;
     state = "recording";
-    emitVoice({ state: "recording", level: 0 });
+    emitVoice({ state: "recording", level: 0, ...(meter ? { meter: true } : {}) });
   }
 
   async function stopRecording(send: boolean) {
     if (disposed || !recording || state !== "recording") return;
+    // A listen-only recording holds nothing to transcribe: stopping it lets go of it.
+    if (metering) return cancelRecording();
     recording = false;
     const seq = ++turnSeq;
     state = "transcribing";
@@ -433,6 +462,7 @@ export function createCanvasVoiceController(options: CanvasVoiceOptions): Canvas
     if (disposed) return;
     if (!recording && state !== "recording") return;
     recording = false;
+    metering = false;
     turnSeq += 1;
     recorder.cancel();
     state = "idle";
@@ -495,6 +525,8 @@ export function createCanvasVoiceController(options: CanvasVoiceOptions): Canvas
         available: canRecord || canSpeak,
         can_record: canRecord,
         can_speak: canSpeak,
+        can_meter: canMeter,
+        can_pitch: canPitch,
         state,
       };
     },
@@ -506,8 +538,8 @@ export function createCanvasVoiceController(options: CanvasVoiceOptions): Canvas
         listeners.delete(entry);
       };
     },
-    start() {
-      void startRecording();
+    start(meter?: boolean) {
+      void startRecording(meter === true);
     },
     stop(send: boolean) {
       void stopRecording(send);
@@ -524,6 +556,7 @@ export function createCanvasVoiceController(options: CanvasVoiceOptions): Canvas
       turnSeq += 1;
       if (recording) {
         recording = false;
+        metering = false;
         recorder.cancel();
       }
       stopPlaybackOnly();

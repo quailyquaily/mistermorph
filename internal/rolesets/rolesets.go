@@ -27,6 +27,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/quailyquaily/mistermorph/internal/namesets"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 )
 
 // Role is one role of a set.
@@ -42,6 +43,10 @@ type Role struct {
 	Prompt string `json:"prompt" yaml:"prompt"`
 	// ModelProfile, when set, names one of llm.profiles.
 	ModelProfile string `json:"model_profile,omitempty" yaml:"model_profile,omitempty"`
+	// Tools, when set, are the only tools a helper with the role may use, by their names here
+	// (read_file, bash, ...); none means any. A subagent gets no tool outside the list, and a
+	// role that has one is not given to a coder, whose tools are its own.
+	Tools []string `json:"tools,omitempty" yaml:"tools,omitempty"`
 }
 
 // Set is a named list of roles.
@@ -51,8 +56,12 @@ type Set struct {
 	// Template is the template the set came from, "" for one made from nothing.
 	Template string `json:"template,omitempty" yaml:"-"`
 	// Builtin marks a template the owner has not changed: nothing of it is stored.
-	Builtin bool   `json:"builtin,omitempty" yaml:"-"`
-	Roles   []Role `json:"roles" yaml:"roles"`
+	Builtin bool `json:"builtin,omitempty" yaml:"-"`
+	// Plugin names the installed plugin whose agent files make the set (plugins.go). Such a set
+	// is read from the plugin each time: it is never stored, and a save neither changes nor
+	// removes it.
+	Plugin string `json:"plugin,omitempty" yaml:"-"`
+	Roles  []Role `json:"roles" yaml:"roles"`
 }
 
 const (
@@ -64,6 +73,8 @@ const (
 	maxUseWhenRunes = 300
 	maxPromptRunes  = 20000
 	maxIDLen        = 48
+	maxRoleTools    = 64
+	maxToolNameLen  = 128
 )
 
 //go:embed templates/*.yaml
@@ -128,8 +139,17 @@ func (s Set) Role(id string) (Role, bool) {
 
 func (s Set) clone() Set {
 	out := s
-	out.Roles = append([]Role{}, s.Roles...)
+	out.Roles = make([]Role, len(s.Roles))
+	for i, role := range s.Roles {
+		role.Tools = slices.Clone(role.Tools)
+		out.Roles[i] = role
+	}
 	return out
+}
+
+func sameRole(a, b Role) bool {
+	return a.ID == b.ID && a.Name == b.Name && a.UseWhen == b.UseWhen && a.Prompt == b.Prompt &&
+		a.ModelProfile == b.ModelProfile && slices.Equal(a.Tools, b.Tools)
 }
 
 func cloneSets(sets []Set) []Set {
@@ -142,7 +162,7 @@ func cloneSets(sets []Set) []Set {
 
 // sameContent reports whether two sets have the same name and the same roles in the same order.
 func sameContent(a, b Set) bool {
-	return a.Name == b.Name && slices.Equal(a.Roles, b.Roles)
+	return a.Name == b.Name && slices.EqualFunc(a.Roles, b.Roles, sameRole)
 }
 
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -224,6 +244,15 @@ func normalizeSet(set Set) (Set, error) {
 			UseWhen:      oneLine(role.UseWhen),
 			Prompt:       strings.TrimSpace(role.Prompt),
 			ModelProfile: strings.TrimSpace(role.ModelProfile),
+			Tools:        plugins.NormalizeToolList(role.Tools),
+		}
+		if len(next.Tools) > maxRoleTools {
+			return Set{}, fmt.Errorf("the tools of %q are too many (at most %d)", next.Name, maxRoleTools)
+		}
+		for _, tool := range next.Tools {
+			if len(tool) > maxToolNameLen || strings.ContainsAny(tool, " \t\r\n,") {
+				return Set{}, fmt.Errorf("%q in the tools of %q is not a tool's name", tool, next.Name)
+			}
 		}
 		if next.Name == "" {
 			return Set{}, fmt.Errorf("every role in %q needs a name", out.Name)
@@ -249,8 +278,10 @@ func normalizeSet(set Set) (Set, error) {
 
 // Normalize checks a whole list of sets as a save gives it, and returns it cleaned: names and
 // lines trimmed, and an ID made from the name for each set and role that has none. A set's ID is
-// never a name set's, so the two can be told apart wherever a set is named.
+// never a name set's, so the two can be told apart wherever a set is named. A plugin's sets are
+// not the owner's to save: the list is returned without them.
 func Normalize(sets []Set) ([]Set, error) {
+	sets = slices.DeleteFunc(slices.Clone(sets), func(set Set) bool { return IsPluginSet(set) })
 	if len(sets) > MaxSets {
 		return nil, fmt.Errorf("too many role sets (at most %d)", MaxSets)
 	}

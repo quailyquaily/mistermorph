@@ -482,12 +482,15 @@ function FlowLinkLine(props: {
     const pulse = props.look().pulse;
     return pulse ? pulse.kind : "none";
   };
+  // Made once: a probe's ref and its layout listener share one state, and a Canvas evaluates a
+  // spread once for each (nsh 0.10).
+  const lineProbe = parts.probe(() => `line-${key}`);
   return (
     <Canvas
       accessibilityElementsHidden
       // What a test can read of a drawing: its tone, and whether a pulse runs on it.
       testID={`todo-flow-line-${key}.${props.look().tone}.${pulseKey()}`}
-      {...parts.probe(() => `line-${key}`)}
+      {...lineProbe}
       class="absolute"
       style={{
         left: props.link().box.x,

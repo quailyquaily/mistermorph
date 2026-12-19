@@ -321,7 +321,6 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
         "morph.language": null,
         "morph.notify.state": "default",
         "morph.desktop.ready": null,
-        "morph.desktop.activate": null,
         ...probe,
         ...(options.host || {}),
       },

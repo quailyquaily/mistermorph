@@ -427,8 +427,13 @@ func (s *Store) AddOnce(task Task) (AddResult, error) {
 }
 
 // withAddExtras gives out, the task an add keeps, what asked may carry beyond its schedule: its
-// uses and join, and triggers that are put after the schedule's own.
+// uses and join, triggers that are put after the schedule's own, and its switch when the task is
+// added switched off.
 func withAddExtras(asked, out Task) Task {
+	if asked.Enabled != nil && !*asked.Enabled {
+		off := false
+		out.Enabled = &off
+	}
 	out.Coder = strings.ToLower(strings.TrimSpace(asked.Coder))
 	out.Uses = normalizeUses(asked.Uses)
 	out.Join = strings.ToLower(strings.TrimSpace(asked.Join))

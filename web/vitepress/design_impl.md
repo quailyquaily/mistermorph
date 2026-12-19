@@ -41,8 +41,6 @@ VitePress 端当前只维护两种页面模板。
 适用页面：
 
 - `docs/index.md`
-- `docs/zh/index.md`
-- `docs/ja/index.md`
 
 首页不是官网 marketing 首页的复制版。
 

@@ -314,7 +314,11 @@ export function ChatHistoryList(props: {
     const distance = Math.max(0, event.contentSize.height - event.offset.y - event.size.height);
     const known = last.view > 0;
     const resized = Math.abs(event.size.height - last.view) > 0.5 || Math.abs(event.contentSize.height - last.content) > 0.5;
-    const clamped = last.offset > event.contentSize.height - event.size.height + 0.5;
+    // Pulled up by a content now too short for where the list was: it rests at the new end. A
+    // list further up than that was moved by the reader, whatever the content did meanwhile (a
+    // jump of several screens has rows measured on its way, and the content a little shorter).
+    const end = event.contentSize.height - event.size.height;
+    const clamped = last.offset > end + 0.5 && event.offset.y >= end - 0.5;
     const movedUp = known && !clamped && event.offset.y < last.offset - 0.5;
     const pulledToEnd = known && !untracked(following) && clamped && event.contentSize.height < last.content - 0.5;
     if (distance <= HISTORY_FOLLOW_THRESHOLD) following.set(true);

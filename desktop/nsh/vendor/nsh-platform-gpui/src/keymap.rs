@@ -34,7 +34,7 @@ use std::{
 
 use nsh_core::{
     EventKind, EventPayload, PayloadValue, ROOT_ID,
-    keymap::{Key, Keymap, Keystroke, Modifiers},
+    keymap::{Key, KeyMatch, Keymap, Keystroke, Modifiers},
 };
 
 use crate::{input::KeyEvent, keys, keys::OS, surface::Surface};
@@ -61,7 +61,8 @@ enum Held {
 
 /// `MountItem::Keymap`: replaces the surface's table.
 pub(crate) fn set(surface: &Surface, keymap: Arc<Keymap>) {
-    *surface.keymap.table.borrow_mut() = (!keymap.is_empty()).then_some(keymap);
+    let used = !keymap.is_empty() || keymap.takes_typed();
+    *surface.keymap.table.borrow_mut() = used.then_some(keymap);
 }
 
 /// Drops the table (the app stopped).
@@ -81,26 +82,37 @@ pub(crate) fn clear(surface: &Surface) {
 /// rules — the platform's own repeat mark (`event.repeat`) counting too,
 /// and the held stroke updated either way. A key with a virtual code keeps
 /// matching by it.
+///
+/// `typed`: the characters the key types, in their case, and the
+/// modifiers it typed them with ([`crate::keys::RawKey::typed`]). A key
+/// no binding takes goes to the bindings of typed characters
+/// ([`Keymap::find_typed`]) with them; one that fires reports its id and
+/// the text ([`nsh_core::keymap::typed_payload`]).
 pub(crate) fn key_stroke(
     surface: &Rc<Surface>,
     event: &KeyEvent,
     editing: bool,
     source: Option<Keystroke>,
+    typed: Option<(&str, Modifiers)>,
 ) -> bool {
     // The key a binding could name: a virtual code's, or the source's
-    // stroke for a key without one (a modifier key has neither).
-    let Some(keystroke) = source.or_else(|| keystroke(event)) else {
+    // stroke for a key without one (a modifier key has neither). A key
+    // no binding can name may still type text (`é`, `ж`).
+    let stroke = source.or_else(|| keystroke(event));
+    if stroke.is_none() && typed.is_none() {
         return false;
-    };
-    let repeat = match source {
-        Some(stroke) => repeats_stroke(&surface.keymap, stroke, event.repeat),
-        None => repeats(&surface.keymap, event),
+    }
+    let repeat = match (source, stroke) {
+        (Some(stroke), _) => repeats_stroke(&surface.keymap, stroke, event.repeat),
+        (None, Some(_)) => repeats(&surface.keymap, event),
+        // Only the platform's mark: X11's repeats of such a key fire again.
+        (None, None) => event.repeat,
     };
     let Some(table) = surface.keymap.table.borrow().clone() else {
         return false;
     };
     // The dev host's Ctrl+R / Cmd+R reloads, whatever the app binds.
-    if cfg!(feature = "dev") && keystroke.reloads(OS) {
+    if cfg!(feature = "dev") && stroke.is_some_and(|k| k.reloads(OS)) {
         return false;
     }
     // Only the bindings of the window the key is in (and JS's) take it.
@@ -114,7 +126,10 @@ pub(crate) fn key_stroke(
     focus.editing = editing;
     focus.control = control;
     focus.covered = crate::key_focus::covered(surface);
-    let found = table.find_with(window, keystroke, focus, repeat);
+    let found = match stroke {
+        Some(keystroke) => table.find_with(window, keystroke, focus, repeat),
+        None => KeyMatch::None,
+    };
     if let Some(id) = found.fired() {
         surface.event(
             ROOT_ID,
@@ -127,7 +142,28 @@ pub(crate) fn key_stroke(
             crate::text_input::arm(surface);
         }
     }
-    found.consumed()
+    if found != KeyMatch::None {
+        return found.consumed();
+    }
+    // No binding took the key: the characters it types, for a binding of
+    // typed characters (a list's typeahead). While a field edits (and so
+    // while an input method composes) the core takes none.
+    let Some((text, modifiers)) = typed.filter(|_| table.takes_typed()) else {
+        return false;
+    };
+    let apple = cfg!(target_os = "macos");
+    match table.find_typed(window, text, modifiers, focus, repeat, apple) {
+        KeyMatch::Fire(id) => {
+            surface.event(
+                ROOT_ID,
+                EventKind::KeyCommand,
+                nsh_core::keymap::typed_payload(id, text),
+            );
+            true
+        }
+        KeyMatch::Held => true,
+        KeyMatch::None | KeyMatch::Notify(_) => false,
+    }
 }
 
 /// Whether a key down is an auto-repeat (see the module docs), noting the
@@ -174,6 +210,17 @@ pub(crate) fn released_stroke(surface: &Surface, stroke: &Keystroke) {
     if held.get() == Some(Held::Stroke(*stroke)) {
         held.set(None);
     }
+}
+
+/// Whether the surface's table has bindings of typed characters: a key
+/// is then needed as the source reported it, for the text it types.
+pub(crate) fn takes_typed(surface: &Surface) -> bool {
+    surface
+        .keymap
+        .table
+        .borrow()
+        .as_ref()
+        .is_some_and(|t| t.takes_typed())
 }
 
 /// Whether the surface has a table of bindings (a key with no virtual
@@ -261,6 +308,7 @@ mod tests {
                 },
                 false,
                 None,
+                None,
             )
         };
         // Pressed in the main window: not its binding, the key goes on.
@@ -298,6 +346,7 @@ mod tests {
                 },
                 false,
                 Some(stroke),
+                None,
             )
         };
         assert!(press(question));
@@ -347,6 +396,52 @@ mod tests {
         assert!(!repeats(&surface.keymap, &key(0x4B)));
         released_stroke(&surface, &star);
         assert!(repeats(&surface.keymap, &key(0x4B)));
+    }
+
+    #[test]
+    fn a_key_no_binding_takes_goes_to_the_bindings_of_typed_characters() {
+        use nsh_core::keymap::{KeyBinding, Keymap, Keystroke, Modifiers, When};
+
+        use super::{KeyEvent, key_stroke};
+        use crate::surface::Surface;
+
+        let surface = Surface::new(nsh_engine::Environment::default());
+        let any = Keystroke::parse_with("a", false).unwrap();
+        let typed = KeyBinding::new(5, any, When::NotEditing, false);
+        // A table of typed characters alone is kept.
+        super::set(
+            &surface,
+            std::sync::Arc::new(Keymap::new(vec![]).with_typed(vec![typed])),
+        );
+        assert!(super::takes_typed(&surface));
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        let press = |vk: u16, text: Option<&str>, modifiers: Modifiers, editing: bool| {
+            surface.keymap.held.set(None);
+            let event = KeyEvent {
+                vk,
+                down: true,
+                repeat: false,
+                modifiers: crate::input::Modifiers {
+                    shift: modifiers.shift,
+                    ctrl: modifiers.ctrl,
+                    alt: modifiers.alt,
+                    meta: modifiers.cmd,
+                },
+            };
+            key_stroke(&surface, &event, editing, None, text.map(|t| (t, modifiers)))
+        };
+        // Shift+A types `A`; `é` has no virtual key code and still types.
+        // (With no engine running nothing is dispatched: what the key
+        // does is what it returns.)
+        assert!(press(0x41, Some("A"), shift, false));
+        assert!(press(0, Some("é"), Modifiers::default(), false));
+        // A field edits (an input method may compose): the key goes on.
+        assert!(!press(0x41, Some("a"), Modifiers::default(), true));
+        // A key that types nothing goes on.
+        assert!(!press(0x41, None, Modifiers::default(), false));
     }
 
     #[test]

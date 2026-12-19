@@ -15,6 +15,7 @@ description: Where to find deeper design and runtime documents in the repo.
   - [Prompt Architecture](/guide/prompt-architecture)
   - [TODO and Heartbeat](/guide/todo-and-heartbeat)
   - [Skills](/guide/skills)
+  - [Plugins](/guide/plugins)
   - [Built-in Tools](/guide/built-in-tools)
   - [Commands](/guide/runtime-commands)
   - [Subagents](/guide/subagents)
@@ -59,4 +60,5 @@ description: Where to find deeper design and runtime documents in the repo.
 - [`docs/security.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/security.md)
 - [`docs/tools.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/tools.md)
 - [`docs/skills.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/skills.md)
+- [`docs/plugins.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/plugins.md)
 - [`docs/bus.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/bus.md)

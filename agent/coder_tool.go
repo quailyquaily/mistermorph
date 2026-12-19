@@ -92,7 +92,8 @@ func (t *coderTool) ParameterSchema() string {
 	}
 	if t.deps.Roles != nil {
 		if roles := t.deps.Roles(); roles != nil {
-			s["properties"].(map[string]any)["role"] = RoleParamSchema("the coder", roles.Roles)
+			// A coder's tools are its own CLI's, so it takes only the roles that limit none.
+			s["properties"].(map[string]any)["role"] = RoleParamSchema("the coder", CoderRoles(roles.Roles))
 			s["required"] = []string{"coder", "task", "role"}
 		}
 	}
@@ -119,6 +120,10 @@ func (t *coderTool) Execute(ctx context.Context, params map[string]any) (string,
 	role, err := workerRoleForCall(ctx, params)
 	if err != nil {
 		return "", err
+	}
+	if role != nil && role.LimitsTools() {
+		return "", fmt.Errorf("the role %s may only use these tools: %s. A coding CLI has its own tools, which cannot be limited, so a coder cannot take this role: use spawn with it, or give the coder another role",
+			role.ID, strings.Join(role.Tools, ", "))
 	}
 	req, err := coderRequestFromParams(ctx, params, t.deps.Roots)
 	if err != nil {

@@ -3,6 +3,7 @@ package rolesets
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -80,16 +81,21 @@ func readStored(ctx context.Context, q queryer) ([]storedSet, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = q.QueryContext(ctx, `SELECT set_id, id, name, use_when, prompt, model_profile FROM roles ORDER BY set_id, position, id`)
+	rows, err = q.QueryContext(ctx, `SELECT set_id, id, name, use_when, prompt, model_profile, tools FROM roles ORDER BY set_id, position, id`)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var setID string
+		var setID, tools string
 		var role Role
-		if err := rows.Scan(&setID, &role.ID, &role.Name, &role.UseWhen, &role.Prompt, &role.ModelProfile); err != nil {
+		if err := rows.Scan(&setID, &role.ID, &role.Name, &role.UseWhen, &role.Prompt, &role.ModelProfile, &tools); err != nil {
 			return nil, err
+		}
+		// A list that does not read leaves the role without one; a save writes it again.
+		_ = json.Unmarshal([]byte(tools), &role.Tools)
+		if len(role.Tools) == 0 {
+			role.Tools = nil
 		}
 		if i, ok := index[setID]; ok {
 			out[i].Roles = append(out[i].Roles, role)
@@ -127,20 +133,20 @@ func merge(stored []storedSet) []Set {
 	return out
 }
 
-// List is every set: the templates and the owner's own.
+// List is every set: the templates, the owner's own, and then the installed plugins' (PluginSets).
 func (s *Store) List(ctx context.Context) ([]Set, error) {
 	db, err := s.db(ctx, false)
 	if err != nil {
 		return nil, err
 	}
 	if db == nil {
-		return Templates(), nil
+		return append(Templates(), s.PluginSets()...), nil
 	}
 	stored, err := readStored(ctx, db)
 	if err != nil {
 		return nil, err
 	}
-	return merge(stored), nil
+	return append(merge(stored), s.PluginSets()...), nil
 }
 
 // Get is the set with id, and whether there is one.
@@ -157,7 +163,8 @@ func (s *Store) Get(ctx context.Context, id string) (Set, bool, error) {
 	return set, ok, nil
 }
 
-// Replace makes the list exactly sets, in their order, and returns it as List does. A set that is
+// Replace makes the owner's list exactly sets, in their order, and returns it as List does. The
+// plugins' sets among them are left out: they are not stored. A set that is
 // a template unchanged is not stored; a template the list leaves out is recorded as deleted.
 func (s *Store) Replace(ctx context.Context, sets []Set) ([]Set, error) {
 	sets, err := Normalize(sets)
@@ -206,8 +213,16 @@ func (s *Store) Replace(ctx context.Context, sets []Set) ([]Set, error) {
 			return err
 		}
 		for i, role := range set.Roles {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO roles (set_id, id, position, name, use_when, prompt, model_profile)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`, set.ID, role.ID, i, role.Name, role.UseWhen, role.Prompt, role.ModelProfile); err != nil {
+			tools := "[]"
+			if len(role.Tools) > 0 {
+				raw, err := json.Marshal(role.Tools)
+				if err != nil {
+					return err
+				}
+				tools = string(raw)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO roles (set_id, id, position, name, use_when, prompt, model_profile, tools)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, set.ID, role.ID, i, role.Name, role.UseWhen, role.Prompt, role.ModelProfile, tools); err != nil {
 				return err
 			}
 		}

@@ -171,6 +171,19 @@ func (rt *Runtime) BeginWithSource(log *slog.Logger, key, projectDir, runSource 
 	}
 }
 
+// Enabled are the installed plugins that are switched on, as they read now. The plugins are the
+// runtime's own: read them, do not change them.
+func (rt *Runtime) Enabled(log *slog.Logger) []*Plugin {
+	if rt == nil {
+		return nil
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	plugins, _ := rt.current(log)
+	return plugins
+}
+
 // Skills are the plugins' skills, for the prompt's skill list.
 func (r *Run) Skills() []Skill {
 	var out []Skill
@@ -341,6 +354,32 @@ var claudeToolNames = map[string]string{
 	"spawn":      "Task",
 }
 
+// Subagent names the subagent a tool call is made by, for the tool hooks: a run's hooks also run
+// around the calls of the subagents it starts.
+type Subagent struct {
+	// ID tells the subagent's run from every other (agent_id in the hook's input).
+	ID string
+	// Type is the role the subagent took, "" without one (agent_type).
+	Type string
+}
+
+type subagentKey struct{}
+
+// WithSubagent marks ctx as a subagent's: the tool hooks run under it say so in their input.
+func WithSubagent(ctx context.Context, sub Subagent) context.Context {
+	return context.WithValue(ctx, subagentKey{}, sub)
+}
+
+// addSubagent says in a tool hook's input which subagent makes the call, when one does.
+func addSubagent(ctx context.Context, input map[string]any) {
+	if sub, ok := ctx.Value(subagentKey{}).(Subagent); ok {
+		input["agent_id"] = sub.ID
+		if sub.Type != "" {
+			input["agent_type"] = sub.Type
+		}
+	}
+}
+
 // ToolInputMapper projects canonical tool parameters to hook-facing aliases and canonicalizes
 // PreToolUse updatedInput objects back to the tool's own parameter names.
 type ToolInputMapper struct {
@@ -462,7 +501,8 @@ func toolPayload(name, id string, params map[string]any, mappers ...func(map[str
 	return payload, match
 }
 
-// BeforeTool runs the PreToolUse hooks and returns any refusal text.
+// BeforeTool runs the PreToolUse hooks and returns any refusal text. Under a context WithSubagent
+// marked, the call is a subagent's.
 func (r *Run) BeforeTool(ctx context.Context, name, id string, params map[string]any) string {
 	return r.BeforeToolInput(ctx, name, id, params, ToolInputMapper{}).Refusal
 }
@@ -518,6 +558,7 @@ func (r *Run) AfterTool(ctx context.Context, name, id string, params map[string]
 // parameters projected through mapper.ToHookInput.
 func (r *Run) AfterToolInput(ctx context.Context, name, id string, params map[string]any, mapper ToolInputMapper, observation string, toolErr error) string {
 	payload, match := toolPayload(name, id, params, mapper.ToHookInput)
+	addSubagent(ctx, payload)
 	event := EventPostToolUse
 	if toolErr != nil {
 		event = EventPostToolUseFailure

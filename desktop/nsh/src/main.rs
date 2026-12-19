@@ -1,10 +1,11 @@
-//! The Mister Morph desktop app: the console in web/console-nsh, drawn by GPUI, talking to the
+//! The Mister Morph desktop app: the console in web/console-nsh, drawn by nsh's GTK backend on
+//! Linux and by GPUI on macOS and Windows (src/shell), talking to the
 //! bundled backend (`morph console serve`) that this process starts, owns and stops.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(not(target_os = "linux"))]
 mod attention;
 mod backend;
-mod canvas_window;
 mod config;
 mod desktop_log;
 mod files;
@@ -25,18 +26,9 @@ mod update_install;
 mod voice;
 mod window_state;
 
-use std::{
-    path::PathBuf,
-    process::ExitCode,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Instant,
-};
+use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Instant};
 
-use futures::StreamExt;
-use nsh_platform_gpui::{Bundle, set_ui_sets};
+use nsh_engine::Bundle;
 
 const BUNDLE: &str = include_str!(concat!(env!("OUT_DIR"), "/app/bundle.js"));
 const SOURCE_MAP: &str = include_str!(concat!(env!("OUT_DIR"), "/app/bundle.js.map"));
@@ -110,11 +102,11 @@ fn main() -> ExitCode {
     let backend_config = if explicit { config_path.clone() } else { None };
     let supervisor =
         backend::Supervisor::spawn(backend::BackendConfig::new(backend_config).with_env(launch.backend_env()), log.clone());
-    let (ui_tx, mut ui_rx) = futures::channel::mpsc::unbounded();
+    let (ui_tx, ui_rx) = futures::channel::mpsc::unbounded();
     let desktop =
         Arc::new(host::Desktop::new(log.clone(), started_at, config_path, auto_update, supervisor, launch.clone(), ui_tx));
     // The backend starts while the window opens; not at all while the saved proxy blocks the
-    // start (the window shows why, src/shell.rs), nor when the Console chose a remote server on its
+    // start (the window shows why, src/shell), nor when the Console chose a remote server on its
     // login page: the window then opens the Console on that server at once, and the local core
     // starts only when the user goes back to it (`morph.desktop.useLocal`).
     let remote = launch.blocked().is_none() && desktop.remote_server().is_some();
@@ -126,87 +118,13 @@ fn main() -> ExitCode {
         }
     }
     let assets = extract_assets(&log);
-    // nsh-extra: the Console's bundle imports its Speech (Cargo.toml).
-    set_ui_sets(vec![nsh_base::registry(), nsh_extra::registry()]);
-    nsh_platform_gpui::set_paste_gate(paste::goes_in_at_once);
-
-    let ok = Arc::new(AtomicBool::new(true));
-    let result = ok.clone();
     let stopper = desktop.clone();
-    gpui_platform::application().run(move |cx| {
-        let quitting = desktop.clone();
-        cx.on_app_quit(move |_| {
-            quitting.canvas.close_all();
-            quitting.voice.shutdown();
-            quitting.speaker.shutdown();
-            quitting.supervisor.stop();
-            async {}
-        })
-        .detach();
-        let handle = match shell::open(cx, desktop.clone(), bundle, assets) {
-            Ok(handle) => handle,
-            Err(err) => {
-                desktop.log.line(&format!("cannot open a window: {err}"));
-                ok.store(false, Ordering::SeqCst);
-                cx.quit();
-                return;
-            }
-        };
-        let desktop = desktop.clone();
-        cx.spawn(async move |cx| {
-            // On a remote server no local core reports ready: the update check starts now, with the
-            // launch's settings (a `--config` file's, or the defaults).
-            let mut checked = remote;
-            if remote {
-                update::start_auto_check(desktop.auto_update(), desktop.log.clone());
-            }
-            while let Some(command) = ui_rx.next().await {
-                if let host::Ui::BackendReady(addr) = &command {
-                    if !checked {
-                        checked = true;
-                        if explicit || desktop.has_local_auto_update() {
-                            update::start_auto_check(desktop.auto_update(), desktop.log.clone());
-                        } else {
-                            // The config is in agent.db: read auto_update from the backend, logged
-                            // in as the Console is. With a Console password and no valid login yet,
-                            // the read waits for the user to log in.
-                            let addr = addr.clone();
-                            let desktop = desktop.clone();
-                            std::thread::spawn(move || {
-                                let log = desktop.log.clone();
-                                let read = config::read_backend_auto_update(
-                                    desktop.console_token(),
-                                    |token| config::fetch_backend_auto_update(&addr, backend::DEFAULT_BASE_PATH, token),
-                                    |refused| {
-                                        log.line("desktop_update auto_update_settings_waiting_for_console_login");
-                                        desktop.wait_console_token(refused, None)
-                                    },
-                                );
-                                match read {
-                                    Ok(cfg) => desktop.seed_auto_update(cfg),
-                                    Err(err) => {
-                                        log.line(&format!("desktop_update auto_update_settings_unavailable error={err:?}"));
-                                    }
-                                };
-                                update::start_auto_check(desktop.auto_update(), log);
-                            });
-                        }
-                    }
-                }
-                if handle.update(cx, |shell, window, cx| shell.command(command, window, cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.activate(true);
-    });
-    // Quitting stopped them already; this covers a run that ended another way.
-    stopper.canvas.close_all();
+    let ok = shell::run(desktop, bundle, assets, ui_rx, shell::UpdateCheck::new(remote, explicit));
+    // Quitting on GPUI stopped them already; this covers GTK, and a run that ended another way.
     stopper.voice.shutdown();
     stopper.speaker.shutdown();
     stopper.supervisor.stop();
-    if result.load(Ordering::SeqCst) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
 /// `--check-update`: checks once, prints the result as JSON and exits.

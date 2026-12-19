@@ -134,8 +134,13 @@ A role is not a kind of agent. It is an attribute a helper of any kind can carry
 | `use_when` | The agent | One line on what work suits this role. The agent chooses by it |
 | `prompt` | The helper | Instructions added to the helper's own, for as long as it works |
 | `model_profile` | The runtime | Optional. One of `llm.profiles` that can do text |
+| `tools` | The runtime | Optional. The only tools a helper with the role may use, by name (`read_file`, `bash`, ...). Empty limits nothing |
 
-A role carries no tool list and no choice of coder. Those stay with the call that starts the helper.
+A role carries no choice of coder, and adds no tool: the call that starts the helper lists its tools, and a role's `tools` can only take from that list.
+
+- A `spawn` call that asks for a tool outside the role's `tools` is refused and told the list (`spawn` itself is a tool like any other here). The agent sees each role's list beside its "use when" line.
+- A role with `tools` cannot be given to a `coder`: a coding CLI's tools are its own and cannot be limited, so such roles are not offered to `coder`, and a call that names one fails. Start that helper with `spawn`.
+- An avatar (a topic's own agent, a Solo work thread included) is not limited by its role's `tools`: it has the tools its topic has.
 
 A name is only a name. "Orchestrator" is a role like any other if the owner adds it; the runtime gives no name a special meaning.
 
@@ -147,6 +152,7 @@ A **role set** is a named list of roles. It can hold roles for different sorts o
 
 - **Templates** ship with the runtime, embedded in the binary: Engineering Team (Lead, Architect, Builder, Runner, Ops, Reviewer), Research Team and Writing Team. They are in English, and name no model profile, because profiles are the owner's own.
 - **The owner's sets** are made from nothing, or by changing a template. A changed template is saved as the owner's own set under the same name and id; a later runtime's templates never overwrite it. A deleted template stays deleted.
+- **A plugin's set** is made of the agent files of an installed plugin, with the id `plugin:<plugin name>` ([Roles from agent files](plugins.md#roles-from-agent-files)). It is read from the plugin, listed after the others while the plugin is enabled, and cannot be edited or deleted here.
 
 The owner's sets are kept in the agent database (`agent.db`, tables `role_sets` and `roles`). They are listed and edited on the Console's Persona page, in the "Names and roles" panel ([Console](console.md)).
 
@@ -177,7 +183,7 @@ Once a kind is on a role set, whoever starts a helper of that kind must give it 
 - More work for an existing thread (`work_thread` with `topic_id`) takes no role and keeps its assigned `model_profile`: the thread keeps who it is and what model profile it runs on.
 - A task takes the sub-agents' role set as it is when the task starts, and keeps it to its end.
 
-A role's `prompt` is written by the owner, so the helper reads it as instructions ([Trust](#trust)). It adds to the helper's instructions and never to its tools.
+A role's `prompt` is written by the owner, or by the author of a plugin the owner installed and whose set the owner picked, so the helper reads it as instructions ([Trust](#trust)). It adds to the helper's instructions and never to its tools.
 
 ### What is recorded
 
@@ -185,7 +191,7 @@ A helper's record keeps its role where it keeps a name set and a name: the role 
 
 Editing or deleting a set changes nothing a past helper shows: the name is in the record. An avatar reads its role's prompt and model profile from the set as it is now, so an edit reaches the topics already on that role; when the set or the role is gone, the avatar keeps its name and nothing more.
 
-A task paused for approval keeps its role set, with each role's `prompt` and `model_profile`, in its resume state, so it resumes as it started.
+A task paused for approval keeps its role set, with each role's `prompt`, `model_profile` and `tools`, in its resume state, so it resumes as it started.
 
 ## Context
 

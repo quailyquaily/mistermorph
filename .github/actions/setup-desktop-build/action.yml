@@ -1,6 +1,7 @@
 name: Set up the desktop app build
 description: >
-  What desktop/nsh/build.sh needs besides Go: the GPUI development packages on Linux, Node (for
+  What desktop/nsh/build.sh needs besides Go: GTK 4's development package on Linux (the shell there
+  is a GTK app; on macOS and Windows it is a GPUI app and needs none), Node (for
   web/console-nsh/scripts/generate.mjs), the nsh CLI at the version the shell's crates pin, and a
   Rust cache. The Rust toolchain itself comes from desktop/nsh/rust-toolchain.toml (rustup
   installs it on the first cargo call).
@@ -8,27 +9,32 @@ description: >
 inputs:
   nsh-version:
     description: The nsh release to install (the nsh-* crates in desktop/nsh/Cargo.toml use the same)
-    default: v0.8.0
+    default: v0.10.1
   components:
     description: >
       The nsh runtimes to add beside the CLI (nsh 0.5 ships them apart): "web" for the web console,
       "web android" for the Android app. A command that needs one would add it too; adding them
       here makes a failed download its own step.
     default: web
-  gpui:
-    description: '"true" for the desktop shell (GPUI packages, Rust cache); "false" for the console alone (the Android app)'
+  desktop:
+    description: '"true" for the desktop shell (its Linux packages, the Rust cache); "false" for the console alone (the web console, the phone apps)'
     default: "true"
 
 runs:
   using: composite
   steps:
     - name: Install Linux desktop build deps
-      if: runner.os == 'Linux' && inputs.gpui == 'true'
+      if: runner.os == 'Linux' && inputs.desktop == 'true'
       shell: bash
+      # nsh's GTK backend needs GTK 4.14 or later (Ubuntu 24.04 has 4.14). Web views are WebKitGTK
+      # 6.0, opened at run time: nothing of it is needed to build.
       run: |
         sudo apt-get update
-        sudo apt-get install -y libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev \
-          libxkbcommon-dev libxkbcommon-x11-dev libzstd-dev
+        sudo apt-get install -y libgtk-4-dev libzstd-dev
+        pkg-config --atleast-version=4.14 gtk4 || {
+          echo "GTK $(pkg-config --modversion gtk4) is older than 4.14, which desktop/nsh needs" >&2
+          exit 1
+        }
 
     - name: Setup Node.js
       uses: actions/setup-node@v6
@@ -69,7 +75,7 @@ runs:
       run: nsh component add ${COMPONENTS}
 
     - name: Cache the shell's Rust build
-      if: inputs.gpui == 'true'
+      if: inputs.desktop == 'true'
       uses: Swatinem/rust-cache@v2
       with:
         workspaces: desktop/nsh -> target

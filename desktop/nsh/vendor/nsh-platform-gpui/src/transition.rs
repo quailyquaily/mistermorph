@@ -178,10 +178,17 @@ pub(crate) fn frame_changed(
     animate(surface, view, |live| live.move_frame(old, to, t));
 }
 
+/// Properties GPUI currently animates per frame. Foreground `filter: blur()`
+/// is excluded so GPUI neither leaves baked `<Image>` filters behind nor runs
+/// invisible per-frame filter ticks on non-image views.
+const SUPPORTED_PROPS: nsh_core::TransitionProps =
+    nsh_core::TransitionProps(nsh_core::TransitionProps::ALL & !nsh_core::TransitionProps::FILTER);
+
 /// `view`'s style changed from `old` (the new one is in its state).
 pub(crate) fn style_changed(surface: &Rc<Surface>, view: &NshView, old: &ViewStyle) {
     let reduce = reduce_motion(surface);
-    let restyle = transition::restyle(old, &mut view.state_mut().style, reduce);
+    let restyle =
+        transition::restyle_supported(old, &mut view.state_mut().style, reduce, SUPPORTED_PROPS);
     let Some(restyle) = restyle else {
         if let Some(live) = view.state_mut().live.as_deref_mut() {
             live.stop_style();

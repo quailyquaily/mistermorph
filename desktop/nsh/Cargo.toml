@@ -1,6 +1,6 @@
 [package]
 name = "mistermorph-desktop"
-description = "The Mister Morph desktop app: the nsh console in web/console-nsh, drawn by GPUI, with the backend it runs."
+description = "The Mister Morph desktop app: the nsh console in web/console-nsh, drawn by GTK on Linux and GPUI on macOS and Windows, with the backend it runs."
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -18,7 +18,6 @@ path = "src/main.rs"
 pro = []
 
 [dependencies]
-anyhow = "1"
 base64 = "0.22"
 dirs = "5"
 # The signature of a release's update manifest (src/update.rs); already in the lock via nsh.
@@ -31,37 +30,14 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 log = "0.4"
 mime_guess = "2"
 notify-rust = "4"
-nsh-base = "=0.8.0"
-# GPUI 0.8.0 enables WebSockets in nsh-core only. Solo's JavaScript WebSocket also
+nsh-base = "=0.10.1"
+# The platform crates enable WebSockets in nsh-core only. Solo's JavaScript WebSocket also
 # needs the engine feature, which turns on the native transport in nsh-js.
-nsh-engine = { version = "=0.8.0", default-features = false, features = ["websocket"] }
+nsh-engine = { version = "=0.10.1", default-features = false, features = ["websocket"] }
 # The Console imports Speech from the nsh-extra nshm (nsh 0.7 moved it out of nsh): its bundle
 # (`nsh build`, build.rs) imports the module, so the app registers it (main.rs). The Console only
 # records with this app's own recorder (src/voice.rs); the module is here for the import.
-nsh-extra = { version = "=0.8.0", features = ["speech"] }
-# Since 0.6.0 the runtime's parts are features, on by default; 0.5.0 built them in. Without `net`
-# the Console's fetch fails ("this host has no network stack") and the app never logs in. Shared
-# dependencies leave out `webview` (enabled below for macOS/Windows; Linux uses the standalone
-# `morph-webview` companion so `MrMorph` stays free of GTK/WebKit load-time dependencies) and
-# `updater` (src/update.rs is the app's own).
-nsh-platform-gpui = { version = "=0.8.0", default-features = false, features = [
-    "js",
-    "net",
-    "websocket",
-    "svg",
-    "shader",
-    "crypto",
-    "zlib",
-    "editor",
-    "emoji-picker",
-    "highlight",
-    "math",
-    "plot",
-    "rich-editor",
-    "term",
-] }
-# The gpui-fast crates stay at 0.1.19 in Cargo.lock, as nsh 0.8.0 locks them (README.md, Patches).
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.19", default-features = false, features = ["font-kit", "wayland", "x11"] }
+nsh-extra = { version = "=0.10.1", features = ["speech"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -80,17 +56,22 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # tests/nsh_features.rs reads the manifests; already in the lock via GPUI.
 toml = "0.8"
 # Run the desktop engine against a loopback WebSocket without starting the live app.
-nsh-core = { version = "=0.8.0", default-features = false }
+nsh-core = { version = "=0.10.1", default-features = false }
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Embedded WKWebView (macOS) / WebView2 (Windows) via wry. Linux omits `webview` here and uses
-# `desktop/morph-webview` instead so MrMorph keeps its native Wayland window with no GTK/WebKit
-# load-time dependencies.
-[target.'cfg(any(target_os = "macos", windows))'.dependencies]
-nsh-platform-gpui = { version = "=0.8.0", default-features = false, features = [
+# The window (src/shell), on nsh's desktop backend of each system. Since 0.6.0 the runtime's parts
+# are features, on by default; 0.5.0 built them in. Without `net` the Console's fetch fails ("this
+# host has no network stack") and the app never logs in. `updater` is left out (src/update.rs is
+# the app's own). `webview`: a plugin's canvas is a web view inside the window.
+#
+# macOS and Windows: GPUI (nsh-platform-gpui, patched, see [patch.crates-io] below), with WKWebView
+# and WebView2 through wry.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+anyhow = "1"
+nsh-platform-gpui = { version = "=0.10.1", default-features = false, features = [
     "js",
     "net",
     "websocket",
@@ -107,6 +88,8 @@ nsh-platform-gpui = { version = "=0.8.0", default-features = false, features = [
     "term",
     "webview",
 ] }
+# The gpui-fast crates are at 0.1.23 in Cargo.lock, as nsh 0.10.1 locks them (README.md, Patches).
+gpui_platform = { package = "gpui-fast-platform", version = "0.1.23", default-features = false, features = ["font-kit"] }
 
 # The network proxy's password (src/proxy_secret.rs) is kept in the system's credential store:
 # the macOS Keychain, the Windows Credential Manager, the Secret Service on Linux.
@@ -129,8 +112,31 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# zbus is in the lock already (notify-rust); the Rust crypto keeps OpenSSL out of the build.
+# Linux: GTK 4 (nsh-platform-linux; GTK 4.14 or later, `libgtk-4-dev` to build). A native Wayland
+# window under Wayland, an X11 one under X11. Web views are WebKitGTK 6.0, which nsh opens with
+# `dlopen` when the first page is shown: nothing of it is needed to build, and the app starts
+# without it (the canvas then says what to install). `webp`: GTK reads a WebP only where the
+# system has a loader for it.
 [target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "=0.10.1", default-features = false, features = [
+    "js",
+    "net",
+    "websocket",
+    "svg",
+    "shader",
+    "crypto",
+    "zlib",
+    "editor",
+    "emoji-picker",
+    "highlight",
+    "math",
+    "plot",
+    "rich-editor",
+    "term",
+    "webview",
+    "webp",
+] }
+# zbus is in the lock already (notify-rust); the Rust crypto keeps OpenSSL out of the build.
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
 
 # build.rs: the executable's icon on Windows (Explorer, shortcuts, the zip's file).
@@ -141,7 +147,8 @@ winresource = "0.1"
 lto = "thin"
 strip = true
 
-# nsh-platform-gpui 0.8.0 with patches/nsh-wayland-touchpad.patch: GPUI's Wayland client
+# macOS and Windows only (Linux is on nsh-platform-linux).
+# nsh-platform-gpui 0.10.1 with patches/nsh-wayland-touchpad.patch: GPUI's Wayland client
 # multiplies touchpad scroll amounts by 3 and reports finger lifts as empty moves, so scrolling
 # ran ahead of other apps and never glided; patches/nsh-gpui-masks.patch (masks);
 # patches/nsh-scroll-speed.patch (wheel and touchpad scroll twice the system's amount);

@@ -1241,6 +1241,11 @@ func (e *Engine) executeFoundToolWithMeta(ctx context.Context, st *engineLoopSta
 	if len(e.toolEnv) > 0 {
 		toolCtx = shellenv.WithExtraEnv(toolCtx, e.toolEnv)
 	}
+	// A subagent's tool calls also go through the hooks of the run that started it, ahead of any
+	// of its own, so a rule a hook sets holds for the work the run hands on.
+	if toolHooks := e.effectiveToolHooks(ctx); len(toolHooks) > 0 {
+		toolCtx = withInheritedToolHooks(toolCtx, toolHooks)
+	}
 
 	observation, toolErr := tool.Execute(toolCtx, cloneToolParams(tc.Params))
 	if toolErr != nil {

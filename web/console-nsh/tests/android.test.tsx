@@ -193,7 +193,9 @@ test("Settings Back keeps the editor and draft on cancel, and leaves only after 
   expect(app.shows("id:settings-back")).toBe(true);
   expect(app.shows("id:settings-index")).toBe(false);
   expect(app.shows("id:settings-save-bar")).toBe(true);
-  // The changed value survived cancellation: toggling it back clears the draft.
+  // The changed value survived cancellation: toggling it back clears the draft. The save bar
+  // floats over the foot of the list, where the switch is until the list is scrolled.
+  await app.scroll("id:settings-panel", 200);
   await app.press("id:settings-tool-web_search-switch");
   await app.waitFor("id:settings-save-bar", { state: "gone" });
   await app.press("id:settings-tool-web_search-switch");

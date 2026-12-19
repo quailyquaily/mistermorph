@@ -20,8 +20,9 @@ You do not need to run `morph console serve`.
 
 ## Current Shape
 
-The desktop code lives in `desktop/nsh`: a Rust [GPUI](https://www.gpui.rs) shell that draws the
-nsh Console (`web/console-nsh`) natively, without a WebView.
+The desktop code lives in `desktop/nsh`: a Rust shell that draws the nsh Console
+(`web/console-nsh`) natively, on GTK 4 on Linux and on [GPUI](https://www.gpui.rs) on macOS and
+Windows. The Console is not a web page; a plugin's canvas is a web view inside the window.
 
 - the shell owns the native window and runs the Console's TSX app with nsh
 - a child process runs the bundled backend with `console serve`
@@ -34,11 +35,11 @@ functions (files, notifications, update checks). `desktop/nsh/README.md` has the
 
 ```text
 +--------------------------------------------------------------+
-| Desktop App Process (MrMorph, GPUI)                          |
+| Desktop App Process (MrMorph: GTK on Linux, GPUI elsewhere)  |
 |                                                              |
 |  +----------------------+        +------------------------+  |
 |  | Console (nsh, TSX)   | -----> | Backend manager        |  |
-|  | drawn by GPUI        |  HTTP  | start/stop/health      |  |
+|  | drawn natively       |  HTTP  | start/stop/health      |  |
 |  +----------------------+        +------------------------+  |
 |             |                              |                 |
 |             | morph.* host calls           |                 |
@@ -156,11 +157,12 @@ With `auto_update.enabled`, desktop startup checks the latest update manifest of
 ## Local Build and Run
 
 The build needs Rust (rustup installs the toolchain in `desktop/nsh/rust-toolchain.toml`),
-[nsh 0.4.0](https://nsh.dev/docs/installation), Node and Go. On Ubuntu or Debian, GPUI also
-needs these development packages, and a Vulkan driver at run time:
+[nsh 0.10.1](https://nsh.dev/docs/installation), Node and Go. On Linux the shell is a GTK 4 app
+(GTK 4.14 or later: Ubuntu 24.04 or later, Debian 13 or later) and needs its development package;
+at run time it needs WebKitGTK 6.0 (`libwebkitgtk-6.0-4`) for plugin canvases:
 
 ```bash
-sudo apt-get install -y libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libzstd-dev
+sudo apt-get install -y libgtk-4-dev libzstd-dev
 ```
 
 Build the app and its backend into `./bin`:
@@ -190,7 +192,7 @@ That backend is built with `CGO_ENABLED=0` on purpose. Keep it that way unless y
 
 The packaging scripts are in `desktop/nsh/packaging/` (DMG, AppImage, deb). CI installs the
 desktop build's tools through `.github/actions/setup-desktop-build` (the nsh release the shell's
-crates pin, v0.4.0); `build_app.yaml` builds and packages the app for Linux, macOS and Windows
+crates pin, v0.10.1); `build_app.yaml` builds and packages the app for Linux, macOS and Windows
 when run by hand (Actions, "Build Desktop App") or for a pushed tag that is not a release tag.
 
 The macOS tag release job requires Apple signing secrets in GitHub Actions. It imports the Developer ID Application certificate into a temporary keychain, signs the app bundle, signs the DMG, submits the DMG through `notarytool`, staples the ticket to the DMG and app bundle, then uploads the release assets.
@@ -228,7 +230,7 @@ web/console-nsh/scripts/build-android.sh --abi x86_64 --run       # for an emula
 NSH_KEYSTORE_PASSWORD=… web/console-nsh/scripts/build-android.sh --keystore release.keystore --key-alias morph
 ```
 
-It needs nsh 0.8.0 (`nsh` on `PATH`; the build adds its Android runtime component when missing and
+It needs nsh 0.10.1 (`nsh` on `PATH`; the build adds its Android runtime component when missing and
 fetches that release's `nsh.aar`), Node, a JDK (`javac`; `JAVA_HOME` is honoured) and the Android
 SDK (`ANDROID_HOME`, with `platforms;android-35`, `platforms;android-36` and build tools); no NDK and no Gradle. The native
 part's tests run on the JDK alone: `web/console-nsh/scripts/android-host.sh test`. Tagged releases publish `MrMorph-android.apk` when the repository has the
@@ -245,7 +247,7 @@ view leaves a drag to the scroll view inside that took it, so the copy is gone (
 [the upgrade's](feat/feat_20261202_nsh_0_8_upgrade.md)). One class of nsh's is still replaced from
 the app's own Java: the field (`InputBox`), which reads a pasted image within the Console's limits
 ([composer image paste](feat/feat_20261128_composer_image_paste.md)); the build checks that it is
-nsh 0.8.0 it patches.
+nsh 0.10.1 it patches.
 
 Task notifications work as in the web console, with the same option: Settings → System → Topic task
 notifications. When a task in one of the person's topics finishes or fails while the app is not in the

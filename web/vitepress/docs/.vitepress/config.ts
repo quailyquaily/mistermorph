@@ -1,12 +1,13 @@
 import { defineConfig } from 'vitepress'
 import llmstxt, { copyOrDownloadAsMarkdownButtons } from 'vitepress-plugin-llms'
-import { createLocalesConfig } from './i18n'
+import { createThemeConfig } from './sidebar'
 
 const editLinkPattern = 'https://github.com/quailyquaily/mistermorph/edit/master/web/vitepress/docs/:path'
 
 export default defineConfig({
   title: 'Mister Morph',
-  description: 'Multilingual docs for usage, runtime, operations, and core embedding.',
+  lang: 'en-US',
+  description: 'Docs for usage, runtime, operations, and core embedding.',
   cleanUrls: true,
   lastUpdated: true,
   appearance: false,
@@ -26,6 +27,7 @@ export default defineConfig({
     }
   },
   themeConfig: {
+    ...createThemeConfig(editLinkPattern),
     logo: {
       src: '/mister-morph-logo.svg',
       alt: 'Mister Morph'
@@ -41,14 +43,13 @@ export default defineConfig({
       copyright: '© 2026 ARCH inc.'
     }
   },
-  locales: createLocalesConfig(editLinkPattern),
   vite: {
     plugins: [
       llmstxt({
         excludeUnnecessaryFiles: false,
         customTemplateVariables: {
           title: 'Mister Morph Docs',
-          description: 'Structured multilingual docs for usage and developer embedding.'
+          description: 'Structured docs for usage and developer embedding.'
         }
       })
     ]

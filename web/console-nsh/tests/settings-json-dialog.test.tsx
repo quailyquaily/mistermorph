@@ -165,7 +165,8 @@ test("a read-only setting cannot be opened, and a dialog cannot apply once its p
 
   await edit(app, OPENAI);
   await write(app, OPENAI, '{"quality":"low"}');
-  await app.press("id:busy");
+  // By its key: the dialog's scrim covers the fixture's button.
+  await app.keyboard.press("mod+shift+b");
   await app.waitUntil(() => !app.enabled(`id:${OPENAI}-dialog-save`));
   await app.press(`id:${OPENAI}-dialog-save`).catch(() => undefined);
   await app.wait(200);

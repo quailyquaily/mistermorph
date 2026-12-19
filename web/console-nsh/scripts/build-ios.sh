@@ -2,7 +2,7 @@
 # Builds the iPhone app: the console as an iOS app signed for the App Store (Morph.ipa), a client of
 # a `morph console serve` elsewhere like the Android app (scripts/build-android.sh). Needs macOS with
 # Xcode 26 or later (App Store Connect takes only the iOS 26 SDK; the app's runner is built here
-# against the selected Xcode's SDK), nsh 0.8.0 with its iOS runtime (`nsh component add ios`, added
+# against the selected Xcode's SDK), nsh 0.10.1 with its iOS runtime (`nsh component add ios`, added
 # here when missing; it is not published for Linux), Rust (rustup; the iOS target is added here
 # when missing: the app's runner links the nshm nsh-extra, the speech recognizer, which has Rust),
 # Node, an Apple Distribution identity in the keychain and an App Store provisioning profile for
@@ -69,6 +69,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 node "$app/scripts/generate.mjs"
+"$app/scripts/nsh-types.sh"
 (cd "$app" && nsh package App.tsx --target ios --name "$name" --icon "$icon" \
   --sign "$sign" --profile "$profile" --out "$work/out" ${args[@]+"${args[@]}"})
 

@@ -3,8 +3,9 @@
 // A plugin is a folder: an optional .claude-plugin/plugin.json, skills (skills/<name>/SKILL.md)
 // and command hooks (hooks/hooks.json). The Store keeps installed plugins under
 // <file_state_dir>/plugins; the Runtime gives a run their skills, the context their SessionStart
-// and UserPromptSubmit hooks add, and their tool and stop hooks. Commands, agents, MCP servers
-// and monitors of a plugin are not read.
+// and UserPromptSubmit hooks add, and their tool and stop hooks. Its agents (agents/<name>.md)
+// are a role set the owner can put the helpers on, and the jobs a native manifest lists are
+// offered, never added by themselves. Commands, MCP servers and monitors of a plugin are not read.
 package plugins
 
 import (
@@ -104,8 +105,17 @@ type Plugin struct {
 	CanvasProblem string
 	// Config are the user-configurable settings a native manifest declares (config.go);
 	// ConfigProblem says why a malformed `config` block was skipped.
-	Config          []ConfigField
-	ConfigProblem   string
+	Config        []ConfigField
+	ConfigProblem string
+	// Agents are the plugin's agent files (agents.go), offered as the role set RoleSetID(Name).
+	// AgentProblems names the files left out and why; AgentNotes what was read with a caveat.
+	Agents        []Agent
+	AgentProblems []string
+	AgentNotes    []string
+	// Jobs are the scheduled jobs a native manifest offers (jobs.go); JobsProblem says why a
+	// malformed `jobs` block was skipped.
+	Jobs            []JobOffer
+	JobsProblem     string
 	configHookEnv   map[string]string
 	configSharedEnv map[string]string
 
@@ -138,6 +148,7 @@ func baseSources(root string) []string {
 		filepath.Join(root, "hooks", "hooks.json"),
 		filepath.Join(root, "skills"),
 		filepath.Join(root, "SKILL.md"),
+		filepath.Join(root, "agents"),
 	}
 }
 
@@ -147,6 +158,10 @@ type manifest struct {
 	Description string          `json:"description"`
 	Skills      json.RawMessage `json:"skills"`
 	Hooks       json.RawMessage `json:"hooks"`
+	// Agents is a path or a list of paths: agent files, or folders of them, besides agents/.
+	Agents json.RawMessage `json:"agents"`
+	// Jobs is read from a native manifest only.
+	Jobs json.RawMessage `json:"jobs"`
 	// Capabilities is read from a native manifest only.
 	Capabilities json.RawMessage `json:"capabilities"`
 	// Env is read from a native manifest only.
@@ -186,7 +201,7 @@ func readManifest(root string) (manifest, error) {
 		}
 		m.file, m.native = rel, rel == NativeManifest
 		if !m.native {
-			m.Capabilities, m.Env, m.Canvas, m.Config, m.Files = nil, nil, nil, nil, nil
+			m.Capabilities, m.Env, m.Canvas, m.Config, m.Files, m.Jobs = nil, nil, nil, nil, nil, nil
 		}
 		return m, nil
 	}
@@ -438,6 +453,35 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 			p.Config = cfg
 		}
 	}
+	// A media source that names a setting needs that setting, as text: a page with a source that
+	// can never resolve is a mistake in the manifest, said here and not found out while it plays.
+	if p.Canvas != nil {
+		for _, media := range p.Canvas.Media {
+			if media.Config == "" {
+				continue
+			}
+			found := false
+			for _, field := range p.Config {
+				if field.Key == media.Config && field.Type == ConfigTypeString {
+					found = true
+				}
+			}
+			if !found {
+				p.CanvasProblem = fmt.Sprintf("canvas.media names the setting %q, which is not a `string` field of this plugin's config", media.Config)
+				p.Canvas = nil
+				break
+			}
+		}
+	}
+	if m.native && len(m.Jobs) > 0 && string(m.Jobs) != "null" {
+		if jobs, sources, err := parseManifestJobs(root, m.file, m.Jobs); err != nil {
+			p.JobsProblem = err.Error()
+		} else {
+			p.Jobs = jobs
+			p.sources = append(p.sources, sources...)
+		}
+	}
+	p.readAgents(m)
 
 	skillDirs := opts.SkillDirs
 	if len(skillDirs) == 0 {
@@ -522,7 +566,6 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 	for rel, what := range map[string]string{
 		"monitors/monitors.json": "monitors",
 		"commands":               "commands",
-		"agents":                 "agents",
 		".mcp.json":              "MCP servers",
 	} {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {

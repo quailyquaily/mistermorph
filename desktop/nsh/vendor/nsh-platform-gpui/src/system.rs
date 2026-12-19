@@ -816,6 +816,7 @@ mod os {
     use super::{Settings, rtl_language, text_scale};
 
     const LOCALE_STIMEFORMAT: u32 = 0x1003;
+    const LOCALE_SSHORTDATE: u32 = 0x001F;
     const LOCALE_IFIRSTDAYOFWEEK: u32 = 0x100C;
     const LOCALE_IMEASURE: u32 = 0x000D;
 
@@ -908,13 +909,19 @@ mod os {
 
     /// The user's regional preferences (`localeSettings()`'s `hourCycle`
     /// and the like): the regional format's (`name`'s, with the user's changes to it) time
-    /// format, first day of the week and measurement system, over the
+    /// format, short date format, first day of the week and measurement system, over the
     /// region's; Windows has no temperature unit setting.
     fn regional_preferences(name: Option<&str>) -> LocaleSettings {
         let mut preferences = LocaleSettings::parse(name.unwrap_or_default());
         if let Some(cycle) = locale_info(LOCALE_STIMEFORMAT).and_then(|f| HourCycle::of_pattern(&f))
         {
             preferences.hour_cycle = cycle;
+        }
+        // A Windows date picture (`M/d/yyyy`), read as an ICU pattern.
+        if let Some(pattern) =
+            locale_info(LOCALE_SSHORTDATE).and_then(|p| nsh_engine::DatePattern::from_windows(&p))
+        {
+            preferences.short_date_pattern = pattern;
         }
         // 0 for Monday to 6 for Sunday.
         let first = locale_info(LOCALE_IFIRSTDAYOFWEEK).and_then(|d| d.trim().parse::<u8>().ok());
@@ -1166,6 +1173,15 @@ mod os {
             options: usize,
             locale: CFTypeRef,
         ) -> CFTypeRef;
+        fn CFDateFormatterCreate(
+            alloc: CFTypeRef,
+            locale: CFTypeRef,
+            date_style: isize,
+            time_style: isize,
+        ) -> CFTypeRef;
+        fn CFDateFormatterGetFormat(formatter: CFTypeRef) -> CFTypeRef;
+        fn CFDictionaryGetTypeID() -> usize;
+        fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
         fn CFCalendarCopyCurrent() -> CFTypeRef;
         fn CFCalendarGetFirstWeekday(calendar: CFTypeRef) -> isize;
         fn CFLocaleGetValue(locale: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
@@ -1216,7 +1232,9 @@ mod os {
     /// The user's regional preferences (`localeSettings()`'s `hourCycle`
     /// and the like), as the
     /// macOS backend reads them: the hours of the time format for the `j`
-    /// template (which 24-hour time changes), the calendar's first weekday,
+    /// template (which 24-hour time changes), the short date format (the
+    /// user's `AppleICUDateFormatStrings` `1`, else the locale's short date
+    /// style), the calendar's first weekday,
     /// the locale's measurement system and the `AppleTemperatureUnit`
     /// preference, over the region's.
     fn regional_preferences() -> LocaleSettings {
@@ -1242,6 +1260,9 @@ mod os {
                 }
                 release(format);
                 CFRelease(template);
+            }
+            if let Some(pattern) = short_date_pattern(locale) {
+                preferences.short_date_pattern = pattern;
             }
             let calendar = CFCalendarCopyCurrent();
             if !calendar.is_null() {
@@ -1280,6 +1301,47 @@ mod os {
             }
             CFRelease(locale);
             preferences
+        }
+    }
+
+    /// The user's short date format: the one set in System Settings
+    /// (`AppleICUDateFormatStrings`' `1`), else `locale`'s short date style.
+    ///
+    /// # Safety
+    ///
+    /// `locale` is a live `CFLocale`.
+    unsafe fn short_date_pattern(locale: CFTypeRef) -> Option<nsh_engine::DatePattern> {
+        // SAFETY: what is copied or created is released after its text is
+        // read; what is got belongs to its owner, released after.
+        unsafe {
+            let key = CFStringCreateWithCString(
+                std::ptr::null(),
+                c"AppleICUDateFormatStrings".as_ptr(),
+                UTF8,
+            );
+            let one = CFStringCreateWithCString(std::ptr::null(), c"1".as_ptr(), UTF8);
+            let mut own = None;
+            if !key.is_null() && !one.is_null() {
+                let formats = CFPreferencesCopyAppValue(key, kCFPreferencesCurrentApplication);
+                if !formats.is_null() && CFGetTypeID(formats) == CFDictionaryGetTypeID() {
+                    own = string(CFDictionaryGetValue(formats, one))
+                        .and_then(|f| nsh_engine::DatePattern::parse(&f));
+                }
+                release(formats);
+            }
+            release(one);
+            release(key);
+            own.or_else(|| {
+                // kCFDateFormatterShortStyle, kCFDateFormatterNoStyle.
+                let formatter = CFDateFormatterCreate(std::ptr::null(), locale, 1, 0);
+                if formatter.is_null() {
+                    return None;
+                }
+                let pattern = string(CFDateFormatterGetFormat(formatter))
+                    .and_then(|f| nsh_engine::DatePattern::parse(&f));
+                CFRelease(formatter);
+                pattern
+            })
         }
     }
 
@@ -1533,6 +1595,12 @@ pub(crate) fn command(surface: &Rc<Surface>, _id: NodeId, command: &Command) {
         // The app's address: this platform keeps none.
         | Command::SetAppUrl(_)
         | Command::PushAppUrl(_) => {}
+        // The app's design tokens, for the platform's own controls: the
+        // dialogs drawn here keep the Windows backend's colors and the
+        // system's accent (`Palette`), the menus and title row their own
+        // (`chrome::Theme`), and the app's views already have the tokens
+        // resolved.
+        Command::Tokens(_) => {}
         other => nsh_core::platform::warn_unsupported("gpui", &other),
     }
 }
@@ -1595,17 +1663,18 @@ fn pick_images(surface: &Rc<Surface>, id: u32, request: nsh_core::picker::PickRe
     });
 }
 
-/// `Picker.pickFiles`: GPUI's open dialog. It filters nothing, so the files
-/// whose extension the request does not take are left out; they are read on
-/// a thread of their own.
+/// `Picker.pickFiles` and `Picker.pickFolder`: GPUI's open dialog. It
+/// filters nothing, so the files whose extension the request does not take
+/// are left out; they are read on a thread of their own, a folder's with
+/// its subfolders'.
 fn pick_files(surface: &Rc<Surface>, id: u32, request: nsh_core::picker::FilePickRequest) {
     let mut control = None;
     surface.control(|c| control = Some(c.clone()));
     let Some(control) = control else { return };
     crate::rt::on_app(move |cx| {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
+            files: !request.folder,
+            directories: request.folder,
             multiple: request.multiple(),
             prompt: None,
         });
@@ -1617,7 +1686,7 @@ fn pick_files(surface: &Rc<Surface>, id: u32, request: nsh_core::picker::FilePic
                 .flatten()
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|p| nsh_core::file_dialog::passes(&request.filters, p))
+                .filter(|p| request.folder || nsh_core::file_dialog::passes(&request.filters, p))
                 .collect();
             std::thread::spawn(move || {
                 let files = nsh_core::picker::read_picked_files(&paths, &request);
@@ -2842,7 +2911,7 @@ fn show_dialog(surface: &Rc<Surface>, dialog: &AlertDialogRequest) {
     let buttons = &dialog.buttons[..];
     let styles: Vec<DialogButtonStyle> = buttons.iter().map(|b| b.style).collect();
     let cancel = styles.iter().position(|s| *s == DialogButtonStyle::Cancel);
-    let fs = surface.environment.get().font_scale;
+    let fs = surface.font_scale();
     let sheet = dialog.sheet;
     let (title_size, title_weight, text_align) = if sheet {
         (13.0, 400.0, TextAlign::Center)

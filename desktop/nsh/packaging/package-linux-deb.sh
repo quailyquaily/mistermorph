@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Packages the nsh desktop app (MrMorph, the GPUI shell) and the morph backend as a .deb that
-# installs both into /opt/mistermorph. The shell draws with Vulkan: a driver comes from the system.
+# Packages the nsh desktop app (MrMorph, the GTK shell) and the morph backend as a .deb that
+# installs both into /opt/mistermorph. The shell is a GTK 4 app (4.14 or later, a dependency); a
+# plugin's canvas needs WebKitGTK 6.0 (recommended), which the shell opens at run time.
 
 set -euo pipefail
 
@@ -17,8 +18,6 @@ ARCH="${ARCH:-amd64}"
 DESKTOP_BIN="${DESKTOP_BIN:-${ROOT_DIR}/dist/MrMorph}"
 BACKEND_BIN="${BACKEND_BIN:-${ROOT_DIR}/dist/morph}"
 BUNDLED_BACKEND_NAME="${BUNDLED_BACKEND_NAME:-morph}"
-WEBVIEW_BIN="${WEBVIEW_BIN:-$(dirname "${DESKTOP_BIN}")/morph-webview}"
-BUNDLED_WEBVIEW_NAME="${BUNDLED_WEBVIEW_NAME:-morph-webview}"
 # The icon theme: every freedesktop size drawn for that size, plus a scalable SVG
 # (design/brand/generator/platforms.py).
 ICON_THEME_SOURCE="${ICON_THEME_SOURCE:-${ROOT_DIR}/desktop/nsh/packaging/icons/linux/hicolor}"
@@ -88,12 +87,10 @@ fi
 
 require_file "${DESKTOP_BIN}"
 require_file "${BACKEND_BIN}"
-require_file "${WEBVIEW_BIN}"
 require_file "${ICON_THEME_SOURCE}/128x128/apps/icon.png"
 
 DESKTOP_BIN="$(abspath "${DESKTOP_BIN}")"
 BACKEND_BIN="$(abspath "${BACKEND_BIN}")"
-WEBVIEW_BIN="$(abspath "${WEBVIEW_BIN}")"
 ICON_THEME_SOURCE="$(abspath "${ICON_THEME_SOURCE}")"
 OUT_DIR="$(abspath "${OUT_DIR}")"
 WORK_ROOT="$(abspath "${WORK_ROOT}")"
@@ -112,7 +109,6 @@ mkdir -p \
 
 install -m 0755 "${DESKTOP_BIN}" "${PACKAGE_ROOT}${INSTALL_DIR}/${APP_BINARY_NAME}"
 install -m 0755 "${BACKEND_BIN}" "${PACKAGE_ROOT}${INSTALL_DIR}/${BUNDLED_BACKEND_NAME}"
-install -m 0755 "${WEBVIEW_BIN}" "${PACKAGE_ROOT}${INSTALL_DIR}/${BUNDLED_WEBVIEW_NAME}"
 install_icon_theme "${PACKAGE_ROOT}/usr/share/icons/hicolor"
 install -m 0644 "${ICON_THEME_SOURCE}/128x128/apps/icon.png" "${PACKAGE_ROOT}/usr/share/pixmaps/${APPLICATION_ID}.png"
 install -m 0644 "${ROOT_DIR}/LICENSE" "${PACKAGE_ROOT}/usr/share/doc/${PACKAGE_NAME}/copyright"
@@ -137,8 +133,8 @@ Section: utils
 Priority: optional
 Architecture: ${DEB_ARCH}
 Maintainer: MisterMorph Maintainers <noreply@quaily.com>
-Depends: libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-xcb1, libxcb1, libzstd1, libvulkan1, ca-certificates
-Recommends: mesa-vulkan-drivers, libwebkit2gtk-4.1-0, libgtk-3-0
+Depends: libgtk-4-1 (>= 4.14), libgraphene-1.0-0, libpango-1.0-0, libpangocairo-1.0-0, libpangoft2-1.0-0, libcairo2, libharfbuzz0b, libfontconfig1, libglib2.0-0t64 | libglib2.0-0, ca-certificates
+Recommends: libwebkitgtk-6.0-4, libvulkan1, mesa-vulkan-drivers
 Description: MisterMorph Desktop
  Desktop application for MisterMorph.
 EOF

@@ -3,10 +3,9 @@
 # host calls, the task notifications behind `morph.notify.*`, the saving of files behind
 # `morph.file.save*`, the app's version behind `morph.shell.info` and the hardware keyboard's state
 # behind `morph.keyboard.state`, which nsh's prebuilt Android runtime does not have; and InputBox
-# (com/longbridge/nsh, in nsh's package), nsh 0.8.0's text field with pasted images read within a
-# bound, refusals told to the console (PasteNotices, `morph.paste.refused`) and, before Android 12,
-# the menu's Paste of an image never inserting its URI as text, which replaces the runtime's own
-# InputBox classes. build-android.sh compiles it into
+# (com/longbridge/nsh, in nsh's package), nsh 0.10.1's text field with pasted images read within a
+# bound and refusals told to the console (PasteNotices, `morph.paste.refused`), which replaces the
+# runtime's own InputBox classes. build-android.sh compiles it into
 # the APK's classes.dex next to the runtime's own classes; MorphApplication (named in the manifest
 # by scripts/android-manifest.mjs) attaches it to nsh's AppActivity.
 #
@@ -39,7 +38,7 @@ done
 
 # nsh's own classes that android/src replaces (com/longbridge/nsh/<name>.java, with their nested
 # classes), and the nsh release they were taken from.
-patched_nsh=0.8.0
+patched_nsh=0.10.1
 patched_classes=(InputBox)
 
 work=$(mktemp -d)

@@ -151,6 +151,9 @@ test("tasks list a page of tasks; opening one fetches its JSON, and a failure sh
   await app.press("label:Summarize the repo");
   await app.waitFor("id:audit-pane-json");
   await app.waitFor("gpt-5.2");
+  // The pane is a drawer over the list: it closes before another task is opened.
+  await app.press("id:audit-pane-close");
+  await app.waitFor("id:audit-pane-json", { state: "gone" });
   await app.press("label:Broken task");
   await app.waitFor("task store offline");
 });

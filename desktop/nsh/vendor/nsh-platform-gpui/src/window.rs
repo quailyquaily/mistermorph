@@ -1444,7 +1444,8 @@ fn initial_size(open: &OpenWindow) -> (f32, f32) {
 fn root_resized(surface: &Surface, w: &AppWindow, width: f32, height: f32) {
     let size = Size::new(Points(width), Points(height));
     let frame = nsh_core::Bounds::new(Default::default(), size);
-    if std::mem::replace(&mut w.view.state_mut().frame, frame) != frame {
+    if w.view.state().frame != frame {
+        w.view.state_mut().frame = frame;
         w.view.moved();
     }
     if w.reported.replace(Some(size)) != Some(size) {
@@ -1641,13 +1642,40 @@ fn open_gpui(surface: &Rc<Surface>, w: &Rc<AppWindow>, open: &OpenWindow, cx: &m
     };
     let s = Rc::downgrade(surface);
     let window = w.clone();
-    let opened = cx.open_window(options, move |gw, cx| {
+    let opening = cx.open_window(options, move |gw, cx| {
         cx.new(|cx| WindowView::new(s, window, gw, cx))
     });
-    let handle: AnyWindowHandle = match opened {
-        Ok(handle) => handle.into(),
-        Err(err) => return log::error!("window: cannot open a window: {err}"),
-    };
+    // GPUI opens the window on a later turn: until then the window's
+    // requests queue (`own_request`), and its attributes are read as it
+    // opens.
+    let s = Rc::downgrade(surface);
+    let window = w.clone();
+    cx.spawn(async move |cx| {
+        let handle: AnyWindowHandle = match opening.await {
+            Ok(handle) => handle.into(),
+            Err(err) => return log::error!("window: cannot open a window: {err}"),
+        };
+        cx.update(|cx| {
+            match s.upgrade() {
+                Some(surface) => opened(&surface, &window, handle, cx),
+                // The surface went while it opened.
+                None => {
+                    let _ = handle.update(cx, |_, gw, _| gw.remove_window());
+                }
+            }
+            crate::rt::flush(cx);
+        });
+    })
+    .detach();
+}
+
+/// GPUI opened `handle`, the window of `w`.
+fn opened(surface: &Rc<Surface>, w: &Rc<AppWindow>, handle: AnyWindowHandle, cx: &mut App) {
+    // Removed while it opened: it goes as it would have.
+    if !surface.windows.borrow().iter().any(|x| Rc::ptr_eq(x, w)) {
+        let _ = handle.update(cx, |_, gw, _| gw.remove_window());
+        return;
+    }
     w.handle.set(Some(handle));
     let parent = w.parent.and_then(|p| handle_of(surface, p));
     let s = Rc::downgrade(surface);
@@ -2010,6 +2038,8 @@ impl WindowView {
             && !is_active(gw, cx)
         {
             crate::keymap::forget_held(&surface);
+            crate::selectable_view::cancel_drag_in(&surface, self.window.id);
+            crate::input::window_deactivated(&surface, self.window.id);
             // Losing the focus closes a window that says so.
             let w = &self.window;
             if w.flag(|a| a.close_on_blur, false) && w.shown.get() && !w.hidden.get() {

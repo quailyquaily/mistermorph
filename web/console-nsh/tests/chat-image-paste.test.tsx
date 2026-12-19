@@ -93,6 +93,9 @@ test("what a paste held is its files, each once, its URLs and its text", () => {
   expect(pastedContent({ text: "x", files: [pdf, image, pdf], uris: ["file:///a", ""] })).toEqual({ files: [pdf, image], uris: ["file:///a"], text: "x" });
   expect(pastedContent({ text: "only words", files: [] })).toEqual({ files: [], uris: [], text: "only words" });
   expect(pastedContent(null)).toEqual({ files: [], uris: [], text: "" });
+  // Files the platform left unread as too large are counted (nsh 0.10's `tooLarge`); none says nothing.
+  expect(pastedContent({ text: "", files: [image], tooLarge: [{ name: "big.png", type: "image/png", size: 3e9 }] })).toEqual({ files: [image], uris: [], text: "", tooLarge: 1 });
+  expect(pastedContent({ text: "x", files: [], tooLarge: [] })).toEqual({ files: [], uris: [], text: "x" });
 });
 
 test("accepted images keep the paste's order and are named and typed after their bytes; the rest say why", async () => {

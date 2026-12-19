@@ -110,6 +110,15 @@ export function ChatPluginInstallPreview(props: { preview: any; note?: string })
               <Text class="font-mono text-xs text-(--text-xs) text-foreground">{p().canvas}</Text>
             </Param>
           </If>
+          <If when={p().canvasMedia?.length}>
+            <Param name={t("chat_plugin_preview_media")}>
+              <Text class="font-mono text-xs text-(--text-xs) text-foreground">
+                {p()
+                  .canvasMedia.map((media: any) => media.origin || t("chat_plugin_preview_media_setting", { key: media.config }))
+                  .join("\n")}
+              </Text>
+            </Param>
+          </If>
           <If when={p().configFields?.length}>
             <Param name={t("settings_plugins_config")}>
               <Text class="text-xs text-(--text-xs) text-subtle">

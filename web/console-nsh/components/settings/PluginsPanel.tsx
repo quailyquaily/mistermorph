@@ -13,8 +13,9 @@ import type { JSX } from "nsh";
 import { batch, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { API_BASE, authState, endpointApiFetch } from "../../lib/core/context.js";
 import { CONSOLE_LOCAL_ENDPOINT_REF } from "../../lib/core/endpoints";
-import { pickFiles, releaseFile, uploadFile } from "../../lib/platform";
+import { pickFiles, releaseFile, resolveDroppedFiles, uploadFile, type PickedFile } from "../../lib/platform";
 import { proxyURL } from "../chat/files";
+import { droppedNames, dropRefusalKey, fileDropAvailable, localDirectoryUsable } from "../chat/fileDrop";
 import { Button, Icon, MessageDialog, Modal, SidePane, Skeleton, TextField } from "../ui";
 import { SCROLLBAR } from "../motion";
 import { PluginCanvasView } from "../plugins/PluginCanvasView";
@@ -45,6 +46,11 @@ export interface PluginItem {
   skills: { name: string; description?: string }[];
   hooks: string[];
   skipped?: string[];
+  /** The roles its agent files make, and the scheduled jobs it offers (none added by installing). */
+  roles?: string[];
+  jobs?: (string | { name?: string; title?: string })[];
+  /** A preview names the roles by their agent files. */
+  agents?: { id?: string; name?: string }[];
   /** The page the plugin's manifest claims; `canvas_problem` says why a claim does not read. */
   canvas?: { entry: string; title: string; capabilities?: string[]; actions?: { name: string; command?: string }[] };
   canvas_problem?: string;
@@ -81,6 +87,32 @@ function SpecRow(props: { label: string; children?: JSX.Element; testID?: string
         {props.label}
       </Text>
       <View class="min-w-0 flex-1">{props.children}</View>
+    </View>
+  );
+}
+
+/** What `onFileDrop` gives: `uris` in the desktop app, `files` with their contents in a browser. */
+type DropEvent = {
+  uris?: string[];
+  mimeTypes?: string[];
+  files?: { file: File | null; name: string }[];
+} | null;
+
+/**
+ * The section or its pane while a file is dragged over it: a ring on its edge and one line saying
+ * what a drop does. Put it last inside a `relative` box; it takes no pointer.
+ */
+function PluginDropMark() {
+  return (
+    <View
+      accessibilityElementsHidden
+      class={`absolute inset-0 items-center justify-center ${CARD_CORNERS} border-2 border-blue`}
+      style={{ pointerEvents: "none" }}
+      testID="plugins-drop-mark"
+    >
+      <View class="rounded-full border border-line-faint bg-card px-3 py-1">
+        <Text class="text-sm text-(--text-sm) font-medium text-foreground">{t("settings_plugins_drop_hint")}</Text>
+      </View>
     </View>
   );
 }
@@ -238,7 +270,6 @@ export function PluginsPanel(props: PluginsPanelProps) {
 
   async function uploadZipArchive() {
     if (untracked(busy)) return;
-    const ref = props.endpointRef;
     paneError.set("");
     let picked;
     try {
@@ -249,6 +280,16 @@ export function PluginsPanel(props: PluginsPanelProps) {
     }
     const file = picked[0];
     if (!file) return;
+    await previewArchive((target) => uploadFile(file, { ...target, method: "POST", field: "file" }), () => releaseFile(file));
+  }
+
+  // Sends a ZIP to the agent, which stages it and answers with what it holds: `send` uploads it to
+  // the address it is given, `done` runs after it whatever came of it.
+  async function previewArchive(
+    send: (target: { url: string; headers: Record<string, string> }) => Promise<{ ok: boolean; status: number; statusText: string; body: string }>,
+    done?: () => void,
+  ) {
+    const ref = props.endpointRef;
     batch(() => {
       working.set("upload");
       paneError.set("");
@@ -259,12 +300,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
           ? `${API_BASE}/settings/plugins/preview-archive`
           : proxyURL(ref, "/settings/plugins/preview-archive");
       const headers: Record<string, string> = authState.token ? { Authorization: `Bearer ${authState.token}` } : {};
-      const result = await uploadFile(file, {
-        url,
-        method: "POST",
-        headers,
-        field: "file",
-      });
+      const result = await send({ url, headers });
       let parsed: any = {};
       try {
         parsed = result.body ? JSON.parse(result.body) : {};
@@ -280,10 +316,99 @@ export function PluginsPanel(props: PluginsPanelProps) {
     } catch (err: any) {
       if (untracked(paneFor) === ADD) paneError.set(String(err?.message || err));
     } finally {
-      releaseFile(file);
+      done?.();
       working.set("");
     }
   }
+
+  // A ZIP file or a plugin's folder dragged in from the file manager, onto the section or its
+  // pane: the Add pane opens on what the agent reads of it, as Upload ZIP file and Load from
+  // folder do, and nothing is installed before Install is pressed. One item a drop; anything else
+  // changes nothing and the pane says why.
+  //
+  // The desktop app hears where the dropped items are and its host says what they are. A browser
+  // hears the dropped files themselves and never a folder: it cannot say where one is.
+  // Which of the two targets a drag is over: "list", "pane" or neither.
+  const dropOver = signal("");
+  const isZip = (name: string) => /\.zip$/i.test(String(name || "").trim());
+
+  async function dropped(event: DropEvent) {
+    dropOver.set("");
+    if (untracked(busy)) return;
+    const uris = (Array.isArray(event?.uris) ? event.uris : []).map((uri) => String(uri ?? "").trim()).filter(Boolean);
+    const sent = Array.isArray(event?.files) ? event.files : [];
+    const offered = Math.max(uris.length, sent.length, Array.isArray(event?.mimeTypes) ? event.mimeTypes.length : 0);
+    if (offered === 0) return;
+    const ref = props.endpointRef;
+    // The Add pane, empty, whatever was open: the drop is a new source.
+    batch(() => {
+      paneFor.set(ADD);
+      source.set("");
+      preview.set(null);
+      paneError.set("");
+      configError.set("");
+    });
+    const refuse = (text: string) => {
+      if (untracked(paneFor) === ADD) paneError.set(text);
+    };
+    if (offered > 1) return refuse(t("settings_plugins_drop_one"));
+
+    if (uris.length === 0) {
+      // A browser: the file with its contents, or nothing for a folder.
+      const entry = sent[0];
+      if (!entry) return refuse(t("settings_plugins_drop_folder_browser"));
+      if (!isZip(entry.name)) return refuse(t("settings_plugins_drop_not_zip", { name: entry.name }));
+      const file = entry.file;
+      if (!file) return refuse(t("settings_plugins_drop_too_large", { name: entry.name }));
+      await previewArchive(async ({ url, headers }) => {
+        const form = new FormData();
+        form.append("file", file, entry.name);
+        const response = await fetch(url, { method: "POST", headers, body: form });
+        return { ok: response.ok, status: response.status, statusText: response.statusText, body: await response.text() };
+      });
+      return;
+    }
+
+    if (!fileDropAvailable()) return refuse(t("chat_composer_drop_failed"));
+    working.set("drop");
+    let answer;
+    try {
+      answer = await resolveDroppedFiles(uris);
+    } catch {
+      working.set("");
+      return refuse(t("chat_composer_drop_failed"));
+    }
+    working.set("");
+    if (!answer.ok) {
+      return refuse(
+        answer.reason === "multiple_directories"
+          ? t("settings_plugins_drop_one")
+          : t(dropRefusalKey(answer.reason), { names: droppedNames(answer.names) }),
+      );
+    }
+    const giveBack = (files: PickedFile[]) => files.forEach((file) => releaseFile(file));
+    // The pane was shut or another agent chosen while the host read the disk: the drop is not for it.
+    if (untracked(paneFor) !== ADD || props.endpointRef !== ref) return giveBack(answer.files);
+    if (answer.directory) {
+      giveBack(answer.files);
+      if (!localDirectoryUsable(ref)) return refuse(t("settings_plugins_drop_folder_remote"));
+      await previewSource(answer.directory);
+      return;
+    }
+    const file = answer.files[0];
+    if (!file) return;
+    if (!isZip(file.name)) {
+      giveBack(answer.files);
+      return refuse(t("settings_plugins_drop_not_zip", { name: file.name }));
+    }
+    await previewArchive((target) => uploadFile(file, { ...target, method: "POST", field: "file" }), () => giveBack(answer.files));
+  }
+
+  const dropTarget = (where: "list" | "pane") => ({
+    onFileDragEnter: () => dropOver.set(untracked(busy) ? "" : where),
+    onFileDragLeave: () => dropOver.update((over) => (over === where ? "" : over)),
+    onFileDrop: (event: DropEvent) => void dropped(event),
+  });
 
   async function previewUpdate(name: string) {
     if (untracked(busy)) return;
@@ -342,12 +467,17 @@ export function PluginsPanel(props: PluginsPanelProps) {
   const updatable = () => removable() && !opened()?.linked && opened()?.kind !== "archive";
   const openedCapabilities = () =>
     Array.from(new Set([...(opened()?.capabilities ?? []), ...(opened()?.canvas?.capabilities ?? [])].filter(Boolean)));
+  // An installed plugin lists names; a preview lists the agent files and the job offers themselves.
+  const openedRoles = () => [...(opened()?.roles ?? []), ...(opened()?.agents ?? []).map((agent) => agent?.name || agent?.id || "")].filter(Boolean);
+  const openedJobs = () => (opened()?.jobs ?? []).map((job) => (typeof job === "string" ? job : job?.title || job?.name || "")).filter(Boolean);
   const hasSpecs = () =>
     Boolean(
       openedCapabilities().length ||
         opened()?.skills.length ||
         opened()?.canvas ||
         opened()?.hooks.length ||
+        openedRoles().length ||
+        openedJobs().length ||
         opened()?.skipped?.length ||
         !opened()?.builtin,
     );
@@ -394,7 +524,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
       label={paneFor() === ADD ? t("settings_plugins_add") : paneFor()}
     >
       <InSidePane.Provider value={true}>
-        <View class="flex-1" testID="plugins-pane">
+        <View class="relative flex-1" testID="plugins-pane" {...dropTarget("pane")}>
           {/* Integrated header: title, quiet version and description on the left, close button at top-right. */}
           <View class="flex-row items-start justify-between gap-3 border-b border-line-soft px-5 pb-4 pt-5">
             <If
@@ -614,6 +744,22 @@ export function PluginsPanel(props: PluginsPanelProps) {
                     </SpecRow>
                   </If>
 
+                  <If when={openedRoles().length}>
+                    <SpecRow label={t("settings_plugins_roles")} testID="plugins-roles">
+                      <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                        {openedRoles().join(", ")}
+                      </Text>
+                    </SpecRow>
+                  </If>
+
+                  <If when={openedJobs().length}>
+                    <SpecRow label={t("settings_plugins_jobs")} testID="plugins-jobs">
+                      <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                        {openedJobs().join(", ")}
+                      </Text>
+                    </SpecRow>
+                  </If>
+
                   <If when={opened()?.skipped?.length}>
                     <SpecRow label={t("settings_plugins_skipped")} testID="plugins-skipped">
                       <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
@@ -738,6 +884,9 @@ export function PluginsPanel(props: PluginsPanelProps) {
               target?.apply(dir);
             }}
           />
+          <If when={dropOver() === "pane"}>
+            <PluginDropMark />
+          </If>
         </View>
       </InSidePane.Provider>
     </SidePane>
@@ -747,7 +896,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
 
   return (
     <View class="flex-row" testID="plugins-settings">
-      <View class="flex-1">
+      <View class="relative flex-1" testID="plugins-drop" {...dropTarget("list")}>
         <SettingsCard
           title={t("settings_plugins_title")}
           actions={
@@ -832,6 +981,9 @@ export function PluginsPanel(props: PluginsPanelProps) {
             </If>
           </If>
         </SettingsCard>
+        <If when={dropOver() === "list"}>
+          <PluginDropMark />
+        </If>
       </View>
       <If when={!inTarget()}>{pane()}</If>
     </View>

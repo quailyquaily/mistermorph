@@ -32,6 +32,59 @@ impl NativeComponent for Square {
     }
 }
 
+/// A native component that only shows a picture under the app's own
+/// controls: it leaves the pointer to nsh.
+struct Screen;
+
+impl NativeComponent for Screen {
+    fn render(&mut self, _: &mut Window, _: &mut GpuiApp) -> Option<AnyElement> {
+        Some(div().size_full().into_any_element())
+    }
+
+    fn takes_pointer(&self) -> bool {
+        false
+    }
+
+    fn set_prop(
+        &mut self,
+        _: &str,
+        _: Option<&serde_json::Value>,
+        _: &mut Window,
+        _: &mut GpuiApp,
+    ) {
+    }
+}
+
+/// A view laid over each component that records its presses: over a
+/// `Square` (which takes the pointer), then over a `Screen` (which does not).
+const OVERLAYS_ON_COMPONENTS: &str = r#"
+import { mount, nativeComponent, signal, View } from "nsh";
+import { Input } from "nsh/base";
+
+const Square = nativeComponent<{}, {}>("test.square", { props: [], events: [] });
+const Screen = nativeComponent<{}, {}>("test.screen", { props: [], events: [] });
+const cover = { position: "absolute", left: 0, top: 0, right: 0, bottom: 0 } as const;
+
+function App() {
+  const text = signal("none");
+  const pressed = (name: string) => text.set(`${text()} ${name}`);
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ height: 40 }}>
+        <Square style={{ flex: 1 }} />
+        <View focusable={false} onPress={() => pressed("square")} style={cover} />
+      </View>
+      <View style={{ height: 40 }}>
+        <Screen style={{ flex: 1 }} />
+        <View focusable={false} onPress={() => pressed("screen")} style={cover} />
+      </View>
+      <Input autoFocus value={text()} onChange={({ value }) => text.set(value)} style={{ height: 30 }} />
+    </View>
+  );
+}
+mount(App);
+"#;
+
 /// A component and, after it, a focused field.
 const FIELD_AFTER_COMPONENT: &str = r#"
 import { mount, signal, View } from "nsh";
@@ -259,9 +312,10 @@ mount(() => <View style={{ height: platform.idiom === "desktop" ? 96 : 0, flexSh
     }
 
     let (done, settled) = std::sync::mpsc::channel();
-    let window = cx.update(|cx| {
-        crate::open_app_window(crate::AppSource::Bundle(bundle), inline_options(), cx).unwrap()
+    let opening = cx.update(|cx| {
+        crate::open_app_window(crate::AppSource::Bundle(bundle), inline_options(), cx)
     });
+    let window = cx.foreground_executor().block_test(opening).unwrap();
     window
         .update(cx, |view, _, _| acknowledge_mount(view, done))
         .unwrap();
@@ -293,6 +347,7 @@ fn windows(cx: &mut TestAppContext) {
     plain_js_root_respects_inline_opt_in(cx);
     crate::surface::tests::committed_content_height_reaches_host_observers(cx);
     keys_reach_the_fields_of_a_surface_showing_a_native_component(cx);
+    views_over_a_component_that_leaves_the_pointer_take_presses(cx);
     a_captured_key_release_is_kept_from_the_window(cx);
     compositions_are_reported_and_hold_values_until_they_end(cx);
     menu_shortcuts_leave_a_focused_field_the_keys_it_uses(cx);
@@ -304,10 +359,12 @@ fn windows(cx: &mut TestAppContext) {
     an_app_puts_in_the_pastes_it_holds_and_the_others_go_in_at_once(cx);
     presses_carry_the_modifier_keys_and_click_count(cx);
     mouse_events_carry_the_position_button_and_modifiers(cx);
+    the_cursor_follows_the_view_under_the_mouse(cx);
     a_view_removed_under_the_mouse_hears_no_leave(cx);
     an_embedded_surface_takes_the_keyboard_when_its_app_focuses_a_field(cx);
     text_typed_ahead_of_enter_or_a_binding_lands_in_the_next_field(cx);
     a_popovers_field_follows_its_trigger_in_the_tab_order(cx);
+    tab_wraps_around_inside_an_open_dialog(cx);
     the_app_s_shortcuts_reach_it_while_a_native_component_has_the_keyboard(cx);
     js_and_rust_view_shortcuts_fire_together_in_either_order(cx);
     each_view_s_functions_read_the_context_its_options_gave_its_engine(cx);
@@ -321,6 +378,7 @@ fn windows(cx: &mut TestAppContext) {
     a_secondary_click_on_a_drag_area_reaches_its_on_context_menu(cx);
     props_and_commands_reach_a_native_component_whose_view_is_not_drawn(cx);
     a_command_without_a_search_field_takes_the_keyboard_on_focus(cx);
+    aux_clicks_follow_mouse_up_bubble_from_common_ancestor_and_cancel(cx);
     the_embedding_app_s_monitor_reads_what_the_app_holds(cx);
 }
 
@@ -357,6 +415,28 @@ fn keys_reach_the_fields_of_a_surface_showing_a_native_component(cx: &mut TestAp
     wait_for(&view, cx, "bc");
     cx.simulate_keystrokes("right shift-right backspace");
     wait_for(&view, cx, "b");
+}
+
+fn views_over_a_component_that_leaves_the_pointer_take_presses(cx: &mut TestAppContext) {
+    let code = nsh_bundler::compile_module("App.tsx", OVERLAYS_ON_COMPONENTS, &[]).unwrap();
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
+    view.update(cx, |view, _| {
+        view.register_component("test.square", Rc::new(|_| Box::new(Square)));
+        view.register_component("test.screen", Rc::new(|_| Box::new(Screen)));
+        view.load(App::Js(Bundle::source(code)));
+    });
+    cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+    wait_for(&view, cx, "none");
+    let (x, y) = view.read_with(cx, |view, _| view.surface().origin.get());
+    // The square keeps its box: the view over it hears nothing. The
+    // screen leaves its box to nsh: the view over it is pressed.
+    for top in [20.0, 60.0] {
+        cx.simulate_click(
+            gpui::point(gpui::px(x + 20.0), gpui::px(y + top)),
+            gpui::Modifiers::default(),
+        );
+    }
+    wait_for(&view, cx, "none screen");
 }
 
 mod captured_keys {
@@ -678,6 +758,54 @@ fn a_popovers_field_follows_its_trigger_in_the_tab_order(cx: &mut TestAppContext
     on_trigger(&view, cx);
     tab(&view, cx, true);
     wait_for(&view, cx, "before");
+}
+
+/// A field behind an open dialog with two fields in it (#4020).
+const DIALOG_FIELDS: &str = r#"
+import { mount, View } from "nsh";
+import { Dialog, Input } from "nsh/base";
+
+function App() {
+  return (
+    <View style={{ flex: 1, padding: 8, gap: 8 }}>
+      <Input value="behind" style={{ height: 30 }} />
+      <Dialog open accessibilityLabel="Probe" style={{ padding: 8, gap: 8 }}>
+        <Input value="first" style={{ width: 100, height: 30 }} />
+        <Input value="second" style={{ width: 100, height: 30 }} />
+      </Dialog>
+    </View>
+  );
+}
+mount(App);
+"#;
+
+fn tab_wraps_around_inside_an_open_dialog(cx: &mut TestAppContext) {
+    let code = nsh_bundler::compile_module("App.tsx", DIALOG_FIELDS, &[]).unwrap();
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
+    view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
+    cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+    let tab = |view: &Entity<AppView>, cx: &mut VisualTestContext, shift: bool| {
+        view.update(cx, |view, _| {
+            let modifiers = crate::input::Modifiers {
+                shift,
+                ..crate::input::Modifiers::default()
+            };
+            let surface = view.surface().clone();
+            assert!(
+                crate::input::key(&surface, down(crate::keys::VK_TAB, modifiers)),
+                "Tab left the dialog"
+            );
+        });
+    };
+    // The dialog focuses its first field; past either end Tab wraps
+    // around to the other, never to the field behind it.
+    wait_for(&view, cx, "first");
+    tab(&view, cx, false);
+    wait_for(&view, cx, "second");
+    tab(&view, cx, false);
+    wait_for(&view, cx, "first");
+    tab(&view, cx, true);
+    wait_for(&view, cx, "second");
 }
 
 struct KeyLog {
@@ -1154,6 +1282,8 @@ mod press_point {
                 view()
                     .w(px(80.0))
                     .h(px(40.0))
+                    // Leaves the field reporting focused.
+                    .focusable(false)
                     .on(EventKind::Press, move |p: &EventPayload| {
                         let EventPayload::Press(e) = p else {
                             report.set("no position".into());
@@ -2231,6 +2361,85 @@ fn mouse_events_carry_the_position_button_and_modifiers(cx: &mut TestAppContext)
     );
 }
 
+/// A row of 40 × 20 boxes from the window's corner, one per CSS cursor
+/// keyword (#4535), over a focused field that shows `ready`.
+const CURSORS: &str = r#"
+import { mount, View } from "nsh";
+import { Input } from "nsh/base";
+
+const cursors = [
+  "default", "pointer", "text", "crosshair", "not-allowed", "col-resize", "row-resize",
+  "n-resize", "e-resize", "s-resize", "w-resize", "ns-resize", "ew-resize",
+  "ne-resize", "nw-resize", "se-resize", "sw-resize", "nesw-resize", "nwse-resize",
+];
+
+function App() {
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ flexDirection: "row", height: 20 }}>
+        {cursors.map((c) => <View style={{ width: 40, height: 20, cursor: c as any }} />)}
+      </View>
+      <Input autoFocus value="ready" style={{ height: 30 }} />
+    </View>
+  );
+}
+mount(App);
+"#;
+
+/// The cursor GPUI shows where the mouse is: each box's own, as GPUI's
+/// cursor styles (the shapes the platforms draw for them), and the arrow
+/// past the boxes.
+fn the_cursor_follows_the_view_under_the_mouse(cx: &mut TestAppContext) {
+    use gpui::CursorStyle as S;
+    let code = nsh_bundler::compile_module("App.tsx", CURSORS, &[]).unwrap();
+    let (view, cx) = cx.add_window_view(|window, cx| AppView::new(inline_options(), window, cx));
+    view.update(cx, |view, _| view.load(App::Js(Bundle::source(code))));
+    cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+    wait_for(&view, cx, "ready");
+    let id = cx.update(|window, _| window.window_handle().window_id().as_u64());
+    let mut cursor_at = |x: f32, y: f32| -> Option<S> {
+        cx.simulate_mouse_move(
+            gpui::point(gpui::px(x), gpui::px(y)),
+            None,
+            Default::default(),
+        );
+        cx.run_until_parked();
+        let state = std::ops::DerefMut::deref_mut(cx).update(|cx: &mut GpuiApp| cx.debug_state());
+        let window = state["windows"]
+            .as_array()
+            .and_then(|w| w.iter().find(|w| w["id"].as_u64() == Some(id)))
+            .expect("the window's state");
+        serde_json::from_value(window["cursor_style"].clone()).unwrap()
+    };
+    let expected = [
+        S::Arrow,
+        S::PointingHand,
+        S::IBeam,
+        S::Crosshair,
+        S::OperationNotAllowed,
+        S::ResizeColumn,
+        S::ResizeRow,
+        S::ResizeUp,
+        S::ResizeRight,
+        S::ResizeDown,
+        S::ResizeLeft,
+        S::ResizeUpDown,
+        S::ResizeLeftRight,
+        // GPUI has no single-arrow diagonal cursors.
+        S::ResizeUpRightDownLeft,
+        S::ResizeUpLeftDownRight,
+        S::ResizeUpLeftDownRight,
+        S::ResizeUpRightDownLeft,
+        S::ResizeUpRightDownLeft,
+        S::ResizeUpLeftDownRight,
+    ];
+    let shown: Vec<_> = (0..expected.len())
+        .map(|i| cursor_at(i as f32 * 40.0 + 20.0, 10.0))
+        .collect();
+    assert_eq!(shown, expected.map(Some));
+    assert_eq!(cursor_at(900.0, 10.0), Some(S::Arrow));
+}
+
 /// Pad A at (10, 10), 100 × 40, replaced by pad B in the same place when
 /// the mouse enters it, over a focused field that logs the pads' enters
 /// and leaves. Each pad's handlers hold its view through its ref: a cycle,
@@ -2432,6 +2641,242 @@ fn a_secondary_click_on_a_drag_area_reaches_its_on_context_menu(cx: &mut TestApp
         click_count: 1,
     });
     wait_for(&view, cx, "menu 20 15");
+}
+
+const AUX_CLICK_STRIP: &str = r#"
+import { mount, signal, View } from "nsh";
+import { Input } from "nsh/base";
+
+function App() {
+  const log = signal("ready");
+  const showC = signal(true);
+  const showD = signal(true);
+  const push = (entry: string) => log.set(`${log()} ${entry}`);
+  return (
+    <View style={{ flex: 1 }}>
+      <View
+        onMouseUp={(e) => push(`strip:up:${e.button}`)}
+        onAuxClick={(e) => push(`strip:aux:${e.button}:${"nativeButton" in e}`)}
+        style={{ flexDirection: "row", width: 220, height: 40 }}
+      >
+        <View
+          focusable={false}
+          onPress={() => push("a:press")}
+          onMouseUp={(e) => push(`a:up:${e.button}`)}
+          onAuxClick={(e) => push(`a:aux:${e.button}`)}
+          style={{ width: 50, height: 40 }}
+        />
+        <View
+          focusable={false}
+          onMouseUp={(e) => push(`b:up:${e.button}`)}
+          onAuxClick={(e) => push(`b:aux:${e.button}`)}
+          style={{ width: 50, height: 40 }}
+        />
+        {showC() ? (
+          <View
+            focusable={false}
+            onMouseUp={(e) => {
+              push(`c:up:${e.button}`);
+              showC.set(false);
+            }}
+            onAuxClick={(e) => push(`c:aux:${e.button}`)}
+            style={{ width: 50, height: 40 }}
+          />
+        ) : null}
+        {showD() ? (
+          <View
+            focusable={false}
+            onMouseUp={(e) => push(`d:up:${e.button}`)}
+            onAuxClick={(e) => {
+              push(`d:aux:${e.button}`);
+              showD.set(false);
+            }}
+            style={{ width: 50, height: 40 }}
+          />
+        ) : null}
+      </View>
+      <View
+        onContextMenu={() => push("ctx:menu")}
+        onAuxClick={(e) => push(`ctx:aux:${e.button}`)}
+        style={{ width: 60, height: 30 }}
+      />
+      <Input autoFocus value={log()} style={{ height: 30 }} />
+    </View>
+  );
+}
+mount(App);
+"#;
+
+fn aux_clicks_follow_mouse_up_bubble_from_common_ancestor_and_cancel(cx: &mut TestAppContext) {
+    let code = nsh_bundler::compile_module("App.tsx", AUX_CLICK_STRIP, &[]).unwrap();
+    let (view, cx) = owned_view(cx, inline_options(), code, |_| {});
+    wait_for(&view, cx, "ready");
+    let (ox, oy) = view.read_with(cx, |view, _| view.surface().origin.get());
+    let modifiers = gpui::Modifiers::default();
+
+    // 1. Middle click on Tab A: onMouseUp inner->outer, then onAuxClick inner->outer, no onPress.
+    let at_a = gpui::point(gpui::px(ox + 20.0), gpui::px(oy + 20.0));
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at_a,
+        button: gpui::MouseButton::Middle,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: at_a,
+        button: gpui::MouseButton::Middle,
+        modifiers,
+        click_count: 1,
+    });
+    wait_for(
+        &view,
+        cx,
+        "ready a:up:middle strip:up:middle a:aux:middle strip:aux:middle:false",
+    );
+
+    // 2. Press middle on Tab A (46, 20), release on sibling Tab B (54, 20) within 10pt slop:
+    // only shared ancestor strip receives onAuxClick.
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: gpui::point(gpui::px(ox + 46.0), gpui::px(oy + 20.0)),
+        button: gpui::MouseButton::Middle,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: gpui::point(gpui::px(ox + 54.0), gpui::px(oy + 20.0)),
+        button: gpui::MouseButton::Middle,
+        modifiers,
+        click_count: 1,
+    });
+    wait_for(
+        &view,
+        cx,
+        "ready a:up:middle strip:up:middle a:aux:middle strip:aux:middle:false b:up:middle strip:up:middle strip:aux:middle:false",
+    );
+
+    // 3. Dragging past 10pt slop and returning cancels onAuxClick; lost pressed_button on move
+    // and consumed right-click (onContextMenu) also suppress onAuxClick.
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at_a,
+        button: gpui::MouseButton::Middle,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseMoveEvent {
+        position: gpui::point(gpui::px(ox + 35.0), gpui::px(oy + 20.0)),
+        pressed_button: Some(gpui::MouseButton::Middle),
+        modifiers,
+    });
+    cx.simulate_event(gpui::MouseMoveEvent {
+        position: at_a,
+        pressed_button: Some(gpui::MouseButton::Middle),
+        modifiers,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: at_a,
+        button: gpui::MouseButton::Middle,
+        modifiers,
+        click_count: 1,
+    });
+    // Consumed right click on the context-menu box (y = 50):
+    let at_ctx = gpui::point(gpui::px(ox + 20.0), gpui::px(oy + 50.0));
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at_ctx,
+        button: gpui::MouseButton::Right,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: at_ctx,
+        button: gpui::MouseButton::Right,
+        modifiers,
+        click_count: 1,
+    });
+    // Unconsumed right click on Tab A:
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at_a,
+        button: gpui::MouseButton::Right,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: at_a,
+        button: gpui::MouseButton::Right,
+        modifiers,
+        click_count: 1,
+    });
+    wait_for(
+        &view,
+        cx,
+        "ready a:up:middle strip:up:middle a:aux:middle strip:aux:middle:false b:up:middle strip:up:middle strip:aux:middle:false a:up:middle strip:up:middle ctx:menu a:up:right strip:up:right a:aux:right strip:aux:right:false",
+    );
+
+    // 4. Removing the press target inside `onMouseUp` (Tab C at x = 120) cancels `onAuxClick` on
+    // both Tab C and its live parent `strip`, whereas removing Tab D inside its own `onAuxClick`
+    // still bubbles `onAuxClick` to `strip`.
+    let at_c = gpui::point(gpui::px(ox + 120.0), gpui::px(oy + 20.0));
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at_c,
+        button: gpui::MouseButton::Middle,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: at_c,
+        button: gpui::MouseButton::Middle,
+        modifiers,
+        click_count: 1,
+    });
+    wait_for(
+        &view,
+        cx,
+        "ready a:up:middle strip:up:middle a:aux:middle strip:aux:middle:false b:up:middle strip:up:middle strip:aux:middle:false a:up:middle strip:up:middle ctx:menu a:up:right strip:up:right a:aux:right strip:aux:right:false c:up:middle strip:up:middle",
+    );
+    // Tab D has now shifted into x = 120:
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at_c,
+        button: gpui::MouseButton::Middle,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: at_c,
+        button: gpui::MouseButton::Middle,
+        modifiers,
+        click_count: 1,
+    });
+    // Also verify a move with `pressed_button: None` while `Navigate(Forward)` is held (as on X11)
+    // preserves both `onMouseUp` and `onAuxClick("forward")`:
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at_a,
+        button: gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseMoveEvent {
+        position: gpui::point(gpui::px(ox + 22.0), gpui::px(oy + 20.0)),
+        pressed_button: None,
+        modifiers,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: gpui::point(gpui::px(ox + 22.0), gpui::px(oy + 20.0)),
+        button: gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+        modifiers,
+        click_count: 1,
+    });
+    wait_for(
+        &view,
+        cx,
+        "ready a:up:middle strip:up:middle a:aux:middle strip:aux:middle:false b:up:middle strip:up:middle strip:aux:middle:false a:up:middle strip:up:middle ctx:menu a:up:right strip:up:right a:aux:right strip:aux:right:false c:up:middle strip:up:middle d:up:middle strip:up:middle d:aux:middle strip:aux:middle:false a:up:forward strip:up:forward a:aux:forward strip:aux:forward:false",
+    );
 }
 
 /// A command without a search field that the app focuses once mounted;

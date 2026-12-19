@@ -68,6 +68,8 @@ struct Active {
     reported: String,
     /// The ends last reported with it (`SelectionModel::ends`).
     reported_ends: Option<[(u64, u32); 2]>,
+    /// Whether the last report was emitted during an active drag.
+    reported_dragging: bool,
     /// The ends' texts, whose virtual list rows stay rendered while
     /// scrolled away: recycled, they would show other items.
     kept: KeptRows,
@@ -302,6 +304,7 @@ fn with_area<R>(surface: u64, area: &NshView, f: impl FnOnce(&mut Active) -> R) 
             gesture: None,
             reported: String::new(),
             reported_ends: None,
+            reported_dragging: false,
             kept: KeptRows::default(),
         });
         (old, f(a))
@@ -333,20 +336,26 @@ fn report(surface: u64) {
         if !listens {
             return None;
         }
-        let (text, start, ends) = if a.model.is_empty() {
-            (String::new(), 0, None)
+        let (text, start, ends, dragging) = if a.model.is_empty() {
+            (String::new(), 0, None, false)
         } else {
+            let active_drag = a.gesture.as_ref().is_some_and(|g| g.dragging);
             AreaTexts::of(&a.area).map_or_else(
-                || (String::new(), 0, None),
-                |t| (a.model.text(&t), a.model.start_offset(&t), a.model.ends(&t)),
+                || (String::new(), 0, None, false),
+                |t| {
+                    let text = a.model.text(&t);
+                    let dragging = !text.is_empty() && active_drag;
+                    (text, a.model.start_offset(&t), a.model.ends(&t), dragging)
+                },
             )
         };
-        if text == a.reported && ends == a.reported_ends {
+        if text == a.reported && ends == a.reported_ends && dragging == a.reported_dragging {
             return None;
         }
         a.reported.clone_from(&text);
         a.reported_ends = ends;
-        Some((id, text, start, ends))
+        a.reported_dragging = dragging;
+        Some((id, text, start, ends, dragging))
     });
     if let Some(change) = change {
         send(surface, change);
@@ -361,14 +370,13 @@ fn cleared(old: &mut Active) {
     }
     if !old.reported.is_empty() && old.area.attached() {
         let id = old.area.state().id;
-        send(old.surface, (id, String::new(), 0, None));
+        send(old.surface, (id, String::new(), 0, None, false));
     }
 }
 
 /// An `onSelectionChange` due: the area, the selected text, where it
-/// starts and its ends (`SelectionModel::ends`), which the core places in
-/// list items.
-type Change = (NodeId, String, u32, Option<[(u64, u32); 2]>);
+/// starts, its ends (`SelectionModel::ends`), and whether a drag is active.
+type Change = (NodeId, String, u32, Option<[(u64, u32); 2]>, bool);
 
 /// Keeps the virtual list rows holding `nodes` of `surface` rendered
 /// (none: releases them).
@@ -380,11 +388,12 @@ fn keep_rendered(surface: u64, nodes: Vec<u64>) {
 }
 
 /// Sends `onSelectionChange` with `change` to its view of `surface`.
-fn send(surface: u64, (id, text, start, ends): Change) {
+fn send(surface: u64, (id, text, start, ends, dragging): Change) {
     if let Some(surface) = Surface::by_key(surface) {
         let mut fields = vec![
             ("text", PayloadValue::Str(text)),
             ("start", PayloadValue::Number(f64::from(start))),
+            ("dragging", PayloadValue::Bool(dragging)),
         ];
         if let Some(ends) = ends {
             fields.extend(nsh_core::selection::end_fields(ends));
@@ -488,6 +497,25 @@ pub(crate) fn down(
     });
 }
 
+/// Ends any active selection drag owned by window `root` (`ROOT_ID` for the
+/// main window, or a secondary `<Window>`'s root node id), e.g. when that
+/// window deactivates before the pointer release reaches it.
+pub(crate) fn cancel_drag_in(surface: &Rc<Surface>, root: NodeId) {
+    let key = surface.key();
+    let ended = ACTIVE.with_borrow_mut(|active| {
+        let Some(a) = active.as_mut().filter(|a| a.surface == key) else {
+            return false;
+        };
+        if crate::window::root_of(surface, &a.area) != root {
+            return false;
+        }
+        a.gesture.take().is_some_and(|g| g.dragging)
+    });
+    if ended {
+        report(key);
+    }
+}
+
 /// The mouse moved or its button went up (`kind`) at `(x, y)` (root
 /// coordinates) after [`down`]; true when the area took it (a drag that
 /// selects).
@@ -531,21 +559,30 @@ pub(crate) fn pointer(surface: &Rc<Surface>, kind: PointerKind, x: f32, y: f32) 
             taken
         }
         PointerKind::Up | PointerKind::Cancel => {
-            let text = ACTIVE.with_borrow_mut(|active| {
-                let a = active.as_mut().filter(|a| a.surface == key)?;
-                let g = a.gesture.take()?;
-                if !g.dragging || a.model.is_empty() {
-                    return Some(None);
+            let (ended_drag, text) = ACTIVE.with_borrow_mut(|active| {
+                let Some(a) = active.as_mut().filter(|a| a.surface == key) else {
+                    return (false, None);
+                };
+                let Some(g) = a.gesture.take() else {
+                    return (false, None);
+                };
+                if !g.dragging {
+                    return (false, None);
                 }
-                let texts = AreaTexts::of(&a.area)?;
-                Some(Some(a.model.text(&texts)))
+                let text = (!a.model.is_empty())
+                    .then(|| AreaTexts::of(&a.area).map(|texts| a.model.text(&texts)))
+                    .flatten();
+                (true, text)
             });
+            if ended_drag {
+                report(key);
+            }
             match text {
-                Some(Some(text)) => {
+                Some(text) => {
                     set_primary(text);
                     true
                 }
-                _ => false,
+                None => false,
             }
         }
         PointerKind::Down | PointerKind::Leave => false,

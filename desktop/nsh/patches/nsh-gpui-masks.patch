@@ -74,7 +74,7 @@ index 8d50fd1..6207e6d 100644
  struct Ramp {
      stops: Vec<([f32; 4], f32)>,
 diff --git a/crates/gpui/nsh-platform-gpui/src/render.rs b/crates/gpui/nsh-platform-gpui/src/render.rs
-index 1200418..81708d8 100644
+index b88f532..2a3b5fd 100644
 --- a/crates/gpui/nsh-platform-gpui/src/render.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/render.rs
 @@ -87,6 +87,7 @@ struct Saved {
@@ -112,7 +112,7 @@ index 1200418..81708d8 100644
          if let Some(p) = self.transform.map(x, y) {
              return p;
          }
-@@ -339,6 +344,23 @@ impl<'a> DrawCx<'a> {
+@@ -348,6 +353,23 @@ impl<'a> DrawCx<'a> {
          self.clip_polygon = Some(polygon.into());
      }
  
@@ -136,7 +136,7 @@ index 1200418..81708d8 100644
      /// True when the clip is rounded or not axis-aligned (kept as a
      /// polygon, [`DrawCx::shows`]).
      pub(crate) fn has_clip_polygon(&self) -> bool {
-@@ -382,6 +404,7 @@ impl<'a> DrawCx<'a> {
+@@ -391,6 +413,7 @@ impl<'a> DrawCx<'a> {
              matrix: self.matrix,
              rounded: self.rounded,
              clip_polygon: self.clip_polygon.clone(),
@@ -144,7 +144,7 @@ index 1200418..81708d8 100644
          });
      }
  
-@@ -394,6 +417,7 @@ impl<'a> DrawCx<'a> {
+@@ -403,6 +426,7 @@ impl<'a> DrawCx<'a> {
                  self.matrix = s.matrix;
                  self.rounded = s.rounded;
                  self.clip_polygon = s.clip_polygon;
@@ -152,7 +152,7 @@ index 1200418..81708d8 100644
              }
              None => log::error!("render: pop without push"),
          }
-@@ -666,17 +690,27 @@ pub(crate) fn draw_view(cx: &mut DrawCx<'_>, view: &NshView, parent: Mat4, local
+@@ -675,17 +699,27 @@ pub(crate) fn draw_view(cx: &mut DrawCx<'_>, view: &NshView, parent: Mat4, local
      // `clipPath`: everything below is drawn inside it, the view's border
      // and children included.
      let clip_path = state.style.clip_path().map(|c| c.resolve(state.frame.size));
@@ -182,10 +182,10 @@ index 1200418..81708d8 100644
      }
      if matrix.is_some() {
 diff --git a/crates/gpui/nsh-platform-gpui/src/text.rs b/crates/gpui/nsh-platform-gpui/src/text.rs
-index a4317a6..3585188 100644
+index ee128ad..7b7ff2a 100644
 --- a/crates/gpui/nsh-platform-gpui/src/text.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/text.rs
-@@ -2442,6 +2442,23 @@ fn paint_glyphs(cx: &mut DrawCx<'_>, glyphs: Vec<Placed>) {
+@@ -2491,6 +2491,23 @@ fn paint_glyphs(cx: &mut DrawCx<'_>, glyphs: Vec<Placed>) {
              )
          });
      }

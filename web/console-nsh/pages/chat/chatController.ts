@@ -115,7 +115,6 @@ import { pushNotice } from "../../lib/core/notices.js";
 import { createTopicRename, type TopicRenameSession } from "./topicRename";
 import {
   copyText,
-  hasExternalCanvas,
   isVisible,
   localStore,
   onPasteMade,
@@ -1658,7 +1657,7 @@ export function createChatController() {
   function showCanvasSidebar(expand = false) {
     if (!untracked(canvasSidebarAvailable)) return;
     batch(() => {
-      if (expand && !untracked(mobileMode) && !hasExternalCanvas() && !untracked(canvasMaximized)) {
+      if (expand && !untracked(mobileMode) && !untracked(canvasMaximized)) {
         easeRightColumns();
         canvasMaximized.set(true);
       }
@@ -2467,6 +2466,8 @@ export function createChatController() {
   });
 
   function pasteOnComposer(content: PastedContent, insertion?: PasteInsertion) {
+    // Files the platform left unread as too large are said; the rest of the paste goes on.
+    if (content.tooLarge) pushNotice({ type: "error", text: t("chat_composer_paste_native_too_large", { count: String(content.tooLarge) }) });
     return composerPaste(content, insertion);
   }
 

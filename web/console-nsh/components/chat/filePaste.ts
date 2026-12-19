@@ -55,15 +55,22 @@ export interface PastedContent {
   id?: string;
   /** The text went in as the paste was made, though the field holds its pastes: it is no one's to put in. */
   inserted?: boolean;
+  /**
+   * How many files the platform left unread as too large (`PasteEvent.tooLarge`, nsh 0.10), when
+   * any: on the phone app a file past 128 MiB whose size nobody declared before it was read
+   * (android/src/com/longbridge/nsh/InputBox.java), elsewhere one past nsh's own 2 GiB.
+   */
+  tooLarge?: number;
 }
 
 export function pastedContent(event: unknown): PastedContent {
-  const { files, uris, text } = (event ?? {}) as { files?: unknown; uris?: unknown; text?: unknown };
+  const { files, uris, text, tooLarge } = (event ?? {}) as { files?: unknown; uris?: unknown; text?: unknown; tooLarge?: unknown };
   const content: PastedContent = {
     files: [...new Set(Array.isArray(files) ? (files as File[]).filter((file) => !!file && typeof file.size === "number") : [])],
     uris: Array.isArray(uris) ? uris.map((uri) => String(uri ?? "")).filter((uri) => uri !== "") : [],
     text: typeof text === "string" ? text : "",
   };
+  if (Array.isArray(tooLarge) && tooLarge.length > 0) content.tooLarge = tooLarge.length;
   if (pasteInserted(content.uris)) return { ...content, uris: content.uris.slice(1), inserted: true };
   const id = content.files.length ? pasteID(content.uris) : "";
   return id ? { ...content, uris: content.uris.slice(1), id } : content;

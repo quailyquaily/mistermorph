@@ -80,7 +80,7 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         uses: ./.github/actions/setup-desktop-build
         with:
-          gpui: "false"
+          desktop: "false"
           components: web android
 
       - name: Setup JDK 25

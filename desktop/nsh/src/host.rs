@@ -42,9 +42,7 @@ use crate::{
 /// wherever the app runs, as `voiceRecord` is: without a recorder program the microphone says so
 /// when it is asked for (`morph.voice.support`). `remoteServer`: the login page may choose a
 /// remote console server instead of the local core; the app then opens on it without starting the
-/// local core, and `morph.desktop.useLocal` goes back (`Desktop::remote_server`). `externalCanvas`
-/// (Linux only): plugin canvases open in the standalone `morph-webview` companion window driven
-/// over `morph.canvas.*` so `MrMorph` stays free of GTK/WebKit dependencies.
+/// local core, and `morph.desktop.useLocal` goes back (`Desktop::remote_server`).
 pub const FEATURES: &[&str] = &[
     "notifications",
     "pickDirectory",
@@ -57,16 +55,19 @@ pub const FEATURES: &[&str] = &[
     "networkProxy",
     "fileDrop",
     "filePaste",
+    // Both need what only the patched GPUI backend has (the paste gate, the engine's monitor):
+    // nsh's GTK view offers neither to the app that embeds it.
+    #[cfg(not(target_os = "linux"))]
     "pasteIntent",
+    #[cfg(not(target_os = "linux"))]
     "vmStats",
     "installUpdate",
     "desktopAutoUpdate",
     "windowAttention",
     "voiceLevel",
+    "voicePitch",
     "audioPlay",
     "remoteServer",
-    #[cfg(target_os = "linux")]
-    "externalCanvas",
 ];
 
 /// The saved value that names the remote console server the Console talks to instead of the
@@ -94,6 +95,7 @@ pub enum Ui {
     UseLocal,
     /// Installs a performance monitor in the app's engine (`true`) or takes it out: Settings ›
     /// Runtime watches the VM only while it is open, as a monitor wakes the engine every second.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     VmWatch(bool),
 }
 
@@ -118,7 +120,6 @@ pub struct Desktop {
     files: Mutex<Registry>,
     pub voice: crate::voice::Recorder,
     pub speaker: Arc<crate::speaker::Speaker>,
-    pub canvas: Arc<crate::canvas_window::CanvasManager>,
     ready: AtomicBool,
     /// The monitor installed in the app's engine while Settings › Status watches it.
     vm: Mutex<Option<Arc<PerfMonitor>>>,
@@ -172,33 +173,6 @@ impl Desktop {
         kv: KvStore,
         app_state: AppState,
     ) -> Desktop {
-        let canvas = Arc::new(crate::canvas_window::CanvasManager::new(log.clone(), proxy.inherited_env()));
-        Self::with_stores_and_canvas(
-            log,
-            started_at,
-            config_path,
-            auto_update,
-            supervisor,
-            proxy,
-            ui,
-            kv,
-            app_state,
-            canvas,
-        )
-    }
-
-    fn with_stores_and_canvas(
-        log: Arc<DesktopLog>,
-        started_at: Instant,
-        config_path: Option<PathBuf>,
-        auto_update: AutoUpdate,
-        supervisor: Supervisor,
-        proxy: Arc<crate::proxy::Launch>,
-        ui: UnboundedSender<Ui>,
-        kv: KvStore,
-        app_state: AppState,
-        canvas: Arc<crate::canvas_window::CanvasManager>,
-    ) -> Desktop {
         Desktop {
             log,
             started_at,
@@ -217,7 +191,6 @@ impl Desktop {
             files: Mutex::new(Registry::default()),
             voice: crate::voice::Recorder::new(crate::voice::Recorder::default_parent()),
             speaker: Arc::new(crate::speaker::Speaker::new(crate::voice::Recorder::default_parent())),
-            canvas,
             ready: AtomicBool::new(false),
             vm: Mutex::new(None),
             update: Mutex::new(None),
@@ -698,12 +671,21 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
     // sends it from its own thread, about ten times a second, until the recording ends.
     let d = desktop.clone();
     let channel = host.clone();
+    // A page that draws a voice's pitch asks for it too (`pitch: true`): the level then comes about
+    // twenty times a second, with the pitch of the voice in it.
     host.handle("morph.voice.start", move |call| {
-        let level: Option<crate::voice::Level> = if call.data().get("level").and_then(Value::as_bool).unwrap_or(false) {
+        let asks = |name: &str| call.data().get(name).and_then(Value::as_bool).unwrap_or(false);
+        let hear: Option<crate::voice::Hear> = if asks("level") {
             let channel = channel.clone();
-            Some(Arc::new(move |level| {
-                let _ = channel.send("morph.voice.level", json!({ "level": level }));
-            }))
+            Some(if asks("pitch") {
+                crate::voice::Hear::Pitched(Arc::new(move |level, pitch| {
+                    let _ = channel.send("morph.voice.level", json!({ "level": level, "pitch": pitch }));
+                }))
+            } else {
+                crate::voice::Hear::Level(Arc::new(move |level| {
+                    let _ = channel.send("morph.voice.level", json!({ "level": level }));
+                }))
+            })
         } else {
             None
         };
@@ -711,7 +693,7 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
             return;
         };
         let log = d.log.clone();
-        d.voice.start(level, move |answer| {
+        d.voice.start_hearing(hear, move |answer| {
             if answer["ok"] != json!(true) {
                 log.line(&format!("desktop_window voice recording failed to start: {answer}"));
             }
@@ -917,107 +899,6 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         d.frontend_ready();
         call.resolve(Value::Null);
     });
-
-    let d = desktop.clone();
-    host.handle("morph.desktop.activate", move |call| {
-        d.ui(Ui::Activate);
-        call.resolve(Value::Null);
-    });
-
-    // External plugin canvas companion windows (`morph-webview` on Linux). All four methods queue
-    // directly onto `CanvasManager`'s long-lived supervisor thread so child processes stay owned
-    // by a long-lived thread (`PR_SET_PDEATHSIG`), lifecycle operations stay strictly ordered, and
-    // pipe writes never run on the JS engine thread. Each handler binds to its caller's per-engine
-    // `HostSender` so events from a replaced/stopped engine's companion are dropped rather than
-    // queued for the next engine (whose window-id counter restarts at `canvas-1`).
-    let d = desktop.clone();
-    host.handle("morph.canvas.open", move |mut call| {
-        let sender = call.sender();
-        let data = call.take_data();
-        let Some(reply) = call.into_reply() else {
-            return;
-        };
-        if sender.is_closed() {
-            reply.reject("canvas caller stopped");
-            return;
-        }
-        let id = text(&data, "id");
-        let title = text(&data, "title");
-        let html = text(&data, "html");
-        let base_url = data
-            .get("baseUrl")
-            .or_else(|| data.get("base_url"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let emit_sender = sender.clone();
-        let emit: crate::canvas_window::CanvasEmitter = Arc::new(move |event, payload| {
-            let _ = emit_sender.send(event, payload);
-        });
-        d.canvas.open_async(
-            id,
-            title,
-            html,
-            base_url,
-            emit,
-            move || !sender.is_closed(),
-            move |res| {
-                reply.reply(res.map(|()| Value::Null));
-            },
-        );
-    });
-
-    let d = desktop.clone();
-    host.handle("morph.canvas.post", move |mut call| {
-        let sender = call.sender();
-        let data = call.take_data();
-        let Some(reply) = call.into_reply() else {
-            return;
-        };
-        if sender.is_closed() {
-            reply.reject("canvas caller stopped");
-            return;
-        }
-        let id = text(&data, "id");
-        let payload = text(&data, "data");
-        d.canvas.post_async(id, payload, move |res| {
-            reply.reply(res.map(|()| Value::Null));
-        });
-    });
-
-    let d = desktop.clone();
-    host.handle("morph.canvas.focus", move |mut call| {
-        let sender = call.sender();
-        let data = call.take_data();
-        let Some(reply) = call.into_reply() else {
-            return;
-        };
-        if sender.is_closed() {
-            reply.reject("canvas caller stopped");
-            return;
-        }
-        let id = text(&data, "id");
-        d.canvas.focus_async(id, move |res| {
-            reply.reply(res.map(|()| Value::Null));
-        });
-    });
-
-    let d = desktop.clone();
-    host.handle("morph.canvas.close", move |mut call| {
-        let sender = call.sender();
-        let data = call.take_data();
-        let Some(reply) = call.into_reply() else {
-            return;
-        };
-        if sender.is_closed() {
-            reply.resolve(Value::Null);
-            return;
-        }
-        let id = text(&data, "id");
-        d.canvas.close_async(id, move || {
-            reply.resolve(Value::Null);
-        });
-    });
 }
 
 #[cfg(test)]
@@ -1205,561 +1086,17 @@ mod tests {
             "networkProxy",
             "fileDrop",
             "filePaste",
-            "pasteIntent",
-            "vmStats",
             "installUpdate",
             "desktopAutoUpdate",
             "voiceLevel",
+            "voicePitch",
             "audioPlay",
             "remoteServer",
         ] {
             assert!(FEATURES.contains(&feature));
         }
-        assert_eq!(FEATURES.contains(&"externalCanvas"), cfg!(target_os = "linux"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn canvas_opened_through_host_handler_survives_after_open_returns() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::sync::mpsc;
-
-        use nsh_core::{ApproxTextEngine, MountBatch, MountItem};
-        use nsh_engine::{Bundle, Engine, EngineConfig, MountSink};
-
-        let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("companion.pid");
-        let script = dir.path().join("fake-webview");
-        std::fs::write(
-            &script,
-            format!(
-                r#"#!/bin/sh
-printf '%s\n' "$$" > "{pid}"
-echo '{{"type":"ready"}}'
-while IFS= read -r line; do
-  case "$line" in
-    *'"type":"post"'*)
-      echo '{{"type":"message","data":"pong-from-companion"}}'
-      ;;
-    *'"type":"focus"'*)
-      echo '{{"type":"message","data":"focused-companion"}}'
-      ;;
-    *'"type":"close"'*)
-      echo '{{"type":"closed"}}'
-      exit 0
-      ;;
-  esac
-done
-"#,
-                pid = pid_file.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let (ui, _ui_rx) = futures::channel::mpsc::unbounded();
-        let log = Arc::new(DesktopLog::none());
-        let supervisor = Supervisor::spawn(crate::backend::BackendConfig::new(None), log.clone());
-        let proxy = Arc::new(crate::proxy::Launch::new(
-            std::env::vars_os().collect(),
-            None,
-            Arc::new(crate::proxy_secret::MemoryStore::default()),
-        ));
-        let canvas = Arc::new(crate::canvas_window::CanvasManager::with_bin(
-            log.clone(),
-            proxy.inherited_env(),
-            script,
-        ));
-        let desktop = Arc::new(Desktop::with_stores_and_canvas(
-            log,
-            Instant::now(),
-            None,
-            AutoUpdate::default(),
-            supervisor,
-            proxy,
-            ui,
-            KvStore::default(),
-            AppState::default(),
-            canvas,
-        ));
-
-        let host = HostChannel::default();
-        install(&host, &desktop);
-
-        struct TextSink(mpsc::Sender<Result<String, String>>);
-        impl MountSink for TextSink {
-            fn submit(&self, batch: MountBatch) {
-                for item in batch.items {
-                    if let MountItem::Text { text, .. } = item {
-                        let _ = self.0.send(Ok(text.text.clone()));
-                    }
-                }
-            }
-            fn report_error(&self, message: &str) {
-                let _ = self.0.send(Err(message.to_owned()));
-            }
+        for feature in ["pasteIntent", "vmStats"] {
+            assert_eq!(FEATURES.contains(&feature), !cfg!(target_os = "linux"));
         }
-
-        let code = r#"
-            import { host, mount, signal } from "nsh";
-            import { element, insert } from "nsh:rt";
-
-            const status = signal("init");
-            mount(() => {
-                const row = element("text");
-                insert(row, () => status());
-                return row;
-            });
-
-            host.on("morph.canvas.message", (ev) => {
-                status.set("msg:" + ev.data);
-            });
-            host.on("morph.canvas.TriggerPost", () => {
-                host.call("morph.canvas.post", { id: "host-c1", data: "{\"type\":\"init\"}" })
-                    .catch((e) => status.set("err:" + e));
-            });
-            host.on("morph.canvas.TriggerClose", () => {
-                host.call("morph.canvas.close", { id: "host-c1" })
-                    .then(() => status.set("closed-ok"))
-                    .catch((e) => status.set("err:" + e));
-            });
-
-            host.call("morph.canvas.open", {
-                id: "host-c1",
-                title: "Host Canvas",
-                html: "<p>Hello</p>",
-                baseUrl: "https://c1.plugin-canvas.invalid/",
-            })
-            .then(() => status.set("opened"))
-            .catch((e) => status.set("err:" + e));
-        "#;
-
-        let bundle = Bundle::source(code.to_owned())
-            .with_capabilities_json(Some(r#"{"host":["morph.*"]}"#))
-            .unwrap();
-        let mut cfg = EngineConfig::new(bundle);
-        cfg.host = host.clone();
-
-        let (tx, rx) = mpsc::channel();
-        let _engine = Engine::start(cfg, || ApproxTextEngine, TextSink(tx)).unwrap();
-
-        let wait_text = |expected: &str| {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                let got = rx
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .unwrap_or_else(|_| panic!("timed out waiting for status {expected:?}"))
-                    .expect("JS runtime error");
-                if got.starts_with("err:") {
-                    panic!("unexpected JS host error while waiting for {expected:?}: {got}");
-                }
-                if got == expected {
-                    return;
-                }
-            }
-        };
-
-        wait_text("opened");
-
-        // Wait well past when a short-lived `on_thread` handler would have exited and triggered
-        // `PR_SET_PDEATHSIG` (`SIGTERM`) on Linux.
-        std::thread::sleep(Duration::from_millis(200));
-
-        let pid: i32 = std::fs::read_to_string(&pid_file)
-            .expect("companion pid file should exist")
-            .trim()
-            .parse()
-            .unwrap();
-        assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "companion process {pid} died prematurely after open returned");
-        assert_eq!(desktop.canvas.active_count(), 1);
-
-        // Verify live bidirectional IPC through the host handlers while the companion stays alive.
-        host.send("morph.canvas.TriggerPost", Value::Null).unwrap();
-        wait_text("msg:pong-from-companion");
-        assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
-
-        // Closing via `morph.canvas.close` terminates and reaps the companion cleanly.
-        host.send("morph.canvas.TriggerClose", Value::Null).unwrap();
-        wait_text("closed-ok");
-        assert_eq!(desktop.canvas.active_count(), 0);
-        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "companion process {pid} should be terminated and reaped");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn canvas_events_are_scoped_to_opening_engine_and_dropped_across_restart() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::sync::mpsc;
-
-        use nsh_core::{ApproxTextEngine, MountBatch, MountItem};
-        use nsh_engine::{Bundle, Engine, EngineConfig, MountSink};
-
-        let dir = tempfile::tempdir().unwrap();
-        let emit_trigger = dir.path().join("emit-old-events");
-        let emitted_flag = dir.path().join("old-events-emitted");
-        let script = dir.path().join("fake-webview");
-        std::fs::write(
-            &script,
-            format!(
-                r#"#!/bin/sh
-echo '{{"type":"ready"}}'
-IFS= read -r first_line
-case "$first_line" in
-  *'engine-one'*)
-    while [ ! -f "{trigger}" ]; do
-      sleep 0.01
-    done
-    echo '{{"type":"message","data":"stale-from-engine-1"}}'
-    echo '{{"type":"error","code":"load_failed","message":"stale-err-engine-1"}}'
-    echo '{{"type":"closed"}}'
-    printf 'done\n' > "{emitted}"
-    exit 0
-    ;;
-  *'engine-two'*)
-    echo '{{"type":"message","data":"fresh-from-engine-2"}}'
-    while IFS= read -r line; do
-      case "$line" in
-        *'"type":"close"'*)
-          exit 0
-          ;;
-      esac
-    done
-    ;;
-esac
-"#,
-                trigger = emit_trigger.display(),
-                emitted = emitted_flag.display(),
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let (ui, _ui_rx) = futures::channel::mpsc::unbounded();
-        let log = Arc::new(DesktopLog::none());
-        let supervisor = Supervisor::spawn(crate::backend::BackendConfig::new(None), log.clone());
-        let proxy = Arc::new(crate::proxy::Launch::new(
-            std::env::vars_os().collect(),
-            None,
-            Arc::new(crate::proxy_secret::MemoryStore::default()),
-        ));
-        let canvas = Arc::new(crate::canvas_window::CanvasManager::with_bin(
-            log.clone(),
-            proxy.inherited_env(),
-            script,
-        ));
-        let desktop = Arc::new(Desktop::with_stores_and_canvas(
-            log,
-            Instant::now(),
-            None,
-            AutoUpdate::default(),
-            supervisor,
-            proxy,
-            ui,
-            KvStore::default(),
-            AppState::default(),
-            canvas,
-        ));
-
-        let host = HostChannel::default();
-        install(&host, &desktop);
-
-        struct TextSink(mpsc::Sender<Result<String, String>>);
-        impl MountSink for TextSink {
-            fn submit(&self, batch: MountBatch) {
-                for item in batch.items {
-                    if let MountItem::Text { text, .. } = item {
-                        let _ = self.0.send(Ok(text.text.clone()));
-                    }
-                }
-            }
-            fn report_error(&self, message: &str) {
-                let _ = self.0.send(Err(message.to_owned()));
-            }
-        }
-
-        let make_code = |tag: &str| {
-            format!(
-                r#"
-                import {{ host, mount, signal }} from "nsh";
-                import {{ element, insert }} from "nsh:rt";
-
-                const log = signal("boot");
-                mount(() => {{
-                    const row = element("text");
-                    insert(row, () => log());
-                    return row;
-                }});
-
-                host.on("morph.canvas.message", (ev) => {{
-                    log.set("msg:" + ev.id + ":" + ev.data);
-                }});
-                host.on("morph.canvas.error", (ev) => {{
-                    log.set("error:" + ev.id + ":" + ev.message);
-                }});
-                host.on("morph.canvas.closed", (ev) => {{
-                    log.set("closed:" + ev.id);
-                }});
-
-                host.call("morph.canvas.open", {{
-                    id: "canvas-1",
-                    title: "{tag}",
-                    html: "<p>{tag}</p>",
-                    baseUrl: "https://c1.plugin-canvas.invalid/",
-                }})
-                .then(() => log.set("opened:{tag}"))
-                .catch((e) => log.set("callerr:" + e));
-            "#
-            )
-        };
-
-        let start_engine = |tag: &str| {
-            let bundle = Bundle::source(make_code(tag))
-                .with_capabilities_json(Some(r#"{"host":["morph.*"]}"#))
-                .unwrap();
-            let mut cfg = EngineConfig::new(bundle);
-            cfg.host = host.clone();
-            let (tx, rx) = mpsc::channel();
-            let engine = Engine::start(cfg, || ApproxTextEngine, TextSink(tx)).unwrap();
-            (engine, rx)
-        };
-
-        let (engine1, rx1) = start_engine("engine-one");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let got = rx1
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .expect("engine 1 did not open canvas-1")
-                .expect("engine 1 runtime error");
-            if got == "opened:engine-one" {
-                break;
-            }
-        }
-
-        // Stop engine 1 WITHOUT closing its companion yet, then let the old companion emit
-        // message + error + closed frames for `canvas-1`. Because the emitter uses Engine 1's
-        // per-engine `HostSender`, every one of those events must be dropped (not queued in
-        // `HostChannel::pending` for Engine 2).
-        drop(engine1);
-        std::fs::write(&emit_trigger, b"go").unwrap();
-        let wait_emit = Instant::now() + Duration::from_secs(5);
-        while !emitted_flag.exists() {
-            assert!(Instant::now() < wait_emit, "old companion never emitted events");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // Allow the stdout reader thread to finish dispatching and dropping the old events.
-        std::thread::sleep(Duration::from_millis(100));
-
-        // Start engine 2 on the same `HostChannel`, reusing `canvas-1` (just like after Shell::restart).
-        let (engine2, rx2) = start_engine("engine-two");
-        let mut saw_fresh = false;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !saw_fresh {
-            let got = rx2
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .expect("engine 2 did not receive its own companion message")
-                .expect("engine 2 runtime error");
-            assert!(
-                !got.contains("stale-from-engine-1") && !got.contains("stale-err-engine-1") && got != "closed:canvas-1",
-                "engine 2 received stale event from engine 1's companion: {got:?}"
-            );
-            if got == "msg:canvas-1:fresh-from-engine-2" {
-                saw_fresh = true;
-            }
-        }
-        // Ensure no late stale event arrives afterwards either.
-        while let Ok(Ok(got)) = rx2.recv_timeout(Duration::from_millis(150)) {
-            assert!(
-                !got.contains("stale-from-engine-1") && !got.contains("stale-err-engine-1") && got != "closed:canvas-1",
-                "engine 2 received late stale event: {got:?}"
-            );
-        }
-
-        drop(engine2);
-        desktop.canvas.close_all();
-        assert_eq!(desktop.canvas.active_count(), 0);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn canvas_load_finishing_during_restart_leaves_no_orphan_and_no_stale_events() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::sync::mpsc;
-
-        use nsh_core::{ApproxTextEngine, MountBatch, MountItem};
-        use nsh_engine::{Bundle, Engine, EngineConfig, MountSink};
-
-        let dir = tempfile::tempdir().unwrap();
-        let pids_file = dir.path().join("restart.pids");
-        let script = dir.path().join("fake-webview");
-        std::fs::write(
-            &script,
-            format!(
-                r#"#!/bin/sh
-printf '%s\n' "$$" >> "{pids}"
-echo '{{"type":"ready"}}'
-echo '{{"type":"message","data":"from-old-load"}}'
-while IFS= read -r line; do
-  case "$line" in
-    *'"type":"close"'*)
-      echo '{{"type":"closed"}}'
-      exit 0
-      ;;
-  esac
-done
-"#,
-                pids = pids_file.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let (ui, _ui_rx) = futures::channel::mpsc::unbounded();
-        let log = Arc::new(DesktopLog::none());
-        let supervisor = Supervisor::spawn(crate::backend::BackendConfig::new(None), log.clone());
-        let proxy = Arc::new(crate::proxy::Launch::new(
-            std::env::vars_os().collect(),
-            None,
-            Arc::new(crate::proxy_secret::MemoryStore::default()),
-        ));
-        let canvas = Arc::new(crate::canvas_window::CanvasManager::with_bin(
-            log.clone(),
-            proxy.inherited_env(),
-            script,
-        ));
-        let desktop = Arc::new(Desktop::with_stores_and_canvas(
-            log,
-            Instant::now(),
-            None,
-            AutoUpdate::default(),
-            supervisor,
-            proxy,
-            ui,
-            KvStore::default(),
-            AppState::default(),
-            canvas,
-        ));
-
-        let host = HostChannel::default();
-        install(&host, &desktop);
-
-        let pending_reply: Arc<Mutex<Option<HostReply>>> = Arc::new(Mutex::new(None));
-        let pending_for_handler = pending_reply.clone();
-        host.handle("morph.test.loadCanvas", move |call| {
-            *lock(&pending_for_handler) = call.into_reply();
-        });
-
-        struct TextSink(mpsc::Sender<Result<String, String>>);
-        impl MountSink for TextSink {
-            fn submit(&self, batch: MountBatch) {
-                for item in batch.items {
-                    if let MountItem::Text { text, .. } = item {
-                        let _ = self.0.send(Ok(text.text.clone()));
-                    }
-                }
-            }
-            fn report_error(&self, message: &str) {
-                let _ = self.0.send(Err(message.to_owned()));
-            }
-        }
-
-        let old_code = r#"
-            import { host, mount, signal } from "nsh";
-            import { element, insert } from "nsh:rt";
-            const status = signal("loading");
-            mount(() => {
-                const row = element("text");
-                insert(row, () => status());
-                return row;
-            });
-            host.call("morph.test.loadCanvas", {}).then(() => {
-                return host.call("morph.canvas.open", {
-                    id: "canvas-1",
-                    title: "Raced Canvas",
-                    html: "<p>race</p>",
-                    baseUrl: "https://c1.plugin-canvas.invalid/",
-                });
-            }).catch(() => {});
-        "#;
-
-        // Exercise several interleavings between the canvas fetch settling and `stop()` -> `close_all()`.
-        for iter in 0..8u64 {
-            *lock(&pending_reply) = None;
-            let bundle = Bundle::source(old_code.to_owned())
-                .with_capabilities_json(Some(r#"{"host":["morph.*"]}"#))
-                .unwrap();
-            let mut cfg = EngineConfig::new(bundle);
-            cfg.host = host.clone();
-            let (tx, _rx) = mpsc::channel();
-            let engine = Engine::start(cfg, || ApproxTextEngine, TextSink(tx)).unwrap();
-
-            // Wait until the engine is awaiting `morph.test.loadCanvas`.
-            let wait_call = Instant::now() + Duration::from_secs(5);
-            let reply = loop {
-                if let Some(r) = lock(&pending_reply).take() {
-                    break r;
-                }
-                assert!(Instant::now() < wait_call, "iter {iter}: engine never called morph.test.loadCanvas");
-                std::thread::sleep(Duration::from_millis(5));
-            };
-
-            // Settle the canvas load right around the restart window (`stop()` then `close_all()`),
-            // matching `Shell::restart()`.
-            let resolver = std::thread::spawn(move || {
-                if iter % 2 == 1 {
-                    std::thread::sleep(Duration::from_millis(iter));
-                }
-                reply.resolve(Value::Null);
-            });
-            if iter % 2 == 0 {
-                std::thread::sleep(Duration::from_millis(iter));
-            }
-            // Mirrors `AppView::stop()` -> `Surface::stop()` -> `Engine::drop` (synchronous join),
-            // followed strictly by `desktop.canvas.close_all()`.
-            drop(engine);
-            desktop.canvas.close_all();
-            resolver.join().unwrap();
-
-            assert_eq!(
-                desktop.canvas.active_count(),
-                0,
-                "iter {iter}: restart left an orphaned companion window"
-            );
-        }
-
-        // Every companion process that managed to spawn before shutdown must be dead and reaped.
-        if let Ok(raw) = std::fs::read_to_string(&pids_file) {
-            for pid in raw.lines().filter_map(|l| l.trim().parse::<i32>().ok()) {
-                assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "companion pid {pid} leaked across restart");
-            }
-        }
-
-        // A freshly started engine after restart must not inherit any stale events from old loads.
-        let new_code = r#"
-            import { host, mount, signal } from "nsh";
-            import { element, insert } from "nsh:rt";
-            const status = signal("clean");
-            mount(() => {
-                const row = element("text");
-                insert(row, () => status());
-                return row;
-            });
-            host.on("morph.canvas.message", (ev) => status.set("stale:" + ev.data));
-            host.on("morph.canvas.error", (ev) => status.set("stale-err:" + ev.message));
-            host.on("morph.canvas.closed", (ev) => status.set("stale-closed:" + ev.id));
-        "#;
-        let bundle = Bundle::source(new_code.to_owned())
-            .with_capabilities_json(Some(r#"{"host":["morph.*"]}"#))
-            .unwrap();
-        let mut cfg = EngineConfig::new(bundle);
-        cfg.host = host.clone();
-        let (tx, rx) = mpsc::channel();
-        let engine2 = Engine::start(cfg, || ApproxTextEngine, TextSink(tx)).unwrap();
-        let deadline = Instant::now() + Duration::from_millis(250);
-        while Instant::now() < deadline {
-            if let Ok(Ok(got)) = rx.recv_timeout(Duration::from_millis(30)) {
-                assert!(!got.starts_with("stale"), "new engine received stale canvas event after restart: {got:?}");
-            }
-        }
-        drop(engine2);
     }
 }
