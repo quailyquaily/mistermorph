@@ -5,6 +5,8 @@ type SidebarSpec = Array<{
   items: Array<{
     slug: string
     text: LocalizedText
+    /** The locales the page exists in; every locale when left out. */
+    only?: LocaleKey[]
   }>
 }>
 
@@ -78,6 +80,15 @@ const sidebarSpec: SidebarSpec = [
           zh: '技能',
           ja: 'Skills'
         }
+      },
+      {
+        slug: 'plugins',
+        text: {
+          en: 'Plugins',
+          zh: 'Plugins',
+          ja: 'Plugins'
+        },
+        only: ['en']
       },
       {
         slug: 'built-in-tools',
@@ -294,10 +305,12 @@ function localizeGuideLink(locale: LocaleKey, slug: string): string {
 function buildSidebar(locale: LocaleKey) {
   return sidebarSpec.map((section) => ({
     text: section.text[locale],
-    items: section.items.map((item) => ({
-      text: item.text[locale],
-      link: localizeGuideLink(locale, item.slug)
-    }))
+    items: section.items
+      .filter((item) => !item.only || item.only.includes(locale))
+      .map((item) => ({
+        text: item.text[locale],
+        link: localizeGuideLink(locale, item.slug)
+      }))
   }))
 }
 
