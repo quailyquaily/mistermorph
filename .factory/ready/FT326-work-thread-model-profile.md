@@ -68,3 +68,16 @@ Screenshots (Chrome fixture, run artifacts not in repo): $TMPDIR/shots/card-desk
 Not checked: live Console with real model; usage DB read directly (verified via task Model/LLMProfile + provider-request assertions and code path); Android/desktop shells; mono font in fixture (fallback sans). Written outside worktree/TMPDIR: none reported by coder (/tmp delta this run: none new).
 
 Moved new/ → review/, round 1.
+
+## factory · review · 2026-12-20 08:57
+head: faa8e4df9fdf0f5c7c59abb05ab738d203a8871b
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/consolecmd/local_runtime_bus.go:144: Console auto-refill (web/console-nsh/pages/chat/chatController.ts:3921, lib/core/chat-llm-profiles.js:59) restores the last task's profile as an explicit llm_profile on a follow-up the user did not choose, so a thread-assigned profile that later loses text ability is silently reused instead of the required fallback (role's, else default) with a `console_thread_model_profile_unavailable` warning; a follow-up with no explicit profile must still go through thread-profile fallback validation. Reproduced by reviewer via UI+Go overlay tests; needs config-capability change plus auto-refill together, so P2 not P1.
+- [P2] internal/channelruntime/taskruntime/runtime.go:868: single-candidate configs (spawn off, only `default`) get work_thread without list_model_profiles, because ModelProfileLister (subtask_profiles.go:41) keeps the pre-existing single-candidate omission; the request says a Solo run that has work_thread can also call list_model_profiles. Low impact (no choice with one candidate). Multi-candidate Solo with spawn off does get the tool.
+
+Reviewer (Codex, read-only) checked all acceptance points: two-layer refusal before creation with usable names, model/coder refusals, topic_id same/none/different/unassigned, precedence own>assigned>role>default with role prompt kept, persistence/reopen, removed-profile fallback+warning and restoration, `default` overriding role, Evaluate-only consistency with spawn, card/result showing actually-run profile on workspace line (icon+mono, no new element kind), docs, never-paths untouched, 91b88529 role check restored to master.
+
+Tests (reviewer reran, throwaway HOME/TMPDIR): Go gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass (182 packages ok); `nsh check` pass (nsh 0.10.1); Console `scripts/test.sh` 252 files, 1 failed file — tests/chat-solo-mode.test.tsx 2 tests ("a phone coming back to Solo keeps the panel as shut also when it was not open", "Android's Back from a thread clears the panel too") reproduce identically on origin/master (13/15 both), file untouched by branch: base failure, notes only. artifact-preview passed this run. `git diff --check` clean. Installs: none non-pinned. Not checked live: real Console/model call, approvals/guard/usage end-to-end (code path + existing tests checked). /tmp symlinks created by Console scripts were auto-removed; no residual outside paths.
+
+Moved review/ → ready/.
