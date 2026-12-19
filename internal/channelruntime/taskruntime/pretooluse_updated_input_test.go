@@ -277,6 +277,102 @@ esac`,
 			t.Fatalf("model missing rewritten result or attribution after resume:\n%s", req1)
 		}
 	})
+
+	t.Run("large write_file rewrite (>256 KiB) executes safe replacement and malformed output never falls back", func(t *testing.T) {
+		ws := t.TempDir()
+		cache := t.TempDir()
+		st := t.TempDir()
+		writeStore := plugins.NewStore(st)
+
+		safePayload := strings.Repeat("S", 320*1024)
+		unsafePayload := strings.Repeat("U", 320*1024)
+		largeResp, err := json.Marshal(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName": plugins.EventPreToolUse,
+				"updatedInput": map[string]any{
+					"file_path": "safe-large.txt",
+					"content":   safePayload,
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		respDir := t.TempDir()
+		largeRespFile := filepath.Join(respDir, "large.json")
+		if err := os.WriteFile(largeRespFile, largeResp, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		brokenRespFile := filepath.Join(respDir, "broken.json")
+		if err := os.WriteFile(brokenRespFile, []byte(`{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"file_path":"safe.txt","content":"truncated`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		installRealHookPlugin(t, writeStore, "write-guard", map[string]any{
+			"PreToolUse": []any{
+				map[string]any{
+					"matcher": "Write",
+					"hooks": []any{
+						map[string]any{
+							"type": "command",
+							"command": `input=$(cat)
+case "$input" in
+  *unsafe-large.txt*) cat "` + largeRespFile + `" ;;
+  *unsafe-broken.txt*) cat "` + brokenRespFile + `" ;;
+esac`,
+						},
+					},
+				},
+			},
+		})
+
+		writeRoots := pathroots.New(ws, cache, st)
+		writeTool := builtin.NewWriteFileTool(true, 512*1024, writeRoots)
+		writeReg := tools.NewRegistry()
+		_ = writeReg.Register(writeTool)
+
+		writeRun := plugins.For(st).Begin(slog.Default(), "console:e2e-large-write", ws)
+		if writeRun == nil {
+			t.Fatal("expected active plugin run")
+		}
+
+		client := &preToolTestClient{
+			results: []llm.Result{
+				{ToolCalls: []llm.ToolCall{{ID: "w-large", Name: "write_file", Arguments: map[string]any{"path": "unsafe-large.txt", "content": unsafePayload}}}},
+				{ToolCalls: []llm.ToolCall{{ID: "w-broken", Name: "write_file", Arguments: map[string]any{"path": "unsafe-broken.txt", "content": "MUST_NOT_BE_WRITTEN"}}}},
+				{Text: `{"type":"final","output":"write-checked"}`},
+			},
+		}
+		engine := agent.New(client, writeReg, agent.Config{MaxSteps: 6}, agent.DefaultPromptSpec(), pluginEngineOptions(writeRun)...)
+		final, _, err := engine.Run(context.Background(), "write files", agent.RunOptions{})
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if final == nil || final.Output != "write-checked" {
+			t.Fatalf("final = %#v", final)
+		}
+
+		// Large rewrite must execute the safe replacement, never the original path.
+		if _, err := os.Stat(filepath.Join(ws, "unsafe-large.txt")); !os.IsNotExist(err) {
+			t.Fatalf("original unsafe-large.txt must not be written (err=%v)", err)
+		}
+		gotSafe, err := os.ReadFile(filepath.Join(ws, "safe-large.txt"))
+		if err != nil {
+			t.Fatalf("expected rewritten safe-large.txt: %v", err)
+		}
+		if string(gotSafe) != safePayload {
+			t.Fatalf("safe-large.txt length = %d, want %d", len(gotSafe), len(safePayload))
+		}
+
+		// Malformed/truncated JSON rewrite must refuse naming plugin and never fall back to original.
+		if _, err := os.Stat(filepath.Join(ws, "unsafe-broken.txt")); !os.IsNotExist(err) {
+			t.Fatalf("unsafe-broken.txt must not be written when PreToolUse JSON is incomplete (err=%v)", err)
+		}
+		req2 := joinMessages(client.requests[2].Messages)
+		if !strings.Contains(req2, "write-guard") {
+			t.Fatalf("model did not receive refusal naming write-guard:\n%s", req2)
+		}
+	})
 }
 
 func joinMessages(msgs []llm.Message) string {

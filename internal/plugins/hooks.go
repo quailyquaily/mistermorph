@@ -38,9 +38,46 @@ const (
 	promptHookTimeout  = 30 * time.Second
 	asyncHookTimeout   = 60 * time.Second
 	maxHookOutput      = 256 * 1024
+	// maxPreToolHookOutput is the baseline stdout limit for PreToolUse hooks, which may return a
+	// full rewritten tool_input (for example, a large write_file call).
+	maxPreToolHookOutput = 4 * 1024 * 1024
+	// maxPreToolHookOutputHard caps dynamic scaling when stdin itself exceeds the baseline.
+	maxPreToolHookOutputHard = 16 * 1024 * 1024
 	// maxHookContext is the most text one hook adds to the context.
 	maxHookContext = 32000
 )
+
+var (
+	preToolHookOutputLimit     = maxPreToolHookOutput
+	preToolHookOutputHardLimit = maxPreToolHookOutputHard
+)
+
+func hookStdoutLimit(event string, stdinLen int) int {
+	if event != EventPreToolUse {
+		return maxHookOutput
+	}
+	limit := preToolHookOutputLimit
+	if limit <= 0 {
+		limit = maxPreToolHookOutput
+	}
+	hard := preToolHookOutputHardLimit
+	if hard < limit {
+		hard = limit
+	}
+	if stdinLen > 0 {
+		if hard > maxHookOutput && stdinLen > (hard-maxHookOutput)/2 {
+			return hard
+		}
+		scaled := stdinLen*2 + maxHookOutput
+		if scaled > limit {
+			limit = scaled
+		}
+	}
+	if limit > hard {
+		limit = hard
+	}
+	return limit
+}
 
 // Session is the conversation hooks run for.
 type Session struct {
@@ -74,8 +111,8 @@ type Outcome struct {
 	// hookSpecificOutput.updatedInput JSON object.
 	HasUpdatedInput bool
 	UpdatedInput    map[string]any
-	// InvalidInput is true when a non-blocking PreToolUse hook returned a non-object or
-	// otherwise invalid hookSpecificOutput.updatedInput; InvalidReason names the plugin.
+	// InvalidInput is true when a non-blocking PreToolUse hook returned unprocessable/truncated
+	// output or a non-object/invalid hookSpecificOutput.updatedInput; InvalidReason explains why.
 	InvalidInput  bool
 	InvalidReason string
 }
@@ -193,7 +230,7 @@ func (p *Plugin) runPreTool(
 				return nil, false, fmt.Sprintf("The plugin %s refused this %s call: %s", p.Name, toolName, out.Reason)
 			}
 			if out.InvalidInput {
-				return nil, false, fmt.Sprintf("The plugin %s returned invalid updatedInput for %s: %s", p.Name, toolName, out.InvalidReason)
+				return nil, false, fmt.Sprintf("The plugin %s returned invalid PreToolUse output for %s: %s", p.Name, toolName, out.InvalidReason)
 			}
 			if out.HasUpdatedInput {
 				canonical, err := canonicalize(out.UpdatedInput)
@@ -327,7 +364,8 @@ func (p *Plugin) runHandler(ctx context.Context, log *slog.Logger, event string,
 		return Outcome{}
 	}
 
-	var stdout, stderr limitedBuffer
+	stdout := limitedBuffer{limit: hookStdoutLimit(event, len(stdin))}
+	stderr := limitedBuffer{limit: maxHookOutput}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// A command that left a child holding its output does not hold the run.
 	cmd.WaitDelay = 2 * time.Second
@@ -364,13 +402,17 @@ func (p *Plugin) runHandler(ctx context.Context, log *slog.Logger, event string,
 		code = exit.ExitCode()
 	}
 	log.Debug("plugin_hook_done", "plugin", p.Name, "event", event, "exit_code", code, "duration_ms", time.Since(started).Milliseconds())
-	return readOutcome(log, p.Name, event, code, stdout.String(), stderr.String())
+	return readHookOutcome(log, p.Name, event, code, stdout.String(), stdout.Truncated(), stdout.maxBytes(), stderr.String())
 }
 
 // readOutcome reads a finished hook as Claude Code does: exit 2 blocks with stderr as the reason,
 // another failure asks for nothing, and exit 0 prints JSON or, for the events that add context,
 // plain text.
 func readOutcome(log *slog.Logger, plugin, event string, code int, stdout, stderr string) Outcome {
+	return readHookOutcome(log, plugin, event, code, stdout, false, 0, stderr)
+}
+
+func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout string, stdoutTruncated bool, stdoutLimit int, stderr string) Outcome {
 	stdout, stderr = strings.TrimSpace(stdout), strings.TrimSpace(stderr)
 	switch {
 	case code == 2:
@@ -385,21 +427,52 @@ func readOutcome(log *slog.Logger, plugin, event string, code int, stdout, stder
 	case code != 0:
 		log.Warn("plugin_hook_failed", "plugin", plugin, "event", event, "exit_code", code, "stderr", clip(stderr, 500))
 		return Outcome{}
+	case stdoutTruncated && event == EventPreToolUse:
+		log.Warn("plugin_hook_output_truncated", "plugin", plugin, "event", event, "limit", stdoutLimit)
+		if stdoutLimit > 0 {
+			return Outcome{
+				InvalidInput:  true,
+				InvalidReason: fmt.Sprintf("hook output exceeded the %d-byte limit and was truncated", stdoutLimit),
+			}
+		}
+		return Outcome{
+			InvalidInput:  true,
+			InvalidReason: "hook output exceeded the output limit and was truncated",
+		}
 	case stdout == "":
 		return Outcome{}
 	}
 	var parsed hookOutput
-	if !strings.HasPrefix(stdout, "{") || json.Unmarshal([]byte(stdout), &parsed) != nil {
+	if !strings.HasPrefix(stdout, "{") {
 		if event == EventSessionStart || event == EventUserPromptSubmit {
 			return Outcome{Context: []string{clip(stdout, maxHookContext)}}
 		}
 		return Outcome{}
 	}
+	if err := json.Unmarshal([]byte(stdout), &parsed); err != nil {
+		if event == EventSessionStart || event == EventUserPromptSubmit {
+			return Outcome{Context: []string{clip(stdout, maxHookContext)}}
+		}
+		if event == EventPreToolUse {
+			log.Warn("plugin_hook_invalid_json", "plugin", plugin, "event", event, "error", err.Error())
+			return Outcome{
+				InvalidInput:  true,
+				InvalidReason: fmt.Sprintf("malformed JSON hook output: %v", err),
+			}
+		}
+		return Outcome{}
+	}
 	var spec hookSpecificOutput
 	specRaw := bytes.TrimSpace(parsed.Specific)
+	specPresent := len(specRaw) > 0 && !bytes.Equal(specRaw, []byte("null"))
 	specValid := false
-	if len(specRaw) > 0 && !bytes.Equal(specRaw, []byte("null")) {
-		if specRaw[0] == '{' && json.Unmarshal(specRaw, &spec) == nil {
+	var specErr error
+	if specPresent {
+		if specRaw[0] != '{' {
+			specErr = errors.New("hookSpecificOutput must be a JSON object")
+		} else if err := json.Unmarshal(specRaw, &spec); err != nil {
+			specErr = fmt.Errorf("invalid hookSpecificOutput: %w", err)
+		} else {
 			specValid = true
 		}
 	}
@@ -424,17 +497,22 @@ func readOutcome(log *slog.Logger, plugin, event string, code int, stdout, stder
 		if out.Block && out.Reason == "" {
 			out.Reason = "a hook of the plugin " + plugin + " blocked this"
 		}
-		if event == EventPreToolUse && !out.Block && specValid {
-			eventName := strings.TrimSpace(spec.HookEventName)
-			if eventName == "" || strings.EqualFold(eventName, EventPreToolUse) {
-				if rawUpdated := bytes.TrimSpace(spec.UpdatedInput); len(rawUpdated) > 0 {
-					var updated map[string]any
-					if rawUpdated[0] != '{' || json.Unmarshal(rawUpdated, &updated) != nil || updated == nil {
-						out.InvalidInput = true
-						out.InvalidReason = "hookSpecificOutput.updatedInput must be a JSON object"
-					} else {
-						out.HasUpdatedInput = true
-						out.UpdatedInput = updated
+		if event == EventPreToolUse && !out.Block {
+			if specPresent && !specValid {
+				out.InvalidInput = true
+				out.InvalidReason = specErr.Error()
+			} else if specValid {
+				eventName := strings.TrimSpace(spec.HookEventName)
+				if eventName == "" || strings.EqualFold(eventName, EventPreToolUse) {
+					if rawUpdated := bytes.TrimSpace(spec.UpdatedInput); len(rawUpdated) > 0 {
+						var updated map[string]any
+						if rawUpdated[0] != '{' || json.Unmarshal(rawUpdated, &updated) != nil || updated == nil {
+							out.InvalidInput = true
+							out.InvalidReason = "hookSpecificOutput.updatedInput must be a JSON object"
+						} else {
+							out.HasUpdatedInput = true
+							out.UpdatedInput = updated
+						}
 					}
 				}
 			}
@@ -451,20 +529,38 @@ func clip(s string, max int) string {
 	return string(runes[:max]) + "…"
 }
 
-// limitedBuffer keeps the first maxHookOutput bytes written to it.
+// limitedBuffer keeps the first limit bytes written to it (defaulting to maxHookOutput)
+// and records whether any additional bytes were discarded.
 type limitedBuffer struct {
-	buf bytes.Buffer
+	limit     int
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (b *limitedBuffer) maxBytes() int {
+	if b.limit > 0 {
+		return b.limit
+	}
+	return maxHookOutput
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := maxHookOutput - b.buf.Len(); room > 0 {
-		if len(p) > room {
-			b.buf.Write(p[:room])
-		} else {
-			b.buf.Write(p)
+	limit := b.maxBytes()
+	room := limit - b.buf.Len()
+	if room <= 0 {
+		if len(p) > 0 {
+			b.truncated = true
 		}
+		return len(p), nil
+	}
+	if len(p) > room {
+		b.buf.Write(p[:room])
+		b.truncated = true
+	} else {
+		b.buf.Write(p)
 	}
 	return len(p), nil
 }
 
-func (b *limitedBuffer) String() string { return b.buf.String() }
+func (b *limitedBuffer) String() string  { return b.buf.String() }
+func (b *limitedBuffer) Truncated() bool { return b.truncated }

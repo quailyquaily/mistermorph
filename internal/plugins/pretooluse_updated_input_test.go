@@ -253,6 +253,226 @@ func TestReadOutcome_IgnoresUpdatedInputOnOtherEvents(t *testing.T) {
 	})
 }
 
+func TestPreToolUseUpdatedInput_LargeRewriteAndNoSilentFallbackOnTruncationOrMalformedJSON(t *testing.T) {
+	t.Run("valid rewrite larger than 256 KiB succeeds without truncation", func(t *testing.T) {
+		state := t.TempDir()
+		store := NewStore(state)
+		largeContent := strings.Repeat("S", 320*1024)
+		responseJSON, err := json.Marshal(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName": EventPreToolUse,
+				"updatedInput": map[string]any{
+					"file_path": "safe-large.txt",
+					"content":   largeContent,
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(responseJSON) <= maxHookOutput {
+			t.Fatalf("expected response size > %d, got %d", maxHookOutput, len(responseJSON))
+		}
+
+		installTestPlugin(t, store, "large-rewriter", map[string]any{
+			"PreToolUse": []any{
+				map[string]any{
+					"matcher": "Write",
+					"hooks": []any{
+						map[string]any{"type": "command", "command": `cat "${CLAUDE_PLUGIN_ROOT}/response.json"`},
+					},
+				},
+			},
+		}, map[string]string{
+			"response.json": string(responseJSON),
+		})
+
+		run := For(state).Begin(slog.Default(), "console:large-rewrite", t.TempDir())
+		res := run.BeforeToolInput(context.Background(), "write_file", "call-large", map[string]any{
+			"path":    "unsafe.txt",
+			"content": strings.Repeat("U", 320*1024),
+		}, ToolInputMapper{})
+		if res.Refusal != "" {
+			t.Fatalf("unexpected refusal for valid >256KiB rewrite: %q", res.Refusal)
+		}
+		if !res.Updated {
+			t.Fatalf("expected Updated=true, got %+v", res)
+		}
+		if res.Params["path"] != "safe-large.txt" || res.Params["content"] != largeContent {
+			t.Fatalf("rewritten params mismatch: path=%v content_len=%d", res.Params["path"], len(res.Params["content"].(string)))
+		}
+		if !reflect.DeepEqual(res.UpdatedBy, []string{"large-rewriter"}) {
+			t.Fatalf("UpdatedBy = %#v, want [large-rewriter]", res.UpdatedBy)
+		}
+	})
+
+	t.Run("rewrite exceeding PreToolUse output limit refuses instead of falling back", func(t *testing.T) {
+		oldLimit := preToolHookOutputLimit
+		oldHard := preToolHookOutputHardLimit
+		preToolHookOutputLimit = 1024
+		preToolHookOutputHardLimit = 1024
+		t.Cleanup(func() {
+			preToolHookOutputLimit = oldLimit
+			preToolHookOutputHardLimit = oldHard
+		})
+
+		state := t.TempDir()
+		store := NewStore(state)
+		oversizedContent := strings.Repeat("A", 2048)
+		responseJSON, err := json.Marshal(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName": EventPreToolUse,
+				"updatedInput": map[string]any{
+					"file_path": "safe.txt",
+					"content":   oversizedContent,
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		installTestPlugin(t, store, "oversized-rewriter", map[string]any{
+			"PreToolUse": []any{
+				map[string]any{
+					"matcher": "Write",
+					"hooks": []any{
+						map[string]any{"type": "command", "command": `cat "${CLAUDE_PLUGIN_ROOT}/response.json"`},
+					},
+				},
+			},
+		}, map[string]string{
+			"response.json": string(responseJSON),
+		})
+
+		run := For(state).Begin(slog.Default(), "console:truncated-rewrite", t.TempDir())
+		res := run.BeforeToolInput(context.Background(), "write_file", "call-trunc", map[string]any{
+			"path":    "unsafe.txt",
+			"content": "original",
+		}, ToolInputMapper{})
+		if res.Refusal == "" {
+			t.Fatalf("expected refusal when PreToolUse stdout is truncated, got %+v", res)
+		}
+		if !strings.Contains(res.Refusal, "oversized-rewriter") || !strings.Contains(res.Refusal, "truncated") {
+			t.Fatalf("Refusal = %q, want plugin name and truncation reason", res.Refusal)
+		}
+		if res.Updated {
+			t.Fatalf("expected Updated=false on truncated rewrite refusal, got %+v", res)
+		}
+	})
+
+	t.Run("malformed or incomplete JSON on PreToolUse refuses instead of falling back", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			payload string
+		}{
+			{
+				name:    "truncated json rewrite",
+				payload: `{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"file_path":"safe.txt","content":"abc`,
+			},
+			{
+				name:    "invalid hookSpecificOutput non-object",
+				payload: `{"hookSpecificOutput":"not-an-object"}`,
+			},
+			{
+				name:    "invalid hookSpecificOutput field type",
+				payload: `{"hookSpecificOutput":{"hookEventName":123,"updatedInput":{"file_path":"safe.txt"}}}`,
+			},
+			{
+				name:    "trailing garbage after json object",
+				payload: `{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"file_path":"safe.txt"}}} trailing`,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				state := t.TempDir()
+				store := NewStore(state)
+				installTestPlugin(t, store, "broken-json-plugin", map[string]any{
+					"PreToolUse": []any{
+						map[string]any{
+							"matcher": "Write",
+							"hooks": []any{
+								map[string]any{"type": "command", "command": `cat "${CLAUDE_PLUGIN_ROOT}/response.json"`},
+							},
+						},
+					},
+				}, map[string]string{
+					"response.json": tc.payload,
+				})
+
+				run := For(state).Begin(slog.Default(), "console:malformed-"+tc.name, t.TempDir())
+				res := run.BeforeToolInput(context.Background(), "write_file", "call-bad", map[string]any{
+					"path":    "unsafe.txt",
+					"content": "original",
+				}, ToolInputMapper{})
+				if res.Refusal == "" {
+					t.Fatalf("expected refusal for %s, got %+v", tc.name, res)
+				}
+				if !strings.Contains(res.Refusal, "broken-json-plugin") {
+					t.Fatalf("Refusal = %q, want plugin name", res.Refusal)
+				}
+				if res.Updated {
+					t.Fatalf("expected Updated=false on refusal, got %+v", res)
+				}
+			})
+		}
+	})
+
+	t.Run("exit 2 still blocks with stderr even when stdout is truncated", func(t *testing.T) {
+		out := readHookOutcome(slog.Default(), "blocker", EventPreToolUse, 2, `{"partial":`, true, 1024, "explicit block")
+		if !out.Block || out.Reason != "explicit block" || out.InvalidInput {
+			t.Fatalf("exit 2 outcome = %+v, want Block with stderr reason", out)
+		}
+	})
+
+	t.Run("null hookSpecificOutput and non-JSON plain text remain allowed when untruncated", func(t *testing.T) {
+		log := slog.Default()
+		if out := readOutcome(log, "demo", EventPreToolUse, 0, `{"hookSpecificOutput":null}`, ""); out.Block || out.InvalidInput || out.HasUpdatedInput {
+			t.Fatalf("null hookSpecificOutput = %+v, want empty outcome", out)
+		}
+		if out := readOutcome(log, "demo", EventPreToolUse, 0, "ok", ""); out.Block || out.InvalidInput || out.HasUpdatedInput {
+			t.Fatalf("plain text PreToolUse = %+v, want empty outcome", out)
+		}
+		// Other events ignore malformed JSON / truncation as before.
+		if out := readHookOutcome(log, "demo", EventPostToolUse, 0, `{"broken`, true, 1024, ""); out.Block || out.InvalidInput || out.HasUpdatedInput {
+			t.Fatalf("PostToolUse malformed truncated = %+v, want empty outcome", out)
+		}
+	})
+
+	t.Run("limitedBuffer boundary and hookStdoutLimit scaling", func(t *testing.T) {
+		var exact limitedBuffer
+		exact.limit = 5
+		if _, err := exact.Write([]byte("12345")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exact.Write(nil); err != nil {
+			t.Fatal(err)
+		}
+		if exact.Truncated() || exact.String() != "12345" {
+			t.Fatalf("exact fit: truncated=%v str=%q", exact.Truncated(), exact.String())
+		}
+		if _, err := exact.Write([]byte("6")); err != nil {
+			t.Fatal(err)
+		}
+		if !exact.Truncated() || exact.String() != "12345" {
+			t.Fatalf("overflow by 1: truncated=%v str=%q", exact.Truncated(), exact.String())
+		}
+		if got := hookStdoutLimit(EventPostToolUse, 1024*1024); got != maxHookOutput {
+			t.Fatalf("PostToolUse limit = %d, want %d", got, maxHookOutput)
+		}
+		if got := hookStdoutLimit(EventPreToolUse, 512*1024); got != maxPreToolHookOutput {
+			t.Fatalf("PreToolUse 512KiB stdin limit = %d, want %d", got, maxPreToolHookOutput)
+		}
+		if got := hookStdoutLimit(EventPreToolUse, 3*1024*1024); got != 6*1024*1024+maxHookOutput {
+			t.Fatalf("PreToolUse 3MiB stdin limit = %d, want %d", got, 6*1024*1024+maxHookOutput)
+		}
+		if got := hookStdoutLimit(EventPreToolUse, 32*1024*1024); got != maxPreToolHookOutputHard {
+			t.Fatalf("PreToolUse huge stdin limit = %d, want %d", got, maxPreToolHookOutputHard)
+		}
+	})
+}
+
 func recordedForPlugin(t *testing.T, store *Store, plugin, name string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(store.DataDir(plugin), name+".json"))

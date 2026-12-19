@@ -676,9 +676,10 @@ Differences from Claude Code's `PreToolUse` hooks:
   current canonical input (with supported aliases) from earlier hooks, and any block wins.
 - **No approval bypass**: `permissionDecision: "allow"` does not bypass `mistermorph`'s guard
   rules, deny lists, protected paths, or forced/guard approvals.
-- **Strict rejection without fallback**: invalid or non-object `updatedInput`, conflicting aliases,
-  and unknown or invalid parameters always refuse the call naming the plugin rather than ignoring
-  the hook or falling back to the original model arguments.
+- **Strict rejection without fallback**: truncated or malformed `PreToolUse` JSON output, invalid
+  or non-object `updatedInput`, conflicting aliases, and unknown or invalid parameters always
+  refuse the call naming the plugin rather than ignoring the hook or falling back to the original
+  model arguments.
 
 ## What the model is told
 
