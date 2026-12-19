@@ -343,13 +343,21 @@ func toolPayload(name, id string, params map[string]any) (map[string]any, []stri
 	if claude == "" {
 		claude = name
 	}
-	input := make(map[string]any, len(params)+1)
+	input := make(map[string]any, len(params)+2)
 	for k, v := range params {
 		input[k] = v
 	}
 	// Plugins look for the file a tool touches under file_path.
 	if path, ok := input["path"].(string); ok && input["file_path"] == nil {
 		input["file_path"] = path
+	}
+	// Plugins look for a shell tool's command under command.
+	if name == "bash" || name == "powershell" {
+		if _, exists := input["command"]; !exists {
+			if cmd, ok := input["cmd"].(string); ok {
+				input["command"] = cmd
+			}
+		}
 	}
 	payload := map[string]any{"tool_name": claude, "tool_input": input}
 	if id != "" {
