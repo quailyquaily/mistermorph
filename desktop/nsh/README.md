@@ -1,15 +1,17 @@
-# MisterMorph Desktop (GPUI + nsh)
+# MisterMorph Desktop (nsh)
 
-The desktop app as a Rust [GPUI](https://www.gpui.rs) shell that draws the nsh console in
-`web/console-nsh` natively, without a WebView. It replaced the Wails app and keeps its behaviour
-and files: it starts the bundled `morph` backend on a random loopback port, waits for it, and
+The desktop app as a Rust shell that draws the nsh console in `web/console-nsh` natively, on nsh's
+desktop backend of each system: GTK 4 on Linux (`nsh-platform-linux`), [GPUI](https://www.gpui.rs)
+on macOS and Windows (`nsh-platform-gpui`). The Console itself is not a web page; only a plugin's
+canvas is a web view, inside the window, on every system (WebKitGTK 6.0, WKWebView, WebView2). It
+replaced the Wails app and keeps its behaviour and files: it starts the bundled `morph` backend on a random loopback port, waits for it, and
 stops it on quit.
 
 | File | What |
 | --- | --- |
 | `build.rs` | Runs `node web/console-nsh/scripts/generate.mjs` and `nsh build --release`, embeds the bundle and its assets |
 | `src/main.rs` | Start-up: config, `--check-update`, the desktop log, the backend, the window |
-| `src/shell.rs` | The window: "Starting", the console (`AppView`), the startup error view; dialogs, window state |
+| `src/shell/` | The window: "Starting", the console (`AppView`), the startup error view; dialogs, window state. `gtk.rs` is Linux's, `gpui.rs` macOS's and Windows's, `mod.rs` what they share |
 | `src/host.rs` | The `morph.*` host contract of `web/console-nsh/lib/platform.ts` (the browser's is `host.js`) |
 | `src/backend.rs` | Finding, downloading, starting, health-checking and stopping `morph console serve` |
 | `src/update.rs` | The update check (`internal/updatecheck` in Rust), the manifest's signature, and whether the app can install the update itself |
@@ -25,13 +27,16 @@ stops it on quit.
 Needs Rust (the toolchain in `rust-toolchain.toml` is installed by rustup on first use),
 [nsh 0.10.1](https://nsh.dev/docs/installation), Node (for `scripts/generate.mjs`) and Go.
 
-On Ubuntu or Debian, GPUI also needs these development packages:
+On Linux the shell is a GTK 4 app and needs GTK 4.14 or later with its development package (Ubuntu
+24.04 or later, Debian 13 or later):
 
 ```bash
-sudo apt-get install -y libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libzstd-dev
+sudo apt-get install -y libgtk-4-dev libzstd-dev
 ```
 
-and a Vulkan driver at run time (Mesa's `mesa-vulkan-drivers`, or the GPU vendor's).
+and, at run time, WebKitGTK 6.0 for plugin canvases (`libwebkitgtk-6.0-4`; nothing of it is needed
+to build, see "Linux: the GTK shell") and a Vulkan driver for shaders (Mesa's
+`mesa-vulkan-drivers`, or the GPU vendor's).
 
 Build the backend and the shell into one folder:
 
@@ -111,11 +116,11 @@ folders, `~/.config` and `~/.cache` on Linux):
 | `morph.visibility` (event) | On window activation and visibility changes: `{ visible, focused }` |
 | `morph.notify.state` / `request` | No desktop notification service asks an app permission, so both answer whether one is there. Linux: `"granted"` when a freedesktop notification service answers `GetServerInformation` on the session bus, `"unsupported"` when none does (the console then shows nothing and says so in Settings; the log notes the change once). macOS and Windows: `"granted"` (they tell an app nothing it could read: notifications the user turned off for the app are not seen) |
 | `morph.notify.show`, `morph.notify.press` (event) | notify-rust, once per call (a failure rejects; nothing tries again). Pressing the notification (Linux: its default action, shown as "Open"; Windows: the toast's body) brings the window forward and sends `morph.notify.press`, which opens a task's topic. macOS reports no press |
-| `morph.file.pick` / `release` | GPUI's open dialog (the desktop portal on Linux); `accept` filters the chosen files afterwards, since the dialog has no type filter. Images (up to 16 MB) get a `data:` preview of the picked bytes: nsh refuses `file://` images under `capabilities.network`, so only the chosen file is shown |
+| `morph.file.pick` / `release` | The system's open dialog (GTK's `FileDialog` on Linux, GPUI's elsewhere); `accept` filters the chosen files afterwards, since the dialog has no type filter. Images (up to 16 MB) get a `data:` preview of the picked bytes: nsh refuses `file://` images under `capabilities.network`, so only the chosen file is shown |
 | `morph.file.drop` | Feature `fileDrop`. `{ uris }`: the `file:` URLs of an `onFileDrop` (see "Dropping files and folders on the composer"). Looks at every entry on a thread of its own and answers for the whole drop: `{ ok: true, files, directory }` with the files registered as picked ones are (same ids, previews, `morph.file.upload` and `release`) in the order of the drop and the path of at most one directory, or `{ ok: false, reason, names }` with nothing registered: `invalid` (not a local path), `unreadable` (gone, no permission, neither a file nor a directory) or `multiple_directories` |
 | `morph.file.upload` | Multipart (`field`, `fields`) or the raw file, chunked, with `morph.file.progress` events. With `image`, the picture is cropped, scaled (Lanczos3) and re-encoded first: **WebP is lossless** (the `image` crate has no lossy WebP encoder; `quality` applies to JPEG only) |
-| `morph.file.save` | Fetches (`url` + `headers`) or decodes (`text`, `base64`) first, then GPUI's save dialog in the Downloads folder |
-| `morph.desktop.pickDirectory` | GPUI's folder dialog (`title` and `current` are not passed: GPUI's dialog takes neither) |
+| `morph.file.save` | Fetches (`url` + `headers`) or decodes (`text`, `base64`) first, then the system's save dialog in the Downloads folder |
+| `morph.desktop.pickDirectory` | The system's folder dialog (`title` and `current` are not passed) |
 | `morph.desktop.checkUpdate` | The Go check, ported; re-reads `auto_update` from the config every time; `channel` overrides it. Its answer also has `installable` and, when false, `install_reason` |
 | `morph.desktop.installUpdate` | Installs the package the last check found installable, then starts the new app and quits. Takes no file from the Console. Rejects with what failed; feature `installUpdate` |
 | `morph.desktop.restart` | Stops the backend, starts it again (new port), reloads the console |
@@ -163,7 +168,7 @@ Platform notes:
   a refusal, the drop is refused as unreadable. Allow it in System Settings > Privacy & Security >
   Files and Folders, then drop again. An alias is a file; a symbolic link counts as what it
   points to (on every system).
-- **Linux.** GPUI reports drops on X11 (XDND) and on Wayland (`text/uri-list`); what a file
+- **Linux.** GTK reports drops on X11 and on Wayland; what a file
   manager offers besides local files (a `trash:` or `smb:` location that is not mounted as a path)
   is not a local path and is refused. A sandboxed build (Flatpak, Snap) would see only the paths
   its sandbox shows; the packages here are not sandboxed. Paths that are not Unicode can be
@@ -258,10 +263,12 @@ attachment of the draft, through the same upload as picked and dropped files. Th
 any, goes into the field as before; nothing is sent. What the Console checks and refuses is the
 same on every platform (see `docs/feat/feat_20261128_composer_image_paste.md`).
 
-- **What the app reads.** nsh reads the clipboard once, as the user pastes, with GPUI
-  (`vendor/nsh-platform-gpui/src/text_input.rs`, `paste`), and hands the field's `onPaste` the
+- **What the app reads.** nsh reads the clipboard once, as the user pastes, and hands the field's `onPaste` the
   images with their bytes. Paste is enabled in the right-click menu for an image-only clipboard
   while the field listens to pastes (the composer does).
+- **Linux.** GTK reads the clipboard's image as a texture and nsh hands it over as a PNG, whatever
+  it was copied as; an image copied with text is delivered with it. The two items below are GPUI's
+  (macOS and Windows).
 - **Formats** (`patches/nsh-paste-images.patch`, `src/paste_image.rs` of the vendored crate). PNG,
   JPEG, WebP and GIF go as GPUI read them, typed after GPUI's format (upstream guessed from the
   bytes and called anything unknown, an SVG too, `image.png`). A BMP, TIFF or ICO is decoded and
@@ -271,11 +278,10 @@ same on every platform (see `docs/feat/feat_20261128_composer_image_paste.md`).
   type and the Console refuses it naming the formats it takes. The Console checks the delivered
   size, so a converted PNG over the 128 MiB upload budget is refused naming that limit. The
   conversion runs on the UI thread as the user pastes (a 4K screenshot takes a moment).
-- **What GPUI does not deliver.** On macOS and on Wayland GPUI reads a clipboard's text first and
-  its image only when there is no text (gpui-fast-macos `pasteboard.rs`, gpui-fast-linux
-  `wayland/clipboard.rs` `read`): an image copied together with text (some browsers and office
-  apps put both) pastes as its text alone, and no attachment is made. On X11 the image formats
-  come first; on Windows the clipboard's first text, image and file list are all read. GPUI reads
+- **What GPUI does not deliver.** On macOS GPUI reads a clipboard's text first and
+  its image only when there is no text (gpui-fast-macos `pasteboard.rs`): an image copied together
+  with text (some browsers and office apps put both) pastes as its text alone, and no attachment
+  is made. On Windows the clipboard's first text, image and file list are all read. GPUI reads
   the whole image into memory before nsh sees it, so its size cannot be bounded earlier.
 
 ## Pasting files and paths into the composer
@@ -286,10 +292,12 @@ without asking and without putting their paths in. Text that is one whole absolu
 `filePaste`, `src/paste.rs`) takes readable regular files of this device and, asked with `directories`
 (feature `pasteIntent`), directories that list: all of a paste's or none. It looks at each file again
 when it is uploaded. What it does not take is an ordinary paste. A share or mapped network drive is
-never asked. On Linux GPUI reads no `text/uri-list` from the clipboard, so a file manager's copy is the
-text it offers, and asks as text does. To hold a path's text meanwhile, the composer's field reports
+never asked. To hold a path's text meanwhile, the composer's field reports
 its pastes (`pasteBehavior="report"`); `src/paste.rs` `goes_in_at_once` lets every other text in at
-once, in the window (`nsh-paste-intent.patch`). See `docs/feat/feat_20261130_composer_paste_intent.md`.
+once, in the window (`nsh-paste-intent.patch`). That gate is in the patched GPUI backend only: on
+Linux the host does not name `pasteIntent`, so a file manager's copy attaches its files (GTK
+reads the copied file list) while a directory among them, and a path pasted as text, are not asked
+about: the text goes in as any paste does. See `docs/feat/feat_20261130_composer_paste_intent.md`.
 
 ## Installing an update
 
@@ -339,7 +347,33 @@ A failure before the swap leaves nothing beside the app and the backend running.
 `desktop_update install…` lines for each. `clean_leftovers` removes `.mrmorph-update-*` beside
 the app at start (`main.rs`), which is when the old `.app` goes.
 
+## Linux: the GTK shell
+
+`src/shell/gtk.rs` puts nsh's `AppView` (a GTK widget, `nsh-platform-linux`) in a
+`gtk::ApplicationWindow`, with the "Starting", startup error and blocked views as GTK widgets
+beside it in a `gtk::Stack`. The published crate is used as it is: no patch, no vendored copy.
+
+- **Wayland and X11.** GTK picks the display: a native Wayland window under Wayland, an X11 one
+  under X11. The application id and the program name are `com.mistermorph`, which the desktop
+  entry names.
+- **Web views.** A plugin's canvas is a web view inside the window, as on macOS and Windows.
+  nsh opens WebKitGTK 6.0 with `dlopen` when the first page is shown, so the app builds and starts
+  without it; where it is missing, the canvas says which package to install
+  (`PluginCanvasView.tsx`). There is no companion window and no `morph-webview` program any more.
+- **GTK 4.14 or later** is needed to build and to run. The packages bundle no GTK: WebKitGTK is
+  the system's and is built against the system's GTK, so the app must run on that one too.
+- **The window's place.** GTK 4 neither places a window nor says where it is (Wayland tells no
+  app): the size is kept for the next launch, the position is the compositor's.
+- **Not on Linux**, because only the patched GPUI backend has them (the host leaves the features
+  out, `FEATURES` in `src/host.rs`, and the Console follows): holding a pasted path to ask about
+  it (`pasteIntent`), and the app's JS VM in Settings › Runtime (`vmStats`). The scroll speed and
+  touchpad patches are GPUI's too: on Linux scrolling is GTK's own.
+
 ## Patches to nsh-platform-gpui
+
+macOS and Windows only: Linux builds no GPUI (the `nsh-wayland-touchpad` patch and the Wayland half
+of `nsh-scroll-speed` are therefore no longer built anywhere, and go when the patches are next
+regenerated).
 
 `vendor/nsh-platform-gpui` is nsh-platform-gpui 0.10.1 with the patches in `patches/` applied, wired
 in through `[patch.crates-io]` in Cargo.toml. Which of them have gone to nsh, and the pull requests
@@ -413,12 +447,13 @@ the release workflows run:
 | Script | Makes |
 | --- | --- |
 | `package-darwin.sh` | `MrMorph.app` (bundle id `com.mistermorph`, which notifications are shown under), signed and notarized when the Apple settings are given, in a DMG; the tarball holds the `.app`, and is what the app installs an update from |
-| `package-linux-appimage.sh` | An AppImage (linuxdeploy bundles the shell's few libraries; the Vulkan loader and driver come from the host, which the shell opens at run time); the tarball holds the AppDir. The AppImage is what the app installs an update from |
+| `package-linux-appimage.sh` | An AppImage that bundles no shared library (GTK 4, WebKitGTK and the Vulkan loader and driver are the host's); the tarball holds the AppDir. The AppImage is what the app installs an update from |
 | `package-linux-deb.sh` | A `.deb` installing both into `/opt/mistermorph`, the icon theme and a desktop entry |
 
-Linux runtime libraries: fontconfig, freetype, libxkbcommon(-x11), libwayland-client, libxcb,
-libX11-xcb, zstd and a Vulkan loader and driver (`libvulkan1` plus `mesa-vulkan-drivers` or the
-vendor's). The desktop entry is named after the window's app id, `com.mistermorph`, and says so
+Linux runtime libraries: GTK 4.14 or later with what it depends on (`libgtk-4-1`; pango, cairo,
+graphene, glib, harfbuzz, fontconfig), WebKitGTK 6.0 for plugin canvases (`libwebkitgtk-6.0-4`,
+optional) and a Vulkan loader and driver for shaders (`libvulkan1` plus `mesa-vulkan-drivers` or
+the vendor's). The `.deb` depends on the first and recommends the rest. The desktop entry is named after the window's app id, `com.mistermorph`, and says so
 in `StartupWMClass`: Wayland compositors match the window to the entry, and its icon, by it. In
 the AppImage the backend is found in `$APPDIR/usr/bin` and starts with the AppImage loader
 variables removed.
@@ -429,7 +464,7 @@ signs them); `build.rs` embeds `packaging/icons/windows/appicon.ico` in `MrMorph
 The icons in `packaging/icons` and `packaging/appicon.png` are made by
 `design/brand/generator/platforms.py`.
 
-CI installs what the build needs (the GPUI packages on Linux, Node, nsh at the version the crates
+CI installs what the build needs (`libgtk-4-dev` on Linux, Node, nsh at the version the crates
 pin, a Rust cache) with `.github/actions/setup-desktop-build`; bump its `nsh-version` together with
 the `nsh-*` versions in `Cargo.toml`.
 
@@ -437,8 +472,10 @@ the `nsh-*` versions in `Cargo.toml`.
 
 The code is written for both (GPUI, notify-rust, `dirs` and the process handling are
 cross-platform; Windows starts the backend with `CREATE_NO_WINDOW` and builds as a GUI-subsystem
-executable in release) but was built and run only on Linux; the macOS and Windows builds come from CI
-(`.github/workflows/build_app.yaml`). Not verified there:
+executable in release) but was built and run only on Linux, where the shell is now GTK's: the GPUI
+shell (`src/shell/gpui.rs`) is no longer compiled on a developer's Linux machine at all, so the
+macOS and Windows builds from CI (`.github/workflows/build_app.yaml`) are its only check. Not
+verified there:
 
 - that it compiles and the window opens (Metal on macOS, DirectX on Windows);
 - notifications: notify-rust shows them; Windows sends `morph.notify.press` for a press on the

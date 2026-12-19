@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Packages the nsh desktop app (MrMorph, the GPUI shell) and the morph backend as an AppImage and
-# the updater tarball (the AppDir). linuxdeploy bundles the shell's few shared libraries; the
-# Vulkan loader and driver, which the shell opens at run time, come from the host system.
+# Packages the nsh desktop app (MrMorph, the GTK shell) and the morph backend as an AppImage and
+# the updater tarball (the AppDir).
+#
+# No shared library is bundled: the shell runs on the host system's GTK 4 (4.14 or later) and
+# everything under it. A plugin's canvas is a web view of the system's WebKitGTK 6.0, which the
+# shell opens at run time and which is built against the system's GTK: a GTK of the AppImage's own
+# beside it would be a second one in the same process. The Vulkan loader and driver, opened at run
+# time too, are the host's as before.
 
 set -euo pipefail
 
@@ -17,8 +22,6 @@ ARCH="${ARCH:-amd64}"
 DESKTOP_BIN="${DESKTOP_BIN:-${ROOT_DIR}/dist/MrMorph}"
 BACKEND_BIN="${BACKEND_BIN:-${ROOT_DIR}/dist/morph}"
 BUNDLED_BACKEND_NAME="${BUNDLED_BACKEND_NAME:-morph}"
-WEBVIEW_BIN="${WEBVIEW_BIN:-$(dirname "${DESKTOP_BIN}")/morph-webview}"
-BUNDLED_WEBVIEW_NAME="${BUNDLED_WEBVIEW_NAME:-morph-webview}"
 # The icon theme: every freedesktop size drawn for that size, plus a scalable SVG
 # (design/brand/generator/platforms.py).
 ICON_THEME_SOURCE="${ICON_THEME_SOURCE:-${ROOT_DIR}/desktop/nsh/packaging/icons/linux/hicolor}"
@@ -69,12 +72,10 @@ done
 
 require_file "${DESKTOP_BIN}"
 require_file "${BACKEND_BIN}"
-require_file "${WEBVIEW_BIN}"
 require_file "${ICON_THEME_SOURCE}/256x256/apps/icon.png"
 
 DESKTOP_BIN="$(abspath "${DESKTOP_BIN}")"
 BACKEND_BIN="$(abspath "${BACKEND_BIN}")"
-WEBVIEW_BIN="$(abspath "${WEBVIEW_BIN}")"
 ICON_THEME_SOURCE="$(abspath "${ICON_THEME_SOURCE}")"
 OUT_DIR="$(abspath "${OUT_DIR}")"
 WORK_ROOT="$(abspath "${WORK_ROOT}")"
@@ -128,22 +129,28 @@ curl -fsSL \
 chmod +x "${LINUXDEPLOY}"
 
 pushd "${BUILD_DIR}" >/dev/null
-# The shell's libraries first (AppRun becomes a link to it, from the desktop entry's Exec); the
-# backend is a static Go binary and is copied in afterwards so linuxdeploy leaves it alone.
+# AppRun becomes a link to the shell, from the desktop entry's Exec. `--exclude-library '*'`:
+# linuxdeploy copies none of the libraries the shell is linked with (the header above says why).
+# The backend is a static Go binary and is copied in afterwards.
 PATH="${TOOLS_DIR}:${PATH}" \
   "${LINUXDEPLOY}" --appimage-extract-and-run --appdir "${APPDIR}" \
     --executable "${APPDIR}/usr/bin/${APP_BINARY_NAME}" \
-    --desktop-file "${APPDIR}/${DESKTOP_FILE_ID}.desktop"
+    --desktop-file "${APPDIR}/${DESKTOP_FILE_ID}.desktop" \
+    --exclude-library '*'
 
 cp "${BACKEND_BIN}" "${APPDIR}/usr/bin/${BUNDLED_BACKEND_NAME}"
 chmod +x "${APPDIR}/usr/bin/${BUNDLED_BACKEND_NAME}"
-# Copied after linuxdeploy's --executable pass so zero GTK/WebKit shared libraries are bundled.
-cp "${WEBVIEW_BIN}" "${APPDIR}/usr/bin/${BUNDLED_WEBVIEW_NAME}"
-chmod +x "${APPDIR}/usr/bin/${BUNDLED_WEBVIEW_NAME}"
 
 PATH="${TOOLS_DIR}:${PATH}" \
-  "${LINUXDEPLOY}" --appimage-extract-and-run --appdir "${APPDIR}" --output appimage
+  "${LINUXDEPLOY}" --appimage-extract-and-run --appdir "${APPDIR}" --exclude-library '*' --output appimage
 popd >/dev/null
+
+# The promise of the header, checked: a bundled library would be loaded before the system's.
+if [[ -d "${APPDIR}/usr/lib" ]] && [[ -n "$(find "${APPDIR}/usr/lib" -name '*.so*' -print -quit)" ]]; then
+  echo "the AppDir bundles shared libraries, which the GTK shell must take from the system:" >&2
+  find "${APPDIR}/usr/lib" -name '*.so*' >&2
+  exit 1
+fi
 
 shopt -s nullglob
 generated_appimages=("${BUILD_DIR}"/*.AppImage)

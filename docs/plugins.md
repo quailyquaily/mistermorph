@@ -464,9 +464,7 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
   the person switches tabs or asks again for the page that is already there, and the button in the
   tab bar restores the sidebar. When a page goes to another conversation (`open_session`), it is
   not expanded there by this. In a narrow window (980 points or less) and on a phone it changes
-  nothing: the page always has a full-width sheet there. The Linux desktop app does not follow it
-  either: the page is in a window of its own (`morph-webview`), so expanding would only enlarge its
-  status card. The composer is hidden while a page is expanded: keep this for immersive pages.
+  nothing: the page always has a full-width sheet there. The composer is hidden while a page is expanded: keep this for immersive pages.
 - `media` lists the origins the page may play audio and video from, at most 8: see
   **Audio and video from elsewhere** below. Without it the page plays only what it carries.
 - Host capabilities (such as `"voice"`) are declared at the manifest root under `"capabilities"`

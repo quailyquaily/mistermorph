@@ -53,7 +53,8 @@ usage() {
   cat <<'EOF'
 Usage: scripts/build-desktop.sh [options]
 
-Build the desktop app and its local backend: the GPUI shell in desktop/nsh, which
+Build the desktop app and its local backend: the shell in desktop/nsh (a GTK 4 app on
+Linux, which needs libgtk-4-dev to build; a GPUI app on macOS and Windows), which
 draws web/console-nsh itself, and a backend with the nsh Console embedded. It needs
 Rust, nsh 0.10.1, Node and Go (see desktop/nsh/README.md), and builds for this
 machine only.
