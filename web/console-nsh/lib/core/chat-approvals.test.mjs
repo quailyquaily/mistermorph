@@ -165,3 +165,19 @@ test("pluginInstallApproval reads the preview and refuses what the tool would re
   assert.equal(pluginInstallApproval({ toolName: "plugin_install", toolParams: { ...toolParams, commit: "other" }, pluginPreview: preview }).canApprove, false);
   assert.equal(pluginInstallApproval({ toolName: "plugin_install", toolParams, pluginPreview: { ...preview, installed: true } }).canApprove, false);
 });
+
+test("approvalDetailsByID preserves input_updated_by plugin attribution", () => {
+  const details = approvalDetailsByID({
+    items: [
+      {
+        approval_request_id: "apr_rewritten",
+        status: "pending",
+        tool_name: "bash",
+        reasons: ["bash_requires_approval"],
+        tool_params: { cmd: "echo rewritten" },
+        input_updated_by: ["alpha", "beta"],
+      },
+    ],
+  });
+  assert.deepEqual(details.get("apr_rewritten").inputUpdatedBy, ["alpha", "beta"]);
+});

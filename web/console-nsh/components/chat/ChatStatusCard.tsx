@@ -109,6 +109,11 @@ function activityParams(entry: any) {
   return items;
 }
 
+function activityInputUpdatedBy(entry: any): string[] {
+  const raw = entry?.inputUpdatedBy ?? entry?.input_updated_by;
+  return Array.isArray(raw) ? raw.map((item: unknown) => cleanText(item)).filter(Boolean) : [];
+}
+
 function children(entry: any): any[] {
   return Array.isArray(entry?.children) ? entry.children.filter(Boolean) : [];
 }
@@ -270,6 +275,11 @@ export function ChatActivityEntries(props: { itemID: string; activity: any }) {
               </Text>
             </If>
           </View>
+          <If when={activityInputUpdatedBy(entry()).length > 0}>
+            <Text class={`font-mono text-(--text-11) leading-(--leading-18) ${TERMINAL_MUTED}`} testID="chat-activity-input-updated-by">
+              {t("chat_activity_input_updated_by", { plugins: activityInputUpdatedBy(entry()).join(", ") })}
+            </Text>
+          </If>
           <If when={activityParams(entry()).length > 0}>
             <View class="gap-0.5">
               <Each of={activityParams(entry())} key={(param) => param.key}>
@@ -449,6 +459,13 @@ export function ActivityCallTree(props: { itemID: string; calls: any[]; omitted?
                     </Text>
                   </View>
                 </View>
+                <If when={activityInputUpdatedBy(child()).length > 0}>
+                  <View {...treePart(() => `detail:${id()}:plugin`)}>
+                    <Text class={`font-mono text-(--text-11) leading-(--leading-18) ${TERMINAL_MUTED}`} testID="chat-activity-call-input-updated-by">
+                      {t("chat_activity_input_updated_by", { plugins: activityInputUpdatedBy(child()).join(", ") })}
+                    </Text>
+                  </View>
+                </If>
                 <If when={child()?.shell}>
                   <View {...treePart(() => `detail:${id()}`)}>
                     {/* The line above shows the command's start: one cut there is here whole. */}

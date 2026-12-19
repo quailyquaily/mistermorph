@@ -15,6 +15,7 @@ function approvalDetailsByID(payload) {
       continue;
     }
     const params = raw?.tool_params;
+    const inputUpdatedBy = textList(raw?.input_updated_by ?? raw?.inputUpdatedBy);
     details.set(approvalRequestID, {
       approvalRequestID,
       status: String(raw?.status || "").trim().toLowerCase(),
@@ -23,6 +24,7 @@ function approvalDetailsByID(payload) {
         ? raw.reasons.map((reason) => String(reason || "").trim()).filter(Boolean)
         : [],
       toolParams: params && typeof params === "object" && !Array.isArray(params) ? params : null,
+      ...(inputUpdatedBy.length > 0 ? { inputUpdatedBy } : {}),
       skillPreview: isPlainObject(raw?.skill_preview) ? raw.skill_preview : null,
       pluginPreview: isPlainObject(raw?.plugin_preview) ? raw.plugin_preview : null,
     });

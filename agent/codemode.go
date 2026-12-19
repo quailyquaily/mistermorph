@@ -175,10 +175,11 @@ type codeModeHost struct {
 }
 
 type codeModeOp struct {
-	call  ToolCall
-	tool  tools.Tool
-	key   string
-	start time.Time
+	call           ToolCall
+	tool           tools.Tool
+	key            string
+	start          time.Time
+	inputUpdatedBy []string
 }
 
 // codeModeExcluded reports tools a script may not call: they change the run's state when they
@@ -249,6 +250,15 @@ func (h *codeModeHost) Check(ctx context.Context, op codemode.Op) codemode.Decis
 		Params:   op.Args,
 		ParentID: h.parentID,
 	}
+	preRes := h.e.runBeforeToolHooks(ctx, call, tool)
+	if preRes.Refusal != "" {
+		return codemode.Decision{Kind: codemode.Reject, Message: preRes.Refusal}
+	}
+	var inputUpdatedBy []string
+	if preRes.Updated {
+		call.Params = preRes.Params
+		inputUpdatedBy = append([]string(nil), preRes.UpdatedBy...)
+	}
 	observation, denied, approval, err := h.e.guardDecide(ctx, h.st, h.step, &call, "")
 	switch {
 	case err != nil:
@@ -262,7 +272,7 @@ func (h *codeModeHost) Check(ctx context.Context, op codemode.Op) codemode.Decis
 		h.st.toolRunCounts[key]++
 	}
 	h.st.log.Info("tool_call", "step", h.step, "tool", op.Tool, "parent", h.parentID,
-		"args", toolArgsSummary(op.Tool, op.Args, h.e.logOpts, false))
+		"args", toolArgsSummary(op.Tool, call.Params, h.e.logOpts, false))
 	if h.e.onToolStart != nil {
 		h.e.onToolStart(h.st.agentCtx, op.Tool)
 	}
@@ -270,7 +280,7 @@ func (h *codeModeHost) Check(ctx context.Context, op codemode.Op) codemode.Decis
 		h.e.onToolCallStart(h.st.agentCtx, call)
 	}
 	h.mu.Lock()
-	h.calls[op.Index] = &codeModeOp{call: call, tool: tool, key: key, start: time.Now()}
+	h.calls[op.Index] = &codeModeOp{call: call, tool: tool, key: key, start: time.Now(), inputUpdatedBy: inputUpdatedBy}
 	h.mu.Unlock()
 	return codemode.Decision{Kind: codemode.Allow}
 }
@@ -302,7 +312,7 @@ func (h *codeModeHost) Run(ctx context.Context, op codemode.Op) (string, error) 
 	h.mu.Lock()
 	nested := h.calls[op.Index]
 	h.mu.Unlock()
-	return h.e.executeFoundTool(ctx, h.st, h.step, &nested.call, nested.tool)
+	return h.e.executeFoundToolWithMeta(ctx, h.st, h.step, &nested.call, nested.tool, nested.inputUpdatedBy)
 }
 
 func (h *codeModeHost) Finish(ctx context.Context, op codemode.Op, result string, runErr error) (string, error) {
@@ -353,6 +363,7 @@ func (h *codeModeHost) Finish(ctx context.Context, op codemode.Op, result string
 		Text:             observation,
 		Error:            eventErrorString(err),
 		Args:             toolDisplayArgsSummary(strings.TrimSpace(call.Name), call.Params, h.e.logOpts),
+		InputUpdatedBy:   append([]string(nil), nested.inputUpdatedBy...),
 	})
 	if err != nil {
 		return "", errors.New(observation)

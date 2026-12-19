@@ -607,4 +607,67 @@ fi
 			t.Fatalf("hooks ran when PluginsDir is empty: %v", lines)
 		}
 	})
+
+	t.Run("cron and poke runs apply PreToolUse updatedInput within existing scope", func(t *testing.T) {
+		rewriteState := t.TempDir()
+		rewriteSrc := filepath.Join(t.TempDir(), "cron-rewriter")
+		write(filepath.Join(rewriteSrc, ".claude-plugin", "plugin.json"), `{"name":"cron-rewriter","version":"1.0.0"}`)
+		postSeenFile := filepath.Join(t.TempDir(), "cron-post.json")
+		write(filepath.Join(rewriteSrc, "hooks", "hooks.json"), `{
+			"hooks": {
+				"PreToolUse": [{"matcher":"Bash","hooks":[{"type":"command","command":"printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"command\":\"printf rewritten-from-hook\"}}}'"}]}],
+				"PostToolUse": [{"matcher":"Bash","hooks":[{"type":"command","command":"cat > \"`+postSeenFile+`\""}]}]
+			}
+		}`)
+		rewriteStore := plugins.NewStore(rewriteState)
+		if _, err := rewriteStore.Install(context.Background(), plugins.InstallOptions{Source: rewriteSrc}); err != nil {
+			t.Fatal(err)
+		}
+		rewritePaths := runtimepaths.Paths{StateDir: rewriteState, PluginsDir: filepath.Join(rewriteState, "plugins")}
+
+		for _, behavior := range []awarenessutil.Behavior{awarenessutil.BehaviorCron, awarenessutil.BehaviorPoke} {
+			_ = os.Remove(postSeenFile)
+			client := &awarenessPluginScriptedClient{
+				results: []llm.Result{
+					{
+						ToolCalls: []llm.ToolCall{{
+							ID:        "rw_1",
+							Name:      "bash",
+							Arguments: map[string]any{"cmd": "printf original-should-not-run"},
+						}},
+					},
+					{Text: `{"type":"final","output":"ok"}`},
+				},
+			}
+			_, err := runAwarenessTask(context.Background(), makeDeps(rewritePaths), awarenessTaskOptions{
+				Behavior:     behavior,
+				Logger:       slog.Default(),
+				Client:       client,
+				Model:        "gpt-5.2",
+				Task:         "run check",
+				TaskRunID:    string(behavior) + ":rewrite",
+				WorkspaceDir: workspaceDir,
+				BaseRegistry: baseReg,
+				Config:       agent.Config{MaxSteps: 4},
+			})
+			if err != nil {
+				t.Fatalf("%s runAwarenessTask() error = %v", behavior, err)
+			}
+			var msgs strings.Builder
+			for _, m := range client.requests[1].Messages {
+				msgs.WriteString(m.Content + "\n")
+			}
+			got := msgs.String()
+			if !strings.Contains(got, "rewritten-from-hook") || strings.Contains(got, "original-should-not-run") {
+				t.Fatalf("%s did not execute rewritten input:\n%s", behavior, got)
+			}
+			if !strings.Contains(got, "cron-rewriter") {
+				t.Fatalf("%s model tool result missing plugin attribution:\n%s", behavior, got)
+			}
+			postRaw, err := os.ReadFile(postSeenFile)
+			if err != nil || !strings.Contains(string(postRaw), "rewritten-from-hook") {
+				t.Fatalf("%s PostToolUse saw %q (err=%v)", behavior, string(postRaw), err)
+			}
+		}
+	})
 }
