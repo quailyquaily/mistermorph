@@ -55,7 +55,7 @@ Usage: scripts/build-desktop.sh [options]
 
 Build the desktop app and its local backend: the GPUI shell in desktop/nsh, which
 draws web/console-nsh itself, and a backend with the nsh Console embedded. It needs
-Rust, nsh 0.4.0, Node and Go (see desktop/nsh/README.md), and builds for this
+Rust, nsh 0.10.1, Node and Go (see desktop/nsh/README.md), and builds for this
 machine only.
 
 Options:

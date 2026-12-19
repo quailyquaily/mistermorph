@@ -2467,6 +2467,8 @@ export function createChatController() {
   });
 
   function pasteOnComposer(content: PastedContent, insertion?: PasteInsertion) {
+    // Files the platform left unread as too large are said; the rest of the paste goes on.
+    if (content.tooLarge) pushNotice({ type: "error", text: t("chat_composer_paste_native_too_large", { count: String(content.tooLarge) }) });
     return composerPaste(content, insertion);
   }
 

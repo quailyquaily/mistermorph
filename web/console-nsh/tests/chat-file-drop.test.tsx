@@ -59,6 +59,8 @@ function fakeDrop(overrides: Partial<ComposerDropHost> = {}) {
 
 test("a drop event's URLs are read in order, and a refusal names what it is about", () => {
   expect(droppedURIs({ uris: ["file:///a", " ", "", "file:///b%20c"] })).toEqual(["file:///a", "file:///b%20c"]);
+  // A web link (nsh 0.10 reports it apart) goes after the files, for the host to refuse.
+  expect(droppedURIs({ uris: ["file:///a"], links: ["https://example.com/a.txt", ""] })).toEqual(["file:///a", "https://example.com/a.txt"]);
   expect(droppedURIs({})).toEqual([]);
   expect(droppedURIs(null)).toEqual([]);
   expect(droppedNames(["a", "b"])).toBe("a, b");

@@ -279,8 +279,13 @@ async function keyLands(app: Awaited<ReturnType<typeof openConsole>>["app"]) {
   await app.keyboard.press("`");
   const landed =
     field !== null && app.value("id:chat-topic-rename-input") !== field ? "field" : (app.value("id:chat-composer-input") ?? "") !== composer ? "composer" : "nowhere";
-  // Take the probe back out.
-  if (landed !== "nowhere") await app.keyboard.press("backspace");
+  // Take the probe back out. An opening selects the field's name, and a typed key replaces a
+  // selection (since nsh 0.10 the headless field does too), so the field gets its text back whole.
+  if (landed === "composer") await app.keyboard.press("backspace");
+  if (landed === "field") {
+    await app.clear("id:chat-topic-rename-input");
+    if (field) await app.type("id:chat-topic-rename-input", field);
+  }
   return landed;
 }
 

@@ -1,8 +1,8 @@
 diff --git a/crates/gpui/nsh-platform-gpui/src/lib.rs b/crates/gpui/nsh-platform-gpui/src/lib.rs
-index 4437057..b4ad003 100644
+index f5ee572..51822d9 100644
 --- a/crates/gpui/nsh-platform-gpui/src/lib.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/lib.rs
-@@ -47,6 +47,7 @@ mod mount;
+@@ -48,6 +48,7 @@ mod mount;
  mod native;
  mod navigation;
  mod paste_image;
@@ -111,18 +111,18 @@ index 0000000..89c217e
 +    }
 +}
 diff --git a/crates/gpui/nsh-platform-gpui/src/tests.rs b/crates/gpui/nsh-platform-gpui/src/tests.rs
-index 6160c47..02d884d 100644
+index 8fde8b4..912316c 100644
 --- a/crates/gpui/nsh-platform-gpui/src/tests.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/tests.rs
-@@ -300,6 +300,7 @@ fn windows(cx: &mut TestAppContext) {
+@@ -355,6 +355,7 @@ fn windows(cx: &mut TestAppContext) {
      a_click_that_focuses_a_field_selecting_on_focus_selects_its_text(cx);
      files_dropped_from_outside_reach_the_view_under_them(cx);
      files_dropped_after_a_key_press_still_reach_the_view_under_them(cx);
 +    copied_files_are_pasted_as_the_urls_of_those_files(cx);
      presses_carry_the_modifier_keys_and_click_count(cx);
      mouse_events_carry_the_position_button_and_modifiers(cx);
-     a_view_removed_under_the_mouse_hears_no_leave(cx);
-@@ -1416,6 +1417,44 @@ mount(() => <View style={{ flex: 1 }}>
+     the_cursor_follows_the_view_under_the_mouse(cx);
+@@ -1546,6 +1547,44 @@ mount(() => <View style={{ flex: 1 }}>
      );
  }
  
@@ -168,10 +168,10 @@ index 6160c47..02d884d 100644
      let (view, cx) = cx.add_window_view(|window, cx| AppView::new(test_options(), window, cx));
      view.update(cx, |view, _| {
 diff --git a/crates/gpui/nsh-platform-gpui/src/text_input.rs b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-index aee4fd7..4a79513 100644
+index c75efd8..89046d9 100644
 --- a/crates/gpui/nsh-platform-gpui/src/text_input.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-@@ -2528,7 +2528,8 @@ pub(crate) fn paste_focused(
+@@ -2556,7 +2556,8 @@ pub(crate) fn paste_focused(
  
  /// What clipboard `item` holds, for `onPaste`: `text`, its images and its
  /// local files' `file:` URLs. An image is typed after the format GPUI read
@@ -181,7 +181,7 @@ index aee4fd7..4a79513 100644
  fn pasted_content(text: Option<String>, item: Option<gpui::ClipboardItem>) -> nsh_core::PasteEvent {
      let mut paste = nsh_core::PasteEvent::new(text.unwrap_or_default());
      for entry in item.into_iter().flat_map(|item| item.into_entries()) {
-@@ -2553,8 +2554,7 @@ fn pasted_content(text: Option<String>, item: Option<gpui::ClipboardItem>) -> ns
+@@ -2581,8 +2582,7 @@ fn pasted_content(text: Option<String>, item: Option<gpui::ClipboardItem>) -> ns
                  paths
                      .paths()
                      .iter()

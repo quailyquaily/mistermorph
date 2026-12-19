@@ -60,7 +60,7 @@ video = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 
 # The native WebSocket client (tokio-tungstenite, rustls). Without it
 # `connect` of `websocket` rejects with ERR_FEATURE_UNAVAILABLE_ON_PLATFORM.
-websocket = ["nsh-core/websocket"]
+websocket = ["nsh-core/websocket", "nsh-engine/websocket"]
 # App self-updates (`nsh/updater`). Without it a check finds no update.
 updater = ["nsh-core/updater"]
 # SVG images (resvg). Without it an SVG is recognized and shows nothing.
@@ -125,6 +125,8 @@ name = "embed"
 test = false
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Keeps a headless app's windows off the screen.
+nsh-platform-apple.workspace = true
 raw-window-handle.workspace = true
 block2.workspace = true
 objc2.workspace = true

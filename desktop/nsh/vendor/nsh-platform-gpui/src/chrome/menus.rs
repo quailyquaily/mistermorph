@@ -538,6 +538,26 @@ pub(super) fn close(surface: &Surface) {
     }
 }
 
+/// Closes the app's context menu, if it is the menu open (a menu of the
+/// bar or of a text field stays).
+pub(super) fn close_app(surface: &Surface) {
+    let app = matches!(
+        surface.chrome.open.borrow().as_ref(),
+        Some(Open {
+            kind: Kind::App,
+            ..
+        })
+    );
+    // Its answer is settled: the close is not reported (it would settle a
+    // menu shown after it).
+    if app {
+        let open = surface.chrome.open.borrow_mut().take();
+        surface.chrome.icons.borrow_mut().0.clear();
+        drop(open);
+        surface.invalidate();
+    }
+}
+
 /// The application menu changed: a menu of the bar that is open shows
 /// its new items (its submenus close), or closes if it is gone.
 pub(super) fn menu_changed(surface: &Surface) {
@@ -606,6 +626,7 @@ pub(crate) fn popup_actions(surface: &Surface, items: Vec<LocalItem>) {
                     icon: None,
                     symbol: None,
                     destructive: false,
+                    subtitle: None,
                 })
             }
         })
@@ -1422,6 +1443,7 @@ mod tests {
             icon: None,
             symbol: None,
             destructive: false,
+            subtitle: None,
         })
     }
 

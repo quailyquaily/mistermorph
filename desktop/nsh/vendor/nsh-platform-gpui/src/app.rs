@@ -105,6 +105,16 @@ pub(crate) fn ui_sets() -> Vec<nsh_core::element::Registry> {
         })
 }
 
+/// What this host offers the signed packages it runs: the host profile
+/// ([`nsh_engine::host_profile()`]) of the UI sets its engines serve
+/// ([`set_ui_sets`]). Verify packages with it ([`crate::load_package`],
+/// [`crate::verify_package`]), so one needing a Rust nshm or a runtime
+/// part this build lacks is refused before it is accepted.
+#[cfg(feature = "js")]
+pub fn host_profile() -> nsh_engine::package::HostProfile {
+    nsh_engine::host_profile(&ui_sets())
+}
+
 /// What [`run_app`] runs.
 // Made once per app and moved into it: the size of a bundle is no cost.
 #[allow(clippy::large_enum_variant)]
@@ -192,6 +202,14 @@ pub struct AppOptions {
     /// agent's input goes to the window directly. Views embedded in an app
     /// of the embedder's ([`AppView::new`]) ignore it. False by default.
     pub background: bool,
+    /// Runs [`run_app`]'s app with nothing of it on the screen: its windows
+    /// are drawn and answer input as shown ones do, but macOS and Windows
+    /// keep them off the screen. Implies [`Self::background`]. `nsh test
+    /// --target gpui --headless` sets it (the development host's
+    /// `--headless`); on Linux, where a window shows on the display it is
+    /// opened on, the command starts the host on a virtual display instead
+    /// and this does nothing more. False by default.
+    pub headless: bool,
     /// The display [`run_app`]'s windows open on, centered: the main window
     /// and the app's own windows that name no display or position of their
     /// own. `None` (the default), or a display that is not there, centers
@@ -243,6 +261,7 @@ impl std::fmt::Debug for AppOptions {
             .field("transparent", &self.transparent)
             .field("windows", &self.windows.is_some())
             .field("background", &self.background)
+            .field("headless", &self.headless)
             .field("display", &self.display)
             .field("keep_size", &self.keep_size)
             .finish()
@@ -270,6 +289,7 @@ impl Default for AppOptions {
             transparent: false,
             windows: None,
             background: false,
+            headless: false,
             display: None,
             keep_size: false,
         }
@@ -343,7 +363,7 @@ pub enum CloseRequest {
 ///             view
 ///         })
 ///     })
-///     .unwrap();
+///     .detach();
 /// });
 /// ```
 pub struct AppView {
@@ -404,6 +424,8 @@ impl AppView {
         cx.observe_window_activation(window, |view: &mut AppView, window, cx| {
             if !window.is_window_active() {
                 crate::keymap::forget_held(&view.surface);
+                crate::selectable_view::cancel_drag_in(&view.surface, nsh_core::ROOT_ID);
+                crate::input::window_deactivated(&view.surface, nsh_core::ROOT_ID);
             }
             cx.notify();
         })
@@ -447,7 +469,9 @@ impl AppView {
     /// replacing what ran. A package from [`crate::verify_package`] is
     /// accepted with [`crate::accept_package`] once the embedding app
     /// decided it is healthy; until then the build it ran before still
-    /// verifies, to go back to.
+    /// verifies, to go back to. A package whose requirements this view's UI
+    /// sets do not meet (a Rust nshm, a runtime part) runs none of its
+    /// code: the view reports a load error naming every unmet one.
     #[cfg(feature = "js")]
     pub fn run_package(&self, package: &nsh_engine::LoadedPackage) {
         self.set_asset_base(Some(AssetBase::Directory(package.assets.clone())));
@@ -640,6 +664,25 @@ impl AppView {
     pub fn set_font_scale(&self, scale: Option<f32>, cx: &mut GpuiApp) {
         let mut host = self.surface.host_environment.get();
         host.font_scale = scale;
+        self.surface.host_environment.set(host);
+        crate::system::host_appearance_changed(&self.surface);
+        crate::rt::flush(cx);
+    }
+
+    /// Draws the app `scale` times as large as the platform's points (1.0,
+    /// the default: as large), as an app's interface zoom does: text,
+    /// spacing, sizes, radii, borders, shadows, images and icons grow
+    /// together, on whole device pixels. The app keeps laying out in its
+    /// own points, in a window `scale` times smaller: `windowSize()` and
+    /// breakpoints follow, as a browser's do under its zoom, and with
+    /// [`AppView::set_font_scale`] text grows by both. Held to 0.5–3; a
+    /// value that is not finite and positive is 1.0. Views keep their
+    /// state, focus and scroll positions; it applies at once and to every
+    /// app loaded later. System UI (menus, alerts, pickers) keeps the
+    /// system's size.
+    pub fn set_ui_scale(&self, scale: f32, cx: &mut GpuiApp) {
+        let mut host = self.surface.host_environment.get();
+        host.ui_scale = Some(scale);
         self.surface.host_environment.set(host);
         crate::system::host_appearance_changed(&self.surface);
         crate::rt::flush(cx);
@@ -1073,13 +1116,15 @@ fn initial_environment() -> Environment {
 }
 
 /// Opens a window showing `source` in an [`AppView`] (in a running GPUI
-/// app).
+/// app). As GPUI's `App::open_window`, the window opens as the returned
+/// task runs: await it for the handle, or detach it (dropping it before it
+/// ran opens no window).
 pub fn open_app_window(
     source: AppSource,
     options: AppOptions,
     cx: &mut GpuiApp,
-) -> anyhow::Result<gpui::WindowHandle<AppView>> {
-    open(source, options, cx).map(|(handle, _)| handle)
+) -> gpui::Task<anyhow::Result<gpui::WindowHandle<AppView>>> {
+    open(source, options, cx).0
 }
 
 /// [`open_app_window`], and whether the window shows as it opens.
@@ -1087,7 +1132,10 @@ fn open(
     source: AppSource,
     mut options: AppOptions,
     cx: &mut GpuiApp,
-) -> anyhow::Result<(gpui::WindowHandle<AppView>, bool)> {
+) -> (
+    gpui::Task<anyhow::Result<gpui::WindowHandle<AppView>>>,
+    bool,
+) {
     // A standalone launch keeps the implicit desktop window.
     options.inline_root = false;
     // nsh.json `window` (a JS bundle's or a Rust root's), read before the
@@ -1131,7 +1179,7 @@ fn open(
     let shown = !held && (main.visible_at_launch() || SHOWN_AS_OPENED);
     window_options.show = shown;
     // A background app's window shows without the keyboard ([`run_app`]).
-    window_options.focus = shown && !options.background;
+    window_options.focus = shown && !options.background && !options.headless;
     if !held && !shown {
         log::info!("the main window starts hidden (nsh.json window.defaultVisible: false)");
     }
@@ -1149,7 +1197,7 @@ fn open(
         }
         _ => None,
     };
-    let handle = cx.open_window(window_options, move |window, cx| {
+    let opening = cx.open_window(window_options, move |window, cx| {
         let view: Entity<AppView> = cx.new(|cx| AppView::new(options, window, cx));
         view.read(cx).own_window(window, cx);
         crate::chrome::refresh_native_menu_later(view.read(cx).surface());
@@ -1175,8 +1223,8 @@ fn open(
             crate::window::observe_main(view.read(cx).surface(), window, cx);
         }
         view
-    })?;
-    Ok((handle, shown))
+    });
+    (opening, shown)
 }
 
 /// GPUI shows a window as it opens on Linux (X11, Wayland), whatever
@@ -1334,30 +1382,50 @@ pub fn run_app(source: AppSource, options: AppOptions) -> std::process::ExitCode
             }
         })
         .detach();
-        let background = options.background;
+        let background = options.background || options.headless;
+        if options.headless {
+            crate::headless::enable();
+            #[cfg(all(feature = "dev", target_os = "macos"))]
+            if matches!(source, AppSource::DevServer(_)) {
+                nsh_platform_apple::headless::quit_with_parent();
+            }
+        }
         if background {
             crate::window::run_in_background(cx);
         }
         crate::window::place_windows(options.display, options.keep_size, cx);
-        match open(source, options, cx) {
-            Ok((handle, shown)) => {
-                #[cfg(target_os = "macos")]
-                reopen.set(Some(handle));
-                if shown && background {
-                    // Give it the keyboard without activating the app.
-                    let _ = handle.update(cx, |_, window, cx| {
-                        crate::window::show_window(window, true, cx)
-                    });
-                } else if shown {
-                    cx.activate(true);
+        let (opening, shown) = open(source, options, cx);
+        cx.spawn(async move |cx| {
+            let opened = opening.await;
+            cx.update(|cx| match opened {
+                Ok(handle) => {
+                    #[cfg(target_os = "macos")]
+                    reopen.set(Some(handle));
+                    if shown && background {
+                        // Give it the keyboard without activating the app.
+                        let _ = handle.update(cx, |_, window, cx| {
+                            crate::window::show_window(window, true, cx)
+                        });
+                    } else if shown {
+                        cx.activate(true);
+                    }
                 }
-            }
-            Err(err) => {
-                log::error!("cannot open a window: {err}");
-                ok.set(false);
-                cx.quit();
-            }
-        }
+                Err(err) => {
+                    // GPUI opens none where nobody could see it, off the
+                    // screen neither: "headless" in its words.
+                    #[cfg(windows)]
+                    if cx.graphical_environment().is_none() {
+                        log::error!(
+                            "GPUI needs a desktop, which this session (a service's, an SSH login's) has not: sign in and run it there"
+                        );
+                    }
+                    log::error!("cannot open a window: {err}");
+                    ok.set(false);
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
     });
     if result.get() {
         std::process::ExitCode::SUCCESS

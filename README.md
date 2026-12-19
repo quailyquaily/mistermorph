@@ -115,7 +115,7 @@ Useful commands:
 go test ./...
 ```
 
-Both scripts build the nsh Console (`web/console-nsh/`, which needs nsh 0.8.0) and the nsh desktop app (`desktop/nsh/`, which also needs Rust). See [docs/console.md](docs/console.md) and [docs/app.md](docs/app.md) for build details.
+Both scripts build the nsh Console (`web/console-nsh/`, which needs nsh 0.10.1) and the nsh desktop app (`desktop/nsh/`, which also needs Rust). See [docs/console.md](docs/console.md) and [docs/app.md](docs/app.md) for build details.
 
 ## Configuration Template
 

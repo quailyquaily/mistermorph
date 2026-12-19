@@ -29,7 +29,9 @@
 //! with the content laid out below it; it is kept above the content. The
 //! other header items (the native header's slots on iOS and Android) stay
 //! concealed. Under the app's content each screen has an opaque backdrop in
-//! the window's color, so a screen sliding over another hides it.
+//! the window's color, so a screen sliding over another hides it; a page
+//! with `contentBackground={false}` has none (its backdrop is laid out empty), and
+//! what is under the stack shows through it.
 //!
 //! Going back (Escape, Alt+Left, Command+[ on macOS, the Browser Back key,
 //! the mouse's back button; Escape in a focused text field only leaves it)
@@ -63,6 +65,7 @@ use nsh_core::{
     navigation::{
         Back, Reported, Stack, Tick, Transitions, back_target, dim, innermost, insets_payload,
         modal_in_offset, modal_motion, modal_out_offset, pop_offsets, push_offsets, screen_motion,
+        transition_payload,
     },
 };
 use rustc_hash::FxHashMap;
@@ -112,6 +115,32 @@ fn set_frame(view: &NshView, frame: Bounds<Points>) {
     let changed = std::mem::replace(&mut view.state_mut().frame, frame) != frame;
     if changed {
         view.moved();
+    }
+}
+
+/// Tells the page a [`Motion::Push`] or [`Motion::Pop`] moves that its
+/// transition started or ended (`kind`), when it listens.
+fn page_event(surface: &Surface, motion: &Motion, kind: EventKind) {
+    let (page, closing) = match motion {
+        Motion::Push { entering, .. } => (entering, false),
+        Motion::Pop {
+            leaving: Leaving::View(v),
+            ..
+        } => (v, true),
+        _ => return,
+    };
+    if page.state().events.contains(kind) {
+        surface.event(page.id(), kind, transition_payload(closing));
+    }
+}
+
+/// A page that came or went at once: its transition starts and ends
+/// together.
+fn page_events_at_once(surface: &Surface, page: &NshView, closing: bool) {
+    for kind in [EventKind::TransitionStart, EventKind::TransitionEnd] {
+        if page.state().events.contains(kind) {
+            surface.event(page.id(), kind, transition_payload(closing));
+        }
     }
 }
 
@@ -343,6 +372,12 @@ impl ScreenNav {
         let (w, h) = {
             let f = self.view.state().frame;
             (f.size.width.0, f.size.height.0)
+        };
+        // `contentBackground={false}`: none, so what is under the stack shows through.
+        let (w, h) = if self.config.content_background {
+            (w, h)
+        } else {
+            (0.0, 0.0)
         };
         set_frame(&self.backdrop, rect(0.0, 0.0, w, h));
         self.backdrop
@@ -697,6 +732,7 @@ impl Nav {
 
     fn end(&mut self, surface: &Surface, motion: Motion) {
         Self::apply(surface, &motion, 1.0);
+        page_event(surface, &motion, EventKind::TransitionEnd);
         match motion {
             Motion::Push { stack, dim, .. } => {
                 if let Some(dim) = dim {
@@ -758,6 +794,7 @@ impl Nav {
     }
 
     fn start(&mut self, surface: &Rc<Surface>, duration: Duration, motion: Motion) {
+        page_event(surface, &motion, EventKind::TransitionStart);
         Self::apply(surface, &motion, 0.0);
         self.transitions.push(duration, motion);
         if self.ticking {
@@ -847,6 +884,11 @@ impl Nav {
         let Some((duration, fade)) =
             screen_motion(animation.unwrap_or_default(), reduce_motion(surface))
         else {
+            // At once: the page still hears it came or went.
+            let page = if pushing { find(new) } else { find(old) };
+            if let Some(page) = page {
+                page_events_at_once(surface, &page, !pushing);
+            }
             return;
         };
         let below = if pushing { find(old) } else { find(new) };
@@ -939,7 +981,11 @@ impl Nav {
                 };
                 self.start(surface, duration, motion);
             }
-            _ => {
+            (_, leaving) => {
+                // At once: the page still hears it went.
+                if let Some(leaving) = &leaving {
+                    page_events_at_once(surface, leaving, true);
+                }
                 self.settle(surface, stack_id);
                 surface.event(top, EventKind::Dismiss, EventPayload::None);
             }
@@ -1400,11 +1446,11 @@ pub(crate) fn present(surface: &Rc<Surface>, view: &NshView) {
     // `<Window>` shows over that window's content, not in the main one.
     view.insert_before(&host(surface, m.window()), None);
     nav.order.push(id);
+    nav.presenting.push(id);
     nav.size_modal(surface, id);
     // Shown at the end of the batch, as the options it brings say (its
     // `ModalConfig` comes after this item); until then it does not show.
     set_fade(view, 0.0);
-    nav.presenting.push(id);
 }
 
 /// Where the keyboard focus may go (Tab): the newest modal, else the whole
@@ -1412,6 +1458,16 @@ pub(crate) fn present(surface: &Rc<Surface>, view: &NshView) {
 pub(crate) fn focus_scope(surface: &Surface) -> NshView {
     let window = crate::window::entered(surface).unwrap_or(ROOT_ID);
     surface.nav.borrow().focus_scope(surface, window)
+}
+
+/// Whether the focus scope ([`focus_scope`]) is a modal: Tab then wraps
+/// around in it instead of leaving it for the window's other tab stops.
+pub(crate) fn focus_in_modal(surface: &Surface) -> bool {
+    let window = crate::window::entered(surface).unwrap_or(ROOT_ID);
+    let nav = surface.nav.borrow();
+    nav.newest_modal(window)
+        .and_then(|id| nav.modals.get(&id))
+        .is_some_and(|m| m.view.is_some())
 }
 
 /// Whether `view` is in the focus scope ([`focus_scope`]): not under the
@@ -1718,7 +1774,7 @@ mod tests {
         };
         // The dialog's binding takes Return, and the covered button is not
         // pressed.
-        assert!(crate::keymap::key_stroke(&surface, &key, false, None));
+        assert!(crate::keymap::key_stroke(&surface, &key, false, None, None));
         assert!(!crate::key_focus::key(&surface, &key));
         crate::key_focus::forget(&surface);
     }

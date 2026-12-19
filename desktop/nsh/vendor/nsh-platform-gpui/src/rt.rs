@@ -80,11 +80,12 @@ pub(crate) fn invoke(f: impl FnOnce() + Send + 'static) {
 }
 
 /// Runs `f` on this (main) thread after `ms` milliseconds.
-pub(crate) fn after_ms(ms: u64, f: impl FnOnce() + 'static) {
+/// Returns `false` if the GPUI app handle is not initialized yet.
+pub(crate) fn after_ms(ms: u64, f: impl FnOnce() + 'static) -> bool {
     let app = APP.with(|a| a.borrow().clone());
     let Some(app) = app else {
         log::warn!("nsh-platform-gpui: timer before init");
-        return;
+        return false;
     };
     let timer = app.background_executor().timer(Duration::from_millis(ms));
     app.spawn(async move |cx| {
@@ -95,6 +96,7 @@ pub(crate) fn after_ms(ms: u64, f: impl FnOnce() + 'static) {
         });
     })
     .detach();
+    true
 }
 
 /// Runs `f` on this (main) thread, soon, outside GPUI's app (not in an

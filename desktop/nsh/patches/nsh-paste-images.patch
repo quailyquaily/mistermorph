@@ -1,8 +1,8 @@
 diff --git a/crates/gpui/nsh-platform-gpui/src/lib.rs b/crates/gpui/nsh-platform-gpui/src/lib.rs
-index 1e77f08..4437057 100644
+index 9beb4d2..f5ee572 100644
 --- a/crates/gpui/nsh-platform-gpui/src/lib.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/lib.rs
-@@ -46,6 +46,7 @@ mod keys;
+@@ -47,6 +47,7 @@ mod keys;
  mod mount;
  mod native;
  mod navigation;
@@ -211,12 +211,24 @@ index 0000000..59e16cb
 +    }
 +}
 diff --git a/crates/gpui/nsh-platform-gpui/src/text_input.rs b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-index 0d16cd8..aee4fd7 100644
+index 6d79427..c75efd8 100644
 --- a/crates/gpui/nsh-platform-gpui/src/text_input.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-@@ -2527,13 +2527,27 @@ pub(crate) fn paste_focused(
+@@ -2554,24 +2554,29 @@ pub(crate) fn paste_focused(
+     Ok(())
  }
  
+-/// A clipboard image as `onPaste` hands it over: named and typed by the
+-/// format GPUI read it as. Guessed from its bytes (`PastedFile::image`), an
+-/// SVG, an ICO or a Netpbm image would be named `image.png`.
+-fn pasted_image(image: gpui::Image) -> nsh_core::PastedFile {
+-    nsh_core::PastedFile::new(
+-        format!("image.{}", image.format.extension()),
+-        image.format.mime_type(),
+-        image.bytes,
+-    )
+-}
+-
  /// What clipboard `item` holds, for `onPaste`: `text`, its images and its
 -/// local files' `file:` URLs.
 +/// local files' `file:` URLs. An image is typed after the format GPUI read
@@ -225,8 +237,8 @@ index 0d16cd8..aee4fd7 100644
      let mut paste = nsh_core::PasteEvent::new(text.unwrap_or_default());
      for entry in item.into_iter().flat_map(|item| item.into_entries()) {
          match entry {
-             gpui::ClipboardEntry::Image(image) => {
--                paste.files.push(nsh_core::PastedFile::image(image.bytes));
+-            gpui::ClipboardEntry::Image(image) => paste.files.push(pasted_image(image)),
++            gpui::ClipboardEntry::Image(image) => {
 +                use crate::paste_image::{ClipboardFormat as F, pasted_image};
 +                let format = match image.format {
 +                    gpui::ImageFormat::Png => F::Png,
@@ -241,6 +253,18 @@ index 0d16cd8..aee4fd7 100644
 +                };
 +                let (name, mime, bytes) = pasted_image(format, image.bytes);
 +                paste.files.push(nsh_core::PastedFile::new(name, mime, bytes));
-             }
++            }
              gpui::ClipboardEntry::ExternalPaths(paths) => paste.uris.extend(
                  paths
+                     .paths()
+@@ -2753,7 +2758,9 @@ mod tests {
+             files,
+             [
+                 ("image.svg", "image/svg+xml"),
+-                ("image.ico", "image/ico"),
++                // Not an icon that decodes, so it is not made a PNG: it stays as the clipboard
++                // gave it, under the type `crate::paste_image` names an icon by.
++                ("image.ico", "image/x-icon"),
+                 ("image.png", "image/png"),
+             ]
+         );

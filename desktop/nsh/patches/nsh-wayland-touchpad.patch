@@ -1,5 +1,5 @@
 diff --git a/crates/gpui/nsh-platform-gpui/src/events.rs b/crates/gpui/nsh-platform-gpui/src/events.rs
-index 080cacb..e0a25de 100644
+index 98b5aff..8165486 100644
 --- a/crates/gpui/nsh-platform-gpui/src/events.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/events.rs
 @@ -39,6 +39,10 @@ pub(crate) const LINE: f32 = 10.0;
@@ -13,7 +13,7 @@ index 080cacb..e0a25de 100644
  fn gesture_phase(phase: TouchPhase) -> GesturePhase {
      match phase {
          TouchPhase::Started => GesturePhase::Began,
-@@ -359,7 +363,11 @@ pub(crate) fn install<V: gpui::EntityInputHandler>(
+@@ -370,7 +374,11 @@ pub(crate) fn install<V: gpui::EntityInputHandler>(
          // GPUI's deltas move the content (positive: down / right); nsh's
          // scroll toward the end.
          let (dx, dy, precise) = match e.delta {
@@ -24,9 +24,9 @@ index 080cacb..e0a25de 100644
 +                true,
 +            ),
              ScrollDelta::Lines(l) => (-l.x * LINE, -l.y * LINE, false),
-         };
-         let event = WheelEvent {
-@@ -371,7 +379,14 @@ pub(crate) fn install<V: gpui::EntityInputHandler>(
+             // Pages (a wheel set to scroll one screen at a time) are the
+             // viewport's width and height; the surface's size stands for
+@@ -389,7 +397,14 @@ pub(crate) fn install<V: gpui::EntityInputHandler>(
              modifiers: crate::keys::modifiers(&e.modifiers),
              time: s.clock(),
          };
@@ -39,10 +39,10 @@ index 080cacb..e0a25de 100644
 +        } else {
 +            gesture_phase(e.touch_phase)
 +        };
-         // `onWheel` keeps GPUI's unit; positive toward the end, as `dx`.
+         // `onWheel` keeps GPUI's unit, pages in points; positive toward the
+         // end, as `dx`.
          let delta = match e.delta {
-             ScrollDelta::Pixels(_) => nsh_core::WheelDelta::Points(nsh_core::geometry::point(
-@@ -390,9 +405,15 @@ pub(crate) fn install<V: gpui::EntityInputHandler>(
+@@ -408,9 +423,15 @@ pub(crate) fn install<V: gpui::EntityInputHandler>(
                      dy: 0.0,
                      ..event
                  };
@@ -60,10 +60,10 @@ index 080cacb..e0a25de 100644
              crate::input::touchpad(&s, event, phase)
          } else {
 diff --git a/crates/gpui/nsh-platform-gpui/src/input.rs b/crates/gpui/nsh-platform-gpui/src/input.rs
-index 40b65a8..1a93128 100644
+index 5a0b2d6..bc4b7ca 100644
 --- a/crates/gpui/nsh-platform-gpui/src/input.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/input.rs
-@@ -3504,6 +3504,16 @@ pub(crate) fn touchpad(surface: &Rc<Surface>, event: WheelEvent, phase: GestureP
+@@ -3774,6 +3774,16 @@ pub(crate) fn touchpad(surface: &Rc<Surface>, event: WheelEvent, phase: GestureP
      handled || ongoing
  }
  

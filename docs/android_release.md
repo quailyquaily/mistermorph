@@ -23,7 +23,7 @@ Before you start, check you have:
 - [ ] A Google account for the company, which becomes the Play Console account's owner
 - [ ] A credit card for the one-time US$25 registration fee
 - [ ] A copy of the release keystore and its password, which you can read with `keytool`
-- [ ] A JDK (`javac`; a JDK 21 works), Node, nsh 0.8.0 and the Android SDK with `platforms;android-35`, `platforms;android-36` and build tools, to build the App Bundle (Part 4)
+- [ ] A JDK (`javac`; a JDK 21 works), Node, nsh 0.10.1 and the Android SDK with `platforms;android-35`, `platforms;android-36` and build tools, to build the App Bundle (Part 4)
 - [ ] An Android phone for testing
 - [ ] A `morph console serve` reachable over **https** that the reviewers can log in to, the same one App Review uses ([iOS Release](ios_release.md), Part 10)
 

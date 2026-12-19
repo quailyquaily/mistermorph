@@ -63,7 +63,7 @@
 //! **Native components.** The elements of native components are GPUI's
 //! own: those with an id and a role push their nodes under the surface's as
 //! the surface element prepaints them, after the focus proxy. The surface's
-//! node keeps them as children, after the views' ([`Built::adopt`]): a node
+//! node keeps them as children, after the views' ([`Built::plan_adopt`]): a node
 //! of the frame that no node has as a child makes AccessKit's adapter
 //! panic, and the host with it (#1347).
 //!
@@ -112,7 +112,7 @@ use nsh_core::{
     Accessibility, AccessibilityCurrent, AccessibilityRole as AxRole, Checked, Command, EventKind,
     EventMask, LiveRegion, MountBatch, NodeId, ROOT_ID, ViewKind, geometry::Points,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
     geom::Mat4,
@@ -234,7 +234,7 @@ pub(crate) fn role_for(a: &Accessibility, kind: ViewKind, pressable: bool) -> Op
         AxRole::Text => Role::Label,
         AxRole::Adjustable => Role::Slider,
         AxRole::Header => Role::Heading,
-        AxRole::Summary => Role::Status,
+        AxRole::Summary | AxRole::Status => Role::Status,
         AxRole::Alert => Role::Alert,
         AxRole::Checkbox => Role::CheckBox,
         AxRole::Combobox => Role::ComboBox,
@@ -626,6 +626,7 @@ fn describe(
 }
 
 /// One element's node.
+#[derive(Clone)]
 struct Entry {
     id: accesskit::NodeId,
     view: NodeId,
@@ -633,53 +634,81 @@ struct Entry {
     actions: Vec<Action>,
 }
 
+/// Per-frame overlay produced by [`Built::plan_adopt`] so a cached [`Built`]
+/// tree stays immutable across frames.
+struct AdoptOverlay {
+    proxy: Option<accesskit::NodeId>,
+    replaced_parent: Option<(accesskit::NodeId, Vec<accesskit::NodeId>)>,
+    top: Vec<accesskit::NodeId>,
+}
+
 /// A surface's views as AccessKit nodes.
 #[derive(Default)]
 pub(crate) struct Built {
     /// Every element's node, its children set (children before parents).
     entries: Vec<Entry>,
+    /// `id -> index in entries` for O(1) lookup.
+    indices: FxHashMap<accesskit::NodeId, usize>,
+    /// `child_id -> parent_id` for O(1) focus-proxy replacement in [`Self::plan_adopt`].
+    parents: FxHashMap<accesskit::NodeId, accesskit::NodeId>,
     /// The elements at the top: children of the surface's node.
     top: Vec<accesskit::NodeId>,
 }
 
 impl Built {
-    fn index(&self, id: accesskit::NodeId) -> Option<usize> {
-        self.entries.iter().position(|e| e.id == id)
+    fn push(&mut self, entry: Entry) {
+        let idx = self.entries.len();
+        let id = entry.id;
+        for &child in entry.node.children() {
+            self.parents.insert(child, id);
+        }
+        self.indices.insert(id, idx);
+        self.entries.push(entry);
     }
 
-    /// Takes the element `id` and its subtree out.
-    fn take_subtree(&mut self, id: accesskit::NodeId) -> Option<(Entry, Vec<Entry>)> {
-        let entry = self.entries.swap_remove(self.index(id)?);
+    /// Copies the element `id` and its subtree in O(|subtree|) without
+    /// mutating `self`, returning the copied root entry, its descendants, and
+    /// the set of ids to omit when attaching the rest of the tree.
+    fn copy_subtree(
+        &self,
+        id: accesskit::NodeId,
+    ) -> Option<(Entry, Vec<Entry>, FxHashSet<accesskit::NodeId>)> {
+        let &idx = self.indices.get(&id)?;
+        let entry = self.entries[idx].clone();
+        let mut skipped = FxHashSet::default();
+        skipped.insert(id);
         let mut below = Vec::new();
         let mut queue: Vec<accesskit::NodeId> = entry.node.children().to_vec();
         while let Some(child) = queue.pop() {
-            if let Some(i) = self.index(child) {
-                let e = self.entries.swap_remove(i);
+            if skipped.insert(child)
+                && let Some(&ci) = self.indices.get(&child)
+            {
+                let e = self.entries[ci].clone();
                 queue.extend_from_slice(e.node.children());
                 below.push(e);
             }
         }
-        Some((entry, below))
+        Some((entry, below, skipped))
     }
 
-    /// Joins the nodes the surface element prepainted itself to the views'
-    /// tree. `prepainted` are the children of the surface's node so far: the
-    /// focus proxy first when it stands for the element `proxied`
-    /// ([`prepaint`] runs before the native components'), then the roots of
-    /// the native components' elements. The proxy takes its element's place
-    /// among the views' nodes, so it has that one parent; the native roots
-    /// stay children of the surface's node, after the views. Returns the
-    /// proxy's id.
-    fn adopt(
-        &mut self,
+    /// Plans how the nodes the surface element prepainted itself join the
+    /// views' tree, without mutating `self`. `prepainted` are the children of
+    /// the surface's node so far: the focus proxy first when it stands for the
+    /// element `proxied` ([`prepaint`] runs before the native components'),
+    /// then the roots of the native components' elements. The proxy takes its
+    /// element's place among the views' nodes, so it has that one parent; the
+    /// native roots stay children of the surface's node, after the views.
+    fn plan_adopt(
+        &self,
         prepainted: &[accesskit::NodeId],
         proxied: Option<accesskit::NodeId>,
-    ) -> Option<accesskit::NodeId> {
+    ) -> AdoptOverlay {
         let (proxy, native) = match (proxied, prepainted.split_first()) {
             (Some(stood_for), Some((&proxy, native))) => (Some((stood_for, proxy)), native),
             _ => (None, prepainted),
         };
-        if let Some((stood_for, proxy)) = proxy {
+        let mut replaced_parent = None;
+        let mut top = if let Some((stood_for, proxy)) = proxy {
             let swap = |ids: &[accesskit::NodeId]| -> Option<Vec<accesskit::NodeId>> {
                 ids.contains(&stood_for).then(|| {
                     ids.iter()
@@ -687,22 +716,31 @@ impl Built {
                         .collect()
                 })
             };
-            if let Some(top) = swap(&self.top) {
-                self.top = top;
-            } else if let Some((e, children)) = self
-                .entries
-                .iter_mut()
-                .find_map(|e| swap(e.node.children()).map(|children| (e, children)))
+            if let Some(swapped) = swap(&self.top) {
+                swapped
+            } else if let Some(&parent_id) = self.parents.get(&stood_for)
+                && let Some(&idx) = self.indices.get(&parent_id)
+                && let Some(children) = swap(self.entries[idx].node.children())
             {
-                e.node.set_children(children);
+                replaced_parent = Some((parent_id, children));
+                self.top.clone()
             } else {
                 // Nothing names the element: the proxy's node is in this
                 // frame's tree all the same, and needs a parent.
-                self.top.push(proxy);
+                let mut top = Vec::with_capacity(self.top.len() + 1 + native.len());
+                top.extend_from_slice(&self.top);
+                top.push(proxy);
+                top
             }
+        } else {
+            self.top.clone()
+        };
+        top.extend_from_slice(native);
+        AdoptOverlay {
+            proxy: proxy.map(|(_, proxy)| proxy),
+            replaced_parent,
+            top,
         }
-        self.top.extend_from_slice(native);
-        proxy.map(|(_, proxy)| proxy)
     }
 }
 
@@ -778,62 +816,64 @@ fn walk(
 ) {
     // A scroll view's content as it is on screen: a list's recycled cells
     // are not in their rows' order.
-    for child in &view.with_children_in_reading_order(<[NshView]>::to_vec) {
-        let Some(s) = child.try_state() else { continue };
-        let part = part(&s);
-        if part == Part::Hidden {
-            continue;
-        }
-        let local = view.state().child_matrix(&s);
-        let cm = Mat4::mul(&local, m);
-        let live = match s.props.accessibility.live_region {
-            LiveRegion::None => live,
-            own => own,
-        };
-        let drawing = s.canvas.as_ref().and_then(|c| c.drawing.clone());
-        let role = match part {
-            Part::Element(r) if !(grouping && is_content(r)) => r,
-            Part::Flat => {
-                let id = s.id;
-                drop(s);
-                walk(w, child, &cm, grouping, live, kids);
-                canvas_nodes(w, id, drawing.as_deref(), &cm, kids);
+    view.with_children_in_reading_order(|children| {
+        for child in children {
+            let Some(s) = child.try_state() else { continue };
+            let part = part(&s);
+            if part == Part::Hidden {
                 continue;
             }
-            _ => continue,
-        };
-        let folds = groups(&s, role);
-        let input = s.kind == ViewKind::Input;
-        drop(s);
-        let field = if input { (w.field)(child) } else { None };
-        let mut sub = Vec::new();
-        walk(w, child, &cm, folds, live, &mut sub);
-        let s = child.state();
-        canvas_nodes(w, s.id, drawing.as_deref(), &cm, &mut sub);
-        let (mut node, actions) = describe(child, &s, role, field.as_ref(), live);
-        if let Some((x, y, bw, bh)) =
-            cm.bounds(0.0, 0.0, s.frame.size.width.0, s.frame.size.height.0)
-        {
-            let k = w.scale as f64;
-            node.set_bounds(accesskit::Rect {
-                x0: x as f64 * k,
-                y0: y as f64 * k,
-                x1: (x + bw) as f64 * k,
-                y1: (y + bh) as f64 * k,
+            let local = view.state().child_matrix(&s);
+            let cm = Mat4::mul(&local, m);
+            let live = match s.props.accessibility.live_region {
+                LiveRegion::None => live,
+                own => own,
+            };
+            let drawing = s.canvas.as_ref().and_then(|c| c.drawing.clone());
+            let role = match part {
+                Part::Element(r) if !(grouping && is_content(r)) => r,
+                Part::Flat => {
+                    let id = s.id;
+                    drop(s);
+                    walk(w, child, &cm, grouping, live, kids);
+                    canvas_nodes(w, id, drawing.as_deref(), &cm, kids);
+                    continue;
+                }
+                _ => continue,
+            };
+            let folds = groups(&s, role);
+            let input = s.kind == ViewKind::Input;
+            drop(s);
+            let field = if input { (w.field)(child) } else { None };
+            let mut sub = Vec::new();
+            walk(w, child, &cm, folds, live, &mut sub);
+            let s = child.state();
+            canvas_nodes(w, s.id, drawing.as_deref(), &cm, &mut sub);
+            let (mut node, actions) = describe(child, &s, role, field.as_ref(), live);
+            if let Some((x, y, bw, bh)) =
+                cm.bounds(0.0, 0.0, s.frame.size.width.0, s.frame.size.height.0)
+            {
+                let k = w.scale as f64;
+                node.set_bounds(accesskit::Rect {
+                    x0: x as f64 * k,
+                    y0: y as f64 * k,
+                    x1: (x + bw) as f64 * k,
+                    y1: (y + bh) as f64 * k,
+                });
+            }
+            if !sub.is_empty() {
+                node.set_children(sub);
+            }
+            let id = node_id(w.key, s.id);
+            w.out.push(Entry {
+                id,
+                view: s.id,
+                node,
+                actions,
             });
+            kids.push(id);
         }
-        if !sub.is_empty() {
-            node.set_children(sub);
-        }
-        let id = node_id(w.key, s.id);
-        w.out.entries.push(Entry {
-            id,
-            view: s.id,
-            node,
-            actions,
-        });
-        kids.push(id);
-    }
+    });
 }
 
 /// The nodes of canvas `canvas`'s drawing ([`nsh_core::canvas::CanvasNode`])
@@ -882,7 +922,7 @@ fn canvas_nodes(
         let mut h = std::hash::DefaultHasher::new();
         ("nsh-canvas", w.key, canvas, index).hash(&mut h);
         let id = accesskit::NodeId(h.finish());
-        w.out.entries.push(Entry {
+        w.out.push(Entry {
             id,
             view: canvas,
             node,
@@ -892,6 +932,15 @@ fn canvas_nodes(
     }
 }
 
+/// Cache key for reusing a built AccessKit tree across unchanged frames.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BuiltCacheKey {
+    epoch: u64,
+    root: NodeId,
+    origin: (u32, u32),
+    scale: u32,
+}
+
 /// What accessibility keeps for a surface.
 #[derive(Default)]
 struct State {
@@ -899,9 +948,15 @@ struct State {
     active: bool,
     /// The element `AccessibilityFocus` gave the focus to.
     focus: Option<NodeId>,
+    /// Cached immutable AccessKit tree reused when view state, origin and
+    /// scale did not change since the previous frame.
+    cached_built: Option<(BuiltCacheKey, Rc<Built>)>,
     /// This frame's nodes, between the prepaint and the synthetic
     /// children.
-    built: Option<Built>,
+    built: Option<Rc<Built>>,
+    /// Node ids moved under the focus proxy this frame and skipped when
+    /// attaching `built`.
+    skipped: FxHashSet<accesskit::NodeId>,
     /// The element the focus proxy stands for this frame, with its
     /// actions.
     proxied: Option<(NodeId, Vec<Action>)>,
@@ -965,9 +1020,8 @@ pub(crate) fn text_changed(_view: &NshView) {}
 /// label is kept in the view's props, so that the next `ViewProps` diffs
 /// against it.
 pub(crate) fn label(view: &NshView, label: &Option<Arc<str>>) {
-    let mut s = view.state_mut();
-    if s.props.accessibility.label != *label {
-        s.props.accessibility.label = label.clone();
+    if view.state().props.accessibility.label != *label {
+        view.state_mut().props.accessibility.label = label.clone();
     }
 }
 
@@ -977,6 +1031,7 @@ pub(crate) fn prepare(_batch: &MountBatch) {}
 /// A batch was applied: while a client is attached, the surface draws
 /// again, so the tree follows changes that draw nothing (labels, states).
 pub(crate) fn batch_applied(surface: &Surface) {
+    crate::view::bump_a11y_epoch();
     if active(surface) {
         surface.invalidate();
         crate::window::invalidate_all(surface);
@@ -1036,6 +1091,37 @@ pub(crate) fn announce(surface: &Rc<Surface>, text: &str) {
     crate::window::invalidate_all(surface);
 }
 
+/// Returns the cached immutable [`Built`] tree for `surface`'s current window
+/// when view state, root, origin and scale have not changed, or builds and
+/// caches a new one. Also returns whether the cache hit.
+fn cached_build(
+    surface: &Surface,
+    root: &NshView,
+    origin: (f32, f32),
+    scale: f32,
+    field: &dyn Fn(&NshView) -> Option<FieldValue>,
+) -> (Rc<Built>, bool) {
+    let cache_key = BuiltCacheKey {
+        epoch: crate::view::a11y_epoch(),
+        root: root.id(),
+        origin: (origin.0.to_bits(), origin.1.to_bits()),
+        scale: scale.to_bits(),
+    };
+    if let Some(cached) = with_state(surface, |s| {
+        s.cached_built
+            .as_ref()
+            .filter(|(k, _)| *k == cache_key)
+            .map(|(_, b)| Rc::clone(b))
+    }) {
+        return (cached, true);
+    }
+    let fresh = Rc::new(build(surface.key(), root, origin, scale, field));
+    with_state(surface, |s| {
+        s.cached_built = Some((cache_key, Rc::clone(&fresh)));
+    });
+    (fresh, false)
+}
+
 /// The surface element (or the element of a window of the app's own, its
 /// input entered) prepaints, before it registers its focus handle: follows
 /// the client's attachment into the environment and, while one is
@@ -1062,21 +1148,25 @@ pub(crate) fn prepaint(
     });
     if !active {
         with_state(surface, |s| {
+            s.cached_built = None;
             s.built = None;
+            s.skipped.clear();
             s.proxied = None;
             s.proxy = None;
             s.listeners.clear();
         });
         return;
     }
-    let field = |v: &NshView| crate::text_input::accessible_value(v);
     let scale = window.scale_factor();
+    let origin = surface.origin.get();
     let root = surface.input_root();
-    let mut built = build(key, &root, surface.origin.get(), scale, &field);
+    let field = |v: &NshView| crate::text_input::accessible_value(v);
+    let (built, _) = cached_build(surface, &root, origin, scale, &field);
+    let mut skipped = FxHashSet::default();
     let mut proxied = None;
     let mut proxy = None;
     if let Some(view) = focused(surface).map(|v| v.id())
-        && let Some((entry, below)) = built.take_subtree(node_id(key, view))
+        && let Some((entry, below, taken)) = built.copy_subtree(node_id(key, view))
     {
         let node = entry.node;
         let k = scale.max(f32::EPSILON) as f64;
@@ -1102,11 +1192,13 @@ pub(crate) fn prepaint(
             window,
             cx,
         );
+        skipped = taken;
         proxied = Some((view, entry.actions));
         proxy = Some(element);
     }
     with_state(surface, |s| {
         s.built = Some(built);
+        s.skipped = skipped;
         s.proxied = proxied;
         s.proxy = proxy;
     });
@@ -1128,38 +1220,62 @@ fn stand_in(node: Node, below: Vec<Entry>, builder: &mut impl Subtree) {
 /// proxy put where its element is, the native components' nodes and the
 /// last announcement.
 pub(crate) fn synthetic(surface: &Surface, builder: &mut A11ySubtreeBuilder) {
-    let (built, proxied, announcement) = with_state(surface, |s| {
-        (s.built.take(), s.proxied.take(), s.announcement.clone())
+    let (built, skipped, proxied, announcement) = with_state(surface, |s| {
+        (
+            s.built.take(),
+            std::mem::take(&mut s.skipped),
+            s.proxied.take(),
+            s.announcement.clone(),
+        )
     });
     let Some(built) = built else { return };
-    let listeners = attach(surface.key(), built, proxied, announcement, builder);
+    let listeners = attach(
+        surface.key(),
+        &built,
+        &skipped,
+        proxied,
+        announcement,
+        builder,
+    );
     with_state(surface, |s| s.listeners = listeners);
 }
 
 /// Hangs the nodes of a surface (`key`) off its element's node, which has
-/// the nodes the element prepainted itself as children ([`Built::adopt`]).
+/// the nodes the element prepainted itself as children ([`Built::plan_adopt`]).
 /// Returns the listeners to register as the surface paints.
 fn attach(
     key: u64,
-    mut built: Built,
+    built: &Built,
+    skipped: &FxHashSet<accesskit::NodeId>,
     proxied: Option<(NodeId, Vec<Action>)>,
     announcement: Option<(u64, String)>,
     builder: &mut impl Subtree,
 ) -> Vec<(accesskit::NodeId, NodeId, Vec<Action>)> {
     let prepainted = builder.parent_node().children().to_vec();
-    let proxy = built.adopt(
+    let overlay = built.plan_adopt(
         &prepainted,
         proxied.as_ref().map(|(view, _)| node_id(key, *view)),
     );
-    let mut listeners = Vec::with_capacity(built.entries.len() + 1);
-    for e in built.entries {
-        listeners.push((e.id, e.view, e.actions));
-        builder.push_child(e.id, e.node);
+    let mut listeners = Vec::with_capacity(built.entries.len().saturating_sub(skipped.len()) + 1);
+    for e in &built.entries {
+        if !skipped.is_empty() && skipped.contains(&e.id) {
+            continue;
+        }
+        listeners.push((e.id, e.view, e.actions.clone()));
+        if let Some((pid, children)) = &overlay.replaced_parent
+            && *pid == e.id
+        {
+            let mut node = e.node.clone();
+            node.set_children(children.clone());
+            builder.push_child(e.id, node);
+        } else {
+            builder.push_child(e.id, e.node.clone());
+        }
     }
-    if let (Some(id), Some((view, actions))) = (proxy, proxied) {
+    if let (Some(id), Some((view, actions))) = (overlay.proxy, proxied) {
         listeners.push((id, view, actions));
     }
-    let mut top = built.top;
+    let mut top = overlay.top;
     if let Some((sequence, text)) = announcement {
         let id = announcement_id(key, sequence);
         let mut node = Node::new(Role::Label);
@@ -1445,6 +1561,7 @@ mod tests {
             (AxRole::Listbox, Role::ListBox),
             (AxRole::Option, Role::ListBoxOption),
             (AxRole::Summary, Role::Status),
+            (AxRole::Status, Role::Status),
             (AxRole::Alert, Role::Alert),
         ] {
             assert_eq!(
@@ -1738,6 +1855,7 @@ mod tests {
                     max: Some(10.0),
                     now: Some(3.0),
                     text: Some("3 of 10".into()),
+                    ..Default::default()
                 }),
                 actions: vec![
                     AccessibilityActionDef {
@@ -1890,11 +2008,16 @@ mod tests {
     #[test]
     fn subtrees() {
         let (root, _all) = tree();
-        let mut b = built(&root);
-        let (entry, below) = b.take_subtree(node_id(7, 6)).unwrap();
+        let b = built(&root);
+        let (entry, below, skipped) = b.copy_subtree(node_id(7, 6)).unwrap();
         assert_eq!(entry.view, 6);
         assert_eq!(below.iter().map(|e| e.view).collect::<Vec<_>>(), [14]);
-        let mut left: Vec<NodeId> = b.entries.iter().map(|e| e.view).collect();
+        let mut left: Vec<NodeId> = b
+            .entries
+            .iter()
+            .filter(|e| !skipped.contains(&e.id))
+            .map(|e| e.view)
+            .collect();
         left.sort();
         assert_eq!(left, [4, 22]);
     }
@@ -1969,13 +2092,15 @@ mod tests {
         let mut f = Frame::default();
         f.push(WINDOW, Role::Window);
         f.push(SURFACE, ROLE);
-        let mut built = built(root);
+        let built = built(root);
+        let mut skipped = FxHashSet::default();
         let mut proxied = None;
         if let Some(view) = focused {
-            let (entry, below) = built.take_subtree(node_id(7, view)).unwrap();
+            let (entry, below, taken) = built.copy_subtree(node_id(7, view)).unwrap();
             f.push(PROXY, entry.node.role());
             stand_in(entry.node, below, &mut f);
             f.pop();
+            skipped = taken;
             proxied = Some((view, entry.actions));
         }
         for n in 0..components {
@@ -1985,13 +2110,13 @@ mod tests {
             f.pop();
             f.pop();
         }
-        let listeners = attach(7, built, proxied, announcement, &mut f);
+        let listeners = attach(7, &built, &skipped, proxied, announcement, &mut f);
         f.pop();
         f.pop();
         assert!(f.open.is_empty());
         let update = accesskit::TreeUpdate {
             nodes: f.finished,
-            tree: Some(accesskit::Tree::new(WINDOW)),
+            tree: Some(accesskit::TreeInfo::new(WINDOW)),
             tree_id: accesskit::TreeId::ROOT,
             focus: focused.map_or(WINDOW, |_| PROXY),
         };
@@ -2002,7 +2127,7 @@ mod tests {
     fn taken(
         tree: &accesskit_consumer::Tree,
         id: accesskit::NodeId,
-    ) -> accesskit_consumer::Node<'_> {
+    ) -> accesskit_consumer::NodeRef<'_> {
         tree.state()
             .node_by_tree_local_id(id, accesskit::TreeId::ROOT)
             .unwrap_or_else(|| panic!("{id:?} is not in the tree"))
@@ -2094,16 +2219,20 @@ mod tests {
     fn frames_follow_one_another() {
         struct Changes;
         impl accesskit_consumer::TreeChangeHandler for Changes {
-            fn node_added(&mut self, _: &accesskit_consumer::Node) {}
-            fn node_updated(&mut self, _: &accesskit_consumer::Node, _: &accesskit_consumer::Node) {
+            fn node_added(&mut self, _: &accesskit_consumer::NodeRef) {}
+            fn node_updated(
+                &mut self,
+                _: &accesskit_consumer::NodeRef,
+                _: &accesskit_consumer::NodeRef,
+            ) {
             }
             fn focus_moved(
                 &mut self,
-                _: Option<&accesskit_consumer::Node>,
-                _: Option<&accesskit_consumer::Node>,
+                _: Option<&accesskit_consumer::NodeRef>,
+                _: Option<&accesskit_consumer::NodeRef>,
             ) {
             }
-            fn node_removed(&mut self, _: &accesskit_consumer::Node) {}
+            fn node_removed(&mut self, _: &accesskit_consumer::NodeRef) {}
         }
         let (root, _all) = tree();
         let (first, _) = frame(&root, None, 2, None);
@@ -2154,15 +2283,20 @@ mod tests {
         let (root, _all) = tree();
         let mut b = built(&root);
         let title = node_id(7, 4);
-        b.take_subtree(title).unwrap();
+        assert!(b.copy_subtree(title).is_some());
         b.top.retain(|id| *id != title);
         let (group, _) = native(0);
-        assert_eq!(b.adopt(&[PROXY, group], Some(title)), Some(PROXY));
-        assert_eq!(b.top, [node_id(7, 6), node_id(7, 22), PROXY, group]);
+        let overlay = b.plan_adopt(&[PROXY, group], Some(title));
+        assert_eq!(overlay.proxy, Some(PROXY));
+        assert_eq!(overlay.top, [node_id(7, 6), node_id(7, 22), PROXY, group]);
         // Without an element to stand for, the first node is a component's.
-        let mut b = built(&root);
-        assert_eq!(b.adopt(&[group], None), None);
-        assert_eq!(b.top, [node_id(7, 4), node_id(7, 6), node_id(7, 22), group]);
+        let b = built(&root);
+        let overlay = b.plan_adopt(&[group], None);
+        assert_eq!(overlay.proxy, None);
+        assert_eq!(
+            overlay.top,
+            [node_id(7, 4), node_id(7, 6), node_id(7, 22), group]
+        );
     }
 
     #[test]
@@ -2172,6 +2306,7 @@ mod tests {
             max: Some(10.0),
             now: Some(3.0),
             text: Some("3 of 10".into()),
+            ..Default::default()
         };
         let button = Accessibility {
             role: AxRole::Button,
@@ -2203,6 +2338,212 @@ mod tests {
         assert_eq!(
             range_of(&progress, Role::ProgressIndicator),
             Some((0.0, 100.0, 100.0))
+        );
+    }
+
+    #[test]
+    fn copy_subtree_and_plan_adopt_preserve_cached_tree_on_large_tree() {
+        let with_role = |role| Accessibility {
+            role,
+            ..Default::default()
+        };
+        let root = NshView::new(1, ViewKind::View);
+        let container = view(2, ViewKind::View, with_role(AxRole::Region));
+        container.insert_before(&root, None);
+        for i in 0..200u32 {
+            let item = view(100 + i, ViewKind::View, with_role(AxRole::Button));
+            item.insert_before(&container, None);
+        }
+        let sibling = view(3, ViewKind::View, with_role(AxRole::Button));
+        sibling.insert_before(&root, None);
+
+        let b = built(&root);
+        assert_eq!(b.entries.len(), 202);
+        let (entry, below, skipped) = b.copy_subtree(node_id(7, 2)).expect("container subtree");
+        assert_eq!(entry.view, 2);
+        assert_eq!(below.len(), 200);
+        assert_eq!(skipped.len(), 201);
+        // The cached tree stays immutable so subsequent frames reuse it directly.
+        assert_eq!(b.entries.len(), 202);
+
+        let top_overlay = b.plan_adopt(&[PROXY], Some(node_id(7, 2)));
+        assert_eq!(top_overlay.proxy, Some(PROXY));
+        assert_eq!(top_overlay.top, [PROXY, node_id(7, 3)]);
+        assert!(top_overlay.replaced_parent.is_none());
+
+        // Replacing a nested child swaps only its parent's child list in the overlay.
+        let nested_overlay = b.plan_adopt(&[PROXY], Some(node_id(7, 150)));
+        assert_eq!(nested_overlay.proxy, Some(PROXY));
+        assert_eq!(nested_overlay.top, [node_id(7, 2), node_id(7, 3)]);
+        let (parent_id, children) = nested_overlay
+            .replaced_parent
+            .expect("nested proxy replaces container child");
+        assert_eq!(parent_id, node_id(7, 2));
+        assert_eq!(children.len(), 200);
+        assert_eq!(children[50], PROXY);
+    }
+
+    #[test]
+    fn prepaint_cache_hits_across_idle_resizes_and_invalidates_on_mutations() {
+        let surface = Surface::new(nsh_core::platform::Environment::default());
+        let button = view(
+            2,
+            ViewKind::View,
+            Accessibility {
+                role: AxRole::Button,
+                label: Some("Save".into()),
+                ..Default::default()
+            },
+        );
+        button.insert_before(&surface.root, None);
+        let input = NshView::new(3, ViewKind::Input);
+        crate::text_input::create(&surface, &input);
+        input.insert_before(&surface.root, None);
+
+        let field = |v: &NshView| crate::text_input::accessible_value(v);
+
+        // First resize establishes the initial frame; first build populates the cache.
+        surface.resized(800.0, 600.0, 2.0);
+        let epoch_after_first_resize = crate::view::a11y_epoch();
+        let (first, hit1) = cached_build(&surface, &surface.root, (0.0, 0.0), 2.0, &field);
+        assert!(!hit1);
+
+        // Idle frames call `surface.resized` with the same size & scale before
+        // `access::prepaint`: epoch must stay unchanged and cache must hit without cloning.
+        surface.resized(800.0, 600.0, 2.0);
+        assert_eq!(crate::view::a11y_epoch(), epoch_after_first_resize);
+        let (second, hit2) = cached_build(&surface, &surface.root, (0.0, 0.0), 2.0, &field);
+        assert!(hit2);
+        assert!(Rc::ptr_eq(&first, &second));
+
+        // Actual resize invalidates and rebuilds.
+        surface.resized(900.0, 600.0, 2.0);
+        assert_ne!(crate::view::a11y_epoch(), epoch_after_first_resize);
+        let (third, hit3) = cached_build(&surface, &surface.root, (0.0, 0.0), 2.0, &field);
+        assert!(!hit3);
+        assert!(!Rc::ptr_eq(&first, &third));
+
+        // Subsequent idle frame hits again.
+        surface.resized(900.0, 600.0, 2.0);
+        let (fourth, hit4) = cached_build(&surface, &surface.root, (0.0, 0.0), 2.0, &field);
+        assert!(hit4);
+        assert!(Rc::ptr_eq(&third, &fourth));
+
+        // View state mutation invalidates.
+        button.state_mut().props.accessibility.label = Some("Saved".into());
+        let (_, hit5) = cached_build(&surface, &surface.root, (0.0, 0.0), 2.0, &field);
+        assert!(!hit5);
+
+        // Text input text edit and config changes (`editable` / `secure`) invalidate.
+        assert!(crate::text_input::set_accessible_value(
+            &surface, &input, "hello"
+        ));
+        let (after_text, hit6) = cached_build(&surface, &surface.root, (0.0, 0.0), 2.0, &field);
+        assert!(!hit6);
+        assert_eq!(
+            after_text
+                .entries
+                .iter()
+                .find(|e| e.view == 3)
+                .and_then(|e| e.node.value()),
+            Some("hello")
+        );
+
+        let cfg = nsh_core::InputConfig {
+            editable: false,
+            ..Default::default()
+        };
+        crate::text_input::config(&surface, &input, &cfg);
+        let (after_cfg, hit7) = cached_build(&surface, &surface.root, (0.0, 0.0), 2.0, &field);
+        assert!(!hit7);
+        assert!(
+            after_cfg
+                .entries
+                .iter()
+                .find(|e| e.view == 3)
+                .is_some_and(|e| e.node.is_read_only())
+        );
+
+        // Hierarchy mutation invalidates.
+        button.unparent();
+        let (_, hit8) = cached_build(&surface, &surface.root, (0.0, 0.0), 2.0, &field);
+        assert!(!hit8);
+    }
+
+    #[test]
+    #[ignore = "micro-benchmark; run with --ignored --nocapture"]
+    fn bench_gpui_a11y_take_subtree_and_rebuild() {
+        let with_role = |role| Accessibility {
+            role,
+            ..Default::default()
+        };
+        let n = 4_000u32;
+        let surface = Surface::new(nsh_core::platform::Environment::default());
+        let container = view(2, ViewKind::View, with_role(AxRole::Region));
+        container.insert_before(&surface.root, None);
+        for i in 0..n {
+            let item = view(100 + i, ViewKind::View, with_role(AxRole::Button));
+            item.state_mut().props.accessibility.label = Some(format!("Item {i}").into());
+            item.insert_before(&container, None);
+        }
+        surface.resized(800.0, 600.0, 2.0);
+        let field = |v: &NshView| crate::text_input::accessible_value(v);
+
+        // Benchmark 1: O(N^2) linear subtree scan vs O(N) indexed copy_subtree
+        let base = build(surface.key(), &surface.root, (0.0, 0.0), 2.0, &field);
+        let mut linear_entries = base.entries.clone();
+        let target = node_id(surface.key(), 2);
+        let t0 = std::time::Instant::now();
+        {
+            let pos = linear_entries.iter().position(|e| e.id == target).unwrap();
+            let entry = linear_entries.swap_remove(pos);
+            let mut below = Vec::new();
+            let mut queue: Vec<accesskit::NodeId> = entry.node.children().to_vec();
+            while let Some(child) = queue.pop() {
+                if let Some(i) = linear_entries.iter().position(|e| e.id == child) {
+                    let e = linear_entries.swap_remove(i);
+                    queue.extend_from_slice(e.node.children());
+                    below.push(e);
+                }
+            }
+            assert_eq!(below.len(), n as usize);
+        }
+        let before_take = t0.elapsed();
+
+        let t1 = std::time::Instant::now();
+        let (_, below, skipped) = base.copy_subtree(target).unwrap();
+        let after_take = t1.elapsed();
+        assert_eq!(below.len(), n as usize);
+        assert_eq!(skipped.len(), n as usize + 1);
+
+        // Benchmark 2: 60 idle frames calling `surface.resized` + `cached_build`
+        // (real prepaint sequence, zero Built clone on cache hits).
+        let t2 = std::time::Instant::now();
+        for _ in 0..60 {
+            surface.resized(800.0, 600.0, 2.0);
+            let b = build(surface.key(), &surface.root, (0.0, 0.0), 2.0, &field);
+            std::hint::black_box(b.entries.len());
+        }
+        let before_60 = t2.elapsed();
+
+        let t3 = std::time::Instant::now();
+        let mut hits = 0usize;
+        for _ in 0..60 {
+            surface.resized(800.0, 600.0, 2.0);
+            let (b, hit) = cached_build(&surface, &surface.root, (0.0, 0.0), 2.0, &field);
+            hits += usize::from(hit);
+            std::hint::black_box(b.entries.len());
+        }
+        let after_60 = t3.elapsed();
+        assert_eq!(hits, 59);
+
+        println!(
+            "GPUI copy_subtree vs linear take_subtree (N={n}): before={before_take:?}, after={after_take:?}, speedup={:.1}x",
+            before_take.as_secs_f64() / after_take.as_secs_f64()
+        );
+        println!(
+            "GPUI 60-frame idle prepaint build vs Rc<Built> cache (N={n}, hits={hits}/60): before={before_60:?}, after={after_60:?}, speedup={:.1}x",
+            before_60.as_secs_f64() / after_60.as_secs_f64()
         );
     }
 }

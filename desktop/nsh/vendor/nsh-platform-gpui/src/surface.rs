@@ -41,7 +41,7 @@ use crate::{
 
 /// What the engine thread sends the main thread.
 enum Message {
-    Batch(MountBatch, Option<Points>),
+    Batch(MountBatch, Option<Points>, Option<f32>),
     Error(AppError),
     Frame,
     HotUpdateFailed,
@@ -91,7 +91,16 @@ impl MountSink for Sink {
     }
 
     fn submit_with_content_height(&self, batch: MountBatch, content_height: Option<Points>) {
-        self.send(Message::Batch(batch, content_height));
+        self.send(Message::Batch(batch, content_height, None));
+    }
+
+    fn submit_with_app_environment(
+        &self,
+        batch: MountBatch,
+        app: &nsh_engine::HostEnvironment,
+        height: Option<Option<Points>>,
+    ) {
+        self.send(Message::Batch(batch, height.flatten(), app.font_scale));
     }
 
     fn report(&self, error: &AppError) {
@@ -216,6 +225,8 @@ pub(crate) struct Surface {
     pub(crate) window_hidden: Cell<bool>,
     /// The environment the engine was last told about.
     pub(crate) environment: Cell<Environment>,
+    /// Kept out of the environment reported back to the engine.
+    app_font_scale: Cell<Option<f32>>,
     /// The app's appearance (`nsh.json`, `setColorScheme`): the color
     /// scheme is the system's resolved with it ([`crate::system`]).
     pub(crate) appearance: Cell<nsh_core::platform::Appearance>,
@@ -342,6 +353,7 @@ impl Surface {
             window_focus_requested: Cell::new(false),
             window_hidden: Cell::new(false),
             environment: Cell::new(environment),
+            app_font_scale: Cell::default(),
             appearance: Cell::default(),
             js_frame: Cell::new(false),
             frame_clients: RefCell::default(),
@@ -622,6 +634,13 @@ impl Surface {
         *self.on_hot_update_failed.borrow_mut() = Some(Rc::new(f));
     }
 
+    /// The text size the app is showing, including its own override.
+    pub(crate) fn font_scale(&self) -> f32 {
+        self.app_font_scale
+            .get()
+            .unwrap_or_else(|| self.environment.get().font_scale)
+    }
+
     /// Updates the environment and tells the engine, with the embedding
     /// app's settings over the system's.
     pub(crate) fn set_environment(&self, mut environment: Environment) {
@@ -636,11 +655,15 @@ impl Surface {
     /// pixels per point.
     pub(crate) fn resized(self: &Rc<Self>, width: f32, height: f32, scale: f32) {
         let scale_changed = (self.scale.replace(scale) - scale).abs() > f32::EPSILON;
-        {
+        let size_changed = {
+            let s = self.root.state();
+            s.frame.size.width.0 != width || s.frame.size.height.0 != height
+        };
+        if !scale_changed && !size_changed {
+            return;
+        }
+        if size_changed {
             let mut s = self.root.state_mut();
-            if !scale_changed && s.frame.size.width.0 == width && s.frame.size.height.0 == height {
-                return;
-            }
             s.frame.size.width.0 = width;
             s.frame.size.height.0 = height;
         }
@@ -726,7 +749,8 @@ impl Surface {
                 return;
             }
             match message {
-                Message::Batch(batch, content_height) => {
+                Message::Batch(batch, content_height, scale) => {
+                    self.app_font_scale.set(scale);
                     self.apply(&batch);
                     if self.content_height.replace(content_height) != content_height {
                         self.invalidate();
@@ -778,6 +802,15 @@ impl Surface {
     }
 
     fn apply(self: &Rc<Self>, batch: &MountBatch) {
+        let now = self.clock();
+        let was_suppressed = self.anim.borrow().animating() && !self.anim_wants_frames();
+        let has_anim_ops = batch
+            .items
+            .iter()
+            .any(|item| matches!(item, MountItem::Animation(_)));
+        if was_suppressed && has_anim_ops {
+            self.anim.borrow_mut().tick(now);
+        }
         crate::access::prepare(batch);
         for item in &batch.items {
             self.anim.borrow_mut().apply(item);
@@ -789,6 +822,13 @@ impl Surface {
             }
         }
         self.mounter.borrow_mut().end_batch(self);
+        self.anim.borrow().invalidate_visibility();
+        if was_suppressed && self.anim_wants_frames() {
+            self.anim.borrow_mut().mark_bound_dirty();
+            if !has_anim_ops {
+                self.anim.borrow_mut().tick(now);
+            }
+        }
         #[cfg(feature = "dev")]
         if let Some(model) = &*self.test_model.borrow() {
             model.apply(batch);
@@ -864,19 +904,68 @@ impl Surface {
         *self.test_model.borrow_mut() = model;
     }
 
+    /// Whether mounted view `id` is effectively visible in the live tree.
+    /// The walk happens only when animation frame demand is recomputed;
+    /// borrow-blocked trees stay conservatively visible.
+    fn view_visible(&self, id: NodeId) -> bool {
+        let Ok(mounter) = self.mounter.try_borrow() else {
+            return true;
+        };
+        let Some(found) = mounter.views.try_get(id) else {
+            return true;
+        };
+        let Some(mut cur) = found else {
+            return false;
+        };
+        for _ in 0..256 {
+            {
+                let state = cur.state();
+                if state.style.hidden {
+                    return false;
+                }
+                if state.props.beyond_root && state.props.overlay_anchor.is_some() {
+                    return true;
+                }
+            }
+            if cur.id() == ROOT_ID {
+                return true;
+            }
+            let Some(parent) = cur.parent_view() else {
+                return false;
+            };
+            cur = parent;
+        }
+        false
+    }
+
+    /// Frame demand of the animation graph, using the live mounter tree
+    /// only when the epoch-keyed cache misses.
+    fn anim_wants_frames(&self) -> bool {
+        let Ok(anim) = self.anim.try_borrow() else {
+            return true;
+        };
+        if !anim.animating() {
+            return false;
+        }
+        if let Some(cached) = anim.cached_wants_frames() {
+            return cached;
+        }
+        anim.wants_frames(|id| self.view_visible(id))
+    }
+
     /// Something animates or JS wants a frame: the view keeps drawing
     /// frames ([`crate::render`]).
     pub(crate) fn wants_frames(&self) -> bool {
-        self.js_frame.get()
-            || self.anim.borrow().animating()
-            || !self.frame_clients.borrow().is_empty()
+        self.js_frame.get() || self.anim_wants_frames() || !self.frame_clients.borrow().is_empty()
     }
 
     /// Draws frames while animations run or JS wants a frame, and keeps
     /// their deadlines while no frames come.
     pub(crate) fn ensure_ticking(self: &Rc<Self>) {
         if self.wants_frames() {
+            self.keep_deadline();
             self.invalidate();
+        } else if self.anim.borrow().animating() {
             self.keep_deadline();
         }
     }
@@ -973,7 +1062,9 @@ impl Surface {
                 return;
             }
             surface.keeper.set(None);
-            if surface.last_tick.get() < at && surface.wants_frames() {
+            if surface.last_tick.get() < at
+                && (surface.wants_frames() || surface.anim.borrow().animating())
+            {
                 surface.tick();
             } else {
                 surface.keep_deadline();
@@ -1138,6 +1229,7 @@ pub(crate) mod tests {
             .set(nsh_core::platform::HostEnvironment {
                 locale: zh,
                 font_scale: Some(1.5),
+                ui_scale: None,
             });
         // What the system reports goes under the host's settings.
         surface.set_environment(nsh_engine::Environment {
@@ -1159,6 +1251,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_dialog_scale_follows_the_batch_without_replacing_the_hosts() {
+        let surface = Surface::new(nsh_engine::Environment {
+            font_scale: 1.25,
+            ..Default::default()
+        });
+        for (scale, expected) in [(Some(1.5), 1.5), (None, 1.25)] {
+            let height = Some(Points(100.0));
+            sent(
+                &surface,
+                vec![Message::Batch(MountBatch::default(), height, scale)],
+            );
+            surface.drain();
+            assert_eq!(surface.font_scale(), expected);
+            assert_eq!(surface.environment.get().font_scale, 1.25);
+            assert_eq!(surface.content_height.get(), height);
+        }
+    }
+
+    #[test]
     fn an_error_handler_restarting_the_app_drops_the_old_engines_messages() {
         let surface = Surface::new(nsh_engine::Environment::default());
         let weak = Rc::downgrade(&surface);
@@ -1173,7 +1284,7 @@ pub(crate) mod tests {
             &surface,
             vec![
                 Message::Error(error("boom")),
-                Message::Batch(MountBatch::default(), None),
+                Message::Batch(MountBatch::default(), None, None),
             ],
         );
         surface.drain();
@@ -1190,7 +1301,7 @@ pub(crate) mod tests {
             &surface,
             vec![
                 Message::Error(error("first")),
-                Message::Batch(MountBatch::default(), None),
+                Message::Batch(MountBatch::default(), None, None),
                 Message::Error(error("second")),
             ],
         );

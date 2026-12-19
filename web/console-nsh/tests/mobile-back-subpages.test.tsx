@@ -161,6 +161,8 @@ test("an item opened on a page reached from another has both; back on the list b
 
   await openTab(app, "settings");
   await app.waitFor("id:settings-section-system");
+  // The row lies under the floating bottom navigation until the list is scrolled (nsh 0.10: a press on a covered view fails).
+  await app.scroll("id:settings-index", 300);
   await app.press("id:settings-section-system");
   await app.waitFor("id:settings-back");
   await app.back();
