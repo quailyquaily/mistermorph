@@ -173,6 +173,7 @@ EOF
 chmod +x "$tools/aapt2"
 
 node "$app/scripts/generate.mjs"
+"$app/scripts/nsh-types.sh"
 name=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).name)' "$app/nsh.json")
 built="$app/.nsh/out/$name.$format"
 rm -f "$built"

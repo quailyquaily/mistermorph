@@ -69,6 +69,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 node "$app/scripts/generate.mjs"
+"$app/scripts/nsh-types.sh"
 (cd "$app" && nsh package App.tsx --target ios --name "$name" --icon "$icon" \
   --sign "$sign" --profile "$profile" --out "$work/out" ${args[@]+"${args[@]}"})
 

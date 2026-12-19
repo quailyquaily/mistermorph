@@ -7,6 +7,7 @@ out=${1:-"$app/dist"}
 node "$app/scripts/generate.mjs"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+"$app/scripts/nsh-types.sh"
 (cd "$app" && nsh package App.tsx --target web --out "$work")
 site="$work/Mister Morph"
 # The Go server fills these in per request: where the console is mounted, and the base every

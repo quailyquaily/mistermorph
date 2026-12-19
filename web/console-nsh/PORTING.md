@@ -744,6 +744,10 @@ Headless tests prove behaviour, not the look.
 ### nsh 0.10.1
 
 - `nsh update` now updates the app's dependencies and `nsh upgrade` the CLI (0.9 exchanged them).
+- `nsh package` type checks without first writing `.nsh/tsconfig.json` and `.nsh/types` (`nsh build`,
+  `nsh check` and `nsh test` write them). On a fresh checkout it prints thousands of type errors
+  as a warning and builds anyway. `scripts/nsh-types.sh` writes them when they are missing; the
+  web, Android and iOS build scripts run it before `nsh package`.
 - `computed` has overloads for an async callback. A generic helper that returns
   `computed<T>(...)` types its callback's parameter and result, or the async overloads are tried for
   `T` and the call does not type-check (`pages/chat/ChatPage.tsx` `heldOnWayOut`).
