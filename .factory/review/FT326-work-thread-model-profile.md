@@ -1,3 +1,7 @@
+---
+branch: factory/FT326-work-thread-model-profile
+round: 1
+---
 # Let `work_thread` start a thread on a model profile the agent names
 
 ## lyric · 2026-12-19 20:50
@@ -29,3 +33,38 @@ This is not built yet. Read the code first; where this item gives a default, it 
 - A test that a Solo run with `work_thread` is offered `list_model_profiles`.
 - The thread card: a test of what it shows where such tests exist, the Console's checks and tests as the repository's rules say, and a screenshot of a card with a profile in the build note.
 - The repository's configured tests pass.
+
+## factory · plan · 2026-12-20 08:45
+Behaviour:
+1. Solo calls `work_thread` with optional `model_profile`. `model` refused pointing at `model_profile`; `model_profile` with `coder` refused.
+2. New thread: profile checked (exists, has text, not Evaluate-only) before anything is created. Unknown/non-text fail with usable names; no topic, task or card.
+3. On success stored on thread topic; first task runs on it; result and Solo card carry `model_profile`.
+4. Later tasks in topic with no own profile (Console follow-up, `topic_id` continuation, after restart) run on it. Task's own profile wins for that task only.
+5. With `topic_id`: none or thread's own accepted; different refused naming thread's profile; thread with none, or direct-coder thread, cannot be given one.
+6. Stored profile later removed/non-text: fall back to role's, else default; `console_thread_model_profile_unavailable` logged.
+7. Omitted: behaviour as before.
+
+Design: thread topic owns profile (`TopicInfo.ModelProfile`, written once at creation, persisted with topic; store clears it for reserved/coder topics). Precedence resolved in one place at task accept: own, then `threadModelProfile` (assigned, else role's), then default route. Resolved name goes into `job.LLMProfile`, so admission (`resolveConsoleAdmittedRoute`), approvals, guard, incognito and usage follow existing named-profile path; resumed task re-resolves from stored `job.LLMProfile`. Validation twice: tool and `startSoloThread` before topic creation. Fallback per task, so restoring config restores thread. No mutation path after creation.
+
+Scope: in — parameter, `list_model_profiles` for runs with `work_thread`, topic persistence, precedence, card/result field, docs. Out/untouched — changing profile after start, allowlist config, `spawn`/`coder`, heartbeat/job/webhook, config keys (no `config.example.yaml` change).
+
+Decisions: `default` accepted as profile name as `spawn` accepts it (thread assigned `default` overrides role's). Result/card show profile actually run on (`job.LLMProfile`) — role thread with no assignment shows role's; after fallback shows fallback not stale name. Card shows icon plus mono text on workspace line, same element kind as workspace fact (`ChatSoloThread.tsx:195-214`); screenshots below if owner wants to overrule placement. Guidance is `[[ Subtask Model Profiles ]]` block in `agent/model_profiles_tool.go`; spawn-only `[[ Subtasks ]]` unchanged.
+
+Checking: tool table test `internal/ownertools/threads_test.go:262`; runtime `cmd/mistermorph/consolecmd/thread_model_profile_test.go:89,195,234,352,383,412`; store reopen `internal/daemonruntime/console_solo_test.go`; validation `internal/llmutil/subagent_profiles_test.go`; `list_model_profiles` offering `agent/subtask_model_profile_test.go`, `internal/channelruntime/taskruntime/subtask_profile_test.go`; card tests listed in build note; manual Chrome screenshots.
+
+Note: this plan is recorded at build completion. The build was resumed from a stopped run (5 commits already in worktree, no plan/board note from that run); coder audit + 2 follow-up commits completed it, then master moved (nsh 0.10.1 etc.) and was merged cleanly (faa8e4df). No earlier plan existed to contradict.
+
+## factory · 2026-12-20 08:45
+Built and pushed `faa8e4df` on `factory/FT326-work-thread-model-profile` (7 FT326 commits + merge of origin/master 6540298e; FT326-only diff: 33 files, no `never` paths). Resumed stopped build: original 5 commits (077f3d74 profiles/tool offering, 69eae1d6 topic persistence+parameter, c93613c6 Console routing+card emit, bfd3815e card UI, 50a93f48 docs) audited against all 14 acceptance points; follow-ups: 91b88529 restored role `model_profile` check to master's (earlier commit had widened it to Evaluate-only — roles outside item scope), 3521f837 added `startSoloThread` refusal test. No design rework, no stop-and-ask deviation found.
+
+Decisions taken (see plan): `default` as assignable name; card/result show actually-run profile; card placement on workspace line.
+
+Installs: nsh 0.8.0 tarball unpacked privately under run TMPDIR (sha256 verified) for pre-merge Console checks — not linked into ~/.local/bin, superseded by merged master's nsh 0.10.1. No repo-pinned dependency changes.
+
+Tests: Go gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (manager reran: exit 0; coder final merged tree: 182 packages ok). `nsh check` passes on nsh 0.10.1. Console `web/console-nsh/scripts/test.sh`: 252 files, 1 failed — `tests/chat-solo-mode.test.tsx`: "a phone coming back to Solo keeps the panel as shut also when it was not open" and "Android's Back from a thread clears the panel too". Same 2 failures reproduce on unmodified base (coder export of d40aea6 solo-mode log; also present before FT326 commits), so not branch-caused; review must see the non-green Console suite. One `artifact-preview` failure passed on rerun (flake). Manager targeted rerun after merge: ownertools/consolecmd/daemonruntime/llmutil/agent all ok.
+
+Screenshots (Chrome fixture, run artifacts not in repo): $TMPDIR/shots/card-desktop-profile-v2.png, card-desktop-profile-avatar-v2.png, card-phone-profile-v2.png, card-phone-profile-avatar-v2.png (v1 set from pre-merge tree also retained). UI was looked at via fixture screenshots, not a live Console with a real model.
+
+Not checked: live Console with real model; usage DB read directly (verified via task Model/LLMProfile + provider-request assertions and code path); Android/desktop shells; mono font in fixture (fallback sans). Written outside worktree/TMPDIR: none reported by coder (/tmp delta this run: none new).
+
+Moved new/ → review/, round 1.
