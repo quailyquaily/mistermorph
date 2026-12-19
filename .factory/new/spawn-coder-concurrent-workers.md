@@ -1,15 +1,16 @@
-# Run `spawn` sub-agents and `coder` workers concurrently, up to 8 at once
+# Run `spawn` sub-agents and `coder` workers concurrently, up to a configurable limit (default 4)
 
 ## lyric · 2026-12-19 19:25
-Today a task's `spawn` sub-agents and `coder` workers run strictly one after another. Each call blocks until its worker ends, and neither tool is `tools.ParallelSafe`, so a tool-call batch that contains one never takes the parallel path in `agent/engine_loop.go` (the `parallelBatch` check). `spawn`'s description says so ("sub-agents run one at a time", `agent/spawn_tool.go`), and so does `docs/tools.md`. Let one task run several of them at the same time, at most 8, and say so in the tool descriptions.
+Today a task's `spawn` sub-agents and `coder` workers run strictly one after another. Each call blocks until its worker ends, and neither tool is `tools.ParallelSafe`, so a tool-call batch that contains one never takes the parallel path in `agent/engine_loop.go` (the `parallelBatch` check). `spawn`'s description says so ("sub-agents run one at a time", `agent/spawn_tool.go`), and so does `docs/tools.md`. Let one task run several of them at the same time, up to a limit the owner can configure (4 when it is not configured), and say so in the tool descriptions.
 
 This is not built yet. Read the code first; where this item gives a default, it is a default chosen from reading the source, not a description of existing behavior. If the code makes a default wrong or unsafe, stop and ask with the evidence instead of guessing.
 
 ### Expected behavior
 - **How it is asked for.** When the model returns several `spawn` and/or `coder` calls in one assistant turn, they start together instead of in turn. A single call behaves as today: it still blocks until its worker ends and returns the same envelope. Nothing becomes a background job; the turn continues when every call of the batch has a result.
-- **The limit.** At most 8 workers of one task run at the same time. `spawn` and `coder` share that one limit: 8 in total, in any mix, not 8 each. Keep it a named constant next to `SubtaskMaxDepth` (not a config key) unless the owner asks for one.
-- **More than 8 in one batch** are not refused: the rest wait and start, in call order, as running ones end.
-- **Scope of the limit (default).** The limit is per top-level task, and only the main task (depth 0) fans out. A sub-agent that was given `spawn` keeps running its own sub-agents one at a time, as today. This keeps the total at 8 active workers per task and cannot deadlock on a shared limit (8 sub-agents each waiting for a slot for a child). The depth limit (`SubtaskMaxDepth = 2`) is unchanged. There is still no process-wide total: independent Console topics each have their own 8, bounded as before by `console.max_concurrency`; document that.
+- **The limit.** At most N workers of one task run at the same time, where N is the configured limit and 4 when nothing is configured. `spawn` and `coder` share that one limit: N in total, in any mix, not N each.
+- **Configuring it.** The limit is a config key, not a hard-coded constant; only its default (4) is a named constant. Default name and place: `tools.agent_max_concurrency`, beside `tools.agent_name_set` and `tools.agent_role_set`, which `spawn` and `coder` already share (pick another name only if the code's conventions call for it, and say why). Missing, or a value below 1, means the default, as `console.max_concurrency` treats such values; `1` means one at a time, which is today's behavior. If the code needs a highest allowed value, choose one, enforce it the same way everywhere and document it. A task reads the limit when it starts: a change applies to later tasks and does not resize a running one. Add the key with its default and comment to `assets/config/config.example.yaml`, to the config defaults, and to the field registry so `config_get`/`config_set` and the Console's settings know it, as other `tools.*` keys are.
+- **More calls than the limit in one batch** are not refused: the rest wait and start, in call order, as running ones end.
+- **Scope of the limit (default).** The limit is per top-level task, and only the main task (depth 0) fans out. A sub-agent that was given `spawn` keeps running its own sub-agents one at a time, as today. This keeps the total at the limit's number of active workers per task and cannot deadlock on a shared limit (every slot held by a sub-agent waiting for a slot for its child). The depth limit (`SubtaskMaxDepth = 2`) is unchanged. There is still no process-wide total: independent Console topics each have their own limit, bounded as before by `console.max_concurrency`; document that.
 - **Mixed batches (default).** A batch made only of `spawn`, `coder` and already parallel-safe calls runs concurrently. A batch with any other tool keeps today's sequential order. Batches that need an approval before a call starts, or that resume a paused tool, also keep today's path.
 - **Results.** Each call gets exactly one result, attached to its own tool call ID and given to the model in the order the calls were made, whatever order the workers finished in. The envelope's `worker` and `task_id` identify who produced it. No result is lost, duplicated or attached to another call.
 - **Failures are independent.** A worker that fails, a `model_profile` or `role` that is refused, or a call with bad parameters gives that call a failed result and does not stop the other workers of the batch.
@@ -21,15 +22,17 @@ This is not built yet. Read the code first; where this item gives a default, it 
 - **Out of scope:** `bash` with `run_in_subtask`, codemode scripts' own parallel rules, work threads (`work_thread`), and raising the nesting depth.
 
 ### Descriptions and docs
-- `spawn`'s description no longer says sub-agents run one at a time. It says several `spawn`/`coder` calls made in one turn run at the same time, at most 8 in total shared with `coder`, the rest waiting; that each call still returns when its worker ends; and that a sub-agent's own sub-agents run one at a time.
+- `spawn`'s description no longer says sub-agents run one at a time. It says several `spawn`/`coder` calls made in one turn run at the same time, up to the limit in total shared with `coder`, the rest waiting (the description states the limit in effect for the run: the configured value, or 4); that each call still returns when its worker ends; and that a sub-agent's own sub-agents run one at a time.
 - `coder`'s description says the same from its side, with the same-session and same-folder notes above.
 - The `[[ Subtasks ]]` prompt block (`agent/model_profiles_tool.go`) tells the model to send independent subtasks in one turn when they can run side by side, and not to split work that must happen in order.
-- `docs/tools.md` (`spawn`, `coder`, the nesting section) and `docs/agents.md` where they describe workers: the limit, what shares it, queueing, result order, cancellation, and the per-task (not process-wide) scope. English only.
+- `docs/tools.md` (`spawn`, `coder`, the nesting section) and `docs/agents.md` where they describe workers: the limit, its config key and default, what shares it, queueing, result order, cancellation, and the per-task (not process-wide) scope. English only.
 
 ### Acceptance checks
 - Tests, run with the race detector where the repository's test command allows it, cover:
   - several `spawn` calls in one batch really overlap (a controlled provider or barrier, not sleeps);
-  - never more than 8 at once with more than 8 calls, the rest starting in call order;
+  - with nothing configured, never more than 4 at once with more than 4 calls, the rest starting in call order;
+  - a configured limit taking effect (for example 2, and one above the default), `1` running the calls one at a time, and a missing or below-1 value falling back to 4;
+  - the limit read at task start, so changing the config does not resize a running task;
   - `spawn` and `coder` mixed in one batch sharing the one limit;
   - results on the right call IDs and in call order when workers finish in reverse order;
   - one worker failing or being refused while the others finish;
@@ -41,5 +44,6 @@ This is not built yet. Read the code first; where this item gives a default, it 
   - a batch with another, non-parallel tool keeping sequential order;
   - a single `spawn` or `coder` call unchanged.
 - The description and prompt texts are checked by tests where such tests already exist.
+- `assets/config/config.example.yaml`, the config defaults test and the field registry carry the new key with default 4.
 - If the Console's activity view or thread cards need changes to show concurrent workers, run its checks and tests as the repository's rules say.
 - The repository's configured tests pass.
