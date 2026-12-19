@@ -180,6 +180,7 @@ type ApprovalInfo struct {
 	Status                string         `json:"status"`
 	ToolName              string         `json:"tool_name,omitempty"`
 	ToolParams            map[string]any `json:"tool_params,omitempty"`
+	InputUpdatedBy        []string       `json:"input_updated_by,omitempty"`
 	ActionSummaryRedacted string         `json:"action_summary_redacted,omitempty"`
 	Reasons               []string       `json:"reasons,omitempty"`
 	Runtime               string         `json:"runtime,omitempty"`

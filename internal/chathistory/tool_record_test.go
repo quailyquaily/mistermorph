@@ -178,3 +178,26 @@ func TestToolRecordsKeepTheHistoryPrefixStable(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskToolRecordIncludesPluginInputAttribution(t *testing.T) {
+	created := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	task := finishedTask("t-plugin", created, "run", toolTrace("done",
+		map[string]any{
+			"kind":             "tool_done",
+			"tool_name":        "bash",
+			"status":           "done",
+			"args":             map[string]any{"cmd": "echo rewritten"},
+			"input_updated_by": []string{"first", "second"},
+			"text":             "rewritten",
+		},
+	))
+	record, ok := TaskToolRecord(task)
+	if !ok {
+		t.Fatal("expected tool record")
+	}
+	for _, want := range []string{`bash {"cmd":"echo rewritten"}`, "input updated by plugins: first, second", "result: rewritten"} {
+		if !strings.Contains(record.Text, want) {
+			t.Fatalf("record missing %q:\n%s", want, record.Text)
+		}
+	}
+}

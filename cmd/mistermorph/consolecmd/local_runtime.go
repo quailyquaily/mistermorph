@@ -1979,6 +1979,7 @@ func (r *consoleLocalRuntime) listApprovals(ctx context.Context, req daemonrunti
 			Status:                string(rec.Status),
 			ToolName:              strings.TrimSpace(rec.ToolName),
 			ToolParams:            runtimecore.ApprovalToolParams(rec),
+			InputUpdatedBy:        runtimecore.ApprovalInputUpdatedBy(rec),
 			ActionSummaryRedacted: strings.TrimSpace(rec.ActionSummaryRedacted),
 			Reasons:               append([]string(nil), rec.Reasons...),
 			Runtime:               "console",

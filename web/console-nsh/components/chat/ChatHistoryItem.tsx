@@ -377,6 +377,10 @@ export function ChatHistoryItem(props: {
   const approvalMessage = () => String(item()?.approval?.message || item()?.text || "").trim();
   const approvalToolName = () => String(item()?.approval?.toolName || "").trim();
   const approvalReasons = (): string[] => (Array.isArray(item()?.approval?.reasons) ? item().approval.reasons : []);
+  const approvalInputUpdatedBy = (): string[] => {
+    const raw = item()?.approval?.inputUpdatedBy ?? item()?.approval?.input_updated_by;
+    return Array.isArray(raw) ? raw.map((entry: unknown) => String(entry || "").trim()).filter(Boolean) : [];
+  };
   const skillInstall = () => skillInstallApproval(item()?.approval);
   const pluginInstall = () => pluginInstallApproval(item()?.approval);
   // An install's card shows its preview in place of the call's reasons and parameters.
@@ -649,6 +653,11 @@ export function ChatHistoryItem(props: {
                 {(reason) => <Text class="text-sm text-(--text-sm) text-foreground">• {reason()}</Text>}
               </Each>
             </View>
+          </If>
+          <If when={approvalInputUpdatedBy().length > 0}>
+            <Text class="font-mono text-xs text-(--text-xs) text-subtle" testID="chat-approval-input-updated-by">
+              {t("chat_approval_input_updated_by", { plugins: approvalInputUpdatedBy().join(", ") })}
+            </Text>
           </If>
           <If when={approvalParams().length}>
             <View class="gap-1.5">

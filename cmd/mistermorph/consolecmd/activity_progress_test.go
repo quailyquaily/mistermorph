@@ -229,3 +229,34 @@ func TestUpdateConsoleActivityProgressRecordsAgentLinkExchange(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateConsoleActivityProgressPreservesInputUpdatedBy(t *testing.T) {
+	progress, changed := updateConsoleActivityProgress(nil, agent.Event{
+		Kind:           agent.EventKindToolStart,
+		ActivityID:     "call-rewrite",
+		ToolName:       "bash",
+		Status:         "running",
+		Args:           map[string]any{"cmd": "echo rewritten"},
+		InputUpdatedBy: []string{"alpha", "beta"},
+	})
+	if !changed || progress == nil || progress.Current == nil {
+		t.Fatalf("start update failed: %+v", progress)
+	}
+	if !reflect.DeepEqual(progress.Current.InputUpdatedBy, []string{"alpha", "beta"}) {
+		t.Fatalf("start InputUpdatedBy = %#v", progress.Current.InputUpdatedBy)
+	}
+	progress, changed = updateConsoleActivityProgress(progress, agent.Event{
+		Kind:           agent.EventKindToolDone,
+		ActivityID:     "call-rewrite",
+		ToolName:       "bash",
+		Status:         "done",
+		Args:           map[string]any{"cmd": "echo rewritten"},
+		InputUpdatedBy: []string{"alpha", "beta"},
+	})
+	if !changed || len(progress.History) != 1 {
+		t.Fatalf("done update failed: %+v", progress)
+	}
+	if !reflect.DeepEqual(progress.History[0].InputUpdatedBy, []string{"alpha", "beta"}) {
+		t.Fatalf("done InputUpdatedBy = %#v", progress.History[0].InputUpdatedBy)
+	}
+}
