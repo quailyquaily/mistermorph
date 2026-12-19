@@ -153,16 +153,38 @@ func TestListModelProfilesToolReportsListerError(t *testing.T) {
 	}
 }
 
-func TestListModelProfilesNeedsSpawn(t *testing.T) {
+func TestListModelProfilesNeedsSpawnOrWorkThread(t *testing.T) {
 	lister := func(context.Context) ([]ModelProfile, error) { return nil, nil }
 	cfg := DefaultEngineToolsConfig()
 	cfg.SpawnEnabled = false
 	e := New(noopSubtaskClient{}, tools.NewRegistry(), Config{}, DefaultPromptSpec(), WithEngineToolsConfig(cfg), WithModelProfiles(lister))
 	if _, ok := e.registry.Get(listModelProfilesToolName); ok {
-		t.Fatal("list_model_profiles registered without spawn")
+		t.Fatal("list_model_profiles registered without spawn or work_thread")
 	}
 	if promptHasBlock(e, subtaskDelegationPromptBlock) || promptHasBlock(e, modelProfilesPromptBlock) {
-		t.Fatal("subagent guidance added without spawn")
+		t.Fatal("subagent guidance added without spawn or work_thread")
+	}
+
+	reg := tools.NewRegistry()
+	if err := reg.Register(stubSubtaskTool{name: "work_thread"}); err != nil {
+		t.Fatal(err)
+	}
+	withThread := New(noopSubtaskClient{}, reg, Config{}, DefaultPromptSpec(), WithEngineToolsConfig(cfg), WithModelProfiles(lister))
+	tool, ok := withThread.registry.Get(listModelProfilesToolName)
+	if !ok {
+		t.Fatal("list_model_profiles not registered with work_thread when spawn is disabled")
+	}
+	if !strings.Contains(tool.Description(), "work_thread") || !strings.Contains(tool.Description(), "spawn") {
+		t.Fatalf("list_model_profiles description should mention both spawn and work_thread: %q", tool.Description())
+	}
+	if promptHasBlock(withThread, subtaskDelegationPromptBlock) {
+		t.Fatal("spawn delegation guidance added without spawn")
+	}
+	if !promptHasBlock(withThread, modelProfilesPromptBlock) {
+		t.Fatal("model profile guidance missing with work_thread")
+	}
+	if !strings.Contains(modelProfilesPromptBlock, "work_thread") || !strings.Contains(modelProfilesPromptBlock, "spawn") {
+		t.Fatalf("modelProfilesPromptBlock should mention both spawn and work_thread: %q", modelProfilesPromptBlock)
 	}
 }
 
