@@ -467,6 +467,8 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
   nothing: the page always has a full-width sheet there. The Linux desktop app does not follow it
   either: the page is in a window of its own (`morph-webview`), so expanding would only enlarge its
   status card. The composer is hidden while a page is expanded: keep this for immersive pages.
+- `media` lists the origins the page may play audio and video from, at most 8: see
+  **Audio and video from elsewhere** below. Without it the page plays only what it carries.
 - Host capabilities (such as `"voice"`) are declared at the manifest root under `"capabilities"`
   rather than inside `canvas` (legacy `canvas.capabilities` remains accepted as a fallback).
 - `actions` are what the page may ask for, 32 at most. Each has a `name` (lower-case letters,
