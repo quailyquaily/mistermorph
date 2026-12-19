@@ -67,3 +67,16 @@ This is not built yet. Read the code first; where this item gives a default, it 
 ## factory · 2026-12-19 20:14
 
 Implemented shared per-task concurrency, FIFO worker scheduling, session serialization, cancellation and worker question isolation, configuration, docs and tests. No unpinned installs reported. Go formatting, vet and full Go tests passed; selected race tests and Console nsh check passed. Console suite using pinned nsh 0.8.0: 250/251 test files passed; `tests/chat-solo-mode.test.tsx:191:26: expected [] to equal ["false"]` also fails on unmodified base d40aea6f. UI changes were tested automatically but not inspected visually.
+
+## factory · review · 2026-12-19 21:00
+head: 4a31b9132b6c2f258dbae58a92fb0f2e294d0b71
+verdict: pass
+notes:
+- [P2] agent/engine_loop.go:886: cancellation coinciding with the final running worker's completion can leave queued same-session calls without results; every call needs exactly one result even when cancelled.
+- [P2] cmd/mistermorph/consolecmd/questions.go:87: concurrent question snapshots can be published out of order, hiding a pending approval or answer card; published state must preserve all current questions.
+- [P2] internal/channelruntime/taskruntime/coder_sessions.go:15: direct coder turns and tool calls use different session keys for the same topic, coder and directory, breaking existing mutual exclusion; matching sessions must not run simultaneously.
+- [P2] agent/engine_loop.go:1333: identical parallel calls with no call ID can receive the same worker identity, making targeted steering ambiguous; concurrent workers need distinct identities.
+- [P2] agent/coder_tool.go:246: after cancellation an Antigravity usage query can continue outside the cancelled context and delay completion, up to its 30-second timeout.
+- [P2] agent/local_subtask_runner.go:50: a worker panic bypasses subtask steering and completion cleanup; cleanup must run on abnormal exit as well.
+- [P3] agent/engine_resume.go:84: after pause and a config change, resumed tool descriptions can show the new limit while the task still enforces its original limit.
+- Configured Go formatting, vet and tests passed; selected race tests passed. Console check passed; 250/251 Console test files passed, and the remaining chat-solo-mode failure also reproduces on unmodified base. UI was not visually inspected. No unpinned installs reported.
