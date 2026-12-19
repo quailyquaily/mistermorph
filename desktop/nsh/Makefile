@@ -1,4 +1,4 @@
-# The desktop app (GPUI shell + backend). Run from this folder or with `make -C desktop/nsh`.
+# The desktop app (shell + backend). Run from this folder or with `make -C desktop/nsh`.
 OUTPUT_DIR ?= ../../bin/desktop-nsh
 
 .PHONY: build debug run test check

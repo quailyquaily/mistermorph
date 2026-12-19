@@ -49,7 +49,7 @@ jobs:
       - name: Set up the console build
         uses: ./.github/actions/setup-desktop-build
         with:
-          gpui: "false"
+          desktop: "false"
 
       # The Console the CLI embeds: web/console-nsh as a static site.
       - name: Build the console
@@ -83,7 +83,7 @@ jobs:
       - name: Set up the console build
         uses: ./.github/actions/setup-desktop-build
         with:
-          gpui: "false"
+          desktop: "false"
 
       # The Console the CLI embeds: web/console-nsh as a static site.
       - name: Build the console
@@ -215,7 +215,8 @@ jobs:
       - name: Set up the desktop app build
         uses: ./.github/actions/setup-desktop-build
 
-      # The GPUI shell in desktop/nsh draws web/console-nsh itself (build.rs runs `nsh build`).
+      # The shell in desktop/nsh (GTK on Linux, GPUI on macOS and Windows) draws web/console-nsh
+      # itself (build.rs runs `nsh build`).
       - name: Build desktop app binary
         shell: bash
         run: |
@@ -364,7 +365,7 @@ jobs:
         if: steps.keystore.outputs.ready == 'true'
         uses: ./.github/actions/setup-desktop-build
         with:
-          gpui: "false"
+          desktop: "false"
           components: web android
 
       - name: Setup JDK 25 for hybrid PQC signing

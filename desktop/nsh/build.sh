@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds the desktop app: the backend (`morph`, pure Go, without the web console) and the GPUI
-# shell (`MrMorph`) that embeds web/console-nsh, side by side in one folder.
+# Builds the desktop app: the backend (`morph`, pure Go, without the web console) and the shell
+# (`MrMorph`) that embeds web/console-nsh, side by side in one folder. The shell is a GTK 4 app on
+# Linux (it needs `libgtk-4-dev` to build) and a GPUI app on macOS and Windows.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -71,17 +72,5 @@ version="$(desktop_version)"
 (cd desktop/nsh && MISTERMORPH_DESKTOP_VERSION="${version}" cargo "${cargo_args[@]}")
 cp "desktop/nsh/target/${PROFILE}/MrMorph${exe}" "${OUTPUT_DIR}/MrMorph${exe}"
 
-if [[ "$(uname -s)" == "Linux" ]]; then
-  echo "==> Building the Linux WebView companion (${PROFILE})"
-  webview_args=(build)
-  if [[ "${PROFILE}" == "release" ]]; then
-    webview_args+=(--release)
-  fi
-  (cd desktop/morph-webview && cargo "${webview_args[@]}")
-  cp "desktop/morph-webview/target/${PROFILE}/morph-webview" "${OUTPUT_DIR}/morph-webview"
-  echo
-  echo "Built ${OUTPUT_DIR}/MrMorph${exe} (version ${version}), ${OUTPUT_DIR}/morph${exe}, and ${OUTPUT_DIR}/morph-webview"
-else
-  echo
-  echo "Built ${OUTPUT_DIR}/MrMorph${exe} (version ${version}) and ${OUTPUT_DIR}/morph${exe}"
-fi
+echo
+echo "Built ${OUTPUT_DIR}/MrMorph${exe} (version ${version}) and ${OUTPUT_DIR}/morph${exe}"

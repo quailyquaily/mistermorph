@@ -1,13 +1,18 @@
-//! The main window: the console (an nsh `AppView`) once the backend is ready, "Starting" before,
-//! the startup error view when the backend does not start, and the blocked view when the saved
-//! network proxy could not be loaded (nothing is started then).
+//! The main window on macOS and Windows, drawn by GPUI (nsh-platform-gpui): the console (an nsh
+//! `AppView`) once the backend is ready, "Starting" before, the startup error view when the
+//! backend does not start, and the blocked view when the saved network proxy could not be loaded
+//! (nothing is started then). Linux has its own, on GTK (gtk.rs).
 use std::{
     path::PathBuf,
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
-use nsh_engine::{HostReply, Limits, perf::PerfMonitor};
+use futures::{StreamExt, channel::mpsc::UnboundedReceiver};
+use nsh_engine::{HostReply, perf::PerfMonitor};
 use nsh_platform_gpui::{
     App as NshApp, AppOptions, AppView, AssetBase, Bundle, CloseRequest,
     gpui::{
@@ -18,32 +23,12 @@ use nsh_platform_gpui::{
 };
 use serde_json::json;
 
+use super::{APP_ID, SWITCH_WARNING, State, SwitchPrompt, TITLE, UpdateCheck, start_backend, vm_limits};
 use crate::{
     host::{Desktop, Ui},
     startup_error::StartupError,
     window_state::{self, Area, WindowState},
 };
-
-pub const APP_ID: &str = "com.mistermorph";
-pub const TITLE: &str = "MisterMorph";
-
-enum State {
-    Starting,
-    Running,
-    Failed { info: StartupError, copied: bool },
-    /// The saved network proxy could not be loaded: no backend, no Console, no request.
-    Blocked,
-}
-
-/// "Switch to System default and quit": it says what it will do before it acts.
-#[derive(Clone, PartialEq, Eq)]
-enum SwitchPrompt {
-    Idle,
-    Confirming,
-    Failed(String),
-}
-
-const SWITCH_WARNING: &str = "MisterMorph will then connect without the saved proxy: it follows the proxy settings of its environment, or connects directly when there are none. The saved fields and the stored password are kept. The app quits; reopen it afterwards.";
 
 pub struct Shell {
     desktop: Arc<Desktop>,
@@ -56,22 +41,54 @@ pub struct Shell {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The JS VM's limits: a 1 GB heap, 3 s a call and 600,000 nodes, above nsh's defaults for an
-/// embedded app (a 256 MB heap, 2 s a call, 200,000 nodes); every other limit is nsh's default.
-/// Named here so that the window sets them and Settings › Status reports them from one place
-/// (`morph.vm`).
-pub fn vm_limits() -> Limits {
-    Limits {
-        memory_bytes: 1 << 30,
-        call_budget: Duration::from_secs(3),
-        max_nodes: 600_000,
-        ..Limits::default()
-    }
+/// Runs the app until it quits: the window, and the commands the host's handlers send it. False
+/// when no window could be opened.
+pub fn run(desktop: Arc<Desktop>, bundle: Bundle, assets: Option<PathBuf>, mut ui_rx: UnboundedReceiver<Ui>, mut updates: UpdateCheck) -> bool {
+    // nsh-extra: the Console's bundle imports its Speech (Cargo.toml).
+    nsh_platform_gpui::set_ui_sets(vec![nsh_base::registry(), nsh_extra::registry()]);
+    nsh_platform_gpui::set_paste_gate(crate::paste::goes_in_at_once);
+    let ok = Arc::new(AtomicBool::new(true));
+    let result = ok.clone();
+    gpui_platform::application().run(move |cx| {
+        let quitting = desktop.clone();
+        cx.on_app_quit(move |_| {
+            quitting.voice.shutdown();
+            quitting.speaker.shutdown();
+            quitting.supervisor.stop();
+            async {}
+        })
+        .detach();
+        let opening = open(cx, desktop.clone(), bundle, assets);
+        let desktop = desktop.clone();
+        cx.spawn(async move |cx| {
+            let handle = match opening.await {
+                Ok(handle) => handle,
+                Err(err) => {
+                    desktop.log.line(&format!("cannot open a window: {err}"));
+                    ok.store(false, Ordering::SeqCst);
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            };
+            updates.window_opened(&desktop);
+            while let Some(command) = ui_rx.next().await {
+                if let Ui::BackendReady(addr) = &command {
+                    updates.backend_ready(&desktop, addr);
+                }
+                if handle.update(cx, |shell, window, cx| shell.command(command, window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
+    result.load(Ordering::SeqCst)
 }
 
 /// Opens the main window where the Wails app left it. The window is there once the task ends:
 /// since GPUI Fast 0.1.23 (nsh 0.10) opening one is asynchronous.
-pub fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<PathBuf>) -> gpui::Task<anyhow::Result<WindowHandle<Shell>>> {
+fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<PathBuf>) -> gpui::Task<anyhow::Result<WindowHandle<Shell>>> {
     let saved = window_state::load(crate::paths::window_state_file().as_deref());
     let area = cx.primary_display().map(|display| {
         let b = display.visible_bounds();
@@ -150,7 +167,7 @@ fn app_options(size: (i32, i32), assets: Option<PathBuf>) -> AppOptions {
 
 /// The window icon: the 256 Linux icon, the tile filling its canvas (packaging/icons).
 fn window_icon() -> Option<Arc<image::RgbaImage>> {
-    const ICON: &[u8] = include_bytes!("../packaging/icons/linux/hicolor/256x256/apps/icon.png");
+    const ICON: &[u8] = include_bytes!("../../packaging/icons/linux/hicolor/256x256/apps/icon.png");
     image::load_from_memory(ICON).ok().map(|i| Arc::new(i.to_rgba8()))
 }
 
@@ -168,28 +185,6 @@ fn save_window_state(window: &Window) {
     if let Err(err) = window_state::save(crate::paths::window_state_file().as_deref(), state) {
         eprintln!("save desktop window state failed: {err}");
     }
-}
-
-/// Starts the backend off the main thread and tells the window how it went.
-pub fn start_backend(desktop: &Arc<Desktop>) {
-    let desktop = desktop.clone();
-    std::thread::spawn(move || {
-        let began = Instant::now();
-        match desktop.supervisor.start() {
-            Ok(addr) => {
-                desktop.log.file_line(&format!(
-                    "desktop_startup_backend_ready duration_ms={} host_start_ms={}",
-                    desktop.started_at.elapsed().as_millis(),
-                    began.elapsed().as_millis()
-                ));
-                desktop.ui(Ui::BackendReady(addr));
-            }
-            Err(err) => {
-                desktop.log.line(&format!("failed to start desktop host: {err}"));
-                desktop.ui(Ui::BackendFailed(err));
-            }
-        }
-    });
 }
 
 impl Shell {
@@ -241,12 +236,7 @@ impl Shell {
         self.state = State::Starting;
         // The app's next engine starts without the monitor: no sample of this one is shown as its.
         self.desktop.set_vm_monitor(None);
-        // Stop and synchronously join the old engine thread first (`AppView::stop` ->
-        // `Surface::stop` -> `Engine::drop` closes its `HostSender`s and joins the thread) so no
-        // settling canvas load can queue `morph.canvas.open` behind `close_all`, then tear down
-        // every companion window it opened.
         self.app.read(cx).stop();
-        self.desktop.canvas.close_all();
         cx.notify();
         let desktop = self.desktop.clone();
         std::thread::spawn(move || {
@@ -255,7 +245,7 @@ impl Shell {
         });
     }
 
-    pub fn command(&mut self, command: Ui, window: &mut Window, cx: &mut Context<Self>) {
+    fn command(&mut self, command: Ui, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Ui::Title(title) => window.set_window_title(if title.trim().is_empty() { TITLE } else { &title }),
             Ui::Quit => {
@@ -627,33 +617,9 @@ impl Render for Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::time::Instant;
 
-    #[test]
-    fn the_vm_limits_are_1_gb_3_s_a_call_and_600_000_nodes_and_nsh_defaults_otherwise() {
-        let limits = vm_limits();
-        let defaults = Limits::default();
-        assert_eq!(limits.memory_bytes, 1 << 30);
-        assert_eq!(limits.memory_bytes, 1_073_741_824);
-        assert_eq!(limits.call_budget, Duration::from_secs(3));
-        assert_eq!(limits.max_nodes, 600_000);
-        // The rest stays nsh's: the interpreter stack above all, which must stay below the
-        // engine thread's stack.
-        assert_eq!(limits.stack_bytes, defaults.stack_bytes);
-        assert_eq!(limits.load_budget, defaults.load_budget);
-        assert_eq!(limits.max_op_values, defaults.max_op_values);
-        assert_eq!(limits.max_canvas_ops, defaults.max_canvas_ops);
-        // And any field a later nsh adds.
-        assert_eq!(
-            limits,
-            Limits {
-                memory_bytes: 1 << 30,
-                call_budget: Duration::from_secs(3),
-                max_nodes: 600_000,
-                ..defaults
-            }
-        );
-    }
+    use super::*;
 
     #[test]
     fn app_options_mount_the_console_inline_without_an_implicit_second_window() {

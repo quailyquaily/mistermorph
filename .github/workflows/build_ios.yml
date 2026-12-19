@@ -102,7 +102,7 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         uses: ./.github/actions/setup-desktop-build
         with:
-          gpui: "false"
+          desktop: "false"
           components: web ios
 
       # The Apple Distribution identity in a temporary keychain (CODESIGN_IDENTITY) and the iOS API

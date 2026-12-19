@@ -286,18 +286,22 @@ pub fn named(entries: &[String], directories: bool) -> Option<Named> {
 }
 
 /// The field whose pastes the Console holds until it knows what they are (the chat's composer).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 const HOLDING_FIELD: &str = "chat-composer-input";
 
 /// Whether a paste of `text` alone (no file, no copied path) into the field `test_id` goes in at once,
 /// as any paste does, though the Console holds that field's pastes: all but one whole local path,
 /// which the Console asks about first. Only the words are looked at. (nsh-platform-gpui's
-/// `set_paste_gate`, desktop/nsh/patches/nsh-paste-intent.patch.)
+/// `set_paste_gate`, desktop/nsh/patches/nsh-paste-intent.patch: macOS and Windows. nsh's GTK
+/// backend has no gate, so on Linux the Console does not hold pastes, `pasteIntent` in src/host.rs.)
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn goes_in_at_once(test_id: Option<&str>, text: &str) -> bool {
     test_id == Some(HOLDING_FIELD) && !names_one_path(text, cfg!(windows))
 }
 
 /// Whether all of `text` is one local path, or `file:` URL, in at most one pair of quotes (the
 /// Console's `pastedPathEntries`, which decides).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn names_one_path(text: &str, windows: bool) -> bool {
     let mut lines = text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).filter(|line| !line.trim().is_empty());
     let (Some(line), None) = (lines.next(), lines.next()) else {

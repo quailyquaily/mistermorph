@@ -115,7 +115,6 @@ import { pushNotice } from "../../lib/core/notices.js";
 import { createTopicRename, type TopicRenameSession } from "./topicRename";
 import {
   copyText,
-  hasExternalCanvas,
   isVisible,
   localStore,
   onPasteMade,
@@ -1658,7 +1657,7 @@ export function createChatController() {
   function showCanvasSidebar(expand = false) {
     if (!untracked(canvasSidebarAvailable)) return;
     batch(() => {
-      if (expand && !untracked(mobileMode) && !hasExternalCanvas() && !untracked(canvasMaximized)) {
+      if (expand && !untracked(mobileMode) && !untracked(canvasMaximized)) {
         easeRightColumns();
         canvasMaximized.set(true);
       }

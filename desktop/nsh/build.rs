@@ -47,7 +47,7 @@ fn main() {
 }
 
 /// Gives MrMorph.exe the app icon (`packaging/icons/windows/appicon.ico`, made by
-/// design/brand/generator/platforms.py). The window sets its own icon at run time (shell.rs);
+/// design/brand/generator/platforms.py). The window sets its own icon at run time (src/shell);
 /// this one is what Explorer, shortcuts and the taskbar show for the file. The desktop app builds
 /// on the machine it is for, so the host decides.
 #[cfg(windows)]

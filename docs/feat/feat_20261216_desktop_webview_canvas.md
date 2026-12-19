@@ -6,6 +6,12 @@ status: proposed
 
 # Desktop plugin canvas WebView: embedded on macOS/Windows, companion window on Linux
 
+> **Superseded on Linux (2026-12-20).** The Linux app is no longer built on GPUI: it is a GTK 4 app
+> on `nsh-platform-linux`, whose web views are WebKitGTK 6.0 inside the window. The companion
+> window described here (`desktop/morph-webview`, `src/canvas_window.rs`, the `externalCanvas`
+> feature and the `morph.canvas.*` calls) was removed, with the Console's side of it. See
+> "Linux: the GTK shell" in `desktop/nsh/README.md`. The macOS and Windows half stands.
+
 ## Problem
 
 A plugin can ship an interactive page (`canvas` in `.morph-plugin/plugin.json`) rendered by `PluginCanvasView` (`web/console-nsh/components/plugins/PluginCanvasView.tsx`) inside a sandboxed `<WebView>` with `connect-src 'none'`, no bearer token, and bidirectional JSON messaging through `window.nsh.postMessage`.
