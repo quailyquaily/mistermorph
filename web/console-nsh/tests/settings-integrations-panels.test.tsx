@@ -68,7 +68,7 @@ test("MCP: the switch saves at once; editing switches the transport; delete remo
   expect(eventsNamed("mcp.pane").at(-1)?.data).toBe(false);
 });
 
-test("MCP: a duplicate name is refused; pressing the open server again closes its pane", async () => {
+test("MCP: a duplicate name is refused; Escape closes the open server's pane", async () => {
   const { app, eventsNamed } = await openFixture({ view: "mcp", params: { servers: [GITHUB, FILES] } });
   await app.press("label:files");
   await app.waitFor("id:mcp-pane");
@@ -77,7 +77,8 @@ test("MCP: a duplicate name is refused; pressing the open server again closes it
   await app.press("id:mcp-save");
   await app.waitFor('MCP server name "GitHub" is duplicated.');
   expect(eventsNamed("mcp.save").length).toBe(0);
-  await app.press("label:files");
+  // The pane is a drawer over the list, so the open server's row is under its scrim.
+  await app.keyboard.press("escape");
   await app.waitFor("id:mcp-pane", { state: "gone" });
 });
 

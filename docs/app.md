@@ -228,7 +228,7 @@ web/console-nsh/scripts/build-android.sh --abi x86_64 --run       # for an emula
 NSH_KEYSTORE_PASSWORD=… web/console-nsh/scripts/build-android.sh --keystore release.keystore --key-alias morph
 ```
 
-It needs nsh 0.8.0 (`nsh` on `PATH`; the build adds its Android runtime component when missing and
+It needs nsh 0.10.1 (`nsh` on `PATH`; the build adds its Android runtime component when missing and
 fetches that release's `nsh.aar`), Node, a JDK (`javac`; `JAVA_HOME` is honoured) and the Android
 SDK (`ANDROID_HOME`, with `platforms;android-35`, `platforms;android-36` and build tools); no NDK and no Gradle. The native
 part's tests run on the JDK alone: `web/console-nsh/scripts/android-host.sh test`. Tagged releases publish `MrMorph-android.apk` when the repository has the
@@ -245,7 +245,7 @@ view leaves a drag to the scroll view inside that took it, so the copy is gone (
 [the upgrade's](feat/feat_20261202_nsh_0_8_upgrade.md)). One class of nsh's is still replaced from
 the app's own Java: the field (`InputBox`), which reads a pasted image within the Console's limits
 ([composer image paste](feat/feat_20261128_composer_image_paste.md)); the build checks that it is
-nsh 0.8.0 it patches.
+nsh 0.10.1 it patches.
 
 Task notifications work as in the web console, with the same option: Settings → System → Topic task
 notifications. When a task in one of the person's topics finishes or fails while the app is not in the

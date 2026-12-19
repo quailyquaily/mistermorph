@@ -59,7 +59,9 @@ const bareFootRoom = () => (keyboardFrame().height > 0 ? 0 : barBelow());
 /** `read` while the page is the one shown; on its way out, what it was then. */
 function heldOnWayOut<T>(read: () => T): () => T {
   const shown = SystemBackScope();
-  return computed<T>((before) => (shown && !shown() && before !== undefined ? before : read()));
+  // The parameter and result are typed: with a generic T, nsh 0.10's async overloads of `computed`
+  // would otherwise be tried for it.
+  return computed<T>((before: T | undefined): T => (shown && !shown() && before !== undefined ? before : read()));
 }
 
 /**

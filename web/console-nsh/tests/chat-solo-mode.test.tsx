@@ -169,9 +169,14 @@ test("a phone comes back from a thread to Solo with the workspace sheet shut, by
   await app.waitFor("text:Working in the thread.");
   await app.waitFor("id:chat-workspace-panel");
   expect(panelKept(app)).toEqual([]);
+  // The sheet's scrim covers the bar: Back shuts the sheet, then the arrow goes to Solo.
+  await app.back();
+  await app.waitFor("id:chat-workspace-panel", { state: "gone" });
+  expect(app.shows("text:Working in the thread.")).toBe(true);
+  expect(panelKept(app)).toEqual(["false"]);
   await app.press("id:chat-back");
   await app.waitFor("text:Solo answers here.");
-  await app.waitFor("id:chat-workspace-panel", { state: "gone" });
+  expect(sheetShown(app)).toBe(false);
   expect(panelKept(app)).toEqual(["false"]);
   // The sheet still opens over Solo, and stays until it is closed.
   await app.waitFor("id:chat-back", { state: "gone" });

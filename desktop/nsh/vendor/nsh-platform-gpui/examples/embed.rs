@@ -200,7 +200,7 @@ fn main() {
             inactive_frame_interval: None,
             ..Default::default()
         };
-        cx.open_window(options, move |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 let view = AppView::new(AppOptions::default(), window, cx);
                 view.register_component(
@@ -245,8 +245,11 @@ fn main() {
                 }
                 view
             })
+        });
+        cx.spawn(async move |_| {
+            opening.await.expect("a window");
         })
-        .expect("a window");
+        .detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
 }

@@ -2395,6 +2395,44 @@ fn wait_for_fonts_here(limit: std::time::Duration) {
     }
 }
 
+/// The family GPUI's text system resolves its UI font name
+/// (`.SystemUIFont`) to: on Windows the icon title font, which DirectWrite
+/// takes (Segoe UI unless the user changed it); on Linux IBM Plex Sans.
+/// (On macOS the UI font is found by its file instead.)
+fn system_ui_family() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Graphics::Gdi::LOGFONTW,
+            UI::WindowsAndMessaging::{SPI_GETICONTITLELOGFONT, SystemParametersInfoW},
+        };
+        let mut font = LOGFONTW::default();
+        // SAFETY: `font` is a LOGFONTW of the size passed, as
+        // SPI_GETICONTITLELOGFONT expects, written only during the call.
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETICONTITLELOGFONT,
+                std::mem::size_of::<LOGFONTW>() as u32,
+                (&mut font as *mut LOGFONTW).cast(),
+                0,
+            )
+        } != 0;
+        let len = font
+            .lfFaceName
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(font.lfFaceName.len());
+        if ok && len > 0 {
+            return String::from_utf16_lossy(&font.lfFaceName[..len]);
+        }
+        "Segoe UI".to_owned()
+    }
+    #[cfg(not(windows))]
+    {
+        "IBM Plex Sans".to_owned()
+    }
+}
+
 /// [`font_file`]'s search.
 fn find_font_file(
     db: &fontdb::Database,
@@ -2403,11 +2441,12 @@ fn find_font_file(
 ) -> Option<FontFile> {
     let font = system.get_font_for_id(id)?;
     let name = font.family.to_string();
+    let ui = system_ui_family();
     let mut families = vec![fontdb::Family::Name(&name)];
-    // GPUI's own name for the UI font: what it resolves to on Linux, else
+    // GPUI's own name for the UI font: the family it resolves to, else
     // the platform's sans-serif.
     if name.starts_with('.') || name == "system-ui" {
-        families = vec![fontdb::Family::Name("IBM Plex Sans")];
+        families = vec![fontdb::Family::Name(&ui)];
     }
     families.push(fontdb::Family::SansSerif);
     let style = match font.style {

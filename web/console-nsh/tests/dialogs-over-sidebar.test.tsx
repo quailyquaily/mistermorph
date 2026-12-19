@@ -146,8 +146,9 @@ for (const phone of [
     // Rename: the dialog's field and buttons take the presses, the sheet's paper is under them.
     await app.press("id:chat-topic-rename");
     await app.waitFor("id:chat-topic-rename-input");
+    // The opening selected the name, so what is typed replaces it.
     await app.type("id:chat-topic-rename-input", " draft");
-    expect(app.value("id:chat-topic-rename-input")).toBe("Recipes draft");
+    expect(app.value("id:chat-topic-rename-input")).toBe(" draft");
     // Its scrim covers the sheet: a press there closes the dialog, not the sheet.
     await app.press("id:chat-topic-rename-dialog-scrim");
     await app.waitFor("id:chat-topic-rename-dialog", { state: "gone" });
@@ -188,10 +189,15 @@ test("on a wide window Rename and Delete from the right panel open above it; Esc
   const { app } = await openChatSidebar({ wide: true });
   await app.press("id:chat-topic-rename");
   await app.waitFor("id:chat-topic-rename-input");
-  // Escape is never the panel's while the dialog is open (headless, the focused name field keeps
-  // it, as on master); Cancel closes the dialog alone.
+  // Escape is never the panel's while the dialog is open: it closes the dialog alone (since nsh
+  // 0.10 a focused field reports the key and lets go of it, as on the desktops and the web), and
+  // so does Cancel.
   await app.keyboard.press("escape");
+  await app.waitFor("id:chat-topic-rename-dialog", { state: "gone" });
   expect(app.shows("id:chat-right-panel")).toBe(true);
+  expect(app.shows("id:chat-topic-panel")).toBe(true);
+  await app.press("id:chat-topic-rename");
+  await app.waitFor("id:chat-topic-rename-input");
   await app.press("id:chat-topic-rename-cancel");
   await app.waitFor("id:chat-topic-rename-dialog", { state: "gone" });
   expect(app.shows("id:chat-right-panel")).toBe(true);

@@ -69,8 +69,9 @@ pub fn vm_limits() -> Limits {
     }
 }
 
-/// Opens the main window where the Wails app left it.
-pub fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<PathBuf>) -> anyhow::Result<WindowHandle<Shell>> {
+/// Opens the main window where the Wails app left it. The window is there once the task ends:
+/// since GPUI Fast 0.1.23 (nsh 0.10) opening one is asynchronous.
+pub fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<PathBuf>) -> gpui::Task<anyhow::Result<WindowHandle<Shell>>> {
     let saved = window_state::load(crate::paths::window_state_file().as_deref());
     let area = cx.primary_display().map(|display| {
         let b = display.visible_bounds();
@@ -112,7 +113,7 @@ pub fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<
         icon: window_icon(),
         ..Default::default()
     };
-    let handle = cx.open_window(window_options, move |window, cx| {
+    cx.open_window(window_options, move |window, cx| {
         let app = cx.new(|cx| AppView::new(options, window, cx));
         app.read(cx).own_window(window, cx);
         crate::host::install(&app.read(cx).host(), &desktop);
@@ -129,8 +130,7 @@ pub fn open(cx: &mut App, desktop: Arc<Desktop>, bundle: Bundle, assets: Option<
             }
         });
         cx.new(|cx| Shell::new(app, desktop, bundle, window, cx))
-    })?;
-    Ok(handle)
+    })
 }
 
 fn app_options(size: (i32, i32), assets: Option<PathBuf>) -> AppOptions {

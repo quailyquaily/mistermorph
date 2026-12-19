@@ -54,7 +54,12 @@ const SCROLL_GAIN: f32 = if cfg!(target_os = "macos") { 1.0 } else { 2.0 };
 /// the content (positive: down / right); nsh's scroll toward the end.
 /// Ctrl + wheel pinches instead ([`crate::input::wheel`]): its amounts
 /// keep the system's size, so zooming keeps its pace.
-fn scroll_amounts(delta: ScrollDelta, ctrl: bool) -> (f32, f32, bool) {
+///
+/// Pages (a wheel set to scroll one screen at a time) are the viewport's
+/// width and height; `page`, the surface's size, stands for it, as a page
+/// is on the web backend. Steps, like lines, and never multiplied: a page
+/// is a page.
+fn scroll_amounts(delta: ScrollDelta, ctrl: bool, page: (f32, f32)) -> (f32, f32, bool) {
     let gain = if ctrl { 1.0 } else { SCROLL_GAIN };
     match delta {
         ScrollDelta::Pixels(p) => (
@@ -63,6 +68,7 @@ fn scroll_amounts(delta: ScrollDelta, ctrl: bool) -> (f32, f32, bool) {
             true,
         ),
         ScrollDelta::Lines(l) => (-l.x * LINE * gain, -l.y * LINE * gain, false),
+        ScrollDelta::Pages(p) => (-p.x * page.0, -p.y * page.1, false),
     }
 }
 
@@ -147,6 +153,12 @@ fn cursor_style(c: Cursor) -> CursorStyle {
         Cursor::ResizeNs => CursorStyle::ResizeUpDown,
         Cursor::ResizeNwse => CursorStyle::ResizeUpLeftDownRight,
         Cursor::ResizeNesw => CursorStyle::ResizeUpRightDownLeft,
+        Cursor::ResizeColumn => CursorStyle::ResizeColumn,
+        Cursor::ResizeRow => CursorStyle::ResizeRow,
+        Cursor::ResizeUp => CursorStyle::ResizeUp,
+        Cursor::ResizeDown => CursorStyle::ResizeDown,
+        Cursor::ResizeLeft => CursorStyle::ResizeLeft,
+        Cursor::ResizeRight => CursorStyle::ResizeRight,
         Cursor::Wait | Cursor::Progress | Cursor::Help => CursorStyle::Arrow,
         Cursor::Hidden => CursorStyle::Arrow,
     }
@@ -315,8 +327,13 @@ pub(crate) fn install<V: gpui::EntityInputHandler>(
             return;
         }
         let hovered = h.is_hovered_at(e.position, window);
-        if s.input_pressed.get() & 1 != 0 && e.pressed_button.is_none() {
-            cancel_press(&s, &e.modifiers);
+        if e.pressed_button.is_none() {
+            if s.input_pressed.get() & 1 != 0 {
+                cancel_press(&s, &e.modifiers);
+            }
+            if s.input_pressed.get() & ((1 << 1) | (1 << 2)) != 0 {
+                crate::input::cancel_aux_standard_buttons(&s);
+            }
         }
         let pressed = s.input_pressed.get() != 0;
         let (x, y) = root_point(&s, e.position);
@@ -389,7 +406,7 @@ pub(crate) fn install<V: gpui::EntityInputHandler>(
             return;
         }
         let (x, y) = root_point(&s, e.position);
-        let (dx, dy, precise) = scroll_amounts(e.delta, e.modifiers.control);
+        let (dx, dy, precise) = scroll_amounts(e.delta, e.modifiers.control, s.size());
         let event = WheelEvent {
             x,
             y,
@@ -407,12 +424,12 @@ pub(crate) fn install<V: gpui::EntityInputHandler>(
         } else {
             gesture_phase(e.touch_phase)
         };
-        // `onWheel` keeps GPUI's unit; positive toward the end, as `dx`.
+        // `onWheel` keeps GPUI's unit, pages in points; positive toward the
+        // end, as `dx`.
         let delta = match e.delta {
-            ScrollDelta::Pixels(_) => nsh_core::WheelDelta::Points(nsh_core::geometry::point(
-                nsh_core::Points(dx),
-                nsh_core::Points(dy),
-            )),
+            ScrollDelta::Pixels(_) | ScrollDelta::Pages(_) => nsh_core::WheelDelta::Points(
+                nsh_core::geometry::point(nsh_core::Points(dx), nsh_core::Points(dy)),
+            ),
             ScrollDelta::Lines(l) => {
                 nsh_core::WheelDelta::Lines(nsh_core::geometry::point(-l.x, -l.y))
             }
@@ -480,8 +497,10 @@ pub(crate) fn install<V: gpui::EntityInputHandler>(
         // canonical stroke, and reaches the focused view; a key with a code
         // keeps the code's meaning. Only the keymap or a listener needs it.
         let vk = crate::keys::vk_of(&e.keystroke.key);
-        let wants_raw =
-            crate::input::hears_keys(&s) || (vk.is_none() && crate::keymap::mounted(&s));
+        // A binding of typed characters needs the text the key types.
+        let wants_raw = crate::input::hears_keys(&s)
+            || (vk.is_none() && crate::keymap::mounted(&s))
+            || crate::keymap::takes_typed(&s);
         let raw = wants_raw.then(|| crate::keys::RawKey::down(&e.keystroke, e.is_held));
         let event = KeyEvent {
             vk: vk.unwrap_or(0),
@@ -560,14 +579,25 @@ mod tests {
         ScrollDelta::Pixels(point(px(x), px(y)))
     }
 
+    /// The surface's size, which a page scroll moves by.
+    const PAGE: (f32, f32) = (800.0, 600.0);
+
+    #[test]
+    fn a_page_scrolls_the_surface_size_whatever_the_gain() {
+        for ctrl in [false, true] {
+            let (dx, dy, precise) = scroll_amounts(ScrollDelta::Pages(point(0.0, -1.0)), ctrl, PAGE);
+            assert_eq!((dx, dy, precise), (0.0, 600.0, false));
+        }
+    }
+
     #[test]
     fn wheel_lines_scroll_by_the_gain() {
         // A notch down is three lines up in GPUI's terms (content moves up).
-        let (dx, dy, precise) = scroll_amounts(ScrollDelta::Lines(point(0.0, -3.0)), false);
+        let (dx, dy, precise) = scroll_amounts(ScrollDelta::Lines(point(0.0, -3.0)), false, PAGE);
         assert!(!precise);
         assert_eq!(dx, 0.0);
         assert_eq!(dy, 3.0 * LINE * SCROLL_GAIN);
-        let (dx, dy, _) = scroll_amounts(ScrollDelta::Lines(point(3.0, 3.0)), false);
+        let (dx, dy, _) = scroll_amounts(ScrollDelta::Lines(point(3.0, 3.0)), false, PAGE);
         assert_eq!(
             (dx, dy),
             (-3.0 * LINE * SCROLL_GAIN, -3.0 * LINE * SCROLL_GAIN)
@@ -576,7 +606,7 @@ mod tests {
 
     #[test]
     fn touchpad_pixels_scroll_by_the_gain_after_the_wayland_divide() {
-        let (dx, dy, precise) = scroll_amounts(pixels(6.0, -12.0), false);
+        let (dx, dy, precise) = scroll_amounts(pixels(6.0, -12.0), false, PAGE);
         assert!(precise);
         assert_eq!(dx, -6.0 / WAYLAND_TOUCHPAD_GAIN * SCROLL_GAIN);
         assert_eq!(dy, 12.0 / WAYLAND_TOUCHPAD_GAIN * SCROLL_GAIN);
@@ -586,15 +616,15 @@ mod tests {
     fn scrolls_faster_than_the_system_off_macos() {
         let k = if cfg!(target_os = "macos") { 1.0 } else { 2.0 };
         assert_eq!(SCROLL_GAIN, k);
-        let (_, notch, _) = scroll_amounts(ScrollDelta::Lines(point(0.0, -3.0)), false);
+        let (_, notch, _) = scroll_amounts(ScrollDelta::Lines(point(0.0, -3.0)), false, PAGE);
         assert_eq!(notch, 3.0 * LINE * k);
     }
 
     #[test]
     fn ctrl_keeps_the_systems_amounts_for_zooming() {
-        let (_, dy, _) = scroll_amounts(ScrollDelta::Lines(point(0.0, -1.0)), true);
+        let (_, dy, _) = scroll_amounts(ScrollDelta::Lines(point(0.0, -1.0)), true, PAGE);
         assert_eq!(dy, LINE);
-        let (dx, dy, _) = scroll_amounts(pixels(-9.0, 9.0), true);
+        let (dx, dy, _) = scroll_amounts(pixels(-9.0, 9.0), true, PAGE);
         assert_eq!(
             (dx, dy),
             (9.0 / WAYLAND_TOUCHPAD_GAIN, -9.0 / WAYLAND_TOUCHPAD_GAIN)
@@ -604,15 +634,15 @@ mod tests {
     #[test]
     fn empty_moves_stay_empty_and_lift_the_fingers() {
         for ctrl in [false, true] {
-            let (dx, dy, precise) = scroll_amounts(pixels(0.0, 0.0), ctrl);
+            let (dx, dy, precise) = scroll_amounts(pixels(0.0, 0.0), ctrl, PAGE);
             assert_eq!((dx, dy), (0.0, 0.0));
             assert_eq!(touchpad_lift(dx, dy, precise), cfg!(target_os = "linux"));
-            let (dx, dy, precise) = scroll_amounts(ScrollDelta::Lines(point(0.0, 0.0)), ctrl);
+            let (dx, dy, precise) = scroll_amounts(ScrollDelta::Lines(point(0.0, 0.0)), ctrl, PAGE);
             assert_eq!((dx, dy), (0.0, 0.0));
             assert!(!touchpad_lift(dx, dy, precise));
         }
         // The smallest move is still a move, not a lift.
-        let (dx, dy, precise) = scroll_amounts(pixels(0.0, 0.01), false);
+        let (dx, dy, precise) = scroll_amounts(pixels(0.0, 0.01), false, PAGE);
         assert!(dy < 0.0);
         assert!(!touchpad_lift(dx, dy, precise));
     }

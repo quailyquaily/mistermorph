@@ -25,11 +25,12 @@
 use std::rc::Rc;
 
 use nsh_core::{
-    Color, Command, EventKind, EventPayload, Point, Points, ScrollBehavior, Size, StickyCell,
-    ViewKind,
+    Color, Command, EventKind, EventPayload, NodeId, Point, Points, ScrollBehavior, Size,
+    StickyCell, ViewKind,
     geometry::{Percentage, Radians, point},
     scroll::{self as shared, INDICATOR_THICK, KeyMove, ScrollHost, ScrollState},
 };
+use rustc_hash::FxHashSet;
 
 use crate::{
     geom::Mat4,
@@ -118,6 +119,7 @@ impl ScrollHost for Host<'_> {
 
     fn relayout(&self) {
         self.view.moved();
+        pin_sticky(self.surface, self.view);
     }
 
     fn redraw(&self) {
@@ -145,6 +147,16 @@ impl ScrollHost for Host<'_> {
             // fade and the refresh spinner only draw.
             shared::deadline(&host, now).map_or(Next::Frame, |ms| Next::At(ms / 1000.0))
         });
+    }
+
+    fn wake_after(&self, ms: u64) -> bool {
+        let weak = Rc::downgrade(self.surface);
+        let view = self.view.clone();
+        crate::rt::after_ms(ms, move || {
+            if let Some(surface) = weak.upgrade() {
+                shared::hold_ended(&Host::new(&surface, &view));
+            }
+        })
     }
 
     fn settled(&self) {
@@ -233,36 +245,44 @@ pub(crate) fn pin_animated_sticky(surface: &Surface) {
     }
 }
 
+/// Whether scroll view `view` currently has any sticky cells.
+pub(crate) fn has_sticky(view: &NshView) -> bool {
+    view.state()
+        .scroll
+        .as_ref()
+        .is_some_and(|s| !s.sticky.is_empty())
+}
+
 /// Keeps the sticky cells last among `view`'s children, so they draw (and
 /// take pointers) above the other cells.
-fn front_sticky(view: &NshView) {
-    let cells = {
+pub(crate) fn front_sticky(view: &NshView) {
+    enum StickyIds {
+        Small([NodeId; 8], usize),
+        Set(FxHashSet<NodeId>),
+    }
+    let sticky = {
         let state = view.state();
         let Some(s) = &state.scroll else { return };
         if s.sticky.is_empty() {
             return;
         }
-        view.with_children(|children| {
-            let is_sticky = |v: &NshView| s.sticky.iter().any(|c| c.cell == v.id());
-            // Reorder only when a sticky cell is not among the last children.
-            let at_end = children.iter().rev().take_while(|c| is_sticky(c)).count();
-            let cells: Vec<NshView> = children.iter().filter(|c| is_sticky(c)).cloned().collect();
-            if at_end == cells.len() {
-                Vec::new()
-            } else {
-                cells
+        if s.sticky.len() > 8 {
+            StickyIds::Set(s.sticky.iter().map(|c| c.cell).collect())
+        } else {
+            let mut ids = [0; 8];
+            for (dst, c) in ids.iter_mut().zip(&s.sticky) {
+                *dst = c.cell;
             }
-        })
+            StickyIds::Small(ids, s.sticky.len())
+        }
     };
-    for cell in cells {
-        cell.insert_before(view, None);
-    }
-}
-
-/// A child was inserted into scroll view `view` (mounting): new cells must
-/// not cover the pinned ones.
-pub(crate) fn child_inserted(view: &NshView) {
-    front_sticky(view);
+    view.move_children_to_end(|v| {
+        let id = v.id();
+        match &sticky {
+            StickyIds::Small(ids, len) => ids[..*len].contains(&id),
+            StickyIds::Set(set) => set.contains(&id),
+        }
+    });
 }
 
 // Mount items.
@@ -295,12 +315,14 @@ pub(crate) fn scroll_by(surface: &Rc<Surface>, view: &NshView, dx: f32, dy: f32)
     shared::scroll_by(&Host::new(surface, view), point(Points(dx), Points(dy)));
 }
 
-/// `StickyCells`.
-pub(crate) fn sticky(surface: &Rc<Surface>, view: &NshView, cells: Vec<StickyCell>) {
+/// `StickyCells`. Returns whether `view` now has any sticky cells (caller
+/// defers [`front_sticky`] to the end of the batch).
+pub(crate) fn sticky(surface: &Rc<Surface>, view: &NshView, cells: Vec<StickyCell>) -> bool {
+    let has_sticky = !cells.is_empty();
     let old = {
         let mut state = view.state_mut();
         let Some(s) = state.scroll.as_mut() else {
-            return;
+            return false;
         };
         std::mem::replace(&mut s.sticky, cells)
     };
@@ -318,8 +340,8 @@ pub(crate) fn sticky(surface: &Rc<Surface>, view: &NshView, cells: Vec<StickyCel
             });
         }
     }
-    front_sticky(view);
     pin_sticky(surface, view);
+    has_sticky
 }
 
 /// `ScrollBehavior`.
@@ -473,6 +495,193 @@ pub(crate) fn draw_indicator(cx: &mut DrawCx<'_>, view: &NshView, state: &ViewSt
         border,
     );
     fill_rounded(cx, x, y, rw, rh, INDICATOR_THICK.0 / 2.0, knob);
+}
+
+/// Bands a fading edge is drawn in at most: each costs a pass over the
+/// content in sight, so more bands smooth the ramp for a linear cost.
+const MAX_FADE_BANDS: u32 = 10;
+
+/// The narrowest band of a fading edge, in device pixels: narrower ones
+/// would not make the ramp look any smoother.
+const MIN_FADE_BAND_PX: f32 = 2.0;
+
+/// A scroll view's fading edges (`fadingEdgeLength`) this frame.
+pub(crate) struct ContentFade {
+    horizontal: bool,
+    start: shared::EdgeFade,
+    end: shared::EdgeFade,
+    /// Children pinned to the viewport (a built-in scroll bar): chrome over
+    /// the content, never faded.
+    pinned: Vec<NodeId>,
+}
+
+/// The fades of a scroll view's content at the current offset, or `None`
+/// when it fades nowhere (no `fadingEdgeLength`, or no content beyond
+/// either edge): its children are then drawn as any view's.
+pub(crate) fn content_fade(state: &ViewState) -> Option<ContentFade> {
+    let s = state.scroll.as_ref()?;
+    let fade = s.behavior.fading_edge;
+    if fade.start.0 <= 0.0 && fade.end.0 <= 0.0 {
+        return None;
+    }
+    let size = state.frame.size;
+    let max = s.max(size);
+    let (viewport, max, offset) = if s.horizontal {
+        (size.width, max.x, s.x)
+    } else {
+        (size.height, max.y, s.y)
+    };
+    let (start, end) = shared::fading_edges(fade, viewport, viewport + max, offset);
+    if !start.is_visible() && !end.is_visible() {
+        return None;
+    }
+    let pinned = s
+        .sticky
+        .iter()
+        .filter(|c| c.pinned)
+        .map(|c| c.cell)
+        .collect();
+    Some(ContentFade {
+        horizontal: s.horizontal,
+        start,
+        end,
+        pinned,
+    })
+}
+
+/// Draws a scroll view's children with its content faded toward the edges
+/// of its axis; the context is in the view's coordinates, clipped to it.
+///
+/// GPUI has no alpha mask and no group opacity (no offscreen pass), so the
+/// ramp is drawn in steps: the content is drawn once in each band across
+/// the axis, clipped to the band (a content mask) at the band's opacity,
+/// which every color, image and canvas is drawn with ([`DrawCx::color`]).
+/// Bands are cut at device pixels, so each pixel is drawn in exactly one.
+/// Each band is a pass over the children in sight; GPUI drops what falls
+/// outside the band's mask. Pinned children (a built-in scroll bar) are
+/// drawn after the bands at full opacity, as the indicator is.
+pub(crate) fn draw_faded_children(
+    cx: &mut DrawCx<'_>,
+    view: &NshView,
+    world: Mat4,
+    fade: &ContentFade,
+) {
+    let unpinned = |child: &NshView| !fade.pinned.contains(&child.id());
+    cx.set_transform(world);
+    let size = view.state().frame.size;
+    let window = cx.rect(0.0, 0.0, size.width.0, size.height.0);
+    // Under a rotation or skew the bands' masks (rectangles of the window)
+    // would overlap and draw the content twice: it is drawn unfaded.
+    if !cx.axis_aligned() {
+        crate::render::draw_children(cx, view, world, |_| true);
+        return;
+    }
+    let [a, _, _, d, _, _] = cx.transform.affine();
+    let (k, lo, hi) = if fade.horizontal {
+        (a, f32::from(window.left()), f32::from(window.right()))
+    } else {
+        (d, f32::from(window.top()), f32::from(window.bottom()))
+    };
+    // A mirroring transform puts the view's start at the window's far side.
+    let (first, last) = if k < 0.0 {
+        (fade.end, fade.start)
+    } else {
+        (fade.start, fade.end)
+    };
+    let bands = fade_bands(lo, hi, k.abs(), cx.scale, first, last);
+    let drawn = cx.drawn.len();
+    for (from, to, opacity) in bands {
+        let band = if fade.horizontal {
+            gpui::Bounds::from_corners(
+                gpui::point(gpui::px(from), cx.clip.origin.y),
+                gpui::point(gpui::px(to), cx.clip.origin.y + cx.clip.size.height),
+            )
+        } else {
+            gpui::Bounds::from_corners(
+                gpui::point(cx.clip.origin.x, gpui::px(from)),
+                gpui::point(cx.clip.origin.x + cx.clip.size.width, gpui::px(to)),
+            )
+        };
+        cx.push_clip_window(band);
+        cx.push_opacity(opacity);
+        if !cx.culled() {
+            crate::render::draw_children(cx, view, world, unpinned);
+        }
+        cx.pop();
+        cx.pop();
+    }
+    // A hosted item (a web view) drawn in several bands is placed once.
+    let mut i = drawn;
+    while i < cx.drawn.len() {
+        let item = cx.drawn[i].0.clone();
+        if cx.drawn[drawn..i]
+            .iter()
+            .any(|(seen, _)| Rc::ptr_eq(seen, &item))
+        {
+            cx.drawn.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    if !fade.pinned.is_empty() {
+        crate::render::draw_children(cx, view, world, |child| !unpinned(child));
+    }
+}
+
+/// The bands, `(from, to, opacity)` in window coordinates along the axis,
+/// a view spanning `lo..hi` of the window (scaled by `k`, at `px` device
+/// pixels a point) is drawn in, with fade `first` at `lo` and `last` at
+/// `hi`: each fade in bands of stepped opacity, sampled at the band's
+/// middle of the linear ramp, and the content between them whole.
+fn fade_bands(
+    lo: f32,
+    hi: f32,
+    k: f32,
+    px: f32,
+    first: shared::EdgeFade,
+    last: shared::EdgeFade,
+) -> Vec<(f32, f32, f32)> {
+    let snap = |v: f32| (v * px).round() / px;
+    // One edge's bands, from the edge at `edge` inward (`dir` ±1).
+    let edge_bands = |fade: shared::EdgeFade, edge: f32, dir: f32| -> Vec<(f32, f32, f32)> {
+        if !fade.is_visible() {
+            return Vec::new();
+        }
+        let length = fade.length.0 * k;
+        let n = ((length * px / MIN_FADE_BAND_PX).ceil() as u32).clamp(1, MAX_FADE_BANDS);
+        let at = |i: u32| {
+            if i == 0 {
+                edge
+            } else {
+                snap(edge + dir * length * i as f32 / n as f32)
+            }
+        };
+        let e = fade.edge_opacity();
+        (0..n)
+            .map(|i| {
+                let opacity = e + (1.0 - e) * (i as f32 + 0.5) / n as f32;
+                let (a, b) = (at(i), at(i + 1));
+                (a.min(b), a.max(b), opacity)
+            })
+            .collect()
+    };
+    let mut bands = edge_bands(first, lo, 1.0);
+    let mut tail = edge_bands(last, hi, -1.0);
+    tail.reverse();
+    let from = bands.last().map_or(lo, |b| b.1);
+    // Fades held to half the viewport may meet; snapped, the end's first
+    // band could reach a pixel into the start's last one.
+    for band in &mut tail {
+        band.0 = band.0.max(from);
+        band.1 = band.1.max(from);
+    }
+    let to = tail.first().map_or(hi, |b| b.0);
+    if to > from {
+        bands.push((from, to, 1.0));
+    }
+    bands.extend(tail);
+    bands.retain(|(a, b, _)| b > a);
+    bands
 }
 
 /// Fills a rounded rectangle.
@@ -629,7 +838,7 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &KeyEvent, x: f32, y: f32) -> bo
         return false;
     };
     // Left and Right follow what they show in a right-to-left list.
-    shared::key_scroll(&Host::new(surface, &view), m, horizontal);
+    shared::desktop_key_scroll(&Host::new(surface, &view), m, horizontal);
     true
 }
 
@@ -723,6 +932,70 @@ mod tests {
             s.horizontal = horizontal;
         }
         view
+    }
+
+    #[test]
+    fn content_fades_only_with_a_length_and_content_beyond_an_edge() {
+        let view = scroll_view(300.0, 400.0, (300.0, 1000.0), false);
+        // No `fadingEdgeLength`: drawn as any view's children, at no cost.
+        assert!(content_fade(&view.state()).is_none());
+        view.state_mut()
+            .scroll
+            .as_mut()
+            .unwrap()
+            .behavior
+            .fading_edge = nsh_core::FadingEdge::both(Points(20.0));
+        // At the top only the bottom fades.
+        let fade = content_fade(&view.state()).unwrap();
+        assert!(!fade.start.is_visible());
+        assert_eq!((fade.end.length, fade.end.strength), (Points(20.0), 1.0));
+        // Ten points down the top fade is half grown in.
+        view.state_mut().scroll.as_mut().unwrap().y = Points(10.0);
+        let fade = content_fade(&view.state()).unwrap();
+        assert_eq!(fade.start.strength, 0.5);
+        // Content that fits fades nowhere.
+        let fits = scroll_view(300.0, 400.0, (300.0, 300.0), false);
+        fits.state_mut()
+            .scroll
+            .as_mut()
+            .unwrap()
+            .behavior
+            .fading_edge = nsh_core::FadingEdge::both(Points(20.0));
+        assert!(content_fade(&fits.state()).is_none());
+    }
+
+    #[test]
+    fn fade_bands_tile_the_view_and_ramp_toward_the_edges() {
+        let fade = |length: f32, strength: f32| shared::EdgeFade {
+            length: Points(length),
+            strength,
+        };
+        // A view at 10..410 of the window, 2 device pixels a point: 20
+        // points of fade are 40 pixels, ten bands of 2 points.
+        let bands = fade_bands(10.0, 410.0, 1.0, 2.0, fade(20.0, 1.0), fade(20.0, 0.5));
+        assert_eq!(bands.len(), 21);
+        // Contiguous, without gaps or overlaps, from edge to edge.
+        assert_eq!(bands[0].0, 10.0);
+        assert_eq!(bands.last().unwrap().1, 410.0);
+        for pair in bands.windows(2) {
+            assert_eq!(pair[0].1, pair[1].0);
+        }
+        // Clear toward the start, half toward the end, whole between.
+        assert!((bands[0].2 - 0.05).abs() < 1e-6);
+        assert!(bands[..10].windows(2).all(|p| p[0].2 < p[1].2));
+        assert_eq!(bands[10], (30.0, 390.0, 1.0));
+        assert!((bands[20].2 - 0.525).abs() < 1e-6);
+        // Inner edges fall on device pixels.
+        assert!(bands.iter().all(|b| (b.0 * 2.0).fract() == 0.0));
+        // No fade at the start: the content runs whole to it.
+        let bands = fade_bands(0.0, 100.0, 1.0, 1.0, fade(10.0, 0.0), fade(10.0, 1.0));
+        assert_eq!(bands[0], (0.0, 90.0, 1.0));
+        // Fades that meet leave no band between them.
+        let bands = fade_bands(0.0, 33.0, 1.0, 1.0, fade(16.5, 1.0), fade(16.5, 1.0));
+        assert!(bands.iter().all(|b| b.2 < 1.0));
+        for pair in bands.windows(2) {
+            assert!(pair[0].1 <= pair[1].0);
+        }
     }
 
     #[test]
@@ -828,5 +1101,224 @@ mod tests {
         assert_eq!(pick(&root, 10.0, 10.0), Some(scroll.clone()));
         scroll.state_mut().scroll.as_mut().unwrap().y = Points(480.0);
         assert_eq!(pick(&root, 10.0, 30.0), Some(cell.clone()));
+    }
+
+    fn sticky_cell(cell: nsh_core::NodeId, start: f32, end: f32) -> StickyCell {
+        let mut s = StickyCell::default();
+        s.cell = cell;
+        s.start = Points(start);
+        s.end = Points(end);
+        s
+    }
+
+    #[test]
+    fn sticky_cells_stay_on_top_after_batch_inserts() {
+        use nsh_core::{MountItem, NodeId, ROOT_ID};
+
+        let surface = Surface::new(Default::default());
+        let apply_batch = |items: &[MountItem]| {
+            let mut mounter = surface.mounter.borrow_mut();
+            for item in items {
+                mounter.apply(&surface, item);
+            }
+            mounter.end_batch(&surface);
+        };
+        let child_ids = |scroll: &NshView| -> Vec<NodeId> {
+            scroll.with_children(|children| children.iter().map(NshView::id).collect())
+        };
+
+        apply_batch(&[
+            MountItem::Create {
+                id: 2,
+                kind: ViewKind::Scroll,
+            },
+            MountItem::Insert {
+                parent: ROOT_ID,
+                child: 2,
+                before: None,
+            },
+            MountItem::Create {
+                id: 10,
+                kind: ViewKind::View,
+            },
+            MountItem::Insert {
+                parent: 2,
+                child: 10,
+                before: None,
+            },
+            MountItem::Create {
+                id: 11,
+                kind: ViewKind::View,
+            },
+            MountItem::Insert {
+                parent: 2,
+                child: 11,
+                before: None,
+            },
+            MountItem::Create {
+                id: 12,
+                kind: ViewKind::View,
+            },
+            MountItem::Insert {
+                parent: 2,
+                child: 12,
+                before: None,
+            },
+            MountItem::StickyCells {
+                id: 2,
+                cells: vec![sticky_cell(10, 0.0, 200.0), sticky_cell(12, 0.0, 1000.0)],
+            },
+        ]);
+        let scroll = surface.mounter.borrow().views.get(2).unwrap();
+        assert_eq!(child_ids(&scroll), vec![11, 10, 12]);
+
+        apply_batch(&[
+            MountItem::Create {
+                id: 13,
+                kind: ViewKind::View,
+            },
+            MountItem::Insert {
+                parent: 2,
+                child: 13,
+                before: Some(12),
+            },
+            MountItem::Create {
+                id: 14,
+                kind: ViewKind::View,
+            },
+            MountItem::Insert {
+                parent: 2,
+                child: 14,
+                before: None,
+            },
+            MountItem::Create {
+                id: 15,
+                kind: ViewKind::View,
+            },
+            MountItem::Insert {
+                parent: 2,
+                child: 15,
+                before: None,
+            },
+        ]);
+        assert_eq!(child_ids(&scroll), vec![11, 13, 14, 15, 10, 12]);
+
+        apply_batch(&[
+            MountItem::StickyCells {
+                id: 2,
+                cells: Vec::new(),
+            },
+            MountItem::Create {
+                id: 16,
+                kind: ViewKind::View,
+            },
+            MountItem::Insert {
+                parent: 2,
+                child: 16,
+                before: None,
+            },
+        ]);
+        assert_eq!(child_ids(&scroll), vec![11, 13, 14, 15, 10, 12, 16]);
+    }
+
+    #[test]
+    #[ignore = "benchmark: sticky scroll batch inserts"]
+    fn bench_sticky_insert_batch() {
+        use std::time::Instant;
+
+        use nsh_core::{MountItem, NodeId, ROOT_ID};
+
+        let apply_batch = |surface: &Rc<Surface>, items: &[MountItem]| {
+            let mut mounter = surface.mounter.borrow_mut();
+            for item in items {
+                mounter.apply(surface, item);
+            }
+            mounter.end_batch(surface);
+        };
+        let run_case = |rows: usize, stickies: usize, append_rows: usize| {
+            let surface = Surface::new(Default::default());
+            let mut init = vec![
+                MountItem::Create {
+                    id: 2,
+                    kind: ViewKind::Scroll,
+                },
+                MountItem::Insert {
+                    parent: ROOT_ID,
+                    child: 2,
+                    before: None,
+                },
+            ];
+            let mut cells = Vec::with_capacity(stickies);
+            for s in 0..stickies {
+                let id = 10 + s as NodeId;
+                init.push(MountItem::Create {
+                    id,
+                    kind: ViewKind::View,
+                });
+                init.push(MountItem::Insert {
+                    parent: 2,
+                    child: id,
+                    before: None,
+                });
+                cells.push(sticky_cell(id, (s * 200) as f32, ((s + 1) * 200) as f32));
+            }
+            init.push(MountItem::StickyCells { id: 2, cells });
+            apply_batch(&surface, &init);
+
+            let base = 10 + stickies as NodeId;
+            let mut batch = Vec::with_capacity(rows * 2);
+            for i in 0..rows {
+                let id = base + i as NodeId;
+                batch.push(MountItem::Create {
+                    id,
+                    kind: ViewKind::View,
+                });
+                batch.push(MountItem::Insert {
+                    parent: 2,
+                    child: id,
+                    before: None,
+                });
+            }
+            let t0 = Instant::now();
+            apply_batch(&surface, &batch);
+            let mount_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+            let scroll = surface.mounter.borrow().views.get(2).unwrap();
+            scroll.with_children(|children| {
+                let tail: Vec<NodeId> = children[children.len() - stickies..]
+                    .iter()
+                    .map(NshView::id)
+                    .collect();
+                let expected: Vec<NodeId> = (10..10 + stickies as NodeId).collect();
+                assert_eq!(tail, expected);
+            });
+
+            let mut append = Vec::with_capacity(append_rows * 2);
+            let append_base = base + rows as NodeId;
+            for i in 0..append_rows {
+                let id = append_base + i as NodeId;
+                append.push(MountItem::Create {
+                    id,
+                    kind: ViewKind::View,
+                });
+                append.push(MountItem::Insert {
+                    parent: 2,
+                    child: id,
+                    before: None,
+                });
+            }
+            let t1 = Instant::now();
+            apply_batch(&surface, &append);
+            let append_ms = t1.elapsed().as_secs_f64() * 1000.0;
+            (mount_ms, append_ms)
+        };
+
+        let _ = run_case(20, 4, 10);
+        for (rows, stickies, append_rows) in [(1_000, 20, 200), (2_000, 20, 200)] {
+            let (mount_ms, append_ms) = run_case(rows, stickies, append_rows);
+            println!(
+                "gpui rows={rows} sticky={stickies} mount_ms={mount_ms:.3} append_{append_rows}_ms={append_ms:.3}"
+            );
+        }
     }
 }

@@ -1,7 +1,8 @@
 // The Settings page's one save bar (the Vue page's `.settings-save-bar`): what has unsaved changes,
 // or what a save could not save, with Discard and Save. A section and its side pane both save here.
-import { createMotion, effect, signal, Text, untracked, View, token, windowSize } from "nsh";
+import { cleanup, createMotion, effect, signal, Text, untracked, View, token, windowSize } from "nsh";
 import { sidePaneWidth } from "../shared/sidePaneWidth";
+import { sidePaneOver } from "../shared/sidePaneOver";
 import { elev1 } from "../elevation";
 import { Button, Icon } from "../ui";
 import { MOTION_EASE, MOTION_NORMAL, motionMs } from "../motion";
@@ -10,7 +11,8 @@ import { CARD_CORNERS } from "../corners";
 
 /**
  * The bar floats at the bottom of the window (`position: fixed`), centred, over the section and
- * its side pane alike: a 7pt waiting mark, "Unsaved changes (n)" with what is unsaved in mono
+ * its side pane alike (while a pane is open the pane draws it, above its scrim:
+ * shared/sidePaneOver.ts): a 7pt waiting mark, "Unsaved changes (n)" with what is unsaved in mono
  * after it, and Save. It slides up 12pt and fades in when there is something to save, and back
  * down when there is not (`.settings-save-bar-enter/leave`, 180ms); it stays mounted until the
  * exit has played.
@@ -60,11 +62,10 @@ export function SettingsSaveBar(props: {
       });
     });
   });
-  return (
-    <If when={mounted()}>
+  const bar = () => (
       <View
-        class="fixed bottom-4 left-0 items-center px-4"
-        style={{ right: besidePane(), zIndex: props.overSheet ? 1001 : 90, pointerEvents: "box-none" }}
+        class={`${props.overSheet ? "absolute" : "fixed"} bottom-4 left-0 items-center px-4`}
+        style={{ right: besidePane(), zIndex: 90, pointerEvents: "box-none" }}
       >
         <View
           role="region"
@@ -103,8 +104,20 @@ export function SettingsSaveBar(props: {
           />
         </View>
       </View>
-    </If>
   );
+  // Over an open pane the pane draws the bar, in the sheet's own layer; otherwise the page does.
+  const inPane = () => mounted() && !!props.overSheet;
+  effect(() => {
+    const on = inPane();
+    untracked(() => {
+      if (on) sidePaneOver.set(bar);
+      else if (sidePaneOver() === bar) sidePaneOver.set(null);
+    });
+  });
+  cleanup(() => {
+    if (untracked(sidePaneOver) === bar) sidePaneOver.set(null);
+  });
+  return <If when={mounted() && !props.overSheet}>{bar()}</If>;
 }
 
 /** The banner of a saved change that needs a restart (`.settings-restart-banner`). */

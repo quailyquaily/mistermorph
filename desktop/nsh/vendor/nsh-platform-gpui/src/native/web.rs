@@ -522,8 +522,11 @@ mod imp {
             ) -> Result<(wry::WebView, Native), (String, &'static str)>,
         ) {
             let key = BuildKey::of(p);
+            // Developer tools in development hosts only, never in packaged
+            // apps (wry's default follows `debug_assertions` instead).
             let mut builder = wry::WebViewBuilder::new()
                 .with_visible(false)
+                .with_devtools(cfg!(feature = "dev"))
                 .with_incognito(p.incognito)
                 .with_initialization_script_for_main_only(BRIDGE, true);
             if let Some(js) = &p.injected_js_before {

@@ -23,7 +23,7 @@ stops it on quit.
 ## Build
 
 Needs Rust (the toolchain in `rust-toolchain.toml` is installed by rustup on first use),
-[nsh 0.8.0](https://nsh.dev/docs/installation), Node (for `scripts/generate.mjs`) and Go.
+[nsh 0.10.1](https://nsh.dev/docs/installation), Node (for `scripts/generate.mjs`) and Go.
 
 On Ubuntu or Debian, GPUI also needs these development packages:
 
@@ -341,21 +341,23 @@ the app at start (`main.rs`), which is when the old `.app` goes.
 
 ## Patches to nsh-platform-gpui
 
-`vendor/nsh-platform-gpui` is nsh-platform-gpui 0.8.0 with the patches in `patches/` applied, wired
+`vendor/nsh-platform-gpui` is nsh-platform-gpui 0.10.1 with the patches in `patches/` applied, wired
 in through `[patch.crates-io]` in Cargo.toml. Which of them have gone to nsh, and the pull requests
 that carry them: [docs/trace-upstream.md](../../docs/trace-upstream.md). Drop the vendored copy once nsh or GPUI Fast ship
 these. To rebuild it: copy the crate from the cargo registry to `crates/gpui/nsh-platform-gpui` in a
-scratch git repo, `git apply` each patch in order, and copy the result back.
+scratch git repo, `git apply` each patch in order, and copy the result back. The order: `nsh-wayland-touchpad`,
+`nsh-gpui-masks`, `nsh-scroll-speed`, `nsh-paste-images`, `nsh-paste-paths`, `nsh-paste-intent`,
+`nsh-perf-monitor`.
 
-`Cargo.lock` keeps every gpui-fast crate at 0.1.19, the version nsh 0.8.0's own lock has: 0.1.20's
-gpui-fast-macros uses a Rust feature the toolchain in `rust-toolchain.toml` does not have yet.
-`cargo update` moves them; `cargo update -p <crate> --precise 0.1.19` puts each back.
+`Cargo.lock` keeps every gpui-fast crate at 0.1.23, the version nsh 0.10.1's own lock has. It uses
+`std::mem::DropGuard`, which Rust has from 1.100: `rust-toolchain.toml` names 1.100.0 for it.
+`cargo update` moves the crates; `cargo update -p <crate> --precise 0.1.23` puts each back.
 
 - `nsh-wayland-touchpad.patch`: GPUI's Wayland client multiplies touchpad scroll amounts by 3 and
   reports a finger lift as an empty move, so without it scrolling runs about three times too far
   and never glides. The patch divides the amount back and treats the empty move as the lift, so
   nsh's own momentum runs. It was found and tested by hand in the inua System Monitor spike; on
-  X11 the divide has not been checked. gpui-fast-linux 0.1.19 (the version nsh 0.8.0 locks, and
+  X11 the divide has not been checked. gpui-fast-linux 0.1.23 (the version nsh 0.10.1 locks, and
   `Cargo.lock` here) still multiplies by 3.
 - `nsh-gpui-masks.patch`: GPUI has no alpha masks, so upstream ignores `maskImage` and the
   console's fade truncation and scroll-edge fades did not show on the desktop. The patch keeps the

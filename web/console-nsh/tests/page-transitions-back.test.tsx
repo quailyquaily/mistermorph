@@ -38,6 +38,8 @@ async function openSystemSection() {
   await app.waitFor("id:settings-section-system");
   // Past the page's arrival: opening a section now slides it in (PaneStack).
   await app.wait(PANE_ARRIVAL_MS + 100);
+  // The row lies under the floating bottom navigation until the list is scrolled (nsh 0.10: a press on a covered view fails).
+  await app.scroll("id:settings-index", 300);
   await app.press("id:settings-section-system");
   await app.waitUntil(() => location(app) === "/e/default/settings/system");
   await app.waitFor("id:settings-open-logs");

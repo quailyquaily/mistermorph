@@ -1,8 +1,8 @@
 diff --git a/crates/gpui/nsh-platform-gpui/src/lib.rs b/crates/gpui/nsh-platform-gpui/src/lib.rs
-index b4ad003..f04a593 100644
+index 51822d9..c58fc93 100644
 --- a/crates/gpui/nsh-platform-gpui/src/lib.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/lib.rs
-@@ -46,6 +46,7 @@ mod keys;
+@@ -47,6 +47,7 @@ mod keys;
  mod mount;
  mod native;
  mod navigation;
@@ -10,17 +10,17 @@ index b4ad003..f04a593 100644
  mod paste_image;
  mod paste_paths;
  mod render;
-@@ -94,4 +95,5 @@ pub use crate::{
+@@ -98,4 +99,5 @@ pub use crate::{
      chrome::titlebar_options,
      image::AssetBase,
      native::{ComponentContext, ComponentFactory, Components, NativeComponent},
 +    paste_gate::{PasteGate, set_paste_gate},
  };
 diff --git a/crates/gpui/nsh-platform-gpui/src/mount.rs b/crates/gpui/nsh-platform-gpui/src/mount.rs
-index 9ba17ac..a9fff97 100644
+index 716944f..9240323 100644
 --- a/crates/gpui/nsh-platform-gpui/src/mount.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/mount.rs
-@@ -467,10 +467,10 @@ impl Mounter {
+@@ -530,10 +530,10 @@ impl Mounter {
                      crate::selectable_view::select_in(surface, view);
                  }
              }
@@ -76,18 +76,18 @@ index 0000000..1a07b00
 +    lets
 +}
 diff --git a/crates/gpui/nsh-platform-gpui/src/tests.rs b/crates/gpui/nsh-platform-gpui/src/tests.rs
-index 02d884d..a068458 100644
+index 912316c..3e39007 100644
 --- a/crates/gpui/nsh-platform-gpui/src/tests.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/tests.rs
-@@ -301,6 +301,7 @@ fn windows(cx: &mut TestAppContext) {
+@@ -356,6 +356,7 @@ fn windows(cx: &mut TestAppContext) {
      files_dropped_from_outside_reach_the_view_under_them(cx);
      files_dropped_after_a_key_press_still_reach_the_view_under_them(cx);
      copied_files_are_pasted_as_the_urls_of_those_files(cx);
 +    an_app_puts_in_the_pastes_it_holds_and_the_others_go_in_at_once(cx);
      presses_carry_the_modifier_keys_and_click_count(cx);
      mouse_events_carry_the_position_button_and_modifiers(cx);
-     a_view_removed_under_the_mouse_hears_no_leave(cx);
-@@ -1455,6 +1456,48 @@ mount(() => <View style={{ flex: 1 }}>
+     the_cursor_follows_the_view_under_the_mouse(cx);
+@@ -1585,6 +1586,48 @@ mount(() => <View style={{ flex: 1 }}>
      );
  }
  
@@ -137,10 +137,10 @@ index 02d884d..a068458 100644
      let (view, cx) = cx.add_window_view(|window, cx| AppView::new(test_options(), window, cx));
      view.update(cx, |view, _| {
 diff --git a/crates/gpui/nsh-platform-gpui/src/text_input.rs b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-index 4a79513..2727892 100644
+index 89046d9..fe3ca00 100644
 --- a/crates/gpui/nsh-platform-gpui/src/text_input.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/text_input.rs
-@@ -1929,6 +1929,24 @@ pub(crate) fn set_selection(view: &NshView, start: u32, end: u32) {
+@@ -1957,6 +1957,24 @@ pub(crate) fn set_selection(view: &NshView, start: u32, end: u32) {
      view.changed();
  }
  
@@ -165,7 +165,7 @@ index 4a79513..2727892 100644
  /// Characters typed into the focused field (the test agent's), as the
  /// input handler's `replace_text_in_range` brings them.
  #[cfg(any(feature = "dev", all(test, feature = "shot")))]
-@@ -2464,7 +2482,8 @@ fn cut(surface: &Surface, view: &NshView, input: &InputState, secure: bool) -> b
+@@ -2492,7 +2510,8 @@ fn cut(surface: &Surface, view: &NshView, input: &InputState, secure: bool) -> b
  /// Pastes the clipboard into `view` (once the app is at hand: the
  /// clipboard is read with it, only on the user's paste), if it still has
  /// the focus then: reports what it holds (`onPaste`) if the app listens,
@@ -175,7 +175,7 @@ index 4a79513..2727892 100644
  fn paste(surface: &Surface, view: &NshView) {
      let key = surface.key();
      let view = view.clone();
-@@ -2486,22 +2505,28 @@ fn paste(surface: &Surface, view: &NshView) {
+@@ -2514,22 +2533,28 @@ fn paste(surface: &Surface, view: &NshView) {
  
  /// Pastes `paste` into `view` as the user's paste of it does: reports it
  /// (`onPaste`) if the app listens, then inserts its text as

@@ -21,10 +21,16 @@ export function localDirectoryUsable(endpointRef: string): boolean {
   return isDesktop() && !onRemoteServer() && String(endpointRef || "").trim() === CONSOLE_LOCAL_ENDPOINT_REF;
 }
 
-/** The `file:` URLs of a drop event, in their order, without blanks. */
+/**
+ * The URLs of a drop event, in their order, without blanks: its `file:` URLs, then its web links.
+ * nsh reports a dropped `http:` or `https:` link apart from the files (`links`, since 0.10); the
+ * host is still asked about it, and its refusal tells the user that only this computer's files
+ * and folders can be dropped.
+ */
 export function droppedURIs(event: unknown): string[] {
-  const uris = (event as { uris?: unknown } | null)?.uris;
-  return Array.isArray(uris) ? uris.map((uri) => String(uri ?? "").trim()).filter((uri) => uri !== "") : [];
+  const of = (list: unknown) => (Array.isArray(list) ? list.map((uri) => String(uri ?? "").trim()).filter((uri) => uri !== "") : []);
+  const dropped = event as { uris?: unknown; links?: unknown } | null;
+  return [...of(dropped?.uris), ...of(dropped?.links)];
 }
 
 /** How many names a refusal lists before it says "and N more". */

@@ -1,6 +1,6 @@
 # Web Console Performance Guide
 
-The Web Console (`web/console-nsh`) runs on the **nsh 0.8.0** web runtime. Understanding where
+The Web Console (`web/console-nsh`) runs on the **nsh 0.10.1** web runtime. Understanding where
 JavaScript ends and Rust WebAssembly begins is the key to keeping typing, streaming, scrolling,
 and background polling locked at 60 fps (`16.7 ms` per frame).
 

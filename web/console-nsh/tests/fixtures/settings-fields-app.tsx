@@ -3,7 +3,7 @@
 // picks the gallery: /fields, /durations, /secret, /secret-layout, /panel, /routes, /auth, /llm, /markdown,
 // /textarea, /dialog, /json.
 import type { JSX, ViewRef } from "nsh";
-import { mount, signal, Text, View, Scroll } from "nsh";
+import { cleanup, keymap, mount, signal, Text, View, Scroll } from "nsh";
 import { configureApiBase, endpointState, localeState } from "../../lib/core/context.js";
 import {
   ADMIN_PLATFORM_OPTIONS,
@@ -391,6 +391,8 @@ function Json() {
   const saved = signal<unknown>(null);
   const dirty = signal(false);
   const saving = signal(false);
+  // The panel turns busy from the keyboard too: a dialog's scrim covers the button below.
+  cleanup(keymap.bind("mod+shift+b", () => saving.update((on) => !on)));
   return (
     <View class="gap-3 p-4">
       <ConfigSettingsPanel

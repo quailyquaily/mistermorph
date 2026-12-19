@@ -143,17 +143,18 @@ fn main() -> ExitCode {
             async {}
         })
         .detach();
-        let handle = match shell::open(cx, desktop.clone(), bundle, assets) {
-            Ok(handle) => handle,
-            Err(err) => {
-                desktop.log.line(&format!("cannot open a window: {err}"));
-                ok.store(false, Ordering::SeqCst);
-                cx.quit();
-                return;
-            }
-        };
+        let opening = shell::open(cx, desktop.clone(), bundle, assets);
         let desktop = desktop.clone();
         cx.spawn(async move |cx| {
+            let handle = match opening.await {
+                Ok(handle) => handle,
+                Err(err) => {
+                    desktop.log.line(&format!("cannot open a window: {err}"));
+                    ok.store(false, Ordering::SeqCst);
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            };
             // On a remote server no local core reports ready: the update check starts now, with the
             // launch's settings (a `--config` file's, or the defaults).
             let mut checked = remote;

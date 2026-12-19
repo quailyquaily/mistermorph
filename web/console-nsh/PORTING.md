@@ -1,6 +1,6 @@
 # The Mister Morph console in nsh
 
-One TSX app (nsh 0.8.0, Native Shell) that builds as the web console (`scripts/build-web.sh`, served by
+One TSX app (nsh 0.10.1, Native Shell) that builds as the web console (`scripts/build-web.sh`, served by
 `console serve --console-static-dir`), as the desktop app (`desktop/nsh`, a GPUI shell that embeds
 it and runs the backend) and as the Android app (`scripts/build-android.sh`, a client of a console
 server elsewhere). It reimplements `web/console` (Vue) screen for screen; `web/console/src`
@@ -618,7 +618,7 @@ Headless tests prove behaviour, not the look.
   file that came without a name `image.png`, whatever it is. Android's runtime read a pasted image's content URI
   whole, logged a failed read and went on, and before Android 12 its menu Paste left the URI to
   TextView's own paste: the app builds a patched InputBox
-  (android/src/com/longbridge/nsh/InputBox.java, nsh 0.8.0's since the upgrade; `scripts/android-host.sh`
+  (android/src/com/longbridge/nsh/InputBox.java, nsh 0.10.1's since the upgrade; `scripts/android-host.sh`
   refuses any other nsh version). `nsh test --target web` runs `app.paste` as a
   real ClipboardEvent in Chrome; Chrome refuses to start under a long TMPDIR (its socket path), a
   short or relative one works. See `docs/feat/feat_20261128_composer_image_paste.md`.
@@ -740,6 +740,44 @@ Headless tests prove behaviour, not the look.
   while the tab is hidden; for coalescing live WebSocket data streams, keep using leading + trailing
   `setTimeout` (~32 ms, `pages/chat/chatController.ts`). See `docs/console/web-performance.md` for
   opcode profiling and Canvas / streaming guidelines.
+
+### nsh 0.10.1
+
+- `nsh update` now updates the app's dependencies and `nsh upgrade` the CLI (0.9 exchanged them).
+- `computed` has overloads for an async callback. A generic helper that returns
+  `computed<T>(...)` types its callback's parameter and result, or the async overloads are tried for
+  `T` and the call does not type-check (`pages/chat/ChatPage.tsx` `heldOnWayOut`).
+- A `Canvas` evaluates a spread prop once for each prop it takes from it. A spread of a call that
+  makes state (`{...parts.probe(...)}`: a ref and an `onLayout` that share a node) gave the Canvas a
+  ref from one call and a listener from another, so the probe never reported. Make the object once
+  (a `const`, or `untracked(() => props.probe)`) and spread that (`components/ui.tsx` `FabMark`,
+  `components/todo/TodoFlow.tsx`). Views and Texts take a spread whole, as before.
+- `onFileDrop` reports dropped web links in `links`, no longer in `uris`. The composer still asks
+  the host about them, so its refusal is shown (`components/chat/fileDrop.ts` `droppedURIs`).
+- `onPaste` reports files larger than the field's `pasteMaxSize` in `tooLarge`, unread. The
+  composer says so (`filePaste.ts` `pastedContent`, `chatController.ts` `pasteOnComposer`). On
+  Android the engine reads a pasted file from its open descriptor, and our `InputBox.java` is 0.10.1's
+  with the bound and the notice only.
+- A list's overscan is at most 1000pt a side, so fewer rows are measured ahead: a jump of several
+  screens has rows measured on its way, and the content's height changes under it. The chat history
+  took such a jump for content getting shorter and went back to the newest message; it now counts a
+  list as pulled to the end only when it rests there (`ChatHistoryList.tsx` `reported`).
+- A sheet that opens takes the keyboard focus, on its first control: Tab starts from there, not
+  from before it.
+- Tests are stricter:
+  - A press on a view another view covers fails (`is covered: a press there reaches ...`). A side
+    pane is a `Sheet`, modal over a scrim: nothing of the page under it can be pressed, in tests as
+    on a device. A test closes the pane first (its close button, Escape, Back), or scrolls a row
+    out from under a floating bar (the phone's bottom navigation, the save bar).
+  - That check found the Settings save bar under an open pane's scrim: the first press on Save only
+    closed the pane. An open pane now draws the bar in an `Overlay` of its sheet
+    (`components/shared/sidePaneOver.ts`, `SidePane`, `SettingsSaveBar`).
+  - A typed key replaces the field's selection, and Escape in a focused field is reported and
+    lets go of the field (it closes the field's dialog), as on the platforms.
+  - `app.scroll` is a drag sent to an offset: when the content's height changes under it, it comes
+    back to that offset, which reads as the reader scrolling the other way. Tests about the
+    reader's scrolling measure every row first (`tests/chat-jump-latest.test.tsx` `measured`).
+  - `nsh test --target web` cannot run a full-Console test (`host.handlers` is unsupported there).
 
 ## The QR scanner (the phone app's server address)
 

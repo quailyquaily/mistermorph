@@ -205,7 +205,20 @@ async function openList(options: Partial<typeof PHONE> | Record<string, unknown>
   const app = await open("./fixtures/chat-jump-latest-app.tsx", { ...PHONE, ...options });
   await app.waitUntil(() => app.shows(LIST));
   await app.wait(250);
+  await measured(app);
   return app;
+}
+/**
+ * Every row measured, the list back at its newest message: these tests are about the reader's
+ * scrolling. A row measured under a drag changes the content's height, and nsh 0.10's headless
+ * drag then comes back down to the offset it was sent to, which is the reader scrolling down as
+ * far as the button can tell.
+ */
+async function measured(app: App) {
+  await app.scroll(LIST, -100_000);
+  await app.wait(100);
+  await app.scroll(LIST, 100_000);
+  await app.wait(250);
 }
 const shows = (app: App) => app.shows(BUTTON);
 async function read(app: App): Promise<Report> {
@@ -410,9 +423,10 @@ test("dragging a table sideways and typing in the footer are not scrolling the c
   await app.type("id:field", "one\ntwo\nthree");
   expect(shows(app)).toBe(false);
   // The history itself, under a finger: content goes up as the finger does.
-  await app.drag("text:/a reply 18 2/", { x: 0, y: 60 });
+  // (The reply in the middle of the screen, every row being measured: openList.)
+  await app.drag("text:/a reply 21 1\\./", { x: 0, y: 60 });
   expect(shows(app)).toBe(false);
-  await app.drag("text:/a reply 18 2/", { x: 0, y: -60 });
+  await app.drag("text:/a reply 21 1\\./", { x: 0, y: -60 });
   await app.waitFor(BUTTON);
 });
 

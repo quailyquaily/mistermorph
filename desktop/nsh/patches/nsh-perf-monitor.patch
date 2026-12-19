@@ -1,8 +1,8 @@
 diff --git a/crates/gpui/nsh-platform-gpui/src/app.rs b/crates/gpui/nsh-platform-gpui/src/app.rs
-index 54c02e2..d10b659 100644
+index 5a35071..350b108 100644
 --- a/crates/gpui/nsh-platform-gpui/src/app.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/app.rs
-@@ -652,6 +652,16 @@ impl AppView {
+@@ -695,6 +695,16 @@ impl AppView {
          self.surface.set_stats(on);
      }
  
@@ -20,10 +20,10 @@ index 54c02e2..d10b659 100644
      /// of the app, which is also logged: [`AppView::on_app_error`] with
      /// [`AppError`]'s text, replacing the handler either set. A dev
 diff --git a/crates/gpui/nsh-platform-gpui/src/surface.rs b/crates/gpui/nsh-platform-gpui/src/surface.rs
-index 0a69d4f..a1d857a 100644
+index 8c6fde1..0e093bb 100644
 --- a/crates/gpui/nsh-platform-gpui/src/surface.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/surface.rs
-@@ -246,6 +246,10 @@ pub(crate) struct Surface {
+@@ -257,6 +257,10 @@ pub(crate) struct Surface {
      test_model: RefCell<Option<std::sync::Arc<nsh_testing::agent::Model>>>,
      /// Frame statistics, while they are logged ([`crate::stats`]).
      pub(crate) stats: RefCell<Option<crate::stats::FrameStats>>,
@@ -34,7 +34,7 @@ index 0a69d4f..a1d857a 100644
      epoch: std::time::Instant,
      on_error: Handler<dyn Fn(&AppError)>,
      /// A dev session's error overlay: hears the errors besides `on_error`.
-@@ -349,6 +353,7 @@ impl Surface {
+@@ -361,6 +365,7 @@ impl Surface {
              #[cfg(feature = "dev")]
              test_model: RefCell::default(),
              stats: RefCell::new(None),
@@ -42,7 +42,7 @@ index 0a69d4f..a1d857a 100644
              epoch: std::time::Instant::now(),
              on_error: RefCell::new(None),
              #[cfg(feature = "dev")]
-@@ -486,8 +491,8 @@ impl Surface {
+@@ -498,8 +503,8 @@ impl Surface {
                  if let Some(model) = &*self.test_model.borrow() {
                      model.engine_started(engine.control());
                  }
@@ -53,7 +53,7 @@ index 0a69d4f..a1d857a 100644
                  }
                  *self.control.borrow_mut() = Some(engine.control());
                  *self.engine.borrow_mut() = Some(engine);
-@@ -502,6 +507,8 @@ impl Surface {
+@@ -514,6 +519,8 @@ impl Surface {
          // Dropping the engine joins its thread.
          self.control.borrow_mut().take();
          self.engine.borrow_mut().take();
@@ -62,7 +62,7 @@ index 0a69d4f..a1d857a 100644
          self.rx.borrow_mut().take();
          crate::window::close_all(self);
          self.mounter.borrow_mut().clear();
-@@ -530,7 +537,24 @@ impl Surface {
+@@ -542,7 +549,24 @@ impl Surface {
      /// commits meanwhile, which `fpsEnabled()` follows.
      pub(crate) fn set_stats(&self, on: bool) {
          *self.stats.borrow_mut() = on.then(Default::default);
@@ -89,18 +89,18 @@ index 0a69d4f..a1d857a 100644
  
      /// The tokens the embedding app gives the engine: its overrides over
 diff --git a/crates/gpui/nsh-platform-gpui/src/tests.rs b/crates/gpui/nsh-platform-gpui/src/tests.rs
-index a068458..dd09a51 100644
+index 3e39007..76288e0 100644
 --- a/crates/gpui/nsh-platform-gpui/src/tests.rs
 +++ b/crates/gpui/nsh-platform-gpui/src/tests.rs
-@@ -321,6 +321,7 @@ fn windows(cx: &mut TestAppContext) {
-     a_secondary_click_on_a_drag_area_reaches_its_on_context_menu(cx);
+@@ -379,6 +379,7 @@ fn windows(cx: &mut TestAppContext) {
      props_and_commands_reach_a_native_component_whose_view_is_not_drawn(cx);
      a_command_without_a_search_field_takes_the_keyboard_on_focus(cx);
+     aux_clicks_follow_mouse_up_bubble_from_common_ancestor_and_cancel(cx);
 +    the_embedding_app_s_monitor_reads_what_the_app_holds(cx);
  }
  
  /// These cases exercise window state or attributes through `currentWindow()`.
-@@ -2539,3 +2540,79 @@ fn a_background_app_s_hidden_main_window_is_not_focused(cx: &mut TestAppContext)
+@@ -2984,3 +2985,79 @@ fn a_background_app_s_hidden_main_window_is_not_focused(cx: &mut TestAppContext)
      wait_for(&view, cx, "focused=true");
      cx.update(|_, cx| crate::window::set_in_background(false, cx));
  }

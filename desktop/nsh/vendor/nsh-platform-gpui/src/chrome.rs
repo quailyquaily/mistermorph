@@ -394,7 +394,9 @@ pub(crate) fn command(surface: &Rc<Surface>, command: &DesktopCommand) {
     if !c.standalone.get()
         && !matches!(
             command,
-            DesktopCommand::PopupMenu { .. } | DesktopCommand::SetMenuLabels(_)
+            DesktopCommand::PopupMenu { .. }
+                | DesktopCommand::ClosePopupMenu
+                | DesktopCommand::SetMenuLabels(_)
         )
     {
         return;
@@ -438,6 +440,8 @@ pub(crate) fn command(surface: &Rc<Surface>, command: &DesktopCommand) {
             };
             menus::open(surface, menus::Kind::App, items.clone(), anchor, false);
         }
+        // The owner that showed it went (#4484): it closes, nothing chosen.
+        DesktopCommand::ClosePopupMenu => menus::close_app(surface),
         // The host app owns the tray and global shortcuts.
         DesktopCommand::SetTray(_)
         | DesktopCommand::RegisterGlobalShortcut { .. }
@@ -594,6 +598,8 @@ fn shortcut_key(vk: u16) -> Option<Key> {
         0x23 => Key::End,
         0x21 => Key::PageUp,
         0x22 => Key::PageDown,
+        // VK_SNAPSHOT.
+        0x2C => Key::PrintScreen,
         0xBB => Key::Char('='),
         0xBD => Key::Char('-'),
         0xBC => Key::Char(','),
@@ -1553,6 +1559,7 @@ fn default_mac_menu(title: &str) -> Arc<[MenuItem]> {
             icon: None,
             symbol: None,
             destructive: false,
+            subtitle: None,
         })
     };
     let submenu = |label: &str, items: Vec<MenuItem>| MenuItem::Submenu {
@@ -1631,6 +1638,7 @@ fn gpui_keystroke(s: &Shortcut) -> String {
         Key::PageUp => out.push_str("pageup"),
         Key::PageDown => out.push_str("pagedown"),
         Key::F(n) => out.push_str(&format!("f{n}")),
+        Key::PrintScreen => out.push_str("printscreen"),
     }
     out
 }
@@ -1886,17 +1894,15 @@ mod tests {
 
         let (surface, target, other, _app) = cx.update(|cx| {
             let app = crate::rt::init_test_app(cx);
-            let target = cx
-                .open_window(Default::default(), |_, cx| cx.new(|_| gpui::Empty))
-                .unwrap();
-            let other = cx
-                .open_window(Default::default(), |_, cx| cx.new(|_| gpui::Empty))
-                .unwrap();
-            other
-                .update(cx, |_, window, _| window.activate_window())
-                .unwrap();
+            let target = cx.open_window(Default::default(), |_, cx| cx.new(|_| gpui::Empty));
+            let other = cx.open_window(Default::default(), |_, cx| cx.new(|_| gpui::Empty));
             (Surface::new(Default::default()), target, other, app)
         });
+        let target = cx.foreground_executor().block_test(target).unwrap();
+        let other = cx.foreground_executor().block_test(other).unwrap();
+        other
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
         cx.run_until_parked();
         command(
             &surface,

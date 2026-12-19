@@ -18,7 +18,9 @@
 //!   element is painted where the tree draws its container, so nsh content
 //!   drawn above it covers it. A hitbox that blocks the mouse goes under
 //!   the element: the component's own hitboxes take the pointer and the
-//!   wheel over its box, nsh's input does not. Keys go to the component
+//!   wheel over its box, nsh's input does not; a component that opts out
+//!   ([`NativeComponent::takes_pointer`], for a video under nsh controls)
+//!   leaves them to nsh. Keys go to the component
 //!   first while focus is inside it ([`focused`]); those it lets through
 //!   reach the window's shortcuts, the app's bindings and the menu's
 //!   shortcuts as from a text field ([`crate::input::component_key`]); a component with a focus
@@ -133,6 +135,16 @@ pub trait NativeComponent {
     /// surface of their own with it.
     fn placed(&mut self, bounds: Option<Bounds<Pixels>>) {
         let _ = bounds;
+    }
+
+    /// Whether the component takes the pointer over its box (the default):
+    /// a hitbox that blocks the mouse goes under its element, so nsh content
+    /// drawn above it (an overlay's buttons) gets no mouse input there.
+    /// `false` for display-only components (a video under the app's own
+    /// controls): nsh keeps the pointer and the wheel over the box, and the
+    /// element's own hitboxes, if any, still work.
+    fn takes_pointer(&self) -> bool {
+        true
     }
 
     /// The focus handle Tab moves to (a clone of the widget's), if the
@@ -893,6 +905,7 @@ impl ComponentItem {
         // Taken out while the app's code runs, so it may reach the surface.
         let mut component = self.component.borrow_mut().take()?;
         let element = component.render(window, cx);
+        let takes_pointer = component.takes_pointer();
         self.put(component);
         let size = geometry.document.size;
         let mask = ContentMask {
@@ -901,7 +914,7 @@ impl ComponentItem {
         let (focus, element) = window.with_content_mask(Some(mask), |window| {
             // Under the component's own hitboxes: nsh's input (and the
             // embedding app's, under the surface) stays away from its box.
-            if geometry.shows() {
+            if geometry.shows() && takes_pointer {
                 window.insert_hitbox(geometry.visible, HitboxBehavior::BlockMouse);
             }
             // Given exactly the container's size.

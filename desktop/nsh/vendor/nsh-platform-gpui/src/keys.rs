@@ -176,6 +176,9 @@ pub(crate) struct RawKey {
     repeat: bool,
     /// The key in the keymap's spelling, for matching ([`source_stroke`]).
     stroke: Option<Keystroke>,
+    /// The characters the key types, in their case ([`typed_text`]), for
+    /// the keymap's bindings of typed characters.
+    typed: Option<SharedString>,
 }
 
 impl RawKey {
@@ -209,12 +212,17 @@ impl RawKey {
             }
             named => named_key(named),
         };
+        let typed = match keystroke.key {
+            ShortcutKey::Char(_) => Some(key.clone()),
+            _ => None,
+        };
         RawKey {
             down,
             key,
             modifiers,
             repeat: false,
             stroke: Some(*keystroke),
+            typed,
         }
     }
 
@@ -227,7 +235,20 @@ impl RawKey {
             modifiers,
             repeat,
             stroke,
+            typed: typed_text(keystroke),
         }
+    }
+
+    /// The characters the key types, in their case (Shift's `A`, the
+    /// layout's `é` or `ж`), with the modifiers it was typed with: AltGr
+    /// ([`KeyModifiers::alt_graph`]) where Control and Alt typed a
+    /// character the key does not name (Windows reports AltGr as both).
+    /// `None` for a key that types nothing.
+    pub(crate) fn typed(&self) -> Option<(&str, KeyModifiers)> {
+        let text = self.typed.as_ref()?;
+        let mut modifiers = self.modifiers;
+        modifiers.alt_graph = alt_graph(modifiers, text, self.stroke.as_ref());
+        Some((text.as_ref(), modifiers))
     }
 
     /// The source's key as a canonical shortcut keystroke
@@ -250,6 +271,27 @@ impl RawKey {
         event.repeat = self.repeat;
         event.default_prevented = default_prevented;
         event
+    }
+}
+
+/// The characters GPUI reports key `keystroke` types (`key_char`), in their
+/// case: `None` when it types nothing or a control character.
+fn typed_text(keystroke: &gpui::Keystroke) -> Option<SharedString> {
+    let text = keystroke.key_char.as_deref()?;
+    (!text.is_empty() && !text.chars().any(char::is_control)).then(|| SharedString::from(text.to_string()))
+}
+
+/// Whether Control and Alt held off Apple platforms typed `text` from the
+/// layout's AltGr level: it is not the character the key names (AltGr+Q's
+/// `@` on a German layout, not Control+Alt+Q's `q`).
+fn alt_graph(modifiers: KeyModifiers, text: &str, stroke: Option<&Keystroke>) -> bool {
+    if cfg!(target_os = "macos") || !(modifiers.ctrl && modifiers.alt) {
+        return false;
+    }
+    let mut chars = text.chars();
+    match (chars.next(), chars.next(), stroke.map(|s| s.key)) {
+        (Some(c), None, Some(ShortcutKey::Char(k))) => c.to_ascii_lowercase() != k,
+        _ => true,
     }
 }
 
@@ -459,6 +501,31 @@ mod tests {
         assert_eq!(vk_of("enter"), Some(VK_RETURN));
         assert_eq!(vk_of("/"), Some(0xBF));
         assert_eq!(vk_of("é"), None);
+    }
+
+    #[test]
+    fn a_raw_key_types_its_characters_in_their_case() {
+        let typed = |key: &str, key_char: Option<&str>, m: gpui::Modifiers| {
+            RawKey::down(&stroke(key, key_char, m), false)
+                .typed()
+                .map(|(text, m)| (text.to_string(), m.alt_graph))
+        };
+        assert_eq!(typed("a", Some("A"), shift()), Some(("A".into(), false)));
+        assert_eq!(typed("e", Some("é"), Default::default()), Some(("é".into(), false)));
+        assert_eq!(typed("f", Some("а"), Default::default()), Some(("а".into(), false)));
+        // Keys that type nothing, or a control character.
+        assert_eq!(typed("enter", None, Default::default()), None);
+        assert_eq!(typed("tab", Some("\t"), Default::default()), None);
+        // Control and Alt typing another character than the key's: AltGr,
+        // off Apple platforms (Option types characters on its own there).
+        let ctrl_alt = gpui::Modifiers {
+            control: true,
+            alt: true,
+            ..Default::default()
+        };
+        let altgr = !cfg!(target_os = "macos");
+        assert_eq!(typed("q", Some("@"), ctrl_alt), Some(("@".into(), altgr)));
+        assert_eq!(typed("q", Some("q"), ctrl_alt), Some(("q".into(), false)));
     }
 
     #[test]
