@@ -86,8 +86,9 @@ without it (the APK targets API 35).
 - The watch ends 24 hours after the app left, and while signed out or with notifications not allowed.
 - The phone has to reach the console server: on the local network, away from it the console is not
   reachable and the job keeps retrying (at most every 15 minutes).
-- The console's session must stay valid (`console.session_ttl`, 7 days by default); after it ends the
-  watch stops until the person signs in again in the app.
+- The console's session must stay valid (`console.session_ttl`, 7 days of inactivity by default);
+  background polling of `/api/notifications/events` does not renew the session, and after it ends
+  the watch stops until the person signs in again in the app.
 - Only the Android app. nsh's iOS host has no such native part, and iOS allows no comparable background
   work without a push service.
 - TODO items' opt-in notifications are not shown in the app yet.

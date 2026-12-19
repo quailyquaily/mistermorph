@@ -1,5 +1,6 @@
 import { computed } from "nsh";
 import { localStore } from "../platform";
+import { isLaterExpiry } from "../core/session-activity.js";
 import { reactiveRecord } from "./reactive-record.js";
 
 const AUTH_STORAGE_KEY = "mistermorph_console_auth_v1";
@@ -27,11 +28,88 @@ const authState = reactiveRecord(
     loggedOut() {
       return localStore.getItem(LOGGED_OUT_KEY) === "1";
     },
-    clear() {
+    clearInMemory() {
       this.token = "";
       this.expiresAt = "";
       this.account = "console";
+    },
+    clear() {
+      this.clearInMemory();
       localStore.removeItem(AUTH_STORAGE_KEY);
+    },
+    /** Monotonically applies a renewed expiry for the currently active token only. */
+    applyExpiry(token, expiresAt) {
+      if (!token || token !== this.token) {
+        return false;
+      }
+      if (!isLaterExpiry(expiresAt, this.expiresAt)) {
+        return false;
+      }
+      this.expiresAt = expiresAt;
+      this.save();
+      return true;
+    },
+    /** Applies GET /auth/me fields for the matching token without moving expiresAt backward. */
+    applyFromMe(token, me) {
+      if (token && token !== this.token) {
+        return false;
+      }
+      const nextAccount = typeof me?.account === "string" && me.account ? me.account : "console";
+      const nextExpiresAt = isLaterExpiry(me?.expires_at, this.expiresAt) ? me.expires_at : this.expiresAt;
+      if (nextAccount === this.account && nextExpiresAt === this.expiresAt) {
+        return false;
+      }
+      this.account = nextAccount;
+      this.expiresAt = nextExpiresAt;
+      if (this.token) {
+        this.save();
+      }
+      return true;
+    },
+    /**
+     * Reconciles in-memory auth state with localStore (e.g. after another tab renewed, logged in,
+     * or logged out) without writing back to localStore.
+     * Returns "cleared" | "renewed" | "switched" | "unchanged".
+     */
+    syncFromStorage() {
+      const raw = localStore.getItem(AUTH_STORAGE_KEY);
+      if (!raw) {
+        if (this.token || this.expiresAt) {
+          this.clearInMemory();
+          return "cleared";
+        }
+        return "unchanged";
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return "unchanged";
+      }
+      const nextToken = typeof parsed?.token === "string" ? parsed.token : "";
+      const nextExpiresAt = typeof parsed?.expiresAt === "string" ? parsed.expiresAt : "";
+      const nextAccount = typeof parsed?.account === "string" && parsed.account ? parsed.account : "console";
+      if (!nextToken) {
+        if (this.token || this.expiresAt) {
+          this.clearInMemory();
+          return "cleared";
+        }
+        return "unchanged";
+      }
+      if (nextToken !== this.token) {
+        this.token = nextToken;
+        this.expiresAt = nextExpiresAt;
+        this.account = nextAccount;
+        return "switched";
+      }
+      const extended = isLaterExpiry(nextExpiresAt, this.expiresAt);
+      if (extended) {
+        this.expiresAt = nextExpiresAt;
+      }
+      if (nextAccount !== this.account) {
+        this.account = nextAccount;
+      }
+      return extended ? "renewed" : "unchanged";
     },
     hydrate() {
       const raw = localStore.getItem(AUTH_STORAGE_KEY);
@@ -68,4 +146,4 @@ const authValid = {
   },
 };
 
-export { authState, authValid };
+export { AUTH_STORAGE_KEY, authState, authValid };

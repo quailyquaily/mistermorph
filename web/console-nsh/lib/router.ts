@@ -2,13 +2,17 @@
 // a setup that is complete, and an endpoint that can be selected, before any workspace page.
 // On the web it mirrors the address bar (lib/platform.ts); the desktop app keeps it in memory.
 import { batch, computed, context, effect, platform, signal, untracked } from "nsh";
-import { authState, authValid, endpointState } from "./stores/index.js";
+import { AUTH_STORAGE_KEY, authState, authValid, endpointState } from "./stores/index.js";
 import {
   apiFetch,
   ensureConsoleSession,
   ensureEndpointsLoaded,
+  markSessionBaseline,
+  noteUserActivity,
   onAuthExpired,
+  startSessionActivity,
 } from "./core/context.js";
+import { cacheClear } from "./core/resource-cache.js";
 import {
   blockingSetupIntegrityItems,
   fetchConsoleSetupIntegrity,
@@ -31,7 +35,7 @@ import { nextTopicOrigin, type TopicOrigin } from "./topicOrigin";
 import { routeExtensions } from "./ext/routes/index.js";
 import { NAV_ITEMS_META } from "./navOrder";
 import { classifyPageMotion, MotionHistory, type PageMotion } from "./navMotion";
-import { initialLocation, isBrowser, isVisible, onHistoryPop, onVisibilityChange, stepHistoryBack, writeHistory } from "./platform";
+import { initialLocation, isBrowser, isVisible, onHistoryPop, onKvChange, onVisibilityChange, stepHistoryBack, writeHistory } from "./platform";
 
 /** Which page a route shows (pages/routes.tsx maps each to its component). */
 export type PageKey =
@@ -334,11 +338,10 @@ async function guard(to: Route, settled: Array<() => void>): Promise<true | stri
     }
   }
   const readMe = async () => {
+    const sentToken = authState.token;
     const me = await apiFetch("/auth/me");
     settled.push(() => {
-      authState.account = me.account || "console";
-      authState.expiresAt = me.expires_at || authState.expiresAt;
-      authState.save();
+      authState.applyFromMe(sentToken, me);
     });
     // The name the Console's user is addressed by comes with the session, from the server. Set
     // here: where Setup starts is decided on it below, and it is the session's, the same for
@@ -493,6 +496,9 @@ function commit(next: Route, mode: "push" | "replace" | "none", step: Step) {
     current.set(next);
   });
   if (mode !== "none") writeHistory(mode, next.fullPath);
+  if (from !== null && next.meta.public !== true && next.path !== "/login") {
+    noteUserActivity();
+  }
 }
 
 async function run(location: string, mode: "push" | "replace" | "none", hops = 0, step: Step = { kind: "push" }): Promise<void> {
@@ -639,7 +645,20 @@ function scheduleSessionExpiry() {
   if (!Number.isFinite(at)) return;
   const ms = at - Date.now();
   if (ms <= 0) {
+    // Another tab may have renewed or replaced the session while this tab slept; reconcile before
+    // clearing shared storage.
+    const synced = authState.syncFromStorage();
+    if (synced === "renewed" || synced === "switched") {
+      markSessionBaseline(authState.token);
+      const nextAt = new Date(authState.expiresAt).getTime();
+      if (Number.isFinite(nextAt) && nextAt > Date.now()) {
+        sessionExpiryTimer = setTimeout(scheduleSessionExpiry, Math.min(nextAt - Date.now(), MAX_TIMER_MS));
+        return;
+      }
+    }
     authState.clear();
+    markSessionBaseline("");
+    cacheClear();
     redirectToLogin();
     return;
   }
@@ -649,6 +668,18 @@ function scheduleSessionExpiry() {
 /** Starts at the location the host opened, and follows back and forward. Call once, after boot. */
 export function startRouter() {
   onAuthExpired(redirectToLogin);
+  startSessionActivity();
+  onKvChange((key) => {
+    if (key !== AUTH_STORAGE_KEY) return;
+    const change = authState.syncFromStorage();
+    if (change === "cleared") {
+      markSessionBaseline("");
+      cacheClear();
+      redirectToLogin();
+    } else if (change === "renewed" || change === "switched") {
+      markSessionBaseline(authState.token);
+    }
+  });
   effect(() => {
     // Follow the session's token and expiry; the timer itself is not tracked.
     void authState.token;

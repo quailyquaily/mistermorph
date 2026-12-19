@@ -13,6 +13,7 @@
 // (components/frame/shortcutDispatch.ts).
 import type { JSX } from "nsh";
 import { signal, View } from "nsh";
+import { noteUserActivity } from "../lib/core/context.js";
 import { hasFavicon } from "../lib/platform";
 import { noticeFoot } from "../lib/noticeFoot";
 import { isMobile, mobileBottomNavVisible, systemInsets } from "../lib/shell";
@@ -41,7 +42,11 @@ export function Shell(props: { shellless: boolean; standalone: boolean; children
     // Plain paper: no grid behind the pages (design/ui-refresh.html, "no background patterns").
     <View
       class={`flex-1 ${incognitoBarShown() ? "bg-foreground" : "bg-paper"}`}
-      onTouchStartCapture={(event) => notePress(event.pageX, event.pageY)}
+      onTouchStartCapture={(event) => {
+        notePress(event.pageX, event.pageY);
+        noteUserActivity();
+      }}
+      onKeyDown={() => noteUserActivity()}
     >
       {/* The browser tab's icon and title: the selected agent's profile image and name (web only). */}
       <If when={!props.shellless && hasFavicon()}>

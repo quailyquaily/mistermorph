@@ -99,6 +99,7 @@ import { arrangeTopicGroups, normalizeTopicLayout, orderGroupTopics } from "../.
 import {
   apiFetch,
   buildConsoleStreamURL,
+  noteUserActivity,
   createConsoleStreamTicket,
   currentLocale,
   endpointState,
@@ -4708,6 +4709,7 @@ export function createChatController() {
     scrollHistoryToBottom({ smooth: true });
 
     try {
+      noteUserActivity();
       const submitted = await runtimeApiFetchForEndpoint(endpointRef, "/tasks", { method: "POST", body: requestBody });
       const taskID = String(submitted?.id || "").trim();
       const status = normalizeTaskStatus(submitted?.status);
@@ -5013,6 +5015,7 @@ export function createChatController() {
     historySends += 1;
     let submitted: any;
     try {
+      noteUserActivity();
       const body: Record<string, any> = { task: text, topic_id: edit.topicID, trigger: { ...CONSOLE_CHAT_TRIGGER, event: "chat_edit" } };
       if (llmProfile) body.llm_profile = llmProfile;
       submitted = await runtimeApiFetchForEndpoint(endpointRef, `/tasks/${encodeURIComponent(edit.taskID)}/replace`, { method: "POST", body });

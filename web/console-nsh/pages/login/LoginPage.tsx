@@ -32,6 +32,7 @@ import {
   endpointState,
   ensureConsoleSession,
   loadEndpoints,
+  markSessionBaseline,
   translate as t,
 } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
@@ -217,6 +218,7 @@ export function LoginPage() {
       authState.expiresAt = body.expires_at || "";
       authState.account = "console";
       authState.save();
+      markSessionBaseline(authState.token);
       await finishLogin();
     } catch (e) {
       await failed(e);
