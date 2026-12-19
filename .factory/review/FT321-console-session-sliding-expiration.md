@@ -1,5 +1,6 @@
 ---
 branch: factory/FT321-console-session-sliding-expiration
+round: 1
 ---
 # Console login: renew sessions during continued use
 
@@ -16,3 +17,20 @@ Console login sessions currently expire after a fixed lifetime even if the user 
 - Automated tests with a controlled clock cover activity before expiry extending the session beyond its original expiration, inactivity expiring it, invalid/expired/logout cases, concurrent requests and multiple tabs, and the actual client renewal path.
 - Cover password-enabled and password-disabled configurations, configured TTL, and any applicable WebSocket/SSE or background polling behavior. Run the repository's configured tests and Console checks where applicable.
 - Update relevant configuration and user-facing documentation to describe the inactivity window and renewal behavior. This task is about session renewal, not changing password-reset or revocation policy.
+
+
+## factory · plan · 2026-12-19 12:01
+Behaviour: Authenticated user interaction renews a live session; passive polling and open connections alone do not. Expired or revoked tokens cannot be renewed; existing sessions remain valid.
+
+Design: The session store owns atomic validation, monotonic persistent expiry, and revocation. Keep bearer tokens stable to avoid replacement races. Clients signal user activity and reconcile returned expiries across tabs and concurrent requests.
+
+Scope: Console authentication, activity signals, client expiry handling, tests and documentation; password reset and revocation policy remain unchanged.
+
+Decisions: Throttle renewal and persistent writes; explicitly distinguish interaction from background work. Preserve existing session records and restart behavior.
+
+Checking: Controlled-clock and concurrent tests for activity, expiry, revocation, multiple tabs, actual client path, password modes, TTL, persistence and streaming. Run configured Go tests and Console checks.
+
+## factory · 2026-12-19 13:07
+Built at 3056add0: persistent sliding expiry and authenticated renewal endpoint; stable bearer tokens, throttled user-activity signals, cross-tab expiry synchronization and tests. Passive polling and open WebSockets do not renew sessions. Existing live sessions remain compatible. Documentation describes native-input and long-lived connection limitations. No installs.
+
+Configured Go tests pass when MISTERMORPH_RUN_SOURCE is unset; inherited factory value causes two unrelated achievements tests to fail. nsh check passes; auth client tests and race tests pass. Full Console suite: 17 files fail under installed nsh 0.9.0; all 32 failing cases reproduce on base 25f53991 with the same toolchain. Example: chat-scroll-anchor.test.tsx reports a covered press. UI was not manually inspected; native Android and desktop suites were not run.
