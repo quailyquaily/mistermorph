@@ -16,14 +16,20 @@ function tone(hz: number, rate = RATE, size = SIZE, gain = 0.3, phase = 0.7) {
   return out;
 }
 
-test("the pitch of a voiced window is its fundamental, across a speaking and a singing voice", () => {
-  for (const hz of [82.4, 110, 147, 196, 220, 261.6, 330, 440, 587, 740]) {
+// One test a tone: the test runner gives one call into the script two seconds, and a detection
+// is slow in it (not in a browser).
+for (const hz of [82.4, 110, 147, 196, 220, 261.6, 330, 440, 587, 740]) {
+  test(`the pitch of a voiced window is its fundamental: ${hz} Hz`, () => {
     const heard = detectPitch(tone(hz), RATE);
     expect({ hz, near: Math.abs(heard - hz) / hz < 0.01, heard: Math.round(heard) }).toEqual({ hz, near: true, heard: Math.round(hz) });
-  }
-  // The same at the other rate a browser records at.
+  });
+}
+
+test("the same at the other rate a browser records at", () => {
   expect(Math.round(detectPitch(tone(196, 44100), 44100))).toBe(196);
-  // A tone whose second harmonic is the loudest is still heard at its fundamental, not an octave up.
+});
+
+test("a tone whose second harmonic is the loudest is heard at its fundamental, not an octave up", () => {
   const bright = new Float32Array(SIZE);
   for (let i = 0; i < SIZE; i += 1) {
     const at = (2 * Math.PI * 150 * i) / RATE;
@@ -32,17 +38,22 @@ test("the pitch of a voiced window is its fundamental, across a speaking and a s
   expect(Math.round(detectPitch(bright, RATE))).toBe(150);
 });
 
-test("silence, a whisper below the gate, noise and a window too short have no pitch", () => {
+test("silence, a whisper below the gate and a window too short have no pitch", () => {
   expect(detectPitch(new Float32Array(SIZE), RATE)).toBe(0);
   expect(detectPitch(tone(196, RATE, SIZE, 0.002), RATE)).toBe(0);
+  expect(detectPitch(tone(196, RATE, 32), RATE)).toBe(0);
+  expect(detectPitch(tone(196), 0)).toBe(0);
+});
+
+test("noise has no pitch", () => {
   let seed = 12345;
   const noise = Float32Array.from({ length: SIZE }, () => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
     return (seed / 0x7fffffff - 0.5) * 0.6;
   });
   expect(detectPitch(noise, RATE)).toBe(0);
-  expect(detectPitch(tone(196, RATE, 32), RATE)).toBe(0);
-  expect(detectPitch(tone(196), 0)).toBe(0);
-  // Below what a voice does: nothing is made up.
+});
+
+test("below what a voice does, nothing is made up", () => {
   expect(detectPitch(tone(30), RATE)).toBe(0);
 });
