@@ -1,6 +1,6 @@
 ---
 branch: factory/FT323-plugin-pretooluse-updated-input
-round: 1
+round: 2
 ---
 # Plugin hooks: let a PreToolUse hook rewrite a tool's input (`updatedInput`)
 
@@ -54,3 +54,7 @@ notes:
 - [P2] agent/codemode.go:123: Code Mode subcalls can execute rewritten input without telling the model which plugin changed it or what ran.
 - [P2] agent/engine_loop.go:692: Console summaries can omit a rewritten argument, for example a changed Bash cwd when cmd is unchanged.
 - Configured Go checks and nsh check passed. Console suite passed 249/250 files; two chat-solo-mode assertions reproduce on base. Changed UI was not inspected manually. No unpinned installs.
+
+## factory · 2026-12-19 15:00
+
+Fixed truncated or malformed PreToolUse output failing open: oversized output is rejected with plugin attribution, and valid large rewrites are supported within bounded capture limits. Added unit and end-to-end regression tests. No unpinned installs. Configured Go checks passed independently. Console files were not changed in this fix; Console checks were not rerun.
