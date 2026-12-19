@@ -11,6 +11,9 @@ import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
 /** An option of an open question: a row that answers with it when pressed, its hover and focus fill on the controls' continuous corners. */
 export const QUESTION_OPTION_CLASS = `flex-row gap-2 ${CONTROL_CORNERS} px-1 py-1 hover:bg-hover focus:bg-hover disabled:opacity-50`;
 import { ChatMarkdown } from "./ChatMarkdown";
+import { WorkerProfileImage } from "./ChatWorkerRoster";
+import { localeState } from "../../lib/core/context.js";
+import { workerDisplayName, workerProfileImageStyle } from "../../lib/core/worker-identity.js";
 import { t } from "./i18n";
 import type { KeyedState } from "./rowState";
 
@@ -56,6 +59,16 @@ export function ChatQuestionCard(props: {
   };
   const open = () => status() === "open";
   const answerText = () => String(props.question?.answer || "").trim();
+  const worker = () => props.question?.worker || null;
+  const workerName = () => {
+    const w = worker();
+    if (!w) return "";
+    return workerDisplayName(w, localeState.lang) || String(w.name || "").trim();
+  };
+  const workerStyle = () => {
+    const w = worker();
+    return w ? workerProfileImageStyle(w) : "";
+  };
   const choiceFocused = signal(false);
 
   // A closed question takes no answer: a send it had going ends.
@@ -102,6 +115,14 @@ export function ChatQuestionCard(props: {
       accessibilityLabel={t("chat_question_title")}
       testID="chat-question"
     >
+      <If when={workerName()}>
+        <View class="flex-row items-center gap-1.5" testID="chat-question-worker">
+          <If when={workerStyle()}>
+            <WorkerProfileImage profileImageStyle={workerStyle()} size={16} />
+          </If>
+          <Text class="text-xs text-(--text-xs) font-medium text-muted-foreground">{workerName()}</Text>
+        </View>
+      </If>
       <If
         when={open()}
         else={

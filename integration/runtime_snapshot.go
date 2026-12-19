@@ -61,6 +61,7 @@ type registrySnapshot struct {
 	ToolsCoderExtraEnv        map[string]string
 	ToolsAgentNameSet         string
 	ToolsAgentRoles           func() *agent.WorkerRoleSet
+	ToolsAgentMaxConcurrency  int
 	ToolsPlanCreateEnabled    bool
 	ToolsPlanCreateMaxSteps   int
 	ToolsJobManageEnabled     bool

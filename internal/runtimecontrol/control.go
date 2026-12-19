@@ -114,8 +114,8 @@ type activeRun struct {
 
 	stopRequested bool
 	stopReason    string
-	// question is the question the run waits on an answer to, if any.
-	question *openQuestion
+	// questions are the questions the run waits on an answer to, in open order.
+	questions []*openQuestion
 }
 
 type RunLease struct {
@@ -331,9 +331,9 @@ func (c *RunControl) Steer(runtime string, conversationKey string, input string)
 		input:   input,
 		seq:     steerSeq.Add(1),
 	}
-	if entry.question != nil && !entry.question.choicesOnly && !entry.stopRequested {
-		result.question = entry.question.prompt
-		answerLocked(entry, Answer{Text: input, Option: -1})
+	if len(entry.questions) == 1 && !entry.questions[0].choicesOnly && !entry.stopRequested {
+		result.question = entry.questions[0].prompt
+		answerLocked(entry, 0, Answer{Text: input, Option: -1})
 		c.mu.Unlock()
 		result.Queued, result.Answered = true, true
 		return result

@@ -283,6 +283,19 @@ func fakeServer() {
 		}
 	}
 }
+func testSession(t *testing.T, m *Sessions, scope, backend string) *session {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, s := range m.items {
+		if k.scope == scope && k.backend == backend {
+			return s
+		}
+	}
+	t.Fatalf("no session found for scope=%q backend=%q", scope, backend)
+	return nil
+}
+
 func fakeRequest(t *testing.T, backend, task string) Request {
 	t.Helper()
 	return Request{Backend: backend, Command: os.Args[0], Env: append(os.Environ(), "MM_CODER_TEST_SERVER=1", "CODEX_HOME="+t.TempDir()), CWD: t.TempDir(), Task: task, BypassApprovals: true}
@@ -383,7 +396,7 @@ func TestConsolePermissionAndResume(t *testing.T) {
 			if _, err := sessions.Run(context.Background(), "chat", req); err != nil {
 				t.Fatal(err)
 			}
-			s := sessions.items[key{"chat", backend}]
+			s := testSession(t, &sessions, "chat", backend)
 			s.rpc.close()
 			if _, err := sessions.Run(context.Background(), "chat", req); err != nil {
 				t.Fatal(err)
@@ -512,5 +525,68 @@ func TestSendCtxDoesNotWriteAfterCancel(t *testing.T) {
 				t.Fatalf("%s child received cancelled task: log=%q", backend, string(data))
 			}
 		})
+	}
+}
+
+func TestSessionsConcurrentDifferentCWDsAndCancelCleanup(t *testing.T) {
+	var sessions Sessions
+	defer sessions.Close()
+
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	// Start a blocking turn in dirA; while dirA is busy, a turn in dirB for the SAME backend and
+	// scope must run concurrently without ErrScopeBusy, while a second turn in dirA gets ErrScopeBusy.
+	startedA := make(chan struct{})
+	var onceA sync.Once
+	reqA := fakeRequest(t, "codex", "wait")
+	reqA.CWD = dirA
+	reqA.PerCWD = true
+	reqA.Process = func(int) { onceA.Do(func() { close(startedA) }) }
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	doneA := make(chan error, 1)
+	go func() {
+		_, err := sessions.Run(ctxA, "shared-scope", reqA)
+		doneA <- err
+	}()
+	<-startedA
+
+	// Same (scope, backend, dirA) -> ErrScopeBusy.
+	probeSame := reqA
+	probeSame.Task = "ok"
+	probeSame.Process = nil
+	if _, err := sessions.Run(context.Background(), "shared-scope", probeSame); !errors.Is(err, ErrScopeBusy) {
+		t.Fatalf("same dir concurrent Run err = %v, want ErrScopeBusy", err)
+	}
+
+	// Same (scope, backend), DIFFERENT dirB -> succeeds concurrently!
+	reqB := fakeRequest(t, "codex", "ok")
+	reqB.CWD = dirB
+	reqB.PerCWD = true
+	var pidB int
+	reqB.Process = func(pid int) { pidB = pid }
+	outB, err := sessions.Run(context.Background(), "shared-scope", reqB)
+	if err != nil || outB != "done" || pidB <= 0 {
+		t.Fatalf("different dir concurrent Run = %q, %v (pid=%d)", outB, err, pidB)
+	}
+
+	// Cancel dirA and Reset scope: both sessions clean up with no leftover entries or hung turns.
+	cancelA()
+	select {
+	case err := <-doneA:
+		if err == nil {
+			t.Fatal("expected cancellation error for dirA")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("dirA did not unwind after cancel")
+	}
+	sessions.Reset("shared-scope")
+	sessions.mu.Lock()
+	remaining := len(sessions.items)
+	sessions.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("sessions remaining after Reset = %d, want 0", remaining)
 	}
 }

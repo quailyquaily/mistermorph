@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 )
@@ -21,6 +22,7 @@ func chatTaskTrigger() *daemonruntime.TaskTrigger {
 type remoteQuestion struct {
 	ID      string                           `json:"id"`
 	Text    string                           `json:"text"`
+	Worker  *agent.WorkerMetadata            `json:"worker,omitempty"`
 	Options []taskruntime.UserQuestionOption `json:"options,omitempty"`
 	Status  string                           `json:"status"`
 	Answer  string                           `json:"answer,omitempty"`
@@ -61,7 +63,7 @@ func (m *chatModel) syncRemotePrompts(taskID string, f remoteStreamFrame) tea.Cm
 		key := remoteQuestionKey(taskID, q.ID)
 		if q.Status == "open" {
 			if m.findPrompt(key) == nil && !m.closedPrompts[key] {
-				p := newQuestionPrompt(key, taskruntime.UserQuestion{ID: q.ID, Text: q.Text, Options: q.Options}, time.Time{})
+				p := newQuestionPrompt(key, taskruntime.UserQuestion{ID: q.ID, Text: q.Text, Worker: q.Worker, Options: q.Options}, time.Time{})
 				p.taskID = taskID
 				p.respond = remoteQuestionRespond
 				cmds = append(cmds, m.openPrompt(p))

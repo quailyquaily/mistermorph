@@ -30,6 +30,11 @@ type EngineToolsConfig struct {
 	// the workers are named from WorkerNameSet. It is read when a task starts and when a tool's
 	// parameters are listed.
 	WorkerRoles func() *WorkerRoleSet
+	// AgentMaxConcurrency bounds how many spawn sub-agents and coder workers a top-level task
+	// runs at the same time (tools.agent_max_concurrency). Values below 1 mean
+	// DefaultAgentMaxConcurrency (4); 1 runs workers one at a time. A task snapshots the limit
+	// when it starts.
+	AgentMaxConcurrency int
 }
 
 // workerRoles is the role set new tasks' workers take, nil without one.
@@ -42,7 +47,8 @@ func (c EngineToolsConfig) workerRoles() *WorkerRoleSet {
 
 func DefaultEngineToolsConfig() EngineToolsConfig {
 	return EngineToolsConfig{
-		SpawnEnabled: true,
+		SpawnEnabled:        true,
+		AgentMaxConcurrency: DefaultAgentMaxConcurrency,
 	}
 }
 
@@ -51,6 +57,8 @@ type spawnToolDeps struct {
 	Runner     SubtaskRunner
 	// Roles is EngineToolsConfig.workerRoles: with a role set the tool offers and requires `role`.
 	Roles func() *WorkerRoleSet
+	// MaxConcurrency is the normalized per-task worker concurrency limit in effect for the run.
+	MaxConcurrency int
 }
 
 type coderToolDeps struct {
@@ -70,6 +78,8 @@ type coderToolDeps struct {
 	ReadAgyQuota func(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Quota, error)
 	// Roles is EngineToolsConfig.workerRoles: with a role set the tool offers and requires `role`.
 	Roles func() *WorkerRoleSet
+	// MaxConcurrency is the normalized per-task worker concurrency limit in effect for the run.
+	MaxConcurrency int
 }
 
 // registerEngineTools registers the enabled engine tools and returns the prompt blocks that go
@@ -79,7 +89,9 @@ func registerEngineTools(reg *tools.Registry, cfg EngineToolsConfig, spawnDeps s
 		return nil
 	}
 	var blocks []PromptBlock
+	limit := NormalizeAgentMaxConcurrency(cfg.AgentMaxConcurrency)
 	spawnDeps.Roles, coderDeps.Roles = cfg.workerRoles, cfg.workerRoles
+	spawnDeps.MaxConcurrency, coderDeps.MaxConcurrency = limit, limit
 	if cfg.SpawnEnabled || cfg.ToolTriggers[spawnToolName] {
 		if err := reg.Replace(newSpawnTool(spawnDeps)); err != nil {
 			panic(err)

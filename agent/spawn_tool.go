@@ -21,11 +21,22 @@ func newSpawnTool(deps spawnToolDeps) *spawnTool {
 
 func (t *spawnTool) Name() string { return spawnToolName }
 
+func (t *spawnTool) agentWorkerTool() bool { return true }
+
 func (t *spawnTool) Description() string {
+	limit := NormalizeAgentMaxConcurrency(t.deps.MaxConcurrency)
+	concurrencyNote := fmt.Sprintf(
+		"Several spawn and coder calls made in one turn run at the same time, up to %d workers in total shared with coder, with additional calls waiting and starting in call order; a sub-agent's own sub-agents run one at a time.",
+		limit,
+	)
+	if limit == 1 {
+		concurrencyNote = "Multiple spawn and coder calls made in one turn wait and run in call order, up to 1 worker at a time shared with coder; a sub-agent's own sub-agents also run one at a time."
+	}
 	return "Spawn a sub-agent to handle a self-contained sub-task. " +
 		"The sub-agent runs with its own context and a restricted set of tools you specify, and does not see this conversation. " +
 		"Include 'spawn' in its tools to let it start its own sub-agents; a sub-agent's sub-agent cannot spawn further. " +
-		"This call blocks until the sub-agent completes and returns a structured JSON envelope; sub-agents run one at a time."
+		concurrencyNote + " " +
+		"Each call blocks until its worker ends and returns a structured JSON envelope."
 }
 
 func (t *spawnTool) ParameterSchema() string {

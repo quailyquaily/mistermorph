@@ -25,6 +25,7 @@ func TestRuntimeDefaultsMatchConfigTemplate(t *testing.T) {
 	Apply(defaults)
 	for key, want := range map[string]int{
 		"max_steps": 1024, "parse_retries": 16, "tool_repeat_limit": 256, "max_token_budget": 0,
+		"tools.agent_max_concurrency": DefaultAgentMaxConcurrency,
 	} {
 		t.Run(key, func(t *testing.T) {
 			if got := defaults.GetInt(key); got != want {

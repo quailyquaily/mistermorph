@@ -1,10 +1,20 @@
 package agent
 
 const (
-	DefaultMaxSteps        = 1024
-	DefaultParseRetries    = 16
-	DefaultToolRepeatLimit = 256
+	DefaultMaxSteps            = 1024
+	DefaultParseRetries        = 16
+	DefaultToolRepeatLimit     = 256
+	DefaultAgentMaxConcurrency = 4
 )
+
+// NormalizeAgentMaxConcurrency returns the per-task worker concurrency limit: n when at least 1,
+// otherwise DefaultAgentMaxConcurrency.
+func NormalizeAgentMaxConcurrency(n int) int {
+	if n < 1 {
+		return DefaultAgentMaxConcurrency
+	}
+	return n
+}
 
 // Limits groups loop-control knobs so upper layers can pass agent limits
 // as a single value instead of repeating individual fields.

@@ -24,8 +24,9 @@ func TestInsight_ClosingOneSessionBlocksOtherScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	slow.grace = grokExitGrace
+	cwd := t.TempDir()
 	sessions.mu.Lock()
-	sessions.items = map[key]*session{{"chat-a", "grok"}: {rpc: slow, cwd: t.TempDir()}}
+	sessions.items = map[key]*session{{"chat-a", "grok", cwd}: {rpc: slow, cwd: cwd}}
 	sessions.mu.Unlock()
 
 	reset := make(chan struct{})

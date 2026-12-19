@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
@@ -24,11 +25,12 @@ const (
 	consoleQuestionExpired  = "expired"
 )
 
-// consoleQuestion is a question a task asked (ask_user), as the chat shows it.
+// consoleQuestion is a question a task asked (ask_user or a coder worker), as the chat shows it.
 type consoleQuestion struct {
 	ChoicesOnly bool                             `json:"choices_only,omitempty"`
 	ID          string                           `json:"id"`
 	Text        string                           `json:"text"`
+	Worker      *agent.WorkerMetadata            `json:"worker,omitempty"`
 	Options     []taskruntime.UserQuestionOption `json:"options,omitempty"`
 	Status      string                           `json:"status"`
 	Answer      string                           `json:"answer,omitempty"`
@@ -43,6 +45,7 @@ func cloneConsoleQuestions(in []consoleQuestion) []consoleQuestion {
 	out := make([]consoleQuestion, len(in))
 	for i, q := range in {
 		out[i] = q
+		out[i].Worker = mergeConsoleWorker(nil, q.Worker)
 		out[i].Options = append([]taskruntime.UserQuestionOption(nil), q.Options...)
 		if q.Option != nil {
 			option := *q.Option
@@ -94,6 +97,7 @@ func (q *consoleTaskQuestions) show(_ context.Context, question taskruntime.User
 		ChoicesOnly: question.ChoicesOnly,
 		ID:          question.ID,
 		Text:        question.Text,
+		Worker:      mergeConsoleWorker(nil, question.Worker),
 		Options:     append([]taskruntime.UserQuestionOption(nil), question.Options...),
 		Status:      consoleQuestionOpen,
 	})

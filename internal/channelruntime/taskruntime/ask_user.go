@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/tools"
 )
@@ -39,10 +40,14 @@ type UserQuestionOption struct {
 
 // UserQuestion is a question ask_user puts to the person. ID is short and URL-safe, for button data.
 type UserQuestion struct {
-	ChoicesOnly bool                 `json:"choices_only,omitempty"`
-	ID          string               `json:"id"`
-	Text        string               `json:"text"`
-	Options     []UserQuestionOption `json:"options,omitempty"`
+	ChoicesOnly bool                  `json:"choices_only,omitempty"`
+	ID          string                `json:"id"`
+	Text        string                `json:"text"`
+	Worker      *agent.WorkerMetadata `json:"worker,omitempty"`
+	Options     []UserQuestionOption  `json:"options,omitempty"`
+	// AllowConcurrent permits this question to be open alongside other questions in the same run
+	// (used by concurrent coder workers so each worker's approval/question is answered independently).
+	AllowConcurrent bool `json:"-"`
 }
 
 // AskUserFunc puts q to the person a task came from and waits for the answer until ctx ends.
@@ -90,7 +95,15 @@ func LeaseUserQuestions(lease *runtimecontrol.RunLease, logger *slog.Logger, sho
 			labels = append(labels, option.Label)
 		}
 		// Open before showing, so an answer that comes at once is not lost.
-		open, err := lease.OpenQuestionText(q.ID, q.Text, labels, q.ChoicesOnly)
+		var (
+			open *runtimecontrol.OpenQuestion
+			err  error
+		)
+		if q.AllowConcurrent || q.Worker != nil {
+			open, err = lease.OpenConcurrentQuestionText(q.ID, q.Text, labels, q.ChoicesOnly)
+		} else {
+			open, err = lease.OpenQuestionText(q.ID, q.Text, labels, q.ChoicesOnly)
+		}
 		if err != nil {
 			return runtimecontrol.Answer{}, err
 		}

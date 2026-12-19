@@ -65,5 +65,6 @@ func engineToolsConfigFromReader(reader agentsettings.Reader, fallback *agent.En
 	config.CoderEnv = shellenv.CoderEnvFromConfig(reader)
 	config.WorkerNameSet = agent.NormalizeWorkerNameSet(reader.GetString("tools.agent_name_set"))
 	config.WorkerRoles = rolesets.WorkerRoles(reader)
+	config.AgentMaxConcurrency = agent.NormalizeAgentMaxConcurrency(reader.GetInt("tools.agent_max_concurrency"))
 	return config
 }

@@ -729,28 +729,47 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 				}))
 			}
 
+			workerLimit := taskAgentMaxConcurrency(ctx, e.engineToolsConfig.AgentMaxConcurrency)
+			allowConcurrentWorkers := SubtaskDepthFromContext(ctx) == 0 && workerLimit > 1
+			isWorker := make([]bool, len(items))
+			workerSessionKey := make([]string, len(items))
+
 			parallelBatch := approvalIndex == -1 && st.pendingTool == nil
 			runnableCount := 0
-			if parallelBatch {
-				for i := range items {
-					if items[i].skip {
-						continue
+			for i := range items {
+				if items[i].skip {
+					continue
+				}
+				tool, ok := e.registry.Get(items[i].tc.Name)
+				if ok {
+					if wt, isWT := tool.(agentWorkerTool); isWT && wt.agentWorkerTool() {
+						isWorker[i] = true
+						if skTool, hasSK := tool.(coderSessionKeyTool); hasSK {
+							workerSessionKey[i] = skTool.sessionKey(ctx, items[i].tc.Params)
+						}
 					}
-					if items[i].terminates {
-						parallelBatch = false
-						break
-					}
-					runnableCount++
-					tool, ok := e.registry.Get(items[i].tc.Name)
-					capability, safe := tool.(tools.ParallelSafe)
-					if !ok || !safe || !capability.ParallelSafe() {
-						parallelBatch = false
-						break
-					}
-					if stopper, ok := tool.(interface{ StopAfterSuccess() bool }); ok && stopper.StopAfterSuccess() {
-						parallelBatch = false
-						break
-					}
+				}
+				if !parallelBatch {
+					continue
+				}
+				if items[i].terminates {
+					parallelBatch = false
+					continue
+				}
+				runnableCount++
+				if !ok {
+					parallelBatch = false
+					continue
+				}
+				capability, safe := tool.(tools.ParallelSafe)
+				parallelOK := (safe && capability.ParallelSafe()) || (isWorker[i] && allowConcurrentWorkers)
+				if !parallelOK {
+					parallelBatch = false
+					continue
+				}
+				if stopper, ok := tool.(interface{ StopAfterSuccess() bool }); ok && stopper.StopAfterSuccess() {
+					parallelBatch = false
+					continue
 				}
 			}
 			parallelBatch = parallelBatch && runnableCount > 1
@@ -767,6 +786,15 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 					e.onToolCallStart(st.agentCtx, items[i].tc)
 				}
 				go func(item toolExecItem) {
+					defer func() {
+						if r := recover(); r != nil {
+							item.err = fmt.Errorf("tool %q panicked: %v", item.tc.Name, r)
+							item.observation = fmt.Sprintf("error: %s", item.err.Error())
+							item.executed = true
+							item.duration = time.Since(item.stepStart)
+							completed <- item
+						}
+					}()
 					itemCtx := workerCtx
 					if item.approved {
 						itemCtx = tools.WithUserApproval(itemCtx)
@@ -790,40 +818,124 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 
 			if parallelBatch {
 				pending := 0
+				runningWorkers := 0
+				busySessions := make(map[string]bool)
+				queuedWorkers := make([]int, 0, len(items))
+				dispatchWorkers := func() {
+					for execCtx.Err() == nil && runningWorkers < workerLimit {
+						chosen := -1
+						for qPos, idx := range queuedWorkers {
+							sk := workerSessionKey[idx]
+							if sk == "" || !busySessions[sk] {
+								chosen = qPos
+								break
+							}
+						}
+						if chosen < 0 {
+							break
+						}
+						idx := queuedWorkers[chosen]
+						queuedWorkers = append(queuedWorkers[:chosen], queuedWorkers[chosen+1:]...)
+						runningWorkers++
+						if sk := workerSessionKey[idx]; sk != "" {
+							busySessions[sk] = true
+						}
+						startItem(idx)
+						pending++
+					}
+				}
+				releaseWorker := func(idx int) {
+					if !isWorker[idx] {
+						return
+					}
+					runningWorkers--
+					if sk := workerSessionKey[idx]; sk != "" {
+						delete(busySessions, sk)
+					}
+				}
+				drainRunningWorkers := func() {
+					execCancel()
+					for runningWorkers > 0 {
+						item := <-completed
+						pending--
+						releaseWorker(item.index)
+					}
+				}
+
 				for i := range items {
 					if items[i].skip {
 						items[i].duration = time.Since(items[i].stepStart)
 						if err := completeItem(&items[i]); err != nil {
+							drainRunningWorkers()
 							return nil, st.agentCtx, err
 						}
 					} else if execCtx.Err() != nil {
 						if err := cancelItem(&items[i]); err != nil {
+							drainRunningWorkers()
 							return nil, st.agentCtx, err
 						}
+					} else if isWorker[i] {
+						queuedWorkers = append(queuedWorkers, i)
 					} else {
 						startItem(i)
 						pending++
 					}
 				}
+				dispatchWorkers()
+
 				for pending > 0 {
 					select {
 					case item := <-completed:
-						if err := acceptItem(item); err != nil {
+						pending--
+						releaseWorker(item.index)
+						if isWorker[item.index] && execCtx.Err() != nil && isWorkerCanceledResult(item.observation, item.err) {
+							if err := cancelItem(&items[item.index]); err != nil {
+								drainRunningWorkers()
+								return nil, st.agentCtx, err
+							}
+						} else if err := acceptItem(item); err != nil {
+							drainRunningWorkers()
 							return nil, st.agentCtx, err
 						}
-						pending--
+						if execCtx.Err() == nil {
+							dispatchWorkers()
+						}
 					case <-execCtx.Done():
-						// Keep all results already returned at the deadline.
+						execCancel()
+						// Keep all results already returned at the deadline (unless a worker
+						// already unwound due to cancellation).
 					drain:
 						for pending > 0 {
 							select {
 							case item := <-completed:
+								pending--
+								releaseWorker(item.index)
+								if isWorker[item.index] && isWorkerCanceledResult(item.observation, item.err) {
+									if err := cancelItem(&items[item.index]); err != nil {
+										drainRunningWorkers()
+										return nil, st.agentCtx, err
+									}
+									continue
+								}
 								if err := acceptItem(item); err != nil {
+									drainRunningWorkers()
 									return nil, st.agentCtx, err
 								}
-								pending--
 							default:
 								break drain
+							}
+						}
+						// Wait for every started spawn/coder worker to finish unwinding so no
+						// goroutine, sub-agent run, coder CLI process or slot outlives the task.
+						for runningWorkers > 0 {
+							item := <-completed
+							pending--
+							releaseWorker(item.index)
+							if !isWorker[item.index] && !items[item.index].processed {
+								if err := acceptItem(item); err != nil {
+									drainRunningWorkers()
+									return nil, st.agentCtx, err
+								}
 							}
 						}
 						for i := range items {
@@ -864,6 +976,22 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 						if items[i].toolNameKey == codeModeToolName {
 							if err := acceptItem(<-completed); err != nil {
 								return nil, st.agentCtx, err
+							}
+							break
+						}
+						// Drain a running spawn/coder worker before returning so no goroutine,
+						// sub-agent run, coder CLI process or slot outlives the task.
+						if isWorker[i] {
+							execCancel()
+							item := <-completed
+							if !isWorkerCanceledResult(item.observation, item.err) {
+								if err := acceptItem(item); err != nil {
+									return nil, st.agentCtx, err
+								}
+							} else {
+								if err := cancelItem(&items[i]); err != nil {
+									return nil, st.agentCtx, err
+								}
 							}
 							break
 						}
@@ -1121,6 +1249,7 @@ func (e *Engine) requestToolApproval(ctx context.Context, st *engineLoopState, s
 		WorkerSeed:              workerSeed,
 		WorkerNameSet:           workerNameSet,
 		WorkerRoleSet:           workerRolesFromContext(ctx).clone(),
+		AgentMaxConcurrency:     taskAgentMaxConcurrency(ctx, e.engineToolsConfig.AgentMaxConcurrency),
 		SessionID:               st.sessionID,
 		RunID:                   st.runID,
 		Model:                   st.model,
@@ -1616,4 +1745,43 @@ func (e *Engine) runStopHooks(ctx context.Context, st *engineLoopState, fp *Fina
 		}
 	}
 	return strings.Join(reasons, "\n\n")
+}
+
+// agentWorkerTool marks spawn and coder tools so the engine's batch scheduler runs them
+// concurrently under the per-task worker limit without marking them tools.ParallelSafe
+// (which would alter codemode's parallel rules and nested depth-1 sub-agents).
+type agentWorkerTool interface {
+	agentWorkerTool() bool
+}
+
+// coderSessionKeyTool identifies the (coder backend, working directory) session a coder call
+// targets so calls sharing a session serialize in call order.
+type coderSessionKeyTool interface {
+	sessionKey(ctx context.Context, params map[string]any) string
+}
+
+// isWorkerCanceledResult reports whether a spawn/coder tool result failed due to context
+// cancellation or deadline expiry.
+func isWorkerCanceledResult(observation string, err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(observation)
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	var res SubtaskResult
+	if json.Unmarshal([]byte(trimmed), &res) != nil {
+		return false
+	}
+	if strings.TrimSpace(res.Status) != SubtaskStatusFailed {
+		return false
+	}
+	lowerErr := strings.ToLower(strings.TrimSpace(res.Error))
+	return strings.Contains(lowerErr, "context canceled") ||
+		strings.Contains(lowerErr, "context deadline exceeded") ||
+		strings.Contains(lowerErr, "stopped by user")
 }

@@ -2,6 +2,7 @@ package configsettings
 
 import (
 	"bytes"
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -65,6 +66,48 @@ func TestAgentNameSetFieldMatchesTheRuntimeSets(t *testing.T) {
 		}
 	}
 	t.Fatal("tools.agent_name_set is not registered")
+}
+
+func TestAgentMaxConcurrencyFieldRegisteredAndValidated(t *testing.T) {
+	var found *Field
+	for _, field := range AgentFields() {
+		if field.Path == "tools.agent_max_concurrency" {
+			f := field
+			found = &f
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("tools.agent_max_concurrency is not registered in AgentFields()")
+	}
+	if found.Kind != KindInt || found.ApplyMode != ApplyNextGeneration || found.Min == nil || *found.Min != 1 {
+		t.Fatalf("field = %+v, want int, next_generation, min 1", *found)
+	}
+	view, err := View(nil, AgentFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := view.Values["tools.agent_max_concurrency"]; got != configdefaults.DefaultAgentMaxConcurrency {
+		t.Fatalf("default = %#v, want %d", got, configdefaults.DefaultAgentMaxConcurrency)
+	}
+	for _, valid := range []string{"1", "2", "8"} {
+		out, err := Apply(nil, Update{Changes: map[string]json.RawMessage{"tools.agent_max_concurrency": json.RawMessage(valid)}}, AgentFields())
+		if err != nil {
+			t.Fatalf("Apply(%s) error = %v", valid, err)
+		}
+		v, err := View(out, AgentFields())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.FieldStates["tools.agent_max_concurrency"].Explicit {
+			t.Fatalf("Apply(%s) state = %+v, want explicit", valid, v.FieldStates["tools.agent_max_concurrency"])
+		}
+	}
+	for _, invalid := range []string{"0", "-1", `"four"`} {
+		if _, err := Apply(nil, Update{Changes: map[string]json.RawMessage{"tools.agent_max_concurrency": json.RawMessage(invalid)}}, AgentFields()); err == nil {
+			t.Fatalf("Apply(%s) error = nil, want rejection", invalid)
+		}
+	}
 }
 
 func TestLegacyTasksRotateMaxBytesConfigLoadsCleanlyAndIsRemovedFromFields(t *testing.T) {

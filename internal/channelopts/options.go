@@ -46,11 +46,12 @@ func agentLimitsFromReader(r ConfigReader) agent.Limits {
 
 func engineToolsConfigFromReader(r ConfigReader) agent.EngineToolsConfig {
 	return agent.EngineToolsConfig{
-		SpawnEnabled:  r.GetBool("tools.spawn.enabled"),
-		CoderEnabled:  r.GetBool("tools.coder.enabled"),
-		CoderEnv:      shellenv.CoderEnvFromConfig(r),
-		WorkerNameSet: agent.NormalizeWorkerNameSet(r.GetString("tools.agent_name_set")),
-		WorkerRoles:   rolesets.WorkerRoles(r),
+		SpawnEnabled:        r.GetBool("tools.spawn.enabled"),
+		CoderEnabled:        r.GetBool("tools.coder.enabled"),
+		CoderEnv:            shellenv.CoderEnvFromConfig(r),
+		WorkerNameSet:       agent.NormalizeWorkerNameSet(r.GetString("tools.agent_name_set")),
+		WorkerRoles:         rolesets.WorkerRoles(r),
+		AgentMaxConcurrency: agent.NormalizeAgentMaxConcurrency(r.GetInt("tools.agent_max_concurrency")),
 	}
 }
 

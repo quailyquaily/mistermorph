@@ -50,6 +50,17 @@ func (l *RunLease) OpenQuestion(id string, options []string, choicesOnly bool) (
 // OpenQuestionText is OpenQuestion for a question whose text is known: a reply to a typed answer
 // is written with it.
 func (l *RunLease) OpenQuestionText(id string, text string, options []string, choicesOnly bool) (*OpenQuestion, error) {
+	return l.openQuestionText(id, text, options, choicesOnly, false)
+}
+
+// OpenConcurrentQuestionText opens a question on the lease's run while allowing other questions
+// (from concurrent workers in the same task) to remain open at the same time. Each question is
+// answered independently by its own ID.
+func (l *RunLease) OpenConcurrentQuestionText(id string, text string, options []string, choicesOnly bool) (*OpenQuestion, error) {
+	return l.openQuestionText(id, text, options, choicesOnly, true)
+}
+
+func (l *RunLease) openQuestionText(id string, text string, options []string, choicesOnly bool, allowConcurrent bool) (*OpenQuestion, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, ErrQuestionMissingID
@@ -69,10 +80,15 @@ func (l *RunLease) OpenQuestionText(id string, text string, options []string, ch
 	if entry == nil || strings.TrimSpace(entry.TaskID) != l.taskID || entry.stopRequested {
 		return nil, ErrNoActiveRun
 	}
-	if entry.question != nil {
+	if !allowConcurrent && len(entry.questions) > 0 {
 		return nil, ErrQuestionAlreadyOpen
 	}
-	entry.question = question
+	for _, existing := range entry.questions {
+		if existing != nil && existing.id == id {
+			return nil, ErrQuestionAlreadyOpen
+		}
+	}
+	entry.questions = append(entry.questions, question)
 	return &OpenQuestion{control: c, entry: entry, question: question}, nil
 }
 
@@ -90,8 +106,11 @@ func (q *OpenQuestion) Wait(ctx context.Context) (Answer, error) {
 func (q *OpenQuestion) Close() {
 	q.control.mu.Lock()
 	defer q.control.mu.Unlock()
-	if q.entry.question == q.question {
-		q.entry.question = nil
+	for i, open := range q.entry.questions {
+		if open == q.question {
+			q.entry.questions = append(q.entry.questions[:i], q.entry.questions[i+1:]...)
+			return
+		}
 	}
 }
 
@@ -118,17 +137,22 @@ func (c *RunControl) Choose(runtime string, id string, option int) (string, bool
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, entry := range c.active {
-		if key.runtime != runtime || entry == nil || entry.question == nil || entry.question.id != id {
+		if key.runtime != runtime || entry == nil {
+			continue
+		}
+		idx := findOpenQuestionIndex(entry.questions, id)
+		if idx < 0 {
 			continue
 		}
 		if entry.stopRequested {
 			return "", false
 		}
-		if option < 0 || option >= len(entry.question.options) {
+		q := entry.questions[idx]
+		if option < 0 || option >= len(q.options) {
 			return "", false
 		}
-		label := entry.question.options[option]
-		answerLocked(entry, Answer{Text: label, Option: option})
+		label := q.options[option]
+		answerLocked(entry, idx, Answer{Text: label, Option: option})
 		return label, true
 	}
 	return "", false
@@ -146,18 +170,33 @@ func (c *RunControl) AnswerText(runtime string, id string, text string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, entry := range c.active {
-		if key.runtime == runtime && entry != nil && entry.question != nil && entry.question.id == id && !entry.question.choicesOnly && !entry.stopRequested {
-			answerLocked(entry, Answer{Text: text, Option: -1})
-			return true
+		if key.runtime != runtime || entry == nil || entry.stopRequested {
+			continue
 		}
+		idx := findOpenQuestionIndex(entry.questions, id)
+		if idx < 0 || entry.questions[idx].choicesOnly {
+			continue
+		}
+		answerLocked(entry, idx, Answer{Text: text, Option: -1})
+		return true
 	}
 	return false
 }
 
-// answerLocked gives answer to entry's open question and closes it. c.mu is held.
-func answerLocked(entry *activeRun, answer Answer) {
-	entry.question.answer <- answer
-	entry.question = nil
+func findOpenQuestionIndex(questions []*openQuestion, id string) int {
+	for i, q := range questions {
+		if q != nil && q.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// answerLocked gives answer to entry's open question at idx and closes it. c.mu is held.
+func answerLocked(entry *activeRun, idx int, answer Answer) {
+	q := entry.questions[idx]
+	entry.questions = append(entry.questions[:idx], entry.questions[idx+1:]...)
+	q.answer <- answer
 }
 
 // AwaitingAnswer reports whether the active run of runtime that runs taskID waits on the answer to
@@ -172,7 +211,7 @@ func (c *RunControl) AwaitingAnswer(runtime string, taskID string) bool {
 	defer c.mu.Unlock()
 	for key, entry := range c.active {
 		if key.runtime == runtime && entry != nil && strings.TrimSpace(entry.TaskID) == taskID {
-			return entry.question != nil && !entry.stopRequested
+			return len(entry.questions) > 0 && !entry.stopRequested
 		}
 	}
 	return false

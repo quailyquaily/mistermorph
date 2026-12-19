@@ -240,7 +240,23 @@ function taskInsights(task) {
   return normalizeInsights(task?.result?.insights);
 }
 
-// The questions the agent asked while working (ask_user), in order; null when there are none.
+// The questions the agent asked while working (ask_user or a coder worker), in order; null when there are none.
+function normalizeQuestionWorker(raw) {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const id = String(raw.id || "").trim();
+  const name = String(raw.name || "").trim();
+  if (!id && !name) {
+    return null;
+  }
+  return {
+    id,
+    name,
+    ...readWorkerIndices(raw),
+  };
+}
+
 function normalizeQuestions(raw) {
   const questions = (Array.isArray(raw) ? raw : [])
     .map((question) => {
@@ -256,7 +272,8 @@ function normalizeQuestions(raw) {
         }))
         .filter((option) => option.label);
       const status = ["open", "answered", "expired"].includes(question?.status) ? question.status : "expired";
-      return {
+      const worker = normalizeQuestionWorker(question?.worker);
+      const out = {
         id,
         text,
         options,
@@ -265,6 +282,10 @@ function normalizeQuestions(raw) {
         answer: String(question?.answer || "").trim(),
         option: Number.isInteger(question?.option) ? question.option : null,
       };
+      if (worker) {
+        out.worker = worker;
+      }
+      return out;
     })
     .filter(Boolean);
   return questions.length > 0 ? questions : null;

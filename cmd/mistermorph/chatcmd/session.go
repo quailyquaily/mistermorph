@@ -517,12 +517,13 @@ func buildChatSession(cmd *cobra.Command, deps Dependencies) (*chatSession, erro
 		},
 	}
 	engineToolsConfig := agent.EngineToolsConfig{
-		SpawnEnabled:  viper.GetBool("tools.spawn.enabled"),
-		CoderEnabled:  viper.GetBool("tools.coder.enabled"),
-		PathRoots:     pathroots.New("", fileCacheDir, fileStateDir),
-		CoderEnv:      shellenv.CoderEnvFromConfig(viper.GetViper()),
-		WorkerNameSet: agent.NormalizeWorkerNameSet(viper.GetString("tools.agent_name_set")),
-		WorkerRoles:   rolesets.WorkerRoles(viper.GetViper()),
+		SpawnEnabled:        viper.GetBool("tools.spawn.enabled"),
+		CoderEnabled:        viper.GetBool("tools.coder.enabled"),
+		PathRoots:           pathroots.New("", fileCacheDir, fileStateDir),
+		CoderEnv:            shellenv.CoderEnvFromConfig(viper.GetViper()),
+		WorkerNameSet:       agent.NormalizeWorkerNameSet(viper.GetString("tools.agent_name_set")),
+		WorkerRoles:         rolesets.WorkerRoles(viper.GetViper()),
+		AgentMaxConcurrency: agent.NormalizeAgentMaxConcurrency(viper.GetInt("tools.agent_max_concurrency")),
 	}
 	taskRuntime, err := taskruntime.NewRunPreparer(common, taskruntime.BootstrapOptions{
 		AgentConfig: agent.Config{
