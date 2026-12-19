@@ -625,10 +625,11 @@ Hooks of an event run one after another. A hook has 60 seconds (30 on `UserPromp
 its `timeout` says otherwise; one that runs out is stopped and ignored. A hook with `"async": true`
 is started and not waited for.
 
-Tools are named for hooks as plugins know them: `bash` is `Bash`, `read_file` is `Read`,
-`write_file` is `Write`, `url_fetch` is `WebFetch`, `web_search` is `WebSearch`, `spawn` is
-`Task`. A matcher may use either name. `tool_input` is the tool's own parameters, with
-`file_path` added where the tool has `path`.
+Tools are named for hooks as plugins know them: `bash` is `Bash`, `powershell` is `PowerShell`,
+`read_file` is `Read`, `write_file` is `Write`, `url_fetch` is `WebFetch`, `web_search` is
+`WebSearch`, `spawn` is `Task`. A matcher may use either name. `tool_input` is the tool's own
+parameters, with `file_path` added where the tool has `path`, and `command` added from `cmd` for
+`bash` and `powershell` when `command` is absent.
 
 ## What the model is told
 
