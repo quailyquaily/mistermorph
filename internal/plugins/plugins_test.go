@@ -886,7 +886,7 @@ func TestAchievementsBadges(t *testing.T) {
 			script := func(mode string) string {
 				t.Helper()
 				cmd := exec.Command("bash", filepath.Join(p.Root, "hooks", "achievements.sh"), mode)
-				cmd.Env = append(os.Environ(), "MORPH_PLUGIN_DATA="+p.DataDir, "MISTERMORPH_SESSION_ID=now")
+				cmd.Env = append(os.Environ(), "MORPH_PLUGIN_DATA="+p.DataDir, "MISTERMORPH_SESSION_ID=now", EnvRunSource+"="+RunSourceChat)
 				out, err := cmd.Output()
 				if err != nil {
 					t.Fatalf("%s: %v", mode, err)
