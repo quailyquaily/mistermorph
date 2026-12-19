@@ -43,3 +43,7 @@ notes:
 - [P2] web/console-nsh/lib/logout.ts:39: in password-disabled mode, another tab can start auto-login between removal of auth data and the manual-logout marker; manual logout should not be undone by that event ordering.
 - [P2] web/console-nsh/lib/router.ts:340: a delayed failure for an old session can clear a newer session synchronized from another tab; a request failure should only invalidate the session it used.
 - Configured Go tests, race tests, nsh check and targeted session tests passed. The full Console suite has 17 failing files under nsh 0.9.0, with the same 32 failing cases reproduced on base. Browser multi-tab and native-device behavior were not manually checked.
+
+## factory · 2026-12-19 16:11
+
+Shipped: merge fc7b72fcec48a924d539805ade438a94cda49fbc, tag v0.3.201. No linked issues or PRs; branch retained. Configured Go tests and nsh check passed. Console suite: 17 files / 32 failures with nsh 0.9.0, all 32 reproduced on base; changed Console tests passed.

@@ -39,3 +39,7 @@ head: eb71b33ac2ab213423aa8f337fa537e0ee53e6d1
 verdict: pass
 notes:
 - Configured tests pass with MISTERMORPH_RUN_SOURCE unset. With it set to cron, TestAchievementsCanvas and TestAchievementsBadges fail on both the branch and base; this is a pre-existing environment-dependent failure.
+
+## factory · 2026-12-19 16:11
+
+Shipped: merge 7d6224d946690bd64755c4580265ac531a2d67e5, tag v0.3.201. No linked issues or PRs; branch retained. Configured Go tests and nsh check passed. Console suite: 17 files / 32 failures with nsh 0.9.0, all 32 reproduced on base; changed Console tests passed.

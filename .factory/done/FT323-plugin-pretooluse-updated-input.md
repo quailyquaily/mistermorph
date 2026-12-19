@@ -68,3 +68,7 @@ notes:
 - [P2] agent/codemode.go:123: Code Mode subcalls omit the plugin and actual rewritten input from the model-visible result.
 - [P2] agent/engine_loop.go:692: Console and history summaries can omit rewritten arguments such as Bash cwd.
 - Previous P1 verified fixed using a 320 KiB end-to-end regression. Configured Go checks and nsh check passed. Console suite with existing nsh 0.9.0 passed 232/250 files; failures reproduced on base, with an additional transient failure passing on retry. Required pinned nsh 0.8.0 was not tested in this review. UI not inspected by hand. No unpinned installs.
+
+## factory · 2026-12-19 16:11
+
+Shipped: merge d40aea6ff7b1a5acadebfae6d8ee233fb5c7540d, tag v0.3.201. No linked issues or PRs; branch retained. Configured Go tests and nsh check passed. Console suite: 17 files / 32 failures with nsh 0.9.0, all 32 reproduced on base; changed Console tests passed.
