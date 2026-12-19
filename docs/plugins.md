@@ -320,6 +320,14 @@ page is a file in the plugin, and the plugin's morph manifest claims it:
 
 - `entry` is an HTML file inside the plugin's folder, of at most 1 MB (`1024 KB`). `title` names it in the
   Console; without one the plugin's name does. (The `state.json` file it reads stays at most 256 KB.)
+- `start_expanded` (true or false, default false) asks the Console to open the page expanded, over the
+  conversation column, instead of beside the conversation. It applies when the page opens, not when
+  the person switches tabs or asks again for the page that is already there, and the button in the
+  tab bar restores the sidebar. When a page goes to another conversation (`open_session`), it is
+  not expanded there by this. In a narrow window (980 points or less) and on a phone it changes
+  nothing: the page always has a full-width sheet there. The Linux desktop app does not follow it
+  either: the page is in a window of its own (`morph-webview`), so expanding would only enlarge its
+  status card. The composer is hidden while a page is expanded: keep this for immersive pages.
 - Host capabilities (such as `"voice"`) are declared at the manifest root under `"capabilities"`
   rather than inside `canvas` (legacy `canvas.capabilities` remains accepted as a fallback).
 - `actions` are what the page may ask for, 32 at most. Each has a `name` (lower-case letters,
@@ -462,8 +470,9 @@ the list shows the pages its loaded messages used until the list is first change
 
 On a wide window the sidebar's left edge is dragged to widen it, from 440 points up to the
 conversation's own width (kept across conversations), and the expand button in its tab bar
-stretches the canvas across the whole conversation column without reloading the web view. On a
-phone the canvas sheet takes the full width of the screen.
+stretches the canvas across the whole conversation column without reloading the web view. A plugin
+whose manifest says `"start_expanded": true` opens that way. On a phone the canvas sheet takes the
+full width of the screen.
 
 The page is served only while the plugin is switched on.
 
