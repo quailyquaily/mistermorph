@@ -34,3 +34,12 @@ Checking: Controlled-clock and concurrent tests for activity, expiry, revocation
 Built at 3056add0: persistent sliding expiry and authenticated renewal endpoint; stable bearer tokens, throttled user-activity signals, cross-tab expiry synchronization and tests. Passive polling and open WebSockets do not renew sessions. Existing live sessions remain compatible. Documentation describes native-input and long-lived connection limitations. No installs.
 
 Configured Go tests pass when MISTERMORPH_RUN_SOURCE is unset; inherited factory value causes two unrelated achievements tests to fail. nsh check passes; auth client tests and race tests pass. Full Console suite: 17 files fail under installed nsh 0.9.0; all 32 failing cases reproduce on base 25f53991 with the same toolchain. Example: chat-scroll-anchor.test.tsx reports a covered press. UI was not manually inspected; native Android and desktop suites were not run.
+
+## factory · review · 2026-12-19 13:30
+head: 3056add08
+verdict: pass
+notes:
+- [P2] web/console-nsh/lib/router.ts:646: a renewal response arriving just after the old expiry timer clears the token is discarded, causing logout despite successful server renewal; expiry handling should account for an in-flight renewal.
+- [P2] web/console-nsh/lib/logout.ts:39: in password-disabled mode, another tab can start auto-login between removal of auth data and the manual-logout marker; manual logout should not be undone by that event ordering.
+- [P2] web/console-nsh/lib/router.ts:340: a delayed failure for an old session can clear a newer session synchronized from another tab; a request failure should only invalidate the session it used.
+- Configured Go tests, race tests, nsh check and targeted session tests passed. The full Console suite has 17 failing files under nsh 0.9.0, with the same 32 failing cases reproduced on base. Browser multi-tab and native-device behavior were not manually checked.
