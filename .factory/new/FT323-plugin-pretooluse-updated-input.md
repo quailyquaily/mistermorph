@@ -42,3 +42,15 @@ Read Claude Code's hooks reference for `PreToolUse` and `updatedInput` first and
 Built ordered plugin input rewriting, schema validation, approval persistence, provenance in records and Console, documentation and acceptance tests. Fixed pre-existing achievement tests' dependence on the cron environment. No unpinned installs.
 
 Configured checks `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed on manager verification; `nsh check` passed with pinned 0.8.0. Console suite passed 249/250 files; `tests/chat-solo-mode.test.tsx` has two failures reported reproducible on base: `expected [] to equal ["false"]`. Earlier 0.9.0 run produced incompatible hit-test failures; pinned 0.8.0 resolved those. Additional node tests reported 3 pre-existing failures on base outside the required script. Changed UI was tested automatically but not inspected by hand.
+
+## factory · review · 2026-12-19 14:55
+head: 2a47661fb992180ad22095b91a69e86f16fd8fd8
+verdict: fix
+fix:
+- [P1] internal/plugins/hooks.go:392: a PreToolUse hook returning a valid rewrite larger than the 256 KiB output limit is truncated and treated as no hook output, so a large write_file call executes the original input instead of the plugin's safe replacement. An incomplete or unprocessable rewrite must never silently fall back to the original input.
+notes:
+- [P2] agent/engine_loop.go:511: pre-hooks for a batch run before any tool in the batch, changing the previous serial PreA → A → PostA → PreB sequence; B's hook can consequently inspect stale state.
+- [P2] agent/tool_hooks.go:326: an invalid intermediate rewrite can be overwritten by a later hook instead of being refused with the responsible plugin identified.
+- [P2] agent/codemode.go:123: Code Mode subcalls can execute rewritten input without telling the model which plugin changed it or what ran.
+- [P2] agent/engine_loop.go:692: Console summaries can omit a rewritten argument, for example a changed Bash cwd when cmd is unchanged.
+- Configured Go checks and nsh check passed. Console suite passed 249/250 files; two chat-solo-mode assertions reproduce on base. Changed UI was not inspected manually. No unpinned installs.
