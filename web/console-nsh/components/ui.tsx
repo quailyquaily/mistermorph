@@ -826,6 +826,8 @@ export interface TextFieldProps {
   hint?: string;
   /** An error below it, in place of the hint. */
   error?: string;
+  /** Marks the box as wrong, as `error` does, without a line below it: the caller says what is wrong itself. */
+  invalid?: boolean;
   masked?: boolean;
   multiline?: boolean;
   /** Visible lines of a multiline field. */
@@ -918,6 +920,8 @@ export function TextField(props: TextFieldProps) {
   const lines = () => Math.max(1, props.rows ?? (props.multiline ? 3 : 1));
   const size = () => FIELD_SIZES[props.size ?? "md"];
   const reveal = revealWhileKeyboardMoves();
+  // Drawn as wrong: by its own error line, or by the caller's word (`invalid`).
+  const marked = () => Boolean(props.error || props.invalid);
   return (
     <View class={`gap-1 ${props.class ?? ""}`} ref={reveal.ref}>
       <If when={props.label}>
@@ -926,8 +930,10 @@ export function TextField(props: TextFieldProps) {
       <View
         class={`flex-row gap-2 ${CONTROL_CORNERS} border bg-field ${props.multiline ? "items-start" : `items-center ${size().box}`} ${
           props.leadingIcon ? "pl-2.5" : ""
-        } ${props.error ? "border-danger" : "border-input"} ${props.disabled ? "bg-transparent opacity-50" : ""}`}
-        focusWithinStyle={props.error ? undefined : FIELD_FOCUS}
+        } ${marked() ? "border-danger" : "border-input"} ${props.disabled ? "bg-transparent opacity-50" : ""}`}
+        focusWithinStyle={marked() ? undefined : FIELD_FOCUS}
+        // For tests, which cannot read a border's colour: the box, named by whether it is marked.
+        testID={props.testID ? `${props.testID}-fieldbox${marked() ? "-invalid" : ""}` : undefined}
         style={{ transitionProperty: "colors, box-shadow", transitionDuration: 200, transitionTimingFunction: "ease-in-out" }}
         onLayout={props.onBoxLayout}
       >

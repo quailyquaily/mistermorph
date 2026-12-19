@@ -1,6 +1,6 @@
 // The desktop app's network proxy on the pages before the console is entered
-// (components/settings/NetworkProxySetting.tsx's NetworkProxyEntry): under the login card on the
-// edge opposite the language menu, and at the top right of the setup card on every step. It opens
+// (components/settings/NetworkProxySetting.tsx's NetworkProxyEntry): under the login card, centred
+// with the language menu after it, and at the top right of the setup card on every step. It opens
 // the dialog Settings opens (tests/network-proxy.test.tsx covers that dialog), asks the host and
 // never the console, and is there only where the host has the `networkProxy` feature.
 import type { App } from "nsh/test";

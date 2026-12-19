@@ -267,6 +267,16 @@ part reports it (`morph.keyboard.state`, `morph.keyboard.changed`) from Android'
 an APK without the native part, or a state Android cannot tell, leaves them off. See
 [Keyboard shortcuts](console/keyboard-shortcuts.md#where-shortcuts-are-on).
 
+A login that fails says so where its cause is. A connection that failed (the server's name does not
+resolve, nothing answers, the connection is not trusted) or a server that answers with an error is
+told under the server's address, in a short title and one line of what to do, with the raw error
+folded away under "Show details"; only a missing or rejected password marks the password field. The
+Console goes by the error's type, never by its words: no answer at all or an answer's status, and
+for a failed connection what the native part found when it tried the address once itself
+(`morph.net.diagnose`: `dns`, `timeout`, `refused` or `tls`, by the type of the exception). An APK
+without the native part, and iOS, say only that the server could not be reached. A typed password
+stays in its field through a failed connection.
+
 Not available in the Android app yet: attaching files other than images, other system notifications
 (TODO items' opt-in notifications) and changing profile images.
 
