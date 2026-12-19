@@ -1,3 +1,7 @@
+---
+branch: factory/FT323-plugin-pretooluse-updated-input
+round: 1
+---
 # Plugin hooks: let a PreToolUse hook rewrite a tool's input (`updatedInput`)
 
 ## lyric · 2026-12-19 12:20
@@ -20,3 +24,21 @@ Read Claude Code's hooks reference for `PreToolUse` and `updatedInput` first and
 - `docs/plugins.md`: the hooks table and the sentence listing fields without effect are updated, with what a rewrite can and cannot do, and a warning in the install section that a plugin's hooks can change what a tool runs.
 - If the Console shows the change, run its checks and tests as the repository's rules say.
 - The repository's configured tests pass.
+
+## factory · plan · 2026-12-19 14:42
+
+**Behaviour:** Ordered PreToolUse hooks may replace the complete input; each sees prior changes. A block, non-object rewrite, alias conflict or invalid parameters refuses the call, naming the responsible plugin. Empty objects are validated normally. Other events ignore rewrites.
+
+**Design:** The hook chain tracks canonical arguments and plugin provenance; the engine maps supported aliases, validates and applies the same guard, deny and approval checks to the actual input. Persist that input and provenance through approval and resume without rerunning the hook. Records, Console, model result and post hooks reflect what ran.
+
+**Scope:** Existing chat, cron and poke hook paths, execution and approval reporting, Console and documentation; no tool switching or permission bypass.
+
+**Decisions:** Use Claude's nested hookSpecificOutput.updatedInput shape; run hooks sequentially as requested, unlike Claude's parallel handlers. Reject conflicting aliases rather than guess.
+
+**Checking:** Test rewrites, aliases, malformed input, ordering, block precedence, guards, approval/resume, model note and post hooks. Run configured Go checks and Console checks and suite; inspect changed UI when feasible.
+
+## factory · 2026-12-19 14:42
+
+Built ordered plugin input rewriting, schema validation, approval persistence, provenance in records and Console, documentation and acceptance tests. Fixed pre-existing achievement tests' dependence on the cron environment. No unpinned installs.
+
+Configured checks `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed on manager verification; `nsh check` passed with pinned 0.8.0. Console suite passed 249/250 files; `tests/chat-solo-mode.test.tsx` has two failures reported reproducible on base: `expected [] to equal ["false"]`. Earlier 0.9.0 run produced incompatible hit-test failures; pinned 0.8.0 resolved those. Additional node tests reported 3 pre-existing failures on base outside the required script. Changed UI was tested automatically but not inspected by hand.
