@@ -186,7 +186,7 @@ Shell のデフォルト値はプラットフォームごとに分かれます�
 - `console.static_dir`
 - `console.password`
 - `console.password_hash`
-- `console.session_ttl`
+- `console.session_ttl`（既定 `168h` / 7 日間）：Console セッションの非アクティブ期限ウィンドウ。明示的なユーザー操作で自動延長され、バックグラウンドのポーリングや常時接続だけでは延長されません。
 - `console.managed_runtimes`
 - `console.endpoints[].name`
 - `console.endpoints[].url`

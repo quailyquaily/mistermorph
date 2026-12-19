@@ -199,7 +199,7 @@ Shell 默认值按平台区分：
 | `console.static_dir` | Console 静态站点目录（生产构建产物）。 |
 | `console.password` | Console 明文密码（生产不推荐）。 |
 | `console.password_hash` | Console bcrypt 密码哈希。 |
-| `console.session_ttl` | Console 会话 token 有效期。 |
+| `console.session_ttl` | Console 会话不活跃过期窗口（默认 `168h`，7 天）；正常交互使用会自动续期，被动轮询与长连接本身不会续期。 |
 | `console.managed_runtimes` | 由 console 进程托管的通道 runtime 列表（如 telegram/slack/lark）。 |
 | `console.endpoints[].name` | 外部 runtime endpoint 显示名称。 |
 | `console.endpoints[].url` | 外部 runtime endpoint 地址。 |

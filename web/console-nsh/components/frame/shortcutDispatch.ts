@@ -16,7 +16,7 @@
 // the field's and the system's, as if the Console had no shortcuts. The effect follows the policy,
 // so the keys come and go with the layout and the keyboard.
 import { cleanup, effect, keymap, untracked } from "nsh";
-import { authValid, endpointState } from "../../lib/core/context.js";
+import { authValid, endpointState, noteUserActivity } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { navigate, route } from "../../lib/router";
 import {
@@ -93,7 +93,16 @@ function bindShortcuts(inField: boolean) {
     if (!provider || !provider.available()) continue;
     const run = provider.run;
     try {
-      cleanup(keymap.bind(binding.keys, () => untracked(run), inField ? { when: "always" } : undefined));
+      cleanup(
+        keymap.bind(
+          binding.keys,
+          () => {
+            noteUserActivity();
+            return untracked(run);
+          },
+          inField ? { when: "always" } : undefined,
+        ),
+      );
     } catch (error) {
       // nsh refuses keys the platform keeps; Settings never saves them, but say so if one gets here.
       console.warn(`keyboard shortcuts: cannot bind ${binding.keys} (${binding.id}):`, (error as Error)?.message || error);

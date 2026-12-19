@@ -166,6 +166,10 @@ function defaults(options: ConsoleOptions): Record<string, ApiHandler> {
       request.headers.authorization || request.headers.Authorization
         ? { body: { account: "console", expires_at: expires } }
         : { status: 401, body: { error: "unauthorized" } },
+    "POST /auth/renew": (request) =>
+      request.headers.authorization || request.headers.Authorization
+        ? { body: { ok: true, authenticated: true, expires_at: new Date(Date.now() + DAY).toISOString() } }
+        : { status: 401, body: { error: "unauthorized" } },
     "POST /auth/logout": { body: {} },
     "GET /setup/integrity": { body: { items: [] } },
     "GET /endpoints": { body: { items: options.endpoints ?? [localEndpoint()] } },

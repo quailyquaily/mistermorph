@@ -200,7 +200,7 @@ func newServeCmd(version ...string) *cobra.Command {
 	cmd.Flags().String("console-listen", "127.0.0.1:9080", "Console server listen address.")
 	cmd.Flags().String("console-base-path", "/", "Console base path.")
 	cmd.Flags().String("console-static-dir", "", "Mistermorph Console SPA static directory.")
-	cmd.Flags().Duration("console-session-ttl", 7*24*time.Hour, "Session TTL for console bearer token.")
+	cmd.Flags().Duration("console-session-ttl", 7*24*time.Hour, "Inactivity window for console bearer token sessions (renewed on active use).")
 	// Kept so existing launch commands still start: without a password the console needs no login.
 	cmd.Flags().Bool("allow-empty-password", false, "")
 	_ = cmd.Flags().MarkDeprecated("allow-empty-password", "an empty console password now means no login is required")
@@ -629,6 +629,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc(apiPrefix+"/auth/login", s.handleLogin)
 	mux.HandleFunc(apiPrefix+"/auth/logout", s.withAuth(s.handleLogout))
 	mux.HandleFunc(apiPrefix+"/auth/me", s.withAuth(s.handleAuthMe))
+	mux.HandleFunc(apiPrefix+"/auth/renew", s.handleAuthRenew)
 	registerConsoleOwnedSettings(mux, apiPrefix, s.withAuth)
 	mux.HandleFunc(apiPrefix+"/settings/wecom", s.withAuth(s.handleWeCom))
 	mux.HandleFunc(apiPrefix+"/secrets/info", s.withAuth(s.handleSecretsInfo))
@@ -861,7 +862,13 @@ func (s *server) reloadRuntimeConfig() error {
 
 func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Del("X-Console-Token-Expires-At")
 		if s != nil && s.cfg.authDisabled() {
+			if token, ok := bearerToken(r); ok {
+				if expiresAt, valid := s.sessions.Validate(token); valid {
+					r.Header.Set("X-Console-Token-Expires-At", expiresAt.Format(time.RFC3339))
+				}
+			}
 			next(w, r)
 			return
 		}
@@ -994,6 +1001,63 @@ func (s *server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		"expires_at":    expires,
 		"user_name":     userName,
 		"display_name":  consoleuser.DisplayName(userName),
+	})
+}
+
+func (s *server) handleAuthRenew(w http.ResponseWriter, r *http.Request) {
+	if s != nil && s.cfg.authDisabled() {
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if strings.TrimSpace(r.Header.Get("Authorization")) == "" {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":            true,
+				"authenticated": true,
+				"expires_at":    "",
+			})
+			return
+		}
+		token, ok := bearerToken(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		expiresAt, _, ok := s.sessions.Renew(token, s.cfg.sessionTTL)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":            true,
+			"authenticated": true,
+			"expires_at":    expiresAt.Format(time.RFC3339),
+		})
+		return
+	}
+
+	token, ok := bearerToken(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if r.Method != http.MethodPost {
+		if _, valid := s.sessions.Validate(token); !valid {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	expiresAt, _, ok := s.sessions.Renew(token, s.cfg.sessionTTL)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"authenticated": true,
+		"expires_at":    expiresAt.Format(time.RFC3339),
 	})
 }
 

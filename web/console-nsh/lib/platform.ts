@@ -111,6 +111,9 @@ export async function boot(overrides: Partial<Boot> = {}) {
       if (key === mobileHost.SERVER_KEY) touchServer();
       for (const listener of kvListeners) listener(key);
     });
+    hostChannel.on("morph.activity", () => {
+      for (const listener of activityListeners) listener();
+    });
   }
 }
 
@@ -235,6 +238,15 @@ export function onKvChange(listener: (key: string) => void) {
   kvListeners.add(listener);
   return () => {
     kvListeners.delete(listener);
+  };
+}
+
+const activityListeners = new Set<() => void>();
+/** Hears explicit user input reported by the host (e.g. web keyboard/pointer/wheel events). */
+export function onUserActivity(listener: () => void) {
+  activityListeners.add(listener);
+  return () => {
+    activityListeners.delete(listener);
   };
 }
 

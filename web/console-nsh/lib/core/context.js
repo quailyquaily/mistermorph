@@ -4,8 +4,9 @@ import { authState, authValid, endpointState } from "../stores";
 import { CONSOLE_LOCAL_ENDPOINT_REF } from "./endpoints";
 import { loadResource, resourceKey } from "./resources";
 import { cacheClear } from "./resource-cache.js";
-import { basePath as hostBasePath, origin as hostOrigin } from "../platform";
+import { basePath as hostBasePath, isVisible, onUserActivity, origin as hostOrigin } from "../platform";
 import { ApiError, httpFailure, networkFailure } from "./request-error.js";
+import { createSessionActivityTracker } from "./session-activity.js";
 
 // Live bindings: configureApiBase() sets them from the host's boot data before the app mounts.
 // API_BASE is absolute, since the app's frame has no origin of its own to resolve a path against.
@@ -73,11 +74,43 @@ function handleUnauthorized(pathname, sentToken) {
   // says nothing about the session there is now.
   if (sentToken !== authState.token) return;
   authState.clear();
+  sessionActivity.markBaseline("");
   // The console no longer takes this session: what it answered before goes with it.
   cacheClear();
   if (pathname !== "/auth/me") {
     authExpiredHandler?.();
   }
+}
+
+const sessionActivity = createSessionActivityTracker({
+  getAuth: () => authState,
+  isVisible,
+  applyExpiry: (token, expiresAt) => authState.applyExpiry(token, expiresAt),
+  renew: () => apiFetch("/auth/renew", { method: "POST", body: {} }),
+});
+
+let sessionActivityStarted = false;
+
+function startSessionActivity() {
+  if (sessionActivityStarted) return;
+  sessionActivityStarted = true;
+  onUserActivity(() => sessionActivity.noteActivity());
+}
+
+function noteUserActivity() {
+  return sessionActivity.noteActivity();
+}
+
+function markSessionBaseline(token) {
+  sessionActivity.markBaseline(token);
+}
+
+function beginSessionLogout() {
+  sessionActivity.beginLogout();
+}
+
+function endSessionLogout() {
+  sessionActivity.endLogout();
 }
 
 async function apiFetch(pathname, options = {}) {
@@ -188,6 +221,7 @@ async function ensureConsoleSession({ manual = false } = {}) {
   authState.expiresAt = typeof body.expires_at === "string" ? body.expires_at : "";
   authState.account = typeof body.account === "string" ? body.account : "console";
   authState.save();
+  sessionActivity.markBaseline(authState.token);
   return Boolean(authState.token);
 }
 
@@ -516,6 +550,11 @@ export {
   apiFetchBlob,
   apiURL,
   onAuthExpired,
+  startSessionActivity,
+  noteUserActivity,
+  markSessionBaseline,
+  beginSessionLogout,
+  endSessionLogout,
   ensureConsoleSession,
   loadEndpoints,
   ensureEndpointsLoaded,

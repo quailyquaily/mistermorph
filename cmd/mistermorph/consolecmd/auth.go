@@ -65,8 +65,14 @@ type tokenSession struct {
 	ExpiresAt time.Time
 }
 
-// sessionPruneInterval is how often Validate deletes expired sessions from agent.db.
-const sessionPruneInterval = time.Minute
+const (
+	defaultSessionTTL = 7 * 24 * time.Hour
+	// sessionPruneInterval is how often Validate deletes expired sessions from agent.db.
+	sessionPruneInterval = time.Minute
+	// sessionRenewMaxStep caps the minimum extension required before Renew persists an update,
+	// avoiding excessive SQLite writes during rapid interaction while keeping active sessions fresh.
+	sessionRenewMaxStep = 10 * time.Minute
+)
 
 // sessionStore holds Console login sessions: in agent.db (console_sessions) when it has a state
 // folder, so a restart keeps people logged in, or in memory (stream tickets). Only a token's
@@ -76,6 +82,7 @@ type sessionStore struct {
 	db        *agentdb.DB
 	sessions  map[string]tokenSession
 	lastPrune time.Time
+	now       func() time.Time
 }
 
 func init() {
@@ -127,7 +134,10 @@ func importConsoleSessions(ctx context.Context, tx *sql.Tx, env agentdb.ImportEn
 // newSessionStore keeps sessions in agent.db in stateDir, or in memory when stateDir is "" or the
 // database cannot open.
 func newSessionStore(stateDir string) *sessionStore {
-	store := &sessionStore{sessions: map[string]tokenSession{}}
+	store := &sessionStore{
+		sessions: map[string]tokenSession{},
+		now:      func() time.Time { return time.Now().UTC() },
+	}
 	if strings.TrimSpace(stateDir) == "" {
 		return store
 	}
@@ -138,6 +148,45 @@ func newSessionStore(stateDir string) *sessionStore {
 	}
 	store.db = db
 	return store
+}
+
+func (s *sessionStore) nowUTC() time.Time {
+	if s != nil && s.now != nil {
+		return s.now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func normalizeSessionTTL(ttl time.Duration) time.Duration {
+	if ttl <= 0 {
+		return defaultSessionTTL
+	}
+	return ttl
+}
+
+// sessionExpiresAt computes the persisted expiry timestamp (agent.db stores RFC 3339 seconds).
+func sessionExpiresAt(now time.Time, ttl time.Duration) time.Time {
+	ttl = normalizeSessionTTL(ttl)
+	expiresAt := now.UTC().Add(ttl).Truncate(time.Second)
+	if !expiresAt.After(now.UTC()) {
+		expiresAt = now.UTC().Truncate(time.Second).Add(time.Second)
+	}
+	return expiresAt
+}
+
+// sessionRenewMinStep is the minimum extension before Renew persists a new expiry.
+// Scaling with ttl/5 (bounded to [1s, 10m]) throttles DB writes on rapid activity while ensuring
+// active users always retain at least 80% of short TTLs and >99.8% of the default 7-day window.
+func sessionRenewMinStep(ttl time.Duration) time.Duration {
+	ttl = normalizeSessionTTL(ttl)
+	step := ttl / 5
+	if step > sessionRenewMaxStep {
+		step = sessionRenewMaxStep
+	}
+	if step < time.Second {
+		step = time.Second
+	}
+	return step
 }
 
 // Close releases the store's database handle.
@@ -152,9 +201,7 @@ func (s *sessionStore) Create(ttl time.Duration) (string, time.Time, error) {
 	if s == nil {
 		return "", time.Time{}, fmt.Errorf("nil session store")
 	}
-	if ttl <= 0 {
-		ttl = 7 * 24 * time.Hour
-	}
+	ttl = normalizeSessionTTL(ttl)
 
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -162,12 +209,11 @@ func (s *sessionStore) Create(ttl time.Duration) (string, time.Time, error) {
 	}
 	token := base64.RawURLEncoding.EncodeToString(buf)
 	hash := tokenHash(token)
-	now := time.Now().UTC()
-	// agent.db keeps times to the second.
-	expiresAt := now.Add(ttl).Truncate(time.Second)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.nowUTC()
+	expiresAt := sessionExpiresAt(now, ttl)
 	if s.db != nil {
 		ctx := context.Background()
 		tx, err := s.db.BeginTx(ctx, nil)
@@ -194,17 +240,17 @@ func (s *sessionStore) Create(ttl time.Duration) (string, time.Time, error) {
 }
 
 func (s *sessionStore) Validate(token string) (time.Time, bool) {
-	if s == nil {
+	if s == nil || strings.TrimSpace(token) == "" {
 		return time.Time{}, false
 	}
 	hash := tokenHash(token)
-	now := time.Now().UTC()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.nowUTC()
 	if s.db != nil {
 		ctx := context.Background()
-		if now.Sub(s.lastPrune) >= sessionPruneInterval {
+		if s.lastPrune.IsZero() || now.Sub(s.lastPrune) >= sessionPruneInterval {
 			if _, err := s.db.ExecContext(ctx, `DELETE FROM console_sessions WHERE expires_at <= ?`, agentdb.FormatTime(now)); err == nil {
 				s.lastPrune = now
 			}
@@ -229,8 +275,80 @@ func (s *sessionStore) Validate(token string) (time.Time, bool) {
 	return session.ExpiresAt, true
 }
 
+// Renew validates a live session and, when the candidate expiry advances it by at least
+// sessionRenewMinStep(ttl), monotonically persists the extended expiry for the same token.
+// Expired, unknown, or revoked sessions are never revived.
+func (s *sessionStore) Renew(token string, ttl time.Duration) (time.Time, bool, bool) {
+	if s == nil || strings.TrimSpace(token) == "" {
+		return time.Time{}, false, false
+	}
+	ttl = normalizeSessionTTL(ttl)
+	hash := tokenHash(token)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.nowUTC()
+	candidate := sessionExpiresAt(now, ttl)
+	minStep := sessionRenewMinStep(ttl)
+
+	if s.db != nil {
+		ctx := context.Background()
+		var raw string
+		if err := s.db.QueryRowContext(ctx, `SELECT expires_at FROM console_sessions WHERE token_hash = ?`, hash).Scan(&raw); err != nil {
+			return time.Time{}, false, false
+		}
+		currentExpiresAt, err := agentdb.ParseTime(raw)
+		if err != nil || !currentExpiresAt.After(now) {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM console_sessions WHERE token_hash = ?`, hash)
+			return time.Time{}, false, false
+		}
+		currentExpiresAt = currentExpiresAt.UTC()
+		if !candidate.After(currentExpiresAt) || candidate.Sub(currentExpiresAt) < minStep {
+			return currentExpiresAt, false, true
+		}
+		res, err := s.db.ExecContext(
+			ctx,
+			`UPDATE console_sessions SET expires_at = ? WHERE token_hash = ? AND expires_at > ? AND expires_at < ?`,
+			agentdb.FormatTime(candidate),
+			hash,
+			agentdb.FormatTime(now),
+			agentdb.FormatTime(candidate),
+		)
+		if err != nil {
+			slog.Default().Warn("console_session_renew_failed", "error", err)
+			return currentExpiresAt, false, true
+		}
+		if rows, rowsErr := res.RowsAffected(); rowsErr == nil && rows > 0 {
+			return candidate, true, true
+		}
+		// Another writer deleted or extended the row; return the true persisted state.
+		var latestRaw string
+		if err := s.db.QueryRowContext(ctx, `SELECT expires_at FROM console_sessions WHERE token_hash = ?`, hash).Scan(&latestRaw); err != nil {
+			return time.Time{}, false, false
+		}
+		latestExpiresAt, err := agentdb.ParseTime(latestRaw)
+		if err != nil || !latestExpiresAt.After(now) {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM console_sessions WHERE token_hash = ?`, hash)
+			return time.Time{}, false, false
+		}
+		return latestExpiresAt.UTC(), false, true
+	}
+
+	s.pruneExpiredLocked(now)
+	session, ok := s.sessions[hash]
+	if !ok || !session.ExpiresAt.After(now) {
+		delete(s.sessions, hash)
+		return time.Time{}, false, false
+	}
+	if !candidate.After(session.ExpiresAt) || candidate.Sub(session.ExpiresAt) < minStep {
+		return session.ExpiresAt, false, true
+	}
+	s.sessions[hash] = tokenSession{ExpiresAt: candidate}
+	return candidate, true, true
+}
+
 func (s *sessionStore) Delete(token string) {
-	if s == nil {
+	if s == nil || strings.TrimSpace(token) == "" {
 		return
 	}
 	hash := tokenHash(token)

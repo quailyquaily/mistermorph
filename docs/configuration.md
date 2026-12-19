@@ -513,7 +513,7 @@ Console:
 - `console.listen`
 - `console.base_path`
 - `console.static_dir`
-- `console.session_ttl`
+- `console.session_ttl` (default `168h`, 7 days): sliding inactivity window for Console sign-in sessions. Genuine user activity in the Console renews a live session without replacing its bearer token; passive background polling and long-lived WebSockets alone do not extend it. Requires a Console restart to apply.
 
 Auth profiles and secrets:
 

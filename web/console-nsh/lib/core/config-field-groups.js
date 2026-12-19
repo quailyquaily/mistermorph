@@ -472,7 +472,14 @@ export const CONSOLE_DEPLOYMENT_CONFIG_GROUPS = [
     fields: [
       { path: "console.listen", label: "Listen address", type: "string", validate: "listen", placeholder: "127.0.0.1:9080" },
       { path: "console.base_path", label: "Base path", type: "string", placeholder: "/" },
-      { path: "console.session_ttl", label: "Browser session lifetime", type: "string", duration: true, editor: "duration" },
+      {
+        path: "console.session_ttl",
+        label: "Session inactivity timeout",
+        type: "string",
+        duration: true,
+        editor: "duration",
+        note: "Inactivity window before sign-in expires (default 168h / 7 days). Renewed during active use; passive polling and open sockets alone do not extend it.",
+      },
       {
         path: "console.static_dir",
         label: "Static files directory",

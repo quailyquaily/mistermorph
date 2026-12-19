@@ -780,7 +780,9 @@ console:
   password: "" # or set via MISTER_MORPH_CONSOLE_PASSWORD
   # Bcrypt hash string, e.g. "$2a$..."
   password_hash: "" # or set via MISTER_MORPH_CONSOLE_PASSWORD_HASH
-  # Session TTL for console bearer token (7 days).
+  # Inactivity window for console bearer token sessions (default 168h / 7 days).
+  # Renewed during active use via POST /api/auth/renew; passive polling and open sockets alone
+  # do not extend the session.
   session_ttl: "168h"
   # How the Console's user is addressed: the first question of Setup. One line of 1 to 80
   # characters; white space around it is dropped. It names the user on new Console tasks (their

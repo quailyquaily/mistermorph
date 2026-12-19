@@ -112,6 +112,11 @@ choice.
 
 ### Logging out
 
+Active use in the desktop and phone apps renews the Console session (`console.session_ttl`, 7 days
+of inactivity by default) via `POST /api/auth/renew`, keeping the same bearer token; background
+update checks, Android background notification polling, and open notification sockets alone do not
+extend it.
+
 After **Log out**, the login page stays, also for a console without a password, which otherwise
 logs in by itself, and also after the app is opened again. Pressing **Log in** with an empty password
 logs in to such a console; the next login ends the hold (`mistermorph_console_logged_out_v1`,
