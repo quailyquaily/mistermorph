@@ -139,8 +139,6 @@
 .nav-primary-trigger,
 .nav-helper-item,
 .nav-helper-item-kicker,
-.lang-menu-current,
-.lang-menu-kicker,
 .nav-menu-kicker,
 .nav-menu-panel-kicker {
   font-family: var(--morph-font-mono);
@@ -211,8 +209,7 @@
   font-size: var(--morph-nav-action-font-size);
 }
 
-.morph-search-trigger,
-.lang-menu-trigger {
+.morph-search-trigger {
   color: var(--text-1);
 }
 
@@ -229,10 +226,7 @@
     color 220ms ease;
 }
 
-.morph-search-trigger:hover,
-.lang-menu-trigger:hover,
-.lang-menu[open] .lang-menu-trigger,
-.lang-menu:focus-within .lang-menu-trigger {
+.morph-search-trigger:hover {
   color: var(--text-0);
 }
 
@@ -251,31 +245,6 @@
   stroke-width: 1.55;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-
-.lang-menu {
-  --nav-primary-connector-offset: 0.38rem;
-}
-
-.lang-menu-trigger {
-  justify-content: flex-end;
-  gap: 0.28rem;
-  transition:
-    background-color 220ms ease,
-    color 220ms ease;
-}
-
-.lang-menu-kicker {
-  font-size: 0.6rem;
-  letter-spacing: 0.08em;
-  color: var(--text-2);
-}
-
-.lang-menu-current {
-  font-size: var(--nav-copy-size);
-  font-weight: 400;
-  letter-spacing: 0.08em;
-  color: var(--text-1);
 }
 
 .nav-primary-caret {
@@ -304,7 +273,6 @@
   stroke-linejoin: round;
 }
 
-.lang-menu[open] .nav-primary-caret,
 .morph-nav-menu.is-open .nav-primary-caret {
   transform: rotate(45deg);
 }
@@ -359,14 +327,8 @@
   right: 0.38rem;
 }
 
-.nav-primary-submenu-link,
-.lang-menu-item {
+.nav-primary-submenu-link {
   background: transparent;
-}
-
-.lang-menu-item.is-active {
-  background: transparent;
-  color: var(--accent-0);
 }
 
 .nav-helper-item {
@@ -628,10 +590,6 @@
 
   .nav-action-trigger {
     font-size: 0.72rem;
-  }
-
-  .lang-menu-kicker {
-    font-size: 0.56rem;
   }
 
   .nav-primary-caret {

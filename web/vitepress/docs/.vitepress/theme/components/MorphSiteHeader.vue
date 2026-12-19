@@ -15,10 +15,9 @@ type SidebarItem = {
   text: string
 }
 
-const { hash, localeIndex, page, site, theme } = useData()
+const { theme } = useData()
 const route = useRoute()
 
-const langDetails = ref<HTMLDetailsElement | null>(null)
 const menuCloseTimer = ref<number | null>(null)
 const menuOpen = ref(false)
 const menuVisible = ref(false)
@@ -37,7 +36,6 @@ const referenceGroup = computed(() => {
 const searchButtonLabel = computed(() => {
   const options = theme.value.search?.options ?? theme.value.algolia
   return (
-    options?.locales?.[localeIndex.value]?.translations?.button?.buttonText ||
     options?.translations?.button?.buttonText ||
     'Search'
   )
@@ -45,40 +43,9 @@ const searchButtonLabel = computed(() => {
 
 const brandLink = 'https://mistermorph.com'
 
-const currentLocaleCode = computed(() => {
-  return localeIndex.value === 'root' ? 'EN' : localeIndex.value.toUpperCase()
-})
-
-const localeLinks = computed(() => {
-  const current = site.value.locales[localeIndex.value]
-  const currentPrefix = current?.link || (localeIndex.value === 'root' ? '/' : `/${localeIndex.value}/`)
-  const relativePath = page.value.relativePath.slice(currentPrefix.length - 1)
-
-  return Object.entries(site.value.locales)
-    .filter(([, value]) => value.label !== current?.label)
-    .map(([key, value]) => {
-      const baseLink = value.link || (key === 'root' ? '/' : `/${key}/`)
-      const useCorresponding = theme.value.i18nRouting !== false
-      const normalizedPath = useCorresponding
-        ? ensureStartingSlash(
-            relativePath
-              .replace(/(^|\/)index\.md$/, '$1')
-              .replace(/\.md$/, site.value.cleanUrls ? '' : '.html')
-          )
-        : ''
-
-      return {
-        code: key === 'root' ? 'EN' : key.toUpperCase(),
-        current: false,
-        href: baseLink.replace(/\/$/, '') + normalizedPath + hash.value
-      }
-    })
-})
-
 watch(
   () => route.path,
   () => {
-    if (langDetails.value) langDetails.value.open = false
     closeMenu()
   }
 )
@@ -93,10 +60,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', onPointerDown)
   clearMenuCloseTimer()
 })
-
-function ensureStartingSlash(value: string) {
-  return value.startsWith('/') ? value : `/${value}`
-}
 
 function isEditing(event: KeyboardEvent) {
   const element = event.target as HTMLElement | null
@@ -114,7 +77,6 @@ function isEditing(event: KeyboardEvent) {
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     closeMenu()
-    if (langDetails.value) langDetails.value.open = false
     return
   }
 
@@ -232,36 +194,6 @@ function normalizePath(value: string) {
             <path d="M16 16l4 4"></path>
           </svg>
         </button>
-
-        <details ref="langDetails" class="nav-primary-item lang-menu" aria-label="Language">
-          <summary class="nav-primary-trigger nav-action-trigger lang-menu-trigger" title="Language">
-            <span class="lang-menu-kicker">LANG</span>
-            <span class="lang-menu-current">{{ currentLocaleCode }}</span>
-            <span class="nav-primary-caret" aria-hidden="true">
-              <svg class="nav-primary-caret-icon" viewBox="0 0 16 16" role="presentation">
-                <path d="M8 3.5v9"></path>
-                <path d="M3.5 8h9"></path>
-              </svg>
-            </span>
-          </summary>
-
-          <div class="nav-primary-submenu nav-helper-surface nav-helper-surface-end">
-            <a
-              class="lang-menu-item nav-primary-submenu-link nav-helper-item nav-helper-item-end is-active"
-              :href="route.path"
-            >
-              {{ currentLocaleCode }}
-            </a>
-            <a
-              v-for="locale in localeLinks"
-              :key="locale.code"
-              class="lang-menu-item nav-primary-submenu-link nav-helper-item nav-helper-item-end"
-              :href="locale.href"
-            >
-              {{ locale.code }}
-            </a>
-          </div>
-        </details>
 
         <div class="morph-nav-menu" :class="{ 'is-open': menuOpen }">
           <button
