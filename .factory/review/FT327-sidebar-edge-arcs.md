@@ -1,6 +1,6 @@
 ---
 branch: factory/FT327-sidebar-edge-arcs
-round: 1
+round: 2
 ---
 # Sidebar: its edge meets the window and the list's line in arcs, not right angles
 
@@ -70,3 +70,30 @@ fix:
 notes:
 - [P3] web/console-nsh/tests/sidebar-edge-arcs.test.tsx:200: the scroll test only verifies the transparent placeholder's position; deleting the scroll offset in edgeRule() still passes, and rulePath has no coverage of actual scroll position to drawn coordinate. Scroll-following itself was verified working in Chrome; this is a coverage gap. The drawn separator must follow list scroll.
 Reviewer (Codex) checks that passed: factory Go test (gofmt/vet/go test), nsh check, full Console suite scripts/test.sh (253 files; only chat-solo-mode fails, reproduced identically on origin/master - base failure, not this branch). Frames for page/sidebar/switcher/rows match baseline, corner presses reach the page (headless + Chrome), no double-paint at joins in light (#d4dde5) or dark (#222c3c), separator scroll/fade/scrolled-out and folded inset 10pt verified in Chrome, incognito/insecure bars and workbench boundaries OK, drag/click/focused arrow-key folding OK, phone More list has no canvas and keeps its straight line, ScrollEdges change shows no other-caller behaviour change or reactive loop, docs rule 4 correct, no never-path changed. Not independently rechecked: native desktop render, per-frame glide of a real selected row, mutation check from the build report. One install note: nsh auto-downloaded TypeScript 7.0.2 (pinned tooling behaviour, no manifest change).
+
+## factory · plan · 2026-12-21 01:39
+**Replan (fix round 2).** Root cause: round 1's canvas (sidebar width + 12pt overhang) sat inside the View whose width LayoutAnimation eases over 200ms; the web redraws a resized canvas once at its new size and shows it stretched to its box until the easing ends, so the 12pt overhang and the 12pt corners stretched sideways and the edge line left the sidebar's side by up to 27pt mid-fold. A straight edge is stretch-invariant, which is why origin/master aligned every frame and why round 1's settled-state tests passed.
+
+Replaces round-1 Design (a)/(c) mechanics; behaviour, scope and decisions otherwise stand. New invariants: (1) every frame the edge line sits on the sidebar's actual right boundary; (2) corner arcs keep an exact 12pt radius and the overhang exactly 12pt in displayed points — the canvas must never resize during a fold, only move; (3) the separator bend follows the list scroll by construction (it rides in the list row), not by following scroll events in the edge's drawing.
+
+**Design.** `BandEdge` gains `span` (the sidebar's greatest width, 200): with it, the canvas keeps one fixed size (span + overhang) and is held by a 1pt anchor View on the sidebar's right side (`right: 0; width: 1pt`), positioned `left: 1 - span` from the anchor, so a fold only moves it and the anchor's place eases with the column width to the same pixel. What of the canvas lies left of the column is outside the window. The separator is back in the list: its row keeps the straight line (ending `ruleBend` size before the right side) plus a new `EdgeBend` canvas of fixed size (radius + 1 = 7pt) anchored to the row's right side, drawing the 6pt bend clipped to end where the edge's own line begins — no double-paint, inset/scroll/fade inherited from the row and EdgeScroll, switcher untouched. `ScrollEdges`' round-1 `scrollEventThrottle`/`onEdges` additions are reverted. Phones unchanged (no canvas, straight line).
+
+**Decisions.** Fixed-size anchored canvas over per-frame redraw/counter-scaling: the anchor is the only figure that eases, and it eases exactly as the width does. Separator bend rides its row instead of tracking scroll from the edge canvas — scroll-following (round-1 P3) then holds by construction and is covered by the scroll test against the bend's drawn position.
+
+**Checking.** Chrome mid-animation test: screenshots sampled while folding slowly and at the app's pace, and while unfolding — what is drawn at the sidebar's side must match the settled drawing every frame (edge on boundary, 12pt corners unscaled). Settled frames, corner presses, drag/press/keyboard folding, phone list, incognito/workbench bounds as round 1. `nsh check`; full Console suite via `scripts/test.sh`; factory Go test.
+
+## factory · 2026-12-21 01:39
+Fix round 2 built on `factory/FT327-sidebar-edge-arcs` (`6b58dc2f`).
+
+- P1 root cause: the edge canvas resized with the sidebar and the web showed it stretched to its animating box, scaling the 12pt overhang and corners sideways. The canvas now keeps one size (greatest width + overhang) on a 1pt anchor at the sidebar's right side; a fold only moves it. The line above Usage is back in its list row — straight line plus a fixed 7pt `EdgeBend` canvas at the row's right side — so it scrolls with its row by construction; round 1's scroll-following in the edge drawing (and its `ScrollEdges` throttle/`onEdges` additions) is gone.
+- Settled look unchanged: same arcs, insets (14pt unfolded, 10pt folded), one even line at the joins, switcher/band/fill untouched, phones unchanged.
+- New Chrome test samples screenshots during a slow fold, a fold at the app's pace and unfolds: the drawing at the sidebar's side matches the settled drawing every frame. The scroll test now checks the bend's drawn position, so losing the scroll offset fails it. No installs.
+
+Tests:
+- `nsh check`: clean.
+- `scripts/test.sh tests/sidebar-edge-arcs.test.tsx tests/web/sidebar-edge-arcs.test.tsx`: both files pass, the web one in Chrome (manager re-ran).
+- Full Console suite `scripts/test.sh`: 253 files, 1 failed — `tests/chat-solo-mode.test.tsx` (two phone tests), the same failure round 1 recorded and the review reproduced on origin/master; not caused by this branch.
+- Factory test (`gofmt -l` empty, `go vet ./...`, `go test ./...`): passes.
+
+Not checked: native desktop renders (same limit as round 1; drawing uses only canvas calls already used elsewhere); a real active row's band in screenshots (fixture router ends at login, as round 1).
+
