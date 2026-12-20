@@ -98,3 +98,6 @@ Re-review after ship sent this back (2026-12-20 10:05) for the agent/engine_tool
 Reviewer (Codex, read-only) on new head: merge resolution preserves both intents (agent/engine_tools.go:92-107), all prior acceptance points still hold, no merge regression, prior P2s unchanged in severity. Tests: Go gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass (182 packages ok); `nsh check` pass; Console `web/console-nsh/scripts/test.sh` 252 files, 1 failed — tests/chat-solo-mode.test.tsx:190,199 same 2 known base failures (13/15), no branch-added failures; solo.test.mjs 5/5; `git diff --check` clean. Installs: none non-pinned. Not checked: real model call, approvals/guard end-to-end, usage DB, native clients, build screenshots; master not rerun this round (base attribution from prior round's reproduction and identical failures here).
 
 Moved review/ → ready/.
+
+## factory · 2026-12-20 22:31
+Shipped to `master` in merge commit `262d8c3092a46595363443eb34623b5e7a6e5db3`, tag `v0.3.205`. No linked issues or PRs to close. Branch retained (clean not configured). Go format, vet and full Go tests passed; `nsh check`, the three changed Console test files and the Solo node tests passed. Earlier review recorded two P2 findings and two pre-existing failures in the full Console suite; that full suite was not rerun for this ship.
