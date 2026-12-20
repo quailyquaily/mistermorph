@@ -24,10 +24,11 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/proctrack"
 )
 
-// ErrScopeBusy is returned when a scope already has a turn running for the requested backend.
+// ErrScopeBusy is returned when a scope already has a turn running for the requested backend
+// and working directory.
 var ErrScopeBusy = errors.New("coder is already handling a task in this scope")
 
-type key struct{ scope, backend string }
+type key struct{ scope, backend, cwd string }
 type session struct {
 	rpc            *rpc
 	idMu           sync.Mutex
@@ -174,8 +175,12 @@ func (m *Sessions) wrapCallbacks(req Request) Request {
 func (m *Sessions) SessionID(scope, backend string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if s := m.items[key{scope, backend}]; s != nil {
-		return s.sessionID()
+	for k, s := range m.items {
+		if k.scope == scope && k.backend == backend && s != nil {
+			if id := s.sessionID(); id != "" {
+				return id
+			}
+		}
 	}
 	return ""
 }
@@ -193,7 +198,11 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	if err != nil {
 		return "", err
 	}
-	k := key{scope, req.Backend}
+	keyCWD := ""
+	if req.PerCWD {
+		keyCWD = req.CWD
+	}
+	k := key{scope, req.Backend, keyCWD}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()

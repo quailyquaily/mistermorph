@@ -17,6 +17,7 @@ const (
 	DefaultParseRetries           = agent.DefaultParseRetries
 	DefaultMaxTokenBudget         = 0
 	DefaultToolRepeatLimit        = agent.DefaultToolRepeatLimit
+	DefaultAgentMaxConcurrency    = agent.DefaultAgentMaxConcurrency
 	DefaultTaskTimeout            = time.Hour
 	DefaultFileCacheDir           = "~/.cache/morph"
 	DefaultFileCacheMaxAge        = 7 * 24 * time.Hour
@@ -291,6 +292,7 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.coder.bypass_approvals.agy", false)
 	v.SetDefault("tools.coder.bypass_approvals.grok", false)
 	v.SetDefault("tools.agent_name_set", "scientists")
+	v.SetDefault("tools.agent_max_concurrency", DefaultAgentMaxConcurrency)
 	v.SetDefault("avatars.name_set", "rare")
 	// A role set (internal/rolesets) in place of the name set, per kind; empty means names.
 	v.SetDefault("tools.agent_role_set", "")

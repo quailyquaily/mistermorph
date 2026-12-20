@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/spf13/viper"
@@ -101,5 +102,27 @@ func TestConsoleEngineToolsConfigReadsCoderBypassApprovals(t *testing.T) {
 	reader.Set("tools.coder.bypass_approvals.grok", true)
 	if cfg = consoleEngineToolsConfigFromReader(reader); !cfg.CoderBypassApprovals["grok"] {
 		t.Fatalf("bypass = %v, want grok too", cfg.CoderBypassApprovals)
+	}
+}
+
+func TestConsoleEngineToolsConfigReadsAgentMaxConcurrency(t *testing.T) {
+	reader := viper.New()
+	if got := consoleEngineToolsConfigFromReader(reader).AgentMaxConcurrency; got != agent.DefaultAgentMaxConcurrency {
+		t.Fatalf("unset AgentMaxConcurrency = %d, want %d", got, agent.DefaultAgentMaxConcurrency)
+	}
+	for _, tc := range []struct {
+		in   int
+		want int
+	}{
+		{in: 0, want: 4},
+		{in: -3, want: 4},
+		{in: 1, want: 1},
+		{in: 2, want: 2},
+		{in: 6, want: 6},
+	} {
+		reader.Set("tools.agent_max_concurrency", tc.in)
+		if got := consoleEngineToolsConfigFromReader(reader).AgentMaxConcurrency; got != tc.want {
+			t.Fatalf("AgentMaxConcurrency(%d) = %d, want %d", tc.in, got, tc.want)
+		}
 	}
 }

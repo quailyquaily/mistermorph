@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
@@ -394,4 +395,138 @@ func TestStartLeaseCarriesChildSteering(t *testing.T) {
 	if lease.Children == nil || agent.ChildSteerHubFromContext(lease.Context) != agent.ChildSteerHub(lease.Children) {
 		t.Fatalf("lease children = %v, context hub = %v", lease.Children, agent.ChildSteerHubFromContext(lease.Context))
 	}
+}
+
+func TestSteerChildReachesOnlyTargetUnderConcurrentSpawns(t *testing.T) {
+	h := newChildSteerHarness(t)
+
+	// Two sub-agents run concurrently; each makes one tool call so it has a second step to drain
+	// any steer message sent while it is running.
+	bothStarted := make(chan string, 2)
+	releaseTools := make(chan struct{})
+	reg := tools.NewRegistry()
+	_ = reg.Register(&childSteerProbeTool{
+		onRun: func(ctx context.Context, label string) string {
+			bothStarted <- label
+			<-releaseTools
+			return "ok:" + label
+		},
+	})
+
+	parentCalls := 0
+	var mu sync.Mutex
+	childSeen := map[string][]string{}
+	client := childSteerTestClient(func(ctx context.Context, req llm.Request) (llm.Result, error) {
+		if agent.SubtaskDepthFromContext(ctx) == 0 {
+			parentCalls++
+			if parentCalls == 1 {
+				return llm.Result{ToolCalls: []llm.ToolCall{
+					{ID: "c1", Name: "spawn", Arguments: map[string]any{"task": "alpha", "tools": []any{"probe"}}},
+					{ID: "c2", Name: "spawn", Arguments: map[string]any{"task": "beta", "tools": []any{"probe"}}},
+				}}, nil
+			}
+			return llm.Result{Text: `{"type":"final","output":"parent done"}`}, nil
+		}
+		// Child agent: step 0 calls probe, step 1 returns final while recording user messages seen.
+		var taskLabel string
+		hasToolResult := false
+		var userTexts []string
+		for _, m := range req.Messages {
+			if m.Role == "user" {
+				if taskLabel == "" && (strings.TrimSpace(m.Content) == "alpha" || strings.TrimSpace(m.Content) == "beta") {
+					taskLabel = strings.TrimSpace(m.Content)
+				}
+				userTexts = append(userTexts, m.Content)
+			}
+			if m.Role == "tool" {
+				hasToolResult = true
+			}
+		}
+		if !hasToolResult {
+			return llm.Result{ToolCalls: []llm.ToolCall{
+				{ID: "p_" + taskLabel, Name: "probe", Arguments: map[string]any{"label": taskLabel}},
+			}}, nil
+		}
+		mu.Lock()
+		childSeen[taskLabel] = append([]string(nil), userTexts...)
+		mu.Unlock()
+		return llm.Result{Text: `{"type":"final","output":"done:` + taskLabel + `"}`}, nil
+	})
+
+	engine := agent.New(client, reg, agent.Config{MaxSteps: 4, DefaultModel: "test"}, agent.DefaultPromptSpec())
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := engine.Run(h.ctx, "concurrent steer", agent.RunOptions{})
+		done <- err
+	}()
+
+	// Wait until both concurrent sub-agents are inside probe simultaneously.
+	for i := 0; i < 2; i++ {
+		select {
+		case <-bothStarted:
+		case <-time.After(3 * time.Second):
+			close(releaseTools)
+			t.Fatalf("only %d concurrent sub-agents started", i)
+		}
+	}
+
+	// Find the worker running "beta" and steer ONLY that worker.
+	h.children.mu.Lock()
+	var targetWorkerID, otherWorkerID string
+	for _, c := range h.children.children {
+		if strings.Contains(c.taskID, "sub_") {
+			if targetWorkerID == "" {
+				targetWorkerID = c.workerID
+			} else {
+				otherWorkerID = c.workerID
+			}
+		}
+	}
+	h.children.mu.Unlock()
+	if targetWorkerID == "" || otherWorkerID == "" || targetWorkerID == otherWorkerID {
+		close(releaseTools)
+		t.Fatalf("expected 2 distinct active workers, got %q and %q", targetWorkerID, otherWorkerID)
+	}
+
+	res := h.steer(targetWorkerID, "focus on edge cases")
+	if !res.Queued {
+		close(releaseTools)
+		t.Fatalf("steer(%s) = %+v, want queued", targetWorkerID, res)
+	}
+	close(releaseTools)
+	if err := <-done; err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	// Exactly one child must have received the steer message, and the other must NOT have seen it.
+	steeredCount := 0
+	for _, texts := range childSeen {
+		for _, text := range texts {
+			if strings.Contains(text, "focus on edge cases") {
+				steeredCount++
+				break
+			}
+		}
+	}
+	if steeredCount != 1 {
+		t.Fatalf("steered child count = %d, want 1 (seen=%#v)", steeredCount, childSeen)
+	}
+}
+
+type childSteerTestClient func(context.Context, llm.Request) (llm.Result, error)
+
+func (f childSteerTestClient) Chat(ctx context.Context, req llm.Request) (llm.Result, error) {
+	return f(ctx, req)
+}
+
+type childSteerProbeTool struct {
+	onRun func(ctx context.Context, label string) string
+}
+
+func (t *childSteerProbeTool) Name() string            { return "probe" }
+func (t *childSteerProbeTool) Description() string     { return "probe" }
+func (t *childSteerProbeTool) ParameterSchema() string { return `{"type":"object"}` }
+func (t *childSteerProbeTool) Execute(ctx context.Context, params map[string]any) (string, error) {
+	label, _ := params["label"].(string)
+	return t.onRun(ctx, label), nil
 }

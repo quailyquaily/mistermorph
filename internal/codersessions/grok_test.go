@@ -835,7 +835,7 @@ func TestGrokReopen(t *testing.T) {
 			if out, err := g.run("ok"); err != nil || out != "done" {
 				t.Fatalf("out=%q err=%v", out, err)
 			}
-			g.sessions.items[key{"chat", "grok"}].rpc.close()
+			testSession(t, g.sessions, "chat", "grok").rpc.close()
 			g.req.Env = append(g.req.Env, "MM_GROK_SESSION="+tc.session)
 			g.notes, g.steps = nil, nil
 			out, err := g.run("second")

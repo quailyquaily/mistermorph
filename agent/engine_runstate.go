@@ -70,6 +70,9 @@ type resumeState struct {
 	// pause get them even if the owner changed or deleted the set meanwhile. Absent for a task
 	// on a name set, and in older states.
 	WorkerRoleSet *WorkerRoleSet `json:"worker_role_set,omitempty"`
+	// AgentMaxConcurrency is the task's snapshotted per-task worker concurrency limit, so a
+	// resumed run keeps the limit it started with even if tools.agent_max_concurrency changed.
+	AgentMaxConcurrency int `json:"agent_max_concurrency,omitempty"`
 	// Workspace keeps the workspace the run switched to (workspace_use), so the resumed run goes
 	// on there. Absent when the run never switched. Older states may also list "approved"
 	// workspaces; that list is ignored.

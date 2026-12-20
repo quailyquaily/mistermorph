@@ -59,9 +59,42 @@ func newCoderTool(deps coderToolDeps) *coderTool {
 
 func (t *coderTool) Name() string { return coderToolName }
 
+func (t *coderTool) agentWorkerTool() bool { return true }
+
+// sessionKey identifies the (coder backend, canonical working directory) session a call will use,
+// so concurrent calls in one batch that target the same session run one after the other in call
+// order while calls for different coders or directories run concurrently. Returns "" when the
+// call's parameters are invalid so validation fails immediately without blocking any session.
+func (t *coderTool) sessionKey(ctx context.Context, params map[string]any) string {
+	req, err := coderRequestFromParams(ctx, params, t.deps.Roots)
+	if err != nil {
+		return ""
+	}
+	cwd := req.CWD
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		if abs, absErr := filepath.Abs(filepath.Clean(resolved)); absErr == nil {
+			cwd = abs
+		} else {
+			cwd = filepath.Clean(resolved)
+		}
+	}
+	return req.Backend + "\x00" + cwd
+}
+
 func (t *coderTool) Description() string {
+	limit := NormalizeAgentMaxConcurrency(t.deps.MaxConcurrency)
+	concurrencyNote := fmt.Sprintf(
+		"Several coder and spawn calls made in one turn run at the same time, up to %d workers in total shared with spawn, with additional calls waiting and starting in call order; each call still returns when its worker ends. ",
+		limit,
+	)
+	if limit == 1 {
+		concurrencyNote = "Multiple coder and spawn calls made in one turn wait and run in call order, up to 1 worker at a time shared with spawn; each call still returns when its worker ends. "
+	}
 	return "Delegate a repository coding task to local Codex, Claude Code (cc), Antigravity (agy), or Grok Build (grok) when the user explicitly asks for that CLI. " +
-		"Each coder keeps one session per working directory within this run, or within a Console conversation, so a later task can build on an earlier one. " +
+		"Each coder keeps one session per coder and working directory within this run, or within a Console conversation, so a later task can build on an earlier one. " +
+		concurrencyNote +
+		"Two calls in one turn that target the same coder and working directory share that session and run one after the other in call order, while calls for different coders or different working directories run concurrently. " +
+		"Concurrent workers in the same folder can overwrite each other's files; dividing the work across separate files or folders is your job. " +
 		"Only a Console conversation's sessions ask the user to approve actions and show the coder's own questions; every other run has approvals bypassed, and a question the coder asks there fails the task with the question as its error. " +
 		"Returns a SubtaskResult envelope. " + coderUsageNote
 }

@@ -95,11 +95,17 @@ func newChatPromptInput() textinput.Model {
 }
 
 func newQuestionPrompt(key string, q taskruntime.UserQuestion, deadline time.Time) *chatPrompt {
+	text := q.Text
+	if q.Worker != nil {
+		if name := strings.TrimSpace(q.Worker.Name); name != "" {
+			text = "[" + name + "] " + text
+		}
+	}
 	return &chatPrompt{
 		key:      key,
 		kind:     chatPromptQuestion,
 		id:       q.ID,
-		text:     q.Text,
+		text:     text,
 		options:  append([]taskruntime.UserQuestionOption(nil), q.Options...),
 		answer:   newChatPromptInput(),
 		deadline: deadline,

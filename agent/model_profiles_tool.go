@@ -25,6 +25,7 @@ type ModelProfileLister func(ctx context.Context) ([]ModelProfile, error)
 
 const subtaskDelegationPromptBlock = `[[ Subtasks ]]
 - If a self-contained subtask is expected to produce a lot of intermediate content (searching and filtering web pages, reading a long log, inspecting many files) and the main task only needs a small conclusion from it, consider ` + "`spawn`" + `. Whether the content deserves a place in your context matters more than how long the task is. Do simple tasks directly.
+- When independent subtasks can run side by side, send their ` + "`spawn`" + ` (or ` + "`coder`" + `) calls in one turn so they run concurrently; do not split work that must happen in order.
 - The sub-agent does not see this conversation: put the background it needs, a clear goal and what to return in ` + "`task`" + `.
 - Ask for a concise conclusion with the evidence needed to check it (source links, file locations, key excerpts), not the full raw content.`
 

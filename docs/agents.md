@@ -92,7 +92,16 @@ A sub-agent runs on one of two engines. The engine decides who does the work, no
 | Model | The parent's, or a `model_profile` | The CLI's own, on the CLI's account |
 | Sub-agents of its own | Yes, within the depth limit | Whatever the CLI does inside itself |
 
-A **coder session** is topic-level state, like the attached workspace. In a Console conversation the CLI's session is kept, and the next task in that topic picks it up (`--resume`), so the CLI remembers the earlier coding work ([Tools](tools.md)). Each coder run is still an ordinary sub-agent: instructions down, one result up. Outside the Console a session lasts for one run.
+A **coder session** is topic-level state, like the attached workspace, kept per coder and working directory. In a Console conversation each CLI's session per working directory is kept, and the next task in that topic and directory picks it up (`--resume`), so the CLI remembers the earlier coding work ([Tools](tools.md)). Each coder run is still an ordinary sub-agent: instructions down, one result up. Outside the Console a session lasts for one run.
+
+### Concurrency
+
+When a top-level task (depth 0) issues several `spawn` and/or `coder` calls in one turn, they run concurrently up to `tools.agent_max_concurrency` (default `4`), shared across both tools in any mix. Extra calls in the batch wait and start in call order as running workers end; results are always returned to the model in call order on their original tool call IDs, and one worker's failure does not stop the others. Stopping or cancelling the task cancels every running worker, never starts waiting ones, drains all running workers so nothing outlives the task, and gives each unfinished call a cancelled result.
+
+- Missing or `< 1` values of `tools.agent_max_concurrency` fall back to `4`; `1` runs workers one at a time. A task snapshots the limit when it starts.
+- Only the top-level task fans out: a depth 1 sub-agent's own `spawn` calls stay one at a time, and the nesting depth limit (`2`) is unchanged.
+- Same-session `coder` calls (same coder and working directory) in one batch run one after the other in call order, while calls for different coders or different working directories run concurrently.
+- The limit is per top-level task, not process-wide: independent Console topics and channel conversations each have their own worker limit, bounded overall by `console.max_concurrency` or `<channel>.max_concurrency`.
 
 The person can talk to a running `spawn` sub-agent directly ([Messages to running subagents](console.md#messages-to-running-subagents)). The sub-agent reads that as a message from the person, not from its parent.
 

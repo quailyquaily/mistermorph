@@ -442,7 +442,7 @@ func TestClaudeTasksShareAProcessAndNothingElse(t *testing.T) {
 			t.Fatalf("args = %s, has %s", args, not)
 		}
 	}
-	if s := sessions.items[key{"run", "claude"}]; s.id != flagValue(starts[0], "--session-id") || !s.resumable {
+	if s := testSession(t, &sessions, "run", "claude"); s.id != flagValue(starts[0], "--session-id") || !s.resumable {
 		t.Fatalf("session id = %q resumable=%v, started as %v", s.id, s.resumable, starts[0])
 	}
 }
@@ -481,7 +481,7 @@ func TestClaudeLinesAfterAResultAreNotTheNextTasks(t *testing.T) {
 	if out, err := sessions.Run(context.Background(), "run", req); err != nil || out != "on time" {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
-	s := sessions.items[key{"run", "claude"}]
+	s := testSession(t, &sessions, "run", "claude")
 	deadline := time.Now().Add(5 * time.Second)
 	for len(s.rpc.messages) < 2 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
@@ -604,7 +604,7 @@ func TestClaudeQuestionInARunThatCannotAsk(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Folder: Which folder?") || !strings.Contains(err.Error(), "options: src; docs") {
 		t.Fatalf("err = %v", err)
 	}
-	s := sessions.items[key{"run", "claude"}]
+	s := testSession(t, &sessions, "run", "claude")
 	if s.rpc != nil {
 		t.Fatal("the process is still open")
 	}
@@ -680,7 +680,7 @@ func TestClaudeStartsOverWhenTheSessionCannotBeReopened(t *testing.T) {
 	if _, err := sessions.Run(context.Background(), "chat", req); err != nil {
 		t.Fatal(err)
 	}
-	s := sessions.items[key{"chat", "claude"}]
+	s := testSession(t, &sessions, "chat", "claude")
 	s.rpc.close()
 	missing := req
 	missing.Env = append(slices.Clone(req.Env), "MM_CLAUDE_SESSION=missing")

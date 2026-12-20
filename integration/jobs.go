@@ -250,11 +250,12 @@ func (rt *Runtime) startJobLoop(snap runtimeSnapshot) (*jobLoop, error) {
 // beside a channel: the heartbeat follows heartbeat.*, jobs cron.*.
 func (rt *Runtime) jobRunOptions(snap runtimeSnapshot) awarenessruntime.RunOptions {
 	engineTools := agent.EngineToolsConfig{
-		SpawnEnabled:  snap.Registry.ToolsSpawnEnabled,
-		CoderEnabled:  snap.Registry.ToolsCoderEnabled,
-		CoderEnv:      snap.Registry.ToolsCoderEnv,
-		WorkerNameSet: snap.Registry.ToolsAgentNameSet,
-		WorkerRoles:   snap.Registry.ToolsAgentRoles,
+		SpawnEnabled:        snap.Registry.ToolsSpawnEnabled,
+		CoderEnabled:        snap.Registry.ToolsCoderEnabled,
+		CoderEnv:            snap.Registry.ToolsCoderEnv,
+		WorkerNameSet:       snap.Registry.ToolsAgentNameSet,
+		WorkerRoles:         snap.Registry.ToolsAgentRoles,
+		AgentMaxConcurrency: snap.Registry.ToolsAgentMaxConcurrency,
 	}
 	rt.gateEngineTools(&engineTools)
 	return awarenessruntime.RunOptions{

@@ -128,6 +128,63 @@ test("a typed answer that the task no longer takes says the question is closed",
   await app.waitFor("This question is closed.");
 });
 
+test("concurrent worker question cards name each worker and answer independently", async () => {
+  const answers: any[] = [];
+  const questions = [
+    {
+      id: "q1",
+      text: "Allow echo?",
+      choices_only: true,
+      worker: { id: "worker-1", name: "Curie", name_set: "scientists", name_index: 1, profile_image_index: 2 },
+      options: [{ label: "Allow" }, { label: "Deny" }],
+      status: "open",
+    },
+    {
+      id: "q2",
+      text: "Which branch?",
+      worker: { id: "worker-2", name: "Einstein", name_set: "scientists", name_index: 0, profile_image_index: 4 },
+      options: [{ label: "main" }, { label: "dev" }],
+      status: "open",
+    },
+  ];
+  const running = task("t1", {
+    status: "running",
+    result: { questions },
+  });
+  const { app } = await openConsole({
+    location: CHAT,
+    api: {
+      "GET /proxy:/topics": TOPICS,
+      "GET /proxy:/tasks": listOf(running),
+      "GET /proxy:/tasks/t1": () => ({
+        body: answers.length > 0
+          ? task("t1", {
+              status: "running",
+              result: {
+                questions: [
+                  { ...questions[0], status: "answered", answer: "Allow", option: 0 },
+                  questions[1],
+                ],
+              },
+            })
+          : running,
+      }),
+      "POST /proxy:/tasks/t1/answer": (request: ApiRequest) => {
+        answers.push(request.json);
+        return { body: { answered: true } };
+      },
+    },
+  });
+  await app.waitFor("Curie");
+  await app.waitFor("Einstein");
+  await app.waitFor("Allow echo?");
+  await app.waitFor("Which branch?");
+  await app.press("label:Allow");
+  await app.waitUntil(() => answers.length === 1);
+  expect(answers[0]).toEqual({ question_id: "q1", option: 0 });
+  await app.waitFor("label:dev", { timeout: 4000 });
+});
+
 test("a password request sends the password once and clears the field", async () => {
   let body: any = null;
   const running = task("t1", {
