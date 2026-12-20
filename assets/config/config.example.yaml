@@ -451,6 +451,14 @@ tools:
   # set. An id that names no set, or a set without roles, reads as empty. May be the same set as
   # avatars.role_set. See docs/agents.md (Roles).
   agent_role_set: ""
+  # Maximum spawn sub-agents and coder workers running at the same time in one top-level task,
+  # shared across both tools (in any mix). Additional calls in one turn wait and start in call
+  # order as running workers finish. A missing value or a value below 1 means 4; 1 runs workers
+  # one at a time. Only the top-level task fans out: a sub-agent's own spawn calls stay one at a
+  # time. A task snapshots this limit when it starts, so changes apply to later tasks. Per-task,
+  # not process-wide: independent Console topics and channel conversations each have their own
+  # limit, bounded by console.max_concurrency / <channel>.max_concurrency.
+  agent_max_concurrency: 4
   contacts_send:
     # Enable contacts_send tool. Awareness runs (heartbeat, cron) see it; ordinary runs
     # (Console, Telegram, Slack, ...) find it with tool_search when tools.tool_search is on.

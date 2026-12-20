@@ -161,11 +161,12 @@ func (r *localSubtaskRunner) runAgentSubtask(ctx context.Context, meta map[strin
 		ToolCallTimeout:   r.engine.config.ToolCallTimeout,
 		ContextCompaction: r.engine.config.ContextCompaction,
 	}, spec, append(subOpts, WithEngineToolsConfig(EngineToolsConfig{
-		SpawnEnabled:  canSpawn,
-		CoderEnabled:  false,
-		CoderEnv:      r.engine.engineToolsConfig.CoderEnv,
-		WorkerNameSet: r.engine.engineToolsConfig.WorkerNameSet,
-		WorkerRoles:   r.engine.engineToolsConfig.WorkerRoles,
+		SpawnEnabled:        canSpawn,
+		CoderEnabled:        false,
+		CoderEnv:            r.engine.engineToolsConfig.CoderEnv,
+		WorkerNameSet:       r.engine.engineToolsConfig.WorkerNameSet,
+		WorkerRoles:         r.engine.engineToolsConfig.WorkerRoles,
+		AgentMaxConcurrency: r.engine.engineToolsConfig.AgentMaxConcurrency,
 	}))...)
 
 	final, _, err := subEngine.Run(ctx, BuildSubtaskTask(req.Task, req.OutputSchema), RunOptions{

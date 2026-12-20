@@ -12,7 +12,7 @@ import (
 func CoderSessionRunner(sessions *codersessions.Sessions, scope string, canAsk bool, ask AskUserFunc) func(context.Context, agent.CoderRequest) (string, error) {
 	return func(ctx context.Context, request agent.CoderRequest) (string, error) {
 		req := codersessions.Request{Backend: request.Backend, Command: request.Command, Env: request.Env, CWD: request.CWD, Task: request.Task,
-			BypassApprovals: !canAsk || request.BypassApprovals, CanAsk: canAsk, Process: request.Process, Report: request.Report,
+			BypassApprovals: !canAsk || request.BypassApprovals, CanAsk: canAsk, PerCWD: true, Process: request.Process, Report: request.Report,
 			Progress: func(status string) {
 				if request.Progress != nil {
 					request.Progress(status, status+"\n", status)
@@ -26,7 +26,13 @@ func CoderSessionRunner(sessions *codersessions.Sessions, scope string, canAsk b
 		}
 		if canAsk && ask != nil {
 			req.Ask = func(ctx context.Context, q codersessions.Question) (codersessions.Answer, error) {
-				question := UserQuestion{ID: newUserQuestionID(), Text: q.Text, ChoicesOnly: q.ChoicesOnly}
+				question := UserQuestion{
+					ID:              newUserQuestionID(),
+					Text:            q.Text,
+					ChoicesOnly:     q.ChoicesOnly,
+					Worker:          agent.WorkerFromContext(ctx),
+					AllowConcurrent: true,
+				}
 				for _, option := range q.Options {
 					question.Options = append(question.Options, UserQuestionOption{Label: option})
 				}

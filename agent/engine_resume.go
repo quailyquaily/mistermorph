@@ -80,6 +80,12 @@ func (e *Engine) resumeRun(ctx context.Context, approvalRequestID string, opts R
 	ctx = withResumedWorkerScope(ctx, rs.WorkersAllocated, rs.WorkerSeed, rs.WorkerNameSet, e.engineToolsConfig.WorkerNameSet)
 	// The roles too: each role's prompt and model profile as they were when the task began.
 	ctx = withResumedWorkerRoles(ctx, rs.WorkerRoleSet)
+	// And the snapshotted worker concurrency limit, so changing config mid-pause does not resize the task.
+	resumedConcurrency := rs.AgentMaxConcurrency
+	if resumedConcurrency <= 0 {
+		resumedConcurrency = e.engineToolsConfig.AgentMaxConcurrency
+	}
+	ctx = withTaskAgentMaxConcurrency(ctx, resumedConcurrency)
 
 	// Verify action hash binding.
 	h, err := guard.ActionHash(guard.Action{

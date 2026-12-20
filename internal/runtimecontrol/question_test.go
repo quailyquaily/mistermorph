@@ -57,7 +57,7 @@ func awaitOpen(t *testing.T, control *RunControl, id string) {
 		control.mu.Lock()
 		open := false
 		for _, entry := range control.active {
-			if entry.question != nil && entry.question.id == id {
+			if findOpenQuestionIndex(entry.questions, id) >= 0 {
 				open = true
 			}
 		}
@@ -253,5 +253,58 @@ func TestRunControlAwaitingAnswer(t *testing.T) {
 	var nilControl *RunControl
 	if nilControl.AwaitingAnswer("telegram", "task_1") {
 		t.Fatal("nil RunControl AwaitingAnswer() = true")
+	}
+}
+
+func TestRunLeaseConcurrentQuestionsIndependentAnswers(t *testing.T) {
+	control := New()
+	lease := startQuestionLease(t, control)
+
+	q1, err := lease.OpenConcurrentQuestionText("q1", "Worker 1 approval?", []string{"Allow", "Deny"}, true)
+	if err != nil {
+		t.Fatalf("OpenConcurrentQuestionText(q1) error = %v", err)
+	}
+	defer q1.Close()
+
+	q2, err := lease.OpenConcurrentQuestionText("q2", "Worker 2 question?", []string{"Yes", "No"}, false)
+	if err != nil {
+		t.Fatalf("OpenConcurrentQuestionText(q2) error = %v", err)
+	}
+	defer q2.Close()
+
+	// Duplicate ID is still refused.
+	if _, err := lease.OpenConcurrentQuestionText("q1", "dup", nil, false); !errors.Is(err, ErrQuestionAlreadyOpen) {
+		t.Fatalf("duplicate ID error = %v, want ErrQuestionAlreadyOpen", err)
+	}
+	// With two questions open, plain Steer does not hijack either question.
+	if steered := control.Steer("telegram", "tg:1", "steer msg"); !steered.Queued || steered.Answered {
+		t.Fatalf("Steer() with 2 open questions = %+v, want queued steer without answering", steered)
+	}
+	if !control.AwaitingAnswer("telegram", "task_1") {
+		t.Fatal("AwaitingAnswer() = false with 2 open questions")
+	}
+
+	// Answering q1 affects ONLY q1; q2 remains open.
+	if label, ok := control.Choose("telegram", "q1", 0); !ok || label != "Allow" {
+		t.Fatalf("Choose(q1) = %q, %v", label, ok)
+	}
+	ans1, err := q1.Wait(context.Background())
+	if err != nil || ans1.Option != 0 || ans1.Text != "Allow" {
+		t.Fatalf("q1.Wait() = %+v, %v", ans1, err)
+	}
+	if !control.AwaitingAnswer("telegram", "task_1") {
+		t.Fatal("AwaitingAnswer() = false while q2 is still open")
+	}
+
+	// Answering q2 independently completes q2 and clears AwaitingAnswer.
+	if !control.AnswerText("telegram", "q2", "custom reply") {
+		t.Fatal("AnswerText(q2) = false")
+	}
+	ans2, err := q2.Wait(context.Background())
+	if err != nil || !ans2.Typed() || ans2.Text != "custom reply" {
+		t.Fatalf("q2.Wait() = %+v, %v", ans2, err)
+	}
+	if control.AwaitingAnswer("telegram", "task_1") {
+		t.Fatal("AwaitingAnswer() = true after all questions answered")
 	}
 }

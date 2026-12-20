@@ -90,6 +90,7 @@ func loadRuntimeSnapshotFromReader(v *viper.Viper) runtimeSnapshot {
 			ToolsCoderExtraEnv:        parseCoderExtraEnv(v.Get("tools.coder.env")),
 			ToolsAgentNameSet:         agent.NormalizeWorkerNameSet(v.GetString("tools.agent_name_set")),
 			ToolsAgentRoles:           rolesets.WorkerRoles(v),
+			ToolsAgentMaxConcurrency:  agent.NormalizeAgentMaxConcurrency(v.GetInt("tools.agent_max_concurrency")),
 			ToolsPlanCreateEnabled:    v.GetBool("tools.plan_create.enabled"),
 			ToolsPlanCreateMaxSteps:   v.GetInt("tools.plan_create.max_steps"),
 			ToolsJobManageEnabled:     jobconfig.ToolEnabled(v),

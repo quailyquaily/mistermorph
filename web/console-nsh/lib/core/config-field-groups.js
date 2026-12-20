@@ -166,10 +166,18 @@ export const TOOL_ADVANCED_CONFIG_GROUPS = {
       { path: "tools.write_file.max_bytes", label: "Write file maximum size", type: "int", editor: "bytes" },
     ],
   }],
+  spawn: [{
+    id: "spawn",
+    title: "spawn",
+    fields: [
+      { path: "tools.agent_max_concurrency", label: "Maximum concurrent workers", type: "int", note: "Shared across spawn sub-agents and coder workers per top-level task (default 4; 1 runs one at a time)." },
+    ],
+  }],
   coder: [{
     id: "coder",
     title: "coder",
     fields: [
+      { path: "tools.agent_max_concurrency", label: "Maximum concurrent workers", type: "int", note: "Shared across spawn sub-agents and coder workers per top-level task (default 4; 1 runs one at a time)." },
       { path: "tools.coder.path_extra", label: "Coder PATH additions", type: "string_list", wide: true, editor: "rows", placeholder: "/opt/tools/bin", addLabel: "Add directory" },
       { path: "tools.coder.bypass_approvals.codex", label: "Codex yolo mode", type: "bool", note: "Runs every command without asking, with no sandbox." },
       { path: "tools.coder.bypass_approvals.claude", label: "Claude Code skip permissions", type: "bool", note: "Runs every tool without asking." },

@@ -305,6 +305,24 @@ test("questions from the task result or a stream frame keep their choices and an
   const live = { id: "t2:agent", role: "agent", taskId: "t2", status: "running", questions: [{ id: "q3", text: "Now?", status: "open" }] };
   const [kept] = keepLiveTaskState([live], [{ ...live, questions: null }]);
   assert.equal(kept.questions[0].id, "q3");
+
+  const withWorker = normalizeQuestions([
+    {
+      id: "qw",
+      text: "Allow echo?",
+      choices_only: true,
+      worker: { id: "worker-2", name: "Curie", name_set: "scientists", name_index: 1, profile_image_index: 3 },
+      options: [{ label: "Allow" }],
+      status: "open",
+    },
+  ]);
+  assert.deepEqual(withWorker[0].worker, {
+    id: "worker-2",
+    name: "Curie",
+    nameSet: "scientists",
+    nameIndex: 1,
+    profileImageIndex: 3,
+  });
 });
 
 test("elevations from the task result or a stream frame keep their exact command", () => {

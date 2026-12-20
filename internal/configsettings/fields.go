@@ -76,6 +76,8 @@ func AgentFields() []Field {
 		// agentsettings checks that the ID names a set.
 		{Path: "tools.agent_role_set", Kind: KindString, ApplyMode: ApplyNextGeneration},
 		{Path: "avatars.role_set", Kind: KindString, ApplyMode: ApplyNextGeneration},
+		// Per-top-level-task concurrency limit shared by spawn sub-agents and coder workers.
+		{Path: "tools.agent_max_concurrency", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &one},
 		{Path: "tools.contacts_send.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.job_manage.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		// The earlier switch of job_manage; it applies while tools.job_manage.enabled is not set.

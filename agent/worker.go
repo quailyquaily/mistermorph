@@ -53,11 +53,13 @@ type workerScope struct {
 	nameSet string
 	// roleSet, when set, is the role set the task's workers take roles from in place of names;
 	// roleBusy holds, per role, the ordinals of the workers with it that are still at work.
-	roleSet       *WorkerRoleSet
-	roleBusy      map[string]map[int]bool
-	names         []int
-	profileImages []int
-	calls         map[string]*workerState
+	roleSet  *WorkerRoleSet
+	roleBusy map[string]map[int]bool
+	// maxConcurrency is the task's snapshotted worker concurrency limit (0 before snapshotting).
+	maxConcurrency int
+	names          []int
+	profileImages  []int
+	calls          map[string]*workerState
 }
 type workerState struct {
 	mu       sync.Mutex
@@ -179,6 +181,41 @@ func workersAllocated(ctx context.Context) (int, uint64, string) {
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
 	return scope.next, scope.seed, scope.nameSet
+}
+
+// withTaskAgentMaxConcurrency snapshots limit on the task's worker scope if not yet recorded,
+// so a running task keeps the limit it started with even if config changes mid-task.
+func withTaskAgentMaxConcurrency(ctx context.Context, limit int) context.Context {
+	if ctx == nil {
+		return ctx
+	}
+	scope, ok := ctx.Value(workerScopeKey{}).(*workerScope)
+	if !ok {
+		return ctx
+	}
+	normalized := NormalizeAgentMaxConcurrency(limit)
+	scope.mu.Lock()
+	if scope.maxConcurrency <= 0 {
+		scope.maxConcurrency = normalized
+	}
+	scope.mu.Unlock()
+	return ctx
+}
+
+// taskAgentMaxConcurrency returns the task's snapshotted worker concurrency limit, falling back
+// to NormalizeAgentMaxConcurrency(fallback) when ctx has no recorded limit.
+func taskAgentMaxConcurrency(ctx context.Context, fallback int) int {
+	if ctx != nil {
+		if scope, ok := ctx.Value(workerScopeKey{}).(*workerScope); ok {
+			scope.mu.Lock()
+			limit := scope.maxConcurrency
+			scope.mu.Unlock()
+			if limit > 0 {
+				return limit
+			}
+		}
+	}
+	return NormalizeAgentMaxConcurrency(fallback)
 }
 
 func workerCallKey(ctx context.Context, activityID string) string {

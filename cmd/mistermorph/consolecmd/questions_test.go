@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
@@ -187,5 +188,48 @@ func TestLiveTaskResultCarriesTheStreamsQuestionsAndElevations(t *testing.T) {
 	}
 	if live := r.liveTaskResult("other"); len(live) != 0 {
 		t.Fatalf("other task: %+v", live)
+	}
+}
+
+func TestConsoleTaskQuestionsCarryWorkerMetadataConcurrently(t *testing.T) {
+	hub := newConsoleStreamHub()
+	questions := &consoleTaskQuestions{taskID: "task_w", hub: hub}
+	settle1, err := questions.show(context.Background(), taskruntime.UserQuestion{
+		ID:          "q_w1",
+		Text:        "Allow command?",
+		ChoicesOnly: true,
+		Worker:      &agent.WorkerMetadata{ID: "worker-1", Name: "Curie"},
+		Options:     []taskruntime.UserQuestionOption{{Label: "Allow"}, {Label: "Deny"}},
+	})
+	if err != nil {
+		t.Fatalf("show(w1) error = %v", err)
+	}
+	settle2, err := questions.show(context.Background(), taskruntime.UserQuestion{
+		ID:      "q_w2",
+		Text:    "Which branch?",
+		Worker:  &agent.WorkerMetadata{ID: "worker-2", Name: "Einstein"},
+		Options: []taskruntime.UserQuestionOption{{Label: "main"}, {Label: "dev"}},
+	})
+	if err != nil {
+		t.Fatalf("show(w2) error = %v", err)
+	}
+
+	// Answering worker-1 must settle only worker-1 while worker-2 remains open.
+	settle1(context.Background(), &runtimecontrol.Answer{Text: "Allow", Option: 0})
+	snap := questions.snapshot()
+	if len(snap) != 2 {
+		t.Fatalf("snapshot len = %d, want 2", len(snap))
+	}
+	if snap[0].Worker == nil || snap[0].Worker.Name != "Curie" || snap[0].Status != consoleQuestionAnswered {
+		t.Fatalf("q0 = %+v", snap[0])
+	}
+	if snap[1].Worker == nil || snap[1].Worker.Name != "Einstein" || snap[1].Status != consoleQuestionOpen {
+		t.Fatalf("q1 = %+v", snap[1])
+	}
+
+	settle2(context.Background(), &runtimecontrol.Answer{Text: "dev", Option: 1})
+	snap = questions.snapshot()
+	if snap[1].Status != consoleQuestionAnswered || snap[1].Answer != "dev" {
+		t.Fatalf("q1 after settle = %+v", snap[1])
 	}
 }

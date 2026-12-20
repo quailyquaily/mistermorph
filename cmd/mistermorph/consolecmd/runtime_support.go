@@ -50,6 +50,7 @@ func buildConsoleRegistriesFromReader(ctx context.Context, logger *slog.Logger, 
 func consoleEngineToolsConfigFromReader(r interface {
 	Get(string) any
 	GetBool(string) bool
+	GetInt(string) int
 	GetString(string) string
 	GetStringSlice(string) []string
 }) agent.EngineToolsConfig {
@@ -66,8 +67,9 @@ func consoleEngineToolsConfigFromReader(r interface {
 			"agy":    r.GetBool("tools.coder.bypass_approvals.agy"),
 			"grok":   r.GetBool("tools.coder.bypass_approvals.grok"),
 		},
-		WorkerNameSet: agent.NormalizeWorkerNameSet(r.GetString("tools.agent_name_set")),
-		WorkerRoles:   rolesets.WorkerRoles(r),
+		WorkerNameSet:       agent.NormalizeWorkerNameSet(r.GetString("tools.agent_name_set")),
+		WorkerRoles:         rolesets.WorkerRoles(r),
+		AgentMaxConcurrency: agent.NormalizeAgentMaxConcurrency(r.GetInt("tools.agent_max_concurrency")),
 	}
 }
 
