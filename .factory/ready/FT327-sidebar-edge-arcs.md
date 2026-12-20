@@ -97,3 +97,13 @@ Tests:
 
 Not checked: native desktop renders (same limit as round 1; drawing uses only canvas calls already used elsewhere); a real active row's band in screenshots (fixture router ends at login, as round 1).
 
+
+## factory · review · 2026-12-21 01:49
+head: 6b58dc2fa0e99f1188d118778aa3d662def2f4c8
+verdict: pass
+notes:
+- [P3] web/console-nsh/components/frame/Sidebar.tsx:307: the replan said round 1's ScrollEdges scrollEventThrottle/onEdges additions were reverted; onEdges is gone, but the scrollEventThrottle prop remains and the sidebar passes 16ms (base default 50ms, other callers unchanged, no regression found). The drawn separator's scroll-following does not depend on it (it rides its row); the selected row's scroll response gets more frequent events than the plan states.
+- [P3] web/console-nsh/tests/web/sidebar-edge-arcs.test.tsx:113: the normal-speed animation test does not assert that intermediate frames were actually captured (the slow test does). Independent sampling this review covered normal speed, and the new tests fail on round 1's head (26c1c26f) in both runs.
+- [P3] web/console-nsh/tests/chat-solo-mode.test.tsx:196,207: two phone tests fail identically on origin/master (reproduced this run in a master-only copy); base failure, not this branch.
+- [P3] web/console-nsh/tests/mobile-nav-sink.test.tsx:86: one parallel-run flake (More button not found); passed on rerun and on base alone.
+Reviewer (Codex) checks that passed: factory Go test (gofmt/vet/go test), nsh check, full Console suite scripts/test.sh (253 files, JOBS=24, 195s; only the base chat-solo-mode failure above), sidebar-edge-arcs headless 14/14 and Chrome 2/2. Previous P1 root cause resolved: independent Chrome sampling at normal speed found 11 intermediate frames on fold and on unfold, edge-line offset from the sidebar boundary 0px in every frame, canvas width constant 212px (12pt overhang unscaled), separator bend right-end offset 0px; screenshots at widths 60/126/192px match settled drawing. Settled behaviour: frames/page/switcher/rows match base except the two corners and separator join, corner presses reach the page, no double-paint at joins in light (#d4dde5) or dark (#222c3c), separator inset 14pt unfolded / 10pt folded, scrolls with its row (60/25px offsets tracked exactly), clipped/faded never over the switcher, tiny heights clamped, incognito bar and workbench bounds OK, drag/click/keyboard folding OK, phone More list has no canvas and keeps its straight line, docs rule 4 exception correct, no never-path changed. Not independently rechecked: native desktop render, per-frame glide of a real selected row. No non-pinned installs.
