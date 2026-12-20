@@ -102,9 +102,11 @@ export function PluginCanvasView(props: {
   // Active confirm() dialogs triggered by this canvas plus any app modal or full-screen overlay
   // sitting above this view's host layer: while occluded, native WKWebView / WebView2 child views
   // are hidden (`display: none`) so GPUI dialogs and overlays (e.g. VoiceMode) render unobstructed.
+  // Not on Linux: GTK draws dialogs over the page, and nsh hides a web view by making it 0x0, after
+  // which WebKitGTK gives the page no more frames: it stays at its last picture for good.
   const confirming = signal(0);
   const hostOverlay = currentOverlayLayer();
-  const occluded = () => confirming() > 0 || hasOverlayAbove(hostOverlay);
+  const occluded = () => platform.os !== "linux" && (confirming() > 0 || hasOverlayAbove(hostOverlay));
   // The Linux desktop app draws web views with WebKitGTK, which it loads when the first page is
   // shown: a machine without it has none, and the view says what to install.
   const missingWebKit = signal(false);

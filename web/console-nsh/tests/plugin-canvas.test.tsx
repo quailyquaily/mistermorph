@@ -2123,6 +2123,41 @@ test("inline WebView hides while an action confirmation modal is open and restor
   expect(app.shows("id:plugin-canvas-web")).toBe(true);
 });
 
+// Hidden, a WebKitGTK page is made 0x0 and never paints again; GTK draws the dialogs over it.
+test("on the Linux desktop the WebView stays shown beneath a confirmation and an app modal", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    runtime: "desktop",
+    os: "linux",
+    reducedMotion: true,
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+    },
+  });
+
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitFor("id:plugin-canvas-web");
+
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { action: "move_item", args: { id: "FT1", to: "done" } },
+  });
+  await app.waitFor("text:Run “move_item”?");
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+  await app.press("text:Cancel");
+  await app.waitFor("text:Run “move_item”?", { state: "gone" });
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+
+  await app.press("id:chat-composer-add");
+  await app.press("Plugins");
+  await app.waitFor("id:chat-topic-plugins-close");
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+});
+
 test("inline WebView hides beneath full-screen overlays (VoiceMode) and app modals, and stays visible inside its own Settings modal", async () => {
   const { app } = await openConsole({
     location: "/e/default/chat/topic-1",

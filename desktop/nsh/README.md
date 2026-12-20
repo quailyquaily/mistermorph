@@ -360,6 +360,8 @@ beside it in a `gtk::Stack`. The published crate is used as it is: no patch, no 
   nsh opens WebKitGTK 6.0 with `dlopen` when the first page is shown, so the app builds and starts
   without it; where it is missing, the canvas says which package to install
   (`PluginCanvasView.tsx`). There is no companion window and no `morph-webview` program any more.
+  Unlike on macOS and Windows, the canvas is not hidden beneath dialogs: GTK draws them over the
+  page, and a page nsh has hidden (made 0x0) gets no more frames from WebKitGTK.
 - **GTK 4.14 or later** is needed to build and to run. The packages bundle no GTK: WebKitGTK is
   the system's and is built against the system's GTK, so the app must run on that one too.
 - **The window's place.** GTK 4 neither places a window nor says where it is (Wayland tells no
