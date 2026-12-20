@@ -11,8 +11,8 @@
 // selected after nothing, or nothing after something. Over the straight line the dip's own stroke
 // fades from the line's colour to blue at its deepest point and back. The sidebar's highlight
 // (BandEdge) glides the same way, on an edge that stays straight beside it.
-import { Canvas, cleanup, createAnimatedValue, effect, Easing, token, untracked } from "nsh";
-import type { CanvasRenderingContext2D } from "nsh";
+import { Canvas, cleanup, createAnimatedValue, effect, Easing, token, untracked, View } from "nsh";
+import type { CanvasRenderingContext2D, JSX } from "nsh";
 import { withAlpha } from "./color";
 import { motionMs } from "./tokens";
 
@@ -179,44 +179,25 @@ export function edgePath(height: number, x: number, radius: number): PathStep[] 
 }
 
 /**
- * A hairline across a column that bends up into its edge: its middle (y), where it starts (x), and
- * the part of the canvas it may show in (from `top` to `bottom`: a scrolling list's room). `fade`:
- * how far from `top` and from `bottom` it fades out towards them, as the list's own content does
- * at an edge with more content past it (0 or none: it shows whole up to there).
+ * The end of a hairline across a column, where it bends up into the column's edge in an arc of
+ * `radius`: in a square canvas of `size` (the radius and the edge's own point) whose right side
+ * is the column's and whose last row is the hairline's. The edge's line is drawn apart from it
+ * (BandEdge), so the bend is drawn only inside `clip` (x, y, width, height), which ends where the
+ * edge's line starts: where the two run together the line is painted once, and stays one even
+ * tone in a translucent colour.
  */
-export interface EdgeRule {
-  y: number;
-  left: number;
-  top: number;
-  bottom: number;
-  fade?: { top: number; bottom: number };
-}
-
-/**
- * A rule's line: straight from its left end, then up into the edge at `x` in the band's arc. The
- * edge's own line is drawn apart from it, so the rule is drawn only inside `clip` (x, y, width,
- * height), which ends where the edge's line starts: where the two run together the line is
- * painted once, and stays one even tone in a translucent colour. `alpha` is how much of it shows
- * (less than 1 near an edge it fades towards). Null for a rule out of sight.
- */
-export function rulePath(
-  rule: EdgeRule | null,
-  x: number,
-  radius: number,
-): { steps: PathStep[]; clip: [number, number, number, number]; alpha: number } | null {
-  if (!rule || rule.y < rule.top || rule.y > rule.bottom) return null;
-  const towards = (room: number, length = 0) => (length > 0 ? Math.max(0, Math.min(1, room / length)) : 1);
-  const alpha = Math.min(towards(rule.y - rule.top, rule.fade?.top), towards(rule.bottom - rule.y, rule.fade?.bottom));
-  if (alpha <= 0) return null;
-  const r = Math.max(0, Math.min(radius, x - rule.left));
+export function ruleBend(radius: number): { size: number; steps: PathStep[]; clip: [number, number, number, number] } {
+  const size = radius + 1;
+  const x = size - 0.5;
+  const y = size - 0.5;
   return {
-    alpha,
+    size,
     steps: [
-      ["M", rule.left, rule.y],
-      ["L", x - r, rule.y],
-      ["Q", x, rule.y, x, rule.y - r],
+      ["M", 0, y],
+      ["L", x - radius, y],
+      ["Q", x, y, x, y - radius],
     ],
-    clip: [0, rule.top, x - 0.5, rule.bottom - rule.top],
+    clip: [0, 0, size - 1, size],
   };
 }
 
@@ -242,8 +223,18 @@ function trace(cx: CanvasRenderingContext2D, steps: PathStep[], more = false) {
  * With `corner` (and an `overhang` to draw it in: the canvas then reaches that far past the
  * column's right side, over what lies beside it, taking no presses), the edge bends to the right
  * into the canvas's top and bottom, and the column's fill fills what is left outside each bend:
- * what lies beside the column reads as a sheet with rounded corners. `rule` is a hairline across
- * the column (a separator of its list) that bends up into the edge as the band does.
+ * what lies beside the column reads as a sheet with rounded corners.
+ *
+ * `span`: the column's greatest width. With it the drawing places itself over the column (no
+ * `class` needed) in a canvas that wide (and the overhang) whatever the column's width is, held
+ * by a 1pt anchor on the column's right side. A column whose width eases (`LayoutAnimation`) then
+ * only moves the anchor, and never resizes the canvas. A resized canvas is drawn once, at its new
+ * size, and shown stretched to its box until the easing ends (the web animates the box, not the
+ * drawing): a straight edge survives that, but the corners would stretch sideways and the
+ * overhang with them, pulling the edge off the column's side. The anchor's place is the one
+ * figure that eases, and it eases as the column's width does, a whole number of points from it:
+ * the two are rounded to the same pixel in every frame. What of the canvas is left of the column
+ * lies outside the window.
  */
 export function BandEdge(props: {
   center: () => number | null;
@@ -252,16 +243,27 @@ export function BandEdge(props: {
   band: { size: number; color: string; radius?: number };
   overhang?: number;
   corner?: number;
-  rule?: () => EdgeRule | null;
+  span?: number;
   class?: string;
+  testID?: string;
 }) {
   const sag = createSag(props.center, () => props.band.size, 0);
   const overhang = untracked(() => props.overhang ?? 0);
-  return (
+  const span = untracked(() => props.span);
+  const anchored = (canvas: JSX.Element) =>
+    span === undefined ? (
+      canvas
+    ) : (
+      <View class="absolute bottom-0 right-0 top-0 w-px" style={{ pointerEvents: "none" }}>
+        {canvas}
+      </View>
+    );
+  return anchored(
     <Canvas
       accessibilityElementsHidden
-      class={props.class}
-      style={overhang > 0 ? { pointerEvents: "none", right: -overhang } : { pointerEvents: "none" }}
+      class={span === undefined ? props.class : "absolute bottom-0 top-0"}
+      testID={props.testID}
+      style={{ pointerEvents: "none", ...(span !== undefined ? { left: 1 - span, width: span + overhang } : overhang > 0 ? { right: -overhang } : {}) }}
       draw={(cx, size) => {
         const { x, radius } = edgeGeometry(size, overhang, props.corner);
         const edge = edgePath(size.height, x, radius);
@@ -302,16 +304,37 @@ export function BandEdge(props: {
         cx.beginPath();
         trace(cx, edge);
         cx.stroke();
-        const rule = rulePath(props.rule?.() ?? null, x, props.band.radius ?? 6);
-        if (rule) {
-          cx.beginPath();
-          cx.rect(...rule.clip);
-          cx.clip();
-          cx.globalAlpha = rule.alpha;
-          cx.beginPath();
-          trace(cx, rule.steps);
-          cx.stroke();
-        }
+      }}
+    />,
+  );
+}
+
+/**
+ * Where a hairline across a column ends: its bend up into the column's edge, in the band's arc.
+ * Put it in the hairline's own 1pt row, absolutely, after a straight line that ends `size` points
+ * (ruleBend) before the row's right side, which is the column's: the canvas keeps its size and its
+ * place on that side, so it moves with the row (a list that scrolls, a column whose width eases)
+ * and is never stretched. The row must span the column from its left side (an inset is the
+ * straight line's own): the bend's place is then the row's width less its size, and eases with
+ * the column's width to the same pixel as the edge (BandEdge `span`).
+ */
+export function EdgeBend(props: { color: string; radius?: number; testID?: string }) {
+  const bend = ruleBend(untracked(() => props.radius ?? 6));
+  return (
+    <Canvas
+      accessibilityElementsHidden
+      class="absolute bottom-0 right-0"
+      style={{ pointerEvents: "none", width: bend.size, height: bend.size }}
+      testID={props.testID}
+      draw={(cx) => {
+        cx.beginPath();
+        cx.rect(...bend.clip);
+        cx.clip();
+        cx.lineWidth = 1;
+        cx.strokeStyle = props.color;
+        cx.beginPath();
+        trace(cx, bend.steps);
+        cx.stroke();
       }}
     />
   );
