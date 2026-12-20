@@ -85,3 +85,16 @@ Moved review/ → ready/.
 ## factory · 2026-12-20 10:05
 Scheduled ship did not merge this item: merging `factory/FT326-work-thread-model-profile` into `master` (6540298ea, after FT324 merge 12411dd30) conflicts in `agent/engine_tools.go` (both sides change `registerEngineTools`: FT324 sets `spawnDeps.MaxConcurrency, coderDeps.MaxConcurrency = limit, limit`; FT326 introduces `spawnActive` for `list_model_profiles`/`work_thread` gating). Merge aborted, base reset to FT324 merge only; FT324 shipped as `v0.3.204`. Next review merges `master` into the branch and fixes it.
 Moved ready/ → review/.
+
+## factory · review · 2026-12-20 10:41
+head: e95f9fbd94e7325aafcad89c07118b437498e713
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/consolecmd/local_runtime_bus.go:144: Console auto-refill (web/console-nsh/pages/chat/chatController.ts:3921, lib/core/chat-llm-profiles.js:59) restores the last task's profile as an explicit llm_profile on a follow-up the user did not choose, so a thread-assigned profile that later loses text ability is silently reused instead of the required fallback (role's, else default) with a `console_thread_model_profile_unavailable` warning; a follow-up with no explicit profile must still go through thread-profile fallback validation. Needs config-capability change plus auto-refill together, so P2 not P1.
+- [P2] internal/channelruntime/taskruntime/runtime.go:868: single-candidate configs (spawn off, only `default`) get work_thread without list_model_profiles, because ModelProfileLister (subtask_profiles.go:41) keeps the pre-existing single-candidate omission; the request says a Solo run that has work_thread can also call list_model_profiles. Low impact (no choice with one candidate).
+
+Re-review after ship sent this back (2026-12-20 10:05) for the agent/engine_tools.go conflict with master. Manager merged origin/master (12411dd30) via coder: commit e95f9fbd9, pushed; resolution keeps FT324 spawnDeps/coderDeps MaxConcurrency wiring and FT326 spawnActive gating (list_model_profiles when spawnActive || hasWork_thread). Verified diff origin/master...HEAD touches no never paths; manager reran gofmt/vet targeted + agent/ownertools tests pass.
+
+Reviewer (Codex, read-only) on new head: merge resolution preserves both intents (agent/engine_tools.go:92-107), all prior acceptance points still hold, no merge regression, prior P2s unchanged in severity. Tests: Go gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass (182 packages ok); `nsh check` pass; Console `web/console-nsh/scripts/test.sh` 252 files, 1 failed — tests/chat-solo-mode.test.tsx:190,199 same 2 known base failures (13/15), no branch-added failures; solo.test.mjs 5/5; `git diff --check` clean. Installs: none non-pinned. Not checked: real model call, approvals/guard end-to-end, usage DB, native clients, build screenshots; master not rerun this round (base attribution from prior round's reproduction and identical failures here).
+
+Moved review/ → ready/.
