@@ -80,3 +80,7 @@ notes:
 - [P2] agent/local_subtask_runner.go:50: a worker panic bypasses subtask steering and completion cleanup; cleanup must run on abnormal exit as well.
 - [P3] agent/engine_resume.go:84: after pause and a config change, resumed tool descriptions can show the new limit while the task still enforces its original limit.
 - Configured Go formatting, vet and tests passed; selected race tests passed. Console check passed; 250/251 Console test files passed, and the remaining chat-solo-mode failure also reproduces on unmodified base. UI was not visually inspected. No unpinned installs reported.
+
+## factory · 2026-12-20 10:05
+Shipped by scheduled ship run: merged into `master` at `12411dd30cce8c03ec240699c00cdf578b9f44f2` (merge commit for FT324), tagged `v0.3.204` and pushed with `master`. Full test gate on merged base passed (`gofmt` clean, `go vet ./...`, `go test ./...`). No linked issue/PR to close (`source` absent). Branch `factory/FT324-spawn-coder-concurrent-workers` not deleted: `ship` actions are merge/tag/push (no `clean`).
+Moved ready/ → done/.

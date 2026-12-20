@@ -81,3 +81,7 @@ Reviewer (Codex, read-only) checked all acceptance points: two-layer refusal bef
 Tests (reviewer reran, throwaway HOME/TMPDIR): Go gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass (182 packages ok); `nsh check` pass (nsh 0.10.1); Console `scripts/test.sh` 252 files, 1 failed file — tests/chat-solo-mode.test.tsx 2 tests ("a phone coming back to Solo keeps the panel as shut also when it was not open", "Android's Back from a thread clears the panel too") reproduce identically on origin/master (13/15 both), file untouched by branch: base failure, notes only. artifact-preview passed this run. `git diff --check` clean. Installs: none non-pinned. Not checked live: real Console/model call, approvals/guard/usage end-to-end (code path + existing tests checked). /tmp symlinks created by Console scripts were auto-removed; no residual outside paths.
 
 Moved review/ → ready/.
+
+## factory · 2026-12-20 10:05
+Scheduled ship did not merge this item: merging `factory/FT326-work-thread-model-profile` into `master` (6540298ea, after FT324 merge 12411dd30) conflicts in `agent/engine_tools.go` (both sides change `registerEngineTools`: FT324 sets `spawnDeps.MaxConcurrency, coderDeps.MaxConcurrency = limit, limit`; FT326 introduces `spawnActive` for `list_model_profiles`/`work_thread` gating). Merge aborted, base reset to FT324 merge only; FT324 shipped as `v0.3.204`. Next review merges `master` into the branch and fixes it.
+Moved ready/ → review/.
