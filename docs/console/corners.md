@@ -53,7 +53,17 @@ a provider's logo.
    tall) and a 32pt calendar day still fit 8pt, as does a floating notice (38pt on one line, taller
    when its message wraps). Its 7pt mark is a small mark on the generic 2pt, whose curve just fits it.
 4. **Docked panels keep square edges.** Side sheets (`SidePane`, the workspace and skill store
-   sheets) and columns attached to a window edge are not rounded.
+   sheets) and columns attached to a window edge are not rounded. The page beside the sidebar is
+   the exception: the sidebar's edge bends into the top and the bottom of the frame around the
+   page's top-left and bottom-left corners, at the card radius (12pt), and the sidebar's fill
+   fills what is left outside each bend. The sidebar's selected row already flares into that edge
+   in an arc, and the line above Usage bends up into it in the same 6pt arc, so an edge that met
+   the frame at right angles was the one square join on a line of arcs; bent, the page reads as a
+   rounded sheet lying beside the sidebar. The sidebar itself stays a square column against the
+   window, and so does every other docked panel. The bends are drawn by the sidebar's own canvas
+   (`BandEdge`, `components/motion/Sag.tsx`), which reaches 12pt over the page and takes no
+   presses: the page's frame and content do not move (`tests/sidebar-edge-arcs.test.tsx`). They
+   are circular on every renderer, the line being drawn, not a box's border.
 5. **Only the corners change.** Colors, sizes, padding, text positions, behavior and accessibility
    stay as they were; `tests/corners.test.tsx` measures the controls' frames to hold that.
 6. **Fills, borders, focus halos and shadows follow the shape by themselves.** Do not add
