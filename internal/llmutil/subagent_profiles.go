@@ -149,6 +149,40 @@ func ResolveSubagentRoute(values RuntimeValues, profileName string) (ResolvedRou
 	return ResolveRouteWithProfileOverride(values, RoutePurposeMainLoop, profile.Name)
 }
 
+// UsableAgentProfileNames returns the names of profiles that resolve cleanly and can run an
+// agent loop (default first, then named profiles sorted).
+func UsableAgentProfileNames(values RuntimeValues) []string {
+	profiles, err := ListSubagentProfiles(values)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(profiles))
+	for _, profile := range profiles {
+		if profile.Err == nil && strings.TrimSpace(profile.Name) != "" {
+			out = append(out, profile.Name)
+		}
+	}
+	return out
+}
+
+// ValidateAgentProfile checks that profileName exists in values, resolves cleanly, and can run an
+// agent loop (has the text ability and is not Evaluate-only). On failure, the error lists the
+// usable profile names so a caller can choose one.
+func ValidateAgentProfile(values RuntimeValues, profileName string) error {
+	profileName = strings.TrimSpace(profileName)
+	if profileName == "" {
+		return fmt.Errorf("model_profile is required")
+	}
+	if _, err := ResolveSubagentRoute(values, profileName); err != nil {
+		usable := UsableAgentProfileNames(values)
+		if len(usable) > 0 {
+			return fmt.Errorf("model_profile %q: %w (usable profiles: %s)", profileName, err, strings.Join(usable, ", "))
+		}
+		return fmt.Errorf("model_profile %q: %w", profileName, err)
+	}
+	return nil
+}
+
 func profileConfigKey(profileName, field string) string {
 	profileName = strings.TrimSpace(profileName)
 	if profileName == "" || profileName == RouteProfileDefault {

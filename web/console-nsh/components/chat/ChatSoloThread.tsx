@@ -111,6 +111,8 @@ export interface SoloThreadView {
   taskID: string;
   title: string;
   workspace: string;
+  /** The model profile the thread runs on when one applies; empty or omitted for the default route. */
+  modelProfile?: string;
   state: "running" | "waiting" | "done" | "failed" | "canceled";
   summary: string;
   continued: boolean;
@@ -190,12 +192,24 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
       <Text class="text-sm text-(--text-sm) font-medium text-foreground" testID="chat-solo-thread-title">
         {title()}
       </Text>
-      <If when={thread().workspace}>
-        <View class="flex-row items-center gap-1.5" accessibilityLabel={t("chat_solo_source_workspace", { name: thread().workspace })}>
-          <Icon name="PhFolder" size={13} color="muted-foreground" />
-          <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-subtle line-clamp-1" testID="chat-solo-thread-workspace">
-            {thread().workspace}
-          </Text>
+      <If when={thread().workspace || thread().modelProfile}>
+        <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+          <If when={thread().workspace}>
+            <View class="min-w-0 max-w-full flex-row items-center gap-1.5" accessibilityLabel={t("chat_solo_source_workspace", { name: thread().workspace })}>
+              <Icon name="PhFolder" size={13} color="muted-foreground" />
+              <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-subtle line-clamp-1" testID="chat-solo-thread-workspace">
+                {thread().workspace}
+              </Text>
+            </View>
+          </If>
+          <If when={thread().modelProfile}>
+            <View class="min-w-0 max-w-full flex-row items-center gap-1.5" accessibilityLabel={t("chat_solo_thread_model_profile", { name: thread().modelProfile })}>
+              <Icon name="PhCpu" size={13} color="muted-foreground" />
+              <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-subtle line-clamp-1" testID="chat-solo-thread-model-profile">
+                {thread().modelProfile}
+              </Text>
+            </View>
+          </If>
         </View>
       </If>
       <If when={roster().shown.length > 0}>

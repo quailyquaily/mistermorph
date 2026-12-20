@@ -162,3 +162,20 @@ test("a thread with an avatar: its logo heads the card in place of the split, an
   await app.waitFor("text:Work thread started");
   expect(app.count("id:chat-solo-thread-avatar")).toBe(0);
 });
+
+test("a thread with a model profile shows it alongside its workspace, and pressing it opens the thread", async () => {
+  const app = await openCards();
+  expect(app.count("id:chat-solo-thread-model-profile")).toBe(0);
+  await app.press("id:model-profile");
+  await app.waitFor("id:chat-solo-thread-model-profile");
+  expect(app.count("id:chat-solo-thread-model-profile")).toBe(2);
+  expect(app.count(`${CARD}.running >> id:chat-solo-thread-model-profile`)).toBe(1);
+  expect(app.count(`${SUMMARY}.done >> id:chat-solo-thread-model-profile`)).toBe(1);
+  expect(app.shows(`${CARD}.running >> text:cheap`)).toBe(true);
+  expect(app.shows(`${SUMMARY}.done >> text:cheap`)).toBe(true);
+  expect(await pressed(app, `${CARD}.running >> id:chat-solo-thread-model-profile`)).toBe("card");
+  expect(await pressed(app, `${SUMMARY}.done >> id:chat-solo-thread-model-profile`)).toBe("summary");
+  // Without it, omitted as before.
+  await app.press("id:model-profile");
+  await app.waitFor("id:chat-solo-thread-model-profile", { state: "gone" });
+});

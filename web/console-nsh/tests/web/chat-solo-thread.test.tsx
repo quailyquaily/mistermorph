@@ -60,3 +60,12 @@ test("Tab reaches the card's link, which shows the focus; Enter opens the thread
   await app.keyboard.press("enter");
   await app.waitFor("text:/^opened: card summary;/");
 });
+
+test("model profile metadata renders and pressing it opens the thread once", async () => {
+  const app = await openCards();
+  await app.press("id:avatar");
+  await app.press("id:model-profile");
+  await app.waitFor(`${CARD}.running >> id:chat-solo-thread-model-profile`);
+  expect(await pressed(app, `${CARD}.running >> id:chat-solo-thread-model-profile`)).toBe("card");
+  expect(await pressed(app, `${SUMMARY} >> id:chat-solo-thread-model-profile`)).toBe("summary");
+});

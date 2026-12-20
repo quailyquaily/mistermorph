@@ -258,3 +258,39 @@ func TestResolveSubagentRouteUsesProfileReasoningEffort(t *testing.T) {
 		t.Fatalf("reasoning effort = %q, want the profile's low", route.Values.ReasoningEffortRaw)
 	}
 }
+
+func TestValidateAgentProfile(t *testing.T) {
+	values := subagentTestValues()
+	for _, okName := range []string{"default", "fast"} {
+		if err := ValidateAgentProfile(values, okName); err != nil {
+			t.Fatalf("ValidateAgentProfile(%q) error = %v", okName, err)
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		profile string
+		want    string
+	}{
+		{name: "unknown", profile: "missing", want: `missing profile "missing"`},
+		{name: "no text ability", profile: "painter", want: "text ability"},
+		{name: "evaluate only", profile: "judge", want: "only Evaluate"},
+		{name: "broken", profile: "broken", want: "request_timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateAgentProfile(values, tc.profile)
+			if err == nil {
+				t.Fatalf("ValidateAgentProfile(%q) = nil, want error", tc.profile)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, tc.want) {
+				t.Fatalf("error = %q, want %q", msg, tc.want)
+			}
+			if !strings.Contains(msg, "usable profiles: default, fast") {
+				t.Fatalf("error = %q, want usable profiles list", msg)
+			}
+			if strings.Contains(msg, "usable profiles: default, broken") || strings.Contains(msg, "painter,") {
+				t.Fatalf("error lists unusable profile: %q", msg)
+			}
+		})
+	}
+}

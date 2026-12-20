@@ -92,17 +92,19 @@ func registerEngineTools(reg *tools.Registry, cfg EngineToolsConfig, spawnDeps s
 	limit := NormalizeAgentMaxConcurrency(cfg.AgentMaxConcurrency)
 	spawnDeps.Roles, coderDeps.Roles = cfg.workerRoles, cfg.workerRoles
 	spawnDeps.MaxConcurrency, coderDeps.MaxConcurrency = limit, limit
-	if cfg.SpawnEnabled || cfg.ToolTriggers[spawnToolName] {
+	spawnActive := cfg.SpawnEnabled || cfg.ToolTriggers[spawnToolName]
+	if spawnActive {
 		if err := reg.Replace(newSpawnTool(spawnDeps)); err != nil {
 			panic(err)
 		}
 		blocks = append(blocks, PromptBlock{Content: subtaskDelegationPromptBlock})
-		if modelProfiles != nil {
-			if err := reg.Replace(newListModelProfilesTool(modelProfiles)); err != nil {
-				panic(err)
-			}
-			blocks = append(blocks, PromptBlock{Content: modelProfilesPromptBlock})
+	}
+	_, hasWorkThread := reg.Get("work_thread")
+	if modelProfiles != nil && (spawnActive || hasWorkThread) {
+		if err := reg.Replace(newListModelProfilesTool(modelProfiles)); err != nil {
+			panic(err)
 		}
+		blocks = append(blocks, PromptBlock{Content: modelProfilesPromptBlock})
 	}
 	if cfg.CoderEnabled || cfg.ToolTriggers[coderToolName] {
 		coderDeps.Roots = cfg.PathRoots

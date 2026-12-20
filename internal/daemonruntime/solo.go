@@ -46,6 +46,9 @@ type SoloThread struct {
 	WorkspaceDir string `json:"workspace_dir,omitempty"`
 	// OriginTaskID is the Solo task whose run started the thread.
 	OriginTaskID string `json:"origin_task_id,omitempty"`
+	// ModelProfile is the model profile the thread's task runs on when one applies (assigned on
+	// the thread or taken from its role), and "" when the default route is used.
+	ModelProfile string `json:"model_profile,omitempty"`
 	State        string `json:"state"`
 	// Summary is what the thread came to: the start of its reply, or why it failed.
 	Summary    string `json:"summary,omitempty"`

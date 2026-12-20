@@ -42,10 +42,14 @@ type soloProvider struct {
 	threadTask string
 	// threadRole is the role "solo-dispatch" gives its thread; none when empty.
 	threadRole string
+	// threadModelProfile is the model_profile "solo-dispatch" gives its thread; none when empty.
+	threadModelProfile string
 	// models is the model each recorded request asked for, in the order of requests.
-	models  []string
-	entered chan struct{}
-	release chan struct{}
+	models []string
+	// toolNames is the tool names offered in each recorded request, in the order of requests.
+	toolNames [][]string
+	entered   chan struct{}
+	release   chan struct{}
 }
 
 func newSoloProvider() *soloProvider {
@@ -85,7 +89,12 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Model    string        `json:"model"`
 		Messages []llm.Message `json:"messages"`
-		Stream   bool          `json:"stream"`
+		Tools    []struct {
+			Function struct {
+				Name string `json:"name"`
+			} `json:"function"`
+		} `json:"tools"`
+		Stream bool `json:"stream"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), 400)
@@ -94,10 +103,18 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := json.Marshal(req.Messages)
 	output := `{"title":"Solo","icon":"book-open"}`
 	if strings.Contains(string(raw), "console_task_id") && len(req.Messages) > 0 {
+		offered := make([]string, 0, len(req.Tools))
+		for _, tool := range req.Tools {
+			if name := strings.TrimSpace(tool.Function.Name); name != "" {
+				offered = append(offered, name)
+			}
+		}
 		p.mu.Lock()
 		p.requests = append(p.requests, string(raw))
 		p.models = append(p.models, req.Model)
+		p.toolNames = append(p.toolNames, offered)
 		role := p.threadRole
+		modelProfile := p.threadModelProfile
 		p.mu.Unlock()
 		last := req.Messages[len(req.Messages)-1]
 		userText := ""
@@ -123,6 +140,9 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			call := map[string]any{"title": "Build report", "task": p.dispatchedTask(), "workspace": dir}
 			if role != "" {
 				call["role"] = role
+			}
+			if modelProfile != "" {
+				call["model_profile"] = modelProfile
 			}
 			args, _ := json.Marshal(call)
 			writeSoloToolCall(w, "work_thread", string(args))

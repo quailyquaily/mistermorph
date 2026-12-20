@@ -2,6 +2,7 @@ package consolecmd
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/agent"
@@ -68,6 +69,74 @@ func (r *consoleLocalRuntime) topicRolePromptBlock(generation *consoleLocalRunti
 		return agent.PromptBlock{}
 	}
 	return agent.RolePromptBlock(name, role.Prompt)
+}
+
+// validateThreadModelProfile checks that profile exists in generation's config and can run a
+// text-capable agent loop, returning an error listing usable profiles otherwise.
+func validateThreadModelProfile(generation *consoleLocalRuntimeGeneration, profile string) error {
+	profile = strings.TrimSpace(profile)
+	if profile == "" {
+		return nil
+	}
+	if generation == nil {
+		return fmt.Errorf("model_profile selection is unavailable")
+	}
+	if generation.commonDeps.LLMValues != nil {
+		values, err := generation.commonDeps.LLMValues()
+		if err != nil {
+			return err
+		}
+		return llmutil.ValidateAgentProfile(values, profile)
+	}
+	if generation.commonDeps.ResolveLLMRouteWithProfile == nil {
+		return fmt.Errorf("model_profile selection is unavailable")
+	}
+	route, err := generation.commonDeps.ResolveLLMRouteWithProfile(llmutil.RoutePurposeMainLoop, profile)
+	if err != nil {
+		return fmt.Errorf("model_profile %q: %w", profile, err)
+	}
+	if !llmutil.HasAbility(route.Values.Abilities, llmutil.AbilityText) {
+		return fmt.Errorf("model_profile %q: profile %q does not have the text ability (abilities: %s)", profile, profile, strings.Join(route.Values.Abilities, ", "))
+	}
+	if route.ClientConfig.EvaluateOnly {
+		return fmt.Errorf("model_profile %q: profile %q answers only Evaluate requests, not agent chat", profile, profile)
+	}
+	return nil
+}
+
+// threadAssignedModelProfile is the model profile assigned to a work thread when it was started,
+// when the config still has it as a usable text-capable profile. If the stored profile is no
+// longer available or cannot do text, it logs a warning and returns "".
+func (r *consoleLocalRuntime) threadAssignedModelProfile(generation *consoleLocalRuntimeGeneration, topicID string) string {
+	if r == nil || r.store == nil || generation == nil || !r.store.TopicStartedFromSolo(topicID) {
+		return ""
+	}
+	topic, ok := r.store.GetTopic(topicID)
+	if !ok || topic == nil || topic.Coder != nil {
+		return ""
+	}
+	profile := strings.TrimSpace(topic.ModelProfile)
+	if profile == "" {
+		return ""
+	}
+	if err := validateThreadModelProfile(generation, profile); err != nil {
+		if logger := generation.logger; logger != nil {
+			logger.Warn("console_thread_model_profile_unavailable", "topic_id", topicID, "model_profile", profile, "error", err.Error())
+		}
+		return ""
+	}
+	return profile
+}
+
+// threadModelProfile is the model profile a work thread's task runs on when it names none: the
+// thread's assigned profile when still usable, else its avatar's role's. Topics that are not work
+// threads keep the model their own trigger gives them (the composer's choice, a job's profile,
+// the heartbeat's route).
+func (r *consoleLocalRuntime) threadModelProfile(generation *consoleLocalRuntimeGeneration, topicID string) string {
+	if profile := r.threadAssignedModelProfile(generation, topicID); profile != "" {
+		return profile
+	}
+	return r.threadRoleModelProfile(generation, topicID)
 }
 
 // threadRoleModelProfile is the model profile a work thread's task runs on when it names none: its

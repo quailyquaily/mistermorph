@@ -252,6 +252,41 @@ func TestPreparedEngineOmitsListModelProfilesWithOneCandidate(t *testing.T) {
 	}
 }
 
+func TestPreparedEngineRegistersListModelProfilesForWorkThreadWithoutSpawn(t *testing.T) {
+	values := subtaskProfileTestValues()
+	parentClient := &listProfilesParentClient{}
+	var created []llmutil.ResolvedRoute
+	deps := subtaskProfileTestDeps(t, &values, func(llmutil.ResolvedRoute) llm.Client { return parentClient }, &created)
+	rt, err := NewRunPreparer(deps, BootstrapOptions{
+		AgentConfig:       agent.Config{MaxSteps: 3, ToolRepeatLimit: 2},
+		EngineToolsConfig: &agent.EngineToolsConfig{SpawnEnabled: false},
+	})
+	if err != nil {
+		t.Fatalf("NewRunPreparer() error = %v", err)
+	}
+	defer func() { _ = rt.Close() }()
+
+	reg := tools.NewRegistry()
+	if err := reg.Register(stubAllowedSubtaskTool{name: "work_thread"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Run(context.Background(), RunRequest{Task: "run solo task", Registry: reg, DisableRuntimeTools: true}); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	hasList := false
+	for _, tool := range parentClient.requests[0].Tools {
+		if tool.Name == "list_model_profiles" {
+			hasList = true
+		}
+		if tool.Name == "spawn" {
+			t.Fatal("spawn should stay disabled")
+		}
+	}
+	if !hasList {
+		t.Fatal("list_model_profiles not offered to a run with work_thread")
+	}
+}
+
 func TestSubtaskProfileResolver(t *testing.T) {
 	values := subtaskProfileTestValues()
 	fast := values.Profiles["fast"]

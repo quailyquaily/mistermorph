@@ -105,6 +105,10 @@ type TopicInfo struct {
 	// StartedFrom is the topic whose run started this one as a work thread (the Solo topic,
 	// "_solo"), and "" for a topic a person started.
 	StartedFrom string `json:"started_from,omitempty"`
+	// ModelProfile is the LLM profile assigned to a work thread when Solo started it, and ""
+	// when none was assigned. Every task in the thread that names no profile of its own runs on
+	// it while the config still has it as a text-capable profile.
+	ModelProfile string `json:"model_profile,omitempty"`
 	// Incognito marks a Console topic that leaves nothing behind: it is kept in memory only, out
 	// of the journal, and goes with its history when it is left (daemonruntime's
 	// console_store_incognito.go).

@@ -129,6 +129,7 @@ test("a thread's card follows the thread live, its summary comes in when it ends
   await app.waitFor("id:chat-solo-thread.card.running");
   expect(app.shows("id:chat-solo-thread.card.running >> text:Build report")).toBe(true);
   expect(app.shows("id:chat-solo-thread.card.running >> text:~/proj")).toBe(true);
+  expect(app.count("id:chat-solo-thread-model-profile")).toBe(0);
   expect(app.shows("id:chat-solo-thread.card.running >> text:Work thread started")).toBe(true);
   // Running is the beam around the card, with no mark or words; the card's link still says so.
   expect(app.shows("id:chat-solo-thread.card.running >> id:chat-solo-thread-beam")).toBe(true);
@@ -269,4 +270,27 @@ test("in Solo mode a thread's replies are its avatar's; Solo's own, and the same
   const topics = await openConsole({ location: "/e/default/chat/thread-1", api: withThreadAvatar() });
   await topics.app.waitFor("text:Working on the report in the thread.");
   expect(topics.app.count("id:chat-reply-author")).toBe(0);
+});
+
+test("a thread card with a model profile shows it on both card and summary", async () => {
+  const api = runtime(() => "done");
+  api["GET /proxy:/tasks"] = (request: ApiRequest) => {
+    const uri = request.uri || "";
+    if (uri.includes("topic_id=_solo")) {
+      const items = soloTasks("done").map((item: any) =>
+        item.result?.solo_thread
+          ? { ...item, result: { ...item.result, solo_thread: { ...item.result.solo_thread, model_profile: "cheap" } } }
+          : item,
+      );
+      return { body: { items } };
+    }
+    return { body: { items: [done("tt1", "thread work", "Working on the report in the thread.", "thread-1")] } };
+  };
+  const { app } = await openConsole({ location: "/e/default/chat/_solo", api });
+  await app.waitFor("id:chat-solo-thread.card.done");
+  await app.waitFor("id:chat-solo-thread.summary.done");
+  expect(app.count("id:chat-solo-thread.card.done >> id:chat-solo-thread-model-profile")).toBe(1);
+  expect(app.shows("id:chat-solo-thread.card.done >> text:cheap")).toBe(true);
+  expect(app.count("id:chat-solo-thread.summary.done >> id:chat-solo-thread-model-profile")).toBe(1);
+  expect(app.shows("id:chat-solo-thread.summary.done >> text:cheap")).toBe(true);
 });

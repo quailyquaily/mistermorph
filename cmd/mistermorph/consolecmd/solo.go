@@ -128,6 +128,10 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		}
 	}()
 	reqCoder := strings.ToLower(strings.TrimSpace(req.Coder))
+	reqModelProfile := strings.TrimSpace(req.ModelProfile)
+	if reqCoder != "" && reqModelProfile != "" {
+		return ownertools.ThreadStarted{}, fmt.Errorf("model_profile cannot be combined with coder; the coding CLI runs its own model")
+	}
 	topicID := strings.TrimSpace(req.TopicID)
 	if !canSubmitGeneration(generation) && reqCoder == "" && !r.isDirectCoderTopic(topicID) {
 		return ownertools.ThreadStarted{}, fmt.Errorf("the runtime cannot run tasks now")
@@ -140,6 +144,18 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		topic, ok := r.store.GetTopic(topicID)
 		if !ok || topic == nil || topic.DeletedAt != nil {
 			return ownertools.ThreadStarted{}, fmt.Errorf("no topic %s", topicID)
+		}
+		if reqModelProfile != "" {
+			if topic.Coder != nil {
+				return ownertools.ThreadStarted{}, fmt.Errorf("topic %s is a direct coder thread (runs %s) and does not use a model_profile; omit model_profile to continue it, or start a new thread", topicID, topic.Coder.Backend)
+			}
+			assigned := strings.TrimSpace(topic.ModelProfile)
+			if assigned == "" {
+				return ownertools.ThreadStarted{}, fmt.Errorf("topic %s has no assigned model_profile; omit model_profile to continue it, or start a new thread", topicID)
+			}
+			if assigned != reqModelProfile {
+				return ownertools.ThreadStarted{}, fmt.Errorf("topic %s runs on model_profile %q, not %q; omit model_profile to continue it, or start a new thread", topicID, assigned, reqModelProfile)
+			}
 		}
 		if strings.TrimSpace(topic.Title) != "" {
 			title = strings.TrimSpace(topic.Title)
@@ -163,7 +179,12 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		createdTopic = true
 		avatar = topic.Avatar
 	} else {
-		topic, err := r.store.CreateThreadTopicWithRole(title, daemonruntime.ConsoleSoloTopicID, req.Role)
+		if reqModelProfile != "" {
+			if err := validateThreadModelProfile(generation, reqModelProfile); err != nil {
+				return ownertools.ThreadStarted{}, err
+			}
+		}
+		topic, err := r.store.CreateThreadTopicWithModelProfile(title, daemonruntime.ConsoleSoloTopicID, req.Role, reqModelProfile)
 		if err != nil {
 			return ownertools.ThreadStarted{}, err
 		}
@@ -185,7 +206,14 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		return ownertools.ThreadStarted{}, err
 	}
 	display := ownertools.DisplayPath(job.WorkspaceDir, workspace.HostHomeDir())
-	started := ownertools.ThreadStarted{TopicID: topicID, TaskID: job.TaskID, Title: title, Workspace: display, Continued: continued}
+	started := ownertools.ThreadStarted{
+		TopicID:      topicID,
+		TaskID:       job.TaskID,
+		Title:        title,
+		Workspace:    display,
+		Continued:    continued,
+		ModelProfile: job.LLMProfile,
+	}
 	if avatar != nil && avatar.HasRole() {
 		started.Helper = avatar.Name
 	}
@@ -197,6 +225,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		Workspace:    display,
 		WorkspaceDir: job.WorkspaceDir,
 		OriginTaskID: strings.TrimSpace(req.OriginTaskID),
+		ModelProfile: job.LLMProfile,
 		State:        daemonruntime.SoloThreadRunning,
 		StartedAt:    job.CreatedAt.UTC().Format(time.RFC3339),
 		Continued:    continued,
@@ -254,7 +283,11 @@ func soloCardText(rec daemonruntime.SoloThread) string {
 	if rec.Continued {
 		verb = "Gave more work to thread"
 	}
-	text := fmt.Sprintf("%s %q (topic %s, workspace %s).", verb, rec.Title, rec.TopicID, rec.Workspace)
+	meta := fmt.Sprintf("topic %s, workspace %s", rec.TopicID, rec.Workspace)
+	if profile := strings.TrimSpace(rec.ModelProfile); profile != "" {
+		meta += ", model_profile " + profile
+	}
+	text := fmt.Sprintf("%s %q (%s).", verb, rec.Title, meta)
 	switch rec.State {
 	case daemonruntime.SoloThreadWaiting:
 		text += " It waits for the user's approval in the thread."

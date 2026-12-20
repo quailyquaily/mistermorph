@@ -180,15 +180,16 @@ Once a kind is on a role set, whoever starts a helper of that kind must give it 
 
 | Helper | Assigned with | Where `prompt` goes | `model_profile` |
 | --- | --- | --- | --- |
-| A Solo work thread (avatar) | `work_thread`'s `role` | The thread topic's instructions, for every task in it | The thread's model, for every task in it that names no profile of its own |
+| A Solo work thread (avatar) | `work_thread`'s `role` | The thread topic's instructions, for every task in it | Used when neither the task nor the thread itself has a `model_profile` (precedence: task's own profile > thread's assigned `model_profile` > role's `model_profile` > default route) |
 | A `spawn` sub-agent | `spawn`'s `role` | The sub-agent's system prompt | The sub-agent's model, unless the call gives its own `model_profile` |
 | A `coder` sub-agent | `coder`'s `role` | Ahead of the task text; the CLI's system prompt is its own | Ignored: the CLI runs its own model |
 
 - `role` is on a tool only while that kind is on a role set, and is then required. A call with no role, or an `id` the set does not have, fails, and the error lists the roles.
 - The agent sees each role's `id`, `name` and `use_when`, never the `prompt`. That keeps the list short in its context.
-- A role whose `model_profile` the config no longer has, or one that cannot do text, runs on the model the helper would have had without it.
+- For a task in a Solo work thread, the first model profile that applies wins: the task's own profile (for example the composer's choice), the thread's assigned `model_profile` (set when `work_thread` started it), its role's `model_profile`, then the default route. When a thread is given both `role` and `model_profile`, the role still gives the thread its name and prompt while the assigned profile replaces only the role's `model_profile`.
+- A stored profile (whether a role's or a thread's assigned `model_profile`) that the config no longer has, or that can no longer do text, logs a warning and falls back to the next level in that order.
 - An avatar nobody chose a role for takes the set's first role: one a trigger starts (a schedule, a heartbeat, a webhook, a neighbor), and a topic a person opens. Its tasks read that role's prompt, and keep the model their trigger gives them: a role's model profile is for work threads and sub-agents.
-- More work for an existing thread (`work_thread` with `topic_id`) takes no role: the thread keeps who it is.
+- More work for an existing thread (`work_thread` with `topic_id`) takes no role and keeps its assigned `model_profile`: the thread keeps who it is and what model profile it runs on.
 - A task takes the sub-agents' role set as it is when the task starts, and keeps it to its end.
 
 A role's `prompt` is written by the owner, or by the author of a plugin the owner installed and whose set the owner picked, so the helper reads it as instructions ([Trust](#trust)). It adds to the helper's instructions and never to its tools.

@@ -150,3 +150,35 @@ func TestSoloEditKeepsWorkThreadRecords(t *testing.T) {
 		t.Fatal("m2 is back after a reload")
 	}
 }
+
+func TestThreadTopicModelProfilePersistsAcrossReopen(t *testing.T) {
+	root := t.TempDir()
+	opts := ConsoleFileStoreOptions{RootDir: root, JournalDir: filepath.Join(root, "journal"), Persist: true}
+	store, err := NewConsoleFileStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := store.CreateThreadTopicWithModelProfile("Cheap audit", ConsoleSoloTopicID, "", " cheap ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if thread.ModelProfile != "cheap" {
+		t.Fatalf("created ModelProfile = %q, want cheap", thread.ModelProfile)
+	}
+	// Updating the topic (e.g. rename) keeps its assigned model profile.
+	renamed, err := store.RenameTopic(thread.ID, "Cheaper audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renamed.ModelProfile != "cheap" {
+		t.Fatalf("renamed ModelProfile = %q, want cheap", renamed.ModelProfile)
+	}
+	reloaded, err := NewConsoleFileStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := reloaded.GetTopic(thread.ID)
+	if !ok || got.ModelProfile != "cheap" || got.StartedFrom != ConsoleSoloTopicID {
+		t.Fatalf("reloaded thread = %+v, want ModelProfile=cheap", got)
+	}
+}

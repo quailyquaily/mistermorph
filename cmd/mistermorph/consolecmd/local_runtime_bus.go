@@ -62,6 +62,7 @@ func (r *consoleLocalRuntime) submitTaskViaBusWithOptions(ctx context.Context, g
 			Title:        cardTitle,
 			Workspace:    display,
 			WorkspaceDir: job.WorkspaceDir,
+			ModelProfile: job.LLMProfile,
 			State:        daemonruntime.SoloThreadRunning,
 			StartedAt:    job.CreatedAt.UTC().Format(time.RFC3339),
 			Avatar:       avatar,
@@ -138,9 +139,10 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 		model = directCoderBackend
 		llmProfile = ""
 	} else {
-		// A work thread's task that names no model profile runs on its avatar's role's.
+		// A work thread's task that names no model profile runs on the thread's assigned profile,
+		// else its avatar's role's.
 		if strings.TrimSpace(llmProfile) == "" {
-			llmProfile = r.threadRoleModelProfile(generation, topicID)
+			llmProfile = r.threadModelProfile(generation, topicID)
 		}
 		admittedRoute, resolvedModel, err := resolveConsoleAdmittedRoute(generation, task, model, llmProfile, taskID, r.store.TopicIncognito(topicID))
 		if err != nil {

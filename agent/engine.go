@@ -236,8 +236,9 @@ func WithSubtaskProfileResolver(fn SubtaskProfileResolver) Option {
 	}
 }
 
-// WithModelProfiles registers list_model_profiles next to spawn, listing the profiles a subtask
-// can select. Leave it out when there is nothing to choose between.
+// WithModelProfiles registers list_model_profiles next to spawn or work_thread, listing the
+// profiles a subtask or work thread can select. Leave it out when there is nothing to choose
+// between.
 func WithModelProfiles(fn ModelProfileLister) Option {
 	return func(e *Engine) {
 		if fn != nil {

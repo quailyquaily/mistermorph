@@ -74,6 +74,9 @@ type Deps struct {
 	// ThreadRoles gives the role set the avatars are on (avatars.role_set), nil without one. With
 	// one, work_thread offers `role` and a new thread needs it.
 	ThreadRoles func() *agent.WorkerRoleSet
+	// CheckThreadModelProfile validates a model_profile name for a new work thread (must exist
+	// in config and support text chat, listing usable profile names on error).
+	CheckThreadModelProfile func(profile string) error
 }
 
 // threadRoles is the roles a new work thread picks from, nil while the avatars are on a name set.
