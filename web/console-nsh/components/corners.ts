@@ -14,8 +14,9 @@
 //
 // Circles stay circles (`rounded-full`): a continuous corner with no room for its curve is drawn
 // circular by every nsh backend, so a pill stays a pill. Panels docked to a window edge (side
-// sheets, columns) keep square corners. The generic `--radius` (2pt) is left to the small marks
-// and tags that were never part of this scale.
+// sheets, columns) keep square corners; the page beside the sidebar is the exception (the
+// sidebar's edge bends around its two left corners: components/frame/Sidebar.tsx). The generic
+// `--radius` (2pt) is left to the small marks and tags that were never part of this scale.
 //
 // Renderers (nsh 0.6): the web draws continuous corners as CSS `corner-shape` (Chromium; other
 // browsers draw circular corners of the same radius), shaping the border, shadow, clip and fills

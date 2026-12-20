@@ -21,7 +21,7 @@
 // its lower part, by as much as it was scrolled (`scrollEdgesMasked`). Its edges stay sharp, as
 // Android's do (its runtime draws no masks).
 import type { JSX, ScrollRef } from "nsh";
-import { platform, Scroll, signal, View } from "nsh";
+import { effect, platform, Scroll, signal, untracked, View } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
 
 /**
@@ -59,6 +59,9 @@ export interface ScrollEdges {
   style: () => { maskImage?: string };
 }
 
+/** The fade's length at a scroller's hidden edge, in points. */
+export const EDGE_FADE = 22;
+
 /** Edge state for a scroller. `fade`: the fade's length (22 points); `start` / `end`: false to keep that edge sharp (a pinned head above it draws its own hairline). */
 export function createScrollEdges(options: { fade?: number; start?: boolean; end?: boolean; horizontal?: boolean } = {}): ScrollEdges {
   const scrolled = signal(false);
@@ -75,7 +78,7 @@ export function createScrollEdges(options: { fade?: number; start?: boolean; end
     if (nextScrolled !== scrolled()) scrolled.set(nextScrolled);
     if (nextMore !== more()) more.set(nextMore);
   };
-  const fade = options.fade ?? 22;
+  const fade = options.fade ?? EDGE_FADE;
   return {
     handlers: {
       onScroll(event) {
@@ -122,9 +125,19 @@ export function EdgeScroll(props: {
   testID?: string;
   ref?: (ref: ScrollRef) => void;
   onScroll?: (event: { offset: { x: number; y: number }; size: { width: number; height: number }; contentSize: { width: number; height: number } }) => void;
+  /** Scroll events at most this often, in ms (50): less for what is drawn beside the content and must keep up with it. */
+  scrollEventThrottle?: number;
+  /** Told which of its edges fade now (content hidden past the start, past the end), for what is drawn beside the content to fade with it. */
+  onEdges?: (edges: { start: boolean; end: boolean }) => void;
   children?: JSX.Element;
 }) {
   const edges = createScrollEdges({ fade: props.fade, start: props.start, end: props.end, horizontal: props.horizontal });
+  if (untracked(() => props.onEdges)) {
+    effect(() => {
+      const masked = scrollEdgesMasked(platform.os);
+      props.onEdges?.({ start: masked && props.start !== false && edges.scrolled(), end: masked && props.end !== false && edges.more() });
+    });
+  }
   return (
     <Scroll
       ref={(node: ScrollRef) => props.ref?.(node)}
@@ -138,7 +151,7 @@ export function EdgeScroll(props: {
         props.onScroll?.(event);
       }}
       onLayout={edges.handlers.onLayout}
-      scrollEventThrottle={edges.handlers.scrollEventThrottle}
+      scrollEventThrottle={props.scrollEventThrottle ?? edges.handlers.scrollEventThrottle}
       style={{ ...(props.style ?? {}), ...edges.style() }}
     >
       <View class={`grow ${props.contentClass ?? ""}`} onLayout={edges.onContentLayout}>

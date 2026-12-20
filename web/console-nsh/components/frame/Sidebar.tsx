@@ -2,7 +2,7 @@
 // the agent switcher, the workspace navigation, the runtime extension slot at its foot, and its
 // right edge, which folds it to its icons when dragged (or with the arrow keys while focused).
 import { cleanup, effect, keymap, PanResponder, signal, Text, token, View } from "nsh";
-import { EdgeScroll } from "../motion/ScrollEdges";
+import { EDGE_FADE, EdgeScroll } from "../motion/ScrollEdges";
 import { translate } from "../../lib/core/context.js";
 import {
   currentPath,
@@ -25,6 +25,7 @@ import {
 } from "../../lib/shell";
 import { createSlidingSelection } from "../motion/SlidingSelection";
 import { BandEdge } from "../motion/Sag";
+import { RADIUS } from "../corners";
 import { Icon, Tip, TipButton, type IconName } from "../ui";
 import defaultEndpointProfileImage from "../../assets/images/app_logo_current.svg";
 import { AgentSwitcher } from "./AgentSwitcher";
@@ -99,6 +100,12 @@ export function NavList(props: {
   onActiveCenter?: (y: number | null) => void;
   /** Leave the page's highlight to the caller (the sidebar draws it with its edge). */
   noHighlight?: boolean;
+  /**
+   * Leave the separator's line to the caller too (the sidebar draws it with its edge, into which
+   * it bends): it is told the line's middle (y) and its left end (x) in the list, or null without
+   * one. The separator keeps its place and its room in the list, and draws nothing.
+   */
+  onSeparator?: (line: { y: number; left: number } | null) => void;
 }) {
   const BeforeRuntime = uiSlots["sidebar.before_runtime"];
   const activeId = () => props.items.find((item) => !item.separator && isNavItemActive(item))?.id ?? null;
@@ -118,6 +125,12 @@ export function NavList(props: {
       props.onActiveCenter?.(id ? centers()[id] ?? null : null);
     });
   }
+  if (props.onSeparator) {
+    // A list without a separator (none has more than one: lib/navOrder.ts) has no line.
+    effect(() => {
+      if (!props.items.some((item) => item.separator)) props.onSeparator?.(null);
+    });
+  }
   return (
     <View class={`relative ${props.mobile ? "py-1" : "pb-3 pt-2"}`}>
       <If when={!props.noHighlight}>
@@ -127,7 +140,13 @@ export function NavList(props: {
         {(item) => (
           <If
             when={!item().separator}
-            else={<View class={`h-px ${props.mobile ? "bg-line-soft" : "bg-mainnav-line"} ${props.collapsed ? "ml-2.5 my-3" : props.mobile ? "my-2" : "ml-3.5 my-3"}`} />}
+            else={
+              <View
+                class={`h-px ${props.onSeparator ? "" : props.mobile ? "bg-line-soft" : "bg-mainnav-line"} ${props.collapsed ? "ml-2.5 my-3" : props.mobile ? "my-2" : "ml-3.5 my-3"}`}
+                testID={`${props.testPrefix ?? "nav"}-separator`}
+                onLayout={({ bounds }) => props.onSeparator?.({ y: bounds.origin.y + bounds.size.height / 2, left: bounds.origin.x })}
+              />
+            }
           >
             <If when={BeforeRuntime && !props.collapsed && item().pagePath === "/settings"}>
               {BeforeRuntime?.({
@@ -227,6 +246,22 @@ export function Sidebar() {
     const y = row - scrollY();
     return y < 0 || y > listHeight() ? null : listTop() + y;
   };
+  // The line above Usage is drawn with the edge as well, into which it bends up: it scrolls with
+  // the list, shows only inside the list's own room (never over the agent switcher), and fades
+  // as the rows do towards an edge of the list with more rows past it.
+  const separator = signal<{ y: number; left: number } | null>(null);
+  const listEdges = signal({ start: false, end: false });
+  const edgeRule = () => {
+    const line = separator();
+    if (line === null) return null;
+    return {
+      y: listTop() + line.y - scrollY(),
+      left: line.left,
+      top: listTop(),
+      bottom: listTop() + listHeight(),
+      fade: { top: listEdges().start ? EDGE_FADE : 0, bottom: listEdges().end ? EDGE_FADE : 0 },
+    };
+  };
   return (
     <View
       class="relative z-10 select-none"
@@ -235,12 +270,17 @@ export function Sidebar() {
       testID="sidebar"
     >
       {/* The sidebar's fill, its right edge and the active row's band are one drawing, so the band
-          reaches the edge and flares into it. */}
+          reaches the edge and flares into it. The edge bends into the window's top and bottom
+          around the page's outermost corners (the card radius), which the drawing reaches over:
+          the page reads as a rounded sheet beside the sidebar (docs/console/corners.md, rule 4). */}
       <BandEdge
         center={edgeCenter}
         band={{ size: NAV_ROW, color: String(token("mainnav-selection")) }}
         fill={String(token("mainnav"))}
         line={String(token("mainnav-line"))}
+        overhang={RADIUS.card}
+        corner={RADIUS.card}
+        rule={edgeRule}
         class="absolute inset-0"
       />
       <AgentSwitcher
@@ -260,12 +300,20 @@ export function Sidebar() {
           listHeight.set(bounds.size.height);
         }}
       >
-        <EdgeScroll class="flex-1" onScroll={(event) => scrollY.set(event.offset.y)}>
+        <EdgeScroll
+          class="flex-1"
+          onScroll={(event) => scrollY.set(event.offset.y)}
+          // The edge's drawing follows the list (the band, the line above Usage): told of every frame's scroll.
+          scrollEventThrottle={16}
+          onEdges={(edges) => listEdges.set(edges)}
+          testID="sidebar-list"
+        >
           <NavList
             items={navItems()}
             collapsed={collapsed()}
             onNavigate={(item) => goTo(item)}
             onActiveCenter={(y) => rowCenter.set(y)}
+            onSeparator={(line) => separator.set(line)}
             noHighlight
           />
         </EdgeScroll>
