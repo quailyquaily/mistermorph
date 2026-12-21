@@ -579,9 +579,12 @@ func (s *server) handler() http.Handler {
 		}),
 		OnChange: func() {
 			if s.managed != nil {
-				if reloadErr := s.managed.ReloadConfig(s.currentRuntimeConfigReader()); reloadErr != nil {
-					slog.Warn("plugin_managed_runtime_reload_failed", "error", reloadErr)
-				}
+				reader := s.currentRuntimeConfigReader()
+				go func() {
+					if reloadErr := s.managed.ReloadConfig(reader); reloadErr != nil {
+						slog.Warn("plugin_managed_runtime_reload_failed", "error", reloadErr)
+					}
+				}()
 			}
 		},
 	})

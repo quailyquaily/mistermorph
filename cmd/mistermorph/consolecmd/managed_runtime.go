@@ -363,6 +363,10 @@ func stopManagedRuntimeExecution(active *managedRuntimeExecution, localRuntime *
 				localRuntime.discordConnected.Store(false)
 			case managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, managedRuntimeX:
 				localRuntime.SetAccountDMStatus(kind, "")
+			default:
+				if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
+					localRuntime.SetAccountDMStatus(channelID, "")
+				}
 			}
 		}
 	}
