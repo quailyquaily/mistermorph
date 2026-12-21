@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -235,6 +236,7 @@ type jsHost struct {
 	httpClient *http.Client
 	wsDialer   *websocket.Dialer
 	statePath  string
+	redactor   *strings.Replacer
 
 	storageMu sync.Mutex
 	storage   map[string]any
@@ -303,6 +305,7 @@ func startJSHost(parent context.Context, opts jsHostOptions) (*jsHost, error) {
 		httpClient:   httpClient,
 		wsDialer:     wsDialer,
 		statePath:    statePath,
+		redactor:     buildSecretRedactor(opts.RedactSecrets),
 		storage:      initialStorage,
 		timers:       map[int]*time.Timer{},
 		conns:        map[int64]*wsSession{},
@@ -646,13 +649,40 @@ func (h *jsHost) drainPendingCalls() {
 	}
 }
 
-func (h *jsHost) redact(s string) string {
-	for _, sec := range h.opts.RedactSecrets {
-		if len(sec) >= 4 {
-			s = strings.ReplaceAll(s, sec, "[REDACTED]")
+func buildSecretRedactor(secrets []string) *strings.Replacer {
+	seen := make(map[string]struct{}, len(secrets))
+	unique := make([]string, 0, len(secrets))
+	for _, sec := range secrets {
+		if sec == "" {
+			continue
 		}
+		if _, ok := seen[sec]; ok {
+			continue
+		}
+		seen[sec] = struct{}{}
+		unique = append(unique, sec)
 	}
-	return s
+	if len(unique) == 0 {
+		return nil
+	}
+	sort.Slice(unique, func(i, j int) bool {
+		if len(unique[i]) != len(unique[j]) {
+			return len(unique[i]) > len(unique[j])
+		}
+		return unique[i] < unique[j]
+	})
+	pairs := make([]string, 0, len(unique)*2)
+	for _, sec := range unique {
+		pairs = append(pairs, sec, "[REDACTED]")
+	}
+	return strings.NewReplacer(pairs...)
+}
+
+func (h *jsHost) redact(s string) string {
+	if h == nil || h.redactor == nil || s == "" {
+		return s
+	}
+	return h.redactor.Replace(s)
 }
 
 func (h *jsHost) formatJSError(err error) error {
@@ -1188,14 +1218,25 @@ func (h *jsHost) nativeStorageOp(_ *moejs.Realm, _ moejs.Value, args []moejs.Val
 			if err := json.Unmarshal([]byte(valJSON), &parsed); err != nil {
 				return nil, 0, err
 			}
+			prev, existed := h.storage[key]
 			h.storage[key] = parsed
 			if err := saveStorageFile(h.statePath, h.storage); err != nil {
+				if existed {
+					h.storage[key] = prev
+				} else {
+					delete(h.storage, key)
+				}
 				return nil, 0, err
 			}
 			return true, 0, nil
 		case "delete":
+			prev, existed := h.storage[key]
+			if !existed {
+				return true, 0, nil
+			}
 			delete(h.storage, key)
 			if err := saveStorageFile(h.statePath, h.storage); err != nil {
+				h.storage[key] = prev
 				return nil, 0, err
 			}
 			return true, 0, nil
@@ -1309,7 +1350,11 @@ func saveStorageFile(filePath string, data map[string]any) error {
 	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, filePath)
+	if err := os.Rename(tmp, filePath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func nonNilMap(m map[string]any) map[string]any {

@@ -2,7 +2,9 @@ package pluginchannel
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,24 +32,35 @@ import (
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
+type discordUploadRecord struct {
+	ChannelID string
+	FileName  string
+	Data      string
+	Caption   string
+}
+
 type discordMockServer struct {
 	t        *testing.T
 	srv      *httptest.Server
 	upgrader websocket.Upgrader
 
-	mu              sync.Mutex
-	identifiedToken string
-	identifiedInt   int
-	heartbeats      int
-	slashCommands   []map[string]any
-	callbacks       []map[string]any
-	webhookEdits    []map[string]any
-	messages        []map[string]any
-	edits           []map[string]any
-	uploads         []string
-	reactions       []string
-	openedDMs       []string
-	nextID          atomic.Int64
+	mu               sync.Mutex
+	identifiedToken  string
+	identifiedInt    int
+	identifyCount    int
+	resumeCount      int
+	resumedSessionID string
+	heartbeats       int
+	slashCommands    []map[string]any
+	callbacks        []map[string]any
+	webhookEdits     []map[string]any
+	messages         []map[string]any
+	edits            []map[string]any
+	uploads          []string
+	uploadRecords    []discordUploadRecord
+	reactions        []string
+	openedDMs        []string
+	nextID           atomic.Int64
 
 	wsMu   sync.Mutex
 	wsConn *websocket.Conn
@@ -133,6 +146,7 @@ func (m *discordMockServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
 				tok, _ := pkt.D["token"].(string)
 				intentsF, _ := pkt.D["intents"].(float64)
 				m.mu.Lock()
+				m.identifyCount++
 				m.identifiedToken = tok
 				m.identifiedInt = int(intentsF)
 				m.mu.Unlock()
@@ -142,6 +156,13 @@ func (m *discordMockServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
 					"user":               map[string]any{"id": "42", "username": "morphbot"},
 					"application":        map[string]any{"id": "42"},
 				})
+			case 6:
+				sid, _ := pkt.D["session_id"].(string)
+				m.mu.Lock()
+				m.resumeCount++
+				m.resumedSessionID = sid
+				m.mu.Unlock()
+				m.sendGatewayDispatch("RESUMED", map[string]any{})
 			}
 		}
 
@@ -154,6 +175,10 @@ func (m *discordMockServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == "/cdn/photo.png":
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write([]byte("FAKE_PNG_BYTES"))
+
+	case r.Method == http.MethodGet && path == "/cdn/notes.txt":
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("DISCORD_DOC_BYTES"))
 
 	case r.Method == http.MethodGet && path == "/api/v10/users/@me":
 		w.Header().Set("Content-Type", "application/json")
@@ -222,8 +247,18 @@ func (m *discordMockServer) handleHTTP(w http.ResponseWriter, r *http.Request) {
 			if err == nil {
 				data, _ := io.ReadAll(f)
 				_ = f.Close()
+				var payload struct {
+					Content string `json:"content"`
+				}
+				_ = json.Unmarshal([]byte(r.FormValue("payload_json")), &payload)
 				m.mu.Lock()
 				m.uploads = append(m.uploads, fmt.Sprintf("%s:%s:%s", channelID, hdr.Filename, string(data)))
+				m.uploadRecords = append(m.uploadRecords, discordUploadRecord{
+					ChannelID: channelID,
+					FileName:  hdr.Filename,
+					Data:      string(data),
+					Caption:   payload.Content,
+				})
 				m.mu.Unlock()
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -629,5 +664,300 @@ func TestDiscordJSPluginEndToEnd(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("Run returned error: %v", err)
+	}
+}
+
+func TestDiscordJSPluginResumeBotIDStrictUnsupportedAndProactiveFile(t *testing.T) {
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "plugins", "channel-discord"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	stateDir, cacheDir := t.TempDir(), t.TempDir()
+	paths := runtimepaths.FromReader(mapReader{"file_state_dir": stateDir, "file_cache_dir": cacheDir})
+
+	mockDiscord := newDiscordMockServer(t)
+	defer mockDiscord.Close()
+
+	var promptMu sync.Mutex
+	var seenPrompts []string
+	llmStub := llmClientFunc(func(_ context.Context, req llm.Request) (llm.Result, error) {
+		var sb strings.Builder
+		for _, m := range req.Messages {
+			sb.WriteString(m.Content)
+			sb.WriteByte('\n')
+		}
+		promptMu.Lock()
+		seenPrompts = append(seenPrompts, sb.String())
+		promptMu.Unlock()
+		return llm.Result{Text: `{"type":"final","output":"ok"}`}, nil
+	})
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	deps := Dependencies{
+		CommonDependencies: depsutil.CommonDependencies{
+			Logger:          func() (*slog.Logger, error) { return logger, nil },
+			LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
+			ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
+			CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return llmStub, nil },
+			Registry:        func() *tools.Registry { return tools.NewRegistry() },
+			PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+				return agent.DefaultPromptSpec(), nil, nil
+			},
+			RuntimePaths: paths,
+		},
+	}
+
+	waitFor := func(desc string, fn func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			if fn() {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	startInstance := func() (context.Context, context.CancelFunc, chan error) {
+		plugin, loadErr := plugins.Load(pluginRoot, plugins.LoadOptions{DataDir: dataDir})
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- Run(ctx, deps, RunOptions{
+				Plugin:       plugin,
+				Config:       map[string]any{"bot_token": "discord-secret-tok", "base_url": mockDiscord.srv.URL + "/api/v10"},
+				FileCacheDir: cacheDir,
+			})
+		}()
+		return ctx, cancel, done
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	ann := map[string]any{"id": "5", "username": "ann"}
+
+	// Run 1: READY + strict-mode empty unmentioned group message (no Message Content Intent) MUST NOT reply.
+	ctx1, cancel1, done1 := startInstance()
+	waitFor("Run 1 READY", func() bool {
+		mockDiscord.mu.Lock()
+		defer mockDiscord.mu.Unlock()
+		return mockDiscord.identifyCount == 1
+	})
+
+	mockDiscord.sendGatewayDispatch("MESSAGE_CREATE", map[string]any{
+		"id":         "700",
+		"guild_id":   "100",
+		"channel_id": "200",
+		"content":    "",
+		"timestamp":  now,
+		"author":     ann,
+	})
+	// Follow up with a mentioned /id so we know MESSAGE_CREATE 700 was already processed before asserting zero reply to 700.
+	mockDiscord.sendGatewayDispatch("MESSAGE_CREATE", map[string]any{
+		"id":         "701",
+		"guild_id":   "100",
+		"channel_id": "200",
+		"content":    "<@42> /id",
+		"timestamp":  now,
+		"author":     ann,
+		"mentions":   []map[string]any{{"id": "42"}},
+	})
+	waitFor("Run 1 mentioned /id reply", func() bool {
+		mockDiscord.mu.Lock()
+		defer mockDiscord.mu.Unlock()
+		for _, msg := range mockDiscord.messages {
+			if msg["_channel"] == "200" && strings.Contains(asStr(msg["content"]), "chat_id=discord_js:200") {
+				return true
+			}
+		}
+		return false
+	})
+	mockDiscord.mu.Lock()
+	for _, msg := range mockDiscord.messages {
+		if ref, ok := msg["message_reference"].(map[string]any); ok && asStr(ref["message_id"]) == "700" {
+			mockDiscord.mu.Unlock()
+			t.Fatalf("strict unmentioned empty group message unexpectedly received reply: %+v", msg)
+		}
+	}
+	mockDiscord.mu.Unlock()
+
+	// Proactive contacts_send file delivery to discord_js_user:5 (DM) and discord_js:200 (channel)!
+	proactiveFile := filepath.Join(cacheDir, "summary.txt")
+	proactiveBody := []byte("PROACTIVE_FILE_DATA")
+	if err := os.WriteFile(proactiveFile, proactiveBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proactiveSum := sha256.Sum256(proactiveBody)
+	proactiveSHA := hex.EncodeToString(proactiveSum[:])
+	sender, err := contactsruntime.NewRoutingSender(ctx1, contactsruntime.SenderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contactsSvc := contacts.NewService(contacts.NewStoreInStateDir(paths.StateDir, paths.ContactsDir))
+
+	// User protocol: discord_js_user:5 must open DM channel dm-for-5 and upload file+caption.
+	fileOutcomeDM, err := contactsSvc.SendDecision(ctx1, time.Now().UTC(), contacts.ShareDecision{
+		ContactID:      "discord_js_user:5",
+		ItemID:         "item-file-dm",
+		ContentType:    "application/json",
+		PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(`{"text":"summary caption for DM"}`)),
+		IdempotencyKey: "idem-file-dm",
+		File:           &contacts.ShareFile{Path: proactiveFile, Filename: "summary.txt", Size: int64(len(proactiveBody)), SHA256: proactiveSHA},
+	}, sender)
+	if err != nil || !fileOutcomeDM.Accepted {
+		t.Fatalf("proactive DM file send failed: outcome=%+v err=%v", fileOutcomeDM, err)
+	}
+
+	// Channel protocol: discord_js:200 must upload directly to channel 200 with file+caption.
+	_, err = contactsSvc.UpsertContact(ctx1, contacts.Contact{
+		ContactID:       "discord_js:200",
+		Kind:            contacts.KindHuman,
+		Channel:         "discord_js",
+		ContactNickname: "general",
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileOutcomeCh, err := contactsSvc.SendDecision(ctx1, time.Now().UTC(), contacts.ShareDecision{
+		ContactID:      "discord_js:200",
+		ItemID:         "item-file-ch",
+		ContentType:    "application/json",
+		PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(`{"text":"channel report caption"}`)),
+		IdempotencyKey: "idem-file-ch",
+		File:           &contacts.ShareFile{Path: proactiveFile, Filename: "report.txt", Size: int64(len(proactiveBody)), SHA256: proactiveSHA},
+	}, sender)
+	if err != nil || !fileOutcomeCh.Accepted {
+		t.Fatalf("proactive channel file send failed: outcome=%+v err=%v", fileOutcomeCh, err)
+	}
+	sender.Close()
+
+	mockDiscord.mu.Lock()
+	var sawDMUpload, sawChUpload bool
+	for _, rec := range mockDiscord.uploadRecords {
+		if rec.ChannelID == "dm-for-5" && rec.FileName == "summary.txt" && rec.Data == "PROACTIVE_FILE_DATA" && rec.Caption == "summary caption for DM" {
+			sawDMUpload = true
+		}
+		if rec.ChannelID == "200" && rec.FileName == "report.txt" && rec.Data == "PROACTIVE_FILE_DATA" && rec.Caption == "channel report caption" {
+			sawChUpload = true
+		}
+	}
+	for _, msg := range mockDiscord.messages {
+		if asStr(msg["content"]) == "" {
+			mockDiscord.mu.Unlock()
+			t.Fatalf("proactive file send produced empty text message: %+v", msg)
+		}
+	}
+	mockDiscord.mu.Unlock()
+	if !sawDMUpload || !sawChUpload {
+		t.Fatalf("expected both DM and channel multipart uploads, got %+v", mockDiscord.uploadRecords)
+	}
+
+	// Inbound non-image Discord attachment downloaded via fetchMedia!
+	mockDiscord.sendGatewayDispatch("MESSAGE_CREATE", map[string]any{
+		"id":         "702",
+		"channel_id": "300",
+		"content":    "check this doc",
+		"timestamp":  now,
+		"author":     ann,
+		"attachments": []map[string]any{
+			{
+				"id":           "att-txt",
+				"filename":     "notes.txt",
+				"content_type": "text/plain",
+				"size":         17,
+				"url":          mockDiscord.srv.URL + "/cdn/notes.txt",
+			},
+		},
+	})
+	waitFor("non-image attachment prompt", func() bool {
+		promptMu.Lock()
+		defer promptMu.Unlock()
+		for _, p := range seenPrompts {
+			if strings.Contains(p, "[attached file: notes.txt (") {
+				return true
+			}
+		}
+		return false
+	})
+
+	cancel1()
+	if err := <-done1; err != nil {
+		t.Fatalf("Run 1 returned error: %v", err)
+	}
+
+	// Run 2: Restart with persisted gateway_session -> Op 6 RESUME -> RESUMED -> explicit mention <@42> MUST work!
+	_, cancel2, done2 := startInstance()
+	waitFor("Run 2 RESUMED", func() bool {
+		mockDiscord.mu.Lock()
+		defer mockDiscord.mu.Unlock()
+		return mockDiscord.resumeCount == 1 && mockDiscord.identifyCount == 1
+	})
+	mockDiscord.sendGatewayDispatch("MESSAGE_CREATE", map[string]any{
+		"id":         "801",
+		"guild_id":   "100",
+		"channel_id": "200",
+		"content":    "<@42> /id",
+		"timestamp":  now,
+		"author":     ann,
+		"mentions":   []map[string]any{{"id": "42"}},
+	})
+	waitFor("Run 2 RESUMED mention handled", func() bool {
+		mockDiscord.mu.Lock()
+		defer mockDiscord.mu.Unlock()
+		for _, msg := range mockDiscord.messages {
+			if ref, ok := msg["message_reference"].(map[string]any); ok && asStr(ref["message_id"]) == "801" && strings.Contains(asStr(msg["content"]), "chat_id=discord_js:200") {
+				return true
+			}
+		}
+		return false
+	})
+	cancel2()
+	if err := <-done2; err != nil {
+		t.Fatalf("Run 2 returned error: %v", err)
+	}
+
+	// Run 3: Legacy gateway_session without botId -> RESUMED restores botId via GET /users/@me -> explicit mention works!
+	legacyState, _ := json.Marshal(map[string]any{
+		"gateway_session": map[string]any{
+			"sessionId":        "sess-discord-1",
+			"resumeGatewayUrl": strings.Replace(mockDiscord.srv.URL, "http://", "ws://", 1) + "/gateway",
+			"seq":              10,
+		},
+	})
+	if err := os.WriteFile(filepath.Join(dataDir, "channel_state.json"), legacyState, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, cancel3, done3 := startInstance()
+	waitFor("Run 3 legacy RESUMED", func() bool {
+		mockDiscord.mu.Lock()
+		defer mockDiscord.mu.Unlock()
+		return mockDiscord.resumeCount == 2
+	})
+	mockDiscord.sendGatewayDispatch("MESSAGE_CREATE", map[string]any{
+		"id":         "802",
+		"guild_id":   "100",
+		"channel_id": "200",
+		"content":    "<@42> /id",
+		"timestamp":  now,
+		"author":     ann,
+		"mentions":   []map[string]any{{"id": "42"}},
+	})
+	waitFor("Run 3 legacy RESUMED mention handled", func() bool {
+		mockDiscord.mu.Lock()
+		defer mockDiscord.mu.Unlock()
+		for _, msg := range mockDiscord.messages {
+			if ref, ok := msg["message_reference"].(map[string]any); ok && asStr(ref["message_id"]) == "802" && strings.Contains(asStr(msg["content"]), "chat_id=discord_js:200") {
+				return true
+			}
+		}
+		return false
+	})
+	cancel3()
+	if err := <-done3; err != nil {
+		t.Fatalf("Run 3 returned error: %v", err)
 	}
 }

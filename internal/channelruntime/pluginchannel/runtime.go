@@ -259,6 +259,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	history := map[string][]chathistory.ChatHistoryItem{}
 	stickySkills := map[string][]string{}
 	seenMessages := map[string]time.Time{}
+	inFlightMessages := map[string]struct{}{}
 
 	var approvals *approvalManager
 	var runner *runtimecore.ConversationRunner[string, pluginJob]
@@ -515,37 +516,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	}()
 	approvals.runner = runner
 
-	onDeliver := func(deliverCtx context.Context, ev InboundEvent) error {
-		ev.ChatID = strings.TrimSpace(ev.ChatID)
-		ev.MessageID = strings.TrimSpace(ev.MessageID)
-		ev.SenderID = strings.TrimSpace(ev.SenderID)
-		if ev.ChatID == "" || ev.MessageID == "" || ev.SenderID == "" {
-			return errors.New("inbound event requires chatId, messageId and senderId")
-		}
-		if ev.Mode == "" {
-			ev.Mode = "chat"
-		}
-		if ev.ChatType == "" {
-			ev.ChatType = "dm"
-		}
-
-		dedupeKey := ev.ChatID + "\n" + ev.MessageID
-		stateMu.Lock()
-		if _, dup := seenMessages[dedupeKey]; dup {
-			stateMu.Unlock()
-			return nil
-		}
-		if len(seenMessages) > 4096 {
-			cutoff := time.Now().Add(-6 * time.Hour)
-			for k, ts := range seenMessages {
-				if ts.Before(cutoff) {
-					delete(seenMessages, k)
-				}
-			}
-		}
-		seenMessages[dedupeKey] = time.Now()
-		stateMu.Unlock()
-
+	processInbound := func(deliverCtx context.Context, ev InboundEvent) error {
 		sentAt := time.Now().UTC()
 		if strings.TrimSpace(ev.SentAt) != "" {
 			if parsed, pErr := time.Parse(time.RFC3339, strings.TrimSpace(ev.SentAt)); pErr == nil {
@@ -569,16 +540,11 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			LastInteractionAt: &sentAt,
 		}, sentAt)
 
-		if ev.Unsupported && ev.Mode != "mention" {
-			_, err := sendSplitText(deliverCtx, ev.ChatID, "I can't read this kind of message here.", ev.MessageID, ev.InteractionToken)
-			return err
-		}
-
 		text := strings.TrimSpace(ev.Text)
 		conversationKey := channelID + ":" + ev.ChatID
 
 		if ev.Mode != "mention" {
-			// Group addressing check before commands / media downloads:
+			// Group addressing check before unsupported replies / commands / media downloads:
 			if ev.ChatType == "group" {
 				cmd, _ := chatcommands.ParseCommand(text)
 				isExplicitCmd := cmd != "" && (ev.MentionedSelf || ev.InteractionToken != "")
@@ -631,6 +597,11 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 						return nil
 					}
 				}
+			}
+
+			if ev.Unsupported {
+				_, err := sendSplitText(deliverCtx, ev.ChatID, "I can't read this kind of message here.", ev.MessageID, ev.InteractionToken)
+				return err
 			}
 
 			// Commands (/stop, /approve, /deny, /models, /skills, /clear, /id, /help, /ctx, /workspace)
@@ -701,7 +672,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		var imagePaths []string
 		var fileNotes []string
 		for _, item := range ev.Media {
-			if hasFetchMedia && (item.Kind == "image" || item.Kind == "") {
+			withinLimit := spec.MaxFileBytes <= 0 || item.Size <= 0 || item.Size <= spec.MaxFileBytes
+			if hasFetchMedia && withinLimit {
 				var dl DownloadedMedia
 				if fErr := host.CallHook(deliverCtx, "fetchMedia", item, &dl); fErr == nil && strings.TrimSpace(dl.Path) != "" {
 					if strings.HasPrefix(strings.ToLower(dl.MIMEType), "image/") || item.Kind == "image" {
@@ -818,6 +790,59 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		return nil
 	}
 
+	onDeliver := func(deliverCtx context.Context, ev InboundEvent) error {
+		ev.ChatID = strings.TrimSpace(ev.ChatID)
+		ev.MessageID = strings.TrimSpace(ev.MessageID)
+		ev.SenderID = strings.TrimSpace(ev.SenderID)
+		if ev.ChatID == "" || ev.MessageID == "" || ev.SenderID == "" {
+			return errors.New("inbound event requires chatId, messageId and senderId")
+		}
+		if ev.Mode == "" {
+			ev.Mode = "chat"
+		}
+		if ev.ChatType == "" {
+			ev.ChatType = "dm"
+		}
+
+		dedupeKey := ev.ChatID + "\n" + ev.MessageID
+		stateMu.Lock()
+		if _, dup := seenMessages[dedupeKey]; dup {
+			stateMu.Unlock()
+			return nil
+		}
+		if _, busy := inFlightMessages[dedupeKey]; busy {
+			stateMu.Unlock()
+			return nil
+		}
+		inFlightMessages[dedupeKey] = struct{}{}
+		stateMu.Unlock()
+
+		var deliverErr error
+		succeeded := false
+		defer func() {
+			stateMu.Lock()
+			delete(inFlightMessages, dedupeKey)
+			if succeeded {
+				if len(seenMessages) > 4096 {
+					cutoff := time.Now().Add(-6 * time.Hour)
+					for k, ts := range seenMessages {
+						if ts.Before(cutoff) {
+							delete(seenMessages, k)
+						}
+					}
+				}
+				seenMessages[dedupeKey] = time.Now()
+			}
+			stateMu.Unlock()
+		}()
+
+		deliverErr = processInbound(deliverCtx, ev)
+		if deliverErr == nil {
+			succeeded = true
+		}
+		return deliverErr
+	}
+
 	onApprovalClick := func(clickCtx context.Context, ev ApprovalClickEvent) error {
 		userProto := spec.ContactProtocols[0]
 		for _, p := range spec.ContactProtocols {
@@ -866,7 +891,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		channelID:        channelID,
 		host:             host,
 		hasSendProactive: hasSendProactive,
-		hasSendFile:      hasSendFile,
+		canSendFile:      hasSendFile && spec.HasCapability(plugins.ChannelCapFiles),
 		hasNotifyTargets: hasNotifyTargets,
 		canPost:          hasCreatePost && spec.HasCapability(plugins.ChannelCapPosts),
 		sendSplitText:    sendSplitText,
@@ -1137,9 +1162,6 @@ func executePluginTask(
 			return host.CallHook(rCtx, "addReaction", req, nil)
 		}))
 	}
-	if livesend.CanPublishPost(ctx) && len(livesend.PostingChannels()) > 0 {
-		_ = registry.Replace(builtin.NewChannelPostTool())
-	}
 
 	chatKind := "private"
 	if j.ChatType == "group" || j.Mode == "mention" {
@@ -1320,7 +1342,7 @@ type pluginLiveSender struct {
 	channelID        string
 	host             *jsHost
 	hasSendProactive bool
-	hasSendFile      bool
+	canSendFile      bool
 	hasNotifyTargets bool
 	canPost          bool
 	sendSplitText    func(ctx context.Context, chatID, text, replyTo, interactionToken string) (string, error)
@@ -1402,24 +1424,25 @@ func (l *pluginLiveSender) SendText(ctx context.Context, target, text string) er
 
 func (l *pluginLiveSender) SendFile(ctx context.Context, target, filePath, filename, caption string) error {
 	proto, peer := splitProtocolTarget(target)
-	if l.hasSendProactive {
-		return l.host.CallHook(ctx, "sendProactive", ProactiveSendRequest{
-			Target:   target,
-			Protocol: proto,
-			PeerID:   peer,
-			FilePath: filePath,
-			FileName: filename,
-			Caption:  caption,
-		}, nil)
+	if isTimelineTarget(peer) {
+		return fmt.Errorf("%s does not support file posting to timeline", l.channelID)
 	}
-	if !l.hasSendFile {
+	if !l.canSendFile {
 		return fmt.Errorf("%s does not support file sending", l.channelID)
 	}
+	trimmedTarget := strings.TrimSpace(target)
+	chatID := trimmedTarget
+	if chatID == "" {
+		chatID = peer
+	}
 	return l.host.CallHook(ctx, "sendFile", SendFileRequest{
-		ChatID:  peer,
-		Path:    filePath,
-		Name:    filename,
-		Caption: caption,
+		ChatID:   chatID,
+		Target:   trimmedTarget,
+		Protocol: proto,
+		PeerID:   peer,
+		Path:     filePath,
+		Name:     filename,
+		Caption:  caption,
 	}, nil)
 }
 
@@ -1445,12 +1468,15 @@ func evaluatePluginGroupTrigger(
 	getHistory func() []chathistory.ChatHistoryItem,
 	reactFn func(emoji string) error,
 ) (accepted bool, reactedOnly bool) {
-	addressed := ev.MentionedSelf || ev.RepliedToSelf
+	addressed := ev.MentionedSelf || ev.RepliedToSelf || strings.TrimSpace(ev.InteractionToken) != ""
 	if mode == "strict" {
 		return addressed, false
 	}
 	if addressed {
 		return true, false
+	}
+	if ev.Unsupported && strings.TrimSpace(ev.Text) == "" {
+		return false, false
 	}
 	lease, err := generations.Capture()
 	if err != nil {

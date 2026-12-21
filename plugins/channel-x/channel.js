@@ -88,17 +88,14 @@ function encodeForm(params) {
     .join("&");
 }
 
-async function refreshAccessToken(host) {
-  const stored = (await host.storage.get("oauth_tokens")) || {};
-  const refreshToken = String(stored.refreshToken || host.config.refresh_token || "").trim();
+function credentialFingerprint(host) {
   const clientId = String(host.config.client_id || "").trim();
-  const clientSecret = String(host.config.client_secret || "").trim();
-  if (!refreshToken || !clientId) {
-    const err = new Error("X client_id and refresh_token are required");
-    err.reauth = true;
-    throw err;
-  }
+  const configRefresh = String(host.config.refresh_token || "").trim();
+  if (!clientId && !configRefresh) return "";
+  return host.crypto.sha256Base64URL(`${clientId}\n${configRefresh}`);
+}
 
+async function exchangeRefreshToken(host, clientId, clientSecret, refreshToken) {
   const headers = { "Content-Type": "application/x-www-form-urlencoded" };
   const form = {
     grant_type: "refresh_token",
@@ -109,11 +106,51 @@ async function refreshAccessToken(host) {
     headers.Authorization = `Basic ${encodeBase64(`${clientId}:${clientSecret}`)}`;
   }
 
-  const res = await host.fetch(`${apiBase(host)}/2/oauth2/token`, {
+  return host.fetch(`${apiBase(host)}/2/oauth2/token`, {
     method: "POST",
     headers,
     body: encodeForm(form),
   });
+}
+
+async function refreshAccessToken(host) {
+  const storedRaw = (await host.storage.get("oauth_tokens")) || {};
+  const clientId = String(host.config.client_id || "").trim();
+  const clientSecret = String(host.config.client_secret || "").trim();
+  const configRefresh = String(host.config.refresh_token || "").trim();
+  const currentFp = credentialFingerprint(host);
+
+  const storedMatchesConfig =
+    !storedRaw.configFingerprint || storedRaw.configFingerprint === currentFp;
+  if (!storedMatchesConfig) {
+    selfId = "";
+    selfUsername = "";
+  }
+  const storedRefresh = storedMatchesConfig ? String(storedRaw.refreshToken || "").trim() : "";
+  let refreshToken = storedRefresh || configRefresh;
+  if (!refreshToken || !clientId) {
+    const err = new Error("X client_id and refresh_token are required");
+    err.reauth = true;
+    throw err;
+  }
+
+  let res = await exchangeRefreshToken(host, clientId, clientSecret, refreshToken);
+
+  // Legacy storage fallback: if a pre-fingerprint stored refresh token is rejected (400/401)
+  // and config supplies a different refresh_token, retry once with the configured token.
+  if (
+    !res.ok &&
+    (res.status === 400 || res.status === 401) &&
+    !storedRaw.configFingerprint &&
+    storedRefresh &&
+    configRefresh &&
+    configRefresh !== storedRefresh
+  ) {
+    selfId = "";
+    selfUsername = "";
+    refreshToken = configRefresh;
+    res = await exchangeRefreshToken(host, clientId, clientSecret, refreshToken);
+  }
 
   if (!res.ok) {
     if (res.status === 400 || res.status === 401) {
@@ -142,6 +179,7 @@ async function refreshAccessToken(host) {
     accessToken: nextAccess,
     refreshToken: nextRefresh,
     expiresAt: Date.now() + expiresInSec * 1000,
+    configFingerprint: currentFp,
   };
   await host.storage.set("oauth_tokens", nextState);
   return nextAccess;
@@ -150,7 +188,15 @@ async function refreshAccessToken(host) {
 async function getAccessToken(host, forceRefresh = false) {
   if (!forceRefresh) {
     const stored = await host.storage.get("oauth_tokens");
-    if (stored && stored.accessToken && Number(stored.expiresAt || 0) > Date.now() + 60_000) {
+    const currentFp = credentialFingerprint(host);
+    const storedMatchesConfig =
+      !stored || !stored.configFingerprint || stored.configFingerprint === currentFp;
+    if (
+      storedMatchesConfig &&
+      stored &&
+      stored.accessToken &&
+      Number(stored.expiresAt || 0) > Date.now() + 60_000
+    ) {
       return String(stored.accessToken);
     }
   }

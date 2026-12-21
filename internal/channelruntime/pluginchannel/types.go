@@ -128,6 +128,9 @@ type DeleteMessageRequest struct {
 
 type SendFileRequest struct {
 	ChatID   string `json:"chatId"`
+	Target   string `json:"target,omitempty"`
+	Protocol string `json:"protocol,omitempty"`
+	PeerID   string `json:"peerId,omitempty"`
 	Path     string `json:"path"`
 	Name     string `json:"name"`
 	MIMEType string `json:"mimeType,omitempty"`

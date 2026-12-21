@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -536,4 +538,373 @@ export default {
 func asStr(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+func TestJSHostShortSecretRedactionAndStorageRollback(t *testing.T) {
+	manifest := `{
+  "name": "test-sec-store",
+  "description": "test short secrets and storage rollback",
+  "channel": {
+    "id": "test_sec_store",
+    "entry": "channel.js",
+    "contact_prefixes": ["test_sec_store:"],
+    "capabilities": ["dm"]
+  }
+}`
+	plugin, dataDir := writeTestPlugin(t, manifest, map[string]string{
+		"channel.js": `
+export default {
+  async run(host) {},
+  async logSecrets(host) {
+    console.log("short=" + host.config.short_sec + " letter=" + host.config.letter_sec + " long=" + host.config.long_sec);
+    return { ok: true };
+  },
+  async setKey(host, req) {
+    await host.storage.set(req.key, req.value);
+    return { ok: true };
+  },
+  async deleteKey(host, req) {
+    await host.storage.delete(req.key);
+    return { ok: true };
+  },
+  async getKey(host, req) {
+    return { value: await host.storage.get(req.key) };
+  }
+};
+`,
+	})
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+	host, err := startJSHost(context.Background(), jsHostOptions{
+		Plugin: plugin,
+		Config: map[string]any{
+			"short_sec":  "xy",
+			"letter_sec": "E",
+			"long_sec":   "LONG_SECRET_TOKEN",
+		},
+		RedactSecrets: []string{"xy", "E", "LONG_SECRET_TOKEN"},
+		FileCacheDir:  t.TempDir(),
+		Logger:        logger,
+	})
+	if err != nil {
+		t.Fatalf("startJSHost: %v", err)
+	}
+	defer host.Close()
+
+	if err := host.CallHook(context.Background(), "logSecrets", nil, nil); err != nil {
+		t.Fatalf("logSecrets: %v", err)
+	}
+	logged := logBuf.String()
+	if strings.Contains(logged, "short=xy") || strings.Contains(logged, "letter=E") || strings.Contains(logged, "LONG_SECRET_TOKEN") {
+		t.Fatalf("short or long secret leaked in logs: %s", logged)
+	}
+	if strings.Contains(logged, "[R[REDACTED]") {
+		t.Fatalf("single-char secret corrupted [REDACTED] marker: %s", logged)
+	}
+	if strings.Count(logged, "[REDACTED]") != 3 {
+		t.Fatalf("expected 3 [REDACTED] replacements, got logs: %s", logged)
+	}
+
+	// Commit initial key to disk.
+	if err := host.CallHook(context.Background(), "setKey", map[string]any{"key": "token", "value": "committed"}, nil); err != nil {
+		t.Fatalf("initial setKey: %v", err)
+	}
+
+	// Force saveStorageFile failure by replacing channel_state.json.tmp with a non-empty directory.
+	blockerDir := filepath.Join(dataDir, "channel_state.json.tmp")
+	if err := os.MkdirAll(filepath.Join(blockerDir, "keep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := host.CallHook(context.Background(), "setKey", map[string]any{"key": "token", "value": "uncommitted"}, nil); err == nil {
+		t.Fatal("expected setKey to fail when storage write fails")
+	}
+	var got struct {
+		Value any `json:"value"`
+	}
+	if err := host.CallHook(context.Background(), "getKey", map[string]any{"key": "token"}, &got); err != nil {
+		t.Fatalf("getKey after failed set: %v", err)
+	}
+	if got.Value != "committed" {
+		t.Fatalf("memory drifted after failed set: got %v, want committed", got.Value)
+	}
+
+	if err := host.CallHook(context.Background(), "deleteKey", map[string]any{"key": "token"}, nil); err == nil {
+		t.Fatal("expected deleteKey to fail when storage write fails")
+	}
+	if err := host.CallHook(context.Background(), "getKey", map[string]any{"key": "token"}, &got); err != nil {
+		t.Fatalf("getKey after failed delete: %v", err)
+	}
+	if got.Value != "committed" {
+		t.Fatalf("memory drifted after failed delete: got %v, want committed", got.Value)
+	}
+}
+
+func TestPluginChannelStrictUnsupportedDedupeRetryAndNonImageMedia(t *testing.T) {
+	var recMu sync.Mutex
+	var sentTexts []map[string]any
+	var deliveryResults []map[string]any
+	var seenPrompts []string
+	var llmCalls atomic.Int32
+	var routeFailures atomic.Int32
+	routeFailures.Store(1) // First route resolution fails for msg-retry-1, second succeeds.
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/doc/notes.txt":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("HELLO_DOC_CONTENT"))
+		case "/sendText":
+			raw, _ := io.ReadAll(r.Body)
+			var item map[string]any
+			_ = json.Unmarshal(raw, &item)
+			recMu.Lock()
+			sentTexts = append(sentTexts, item)
+			recMu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"messageId":"m-1"}`))
+		case "/deliveryResult":
+			raw, _ := io.ReadAll(r.Body)
+			var item map[string]any
+			_ = json.Unmarshal(raw, &item)
+			recMu.Lock()
+			deliveryResults = append(deliveryResults, item)
+			recMu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	manifest := `{
+  "name": "mock-edge-chan",
+  "description": "Mock edge behavior channel",
+  "channel": {
+    "id": "mock_edge",
+    "entry": "channel.js",
+    "contact_prefixes": ["mock_edge:", "mock_edge_user:"],
+    "group_trigger_default": "strict",
+    "capabilities": ["dm", "group", "files"]
+  }
+}`
+	plugin, _ := writeTestPlugin(t, manifest, map[string]string{
+		"channel.js": `
+async function post(host, path, body) {
+  await host.fetch(host.config.url + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export default {
+  async run(host) {
+    // 1. Strict group message with unsupported=true and mentionedSelf=false -> MUST NOT reply!
+    await host.deliver({
+      chatId: "g-strict",
+      chatType: "group",
+      messageId: "g-unsup-unmentioned",
+      senderId: "u-1",
+      text: "",
+      mentionedSelf: false,
+      unsupported: true,
+    });
+    // 2. Strict group message with unsupported=true and mentionedSelf=true -> MUST reply unsupported.
+    await host.deliver({
+      chatId: "g-strict",
+      chatType: "group",
+      messageId: "g-unsup-mentioned",
+      senderId: "u-1",
+      text: "",
+      mentionedSelf: true,
+      unsupported: true,
+    });
+    // 3. DM message with unsupported=true -> MUST reply unsupported.
+    await host.deliver({
+      chatId: "dm-unsup",
+      chatType: "dm",
+      messageId: "dm-unsup-1",
+      senderId: "u-1",
+      text: "",
+      unsupported: true,
+    });
+    // 4. Dedupe retry: attempt 1 fails in routing, attempt 2 succeeds, attempt 3 is deduped.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      let ok = true;
+      let errMsg = "";
+      try {
+        await host.deliver({
+          chatId: "dm-retry",
+          chatType: "dm",
+          messageId: "msg-retry-1",
+          senderId: "u-2",
+          text: "retryable task",
+        });
+      } catch (e) {
+        ok = false;
+        errMsg = String(e.message || e);
+      }
+      await post(host, "/deliveryResult", { attempt, ok, err: errMsg });
+    }
+    // 5. Non-image file attachment downloaded via fetchMedia.
+    await host.deliver({
+      chatId: "dm-file",
+      chatType: "dm",
+      messageId: "msg-file-1",
+      senderId: "u-3",
+      text: "read the attached document",
+      media: [{
+        id: "att-doc",
+        url: host.config.url + "/doc/notes.txt",
+        kind: "file",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        size: 17,
+      }],
+    });
+    while (true) {
+      await host.sleep(200);
+    }
+  },
+  async fetchMedia(host, item) {
+    return host.downloadToCache(item.url, { fileName: item.name });
+  },
+  async sendText(host, req) {
+    await post(host, "/sendText", req);
+    return { messageId: "out-1" };
+  }
+};
+`,
+	})
+
+	stateDir, cacheDir := t.TempDir(), t.TempDir()
+	paths := runtimepaths.FromReader(mapReader{"file_state_dir": stateDir, "file_cache_dir": cacheDir})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	stubLLM := llmClientFunc(func(_ context.Context, req llm.Request) (llm.Result, error) {
+		llmCalls.Add(1)
+		var joined strings.Builder
+		for _, m := range req.Messages {
+			joined.WriteString(m.Content)
+			joined.WriteByte('\n')
+		}
+		recMu.Lock()
+		seenPrompts = append(seenPrompts, joined.String())
+		recMu.Unlock()
+		return llm.Result{Text: `{"type":"final","output":"edge reply ok"}`}, nil
+	})
+
+	var bootstrapDone atomic.Bool
+	deps := Dependencies{
+		CommonDependencies: depsutil.CommonDependencies{
+			Logger:     func() (*slog.Logger, error) { return logger, nil },
+			LogOptions: func() agent.LogOptions { return agent.LogOptions{} },
+			ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) {
+				if bootstrapDone.Load() && routeFailures.Add(-1) >= 0 {
+					return llmutil.ResolvedRoute{}, errors.New("temporary route error")
+				}
+				return llmutil.ResolvedRoute{}, nil
+			},
+			CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return stubLLM, nil },
+			Registry:        func() *tools.Registry { return tools.NewRegistry() },
+			PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+				return agent.DefaultPromptSpec(), nil, nil
+			},
+			RuntimePaths: paths,
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- runWithHooks(ctx, deps, RunOptions{
+			Plugin:       plugin,
+			Config:       map[string]any{"url": srv.URL},
+			FileCacheDir: cacheDir,
+		}, nil, func() {
+			bootstrapDone.Store(true)
+		})
+	}()
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		recMu.Lock()
+		gotResults := len(deliveryResults) >= 3
+		gotFileReply := false
+		gotRetryReply := false
+		for _, m := range sentTexts {
+			if m["chatId"] == "dm-file" && strings.Contains(asStr(m["text"]), "edge reply ok") {
+				gotFileReply = true
+			}
+			if m["chatId"] == "dm-retry" && strings.Contains(asStr(m["text"]), "edge reply ok") {
+				gotRetryReply = true
+			}
+		}
+		recMu.Unlock()
+		if gotResults && gotFileReply && gotRetryReply {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+
+	recMu.Lock()
+	defer recMu.Unlock()
+
+	// Verify strict+unsupported group rules:
+	var gUnmentionedReplies, gMentionedReplies, dmUnsupReplies int
+	for _, m := range sentTexts {
+		switch m["replyTo"] {
+		case "g-unsup-unmentioned":
+			gUnmentionedReplies++
+		case "g-unsup-mentioned":
+			gMentionedReplies++
+		case "dm-unsup-1":
+			dmUnsupReplies++
+		}
+	}
+	if gUnmentionedReplies != 0 {
+		t.Fatalf("unmentioned unsupported group message produced %d replies, want 0", gUnmentionedReplies)
+	}
+	if gMentionedReplies != 1 {
+		t.Fatalf("mentioned unsupported group message produced %d replies, want 1", gMentionedReplies)
+	}
+	if dmUnsupReplies != 1 {
+		t.Fatalf("DM unsupported message produced %d replies, want 1", dmUnsupReplies)
+	}
+
+	// Verify dedupe retry contract: attempt 1 failed, attempt 2 succeeded, attempt 3 deduped -> only 2 total LLM calls (retry + file).
+	if len(deliveryResults) != 3 {
+		t.Fatalf("expected 3 delivery results, got %+v", deliveryResults)
+	}
+	if deliveryResults[0]["ok"] != false || deliveryResults[1]["ok"] != true || deliveryResults[2]["ok"] != true {
+		t.Fatalf("unexpected deliveryResults = %+v", deliveryResults)
+	}
+	if got := llmCalls.Load(); got != 2 {
+		t.Fatalf("llmCalls = %d, want 2 (1 for retried msg-retry-1, 1 for msg-file-1)", got)
+	}
+
+	// Verify non-image attachment was downloaded into cacheDir and referenced in LLM prompt!
+	foundFilePrompt := false
+	for _, p := range seenPrompts {
+		if strings.Contains(p, "[attached file: notes.txt (") && strings.Contains(p, filepath.Join(cacheDir, "mock_edge")) {
+			foundFilePrompt = true
+			break
+		}
+	}
+	if !foundFilePrompt {
+		t.Fatalf("expected downloaded non-image attachment path in LLM prompt, got prompts=%+v", seenPrompts)
+	}
+}
+
+type llmClientFunc func(context.Context, llm.Request) (llm.Result, error)
+
+func (f llmClientFunc) Chat(ctx context.Context, req llm.Request) (llm.Result, error) {
+	return f(ctx, req)
 }

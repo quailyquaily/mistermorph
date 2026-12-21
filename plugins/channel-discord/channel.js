@@ -16,8 +16,26 @@ const SLASH_COMMANDS = [
 
 let botId = "";
 let appId = "";
+let botAccount = "";
 const threadParents = new Map();
 const dmChannels = new Map();
+
+function tokenFingerprint(host) {
+  const token = String(host.config.bot_token || "").trim();
+  return token ? host.crypto.sha256Base64URL(token) : "";
+}
+
+async function saveGatewaySession(host, sessionId, resumeGatewayUrl, seq) {
+  await host.storage.set("gateway_session", {
+    sessionId,
+    resumeGatewayUrl,
+    seq,
+    botId,
+    appId,
+    account: botAccount || botId,
+    tokenHash: tokenFingerprint(host),
+  });
+}
 
 function parseIdSet(raw) {
   const set = new Set();
@@ -77,6 +95,7 @@ async function ensureIdentity(host) {
   if (me && me.id) {
     botId = String(me.id);
     if (!appId) appId = botId;
+    if (!botAccount) botAccount = me.username ? String(me.username) : botId;
   }
 }
 
@@ -177,6 +196,9 @@ function splitText(text, limit = 2000) {
 async function handleMessageCreate(host, d) {
   if (!d || !d.id || !d.channel_id || !d.author || !d.author.id) return;
   if (d.author.bot || d.webhook_id) return;
+  if (!botId) {
+    await ensureIdentity(host);
+  }
   if (botId && String(d.author.id) === botId) return;
   const msgType = Number(d.type || 0);
   if (msgType !== 0 && msgType !== 19) return;
@@ -291,10 +313,21 @@ async function handleInteractionCreate(host, d) {
 export default {
   async run(host) {
     host.setStatus({ state: "connecting" });
-    const stored = (await host.storage.get("gateway_session")) || {};
+    const storedRaw = (await host.storage.get("gateway_session")) || {};
+    const curTokenHash = tokenFingerprint(host);
+    const stored =
+      storedRaw.tokenHash && curTokenHash && storedRaw.tokenHash !== curTokenHash
+        ? {}
+        : storedRaw;
     let sessionId = stored.sessionId ? String(stored.sessionId) : "";
     let lastSeq = stored.seq !== undefined ? stored.seq : null;
     let gatewayBase = stored.resumeGatewayUrl ? String(stored.resumeGatewayUrl) : "";
+    if (stored.botId) botId = String(stored.botId);
+    if (stored.appId) appId = String(stored.appId);
+    if (stored.account) botAccount = String(stored.account);
+    if (sessionId && lastSeq !== null && (!botId || !appId)) {
+      await ensureIdentity(host);
+    }
 
     if (!gatewayBase) {
       const gwInfo = await discordRequest(host, "GET", "/gateway/bot");
@@ -320,11 +353,7 @@ export default {
         if (pkt.s !== null && pkt.s !== undefined) {
           lastSeq = pkt.s;
           if (sessionId) {
-            await host.storage.set("gateway_session", {
-              sessionId,
-              resumeGatewayUrl: gatewayBase,
-              seq: lastSeq,
-            });
+            await saveGatewaySession(host, sessionId, gatewayBase, lastSeq);
           }
         }
 
@@ -372,6 +401,7 @@ export default {
             if (!pkt.d) {
               sessionId = "";
               lastSeq = null;
+              gatewayBase = "";
               await host.storage.delete("gateway_session");
             }
             await ws.close(4000, "invalid session");
@@ -382,22 +412,24 @@ export default {
             if (t === "READY") {
               if (d.user && d.user.id) botId = String(d.user.id);
               appId = String((d.application && d.application.id) || botId);
+              botAccount = d.user && d.user.username ? String(d.user.username) : botId;
               sessionId = String(d.session_id || "");
               if (d.resume_gateway_url) gatewayBase = String(d.resume_gateway_url);
-              await host.storage.set("gateway_session", {
-                sessionId,
-                resumeGatewayUrl: gatewayBase,
-                seq: lastSeq,
-              });
-              const account = d.user && d.user.username ? String(d.user.username) : botId;
-              host.setStatus({ state: "online", account });
+              await saveGatewaySession(host, sessionId, gatewayBase, lastSeq);
+              host.setStatus({ state: "online", account: botAccount });
               if (appId) {
                 discordRequest(host, "PUT", `/applications/${encodeURIComponent(appId)}/commands`, SLASH_COMMANDS).catch(
                   (err) => console.warn("slash command registration skipped:", err.message || err)
                 );
               }
             } else if (t === "RESUMED") {
-              host.setStatus({ state: "online", account: botId });
+              if (!botId || !appId) {
+                await ensureIdentity(host);
+              }
+              if (sessionId) {
+                await saveGatewaySession(host, sessionId, gatewayBase, lastSeq);
+              }
+              host.setStatus({ state: "online", account: botAccount || botId });
             } else if (t === "GUILD_CREATE") {
               const channels = Array.isArray(d.channels) ? d.channels : [];
               const threads = Array.isArray(d.threads) ? d.threads : [];
@@ -498,7 +530,7 @@ export default {
   },
 
   async sendFile(host, req) {
-    const channelId = await resolveChannelTarget(host, req.chatId);
+    const channelId = await resolveChannelTarget(host, req.target || req.chatId);
     const payloadJson = JSON.stringify({
       content: String(req.caption || ""),
       allowed_mentions: { parse: [] },
@@ -521,6 +553,17 @@ export default {
   },
 
   async sendProactive(host, req) {
+    if (req.filePath) {
+      return this.sendFile(host, {
+        chatId: req.target || req.peerId,
+        target: req.target,
+        protocol: req.protocol,
+        peerId: req.peerId,
+        path: req.filePath,
+        name: req.fileName || "attachment",
+        caption: req.caption || req.text || "",
+      });
+    }
     const channelId = await resolveChannelTarget(host, req.target);
     for (const part of splitText(req.text, 2000)) {
       await discordRequest(host, "POST", `/channels/${encodeURIComponent(channelId)}/messages`, {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -774,5 +775,349 @@ func TestXJSPluginProactivePostingAndPermissions(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("Run returned error: %v", err)
+	}
+}
+
+func TestXJSPluginOAuthRotationAndCredentialReplacement(t *testing.T) {
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "plugins", "channel-x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	stateDir, cacheDir := t.TempDir(), t.TempDir()
+	paths := runtimepaths.FromReader(mapReader{"file_state_dir": stateDir, "file_cache_dir": cacheDir})
+
+	var mu sync.Mutex
+	var grantedTokens []string
+	validTokens := map[string]struct {
+		nextAccess  string
+		nextRefresh string
+	}{
+		"rt-initial-1":          {nextAccess: "at-1", nextRefresh: "rt-rotated-2"},
+		"rt-rotated-2":          {nextAccess: "at-2", nextRefresh: "rt-rotated-3"},
+		"rt-reauth-new":         {nextAccess: "at-3", nextRefresh: "rt-reauth-rotated"},
+		"rt-legacy-replacement": {nextAccess: "at-4", nextRefresh: "rt-legacy-rotated"},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/2/oauth2/token":
+			_ = r.ParseForm()
+			rt := r.FormValue("refresh_token")
+			mu.Lock()
+			grantedTokens = append(grantedTokens, rt)
+			next, ok := validTokens[rt]
+			mu.Unlock()
+			if !ok {
+				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token_type":    "bearer",
+				"expires_in":    7200,
+				"access_token":  next.nextAccess,
+				"refresh_token": next.nextRefresh,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/2/users/me":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"id":"88","username":"morph_x","name":"Morph X"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/2/dm_events":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	deps := Dependencies{
+		CommonDependencies: depsutil.CommonDependencies{
+			Logger:          func() (*slog.Logger, error) { return logger, nil },
+			LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
+			ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
+			CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) {
+				return llmClientFunc(func(context.Context, llm.Request) (llm.Result, error) {
+					return llm.Result{Text: `{"type":"final","output":"ok"}`}, nil
+				}), nil
+			},
+			Registry: func() *tools.Registry { return tools.NewRegistry() },
+			PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+				return agent.DefaultPromptSpec(), nil, nil
+			},
+			RuntimePaths: paths,
+		},
+	}
+
+	runUntilState := func(configRefresh, wantState string) {
+		t.Helper()
+		plugin, loadErr := plugins.Load(pluginRoot, plugins.LoadOptions{DataDir: dataDir})
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		var stMu sync.Mutex
+		var reached bool
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- Run(ctx, deps, RunOptions{
+				Plugin: plugin,
+				Config: map[string]any{
+					"client_id":            "cid-1",
+					"refresh_token":        configRefresh,
+					"base_url":             srv.URL,
+					"dm_enabled":           true,
+					"dm_poll_interval_sec": 0.1,
+				},
+				FileCacheDir: cacheDir,
+				OnStatusChange: func(st StatusReport) {
+					if st.State == wantState {
+						stMu.Lock()
+						reached = true
+						stMu.Unlock()
+					}
+				},
+			})
+		}()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			stMu.Lock()
+			ok := reached
+			stMu.Unlock()
+			if ok {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run error: %v", err)
+		}
+		stMu.Lock()
+		ok := reached
+		stMu.Unlock()
+		if !ok {
+			t.Fatalf("timed out waiting for state %q with refresh_token=%q", wantState, configRefresh)
+		}
+	}
+
+	expireStoredAccessToken := func() {
+		t.Helper()
+		p := filepath.Join(dataDir, "channel_state.json")
+		raw, rErr := os.ReadFile(p)
+		if rErr != nil {
+			t.Fatalf("read channel_state.json: %v", rErr)
+		}
+		var state map[string]any
+		if uErr := json.Unmarshal(raw, &state); uErr != nil {
+			t.Fatalf("unmarshal channel_state.json: %v", uErr)
+		}
+		toks, _ := state["oauth_tokens"].(map[string]any)
+		toks["expiresAt"] = 0
+		state["oauth_tokens"] = toks
+		out, _ := json.Marshal(state)
+		if wErr := os.WriteFile(p, out, 0o600); wErr != nil {
+			t.Fatalf("write channel_state.json: %v", wErr)
+		}
+	}
+
+	// 1. Initial start rotates rt-initial-1 -> rt-rotated-2.
+	runUntilState("rt-initial-1", "online")
+
+	// 2. Restart with UNCHANGED config (rt-initial-1) after access token expiry MUST use persisted rotated token rt-rotated-2 -> rt-rotated-3!
+	expireStoredAccessToken()
+	runUntilState("rt-initial-1", "online")
+
+	// 3. Stored token rt-rotated-3 is not in validTokens (dead) -> same config enters reauth_needed after access token expires.
+	expireStoredAccessToken()
+	runUntilState("rt-initial-1", "reauth_needed")
+
+	// 4. User re-authorizes in Console and saves NEW refresh_token=rt-reauth-new -> MUST replace dead stored token and come online!
+	runUntilState("rt-reauth-new", "online")
+
+	// 5. Legacy storage without configFingerprint: dead stored token falls back to newly saved config token and recovers!
+	legacyState, _ := json.Marshal(map[string]any{
+		"oauth_tokens": map[string]any{
+			"accessToken":  "expired-at",
+			"refreshToken": "rt-legacy-dead",
+			"expiresAt":    0,
+		},
+	})
+	if err := os.WriteFile(filepath.Join(dataDir, "channel_state.json"), legacyState, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runUntilState("rt-legacy-replacement", "online")
+
+	mu.Lock()
+	got := append([]string(nil), grantedTokens...)
+	mu.Unlock()
+	want := []string{
+		"rt-initial-1",
+		"rt-rotated-2",
+		"rt-rotated-3",
+		"rt-reauth-new",
+		"rt-legacy-dead",
+		"rt-legacy-replacement",
+	}
+	if len(got) < len(want) {
+		t.Fatalf("grantedTokens = %v, want prefix %v", got, want)
+	}
+	for i, w := range want {
+		if got[i] != w {
+			t.Fatalf("grantedTokens[%d] = %q, want %q (all=%v)", i, got[i], w, got)
+		}
+	}
+}
+
+func TestXJSPluginDMRetryThreeFailuresThenSkipAndRejectsProactiveFile(t *testing.T) {
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "plugins", "channel-x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	plugin, err := plugins.Load(pluginRoot, plugins.LoadOptions{DataDir: dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var dmsSent []xSentDM
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/2/oauth2/token":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token_type":"bearer","expires_in":7200,"access_token":"at-1","refresh_token":"rt-1"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/2/users/me":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"id":"88","username":"morph_x","name":"Morph X"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/2/dm_events":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{
+						"id":                 "9102",
+						"event_type":         "MessageCreate",
+						"sender_id":          "700",
+						"dm_conversation_id": "700-88",
+						"text":               "healthy message after poison",
+						"created_at":         now,
+					},
+					{
+						"id":                 "9101",
+						"event_type":         "MessageCreate",
+						"sender_id":          "700",
+						"dm_conversation_id": "700-88",
+						"text":               "poison message",
+						"created_at":         now,
+					},
+				},
+				"includes": map[string]any{
+					"users": []map[string]any{{"id": "700", "username": "alice", "name": "Alice"}},
+				},
+			})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/2/dm_conversations/with/"):
+			uid := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/2/dm_conversations/with/"), "/messages")
+			raw, _ := io.ReadAll(r.Body)
+			var body struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			mu.Lock()
+			dmsSent = append(dmsSent, xSentDM{RecipientID: uid, Text: body.Text})
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"dm_event_id":"dm-ok"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	stateDir, cacheDir := t.TempDir(), t.TempDir()
+	paths := runtimepaths.FromReader(mapReader{"file_state_dir": stateDir, "file_cache_dir": cacheDir})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	var bootstrapDone atomic.Bool
+	var poisonAttempts atomic.Int32
+	deps := Dependencies{
+		CommonDependencies: depsutil.CommonDependencies{
+			Logger:     func() (*slog.Logger, error) { return logger, nil },
+			LogOptions: func() agent.LogOptions { return agent.LogOptions{} },
+			ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) {
+				if bootstrapDone.Load() {
+					// Fail the first 3 delivery attempts (for poison 9101), then allow 9102 to succeed.
+					if n := poisonAttempts.Add(1); n <= 3 {
+						return llmutil.ResolvedRoute{}, errors.New("simulated routing failure")
+					}
+				}
+				return llmutil.ResolvedRoute{}, nil
+			},
+			CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) {
+				return llmClientFunc(func(context.Context, llm.Request) (llm.Result, error) {
+					return llm.Result{Text: `{"type":"final","output":"handled healthy dm"}`}, nil
+				}), nil
+			},
+			Registry: func() *tools.Registry { return tools.NewRegistry() },
+			PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+				return agent.DefaultPromptSpec(), nil, nil
+			},
+			RuntimePaths: paths,
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- runWithHooks(ctx, deps, RunOptions{
+			Plugin: plugin,
+			Config: map[string]any{
+				"client_id":            "cid",
+				"refresh_token":        "rt-1",
+				"base_url":             srv.URL,
+				"dm_enabled":           true,
+				"dm_poll_interval_sec": 0.05,
+			},
+			FileCacheDir: cacheDir,
+		}, nil, func() {
+			bootstrapDone.Store(true)
+		})
+	}()
+
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		got := len(dmsSent)
+		mu.Unlock()
+		if got >= 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if got := poisonAttempts.Load(); got < 4 {
+		t.Fatalf("expected 3 failed attempts for poison DM + 1 success for next DM (>=4), got %d", got)
+	}
+
+	// Verify proactive file sending on X (which has no files capability) is rejected without sending an empty DM!
+	tmpFile := filepath.Join(cacheDir, "note.txt")
+	if err := os.WriteFile(tmpFile, []byte("abc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := livesend.SendFile(ctx, "x_js", "x_js_user:700", tmpFile, "note.txt", "cap"); err == nil {
+		t.Fatal("expected livesend.SendFile on x_js to fail")
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(dmsSent) != 1 || dmsSent[0].Text != "handled healthy dm" {
+		t.Fatalf("unexpected DMs sent (expected only healthy DM, no empty file DM): %+v", dmsSent)
 	}
 }
