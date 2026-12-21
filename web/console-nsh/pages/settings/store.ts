@@ -570,6 +570,32 @@ export function createSettingsStore() {
   const consoleConfigValues = signal<Record<string, any>>({});
   const consoleFieldStates = signal<Record<string, any>>({});
   const consoleEndpoints = signal<any[]>([]);
+  const consoleRelayStatus = signal<{
+    enabled: boolean;
+    state: string;
+    endpoint_id: string;
+    endpoint_url: string;
+    instance_id: string;
+    error: string;
+  }>({
+    enabled: false,
+    state: "disabled",
+    endpoint_id: "",
+    endpoint_url: "",
+    instance_id: "",
+    error: "",
+  });
+  const normalizeRelayStatus = (raw: any) => {
+    const r = obj(raw);
+    return {
+      enabled: r.enabled === true,
+      state: trimText(r.state) || "disabled",
+      endpoint_id: trimText(r.endpoint_id),
+      endpoint_url: trimText(r.endpoint_url),
+      instance_id: trimText(r.instance_id),
+      error: trimText(r.error),
+    };
+  };
   const consoleEndpointErrorOpen = signal(false);
   const consoleEndpointError = signal("");
   const consoleEndpointErrorTitle = signal("");
@@ -2895,6 +2921,7 @@ export function createSettingsStore() {
       consoleConfigValues.set(obj(data?.config_values));
       consoleFieldStates.set(obj(data?.field_states));
       consoleEndpoints.set(Array.isArray(data?.endpoints) ? data.endpoints : []);
+      consoleRelayStatus.set(normalizeRelayStatus(data?.relay_status));
       authProfiles.set(Array.isArray(data?.auth_profiles) ? data.auth_profiles : []);
       for (const item of MANAGED_RUNTIME_ITEMS) state.managedRuntimes[item.id] = values.includes(item.id);
       state.telegram.bot_token = str(telegram.bot_token);
@@ -2961,6 +2988,7 @@ export function createSettingsStore() {
       consoleConfigValues.set({});
       consoleFieldStates.set({});
       consoleEndpoints.set([]);
+      consoleRelayStatus.set(normalizeRelayStatus(null));
       authProfiles.set([]);
       clearLoadedConsoleSnapshots();
     });
@@ -2992,6 +3020,18 @@ export function createSettingsStore() {
       if (isCurrentConsole(requestSeq, target)) notice.error(e?.message || t("msg_load_failed"));
     } finally {
       if (isCurrentConsole(requestSeq, target)) consoleLoading.set(false);
+    }
+  }
+
+  async function refreshConsoleRelayStatus() {
+    if (!untracked(selectedEndpointIsConsole)) return;
+    const target = currentRef();
+    try {
+      const data: any = await endpointApiFetch(target, "/settings/console/relay-status");
+      if (target !== currentRef()) return;
+      consoleRelayStatus.set(normalizeRelayStatus(data));
+    } catch {
+      // Transient poll failure; next refresh or page load will try again.
     }
   }
 
@@ -3586,6 +3626,9 @@ export function createSettingsStore() {
         } else if (scope === "console") {
           consoleConfigValues.set(values);
           consoleFieldStates.set(fieldStates);
+          if (payload && "relay_status" in payload) {
+            consoleRelayStatus.set(normalizeRelayStatus(payload.relay_status));
+          }
         } else {
           systemConfigValues.set(values);
           systemFieldStates.set(fieldStates);
@@ -3919,6 +3962,7 @@ export function createSettingsStore() {
     consoleConfigValues,
     consoleFieldStates,
     consoleEndpoints,
+    consoleRelayStatus,
     consoleSettingsLoaded,
     consoleEndpointErrorOpen,
     consoleEndpointError,
@@ -3928,6 +3972,7 @@ export function createSettingsStore() {
     consolePasswordConfigured,
     consoleDirtyOf,
     loadConsoleSettings,
+    refreshConsoleRelayStatus,
     saveConsoleSettings,
     saveConsoleCollection,
     reloadConsoleSettingsAfterLogin,

@@ -113,8 +113,16 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("contacts.agent_link.inactive_after", DefaultAgentLinkInactiveAfter)
 	v.SetDefault("contacts.agent_link.reply_timeout", DefaultAgentLinkReplyTimeout)
 
+	v.SetDefault("server.auth_token", "")
 	v.SetDefault("server.listen", "")
 	v.SetDefault("server.max_queue", DefaultServerMaxQueue)
+	v.SetDefault("server.relay.enabled", false)
+	v.SetDefault("server.relay.url", "")
+	v.SetDefault("server.relay.token", "")
+	v.SetDefault("server.relay.endpoint_id", "")
+
+	v.SetDefault("relay.listen", "127.0.0.1:9090")
+	v.SetDefault("relay.token", "")
 
 	v.SetDefault("console.listen", "127.0.0.1:9080")
 	v.SetDefault("console.base_path", "/")

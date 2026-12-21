@@ -42,6 +42,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
 )
@@ -820,8 +821,16 @@ func RegisterRoutes(mux *http.ServeMux, opts RoutesOptions) {
 	}).register()
 }
 
+type RelayOptions struct {
+	Enabled    bool
+	URL        string
+	Token      string
+	EndpointID string
+}
+
 type ServerOptions struct {
 	Listen string
+	Relay  RelayOptions
 	Routes RoutesOptions
 }
 
@@ -887,37 +896,72 @@ func StartServer(ctx context.Context, logger *slog.Logger, opts ServerOptions) (
 		logger = slog.Default()
 	}
 	listen := strings.TrimSpace(opts.Listen)
-	if listen == "" {
+	if listen == "" && !opts.Relay.Enabled {
 		return nil, errors.New("empty daemon listen address")
 	}
 
-	ln, err := net.Listen("tcp", listen)
-	if err != nil {
-		return nil, err
+	var ln net.Listener
+	var err error
+	if listen != "" {
+		ln, err = net.Listen("tcp", listen)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	opts.Listen = listen
-	srv := newDaemonHTTPServer(opts)
+	runtimeHandler := NewHandler(opts.Routes)
+	mux := http.NewServeMux()
+	mux.Handle(runtimeAPIPath+"/", http.StripPrefix(runtimeAPIPath, runtimeHandler))
+	mux.Handle("/", runtimeHandler)
+	srv := &http.Server{
+		Addr: opts.Listen,
+		Handler: serverpolicy.WithBodyReadDeadline(
+			mux,
+			daemonBodyReadTimeout,
+		),
+		ReadHeaderTimeout: serverpolicy.ReadHeaderTimeout,
+		IdleTimeout:       serverpolicy.IdleTimeout,
+	}
 
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = srv.Shutdown(shutdownCtx)
-		cancel()
-	}()
+	if opts.Relay.Enabled {
+		sup := relaytunnel.NewSupervisor(runtimeHandler, logger)
+		sup.Update(relaytunnel.Config{
+			Enabled:               true,
+			RelayURL:              opts.Relay.URL,
+			RelayToken:            opts.Relay.Token,
+			EndpointID:            opts.Relay.EndpointID,
+			DefaultEndpointID:     buildRuntimeInstanceID(opts.Routes.RuntimePaths.StateDir),
+			RuntimeAuthConfigured: strings.TrimSpace(opts.Routes.AuthToken) != "",
+		})
+		srv.RegisterOnShutdown(sup.Close)
+		go func() {
+			<-ctx.Done()
+			sup.Close()
+		}()
+	}
 
-	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("daemon_server_error", "addr", listen, "error", err.Error())
-		}
-	}()
+	if ln != nil {
+		go func() {
+			<-ctx.Done()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = srv.Shutdown(shutdownCtx)
+			cancel()
+		}()
 
-	logger.Info("daemon_server_start",
-		"addr", listen,
-		"mode", strings.TrimSpace(opts.Routes.Mode),
-		"health_enabled", opts.Routes.HealthEnabled,
-		"tasks_path", runtimeAPIPath+"/tasks",
-	)
+		go func() {
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Error("daemon_server_error", "addr", listen, "error", err.Error())
+			}
+		}()
+
+		logger.Info("daemon_server_start",
+			"addr", listen,
+			"mode", strings.TrimSpace(opts.Routes.Mode),
+			"health_enabled", opts.Routes.HealthEnabled,
+			"tasks_path", runtimeAPIPath+"/tasks",
+		)
+	}
 	return srv, nil
 }
 

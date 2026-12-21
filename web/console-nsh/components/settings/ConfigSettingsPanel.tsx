@@ -127,6 +127,8 @@ export interface ConfigSettingsPanelProps {
   hiddenPaths?: string[];
   /** A row of the caller's own above the first group's fields, a rule between them (a `SettingRow first`: a page it opens, a dialog's button). */
   lead?: JSX.Element;
+  /** Optional content rendered at the bottom of the last group's card. */
+  foot?: JSX.Element;
   onSave?: (update: ConfigUpdate) => void;
   onDirtyChange?: (dirty: boolean) => void;
   class?: string;
@@ -439,6 +441,7 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
           placeholder={field.placeholder || ""}
           disabled={disabled()}
           onChange={set}
+          testID={`setting-${field.path}-input`}
         />
       );
     }
@@ -451,6 +454,7 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
         disabled={disabled()}
         accessibilityLabel={field.label}
         onChange={set}
+        testID={`setting-${field.path}-input`}
       />
     );
   };
@@ -598,6 +602,9 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
                 </Each>
               </SettingFieldGrid>
             </View>
+            <If when={index() === (props.groups || []).length - 1 && props.foot}>
+              <View class="border-t border-line-soft pt-3">{props.foot}</View>
+            </If>
           </SettingsCard>
         )}
       </Each>

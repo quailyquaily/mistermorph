@@ -29,6 +29,7 @@ type RunOptions struct {
 	ServerListen           string
 	ServerAuthToken        string
 	ServerMaxQueue         int
+	ServerRelay            daemonruntime.RelayOptions
 	BusMaxInFlight         int
 	AgentLimits            agent.Limits
 	EngineToolsConfig      agent.EngineToolsConfig

@@ -6,6 +6,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
+	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 )
 
 type HandleModelCommandFunc func(text string) (string, bool, error)
@@ -31,6 +32,7 @@ type RunOptions struct {
 	ServerListen                  string
 	ServerAuthToken               string
 	ServerMaxQueue                int
+	ServerRelay                   daemonruntime.RelayOptions
 	BaseURL                       string
 	WebhookListen                 string
 	WebhookPath                   string

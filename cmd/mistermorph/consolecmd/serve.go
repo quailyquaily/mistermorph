@@ -27,9 +27,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/quailyquaily/mistermorph/internal/agentlink"
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
-	"github.com/quailyquaily/mistermorph/internal/codexauth"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
 	"github.com/quailyquaily/mistermorph/internal/consoleuser"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
@@ -38,7 +36,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/localconsole"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
-	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/startupprofile"
 	"github.com/quailyquaily/mistermorph/internal/xaiauth"
@@ -146,6 +144,7 @@ type server struct {
 	localRuntime                *consoleLocalRuntime
 	managed                     *managedRuntimeSupervisor
 	agentLink                   *agentLinkSupervisor
+	relayTunnel                 *relaytunnel.Supervisor
 	agentSettingsConnectionTest func(context.Context, llmSettingsPayload, agentSettingsConnectionTestOptions) (agentSettingsTestResult, error)
 	reloadRuntimeConfigFunc     func() error
 	runtimeConfigPollerWG       sync.WaitGroup
@@ -542,6 +541,7 @@ func (s *server) serve(ctx context.Context, ln net.Listener) error {
 	}
 	s.startEndpointBackground(runCtx)
 	s.agentLink.start(runCtx)
+	s.startRelayTunnel(runCtx)
 	s.startRuntimeConfigPoller(runCtx)
 	if s.localRuntime != nil && s.cfg.stateDir != "" {
 		localChatSpan := startupprofile.StartContext(runCtx, "console.local_chat_endpoint")
@@ -604,66 +604,6 @@ func (s *server) serve(ctx context.Context, ln net.Listener) error {
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	apiPrefix := joinBasePath(s.cfg.basePath, "/api")
-	codexAuthHandler := codexauth.NewHTTPHandler(codexauth.HTTPHandlerOptions{
-		StateDir:   s.cfg.stateDir,
-		SetDefault: s.setCodexAsDefaultLLM,
-	})
-	// The Console's own agent's plugins (the Plugins section of Settings).
-	pluginsHandler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
-		StateDir:  s.cfg.stateDir,
-		Active:    func() bool { return runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" },
-		StartTask: s.startPluginCanvasTask,
-		Workspace: daemonruntime.PluginCanvasWorkspace(func(ctx context.Context, topicID string) (daemonruntime.WorkspaceResolution, error) {
-			if s.localRuntime == nil {
-				return daemonruntime.WorkspaceResolution{}, errors.New("the console runtime is not running")
-			}
-			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
-		}),
-	})
-	registerConsoleOwnedSettings := func(
-		target *http.ServeMux,
-		prefix string,
-		authorize func(http.HandlerFunc) http.HandlerFunc,
-	) {
-		register := func(path string, handler http.HandlerFunc) {
-			target.HandleFunc(prefix+path, authorize(handler))
-		}
-		register("/auth/codex/status", codexAuthHandler.Status)
-		register("/auth/codex/refresh", codexAuthHandler.Refresh)
-		register("/auth/codex/login/start", codexAuthHandler.LoginStart)
-		register("/auth/codex/login/poll", codexAuthHandler.LoginPoll)
-		register("/auth/codex/logout", codexAuthHandler.Logout)
-		register("/auth/xai/status", s.handleXAIAuthStatus)
-		register("/auth/xai/login/start", s.handleXAIAuthLoginStart)
-		register("/auth/xai/login/poll", s.handleXAIAuthLoginPoll)
-		register("/auth/xai/logout", s.handleXAIAuthLogout)
-		register("/settings/agent", s.handleAgentSettings)
-		register("/settings/agent/models", s.handleAgentSettingsModels)
-		register("/settings/agent/test", s.handleAgentSettingsTest)
-		register("/settings/agent/skills", s.handleAgentSkills)
-		register("/settings/agent/skills/detail", s.handleAgentSkillDetail)
-		register("/settings/agent/skills/dir", s.handleAgentSkillDir)
-		register("/settings/agent/skills/file", s.handleAgentSkillFile)
-		register("/settings/agent/skills/store", s.handleAgentSkillStore)
-		register("/settings/agent/skills/remove", s.handleAgentSkillRemove)
-		register("/settings/agent/skills/update", s.handleAgentSkillUpdate)
-		for path, serve := range pluginsHandler.Routes() {
-			register(path, serve)
-		}
-		register("/settings/console", s.handleConsoleSettings)
-		register("/settings/wechat/login/start", s.handleWeChatLoginStart)
-		register("/settings/wechat/login/poll", s.handleWeChatLoginPoll)
-		register("/settings/x/login/start", s.handleXLoginStart)
-		register("/settings/x/login/poll", s.handleXLoginPoll)
-		register("/settings/x/logout", s.handleXLogout)
-		register("/settings/wechat/logout", s.handleWeChatLogout)
-		register("/settings/system", s.handleSystemSettings)
-		register("/settings/auto-update", s.handleAutoUpdateSettings)
-		register("/settings/auto-update/check", s.handleAutoUpdateCheck)
-		register("/setup/integrity", s.handleSetupIntegrity)
-		register("/setup/file", s.handleSetupRepairFile)
-		register("/setup/secret", s.handleSetupRepairSecret)
-	}
 
 	mux.HandleFunc("/health", s.handleHealth)
 
@@ -672,7 +612,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc(apiPrefix+"/auth/logout", s.withAuth(s.handleLogout))
 	mux.HandleFunc(apiPrefix+"/auth/me", s.withAuth(s.handleAuthMe))
 	mux.HandleFunc(apiPrefix+"/auth/renew", s.handleAuthRenew)
-	registerConsoleOwnedSettings(mux, apiPrefix, s.withAuth)
+	s.registerConsoleOwnedSettingsRoutes(mux, apiPrefix, s.withAuth)
 	mux.HandleFunc(apiPrefix+"/settings/wecom", s.withAuth(s.handleWeCom))
 	mux.HandleFunc(apiPrefix+"/secrets/info", s.withAuth(s.handleSecretsInfo))
 	mux.HandleFunc(apiPrefix+"/secrets/reveal", s.withAuth(s.handleSecretReveal))
@@ -695,40 +635,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc(apiPrefix+"/pwa/manifest.webmanifest", s.handlePWAManifest)
 	mux.HandleFunc(apiPrefix+"/pwa/icon", s.handlePWAIcon)
 
-	if s.localRuntime != nil && strings.TrimSpace(s.localRuntime.currentConfigReader().GetString("server.auth_token")) != "" {
+	if s.localRuntime != nil {
 		runtimePrefix := joinBasePath(s.cfg.basePath, consoleRuntimeAPIPath)
-		runtimeFallback := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			current := s.localRuntime.currentHandler()
-			if current == nil {
-				http.Error(w, "runtime is unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			current.ServeHTTP(w, r)
-		})
-		runtimeAuthorize := func(next http.HandlerFunc) http.HandlerFunc {
-			return func(w http.ResponseWriter, r *http.Request) {
-				got, ok := bearerToken(r)
-				want := s.localRuntime.currentAuthToken()
-				if !ok || want == "" || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-					writeError(w, http.StatusUnauthorized, "unauthorized")
-					return
-				}
-				next(w, r)
-			}
-		}
-		runtimeHandler := http.NewServeMux()
-		registerConsoleOwnedSettings(runtimeHandler, "", runtimeAuthorize)
-		runtimeHandler.HandleFunc("/stream/ws", runtimeAuthorize(s.handleRuntimeStreamWebSocket))
-		if s.agentLink != nil {
-			// Served here rather than by the generation handler, which a long-lived stream would hold.
-			runtimeHandler.Handle(agentlink.WebSocketPath, s.agentLink.node.WebSocketHandler(func(r *http.Request) bool {
-				got, ok := bearerToken(r)
-				want := s.localRuntime.currentAuthToken()
-				return ok && want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
-			}))
-		}
-		runtimeHandler.Handle("/", runtimeFallback)
-		mux.Handle(runtimePrefix+"/", http.StripPrefix(runtimePrefix, runtimeHandler))
+		mux.Handle(runtimePrefix+"/", http.StripPrefix(runtimePrefix, s.incomingRuntimeHandler()))
 	}
 
 	if s.cfg.staticAssetsEnabled() {
@@ -899,6 +808,7 @@ func (s *server) reloadRuntimeConfig() error {
 		}
 		s.wecomPolicyPending = false
 	}
+	s.syncRelayTunnel(reader)
 	return nil
 }
 

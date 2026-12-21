@@ -166,7 +166,7 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	serverListen := strings.TrimSpace(opts.ServerListen)
 	var daemonServer *http.Server
 	var stopDaemonServer context.CancelFunc
-	if serverListen != "" {
+	if serverListen != "" || opts.ServerRelay.Enabled {
 		if strings.TrimSpace(opts.ServerAuthToken) == "" {
 			logger.Warn("lark_daemon_server_auth_empty", "hint", "set server.auth_token so console can read /runtime/tasks")
 		}
@@ -174,6 +174,7 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		stopDaemonServer = cancelDaemonServer
 		daemonServer, err = daemonruntime.StartServer(daemonServerCtx, logger, daemonruntime.ServerOptions{
 			Listen: serverListen,
+			Relay:  opts.ServerRelay,
 			Routes: daemonruntime.RoutesOptions{
 				Mode:          "lark",
 				AgentNameFunc: func() string { return personautil.LoadAgentName(d.RuntimePaths.StateDir) },

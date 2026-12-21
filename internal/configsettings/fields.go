@@ -1,6 +1,9 @@
 package configsettings
 
-import "github.com/quailyquaily/mistermorph/internal/consoleuser"
+import (
+	"github.com/quailyquaily/mistermorph/internal/consoleuser"
+	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
+)
 
 func AgentFields() []Field {
 	zero := 0.0
@@ -143,6 +146,10 @@ func ConsoleFields() []Field {
 		// The name the Console's human is addressed by; read again for each new task.
 		{Path: consoleuser.ConfigKey, Kind: KindString, ApplyMode: ApplyImmediate, Normalize: consoleuser.NormalizeName},
 		{Path: "server.auth_token", Kind: KindString, Sensitive: true, ApplyMode: ApplyRuntimeRestart},
+		{Path: "server.relay.enabled", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
+		{Path: "server.relay.url", Kind: KindString, ApplyMode: ApplyRuntimeRestart, Normalize: relaytunnel.NormalizeRelayURL},
+		{Path: "server.relay.token", Kind: KindString, Sensitive: true, ApplyMode: ApplyRuntimeRestart},
+		{Path: "server.relay.endpoint_id", Kind: KindString, ApplyMode: ApplyRuntimeRestart, Normalize: relaytunnel.NormalizeEndpointID},
 
 		{Path: "heartbeat.enabled", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
 		{Path: "heartbeat.interval", Kind: KindDuration, ApplyMode: ApplyRuntimeRestart},

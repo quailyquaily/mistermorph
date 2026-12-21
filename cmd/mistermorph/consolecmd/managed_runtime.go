@@ -429,6 +429,7 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		}
 		runOpts.Server.Listen = ""
 		runOpts.Server.AuthToken = ""
+		runOpts.Server.Relay = daemonruntime.RelayOptions{}
 		runOpts.Server.Poke = nil
 		runOpts.JobTriggers = s.jobTriggers(deps)
 		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.Server.MaxQueue, deps)
@@ -464,6 +465,7 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		})
 		runOpts.Server.Listen = ""
 		runOpts.Server.AuthToken = ""
+		runOpts.Server.Relay = daemonruntime.RelayOptions{}
 		runOpts.Server.Poke = nil
 		runOpts.JobTriggers = s.jobTriggers(deps)
 		taskStore, err := newManagedRuntimeTaskStore(kind, runOpts.Server.MaxQueue, deps)
@@ -500,6 +502,7 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		})
 		runOpts.ServerListen = ""
 		runOpts.ServerAuthToken = ""
+		runOpts.ServerRelay = daemonruntime.RelayOptions{}
 		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.ServerMaxQueue, deps)
 		if err != nil {
 			cleanup()
@@ -530,6 +533,7 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		})
 		runOpts.ServerListen = ""
 		runOpts.ServerAuthToken = ""
+		runOpts.ServerRelay = daemonruntime.RelayOptions{}
 		runOpts.OnConnectionChange = func(connected bool) {
 			if s.localRuntime != nil {
 				s.localRuntime.mixinConnected.Store(connected)
@@ -564,6 +568,7 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		})
 		runOpts.ServerListen = ""
 		runOpts.ServerAuthToken = ""
+		runOpts.ServerRelay = daemonruntime.RelayOptions{}
 		runOpts.OnConnectionChange = func(connected bool) {
 			if s.localRuntime != nil {
 				s.localRuntime.discordConnected.Store(connected)
@@ -594,6 +599,7 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		runOpts := channelopts.BuildWeChatRunOptions(channelopts.WeChatConfigFromReader(reader), "console", s.inspectPrompt, s.inspectRequest)
 		runOpts.ServerListen = ""
 		runOpts.ServerAuthToken = ""
+		runOpts.ServerRelay = daemonruntime.RelayOptions{}
 		runOpts.OnStatusChange = s.accountDMStatusFunc(kind)
 		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.ServerMaxQueue, deps)
 		if err != nil {
@@ -613,6 +619,7 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		runOpts := channelopts.BuildWhatsAppRunOptions(channelopts.WhatsAppConfigFromReader(reader), "console", s.inspectPrompt, s.inspectRequest)
 		runOpts.ServerListen = ""
 		runOpts.ServerAuthToken = ""
+		runOpts.ServerRelay = daemonruntime.RelayOptions{}
 		runOpts.OnStatusChange = s.accountDMStatusFunc(kind)
 		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.ServerMaxQueue, deps)
 		if err != nil {
@@ -632,6 +639,7 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		runOpts := channelopts.BuildBlueskyRunOptions(channelopts.BlueskyConfigFromReader(reader), "console", s.inspectPrompt, s.inspectRequest)
 		runOpts.ServerListen = ""
 		runOpts.ServerAuthToken = ""
+		runOpts.ServerRelay = daemonruntime.RelayOptions{}
 		runOpts.OnStatusChange = s.accountDMStatusFunc(kind)
 		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.ServerMaxQueue, deps)
 		if err != nil {
@@ -651,6 +659,7 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		runOpts := channelopts.BuildXRunOptions(channelopts.XConfigFromReader(reader), "console", s.inspectPrompt, s.inspectRequest)
 		runOpts.ServerListen = ""
 		runOpts.ServerAuthToken = ""
+		runOpts.ServerRelay = daemonruntime.RelayOptions{}
 		runOpts.OnStatusChange = s.accountDMStatusFunc(kind)
 		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.ServerMaxQueue, deps)
 		if err != nil {

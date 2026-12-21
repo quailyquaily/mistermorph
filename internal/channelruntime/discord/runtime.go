@@ -336,11 +336,12 @@ func runDiscordLoop(ctx context.Context, d Dependencies, opts RunOptions) error 
 
 	var daemonServer *http.Server
 	var stopDaemon context.CancelFunc
-	if opts.ServerListen != "" {
+	if opts.ServerListen != "" || opts.ServerRelay.Enabled {
 		daemonCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		stopDaemon = cancel
 		daemonServer, err = daemonruntime.StartServer(daemonCtx, logger, daemonruntime.ServerOptions{
 			Listen: opts.ServerListen,
+			Relay:  opts.ServerRelay,
 			Routes: daemonruntime.RoutesOptions{
 				Mode: "discord", RuntimePaths: d.RuntimePaths, AuthToken: opts.ServerAuthToken,
 				AgentNameFunc: func() string {

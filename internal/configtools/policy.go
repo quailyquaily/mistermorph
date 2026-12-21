@@ -43,6 +43,8 @@ var denyRules = []denyRule{
 	{"auth_profiles", "it holds credentials for tools"},
 	{"console", "it is the Console's own login and server"},
 	{"server.auth_token", "it is the runtime API's token"},
+	{"server.relay", "it exposes the runtime API through a relay"},
+	{"relay", "it configures the relay server"},
 	{"llm.endpoint", "it decides where the model's API key is sent"},
 	{"llm.profiles", "profiles hold endpoints and credentials"},
 	{"llm.headers", "request headers often carry credentials"},
