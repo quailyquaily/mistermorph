@@ -107,3 +107,11 @@ notes:
 - [P3] web/console-nsh/tests/chat-solo-mode.test.tsx:196,207: two phone tests fail identically on origin/master (reproduced this run in a master-only copy); base failure, not this branch.
 - [P3] web/console-nsh/tests/mobile-nav-sink.test.tsx:86: one parallel-run flake (More button not found); passed on rerun and on base alone.
 Reviewer (Codex) checks that passed: factory Go test (gofmt/vet/go test), nsh check, full Console suite scripts/test.sh (253 files, JOBS=24, 195s; only the base chat-solo-mode failure above), sidebar-edge-arcs headless 14/14 and Chrome 2/2. Previous P1 root cause resolved: independent Chrome sampling at normal speed found 11 intermediate frames on fold and on unfold, edge-line offset from the sidebar boundary 0px in every frame, canvas width constant 212px (12pt overhang unscaled), separator bend right-end offset 0px; screenshots at widths 60/126/192px match settled drawing. Settled behaviour: frames/page/switcher/rows match base except the two corners and separator join, corner presses reach the page, no double-paint at joins in light (#d4dde5) or dark (#222c3c), separator inset 14pt unfolded / 10pt folded, scrolls with its row (60/25px offsets tracked exactly), clipped/faded never over the switcher, tiny heights clamped, incognito bar and workbench bounds OK, drag/click/keyboard folding OK, phone More list has no canvas and keeps its straight line, docs rule 4 exception correct, no never-path changed. Not independently rechecked: native desktop render, per-frame glide of a real selected row. No non-pinned installs.
+
+## factory · 2026-12-21 09:36
+Shipped by scheduled ship run: merged into `master` at `c767fcddd`, tagged `v0.3.206`.
+- Merge commit: c767fcdddc6282dd08ad2903edd29354f2417b6e (Merge FT327)
+- Tag: v0.3.206 (atomic push of master and tag succeeded)
+- Linked issues/PRs closed: none (no source header, no Closes/Fixes in owner sections)
+- Branch deleted: no (clean not in ship actions)
+- Checks on merged base: `nsh check` clean; Console item tests `tests/sidebar-edge-arcs.test.tsx` + `tests/web/sidebar-edge-arcs.test.tsx` (Chrome) pass; factory test (gofmt empty, go vet, go test ./...) passes.
