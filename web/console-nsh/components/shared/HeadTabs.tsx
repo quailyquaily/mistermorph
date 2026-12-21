@@ -83,7 +83,8 @@ export function headTabsSagCenter(index: number, mobile: boolean, head?: { count
 export function HeadTabsRule(props: { center: () => number | null; color?: string; testID?: string; /** The tabs' circle, when not the head's 38pt (the small tabs: HEAD_TAB_SMALL_SIZE). */ size?: number }) {
   return (
     <View class="absolute -bottom-[6px] left-0 right-0 h-[7px]" style={{ pointerEvents: "none" }} testID={props.testID}>
-      {/* The line's middle lies 0.5pt down the canvas, which starts 1pt above the head's edge: it fills the head's last point. */}
+      {/* The line's middle lies 0.5pt down the canvas, which starts 1pt above the head's edge: it fills the head's last point.
+          Keep that point free with padding, never a border: an absolute view is placed inside its parent's border. */}
       <SagRule center={props.center} half={sagHalf(props.size ?? HEAD_TAB_SIZE)} color={props.color ?? "rgba(0, 0, 0, 0)"} line={0.5} class="h-[7px]" />
     </View>
   );

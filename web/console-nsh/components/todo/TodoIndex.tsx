@@ -454,8 +454,10 @@ export function TodoIndex(props: {
     <View class="flex-1" accessibilityLabel={t("todo_nav_title")} testID="todo-index" {...parts.probe(() => "index")}>
       <View
         // Its bottom hairline is drawn (TodoViewRule): shown once rows have gone under the head,
-        // and dipping under the current view's tab. The head draws over the list for the dip.
-        class={`relative z-10 border-b border-transparent ${glassBarClass()}`}
+        // and dipping under the current view's tab. The head draws over the list for the dip. Its
+        // last point is room for the hairline (padding, not a border: an absolute child is placed
+        // inside a border, which put the hairline a point above the sidebar's switcher's).
+        class={`relative z-10 pb-px ${glassBarClass()}`}
         style={{ ...glassBarStyle(), height: TODO_HEAD_HEIGHT, paddingHorizontal: gutterX() }}
         onLayout={(event) => headWidth.set(event.bounds.size.width)}
       >

@@ -318,7 +318,7 @@ export const FRAME_DEMOS: DemoMap = {
         const width = signal(0);
         return (
           <View
-            class="relative z-10 w-64 flex-row items-center justify-end border-b border-transparent px-3"
+            class="relative z-10 w-64 flex-row items-center justify-end px-3 pb-px"
             style={{ height: 57 }}
             onLayout={(event) => width.set(event.bounds.size.width)}
           >

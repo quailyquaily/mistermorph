@@ -174,7 +174,7 @@ export function TodoPage() {
           <View class="flex-1" testID="todo-flow-page">
             <View
               // Its hairline is drawn (TodoViewRule), dipping under the flow's tab; it draws over the graph for the dip.
-              class="relative z-10 flex-row items-center gap-2 border-b border-transparent"
+              class="relative z-10 flex-row items-center gap-2 pb-px"
               onLayout={(event) => flowHeadWidth.set(event.bounds.size.width)}
               // The row ends where the list's head ends (before the room of its Today column):
               // the views' tabs keep their place.
