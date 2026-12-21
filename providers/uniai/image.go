@@ -21,7 +21,7 @@ func (c *Client) GenerateImage(ctx context.Context, req llm.ImageRequest) (llm.I
 	}
 	opts := buildImageOptions(req, c.provider, c.model)
 	resp, err := c.client.Image(ctx, opts...)
-	if err != nil {
+	if err = c.redactError(err); err != nil {
 		return llm.ImageResult{}, err
 	}
 	out, err := toLLMImageResult(resp)
@@ -41,7 +41,7 @@ func (c *Client) EditImage(ctx context.Context, req llm.ImageEditRequest) (llm.I
 	}
 	opts := buildImageEditOptions(req, c.provider, c.model)
 	resp, err := c.client.EditImage(ctx, opts...)
-	if err != nil {
+	if err = c.redactError(err); err != nil {
 		return llm.ImageResult{}, err
 	}
 	out, err := toLLMImageResult(resp)

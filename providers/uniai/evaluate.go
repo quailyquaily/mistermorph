@@ -44,6 +44,7 @@ func (c *Client) Evaluate(ctx context.Context, req llm.EvaluateRequest) (*llm.Ev
 			r.EmulationOptions = &evaluate.EmulationOptions{ReasoningEffort: &effort}
 		}
 	}
+	req.DebugFn = c.redactDebugFn(req.DebugFn)
 	if req.DebugFn != nil {
 		if b, err := json.Marshal(r); err == nil {
 			req.DebugFn("evaluate_request", string(b))
@@ -51,6 +52,7 @@ func (c *Client) Evaluate(ctx context.Context, req llm.EvaluateRequest) (*llm.Ev
 	}
 	started := time.Now()
 	res, err := c.client.Evaluate(ctx, r)
+	err = c.redactError(err)
 	switch {
 	case errors.Is(err, evaluate.ErrUnsupported):
 		err = errors.Join(llm.ErrEvaluateUnsupported, err)
