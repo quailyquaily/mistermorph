@@ -124,7 +124,7 @@ export function ChatRichContent(props: {
       <Button
         variant="outlined"
         size="sm"
-        icon="PhAppWindow"
+        icon="PhPuzzlePiece"
         label={t("chat_canvas_card", { name: segment().plugin ?? "" })}
         onPress={() => props.onOpenCanvas?.(segment().plugin ?? "")}
         testID="chat-canvas-open"

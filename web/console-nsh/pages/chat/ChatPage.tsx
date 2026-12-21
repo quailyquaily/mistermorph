@@ -791,7 +791,7 @@ export function ChatPage() {
         </If>
         <If when={bar.canvas()}>
           <ToolbarPillToggle
-            icon="PhAppWindow"
+            icon="PhPuzzlePiece"
             plain
             label={view.canvasToggleLabel()}
             selected={view.canvasSidebarOpen()}
@@ -997,7 +997,7 @@ export function ChatPage() {
               </If>
               <If when={canvasToggleShown()}>
                 <ToolbarPillToggle
-                  icon="PhAppWindow"
+                  icon="PhPuzzlePiece"
                   label={c.canvasToggleLabel()}
                   selected={c.canvasSidebarOpen()}
                   onPress={() => c.toggleCanvas()}

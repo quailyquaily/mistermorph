@@ -954,7 +954,7 @@ export function ChatComposer(props: ChatComposerProps) {
       ? { id: "chat-composer-manage-workspaces", label: props.manageLabel || "", icon: "PhCube" as IconName, onSelect: () => leaveFromSheet(() => props.onManage?.({ sheet: touchScreen() || mobilePopups() })) }
       : { id: "chat-composer-add-workspace", label: props.attachLabel || "", icon: "PhCube" as IconName, onSelect: () => leaveFromSheet(() => props.onAttach?.()) },
     ...(props.onPlugins
-      ? [{ id: "chat-composer-plugins", label: props.pluginsLabel || "", icon: "PhAppWindow" as IconName, onSelect: () => leaveFromSheet(() => props.onPlugins?.({ sheet: touchScreen() || mobilePopups() })) }]
+      ? [{ id: "chat-composer-plugins", label: props.pluginsLabel || "", icon: "PhPuzzlePiece" as IconName, onSelect: () => leaveFromSheet(() => props.onPlugins?.({ sheet: touchScreen() || mobilePopups() })) }]
       : []),
   ];
 

@@ -646,7 +646,7 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
   return (
     <View class={props.class ?? ""} accessibilityLabel={t("chat_canvas_label")} testID="chat-canvas-panel">
       <WorkspacePanelTabs
-        tabs={c.canvas.plugins().map((plugin) => ({ id: plugin.name, label: plugin.title, icon: "PhAppWindow" as const }))}
+        tabs={c.canvas.plugins().map((plugin) => ({ id: plugin.name, label: plugin.title, icon: "PhPuzzlePiece" as const }))}
         value={c.canvas.plugin()}
         onChange={(id) => c.canvas.choose(id)}
         phone={props.phone}

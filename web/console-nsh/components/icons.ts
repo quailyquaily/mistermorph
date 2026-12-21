@@ -206,7 +206,8 @@ export const ICONS = {
   PhProhibit,
   PhPulse,
   PhPushPin,
-  /** Plugins (Settings, the plugins list, `plugin_install`); Phosphor 2.1.1. */
+  /** Plugins, wherever they show: Settings, the plugins list, `plugin_install`, the composer's
+   * Plugins item, and a plugin's canvas (its toggle, tabs, card and actions); Phosphor 2.1.1. */
   PhPuzzlePiece,
   PhQuestion,
   PhRobot,

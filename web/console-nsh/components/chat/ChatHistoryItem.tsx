@@ -732,7 +732,7 @@ export function ChatHistoryItem(props: {
               {(sent) => (
                 <View selectable class="gap-1 px-3.5 py-2.5" testID="chat-canvas-action" {...parts.probe(() => "text")}>
                   <View class="flex-row items-center gap-1.5">
-                    <Icon name="PhAppWindow" size={13} color="muted-foreground" />
+                    <Icon name="PhPuzzlePiece" size={13} color="muted-foreground" />
                     <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) font-medium leading-(--leading-18) text-foreground">
                       {`${sent().plugin} · ${sent().action}`}
                     </Text>
