@@ -1,31 +1,36 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 2 with the agent | 301 done | 54 sent back
-Drawn Dec 18, 00:15 | https://github.com/quailyquaily/mistermorph
+2 at your gates | 0 with the agent | 313 done | 59 sent back
+Drawn Dec 21, 22:15 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (0)                                 never built
+BACKLOG (1)                                 never built
+    FT325    2d  Upgrade moejs and add a per-script memory limit
+                 ! Check the file: a section heading not in the form ## name ·
+                   YYYY-MM-DD HH:MM
+
+NEW (0)                                     avg stay 2h
     Nothing here
 
-NEW (1)                                     avg stay 2h
-    FT315   20m  Plugins & awareness: run SessionStart, tool, and Stop hooks for
-                 scheduled jobs and /poke runs with MISTERMORPH_RUN_SOURCE
-
-REVIEW (1)                                  avg stay 35m
-    FT314    1m  Support git-free plugin installation from HTTP manifests and
-                 ZIP archives, and split local actions in Console Add Plugin UI
-                 (round 3)
-
-READY (0)                                   avg stay 5h
+REVIEW (0)                                  avg stay 34m
     Nothing here
 
-DONE (301)
-    FT312    7h  Consolidate chat reply details entry into one DETAILS trigger
-                 with dark Workbench header tabs
-    FT313    7h  Plugin canvas: aligned close button at mobile breakpoint and
-                 flush full-bleed frame when expanded
-    FT311    1d  Remove the outdated Android solid-shadow workaround (round 2)
-    FT308    1d  Console: dedicated direct-coder topics without outer LLM turns
-    ... 297 more in .factory/done/
+READY (2) [!]                               avg stay 5h
+  * FT328    2h  Built-in relay server and outbound runtime tunnel in Remote
+                 Control (round 2)
+                 > Check, then ship
+  * FT329    1m  Embedded JavaScript channel plugins with Discord, X, and
+                 Console Channels UI (round 2)
+                 > Check, then ship
+
+DONE (313)
+    FT327   12h  Sidebar: its edge meets the window and the list's line in arcs,
+                 not right angles (round 2)
+    FT326   23h  Let `work_thread` start a thread on a model profile the agent
+                 names
+    FT324    1d  Run `spawn` sub-agents and `coder` workers concurrently, up to
+                 a configurable limit (default 4)
+    FT321    2d  Console login: renew sessions during continued use
+    ... 309 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
