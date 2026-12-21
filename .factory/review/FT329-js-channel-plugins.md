@@ -1,6 +1,6 @@
 ---
 branch: factory/FT329-js-channel-plugins
-round: 1
+round: 2
 ---
 # Embedded JavaScript channel plugins with Discord, X, and Console Channels UI
 
@@ -76,3 +76,12 @@ notes:
 - [P2] internal/plugins/http.go:149: plugin card config_missing does not consider runtime env-var fallback; a plugin configured only via env may show as Not set up.
 - [P2] internal/channelruntime/pluginchannel/runtime.go:704: non-image attachments are logged by name/size without fetchMedia download, so ordinary Discord document attachments cannot be read by the task.
 - Review merged origin/master (110c66bd4) into the branch (conflict in web/console-nsh/pages/settings/sections/ChannelsSection.tsx resolved keeping both FT329 plugin UI and master's SidePaneClose; merge d7c957bd7ed2c9340ba763abc22799572dff8d77 pushed). Tests on the merged head: gofmt clean, go vet ./... ok, go test ./... ok, nsh check ok, Console targeted tests 55/55 (settings-plugin-channels, settings-channels-grid, settings-integrations-channels, settings-page-sections, settings-plugins). Installs: TypeScript 7.0.2 auto-downloaded by nsh check. Not checked: live Discord Gateway / X credentials, browser visual inspection, full Console suite.
+
+## factory · 2026-12-21 22:10
+Fix round 2 built and pushed `35de2a04da0fda8d650f8e912e6bd24badbd2761` on `factory/FT329-js-channel-plugins` (fixes `72897fce5`, `b916b7b4c`, `52cc299f0` + merge of `origin/master` `204892e96` in `35de2a04d`; no `never` paths touched).
+
+- Fixed all 6 review P1s: unsupported-content reply moved after group-trigger evaluation so strict/untriggered groups stay silent; Discord `RESUMED` restores persisted/looked-up `botId` (SHA-256 `tokenHash` guards stale sessions); proactive file delivery now requires `sendFile`+`files` capability and preserves attachment/filename/caption/protocol (Discord `sendProactive` delegates `filePath`); X OAuth fingerprint (`client_id`+config `refresh_token`) lets Console credential replacement invalidate a dead stored token while unchanged config keeps rotation; inbound dedupe commits only on successful `processInbound` (`inFlightMessages` vs `seenMessages`, 3-failures-then-skip preserved); `channel_post` registration centralized in `taskruntime.prepareRun` for Console/built-in/plugin Owner sessions, still fail-closed at `livesend` execution.
+- Fixed the 5 P2 notes in the same areas: SVG validation by XML semantics (namespaced active elements/events, entity-encoded URIs); short-secret (<4B) log redaction via single-pass longest-first replacer; storage rollback on failed disk write so memory/disk stay consistent; `config_missing` honors env-var fallback (`source: "env"`); non-image attachments downloaded via `fetchMedia` within `MaxFileBytes`.
+- Installs: none.
+- Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed on merged head `35de2a04d` (manager-verified); coder also ran targeted pluginchannel/taskruntime/consolecmd/plugins tests and `-race` on touched packages, all pass. No Console sources changed, so `nsh check`/Console tests not re-run this round.
+- Not checked: live Discord Gateway / X API v2 production credentials; browser visual inspection.
