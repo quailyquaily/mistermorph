@@ -1,6 +1,6 @@
 // MCP (the `mcp` section, /settings/mcp): the agent's MCP servers alone, under the title "MCP".
-// Load skills is the Skills section's (tests/skills.test.tsx). A server saves from its own pane, as
-// `mcp` alone; the Tools page saves its tools alone.
+// Load skills is the Skills section's (tests/skills.test.tsx). A server saves from its pane through the
+// page's save bar, as `mcp` alone; the Tools page saves its tools alone.
 import { expect, test } from "nsh/test";
 import { type ApiHandler, openConsole } from "./harness";
 
@@ -51,7 +51,7 @@ for (const lang of ["en", "zh", "ja"]) {
   });
 }
 
-test("a server is added from the pane and saved at once, as the servers alone", async () => {
+test("a server is added from the pane and saved from the save bar, as the servers alone", async () => {
   const rt = runtime();
   const { app } = await open(rt.api);
   await app.waitFor("No MCP servers");
@@ -59,7 +59,7 @@ test("a server is added from the pane and saved at once, as the servers alone", 
   await app.waitFor("id:mcp-pane");
   await app.type("id:mcp-name", "files");
   await app.type("id:mcp-command", "npx");
-  await app.press("id:mcp-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => rt.puts.length === 1);
   expect(rt.puts[0].skills).toBeUndefined();
   expect(rt.puts[0].tools).toBeUndefined();
@@ -70,10 +70,10 @@ test("a server is added from the pane and saved at once, as the servers alone", 
   expect(app.value("id:mcp-command")).toBe("npx");
   await app.clear("id:mcp-command");
   await app.type("id:mcp-command", "uvx");
-  await app.press("id:mcp-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => rt.puts.length === 2);
   expect(rt.puts[1].mcp.servers[0].command).toBe("uvx");
-  expect(app.shows("id:settings-save-bar")).toBe(false);
+  await app.waitFor("id:settings-save-bar", { state: "gone" });
 });
 
 test("a server's switch saves at once", async () => {
@@ -86,27 +86,29 @@ test("a server's switch saves at once", async () => {
   expect(rt.puts[0].skills).toBeUndefined();
 });
 
-test("a saved server is deleted from its pane's action row; a new one has nothing to delete", async () => {
+test("a saved server is removed from its pane's menu; a new one has nothing to remove", async () => {
   const rt = runtime({ servers: [GITHUB] });
   const { app } = await open(rt.api);
   await app.waitFor("text:https://mcp.github.example/mcp");
   await app.press("id:mcp-add");
   await app.waitFor("id:mcp-pane");
-  expect(app.shows("id:mcp-delete")).toBe(false);
+  expect(app.shows("id:mcp-pane-menu")).toBe(false);
   await app.press("id:mcp-pane-close");
   await app.waitFor("id:mcp-pane", { state: "gone" });
 
   await app.press("text:github");
   await app.waitFor("id:mcp-pane");
-  // Nothing is changed, so the row holds only Delete: no Save.
-  expect(app.shows("id:mcp-save")).toBe(false);
-  // Deleting asks first; Cancel leaves the server.
-  await app.press("id:mcp-delete");
+  // Nothing is changed: nothing to save.
+  expect(app.shows("id:settings-save-bar")).toBe(false);
+  // Removing asks first; Cancel leaves the server.
+  await app.press("id:mcp-pane-menu");
+  await app.press("role:menuitem[Remove]");
   await app.waitFor("text:Remove github?");
   await app.press("id:dialog-action-cancel");
   await app.waitFor("id:mcp-remove-dialog", { state: "gone" });
   expect(rt.puts.length).toBe(0);
-  await app.press("id:mcp-delete");
+  await app.press("id:mcp-pane-menu");
+  await app.press("role:menuitem[Remove]");
   await app.press("id:dialog-action-remove");
   await app.waitUntil(() => rt.puts.length === 1);
   expect(rt.puts[0].mcp.servers).toEqual([]);

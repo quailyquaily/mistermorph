@@ -19,7 +19,9 @@ import { TopicNotificationSetting } from "../../components/settings/TopicNotific
 import { ImageUploadField } from "../../components/settings/ImageUploadField";
 import { SetupConnectionTestDialog, type ConnectionBenchmark } from "../../components/settings/SetupConnectionTestDialog";
 import { SetupPickerDialog, type SetupPickerItem } from "../../components/settings/SetupPickerDialog";
-import { createPaneTarget, PaneOutlet } from "../../components/settings/PaneTarget";
+import { createPaneTarget, type PaneSave, type PaneSaves, PaneSavesContext, PaneOutlet } from "../../components/settings/PaneTarget";
+import { SettingsSaveBar } from "../../components/settings-page/SaveBar";
+import { openSidePanes } from "../../components/shared/sidePaneOver";
 
 const LOCAL = "ep_console_local";
 const params = (host.params || {}) as Record<string, any>;
@@ -103,6 +105,52 @@ function ChannelsScenario() {
         }}
       />
     </View>
+  );
+}
+
+/** The Settings page's save bar, for the panes a scenario mounts without the page. */
+function WithPaneSaves(props: { children?: JSX.Element }) {
+  const entries = signal<Map<string, PaneSave>>(new Map());
+  const failed = signal("");
+  const saving = signal(false);
+  const dirty = () => [...entries().values()].filter((entry) => entry.dirty());
+  const saves: PaneSaves = {
+    register: (entry) => entries.update((map) => new Map(map).set(entry.key, entry)),
+    unregister: (key) =>
+      entries.update((map) => {
+        const next = new Map(map);
+        next.delete(key);
+        return next;
+      }),
+    barShown: () => dirty().length > 0 || Boolean(failed()),
+  };
+  async function save() {
+    saving.set(true);
+    failed.set("");
+    try {
+      for (const entry of untracked(dirty)) {
+        if (!(await entry.save())) {
+          failed.set(entry.label());
+          return;
+        }
+      }
+    } finally {
+      saving.set(false);
+    }
+  }
+  return (
+    <PaneSavesContext.Provider value={saves}>
+      {props.children}
+      <SettingsSaveBar
+        visible={saves.barShown()}
+        items={dirty().map((entry) => entry.label())}
+        failed={failed()}
+        saving={saving()}
+        busy={saving()}
+        onSave={() => void save()}
+        overSheet={openSidePanes() > 0}
+      />
+    </PaneSavesContext.Provider>
   );
 }
 
@@ -306,11 +354,23 @@ function PluginsScenario() {
 }
 
 const SCENARIOS: Record<string, () => JSX.Element> = {
-  plugins: PluginsScenario,
+  plugins: () => (
+    <WithPaneSaves>
+      <PluginsScenario />
+    </WithPaneSaves>
+  ),
   auth: AuthScenario,
   channels: ChannelsScenario,
-  mcp: MCPScenario,
-  endpoints: EndpointsScenario,
+  mcp: () => (
+    <WithPaneSaves>
+      <MCPScenario />
+    </WithPaneSaves>
+  ),
+  endpoints: () => (
+    <WithPaneSaves>
+      <EndpointsScenario />
+    </WithPaneSaves>
+  ),
   password: PasswordScenario,
   app: AppScenario,
   credits: () => (

@@ -3,6 +3,22 @@
 import { expect, test } from "nsh/test";
 import { openFixture } from "./fixtures/integrations-harness";
 
+/** What the open plugin pane's ⋯ menu offers, read and closed again (none: no menu). */
+async function paneMenu(app: any): Promise<string[]> {
+  if (!app.shows("id:plugins-pane-menu")) return [];
+  await app.press("id:plugins-pane-menu");
+  await app.waitFor("role:menuitem");
+  const labels = ["Update", "Remove"].filter((label) => app.shows(`role:menuitem[${label}]`));
+  await app.press("id:plugins-pane-menu");
+  await app.waitFor("role:menuitem", { state: "gone" });
+  return labels;
+}
+
+async function pressPaneMenu(app: any, label: string) {
+  await app.press("id:plugins-pane-menu");
+  await app.press(`role:menuitem[${label}]`);
+}
+
 const ADECK = {
   name: "adeck",
   source: "https://github.com/acme/adeck.git",
@@ -65,7 +81,7 @@ test("Plugins: an empty list says so; a source is previewed first, and Install i
   await app.waitFor("id:plugins-source");
   await app.press("id:plugins-preview");
   await app.waitFor("bash hooks/stop.sh");
-  await app.press("id:plugins-install");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor("Builds a deck.");
   expect(installs().at(-1)?.json).toEqual({ preview_id: "pp_1", name: "adeck", source: PREVIEW.source.url, commit: PREVIEW.source.commit });
   const texts = app.texts();
@@ -73,9 +89,8 @@ test("Plugins: an empty list says so; a source is previewed first, and Install i
     expect(texts).toContain(want);
   }
   expect(app.shows("id:plugins-capabilities")).toBe(true);
-  // Remove and Update sit together in the pane's bottom action row.
-  expect(app.shows("id:plugins-remove")).toBe(true);
-  expect(app.shows("id:plugins-update")).toBe(true);
+  // Update and Remove are in the pane's menu.
+  expect(await paneMenu(app)).toEqual(["Update", "Remove"]);
 });
 
 test("Plugins: browsing a local folder, upgrading an installed plugin, and previewing Update from the action row", async () => {
@@ -125,14 +140,14 @@ test("Plugins: browsing a local folder, upgrading an installed plugin, and previ
     },
   });
 
-  // 1) Previewing Update from the installed plugin's bottom action row shows the new commit and replaces with keep_enabled.
+  // 1) Previewing Update from the installed plugin's menu shows the new commit and replaces with keep_enabled.
   await app.waitFor("label:adeck");
   await app.press("label:adeck");
-  await app.waitFor("id:plugins-update");
-  await app.press("id:plugins-update");
+  await app.waitFor("id:plugins-pane-menu");
+  await pressPaneMenu(app, "Update");
   await app.waitFor("text:Replaces the installed plugin adeck 0.4.1 (https://github.com/acme/adeck.git) (keeps its data).");
   expect(calls.filter((c) => c.path === "/settings/plugins/preview").at(-1)?.json).toEqual({ name: "adeck" });
-  await app.press("id:plugins-install");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor("text:0.5.0");
   expect(calls.filter((c) => c.path === "/settings/plugins/install").at(-1)?.json).toEqual({
     preview_id: "pp_2",
@@ -158,7 +173,7 @@ test("Plugins: browsing a local folder, upgrading an installed plugin, and previ
   // Transitions straight to ChatPluginInstallPreview once the folder picker closes.
   await app.waitFor("id:workspace-dir-picker-scrim", { state: "gone" });
   await app.waitFor("text:Replaces the installed plugin adeck 0.5.0 (https://github.com/acme/adeck.git) (keeps its data).");
-  await app.press("id:plugins-install");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor("text:0.6.0-local");
   expect(calls.filter((c) => c.path === "/settings/plugins/install").at(-1)?.json).toEqual({
     preview_id: "pp_local",
@@ -233,11 +248,13 @@ test("Plugins: Upload ZIP file uploads directly to preview-archive (local and re
   await app.waitFor("label:remote-zip");
   // Remote .zip and manifest URL plugins keep Update visible.
   await app.press("label:remote-zip");
-  await app.waitFor("id:plugins-update");
+  await app.waitFor("id:plugins-pane-menu");
+  expect(await paneMenu(app)).toContain("Update");
   await app.press("id:plugins-pane-close");
   await app.waitFor("id:plugins-pane", { state: "gone" });
   await app.press("label:web-manifest");
-  await app.waitFor("id:plugins-update");
+  await app.waitFor("id:plugins-pane-menu");
+  expect(await paneMenu(app)).toContain("Update");
   await app.press("id:plugins-pane-close");
   await app.waitFor("id:plugins-pane", { state: "gone" });
 
@@ -263,7 +280,7 @@ test("Plugins: Upload ZIP file uploads directly to preview-archive (local and re
   await app.waitFor("text:bash hooks/stop.sh");
   expect(app.host.calls().filter((c) => c.name === "morph.file.release").length).toBe(2);
 
-  await app.press("id:plugins-install");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor("text:Uploaded ZIP plugin.");
   expect(calls.filter((c) => c.path === "/settings/plugins/install").at(-1)?.json).toEqual({
     preview_id: "pp_zip",
@@ -272,8 +289,7 @@ test("Plugins: Upload ZIP file uploads directly to preview-archive (local and re
     commit: ZIP_PREVIEW.source.commit,
   });
   // Uploaded archive plugin has Remove, but hides Update.
-  expect(app.shows("id:plugins-remove")).toBe(true);
-  expect(app.shows("id:plugins-update")).toBe(false);
+  expect(await paneMenu(app)).toEqual(["Remove"]);
 
   // Remote endpoint uploads go through /api/proxy?endpoint=<ref>&uri=/settings/plugins/preview-archive.
   const remote = await openFixture({
@@ -317,17 +333,17 @@ test("Plugins: the switch sends at once; a linked folder has no Update; Remove c
   await app.waitUntil(() => calls.some((call) => call.path === "/settings/plugins/enable"));
   expect(calls.find((call) => call.path === "/settings/plugins/enable")?.json).toEqual({ name: "notes", enabled: true });
   await app.press("label:notes");
-  // A linked folder has Remove in the bottom action row, but no Update.
-  await app.waitFor("id:plugins-remove");
-  expect(app.shows("id:plugins-update")).toBe(false);
+  // A linked folder has Remove in the pane's menu, but no Update.
+  await app.waitFor("id:plugins-pane-menu");
+  expect(await paneMenu(app)).toEqual(["Remove"]);
   // Removing asks first; Cancel leaves the plugin.
-  await app.press("id:plugins-remove");
+  await pressPaneMenu(app, "Remove");
   await app.waitFor("text:Remove notes?");
   await app.waitFor("text:The agent stops using this folder. The folder itself is left alone.");
   await app.press("id:dialog-action-cancel");
   await app.waitFor("id:plugins-remove-dialog", { state: "gone" });
   expect(calls.some((call) => call.path === "/settings/plugins/remove")).toBe(false);
-  await app.press("id:plugins-remove");
+  await pressPaneMenu(app, "Remove");
   await app.press("id:dialog-action-remove");
   await app.waitFor("id:plugins-pane", { state: "gone" });
   expect(calls.find((call) => call.path === "/settings/plugins/remove")?.json).toEqual({ name: "notes" });
@@ -366,8 +382,7 @@ test("Plugins: a built-in plugin says so in place of a source, and has a switch 
   await app.press("label:achievements");
   await app.waitFor("id:plugins-skills");
   // It comes inside the program: neither Update nor Remove.
-  expect(app.shows("id:plugins-update")).toBe(false);
-  expect(app.shows("id:plugins-remove")).toBe(false);
+  expect(app.shows("id:plugins-pane-menu")).toBe(false);
 });
 
 test("Plugins: a plugin's page opens in a dialog while the plugin is on", async () => {
@@ -589,7 +604,7 @@ test("Plugins: a ZIP file or a plugin folder dropped on the section opens the Ad
 
   // A folder on the open pane: a new source, read in place as Load from folder reads it.
   await app.dropFiles("id:plugins-pane", ["file:///home/me/plugins/adeck"]);
-  await app.waitFor("id:plugins-install");
+  await app.waitFor("id:settings-save-bar-save");
   expect(previews().at(-1)?.json).toEqual({ source: "/home/me/plugins/adeck" });
   expect(hostCalls("morph.file.upload").length).toBe(1);
 

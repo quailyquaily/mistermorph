@@ -364,7 +364,8 @@ test("Models: a profile opens in its pane; deleting it asks first and saves", as
   await app.press("id:settings-profile-cheap");
   await app.waitFor("id:settings-profile-pane");
   expect(app.value("id:settings-profile-name")).toBe("cheap");
-  await app.press("id:settings-profile-delete");
+  await app.press("id:settings-profile-pane-menu");
+  await app.press("role:menuitem[Delete profile]");
   await app.waitFor("id:settings-delete-profile");
   await app.press("id:dialog-action-delete");
   await app.waitUntil(() => body !== null);

@@ -7,7 +7,7 @@ import { batch, cleanup, computed, effect, signal, Text, untracked, View } from 
 import { Button, StatusMark, TextField } from "../ui";
 import { LoadingLine, SettingsCard } from "../settings-page/parts";
 import { DialogShell, t } from "./DialogShell";
-import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
+import { type PaneTarget, SettingsPane, usePaneSave, usePaneTarget } from "./PaneTarget";
 import { SecretInput } from "./SecretInput";
 
 /** A saved endpoint (`/settings/console` endpoints). */
@@ -36,8 +36,9 @@ export interface ConsoleEndpointsPanelProps {
   addRequested?: boolean;
   mobile?: boolean;
   paneTarget?: PaneTarget;
-  /** Saves the list; call `onComplete(error)` when done, with the error text on failure. */
-  onSave?: (values: ConsoleEndpointSaveValue[], onComplete: (error?: string) => void) => void;
+  /** Saves the list; call `onComplete(error)` when done, with the error text on failure. The save
+   *  bar's saves pass `notify: false`: the bar says itself that they were saved. */
+  onSave?: (values: ConsoleEndpointSaveValue[], onComplete: (error?: string) => void, options?: { notify?: boolean }) => void;
   onAddOpened?: () => void;
   onPaneChange?: (open: boolean) => void;
 }
@@ -93,8 +94,13 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
 
   const updateDraft = (field: "name" | "url" | "auth_token", value: string) => draft.update((d) => ({ ...d, [field]: value }));
 
-  function save() {
-    if (untracked(busy) || !untracked(valid)) return;
+  // The page's save bar saves the open agent: the whole list goes out with it in place.
+  function save(notify = false): Promise<boolean> {
+    if (untracked(busy)) return Promise.resolve(false);
+    if (!untracked(valid)) {
+      editorError.set(t("remote_agent_incomplete"));
+      return Promise.resolve(false);
+    }
     editorError.set("");
     const current = untracked(draft);
     const editing = untracked(editingName);
@@ -110,23 +116,34 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
       const index = values.findIndex((endpoint) => endpoint.name === editing);
       if (index < 0) {
         editorError.set(t("remote_agent_missing"));
-        return;
+        return Promise.resolve(false);
       }
       values.splice(index, 1, item);
     }
-    props.onSave?.(values, (error) => {
-      if (error) {
-        editorError.set(error);
-        return;
-      }
-      // Saved: the pane stays on the agent, now as it is stored.
-      batch(() => {
-        editingName.set(item.name);
-        original.set({ name: item.name, url: item.url });
-        draft.update((d) => ({ name: item.name, url: item.url, auth_token: "", configured: d.configured || item.auth_token !== "" }));
-      });
+    return new Promise<boolean>((resolve) => {
+      if (!props.onSave) return resolve(false);
+      props.onSave(values, (error) => {
+        if (error) {
+          editorError.set(error);
+          resolve(false);
+          return;
+        }
+        // Saved: the pane stays on the agent, now as it is stored.
+        batch(() => {
+          editingName.set(item.name);
+          original.set({ name: item.name, url: item.url });
+          draft.update((d) => ({ name: item.name, url: item.url, auth_token: "", configured: d.configured || item.auth_token !== "" }));
+        });
+        resolve(true);
+      }, { notify });
     });
   }
+  usePaneSave({
+    key: "console-endpoint",
+    label: () => draft().name.trim() || t("overview_add_console"),
+    dirty,
+    save: () => save(),
+  });
 
   function confirmRemove(endpoint: ConsoleEndpointConfig | undefined) {
     removeError.set("");
@@ -190,24 +207,7 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
       closeLabel={t("settings_channel_close")}
       onClose={closePane}
       testID="console-endpoint-pane"
-      primary={
-        dirty() || editingName() === null || editorError()
-          ? {
-              label: t("action_save"),
-              loading: props.saving,
-              disabled: busy() || !valid() || (!dirty() && editingName() !== null),
-              onPress: save,
-              testID: "console-endpoint-save",
-            }
-          : undefined
-      }
-      foot={
-        dirty() || editingName() === null || editorError() ? (
-          <Text class={`flex-1 text-xs text-(--text-xs) ${editorError() ? "text-danger" : "text-muted-foreground"}`} testID="console-endpoint-foot">
-            {editorError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
-          </Text>
-        ) : undefined
-      }
+      error={editorError()}
     >
       <TextField
         label={t("remote_agent_name")}
@@ -215,7 +215,7 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
         clearable={Boolean(draft().name)}
         disabled={props.saving}
         onChange={(value) => updateDraft("name", value)}
-        onSubmit={save}
+        onSubmit={() => void save(true)}
         testID="console-endpoint-name"
       />
       <TextField
@@ -226,7 +226,7 @@ export function ConsoleEndpointsPanel(props: ConsoleEndpointsPanelProps) {
         disabled={props.saving}
         mono
         onChange={(value) => updateDraft("url", value)}
-        onSubmit={save}
+        onSubmit={() => void save(true)}
         testID="console-endpoint-url"
       />
       <View class="gap-1">

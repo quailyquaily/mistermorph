@@ -274,8 +274,8 @@ test("deleting a role set puts its kind back on a name set the other does not ha
   const { app } = await open(api);
   await app.waitFor("id:settings-role-sets");
   await app.press("id:settings-role-set-research");
-  await app.waitFor("id:settings-role-set-delete");
-  await app.press("id:settings-role-set-delete");
+  await app.press("id:settings-role-set-pane-menu");
+  await app.press("role:menuitem[Delete role set]");
   await app.waitFor("id:settings-role-set-pane", { state: "gone" });
   expect(app.shows("id:settings-role-set-research")).toBe(false);
   await app.press("id:settings-save-bar-save");
@@ -346,7 +346,11 @@ test("a role's tools are saved as a list; a plugin's role set is read-only and n
   await app.waitFor("id:settings-role-set-pane");
   expect(app.enabled("id:settings-role-set-name")).toBe(false);
   expect(app.enabled("id:settings-role-add")).toBe(false);
-  expect(app.enabled("id:settings-role-set-delete")).toBe(false);
+  await app.press("id:settings-role-set-pane-menu");
+  await app.waitFor("role:menuitem[Delete role set]");
+  expect(app.enabled("role:menuitem[Delete role set]")).toBe(false);
+  await app.press("id:settings-role-set-pane-menu");
+  await app.waitFor("role:menuitem", { state: "gone" });
   await app.press("id:settings-role-0");
   await app.waitFor("id:settings-role-0-tools");
   expect(app.value("id:settings-role-0-tools")).toBe("read_file");

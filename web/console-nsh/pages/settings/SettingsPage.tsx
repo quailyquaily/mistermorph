@@ -21,7 +21,8 @@ import { CARD_CORNERS } from "../../components/corners";
 import { SettingsSaveRegistryContext } from "../../components/settings/ConfigSettingsPanel";
 import { SettingsCanBrowsePaths } from "../../components/settings/SettingFields";
 import { SecretPicker } from "../../components/settings/SecretInput";
-import { createPaneTarget, PaneOutlet } from "../../components/settings/PaneTarget";
+import { createPaneTarget, PaneOutlet, PaneSavesContext } from "../../components/settings/PaneTarget";
+import { openSidePanes } from "../../components/shared/sidePaneOver";
 import { SettingsSaveBar, SettingsRestartBanner } from "../../components/settings-page/SaveBar";
 import { createRevealRegistry, findRow, RevealContext } from "../../components/settings-page/reveal";
 import {
@@ -546,6 +547,7 @@ export function SettingsPage() {
 
   return (
     <SettingsSaveRegistryContext.Provider value={s.saveRegistry}>
+    <PaneSavesContext.Provider value={s.paneSaves}>
       <SettingsCanBrowsePaths.Provider value={() => s.canBrowsePaths()}>
         <SecretPicker.Provider value={{ enabled: () => s.secretRevealLocal() }}>
           <RevealContext.Provider value={reveal}>
@@ -624,7 +626,7 @@ export function SettingsPage() {
                   saving={s.sectionSaving()}
                   busy={s.sectionSaveBusy()}
                   onSave={() => void s.saveSection()}
-                  overSheet={Boolean(s.openChannel() || s.openedProfile() || s.roleSets.opened())}
+                  overSheet={openSidePanes() > 0}
                 />
               </View>
               <SettingsDialogs s={s} />
@@ -641,6 +643,7 @@ export function SettingsPage() {
           </RevealContext.Provider>
         </SecretPicker.Provider>
       </SettingsCanBrowsePaths.Provider>
+    </PaneSavesContext.Provider>
     </SettingsSaveRegistryContext.Provider>
   );
 }

@@ -41,7 +41,7 @@ import { FadeText } from "./motion/FadeText";
 import { textEnlarged } from "../lib/stores/index.js";
 import { touchSlop } from "../lib/touchTarget";
 import { headMetaClass, headRowClass, headRowHeight } from "./shared/headRow";
-import { sidePaneOver } from "./shared/sidePaneOver";
+import { openSidePanes, sidePaneOver } from "./shared/sidePaneOver";
 import { markdownClasses } from "./shared/markdownSizes";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "./frame/glassBar";
 import { IslandGround, PageBarRoom, PhoneBar, underPageBar } from "./frame/phoneBar";
@@ -162,8 +162,8 @@ export function FadeIcon(props: {
       accessibilityElementsHidden
       style={{ width: props.size, height: props.size, pointerEvents: "none" }}
     >
-      <Image src={props.outline} style={layer(!props.filled, outlineColor(), false)} testID={props.testID && `${props.testID}-outline`} />
-      <Image src={props.fill} style={layer(props.filled, filledColor(), true)} testID={props.testID && `${props.testID}-fill`} />
+      <Image src={props.outline} class="overflow-hidden" style={layer(!props.filled, outlineColor(), false)} testID={props.testID && `${props.testID}-outline`} />
+      <Image src={props.fill} class="overflow-hidden" style={layer(props.filled, filledColor(), true)} testID={props.testID && `${props.testID}-fill`} />
     </View>
   );
 }
@@ -3531,6 +3531,18 @@ export function SidePane(props: {
   children?: JSX.Element;
 }) {
   const overlayId = trackOverlayLayer(() => props.open);
+  // Counted while open, so the Settings page's save bar goes above whichever pane is open.
+  let counted = false;
+  const count = (on: boolean) => {
+    if (on === counted) return;
+    counted = on;
+    openSidePanes.update((n) => n + (on ? 1 : -1));
+  };
+  effect(() => {
+    const on = !!props.open;
+    untracked(() => count(on));
+  });
+  cleanup(() => count(false));
   return (
     <Sheet
       open={props.open}

@@ -6,26 +6,25 @@ import { openFixture } from "./fixtures/integrations-harness";
 const GITHUB = { _key: "k-1", name: "github", enable: true, type: "http", url: "https://mcp.github.example/mcp", header_rows: [] };
 const FILES = { _key: "k-2", name: "files", enable: false, type: "stdio", command: "node", args_text: "server.js", on_demand: true };
 
-test("MCP: an empty list says so; adding a server validates it, then saves the list", async () => {
+test("MCP: an empty list says so; a new server joins the save bar, which validates it, then saves the list", async () => {
   const { app, eventsNamed } = await openFixture({ view: "mcp" });
   await app.waitFor("No MCP servers");
   await app.press("id:mcp-add");
   await app.waitFor("id:mcp-pane");
   expect(eventsNamed("mcp.pane").at(-1)?.data).toBe(true);
-  // A new server can be saved at once, which shows what is missing.
-  await app.press("id:mcp-save");
-  await app.waitFor("Every MCP server needs a name.");
+  // Nothing typed yet: nothing to save.
+  expect(app.shows("id:settings-save-bar")).toBe(false);
   await app.type("id:mcp-name", "tools");
   await app.waitFor("Unsaved changes");
-  await app.press("id:mcp-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor('MCP server "tools" needs a command.');
   await app.type("id:mcp-command", "npx");
   await app.press("id:mcp-add-variable");
-  await app.press("id:mcp-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor('MCP server "tools" has an entry without a name.');
   await app.type("label:Variable name", "TOKEN");
   await app.type("label:Value or ${ENV_NAME}", "${GH_TOKEN}");
-  await app.press("id:mcp-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => eventsNamed("mcp.save").length === 1);
   const saved = eventsNamed("mcp.save")[0].data;
   expect(saved.length).toBe(1);
@@ -36,9 +35,9 @@ test("MCP: an empty list says so; adding a server validates it, then saves the l
     command: "npx",
     env_rows: [{ key: "TOKEN", value: "${GH_TOKEN}" }],
   });
-  // The pane stays on the saved server, now with Delete.
-  await app.waitFor("id:mcp-delete");
-  await app.waitFor("id:mcp-save", { state: "gone" });
+  // The pane stays on the saved server, now with Remove in its menu, and nothing is left to save.
+  await app.waitFor("id:mcp-pane-menu");
+  await app.waitFor("id:settings-save-bar", { state: "gone" });
 });
 
 test("MCP: the switch saves at once; editing switches the transport; delete removes the server", async () => {
@@ -54,13 +53,14 @@ test("MCP: the switch saves at once; editing switches the transport; delete remo
   expect(app.value("id:mcp-url")).toBe("https://mcp.github.example/mcp");
   await app.press("Local process");
   await app.waitFor("id:mcp-command");
-  await app.press("id:mcp-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor('MCP server "github" needs a command.');
   await app.press("HTTP");
   await app.waitFor("id:mcp-url");
   // Back as it was: nothing to save.
-  await app.waitFor("id:mcp-save", { state: "gone" });
-  await app.press("id:mcp-delete");
+  await app.waitUntil(() => !app.enabled("id:settings-save-bar-save"));
+  await app.press("id:mcp-pane-menu");
+  await app.press("role:menuitem[Remove]");
   await app.press("id:dialog-action-remove");
   await app.waitUntil(() => eventsNamed("mcp.save").length === 2);
   expect(eventsNamed("mcp.save")[1].data.map((server: { name: string }) => server.name)).toEqual(["files"]);
@@ -74,7 +74,7 @@ test("MCP: a duplicate name is refused; Escape closes the open server's pane", a
   await app.waitFor("id:mcp-pane");
   await app.clear("id:mcp-name");
   await app.type("id:mcp-name", "GitHub");
-  await app.press("id:mcp-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor('MCP server name "GitHub" is duplicated.');
   expect(eventsNamed("mcp.save").length).toBe(0);
   // The pane is a drawer over the list, so the open server's row is under its scrim.
@@ -131,16 +131,18 @@ test("Agents: the list shows each status; an empty list says so", async () => {
   expect(app.texts()).toContain("https://home.example/runtime");
 });
 
-test("Agents: adding one needs a name, a URL and a token, then saves the whole list", async () => {
+test("Agents: adding one needs a name, a URL and a token, then the save bar saves the whole list", async () => {
   const { app, eventsNamed } = await openFixture({ view: "endpoints", params: { endpoints: AGENTS } });
   await app.press("id:console-endpoint-add");
   await app.waitFor("id:console-endpoint-pane");
-  expect(app.enabled("id:console-endpoint-save")).toBe(false);
+  expect(app.shows("id:settings-save-bar")).toBe(false);
   await app.type("id:console-endpoint-name", "office");
   await app.type("id:console-endpoint-url", "https://office.example/runtime");
-  expect(app.enabled("id:console-endpoint-save")).toBe(false);
+  await app.press("id:settings-save-bar-save");
+  await app.waitFor("Fill in the name, the URL and the token.");
+  expect(eventsNamed("endpoints.save").length).toBe(0);
   await app.type("id:console-endpoint-token", "secret-token");
-  await app.press("id:console-endpoint-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => eventsNamed("endpoints.save").length === 1);
   expect(eventsNamed("endpoints.save")[0].data).toEqual([
     { original_name: "lab", name: "lab", url: "https://lab.example/runtime", auth_token: "" },
@@ -149,7 +151,7 @@ test("Agents: adding one needs a name, a URL and a token, then saves the whole l
   ]);
   // Saved: the pane stays on the new agent, with nothing left to save.
   await app.waitFor("Remove agent");
-  await app.waitFor("id:console-endpoint-save", { state: "gone" });
+  await app.waitFor("id:settings-save-bar", { state: "gone" });
 });
 
 test("Agents: a failed save shows the error in the pane", async () => {
@@ -158,7 +160,7 @@ test("Agents: a failed save shows the error in the pane", async () => {
   await app.waitFor("id:console-endpoint-pane");
   await app.clear("id:console-endpoint-url");
   await app.type("id:console-endpoint-url", "https://lab2.example/runtime");
-  await app.press("id:console-endpoint-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor("connection test failed");
 });
 

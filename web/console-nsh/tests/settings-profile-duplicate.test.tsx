@@ -99,7 +99,23 @@ async function closePane(app: any) {
 
 async function duplicateFromPane(app: any, name: string) {
   await app.press(`id:settings-profile-${name}`);
-  await app.waitFor("id:settings-profile-duplicate");
+  await app.waitFor("id:settings-profile-pane-menu");
+}
+
+/** Opens the profile pane's ⋯ menu: its Duplicate (and Delete) are there. */
+async function openPaneMenu(app: any) {
+  await app.press("id:settings-profile-pane-menu");
+  await app.waitFor(DUPLICATE);
+}
+
+async function closePaneMenu(app: any) {
+  await app.press("id:settings-profile-pane-menu");
+  await app.waitFor("role:menuitem", { state: "gone" });
+}
+
+async function pressPaneDuplicate(app: any) {
+  await openPaneMenu(app);
+  await app.press(DUPLICATE);
 }
 
 const SECRETS = ["api_key", "bedrock_aws_key", "bedrock_aws_secret", "bedrock_aws_session_token", "cloudflare_api_token"];
@@ -161,7 +177,7 @@ test("Duplicate in a profile's pane takes the pane's unsaved edits and leaves th
   await duplicateFromPane(app, "cheap");
   await app.clear(`${PANE}id:llm-model`);
   await app.type(`${PANE}id:llm-model`, "gpt-edited");
-  await app.press("id:settings-profile-duplicate");
+  await pressPaneDuplicate(app);
   await app.waitFor("id:settings-add-profile-name");
   expect(app.value("id:settings-add-profile-name")).toBe("");
   expect(app.value(`${DIALOG}id:llm-model`)).toBe("gpt-edited");
@@ -236,7 +252,7 @@ test("A stored secret shows as configured on the duplicate and is never sent: th
       await duplicateDefault(app);
     } else {
       await duplicateFromPane(app, source);
-      await app.press("id:settings-profile-duplicate");
+      await pressPaneDuplicate(app);
       await app.waitFor("id:settings-add-profile-name");
     }
     // Configured: the stored key's row, not an empty field to type in.
@@ -263,7 +279,7 @@ test("The model picker in a duplicate asks for its source's models: the server h
       await duplicateDefault(app);
     } else {
       await duplicateFromPane(app, source);
-      await app.press("id:settings-profile-duplicate");
+      await pressPaneDuplicate(app);
       await app.waitFor("id:settings-add-profile-name");
     }
     // The name typed for the copy is not what the lookup names.
@@ -300,7 +316,7 @@ test("The model picker in a duplicate asks for its source's models: the server h
 test("A key typed in a duplicate goes with its model lookup", async () => {
   const { app, lookups } = await openModels(world({ secret_fields: { llm_profiles: { cheap: { api_key: STORED } } } }));
   await duplicateFromPane(app, "cheap");
-  await app.press("id:settings-profile-duplicate");
+  await pressPaneDuplicate(app);
   await app.waitFor("id:settings-add-profile-name");
   await app.press(`${DIALOG}label:Replace`);
   await app.type(`${DIALOG}id:llm-api_key-input`, "sk-typed-in-copy");
@@ -333,7 +349,7 @@ test("An ordinary Add Profile still looks its models up under the name typed", a
 test("A source without a stored secret gives a duplicate that shows none", async () => {
   const { app, puts } = await openModels(world({ secret_fields: { llm_profiles: { cheap: { api_key: STORED } } } }));
   await duplicateFromPane(app, "plain");
-  await app.press("id:settings-profile-duplicate");
+  await pressPaneDuplicate(app);
   await app.waitFor("id:settings-add-profile-name");
   expect(app.count(`${DIALOG}id:llm-api_key-input`)).toBe(1);
   expect(app.count(`${DIALOG}label:Replace`)).toBe(0);
@@ -356,7 +372,7 @@ test("A secret typed in the source's pane before Duplicate goes with the copy as
     await app.waitUntil(() => app.value("id:settings-profile-name") === source);
     if (source === "cheap") await app.press(`${PANE}label:Replace`);
     await app.type(`${PANE}id:llm-api_key-input`, typed);
-    await app.press("id:settings-profile-duplicate");
+    await pressPaneDuplicate(app);
     await app.waitFor("id:settings-add-profile-name");
     await app.type("id:settings-add-profile-name", name);
     const sent = puts.length;
@@ -389,10 +405,8 @@ test("A ${...} placeholder of the source goes to the duplicate as the same refer
 test("Duplicate is off while an Add Profile dialog is open, and no second draft is made", async () => {
   const { app, puts } = await openModels();
   await duplicateFromPane(app, "cheap");
-  expect(app.enabled("id:settings-profile-duplicate")).toBe(true);
-  await app.press("id:settings-profile-duplicate");
+  await pressPaneDuplicate(app);
   await app.waitFor("id:settings-add-profile-name");
-  expect(app.enabled("id:settings-profile-duplicate")).toBe(false);
   await app.type("id:settings-add-profile-name", "twin");
   // The dialog's scrim covers the page: neither the default model's menu nor Add Profile can be
   // pressed while it is open, so there is the one draft.
@@ -411,8 +425,10 @@ test("Duplicate is off when the settings are read-only", async () => {
   await app.press("id:settings-llm-menu");
   await app.waitFor("role:menuitem", { state: "gone" });
   await duplicateFromPane(app, "cheap");
-  expect(app.enabled("id:settings-profile-duplicate")).toBe(false);
-  expect(app.enabled("id:settings-profile-delete")).toBe(false);
+  await openPaneMenu(app);
+  expect(app.enabled(DUPLICATE)).toBe(false);
+  expect(app.enabled("role:menuitem[Delete profile]")).toBe(false);
+  await closePaneMenu(app);
   expect(app.count("id:settings-add-profile-name")).toBe(0);
   expect(puts).toEqual([]);
 });

@@ -8,7 +8,7 @@ import { batch, cleanup, computed, effect, signal, Text, untracked, View } from 
 import { Button, Icon, MessageDialog, Skeleton, Tabs, TextField } from "../ui";
 import { SettingSwitch, SettingsCard, SettingToggleRow } from "../settings-page/parts";
 import { t } from "./DialogShell";
-import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
+import { type PaneTarget, SettingsPane, usePaneSave, usePaneTarget } from "./PaneTarget";
 import { CARD_CORNERS } from "../corners";
 
 export interface MCPPair {
@@ -45,8 +45,9 @@ export interface MCPSettingsPanelProps {
   mobile?: boolean;
   /** The page's pane column (see PaneTarget.tsx); without it the pane opens beside the list. */
   paneTarget?: PaneTarget;
-  /** The whole new list, to save. */
-  onSave?: (servers: MCPServer[]) => void;
+  /** The whole new list, to save; resolves false when the save failed. The save bar's saves
+   *  pass `notify: false`: the bar says itself that they were saved. */
+  onSave?: (servers: MCPServer[], options?: { notify?: boolean }) => Promise<boolean> | void;
   onPaneChange?: (open: boolean) => void;
   /** Another save of the same settings is running: no edits that would save now. */
   blocked?: boolean;
@@ -216,25 +217,33 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
     return "";
   }
 
-  function saveEditor() {
+  // The page's save bar saves the open server: it goes into the list and the list is saved. Until
+  // that save goes through the draft stays unsaved, so the bar can try again.
+  async function saveEditor() {
     const next = untracked(servers).map(cloneServer);
     const error = validate(next);
     if (error) {
       dialogError.set(error);
-      return;
+      return false;
     }
     const server = cloneServer(untracked(editor));
-    batch(() => {
-      if (untracked(editingIndex) < 0) {
-        next.push(server);
-        editingIndex.set(next.length - 1);
-      } else {
-        next[untracked(editingIndex)] = server;
-      }
-      snapshot.set(JSON.stringify(cloneServer(untracked(editor))));
-    });
-    props.onSave?.(next);
+    const saved = JSON.stringify(server);
+    if (untracked(editingIndex) < 0) {
+      next.push(server);
+      editingIndex.set(next.length - 1);
+    } else {
+      next[untracked(editingIndex)] = server;
+    }
+    if ((await props.onSave?.(next, { notify: false })) === false) return false;
+    snapshot.set(saved);
+    return true;
   }
+  usePaneSave({
+    key: "mcp-server",
+    label: () => editor().name.trim() || t("settings_mcp_add_server"),
+    dirty: () => dirty() && !props.readOnly,
+    save: saveEditor,
+  });
 
   // Deleting asks first.
   const removeOpen = signal(false);
@@ -253,7 +262,6 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
     { id: "http", label: t("settings_mcp_http"), icon: "PhGlobe" as const },
   ];
   const inTarget = () => !!props.paneTarget && !props.mobile;
-  const showFoot = () => dirty() || editingIndex() < 0 || !!dialogError();
 
   function PairRows(pairProps: { field: PairField; keyPlaceholder: string; valuePlaceholder: string }) {
     return (
@@ -299,26 +307,11 @@ export function MCPSettingsPanel(props: MCPSettingsPanelProps) {
       closeLabel={t("settings_channel_close")}
       onClose={closePane}
       testID="mcp-pane"
-      primary={
-        showFoot()
-          ? { label: t("action_save"), loading: props.saving, disabled: busy() || (!dirty() && editingIndex() >= 0), onPress: saveEditor, testID: "mcp-save" }
-          : undefined
-      }
-      // Deleting starts the action row of a server that is saved, as removing does in the
-      // plugin's and the skill's pane.
-      foot={
-        showFoot() || editingIndex() >= 0 ? (
-          <>
-            <If when={editingIndex() >= 0}>
-              <Button variant="outlined-danger" label={t("action_remove")} disabled={busy()} onPress={() => removeOpen.set(true)} testID="mcp-delete" />
-            </If>
-            <If when={showFoot()}>
-              <Text class={`flex-1 text-xs text-(--text-xs) ${dialogError() ? "text-danger" : "text-muted-foreground"}`} testID="mcp-pane-foot">
-                {dialogError() || (dirty() ? t("settings_channel_unsaved_note") : "")}
-              </Text>
-            </If>
-          </>
-        ) : undefined
+      error={dialogError()}
+      menu={
+        editingIndex() >= 0
+          ? [{ id: "remove", label: t("action_remove"), danger: true, disabled: busy(), onSelect: () => removeOpen.set(true) }]
+          : []
       }
     >
       <Tabs
