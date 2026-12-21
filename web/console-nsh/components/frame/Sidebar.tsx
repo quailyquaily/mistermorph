@@ -18,13 +18,15 @@ import {
   sidebarCollapsed,
   sidebarDragWidth,
   sidebarShowsCollapsed,
+  SIDEBAR_WIDTH,
   sidebarWidth,
   startSidebarDrag,
   switchEndpoint,
   type NavItem,
 } from "../../lib/shell";
 import { createSlidingSelection } from "../motion/SlidingSelection";
-import { BandEdge } from "../motion/Sag";
+import { BandEdge, EdgeBend, ruleBend } from "../motion/Sag";
+import { RADIUS } from "../corners";
 import { Icon, Tip, TipButton, type IconName } from "../ui";
 import defaultEndpointProfileImage from "../../assets/images/app_logo_current.svg";
 import { AgentSwitcher } from "./AgentSwitcher";
@@ -88,6 +90,9 @@ export function NavLink(props: {
   );
 }
 
+/** How far before the sidebar's edge the separator's straight line ends and its bend begins. */
+const SEPARATOR_BEND = ruleBend(6).size;
+
 /** The workspace navigation, with the extension slot before Settings; the page you are on is marked by one highlight that glides between rows. */
 export function NavList(props: {
   items: NavItem[];
@@ -99,6 +104,13 @@ export function NavList(props: {
   onActiveCenter?: (y: number | null) => void;
   /** Leave the page's highlight to the caller (the sidebar draws it with its edge). */
   noHighlight?: boolean;
+  /**
+   * The separator's line bends up into the sidebar's edge (the list's right side is the
+   * sidebar's): it stops short of that side and ends in the bend, drawn there in the row itself,
+   * so the whole line scrolls, fades and moves with its row. The sidebar's edge has its own line.
+   * The phone's list has none of it.
+   */
+  edgeBend?: boolean;
 }) {
   const BeforeRuntime = uiSlots["sidebar.before_runtime"];
   const activeId = () => props.items.find((item) => !item.separator && isNavItemActive(item))?.id ?? null;
@@ -127,7 +139,28 @@ export function NavList(props: {
         {(item) => (
           <If
             when={!item().separator}
-            else={<View class={`h-px ${props.mobile ? "bg-line-soft" : "bg-mainnav-line"} ${props.collapsed ? "ml-2.5 my-3" : props.mobile ? "my-2" : "ml-3.5 my-3"}`} />}
+            else={
+              <If
+                when={props.edgeBend}
+                else={
+                  <View
+                    class={`h-px ${props.mobile ? "bg-line-soft" : "bg-mainnav-line"} ${props.collapsed ? "ml-2.5 my-3" : props.mobile ? "my-2" : "ml-3.5 my-3"}`}
+                    testID={`${props.testPrefix ?? "nav"}-separator`}
+                  />
+                }
+              >
+                {/* The row spans the list (the bend hangs on its right side, which is the
+                    sidebar's); the inset is the straight line's. */}
+                <View class="my-3 h-px" testID={`${props.testPrefix ?? "nav"}-separator`}>
+                  <View
+                    class="absolute bottom-0 top-0 bg-mainnav-line"
+                    style={{ left: props.collapsed ? 10 : 14, right: SEPARATOR_BEND }}
+                    testID={`${props.testPrefix ?? "nav"}-separator-line`}
+                  />
+                  <EdgeBend color={String(token("mainnav-line"))} testID={`${props.testPrefix ?? "nav"}-separator-bend`} />
+                </View>
+              </If>
+            }
           >
             <If when={BeforeRuntime && !props.collapsed && item().pagePath === "/settings"}>
               {BeforeRuntime?.({
@@ -235,13 +268,20 @@ export function Sidebar() {
       testID="sidebar"
     >
       {/* The sidebar's fill, its right edge and the active row's band are one drawing, so the band
-          reaches the edge and flares into it. */}
+          reaches the edge and flares into it. The edge bends into the window's top and bottom
+          around the page's outermost corners (the card radius), which the drawing reaches over:
+          the page reads as a rounded sheet beside the sidebar (docs/console/corners.md, rule 4).
+          The drawing is as wide as the sidebar gets and hangs on its right side, so a fold moves
+          it with the edge and never resizes it (BandEdge `span`, which places it). */}
       <BandEdge
         center={edgeCenter}
         band={{ size: NAV_ROW, color: String(token("mainnav-selection")) }}
         fill={String(token("mainnav"))}
         line={String(token("mainnav-line"))}
-        class="absolute inset-0"
+        overhang={RADIUS.card}
+        corner={RADIUS.card}
+        span={SIDEBAR_WIDTH}
+        testID="sidebar-edge-drawing"
       />
       <AgentSwitcher
         items={endpointItems()}
@@ -260,12 +300,19 @@ export function Sidebar() {
           listHeight.set(bounds.size.height);
         }}
       >
-        <EdgeScroll class="flex-1" onScroll={(event) => scrollY.set(event.offset.y)}>
+        <EdgeScroll
+          class="flex-1"
+          onScroll={(event) => scrollY.set(event.offset.y)}
+          // The edge's drawing follows the list (the band): told of every frame's scroll.
+          scrollEventThrottle={16}
+          testID="sidebar-list"
+        >
           <NavList
             items={navItems()}
             collapsed={collapsed()}
             onNavigate={(item) => goTo(item)}
             onActiveCenter={(y) => rowCenter.set(y)}
+            edgeBend
             noHighlight
           />
         </EdgeScroll>

@@ -122,6 +122,8 @@ export function EdgeScroll(props: {
   testID?: string;
   ref?: (ref: ScrollRef) => void;
   onScroll?: (event: { offset: { x: number; y: number }; size: { width: number; height: number }; contentSize: { width: number; height: number } }) => void;
+  /** Scroll events at most this often, in ms (50): less for what is drawn beside the content and must keep up with it. */
+  scrollEventThrottle?: number;
   children?: JSX.Element;
 }) {
   const edges = createScrollEdges({ fade: props.fade, start: props.start, end: props.end, horizontal: props.horizontal });
@@ -138,7 +140,7 @@ export function EdgeScroll(props: {
         props.onScroll?.(event);
       }}
       onLayout={edges.handlers.onLayout}
-      scrollEventThrottle={edges.handlers.scrollEventThrottle}
+      scrollEventThrottle={props.scrollEventThrottle ?? edges.handlers.scrollEventThrottle}
       style={{ ...(props.style ?? {}), ...edges.style() }}
     >
       <View class={`grow ${props.contentClass ?? ""}`} onLayout={edges.onContentLayout}>
