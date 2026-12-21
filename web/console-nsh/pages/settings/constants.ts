@@ -118,7 +118,7 @@ export const TOOL_CHANNEL_ROWS: { id: string; icon: IconName }[] = [
   { id: "skill_install_preview", icon: "PhEye" },
   { id: "skill_install", icon: "PhDownloadSimple" },
   { id: "plugin_install_preview", icon: "PhEye" },
-  { id: "plugin_install", icon: "PhCube" },
+  { id: "plugin_install", icon: "PhPuzzlePiece" },
   // The owner's own chat runs: other workspaces and topics (internal/ownertools).
   { id: "workspace_list", icon: "PhFolder" },
   { id: "workspace_use", icon: "PhFolderOpen" },

@@ -932,7 +932,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
               else={
                 <View class="min-h-45 items-center justify-center gap-2" testID="plugins-empty">
                   <View class="mb-1">
-                    <Icon name="PhCube" size={34} color="muted-foreground" />
+                    <Icon name="PhPuzzlePiece" size={34} color="muted-foreground" />
                   </View>
                   <Text class="text-base text-(--text-base) font-semibold text-subtle">{t("settings_plugins_empty")}</Text>
                   <Text class="text-center text-base text-(--text-base) text-muted-foreground">{t("settings_plugins_empty_note")}</Text>

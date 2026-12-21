@@ -1058,7 +1058,7 @@ export function createSettingsStore() {
       // In Skills and Plugins each change is its own request: no draft, no save bar.
       { id: "skills", group: "capabilities", icon: "PhMagicWand", title: t("skills_title"), meta: t("settings_section_skills_meta"), saveKind: "" },
       { id: "mcp", group: "capabilities", icon: "PhPlugsConnected", title: t("settings_mcp_title"), meta: t("settings_section_mcp_meta"), saveKind: "agent" },
-      { id: "plugins", group: "capabilities", icon: "PhCube", title: t("settings_plugins_title"), meta: t("settings_section_plugins_meta"), saveKind: "" },
+      { id: "plugins", group: "capabilities", icon: "PhPuzzlePiece", title: t("settings_plugins_title"), meta: t("settings_section_plugins_meta"), saveKind: "" },
     ];
     if (isConsole) {
       items.push({ id: "channels", group: "capabilities", icon: "PhChats", title: t("settings_console_channels_title"), saveKind: "console" });

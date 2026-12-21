@@ -84,6 +84,7 @@ import PhPlus from "../assets/icons/plus.svg";
 import PhProhibit from "../assets/icons/prohibit.svg";
 import PhPulse from "../assets/icons/pulse.svg";
 import PhPushPin from "../assets/icons/push-pin.svg";
+import PhPuzzlePiece from "../assets/icons/puzzle-piece.svg";
 import PhQuestion from "../assets/icons/question.svg";
 import PhRobot from "../assets/icons/robot.svg";
 import PhShieldCheck from "../assets/icons/shield-check.svg";
@@ -205,6 +206,8 @@ export const ICONS = {
   PhProhibit,
   PhPulse,
   PhPushPin,
+  /** Plugins (Settings, the plugins list, `plugin_install`); Phosphor 2.1.1. */
+  PhPuzzlePiece,
   PhQuestion,
   PhRobot,
   PhShieldCheck,
