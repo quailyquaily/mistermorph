@@ -153,7 +153,7 @@ func (h *Host) connectServer(ctx context.Context, cfg *ServerConfig, abort conte
 		nil,
 	)
 
-	transport, err := h.buildTransport(cfg, abort)
+	transport, err := h.buildTransport(ctx, cfg, abort)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -191,7 +191,7 @@ func (h *Host) connectServer(ctx context.Context, cfg *ServerConfig, abort conte
 	return session, adapted, nil
 }
 
-func (h *Host) buildTransport(cfg *ServerConfig, abort context.Context) (mcp.Transport, error) {
+func (h *Host) buildTransport(ctx context.Context, cfg *ServerConfig, abort context.Context) (mcp.Transport, error) {
 	typ := strings.ToLower(strings.TrimSpace(cfg.Type))
 	if typ == "" {
 		typ = "stdio"
@@ -201,7 +201,7 @@ func (h *Host) buildTransport(cfg *ServerConfig, abort context.Context) (mcp.Tra
 	case "stdio":
 		return h.buildStdioTransport(cfg, abort), nil
 	case "http":
-		return h.buildHTTPTransport(cfg, abort), nil
+		return h.buildHTTPTransport(ctx, cfg, abort), nil
 	default:
 		return nil, fmt.Errorf("unsupported type: %s", typ)
 	}
@@ -221,14 +221,14 @@ func (h *Host) buildStdioTransport(cfg *ServerConfig, abort context.Context) mcp
 	return &mcp.CommandTransport{Command: cmd}
 }
 
-func (h *Host) buildHTTPTransport(cfg *ServerConfig, abort context.Context) mcp.Transport {
+func (h *Host) buildHTTPTransport(ctx context.Context, cfg *ServerConfig, abort context.Context) mcp.Transport {
 	transport := &mcp.StreamableClientTransport{
 		Endpoint: cfg.URL,
 	}
 
 	var roundTripper http.RoundTripper
 	if len(cfg.Headers) > 0 {
-		roundTripper = &headerInjector{base: http.DefaultTransport, headers: cfg.Headers}
+		roundTripper = newHeaderInjector(http.DefaultTransport, cfg.Headers, ctx)
 	}
 	if abort != nil {
 		base := roundTripper
@@ -345,17 +345,4 @@ func RegisterHostTools(host *Host, reg *tools.Registry) error {
 		registeredNames = append(registeredNames, tool.Name())
 	}
 	return nil
-}
-
-// headerInjector is an http.RoundTripper that injects custom headers.
-type headerInjector struct {
-	base    http.RoundTripper
-	headers map[string]string
-}
-
-func (h *headerInjector) RoundTrip(req *http.Request) (*http.Response, error) {
-	for k, v := range h.headers {
-		req.Header.Set(k, v)
-	}
-	return h.base.RoundTrip(req)
 }

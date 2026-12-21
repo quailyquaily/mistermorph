@@ -657,7 +657,7 @@ mcp:
   #   enable: true
   #   type: "http"
   #   url: "https://mcp.example.com/mcp"
-  #   headers:                   # custom HTTP headers (e.g. auth); values support ${ENV_VAR}
+  #   headers:                   # custom HTTP headers (e.g. auth); values support ${ENV_VAR} and {{console_topic_id}} / {{topic_id}} / {{runtime}} / {{run_id}}
   #     Authorization: "Bearer ${MCP_REMOTE_TOKEN}"
   #   allowed_tools: ["search"]
 
