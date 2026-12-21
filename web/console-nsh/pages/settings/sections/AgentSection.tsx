@@ -245,38 +245,17 @@ export function ProfilePane(props: { s: SettingsStore }) {
       closeLabel={t("settings_channel_close")}
       onClose={() => s.closeProfilePane()}
       testID="settings-profile-pane"
-      foot={
-        <If when={s.openedProfile()}>
-          {(profile) => (
-            <>
-              <Button
-                variant="outlined"
-                icon="PhGauge"
-                label={t("setup_llm_test_button")}
-                disabled={s.testConnectionDisabledForProfile(profile())}
-                onPress={() => void s.openTestConnection(untracked(profile)._key)}
-                testID="settings-profile-test"
-              />
-              <Button
-                variant="outlined"
-                icon="PhCopy"
-                label={t("settings_agent_profile_duplicate")}
-                disabled={s.duplicateProfileDisabled()}
-                onPress={() => s.duplicateProfile(untracked(profile)._key)}
-                testID="settings-profile-duplicate"
-              />
-              <Button
-                variant="ghost-danger"
-                icon="PhTrash"
-                label={t("settings_agent_profile_delete")}
-                disabled={busy() || s.agentSettingsReadOnly()}
-                onPress={() => s.confirmRemoveLLMProfile(untracked(profile)._key)}
-                testID="settings-profile-delete"
-              />
-            </>
-          )}
-        </If>
-      }
+      menu={(() => {
+        const profile = s.openedProfile();
+        if (!profile) return [];
+        const key = profile._key;
+        return [
+          { id: "test", label: t("setup_llm_test_button"), disabled: s.testConnectionDisabledForProfile(profile), onSelect: () => void s.openTestConnection(key) },
+          { id: "duplicate", label: t("settings_agent_profile_duplicate"), disabled: s.duplicateProfileDisabled(), onSelect: () => s.duplicateProfile(key) },
+          { id: "delete-separator", separator: true },
+          { id: "delete", label: t("settings_agent_profile_delete"), danger: true, disabled: busy() || s.agentSettingsReadOnly(), onSelect: () => s.confirmRemoveLLMProfile(key) },
+        ];
+      })()}
     >
       <Each of={s.openedProfile() ? [s.openedProfile()!] : []} key={(profile) => profile._key}>
         {(profile) => (

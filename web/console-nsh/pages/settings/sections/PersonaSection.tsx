@@ -189,15 +189,15 @@ export function RoleSetPane(props: { s: SettingsStore }) {
       closeLabel={t("settings_channel_close")}
       onClose={() => s.roleSets.close()}
       testID="settings-role-set-pane"
-      foot={
-        <Button
-          variant="ghost-danger"
-          label={t("settings_role_set_delete")}
-          disabled={locked()}
-          onPress={() => s.removeRoleSet(untracked(s.roleSets.openKey))}
-          testID="settings-role-set-delete"
-        />
-      }
+      menu={[
+        {
+          id: "delete",
+          label: t("settings_role_set_delete"),
+          danger: true,
+          disabled: locked(),
+          onSelect: () => s.removeRoleSet(untracked(s.roleSets.openKey)),
+        },
+      ]}
     >
       <Each of={s.roleSets.opened() ? [s.roleSets.opened()!.key] : []} key={(key) => key}>
         {(key) => {

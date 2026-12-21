@@ -252,7 +252,7 @@ test("an agent that cannot browse folders shows the catalog's flat list", async 
   expect(app.shows("text:scripts/run.sh")).toBe(true);
 });
 
-test("SKILL.md is edited and saved from the action row with its revision; a refused save keeps the editor and says why", async () => {
+test("SKILL.md is edited and saved from the save bar with its revision; a refused save keeps the editor and says why", async () => {
   let body: any = null;
   let refuse = true;
   const { app } = await openConsole({
@@ -268,13 +268,13 @@ test("SKILL.md is edited and saved from the action row with its revision; a refu
     },
   });
   await app.waitFor("id:skill-edit");
-  // Reading a skill, the pane has no action row.
-  expect(app.shows("id:skill-edit-save")).toBe(false);
+  // Reading a skill, or editing it with nothing typed, there is nothing to save.
+  expect(app.shows("id:settings-save-bar")).toBe(false);
   await app.press("id:skill-edit");
   await app.waitFor("id:skill-editor");
-  expect(app.enabled("id:skill-edit-save")).toBe(false);
+  expect(app.shows("id:settings-save-bar")).toBe(false);
   await app.type("id:skill-editor", "More.");
-  await app.press("id:skill-edit-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor("text:SKILL.md changed on the agent");
   expect(body.id).toBe("weather");
   expect(body.revision).toBe("doc-1");
@@ -282,7 +282,7 @@ test("SKILL.md is edited and saved from the action row with its revision; a refu
   expect(body.content.replace("More.", "")).toBe(SKILL_MD);
 
   refuse = false;
-  await app.press("id:skill-edit-save");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor("id:skill-edit");
   expect(app.shows("id:skill-editor")).toBe(false);
   await app.waitUntil(() => app.texts().some((text) => text.includes("More.")));
@@ -332,7 +332,8 @@ test("a skill is removed through the pane's menu and a confirmation", async () =
   });
   await app.waitFor("text:a/b @ 0123456");
   expect(app.shows("id:skill-actions")).toBe(false);
-  await app.press("id:skill-remove");
+  await app.press("id:skills-pane-menu");
+  await app.press("role:menuitem[Remove]");
   await app.waitFor("text:Remove Weather?");
   await app.press("id:dialog-action-remove");
   await app.waitUntil(() => removed === "weather");
@@ -340,7 +341,7 @@ test("a skill is removed through the pane's menu and a confirmation", async () =
   await app.waitFor("text:No skills yet");
 });
 
-test("Add skill checks the link in its pane, then starts a review task and opens its chat", async () => {
+test("Add skill checks the link in its pane, then the save bar starts a review task and opens its chat", async () => {
   let task = "";
   const { app } = await openConsole({
     location: SECTION,
@@ -358,12 +359,12 @@ test("Add skill checks the link in its pane, then starts a review task and opens
   await app.press("id:skills-add");
   await app.waitFor("id:skills-add-link");
   await app.type("id:skills-add-link", "http://example.com/x");
-  await app.press("id:skills-add-start");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor("text:Enter an https link.");
   expect(task).toBe("");
   await app.clear("id:skills-add-link");
   await app.type("id:skills-add-link", "https://github.com/a/b/tree/main/skills/x");
-  await app.press("id:skills-add-start");
+  await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => task !== "");
   expect(task).toContain("https://github.com/a/b/tree/main/skills/x");
   await app.waitFor("id:settings-skills", { state: "gone" });
@@ -381,7 +382,7 @@ test("a failed task start keeps the pane open with the error", async () => {
   await app.waitFor("id:skills-add");
   await app.press("id:skills-add");
   await app.type("id:skills-add-link", "https://github.com/a/b");
-  await app.press("id:skills-add-start");
+  await app.press("id:settings-save-bar-save");
   await app.waitFor("text:agent busy");
   expect(app.shows("id:skills-add-link")).toBe(true);
 });

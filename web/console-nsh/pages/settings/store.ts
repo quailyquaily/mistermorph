@@ -67,6 +67,7 @@ import {
 import { modelPickerItemsFromPayload } from "../../lib/core/setup-picker.js";
 import { modelIDsFromPayload, withConfigRecords } from "../../lib/core/provider-models.js";
 import { createProviderModelFill } from "../../components/settings/providerModelFill";
+import type { PaneSave, PaneSaves } from "../../components/settings/PaneTarget";
 import { reactiveRecord } from "../../lib/stores/reactive-record.js";
 import { DEFAULT_WORKER_NAME_SET, normalizeWorkerNameSet, WORKER_NAME_SETS } from "../../lib/core/worker-identity.js";
 import { DEFAULT_AVATAR_NAME_SET } from "../../lib/core/avatar-identity.js";
@@ -1108,6 +1109,23 @@ export function createSettingsStore() {
     () => settingsEndpointRef() === LOCAL_CONSOLE_ENDPOINT_REF && isDesktop() && !onRemoteServer() && hasFeature("pickDirectory"),
   );
 
+  /* --- what panes hand the save bar (components/settings/PaneTarget.tsx usePaneSave) --- */
+  const paneSaveEntries = signal<Map<string, PaneSave>>(new Map());
+  const paneSaves: PaneSaves = {
+    register(entry) {
+      paneSaveEntries.update((map) => new Map(map).set(entry.key, entry));
+    },
+    unregister(key) {
+      paneSaveEntries.update((map) => {
+        if (!map.has(key)) return map;
+        const next = new Map(map);
+        next.delete(key);
+        return next;
+      });
+    },
+    barShown: () => saveBarVisible(),
+  };
+
   /* --- the save registry (ConfigSettingsPanel with a saveScope) --- */
   const saveRegistryEntries = signal<Map<string, SaveRegistryEntry>>(new Map());
   const saveRegistry = {
@@ -1541,6 +1559,9 @@ export function createSettingsStore() {
         // One request for all of the section's console targets.
         save: () => saveConsoleSettings(targets, { notify: false }),
       });
+    }
+    for (const entry of paneSaveEntries().values()) {
+      if (entry.dirty()) units.push({ key: `pane:${entry.key}`, label: entry.label(), save: entry.save });
     }
     for (const scope of ["console", "agent", "system"]) {
       const panels = [...saveRegistryEntries().values()].filter((entry) => entry.scope === scope && entry.dirty());
@@ -2823,10 +2844,10 @@ export function createSettingsStore() {
 
   /* --- MCP --- */
 
-  async function saveMCPServers(servers: any[]) {
-    if (untracked(agentSettingsReadOnly)) return;
+  async function saveMCPServers(servers: any[], options: { notify?: boolean } = {}) {
+    if (untracked(agentSettingsReadOnly)) return false;
     state.mcp.servers = Array.isArray(servers) ? servers : [];
-    await saveAgentSettings("mcp");
+    return saveAgentSettings("mcp", options);
   }
 
   /* --- console: load, apply, reset --- */
@@ -3329,7 +3350,7 @@ export function createSettingsStore() {
     }
   }
 
-  async function saveConsoleCollection(target: string, values: unknown, onComplete?: (error?: string) => void) {
+  async function saveConsoleCollection(target: string, values: unknown, onComplete?: (error?: string) => void, { notify = true } = {}) {
     if (untracked(consoleSaving)) return;
     const ref = currentRef();
     batch(() => {
@@ -3345,7 +3366,7 @@ export function createSettingsStore() {
       applyConsolePayload(payload, { savedScopes: [] });
       onComplete?.();
       if (target === "endpoints") await loadEndpoints().catch((error: Error) => console.warn("settings: endpoints", error?.message));
-      notice.success(settingsSavedMessage(payload));
+      if (notify) notice.success(settingsSavedMessage(payload));
     } catch (e: any) {
       if (ref !== currentRef()) return;
       if (target === "endpoints") {
@@ -3743,6 +3764,7 @@ export function createSettingsStore() {
     discardSettingsDrafts,
     // save bar
     saveRegistry,
+    paneSaves,
     sectionSaveUnits,
     sectionSaving,
     sectionSaveFailed,

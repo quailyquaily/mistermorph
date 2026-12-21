@@ -12,8 +12,9 @@
 // A panel given a target (and not `mobile`) shows its pane there; without one it shows the pane
 // beside its own list, and on phones (`mobile`) as a drawer.
 import type { JSX } from "nsh";
-import { cleanup, effect, type Signal, signal, Scroll, untracked, View } from "nsh";
-import { Button, SidePane } from "../ui";
+import { cleanup, context, effect, type Signal, signal, Scroll, Text, untracked, View } from "nsh";
+import { Button, DropdownMenu, type MenuEntry, MenuIconTrigger, SidePane } from "../ui";
+import { t } from "./DialogShell";
 import { SCROLLBAR } from "../motion";
 import { PaneHead } from "../settings-page/parts";
 import { InSidePane } from "./SettingFields";
@@ -81,22 +82,39 @@ export function usePaneTarget(
   cleanup(remove);
 }
 
-export interface PanePrimary {
-  label: string;
-  onPress: () => void;
-  loading?: boolean;
-  disabled?: boolean;
-  testID?: string;
+/** A pane's draft that the Settings page's save bar saves, as it saves a channel's or a profile's. */
+export interface PaneSave {
+  key: string;
+  /** What the bar lists while the draft is unsaved. */
+  label: () => string;
+  dirty: () => boolean;
+  /** Saves the draft; false when it could not (the pane says why). */
+  save: () => Promise<boolean>;
+}
+
+/** Provided by the Settings page: what panes hand their drafts to (the page's save bar). */
+export interface PaneSaves {
+  register(entry: PaneSave): void;
+  unregister(key: string): void;
+  /** The save bar is up: a pane leaves room at its foot, where the bar covers it on a phone. */
+  barShown(): boolean;
+}
+
+export const PaneSavesContext = context<PaneSaves | null>(null);
+
+/** Hands `entry` to the page's save bar while the calling component is mounted. */
+export function usePaneSave(entry: PaneSave) {
+  const saves = PaneSavesContext();
+  if (!saves) return;
+  saves.register(entry);
+  cleanup(() => saves.unregister(entry.key));
 }
 
 /**
- * A settings pane (the Vue AppSidePane with an AppSection inside): a head with a close button, a
- * scrolling body, and an action row at the bottom when `primary` or `foot` is given. `title` names
- * it for assistive tech; it is not drawn.
- *
- * The action row has one layout in every pane: the primary action at the bottom right, a button of
- * its label alone (so it takes a label, not a button, and cannot be given an icon); whatever else
- * is in the row (`foot`: other buttons, a note, an error) starts at the left.
+ * A settings pane (the Vue AppSidePane with an AppSection inside), framed as the channel's pane: a
+ * head with the pane's other actions in a ⋯ menu and a close button, and a scrolling body. It has
+ * no action row: what is edited in it is a draft the page's floating save bar saves (`usePaneSave`).
+ * `title` names it for assistive tech; it is not drawn.
  */
 export function SettingsPane(props: {
   open: boolean;
@@ -105,44 +123,44 @@ export function SettingsPane(props: {
   closeLabel: string;
   onClose: () => void;
   children?: JSX.Element;
-  /** The pane's primary action, at the right of the action row. */
-  primary?: PanePrimary;
-  /** The rest of the action row, from the left. */
-  foot?: JSX.Element;
-  /** Plain icon buttons before the close button. */
-  actions?: JSX.Element;
+  /** The pane's other actions, in the ⋯ menu before the close button. */
+  menu?: MenuEntry[];
+  /** A button at the head's start (Back). */
+  lead?: JSX.Element;
+  /** Why the last action failed, at the top of the body. */
+  error?: string;
+  /** Drawn over the pane (a drop mark, a dialog of its own). */
+  overlay?: JSX.Element;
+  /** Props for the pane's root (a drop target). */
+  rootProps?: Record<string, unknown>;
   testID?: string;
 }) {
+  const saves = PaneSavesContext();
+  const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   return (
     <SidePane open={props.open} onClose={props.onClose} label={props.label || props.title}>
       <InSidePane.Provider value={true}>
-      <View class="flex-1" testID={props.testID}>
+      <View class="relative flex-1" testID={props.testID} {...(props.rootProps ?? {})}>
         <PaneHead
+          lead={props.lead}
           actions={
             <>
-              {props.actions}
-              <Button variant="plain" size="xs" iconOnly icon="PhX" title={props.closeLabel} onPress={props.onClose} testID={props.testID ? `${props.testID}-close` : undefined} />
+              <If when={props.menu?.length}>
+                <DropdownMenu trigger={<MenuIconTrigger label={t("todo_action_more")} testID={id("menu")} />} items={props.menu ?? []} testID={id("menu")} />
+              </If>
+              <Button variant="plain" size="xs" iconOnly icon="PhX" title={props.closeLabel} onPress={props.onClose} testID={id("close")} />
             </>
           }
         />
-        <Scroll class="flex-1" contentClass="gap-4 px-4 pb-6 pt-4" scrollbar={SCROLLBAR}>
+        <Scroll class="flex-1" contentClass={`gap-4 px-4 pt-4 ${saves?.barShown() ? "pb-[88px]" : "pb-6"}`} scrollbar={SCROLLBAR}>
+          <If when={props.error}>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-danger" testID={id("error")}>
+              {props.error}
+            </Text>
+          </If>
           {props.children}
         </Scroll>
-        <If when={props.foot || props.primary}>
-          <View class="flex-row items-center gap-3 border-t border-line-soft px-4 pb-4 pt-3">
-            <View class="min-w-0 flex-1 flex-row flex-wrap items-center justify-start gap-3">{props.foot}</View>
-            <If when={props.primary}>
-              <Button
-                variant="primary"
-                label={props.primary?.label ?? ""}
-                loading={props.primary?.loading}
-                disabled={props.primary?.disabled}
-                onPress={() => props.primary?.onPress()}
-                testID={props.primary?.testID}
-              />
-            </If>
-          </View>
-        </If>
+        {props.overlay}
       </View>
       </InSidePane.Provider>
     </SidePane>

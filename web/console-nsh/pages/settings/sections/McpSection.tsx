@@ -20,7 +20,7 @@ export function McpSection(props: { s: SettingsStore; pane: PaneTarget }) {
         validationError={s.mcpValidationError()}
         mobile={isMobile()}
         paneTarget={props.pane}
-        onSave={(servers) => void s.saveMCPServers(servers)}
+        onSave={(servers, options) => s.saveMCPServers(servers, options)}
       />
     </View>
   );

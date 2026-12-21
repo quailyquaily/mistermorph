@@ -25,7 +25,7 @@ import { SettingSwitch, SettingsCard, SettingToggleRow } from "../settings-page/
 import { AppMarkdownEditor } from "../shared/MarkdownEditor";
 import { Button, Icon, MessageDialog, Skeleton, TextField } from "../ui";
 import { t } from "./DialogShell";
-import { type PaneTarget, SettingsPane, usePaneTarget } from "./PaneTarget";
+import { type PaneTarget, SettingsPane, usePaneSave, usePaneTarget } from "./PaneTarget";
 
 // Search appears once the list is long enough to need it.
 const SEARCH_THRESHOLD = 8;
@@ -360,13 +360,13 @@ export function SkillsPanel(props: SkillsPanelProps) {
 
   // Adding is a task in a new topic: the agent previews the skill, explains it there, and
   // skill_install waits for the user's approval in that conversation.
-  async function add() {
+  async function add(): Promise<boolean> {
     if (!normalizeInstallLink(untracked(link))) {
       paneError.set(t("skills_install_link_invalid"));
-      return;
+      return false;
     }
     const task = skillInstallTask(t, { link: untracked(link) });
-    if (!task || untracked(busy)) return;
+    if (!task || untracked(busy)) return false;
     const ref = props.endpointRef;
     batch(() => {
       working.set("add");
@@ -374,9 +374,12 @@ export function SkillsPanel(props: SkillsPanelProps) {
     });
     try {
       const submitted = await runtimeApiFetchForEndpoint(ref, "/tasks", { method: "POST", body: { task } });
+      link.set("");
       await navigate(chatPath(String(submitted?.topic_id || "").trim()));
+      return true;
     } catch (e: any) {
       paneError.set(e?.message || t("skills_install_failed"));
+      return false;
     } finally {
       working.set("");
     }
@@ -422,9 +425,9 @@ export function SkillsPanel(props: SkillsPanelProps) {
       paneError.set("");
     });
   }
-  async function saveEdit() {
+  async function saveEdit(): Promise<boolean> {
     const skill = untracked(opened);
-    if (!skill || !untracked(editing) || untracked(busy)) return;
+    if (!skill || !untracked(editing) || untracked(busy)) return false;
     batch(() => {
       working.set("edit");
       paneError.set("");
@@ -440,12 +443,19 @@ export function SkillsPanel(props: SkillsPanelProps) {
       });
       // The name, description and file size may have changed.
       await load();
+      return true;
     } catch (e: any) {
       paneError.set(e?.status === 404 ? t("skills_edit_unsupported") : e?.message || t("msg_save_failed"));
+      return false;
     } finally {
       working.set("");
     }
   }
+
+  // The page's save bar saves an edit of SKILL.md, and starts adding a skill from the link typed in
+  // the add pane (a review in a new chat, which the user approves there).
+  usePaneSave({ key: "skill-edit", label: () => `${opened()?.name || ""} SKILL.md`.trim(), dirty: draftChanged, save: saveEdit });
+  usePaneSave({ key: "skill-add", label: () => t("skills_add_title"), dirty: () => paneFor() === ADD && link().trim() !== "", save: add });
 
   // A skill that is open and not being edited can be removed (an edit's row is Cancel and Save).
   const removable = () => paneFor() !== ADD && Boolean(opened()) && !editing();
@@ -472,6 +482,9 @@ export function SkillsPanel(props: SkillsPanelProps) {
             onPress={startEdit}
             testID="skill-edit"
           />
+        </If>
+        <If when={detail() && editing()}>
+          <Button variant="plain" size="xs" label={t("action_cancel")} disabled={working() === "edit"} onPress={cancelEdit} testID="skill-edit-cancel" />
         </If>
       </View>
       <If when={detail()?.truncated}>
@@ -541,37 +554,11 @@ export function SkillsPanel(props: SkillsPanelProps) {
       closeLabel={t("settings_channel_close")}
       onClose={() => open(untracked(paneFor))}
       testID="skills-pane"
-      // The action row: starting the review, in the pane that adds one; saving, over an edit;
-      // removing the skill otherwise, at the row's start as in the plugin's and the MCP server's pane.
-      primary={
-        paneFor() === ADD
-          ? { label: t("skills_add_start"), loading: working() === "add", disabled: busy(), onPress: () => void add(), testID: "skills-add-start" }
-          : editing()
-            ? { label: t("action_save"), loading: working() === "edit", disabled: busy() || !draftChanged(), onPress: () => void saveEdit(), testID: "skill-edit-save" }
-            : undefined
-      }
-      foot={
-        paneError() || editing() || removable() ? (
-          <>
-            <If when={removable()}>
-              <Button
-                variant="outlined-danger"
-                label={t("action_remove")}
-                disabled={busy() || catalog().readOnly}
-                onPress={() => removeOpen.set(true)}
-                testID="skill-remove"
-              />
-            </If>
-            <If when={editing()}>
-              <Button variant="outlined" label={t("action_cancel")} disabled={working() === "edit"} onPress={cancelEdit} testID="skill-edit-cancel" />
-            </If>
-            <If when={paneError()}>
-              <Text class="flex-1 text-xs text-(--text-xs) text-danger" testID="skills-pane-error">
-                {paneError()}
-              </Text>
-            </If>
-          </>
-        ) : undefined
+      error={paneError()}
+      menu={
+        removable()
+          ? [{ id: "remove", label: t("action_remove"), danger: true, disabled: busy() || catalog().readOnly, onSelect: () => removeOpen.set(true) }]
+          : []
       }
     >
       <If

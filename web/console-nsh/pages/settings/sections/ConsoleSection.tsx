@@ -42,7 +42,7 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
         mobile={isMobile()}
         paneTarget={props.pane}
         onAddOpened={consumeAddRequest}
-        onSave={(values, onComplete) => void s.saveConsoleCollection("endpoints", values, onComplete)}
+        onSave={(values, onComplete, options) => void s.saveConsoleCollection("endpoints", values, onComplete, options)}
       />
       {configPanel(REMOTE_CONTROL_CONFIG_GROUPS as ConfigGroup[])}
       {configPanel(

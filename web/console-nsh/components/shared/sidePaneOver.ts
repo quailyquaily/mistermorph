@@ -10,3 +10,6 @@ import { signal } from "nsh";
 
 /** Draws what goes above the open pane; null when nothing does. One page at a time sets it. */
 export const sidePaneOver = signal<(() => JSX.Element) | null>(null);
+
+/** How many side panes are open: a page's bar goes above them (`sidePaneOver`) while any is. */
+export const openSidePanes = signal(0);
