@@ -1,0 +1,138 @@
+{
+  "name": "channel-x",
+  "description": "X (Twitter) API v2 Direct Messages and Mentions channel plugin running in embedded JavaScript.",
+  "version": "0.1.0",
+  "channel": {
+    "id": "x_js",
+    "title": "X (JS Plugin)",
+    "entry": "channel.js",
+    "contact_prefixes": ["x_js:", "x_js_user:"],
+    "max_text_length": 10000,
+    "max_file_bytes": 10485760,
+    "capabilities": ["dm", "mentions", "posts"]
+  },
+  "config": [
+    {
+      "key": "client_id",
+      "label": "OAuth 2.0 Client ID",
+      "type": "string",
+      "required": true,
+      "env": "X_JS_CLIENT_ID",
+      "help": "X OAuth 2.0 App Client ID."
+    },
+    {
+      "key": "client_secret",
+      "label": "OAuth 2.0 Client Secret",
+      "type": "secret",
+      "env": "X_JS_CLIENT_SECRET",
+      "help": "Optional X OAuth 2.0 Client Secret for confidential clients."
+    },
+    {
+      "key": "refresh_token",
+      "label": "OAuth 2.0 Refresh Token",
+      "type": "secret",
+      "required": true,
+      "env": "X_JS_REFRESH_TOKEN",
+      "help": "Initial OAuth 2.0 refresh token; rotated tokens are persisted automatically in plugin storage."
+    },
+    {
+      "key": "base_url",
+      "label": "API Base URL",
+      "type": "string",
+      "default": "https://api.x.com",
+      "help": "X API v2 base URL."
+    },
+    {
+      "key": "owner_user_ids",
+      "label": "Owner X User IDs",
+      "type": "string",
+      "env": "X_JS_OWNER_USER_IDS",
+      "help": "Optional comma-separated X user IDs treated as the agent owner in DMs (authorized to publish public posts)."
+    },
+    {
+      "key": "posts_enabled",
+      "label": "Enable Proactive Public Posts",
+      "type": "boolean",
+      "default": true,
+      "help": "Allow owner conversations and scheduled cron/heartbeat jobs to publish public posts and threads."
+    },
+    {
+      "key": "max_thread_posts",
+      "label": "Max Proactive Thread Posts",
+      "type": "number",
+      "default": 6
+    },
+    {
+      "key": "allow_links_in_proactive_posts",
+      "label": "Allow URLs in Proactive Posts",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "dm_enabled",
+      "label": "Enable Direct Messages",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "dm_poll_interval_sec",
+      "label": "DM Poll Interval (seconds)",
+      "type": "number",
+      "default": 60
+    },
+    {
+      "key": "dm_allowed_user_ids",
+      "label": "Allowed DM User IDs",
+      "type": "string",
+      "help": "Optional comma-separated X user IDs allowed to DM this agent."
+    },
+    {
+      "key": "mentions_enabled",
+      "label": "Enable Public Mentions",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "key": "mentions_poll_interval_sec",
+      "label": "Mentions Poll Interval (seconds)",
+      "type": "number",
+      "default": 120
+    },
+    {
+      "key": "mentions_allowed_user_ids",
+      "label": "Allowed Mention User IDs",
+      "type": "string",
+      "help": "Optional comma-separated X user IDs allowed to trigger public replies."
+    },
+    {
+      "key": "mentions_blocked_user_ids",
+      "label": "Blocked Mention User IDs",
+      "type": "string",
+      "help": "Optional comma-separated X user IDs ignored for public replies."
+    },
+    {
+      "key": "thread_context_depth",
+      "label": "Thread Context Depth",
+      "type": "number",
+      "default": 3
+    },
+    {
+      "key": "max_reply_posts",
+      "label": "Max Reply Chain Posts",
+      "type": "number",
+      "default": 3
+    },
+    {
+      "key": "max_posts_per_day",
+      "label": "Max Public Posts Per Day",
+      "type": "number",
+      "default": 50
+    },
+    {
+      "key": "allow_links_in_posts",
+      "label": "Allow URLs in Public Replies",
+      "type": "boolean",
+      "default": false
+    }
+  ]
+}

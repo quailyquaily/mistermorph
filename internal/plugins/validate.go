@@ -52,6 +52,9 @@ func Validate(root string) Report {
 	if p.JobsProblem != "" {
 		problem("jobs: %s", p.JobsProblem)
 	}
+	if p.ChannelProblem != "" {
+		problem("channel: %s", p.ChannelProblem)
+	}
 	for _, text := range p.AgentProblems {
 		problem("agents: %s", text)
 	}
@@ -105,7 +108,7 @@ func Validate(root string) Report {
 	for _, skipped := range p.Skipped {
 		note("not used here: %s", skipped)
 	}
-	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && p.Canvas == nil && len(p.Jobs) == 0 {
+	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && p.Canvas == nil && len(p.Jobs) == 0 && p.Channel == nil {
 		note("the plugin brings nothing this runtime reads")
 	}
 	return report

@@ -23,6 +23,7 @@ import (
 	cronstore "github.com/quailyquaily/mistermorph/internal/cron"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/jobrefs"
+	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llminspect"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
@@ -37,6 +38,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
+	"github.com/quailyquaily/mistermorph/tools/builtin"
 )
 
 type RunOptions struct {
@@ -695,6 +697,11 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 		runCtx, cancel = context.WithTimeout(ctx, opts.TaskTimeout)
 	}
 	defer cancel()
+	if opts.Behavior == awarenessutil.BehaviorHeartbeat ||
+		opts.Behavior == awarenessutil.BehaviorPoke ||
+		(opts.Behavior == awarenessutil.BehaviorCron && strings.TrimSpace(opts.JobCause.Kind) != cronstore.CauseMessage) {
+		runCtx = livesend.WithPostAuthorized(runCtx)
+	}
 
 	var toolTriggers map[string]bool
 	if d.ToolTriggers != nil {
@@ -741,6 +748,9 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	// A heartbeat or scheduled run has nobody to approve a config change, whatever registry it
 	// fell back to.
 	reg.Remove(toolsutil.BuiltinConfigSet)
+	if livesend.CanPublishPost(runCtx) && len(livesend.PostingChannels()) > 0 {
+		_ = reg.Replace(builtin.NewChannelPostTool())
+	}
 	if len(opts.BashEnv) > 0 {
 		injected, err := cronstore.ResolveBashEnvRefsWithOptions(opts.BashEnv, cronstore.BashEnvResolveOptions{
 			Warnf: func(format string, args ...any) {

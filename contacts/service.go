@@ -680,6 +680,9 @@ func contactNotFoundError(contactID string) error {
 		case "tg", "slack", "line", "line_user", "lark", "lark_user", "mixin", "discord", "discord_user", "wechat", "wechat_user", "whatsapp", "whatsapp_user", "bluesky", "bluesky_user", "x", "x_user":
 			return fmt.Errorf("contact not found: %s", contactID)
 		default:
+			if _, ok := LookupPluginChannelByProtocol(protocol); ok {
+				return fmt.Errorf("contact not found: %s", contactID)
+			}
 			return fmt.Errorf("hint: protocol '%q' is not mapped. Try to find other ways to send to '%s' in protocol/tool '%s'.", protocol, id, protocol)
 		}
 	}
@@ -756,6 +759,11 @@ func syntheticChatContact(contactID string) (Contact, bool, error) {
 	} else if ok {
 		return Contact{ContactID: value, Synthetic: true, Kind: KindHuman, Channel: ChannelDiscord, DiscordChannelIDs: []string{chatID}}, true, nil
 	}
+	if protocol, id, ok := refid.Parse(value); ok && strings.TrimSpace(id) != "" {
+		if ch, registered := LookupPluginChannelByProtocol(protocol); registered {
+			return Contact{ContactID: protocol + ":" + strings.TrimSpace(id), Synthetic: true, Kind: KindHuman, Channel: ch}, true, nil
+		}
+	}
 	return Contact{}, false, nil
 }
 
@@ -807,6 +815,10 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 			available = refid.NormalizeXUserID(contact.XUserID) != ""
 		case ChannelAgentLink:
 			_, available = AgentLinkInstanceID(contact.ContactID)
+		default:
+			if IsPluginChannel(channel) {
+				available = HasPluginChannelTarget(channel, contact)
+			}
 		}
 		if !available {
 			return "", fmt.Errorf("explicit %s target is unavailable for contact_id=%s", channel, decision.ContactID)
@@ -854,6 +866,10 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 		if refid.NormalizeXUserID(contact.XUserID) != "" {
 			return ChannelX, nil
 		}
+	default:
+		if ch := normalizeContactChannel(contact.Channel); ch != "" && IsPluginChannel(ch) && HasPluginChannelTarget(ch, contact) {
+			return ch, nil
+		}
 	}
 	if hasSlackTarget(contact) {
 		return ChannelSlack, nil
@@ -888,6 +904,9 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 	if _, ok := AgentLinkInstanceID(contact.ContactID); ok {
 		return ChannelAgentLink, nil
 	}
+	if ch := contactReferenceChannel(contact.ContactID); ch != "" && IsPluginChannel(ch) {
+		return ch, nil
+	}
 	return "", fmt.Errorf("unable to resolve delivery channel for contact_id=%s", contact.ContactID)
 }
 
@@ -920,6 +939,9 @@ func contactReferenceChannel(contactID string) string {
 	case agentLinkProtocol:
 		return ChannelAgentLink
 	default:
+		if ch, ok := LookupPluginChannelByProtocol(protocol); ok {
+			return ch
+		}
 		return ""
 	}
 }
@@ -1275,6 +1297,13 @@ func resolveChannelFromChatIDHint(chatID string) (string, bool, error) {
 			_, _, err := refid.ParseTelegramChatIDHint(value)
 			return ChannelTelegram, true, err
 		default:
+			if ch, registered := LookupPluginChannelByProtocol(protocol); registered {
+				_, id, _ := refid.Parse(value)
+				if strings.TrimSpace(id) == "" {
+					return "", true, fmt.Errorf("invalid chat_id: %s", value)
+				}
+				return ch, true, nil
+			}
 			return "", true, fmt.Errorf("invalid chat_id: %s", value)
 		}
 	}

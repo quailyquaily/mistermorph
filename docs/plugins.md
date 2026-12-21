@@ -269,6 +269,7 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
 - `agents` is a path or a list of paths to agent files or folders of them, read besides `agents/`:
   see [Roles from agent files](#roles-from-agent-files). Claude Code's manifest may name them too.
 - `jobs` lists scheduled jobs the plugin offers: see [Jobs a plugin offers](#jobs-a-plugin-offers).
+- `channel` declares an embedded JavaScript messaging channel adapter: see [JavaScript channel plugins](#javascript-channel-plugins).
 - Such a plugin is expected to bring its own tool names; the note that maps Claude Code's tool
   names is added to the prompt only for plugins without this manifest.
 
@@ -414,6 +415,63 @@ mistermorph plugins jobs add legion-13 sweep --chat-id tg:-100123 --cron "0 * * 
   leaves the job.
 - At most 20 offers. A `jobs` list that does not read is skipped whole, the rest of the plugin
   loads, and `plugins validate` says what is wrong.
+
+### JavaScript channel plugins
+
+A native manifest can declare a `channel` block backed by an ES module running inside the embedded
+`moejs` (QuickJS) runtime—no external Node.js process is needed:
+
+```json
+{
+  "channel": {
+    "id": "discord_js",
+    "title": "Discord (JS Plugin)",
+    "entry": "channel.js",
+    "contact_prefixes": ["discord_js:", "discord_js_user:"],
+    "max_text_length": 2000,
+    "max_file_bytes": 10485760,
+    "stream_min_interval_ms": 500,
+    "group_trigger_default": "strict",
+    "capabilities": ["dm", "group", "files", "typing", "edit", "delete", "stream", "reactions", "approvals"]
+  }
+}
+```
+
+- **`id` and `contact_prefixes`**: lower-case identifier and `<protocol>:` contact/chat prefixes
+  (cannot collide with built-in channel IDs or contact protocols). Registered automatically with
+  `contacts` and `livesend` while the channel is running so `contacts_send`, cron jobs, and
+  heartbeats route through it.
+- **`capabilities`**: subset of `dm`, `group`, `files`, `typing`, `edit`, `delete`, `stream`,
+  `reactions`, `approvals`, `mentions`, and `posts`. Declaring `stream` + `edit` enables kernel-side live
+  streaming synthesis (`FinalOutputStreamer` drives `sendText`, throttled `editText`, and
+  `deleteMessage` retraction on tool calls without shipping token deltas across JS). Declaring
+  `posts` + exporting `createPost(host, req)` exposes the `channel_post` tool and `<prefix>:timeline`
+  virtual delivery target exclusively to owner conversations and scheduled cron/heartbeat runs.
+- **`host` API passed to every hook `(host, req)`**:
+  - `host.config` (resolved plugin config, including decrypted `secret` fields and `env` fallbacks),
+    `host.channel`, `host.sleep(ms)`, `setTimeout` / `setInterval`, and secret-redacted `console.*`.
+  - `host.fetch(url, init)` (`{ ok, status, headers, text, json() }`),
+    `host.downloadToCache(url, init)` (streams media directly to `file_cache_dir`),
+    `host.uploadMultipart(url, init)` (streams local cached files directly as multipart uploads),
+    and `host.openWebSocket(url, init)` (`send`, `close`, and `for await (const frame of ws)`).
+  - `host.storage` (`get`, `set`, `delete`, `all` persisted atomically in `<MORPH_PLUGIN_DATA>/channel_state.json`)
+    and `host.crypto` (`sha256Base64URL`, `randomHex`).
+  - `host.setStatus({ state, account, detail, extra })`, `host.deliver(inboundEvent)`, and
+    `host.deliverApproval({ approvalId, userId, chatId, approved })`.
+- **Exported module hooks**: `run(host)` (required; may return `{ retryAfterMs }` for custom backoff),
+  `sendText(host, req)` (required unless `mentions`-only with `replyMention`), and optional
+  `editText`, `deleteMessage`, `sendFile`, `sendTyping`, `addReaction`, `fetchMedia`,
+  `replyMention`, `sendProactive`, `notifyTargets`, `sendApproval`, and `updateApproval`.
+- **Running a channel plugin**:
+  ```bash
+  mistermorph plugins validate ./plugins/channel-discord
+  mistermorph plugins channel ./plugins/channel-discord --set bot_token="..."
+  # Or after installing and configuring:
+  mistermorph plugins install ./plugins/channel-x --yes
+  mistermorph plugins channel channel-x
+  ```
+  Reference implementations live in `plugins/channel-discord` (`discord_js`) and
+  `plugins/channel-x` (`x_js`).
 
 ### Checking a plugin
 

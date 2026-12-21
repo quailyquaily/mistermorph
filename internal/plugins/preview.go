@@ -63,8 +63,10 @@ type Preview struct {
 	AgentProblems []string `json:"agent_problems,omitempty"`
 	AgentNotes    []string `json:"agent_notes,omitempty"`
 	// Jobs are the scheduled jobs the plugin offers. Installing adds none of them.
-	Jobs        []JobOffer `json:"jobs,omitempty"`
-	JobsProblem string     `json:"jobs_problem,omitempty"`
+	Jobs           []JobOffer   `json:"jobs,omitempty"`
+	JobsProblem    string       `json:"jobs_problem,omitempty"`
+	Channel        *ChannelSpec `json:"channel,omitempty"`
+	ChannelProblem string       `json:"channel_problem,omitempty"`
 	// Installed is set when a plugin of this name is installed already: installing requires Replace.
 	Installed bool `json:"installed,omitempty"`
 	// Builtin is set when the installed plugin of this name comes inside the program and cannot be replaced.
@@ -325,22 +327,24 @@ func (s *Store) finishPreview(records []Record, now time.Time, id, staging, chec
 // PreviewOf is what a loaded plugin brings, as a preview shows it: no source, no preview ID.
 func PreviewOf(p *Plugin) Preview {
 	preview := Preview{
-		Name:          p.Name,
-		Version:       p.Version,
-		Description:   p.Description,
-		Skills:        []SkillView{},
-		Capabilities:  append([]string(nil), p.Capabilities...),
-		Hooks:         []HookView{},
-		Env:           p.Env,
-		Canvas:        p.Canvas,
-		Config:        p.Config,
-		ConfigProblem: p.ConfigProblem,
-		Skipped:       p.Skipped,
-		Agents:        p.Agents,
-		AgentProblems: p.AgentProblems,
-		AgentNotes:    p.AgentNotes,
-		Jobs:          p.Jobs,
-		JobsProblem:   p.JobsProblem,
+		Name:           p.Name,
+		Version:        p.Version,
+		Description:    p.Description,
+		Skills:         []SkillView{},
+		Capabilities:   append([]string(nil), p.Capabilities...),
+		Hooks:          []HookView{},
+		Env:            p.Env,
+		Canvas:         p.Canvas,
+		Config:         p.Config,
+		ConfigProblem:  p.ConfigProblem,
+		Skipped:        p.Skipped,
+		Agents:         p.Agents,
+		AgentProblems:  p.AgentProblems,
+		AgentNotes:     p.AgentNotes,
+		Jobs:           p.Jobs,
+		JobsProblem:    p.JobsProblem,
+		Channel:        p.Channel,
+		ChannelProblem: p.ChannelProblem,
 	}
 	if len(p.Agents) > 0 {
 		preview.RoleSet = RoleSetID(p.Name)

@@ -52,8 +52,9 @@ func SenderContactIDs(sender InboundSender) []string {
 		return prefixedID("bluesky_user:", refid.NormalizeBlueskyID(userID))
 	case ChannelX:
 		return prefixedID("x_user:", refid.NormalizeXUserID(userID))
+	default:
+		return PluginChannelSenderContactIDs(sender.Channel, userID)
 	}
-	return nil
 }
 
 // LookupSender finds the stored contact of a sender. A Telegram contact that records a user ID
