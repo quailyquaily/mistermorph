@@ -57,9 +57,10 @@ a provider's logo.
    the exception: the sidebar's edge bends into the top and the bottom of the frame around the
    page's top-left and bottom-left corners, at the card radius (12pt), and the sidebar's fill
    fills what is left outside each bend. The sidebar's selected row already flares into that edge
-   in an arc, and the line above Usage bends up into it in the same 6pt arc, so an edge that met
-   the frame at right angles was the one square join on a line of arcs; bent, the page reads as a
-   rounded sheet lying beside the sidebar. The sidebar itself stays a square column against the
+   in an arc, so an edge that met the frame at right angles was a square join on a line of arcs;
+   bent, the page reads as a rounded sheet lying beside the sidebar. The line above Usage stays
+   straight and stops at the edge's line. While the agent switcher is hovered or open, its tint
+   carries on over the fill outside the top bend (`BandEdge` `cap`). The sidebar itself stays a square column against the
    window, and so does every other docked panel. The bends are drawn by the sidebar's own canvas
    (`BandEdge`, `components/motion/Sag.tsx`), which reaches 12pt over the page and takes no
    presses: the page's frame and content do not move (`tests/sidebar-edge-arcs.test.tsx`). They

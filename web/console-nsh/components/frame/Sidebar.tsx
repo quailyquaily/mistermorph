@@ -25,7 +25,7 @@ import {
   type NavItem,
 } from "../../lib/shell";
 import { createSlidingSelection } from "../motion/SlidingSelection";
-import { BandEdge, EdgeBend, ruleBend } from "../motion/Sag";
+import { BandEdge } from "../motion/Sag";
 import { RADIUS } from "../corners";
 import { Icon, Tip, TipButton, type IconName } from "../ui";
 import defaultEndpointProfileImage from "../../assets/images/app_logo_current.svg";
@@ -75,10 +75,17 @@ export function NavLink(props: {
       style={{ transitionProperty: "colors", transitionDuration: 160, transitionTimingFunction: "ease" }}
       hoverStyle={{ transitionDelay: 60 }}
     >
-      <Icon name={props.item.icon as IconName} size={props.mobile ? 16 : 14} color={props.mobile ? (active() ? "foreground" : "muted-foreground") : active() ? "mainnav-icon" : "mainnav-muted"} />
+      {/* The page's icon is filled, in its title's ink (as the phone bar's current slot is). */}
+      <Icon
+        name={props.item.icon as IconName}
+        size={props.mobile ? 16 : 14}
+        filled={active()}
+        color={props.mobile ? (active() ? "foreground" : "muted-foreground") : active() ? "mainnav-foreground" : "mainnav-muted"}
+      />
       <If when={!props.collapsed}>
         <Text
-          class={`flex-1 text-sm text-(--text-sm) font-medium leading-(--leading-16-8) ${
+          // Regular weight in the sidebar, the page's row too (its filled icon and band mark it).
+          class={`flex-1 text-sm text-(--text-sm) ${props.mobile ? "font-medium" : "font-normal"} leading-(--leading-16-8) ${
             props.mobile ? (active() ? "text-foreground" : "text-subtle") : active() ? "text-mainnav-foreground" : "text-mainnav-subtle"
           }`}
           style={{ numberOfLines: 1 }}
@@ -89,9 +96,6 @@ export function NavLink(props: {
     </TipButton>
   );
 }
-
-/** How far before the sidebar's edge the separator's straight line ends and its bend begins. */
-const SEPARATOR_BEND = ruleBend(6).size;
 
 /** The workspace navigation, with the extension slot before Settings; the page you are on is marked by one highlight that glides between rows. */
 export function NavList(props: {
@@ -104,13 +108,6 @@ export function NavList(props: {
   onActiveCenter?: (y: number | null) => void;
   /** Leave the page's highlight to the caller (the sidebar draws it with its edge). */
   noHighlight?: boolean;
-  /**
-   * The separator's line bends up into the sidebar's edge (the list's right side is the
-   * sidebar's): it stops short of that side and ends in the bend, drawn there in the row itself,
-   * so the whole line scrolls, fades and moves with its row. The sidebar's edge has its own line.
-   * The phone's list has none of it.
-   */
-  edgeBend?: boolean;
 }) {
   const BeforeRuntime = uiSlots["sidebar.before_runtime"];
   const activeId = () => props.items.find((item) => !item.separator && isNavItemActive(item))?.id ?? null;
@@ -140,26 +137,12 @@ export function NavList(props: {
           <If
             when={!item().separator}
             else={
-              <If
-                when={props.edgeBend}
-                else={
-                  <View
-                    class={`h-px ${props.mobile ? "bg-line-soft" : "bg-mainnav-line"} ${props.collapsed ? "ml-2.5 my-3" : props.mobile ? "my-2" : "ml-3.5 my-3"}`}
-                    testID={`${props.testPrefix ?? "nav"}-separator`}
-                  />
-                }
-              >
-                {/* The row spans the list (the bend hangs on its right side, which is the
-                    sidebar's); the inset is the straight line's. */}
-                <View class="my-3 h-px" testID={`${props.testPrefix ?? "nav"}-separator`}>
-                  <View
-                    class="absolute bottom-0 top-0 bg-mainnav-line"
-                    style={{ left: props.collapsed ? 10 : 14, right: SEPARATOR_BEND }}
-                    testID={`${props.testPrefix ?? "nav"}-separator-line`}
-                  />
-                  <EdgeBend color={String(token("mainnav-line"))} testID={`${props.testPrefix ?? "nav"}-separator-bend`} />
-                </View>
-              </If>
+              // A straight line. In the sidebar it stops at the edge's line (the list's right side is
+              // the sidebar's), so where they meet the translucent line is painted once.
+              <View
+                class={`h-px ${props.mobile ? "bg-line-soft my-2" : `bg-mainnav-line my-3 mr-px ${props.collapsed ? "ml-2.5" : "ml-3.5"}`}`}
+                testID={`${props.testPrefix ?? "nav"}-separator`}
+              />
             }
           >
             <If when={BeforeRuntime && !props.collapsed && item().pagePath === "/settings"}>
@@ -242,6 +225,8 @@ function SidebarEdge() {
 
 /** A navigation row's height in the sidebar (NavLink's `min-h-[42px]`). */
 const NAV_ROW = 42;
+/** The agent switcher's trigger's height (AgentSwitcher's `h-14`), the top of the sidebar its tint covers. */
+const SWITCHER_TRIGGER = 56;
 
 export function Sidebar() {
   const { personaProfileImageURL, personaName } = usePersonaSummary();
@@ -254,6 +239,8 @@ export function Sidebar() {
   const listTop = signal(0);
   const listHeight = signal(0);
   const scrollY = signal(0);
+  // The switcher's hover and open tint, which the edge's drawing carries on outside its top bend.
+  const switcherLit = signal(false);
   const edgeCenter = () => {
     const row = rowCenter();
     if (row === null) return null;
@@ -281,6 +268,7 @@ export function Sidebar() {
         overhang={RADIUS.card}
         corner={RADIUS.card}
         span={SIDEBAR_WIDTH}
+        cap={{ size: SWITCHER_TRIGGER, color: String(token("mainnav-hover")), lit: switcherLit }}
         testID="sidebar-edge-drawing"
       />
       <AgentSwitcher
@@ -292,6 +280,7 @@ export function Sidebar() {
         compact={collapsed()}
         onChange={(item) => switchEndpoint(item.value)}
         onOverview={goOverview}
+        onLit={(lit) => switcherLit.set(lit)}
       />
       <View
         class="flex-1"
@@ -312,7 +301,6 @@ export function Sidebar() {
             collapsed={collapsed()}
             onNavigate={(item) => goTo(item)}
             onActiveCenter={(y) => rowCenter.set(y)}
-            edgeBend
             noHighlight
           />
         </EdgeScroll>

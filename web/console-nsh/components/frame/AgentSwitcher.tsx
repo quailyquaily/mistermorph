@@ -12,7 +12,7 @@
 // left every item in it unclickable there; Overview, outside the scroll view, worked. Chrome and the
 // headless tests never showed it.
 import type { ImageAsset, JSX } from "nsh";
-import { computed, signal, View } from "nsh";
+import { computed, effect, signal, View } from "nsh";
 import { translate } from "../../lib/core/context.js";
 import type { EndpointItem } from "../../lib/shell";
 import { FadeText } from "../motion/FadeText";
@@ -245,12 +245,16 @@ export interface AgentSwitcherProps {
   compact?: boolean;
   onChange?: (item: AgentOption) => void;
   onOverview?: () => void;
+  /** Told whether the trigger is tinted (hovered, or its list open): the sidebar's edge carries the tint on past its top bend. */
+  onLit?: (lit: boolean) => void;
   class?: string;
 }
 
 export function AgentSwitcher(props: AgentSwitcherProps) {
   const open = signal(false);
   trackPopup(open);
+  const hovered = signal(false);
+  effect(() => props.onLit?.(hovered() || open()));
 
   const selectedValue = () => normalizeText(props.selectedItem?.value);
   const triggerName = () =>
@@ -267,6 +271,8 @@ export function AgentSwitcher(props: AgentSwitcherProps) {
   // The trigger itself is a plain view: the popover opens on a press of the view around it.
   const trigger = (): JSX.Element => (
     <View
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
       // Folded, the profile image stands alone in the middle, open or not: nothing joins it while its
       // list is open (a name there has no room, and only pushed the profile image aside).
       class={`h-14 flex-row items-center gap-2 ${props.compact ? "justify-center px-0" : "px-[13px]"} ${
@@ -278,7 +284,7 @@ export function AgentSwitcher(props: AgentSwitcherProps) {
     >
       <AgentProfileImage image={triggerProfileImage()} size={24} />
       <If when={!props.compact}>
-        <FadeText text={triggerName()} class="flex-1 text-xs text-(--text-xs) font-semibold leading-(--leading-14-4) text-mainnav-foreground" />
+        <FadeText text={triggerName()} class="flex-1 text-xs text-(--text-xs) font-normal leading-(--leading-14-4) text-mainnav-foreground" />
       </If>
       {/* The caret is the unfolded switcher's: folded, the profile image stands alone, open or not, whether
           or not an agent is selected. */}

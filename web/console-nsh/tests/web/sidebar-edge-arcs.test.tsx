@@ -39,7 +39,7 @@ test("a press in the page's top-left and bottom-left corners reaches the page, a
 });
 
 // What is drawn beside the sidebar's right side in a screenshot: the edge's line and its bends
-// around the page's corners at the window's top and bottom, and the bend of the line above Usage,
+// around the page's corners at the window's top and bottom, and where the line above Usage meets it,
 // each as a patch from 3pt inside the sidebar to 14pt into the page. `left` is the page's left
 // side there, read off the black square the fixture's page has on that side (not off the edge's
 // drawing, which is what is being checked).
@@ -121,3 +121,26 @@ test("while the sidebar folds and unfolds, the edge's line stays on the sidebar'
   }
 // The slow folds take 9 s each, and a look at a moving app waits up to 2 s for it to rest.
 }, 120_000);
+
+test("the agent switcher's hover tint reaches round the edge's top bend, and goes with it", async () => {
+  const app = await open("../fixtures/sidebar-edge-app.tsx", { width: 1000, height: 600, locale: "en-US" });
+  await app.waitFor("id:agent-switcher-trigger");
+  await app.wait(400);
+  // A point in the switcher, and one beside the sidebar outside the top bend, clear of the edge's line.
+  const look = async () => {
+    const picture = pngPixels(await app.screenshot());
+    return { inside: picture.at(180, 2), outside: picture.at(202, 1) };
+  };
+  const close = (a: number[], b: number[]) => a.every((value, channel) => Math.abs(value - b[channel]) <= 2);
+  const rest = await look();
+  expect(close(rest.outside, rest.inside)).toBe(true);
+  await app.hover("id:agent-switcher-trigger");
+  await app.wait(400);
+  const lit = await look();
+  expect(close(lit.inside, rest.inside)).toBe(false);
+  expect(`${lit.outside}`).toBe(close(lit.outside, lit.inside) ? `${lit.outside}` : `${lit.inside}`);
+  await app.hover("id:page");
+  await app.wait(400);
+  const out = await look();
+  expect(close(out.outside, rest.outside) && close(out.inside, rest.inside)).toBe(true);
+});

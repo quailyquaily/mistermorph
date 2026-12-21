@@ -6,7 +6,7 @@ export const NAV_ITEMS_META = [
   { id: "/chat", titleKey: "nav_chat", icon: "PhChats" },
   { id: "/todo", titleKey: "nav_todo", icon: "PhListChecks" },
   { id: "/contacts", titleKey: "nav_contacts", icon: "PhUsers" },
-  { id: "/memories", titleKey: "nav_memories", icon: "PhBrain" },
+  { id: "/memories", titleKey: "nav_memories", icon: "PhNotebook" },
   { id: "__sep_primary", separator: true },
   { id: "/stats", titleKey: "nav_stats", icon: "PhChartBar" },
   // Usage and Settings are one group. Audit is a section of Settings (pages/settings).

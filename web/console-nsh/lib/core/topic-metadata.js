@@ -1,5 +1,6 @@
 import { cleanup, effect } from "nsh";
 import topicIcons from "../generated/topic-icons.js";
+import topicIconFills from "../generated/topic-icons-fill.js";
 import { isVisible } from "../platform";
 import { runtimeApiFetchForEndpoint } from "./context";
 import { loadResource, resourceKey } from "./resources";
@@ -14,6 +15,11 @@ export const TOPIC_PAGE_LIMIT = 50;
 
 export function topicIcon(topic) {
   return topicIcons[topic?.icon] || topicIcons.chat;
+}
+
+/** The fill weight of `topicIcon(topic)`: the selected topic's. */
+export function topicIconFill(topic) {
+  return topicIconFills[topic?.icon] || topicIconFills.chat;
 }
 
 // `topics` is a signal of the loaded topics and `endpointRef` an accessor of the endpoint.

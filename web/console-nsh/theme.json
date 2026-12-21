@@ -181,7 +181,6 @@
       "mainnav-foreground": "#17182b",
       "mainnav-subtle": "#2c435c",
       "mainnav-muted": "#4d6683",
-      "mainnav-icon": "#17182b",
       "mainnav-selection": "#39587b1f",
       "mainnav-hover": "#39587b0d",
       "mainnav-line": "#39587b24"
@@ -268,7 +267,6 @@
       "mainnav-foreground": "#f3f5f8",
       "mainnav-subtle": "#c9cfd9",
       "mainnav-muted": "#9aa3b2",
-      "mainnav-icon": "#cfa35a",
       "mainnav-selection": "#1c2433",
       "mainnav-hover": "#ffffff0a",
       "mainnav-line": "#222c3c"

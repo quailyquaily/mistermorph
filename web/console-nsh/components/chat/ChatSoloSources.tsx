@@ -42,7 +42,7 @@ const ICON: Record<SoloSource["kind"], IconName> = {
   workspace: "PhFolder",
   thread: "PhArrowsSplit",
   topic: "PhChats",
-  memory: "PhBrain",
+  memory: "PhNotebook",
   journal: "PhFileText",
 };
 

@@ -11,7 +11,7 @@ import { t } from "./i18n";
 
 type DetailKind = "workspace" | "memory" | "journal";
 
-const ICON: Record<DetailKind, IconName> = { workspace: "PhFolder", memory: "PhBrain", journal: "PhFileText" };
+const ICON: Record<DetailKind, IconName> = { workspace: "PhFolder", memory: "PhNotebook", journal: "PhFileText" };
 
 // The uses each kind of source can have (internal/daemonruntime/solo.go), each with its words.
 const ACTIONS: Record<DetailKind, string[]> = {

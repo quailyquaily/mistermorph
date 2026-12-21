@@ -788,7 +788,7 @@ export function MemoriesPage() {
 
                   <If when={!items().length}>
                     <View class="items-center gap-2.5 px-4 py-14" testID="memories-empty">
-                      <Icon name="PhBrain" size={28} color="muted-foreground" />
+                      <Icon name="PhNotebook" size={28} color="muted-foreground" />
                       <Text class="max-w-[360px] text-center text-sm text-(--text-sm) leading-normal text-muted-foreground">{t("memories_empty")}</Text>
                     </View>
                   </If>

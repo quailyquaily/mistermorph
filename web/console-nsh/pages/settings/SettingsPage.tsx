@@ -144,10 +144,12 @@ function SectionItem(props: {
         props.selected ? "hover:bg-blue/4" : "hover:bg-hover-soft"
       }`}
     >
+      {/* The section shown: its icon filled, in its title's ink (as the sidebar's page is). */}
       <Icon
         name={props.item.icon}
         size={18}
-        color={props.selected ? "blue" : hovered() ? "subtle" : "muted-foreground"}
+        filled={props.selected}
+        color={props.selected ? "foreground" : hovered() ? "subtle" : "muted-foreground"}
       />
       <Text class={`flex-1 ${listTitleSize(props.mobile)} ${props.mobile ? "leading-(--leading-20-8)" : "leading-(--leading-18-2)"} tracking-tight text-foreground line-clamp-2`}>{props.item.title}</Text>
     </BaseButton>

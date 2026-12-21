@@ -99,7 +99,7 @@ test("text and status colours keep their contrast in every theme", () => {
     expect(contrast(v["on-accent"], v.warn)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(v["on-accent"], v.blue)).toBeGreaterThanOrEqual(4.5);
     // The main navigation's own text, on its own fill (S.P.Q.R.'s is dark in a light theme).
-    for (const name of ["mainnav-foreground", "mainnav-subtle", "mainnav-muted", "mainnav-icon"]) {
+    for (const name of ["mainnav-foreground", "mainnav-subtle", "mainnav-muted"]) {
       expect(`${item.id} ${name} ${contrast(v[name], v.mainnav) >= 4.5}`).toBe(`${item.id} ${name} true`);
     }
   }

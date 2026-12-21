@@ -1,10 +1,10 @@
 // The sidebar's edge (components/frame/Sidebar.tsx, drawn by BandEdge in components/motion/Sag.tsx):
 // it bends into the window's top and bottom around the page's outermost corners (the card radius),
-// and the line above Usage bends up into it as the selected row's band does (EdgeBend, in the
-// line's own row). What is drawn is looked at in screenshots, and while the sidebar folds in
-// tests/web/sidebar-edge-arcs.test.tsx; here is what can be measured without looking: the lines'
-// paths, that the drawings keep their size whatever the sidebar's width (a drawing resized by a
-// fold is stretched while the fold eases), that the line and its bend scroll with the list, that
+// and the line above Usage is a straight line that stops at the edge's own line. What is drawn is
+// looked at in screenshots, and while the sidebar folds in tests/web/sidebar-edge-arcs.test.tsx;
+// here is what can be measured without looking: the edge's path, that its drawing keeps its size
+// whatever the sidebar's width (a drawing resized by a fold is stretched while the fold eases),
+// that the line above Usage meets the edge and scrolls with the list, that
 // the drawing takes no room and no presses (the sidebar, its switcher, its rows and the page are
 // where they were, a press in the page's corners reaches the page, the edge still folds the
 // sidebar), and that the phone's list keeps its own straight line. In a browser, where a press
@@ -14,7 +14,7 @@ import { token } from "nsh";
 import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 import { RADIUS } from "../components/corners";
-import { edgeGeometry, edgePath, ruleBend, type PathStep } from "../components/motion/Sag";
+import { edgeGeometry, edgePath, type PathStep } from "../components/motion/Sag";
 import { openConsole } from "./harness";
 
 const WIDE = { width: 1000, height: 600, locale: "en-US" };
@@ -82,56 +82,39 @@ test("without a corner the edge is the straight line it was, and a window too lo
   expect(edgeGeometry({ width: 212, height: 0 }, 12, 12).radius).toBe(0);
 });
 
-test("the list's line ends in a bend up into the edge, the band's 6pt arc, painted only up to the edge's own line", () => {
-  const bend = ruleBend(6);
-  // A 7pt square on the column's right side: the arc's 6pt and the edge's own point. The line's
-  // middle is the middle of its last row, the edge's the middle of its last column.
-  expect(bend.size).toBe(7);
-  expect(bend.steps).toEqual([
-    ["M", 0, 6.5],
-    ["L", 0.5, 6.5],
-    ["Q", 6.5, 6.5, 6.5, 0.5],
-  ]);
-  // The edge's line covers the column's last point. The bend is clipped to end where that line
-  // starts, so where they run together nothing is painted twice (the colour is translucent on a
-  // light theme).
-  expect(bend.clip).toEqual([0, 0, 6, 7]);
-  expect(ruleBend(4).steps[2]).toEqual(["Q", 4.5, 4.5, 4.5, 0.5]);
-});
-
 for (const folded of [false, true]) {
-  test(`${folded ? "folded" : "unfolded"}, the edge's drawing and the line's bend hang on the sidebar's right side at their own size`, async () => {
+  test(`${folded ? "folded" : "unfolded"}, the edge's drawing hangs on the sidebar's right side at its own size, and the line above Usage meets the edge`, async () => {
     const app = await openFixture({ folded });
     const w = folded ? 52 : 200;
     await app.waitUntil(() => app.layout("id:sidebar")?.width === w);
     // The edge's drawing is as wide as the sidebar gets and the 12pt it reaches over the page,
     // whatever the sidebar's width: a fold moves it and never resizes it.
     expect(frame(app, "sidebar-edge-drawing")).toEqual([w - 200, 0, 212, 600]);
-    // The line above Usage: straight from its inset to 7pt before the sidebar's side, then its
-    // bend, whose last row is the line's and whose right side is the sidebar's.
+    // The line above Usage: straight from its inset up to the edge's own line, the sidebar's last
+    // point (a translucent line painted twice there would show a darker dot).
     const inset = folded ? 10 : 14;
-    expect(frame(app, "nav-separator")).toEqual([0, 245, w, 1]);
-    expect(frame(app, "nav-separator-line")).toEqual([inset, 245, w - inset - 7, 1]);
-    expect(frame(app, "nav-separator-bend")).toEqual([w - 7, 239, 7, 7]);
+    expect(frame(app, "nav-separator")).toEqual([inset, 245, w - inset - 1, 1]);
     const line = String(token("mainnav-line")).toLowerCase();
-    expect(app.viewStyle("id:nav-separator-line")?.backgroundColor?.slice(0, line.length)).toBe(line);
+    expect(app.viewStyle("id:nav-separator")?.backgroundColor?.slice(0, line.length)).toBe(line);
   });
 }
 
-test("folding moves the edge's drawing and the line's bend with the sidebar's side, and unfolding moves them back", async () => {
+test("folding moves the edge's drawing and the line's end with the sidebar's side, and unfolding moves them back", async () => {
   const app = await openFixture();
   for (const w of [52, 200, 52]) {
     await app.press("id:fold");
     await app.waitUntil(() => app.layout("id:sidebar")?.width === w);
     await app.waitUntil(() => app.layout("id:sidebar-edge-drawing")?.x === w - 200);
     expect(frame(app, "sidebar-edge-drawing")).toEqual([w - 200, 0, 212, 600]);
-    expect(frame(app, "nav-separator-bend")).toEqual([w - 7, 239, 7, 7]);
+    const at = frame(app, "nav-separator")!;
+    expect(at[0] + at[2]).toBe(w - 1);
   }
   // Held in a drag of the edge, between the two widths, the same.
   const held = await openFixture({ drag: -60 });
   await held.waitUntil(() => held.layout("id:sidebar")?.width === 140);
   expect(frame(held, "sidebar-edge-drawing")).toEqual([-60, 0, 212, 600]);
-  expect(frame(held, "nav-separator-bend")!.slice(0, 1).concat(frame(held, "nav-separator-bend")!.slice(2))).toEqual([133, 7, 7]);
+  const at = frame(held, "nav-separator")!;
+  expect(at[0] + at[2]).toBe(139);
 });
 
 for (const folded of [false, true]) {
@@ -155,10 +138,8 @@ for (const folded of [false, true]) {
     expect(["chat", "todo", "contacts", "memories", "stats", "settings"].map((page) => frame(app, `nav-${page}`))).toEqual(
       [98, 140, 182, 224, 291, 333].map((y) => [0, y, w, 42]),
     );
-    // The line above Usage keeps its place, its inset and the room around it; its last 7pt are
-    // its bend into the edge.
-    expect(frame(app, "nav-separator-line")).toEqual([folded ? 10 : 14, 278, w - (folded ? 10 : 14) - 7, 1]);
-    expect(frame(app, "nav-separator-bend")).toEqual([w - 7, 272, 7, 7]);
+    // The line above Usage keeps its place, its inset and the room around it, and runs up to the edge's line.
+    expect(frame(app, "nav-separator")).toEqual([folded ? 10 : 14, 278, w - (folded ? 10 : 14) - 1, 1]);
     expect(frame(app, "sidebar-edge")).toEqual([w - 6, 33, 6, 667]);
     expect(frame(app, "sidebar-handle")).toEqual([w - 5, 349, 4, 36]);
   });
@@ -222,34 +203,23 @@ test("under the incognito bar the sidebar starts at the bar's lower edge; with t
   expect(app.layout("id:page")!.x).toBe(200);
 });
 
-test("in a short window the line above Usage and its bend into the edge scroll with the list", async () => {
+test("in a short window the line above Usage scrolls with the list", async () => {
   const app = await openFixture({}, { height: 260 });
-  const line = frame(app, "nav-separator-line")!;
-  const bend = frame(app, "nav-separator-bend")!;
-  // The bend ends the line: it starts where the line stops, and its last row is the line's.
-  expect([bend[0], bend[1] + bend[3]]).toEqual([line[0] + line[2], line[1] + line[3]]);
   for (const by of [60, 25]) {
-    const before = [frame(app, "nav-separator-line")!, frame(app, "nav-separator-bend")!, frame(app, "nav-stats")!];
+    const before = [frame(app, "nav-separator")!, frame(app, "nav-stats")!];
     await app.scroll("id:sidebar-list", by);
-    await app.waitUntil(() => app.layout("id:nav-stats")!.y === before[2][1] - by);
-    // What is drawn of the line (the straight part and the bend) is in the list: it moved as far
-    // as the row under it, and nowhere else.
-    expect(frame(app, "nav-separator-line")).toEqual([before[0][0], before[0][1] - by, before[0][2], before[0][3]]);
-    expect(frame(app, "nav-separator-bend")).toEqual([before[1][0], before[1][1] - by, before[1][2], before[1][3]]);
+    await app.waitUntil(() => app.layout("id:nav-stats")!.y === before[1][1] - by);
+    // The line is in the list: it moved as far as the row under it, and nowhere else.
+    expect(frame(app, "nav-separator")).toEqual([before[0][0], before[0][1] - by, before[0][2], before[0][3]]);
   }
   // The edge's own drawing and the switcher are the sidebar's: they stay.
   expect(frame(app, "sidebar-edge-drawing")).toEqual([0, 0, 212, 260]);
   expect(frame(app, "agent-switcher")).toEqual([0, 0, 200, 57]);
 });
 
-test("the sidebar's separator ends in a bend; the phone's list draws its line straight across", async () => {
+test("the sidebar's separator is straight from its inset to the edge; the phone's list draws its line straight across", async () => {
   const wide = await openFixture();
-  // In the sidebar the separator's row keeps its room and paints nothing itself: its line starts
-  // at the inset and stops short of the edge, where the bend takes over.
-  expect(frame(wide, "nav-separator")).toEqual([0, 245, 200, 1]);
-  expect(frame(wide, "nav-separator-line")).toEqual([14, 245, 179, 1]);
-  expect(wide.viewStyle("id:nav-separator")?.backgroundColor ?? "#00000000").toBe("#00000000");
-  expect(wide.count("id:nav-separator-bend")).toBe(1);
+  expect(frame(wide, "nav-separator")).toEqual([14, 245, 185, 1]);
   // A phone has no sidebar, and its list (the More menu's NavList) has a plain line of its own:
   // a 1pt view in the soft line colour from the list's left side to its right, with no inset.
   const phone = await openFixture({ phoneList: true }, { width: 390, height: 844 });
@@ -260,7 +230,6 @@ test("the sidebar's separator ends in a bend; the phone's list draws its line st
   expect([line.x, line.width, line.height]).toEqual([list.x, list.width, 1]);
   const soft = String(token("line-soft")).toLowerCase();
   expect(phone.viewStyle("id:mobile-more-separator")?.backgroundColor?.slice(0, soft.length)).toBe(soft);
-  expect(phone.count("id:mobile-more-separator-bend")).toBe(0);
 });
 
 test("on a phone the console has no sidebar, and More lists its pages without one", async () => {

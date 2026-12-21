@@ -14,7 +14,6 @@ import PhArrowsSplit from "../assets/icons/arrows-split.svg";
 import PhArrowUpRight from "../assets/icons/arrow-up-right.svg";
 import PhBinoculars from "../assets/icons/binoculars.svg";
 import PhBracketsCurly from "../assets/icons/brackets-curly.svg";
-import PhBrain from "../assets/icons/brain.svg";
 import PhBroadcast from "../assets/icons/broadcast.svg";
 import PhCalendarBlank from "../assets/icons/calendar-blank.svg";
 import PhCalendarCheck from "../assets/icons/calendar-check.svg";
@@ -71,6 +70,7 @@ import PhMagicWand from "../assets/icons/magic-wand.svg";
 import PhMagnifyingGlass from "../assets/icons/magnifying-glass.svg";
 import PhMicrophone from "../assets/icons/microphone.svg";
 import PhWaveform from "../assets/icons/waveform.svg";
+import PhNotebook from "../assets/icons/notebook.svg";
 import PhNetwork from "../assets/icons/network.svg";
 import PhPaintBrush from "../assets/icons/paint-brush.svg";
 import PhPaperclip from "../assets/icons/paperclip.svg";
@@ -113,13 +113,31 @@ import PhChatsFill from "../assets/icons/chats-fill.svg";
 import PhUsersFill from "../assets/icons/users-fill.svg";
 import PhListChecksFill from "../assets/icons/list-checks-fill.svg";
 import PhSquaresFourFill from "../assets/icons/squares-four-fill.svg";
-import PhBrainFill from "../assets/icons/brain-fill.svg";
+import PhNotebookFill from "../assets/icons/notebook-fill.svg";
+import PhListBulletsFill from "../assets/icons/list-bullets-fill.svg";
+import PhGlobeFill from "../assets/icons/globe-fill.svg";
+import PhHashFill from "../assets/icons/hash-fill.svg";
+import PhClockCounterClockwiseFill from "../assets/icons/clock-counter-clockwise-fill.svg";
+import PhAlarmFill from "../assets/icons/alarm-fill.svg";
+import PhTagFill from "../assets/icons/tag-fill.svg";
 import PhMagicWandFill from "../assets/icons/magic-wand-fill.svg";
 import PhChartBarFill from "../assets/icons/chart-bar-fill.svg";
 import PhFingerprintFill from "../assets/icons/fingerprint-fill.svg";
 import PhGearSixFill from "../assets/icons/gear-six-fill.svg";
 import PhPlayFill from "../assets/icons/play-fill.svg";
 import PhStopFill from "../assets/icons/stop-fill.svg";
+import PhUserCircleFill from "../assets/icons/user-circle-fill.svg";
+import PhAppWindowFill from "../assets/icons/app-window-fill.svg";
+import PhCalendarCheckFill from "../assets/icons/calendar-check-fill.svg";
+import PhInfoFill from "../assets/icons/info-fill.svg";
+import PhKeyboardFill from "../assets/icons/keyboard-fill.svg";
+import PhNetworkFill from "../assets/icons/network-fill.svg";
+import PhPlugsConnectedFill from "../assets/icons/plugs-connected-fill.svg";
+import PhPulseFill from "../assets/icons/pulse-fill.svg";
+import PhPuzzlePieceFill from "../assets/icons/puzzle-piece-fill.svg";
+import PhRobotFill from "../assets/icons/robot-fill.svg";
+import PhShieldCheckFill from "../assets/icons/shield-check-fill.svg";
+import PhToolboxFill from "../assets/icons/toolbox-fill.svg";
 
 export const ICONS = {
   /** The ui-kit's clear-field glyph (a backspace key with a cross), Vue's AppIconEditorDelete. */
@@ -136,7 +154,6 @@ export const ICONS = {
   PhArrowUpRight,
   PhBinoculars,
   PhBracketsCurly,
-  PhBrain,
   PhBroadcast,
   PhCalendarBlank,
   PhCalendarCheck,
@@ -194,6 +211,8 @@ export const ICONS = {
   PhMicrophone,
   PhWaveform,
   PhNetwork,
+  /** Memories (the nav, the Memories page, Solo's memory sources); Phosphor 2.1.1. */
+  PhNotebook,
   PhPaintBrush,
   PhPaperclip,
   PhPaperPlaneTilt,
@@ -236,18 +255,36 @@ export const ICONS = {
 
 export type IconName = keyof typeof ICONS;
 
-/** The fill weight of the navigation's icons (Phosphor 2.2.1): the phone bar's selected slot; Play and Stop
- * (Phosphor 2.1.1) for the TODO topic's Start and Stop. */
+/** The fill weight of the navigation's icons (Phosphor 2.2.1; the rest 2.1.1): the selected item of the phone
+ * bar, the sidebar, the Settings list, the topic list and the Memories list; Play and Stop (Phosphor 2.1.1) for the TODO topic's Start and Stop. */
 export const FILLED_ICONS: Partial<Record<IconName, ImageAsset>> = {
   PhChats: PhChatsFill,
   PhUsers: PhUsersFill,
   PhListChecks: PhListChecksFill,
   PhSquaresFour: PhSquaresFourFill,
-  PhBrain: PhBrainFill,
+  PhNotebook: PhNotebookFill,
+  PhListBullets: PhListBulletsFill,
+  PhGlobe: PhGlobeFill,
+  PhHash: PhHashFill,
+  PhClockCounterClockwise: PhClockCounterClockwiseFill,
+  PhAlarm: PhAlarmFill,
+  PhTag: PhTagFill,
   PhMagicWand: PhMagicWandFill,
   PhChartBar: PhChartBarFill,
   PhFingerprint: PhFingerprintFill,
   PhGearSix: PhGearSixFill,
   PhPlay: PhPlayFill,
   PhStop: PhStopFill,
+  PhUserCircle: PhUserCircleFill,
+  PhAppWindow: PhAppWindowFill,
+  PhCalendarCheck: PhCalendarCheckFill,
+  PhInfo: PhInfoFill,
+  PhKeyboard: PhKeyboardFill,
+  PhNetwork: PhNetworkFill,
+  PhPlugsConnected: PhPlugsConnectedFill,
+  PhPulse: PhPulseFill,
+  PhPuzzlePiece: PhPuzzlePieceFill,
+  PhRobot: PhRobotFill,
+  PhShieldCheck: PhShieldCheckFill,
+  PhToolbox: PhToolboxFill,
 };

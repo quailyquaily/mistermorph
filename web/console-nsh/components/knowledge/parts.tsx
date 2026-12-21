@@ -456,7 +456,8 @@ export function IndexRow(props: {
     >
       <If when={props.icon}>
         <View class="size-5 items-center justify-center">
-          <Icon name={props.icon!} size={15} color="muted-foreground" />
+          {/* The row shown: its icon filled, in its title's ink. */}
+          <Icon name={props.icon!} size={15} filled={!!props.active} color={props.active ? "foreground" : "muted-foreground"} />
         </View>
       </If>
       {props.leading}

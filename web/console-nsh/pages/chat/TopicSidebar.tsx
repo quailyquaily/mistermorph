@@ -12,8 +12,9 @@
 // measure them and move with them. A topic in the tag view can be dragged onto a tag group to add
 // that tag (./topicDrag.ts), the groups it can go to outlined meanwhile: with a mouse straight away,
 // on a touch screen once a finger has rested on it (a swipe stays the list's scroll).
-import { cleanup, computed, Image, Scroll, signal, Text, token, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
-import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Icon, Spinner, StatusMark, Tip, TipButton } from "../../components/ui";
+import { cleanup, computed, Scroll, signal, Text, token, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
+import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, FadeIcon, Icon, Spinner, StatusMark, Tip, TipButton } from "../../components/ui";
+import { topicIconFill } from "../../lib/core/topic-metadata.js";
 import { ContactProfileImage } from "../../components/shared/ContactProfileImage";
 import { LogoMark } from "../../components/shared/LogoMark";
 import { gutterX, IndexSearch } from "../../components/knowledge/parts";
@@ -86,7 +87,7 @@ export function ViewToggle(props: {
           onLayout={props.onIconFrame}
         />
       ) : (
-        <Icon name={props.icon} size={BAR_ICON_SIZE} color={color()} onLayout={props.onIconFrame} />
+        <Icon name={props.icon} size={BAR_ICON_SIZE} filled={props.active} color={color()} onLayout={props.onIconFrame} />
       )}
     </TipButton>
   );
@@ -319,7 +320,6 @@ export function TopicSidebar(props: {
   // A topic's row. The view around it takes the drag and reports the frame the sliding selection
   // and the drop zones are placed from; while dragged it follows the pointer on a card of its own,
   // and while a dropped tag saves it is dimmed. Letting go of a topic a finger lifted opens nothing.
-  const subtleTint = computed(() => token("subtle") as string);
   const topicRow = (row: () => Extract<TopicRow, { kind: "topic" }>) => {
     const key = row().key;
     const topic = computed(() => row().topic);
@@ -365,16 +365,24 @@ export function TopicSidebar(props: {
                   <If
                     when={c.isCronTopicID(topic()?.id) && !topic()?.icon}
                     else={
-                      <Image
-                        class="overflow-hidden"
-                        src={c.topicIcon(topic())}
-                        accessibilityElementsHidden
+                      // The topic shown: its icon filled, in its title's ink.
+                      <FadeIcon
+                        outline={c.topicIcon(topic())}
+                        fill={topicIconFill(topic())}
+                        filled={c.topicIsActive(topic())}
+                        size={20}
+                        color={c.topicIsActive(topic()) ? "foreground" : "subtle"}
                         testID={`chat-topic-icon-${topicID()}`}
-                        style={{ width: 20, height: 20, tintColor: subtleTint() }}
                       />
                     }
                   >
-                    <Icon name="PhAlarm" size={20} color="subtle" testID={`chat-topic-icon-${topicID()}`} />
+                    <Icon
+                      name="PhAlarm"
+                      size={20}
+                      filled={c.topicIsActive(topic())}
+                      color={c.topicIsActive(topic()) ? "foreground" : "subtle"}
+                      testID={`chat-topic-icon-${topicID()}`}
+                    />
                   </If>
                 </View>
                 <If when={c.topicCoderMeta?.(topic())}>

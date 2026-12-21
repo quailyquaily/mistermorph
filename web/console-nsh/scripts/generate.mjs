@@ -50,3 +50,5 @@ function iconMap(folder, file) {
 }
 iconMap("workspace-icons", "workspace-icons.js");
 iconMap("topic-icons", "topic-icons.js");
+// Their fill weight, by the same names: the selected topic's icon.
+iconMap("topic-icons/fill", "topic-icons-fill.js");

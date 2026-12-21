@@ -142,6 +142,17 @@ export function SagRule(props: { center: () => number | null; half: number; colo
   );
 }
 
+/** 1 while the column's top item is tinted, eased as its own tint is (AgentSwitcher's trigger). */
+function createCap(lit: () => boolean) {
+  const on = createAnimatedValue(untracked(lit) ? 1 : 0);
+  effect(() => {
+    const target = lit() ? 1 : 0;
+    untracked(() => void on.timing(target, { duration: motionMs(140), easing: Easing.bezier(0.65, 0, 0.35, 1) }));
+  });
+  cleanup(() => void on.stop());
+  return on;
+}
+
 /** One step of a line's path: move, line, quadratic curve (control, end), or an arc drawn anticlockwise (centre, radius, from, to). */
 export type PathStep =
   | ["M", number, number]
@@ -178,29 +189,6 @@ export function edgePath(height: number, x: number, radius: number): PathStep[] 
   ];
 }
 
-/**
- * The end of a hairline across a column, where it bends up into the column's edge in an arc of
- * `radius`: in a square canvas of `size` (the radius and the edge's own point) whose right side
- * is the column's and whose last row is the hairline's. The edge's line is drawn apart from it
- * (BandEdge), so the bend is drawn only inside `clip` (x, y, width, height), which ends where the
- * edge's line starts: where the two run together the line is painted once, and stays one even
- * tone in a translucent colour.
- */
-export function ruleBend(radius: number): { size: number; steps: PathStep[]; clip: [number, number, number, number] } {
-  const size = radius + 1;
-  const x = size - 0.5;
-  const y = size - 0.5;
-  return {
-    size,
-    steps: [
-      ["M", 0, y],
-      ["L", x - radius, y],
-      ["Q", x, y, x, y - radius],
-    ],
-    clip: [0, 0, size - 1, size],
-  };
-}
-
 function trace(cx: CanvasRenderingContext2D, steps: PathStep[], more = false) {
   for (const step of steps) {
     if (step[0] === "M") {
@@ -223,7 +211,9 @@ function trace(cx: CanvasRenderingContext2D, steps: PathStep[], more = false) {
  * With `corner` (and an `overhang` to draw it in: the canvas then reaches that far past the
  * column's right side, over what lies beside it, taking no presses), the edge bends to the right
  * into the canvas's top and bottom, and the column's fill fills what is left outside each bend:
- * what lies beside the column reads as a sheet with rounded corners.
+ * what lies beside the column reads as a sheet with rounded corners. `cap`: the column's top
+ * item (`size` tall) tints itself (`color`) while `lit`; that tint carries on over the fill
+ * outside the top bend, so the item's tint reaches round the bend as the column's fill does.
  *
  * `span`: the column's greatest width. With it the drawing places itself over the column (no
  * `class` needed) in a canvas that wide (and the overhang) whatever the column's width is, held
@@ -244,10 +234,12 @@ export function BandEdge(props: {
   overhang?: number;
   corner?: number;
   span?: number;
+  cap?: { size: number; color: string; lit: () => boolean };
   class?: string;
   testID?: string;
 }) {
   const sag = createSag(props.center, () => props.band.size, 0);
+  const cap = createCap(() => props.cap?.lit() ?? false);
   const overhang = untracked(() => props.overhang ?? 0);
   const span = untracked(() => props.span);
   const anchored = (canvas: JSX.Element) =>
@@ -271,14 +263,30 @@ export function BandEdge(props: {
         cx.rect(0, 0, size.width, size.height);
         cx.clip();
         cx.fillStyle = props.fill;
-        if (radius > 0) {
+        const fillShape = () => {
           cx.beginPath();
           cx.moveTo(0, -0.5);
           trace(cx, edge, true);
           cx.lineTo(x + radius + 0.5, size.height + 0.5);
           cx.lineTo(0, size.height + 0.5);
           cx.closePath();
+        };
+        if (radius > 0) {
+          fillShape();
           cx.fill();
+          if (props.cap) {
+            // The column's top item's tint, carried on over the fill outside the top bend: the
+            // item paints the column itself, up to its right side.
+            cx.save();
+            cx.beginPath();
+            cx.rect(x + 0.5, 0, size.width, props.cap.size);
+            cx.clip();
+            cx.globalAlpha = cap;
+            cx.fillStyle = props.cap.color;
+            fillShape();
+            cx.fill();
+            cx.restore();
+          }
         } else {
           cx.fillRect(0, 0, x, size.height);
         }
@@ -306,36 +314,5 @@ export function BandEdge(props: {
         cx.stroke();
       }}
     />,
-  );
-}
-
-/**
- * Where a hairline across a column ends: its bend up into the column's edge, in the band's arc.
- * Put it in the hairline's own 1pt row, absolutely, after a straight line that ends `size` points
- * (ruleBend) before the row's right side, which is the column's: the canvas keeps its size and its
- * place on that side, so it moves with the row (a list that scrolls, a column whose width eases)
- * and is never stretched. The row must span the column from its left side (an inset is the
- * straight line's own): the bend's place is then the row's width less its size, and eases with
- * the column's width to the same pixel as the edge (BandEdge `span`).
- */
-export function EdgeBend(props: { color: string; radius?: number; testID?: string }) {
-  const bend = ruleBend(untracked(() => props.radius ?? 6));
-  return (
-    <Canvas
-      accessibilityElementsHidden
-      class="absolute bottom-0 right-0"
-      style={{ pointerEvents: "none", width: bend.size, height: bend.size }}
-      testID={props.testID}
-      draw={(cx) => {
-        cx.beginPath();
-        cx.rect(...bend.clip);
-        cx.clip();
-        cx.lineWidth = 1;
-        cx.strokeStyle = props.color;
-        cx.beginPath();
-        trace(cx, bend.steps);
-        cx.stroke();
-      }}
-    />
   );
 }
