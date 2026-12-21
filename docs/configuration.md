@@ -508,12 +508,15 @@ Tools:
   a value that names no set, or a set without roles, is refused by a settings save and reads as
   empty in the runtime.
 
-Console:
+Console and relay:
 
 - `console.listen`
 - `console.base_path`
 - `console.static_dir`
 - `console.session_ttl` (default `168h`, 7 days): sliding inactivity window for Console sign-in sessions. Genuine user activity in the Console renews a live session without replacing its bearer token; passive background polling and long-lived WebSockets alone do not extend it. Requires a Console restart to apply.
+- `server.auth_token`: Bearer token authenticating incoming `/runtime` requests (from another Console's `console.endpoints` or `morph chat --runtime-url`). Leave empty to keep external `/runtime` access disabled.
+- `server.relay.enabled` (default `false`), `server.relay.url`, `server.relay.token`, and optional `server.relay.endpoint_id`: connect outbound to a self-hosted `morph relay serve` instance so another Morph can add `https://<relay>/e/<endpoint_id>/runtime` as an endpoint across NAT without opening an inbound port. Requires `server.auth_token`; `endpoint_id` defaults to the runtime's persisted `instance_id` (`inst_…`) when omitted.
+- `relay.listen` (default `127.0.0.1:9090`) and `relay.token` (prefer `MISTER_MORPH_RELAY_TOKEN`): stateless relay server settings for `morph relay serve`.
 
 Auth profiles and secrets:
 

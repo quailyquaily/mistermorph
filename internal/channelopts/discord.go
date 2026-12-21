@@ -6,6 +6,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	discordruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/discord"
+	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/spf13/viper"
 )
 
@@ -25,6 +26,7 @@ type DiscordConfig struct {
 	ServerListen                         string
 	ServerAuthToken                      string
 	ServerMaxQueue                       int
+	ServerRelay                          daemonruntime.RelayOptions
 	BusMaxInFlight                       int
 	RequestTimeout                       time.Duration
 	AgentLimits                          agent.Limits
@@ -65,6 +67,7 @@ func DiscordConfigFromReader(r ConfigReader) DiscordConfig {
 		ServerListen:                         strings.TrimSpace(r.GetString("discord.serve_listen")),
 		ServerAuthToken:                      strings.TrimSpace(r.GetString("server.auth_token")),
 		ServerMaxQueue:                       r.GetInt("server.max_queue"),
+		ServerRelay:                          RelayOptionsFromReader(r),
 		BusMaxInFlight:                       r.GetInt("bus.max_inflight"),
 		RequestTimeout:                       r.GetDuration("llm.request_timeout"),
 		AgentLimits:                          agentLimitsFromReader(r),
@@ -125,6 +128,7 @@ func BuildDiscordRunOptions(cfg DiscordConfig, in DiscordInput) discordruntime.R
 		ServerListen:                  strings.TrimSpace(cfg.ServerListen),
 		ServerAuthToken:               cfg.ServerAuthToken,
 		ServerMaxQueue:                cfg.ServerMaxQueue,
+		ServerRelay:                   cfg.ServerRelay,
 		BusMaxInFlight:                cfg.BusMaxInFlight,
 		AgentLimits:                   cfg.AgentLimits,
 		EngineToolsConfig:             cfg.EngineToolsConfig,

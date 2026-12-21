@@ -20,6 +20,8 @@ var excludedPaths = map[string]bool{
 	"console.password":      true,
 	"console.password_hash": true,
 	"server.auth_token":     true,
+	"server.relay.token":    true,
+	"relay.token":           true,
 }
 
 // The secret fields of an LLM profile, under llm.profiles.<name>.

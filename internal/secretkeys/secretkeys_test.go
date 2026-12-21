@@ -23,6 +23,8 @@ func TestIsSecretPath(t *testing.T) {
 		{"console.password", false},
 		{"console.password_hash", false},
 		{"server.auth_token", false},
+		{"server.relay.token", false},
+		{"relay.token", false},
 		{"", false},
 	}
 	for _, tc := range cases {

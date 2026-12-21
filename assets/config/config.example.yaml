@@ -774,6 +774,21 @@ server:
   listen: "" # e.g. "127.0.0.1:8790"
   # Max queued tasks (in-memory).
   max_queue: 100
+  # Outbound relay tunnel: exposes this Morph's /runtime API through a self-hosted `morph relay serve`
+  # instance at <url>/e/<endpoint_id>/runtime without opening an inbound port. Requires server.auth_token.
+  relay:
+    enabled: false
+    url: "" # e.g. "https://relay.example.com"
+    # Shared registration token accepted by `morph relay serve`. Prefer MISTER_MORPH_SERVER_RELAY_TOKEN.
+    token: ""
+    # Optional endpoint slug (1-64 chars of A-Z, a-z, 0-9, '-' or '_'). Defaults to this Morph's instance_id.
+    endpoint_id: ""
+
+# Stateless relay server settings (`morph relay serve`).
+relay:
+  listen: "127.0.0.1:9090"
+  # Shared registration token required from connecting runtimes. Prefer MISTER_MORPH_RELAY_TOKEN.
+  token: ""
 
 # Console mode (`morph console serve`).
 console:

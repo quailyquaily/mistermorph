@@ -19,6 +19,7 @@ import (
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/linecmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/mixincmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/pluginscmd"
+	"github.com/quailyquaily/mistermorph/cmd/mistermorph/relaycmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/runcmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/skillscmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/slackcmd"
@@ -223,6 +224,7 @@ func newRootRuntime() *rootRuntime {
 	cmd.AddCommand(skillscmd.New())
 	cmd.AddCommand(pluginscmd.New())
 	cmd.AddCommand(consolecmd.New(version))
+	cmd.AddCommand(relaycmd.New())
 	cmd.AddCommand(newInstallCmd())
 	cmd.AddCommand(statecmd.New())
 	cmd.AddCommand(configcmd.New())
@@ -265,6 +267,21 @@ func loadRootConfig(cmd *cobra.Command) error {
 	}
 
 	cfgFile, explicit := resolveConfigFile()
+	if isStatelessRelayCommand(cmd) {
+		if !explicit {
+			return nil
+		}
+		if err := configutil.ReadExpandedConfigWithOverrides(
+			viper.GetViper(),
+			cfgFile,
+			nil,
+			warnf,
+		); err != nil {
+			return &rootConfigError{Path: cfgFile, Err: err}
+		}
+		viper.Set("config", cfgFile)
+		return nil
+	}
 	if !explicit {
 		// Without --config the config is in agent.db, which is in the state folder; so the state
 		// folder is settled first. A config.yaml at the default path is imported once.
@@ -318,6 +335,14 @@ func loadRootConfig(cmd *cobra.Command) error {
 		expandConfiguredDirKey("file_cache_dir")
 	}
 	return validateWorkspaceDir()
+}
+
+func isStatelessRelayCommand(cmd *cobra.Command) bool {
+	if cmd == nil {
+		return false
+	}
+	path := cmd.CommandPath()
+	return path == "morph relay" || strings.HasPrefix(path, "morph relay ")
 }
 
 func validateWorkspaceDir() error {

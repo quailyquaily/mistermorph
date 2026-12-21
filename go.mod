@@ -43,7 +43,10 @@ require (
 	modernc.org/sqlite v1.44.3
 )
 
-require github.com/coder/websocket v1.8.15 // indirect
+require (
+	github.com/coder/websocket v1.8.15 // indirect
+	github.com/hashicorp/yamux v0.1.2 // indirect
+)
 
 require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.22.0 // indirect

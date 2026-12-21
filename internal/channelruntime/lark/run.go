@@ -32,6 +32,7 @@ type RunOptions struct {
 	ServerListen                  string
 	ServerAuthToken               string
 	ServerMaxQueue                int
+	ServerRelay                   daemonruntime.RelayOptions
 	BaseURL                       string
 	BusMaxInFlight                int
 	RequestTimeout                time.Duration

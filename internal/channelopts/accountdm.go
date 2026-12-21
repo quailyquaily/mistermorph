@@ -10,6 +10,7 @@ import (
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	whatsappruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/whatsapp"
 	xruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/xchannel"
+	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/spf13/viper"
 )
 
@@ -23,6 +24,7 @@ type AccountDMConfig struct {
 	ServerListen      string
 	ServerAuthToken   string
 	ServerMaxQueue    int
+	ServerRelay       daemonruntime.RelayOptions
 	BusMaxInFlight    int
 	AgentLimits       agent.Limits
 	EngineToolsConfig agent.EngineToolsConfig
@@ -40,6 +42,7 @@ func accountDMConfigFromReader(r ConfigReader, channel string) AccountDMConfig {
 		ServerListen:      strings.TrimSpace(r.GetString(channel + ".serve_listen")),
 		ServerAuthToken:   strings.TrimSpace(r.GetString("server.auth_token")),
 		ServerMaxQueue:    r.GetInt("server.max_queue"),
+		ServerRelay:       RelayOptionsFromReader(r),
 		BusMaxInFlight:    r.GetInt("bus.max_inflight"),
 		AgentLimits:       agentLimitsFromReader(r),
 		EngineToolsConfig: engineToolsConfigFromReader(r),
@@ -59,6 +62,7 @@ func (cfg AccountDMConfig) engineOptions(inspectPrompt, inspectRequest bool) acc
 		ServerListen:      cfg.ServerListen,
 		ServerAuthToken:   cfg.ServerAuthToken,
 		ServerMaxQueue:    cfg.ServerMaxQueue,
+		ServerRelay:       cfg.ServerRelay,
 		BusMaxInFlight:    cfg.BusMaxInFlight,
 		AgentLimits:       cfg.AgentLimits,
 		EngineToolsConfig: cfg.EngineToolsConfig,

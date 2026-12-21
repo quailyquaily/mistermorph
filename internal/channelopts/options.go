@@ -13,6 +13,7 @@ import (
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
+	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/spf13/viper"
 )
@@ -26,6 +27,18 @@ type ConfigReader interface {
 	GetInt(string) int
 	GetInt64(string) int64
 	GetBool(string) bool
+}
+
+func RelayOptionsFromReader(r ConfigReader) daemonruntime.RelayOptions {
+	if r == nil {
+		return daemonruntime.RelayOptions{}
+	}
+	return daemonruntime.RelayOptions{
+		Enabled:    r.GetBool("server.relay.enabled"),
+		URL:        strings.TrimSpace(r.GetString("server.relay.url")),
+		Token:      strings.TrimSpace(r.GetString("server.relay.token")),
+		EndpointID: strings.TrimSpace(r.GetString("server.relay.endpoint_id")),
+	}
 }
 
 func agentLimitsFromReader(r ConfigReader) agent.Limits {
@@ -69,6 +82,7 @@ type TelegramConfig struct {
 	ServerListen                         string
 	ServerAuthToken                      string
 	ServerMaxQueue                       int
+	ServerRelay                          daemonruntime.RelayOptions
 	BusMaxInFlight                       int
 	RequestTimeout                       time.Duration
 	AgentLimits                          agent.Limits
@@ -111,6 +125,7 @@ func TelegramConfigFromReader(r ConfigReader) TelegramConfig {
 		ServerListen:                         strings.TrimSpace(r.GetString("telegram.serve_listen")),
 		ServerAuthToken:                      strings.TrimSpace(r.GetString("server.auth_token")),
 		ServerMaxQueue:                       r.GetInt("server.max_queue"),
+		ServerRelay:                          RelayOptionsFromReader(r),
 		BusMaxInFlight:                       r.GetInt("bus.max_inflight"),
 		RequestTimeout:                       r.GetDuration("llm.request_timeout"),
 		AgentLimits:                          agentLimitsFromReader(r),
@@ -222,6 +237,7 @@ func BuildTelegramRunOptions(cfg TelegramConfig, in TelegramInput) (telegramrunt
 			Listen:    serverListen,
 			AuthToken: cfg.ServerAuthToken,
 			MaxQueue:  cfg.ServerMaxQueue,
+			Relay:     cfg.ServerRelay,
 		},
 		BusMaxInFlight:         cfg.BusMaxInFlight,
 		RequestTimeout:         cfg.RequestTimeout,
@@ -275,6 +291,7 @@ type MixinConfig struct {
 	ServerListen           string
 	ServerAuthToken        string
 	ServerMaxQueue         int
+	ServerRelay            daemonruntime.RelayOptions
 	BusMaxInFlight         int
 	AgentLimits            agent.Limits
 	EngineToolsConfig      agent.EngineToolsConfig
@@ -302,6 +319,7 @@ func MixinConfigFromReader(r ConfigReader) MixinConfig {
 		ServerListen:           strings.TrimSpace(r.GetString("mixin.serve_listen")),
 		ServerAuthToken:        strings.TrimSpace(r.GetString("server.auth_token")),
 		ServerMaxQueue:         r.GetInt("server.max_queue"),
+		ServerRelay:            RelayOptionsFromReader(r),
 		BusMaxInFlight:         r.GetInt("bus.max_inflight"),
 		AgentLimits:            agentLimitsFromReader(r),
 		EngineToolsConfig:      engineToolsConfigFromReader(r),
@@ -338,6 +356,7 @@ func BuildMixinRunOptions(cfg MixinConfig, in MixinInput) mixinruntime.RunOption
 		ServerListen:           strings.TrimSpace(cfg.ServerListen),
 		ServerAuthToken:        cfg.ServerAuthToken,
 		ServerMaxQueue:         cfg.ServerMaxQueue,
+		ServerRelay:            cfg.ServerRelay,
 		BusMaxInFlight:         cfg.BusMaxInFlight,
 		AgentLimits:            cfg.AgentLimits,
 		EngineToolsConfig:      cfg.EngineToolsConfig,
@@ -360,6 +379,7 @@ type SlackConfig struct {
 	ServerListen                         string
 	ServerAuthToken                      string
 	ServerMaxQueue                       int
+	ServerRelay                          daemonruntime.RelayOptions
 	BaseURL                              string
 	BusMaxInFlight                       int
 	RequestTimeout                       time.Duration
@@ -401,6 +421,7 @@ func SlackConfigFromReader(r ConfigReader) SlackConfig {
 		ServerListen:                         strings.TrimSpace(r.GetString("slack.serve_listen")),
 		ServerAuthToken:                      strings.TrimSpace(r.GetString("server.auth_token")),
 		ServerMaxQueue:                       r.GetInt("server.max_queue"),
+		ServerRelay:                          RelayOptionsFromReader(r),
 		BaseURL:                              strings.TrimSpace(r.GetString("slack.base_url")),
 		BusMaxInFlight:                       r.GetInt("bus.max_inflight"),
 		RequestTimeout:                       r.GetDuration("llm.request_timeout"),
@@ -469,6 +490,7 @@ func BuildSlackRunOptions(cfg SlackConfig, in SlackInput) slackruntime.RunOption
 			Listen:    serverListen,
 			AuthToken: cfg.ServerAuthToken,
 			MaxQueue:  cfg.ServerMaxQueue,
+			Relay:     cfg.ServerRelay,
 		},
 		BaseURL:           baseURL,
 		BusMaxInFlight:    cfg.BusMaxInFlight,
@@ -494,6 +516,7 @@ type LineConfig struct {
 	ServerListen                         string
 	ServerAuthToken                      string
 	ServerMaxQueue                       int
+	ServerRelay                          daemonruntime.RelayOptions
 	BaseURL                              string
 	WebhookListen                        string
 	WebhookPath                          string
@@ -532,6 +555,7 @@ type LarkConfig struct {
 	ServerListen                         string
 	ServerAuthToken                      string
 	ServerMaxQueue                       int
+	ServerRelay                          daemonruntime.RelayOptions
 	BaseURL                              string
 	BusMaxInFlight                       int
 	RequestTimeout                       time.Duration
@@ -570,6 +594,7 @@ func LineConfigFromReader(r ConfigReader) LineConfig {
 		ServerListen:                         strings.TrimSpace(r.GetString("line.serve_listen")),
 		ServerAuthToken:                      strings.TrimSpace(r.GetString("server.auth_token")),
 		ServerMaxQueue:                       r.GetInt("server.max_queue"),
+		ServerRelay:                          RelayOptionsFromReader(r),
 		BaseURL:                              strings.TrimSpace(r.GetString("line.base_url")),
 		WebhookListen:                        strings.TrimSpace(r.GetString("line.webhook_listen")),
 		WebhookPath:                          strings.TrimSpace(r.GetString("line.webhook_path")),
@@ -601,6 +626,7 @@ func LarkConfigFromReader(r ConfigReader) LarkConfig {
 		ServerListen:                         strings.TrimSpace(r.GetString("lark.serve_listen")),
 		ServerAuthToken:                      strings.TrimSpace(r.GetString("server.auth_token")),
 		ServerMaxQueue:                       r.GetInt("server.max_queue"),
+		ServerRelay:                          RelayOptionsFromReader(r),
 		BaseURL:                              strings.TrimSpace(r.GetString("lark.base_url")),
 		BusMaxInFlight:                       r.GetInt("bus.max_inflight"),
 		RequestTimeout:                       r.GetDuration("llm.request_timeout"),
@@ -671,6 +697,7 @@ func BuildLineRunOptions(cfg LineConfig, in LineInput) lineruntime.RunOptions {
 		ServerListen:                  serverListen,
 		ServerAuthToken:               cfg.ServerAuthToken,
 		ServerMaxQueue:                cfg.ServerMaxQueue,
+		ServerRelay:                   cfg.ServerRelay,
 		BaseURL:                       baseURL,
 		WebhookListen:                 webhookListen,
 		WebhookPath:                   webhookPath,
@@ -733,6 +760,7 @@ func BuildLarkRunOptions(cfg LarkConfig, in LarkInput) larkruntime.RunOptions {
 		ServerListen:                  serverListen,
 		ServerAuthToken:               cfg.ServerAuthToken,
 		ServerMaxQueue:                cfg.ServerMaxQueue,
+		ServerRelay:                   cfg.ServerRelay,
 		BaseURL:                       baseURL,
 		BusMaxInFlight:                cfg.BusMaxInFlight,
 		RequestTimeout:                cfg.RequestTimeout,

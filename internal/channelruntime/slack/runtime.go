@@ -57,6 +57,7 @@ type ServerOptions struct {
 	Listen    string
 	AuthToken string
 	MaxQueue  int
+	Relay     daemonruntime.RelayOptions
 	Poke      daemonruntime.PokeFunc
 	CronRun   daemonruntime.CronRunFunc
 }

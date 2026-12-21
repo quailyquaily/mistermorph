@@ -408,6 +408,7 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, _ *http.Request
 		"config_revision":  snapshot.Revision,
 		"config_values":    configView.Values,
 		"field_states":     configView.FieldStates,
+		"relay_status":     s.relayStatusFromConfigView(configView),
 	})
 }
 
@@ -671,6 +672,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		"config_revision":  configrevision.Saved(configPath, serialized),
 		"config_values":    configView.Values,
 		"field_states":     configView.FieldStates,
+		"relay_status":     s.relayStatusFromConfigView(configView),
 		"apply_mode":       applyResult.ApplyMode,
 		"apply_status":     applyResult.ApplyStatus,
 		"restart_targets":  applyResult.RestartTargets,

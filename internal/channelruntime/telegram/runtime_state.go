@@ -379,7 +379,7 @@ func (s *telegramRuntimeState) daemonRoutes() (daemonruntime.RoutesOptions, erro
 
 func (s *telegramRuntimeState) serveDaemon() error {
 	listen := strings.TrimSpace(s.options.Server.Listen)
-	if listen == "" {
+	if listen == "" && !s.options.Server.Relay.Enabled {
 		return nil
 	}
 	routes, err := s.daemonRoutes()
@@ -388,6 +388,7 @@ func (s *telegramRuntimeState) serveDaemon() error {
 	}
 	s.server, err = daemonruntime.StartServer(s.ctx, s.logger, daemonruntime.ServerOptions{
 		Listen: listen,
+		Relay:  s.options.Server.Relay,
 		Routes: routes,
 	})
 	if err != nil {

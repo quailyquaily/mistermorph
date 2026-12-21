@@ -1,0 +1,293 @@
+package consolecmd
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/quailyquaily/mistermorph/internal/agentlink"
+	"github.com/quailyquaily/mistermorph/internal/codexauth"
+	"github.com/quailyquaily/mistermorph/internal/configrevision"
+	"github.com/quailyquaily/mistermorph/internal/configsettings"
+	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
+	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+)
+
+func (s *server) configuredRuntimeAuthToken() string {
+	if s == nil || s.localRuntime == nil {
+		return ""
+	}
+	reader := s.localRuntime.currentConfigReader()
+	if reader == nil {
+		return ""
+	}
+	return strings.TrimSpace(reader.GetString("server.auth_token"))
+}
+
+func (s *server) localInstanceID() string {
+	if s == nil || strings.TrimSpace(s.cfg.stateDir) == "" {
+		return ""
+	}
+	id, err := agentlink.LoadOrCreateInstanceID(s.cfg.stateDir)
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
+func (s *server) registerConsoleOwnedSettingsRoutes(
+	target *http.ServeMux,
+	prefix string,
+	authorize func(http.HandlerFunc) http.HandlerFunc,
+) {
+	codexAuthHandler := codexauth.NewHTTPHandler(codexauth.HTTPHandlerOptions{
+		StateDir:   s.cfg.stateDir,
+		SetDefault: s.setCodexAsDefaultLLM,
+	})
+	pluginsHandler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
+		StateDir:  s.cfg.stateDir,
+		Active:    func() bool { return runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" },
+		StartTask: s.startPluginCanvasTask,
+		Workspace: daemonruntime.PluginCanvasWorkspace(func(ctx context.Context, topicID string) (daemonruntime.WorkspaceResolution, error) {
+			if s.localRuntime == nil {
+				return daemonruntime.WorkspaceResolution{}, errors.New("the console runtime is not running")
+			}
+			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
+		}),
+	})
+	register := func(path string, handler http.HandlerFunc) {
+		target.HandleFunc(prefix+path, authorize(handler))
+	}
+	register("/auth/codex/status", codexAuthHandler.Status)
+	register("/auth/codex/refresh", codexAuthHandler.Refresh)
+	register("/auth/codex/login/start", codexAuthHandler.LoginStart)
+	register("/auth/codex/login/poll", codexAuthHandler.LoginPoll)
+	register("/auth/codex/logout", codexAuthHandler.Logout)
+	register("/auth/xai/status", s.handleXAIAuthStatus)
+	register("/auth/xai/login/start", s.handleXAIAuthLoginStart)
+	register("/auth/xai/login/poll", s.handleXAIAuthLoginPoll)
+	register("/auth/xai/logout", s.handleXAIAuthLogout)
+	register("/settings/agent", s.handleAgentSettings)
+	register("/settings/agent/models", s.handleAgentSettingsModels)
+	register("/settings/agent/test", s.handleAgentSettingsTest)
+	register("/settings/agent/skills", s.handleAgentSkills)
+	register("/settings/agent/skills/detail", s.handleAgentSkillDetail)
+	register("/settings/agent/skills/dir", s.handleAgentSkillDir)
+	register("/settings/agent/skills/file", s.handleAgentSkillFile)
+	register("/settings/agent/skills/store", s.handleAgentSkillStore)
+	register("/settings/agent/skills/remove", s.handleAgentSkillRemove)
+	register("/settings/agent/skills/update", s.handleAgentSkillUpdate)
+	for path, serve := range pluginsHandler.Routes() {
+		register(path, serve)
+	}
+	register("/settings/console", s.handleConsoleSettings)
+	register("/settings/console/relay-status", s.handleConsoleRelayStatus)
+	register("/settings/wechat/login/start", s.handleWeChatLoginStart)
+	register("/settings/wechat/login/poll", s.handleWeChatLoginPoll)
+	register("/settings/x/login/start", s.handleXLoginStart)
+	register("/settings/x/login/poll", s.handleXLoginPoll)
+	register("/settings/x/logout", s.handleXLogout)
+	register("/settings/wechat/logout", s.handleWeChatLogout)
+	register("/settings/system", s.handleSystemSettings)
+	register("/settings/auto-update", s.handleAutoUpdateSettings)
+	register("/settings/auto-update/check", s.handleAutoUpdateCheck)
+	register("/setup/integrity", s.handleSetupIntegrity)
+	register("/setup/file", s.handleSetupRepairFile)
+	register("/setup/secret", s.handleSetupRepairSecret)
+}
+
+// incomingRuntimeHandler serves the Console's own /runtime API to external Consoles (both directly
+// under /runtime/ and over an outbound relay tunnel). Requests are refused with 404 while
+// server.auth_token is unset, and authenticated solely against the configured server.auth_token.
+func (s *server) incomingRuntimeHandler() http.Handler {
+	runtimeFallback := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		current := s.localRuntime.currentHandler()
+		if current == nil {
+			http.Error(w, "runtime is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		current.ServeHTTP(w, r)
+	})
+	runtimeAuthorize := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			got, ok := bearerToken(r)
+			want := s.configuredRuntimeAuthToken()
+			if !ok || want == "" || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+				writeError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			next(w, r)
+		}
+	}
+	runtimeHandler := http.NewServeMux()
+	s.registerConsoleOwnedSettingsRoutes(runtimeHandler, "", runtimeAuthorize)
+	runtimeHandler.HandleFunc("/stream/ws", runtimeAuthorize(s.handleRuntimeStreamWebSocket))
+	if s.agentLink != nil {
+		// Served here rather than by the generation handler, which a long-lived stream would hold.
+		runtimeHandler.Handle(agentlink.WebSocketPath, s.agentLink.node.WebSocketHandler(func(r *http.Request) bool {
+			got, ok := bearerToken(r)
+			want := s.configuredRuntimeAuthToken()
+			return ok && want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+		}))
+	}
+	runtimeHandler.Handle("/", runtimeFallback)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.configuredRuntimeAuthToken() == "" {
+			http.NotFound(w, r)
+			return
+		}
+		runtimeHandler.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) relayConfigFromReader(r interface {
+	GetBool(string) bool
+	GetString(string) string
+}) relaytunnel.Config {
+	if s == nil || r == nil {
+		return relaytunnel.Config{}
+	}
+	return relaytunnel.Config{
+		Enabled:               r.GetBool("server.relay.enabled"),
+		RelayURL:              strings.TrimSpace(r.GetString("server.relay.url")),
+		RelayToken:            strings.TrimSpace(r.GetString("server.relay.token")),
+		EndpointID:            strings.TrimSpace(r.GetString("server.relay.endpoint_id")),
+		DefaultEndpointID:     s.localInstanceID(),
+		RuntimeAuthConfigured: strings.TrimSpace(r.GetString("server.auth_token")) != "",
+	}
+}
+
+func (s *server) startRelayTunnel(ctx context.Context) {
+	if s == nil || s.localRuntime == nil {
+		return
+	}
+	if s.relayTunnel == nil {
+		s.relayTunnel = relaytunnel.NewSupervisor(s.incomingRuntimeHandler(), s.logger())
+	}
+	s.syncRelayTunnel(s.currentRuntimeConfigReader())
+	s.endpointWorkersWG.Add(1)
+	go func() {
+		defer s.endpointWorkersWG.Done()
+		<-ctx.Done()
+		s.relayTunnel.Close()
+	}()
+}
+
+func (s *server) syncRelayTunnel(r interface {
+	GetBool(string) bool
+	GetString(string) string
+}) {
+	if s == nil || s.relayTunnel == nil || r == nil {
+		return
+	}
+	s.relayTunnel.Update(s.relayConfigFromReader(r))
+}
+
+func (s *server) relayStatusFromConfigView(view configsettings.ViewPayload) relaytunnel.Status {
+	instanceID := s.localInstanceID()
+	enabled, _ := view.Values["server.relay.enabled"].(bool)
+	rawURL, _ := view.Values["server.relay.url"].(string)
+	rawEndpointID, _ := view.Values["server.relay.endpoint_id"].(string)
+	authConfigured := view.FieldStates["server.auth_token"].Configured
+	tokenConfigured := view.FieldStates["server.relay.token"].Configured
+
+	resolvedID := strings.TrimSpace(rawEndpointID)
+	if resolvedID == "" {
+		resolvedID = instanceID
+	}
+	normalizedURL, urlErr := relaytunnel.NormalizeRelayURL(rawURL)
+	var externalURL string
+	if urlErr == nil && normalizedURL != "" && relaytunnel.ValidEndpointID(resolvedID) {
+		externalURL, _ = relaytunnel.ExternalRuntimeURL(normalizedURL, resolvedID)
+	}
+
+	out := relaytunnel.Status{
+		Enabled:     enabled,
+		State:       relaytunnel.StateDisabled,
+		EndpointID:  resolvedID,
+		EndpointURL: externalURL,
+		InstanceID:  instanceID,
+	}
+	if !enabled {
+		return out
+	}
+
+	switch {
+	case !authConfigured:
+		out.State = relaytunnel.StateError
+		out.Error = "Incoming access token (server.auth_token) is required before enabling the relay tunnel"
+		return out
+	case urlErr != nil:
+		out.State = relaytunnel.StateError
+		out.Error = urlErr.Error()
+		return out
+	case normalizedURL == "":
+		out.State = relaytunnel.StateError
+		out.Error = "Relay server URL is required"
+		return out
+	case !tokenConfigured:
+		out.State = relaytunnel.StateError
+		out.Error = "Relay token is required"
+		return out
+	case strings.TrimSpace(rawEndpointID) != "":
+		if _, err := relaytunnel.NormalizeEndpointID(rawEndpointID); err != nil {
+			out.State = relaytunnel.StateError
+			out.Error = err.Error()
+			return out
+		}
+	}
+	if !relaytunnel.ValidEndpointID(resolvedID) {
+		out.State = relaytunnel.StateError
+		out.Error = "Endpoint ID is required"
+		return out
+	}
+
+	if s != nil && s.relayTunnel != nil {
+		live := s.relayTunnel.Status()
+		if live.Enabled && live.EndpointURL == externalURL && (live.State == relaytunnel.StateConnected || live.State == relaytunnel.StateError || live.State == relaytunnel.StateConnecting) {
+			if live.InstanceID == "" {
+				live.InstanceID = instanceID
+			}
+			return live
+		}
+	}
+	out.State = relaytunnel.StateConnecting
+	return out
+}
+
+func (s *server) handleConsoleRelayStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if s != nil && s.relayTunnel != nil {
+		st := s.relayTunnel.Status()
+		if st.InstanceID == "" {
+			st.InstanceID = s.localInstanceID()
+		}
+		writeJSON(w, http.StatusOK, st)
+		return
+	}
+	configPath, err := resolveConsoleConfigPath()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	snapshot, err := configrevision.Read(configPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	configView, err := configsettings.View(snapshot.Data, configsettings.ConsoleFields())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	configsettings.ApplyRuntimeOverrides(&configView, s.cfg.runtimeOverrides)
+	writeJSON(w, http.StatusOK, s.relayStatusFromConfigView(configView))
+}
