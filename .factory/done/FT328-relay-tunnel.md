@@ -113,3 +113,8 @@ notes:
 - [P3] internal/daemonruntime/server.go:875,915: production path rebuilds the HTTP server inline while newDaemonHTTPServer() is only exercised by lifecycle tests; future prod-only route/timeout changes may escape those tests.
 - Round-1 P1s verified fixed: telegram/slack relay-only start (shared predicate in run loop and serveDaemon, TaskStore no longer suppresses it, no-listen+disabled still starts nothing); stale relay_status (PUT syncs tunnel from saved config before answering, supervisor waits for old exit under one write lock, UI polls 1.5s connecting / 5s settled with timers cleared on disable/unmount); endpoint_id wire whitespace now 400 while settings trim preserved.
 - Tests: gofmt, go vet ./..., go test ./... passed; go test -race ./internal/relaytunnel ./cmd/mistermorph/relaycmd passed; nsh check passed; tests/settings-relay-tunnel.test.tsx 4/4 passed. No project installs (nsh-extra/TypeScript restored only in the isolated check env). Not checked in a live browser, real Telegram/Slack, public relay, long disconnect/reconnect, 129 MiB slow upload, or real OS/AWS secret reads; full Console test.sh not run.
+
+## factory · 2026-12-21 23:23
+Shipped: merged into `master` at `9c7a0e24` (no conflicts), tagged `v0.3.207` and pushed.
+- Tests: the item's Go packages, `nsh check` and its Console tests passed after the merge; the full `test` command passed on the merged `master` with FT329.
+- No linked issues or PRs. The branch was kept (`clean` is not in `ship`).
