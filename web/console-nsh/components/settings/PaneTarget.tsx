@@ -13,7 +13,7 @@
 // beside its own list, and on phones (`mobile`) as a drawer.
 import type { JSX } from "nsh";
 import { cleanup, context, effect, type Signal, signal, Scroll, Text, untracked, View } from "nsh";
-import { Button, DropdownMenu, type MenuEntry, MenuIconTrigger, SidePane } from "../ui";
+import { Button, DropdownMenu, type MenuEntry, MenuIconTrigger, SidePane, SidePaneClose } from "../ui";
 import { t } from "./DialogShell";
 import { SCROLLBAR } from "../motion";
 import { PaneHead } from "../settings-page/parts";
@@ -148,7 +148,7 @@ export function SettingsPane(props: {
               <If when={props.menu?.length}>
                 <DropdownMenu trigger={<MenuIconTrigger label={t("todo_action_more")} testID={id("menu")} />} items={props.menu ?? []} testID={id("menu")} />
               </If>
-              <Button variant="plain" size="xs" iconOnly icon="PhX" title={props.closeLabel} onPress={props.onClose} testID={id("close")} />
+              <SidePaneClose title={props.closeLabel} onPress={props.onClose} testID={id("close")} />
             </>
           }
         />

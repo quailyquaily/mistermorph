@@ -49,7 +49,7 @@ import { AuditBadge, hint, ObserveSection, t } from "../../components/observe/pa
 import { createSlidingSelection, SCROLLBAR } from "../../components/motion";
 import { gutterX } from "../../components/frame/metrics";
 import type { Choice } from "../../components/ui";
-import { BAR_ICON_SIZE, Button, CircleButton, EmptyState, Icon, ProgressBar, SelectField, SidePane, Skeleton, TextField, TipButton } from "../../components/ui";
+import { BAR_ICON_SIZE, Button, CircleButton, EmptyState, Icon, ProgressBar, SelectField, SidePane, SidePaneClose, Skeleton, TextField, TipButton } from "../../components/ui";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../../components/frame/glassBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 
@@ -859,7 +859,7 @@ export function AuditPage() {
   function PaneHeader() {
     return (
       <View class="flex-row items-center justify-end px-4 py-3">
-        <Button variant="plain" size="xs" iconOnly icon="PhX" title={t("action_close")} onPress={closePane} testID="audit-pane-close" />
+        <SidePaneClose title={t("action_close")} onPress={closePane} testID="audit-pane-close" />
       </View>
     );
   }

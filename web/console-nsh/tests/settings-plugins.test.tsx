@@ -437,10 +437,11 @@ test("a pane's left edge is dragged to set its width, within what the window all
   const right = () => app.layout("id:plugins-pane")!.x + width();
   const before = width();
   expect(Math.abs(before - 447)).toBeLessThan(1.5);
-  // The pane is at the right: a drag to the left widens it, and its right edge stays at the window's.
+  // The pane is at the right: a drag to the left widens it, and its card's right edge stays 12pt
+  // in from the window's (the Contacts panel's gap).
   await app.drag("id:side-pane-edge", { x: -120, y: 0 });
   await app.waitUntil(() => Math.abs(width() - (before + 120)) < 1.5);
-  expect(Math.abs(right() - 1280)).toBeLessThan(1);
+  expect(Math.abs(right() - (1280 - 12 - 1))).toBeLessThan(1);
   // Never narrower than its least, nor so wide that no page is left to press.
   await app.drag("id:side-pane-edge", { x: 4000, y: 0 });
   await app.waitUntil(() => Math.abs(width() - 359) < 1.5);
