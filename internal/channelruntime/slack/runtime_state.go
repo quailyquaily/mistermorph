@@ -366,9 +366,33 @@ func (s *slackRuntimeState) daemonRoutes() (daemonruntime.RoutesOptions, error) 
 	}, nil
 }
 
+// daemonServerWanted reports whether the runtime API is to be served: on a listen address, over
+// an outbound relay tunnel, or both. The relay alone is enough; it needs no listen address.
+func (s *slackRuntimeState) daemonServerWanted() bool {
+	return strings.TrimSpace(s.options.Server.Listen) != "" || s.options.Server.Relay.Enabled
+}
+
+// startDaemonServer serves the runtime API when it is wanted. A start failure is logged and the
+// channel runs on without it.
+func (s *slackRuntimeState) startDaemonServer() {
+	if !s.daemonServerWanted() {
+		return
+	}
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if strings.TrimSpace(s.options.Server.AuthToken) == "" {
+		logger.Warn("slack_daemon_server_auth_empty", "hint", "set server.auth_token so console can read /runtime/tasks")
+	}
+	if err := s.serveDaemon(); err != nil {
+		logger.Warn("slack_daemon_server_start_error", "addr", strings.TrimSpace(s.options.Server.Listen), "error", err.Error())
+	}
+}
+
 func (s *slackRuntimeState) serveDaemon() error {
 	listen := strings.TrimSpace(s.options.Server.Listen)
-	if listen == "" && !s.options.Server.Relay.Enabled {
+	if !s.daemonServerWanted() {
 		return nil
 	}
 	routes, err := s.daemonRoutes()

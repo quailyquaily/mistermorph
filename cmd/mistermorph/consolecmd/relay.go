@@ -188,6 +188,23 @@ func (s *server) syncRelayTunnel(r interface {
 	s.relayTunnel.Update(s.relayConfigFromReader(r))
 }
 
+// syncRelayTunnelFromSavedConfig points the tunnel at the config just written, so that a status
+// read right after a save is about the saved settings and not about the ones they replaced (a
+// wrong token's error, say). The config poller's reload syncs again; an unchanged config is a
+// no-op there. The caller holds settingsWriteMu.
+func (s *server) syncRelayTunnelFromSavedConfig() {
+	if s == nil || s.relayTunnel == nil || strings.TrimSpace(s.cfg.configPath) == "" {
+		return
+	}
+	reader, err := loadConsoleRuntimeConfig(s.cfg.configPath, s.cfg.runtimeOverrides)
+	if err != nil {
+		// The reload fails the same way and leaves the tunnel as it is; its live status stays true.
+		s.logger().Warn("console_relay_sync_after_save_failed", "error", err.Error())
+		return
+	}
+	s.syncRelayTunnel(reader)
+}
+
 func (s *server) relayStatusFromConfigView(view configsettings.ViewPayload) relaytunnel.Status {
 	instanceID := s.localInstanceID()
 	enabled, _ := view.Values["server.relay.enabled"].(bool)

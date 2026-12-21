@@ -355,3 +355,42 @@ func waitForSupervisorState(t *testing.T, sup *Supervisor, want string) {
 	}
 	t.Fatalf("supervisor state = %+v, want %q", sup.Status(), want)
 }
+
+func TestEndpointIDWithSurroundingWhitespaceIsRejected(t *testing.T) {
+	for _, id := range []string{" ep1", "ep1 ", "\tep1", "ep1\n", " "} {
+		if ValidEndpointID(id) {
+			t.Errorf("ValidEndpointID(%q) = true, want false", id)
+		}
+		if _, err := TunnelWebSocketURL("https://relay.example.com", id); err == nil {
+			t.Errorf("TunnelWebSocketURL accepted endpoint id %q", id)
+		}
+		if _, err := ExternalRuntimeURL("https://relay.example.com", id); err == nil {
+			t.Errorf("ExternalRuntimeURL accepted endpoint id %q", id)
+		}
+	}
+	// Settings input is typed by a person: it is trimmed, then checked.
+	if got, err := NormalizeEndpointID("  home-mac "); err != nil || got != "home-mac" {
+		t.Fatalf("NormalizeEndpointID = (%q, %v), want home-mac", got, err)
+	}
+
+	relay, err := NewServer(ServerOptions{Token: "relay-secret"})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(func() { _ = relay.Close() })
+	httpSrv := httptest.NewServer(relay.Handler())
+	t.Cleanup(httpSrv.Close)
+	wsBase := "ws" + strings.TrimPrefix(httpSrv.URL, "http")
+	hdr := http.Header{"Authorization": []string{"Bearer relay-secret"}}
+	for _, raw := range []string{"%20ep1", "ep1%20", "ep1%0A"} {
+		ws, resp, dialErr := websocket.DefaultDialer.Dial(wsBase+"/v1/tunnel?endpoint_id="+raw, hdr)
+		if ws != nil {
+			_ = ws.Close()
+			t.Fatalf("tunnel dial with endpoint_id=%s succeeded", raw)
+		}
+		if dialErr == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("tunnel dial endpoint_id=%s = (%v, %v), want 400", raw, dialErr, resp)
+		}
+		_ = resp.Body.Close()
+	}
+}

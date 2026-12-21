@@ -361,3 +361,88 @@ func TestTwoConsolesConnectEndToEndAcrossRelay(t *testing.T) {
 		t.Fatal("timed out waiting for Agent B to receive Agent Link message across relay")
 	}
 }
+
+// A save that corrects the relay token at the same URL must answer for the saved settings: the
+// old token's error belongs to the config it replaced.
+func TestConsoleSettingsSaveDoesNotReportReplacedRelayConfigError(t *testing.T) {
+	relaySrv, err := relaytunnel.NewServer(relaytunnel.ServerOptions{Token: "relay-reg-token"})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(func() { _ = relaySrv.Close() })
+	relayHTTP := httptest.NewServer(relaySrv.Handler())
+	t.Cleanup(relayHTTP.Close)
+
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	config := "server:\n  auth_token: runtime-token\n  relay:\n    enabled: true\n    url: " + relayHTTP.URL +
+		"\n    token: wrong-token\n    endpoint_id: home-mac\n"
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prevConfig, hadConfig := viper.Get("config"), viper.IsSet("config")
+	viper.Set("config", configPath)
+	t.Cleanup(func() {
+		if hadConfig {
+			viper.Set("config", prevConfig)
+		} else {
+			viper.Set("config", nil)
+		}
+	})
+
+	srv := &server{cfg: serveConfig{basePath: "/", stateDir: t.TempDir(), configPath: configPath}}
+	// A retry far beyond the test: the wrong token's error stays until the config changes.
+	srv.relayTunnel = relaytunnel.NewSupervisor(http.NotFoundHandler(), nil, relaytunnel.SupervisorOptions{
+		RetryMin: time.Hour,
+		RetryMax: time.Hour,
+	})
+	t.Cleanup(srv.relayTunnel.Close)
+	srv.syncRelayTunnelFromSavedConfig()
+
+	waitForState := func(want string) relaytunnel.Status {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for {
+			rec := httptest.NewRecorder()
+			srv.handleConsoleRelayStatus(rec, httptest.NewRequest(http.MethodGet, "/api/settings/console/relay-status", nil))
+			var st relaytunnel.Status
+			if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+				t.Fatalf("relay-status body %q: %v", rec.Body.String(), err)
+			}
+			if st.State == want {
+				return st
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for relay state %q: %+v", want, st)
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	if st := waitForState(relaytunnel.StateError); !strings.Contains(st.Error, "401") {
+		t.Fatalf("wrong token status = %+v, want a 401 rejection", st)
+	}
+
+	req := httptest.NewRequest(http.MethodPut, "/api/settings/console",
+		strings.NewReader(`{"config_changes":{"server.relay.token":"relay-reg-token"}}`))
+	rec := httptest.NewRecorder()
+	srv.handleConsoleSettings(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		RelayStatus relaytunnel.Status `json:"relay_status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	saved := payload.RelayStatus
+	if saved.State == relaytunnel.StateError || saved.Error != "" {
+		t.Fatalf("save response relay_status = %+v, want the new config's state without the old error", saved)
+	}
+	if saved.State != relaytunnel.StateConnecting && saved.State != relaytunnel.StateConnected {
+		t.Fatalf("save response relay_status state = %q, want connecting or connected", saved.State)
+	}
+	if want := relayHTTP.URL + "/e/home-mac/runtime"; saved.EndpointURL != want {
+		t.Fatalf("save response endpoint_url = %q, want %q", saved.EndpointURL, want)
+	}
+	waitForState(relaytunnel.StateConnected)
+}

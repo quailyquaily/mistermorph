@@ -160,3 +160,87 @@ test("Remote Control: relay tunnel error is displayed when incoming access token
   expect(app.texts()).toContain("Error");
   expect(app.texts().some((text) => text.includes("server.auth_token"))).toBe(true);
 });
+
+test("Remote Control: a settled tunnel is still read, so a recovery and a later drop both show", async () => {
+  const relayedURL = "https://relay.example.com/e/home-mac/runtime";
+  const live = (state: string, error = "") => ({
+    enabled: true,
+    state,
+    endpoint_id: "home-mac",
+    instance_id: "inst_0123456789abcdef0123456789abcdef",
+    endpoint_url: relayedURL,
+    error,
+  });
+  let current = live("error", "relay rejected connection (HTTP 401): unauthorized");
+  let statusPolls = 0;
+
+  const { app } = await openConsole({
+    location: "/e/default/settings/console",
+    clock: true,
+    api: {
+      ...PERSONA,
+      "GET /settings/console": {
+        body: remoteControlPayload({
+          config_values: {
+            "server.auth_token": "",
+            "server.relay.enabled": true,
+            "server.relay.url": "https://relay.example.com",
+            "server.relay.token": "",
+            "server.relay.endpoint_id": "home-mac",
+          },
+          relay_status: current,
+        }),
+      },
+      "GET /settings/console/relay-status": () => {
+        statusPolls += 1;
+        return { body: current };
+      },
+    },
+  });
+
+  // An error is not the end: the tunnel retries by itself, so the page keeps reading its state.
+  await app.waitFor("id:console-relay-error");
+  expect(app.texts().some((text) => text.includes("HTTP 401"))).toBe(true);
+  expect(statusPolls).toBe(0);
+
+  current = live("connected");
+  await app.clock!.runFor(5100);
+  await app.waitUntil(() => app.texts().includes("Connected"));
+  expect(statusPolls).toBe(1);
+  expect(app.shows("id:console-relay-error")).toBe(false);
+
+  // Connected is not the end either: the relay going away shows without a reload.
+  current = live("error", "connection closed");
+  await app.clock!.runFor(5100);
+  await app.waitUntil(() => app.texts().includes("connection closed"));
+  expect(app.texts()).toContain("Error");
+
+  // Reconnecting is read quickly, as right after a save.
+  current = live("connecting", "connection closed");
+  await app.clock!.runFor(5100);
+  await app.waitUntil(() => app.texts().some((text) => text.startsWith("Connecting")));
+  const before = statusPolls;
+  current = live("connected");
+  await app.clock!.runFor(1600);
+  await app.waitUntil(() => app.texts().includes("Connected"));
+  expect(statusPolls).toBe(before + 1);
+});
+
+test("Remote Control: a disabled tunnel is not polled", async () => {
+  let statusPolls = 0;
+  const { app } = await openConsole({
+    location: "/e/default/settings/console",
+    clock: true,
+    api: {
+      ...PERSONA,
+      "GET /settings/console": { body: remoteControlPayload() },
+      "GET /settings/console/relay-status": () => {
+        statusPolls += 1;
+        return { body: remoteControlPayload().relay_status };
+      },
+    },
+  });
+  await app.waitFor("id:setting-server.relay.enabled-switch");
+  await app.clock!.runFor(12000);
+  expect(statusPolls).toBe(0);
+});

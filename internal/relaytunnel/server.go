@@ -137,7 +137,8 @@ func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	endpointID := strings.TrimSpace(r.URL.Query().Get("endpoint_id"))
+	// Checked as sent: a padded id is a malformed request, not one to tidy up.
+	endpointID := r.URL.Query().Get("endpoint_id")
 	if !ValidEndpointID(endpointID) {
 		writeJSONError(w, http.StatusBadRequest, "invalid endpoint_id")
 		return

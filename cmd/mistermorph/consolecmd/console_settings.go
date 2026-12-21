@@ -604,6 +604,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	committed = true
 	_ = s.noteConfigSaved(r.Context())
+	s.syncRelayTunnelFromSavedConfig()
 	s.syncSecretKeyLedger(snapshot.Data, serialized)
 	if req.Endpoints != nil {
 		s.replaceRuntimeEndpoints(endpoints)

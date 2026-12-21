@@ -9,9 +9,10 @@ import (
 
 var endpointIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// ValidEndpointID reports whether id is a valid relay tunnel endpoint identifier.
+// ValidEndpointID reports whether id is a valid relay tunnel endpoint identifier. The id is
+// checked exactly as given: surrounding whitespace makes it invalid.
 func ValidEndpointID(id string) bool {
-	return endpointIDPattern.MatchString(strings.TrimSpace(id))
+	return endpointIDPattern.MatchString(id)
 }
 
 // NormalizeEndpointID validates an optional configured endpoint ID. An empty value means the
@@ -91,7 +92,7 @@ func TunnelWebSocketURL(baseURL, endpointID string) (string, error) {
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/v1/tunnel"
 	q := url.Values{}
-	q.Set("endpoint_id", strings.TrimSpace(endpointID))
+	q.Set("endpoint_id", endpointID)
 	parsed.RawQuery = q.Encode()
 	return parsed.String(), nil
 }
@@ -112,6 +113,6 @@ func ExternalRuntimeURL(baseURL, endpointID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/e/" + strings.TrimSpace(endpointID) + "/runtime"
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/e/" + endpointID + "/runtime"
 	return parsed.String(), nil
 }

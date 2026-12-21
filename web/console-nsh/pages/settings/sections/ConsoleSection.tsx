@@ -15,6 +15,9 @@ import { t } from "../../../components/settings/DialogShell";
 import type { PaneTarget } from "../../../components/settings/PaneTarget";
 import type { SettingsStore } from "../store";
 
+const RELAY_POLL_CONNECTING_MS = 1500;
+const RELAY_POLL_SETTLED_MS = 5000;
+
 export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
   const s = props.s;
   const notice = useNotice();
@@ -24,13 +27,20 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
     if (copyResetTimer !== null) clearTimeout(copyResetTimer);
   });
 
-  // While the tunnel is connecting right after a save, poll its live status until settled.
-  effect(() => {
+  // The tunnel's state is live: it connects after a save, drops when the relay goes away, and comes
+  // back on a retry. While it is enabled and this section is open, keep reading it: quickly while
+  // it is connecting, slowly once it has settled, so a later drop or recovery still shows.
+  const relayPollDelay = computed(() => {
     const st = s.consoleRelayStatus();
-    if (!st.enabled || st.state !== "connecting") return;
+    if (!st.enabled) return 0;
+    return st.state === "connecting" ? RELAY_POLL_CONNECTING_MS : RELAY_POLL_SETTLED_MS;
+  });
+  effect(() => {
+    const delay = relayPollDelay();
+    if (delay <= 0) return;
     const timer = setInterval(() => {
       void s.refreshConsoleRelayStatus();
-    }, 1500);
+    }, delay);
     cleanup(() => clearInterval(timer));
   });
 
