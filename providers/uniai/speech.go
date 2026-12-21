@@ -22,7 +22,7 @@ func (c *Client) Speak(ctx context.Context, req llm.SpeechRequest) (*llm.SpeechS
 		ctx, cancel = context.WithTimeout(ctx, c.requestTimeout)
 	}
 	res, err := c.client.Speech(ctx, buildSpeechOptions(req, c.provider, c.model)...)
-	if err != nil {
+	if err = c.redactError(err); err != nil {
 		cancel()
 		return nil, err
 	}

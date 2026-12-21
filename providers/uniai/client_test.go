@@ -1652,6 +1652,9 @@ func TestNormalizeOpenAIBase(t *testing.T) {
 		{"https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/api/paas/v4"},
 		{"https://open.bigmodel.cn/api/paas/v4/", "https://open.bigmodel.cn/api/paas/v4"},
 		{"https://example.com/api/v5", "https://example.com/api/v5"},
+		{"https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/openai"},
+		{"https://generativelanguage.googleapis.com/v1beta/openai/", "https://generativelanguage.googleapis.com/v1beta/openai"},
+		{"https://gateway.example.com/v1beta/openai/proxy", "https://gateway.example.com/v1beta/openai/proxy"},
 		{"", ""},
 	}
 	for _, tc := range tests {
