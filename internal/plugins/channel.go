@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 const (
 	maxChannelScriptBytes = 1 << 20
+	maxChannelIconBytes   = 64 << 10
 	defaultMaxTextLength  = 4000
 	defaultMaxFileBytes   = int64(20 << 20)
 	defaultStreamInterval = 400
@@ -23,6 +25,8 @@ const (
 var (
 	channelIDRE       = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	channelProtocolRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	svgEventAttrRE    = regexp.MustCompile(`(?i)\bon[a-z]+\s*=`)
+	svgDangerousTagRE = regexp.MustCompile(`(?i)<\s*(?:script|foreignobject|iframe|object|embed)\b|javascript:`)
 )
 
 // Channel capabilities a JS channel plugin may declare in .morph-plugin/plugin.json.
@@ -92,12 +96,20 @@ var reservedBuiltInProtocols = map[string]bool{
 	"mm":            true,
 }
 
+// ValidChannelID reports whether id is a valid non-reserved plugin channel identifier.
+func ValidChannelID(id string) bool {
+	id = strings.TrimSpace(id)
+	return channelIDRE.MatchString(id) && !reservedBuiltInChannelIDs[id]
+}
+
 // ChannelSpec describes a JavaScript channel adapter shipped in a native .morph-plugin/plugin.json.
 type ChannelSpec struct {
 	ID                  string   `json:"id"`
 	Title               string   `json:"title,omitempty"`
 	Entry               string   `json:"entry"`
 	EntryFile           string   `json:"-"`
+	Icon                string   `json:"icon,omitempty"`
+	IconDataURL         string   `json:"icon_data_url,omitempty"`
 	ContactProtocols    []string `json:"contact_protocols"`
 	MaxTextLength       int      `json:"max_text_length,omitempty"`
 	MaxFileBytes        int64    `json:"max_file_bytes,omitempty"`
@@ -124,6 +136,7 @@ func parseManifestChannel(root, manifestFile string, raw json.RawMessage) (*Chan
 		ID                  string   `json:"id"`
 		Title               string   `json:"title"`
 		Entry               string   `json:"entry"`
+		Icon                string   `json:"icon"`
 		ContactPrefixes     []string `json:"contact_prefixes"`
 		ContactProtocols    []string `json:"contact_protocols"`
 		MaxTextLength       int      `json:"max_text_length"`
@@ -168,6 +181,22 @@ func parseManifestChannel(root, manifestFile string, raw json.RawMessage) (*Chan
 	}
 	if !utf8.Valid(data) {
 		return nil, nil, fmt.Errorf("%s: channel.entry %q is not valid UTF-8", manifestFile, entryRel)
+	}
+
+	usedFiles := []string{entryAbs}
+	var iconRel, iconDataURL string
+	if rawIcon := strings.TrimSpace(in.Icon); rawIcon != "" {
+		rel, iconErr := validateManifestFilePath(rawIcon)
+		if iconErr != nil {
+			return nil, nil, fmt.Errorf("%s: channel.icon: %w", manifestFile, iconErr)
+		}
+		dataURL, iconAbs, iconErr := readChannelIconDataURL(root, manifestFile, rel)
+		if iconErr != nil {
+			return nil, nil, iconErr
+		}
+		iconRel = rel
+		iconDataURL = dataURL
+		usedFiles = append(usedFiles, iconAbs)
 	}
 
 	rawProtos := append([]string(nil), in.ContactProtocols...)
@@ -234,13 +263,57 @@ func parseManifestChannel(root, manifestFile string, raw json.RawMessage) (*Chan
 		Title:               title,
 		Entry:               entryRel,
 		EntryFile:           entryAbs,
+		Icon:                iconRel,
+		IconDataURL:         iconDataURL,
 		ContactProtocols:    protocols,
 		MaxTextLength:       maxText,
 		MaxFileBytes:        maxFile,
 		StreamMinIntervalMS: streamInterval,
 		GroupTriggerDefault: triggerDefault,
 		Capabilities:        caps,
-	}, []string{entryAbs}, nil
+	}, usedFiles, nil
+}
+
+func readChannelIconDataURL(root, manifestFile, iconRel string) (string, string, error) {
+	var mimeType string
+	switch strings.ToLower(path.Ext(iconRel)) {
+	case ".svg":
+		mimeType = "image/svg+xml"
+	case ".png":
+		mimeType = "image/png"
+	case ".webp":
+		mimeType = "image/webp"
+	default:
+		return "", "", fmt.Errorf("%s: channel.icon %q must be an .svg, .png or .webp file", manifestFile, iconRel)
+	}
+	iconAbs, ok := insideRootExact(root, iconRel)
+	if !ok {
+		return "", "", fmt.Errorf("%s: channel.icon %q escapes plugin root", manifestFile, iconRel)
+	}
+	info, err := os.Stat(iconAbs)
+	if err != nil || info.IsDir() {
+		return "", "", fmt.Errorf("%s: channel.icon %q does not exist", manifestFile, iconRel)
+	}
+	if info.Size() <= 0 || info.Size() > maxChannelIconBytes {
+		return "", "", fmt.Errorf("%s: channel.icon %q must be between 1 and %d bytes", manifestFile, iconRel, maxChannelIconBytes)
+	}
+	raw, err := os.ReadFile(iconAbs)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: channel.icon %q: %w", manifestFile, iconRel, err)
+	}
+	if mimeType == "image/svg+xml" {
+		if !utf8.Valid(raw) {
+			return "", "", fmt.Errorf("%s: channel.icon %q is not valid UTF-8", manifestFile, iconRel)
+		}
+		text := string(raw)
+		if !strings.Contains(strings.ToLower(text), "<svg") {
+			return "", "", fmt.Errorf("%s: channel.icon %q does not contain an <svg> root", manifestFile, iconRel)
+		}
+		if svgDangerousTagRE.MatchString(text) || svgEventAttrRE.MatchString(text) {
+			return "", "", fmt.Errorf("%s: channel.icon %q contains disallowed active SVG content", manifestFile, iconRel)
+		}
+	}
+	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(raw), iconAbs, nil
 }
 
 // ResolveRuntimeConfig returns p's effective runtime config map (with decrypted secret values and

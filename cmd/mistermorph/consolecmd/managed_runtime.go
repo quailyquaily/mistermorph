@@ -21,6 +21,7 @@ import (
 	discordruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/discord"
 	larkruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/lark"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
@@ -33,6 +34,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/logutil"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
@@ -44,16 +46,25 @@ import (
 )
 
 const (
-	managedRuntimeTelegram = "telegram"
-	managedRuntimeSlack    = "slack"
-	managedRuntimeLark     = "lark"
-	managedRuntimeMixin    = "mixin"
-	managedRuntimeDiscord  = "discord"
-	managedRuntimeWeChat   = "wechat"
-	managedRuntimeWhatsApp = "whatsapp"
-	managedRuntimeBluesky  = "bluesky"
-	managedRuntimeX        = "x"
+	managedRuntimeTelegram     = "telegram"
+	managedRuntimeSlack        = "slack"
+	managedRuntimeLark         = "lark"
+	managedRuntimeMixin        = "mixin"
+	managedRuntimeDiscord      = "discord"
+	managedRuntimeWeChat       = "wechat"
+	managedRuntimeWhatsApp     = "whatsapp"
+	managedRuntimeBluesky      = "bluesky"
+	managedRuntimeX            = "x"
+	managedRuntimePluginPrefix = "plugin:"
 )
+
+func parsePluginManagedRuntimeKind(kind string) (string, bool) {
+	channelID, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(kind)), managedRuntimePluginPrefix)
+	if !ok || !plugins.ValidChannelID(channelID) {
+		return "", false
+	}
+	return channelID, true
+}
 
 type managedRuntimeSupervisor struct {
 	transitionMu    sync.Mutex
@@ -104,7 +115,9 @@ func normalizeManagedRuntimeKinds(raw []string) ([]string, error) {
 		switch kind {
 		case managedRuntimeTelegram, managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeDiscord, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, managedRuntimeX, "wecom":
 		default:
-			return nil, fmt.Errorf("unsupported console.managed_runtimes entry %q", item)
+			if _, ok := parsePluginManagedRuntimeKind(kind); !ok {
+				return nil, fmt.Errorf("unsupported console.managed_runtimes entry %q", item)
+			}
 		}
 		if seen[kind] {
 			continue
@@ -625,8 +638,95 @@ func (s *managedRuntimeSupervisor) buildRuntime(kind string, reader *viper.Viper
 			return xruntime.Run(ctx, runtimeDeps, runOpts)
 		}, cleanup, runOpts.TaskStore, nil
 	default:
+		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
+			return s.buildPluginChannelRuntime(kind, channelID, runtimeValues, reader)
+		}
 		return nil, nil, nil, fmt.Errorf("unsupported managed runtime %q", kind)
 	}
+}
+
+func resolveManagedPluginChannel(stateDir, channelID string) (*plugins.Plugin, map[string]any, []string, string, string, error) {
+	store := plugins.NewStore(pathutil.ResolveStateDir(stateDir))
+	records, err := store.List()
+	if err != nil {
+		return nil, nil, nil, "plugin store", err.Error(), err
+	}
+	for _, rec := range records {
+		p, loadErr := store.Load(rec)
+		if loadErr != nil || p.Channel == nil || p.Channel.ID != channelID {
+			continue
+		}
+		if !rec.Enabled {
+			return nil, nil, nil, "plugin disabled", fmt.Sprintf("enable plugin %q in Settings > Plugins", rec.Name), nil
+		}
+		values, secrets, missing, cfgErr := store.ResolveRuntimeConfig(context.Background(), p)
+		if cfgErr != nil {
+			return nil, nil, nil, "plugin config", cfgErr.Error(), cfgErr
+		}
+		if len(missing) > 0 {
+			return nil, nil, nil, strings.Join(missing, ","), fmt.Sprintf("configure %s in Settings > Channels", strings.Join(missing, ", ")), nil
+		}
+		return p, values, secrets, "", "", nil
+	}
+	return nil, nil, nil, "plugin:" + channelID, fmt.Sprintf("install a channel plugin providing %q", channelID), nil
+}
+
+func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(kind, channelID string, runtimeValues llmutil.RuntimeValues, reader *viper.Viper) (func(context.Context) error, func(), daemonruntime.TaskReader, error) {
+	plugin, values, secrets, missingField, _, err := resolveManagedPluginChannel(reader.GetString("file_state_dir"), channelID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if plugin == nil || missingField != "" {
+		return nil, nil, nil, nil
+	}
+	deps, cleanup, err := buildManagedRuntimeDepsFromReader(s.logger(), reader)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	baseCfg := channelopts.DiscordConfigFromReader(reader)
+	effMode := ""
+	if mode, ok := values["group_trigger_mode"].(string); ok {
+		effMode = strings.TrimSpace(mode)
+	}
+	taskStore, err := newManagedRuntimeTaskStore(kind, baseCfg.ServerMaxQueue, deps)
+	if err != nil {
+		cleanup()
+		return nil, nil, nil, err
+	}
+	statusFn := s.accountDMStatusFunc(channelID)
+	runOpts := pluginchannel.RunOptions{
+		Plugin:                        plugin,
+		Config:                        values,
+		RedactSecrets:                 secrets,
+		GroupTriggerMode:              effMode,
+		AddressingConfidenceThreshold: baseCfg.DefaultAddressingConfidenceThreshold,
+		AddressingInterjectThreshold:  baseCfg.DefaultAddressingInterjectThreshold,
+		TaskTimeout:                   baseCfg.GlobalTaskTimeout,
+		MaxConcurrency:                baseCfg.MaxConcurrency,
+		FileCacheDir:                  baseCfg.FileCacheDir,
+		BusMaxInFlight:                baseCfg.BusMaxInFlight,
+		AgentLimits:                   baseCfg.AgentLimits,
+		EngineToolsConfig:             baseCfg.EngineToolsConfig,
+		InspectPrompt:                 s.inspectPrompt,
+		InspectRequest:                s.inspectRequest,
+		TaskStore:                     taskStore,
+		OnStatusChange: func(st pluginchannel.StatusReport) {
+			statusFn(st.State)
+		},
+	}
+	runtimeDeps := pluginchannel.Dependencies{
+		CommonDependencies: deps,
+		HandleModelCommand: func(text string) (string, bool, error) {
+			return llmselect.ExecuteCommandText(runtimeValues, llmselect.ProcessStore(), text)
+		},
+		HandleSkillCommand: func(currentLoaded []string) (string, error) {
+			return skillsutil.RenderSkillStatus(skillsutil.SkillsConfigFromReader(reader), currentLoaded)
+		},
+	}
+	return func(ctx context.Context) error {
+		statusFn("connecting")
+		return pluginchannel.Run(ctx, runtimeDeps, runOpts)
+	}, cleanup, taskStore, nil
 }
 
 func managedRuntimeMissingCredential(kind string, reader *viper.Viper) (string, string, bool) {
@@ -682,6 +782,16 @@ func managedRuntimeMissingCredential(kind string, reader *viper.Viper) (string, 
 		if !xlogin.Configured(reader.GetString("file_state_dir"), reader.GetString("x.refresh_token")) {
 			return "x login", "log in from Settings > Channels > X, or run `morph x login`", true
 		}
+	default:
+		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
+			plugin, _, _, field, hint, err := resolveManagedPluginChannel(reader.GetString("file_state_dir"), channelID)
+			if err != nil || plugin == nil || field != "" {
+				if field == "" {
+					field = kind
+				}
+				return field, hint, true
+			}
+		}
 	}
 	return "", "", false
 }
@@ -732,6 +842,13 @@ func newManagedRuntimeTaskStore(kind string, maxItems int, deps depsutil.CommonD
 			JournalDir:         deps.RuntimePaths.JournalDir,
 		})
 	default:
+		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
+			return daemonruntime.NewTaskViewForTarget(channelID, maxItems, daemonruntime.TaskViewConfig{
+				PersistenceTargets: deps.TaskPersistenceTargets,
+				TasksDir:           deps.RuntimePaths.TasksDir,
+				JournalDir:         deps.RuntimePaths.JournalDir,
+			})
+		}
 		return nil, fmt.Errorf("unsupported managed runtime %q", kind)
 	}
 }

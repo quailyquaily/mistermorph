@@ -427,6 +427,7 @@ A native manifest can declare a `channel` block backed by an ES module running i
     "id": "discord_js",
     "title": "Discord (JS Plugin)",
     "entry": "channel.js",
+    "icon": "icon.svg",
     "contact_prefixes": ["discord_js:", "discord_js_user:"],
     "max_text_length": 2000,
     "max_file_bytes": 10485760,
@@ -441,6 +442,12 @@ A native manifest can declare a `channel` block backed by an ES module running i
   (cannot collide with built-in channel IDs or contact protocols). Registered automatically with
   `contacts` and `livesend` while the channel is running so `contacts_send`, cron jobs, and
   heartbeats route through it.
+- **`icon`**: optional relative path inside the plugin folder to an `.svg`, `.png`, or `.webp` icon
+  (at most 64 KiB; active SVG tags/event attributes are rejected). Distributed with the plugin and
+  shown automatically on the Console's **Settings › Channels** tile (falling back to the plugin
+  puzzle icon when omitted). Installed channel plugins appear directly on **Settings › Channels**
+  with a dynamically generated configuration drawer and a **Run in Console** toggle (`plugin:<id>`
+  in `console.managed_runtimes`).
 - **`capabilities`**: subset of `dm`, `group`, `files`, `typing`, `edit`, `delete`, `stream`,
   `reactions`, `approvals`, `mentions`, and `posts`. Declaring `stream` + `edit` enables kernel-side live
   streaming synthesis (`FinalOutputStreamer` drives `sendText`, throttled `editText`, and

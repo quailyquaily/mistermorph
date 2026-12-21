@@ -34,6 +34,8 @@ type HTTPHandlerOptions struct {
 	// Workspace finds a chat's workspace, for the plugins that declare the "workspace" capability;
 	// nil where chats have none.
 	Workspace CanvasWorkspaceFunc
+	// OnChange runs after a plugin is installed, updated, removed, enabled/disabled, or reconfigured.
+	OnChange func()
 }
 
 // HTTPHandler serves the installed plugins of one state folder.
@@ -42,6 +44,7 @@ type HTTPHandler struct {
 	active    func() bool
 	start     CanvasTaskFunc
 	workspace CanvasWorkspaceFunc
+	onChange  func()
 	// One change at a time: each rewrites the index.
 	mu sync.Mutex
 }
@@ -52,7 +55,13 @@ func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
 	if opts.OSStore != nil || opts.SecretSource != nil {
 		store.WithSecretStore(opts.OSStore, opts.SecretSource)
 	}
-	return &HTTPHandler{store: store, active: opts.Active, start: opts.StartTask, workspace: opts.Workspace}
+	return &HTTPHandler{
+		store:     store,
+		active:    opts.Active,
+		start:     opts.StartTask,
+		workspace: opts.Workspace,
+		onChange:  opts.OnChange,
+	}
 }
 
 // Routes are the paths under a settings prefix, for the servers that register them.
@@ -97,13 +106,15 @@ type View struct {
 	RoleSet string   `json:"role_set,omitempty"`
 	Jobs    []string `json:"jobs,omitempty"`
 	// Canvas is the page the plugin's manifest claims; CanvasProblem says why a claim does not read.
-	Canvas        *Canvas                      `json:"canvas,omitempty"`
-	CanvasProblem string                       `json:"canvas_problem,omitempty"`
-	ConfigFields  []ConfigField                `json:"config_fields,omitempty"`
-	Config        map[string]any               `json:"config,omitempty"`
-	ConfigSecrets map[string]SecretFieldStatus `json:"config_secrets,omitempty"`
-	ConfigMissing []string                     `json:"config_missing,omitempty"`
-	ConfigProblem string                       `json:"config_problem,omitempty"`
+	Canvas         *Canvas                      `json:"canvas,omitempty"`
+	CanvasProblem  string                       `json:"canvas_problem,omitempty"`
+	Channel        *ChannelSpec                 `json:"channel,omitempty"`
+	ChannelProblem string                       `json:"channel_problem,omitempty"`
+	ConfigFields   []ConfigField                `json:"config_fields,omitempty"`
+	Config         map[string]any               `json:"config,omitempty"`
+	ConfigSecrets  map[string]SecretFieldStatus `json:"config_secrets,omitempty"`
+	ConfigMissing  []string                     `json:"config_missing,omitempty"`
+	ConfigProblem  string                       `json:"config_problem,omitempty"`
 	// Error says why the plugin's folder could not be read; such a plugin does nothing.
 	Error string `json:"error,omitempty"`
 }
@@ -129,6 +140,7 @@ func (h *HTTPHandler) view(r Record) View {
 	}
 	v.Capabilities = append([]string(nil), p.Capabilities...)
 	v.Canvas, v.CanvasProblem = p.Canvas, p.CanvasProblem
+	v.Channel, v.ChannelProblem = p.Channel, p.ChannelProblem
 	v.ConfigFields, v.ConfigProblem = p.Config, p.ConfigProblem
 	if len(p.Config) > 0 {
 		snap := h.store.ConfigSnapshotOf(p)
@@ -187,6 +199,9 @@ func (h *HTTPHandler) change(w http.ResponseWriter, r *http.Request, req any, fn
 	if err := fn(ctx); err != nil {
 		writeHTTPError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if h.onChange != nil {
+		h.onChange()
 	}
 	h.writeList(w, http.StatusOK)
 }
@@ -388,6 +403,9 @@ func (h *HTTPHandler) Config(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		writeHTTPError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if h.onChange != nil {
+		h.onChange()
 	}
 	h.writeList(w, http.StatusOK)
 }

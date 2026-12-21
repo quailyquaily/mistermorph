@@ -19,7 +19,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
-	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -56,7 +55,7 @@ func newChannelCmd(d ChannelDependencies) *cobra.Command {
 				return errors.New("channel runtime dependencies are unavailable")
 			}
 			ctx := cmd.Context()
-			store := plugins.NewStore(stateDir()).WithSecretStore(secref.NewOSStore(), secref.EnvSource{})
+			store := plugins.NewStore(stateDir())
 
 			plugin, err := loadChannelTarget(store, args[0])
 			if err != nil {

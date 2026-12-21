@@ -49,6 +49,17 @@ export interface PluginItem {
   /** The page the plugin's manifest claims; `canvas_problem` says why a claim does not read. */
   canvas?: { entry: string; title: string; capabilities?: string[]; actions?: { name: string; command?: string }[] };
   canvas_problem?: string;
+  /** The JS channel adapter declared in .morph-plugin/plugin.json, if any. */
+  channel?: {
+    id: string;
+    title?: string;
+    entry: string;
+    icon?: string;
+    icon_data_url?: string;
+    contact_protocols?: string[];
+    capabilities?: string[];
+  };
+  channel_problem?: string;
   config_fields?: PluginConfigField[];
   config?: Record<string, unknown>;
   config_secrets?: Record<string, SecretStatus>;

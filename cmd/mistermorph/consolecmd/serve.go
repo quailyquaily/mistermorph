@@ -577,6 +577,13 @@ func (s *server) handler() http.Handler {
 			}
 			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
 		}),
+		OnChange: func() {
+			if s.managed != nil {
+				if reloadErr := s.managed.ReloadConfig(s.currentRuntimeConfigReader()); reloadErr != nil {
+					slog.Warn("plugin_managed_runtime_reload_failed", "error", reloadErr)
+				}
+			}
+		},
 	})
 	registerConsoleOwnedSettings := func(
 		target *http.ServeMux,

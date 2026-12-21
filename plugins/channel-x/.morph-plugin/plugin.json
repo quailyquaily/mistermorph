@@ -6,6 +6,7 @@
     "id": "x_js",
     "title": "X (JS Plugin)",
     "entry": "channel.js",
+    "icon": "icon.svg",
     "contact_prefixes": ["x_js:", "x_js_user:"],
     "max_text_length": 10000,
     "max_file_bytes": 10485760,
