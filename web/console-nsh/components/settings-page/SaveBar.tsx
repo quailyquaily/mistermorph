@@ -1,7 +1,7 @@
 // The Settings page's one save bar (the Vue page's `.settings-save-bar`): what has unsaved changes,
 // or what a save could not save, with Discard and Save. A section and its side pane both save here.
 import { cleanup, createMotion, effect, signal, Text, untracked, View, token, windowSize } from "nsh";
-import { sidePaneWidth } from "../shared/sidePaneWidth";
+import { sidePaneRoom } from "../shared/sidePaneWidth";
 import { sidePaneOver } from "../shared/sidePaneOver";
 import { elev1 } from "../elevation";
 import { Button, Icon } from "../ui";
@@ -36,7 +36,7 @@ export function SettingsSaveBar(props: {
   const besidePane = () => {
     if (!props.overSheet) return 0;
     const width = windowSize().width;
-    const pane = sidePaneWidth();
+    const pane = sidePaneRoom();
     return width - pane >= 360 ? pane : 0;
   };
   const motion = createMotion({ initial: { opacity: 0, translateY: 12 } });

@@ -27,10 +27,18 @@ export function clampSidePaneWidth(width: number, room: number) {
   return Math.round(Math.min(most, Math.max(MIN_WIDTH, Number.isFinite(width) ? width : SIDE_PANE_WIDTH)));
 }
 
+/** On a wide window the pane is a card this far off the window's top, right and bottom (the Contacts panel's gap). */
+export const SIDE_PANE_INSET = 12;
+
 /** A side pane's width now: the kept one within the window on a wide window, a phone's share otherwise. */
 export function sidePaneWidth() {
   const room = windowSize().width;
   return isMobile() ? Math.min(room * 0.88, SIDE_PANE_WIDTH) : clampSidePaneWidth(kept(), room);
+}
+
+/** What the pane takes of the window's width: its card and the gap at its right on a wide window. */
+export function sidePaneRoom() {
+  return sidePaneWidth() + (isMobile() ? 0 : SIDE_PANE_INSET);
 }
 
 function setWidth(next: number, remember: boolean) {

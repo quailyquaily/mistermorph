@@ -64,7 +64,7 @@ import { MobileBarSpacer, mobileBarRoom } from "./frame/mobileBar";
 import { boundsFrame, createPartProbe, type PartFrame, type PartLayoutListener } from "./shared/partProbe";
 import type { ScrollMemory } from "../lib/scrollMemory";
 import { isMobile, rightSheetPopupStyle } from "../lib/shell";
-import { SidePaneResizer, sidePaneWidth } from "./shared/sidePaneWidth";
+import { SIDE_PANE_INSET, SidePaneResizer, sidePaneWidth } from "./shared/sidePaneWidth";
 import { DIALOG_SHEET_WIDTH, dialogIsSheet, mobilePopups, popupSheets } from "../lib/layout";
 import { shortcutsEligible } from "../lib/shortcutPolicy";
 
@@ -3543,6 +3543,9 @@ export function SidePane(props: {
     untracked(() => count(on));
   });
   cleanup(() => count(false));
+  // On a wide window the pane is the Contacts panel's card: floating paper with the popups'
+  // corners, 12pt off the window's top, right and bottom. On a phone it is the drawer, edge to edge.
+  const card = () => !isMobile();
   return (
     <Sheet
       open={props.open}
@@ -3551,11 +3554,19 @@ export function SidePane(props: {
         if (!open) props.onClose();
       }}
       backdropClass="bg-scrim"
-      popupClass={`relative h-full border-l border-line bg-card ${props.class ?? ""}`}
-      popupStyle={{ ...rightSheetPopupStyle(), width: sidePaneWidth() }}
+      popupClass={card() ? `relative h-full ${props.class ?? ""}` : `relative h-full border-l border-line bg-card ${props.class ?? ""}`}
+      popupStyle={
+        card()
+          ? { ...rightSheetPopupStyle({ top: SIDE_PANE_INSET, right: SIDE_PANE_INSET, bottom: SIDE_PANE_INSET }), width: sidePaneWidth() + SIDE_PANE_INSET }
+          : { ...rightSheetPopupStyle(), width: sidePaneWidth() }
+      }
     >
       <OverlayLayerProvider layerId={overlayId}>
-        {props.children}
+        <If when={card()} else={props.children}>
+          <View class={`flex-1 overflow-hidden ${CONTINUOUS} border border-line-faint bg-dialog`} style={{ borderRadius: POPUP_RADIUS, boxShadow: elev3() }}>
+            {props.children}
+          </View>
+        </If>
         <SidePaneResizer />
         {/* What the page shows above the pane and its scrim (shared/sidePaneOver.ts). */}
         <If when={sidePaneOver()}>
@@ -3568,6 +3579,14 @@ export function SidePane(props: {
       </OverlayLayerProvider>
     </Sheet>
   );
+}
+
+/**
+ * A side pane's close button: the Contacts panel's red round one, last in the pane's head
+ * (PaneHead's actions), where it sits in the card's top right corner.
+ */
+export function SidePaneClose(props: { title: string; onPress: () => void; testID?: string }) {
+  return <CircleButton title={props.title} icon="PhX" iconColor="danger" size="sm" variant="close" class="ml-1" onPress={props.onPress} testID={props.testID} />;
 }
 
 /** One of the Fab's registration marks (fabMark.ts): a single muted hairline stroke on a canvas

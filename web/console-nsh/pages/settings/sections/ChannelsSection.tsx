@@ -9,7 +9,7 @@ import { endpointRoutePath } from "../../../lib/core/endpoint-routes.js";
 import { buildConfigUpdate, createConfigDraft } from "../../../lib/core/config-fields.js";
 import { CHANNEL_TRIGGER_CONFIG_GROUPS } from "../../../lib/core/config-field-groups.js";
 import { navigate } from "../../../lib/router";
-import { Button, DropdownMenu, Icon, Kicker, MenuIconTrigger, SelectField, SidePane, TextField } from "../../../components/ui";
+import { Button, DropdownMenu, Icon, Kicker, MenuIconTrigger, SelectField, SidePane, SidePaneClose, TextField } from "../../../components/ui";
 import { SCROLLBAR } from "../../../components/motion";
 import {
   ConfigSettingsPanel,
@@ -1022,7 +1022,7 @@ function ChannelPaneHeader(props: { s: SettingsStore }) {
             items={s.channelActionMenuItems(id())}
             testID="settings-channel-menu"
           />
-          <Button variant="plain" size="xs" iconOnly icon="PhX" title={t("settings_channel_close")} onPress={() => s.closeChannelPane()} testID="settings-channel-close" />
+          <SidePaneClose title={t("settings_channel_close")} onPress={() => s.closeChannelPane()} testID="settings-channel-close" />
         </>
       }
     />
