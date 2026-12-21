@@ -139,18 +139,33 @@ Keep the Developer key and its `APPLE_API_*` secrets as they are; the macOS buil
 
 ## Part 6: Put the secrets into GitHub
 
-From your `mistermorph` checkout:
+If your GitHub organization ships more than one iOS or Mac App Store app under the same Apple Developer Team, split the iOS secrets between **organization secrets** (shared across selected app repositories; requires public repos or a GitHub Team/Enterprise org plan for private repos) and **repository secrets** (unique to each app):
+
+- **Team-wide (Organization secrets, `--org <org> --repos ...`):**
+  - `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`, `IOS_CODESIGN_IDENTITY` (the Apple Distribution certificate is team-wide, and Apple limits how many a team can hold)
+  - `APPLE_API_ISSUER_ID` (already set if you configured macOS notarization)
+  - `IOS_API_KEY_BASE64`, `IOS_API_KEY_ID` from Part 5 (when the App Store Connect key is granted All Apps access; keep per-repo only if you create an app-scoped key per repository)
+- **App-specific (Repository secrets, set inside each app repository):**
+  - `IOS_PROVISIONING_PROFILE_BASE64` (bound to this app's Bundle ID and entitlements)
+  - `IOS_APP_STORE_APP_ID` (this app's numeric Apple ID in App Store Connect)
+
+Example setting the team-wide distribution secrets at the organization level and the app-specific secrets on `mistermorph`:
 
 ```bash
-base64 -w0 ~/ios-signing/Distribution.p12 | gh secret set IOS_CERTIFICATE_BASE64
-gh secret set IOS_CERTIFICATE_PASSWORD
-gh secret set IOS_CODESIGN_IDENTITY --body "Apple Distribution: Example Inc (TEAMID1234)"
+ORG=<your-org>
+REPOS="mistermorph,other-ios-app"
+
+# Team-wide (or omit --org / --repos to store everything on a single repository):
+base64 -w0 ~/ios-signing/Distribution.p12 | gh secret set IOS_CERTIFICATE_BASE64 --org "$ORG" --repos "$REPOS"
+gh secret set IOS_CERTIFICATE_PASSWORD --org "$ORG" --repos "$REPOS"
+gh secret set IOS_CODESIGN_IDENTITY --org "$ORG" --repos "$REPOS" --body "Apple Distribution: Example Inc (TEAMID1234)"
+
+# Per-app (run from the app's repository checkout):
 base64 -w0 ~/ios-signing/Morph_App_Store.mobileprovision | gh secret set IOS_PROVISIONING_PROFILE_BASE64
 gh secret set IOS_APP_STORE_APP_ID --body "6739012345"
-gh secret list | grep -E 'IOS_|APPLE_API_'
 ```
 
-You should see seven `IOS_*` secrets (five from this part, two from Part 5) and the three `APPLE_API_*` secrets.
+When migrating an existing repository's team-wide secrets to organization secrets, delete the duplicate repository-level copies after verifying a workflow run (`gh secret delete <NAME>`), since repository secrets take precedence over organization secrets.
 
 Store the files from `~/ios-signing` (the `.p12` and its password, `distribution.key`, the profile) in a password manager. Then remove the folder with `rm -rf ~/ios-signing`.
 
@@ -253,7 +268,7 @@ Renewals:
 
 | Item | When | How |
 | --- | --- | --- |
-| Apple Distribution certificate | Before it expires (one year) | Repeat Parts 1 and 3, then set `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`, `IOS_CODESIGN_IDENTITY` and `IOS_PROVISIONING_PROFILE_BASE64` again. An expired certificate doesn't affect the app already on the App Store. |
+| Apple Distribution certificate | Before it expires (one year) | Repeat Parts 1 and 3, then update `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD` and `IOS_CODESIGN_IDENTITY` (once at the org if using organization secrets), plus each app repository's `IOS_PROVISIONING_PROFILE_BASE64`. An expired certificate doesn't affect apps already on the App Store. |
 | Provisioning profile | With the certificate, or when it expires | Repeat Part 3 and set `IOS_PROVISIONING_PROFILE_BASE64` |
 | Developer Program membership | Every year | If it lapses, the app is removed from the App Store and TestFlight stops |
 

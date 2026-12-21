@@ -98,16 +98,21 @@ The release workflow expects these secrets for the macOS DMG job and the CLI job
 - `APPLE_API_KEY_ID`: the API key's ID
 - `APPLE_API_ISSUER_ID`: the issuer ID shown on the App Store Connect API keys page
 
-Set them with the GitHub CLI from the repository checkout (repeat in `mistermorph-pro`, which uses the same workflow):
+Set them with the GitHub CLI. If your GitHub organization builds multiple macOS or iOS apps under the same Apple Developer Team, store these six team-wide secrets as **organization secrets** scoped to the release repositories (see [Organization vs. Repository Secrets](#organization-vs-repository-secrets)):
 
 ```bash
-base64 -w0 DeveloperID.p12 | gh secret set APPLE_CERTIFICATE_BASE64
-gh secret set APPLE_CERTIFICATE_PASSWORD
-gh secret set APPLE_CODESIGN_IDENTITY --body "Developer ID Application: Example Inc (TEAMID1234)"
-base64 -w0 AuthKey_ABCD123456.p8 | gh secret set APPLE_API_KEY_BASE64
-gh secret set APPLE_API_KEY_ID --body ABCD123456
-gh secret set APPLE_API_ISSUER_ID --body <issuer id>
+ORG=<your-org>
+REPOS="mistermorph,mistermorph-pro"
+
+base64 -w0 DeveloperID.p12 | gh secret set APPLE_CERTIFICATE_BASE64 --org "$ORG" --repos "$REPOS"
+gh secret set APPLE_CERTIFICATE_PASSWORD --org "$ORG" --repos "$REPOS"
+gh secret set APPLE_CODESIGN_IDENTITY --org "$ORG" --repos "$REPOS" --body "Developer ID Application: Example Inc (TEAMID1234)"
+base64 -w0 AuthKey_ABCD123456.p8 | gh secret set APPLE_API_KEY_BASE64 --org "$ORG" --repos "$REPOS"
+gh secret set APPLE_API_KEY_ID --org "$ORG" --repos "$REPOS" --body ABCD123456
+gh secret set APPLE_API_ISSUER_ID --org "$ORG" --repos "$REPOS" --body <issuer id>
 ```
+
+(To set them on a single repository instead—for example on a private repository in a GitHub Free organization, where organization secrets are available only to public repositories—omit `--org` and `--repos` from the repository checkout.)
 
 `gh secret set` without `--body` prompts for the value, which keeps the password out of shell history. On macOS, use `base64 -i <file>` instead of `base64 -w0 <file>`.
 
@@ -264,6 +269,29 @@ Expected result:
 - timestamp exists
 
 SmartScreen reputation is separate from signature validity. A valid signature can still show an early-download reputation prompt for new releases.
+
+## Organization vs. Repository Secrets
+
+When the same GitHub organization ships several macOS, iOS, or desktop apps under one publisher identity, split Actions secrets between organization and repository scope by blast radius and lifecycle:
+
+| Secret(s) | Recommended Scope | Why |
+| --- | --- | --- |
+| `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_CODESIGN_IDENTITY` | **Organization** (`Selected repositories`) | Developer ID Application certificates belong to the Apple Developer Team, not a single Bundle ID. Rotating once at the org updates every macOS app. |
+| `APPLE_API_ISSUER_ID`, `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID` | **Organization** (`Selected repositories`) | Team-wide App Store Connect notarization credentials (`notarytool`). |
+| `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`, `IOS_CODESIGN_IDENTITY` | **Organization** (`Selected repositories`) | Apple Distribution certificates are team-wide across iOS and Mac App Store apps (and Apple caps how many Distribution certificates a team can hold). |
+| `IOS_API_KEY_BASE64`, `IOS_API_KEY_ID` | **Organization** (or **Repository** for strict per-app isolation) | Shareable across apps when the App Store Connect key has All Apps access; keep in the repository only if you mint an app-scoped key per repository. |
+| `ES_USERNAME`, `ES_PASSWORD`, `ES_CREDENTIAL_ID`, `ES_TOTP_SECRET` | **Organization** (`Selected repositories`) | Publisher-wide Windows Authenticode / eSigner signing credentials. |
+| `CF_ACCOUNT_ID` | **Organization** | Shared Cloudflare account identifier. |
+| `IOS_PROVISIONING_PROFILE_BASE64`, `IOS_APP_STORE_APP_ID` | **Repository** (per app) | Bound to one app's Bundle ID, entitlements, and numeric App Store Connect record. |
+| `UPDATE_SIGNING_KEY` | **Repository** (per app) | Auto-update Ed25519 private key; keep separate trust chains per product. |
+| `R2_BUCKET`, `R2_PUBLIC_BASE_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | **Repository** (prefer bucket-scoped tokens) | Prevents one app's release script from overwriting another app's bucket artifacts. |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `PLAY_SERVICE_ACCOUNT_JSON` | **Repository** (per app) | Android upload keys are permanently tied to a single application package on Google Play. |
+
+Migration notes:
+
+- **Repository access:** Always set organization secrets to **Selected repositories** (`gh secret set <NAME> --org <ORG> --repos repo-a,repo-b`), never **All repositories**, so experimental or untrusted workflows cannot read signing keys.
+- **GitHub plan caveat:** On **GitHub Free** organizations, organization secrets are exposed only to **public** repositories; private repositories require a GitHub Team or Enterprise organization plan (otherwise keep the secrets on the private repository).
+- **Zero-downtime cutover:** A repository secret overrides an organization secret with the same name. Add the organization secrets first, verify a build on a new or migrated repository, and then remove the duplicate repository-level secrets with `gh secret delete <NAME>`.
 
 ## Operator Checklist
 
