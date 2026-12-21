@@ -69,6 +69,7 @@ type Client struct {
 	bedrockModelArn    string
 	cacheKeyPrefix     string
 	toolsEmulationMode uniaiapi.ToolsEmulationMode
+	credentials        []string
 	client             *uniaiapi.Client
 }
 
@@ -97,6 +98,7 @@ func New(cfg Config) (*Client, error) {
 
 	geminiKey := strings.TrimSpace(cfg.APIKey)
 	geminiBase := strings.TrimSpace(cfg.Endpoint)
+	credentials := collectCredentials(cfg)
 
 	uCfg := uniaiapi.Config{
 		TypeSafeAPIKey:      strings.TrimSpace(cfg.APIKey),
@@ -126,7 +128,8 @@ func New(cfg Config) (*Client, error) {
 		XAISubscription:     cfg.XAISubscription,
 		Pricing:             pricing,
 
-		Debug: cfg.Debug,
+		// When credentials are configured, emit diagnostics only through the redacted DebugFn callback.
+		Debug: uniaiRawDebugEnabled(cfg.Debug, credentials),
 	}
 
 	return &Client{
@@ -144,6 +147,7 @@ func New(cfg Config) (*Client, error) {
 		bedrockModelArn:    strings.TrimSpace(cfg.AwsBedrockModelArn),
 		cacheKeyPrefix:     strings.TrimSpace(cfg.CacheKeyPrefix),
 		toolsEmulationMode: normalizeToolsEmulationMode(cfg.ToolsEmulationMode),
+		credentials:        credentials,
 		client:             uniaiapi.New(uCfg),
 	}, nil
 }
@@ -164,12 +168,14 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 	if strings.TrimSpace(req.InferenceProvider) == "" && c.inferenceProvider != "" {
 		req.InferenceProvider = c.inferenceProvider
 	}
+	req.DebugFn = c.redactDebugFn(req.DebugFn)
 	streamDebug := newStreamDebugCapture(c.provider, req.DebugFn, req.OnStream != nil && supportsStreaming(c.provider))
 	if streamDebug != nil {
 		req.OnStream = streamDebug.Wrap(req.OnStream)
 	}
 	opts := c.buildChatOptions(req, req.ForceJSON)
 	resp, err := c.client.Chat(ctx, opts...)
+	err = c.redactError(err)
 	if err != nil {
 		streamDebug.EmitPartial(err)
 		c.emitChatError(req.DebugFn, err, req.ForceJSON, 1)
@@ -178,6 +184,7 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 		streamDebug.Reset()
 		opts = c.buildChatOptions(req, false)
 		resp, err = c.client.Chat(ctx, opts...)
+		err = c.redactError(err)
 		if err != nil {
 			streamDebug.EmitPartial(err)
 			c.emitChatError(req.DebugFn, err, false, 2)
@@ -231,7 +238,9 @@ func (c *Client) CountTokens(ctx context.Context, req llm.Request) (int, error) 
 		req.InferenceProvider = c.inferenceProvider
 	}
 	req.OnStream = nil
+	req.DebugFn = c.redactDebugFn(req.DebugFn)
 	count, err := c.client.CountTokens(ctx, c.buildChatOptions(req, false)...)
+	err = c.redactError(err)
 	if err != nil {
 		if errors.Is(err, uniaiapi.ErrTokenCountUnsupported) {
 			return 0, fmt.Errorf("%w: %v", llm.ErrTokenCountUnsupported, err)
@@ -309,7 +318,8 @@ func normalizeOpenAIBase(endpoint string) string {
 	if matched, _ := regexp.MatchString(`/v\d+$`, endpoint); matched {
 		return endpoint
 	}
-	if strings.HasSuffix(endpoint, "/v1") || strings.Contains(endpoint, "/v1/") {
+	if strings.HasSuffix(endpoint, "/v1") || strings.Contains(endpoint, "/v1/") ||
+		strings.HasSuffix(endpoint, "/v1beta/openai") || strings.Contains(endpoint, "/v1beta/openai/") {
 		return endpoint
 	}
 	return endpoint + "/v1"

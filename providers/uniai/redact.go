@@ -1,0 +1,119 @@
+package uniai
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+
+	uniaiapi "github.com/quailyquaily/uniai"
+	"github.com/quailyquaily/uniai/evaluate"
+)
+
+const redactedPlaceholder = "[redacted]"
+
+var preservedErrorSentinels = []error{
+	context.Canceled,
+	context.DeadlineExceeded,
+	uniaiapi.ErrTokenCountUnsupported,
+	evaluate.ErrUnsupported,
+	evaluate.ErrInvalidRequest,
+	evaluate.ErrInvalidResponse,
+}
+
+func uniaiRawDebugEnabled(debug bool, credentials []string) bool {
+	return debug && len(credentials) == 0
+}
+
+func collectCredentials(cfg Config) []string {
+	candidates := []string{
+		cfg.APIKey,
+		cfg.AzureAPIKey,
+		cfg.CloudflareAPIToken,
+		cfg.AwsSecret,
+		cfg.AwsSessionToken,
+	}
+	seen := make(map[string]struct{}, len(candidates))
+	var out []string
+	for _, raw := range candidates {
+		secret := strings.TrimSpace(raw)
+		if secret == "" {
+			continue
+		}
+		if _, ok := seen[secret]; ok {
+			continue
+		}
+		seen[secret] = struct{}{}
+		out = append(out, secret)
+	}
+	// Replace longer secrets first so overlapping tokens never leave partial fragments.
+	sort.Slice(out, func(i, j int) bool {
+		return len(out[i]) > len(out[j])
+	})
+	return out
+}
+
+func redactText(s string, credentials []string) (string, bool) {
+	if s == "" || len(credentials) == 0 {
+		return s, false
+	}
+	changed := false
+	out := s
+	for _, cred := range credentials {
+		if cred != "" && strings.Contains(out, cred) {
+			out = strings.ReplaceAll(out, cred, redactedPlaceholder)
+			changed = true
+		}
+	}
+	return out, changed
+}
+
+func (c *Client) redactDebugFn(debug func(string, string)) func(string, string) {
+	if debug == nil || c == nil || len(c.credentials) == 0 {
+		return debug
+	}
+	creds := c.credentials
+	return func(label, payload string) {
+		redacted, _ := redactText(payload, creds)
+		debug(label, redacted)
+	}
+}
+
+func (c *Client) redactError(err error) error {
+	if err == nil || c == nil || len(c.credentials) == 0 {
+		return err
+	}
+	msg, changed := redactText(err.Error(), c.credentials)
+	if !changed {
+		return err
+	}
+	var matched []error
+	for _, sentinel := range preservedErrorSentinels {
+		if errors.Is(err, sentinel) {
+			matched = append(matched, sentinel)
+		}
+	}
+	// Break the original error chain so upstream SDK request/response structs are not retained.
+	return &redactedError{
+		msg:       msg,
+		sentinels: matched,
+	}
+}
+
+type redactedError struct {
+	msg       string
+	sentinels []error
+}
+
+func (e *redactedError) Error() string {
+	return e.msg
+}
+
+func (e *redactedError) Is(target error) bool {
+	for _, s := range e.sentinels {
+		if errors.Is(s, target) {
+			return true
+		}
+	}
+	return false
+}

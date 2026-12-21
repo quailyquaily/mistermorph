@@ -22,7 +22,7 @@ func (c *Client) Transcribe(ctx context.Context, req llm.TranscriptionRequest) (
 		defer cancel()
 	}
 	resp, err := c.client.Audio(ctx, buildTranscriptionOptions(req, c.provider, c.model)...)
-	if err != nil {
+	if err = c.redactError(err); err != nil {
 		return llm.TranscriptionResult{}, err
 	}
 	if resp == nil {

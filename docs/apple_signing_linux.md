@@ -128,28 +128,27 @@ Apple lets you download a key only once. If you lose the `.p8`, revoke that key 
 
 ## Part 5: Put the secrets into GitHub
 
-Set all six secrets in both repositories. The release workflow reads them on every tag.
+All six secrets belong to your Apple Developer Team rather than a single Bundle ID, so every macOS app in your GitHub organization can share them.
 
-1. Go to your `mistermorph` checkout and set the secrets. Replace the example values with yours. The commands without `--body` prompt for the value, so the password and IDs stay out of your shell history.
+- **Recommended when your organization builds multiple macOS/iOS apps:** store them once as **organization secrets** restricted to selected release repositories (`--org <org> --repos ...`). Note that on GitHub Free organizations, organization secrets are available only to public repositories; private repositories on a Free org still need repository-level secrets.
+- **Single-repository setup:** omit `--org` and `--repos` inside each repository checkout.
 
-   ```bash
-   cd path/to/mistermorph
-   base64 -w0 ~/apple-signing/DeveloperID.p12 | gh secret set APPLE_CERTIFICATE_BASE64
-   gh secret set APPLE_CERTIFICATE_PASSWORD
-   gh secret set APPLE_CODESIGN_IDENTITY --body "Developer ID Application: Example Inc (TEAMID1234)"
-   base64 -w0 ~/apple-signing/AuthKey_ABCD123456.p8 | gh secret set APPLE_API_KEY_BASE64
-   gh secret set APPLE_API_KEY_ID
-   gh secret set APPLE_API_ISSUER_ID
-   ```
-
-2. Do the same in `mistermorph-pro`: run the same commands from its checkout, or add `--repo <owner>/mistermorph-pro` to each `gh secret set`.
-3. Check the list in each repository. You should see all six names:
+1. Set the six secrets (replace `<your-org>` and the repository list, or drop `--org` / `--repos` for a single repo). Commands without `--body` prompt interactively so passwords and IDs stay out of shell history:
 
    ```bash
-   gh secret list | grep APPLE_
+   ORG=<your-org>
+   REPOS="mistermorph,mistermorph-pro"
+
+   base64 -w0 ~/apple-signing/DeveloperID.p12 | gh secret set APPLE_CERTIFICATE_BASE64 --org "$ORG" --repos "$REPOS"
+   gh secret set APPLE_CERTIFICATE_PASSWORD --org "$ORG" --repos "$REPOS"
+   gh secret set APPLE_CODESIGN_IDENTITY --org "$ORG" --repos "$REPOS" --body "Developer ID Application: Example Inc (TEAMID1234)"
+   base64 -w0 ~/apple-signing/AuthKey_ABCD123456.p8 | gh secret set APPLE_API_KEY_BASE64 --org "$ORG" --repos "$REPOS"
+   gh secret set APPLE_API_KEY_ID --org "$ORG" --repos "$REPOS"
+   gh secret set APPLE_API_ISSUER_ID --org "$ORG" --repos "$REPOS"
    ```
 
-4. Releases made before the switch to the API key used `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`. Once a release with the current workflow passes, delete them in both repositories:
+2. Check the secret list (`gh secret list --org "$ORG"` for org secrets, or `gh secret list` in a repository). You should see all six `APPLE_*` names. Note that a repository secret overrides an organization secret with the same name—when migrating existing repositories to organization secrets, delete the old repo-level copies once verified (`gh secret delete <NAME> --repo <org>/<repo>`).
+3. Releases made before the switch to the API key used `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`. Once a release with the current workflow passes, delete them if still present:
 
    ```bash
    gh secret delete APPLE_ID
