@@ -102,3 +102,14 @@ Fix round 2 built and pushed `34261891cb0ef2e701404edaf1105d66e5e97d3c` on `fact
 - Tests added: telegram/slack relay-only daemon tests, console reload/status test through the save path, relay whitespace test, and settings UI test (4 cases).
 - Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed (manager re-run); `nsh check` passed; `tests/settings-relay-tunnel.test.tsx` passed. No installs (yamux was already added in round 1).
 - Not checked: Console UI was not visually inspected in a live browser; relay E2E (public relay, real Telegram/Slack, long disconnect/reconnect, slow large upload) remains for review/live check, as in round 1.
+
+## factory · review · 2026-12-21 19:34
+head: 34261891cb0ef2e701404edaf1105d66e5e97d3c
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/consolecmd/console_settings.go:607: changing this tunnel's own URL/token/endpoint_id or disabling it remotely closes the old supervisor connection carrying the PUT before the response is written; the config may be saved but the caller gets a connection failure. Remote save must be able to confirm the commit (code-path judgment, not reproduced live).
+- [P2] cmd/mistermorph/consolecmd/relay_test.go:83,392: tests now cover the real PUT token-fix path, but not the full reloadRuntimeConfig/generation switch or tunnel disconnect + direct-access denial when server.auth_token is cleared.
+- [P2] cmd/mistermorph/consolecmd/relay_test.go:311,348: upload test still hits the relay directly and Agent Link checks text only; Console A proxied upload and Agent Link file delivery end-to-end remain unverified.
+- [P3] internal/daemonruntime/server.go:875,915: production path rebuilds the HTTP server inline while newDaemonHTTPServer() is only exercised by lifecycle tests; future prod-only route/timeout changes may escape those tests.
+- Round-1 P1s verified fixed: telegram/slack relay-only start (shared predicate in run loop and serveDaemon, TaskStore no longer suppresses it, no-listen+disabled still starts nothing); stale relay_status (PUT syncs tunnel from saved config before answering, supervisor waits for old exit under one write lock, UI polls 1.5s connecting / 5s settled with timers cleared on disable/unmount); endpoint_id wire whitespace now 400 while settings trim preserved.
+- Tests: gofmt, go vet ./..., go test ./... passed; go test -race ./internal/relaytunnel ./cmd/mistermorph/relaycmd passed; nsh check passed; tests/settings-relay-tunnel.test.tsx 4/4 passed. No project installs (nsh-extra/TypeScript restored only in the isolated check env). Not checked in a live browser, real Telegram/Slack, public relay, long disconnect/reconnect, 129 MiB slow upload, or real OS/AWS secret reads; full Console test.sh not run.
