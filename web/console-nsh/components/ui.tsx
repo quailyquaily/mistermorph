@@ -162,8 +162,8 @@ export function FadeIcon(props: {
       accessibilityElementsHidden
       style={{ width: props.size, height: props.size, pointerEvents: "none" }}
     >
-      <Image src={props.outline} style={layer(!props.filled, outlineColor(), false)} />
-      <Image src={props.fill} style={layer(props.filled, filledColor(), true)} />
+      <Image src={props.outline} style={layer(!props.filled, outlineColor(), false)} testID={props.testID && `${props.testID}-outline`} />
+      <Image src={props.fill} style={layer(props.filled, filledColor(), true)} testID={props.testID && `${props.testID}-fill`} />
     </View>
   );
 }

@@ -6,7 +6,7 @@
 // row of the topic that is open is the selected one (the topic list's soft fill, its words in a
 // stronger ink), and Solo has a row of its own in the head, the way back to its conversation (FT255).
 import type { JSX } from "nsh";
-import { cleanup, effect, Image, signal, Text, token, untracked, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { WorkerProfileImage } from "../../components/chat/ChatWorkerRoster";
 import { LogoMark } from "../../components/shared/LogoMark";
 import { coderMeta, coderMetaByTitleOrBackend, topicCoder, type CoderMeta } from "../../lib/coderTopics";
@@ -14,13 +14,13 @@ import { t } from "../../components/chat/i18n";
 import { ChatLoadError } from "../../components/chat/ChatLoadError";
 import { FadeText } from "../../components/motion/FadeText";
 import type { AccordionFocus } from "../../components/shared/Accordion";
-import { Icon, Spinner, Tip } from "../../components/ui";
+import { FadeIcon, Icon, Spinner, Tip } from "../../components/ui";
 import { avatarDisplayName, avatarProfileImageStyle, topicAvatar } from "../../lib/core/avatar-identity.js";
 import { isCronTopicID } from "../../lib/core/chat-cron-topics.js";
 import { localeState } from "../../lib/core/context.js";
 import { normalizeTopicID } from "../../lib/core/chat-task-history.js";
 import { SOLO_JOB_GROUPS, SOLO_THREAD_GROUPS, soloCount } from "../../lib/core/solo-overview.js";
-import { topicIcon } from "../../lib/core/topic-metadata.js";
+import { topicIcon, topicIconFill } from "../../lib/core/topic-metadata.js";
 import { topicTimeLabel } from "../chat/chatController";
 import { StatusDot, topicTitleClass } from "../chat/TopicSidebar";
 import {
@@ -207,8 +207,18 @@ function coderOfTopic(topic: any): CoderMeta | null {
   return null;
 }
 
-function rowTopicIcon(topic: any): JSX.Element {
-  return <Image class="overflow-hidden" src={topicIcon(topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />;
+/** A row's topic icon; the selected row's is filled, in its title's ink (as the topic list's is). */
+function RowTopicIcon(props: { topic: any; selected?: boolean; testID?: string }): JSX.Element {
+  return (
+    <FadeIcon
+      outline={topicIcon(props.topic)}
+      fill={topicIconFill(props.topic)}
+      filled={!!props.selected}
+      size={20}
+      color={props.selected ? "foreground" : "subtle"}
+      testID={props.testID}
+    />
+  );
 }
 
 export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; selected?: boolean; onOpen: (row: SoloThreadRow) => void; focus?: AccordionFocus }) {
@@ -219,7 +229,7 @@ export function SoloThreadRowView(props: { row: SoloThreadRow; mobile: boolean; 
       dot={threadDot(props.row.state)}
       mobile={props.mobile}
       selected={props.selected}
-      icon={rowTopicIcon(props.row.topic)}
+      icon={<RowTopicIcon topic={props.row.topic} selected={props.selected} testID={`solo-thread-${props.row.id}-icon`} />}
       avatar={avatarOf(props.row.topic)}
       coder={coderOfTopic(props.row.topic)}
       onPress={() => props.onOpen(props.row)}
@@ -238,7 +248,7 @@ export function SoloPinnedRowView(props: { row: SoloThreadRow; mobile: boolean; 
       dot={threadDot(props.row.state)}
       mobile={props.mobile}
       selected={props.selected}
-      icon={rowTopicIcon(props.row.topic)}
+      icon={<RowTopicIcon topic={props.row.topic} selected={props.selected} />}
       avatar={avatarOf(props.row.topic)}
       coder={coderOfTopic(props.row.topic)}
       onPress={() => props.onOpen(props.row)}
@@ -256,8 +266,11 @@ export function SoloJobRowView(props: { row: SoloJobRow; mobile: boolean; select
       mobile={props.mobile}
       selected={props.selected}
       icon={
-        <If when={props.row.topic?.icon} else={<Icon name="PhAlarm" size={20} color="subtle" />}>
-          <Image class="overflow-hidden" src={topicIcon(props.row.topic)} style={{ width: 20, height: 20, tintColor: token("subtle") as string }} />
+        <If
+          when={props.row.topic?.icon}
+          else={<Icon name="PhAlarm" size={20} filled={!!props.selected} color={props.selected ? "foreground" : "subtle"} />}
+        >
+          <RowTopicIcon topic={props.row.topic} selected={props.selected} />
         </If>
       }
       avatar={avatarOf(props.row.topic)}
