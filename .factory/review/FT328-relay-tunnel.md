@@ -1,3 +1,7 @@
+---
+branch: factory/FT328-relay-tunnel
+round: 1
+---
 # Built-in relay server and outbound runtime tunnel in Remote Control
 
 ## lyric · 2026-12-21 16:35
@@ -46,3 +50,33 @@ End-to-end encryption inside the tunnel beyond HTTPS/WSS to the self-hosted rela
 - Guardrail tests: relay client refuses to dial when `server.auth_token` is empty; Console's internal local token is rejected on external/relayed `/runtime`; runtime settings reload connects/disconnects the tunnel and activates `/runtime` without a process restart; `config_set` denies `server.relay.*` and `relay.*`; `secretkeys.IsSecretPath` excludes `server.relay.token` and `relay.token`.
 - Console checks (`nsh check`) and tests (`web/console-nsh/scripts/test.sh`), including tests for the `Remote Control` relay fields, status display, and copyable endpoint URL.
 - `assets/config/config.example.yaml` and English docs (`docs/configuration.md` / `docs/console.md`) updated; `gofmt`, `go vet ./...`, and `go test ./...` pass.
+## factory · plan · 2026-12-21 17:47
+**Behaviour.**
+1. `mistermorph relay serve` (`cmd/mistermorph/relaycmd`): stateless HTTP/WebSocket relay skipped by `agent.db` / `file_state_dir` root preflight unless `--config` is explicitly provided. Requires non-empty registration token (`--token`, `MISTER_MORPH_RELAY_TOKEN`, or `relay.token`), listens on `--listen` (`relay.listen`, default `127.0.0.1:9090`), serves `GET`/`HEAD /health` (`200`), authenticates `GET /v1/tunnel?endpoint_id=<id>` (`401` on invalid bearer token, `400` on invalid `endpoint_id`), upgrades to WebSocket + `yamux`, replaces any stale session holding the same `endpoint_id`, and forwards `ANY /e/<id>/runtime` and `/e/<id>/runtime/*` via `httputil.ReverseProxy` (`503` when offline).
+2. Outbound runtime tunnel (`internal/relaytunnel` + Console & channel runtimes): configured via `server.relay.{enabled,url,token,endpoint_id}` (`endpoint_id` defaults to persisted `instance_id`). Refuses to dial when `server.auth_token` is unset or `url`/`token` is missing, reporting a clear error in `Status`. Console `/runtime` mounts unconditionally behind a dynamic check on configured `server.auth_token` (never accepting the internal local-only token, returning `404` when unset) and hot-reloads tunnel config on `reloadRuntimeConfig()`. Standalone channel daemons connect outbound via `daemonruntime.StartServer` even when `<channel>.serve_listen` is unset; Console `managed_runtimes` clear `ServerRelay` so only the Console owns the tunnel.
+3. Security & UI: `server.relay.*` registered in `configsettings.ConsoleFields()` (`ApplyRuntimeRestart`, `token` `Sensitive: true`, `Normalize` on `url` and `endpoint_id`); `server.relay.token` and `relay.token` excluded in `secretkeys`; `server.relay` and `relay` denied in `configtools` (`config_set`). `Settings -> Remote Control` (`This Morph`) renders the toggle, fields, live `relay_status` (polling `/settings/console/relay-status` while `"connecting"`), error banner, and copyable `https://<relay>/e/<id>/runtime` URL across all 7 locales.
+
+**Design.**
+- `internal/relaytunnel` owns URL/ID normalization (`url.go`), chunked binary WebSocket `net.Conn` adaptation + `yamux` config (`wsconn.go`, 20s keepalive, 2 MiB stream window), stateless relay registry + `ReverseProxy` (`server.go`, identity-checked map cleanup on replacement, `DisableKeepAlives: true` over `yamux` streams), and the client reconnect `Supervisor` (`client.go`, exponential backoff 1s-2m resetting after 30s stable uptime, per-route body read deadlines matching `daemonruntime`).
+- `cmd/mistermorph/consolecmd/relay.go` centralizes `incomingRuntimeHandler()`, `configuredRuntimeAuthToken()`, `startRelayTunnel()`, `syncRelayTunnel()`, `relayStatusFromConfigView()`, and `GET /api/settings/console/relay-status`.
+
+**Scope.**
+- New packages `internal/relaytunnel` and `cmd/mistermorph/relaycmd`; wiring in `cmd/mistermorph/root.go`, `cmd/mistermorph/consolecmd`, `internal/daemonruntime`, `internal/channelopts`, `internal/channelruntime/*`, `internal/configdefaults`, `internal/configsettings`, `internal/secretkeys`, `internal/configtools`; Console UI in `web/console-nsh`; config template and English docs. Out of scope: inner E2EE beyond HTTPS/WSS, multi-tenant relay ACLs/quotas.
+
+**Decisions.**
+- Accept both `http(s)://` and `ws(s)://` in `server.relay.url` and canonicalize to `http(s)://` without trailing slash so derived WS dial URLs and HTTP endpoint URLs stay consistent.
+- `daemonruntime.StartServer` always returns a non-nil `*http.Server` (registering `sup.Close` via `RegisterOnShutdown` as well as context cancellation) when `Listen` is empty and `Relay.Enabled` is true, preserving typed-interface shutdown callers such as `line`.
+
+**Checking.**
+- Unit/integration tests in `internal/relaytunnel`, `cmd/mistermorph/relaycmd`, `cmd/mistermorph/consolecmd/relay_test.go` (end-to-end Console A -> Relay -> Tunnel -> Console B covering endpoint validation, `401`, task submit, `/stream/ws`, `/files/upload`, `/agentlink/ws` discovery & delivery, and dynamic settings reload), `configsettings`, `secretkeys`, `configtools`, plus Console `nsh check`, lint scripts, and `tests/settings-relay-tunnel.test.tsx`.
+
+## factory · 2026-12-21 17:47
+Built and pushed `a0e00b43e17fe9c04d38646d84e2c7ded5f07e59` on `factory/FT328-relay-tunnel` (49 files changed, based on `origin/master` `efe01d23`; no `never` paths touched).
+
+- Implemented `internal/relaytunnel` (`url.go`, `wsconn.go`, `server.go`, `client.go`, `relay_test.go`) and `mistermorph relay serve` (`cmd/mistermorph/relaycmd`, wired into `cmd/mistermorph/root.go` without touching `file_state_dir` / `agent.db` when `--config` is omitted).
+- Wired outbound tunnel supervisor and dynamic `server.auth_token`-gated `incomingRuntimeHandler()` in `cmd/mistermorph/consolecmd` (`relay.go`, `serve.go`, `console_settings.go`, `managed_runtime.go`, `relay_test.go`), and wired standalone channel runtimes via `daemonruntime.StartServer` and `internal/channelopts`.
+- Registered `server.relay.*` and `relay.*` defaults, `ConsoleFields()`, `secretkeys` exclusions, `config_set` deny rules, `assets/config/config.example.yaml`, and English docs (`docs/configuration.md`, `docs/console.md`).
+- Extended Console **Settings -> Remote Control** (`This Morph` card in `web/console-nsh`) with the relay fields, 7-locale i18n strings, live status polling while connecting, error display, and copyable external runtime URL, covered by `tests/settings-relay-tunnel.test.tsx`.
+- Installs: added Go module dependency `github.com/hashicorp/yamux v0.1.2` (`go.mod` / `go.sum`).
+- Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed; in `web/console-nsh`, `nsh check`, `nsh build`, `scripts/type-scale.test.mjs`, `scripts/ui-components-inventory.test.mjs`, `tests/settings-relay-tunnel.test.tsx`, and `tests/settings-page-sections.test.tsx` passed.
+- Not checked: Console UI changes were verified via `nsh check` and headless `nsh test` rather than visual inspection in a live browser window, and the remaining unrelated Console headless test files in `scripts/test.sh` were not run in full.
