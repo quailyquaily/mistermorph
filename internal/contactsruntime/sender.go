@@ -367,6 +367,16 @@ func (s *RoutingSender) Send(ctx context.Context, contact contacts.Contact, deci
 	case contacts.ChannelAgentLink:
 		return s.sendAgentLink(ctx, contact, decision)
 	default:
+		if contacts.IsPluginChannel(channel) {
+			target, resolveErr := contacts.ResolvePluginChannelTarget(channel, contact, decision.ChatID, decision.ContactID)
+			if resolveErr != nil {
+				return false, false, resolveErr
+			}
+			if decision.File != nil {
+				return s.sendAccountDMFile(ctx, channel, target, decision)
+			}
+			return s.publishAccountDM(ctx, channel, target, decision)
+		}
 		return false, false, fmt.Errorf("unsupported delivery channel: %s", channel)
 	}
 }

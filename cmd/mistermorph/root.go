@@ -222,7 +222,12 @@ func newRootRuntime() *rootRuntime {
 	cmd.AddCommand(newDoctorCmd())
 	cmd.AddCommand(newCreditsCmd())
 	cmd.AddCommand(skillscmd.New())
-	cmd.AddCommand(pluginscmd.New())
+	pluginChannelRuntime := newChannelCommandRuntime()
+	cmd.AddCommand(pluginscmd.NewWithChannel(pluginscmd.ChannelDependencies{
+		Dependencies:       pluginChannelRuntime.Dependencies(registryResolver, guardResolver),
+		HandleModelCommand: pluginChannelRuntime.HandleModelCommand,
+		HandleSkillCommand: pluginChannelRuntime.HandleSkillCommand,
+	}))
 	cmd.AddCommand(consolecmd.New(version))
 	cmd.AddCommand(relaycmd.New())
 	cmd.AddCommand(newInstallCmd())
@@ -733,7 +738,7 @@ func shouldPrepareRootRegistry(cmd *cobra.Command) bool {
 	switch cmd.CommandPath() {
 	case "morph", "morph chat":
 		return !cmd.Flags().Changed("runtime-url")
-	case "morph run", "morph telegram", "morph slack", "morph line", "morph lark", "morph mixin", "morph discord", "morph wechat", "morph whatsapp", "morph bluesky", "morph x", "morph tools":
+	case "morph run", "morph telegram", "morph slack", "morph line", "morph lark", "morph mixin", "morph discord", "morph wechat", "morph whatsapp", "morph bluesky", "morph x", "morph plugins channel", "morph tools":
 		return true
 	default:
 		return false

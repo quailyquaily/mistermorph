@@ -21,6 +21,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/contextcheckpoint"
 	"github.com/quailyquaily/mistermorph/internal/imagesession"
 	"github.com/quailyquaily/mistermorph/internal/jobrefs"
+	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/memories"
@@ -31,6 +32,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
+	"github.com/quailyquaily/mistermorph/tools/builtin"
 )
 
 type ClientDecorator func(client llm.Client, route llmutil.ResolvedRoute) llm.Client
@@ -772,6 +774,14 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 				return preparedRuntimeRun{}, memErr
 			}
 			memoryStore = store
+			// Expose channel_post to owner sessions (Console, built-in channels, plugin channels)
+			// and authorized proactive runs whenever a post-capable channel runtime is active.
+			// Execution remains fail-closed at the livesend boundary.
+			if livesend.CanPublishPost(ctx) && len(livesend.PostingChannels()) > 0 {
+				if err := reg.Replace(builtin.NewChannelPostTool()); err != nil {
+					return preparedRuntimeRun{}, err
+				}
+			}
 		}
 		// $mcp_<name> servers are connected for this run only, before the prompt and tool schemas
 		// are built, and closed with the run. Resume prepares the run again and reconnects them.

@@ -393,3 +393,42 @@ func TestManagedRuntimeSupervisorRejectsMissingConfigReader(t *testing.T) {
 		t.Fatal("PrepareReload(nil) error = nil, want missing config reader")
 	}
 }
+
+func TestManagedRuntimePluginChannelKindAndTaskStore(t *testing.T) {
+	kinds, err := normalizeManagedRuntimeKinds([]string{"telegram", "plugin:discord_js", "plugin:x_js", "plugin:discord_js"})
+	if err != nil {
+		t.Fatalf("normalizeManagedRuntimeKinds() error = %v", err)
+	}
+	if len(kinds) != 3 || kinds[1] != "plugin:discord_js" || kinds[2] != "plugin:x_js" {
+		t.Fatalf("kinds = %v", kinds)
+	}
+
+	// Reserved built-in channel IDs cannot be smuggled under plugin:<id>.
+	if _, err := normalizeManagedRuntimeKinds([]string{"plugin:telegram"}); err == nil {
+		t.Fatal("expected plugin:telegram to be rejected")
+	}
+
+	dir := t.TempDir()
+	store, err := newManagedRuntimeTaskStore("plugin:discord_js", 10, depsutil.CommonDependencies{
+		RuntimePaths: runtimepaths.Paths{
+			TasksDir:   filepath.Join(dir, "tasks"),
+			JournalDir: filepath.Join(dir, "journal"),
+		},
+	})
+	if err != nil || store == nil {
+		t.Fatalf("newManagedRuntimeTaskStore(plugin:discord_js) = %v, %v", store, err)
+	}
+
+	// Missing plugin skips cleanly without crashing reload preparation.
+	v := viper.New()
+	v.Set("file_state_dir", dir)
+	v.Set("console.managed_runtimes", []string{"plugin:discord_js"})
+	supervisor := newManagedRuntimeSupervisor(nil, false, false)
+	prepared, err := supervisor.PrepareReload(v)
+	if err != nil {
+		t.Fatalf("PrepareReload() error = %v", err)
+	}
+	if len(prepared.children) != 0 {
+		t.Fatalf("expected 0 started children when plugin is not installed, got %d", len(prepared.children))
+	}
+}

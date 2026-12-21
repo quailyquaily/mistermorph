@@ -530,6 +530,8 @@ func (s *Store) ConfigSnapshotOf(p *Plugin) ConfigSnapshot {
 			str = strings.TrimSpace(str)
 			if str != "" {
 				snap.Secrets[field.Key] = SecretFieldStatus{Configured: true, Source: secretSourceKind(str)}
+			} else if field.Env != "" && strings.TrimSpace(os.Getenv(field.Env)) != "" {
+				snap.Secrets[field.Key] = SecretFieldStatus{Configured: true, Source: "env"}
 			} else {
 				snap.Secrets[field.Key] = SecretFieldStatus{Configured: false}
 				if field.Required {
@@ -546,6 +548,13 @@ func (s *Store) ConfigSnapshotOf(p *Plugin) ConfigSnapshot {
 		if hasStored {
 			if v, ok, err := coerceNonSecretValue(field, raw); err == nil && ok {
 				effective, present = v, true
+			}
+		}
+		if !present && field.Env != "" {
+			if envRaw := strings.TrimSpace(os.Getenv(field.Env)); envRaw != "" {
+				if v, ok, err := coerceNonSecretValue(field, envRaw); err == nil && ok {
+					effective, present = v, true
+				}
 			}
 		}
 		if !present && field.Default != nil {

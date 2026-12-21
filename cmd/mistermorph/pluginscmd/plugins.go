@@ -26,13 +26,17 @@ import (
 )
 
 func New() *cobra.Command {
+	return NewWithChannel(ChannelDependencies{})
+}
+
+func NewWithChannel(channelDeps ChannelDependencies) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "plugins",
 		Short: "Install and manage plugins (Claude Code plugin format)",
 	}
 	cmd.AddCommand(newListCmd(), newInstallCmd(), newUpdateCmd(), newRemoveCmd(),
 		newEnableCmd(true), newEnableCmd(false), newConfigCmd(), newNotifyCmd(), newFieldCmd(),
-		newValidateCmd(), newJobsCmd())
+		newValidateCmd(), newJobsCmd(), newChannelCmd(channelDeps))
 	// A failed command says why; the usage text would bury that for the programs that call notify.
 	for _, sub := range cmd.Commands() {
 		sub.SilenceUsage = true
@@ -81,6 +85,9 @@ func describe(store *plugins.Store, record plugins.Record) string {
 	}
 	if len(plugin.Jobs) > 0 {
 		detail += fmt.Sprintf("  jobs-offered=%d", len(plugin.Jobs))
+	}
+	if plugin.Channel != nil {
+		detail += "  channel=" + plugin.Channel.ID
 	}
 	if len(plugin.Skipped) > 0 {
 		detail += "  not used: " + strings.Join(plugin.Skipped, ", ")
@@ -310,7 +317,18 @@ func printPreview(out io.Writer, p plugins.Preview) {
 	if p.JobsProblem != "" {
 		fmt.Fprintf(out, "\n  Its jobs do not read: %s\n", p.JobsProblem)
 	}
-	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 {
+	if p.Channel != nil {
+		caps := "-"
+		if len(p.Channel.Capabilities) > 0 {
+			caps = strings.Join(p.Channel.Capabilities, ", ")
+		}
+		fmt.Fprintf(out, "\n  Adds a JS channel: %s (id=%s, entry=%s, capabilities: %s)\n",
+			p.Channel.Title, p.Channel.ID, p.Channel.Entry, caps)
+	}
+	if p.ChannelProblem != "" {
+		fmt.Fprintf(out, "\n  Its channel does not read: %s\n", p.ChannelProblem)
+	}
+	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && p.Channel == nil && p.Canvas == nil {
 		fmt.Fprintln(out, "\n  It has no skills, no hooks and no roles.")
 	}
 	if len(p.Skipped) > 0 {

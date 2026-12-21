@@ -49,6 +49,9 @@ func normalizeBusChannel(channel string) (string, error) {
 	case channels.Telegram, channels.Slack, channels.Line, channels.Lark, channels.Discord, channels.Mixin, channels.WeChat, channels.WhatsApp, channels.Bluesky, channels.X, channels.AgentLink:
 		return value, nil
 	default:
+		if IsPluginChannel(value) {
+			return value, nil
+		}
 		return "", fmt.Errorf("unsupported bus channel: %q", channel)
 	}
 }

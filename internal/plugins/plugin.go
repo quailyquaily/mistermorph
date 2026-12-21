@@ -114,8 +114,12 @@ type Plugin struct {
 	AgentNotes    []string
 	// Jobs are the scheduled jobs a native manifest offers (jobs.go); JobsProblem says why a
 	// malformed `jobs` block was skipped.
-	Jobs            []JobOffer
-	JobsProblem     string
+	Jobs        []JobOffer
+	JobsProblem string
+	// Channel is the JS channel adapter a native manifest defines (channel.go); ChannelProblem says
+	// why a malformed `channel` block was skipped.
+	Channel         *ChannelSpec
+	ChannelProblem  string
 	configHookEnv   map[string]string
 	configSharedEnv map[string]string
 
@@ -162,6 +166,8 @@ type manifest struct {
 	Agents json.RawMessage `json:"agents"`
 	// Jobs is read from a native manifest only.
 	Jobs json.RawMessage `json:"jobs"`
+	// Channel is read from a native manifest only.
+	Channel json.RawMessage `json:"channel"`
 	// Capabilities is read from a native manifest only.
 	Capabilities json.RawMessage `json:"capabilities"`
 	// Env is read from a native manifest only.
@@ -201,7 +207,7 @@ func readManifest(root string) (manifest, error) {
 		}
 		m.file, m.native = rel, rel == NativeManifest
 		if !m.native {
-			m.Capabilities, m.Env, m.Canvas, m.Config, m.Files, m.Jobs = nil, nil, nil, nil, nil, nil
+			m.Capabilities, m.Env, m.Canvas, m.Config, m.Files, m.Jobs, m.Channel = nil, nil, nil, nil, nil, nil, nil
 		}
 		return m, nil
 	}
@@ -478,6 +484,14 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 			p.JobsProblem = err.Error()
 		} else {
 			p.Jobs = jobs
+			p.sources = append(p.sources, sources...)
+		}
+	}
+	if m.native && len(m.Channel) > 0 && strings.TrimSpace(string(m.Channel)) != "null" {
+		if ch, sources, err := parseManifestChannel(root, m.file, m.Channel); err != nil {
+			p.ChannelProblem = err.Error()
+		} else {
+			p.Channel = ch
 			p.sources = append(p.sources, sources...)
 		}
 	}

@@ -1,0 +1,509 @@
+package plugins
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/quailyquaily/mistermorph/internal/secref"
+)
+
+const (
+	maxChannelScriptBytes = 1 << 20
+	maxChannelIconBytes   = 64 << 10
+	defaultMaxTextLength  = 4000
+	defaultMaxFileBytes   = int64(20 << 20)
+	defaultStreamInterval = 400
+)
+
+var (
+	channelIDRE       = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	channelProtocolRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+)
+
+var disallowedSVGElements = map[string]bool{
+	"script":           true,
+	"foreignobject":    true,
+	"iframe":           true,
+	"frame":            true,
+	"frameset":         true,
+	"object":           true,
+	"embed":            true,
+	"applet":           true,
+	"handler":          true,
+	"listener":         true,
+	"set":              true,
+	"animate":          true,
+	"animatemotion":    true,
+	"animatetransform": true,
+	"animatecolor":     true,
+	"audio":            true,
+	"video":            true,
+	"meta":             true,
+	"link":             true,
+	"base":             true,
+}
+
+// Channel capabilities a JS channel plugin may declare in .morph-plugin/plugin.json.
+const (
+	ChannelCapDM        = "dm"
+	ChannelCapGroup     = "group"
+	ChannelCapFiles     = "files"
+	ChannelCapTyping    = "typing"
+	ChannelCapEdit      = "edit"
+	ChannelCapDelete    = "delete"
+	ChannelCapStream    = "stream"
+	ChannelCapReactions = "reactions"
+	ChannelCapApprovals = "approvals"
+	ChannelCapMentions  = "mentions"
+	ChannelCapPosts     = "posts"
+)
+
+var validChannelCapabilities = map[string]bool{
+	ChannelCapDM:        true,
+	ChannelCapGroup:     true,
+	ChannelCapFiles:     true,
+	ChannelCapTyping:    true,
+	ChannelCapEdit:      true,
+	ChannelCapDelete:    true,
+	ChannelCapStream:    true,
+	ChannelCapReactions: true,
+	ChannelCapApprovals: true,
+	ChannelCapMentions:  true,
+	ChannelCapPosts:     true,
+}
+
+var reservedBuiltInChannelIDs = map[string]bool{
+	"console":   true,
+	"telegram":  true,
+	"slack":     true,
+	"line":      true,
+	"lark":      true,
+	"discord":   true,
+	"mixin":     true,
+	"wechat":    true,
+	"wecom":     true,
+	"whatsapp":  true,
+	"bluesky":   true,
+	"x":         true,
+	"agentlink": true,
+}
+
+var reservedBuiltInProtocols = map[string]bool{
+	"tg":            true,
+	"slack":         true,
+	"line":          true,
+	"line_user":     true,
+	"lark":          true,
+	"lark_user":     true,
+	"mixin":         true,
+	"discord":       true,
+	"discord_user":  true,
+	"wechat":        true,
+	"wechat_user":   true,
+	"whatsapp":      true,
+	"whatsapp_user": true,
+	"bluesky":       true,
+	"bluesky_user":  true,
+	"x":             true,
+	"x_user":        true,
+	"wecom":         true,
+	"mm":            true,
+}
+
+// ValidChannelID reports whether id is a valid non-reserved plugin channel identifier.
+func ValidChannelID(id string) bool {
+	id = strings.TrimSpace(id)
+	return channelIDRE.MatchString(id) && !reservedBuiltInChannelIDs[id]
+}
+
+// ChannelSpec describes a JavaScript channel adapter shipped in a native .morph-plugin/plugin.json.
+type ChannelSpec struct {
+	ID                  string   `json:"id"`
+	Title               string   `json:"title,omitempty"`
+	Entry               string   `json:"entry"`
+	EntryFile           string   `json:"-"`
+	Icon                string   `json:"icon,omitempty"`
+	IconDataURL         string   `json:"icon_data_url,omitempty"`
+	ContactProtocols    []string `json:"contact_protocols"`
+	MaxTextLength       int      `json:"max_text_length,omitempty"`
+	MaxFileBytes        int64    `json:"max_file_bytes,omitempty"`
+	StreamMinIntervalMS int      `json:"stream_min_interval_ms,omitempty"`
+	GroupTriggerDefault string   `json:"group_trigger_default,omitempty"`
+	Capabilities        []string `json:"capabilities,omitempty"`
+}
+
+// HasCapability reports whether the channel declares cap.
+func (c *ChannelSpec) HasCapability(cap string) bool {
+	if c == nil {
+		return false
+	}
+	for _, item := range c.Capabilities {
+		if item == cap {
+			return true
+		}
+	}
+	return false
+}
+
+func parseManifestChannel(root, manifestFile string, raw json.RawMessage) (*ChannelSpec, []string, error) {
+	var in struct {
+		ID                  string   `json:"id"`
+		Title               string   `json:"title"`
+		Entry               string   `json:"entry"`
+		Icon                string   `json:"icon"`
+		ContactPrefixes     []string `json:"contact_prefixes"`
+		ContactProtocols    []string `json:"contact_protocols"`
+		MaxTextLength       int      `json:"max_text_length"`
+		MaxFileBytes        int64    `json:"max_file_bytes"`
+		StreamMinIntervalMS int      `json:"stream_min_interval_ms"`
+		GroupTriggerDefault string   `json:"group_trigger_default"`
+		Capabilities        []string `json:"capabilities"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, nil, fmt.Errorf("%s: channel must be an object: %w", manifestFile, err)
+	}
+	id := strings.TrimSpace(in.ID)
+	if !channelIDRE.MatchString(id) {
+		return nil, nil, fmt.Errorf("%s: channel.id %q must be 1-32 lower-case letters, digits or '_'", manifestFile, in.ID)
+	}
+	if reservedBuiltInChannelIDs[id] {
+		return nil, nil, fmt.Errorf("%s: channel.id %q is reserved by a built-in channel", manifestFile, id)
+	}
+
+	entryRel, err := validateManifestFilePath(strings.TrimSpace(in.Entry))
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: channel.entry: %w", manifestFile, err)
+	}
+	ext := strings.ToLower(path.Ext(entryRel))
+	if ext != ".js" && ext != ".mjs" {
+		return nil, nil, fmt.Errorf("%s: channel.entry %q must be a .js or .mjs module", manifestFile, entryRel)
+	}
+	entryAbs, ok := insideRootExact(root, entryRel)
+	if !ok {
+		return nil, nil, fmt.Errorf("%s: channel.entry %q escapes plugin root", manifestFile, entryRel)
+	}
+	info, err := os.Stat(entryAbs)
+	if err != nil || info.IsDir() {
+		return nil, nil, fmt.Errorf("%s: channel.entry %q does not exist", manifestFile, entryRel)
+	}
+	if info.Size() > maxChannelScriptBytes {
+		return nil, nil, fmt.Errorf("%s: channel.entry %q exceeds %d bytes", manifestFile, entryRel, maxChannelScriptBytes)
+	}
+	data, err := os.ReadFile(entryAbs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: channel.entry %q: %w", manifestFile, entryRel, err)
+	}
+	if !utf8.Valid(data) {
+		return nil, nil, fmt.Errorf("%s: channel.entry %q is not valid UTF-8", manifestFile, entryRel)
+	}
+
+	usedFiles := []string{entryAbs}
+	var iconRel, iconDataURL string
+	if rawIcon := strings.TrimSpace(in.Icon); rawIcon != "" {
+		rel, iconErr := validateManifestFilePath(rawIcon)
+		if iconErr != nil {
+			return nil, nil, fmt.Errorf("%s: channel.icon: %w", manifestFile, iconErr)
+		}
+		dataURL, iconAbs, iconErr := readChannelIconDataURL(root, manifestFile, rel)
+		if iconErr != nil {
+			return nil, nil, iconErr
+		}
+		iconRel = rel
+		iconDataURL = dataURL
+		usedFiles = append(usedFiles, iconAbs)
+	}
+
+	rawProtos := append([]string(nil), in.ContactProtocols...)
+	rawProtos = append(rawProtos, in.ContactPrefixes...)
+	if len(rawProtos) == 0 {
+		rawProtos = []string{id}
+	}
+	var protocols []string
+	seenProto := map[string]bool{}
+	for _, p := range rawProtos {
+		clean := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(p)), ":")
+		if !channelProtocolRE.MatchString(clean) {
+			return nil, nil, fmt.Errorf("%s: channel contact prefix %q must be 1-32 lower-case letters, digits or '_'", manifestFile, p)
+		}
+		if reservedBuiltInProtocols[clean] {
+			return nil, nil, fmt.Errorf("%s: channel contact prefix %q is reserved by a built-in channel", manifestFile, clean)
+		}
+		if !seenProto[clean] {
+			seenProto[clean] = true
+			protocols = append(protocols, clean)
+		}
+	}
+
+	var caps []string
+	seenCap := map[string]bool{}
+	for _, c := range in.Capabilities {
+		clean := strings.ToLower(strings.TrimSpace(c))
+		if !validChannelCapabilities[clean] {
+			return nil, nil, fmt.Errorf("%s: unknown channel capability %q", manifestFile, c)
+		}
+		if !seenCap[clean] {
+			seenCap[clean] = true
+			caps = append(caps, clean)
+		}
+	}
+
+	maxText := in.MaxTextLength
+	if maxText <= 0 {
+		maxText = defaultMaxTextLength
+	}
+	maxFile := in.MaxFileBytes
+	if maxFile <= 0 {
+		maxFile = defaultMaxFileBytes
+	}
+	streamInterval := in.StreamMinIntervalMS
+	if streamInterval <= 0 {
+		streamInterval = defaultStreamInterval
+	}
+	triggerDefault := strings.ToLower(strings.TrimSpace(in.GroupTriggerDefault))
+	switch triggerDefault {
+	case "":
+		triggerDefault = "strict"
+	case "strict", "smart", "talkative":
+	default:
+		return nil, nil, fmt.Errorf("%s: channel.group_trigger_default %q must be strict, smart or talkative", manifestFile, in.GroupTriggerDefault)
+	}
+
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		title = id
+	}
+	return &ChannelSpec{
+		ID:                  id,
+		Title:               title,
+		Entry:               entryRel,
+		EntryFile:           entryAbs,
+		Icon:                iconRel,
+		IconDataURL:         iconDataURL,
+		ContactProtocols:    protocols,
+		MaxTextLength:       maxText,
+		MaxFileBytes:        maxFile,
+		StreamMinIntervalMS: streamInterval,
+		GroupTriggerDefault: triggerDefault,
+		Capabilities:        caps,
+	}, usedFiles, nil
+}
+
+func readChannelIconDataURL(root, manifestFile, iconRel string) (string, string, error) {
+	var mimeType string
+	switch strings.ToLower(path.Ext(iconRel)) {
+	case ".svg":
+		mimeType = "image/svg+xml"
+	case ".png":
+		mimeType = "image/png"
+	case ".webp":
+		mimeType = "image/webp"
+	default:
+		return "", "", fmt.Errorf("%s: channel.icon %q must be an .svg, .png or .webp file", manifestFile, iconRel)
+	}
+	iconAbs, ok := insideRootExact(root, iconRel)
+	if !ok {
+		return "", "", fmt.Errorf("%s: channel.icon %q escapes plugin root", manifestFile, iconRel)
+	}
+	info, err := os.Stat(iconAbs)
+	if err != nil || info.IsDir() {
+		return "", "", fmt.Errorf("%s: channel.icon %q does not exist", manifestFile, iconRel)
+	}
+	if info.Size() <= 0 || info.Size() > maxChannelIconBytes {
+		return "", "", fmt.Errorf("%s: channel.icon %q must be between 1 and %d bytes", manifestFile, iconRel, maxChannelIconBytes)
+	}
+	raw, err := os.ReadFile(iconAbs)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: channel.icon %q: %w", manifestFile, iconRel, err)
+	}
+	if mimeType == "image/svg+xml" {
+		if err := validateSVGIcon(raw); err != nil {
+			return "", "", fmt.Errorf("%s: channel.icon %q %w", manifestFile, iconRel, err)
+		}
+	}
+	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(raw), iconAbs, nil
+}
+
+func compactLowerASCII(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= 0x20 {
+			continue
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func hasDisallowedActiveURI(s string) bool {
+	compact := compactLowerASCII(s)
+	return strings.Contains(compact, "javascript:") ||
+		strings.Contains(compact, "vbscript:") ||
+		strings.Contains(compact, "data:text/html") ||
+		strings.Contains(compact, "data:image/svg")
+}
+
+func hasDisallowedActiveCSS(s string) bool {
+	compact := compactLowerASCII(s)
+	return strings.Contains(compact, "expression(") ||
+		strings.Contains(compact, "@import") ||
+		strings.Contains(compact, "behavior:")
+}
+
+func validateSVGIcon(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return errors.New("is not valid UTF-8")
+	}
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	dec.Strict = true
+
+	seenRoot := false
+	inStyle := 0
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("is not valid XML: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.Directive:
+			return errors.New("contains disallowed active SVG content")
+		case xml.ProcInst:
+			if !strings.EqualFold(strings.TrimSpace(t.Target), "xml") {
+				return errors.New("contains disallowed active SVG content")
+			}
+		case xml.StartElement:
+			local := strings.ToLower(strings.TrimSpace(t.Name.Local))
+			if !seenRoot {
+				if local != "svg" {
+					return errors.New("does not contain an <svg> root")
+				}
+				seenRoot = true
+			}
+			if disallowedSVGElements[local] {
+				return errors.New("contains disallowed active SVG content")
+			}
+			if local == "style" {
+				inStyle++
+			}
+			for _, attr := range t.Attr {
+				attrLocal := strings.ToLower(strings.TrimSpace(attr.Name.Local))
+				if len(attrLocal) > 2 && strings.HasPrefix(attrLocal, "on") {
+					return errors.New("contains disallowed active SVG content")
+				}
+				if hasDisallowedActiveURI(attr.Value) {
+					return errors.New("contains disallowed active SVG content")
+				}
+				if attrLocal == "style" && hasDisallowedActiveCSS(attr.Value) {
+					return errors.New("contains disallowed active SVG content")
+				}
+			}
+		case xml.EndElement:
+			if strings.EqualFold(strings.TrimSpace(t.Name.Local), "style") && inStyle > 0 {
+				inStyle--
+			}
+		case xml.CharData:
+			if inStyle > 0 && (hasDisallowedActiveURI(string(t)) || hasDisallowedActiveCSS(string(t))) {
+				return errors.New("contains disallowed active SVG content")
+			}
+		}
+	}
+	if !seenRoot {
+		return errors.New("does not contain an <svg> root")
+	}
+	return nil
+}
+
+// ResolveRuntimeConfig returns p's effective runtime config map (with decrypted secret values and
+// environment variable fallbacks), the list of non-empty secret values for log redaction, and any
+// missing required field keys.
+func (s *Store) ResolveRuntimeConfig(ctx context.Context, p *Plugin) (map[string]any, []string, []string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	values := map[string]any{}
+	if p == nil || len(p.Config) == 0 {
+		return values, nil, nil, nil
+	}
+	var stored storedPluginConfig
+	if s != nil {
+		stored, _ = s.readStoredConfig(p.Name)
+	}
+	var resolver *secref.Resolver
+	var secrets []string
+	var missing []string
+
+	for _, field := range p.Config {
+		raw, hasStored := stored.Values[field.Key]
+		if field.Type == ConfigTypeSecret {
+			str, _ := raw.(string)
+			str = strings.TrimSpace(str)
+			var secretVal string
+			if str != "" && s != nil {
+				if resolver == nil {
+					resolver = secref.NewResolver(s.effectiveSecretSource())
+				}
+				res, err := resolver.ResolveString(ctx, str, secref.Options{EnvMissing: secref.EnvMissingWarn})
+				if err != nil {
+					return nil, nil, nil, fmt.Errorf("resolve secret %q: %w", field.Key, err)
+				}
+				secretVal = strings.TrimSpace(res.Value)
+			}
+			if secretVal == "" && field.Env != "" {
+				secretVal = strings.TrimSpace(os.Getenv(field.Env))
+			}
+			values[field.Key] = secretVal
+			if secretVal != "" {
+				secrets = append(secrets, secretVal)
+			} else if field.Required {
+				missing = append(missing, field.Key)
+			}
+			continue
+		}
+
+		var effective any
+		var present bool
+		if hasStored {
+			if v, ok, err := coerceNonSecretValue(field, raw); err == nil && ok {
+				effective, present = v, true
+			}
+		}
+		if !present && field.Env != "" {
+			if envRaw := strings.TrimSpace(os.Getenv(field.Env)); envRaw != "" {
+				if v, ok, err := coerceNonSecretValue(field, envRaw); err == nil && ok {
+					effective, present = v, true
+				}
+			}
+		}
+		if !present && field.Default != nil {
+			effective, present = field.Default, true
+		}
+		if !present && field.Type == ConfigTypeBoolean {
+			effective, present = false, true
+		}
+		if effective != nil {
+			values[field.Key] = effective
+		}
+		if field.Required && isMissingRequiredValue(field, effective, present) {
+			missing = append(missing, field.Key)
+		}
+	}
+	return values, secrets, missing, nil
+}

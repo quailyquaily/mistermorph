@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -58,6 +59,16 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 			}
 			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
 		}),
+		OnChange: func() {
+			if s.managed != nil {
+				reader := s.currentRuntimeConfigReader()
+				go func() {
+					if reloadErr := s.managed.ReloadConfig(reader); reloadErr != nil {
+						slog.Warn("plugin_managed_runtime_reload_failed", "error", reloadErr)
+					}
+				}()
+			}
+		},
 	})
 	register := func(path string, handler http.HandlerFunc) {
 		target.HandleFunc(prefix+path, authorize(handler))

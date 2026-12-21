@@ -5,9 +5,11 @@ import type { JSX } from "nsh";
 import { batch, cleanup, computed, effect, Image, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { endpointApiFetch } from "../../../lib/core/context.js";
+import { endpointRoutePath } from "../../../lib/core/endpoint-routes.js";
 import { buildConfigUpdate, createConfigDraft } from "../../../lib/core/config-fields.js";
 import { CHANNEL_TRIGGER_CONFIG_GROUPS } from "../../../lib/core/config-field-groups.js";
-import { Button, DropdownMenu, Kicker, MenuIconTrigger, SelectField, SidePane, SidePaneClose, TextField } from "../../../components/ui";
+import { navigate } from "../../../lib/router";
+import { Button, DropdownMenu, Icon, Kicker, MenuIconTrigger, SelectField, SidePane, SidePaneClose, TextField } from "../../../components/ui";
 import { SCROLLBAR } from "../../../components/motion";
 import {
   ConfigSettingsPanel,
@@ -17,9 +19,11 @@ import {
   type ConfigUpdate,
 } from "../../../components/settings/ConfigSettingsPanel";
 import { EnvManagedField } from "../../../components/settings/EnvManagedField";
+import { PluginConfigSection } from "../../../components/settings/PluginConfigSection";
 import { InSidePane } from "../../../components/settings/SettingFields";
 import { SecretInput } from "../../../components/settings/SecretInput";
 import { WeChatLoginPanel, XLoginPanel } from "../../../components/settings/ChannelLoginPanels";
+import { WorkspaceDirPickerDialog } from "../../../components/shared/WorkspaceDirPickerDialog";
 import { DirtyDot, PaneHead, SettingField, SettingsCard, SettingToggleRow } from "../../../components/settings-page/parts";
 import { copyText } from "../../../lib/platform";
 import { NARROW_PHONE } from "../../../lib/layout";
@@ -154,40 +158,71 @@ function phoneColumns() {
  * the square is 144pt; on phones it is its grid column's width, and the logo, the padding and the
  * corner dots shrink with it. A name too long for the square wraps, and is cut after two lines.
  */
-function ChannelTile(props: { s: SettingsStore; item: { id: string; titleKey: string; configured: boolean; running: boolean; dirty: boolean } }) {
+function ChannelTile(props: {
+  s: SettingsStore;
+  item: {
+    id: string;
+    titleKey: string;
+    title?: string;
+    iconDataUrl?: string;
+    isPlugin?: boolean;
+    configured: boolean;
+    running: boolean;
+    dirty: boolean;
+  };
+}) {
   const s = props.s;
   const hovered = signal(false);
   const active = () => s.openChannel() === props.item.id;
   const lit = () => props.item.configured || hovered();
   const phone = () => isMobile();
+  const label = () => props.item.title || t(props.item.titleKey);
+  const imageSrc = () => (props.item.iconDataUrl ? props.item.iconDataUrl : CHANNEL_LOGOS[props.item.id]);
   return (
     <View class={phone() ? "min-w-0" : ""} onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)}>
       <BaseButton
         onPress={() => s.openChannelPane(props.item.id)}
         selected={active()}
-        accessibilityLabel={t(props.item.titleKey)}
+        accessibilityLabel={label()}
         testID={`settings-channel-${props.item.id}`}
         class={`${phone() ? "w-full gap-1.5 p-2" : "size-36 gap-2.5 p-3"} items-center justify-center overflow-hidden ${CARD_CORNERS} border bg-card transition-colors duration-120 focus:outline-2 focus:outline-blue ${
           active() || hovered() ? "border-blue/45" : "border-line"
         }`}
         style={phone() ? { aspectRatio: 1 } : undefined}
       >
-        <Image
-          src={CHANNEL_LOGOS[props.item.id]}
-          accessibilityElementsHidden
-          testID={`settings-channel-${props.item.id}-logo`}
-          class={`overflow-hidden ${lit() ? "" : "grayscale"}`}
-          style={{
-            ...(phone() ? { width: "44%", maxWidth: 44, maxHeight: 44, aspectRatio: 1 } : { width: 44, height: 44 }),
-            opacity: props.item.configured ? 1 : hovered() ? 0.8 : 0.45,
-          }}
-        />
+        <If
+          when={Boolean(imageSrc())}
+          else={
+            <View
+              accessibilityElementsHidden
+              testID={`settings-channel-${props.item.id}-logo`}
+              class="items-center justify-center overflow-hidden"
+              style={{
+                ...(phone() ? { width: "44%", maxWidth: 44, maxHeight: 44, aspectRatio: 1 } : { width: 44, height: 44 }),
+                opacity: props.item.configured ? 1 : hovered() ? 0.8 : 0.45,
+              }}
+            >
+              <Icon name="PhPuzzlePiece" size={28} class={lit() ? "text-foreground" : "text-subtle"} />
+            </View>
+          }
+        >
+          <Image
+            src={imageSrc()}
+            accessibilityElementsHidden
+            testID={`settings-channel-${props.item.id}-logo`}
+            class={`overflow-hidden ${lit() ? "" : "grayscale"}`}
+            style={{
+              ...(phone() ? { width: "44%", maxWidth: 44, maxHeight: 44, aspectRatio: 1 } : { width: 44, height: 44 }),
+              opacity: props.item.configured ? 1 : hovered() ? 0.8 : 0.45,
+            }}
+          />
+        </If>
         <Text
           testID={`settings-channel-${props.item.id}-name`}
           class="max-w-full text-center text-xs text-(--text-xs) leading-(--leading-16-2) text-subtle"
           style={phone() ? { numberOfLines: 2 } : undefined}
         >
-          {t(props.item.titleKey)}
+          {label()}
         </Text>
         <If when={props.item.running}>
           <View
@@ -224,6 +259,15 @@ export function ChannelsSection(props: { s: SettingsStore }) {
           </View>
         )}
       </Each>
+      <View class="flex-row items-center pt-1">
+        <Button
+          variant="outlined"
+          size="xs"
+          label={t("settings_plugins_add")}
+          testID="settings-channels-add-plugin"
+          onPress={() => navigate(endpointRoutePath(s.settingsEndpointRef(), "/settings/plugins"))}
+        />
+      </View>
     </View>
   );
 }
@@ -850,17 +894,57 @@ function WeComPanel(props: { s: SettingsStore }) {
 function ChannelPaneBody(props: { s: SettingsStore; wecomConfig: WeComConfigState }) {
   const s = props.s;
   const managed = () => s.channelManagedItem(s.openChannel());
+  const pluginItem = () => s.openPluginChannel();
+  const dirPickerOpen = signal(false);
+  const dirPickerTarget = signal<{ initial: string; apply: (dir: string) => void } | null>(null);
   // The pane's forms take one field per row; the provider is here because the body is built
   // before the frame around it.
   return (
     <InSidePane.Provider value={true}>
     <View class="gap-4">
+      <If when={pluginItem()}>
+        {(plugin) => (
+          <View class="gap-4" testID={`settings-channel-plugin-${plugin().channel?.id || plugin().name}`}>
+            <If when={Boolean(plugin().description)}>
+              <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">{plugin().description}</Text>
+            </If>
+            <If when={plugin().enabled === false}>
+              <View class="border-b border-line-soft pb-2">
+                <SettingToggleRow
+                  first
+                  title={plugin().name}
+                  note={t("settings_plugins_title")}
+                  checked={plugin().enabled !== false}
+                  disabled={s.pluginChannelWorking() || s.consoleLoading() || s.consoleSaving()}
+                  onChange={(checked) => void s.setPluginChannelEnabled(plugin().name, checked)}
+                  testID="settings-channel-plugin-enable"
+                />
+              </View>
+            </If>
+            <If when={(plugin().config_fields?.length || 0) > 0}>
+              <PluginConfigSection
+                pluginName={plugin().name}
+                fields={plugin().config_fields || []}
+                values={plugin().config}
+                secrets={plugin().config_secrets}
+                disabled={s.pluginChannelWorking() || s.consoleLoading() || s.consoleSaving()}
+                error={s.pluginChannelConfigError()}
+                onBrowsePath={(_key, current, apply) => {
+                  dirPickerTarget.set({ initial: current, apply });
+                  dirPickerOpen.set(true);
+                }}
+                onSave={(name, payload) => s.savePluginChannelConfig(name, payload)}
+              />
+            </If>
+          </View>
+        )}
+      </If>
       <If when={s.openChannel() === "wecom"}>
         <View class="min-w-0" testID="settings-channel-wecom-config">
           <WeComConfigPanel s={s} state={props.wecomConfig} />
         </View>
       </If>
-      <Each of={s.openChannel() ? [s.openChannel()] : []} key={(id) => id}>
+      <Each of={s.openChannel() && !pluginItem() ? [s.openChannel()] : []} key={(id) => id}>
         {(id) => (
           <View class="gap-4">
             <Each of={CHANNEL_FIELDS[id()]?.fields || []}>{(field) => <ChannelField s={s} channel={untracked(id)} field={field()} />}</Each>
@@ -892,8 +976,8 @@ function ChannelPaneBody(props: { s: SettingsStore; wecomConfig: WeComConfigStat
             <SettingToggleRow
               first
               title={t("settings_channel_run_in_console")}
-              note={t(item().noteKey)}
-              checked={!!s.state.managedRuntimes[s.openChannel()]}
+              note={item().noteKey ? t(item().noteKey) : undefined}
+              checked={s.isManagedRuntimeEnabled(s.openChannel())}
               disabled={s.consoleLoading() || s.consoleSaving()}
               onChange={(checked) => s.setManagedRuntimeEnabled(untracked(s.openChannel), checked)}
               testID="settings-channel-run-in-console"
@@ -901,6 +985,25 @@ function ChannelPaneBody(props: { s: SettingsStore; wecomConfig: WeComConfigStat
           </View>
         )}
       </If>
+      <WorkspaceDirPickerDialog
+        open={dirPickerOpen()}
+        endpointRef={s.settingsEndpointRef()}
+        initialDir={dirPickerTarget()?.initial || ""}
+        onClose={() => {
+          batch(() => {
+            dirPickerOpen.set(false);
+            dirPickerTarget.set(null);
+          });
+        }}
+        onConfirm={(dir) => {
+          const target = untracked(dirPickerTarget);
+          batch(() => {
+            dirPickerOpen.set(false);
+            dirPickerTarget.set(null);
+          });
+          target?.apply(dir);
+        }}
+      />
     </View>
     </InSidePane.Provider>
   );
@@ -933,7 +1036,7 @@ export function ChannelPane(props: { s: SettingsStore }) {
   const open = () => Boolean(s.openChannel());
   const frame = (body: JSX.Element) => (
     <InSidePane.Provider value={true}>
-    <View class="flex-1" testID="settings-channel-pane" accessibilityLabel={t(s.openChannelTitleKey())}>
+    <View class="flex-1" testID="settings-channel-pane" accessibilityLabel={s.openChannelLabel()}>
       <ChannelPaneHeader s={s} />
       <Scroll class="flex-1" contentClass={`gap-4 px-4 pt-4 ${s.saveBarVisible() ? "pb-[88px]" : "pb-6"}`} scrollbar={SCROLLBAR}>
         {body}
@@ -942,7 +1045,7 @@ export function ChannelPane(props: { s: SettingsStore }) {
     </InSidePane.Provider>
   );
   return (
-    <SidePane open={open()} onClose={() => s.closeChannelPane()} label={t(s.openChannelTitleKey())}>
+    <SidePane open={open()} onClose={() => s.closeChannelPane()} label={s.openChannelLabel()}>
       {frame(<ChannelPaneBody s={s} wecomConfig={wecomConfig} />)}
     </SidePane>
   );

@@ -719,6 +719,9 @@ func normalizeContactChannel(raw string) string {
 	case ChannelConsole, ChannelTelegram, ChannelSlack, ChannelLine, ChannelLark, ChannelMixin, ChannelDiscord, ChannelWeChat, ChannelWhatsApp, ChannelBluesky, ChannelX, ChannelAgentLink:
 		return value
 	default:
+		if IsPluginChannel(value) {
+			return value
+		}
 		return ""
 	}
 }
