@@ -149,7 +149,7 @@ const MIDNIGHT = palette({
   info: "#9fc6ff",
   pending: "#f4e97a",
   onAccent: "#0f141c",
-  charts: ["#cfa35a", "#f4a097", "#6fcf97", "#9fc6ff", "#8f6cf0", "#d0409a"],
+  charts: ["#3d95f5", "#f06a2c", "#14b08f", "#c98d10", "#a35ef2", "#e85fac"],
   mainnav: {
     fill: "#121822",
     foreground: "#f3f5f8",
@@ -303,7 +303,7 @@ const ZUMEN = palette({
   info: "#2463ae",
   pending: "#8a6a10",
   onAccent: "#ffffff",
-  charts: ["#2463ae", "#d2603a", "#2a8a6a", "#b98a1f", "#9047b8", "#3a4150"],
+  charts: ["#2463ae", "#ff7a00", "#0fa58a", "#e0b000", "#9047b8", "#3a4150"],
   mainnav: {
     fill: "#f7f8f9",
     foreground: "#15171c",
