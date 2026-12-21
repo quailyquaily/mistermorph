@@ -1,5 +1,5 @@
 ---
-branch: factory/FT330-desktop-first-launch-connection-choice
+branch: factory/FT332-desktop-first-launch-connection-choice
 ---
 # Desktop: choose local kernel or remote server on first launch
 
