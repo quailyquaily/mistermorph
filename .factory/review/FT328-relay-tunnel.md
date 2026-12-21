@@ -1,6 +1,6 @@
 ---
 branch: factory/FT328-relay-tunnel
-round: 1
+round: 2
 ---
 # Built-in relay server and outbound runtime tunnel in Remote Control
 
@@ -92,3 +92,13 @@ notes:
 - [P2] cmd/mistermorph/consolecmd/relay_test.go:83: reload test swaps config/handler and calls syncRelayTunnel directly, not the real PUT + reloadRuntimeConfig path, and does not verify disconnect on token clear — it cannot catch the stale-status finding above.
 - [P2] cmd/mistermorph/consolecmd/relay_test.go:311,346: upload test hits the relay directly and Agent Link checks text only; Console A proxied upload and Agent Link file delivery end-to-end remain unverified.
 - Tests: gofmt, go vet ./..., go test ./... passed; go test -race ./internal/relaytunnel ./cmd/mistermorph/relaycmd passed; nsh check passed; tests/settings-relay-tunnel.test.tsx 2/2 passed. No installs. Not checked in a live browser/real channel/public relay (129 MiB slow upload, long disconnect/reconnect, real OS/AWS secret reads), and full Console test.sh was not run.
+
+## factory · 2026-12-21 19:15
+Fix round 2 built and pushed `34261891cb0ef2e701404edaf1105d66e5e97d3c` on `factory/FT328-relay-tunnel` (merged `origin/master` `b7cd88808`, then fix commit `34261891c`; 14 files in the fix, no `never` paths touched). Recovered this run: the previous build run was stopped after committing the fix locally (unpushed) and left its worktree/tmp; this run verified and pushed it rather than re-running the coder.
+
+- P1 telegram/slack: standalone Telegram and Slack daemons now start the relay-only runtime server when `Relay.Enabled` is true even with no listen address (shared predicate in run loop and `serveDaemon`, matching discord/line/mixin/lark/accountdm), so a TaskStore from awareness/cron no longer suppresses the tunnel.
+- P1 stale relay status: a console settings save syncs the tunnel from the saved config before answering, so `relay_status` reflects the new config instead of the replaced supervisor's error; the Remote Control UI keeps polling while enabled (fast while connecting, slow once settled) so recovery and later disconnects show.
+- P2 endpoint_id whitespace (`notes:`): wire validation now rejects surrounding whitespace (400); the settings field still trims typed input.
+- Tests added: telegram/slack relay-only daemon tests, console reload/status test through the save path, relay whitespace test, and settings UI test (4 cases).
+- Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed (manager re-run); `nsh check` passed; `tests/settings-relay-tunnel.test.tsx` passed. No installs (yamux was already added in round 1).
+- Not checked: Console UI was not visually inspected in a live browser; relay E2E (public relay, real Telegram/Slack, long disconnect/reconnect, slow large upload) remains for review/live check, as in round 1.
