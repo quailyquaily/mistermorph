@@ -85,3 +85,12 @@ Fix round 2 built and pushed `35de2a04da0fda8d650f8e912e6bd24badbd2761` on `fact
 - Installs: none.
 - Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed on merged head `35de2a04d` (manager-verified); coder also ran targeted pluginchannel/taskruntime/consolecmd/plugins tests and `-race` on touched packages, all pass. No Console sources changed, so `nsh check`/Console tests not re-run this round.
 - Not checked: live Discord Gateway / X API v2 production credentials; browser visual inspection.
+
+## factory · review · 2026-12-21 22:14
+head: 35de2a04da0fda8d650f8e912e6bd24badbd2761
+verdict: pass
+notes:
+- [P2] plugins/channel-x/channel.js:280: after switching to a different X account via credential replacement, persisted `messaged_users` opt-ins from the previous account carry over, so users who only messaged account A can still pass `sendProactive` checks under account B. Proactive DM opt-in should be scoped to the current X account (same-account re-authorization should keep it).
+- Tests on the merged-clean head: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed (183 pkgs ok, 21 no tests, 0 fail); targeted regression tests for all 6 prior P1s + 5 P2s 9/9 pass. Branch merges cleanly with `origin/master` (`204892e96`); no `never` paths touched; `git diff --check` clean. No installs.
+- Not checked: live Discord Gateway / X API production credentials, browser visual inspection; Console sources unchanged this round so `nsh check`/Console tests not re-run (prior round: nsh check ok, targeted 55/55). Built-in-channel Owner sessions verified via shared runtime code/tests, not a live channel run.
+- Prior P1 verification: (1) unsupported-content reply after group-trigger, strict/untriggered silent — FIXED (runtime.go:548-604); (2) Discord RESUMED restores botId — FIXED (channel.js:316-331,424-431); (3) proactive file requires sendFile+files, preserves attachment/filename/caption/protocol — FIXED (runtime.go:1425-1446, channel.js:532-554); (4) X OAuth fingerprint distinguishes rotation vs credential replacement — FIXED (channel.js:91-95,116-203); (5) dedupe commits only on successful processInbound, 3-failures-then-skip — FIXED (runtime.go:793-844, channel.js:409-441); (6) channel_post centralized in taskruntime.prepareRun, fail-closed at livesend — FIXED (taskruntime/runtime.go:777-784, livesend.go:73-83,175-178).
