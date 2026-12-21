@@ -1,10 +1,14 @@
 package plugins
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"regexp"
@@ -25,9 +29,30 @@ const (
 var (
 	channelIDRE       = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	channelProtocolRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
-	svgEventAttrRE    = regexp.MustCompile(`(?i)\bon[a-z]+\s*=`)
-	svgDangerousTagRE = regexp.MustCompile(`(?i)<\s*(?:script|foreignobject|iframe|object|embed)\b|javascript:`)
 )
+
+var disallowedSVGElements = map[string]bool{
+	"script":           true,
+	"foreignobject":    true,
+	"iframe":           true,
+	"frame":            true,
+	"frameset":         true,
+	"object":           true,
+	"embed":            true,
+	"applet":           true,
+	"handler":          true,
+	"listener":         true,
+	"set":              true,
+	"animate":          true,
+	"animatemotion":    true,
+	"animatetransform": true,
+	"animatecolor":     true,
+	"audio":            true,
+	"video":            true,
+	"meta":             true,
+	"link":             true,
+	"base":             true,
+}
 
 // Channel capabilities a JS channel plugin may declare in .morph-plugin/plugin.json.
 const (
@@ -302,18 +327,108 @@ func readChannelIconDataURL(root, manifestFile, iconRel string) (string, string,
 		return "", "", fmt.Errorf("%s: channel.icon %q: %w", manifestFile, iconRel, err)
 	}
 	if mimeType == "image/svg+xml" {
-		if !utf8.Valid(raw) {
-			return "", "", fmt.Errorf("%s: channel.icon %q is not valid UTF-8", manifestFile, iconRel)
-		}
-		text := string(raw)
-		if !strings.Contains(strings.ToLower(text), "<svg") {
-			return "", "", fmt.Errorf("%s: channel.icon %q does not contain an <svg> root", manifestFile, iconRel)
-		}
-		if svgDangerousTagRE.MatchString(text) || svgEventAttrRE.MatchString(text) {
-			return "", "", fmt.Errorf("%s: channel.icon %q contains disallowed active SVG content", manifestFile, iconRel)
+		if err := validateSVGIcon(raw); err != nil {
+			return "", "", fmt.Errorf("%s: channel.icon %q %w", manifestFile, iconRel, err)
 		}
 	}
 	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(raw), iconAbs, nil
+}
+
+func compactLowerASCII(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= 0x20 {
+			continue
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func hasDisallowedActiveURI(s string) bool {
+	compact := compactLowerASCII(s)
+	return strings.Contains(compact, "javascript:") ||
+		strings.Contains(compact, "vbscript:") ||
+		strings.Contains(compact, "data:text/html") ||
+		strings.Contains(compact, "data:image/svg")
+}
+
+func hasDisallowedActiveCSS(s string) bool {
+	compact := compactLowerASCII(s)
+	return strings.Contains(compact, "expression(") ||
+		strings.Contains(compact, "@import") ||
+		strings.Contains(compact, "behavior:")
+}
+
+func validateSVGIcon(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return errors.New("is not valid UTF-8")
+	}
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	dec.Strict = true
+
+	seenRoot := false
+	inStyle := 0
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("is not valid XML: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.Directive:
+			return errors.New("contains disallowed active SVG content")
+		case xml.ProcInst:
+			if !strings.EqualFold(strings.TrimSpace(t.Target), "xml") {
+				return errors.New("contains disallowed active SVG content")
+			}
+		case xml.StartElement:
+			local := strings.ToLower(strings.TrimSpace(t.Name.Local))
+			if !seenRoot {
+				if local != "svg" {
+					return errors.New("does not contain an <svg> root")
+				}
+				seenRoot = true
+			}
+			if disallowedSVGElements[local] {
+				return errors.New("contains disallowed active SVG content")
+			}
+			if local == "style" {
+				inStyle++
+			}
+			for _, attr := range t.Attr {
+				attrLocal := strings.ToLower(strings.TrimSpace(attr.Name.Local))
+				if len(attrLocal) > 2 && strings.HasPrefix(attrLocal, "on") {
+					return errors.New("contains disallowed active SVG content")
+				}
+				if hasDisallowedActiveURI(attr.Value) {
+					return errors.New("contains disallowed active SVG content")
+				}
+				if attrLocal == "style" && hasDisallowedActiveCSS(attr.Value) {
+					return errors.New("contains disallowed active SVG content")
+				}
+			}
+		case xml.EndElement:
+			if strings.EqualFold(strings.TrimSpace(t.Name.Local), "style") && inStyle > 0 {
+				inStyle--
+			}
+		case xml.CharData:
+			if inStyle > 0 && (hasDisallowedActiveURI(string(t)) || hasDisallowedActiveCSS(string(t))) {
+				return errors.New("contains disallowed active SVG content")
+			}
+		}
+	}
+	if !seenRoot {
+		return errors.New("does not contain an <svg> root")
+	}
+	return nil
 }
 
 // ResolveRuntimeConfig returns p's effective runtime config map (with decrypted secret values and

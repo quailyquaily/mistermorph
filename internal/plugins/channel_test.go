@@ -102,10 +102,18 @@ func TestChannelIconValidationAndHTTPView(t *testing.T) {
 		}
 	})
 
-	t.Run("SVG with script or event handler is rejected", func(t *testing.T) {
+	t.Run("SVG with script, namespaced active tags, event handlers, or directives is rejected", func(t *testing.T) {
 		for _, badSVG := range []string{
 			`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
 			`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>`,
+			`<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg"><svg:script>alert(1)</svg:script></svg>`,
+			`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xhtml="http://www.w3.org/1999/xhtml"><xhtml:foreignObject><xhtml:iframe src="https://evil.example"/></xhtml:foreignObject></svg>`,
+			`<svg xmlns="http://www.w3.org/2000/svg" xmlns:ev="http://www.w3.org/2001/xml-events" ev:onload="alert(1)"></svg>`,
+			`<svg xmlns="http://www.w3.org/2000/svg"><a href="java&#x09;script:alert(1)"><rect width="10" height="10"/></a></svg>`,
+			`<?xml-stylesheet type="text/xsl" href="evil.xsl"?><svg xmlns="http://www.w3.org/2000/svg"></svg>`,
+			`<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg"></svg>`,
+			`<not-svg xmlns="http://www.w3.org/2000/svg"><svg/></not-svg>`,
+			`<svg xmlns="http://www.w3.org/2000/svg"><unclosed></svg>`,
 		} {
 			pluginDir := t.TempDir()
 			_ = os.MkdirAll(filepath.Join(pluginDir, ".morph-plugin"), 0o755)
@@ -120,6 +128,84 @@ func TestChannelIconValidationAndHTTPView(t *testing.T) {
 			if rep.OK() {
 				t.Fatalf("expected bad SVG %q to fail validation", badSVG)
 			}
+		}
+	})
+
+	t.Run("config_missing respects env-var fallback in HTTP view and snapshot", func(t *testing.T) {
+		t.Setenv("TEST_ENV_CHAN_TOKEN", "env-secret-token")
+		t.Setenv("TEST_ENV_CHAN_CLIENT_ID", "env-client-123")
+
+		pluginDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(pluginDir, ".morph-plugin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{
+  "name": "chan-env-only",
+  "description": "Channel configured only via env vars",
+  "channel": {
+    "id": "env_only_js",
+    "entry": "channel.js",
+    "contact_prefixes": ["env_only_js:"],
+    "capabilities": ["dm"]
+  },
+  "config": [
+    { "key": "bot_token", "type": "secret", "required": true, "env": "TEST_ENV_CHAN_TOKEN" },
+    { "key": "client_id", "type": "string", "required": true, "env": "TEST_ENV_CHAN_CLIENT_ID" }
+  ]
+}`
+		if err := os.WriteFile(filepath.Join(pluginDir, ".morph-plugin", "plugin.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pluginDir, "channel.js"), []byte(`export default { async run() {} };`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		stateDir := t.TempDir()
+		h := NewHTTPHandler(HTTPHandlerOptions{StateDir: stateDir})
+		prevBody, _ := json.Marshal(map[string]any{"source": pluginDir})
+		prevRec := httptest.NewRecorder()
+		h.Preview(prevRec, httptest.NewRequest(http.MethodPost, "/settings/plugins/preview", bytes.NewReader(prevBody)))
+		if prevRec.Code != http.StatusOK {
+			t.Fatalf("Preview status = %d: %s", prevRec.Code, prevRec.Body.String())
+		}
+		var prevResp struct {
+			Preview Preview `json:"preview"`
+		}
+		_ = json.Unmarshal(prevRec.Body.Bytes(), &prevResp)
+
+		instBody, _ := json.Marshal(map[string]any{
+			"preview_id": prevResp.Preview.ID,
+			"name":       prevResp.Preview.Name,
+			"source":     prevResp.Preview.Source.URL,
+			"commit":     prevResp.Preview.Source.Commit,
+		})
+		instRec := httptest.NewRecorder()
+		h.Install(instRec, httptest.NewRequest(http.MethodPost, "/settings/plugins/install", bytes.NewReader(instBody)))
+		if instRec.Code != http.StatusOK {
+			t.Fatalf("Install status = %d: %s", instRec.Code, instRec.Body.String())
+		}
+
+		listRec := httptest.NewRecorder()
+		h.List(listRec, httptest.NewRequest(http.MethodGet, "/settings/plugins", nil))
+		var listResp struct {
+			Items []View `json:"items"`
+		}
+		if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
+			t.Fatal(err)
+		}
+		if len(listResp.Items) != 1 {
+			t.Fatalf("expected 1 item, got %d", len(listResp.Items))
+		}
+		item := listResp.Items[0]
+		if len(item.ConfigMissing) != 0 {
+			t.Fatalf("expected no config_missing when env vars are set, got %v", item.ConfigMissing)
+		}
+		sec := item.ConfigSecrets["bot_token"]
+		if !sec.Configured || sec.Source != "env" {
+			t.Fatalf("expected bot_token secret configured via env, got %+v", sec)
+		}
+		if item.Config["client_id"] != "env-client-123" {
+			t.Fatalf("expected client_id from env, got %v", item.Config["client_id"])
 		}
 	})
 }
