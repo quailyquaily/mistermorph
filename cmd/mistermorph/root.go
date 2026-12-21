@@ -296,7 +296,12 @@ func loadRootConfig(cmd *cobra.Command) error {
 		cfgFile = configstore.DBConfigPath(stateDir)
 	}
 	if cfgFile != "" {
-		if err := configutil.ReadExpandedConfigWithOverrides(
+		ctx := context.Background()
+		if cmd != nil && cmd.Context() != nil {
+			ctx = cmd.Context()
+		}
+		if err := configutil.ReadExpandedConfigWithOverridesContext(
+			ctx,
 			viper.GetViper(),
 			cfgFile,
 			rootConfigSecretOverrides(cmd),

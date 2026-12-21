@@ -292,30 +292,34 @@ func (s *FileTaskStore) load() error {
 	if !s.persist {
 		return nil
 	}
-	start, err := s.loadSnapshotLocked()
+	start, loadedSnapshot, err := s.loadSnapshotLocked()
 	if err != nil {
 		s.items = map[string]TaskInfo{}
 		s.triggers = map[string]TaskTrigger{}
 		s.projectionCursor = domainjournal.Cursor{}
 		s.projectionErr = err
 		start = domainjournal.Cursor{}
+		loadedSnapshot = false
 	}
 	if err := s.replayJournalLocked(start); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
-	if err := s.recoverNonTerminalTasksLocked(now); err != nil {
+	recovered, err := s.recoverNonTerminalTasksLocked(now)
+	if err != nil {
 		return err
 	}
 	s.orderedIDs = rebuildOrderedTaskIDs(s.items)
-	s.projectionErr = s.persistSnapshotLocked(now)
+	if !loadedSnapshot || s.projectionCursor != start || recovered {
+		s.projectionErr = s.persistSnapshotLocked(now)
+	}
 	return nil
 }
 
-func (s *FileTaskStore) loadSnapshotLocked() (domainjournal.Cursor, error) {
+func (s *FileTaskStore) loadSnapshotLocked() (domainjournal.Cursor, bool, error) {
 	snap, ok, err := loadTaskProjectionSnapshot(s.rootDir)
 	if err != nil || !ok {
-		return domainjournal.Cursor{}, err
+		return domainjournal.Cursor{}, false, err
 	}
 	s.items = map[string]TaskInfo{}
 	for _, item := range snap.Items {
@@ -332,7 +336,7 @@ func (s *FileTaskStore) loadSnapshotLocked() (domainjournal.Cursor, error) {
 		}
 	}
 	s.projectionCursor = snap.Cursor
-	return snap.Cursor, nil
+	return snap.Cursor, true, nil
 }
 
 func (s *FileTaskStore) replayJournalLocked(cursor domainjournal.Cursor) error {
@@ -370,7 +374,8 @@ func (s *FileTaskStore) replayJournalLocked(cursor domainjournal.Cursor) error {
 	})
 }
 
-func (s *FileTaskStore) recoverNonTerminalTasksLocked(now time.Time) error {
+func (s *FileTaskStore) recoverNonTerminalTasksLocked(now time.Time) (bool, error) {
+	recovered := false
 	for id, item := range s.items {
 		switch item.Status {
 		case TaskQueued, TaskRunning, TaskPending:
@@ -385,12 +390,13 @@ func (s *FileTaskStore) recoverNonTerminalTasksLocked(now time.Time) error {
 		item.Result = nil
 		cursor, err := s.appendTaskEventLocked(item, now, s.triggerForTaskLocked(id, TaskTrigger{}), taskdomain.JournalTypeTaskUpdate)
 		if err != nil {
-			return err
+			return recovered, err
 		}
 		s.items[id] = item
 		s.projectionCursor = cursor
+		recovered = true
 	}
-	return nil
+	return recovered, nil
 }
 
 func (s *FileTaskStore) appendTaskEventLocked(info TaskInfo, now time.Time, trigger TaskTrigger, defaultType string) (domainjournal.Cursor, error) {

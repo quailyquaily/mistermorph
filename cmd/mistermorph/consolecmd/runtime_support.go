@@ -6,6 +6,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
@@ -16,7 +17,89 @@ import (
 	"github.com/spf13/viper"
 )
 
+type consoleSharedMCPHost struct {
+	host *mcphost.Host
+	mu   sync.Mutex
+	refs int
+}
+
+func newConsoleSharedMCPHost(host *mcphost.Host) *consoleSharedMCPHost {
+	if host == nil {
+		return nil
+	}
+	return &consoleSharedMCPHost{host: host, refs: 1}
+}
+
+func (s *consoleSharedMCPHost) acquire() *consoleSharedMCPHost {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refs <= 0 {
+		return nil
+	}
+	s.refs++
+	return s
+}
+
+func (s *consoleSharedMCPHost) release() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	if s.refs <= 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	s.refs--
+	shouldClose := s.refs == 0
+	host := s.host
+	s.mu.Unlock()
+	if shouldClose && host != nil {
+		return host.Close()
+	}
+	return nil
+}
+
+func (s *consoleSharedMCPHost) rawHost() *mcphost.Host {
+	if s == nil {
+		return nil
+	}
+	return s.host
+}
+
+func registerSharedMCPHostTools(host *mcphost.Host, reg *tools.Registry) error {
+	if host == nil {
+		return nil
+	}
+	registered := make([]string, 0, len(host.Tools()))
+	for _, tool := range host.Tools() {
+		if err := reg.Register(tool); err != nil {
+			for _, name := range registered {
+				reg.Remove(name)
+			}
+			return fmt.Errorf("register MCP tool: %w", err)
+		}
+		registered = append(registered, tool.Name())
+	}
+	return nil
+}
+
 func buildConsoleRegistriesFromReader(ctx context.Context, logger *slog.Logger, r *viper.Viper) (*tools.Registry, *tools.Registry, *mcphost.Host, error) {
+	baseRegistry, awarenessRegistry, shared, err := buildConsoleRegistriesWithSharedMCP(ctx, logger, r, nil)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return baseRegistry, awarenessRegistry, shared.rawHost(), nil
+}
+
+func buildConsoleRegistriesWithSharedMCP(
+	ctx context.Context,
+	logger *slog.Logger,
+	r *viper.Viper,
+	shared *consoleSharedMCPHost,
+) (*tools.Registry, *tools.Registry, *consoleSharedMCPHost, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -37,14 +120,23 @@ func buildConsoleRegistriesFromReader(ctx context.Context, logger *slog.Logger, 
 	cfg.Common.Awareness = true
 	toolsutil.RegisterStaticTools(awarenessRegistry, cfg, nil, nil)
 
-	host, err := mcphost.RegisterTools(ctx, mcphost.MCPConfigFromReader(r), baseRegistry, logger)
-	if err != nil {
+	owned := shared.acquire()
+	if owned == nil {
+		host, err := mcphost.Connect(ctx, mcphost.MCPConfigFromReader(r), logger)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("register console MCP tools: %w", err)
+		}
+		owned = newConsoleSharedMCPHost(host)
+	}
+	if err := registerSharedMCPHostTools(owned.rawHost(), baseRegistry); err != nil {
+		_ = owned.release()
 		return nil, nil, nil, fmt.Errorf("register console MCP tools: %w", err)
 	}
-	if err := mcphost.RegisterHostTools(host, awarenessRegistry); err != nil {
+	if err := registerSharedMCPHostTools(owned.rawHost(), awarenessRegistry); err != nil {
+		_ = owned.release()
 		return nil, nil, nil, fmt.Errorf("register console awareness MCP tools: %w", err)
 	}
-	return baseRegistry, awarenessRegistry, host, nil
+	return baseRegistry, awarenessRegistry, owned, nil
 }
 
 func consoleEngineToolsConfigFromReader(r interface {

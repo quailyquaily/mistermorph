@@ -47,7 +47,7 @@ func (s *ConsoleFileStore) lockShared() (func(), error) {
 			s.orderedIDsByTopic = groupOrderedTaskIDsByTopic(s.orderedIDs, s.items)
 			s.orderedTopicIDs = rebuildOrderedTopicIDs(s.topics)
 		}
-		if err := s.recoverNonTerminalTasksLocked(time.Now().UTC(), true); err != nil {
+		if _, err := s.recoverNonTerminalTasksLocked(time.Now().UTC(), true); err != nil {
 			s.projectionErr = err
 			unlock()
 			return nil, err

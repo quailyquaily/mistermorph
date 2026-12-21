@@ -9,10 +9,12 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/elevate"
 	"github.com/quailyquaily/mistermorph/internal/processrestart"
 	"github.com/quailyquaily/mistermorph/internal/processsignal"
+	"github.com/quailyquaily/mistermorph/internal/startupprofile"
 	"github.com/quailyquaily/mistermorph/internal/systemproxy"
 )
 
 func main() {
+	startupprofile.MarkProcessStart()
 	// Started by sudo as the askpass helper for an elevated command: show the approval dialog and
 	// print the password for sudo, nothing else. Otherwise this binary is marked as the helper
 	// elevated commands may use.

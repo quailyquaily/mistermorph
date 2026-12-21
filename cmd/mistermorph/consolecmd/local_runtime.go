@@ -58,6 +58,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/solo"
+	"github.com/quailyquaily/mistermorph/internal/startupprofile"
 	"github.com/quailyquaily/mistermorph/internal/streaming"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/textutil"
@@ -111,6 +112,7 @@ type consoleLocalTaskJob struct {
 type consoleLocalRuntimeBundle struct {
 	taskRuntime     *taskruntime.Runtime
 	mcpHost         *mcphost.Host
+	sharedMCP       *consoleSharedMCPHost
 	defaultModel    string
 	defaultProvider string
 }
@@ -208,6 +210,10 @@ func (fn topicDeleterFunc) DeleteTopic(id string) (bool, error) {
 }
 
 func newConsoleLocalRuntime(cfg serveConfig, reader *viper.Viper) (*consoleLocalRuntime, error) {
+	return newConsoleLocalRuntimeWithContext(context.Background(), cfg, reader)
+}
+
+func newConsoleLocalRuntimeWithContext(ctx context.Context, cfg serveConfig, reader *viper.Viper) (*consoleLocalRuntime, error) {
 	inspectors, err := newConsoleInspectors(cfg.inspectPrompt, cfg.inspectRequest, "console", "console", "20060102_150405")
 	if err != nil {
 		return nil, err
@@ -219,7 +225,9 @@ func newConsoleLocalRuntime(cfg serveConfig, reader *viper.Viper) (*consoleLocal
 	out.consoleExecutionState = newConsoleExecutionState(out.expirePendingApproval, out.closePendingApproval)
 	out.consoleExecutionState.onDrop = out.handleDroppedTaskJob
 	workersCtx := out.workersCtx
-	gen, err := out.prepareGeneration(reader)
+	genSpan := startupprofile.StartContext(ctx, "local_runtime.prepare_generation")
+	gen, err := out.prepareGenerationWithContext(ctx, reader)
+	genSpan.End(startupprofile.KV("ok", err == nil))
 	if err != nil {
 		_ = inspectors.Close()
 		out.consoleExecutionState.close()
@@ -228,7 +236,9 @@ func newConsoleLocalRuntime(cfg serveConfig, reader *viper.Viper) (*consoleLocal
 	slog.SetDefault(gen.logger)
 	out.notificationHub = newConsoleNotificationHub()
 	persistTasks := consoleTaskPersistenceEnabledFromReader(gen.reader)
+	storeSpan := startupprofile.StartContext(ctx, "local_runtime.task_store")
 	store, err := daemonruntime.NewConsoleFileStore(daemonruntime.ConsoleFileStoreOptions{
+		Context: ctx,
 		OnTaskUpdate: func(previous, next daemonruntime.TaskInfo, trigger daemonruntime.TaskTrigger) {
 			out.notificationHub.PublishTaskCompletion(previous, next, trigger)
 			out.observeSoloThreadTask(previous, next, trigger)
@@ -250,6 +260,7 @@ func newConsoleLocalRuntime(cfg serveConfig, reader *viper.Viper) (*consoleLocal
 			return nil
 		},
 	})
+	storeSpan.End(startupprofile.KV("ok", err == nil), startupprofile.KV("persist", persistTasks))
 	if err != nil {
 		_ = inspectors.Close()
 		out.consoleExecutionState.close()
@@ -305,7 +316,10 @@ func newConsoleLocalRuntime(cfg serveConfig, reader *viper.Viper) (*consoleLocal
 		gen.cleanupNow()
 		return nil, err
 	}
-	if err := out.applyPreparedGeneration(gen); err != nil {
+	applySpan := startupprofile.StartContext(ctx, "local_runtime.apply_generation")
+	err = out.applyPreparedGeneration(gen)
+	applySpan.End(startupprofile.KV("ok", err == nil))
+	if err != nil {
 		_ = inspectors.Close()
 		inprocBus.Close()
 		out.consoleExecutionState.close()
@@ -313,7 +327,9 @@ func newConsoleLocalRuntime(cfg serveConfig, reader *viper.Viper) (*consoleLocal
 		return nil, err
 	}
 	// Work threads that ended while the runtime was down bring their summaries to Solo now.
+	soloSpan := startupprofile.StartContext(ctx, "local_runtime.reconcile_solo")
 	out.reconcileSoloThreads()
+	soloSpan.End()
 	// Incognito topics a stopped process left are gone from the store; so is the rest of them now.
 	for _, id := range store.LeftIncognitoTopicIDs() {
 		out.forgetTopicState(id)
@@ -588,6 +604,13 @@ func (g *consoleLocalRuntimeGeneration) cleanupNow() {
 	g.cleanupResources()
 }
 
+func (g *consoleLocalRuntimeGeneration) sharedMCP() *consoleSharedMCPHost {
+	if g == nil || g.bundle == nil {
+		return nil
+	}
+	return g.bundle.sharedMCP
+}
+
 func (g *consoleLocalRuntimeGeneration) cleanupResources() {
 	if g == nil {
 		return
@@ -597,12 +620,18 @@ func (g *consoleLocalRuntimeGeneration) cleanupResources() {
 			g.logger.Warn("console_task_runtime_close_failed", "error", err.Error())
 		}
 	}
-	if g.bundle != nil && g.bundle.mcpHost != nil {
+	if g.bundle != nil && g.bundle.sharedMCP != nil {
+		_ = g.bundle.sharedMCP.release()
+	} else if g.bundle != nil && g.bundle.mcpHost != nil {
 		_ = g.bundle.mcpHost.Close()
 	}
 }
 
 func (r *consoleLocalRuntime) prepareGeneration(reader *viper.Viper) (*consoleLocalRuntimeGeneration, error) {
+	return r.prepareGenerationWithContext(context.Background(), reader)
+}
+
+func (r *consoleLocalRuntime) prepareGenerationWithContext(ctx context.Context, reader *viper.Viper) (*consoleLocalRuntimeGeneration, error) {
 	if r == nil {
 		return nil, fmt.Errorf("console runtime is not initialized")
 	}
@@ -622,7 +651,7 @@ func (r *consoleLocalRuntime) prepareGeneration(reader *viper.Viper) (*consoleLo
 	if err != nil {
 		return nil, err
 	}
-	bundle, commonDeps, err := buildConsoleLocalRuntimeBundle(logger, r.inspectors, snapshot)
+	bundle, commonDeps, err := buildConsoleLocalRuntimeBundleWithContext(ctx, logger, r.inspectors, snapshot)
 	if err != nil {
 		return nil, err
 	}
@@ -657,6 +686,10 @@ func (r *consoleLocalRuntime) currentGeneration() *consoleLocalRuntimeGeneration
 	r.generationMu.RLock()
 	defer r.generationMu.RUnlock()
 	return r.generation
+}
+
+func (r *consoleLocalRuntime) currentSharedMCP() *consoleSharedMCPHost {
+	return r.currentGeneration().sharedMCP()
 }
 
 func (r *consoleLocalRuntime) captureGeneration() (*consoleLocalRuntimeGeneration, error) {
@@ -870,15 +903,29 @@ func buildConsoleLocalRuntimeBundle(
 	inspectors *consoleInspectors,
 	snapshot consoleLocalRuntimeConfigSnapshot,
 ) (*consoleLocalRuntimeBundle, depsutil.CommonDependencies, error) {
-	baseRegistry, awarenessRegistry, mcpHost, err := buildConsoleRegistriesFromReader(context.Background(), logger, snapshot.reader)
+	return buildConsoleLocalRuntimeBundleWithContext(context.Background(), logger, inspectors, snapshot)
+}
+
+func buildConsoleLocalRuntimeBundleWithContext(
+	ctx context.Context,
+	logger *slog.Logger,
+	inspectors *consoleInspectors,
+	snapshot consoleLocalRuntimeConfigSnapshot,
+) (*consoleLocalRuntimeBundle, depsutil.CommonDependencies, error) {
+	regSpan := startupprofile.StartContext(ctx, "local_runtime.registries_and_mcp")
+	baseRegistry, awarenessRegistry, sharedMCP, err := buildConsoleRegistriesWithSharedMCP(ctx, logger, snapshot.reader, nil)
+	mcpHost := sharedMCP.rawHost()
+	mcpCount := 0
+	if mcpHost != nil {
+		mcpCount = len(mcpHost.Servers())
+	}
+	regSpan.End(startupprofile.KV("ok", err == nil), startupprofile.KV("mcp_servers", mcpCount))
 	if err != nil {
 		return nil, depsutil.CommonDependencies{}, err
 	}
 	guardSnapshot, err := guard.SnapshotFromReader(snapshot.reader)
 	if err != nil {
-		if mcpHost != nil {
-			_ = mcpHost.Close()
-		}
+		_ = sharedMCP.release()
 		return nil, depsutil.CommonDependencies{}, err
 	}
 	deps := snapshot.commonDeps
@@ -900,9 +947,7 @@ func buildConsoleLocalRuntimeBundle(
 		EngineToolsConfig: &engineToolsConfig,
 	})
 	if err != nil {
-		if mcpHost != nil {
-			_ = mcpHost.Close()
-		}
+		_ = sharedMCP.release()
 		return nil, depsutil.CommonDependencies{}, err
 	}
 	if warning := consoleLLMCredentialsWarning(rt.BootstrapMainRoute); warning != "" {
@@ -914,6 +959,7 @@ func buildConsoleLocalRuntimeBundle(
 	return &consoleLocalRuntimeBundle{
 		taskRuntime:     rt,
 		mcpHost:         mcpHost,
+		sharedMCP:       sharedMCP,
 		defaultModel:    rt.BootstrapMainModel,
 		defaultProvider: rt.BootstrapMainProvider,
 	}, deps, nil
@@ -945,6 +991,10 @@ func (r *consoleLocalRuntime) Close() {
 	r.coderSessions.Close()
 	if r.bus != nil {
 		_ = r.bus.Close()
+	}
+	r.soloSyncs.Wait()
+	if r.store != nil {
+		_ = r.store.FlushSnapshot()
 	}
 	if r.inspectors != nil {
 		_ = r.inspectors.Close()

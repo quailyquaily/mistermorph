@@ -2,6 +2,7 @@ package daemonruntime
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/quailyquaily/mistermorph/internal/domainjournal"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
+	"github.com/quailyquaily/mistermorph/internal/startupprofile"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/topicproj"
 )
@@ -40,6 +42,7 @@ var (
 )
 
 type ConsoleFileStoreOptions struct {
+	Context context.Context
 	// OnTaskUpdate observes committed local writes, never journal replay or recovery, with the
 	// trigger the task was recorded with (empty when it has none).
 	// It runs under the store lock and must not block or call back into the store.
@@ -80,6 +83,8 @@ type ConsoleFileStore struct {
 	skipRecovery         bool
 	journal              *domainjournal.Journal
 	projectionCursor     domainjournal.Cursor
+	savedSnapshotCursor  domainjournal.Cursor
+	hasSavedSnapshot     bool
 	projectionErr        error
 
 	items             map[string]TaskInfo
@@ -143,7 +148,7 @@ func NewConsoleFileStore(opts ConsoleFileStoreOptions) (*ConsoleFileStore, error
 	if s.journal != nil {
 		s.journalDir = journalDir
 	}
-	if err := s.load(); err != nil {
+	if err := s.load(opts.Context); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -1322,7 +1327,7 @@ func (s *ConsoleFileStore) TopicTitleTasks(id string, recentLimit int) []TaskInf
 	return recent
 }
 
-func (s *ConsoleFileStore) load() error {
+func (s *ConsoleFileStore) load(ctx context.Context) error {
 	unlock, err := s.lockState()
 	if err != nil {
 		return err
@@ -1334,7 +1339,9 @@ func (s *ConsoleFileStore) load() error {
 	}
 	s.loadLeftIncognitoTopicIDsLocked()
 
-	start, err := s.loadSnapshotLocked()
+	snapSpan := startupprofile.StartContext(ctx, "task_store.load_snapshot")
+	start, loadedSnapshot, err := s.loadSnapshotLocked()
+	snapSpan.End(startupprofile.KV("ok", err == nil), startupprofile.KV("tasks", len(s.items)), startupprofile.KV("topics", len(s.topics)))
 	if err != nil {
 		s.items = map[string]TaskInfo{}
 		s.topics = map[string]TopicInfo{}
@@ -1342,23 +1349,49 @@ func (s *ConsoleFileStore) load() error {
 		s.projectionCursor = domainjournal.Cursor{}
 		s.projectionErr = err
 		start = domainjournal.Cursor{}
+		loadedSnapshot = false
 	}
-	if err := s.replayJournalLocked(start); err != nil {
+	replaySpan := startupprofile.StartContext(ctx, "task_store.replay_journal")
+	err = s.replayJournalLocked(start)
+	replaySpan.End(startupprofile.KV("ok", err == nil), startupprofile.KV("tasks", len(s.items)))
+	if err != nil {
 		return err
 	}
-	s.moveAgentLinkTasksLocked()
-	s.pruneUnusedDefaultTopicLocked()
+	moved := s.moveAgentLinkTasksLocked()
+	pruned := s.pruneUnusedDefaultTopicLocked()
 	now := time.Now().UTC()
+	recovered := false
 	if !s.skipRecovery {
-		if err := s.recoverNonTerminalTasksLocked(now, false); err != nil {
-			return err
+		var recErr error
+		recovered, recErr = s.recoverNonTerminalTasksLocked(now, false)
+		if recErr != nil {
+			return recErr
 		}
 	}
 	s.orderedIDs = rebuildOrderedTaskIDs(s.items)
 	s.orderedIDsByTopic = groupOrderedTaskIDsByTopic(s.orderedIDs, s.items)
 	s.orderedTopicIDs = rebuildOrderedTopicIDs(s.topics)
-	s.projectionErr = s.persistSnapshotLocked(now)
-	s.persistTopicsProjectionLocked(now)
+
+	snapshotDirty := !loadedSnapshot || s.projectionCursor != start || moved || pruned || recovered
+	topicsDirty := snapshotDirty
+	if !topicsDirty && s.topicsProjectionPath != "" {
+		if _, statErr := os.Stat(s.topicsProjectionPath); statErr != nil {
+			topicsDirty = true
+		}
+	}
+	persistSpan := startupprofile.StartContext(ctx, "task_store.persist_projections")
+	if snapshotDirty {
+		s.projectionErr = s.persistSnapshotLocked(now)
+	}
+	if topicsDirty {
+		s.persistTopicsProjectionLocked(now)
+	}
+	persistSpan.End(
+		startupprofile.KV("tasks", len(s.items)),
+		startupprofile.KV("topics", len(s.topics)),
+		startupprofile.KV("snapshot_written", snapshotDirty),
+		startupprofile.KV("topics_written", topicsDirty),
+	)
 	return nil
 }
 
@@ -1380,16 +1413,16 @@ func (s *ConsoleFileStore) persistTopicsProjectionLocked(now time.Time) {
 	_ = topicproj.Save(s.topicsProjectionPath, items)
 }
 
-func (s *ConsoleFileStore) loadSnapshotLocked() (domainjournal.Cursor, error) {
+func (s *ConsoleFileStore) loadSnapshotLocked() (domainjournal.Cursor, bool, error) {
 	snap, ok, err := loadTaskProjectionSnapshot(s.rootDir)
 	if err != nil {
-		return domainjournal.Cursor{}, err
+		return domainjournal.Cursor{}, false, err
 	}
 	if !ok {
 		if err := s.loadLegacyProjectionLocked(); err != nil {
-			return domainjournal.Cursor{}, err
+			return domainjournal.Cursor{}, false, err
 		}
-		return domainjournal.Cursor{}, nil
+		return domainjournal.Cursor{}, false, nil
 	}
 	s.items = map[string]TaskInfo{}
 	for _, item := range snap.Items {
@@ -1413,7 +1446,9 @@ func (s *ConsoleFileStore) loadSnapshotLocked() (domainjournal.Cursor, error) {
 		}
 	}
 	s.projectionCursor = snap.Cursor
-	return snap.Cursor, nil
+	s.savedSnapshotCursor = snap.Cursor
+	s.hasSavedSnapshot = true
+	return snap.Cursor, true, nil
 }
 
 func (s *ConsoleFileStore) loadLegacyProjectionLocked() error {
@@ -1573,7 +1608,8 @@ func (s *ConsoleFileStore) replayJournalLocked(cursor domainjournal.Cursor) erro
 	})
 }
 
-func (s *ConsoleFileStore) recoverNonTerminalTasksLocked(now time.Time, chatOnly bool) error {
+func (s *ConsoleFileStore) recoverNonTerminalTasksLocked(now time.Time, chatOnly bool) (bool, error) {
+	recovered := false
 	for id, item := range s.items {
 		switch item.Status {
 		case TaskQueued, TaskRunning, TaskPending:
@@ -1586,7 +1622,7 @@ func (s *ConsoleFileStore) recoverNonTerminalTasksLocked(now time.Time, chatOnly
 		if trigger := s.triggers[id]; trigger.Source == "chat" && trigger.Ref != "" {
 			live, err := s.chatSessionAlive(trigger.Ref)
 			if err != nil {
-				return err
+				return recovered, err
 			}
 			if live {
 				continue
@@ -1600,12 +1636,13 @@ func (s *ConsoleFileStore) recoverNonTerminalTasksLocked(now time.Time, chatOnly
 		item.Result = nil
 		cursor, err := s.appendTaskEventLocked(item, nil, now, s.triggerForTaskLocked(id, TaskTrigger{}), taskdomain.JournalTypeTaskUpdate)
 		if err != nil {
-			return err
+			return recovered, err
 		}
 		s.items[id] = item
 		s.projectionCursor = cursor
+		recovered = true
 	}
-	return nil
+	return recovered, nil
 }
 
 func (s *ConsoleFileStore) appendTaskEventLocked(info TaskInfo, topic *TopicInfo, now time.Time, trigger TaskTrigger, defaultType string) (domainjournal.Cursor, error) {
@@ -1682,13 +1719,37 @@ func (s *ConsoleFileStore) saveSnapshotAtRootLocked(rootDir string, now time.Tim
 			triggers[id] = taskdomain.NormalizeTaskTrigger(trigger)
 		}
 	}
-	return saveTaskProjectionSnapshot(rootDir, taskProjectionSnapshot{
+	err := saveTaskProjectionSnapshot(rootDir, taskProjectionSnapshot{
 		UpdatedAt: now,
 		Cursor:    cursor,
 		Items:     items,
 		Topics:    topics,
 		Triggers:  triggers,
 	})
+	if err == nil && filepath.Clean(rootDir) == filepath.Clean(s.rootDir) {
+		s.savedSnapshotCursor = cursor
+		s.hasSavedSnapshot = true
+	}
+	return err
+}
+
+// FlushSnapshot checkpoints projection.json if new journal events were recorded since the last
+// saved snapshot, so the next startup needs neither journal replay nor a projection rewrite.
+func (s *ConsoleFileStore) FlushSnapshot() error {
+	if s == nil {
+		return nil
+	}
+	unlock, err := s.lockShared()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if !s.persist || (s.hasSavedSnapshot && s.projectionCursor == s.savedSnapshotCursor) {
+		return nil
+	}
+	err = s.persistSnapshotLocked(time.Now().UTC())
+	s.projectionErr = err
+	return err
 }
 
 func (s *ConsoleFileStore) seedJournalLocked(journal *domainjournal.Journal, now time.Time) (domainjournal.Cursor, error) {
@@ -1848,7 +1909,8 @@ func nextConsoleTopic(topic TopicInfo, exists bool, topicID string, title string
 
 // moveAgentLinkTasksLocked moves the tasks Agent Link messages started before they had topics of
 // their own out of the default topic, into their agent's topic.
-func (s *ConsoleFileStore) moveAgentLinkTasksLocked() {
+func (s *ConsoleFileStore) moveAgentLinkTasksLocked() bool {
+	moved := false
 	for id, item := range s.items {
 		if strings.TrimSpace(item.TopicID) != ConsoleDefaultTopicID {
 			continue
@@ -1859,12 +1921,14 @@ func (s *ConsoleFileStore) moveAgentLinkTasksLocked() {
 		}
 		item.TopicID = AgentLinkTopicID(from)
 		s.items[id] = item
+		moved = true
 		topic := s.ensureTopicLocked(item.TopicID, "", item.CreatedAt, false)
 		if item.CreatedAt.After(topic.UpdatedAt) {
 			topic.UpdatedAt = item.CreatedAt
 			s.topics[topic.ID] = topic
 		}
 	}
+	return moved
 }
 
 // agentLinkTaskOrigin matches the ID of a task an Agent Link message started:
@@ -1888,17 +1952,18 @@ func agentLinkTaskSender(item TaskInfo, trigger TaskTrigger) string {
 	return ""
 }
 
-func (s *ConsoleFileStore) pruneUnusedDefaultTopicLocked() {
+func (s *ConsoleFileStore) pruneUnusedDefaultTopicLocked() bool {
 	topic, ok := s.topics[ConsoleDefaultTopicID]
 	if !ok || topicDeleted(topic) {
-		return
+		return false
 	}
 	for _, item := range s.items {
 		if strings.TrimSpace(item.TopicID) == ConsoleDefaultTopicID {
-			return
+			return false
 		}
 	}
 	delete(s.topics, ConsoleDefaultTopicID)
+	return true
 }
 
 func (s *ConsoleFileStore) normalizeTopicIDLocked(topicID string) string {

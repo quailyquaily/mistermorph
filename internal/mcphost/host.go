@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/quailyquaily/mistermorph/internal/startupprofile"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -60,6 +61,16 @@ func Connect(ctx context.Context, configs []ServerConfig, logger *slog.Logger) (
 	h := &Host{logger: logger}
 	duplicated := duplicatedNames(configs)
 
+	type connectSlot struct {
+		status    ServerStatus
+		session   *mcp.ClientSession
+		tools     []tools.Tool
+		toolNames []string
+		pending   bool
+	}
+	slots := make([]connectSlot, len(configs))
+	var wg sync.WaitGroup
+
 	for i := range configs {
 		cfg := &configs[i]
 		status := ServerStatus{Config: *cfg}
@@ -68,48 +79,68 @@ func Connect(ctx context.Context, configs []ServerConfig, logger *slog.Logger) (
 			status.State = ServerInvalid
 			status.Err = fmt.Errorf("mcp server name %q is duplicated (names are compared ignoring case)", cfg.Name)
 			logger.Warn("mcp_server_config_invalid", "server", cfg.Name, "err", status.Err)
-			h.servers = append(h.servers, status)
+			slots[i].status = status
 			continue
 		case !cfg.Enable:
 			status.State = ServerDisabled
 			logger.Info("mcp_server_disabled", "server", cfg.Name)
-			h.servers = append(h.servers, status)
+			slots[i].status = status
 			continue
 		}
 		if err := cfg.Validate(); err != nil {
 			status.State, status.Err = ServerInvalid, err
 			logger.Warn("mcp_server_config_invalid", "server", cfg.Name, "err", err)
-			h.servers = append(h.servers, status)
+			slots[i].status = status
 			continue
 		}
 		if cfg.OnDemand {
 			status.State = ServerOnDemand
 			logger.Info("mcp_server_on_demand", "server", cfg.Name)
-			h.servers = append(h.servers, status)
+			slots[i].status = status
 			continue
 		}
 
-		session, serverTools, err := h.connectServer(ctx, cfg, nil)
-		if err != nil {
-			status.State, status.Err = ServerFailed, err
-			logger.Warn("mcp_server_connect_failed", "server", cfg.Name, "err", err)
-			h.servers = append(h.servers, status)
+		slots[i].status = status
+		slots[i].pending = true
+		wg.Add(1)
+		go func(idx int, cfg *ServerConfig) {
+			defer wg.Done()
+			mcpSpan := startupprofile.StartContext(ctx, "mcp.connect_server", startupprofile.KV("server", cfg.Name))
+			session, serverTools, err := h.connectServer(ctx, cfg, nil)
+			mcpSpan.End(startupprofile.KV("ok", err == nil), startupprofile.KV("tools", len(serverTools)))
+			if err != nil {
+				slots[idx].status.State = ServerFailed
+				slots[idx].status.Err = err
+				return
+			}
+			toolNames := make([]string, len(serverTools))
+			for j, t := range serverTools {
+				toolNames[j] = t.Name()
+			}
+			slots[idx].status.State = ServerConnected
+			slots[idx].session = session
+			slots[idx].tools = serverTools
+			slots[idx].toolNames = toolNames
+		}(i, cfg)
+	}
+	wg.Wait()
+
+	for i := range slots {
+		slot := &slots[i]
+		h.servers = append(h.servers, slot.status)
+		if !slot.pending {
 			continue
 		}
-
-		status.State = ServerConnected
-		h.servers = append(h.servers, status)
-		h.sessions = append(h.sessions, session)
-		h.tools = append(h.tools, serverTools...)
-
-		toolNames := make([]string, len(serverTools))
-		for i, t := range serverTools {
-			toolNames[i] = t.Name()
+		if slot.status.State == ServerFailed {
+			logger.Warn("mcp_server_connect_failed", "server", slot.status.Config.Name, "err", slot.status.Err)
+			continue
 		}
+		h.sessions = append(h.sessions, slot.session)
+		h.tools = append(h.tools, slot.tools...)
 		logger.Info("mcp_tools_loaded",
-			"server", cfg.Name,
-			"count", len(serverTools),
-			"tools", toolNames,
+			"server", slot.status.Config.Name,
+			"count", len(slot.tools),
+			"tools", slot.toolNames,
 		)
 	}
 

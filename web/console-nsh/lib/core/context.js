@@ -244,7 +244,10 @@ async function fetchEndpoints() {
       }))
     : [];
   endpointState.items = items.filter((item) => item.endpoint_ref);
-  if (!endpointState.items.some((item) => item.health_pending)) {
+  const localReady = endpointState.items.some(
+    (item) => item.endpoint_ref === CONSOLE_LOCAL_ENDPOINT_REF && item.connected && !item.health_pending,
+  );
+  if (!endpointState.items.some((item) => item.health_pending) || (!endpointState.selectedRef.trim() && localReady)) {
     endpointState.ensureEndpointSelection();
   }
   scheduleEndpointHealthReload(endpointState.items);

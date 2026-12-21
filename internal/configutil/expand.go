@@ -68,6 +68,28 @@ func ExpandStrictEnv(s string) (string, []string) {
 	return result, missing
 }
 
+type secretResolverKey struct{}
+
+// WithSecretResolver attaches a per-startup Resolver to ctx so consecutive config reads during
+// command bootstrap do not query the OS secret store twice for the same secret IDs.
+func WithSecretResolver(ctx context.Context, resolver *secref.Resolver) context.Context {
+	if resolver == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, secretResolverKey{}, resolver)
+}
+
+func secretResolverFromContext(ctx context.Context) *secref.Resolver {
+	if ctx == nil {
+		return nil
+	}
+	r, _ := ctx.Value(secretResolverKey{}).(*secref.Resolver)
+	return r
+}
+
 // ReadExpandedConfig reads a config file, expands ${ENV_VAR} and secret
 // references in scalar values, then feeds the result into the provided viper
 // instance.
@@ -75,14 +97,18 @@ func ExpandStrictEnv(s string) (string, []string) {
 // Unset environment variables are replaced with empty strings and
 // reported via the optional warn callback. Pass nil to suppress warnings.
 func ReadExpandedConfig(v *viper.Viper, path string, warn func(format string, args ...any)) error {
-	return readExpandedConfigFile(v, path, nil, nil, warn)
+	return ReadExpandedConfigContext(context.Background(), v, path, warn)
+}
+
+func ReadExpandedConfigContext(ctx context.Context, v *viper.Viper, path string, warn func(format string, args ...any)) error {
+	return readExpandedConfigFile(ctx, v, path, nil, nil, warn)
 }
 
 // ReadExpandedConfigWithSource reads config with an explicit secret source.
 // It is used by config owners that must keep one injected OS store across a
 // read-modify-write transaction.
 func ReadExpandedConfigWithSource(v *viper.Viper, path string, source secref.Source, warn func(format string, args ...any)) error {
-	return readExpandedConfigFile(v, path, source, nil, warn)
+	return readExpandedConfigFile(context.Background(), v, path, source, nil, warn)
 }
 
 // ReadExpandedConfigWithOverrides applies explicit command-line values before
@@ -93,10 +119,21 @@ func ReadExpandedConfigWithOverrides(
 	overrides map[string]string,
 	warn func(format string, args ...any),
 ) error {
-	return readExpandedConfigFile(v, path, nil, overrides, warn)
+	return ReadExpandedConfigWithOverridesContext(context.Background(), v, path, overrides, warn)
+}
+
+func ReadExpandedConfigWithOverridesContext(
+	ctx context.Context,
+	v *viper.Viper,
+	path string,
+	overrides map[string]string,
+	warn func(format string, args ...any),
+) error {
+	return readExpandedConfigFile(ctx, v, path, nil, overrides, warn)
 }
 
 func readExpandedConfigFile(
+	ctx context.Context,
 	v *viper.Viper,
 	path string,
 	source secref.Source,
@@ -107,10 +144,17 @@ func readExpandedConfigFile(
 	if err != nil {
 		return err
 	}
-	if source == nil {
-		source = secref.NewDefaultSource(awsSecretsManagerConfigFromRawYAML(raw, warn))
+	var resolver *secref.Resolver
+	if source == nil && !bytes.Contains(raw, []byte("aws_secrets_manager")) {
+		resolver = secretResolverFromContext(ctx)
 	}
-	return readExpandedConfigRaw(v, path, raw, source, overrides, warn)
+	if resolver == nil {
+		if source == nil {
+			source = secref.NewDefaultSource(awsSecretsManagerConfigFromRawYAML(raw, warn))
+		}
+		resolver = secref.NewResolver(source)
+	}
+	return readExpandedConfigRawWithResolver(ctx, v, path, raw, resolver, overrides, warn)
 }
 
 type secretRefConfigReader interface {
@@ -143,19 +187,36 @@ func readExpandedConfigRaw(
 	overrides map[string]string,
 	warn func(format string, args ...any),
 ) error {
+	return readExpandedConfigRawWithResolver(context.Background(), v, path, raw, secref.NewResolver(source), overrides, warn)
+}
+
+func readExpandedConfigRawWithResolver(
+	ctx context.Context,
+	v *viper.Viper,
+	path string,
+	raw []byte,
+	resolver *secref.Resolver,
+	overrides map[string]string,
+	warn func(format string, args ...any),
+) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ext := strings.TrimPrefix(filepath.Ext(path), ".")
 	if ext == "" {
 		ext = "yaml"
 	}
 
-	resolver := secref.NewResolver(source)
+	if resolver == nil {
+		resolver = secref.NewResolver(nil)
+	}
 	var result secref.Result
 	var err error
 	override := configValueOverride(overrides)
 	if isYAMLConfigType(ext) {
-		result, err = expandYAMLScalarRefsWithOverride(context.Background(), string(raw), resolver, override)
+		result, err = expandYAMLScalarRefsWithOverride(ctx, string(raw), resolver, override)
 	} else {
-		result, err = expandStructuredConfigScalarRefs(context.Background(), ext, raw, resolver, override)
+		result, err = expandStructuredConfigScalarRefs(ctx, ext, raw, resolver, override)
 	}
 	if err != nil {
 		return err
@@ -333,8 +394,13 @@ func expandYAMLScalarRefsWithOverride(
 		return secref.Result{}, err
 	}
 	var out secref.Result
-	if err := expandYAMLScalarNodeRefs(ctx, &node, nil, resolver, override, &out); err != nil {
+	changed, err := expandYAMLScalarNodeRefs(ctx, &node, nil, resolver, override, &out)
+	if err != nil {
 		return out, err
+	}
+	if !changed {
+		out.Value = raw
+		return out, nil
 	}
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
@@ -357,35 +423,45 @@ func expandYAMLScalarNodeRefs(
 	resolver *secref.Resolver,
 	override func([]string) (string, bool),
 	out *secref.Result,
-) error {
+) (bool, error) {
 	if node == nil {
-		return nil
+		return false, nil
 	}
+	changed := false
 	switch node.Kind {
 	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, child := range node.Content {
-			if err := expandYAMLScalarNodeRefs(ctx, child, path, resolver, override, out); err != nil {
-				return err
+			childChanged, err := expandYAMLScalarNodeRefs(ctx, child, path, resolver, override, out)
+			if err != nil {
+				return false, err
+			}
+			if childChanged {
+				changed = true
 			}
 		}
 	case yaml.MappingNode:
 		for i := 1; i < len(node.Content); i += 2 {
 			childPath := append(append([]string(nil), path...), node.Content[i-1].Value)
-			if err := expandYAMLScalarNodeRefs(ctx, node.Content[i], childPath, resolver, override, out); err != nil {
-				return err
+			childChanged, err := expandYAMLScalarNodeRefs(ctx, node.Content[i], childPath, resolver, override, out)
+			if err != nil {
+				return false, err
+			}
+			if childChanged {
+				changed = true
 			}
 		}
 	case yaml.ScalarNode:
 		value, err := resolveConfigScalar(ctx, node.Value, path, resolver, override, out)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if value != node.Value {
 			node.Value = value
 			node.Tag = "!!str"
+			changed = true
 		}
 	}
-	return nil
+	return changed, nil
 }
 
 func configValueOverride(overrides map[string]string) func([]string) (string, bool) {
@@ -406,6 +482,9 @@ func misterMorphEnvironmentOverride(path []string) (string, bool) {
 }
 
 func awsSecretsManagerConfigFromRawYAML(raw []byte, warn func(format string, args ...any)) secref.AWSSecretsManagerConfig {
+	if !bytes.Contains(raw, []byte("aws_secrets_manager")) {
+		return secref.AWSSecretsManagerConfig{}
+	}
 	var doc struct {
 		Secrets struct {
 			AWSSecretsManager struct {

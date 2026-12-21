@@ -40,6 +40,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/secref"
+	"github.com/quailyquaily/mistermorph/internal/startupprofile"
 	"github.com/quailyquaily/mistermorph/internal/xaiauth"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -163,6 +164,10 @@ type server struct {
 	// stopServing ends serve as SIGTERM would; set while serve runs.
 	stopMu      sync.Mutex
 	stopServing context.CancelFunc
+
+	startupProfileMu            sync.Mutex
+	startupHTTPListening        bool
+	startupInitialHealthChecked bool
 }
 
 const endpointHealthTimeout = 2 * time.Second
@@ -181,7 +186,9 @@ func newServeCmd(version ...string) *cobra.Command {
 		Use:   "serve",
 		Short: "Run console API + SPA server",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			cfgSpan := startupprofile.StartContext(cmd.Context(), "console.load_serve_config")
 			cfg, err := loadServeConfig(cmd, buildVersion)
+			cfgSpan.End(startupprofile.KV("endpoints", len(cfg.endpoints)))
 			if err != nil {
 				return err
 			}
@@ -206,6 +213,7 @@ func newServeCmd(version ...string) *cobra.Command {
 	_ = cmd.Flags().MarkDeprecated("allow-empty-password", "an empty console password now means no login is required")
 	cmd.Flags().Bool("inspect-prompt", false, "Dump prompts (messages) to ./dump/prompt_console_YYYYMMDD_HHmmss.md.")
 	cmd.Flags().Bool("inspect-request", false, "Dump LLM request/response payloads to ./dump/request_console_YYYYMMDD_HHmmss.md.")
+	cmd.Flags().Bool("profile-startup", false, "Print startup phase timings and runtime performance metrics to stderr.")
 
 	return cmd
 }
@@ -364,31 +372,45 @@ func buildRuntimeEndpointRef(name, url string) string {
 }
 
 func newServer(cfg serveConfig) (*server, error) {
+	return newServerWithContext(context.Background(), cfg)
+}
+
+func newServerWithContext(ctx context.Context, cfg serveConfig) (*server, error) {
+	pwdSpan := startupprofile.StartContext(ctx, "console.password_verifier")
 	password, passwordErr := newPasswordVerifier(cfg.password, cfg.passwordHash)
 	if cfg.authDisabled() {
 		password = nil
 		passwordErr = nil
 	}
+	pwdSpan.End(startupprofile.KV("auth_disabled", cfg.authDisabled()))
 	if passwordErr != nil {
 		return nil, passwordErr
 	}
 
-	reader, err := loadConsoleRuntimeConfig(cfg.configPath, cfg.runtimeOverrides)
+	rtCfgSpan := startupprofile.StartContext(ctx, "console.runtime_config")
+	reader, err := loadConsoleRuntimeConfigWithContext(ctx, cfg.configPath, cfg.runtimeOverrides)
 	if err != nil {
-		fallbackReader, fallbackErr := loadConsoleRuntimeConfig("", cfg.runtimeOverrides)
+		fallbackReader, fallbackErr := loadConsoleRuntimeConfigWithContext(ctx, "", cfg.runtimeOverrides)
 		if fallbackErr != nil {
+			rtCfgSpan.End(startupprofile.KV("ok", false))
 			return nil, fallbackErr
 		}
 		_, _ = fmt.Fprintf(os.Stderr, "warn: console runtime config invalid; starting with defaults-only snapshot: %v\n", err)
 		reader = fallbackReader
 	}
+	rtCfgSpan.End(startupprofile.KV("ok", err == nil))
 
-	localRuntime, err := newConsoleLocalRuntime(cfg, reader)
+	localSpan := startupprofile.StartContext(ctx, "console.local_runtime")
+	localRuntime, err := newConsoleLocalRuntimeWithContext(ctx, cfg, reader)
+	localSpan.End(startupprofile.KV("ok", err == nil))
 	if err != nil {
 		return nil, err
 	}
+	managedSpan := startupprofile.StartContext(ctx, "console.managed_prepare")
 	managed := newManagedRuntimeSupervisor(localRuntime, cfg.inspectPrompt, cfg.inspectRequest)
-	if err := managed.ReloadConfig(reader); err != nil {
+	err = managed.ReloadConfigWithMCP(ctx, reader, localRuntime.currentSharedMCP())
+	managedSpan.End(startupprofile.KV("ok", err == nil))
+	if err != nil {
 		localRuntime.Close()
 		return nil, err
 	}
@@ -409,11 +431,15 @@ func newServer(cfg serveConfig) (*server, error) {
 		endpointByRef[ep.Ref] = ep
 	}
 
+	sessSpan := startupprofile.StartContext(ctx, "console.session_store")
+	sessions := newSessionStore(cfg.stateDir)
+	sessSpan.End()
+
 	srv := &server{
 		cfg:              cfg,
 		startedAt:        time.Now().UTC(),
 		password:         password,
-		sessions:         newSessionStore(cfg.stateDir),
+		sessions:         sessions,
 		streamTickets:    newSessionStore(""),
 		artifactPreviews: newArtifactPreviewStore(),
 		limiter:          newLoginLimiter(),
@@ -433,6 +459,7 @@ func newServer(cfg serveConfig) (*server, error) {
 	localRuntime.configSaved = srv.noteConfigSaved
 	srv.agentLink = newAgentLinkSupervisor(srv)
 	srv.ensureEndpointStates()
+	srv.primeLocalEndpointState(ctx)
 	return srv, nil
 }
 
@@ -440,17 +467,23 @@ func runConsole(ctx context.Context, cfg serveConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	prof := startupprofile.FromContext(ctx)
+	if prof != nil {
+		defer prof.Emit()
+	}
+	lockSpan := startupprofile.StartContext(ctx, "console.owner_lock_and_listen")
 	lockCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	err := fsstore.WithLock(lockCtx, filepath.Join(cfg.stateDir, "console", "owner.lck"), func() error {
 		// Bind before recovering the store; an older server may own the port
 		// without participating in the per-state-directory lock.
 		ln, err := net.Listen("tcp", cfg.listen)
+		lockSpan.End(startupprofile.KV("ok", err == nil))
 		if err != nil {
 			return err
 		}
 		defer ln.Close()
-		srv, err := newServer(cfg)
+		srv, err := newServerWithContext(ctx, cfg)
 		if err != nil {
 			return err
 		}
@@ -459,6 +492,7 @@ func runConsole(ctx context.Context, cfg serveConfig) error {
 		defer srv.managed.Close()
 		return srv.serve(ctx, ln)
 	})
+	lockSpan.End()
 	if errors.Is(err, fsstore.ErrLockTimeout) {
 		if c, found, _ := localconsole.Load(cfg.stateDir); found && c.Probe(ctx) == nil {
 			return fmt.Errorf("Console is already running at %s; use morph console stop to stop it", c.WebURL)
@@ -481,13 +515,16 @@ func (s *server) serve(ctx context.Context, ln net.Listener) error {
 	s.stopMu.Unlock()
 
 	apiPrefix := joinBasePath(s.cfg.basePath, "/api")
+	muxSpan := startupprofile.StartContext(runCtx, "console.http_mux")
 	httpSrv := newConsoleHTTPServer(s)
 	httpSrv.BaseContext = func(net.Listener) context.Context {
 		return runCtx
 	}
+	muxSpan.End()
 	fatalErrCh := make(chan error, 1)
 	if s != nil && s.managed != nil {
-		if err := s.managed.Start(runCtx, func(err error) {
+		managedStartSpan := startupprofile.StartContext(runCtx, "console.managed_start")
+		err := s.managed.Start(runCtx, func(err error) {
 			if err == nil {
 				return
 			}
@@ -496,7 +533,9 @@ func (s *server) serve(ctx context.Context, ln net.Listener) error {
 			default:
 			}
 			cancelRun()
-		}); err != nil {
+		})
+		managedStartSpan.End(startupprofile.KV("ok", err == nil))
+		if err != nil {
 			_ = ln.Close()
 			return err
 		}
@@ -505,8 +544,10 @@ func (s *server) serve(ctx context.Context, ln net.Listener) error {
 	s.agentLink.start(runCtx)
 	s.startRuntimeConfigPoller(runCtx)
 	if s.localRuntime != nil && s.cfg.stateDir != "" {
+		localChatSpan := startupprofile.StartContext(runCtx, "console.local_chat_endpoint")
 		webURL := "http://" + ln.Addr().String() + displayBasePath(s.cfg.basePath)
 		cleanup, err := s.startLocalChatEndpoint(runCtx, cancelRun, webURL)
+		localChatSpan.End(startupprofile.KV("ok", err == nil))
 		if err != nil {
 			cancelRun()
 			s.runtimeConfigPollerWG.Wait()
@@ -524,6 +565,7 @@ func (s *server) serve(ctx context.Context, ln net.Listener) error {
 	go func() {
 		serveErrCh <- httpSrv.Serve(ln)
 	}()
+	s.noteStartupHTTPListening(runCtx, ln.Addr().String())
 
 	var serveErr error
 	serveReturned := false
@@ -834,7 +876,7 @@ func (s *server) reloadRuntimeConfig() error {
 	}
 	var preparedManaged *managedRuntimePrepared
 	if s.managed != nil {
-		preparedManaged, err = s.managed.PrepareReload(reader)
+		preparedManaged, err = s.managed.PrepareReloadWithMCP(context.Background(), reader, preparedLocal.sharedMCP())
 		if err != nil {
 			if preparedLocal != nil {
 				preparedLocal.cleanupNow()
@@ -1177,7 +1219,15 @@ func (s *server) startEndpointBackground(ctx context.Context) {
 		defer s.endpointWorkersWG.Done()
 		ticker := time.NewTicker(endpointHealthRefreshInterval)
 		defer ticker.Stop()
-		s.refreshEndpointHealth(ctx)
+		// Prime local endpoint profile image and Agent Link right away so slow remote endpoints
+		// cannot stall Console Local's readiness for up to endpointHealthTimeout.
+		s.refreshEndpointProfileImages(ctx)
+		s.syncAgentLinks(ctx)
+		healthSpan := startupprofile.StartContext(ctx, "console.endpoints_initial_health")
+		s.refreshEndpointHealthWithOptions(ctx, true)
+		connected, total := s.endpointConnectionCounts()
+		healthSpan.End(startupprofile.KV("connected", connected), startupprofile.KV("total", total))
+		s.noteStartupInitialHealthChecked(ctx, connected, total)
 		s.refreshEndpointProfileImages(ctx)
 		s.syncAgentLinks(ctx)
 		for {
@@ -1249,17 +1299,74 @@ func (s *server) refreshEndpointProfileImages(ctx context.Context) {
 	wg.Wait()
 }
 
-func (s *server) refreshEndpointHealth(ctx context.Context) {
+func (s *server) primeLocalEndpointState(ctx context.Context) {
 	if s == nil {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	s.ensureEndpointStates()
 	s.endpointStateMu.RLock()
 	endpoints := append([]runtimeEndpoint(nil), s.endpoints...)
 	generation := s.endpointGeneration
 	s.endpointStateMu.RUnlock()
+
+	for i, endpoint := range endpoints {
+		if endpoint.URL != consoleLocalEndpointURL && endpoint.Ref != consoleLocalEndpointRef {
+			continue
+		}
+		if endpoint.Client == nil {
+			continue
+		}
+		healthCtx, cancel := context.WithTimeout(ctx, endpointHealthTimeout)
+		health, err := endpoint.Client.Health(healthCtx)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		s.endpointStateMu.Lock()
+		if s.endpointGeneration == generation && i < len(s.endpointStates) {
+			state := s.endpointStates[i]
+			state.Health = health
+			state.Connected = err == nil
+			state.HealthReady = true
+			if strings.TrimSpace(health.ProfileImageURL) != "" {
+				state.ProfileImageURL = strings.TrimSpace(health.ProfileImageURL)
+				state.ProfileImageReady = true
+			}
+			s.endpointStates[i] = state
+		}
+		s.endpointStateMu.Unlock()
+		if err == nil {
+			startupprofile.FromContext(ctx).MarkOnce(
+				"local_endpoint_ready",
+				startupprofile.KV("ref", endpoint.Ref),
+				startupprofile.KV("can_submit", health.CanSubmit),
+			)
+		}
+	}
+}
+
+func (s *server) refreshEndpointHealth(ctx context.Context) {
+	s.refreshEndpointHealthWithOptions(ctx, false)
+}
+
+func (s *server) refreshEndpointHealthWithOptions(ctx context.Context, skipReadyLocal bool) {
+	if s == nil {
+		return
+	}
+	s.ensureEndpointStates()
+	s.endpointStateMu.RLock()
+	endpoints := append([]runtimeEndpoint(nil), s.endpoints...)
+	states := append([]endpointCachedState(nil), s.endpointStates...)
+	generation := s.endpointGeneration
+	s.endpointStateMu.RUnlock()
 	var wg sync.WaitGroup
 	for i, endpoint := range endpoints {
+		if skipReadyLocal && i < len(states) && states[i].HealthReady && (endpoint.URL == consoleLocalEndpointURL || endpoint.Ref == consoleLocalEndpointRef) {
+			continue
+		}
 		wg.Add(1)
 		go func(i int, endpoint runtimeEndpoint) {
 			defer wg.Done()
@@ -1283,9 +1390,61 @@ func (s *server) refreshEndpointHealth(ctx context.Context) {
 				state.ProfileImageReady = true
 			}
 			s.endpointStates[i] = state
+			if endpoint.Ref == consoleLocalEndpointRef && state.Connected {
+				startupprofile.FromContext(ctx).MarkOnce(
+					"local_endpoint_ready",
+					startupprofile.KV("ref", endpoint.Ref),
+					startupprofile.KV("can_submit", health.CanSubmit),
+				)
+			}
 		}(i, endpoint)
 	}
 	wg.Wait()
+}
+
+func (s *server) endpointConnectionCounts() (connected int, total int) {
+	if s == nil {
+		return 0, 0
+	}
+	s.endpointStateMu.RLock()
+	defer s.endpointStateMu.RUnlock()
+	total = len(s.endpointStates)
+	for _, st := range s.endpointStates {
+		if st.Connected {
+			connected++
+		}
+	}
+	return connected, total
+}
+
+func (s *server) noteStartupHTTPListening(ctx context.Context, addr string) {
+	prof := startupprofile.FromContext(ctx)
+	if prof == nil || s == nil {
+		return
+	}
+	prof.MarkOnce("http_listening", startupprofile.KV("addr", addr))
+	s.startupProfileMu.Lock()
+	s.startupHTTPListening = true
+	readyToEmit := s.startupHTTPListening && s.startupInitialHealthChecked
+	s.startupProfileMu.Unlock()
+	if readyToEmit {
+		prof.Emit()
+	}
+}
+
+func (s *server) noteStartupInitialHealthChecked(ctx context.Context, connected, total int) {
+	prof := startupprofile.FromContext(ctx)
+	if prof == nil || s == nil {
+		return
+	}
+	prof.MarkOnce("all_endpoints_checked", startupprofile.KV("connected", connected), startupprofile.KV("total", total))
+	s.startupProfileMu.Lock()
+	s.startupInitialHealthChecked = true
+	readyToEmit := s.startupHTTPListening && s.startupInitialHealthChecked
+	s.startupProfileMu.Unlock()
+	if readyToEmit {
+		prof.Emit()
+	}
 }
 
 func fetchEndpointProfileImageDataURL(ctx context.Context, client runtimeEndpointClient) (string, bool) {

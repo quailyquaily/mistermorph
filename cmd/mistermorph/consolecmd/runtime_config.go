@@ -1,6 +1,7 @@
 package consolecmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -132,6 +133,10 @@ func (o consoleRuntimeOverrides) apply(v *viper.Viper) {
 }
 
 func loadConsoleRuntimeConfig(configPath string, overrides consoleRuntimeOverrides) (*viper.Viper, error) {
+	return loadConsoleRuntimeConfigWithContext(context.Background(), configPath, overrides)
+}
+
+func loadConsoleRuntimeConfigWithContext(ctx context.Context, configPath string, overrides consoleRuntimeOverrides) (*viper.Viper, error) {
 	v := viper.New()
 	configdefaults.Apply(v)
 	v.SetEnvPrefix(consoleRuntimeEnvPrefix)
@@ -141,7 +146,7 @@ func loadConsoleRuntimeConfig(configPath string, overrides consoleRuntimeOverrid
 
 	configPath = pathutil.ExpandHomePath(strings.TrimSpace(configPath))
 	if configPath != "" {
-		if err := configutil.ReadExpandedConfig(v, configPath, nil); err != nil && !os.IsNotExist(err) {
+		if err := configutil.ReadExpandedConfigContext(ctx, v, configPath, nil); err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
 		expandConfiguredDirKeyOnReader(v, "file_state_dir")
