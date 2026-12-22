@@ -1,7 +1,7 @@
 // One message of the conversation (the Vue console's ChatHistoryItem): a person's message with its
-// files, or the agent's reply with what it did on the way (status card, workers, step messages,
+// files, or the agent's reply with what it did on the way (step messages,
 // received files, questions, password requests, Agent Link messages), its reply text or the wait
-// before it, an approval it asks for, and copy. A row can also stand for a TODO item's runs that
+// before it, an approval it asks for, the workers it started, and its status card and copy. A row can also stand for a TODO item's runs that
 // found nothing to do, folded into one line (ChatQuietRuns). The plan, progress, reasoning and workers are
 // compact entry points only: their details open in the temporary panel beside the conversation.
 //
@@ -519,16 +519,6 @@ export function ChatHistoryItem(props: {
       <If when={author()?.name}>
         <ReplyAuthorLine author={author()!} />
       </If>
-      <If when={item()?.activity?.workers?.length}>
-        <ChatWorkerRoster
-          itemID={item()?.id}
-          activity={item()?.activity}
-          status={item()?.status}
-          selectedID={selectedWorker()}
-          focusID={focusWorker()}
-          onSelect={(workerID) => openDetail("worker", workerID)}
-        />
-      </If>
       <Each of={stepMessages()} key={(message) => message.key}>
         {(message) => (
           <ChatRichContent
@@ -686,6 +676,17 @@ export function ChatHistoryItem(props: {
             </View>
           </If>
         </View>
+      </If>
+      {/* The workers the reply started, under all it said and above its status row. */}
+      <If when={item()?.activity?.workers?.length}>
+        <ChatWorkerRoster
+          itemID={item()?.id}
+          activity={item()?.activity}
+          status={item()?.status}
+          selectedID={selectedWorker()}
+          focusID={focusWorker()}
+          onSelect={(workerID) => openDetail("worker", workerID)}
+        />
       </If>
       {/* Under the reply: how it went (the time it took, and DETAILS when it has progress,
           reasoning, live processes or a plan to open in the workbench), and Copy after it. */}

@@ -1,4 +1,4 @@
-// The subagents and coders a task started, below its status card: each a chip with its profile image,
+// The subagents and coders a task started, below the reply and above its status row: each a chip with its profile image,
 // name and state. A chip opens the worker in the temporary detail panel beside the conversation
 // (pages/chat/ActivityDetailPanel.tsx), which shows its PIDs and output (`ChatWorkerOutput`) on
 // the same dark terminal as the reply's progress, not inside the conversation. Which worker is open
