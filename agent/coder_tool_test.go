@@ -417,13 +417,13 @@ func TestCoderToolBackends(t *testing.T) {
 	}
 	cwd := t.TempDir()
 	for _, backend := range schema.Properties.Coder.Enum {
-		req, err := coderRequestFromParams(context.Background(), map[string]any{"coder": " " + strings.ToUpper(backend) + " ", "task": "t", "cwd": cwd}, pathroots.PathRoots{})
+		req, err := coderRequestFromParams(context.Background(), map[string]any{"coder": " " + strings.ToUpper(backend) + " ", "task": "t", "cwd": cwd}, pathroots.PathRoots{}, "")
 		if err != nil || req.Backend != backend {
 			t.Fatalf("%s: request = %+v, %v", backend, req, err)
 		}
 	}
 	for _, backend := range []string{"grok-build", "xai", "cursor"} {
-		_, err := coderRequestFromParams(context.Background(), map[string]any{"coder": backend, "task": "t", "cwd": cwd}, pathroots.PathRoots{})
+		_, err := coderRequestFromParams(context.Background(), map[string]any{"coder": backend, "task": "t", "cwd": cwd}, pathroots.PathRoots{}, "")
 		if err == nil || err.Error() != "unsupported coder: "+backend {
 			t.Fatalf("%s: error = %v", backend, err)
 		}

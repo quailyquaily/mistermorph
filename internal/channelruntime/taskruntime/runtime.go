@@ -1152,6 +1152,9 @@ func (rt *Runtime) runSubtask(ctx context.Context, req agent.SubtaskRequest, rou
 			return agent.FailedSubtaskResult("", agent.SubtaskProfileError(profile, err)), nil
 		}
 		route = &selected
+	} else if err := agent.SpawnRoleError(req.Role); err != nil && req.RunFunc == nil {
+		// A role on a coding agent names no model profile: the value is never resolved as one.
+		return agent.FailedSubtaskResult("", err), nil
 	} else if req.Role != nil && strings.TrimSpace(req.Role.ModelProfile) != "" && req.RunFunc == nil {
 		// The role's model profile, when the call names none. One the config no longer has leaves
 		// the subagent on the model it would have had anyway.

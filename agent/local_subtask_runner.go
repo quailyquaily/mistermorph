@@ -95,6 +95,10 @@ func (r *localSubtaskRunner) subtaskTarget(ctx context.Context, req SubtaskReque
 	profile := strings.TrimSpace(req.ModelProfile)
 	fromRole := false
 	if profile == "" && req.Role != nil && req.RunFunc == nil {
+		// A role on a coding agent names no model profile: the value is never resolved as one.
+		if err := SpawnRoleError(req.Role); err != nil {
+			return SubtaskProfile{}, "", err
+		}
 		profile, fromRole = strings.TrimSpace(req.Role.ModelProfile), true
 	}
 	if profile == "" {

@@ -66,7 +66,10 @@ func (t *coderTool) agentWorkerTool() bool { return true }
 // order while calls for different coders or directories run concurrently. Returns "" when the
 // call's parameters are invalid so validation fails immediately without blocking any session.
 func (t *coderTool) sessionKey(ctx context.Context, params map[string]any) string {
-	req, err := coderRequestFromParams(ctx, params, t.deps.Roots)
+	// The backend of a call that names none is its role's; a call whose role cannot be read fails
+	// in Execute.
+	role, _ := workerRoleForCall(ctx, params)
+	req, err := coderRequestFromParams(ctx, params, t.deps.Roots, roleCoderBackend(role))
 	if err != nil {
 		return ""
 	}
@@ -128,6 +131,15 @@ func (t *coderTool) ParameterSchema() string {
 			// A coder's tools are its own CLI's, so it takes only the roles that limit none.
 			s["properties"].(map[string]any)["role"] = RoleParamSchema("the coder", CoderRoles(roles.Roles))
 			s["required"] = []string{"coder", "task", "role"}
+			// A role can name its coding agent: the call may then leave `coder` out.
+			for _, role := range roles.Roles {
+				if !role.LimitsTools() && role.CoderBackend() != "" {
+					coder := s["properties"].(map[string]any)["coder"].(map[string]any)
+					coder["description"] = coder["description"].(string) + " Omit it to use the coding agent the role runs on, when the role names one; one given here is used instead."
+					s["required"] = []string{"task", "role"}
+					break
+				}
+			}
 		}
 	}
 	b, _ := json.MarshalIndent(s, "", "  ")
@@ -158,12 +170,12 @@ func (t *coderTool) Execute(ctx context.Context, params map[string]any) (string,
 		return "", fmt.Errorf("the role %s may only use these tools: %s. A coding CLI has its own tools, which cannot be limited, so a coder cannot take this role: use spawn with it, or give the coder another role",
 			role.ID, strings.Join(role.Tools, ", "))
 	}
-	req, err := coderRequestFromParams(ctx, params, t.deps.Roots)
+	req, err := coderRequestFromParams(ctx, params, t.deps.Roots, roleCoderBackend(role))
 	if err != nil {
 		return "", err
 	}
-	// The role's prompt goes ahead of the task; its model profile is not used, the CLI runs its
-	// own model.
+	// The role's prompt goes ahead of the task. A model profile of the role's is not used, the CLI
+	// runs its own model; a coding agent the role names is the backend of a call that names none.
 	req.Task = roleTaskText(role, req.Task)
 	req.CoderEnv = t.coderEnv()
 	req.BypassApprovals = t.deps.BypassApprovals[req.Backend]
@@ -282,9 +294,23 @@ func readAgyQuota(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Q
 	return coderusage.ReadAgyQuota(ctx, command, env)
 }
 
-func coderRequestFromParams(ctx context.Context, params map[string]any, roots pathroots.PathRoots) (CoderRequest, error) {
+// roleCoderBackend is the coding agent a role names ("coder:<backend>" as its model profile), ""
+// for no role and for a role that names none.
+func roleCoderBackend(role *WorkerRole) string {
+	if role == nil {
+		return ""
+	}
+	return role.CoderBackend()
+}
+
+// coderRequestFromParams reads a coder call. defaultBackend is the backend of a call that gives no
+// `coder` (its role's coding agent); "" leaves `coder` required.
+func coderRequestFromParams(ctx context.Context, params map[string]any, roots pathroots.PathRoots, defaultBackend string) (CoderRequest, error) {
 	backend, _ := params["coder"].(string)
 	backend = strings.ToLower(strings.TrimSpace(backend))
+	if backend == "" {
+		backend = defaultBackend
+	}
 	if backend == "" {
 		return CoderRequest{}, fmt.Errorf("missing required param: coder")
 	}

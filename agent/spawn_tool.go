@@ -137,6 +137,13 @@ func (t *spawnTool) Execute(ctx context.Context, params map[string]any) (string,
 	}
 
 	modelProfile, _ := params["model_profile"].(string)
+	// A role on a coding agent is the coder tool's to run: the sub-agent is not started on the
+	// parent's model in its place. The call's own model_profile is the call's choice, and stands.
+	if strings.TrimSpace(modelProfile) == "" {
+		if err := SpawnRoleError(role); err != nil {
+			return "", err
+		}
+	}
 	outputSchema, _ := params["output_schema"].(string)
 	outputSchema = strings.TrimSpace(outputSchema)
 	observeProfile, _ := params["observe_profile"].(string)

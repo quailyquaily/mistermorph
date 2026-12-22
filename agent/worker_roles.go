@@ -25,12 +25,61 @@ type WorkerRole struct {
 	UseWhen string `json:"use_when,omitempty"`
 	// Prompt is added to the worker's instructions; the agent that picks the role never sees it.
 	Prompt string `json:"prompt,omitempty"`
-	// ModelProfile, when set, is the model profile a spawn worker runs on.
+	// ModelProfile, when set, is the model profile a spawn worker runs on, or "coder:<backend>"
+	// for a role whose work a coding CLI does (see CoderBackend).
 	ModelProfile string `json:"model_profile,omitempty"`
 	// Tools, when set, are the only tools a worker with the role may use: a spawn worker gets no
 	// tool outside the list, whatever the call asks for, and a coder, whose tools are its own
 	// CLI's, cannot take the role.
 	Tools []string `json:"tools,omitempty"`
+}
+
+// RoleCoderPrefix starts a role's ModelProfile that names a coding CLI in place of a model profile:
+// "coder:codex". It is the value the Console's profile picker gives a coding agent (Jobs keeps the
+// two apart in a job's own fields; a role has the one field).
+const RoleCoderPrefix = "coder:"
+
+// RoleProfileCoder reads a role's ModelProfile as a coding agent choice. isCoder is true for any
+// value that starts with "coder:" (case and outer spaces aside): such a value is never the name
+// of a model profile. backend is the coding CLI it names, "" when it names none this runtime
+// knows.
+func RoleProfileCoder(modelProfile string) (backend string, isCoder bool) {
+	value := strings.ToLower(strings.TrimSpace(modelProfile))
+	if !strings.HasPrefix(value, RoleCoderPrefix) {
+		return "", false
+	}
+	switch name := strings.TrimSpace(strings.TrimPrefix(value, RoleCoderPrefix)); name {
+	case coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok:
+		return name, true
+	}
+	return "", true
+}
+
+// CoderBackend is the coding CLI the role's work goes to, "" for a role on a model profile or on
+// none.
+func (r WorkerRole) CoderBackend() string {
+	backend, _ := RoleProfileCoder(r.ModelProfile)
+	return backend
+}
+
+// SpawnRoleError refuses a sub-agent for a role whose ModelProfile names a coding agent, nil for
+// any other role: the value is not a model profile, and running the sub-agent on the parent's
+// model would drop the owner's choice without a word. A call that names its own model_profile is
+// not asked: that choice is the call's.
+func SpawnRoleError(role *WorkerRole) error {
+	if role == nil {
+		return nil
+	}
+	backend, isCoder := RoleProfileCoder(role.ModelProfile)
+	if !isCoder {
+		return nil
+	}
+	if backend == "" {
+		return fmt.Errorf("the role %s is set to run on %q, which is neither a model profile nor a coding agent this runtime knows: pass model_profile to run the sub-agent on a profile, or pick another role",
+			role.ID, strings.TrimSpace(role.ModelProfile))
+	}
+	return fmt.Errorf("the role %s runs on the coding agent %s, not on a model profile: use the coder tool with this role, or pass model_profile to run a sub-agent on that profile",
+		role.ID, backend)
 }
 
 // LimitsTools reports whether the role limits its worker's tools.
@@ -106,6 +155,9 @@ func RoleList(roles []WorkerRole) string {
 		}
 		if role.LimitsTools() {
 			line += " [only these tools: " + strings.Join(role.Tools, ", ") + "]"
+		}
+		if backend := role.CoderBackend(); backend != "" {
+			line += " [runs on the coding agent " + backend + "]"
 		}
 		parts = append(parts, line)
 	}

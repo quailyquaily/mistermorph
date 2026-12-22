@@ -99,7 +99,7 @@ func (t *WorkThreadTool) ParameterSchema() string {
 		"coder": map[string]any{
 			"type":        "string",
 			"enum":        []string{taskdomain.TopicCoderCodex, taskdomain.TopicCoderClaude, taskdomain.TopicCoderAgy, taskdomain.TopicCoderGrok},
-			"description": "Optional direct coding CLI ('codex', 'claude', 'agy', or 'grok') for a new thread when the user explicitly asks to run a dedicated coding-CLI session.",
+			"description": "Optional direct coding CLI ('codex', 'claude', 'agy', or 'grok') for a new thread when the user explicitly asks to run a dedicated coding-CLI session. A role that runs on a coding agent starts such a thread on it without this.",
 		},
 		"model_profile": prop("string", "Optional model profile name (from list_model_profiles) to run the whole thread on a different model, cheaper or stronger than Solo's. Holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own."),
 	}
@@ -163,6 +163,19 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 			return "", err
 		}
 		roleID = role.ID
+		// A role on a coding agent ("coder:<backend>" as its model profile) starts a direct coder
+		// thread on that agent, as a call with coder does, unless the call says otherwise: its own
+		// coder or model_profile stands. One that names no coding agent this runtime knows is
+		// neither a profile nor a coder, and the thread is not started on the default model in
+		// its place.
+		if coder == "" && modelProfile == "" {
+			if backend, isCoder := agent.RoleProfileCoder(role.ModelProfile); backend != "" {
+				coder = backend
+			} else if isCoder {
+				return "", fmt.Errorf("the role %s is set to run on %q, which is neither a model profile nor a coding agent this runtime knows: pass coder or model_profile, or pick another role",
+					role.ID, strings.TrimSpace(role.ModelProfile))
+			}
+		}
 	}
 	dir, err := t.deps.threadWorkspace(stringParam(params, "workspace"))
 	if err != nil {

@@ -344,7 +344,7 @@ You review. Change nothing. Report P0 and P1 findings only.
 | `description` | The role's "use when" line, which the agent picks by (at most 300 characters) |
 | The body | The role's prompt (at most 20,000 characters) |
 | `tools` | The only tools a helper with the role may use. A comma-separated line or a list. Claude Code's names become the names here (`Read` is `read_file`, `Write` and `Edit` are `write_file`, `Bash` is `bash`, `WebFetch` is `url_fetch`, `WebSearch` is `web_search`, `Task` and `Agent` are `spawn`); a pattern such as `Bash(git *)` names the tool, and the pattern is not read. A name with no tool here (`Grep`, `Glob`) stays in the list and matches nothing. Without `tools` the role limits nothing. |
-| `model_profile` | The role's model profile, one of `llm.profiles` |
+| `model_profile` | The role's model profile, one of `llm.profiles`, or a coding agent as `coder:<backend>` (`coder:claude`); see [Agents](agents.md#assigning-a-role) |
 | `model`, `disallowedTools` and other keys | Not read |
 
 All of a plugin's agents together are one role set, with the id `plugin:<plugin name>`. It is

@@ -155,6 +155,11 @@ func (r *consoleLocalRuntime) threadRoleModelProfile(generation *consoleLocalRun
 	if profile == "" || generation.commonDeps.ResolveLLMRouteWithProfile == nil {
 		return ""
 	}
+	// A role on a coding agent names no model profile (work_thread starts its threads as direct
+	// coder threads): the value is never resolved as one.
+	if _, isCoder := agent.RoleProfileCoder(profile); isCoder {
+		return ""
+	}
 	route, err := generation.commonDeps.ResolveLLMRouteWithProfile(llmutil.RoutePurposeMainLoop, profile)
 	if err != nil || !llmutil.HasAbility(route.Values.Abilities, llmutil.AbilityText) {
 		if logger := generation.logger; logger != nil {
