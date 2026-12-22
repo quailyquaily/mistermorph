@@ -22,7 +22,7 @@ import { AgentFavicon } from "./frame/AgentFavicon";
 import { INCOGNITO_CORNER, IncognitoBar, incognitoBarShown } from "./frame/IncognitoBar";
 import { InsecureBanner } from "./frame/InsecureBanner";
 import { VoiceMode } from "./frame/VoiceMode";
-import { MobileBottomMenus, MobileBottomNav } from "./frame/MobileBottomNav";
+import { MobileBottomNavHost } from "./frame/MobileBottomNav";
 import { Sidebar } from "./frame/Sidebar";
 import { startShortcutDispatch } from "./frame/shortcutDispatch";
 import { Workbench } from "./frame/Workbench";
@@ -67,10 +67,7 @@ export function Shell(props: { shellless: boolean; standalone: boolean; children
           <View class="relative flex-1" onLayout={({ bounds }) => pageHeight.set(bounds.size.height)}>
             {/* The pages and their motion; the navigation below stays where it is. */}
             {props.children}
-            <If when={mobileBottomNavVisible()}>
-              <MobileBottomMenus />
-              <MobileBottomNav />
-            </If>
+            <MobileBottomNavHost visible={mobileBottomNavVisible()} animate={isMobile() && !props.shellless && !props.standalone} />
           </View>
           {/* Always there (0 tall while shut), so it can slide in and out; on phones too. */}
           <If when={!props.shellless && !props.standalone && room() > 0}>

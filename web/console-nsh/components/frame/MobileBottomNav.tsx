@@ -74,6 +74,13 @@ export { MOBILE_NAV_HEIGHT };
 
 /** How long the capsule takes to expand or compact (none with reduced motion). */
 export const NAV_RESIZE_MS = 160;
+/** Lead delay before the capsule rises back when returning from a detail pane, so the outgoing composer clears rightward first. */
+export const NAV_ENTER_DELAY_MS = 65;
+/** How long the capsule takes to rise from the foot on return, and to sink away when entering a detail pane. */
+export const NAV_ENTER_MS = 235;
+export const NAV_EXIT_MS = 165;
+/** How far the capsule travels vertically as it enters or leaves at the foot of the page. */
+export const NAV_FOOT_TRAVEL = 44;
 
 const between = (from: number, to: number, progress: number) => from + (to - from) * progress;
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
@@ -362,11 +369,116 @@ export function watchNavPanel(listener: ((moment: NavPanelMoment) => void) | nul
   panelWatcher = listener;
 }
 
+/** Keeps MobileBottomNav mounted while it glides down out of sight on detail push, and rises back
+ * after a brief lead delay when popping back to a root list. */
+export function MobileBottomNavHost(props: {
+  visible: boolean;
+  animate?: boolean;
+  onPresence?: (presence: ReturnType<typeof createAnimatedValue>, visible: boolean, delayed: boolean) => void;
+}) {
+  const shown = signal(untracked(() => props.visible));
+  const closing = signal(false);
+  const presence = createAnimatedValue(untracked(() => (props.visible ? 1 : 0)));
+  let generation = 0;
+  let enterTimer: ReturnType<typeof setTimeout> | undefined;
+  let first = true;
+
+  const clearEnterTimer = () => {
+    if (enterTimer !== undefined) {
+      clearTimeout(enterTimer);
+      enterTimer = undefined;
+    }
+  };
+
+  effect(() => {
+    const visible = props.visible;
+    const canAnimate = props.animate !== false;
+    untracked(() => {
+      if (first) {
+        first = false;
+        return;
+      }
+      clearEnterTimer();
+      const run = ++generation;
+      if (visible) {
+        const wasClosing = closing();
+        closing.set(false);
+        if (!shown()) {
+          presence.set(0);
+          shown.set(true);
+        }
+        const enterMs = canAnimate ? motionMs(NAV_ENTER_MS) : 0;
+        if (enterMs <= 0) {
+          presence.set(1);
+          props.onPresence?.(presence, true, false);
+          return;
+        }
+        if (wasClosing) {
+          props.onPresence?.(presence, true, false);
+          void presence.timing(1, { duration: enterMs, easing: MOTION_EASE });
+          return;
+        }
+        const delayMs = motionMs(NAV_ENTER_DELAY_MS);
+        props.onPresence?.(presence, true, delayMs > 0);
+        if (delayMs <= 0) {
+          void presence.timing(1, { duration: enterMs, easing: MOTION_EASE });
+          return;
+        }
+        enterTimer = setTimeout(() => {
+          enterTimer = undefined;
+          if (run !== generation) return;
+          void presence.timing(1, { duration: enterMs, easing: MOTION_EASE });
+        }, delayMs);
+      } else if (shown()) {
+        closeMobileMore();
+        setAgentMenuOpen(false);
+        const exitMs = canAnimate ? motionMs(NAV_EXIT_MS) : 0;
+        if (exitMs <= 0) {
+          closing.set(false);
+          shown.set(false);
+          presence.set(0);
+          props.onPresence?.(presence, false, false);
+          return;
+        }
+        closing.set(true);
+        props.onPresence?.(presence, false, false);
+        void presence.timing(0, { duration: exitMs, easing: MOTION_EXIT_EASE }).then(() => {
+          if (run === generation) {
+            closing.set(false);
+            shown.set(false);
+          }
+        });
+      }
+    });
+  });
+
+  cleanup(() => {
+    clearEnterTimer();
+    generation += 1;
+  });
+
+  return (
+    <>
+      <If when={props.visible}>
+        <MobileBottomMenus />
+      </If>
+      <If when={shown()}>
+        <MobileBottomNav closing={closing()} presence={presence} />
+      </If>
+    </>
+  );
+}
+
 /** The strip itself. `onSlotLayout` hears each slot's frame in the row (by its test id) and the
  * active pill's ("highlight", where its slide puts it); `onResize` each time the capsule expands
  * or compacts, with how long it takes (0: at once, reduced motion). */
 export function MobileBottomNav(
-  props: { onSlotLayout?: (name: string, frame: MobileNavFrame) => void; onResize?: (expanded: boolean, ms: number) => void } = {},
+  props: {
+    onSlotLayout?: (name: string, frame: MobileNavFrame) => void;
+    onResize?: (expanded: boolean, ms: number) => void;
+    closing?: boolean;
+    presence?: ReturnType<typeof createAnimatedValue>;
+  } = {},
 ) {
   const { personaProfileImageURL } = usePersonaSummary();
   // Expanded on each page the navigation shows on: shown again, or another page, starts there, and
@@ -443,15 +555,28 @@ export function MobileBottomNav(
   const stripWidth = signal(0);
   const AGENT_SLOT = "agent";
   const MORE_SLOT = "more";
+  const isClosing = () => Boolean(props.closing);
+  const slotTestID = (base: string) => (isClosing() ? `${base}-out` : base);
   const slots = computed<CapsuleNavSlot[]>(() => [
-    ...primaryItems().map((item) => ({ id: item.id, label: item.title, caption: item.title, icon: item.icon as IconName, testID: `mobile-nav-${item.pagePath.slice(1)}` })),
+    ...primaryItems().map((item) => ({
+      id: item.id,
+      label: item.title,
+      caption: item.title,
+      icon: item.icon as IconName,
+      testID: slotTestID(`mobile-nav-${item.pagePath.slice(1)}`),
+    })),
     // More's caption names the page its icon shows (the accessible name says both).
-    { id: MORE_SLOT, label: moreLabel(), caption: moreTitle(), icon: moreIcon(), testID: "mobile-nav-more" },
+    { id: MORE_SLOT, label: moreLabel(), caption: moreTitle(), icon: moreIcon(), testID: slotTestID("mobile-nav-more") },
     // The portrait alone, as Telegram's profile slot: selecting or pressing it adds nothing to it
     // (no ring, no status mark, no press fill); the pill behind it marks it selected, and the list
     // shows whether the agent is connected. It is not a page, so it takes no caption in the
     // expanded capsule either: the portrait is its name there, centred in its slot.
-    { id: AGENT_SLOT, label: `${t("nav_agent")}: ${selectedName()}`, glyph: () => <AgentProfileImage image={selectedProfileImage()} size={28} />, testID: "mobile-nav-agent" },
+    {
+      id: AGENT_SLOT,
+      label: `${t("nav_agent")}: ${selectedName()}`,
+      glyph: () => <AgentProfileImage image={selectedProfileImage()} size={28} />,
+      testID: slotTestID("mobile-nav-agent"),
+    },
   ]);
   const activeId = () => {
     const at = activeSlot();
@@ -685,11 +810,34 @@ export function MobileBottomNav(
   const raised = () => mobileNavState() === "raised";
   const FOCUS_RING = "absolute rounded-full border-2 border-transparent group-focus-visible:border-blue-lighter";
 
+  const presenceStyle = () =>
+    props.presence
+      ? {
+          opacity: props.presence,
+          transform: [
+            {
+              translateY: props.presence.interpolate({
+                inputRange: [0, 1],
+                outputRange: [NAV_FOOT_TRAVEL, 0],
+              }),
+            },
+            {
+              scale: props.presence.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0.96, 1],
+              }),
+            },
+          ],
+        }
+      : {};
+
   return (
     <View
       role="navigation"
       accessibilityLabel={t("mobile_nav")}
-      testID="mobile-bottom-nav"
+      testID={isClosing() ? "mobile-bottom-nav-out" : "mobile-bottom-nav"}
+      accessibilityElementsHidden={isClosing() || undefined}
+      importantForAccessibility={isClosing() ? "no-hide-descendants" : undefined}
       // The capsule floats over the foot of the page, which scrolls on under it (each page's main
       // list ends with MobileBarSpacer). It sits above the bottom system bar: on Android by the
       // room lib/systemInsets.ts gives it (none while the keyboard is up), elsewhere by the safe
@@ -698,8 +846,8 @@ export function MobileBottomNav(
       // navigation reaches, and cuts off what has sunk past its foot (a workbench may be there).
       class="absolute bottom-0 left-0 right-0 z-50 overflow-hidden"
       onLayout={({ bounds }) => stripWidth.set(bounds.size.width)}
-      style={{ height: barBelow() + stripHeight(), pointerEvents: "box-none" }}
-      {...pull.panHandlers}
+      style={{ height: barBelow() + stripHeight(), pointerEvents: isClosing() ? "none" : "box-none", ...presenceStyle() }}
+      {...(isClosing() ? {} : pull.panHandlers)}
     >
       {/* Brought back up over a page that sinks it, its handle: a press sends it down again. Before the slots, as Tab goes. */}
       <If when={mobileNavPeek()}>
@@ -708,7 +856,7 @@ export function MobileBottomNav(
           ref={(node: ViewRef) => {
             hideRef = node;
           }}
-          disabled={!raised()}
+          disabled={!raised() || isClosing()}
           onPress={() => raiseMobileNav(false)}
           onFocus={() => {
             focused = "hide";
@@ -718,9 +866,9 @@ export function MobileBottomNav(
           }}
           accessibilityLabel={t("mobile_nav_hide")}
           accessibilityState={{ expanded: true }}
-          accessibilityElementsHidden={!raised()}
-          importantForAccessibility={raised() ? undefined : "no-hide-descendants"}
-          testID="mobile-nav-handle"
+          accessibilityElementsHidden={!raised() || isClosing()}
+          importantForAccessibility={raised() && !isClosing() ? undefined : "no-hide-descendants"}
+          testID={isClosing() ? undefined : "mobile-nav-handle"}
           hitSlop={{ left: 24, right: 24, top: 8 }}
           class="group absolute w-20 items-center justify-center"
           style={{
@@ -728,10 +876,10 @@ export function MobileBottomNav(
             bottom: frame().bottom + frame().height,
             height: MOBILE_NAV_HANDLE_HEIGHT,
             opacity: raisedHandle() * navHandleInk(progress()),
-            pointerEvents: raised() ? "auto" : "none",
+            pointerEvents: raised() && !isClosing() ? "auto" : "none",
           }}
         >
-          <View accessibilityElementsHidden class={`${FOCUS_RING} inset-0`} style={{ pointerEvents: "none" }} testID="mobile-nav-handle-focus-ring" />
+          <View accessibilityElementsHidden class={`${FOCUS_RING} inset-0`} style={{ pointerEvents: "none" }} testID={isClosing() ? undefined : "mobile-nav-handle-focus-ring"} />
           <View class="h-1 w-9 rounded-full bg-line" accessibilityElementsHidden />
         </View>
       </If>
@@ -740,16 +888,16 @@ export function MobileBottomNav(
         active={activeId()}
         onPress={pressSlot}
         width={stripWidth() || windowSize().width}
-        testID="mobile-nav-capsule"
+        testID={isClosing() ? "mobile-nav-capsule-out" : "mobile-nav-capsule"}
         onSlotLayout={props.onSlotLayout}
-        expansion={{ openness: openness(), expanded: expanded(), resizing: resizing(), resizeMs: motionMs(NAV_RESIZE_MS), rowTestID: "mobile-nav-row" }}
+        expansion={{ openness: openness(), expanded: expanded(), resizing: resizing(), resizeMs: motionMs(NAV_RESIZE_MS), rowTestID: isClosing() ? undefined : "mobile-nav-row" }}
         // Still in the window on their way down, they take their presses.
-        inert={sunk() && navSlotsOut(progress())}
+        inert={isClosing() || (sunk() && navSlotsOut(progress()))}
         frame={(row) => (
           // The navigation's one panel: its outline is navPanelFrame's, its slots at its foot, what
           // it grew at its top.
           <GlassCapsule
-            testID="mobile-nav-capsule"
+            testID={isClosing() ? "mobile-nav-capsule-out" : "mobile-nav-capsule"}
             class="items-center justify-end overflow-hidden"
             style={{
               position: "absolute",
@@ -764,18 +912,18 @@ export function MobileBottomNav(
           >
             {row()}
             <View
-              testID="mobile-nav-peek"
+              testID={isClosing() ? undefined : "mobile-nav-peek"}
               class="absolute left-0 right-0 top-0 overflow-hidden"
-              style={{ height: Math.min(frame().top, MOBILE_NAV_PEEK_HEIGHT + barBelow()), pointerEvents: sunk() ? "auto" : "none" }}
-              accessibilityElementsHidden={!sunk()}
-              importantForAccessibility={sunk() ? undefined : "no-hide-descendants"}
+              style={{ height: Math.min(frame().top, MOBILE_NAV_PEEK_HEIGHT + barBelow()), pointerEvents: sunk() && !isClosing() ? "auto" : "none" }}
+              accessibilityElementsHidden={!sunk() || isClosing()}
+              importantForAccessibility={sunk() && !isClosing() ? undefined : "no-hide-descendants"}
             >
               <View
                 role="button"
                 ref={(node: ViewRef) => {
                   showRef = node;
                 }}
-                disabled={!sunk()}
+                disabled={!sunk() || isClosing()}
                 onPress={() => raiseMobileNav(true)}
                 onFocus={() => {
                   focused = "show";
@@ -785,7 +933,7 @@ export function MobileBottomNav(
                 }}
                 accessibilityLabel={t("mobile_nav_show")}
                 accessibilityState={{ expanded: false }}
-                testID="mobile-nav-peek-button"
+                testID={isClosing() ? undefined : "mobile-nav-peek-button"}
                 class="group items-center"
                 style={{ height: MOBILE_NAV_PEEK_HEIGHT + barBelow() }}
               >
@@ -793,14 +941,14 @@ export function MobileBottomNav(
                   accessibilityElementsHidden
                   class={`${FOCUS_RING} left-1 right-1 top-1`}
                   style={{ height: MOBILE_NAV_PEEK_HEIGHT - 8, pointerEvents: "none" }}
-                  testID="mobile-nav-peek-focus-ring"
+                  testID={isClosing() ? undefined : "mobile-nav-peek-focus-ring"}
                 />
                 {/* In the middle of the panel's room over the inset. */}
                 <View
                   accessibilityElementsHidden
                   class="mt-2.5 h-1 w-9 rounded-full bg-line"
                   style={{ opacity: shownReveal() }}
-                  testID="mobile-nav-peek-handle"
+                  testID={isClosing() ? undefined : "mobile-nav-peek-handle"}
                 />
               </View>
             </View>

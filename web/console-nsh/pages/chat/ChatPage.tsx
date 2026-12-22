@@ -3,11 +3,11 @@
 // in the frame's workbench, docked under the window (components/frame/Workbench.tsx). On phones (≤ 980 points) the topic list and the
 // conversation are separate views, and the workspace panel is the right sheet. The behaviour is in
 // chatController.
-import { computed, createAnimatedValue, effect, keyboardFrame, type ListRef, reduceMotion, signal, Text, token, untracked, View } from "nsh";
+import { computed, createAnimatedValue, effect, keyboardFrame, LayoutAnimation, type ListRef, reduceMotion, signal, Text, token, untracked, View } from "nsh";
 import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Fab, holdEscape, Icon, Kicker, MessageDialog, Page, PageBar, Tip, TipButton } from "../../components/ui";
 import { ChatModeMenu } from "../../components/chat/ChatModeMenu";
 import { ToolbarPill, ToolbarPillToggle, toolbarPillWidth } from "../../components/shared/ToolbarPill";
-import { MOTION_EASE, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../components/motion/tokens";
+import { MOTION_EASE, MOTION_NORMAL, MOTION_PAGE, MOTION_SLOW, motionMs } from "../../components/motion/tokens";
 import { ChatComposer, type ComposerHandle } from "../../components/chat/ChatComposer";
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { ChatHistoryList, chatGutter } from "../../components/chat/ChatHistoryList";
@@ -712,6 +712,7 @@ export function ChatPage() {
   const barOf = (view: ChatController, slot: number) => ({
     back: panes.held(slot, () => view.mobileShowBack()),
     backTitle: panes.held(slot, () => view.mobileBackTitle()),
+    topicID: panes.held(slot, () => view.selectedTopicID()),
     title: panes.held(slot, () => (view.mobileTopicSplitEnabled() ? view.mobileBarTitle() : t("chat_title"))),
     workspace: panes.held(slot, () => view.mobileTopicSplitEnabled() && view.showChatPane() && view.workspaceSidebarAvailable()),
     canvas: panes.held(slot, () => view.mobileTopicSplitEnabled() && view.showChatPane() && view.canvasSidebarAvailable() && view.canvas.available()),
@@ -732,6 +733,7 @@ export function ChatPage() {
             role="button"
             accessibilityLabel={t("chat_mode_label")}
             title={bar.title()}
+            identity="_solo"
             large
             hug
             trailing={<Icon name="PhCaretDown" size={BAR_ICON_SIZE} color="subtle" />}
@@ -742,6 +744,7 @@ export function ChatPage() {
     ) : bar.avatar() ? (
       <PhoneBarIsland
         title={bar.title()}
+        identity={bar.topicID()}
         note={bar.avatar()?.note}
         image={<WorkerProfileImage profileImageStyle={bar.avatar()?.profileImageStyle ?? ""} size={ISLAND_IMAGE} testID={`chat-bar-avatar.${bar.avatar()?.profileImageStyle ?? ""}`} />}
         testID="chat-bar-island"
@@ -749,6 +752,7 @@ export function ChatPage() {
     ) : bar.coder() ? (
       <PhoneBarIsland
         title={bar.title()}
+        identity={bar.topicID()}
         note={bar.coder()?.note}
         image={<LogoMark src={bar.coder()?.logo} shape="circle" size={ISLAND_IMAGE} testID="chat-bar-coder" />}
         testID="chat-bar-island"
@@ -812,6 +816,24 @@ export function ChatPage() {
     const view = heldView(c, current, CONVERSATION);
     const held: Conversation["held"] = (read) => heldView({ read }, current, {}).read as typeof read;
     const bar = barOf(view, slot);
+    // Ease the phone bar's layout when an action (such as a plugin canvas button) joins or leaves
+    // the right pill while the conversation is open, so the middle island yields room smoothly.
+    const mobileActionCount = () =>
+      (view.incognitoButtonShown() ? 1 : 0) +
+      (view.soloMode() && hasThreadsButton(view) ? 2 : 0) +
+      (bar.canvas() ? 1 : 0) +
+      (bar.workspace() ? 1 : 0);
+    let lastMobileActions: number | null = null;
+    effect(() => {
+      const count = view.mobileMode() && view.mobileTopicSplitEnabled() ? mobileActionCount() : -1;
+      untracked(() => {
+        if (lastMobileActions !== null && lastMobileActions > 0 && count > 0 && count !== lastMobileActions && current()) {
+          const ms = motionMs(MOTION_NORMAL);
+          if (ms > 0) LayoutAnimation.configureNext({ duration: ms, update: { type: "bezier", bezier: MOTION_EASE } });
+        }
+        lastMobileActions = count;
+      });
+    });
     let list: ListRef | undefined;
     let beforeScroll: (() => void) | undefined;
     let composer: ComposerHandle | undefined;

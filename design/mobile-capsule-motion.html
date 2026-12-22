@@ -1,0 +1,1438 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-speed="1" data-nav-style="rise">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mobile Bottom Nav & Title Island Motion · Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* ── Console Theme Tokens (web/console-nsh/theme.json: Aojashin & Midnight) ── */
+:root {
+  --sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --k: 1; /* time multiplier */
+  --ease-in-out-page: cubic-bezier(0.2, 0, 0, 1); /* MOTION_EASE */
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);        /* MOTION_EXIT_EASE */
+}
+
+[data-speed="0.3"] { --k: 3.333; }
+[data-speed="0.15"] { --k: 6.667; }
+
+[data-theme="light"] {
+  --page-bg: #e6edf5;
+  --paper: #f3f7fb;
+  --paper-clear: #f3f7fb00;
+  --card: #fcfcff;
+  --glass: #fcfcffc7;
+  --composer-glass: #ffffffcf;
+  --fg: #17182b;
+  --subtle: #2c435c;
+  --muted: #4d6683;
+  --placeholder: #72869d;
+  --blue: #3f6793;
+  --blue-fill: #3f67931f;
+  --selection: #39587b1a;
+  --hover: #39587b12;
+  --line: #39587b36;
+  --line-soft: #39587b24;
+  --line-faint: #39587b1f;
+  --elev2: 0 2px 10px #17182b14;
+  --phone-ring: 0 0 0 1px #39587b26, 0 16px 38px #17182b17;
+  --fab-bg: #39587b;
+  --fab-fg: #ffffff;
+  --badge-today: #b23b2418;
+  --badge-today-fg: #9f331e;
+  --badge-prop: #0f6b801a;
+  --badge-prop-fg: #0c5c6e;
+}
+
+[data-theme="dark"] {
+  --page-bg: #090d13;
+  --paper: #0f141c;
+  --paper-clear: #0f141c00;
+  --card: #151c27;
+  --glass: #18202dcc;
+  --composer-glass: #18202dd9;
+  --fg: #e6e9ef;
+  --subtle: #c9cfd9;
+  --muted: #8e99aa;
+  --placeholder: #697588;
+  --blue: #5899e2;
+  --blue-fill: #5899e226;
+  --selection: #5899e222;
+  --hover: #ffffff10;
+  --line: #ffffff29;
+  --line-soft: #ffffff16;
+  --line-faint: #ffffff12;
+  --elev2: 0 4px 14px #00000052;
+  --phone-ring: 0 0 0 1px #ffffff1a, 0 18px 42px #00000070;
+  --fab-bg: #3f6793;
+  --fab-fg: #ffffff;
+  --badge-today: #f4a09722;
+  --badge-today-fg: #f4a097;
+  --badge-prop: #6fcf9722;
+  --badge-prop-fg: #6fcf97;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--page-bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+svg { display: block; flex: none; }
+
+/* ── Prototype Outer Chrome ── */
+.wrap {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 28px 24px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.kicker {
+  font: 500 11px/1.4 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+h1 {
+  margin: 4px 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.lead {
+  margin: 0;
+  max-width: 700px;
+  color: var(--subtle);
+  font-size: 13.5px;
+}
+.lead code {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--hover);
+}
+
+/* ── Controls Panel ── */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: var(--card);
+}
+.ctrl-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ctrl-group > label {
+  font: 500 10px/1.2 var(--mono);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--paper);
+}
+.seg button {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  color: var(--subtle);
+  transition: background 120ms, color 120ms;
+  white-space: nowrap;
+}
+.seg button + button {
+  border-left: 1px solid var(--line-soft);
+}
+.seg button:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.seg button.active {
+  background: var(--selection);
+  color: var(--blue);
+  font-weight: 600;
+}
+.action-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.act-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line-soft);
+  background: var(--paper);
+  font-size: 12.5px;
+  color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 120ms, border-color 120ms;
+}
+.act-btn:hover {
+  background: var(--hover);
+  border-color: var(--line);
+}
+.act-btn.primary {
+  background: var(--fab-bg);
+  color: var(--fab-fg);
+  border-color: transparent;
+  font-weight: 500;
+}
+.act-btn.primary:hover {
+  filter: brightness(1.07);
+}
+.ctrl-divider {
+  width: 1px;
+  align-self: stretch;
+  background: var(--line-soft);
+  margin: 2px 2px;
+}
+
+/* ── Stage: Two Synchronized 390×750 Phones ── */
+.stage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 32px;
+  justify-content: center;
+  align-items: flex-start;
+}
+.phone-col {
+  width: 390px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.col-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+.col-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pill-badge {
+  font: 600 10.5px/18px var(--mono);
+  padding: 0 7px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.pill-badge.today { background: var(--badge-today); color: var(--badge-today-fg); }
+.pill-badge.prop { background: var(--badge-prop); color: var(--badge-prop-fg); }
+.state-readout {
+  font: 400 11.5px/1.4 var(--mono);
+  color: var(--muted);
+}
+
+/* ── Phone Viewport ── */
+.phone {
+  width: 390px;
+  height: 748px;
+  border-radius: 34px;
+  background: var(--paper);
+  box-shadow: var(--phone-ring);
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Status bar (44pt safe area) */
+.status-bar {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 44px;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 600 13px/1 var(--sans);
+  z-index: 60;
+  pointer-events: none;
+}
+.status-icons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── PaneStack (Level 0: Topic List, Level 1: Conversation) ── */
+.pane-list {
+  position: absolute;
+  inset: 0;
+  padding: 44px 16px 0;
+  background: var(--paper);
+  z-index: 10;
+  transform: translateX(0);
+  transition: transform calc(280ms * var(--k)) var(--ease-in-out-page);
+}
+.phone[data-view="chat"] .pane-list {
+  transform: translateX(-33.333%);
+}
+
+.list-head {
+  height: 57px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+}
+.topic-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.topic-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 10px;
+  border-radius: 12px;
+  text-align: left;
+  width: 100%;
+  transition: background 120ms;
+}
+.topic-row:hover { background: var(--hover); }
+.topic-row.selected { background: var(--selection); }
+.topic-row img, .topic-avatar-placeholder {
+  width: 34px;
+  height: 34px;
+  border-radius: 17px;
+  flex: none;
+}
+.topic-avatar-placeholder {
+  background: var(--selection);
+  color: var(--blue);
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  font-size: 13px;
+}
+.topic-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.topic-name {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, #000 86%, transparent);
+}
+.topic-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+.topic-time {
+  font-size: 12px;
+  color: var(--muted);
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+/* Floating New Topic FAB on Topic List */
+.fab {
+  position: absolute;
+  right: 16px;
+  bottom: 106px;
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  background: var(--fab-bg);
+  color: var(--fab-fg);
+  box-shadow: 0 6px 18px #17182b2b;
+  display: grid;
+  place-items: center;
+  transition: transform 140ms var(--ease-in-out-page);
+}
+.fab:hover { transform: scale(1.04); }
+.fab:active { transform: scale(0.96); }
+
+/* Level 1: Conversation Pane */
+.pane-chat {
+  position: absolute;
+  inset: 0;
+  background: var(--paper);
+  z-index: 20;
+  transform: translateX(100%);
+  box-shadow: -8px 0 24px #00000012;
+  transition: transform calc(280ms * var(--k)) var(--ease-in-out-page);
+  pointer-events: none;
+}
+.phone[data-view="chat"] .pane-chat {
+  transform: translateX(0%);
+  pointer-events: auto;
+}
+
+/* ── Floating PhoneBar (components/frame/phoneBar.tsx) ── */
+.phone-bar-fade-plain,
+.phone-bar-fade-island {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  pointer-events: none;
+  z-index: 25;
+}
+.phone-bar-fade-plain {
+  height: 120px;
+  background: linear-gradient(to bottom, var(--paper) 0px, var(--paper) 96px, var(--paper-clear) 120px);
+}
+.phone-bar-fade-island {
+  height: 52px;
+  background: linear-gradient(to bottom, var(--paper) 0px, var(--paper) 34px, var(--paper-clear) 52px);
+}
+
+/* TODAY: instant swap on fade */
+.phone.today[data-bar="plain"] .phone-bar-fade-island { display: none; }
+.phone.today[data-bar="island"] .phone-bar-fade-plain { display: none; }
+
+/* PROPOSED: crossfade the top paper mask smoothly */
+.phone.proposed .phone-bar-fade-plain {
+  opacity: 1;
+  transition: opacity calc(200ms * var(--k)) var(--ease-in-out-page);
+}
+.phone.proposed[data-bar="island"] .phone-bar-fade-plain {
+  opacity: 0;
+}
+
+.phone-bar-row {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 52px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 30;
+}
+
+.glass-surface {
+  border: 1px solid var(--line-faint);
+  background: var(--glass);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: var(--elev2);
+}
+
+.back-circle {
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--subtle);
+}
+.back-circle:hover { filter: brightness(0.97); }
+
+/* Plain centered title */
+.plain-title-layer {
+  position: absolute;
+  left: 64px;
+  right: 64px;
+  top: 52px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 28;
+  pointer-events: none;
+}
+.plain-title-text {
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+/* TODAY plain title: hard toggle */
+.phone.today[data-bar="island"] .plain-title-layer {
+  display: none;
+}
+/* PROPOSED plain title: gentle lift + fade out as island condenses */
+.phone.proposed .plain-title-layer {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity calc(130ms * var(--k)) var(--ease-exit),
+    transform calc(160ms * var(--k)) var(--ease-exit);
+}
+.phone.proposed[data-bar="island"] .plain-title-layer {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.96);
+}
+
+/* Middle Title Island (PhoneBarIsland) */
+.middle-slot {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+}
+.title-island {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border-radius: 22px;
+  padding: 0 15px 0 3px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.island-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  overflow: hidden;
+  flex: none;
+}
+.island-avatar img {
+  width: 36px;
+  height: 36px;
+  display: block;
+}
+.island-lines {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+/* Title slot inside Island (supports cross-flip on Proposed!) */
+.island-title-viewport {
+  position: relative;
+  height: 19px;
+  overflow: hidden;
+}
+.island-title-item {
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  font-size: 15px;
+  line-height: 19px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent);
+}
+.island-title-item.entering {
+  animation: title-rise-in calc(210ms * var(--k)) var(--ease-in-out-page) forwards;
+}
+.island-title-item.leaving {
+  animation: title-drift-out calc(140ms * var(--k)) var(--ease-exit) forwards;
+}
+@keyframes title-rise-in {
+  from { opacity: 0; transform: translateY(7px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes title-drift-out {
+  from { opacity: 1; transform: translateY(0); }
+  to   { opacity: 0; transform: translateY(-6px); }
+}
+
+.island-note {
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent);
+}
+.working-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--blue);
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+/* TODAY middle island: instant pop */
+.phone.today[data-bar="plain"] .title-island {
+  display: none;
+}
+
+/* PROPOSED middle island: smooth condensation */
+.phone.proposed .title-island {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transform-origin: 38% 50%;
+  transition:
+    opacity calc(200ms * var(--k)) var(--ease-in-out-page),
+    transform calc(220ms * var(--k)) var(--ease-in-out-page);
+}
+.phone.proposed .island-avatar {
+  transform: scale(1);
+  transition: transform calc(240ms * var(--k)) var(--ease-in-out-page);
+}
+.phone.proposed[data-bar="plain"] .title-island {
+  opacity: 0;
+  transform: scale(0.93) translateY(-3px);
+  pointer-events: none;
+}
+.phone.proposed[data-bar="plain"] .island-avatar {
+  transform: scale(0.75);
+}
+
+/* Right Actions Pill (ToolbarPill) */
+.actions-slot {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.actions-pill {
+  height: 44px;
+  border-radius: 22px;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+.pill-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 19px;
+  display: grid;
+  place-items: center;
+  color: var(--subtle);
+  flex: none;
+}
+.pill-btn.active {
+  background: var(--blue-fill);
+  color: var(--blue);
+}
+
+/* TODAY actions pill: instant width jump & instant mount */
+.phone.today[data-actions="0"] .actions-slot {
+  width: 44px; /* empty plain slot */
+}
+.phone.today[data-actions="0"] .actions-pill {
+  display: none;
+}
+.phone.today[data-actions="1"] .pill-btn.canvas-btn {
+  display: none;
+}
+.phone.today[data-actions="2"] .actions-pill {
+  gap: 2px;
+}
+
+/* PROPOSED actions pill: smooth width & button reveal (simulating LayoutAnimation + opacity/scale) */
+.phone.proposed .actions-pill {
+  width: 44px;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    width calc(190ms * var(--k)) var(--ease-in-out-page),
+    opacity calc(180ms * var(--k)) var(--ease-in-out-page),
+    transform calc(190ms * var(--k)) var(--ease-in-out-page);
+}
+.phone.proposed[data-actions="0"] .actions-pill {
+  width: 44px;
+  opacity: 0;
+  transform: scale(0.86);
+  pointer-events: none;
+}
+.phone.proposed[data-actions="1"] .actions-pill {
+  width: 44px;
+}
+.phone.proposed[data-actions="2"] .actions-pill {
+  width: 84px; /* 2 + 38 + 2 + 38 + 2 + 2px border */
+}
+.phone.proposed .pill-btn.canvas-btn {
+  width: 0;
+  margin-right: 0;
+  opacity: 0;
+  transform: scale(0.75);
+  overflow: hidden;
+  transition:
+    width calc(180ms * var(--k)) var(--ease-in-out-page),
+    margin-right calc(180ms * var(--k)) var(--ease-in-out-page),
+    opacity calc(160ms * var(--k)) var(--ease-in-out-page),
+    transform calc(180ms * var(--k)) var(--ease-in-out-page);
+}
+.phone.proposed[data-actions="2"] .pill-btn.canvas-btn {
+  width: 38px;
+  margin-right: 2px;
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* ── Chat Content (New Topic Landing vs Messages) ── */
+.chat-body {
+  position: absolute;
+  inset: 0;
+  padding: 112px 16px 110px;
+  display: flex;
+  flex-direction: column;
+}
+.new-topic-landing {
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 4px 24px;
+}
+.landing-title {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.landing-sub {
+  font-size: 14px;
+  color: var(--muted);
+}
+.phone[data-has-messages="true"] .new-topic-landing {
+  display: none;
+}
+
+.chat-messages {
+  display: none;
+  flex-direction: column;
+  gap: 16px;
+}
+.phone[data-has-messages="true"] .chat-messages {
+  display: flex;
+}
+.user-bubble {
+  align-self: flex-end;
+  max-width: 288px;
+  background: var(--card);
+  border: 1px solid var(--line-soft);
+  border-radius: 14px 3px 14px 14px;
+  padding: 10px 14px;
+  font-size: 15px;
+  line-height: 22px;
+  animation: msg-in calc(180ms * var(--k)) var(--ease-in-out-page);
+}
+.agent-reply {
+  font-size: 15px;
+  line-height: 22.5px;
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: msg-in calc(200ms * var(--k)) var(--ease-in-out-page);
+}
+.agent-reply code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.reply-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+@keyframes msg-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Composer at foot of Chat View */
+.chat-foot-fade {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 104px;
+  background: linear-gradient(to bottom, var(--paper-clear), var(--paper) 52%);
+  pointer-events: none;
+}
+.composer {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 26px;
+  height: 50px;
+  border-radius: 25px;
+  border: 1px solid var(--line-soft);
+  background: var(--composer-glass);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: var(--elev2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  z-index: 25;
+}
+.composer-plus {
+  width: 38px;
+  height: 38px;
+  border-radius: 19px;
+  display: grid;
+  place-items: center;
+  color: var(--subtle);
+}
+.composer-input {
+  flex: 1;
+  font-size: 15px;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-input.empty {
+  color: var(--placeholder);
+}
+.composer-send {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  background: var(--fab-bg);
+  color: var(--fab-fg);
+  display: grid;
+  place-items: center;
+  transition: transform 120ms;
+}
+.composer-send:hover { transform: scale(1.05); }
+.composer-send:active { transform: scale(0.94); }
+
+/* ── MobileBottomNav (Expanded 64pt Capsule at Foot) ── */
+.bottom-nav-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+  display: flex;
+  justify-content: center;
+  z-index: 50;
+  pointer-events: none;
+}
+.bottom-nav-capsule {
+  height: 64px;
+  border-radius: 32px;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: auto;
+}
+.nav-slot {
+  width: 68px;
+  height: 56px;
+  border-radius: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--subtle);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+}
+.nav-slot.active {
+  background: var(--selection);
+  color: var(--blue);
+  font-weight: 600;
+}
+.nav-slot.agent-slot img {
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+}
+
+/* TODAY Bottom Nav: `<If when={mobileBottomNavVisible()}>` instant mount/unmount at z-50! */
+.phone.today[data-view="chat"] .bottom-nav-wrap {
+  display: none;
+}
+
+/* PROPOSED Bottom Nav — Style A ("rise"): foot slide + slight lead delay on return */
+html[data-nav-style="rise"] .phone.proposed .bottom-nav-capsule {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  /* Returning to list: 65ms lead delay lets outgoing Composer clear rightward first, then 235ms rise */
+  transition:
+    transform calc(235ms * var(--k)) var(--ease-in-out-page) calc(65ms * var(--k)),
+    opacity calc(190ms * var(--k)) var(--ease-in-out-page) calc(65ms * var(--k));
+}
+html[data-nav-style="rise"] .phone.proposed[data-view="chat"] .bottom-nav-capsule {
+  opacity: 0;
+  transform: translateY(44px) scale(0.96);
+  pointer-events: none;
+  /* Entering chat: immediate brisk exit (0ms delay, 165ms duration) */
+  transition:
+    transform calc(165ms * var(--k)) var(--ease-exit) 0ms,
+    opacity calc(140ms * var(--k)) var(--ease-exit) 0ms;
+}
+
+/* PROPOSED Bottom Nav — Style B ("parallax"): sits in list layer (< z-20) and glides with list */
+html[data-nav-style="parallax"] .phone.proposed .bottom-nav-wrap {
+  z-index: 15; /* Underneath pane-chat (.paper at z-20) */
+  transform: translateX(0);
+  transition: transform calc(280ms * var(--k)) var(--ease-in-out-page);
+}
+html[data-nav-style="parallax"] .phone.proposed[data-view="chat"] .bottom-nav-wrap {
+  transform: translateX(-33.333%);
+  pointer-events: none;
+}
+
+/* ── Annotations Footer ── */
+.notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+}
+.note-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: var(--card);
+}
+.note-card h3 {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.note-card p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--subtle);
+  line-height: 1.6;
+}
+.note-card code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--hover);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="head-row">
+    <div>
+      <div class="kicker">Mister Morph · Console Mobile Motion Prototype</div>
+      <h1>Bottom Nav 出入场 &amp; Chat 顶部胶囊成形动效对比</h1>
+      <p class="lead">左右两台手机完全同步（也可以直接点手机里的话题行、右上/右下按钮或返回箭头）。建议切到 <code>0.3× 慢放</code> 观察左侧现状的<strong>单帧闪切/叠压</strong>与右侧过渡的差别。</p>
+    </div>
+  </header>
+
+  <section class="controls" aria-label="Prototype Controls">
+    <div class="ctrl-group">
+      <label>1 · Bottom Nav (列表 ↔ 对话)</label>
+      <div class="action-btns">
+        <button type="button" class="act-btn" id="btn-toggle-nav">打开话题 / ← 返回列表</button>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <label>Bottom Nav 方案</label>
+      <div class="seg" data-seg="nav-style">
+        <button type="button" data-val="rise" class="active" title="保持顶层 z-50，底边升降 + 返回 65ms 微延迟错峰">A · 底边升降</button>
+        <button type="button" data-val="parallax" title="置于对话纸张下层，随列表 -33% 视差横移">B · 随列表视差</button>
+      </div>
+    </div>
+
+    <div class="ctrl-divider"></div>
+
+    <div class="ctrl-group">
+      <label>2 · New Topic 顶部胶囊演进</label>
+      <div class="action-btns">
+        <button type="button" class="act-btn primary" id="btn-auto-flow">▶ 自动演示全流程</button>
+        <button type="button" class="act-btn" data-step="new">① 新话题 (Plain)</button>
+        <button type="button" class="act-btn" data-step="sent">② 发送首句 (出胶囊)</button>
+        <button type="button" class="act-btn" data-step="titled">③ 生成新标题</button>
+        <button type="button" class="act-btn" data-step="canvas">④ +插件按钮让位</button>
+      </div>
+    </div>
+
+    <div class="ctrl-divider"></div>
+
+    <div class="ctrl-group">
+      <label>速度</label>
+      <div class="seg" data-seg="speed">
+        <button type="button" data-val="1" class="active">1×</button>
+        <button type="button" data-val="0.3">0.3× 慢放</button>
+        <button type="button" data-val="0.15">0.15×</button>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <label>主题</label>
+      <div class="seg" data-seg="theme">
+        <button type="button" data-val="light" class="active">Aojashin</button>
+        <button type="button" data-val="dark">Midnight</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Two synchronized phones -->
+  <section class="stage" id="stage"></section>
+
+  <section class="notes">
+    <div class="note-card">
+      <h3>痛点 1：返回列表时 Bottom Nav 压脸闪现</h3>
+      <p>现状（左）里 <code>&lt;If when={mobileBottomNavVisible()}&gt;</code> 在点返回的第 0ms 直接把 <code>z-50</code> 的胶囊贴在还没滑走的输入框上。右侧<strong>方案 A</strong>加了 <code>65ms</code> 错峰延迟 + <code>235ms</code> 底边升起淡入，让输入框先向右退开半步，胶囊再贴着列表落座。</p>
+    </div>
+    <div class="note-card">
+      <h3>痛点 2：New Topic 发首句瞬间 Plain → Island 硬切</h3>
+      <p>现状（左）从无胶囊的居中纯文本 <code>New topic</code> 单帧跳成全宽毛玻璃胶囊 + 右侧按钮，顶部背景遮罩也从 <code>120pt</code> 瞬跳到 <code>52pt</code>。右侧让旧纯文本轻微上浮淡出，同时毛玻璃胶囊从 <code>scale(0.93)</code> 柔和凝聚成形，顶部遮罩同步淡隐交接。</p>
+    </div>
+    <div class="note-card">
+      <h3>痛点 3：异步生成 Topic Title &amp; 右侧按钮挤压</h3>
+      <p>LLM 几秒后推回新标题时，右侧在胶囊标题槽内做<strong>旧标题上飘淡出 + 新标题自下升起</strong>（<code>210ms MOTION_EASE</code>），并且右侧工具胶囊新增按钮（如插件 Canvas）时平滑撑开宽度，中间标题胶囊柔和收缩让位。</p>
+    </div>
+  </section>
+</main>
+
+<script>
+const ICONS = {
+  back: '<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M216 128H40"/><path d="M112 56l-72 72 72 72"/></svg>',
+  workspace: '<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><rect x="32" y="48" width="192" height="160" rx="12"/><path d="M160 48v160"/></svg>',
+  puzzle: '<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"><path d="M64 72h42a22 22 0 1 1 44 0h42a8 8 0 0 1 8 8v42a22 22 0 1 0 0 44v42a8 8 0 0 1-8 8H64a8 8 0 0 1-8-8v-42a22 22 0 1 1 0-44V80a8 8 0 0 1 8-8z"/></svg>',
+  plus: '<svg width="18" height="18" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="22" stroke-linecap="round"><path d="M44 128h168"/><path d="M128 44v168"/></svg>',
+  send: '<svg width="16" height="16" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"><path d="M128 204V52"/><path d="M68 112l60-60 60 60"/></svg>',
+  chat: '<svg width="21" height="21" viewBox="0 0 256 256" fill="currentColor"><path d="M128 24a104 104 0 0 0-91.8 152.9l-11.4 38.7a16 16 0 0 0 19.8 19.8l38.7-11.4A104 104 0 1 0 128 24z"/></svg>',
+  todo: '<svg width="21" height="21" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"><rect x="40" y="40" width="176" height="176" rx="16"/><path d="M88 134l26 26 56-56"/></svg>',
+  more: '<svg width="21" height="21" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linejoin="round"><rect x="46" y="46" width="66" height="66" rx="10"/><rect x="144" y="46" width="66" height="66" rx="10"/><rect x="46" y="144" width="66" height="66" rx="10"/><rect x="144" y="144" width="66" height="66" rx="10"/></svg>',
+};
+
+function phoneTemplate(kind, badgeClass, badgeText, titleText) {
+  return `
+  <div class="phone-col">
+    <div class="col-header">
+      <div class="col-tag">
+        <span class="pill-badge ${badgeClass}">${badgeText}</span>
+        <span>${titleText}</span>
+      </div>
+      <span class="state-readout" data-readout="${kind}">Topic List</span>
+    </div>
+    <div class="phone ${kind}" id="phone-${kind}" data-view="list" data-bar="island" data-actions="1" data-has-messages="true">
+      <div class="status-bar">
+        <span>16:18</span>
+        <div class="status-icons">
+          <svg width="15" height="11" viewBox="0 0 16 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="4.3" y="5" width="3" height="7" rx="1"/><rect x="8.6" y="2.5" width="3" height="9.5" rx="1"/><rect x="13" y="0" width="3" height="12" rx="1"/></svg>
+          <svg width="22" height="11" viewBox="0 0 24 12" fill="none"><rect x="0.75" y="1" width="20" height="10" rx="3" stroke="currentColor" stroke-width="1.4"/><rect x="2.5" y="2.75" width="15" height="6.5" rx="1.5" fill="currentColor"/><path d="M22.2 4.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </div>
+      </div>
+
+      <!-- Level 0: Topic List -->
+      <div class="pane-list">
+        <div class="list-head">
+          <span>Topics</span>
+        </div>
+        <div class="topic-rows">
+          <button type="button" class="topic-row selected" data-action="open-existing" data-title="Deploy script cleanup" data-note="Lovelace · last active 16:12" data-avatar="../web/console-nsh/assets/worker-profile-images/suimen.svg">
+            <img src="../web/console-nsh/assets/worker-profile-images/suimen.svg" alt="">
+            <span class="topic-meta">
+              <span class="topic-name">Deploy script cleanup</span>
+              <span class="topic-sub">Lovelace · Done. Two targets remain…</span>
+            </span>
+            <span class="topic-time">16:12</span>
+          </button>
+          <button type="button" class="topic-row" data-action="open-existing" data-title="Console startup profiling" data-note="Curie · last active 15:48" data-avatar="../web/console-nsh/assets/worker-profile-images/aojashin.svg">
+            <img src="../web/console-nsh/assets/worker-profile-images/aojashin.svg" alt="">
+            <span class="topic-meta">
+              <span class="topic-name">Console startup profiling</span>
+              <span class="topic-sub">Curie · Added --profile-startup flag…</span>
+            </span>
+            <span class="topic-time">15:48</span>
+          </button>
+          <button type="button" class="topic-row" data-action="open-existing" data-title="Kyoto weekend itinerary" data-note="Noether · Mon" data-avatar="../web/console-nsh/assets/worker-profile-images/rinko.svg">
+            <img src="../web/console-nsh/assets/worker-profile-images/rinko.svg" alt="">
+            <span class="topic-meta">
+              <span class="topic-name">Kyoto weekend itinerary</span>
+              <span class="topic-sub">Noether · Early train to Arashiyama…</span>
+            </span>
+            <span class="topic-time">Mon</span>
+          </button>
+        </div>
+
+        <button type="button" class="fab" data-action="start-new" aria-label="New topic" title="New topic">
+          ${ICONS.plus}
+        </button>
+      </div>
+
+      <!-- Level 1: Chat View -->
+      <div class="pane-chat">
+        <div class="phone-bar-fade-plain"></div>
+        <div class="phone-bar-fade-island"></div>
+
+        <!-- Plain title form (used when creatingTopic === true) -->
+        <div class="plain-title-layer">
+          <span class="plain-title-text" data-plain-title>New topic</span>
+        </div>
+
+        <!-- Floating islands row -->
+        <div class="phone-bar-row">
+          <button type="button" class="back-circle glass-surface" data-action="back" aria-label="Back to Topics" title="Back to Topics">
+            ${ICONS.back}
+          </button>
+
+          <div class="middle-slot">
+            <div class="title-island glass-surface">
+              <div class="island-avatar">
+                <img data-island-avatar src="../web/console-nsh/assets/worker-profile-images/suimen.svg" alt="">
+              </div>
+              <div class="island-lines">
+                <div class="island-title-viewport" data-title-viewport>
+                  <span class="island-title-item" data-current-title>Deploy script cleanup</span>
+                </div>
+                <span class="island-note" data-island-note>Lovelace · last active 16:12</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="actions-slot">
+            <div class="actions-pill glass-surface">
+              <button type="button" class="pill-btn canvas-btn" data-action="toggle-canvas" title="Plugin canvas">
+                ${ICONS.puzzle}
+              </button>
+              <button type="button" class="pill-btn" data-action="toggle-workspace" title="Workspace">
+                ${ICONS.workspace}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Conversation content -->
+        <div class="chat-body">
+          <div class="new-topic-landing">
+            <div class="landing-title">Morph</div>
+            <div class="landing-sub">Ask anything, or send the draft below to see the title capsule emerge.</div>
+          </div>
+
+          <div class="chat-messages" data-messages>
+            <div class="user-bubble">Drop the staging target from deploy.sh and keep the health-check rollback step.</div>
+            <div class="agent-reply" data-agent-reply>
+              <div>Done. The script now keeps <code>prod</code> and <code>canary</code>, and runs rollback automatically if <code>/health</code> fails.</div>
+              <div class="reply-meta"><span>16:12 · Lovelace</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="chat-foot-fade"></div>
+        <div class="composer">
+          <button type="button" class="composer-plus" aria-label="Attach">${ICONS.plus}</button>
+          <span class="composer-input" data-composer-text>Drop the staging target from deploy.sh…</span>
+          <button type="button" class="composer-send" data-action="send" title="Send message">${ICONS.send}</button>
+        </div>
+      </div>
+
+      <!-- Floating Bottom Nav -->
+      <div class="bottom-nav-wrap">
+        <nav class="bottom-nav-capsule glass-surface" aria-label="Mobile navigation">
+          <button type="button" class="nav-slot active" data-action="nav-tab">
+            ${ICONS.chat}
+            <span>Chat</span>
+          </button>
+          <button type="button" class="nav-slot" data-action="nav-tab">
+            ${ICONS.todo}
+            <span>TODO</span>
+          </button>
+          <button type="button" class="nav-slot" data-action="nav-tab">
+            ${ICONS.more}
+            <span>More</span>
+          </button>
+          <button type="button" class="nav-slot agent-slot" data-action="nav-tab" aria-label="Agent">
+            <img src="../web/console-nsh/assets/images/app_logo_current.svg" alt="">
+          </button>
+        </nav>
+      </div>
+    </div>
+  </div>`;
+}
+
+document.getElementById("stage").innerHTML =
+  phoneTemplate("today", "today", "Today", "现状 · 单帧硬切") +
+  phoneTemplate("proposed", "prop", "Proposed", "优化 · 错峰升降 & 胶囊成形");
+
+const phones = {
+  today: document.getElementById("phone-today"),
+  proposed: document.getElementById("phone-proposed"),
+};
+const readouts = {
+  today: document.querySelector('[data-readout="today"]'),
+  proposed: document.querySelector('[data-readout="proposed"]'),
+};
+
+let autoTimers = [];
+function clearAuto() {
+  while (autoTimers.length) clearTimeout(autoTimers.pop());
+}
+function speedMult() {
+  const s = parseFloat(document.documentElement.dataset.speed || "1");
+  return 1 / s;
+}
+
+function setReadout(label) {
+  readouts.today.textContent = label;
+  readouts.proposed.textContent = label;
+}
+
+function setIslandTitle(phone, nextTitle, animateFlip) {
+  const viewport = phone.querySelector("[data-title-viewport]");
+  const current = viewport.querySelector("[data-current-title]");
+  if (!current) return;
+  if (current.textContent === nextTitle) return;
+
+  if (!animateFlip || phone.classList.contains("today")) {
+    viewport.innerHTML = `<span class="island-title-item" data-current-title></span>`;
+    viewport.firstElementChild.textContent = nextTitle;
+    return;
+  }
+
+  // Proposed: cross-flip old title out upward (-6px) and new title in from below (+7px)
+  Array.from(viewport.querySelectorAll(".leaving")).forEach((n) => n.remove());
+  current.removeAttribute("data-current-title");
+  current.classList.remove("entering");
+  current.classList.add("leaving");
+  current.addEventListener("animationend", () => current.remove(), { once: true });
+
+  const incoming = document.createElement("span");
+  incoming.className = "island-title-item entering";
+  incoming.setAttribute("data-current-title", "");
+  incoming.textContent = nextTitle;
+  viewport.appendChild(incoming);
+}
+
+function applyState(opts) {
+  for (const key of ["today", "proposed"]) {
+    const p = phones[key];
+    if (opts.view) p.dataset.view = opts.view;
+    if (opts.bar) p.dataset.bar = opts.bar;
+    if (opts.actions !== undefined) p.dataset.actions = String(opts.actions);
+    if (opts.hasMessages !== undefined) p.dataset.hasMessages = String(opts.hasMessages);
+    if (opts.avatar) p.querySelector("[data-island-avatar]").src = opts.avatar;
+    if (opts.note !== undefined) p.querySelector("[data-island-note]").innerHTML = opts.note;
+    if (opts.plainTitle) p.querySelector("[data-plain-title]").textContent = opts.plainTitle;
+    if (opts.title !== undefined) setIslandTitle(p, opts.title, Boolean(opts.animateTitle));
+    if (opts.composerText !== undefined) {
+      const el = p.querySelector("[data-composer-text]");
+      el.textContent = opts.composerText;
+      el.classList.toggle("empty", opts.composerEmpty === true);
+    }
+    if (opts.replyVisible !== undefined) {
+      p.querySelector("[data-agent-reply]").style.display = opts.replyVisible ? "flex" : "none";
+    }
+  }
+  if (opts.readout) setReadout(opts.readout);
+}
+
+// Step presets
+function goTopicList() {
+  clearAuto();
+  applyState({ view: "list", readout: "Level 0 · Topic List" });
+}
+
+function openExistingTopic(title, note, avatar) {
+  clearAuto();
+  applyState({
+    view: "chat",
+    bar: "island",
+    actions: 1,
+    hasMessages: true,
+    replyVisible: true,
+    avatar: avatar || "../web/console-nsh/assets/worker-profile-images/suimen.svg",
+    title: title || "Deploy script cleanup",
+    animateTitle: false,
+    note: note || "Lovelace · last active 16:12",
+    composerText: "Message",
+    composerEmpty: true,
+    readout: "Level 1 · Existing Topic",
+  });
+}
+
+function stepNewTopic() {
+  applyState({
+    view: "chat",
+    bar: "plain",
+    plainTitle: "New topic",
+    actions: 0,
+    hasMessages: false,
+    title: "Untitled",
+    animateTitle: false,
+    note: '<span class="working-dot"></span>Lovelace · working',
+    avatar: "../web/console-nsh/assets/worker-profile-images/suimen.svg",
+    composerText: "Drop the staging target from deploy.sh…",
+    composerEmpty: false,
+    readout: "Step ① · New Topic (Plain)",
+  });
+}
+
+function stepFirstSend() {
+  if (phones.proposed.dataset.view !== "chat") {
+    stepNewTopic();
+  }
+  applyState({
+    view: "chat",
+    bar: "island",
+    actions: 1,
+    hasMessages: true,
+    replyVisible: false,
+    title: "New topic",
+    animateTitle: false,
+    note: '<span class="working-dot"></span>Lovelace · working',
+    composerText: "Message",
+    composerEmpty: true,
+    readout: "Step ② · Sent → Island Emerges",
+  });
+}
+
+function stepTitleGenerated() {
+  if (phones.proposed.dataset.view !== "chat" || phones.proposed.dataset.bar !== "island") {
+    stepFirstSend();
+  }
+  applyState({
+    view: "chat",
+    bar: "island",
+    actions: 1,
+    hasMessages: true,
+    replyVisible: true,
+    title: "Deploy script cleanup",
+    animateTitle: true,
+    note: "Lovelace · last active 16:18",
+    readout: "Step ③ · LLM Title Generated",
+  });
+}
+
+function stepCanvasAdded() {
+  if (phones.proposed.dataset.view !== "chat" || phones.proposed.dataset.bar !== "island") {
+    stepTitleGenerated();
+  }
+  const next = phones.proposed.dataset.actions === "2" ? 1 : 2;
+  applyState({
+    actions: next,
+    readout: next === 2 ? "Step ④ · +Canvas Pill Smooth Resize" : "Step ③ · 1 Action Pill",
+  });
+}
+
+function runAutoNewTopicFlow() {
+  clearAuto();
+  const k = speedMult();
+  goTopicList();
+  autoTimers.push(setTimeout(() => stepNewTopic(), 420 * k));
+  autoTimers.push(setTimeout(() => stepFirstSend(), 1250 * k));
+  autoTimers.push(setTimeout(() => stepTitleGenerated(), 2350 * k));
+  autoTimers.push(setTimeout(() => {
+    applyState({ actions: 2, readout: "Step ④ · +Canvas Pill Smooth Resize" });
+  }, 3350 * k));
+}
+
+// Wire toolbar buttons
+document.getElementById("btn-toggle-nav").addEventListener("click", () => {
+  if (phones.proposed.dataset.view === "list") {
+    openExistingTopic("Deploy script cleanup", "Lovelace · last active 16:12", "../web/console-nsh/assets/worker-profile-images/suimen.svg");
+  } else {
+    goTopicList();
+  }
+});
+
+document.getElementById("btn-auto-flow").addEventListener("click", runAutoNewTopicFlow);
+
+document.querySelectorAll("[data-step]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    clearAuto();
+    const s = btn.dataset.step;
+    if (s === "new") stepNewTopic();
+    else if (s === "sent") stepFirstSend();
+    else if (s === "titled") stepTitleGenerated();
+    else if (s === "canvas") stepCanvasAdded();
+  });
+});
+
+document.querySelectorAll("[data-seg]").forEach((seg) => {
+  const attr = seg.dataset.seg;
+  seg.querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      seg.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.documentElement.dataset[attr.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = btn.dataset.val;
+    });
+  });
+});
+
+// Wire interactive clicks inside either phone (synchronized!)
+document.getElementById("stage").addEventListener("click", (e) => {
+  const target = e.target.closest("[data-action]");
+  if (!target) return;
+  const act = target.dataset.action;
+  if (act === "open-existing") {
+    document.querySelectorAll(".topic-row").forEach((r) => {
+      r.classList.toggle("selected", r.dataset.title === target.dataset.title);
+    });
+    openExistingTopic(target.dataset.title, target.dataset.note, target.dataset.avatar);
+  } else if (act === "start-new") {
+    clearAuto();
+    stepNewTopic();
+  } else if (act === "back") {
+    goTopicList();
+  } else if (act === "send") {
+    clearAuto();
+    if (phones.proposed.dataset.bar === "plain") {
+      stepFirstSend();
+      autoTimers.push(setTimeout(() => stepTitleGenerated(), 950 * speedMult()));
+    } else {
+      stepTitleGenerated();
+    }
+  } else if (act === "toggle-workspace" || act === "toggle-canvas") {
+    const idx = Array.from(target.parentElement.children).indexOf(target);
+    for (const p of [phones.today, phones.proposed]) {
+      const btn = p.querySelectorAll(".actions-pill .pill-btn")[idx];
+      if (btn) btn.classList.toggle("active");
+    }
+  }
+});
+</script>
+</body>
+</html>

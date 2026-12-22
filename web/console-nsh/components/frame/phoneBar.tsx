@@ -24,11 +24,12 @@
 // ends at the islands' top: over them the glass would have nothing to blur. With a plain title it
 // runs the full width to the row's foot and is gone 24pt below it.
 import type { JSX } from "nsh";
-import { signal, token, View } from "nsh";
+import { cleanup, createAnimatedValue, createMotion, effect, LayoutAnimation, signal, token, untracked, View } from "nsh";
 import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
 import { isMobile } from "../../lib/layout";
 import { textPoints } from "../../lib/stores/index.js";
 import { FadeText } from "../motion/FadeText";
+import { MOTION_EASE, MOTION_EXIT_EASE, MOTION_NORMAL, motionMs } from "../motion/tokens";
 import { elev2 } from "../elevation";
 import { BarRoom, barRoom } from "./glassBar";
 
@@ -109,8 +110,17 @@ type LayoutEvent = { bounds: { origin: { x: number; y: number }; size: { width: 
  * name); `hug`: as wide as its content, at the left; `trailing`: after the title (a menu's caret).
  * Not a button: give it `role="button"` and a name only as a menu's trigger, which takes its presses.
  */
+/** How long a newly emerged middle island takes to condense into place over a plain title. */
+export const PHONE_BAR_ISLAND_ENTER_MS = 210;
+/** How long the outgoing plain title and its paper fade take to dissolve when an island emerges. */
+export const PHONE_BAR_PLAIN_EXIT_MS = 135;
+/** How long an in-place topic title update (e.g. an LLM-generated title) takes to rise into the island. */
+export const PHONE_BAR_TITLE_FLIP_MS = 200;
+
 export function PhoneBarIsland(props: {
   title: string;
+  /** Identifies the subject (e.g. topic ID) so in-place title updates animate while topic switches settle at once. */
+  identity?: string;
   note?: string;
   image?: JSX.Element;
   trailing?: JSX.Element;
@@ -120,6 +130,41 @@ export function PhoneBarIsland(props: {
   accessibilityLabel?: string;
   testID?: string;
 }) {
+  const titleMotion = createMotion();
+  let firstTitle = true;
+  let lastTitle = "";
+  let lastIdentity: string | undefined;
+
+  effect(() => {
+    const nextTitle = props.title;
+    const nextIdentity = props.identity;
+    untracked(() => {
+      if (firstTitle) {
+        firstTitle = false;
+        lastTitle = nextTitle;
+        lastIdentity = nextIdentity;
+        return;
+      }
+      const sameSubject = nextIdentity === lastIdentity;
+      const changed = nextTitle !== lastTitle;
+      lastTitle = nextTitle;
+      lastIdentity = nextIdentity;
+      if (!changed || !sameSubject) return;
+      const ms = motionMs(PHONE_BAR_TITLE_FLIP_MS);
+      if (ms <= 0) return;
+      if (props.hug) {
+        LayoutAnimation.configureNext({ duration: ms, update: { type: "bezier", bezier: MOTION_EASE } });
+      }
+      void titleMotion.play({
+        duration: ms,
+        keyframes: {
+          opacity: [{ value: 0, easing: MOTION_EASE }, 1],
+          translateY: [{ value: 6, easing: MOTION_EASE }, 0],
+        },
+      });
+    });
+  });
+
   return (
     <View
       role={props.role}
@@ -146,17 +191,19 @@ export function PhoneBarIsland(props: {
         </View>
       </If>
       <View class={`min-w-0 justify-center ${props.hug ? "shrink" : "flex-1"}`}>
-        <FadeText
-          text={props.title}
-          role="header"
-          noTooltip
-          class={
-            props.large
-              ? "text-(--text-17) font-semibold leading-(--leading-22) text-foreground"
-              : "text-(--text-15) font-semibold leading-(--leading-18) text-foreground"
-          }
-          testID={props.testID ? `${props.testID}-title` : undefined}
-        />
+        <View class="overflow-hidden" style={titleMotion.style}>
+          <FadeText
+            text={props.title}
+            role="header"
+            noTooltip
+            class={
+              props.large
+                ? "text-(--text-17) font-semibold leading-(--leading-22) text-foreground"
+                : "text-(--text-15) font-semibold leading-(--leading-18) text-foreground"
+            }
+            testID={props.testID ? `${props.testID}-title` : undefined}
+          />
+        </View>
         <If when={props.note}>
           <FadeText
             text={props.note ?? ""}
@@ -217,10 +264,74 @@ export function PhoneBar(props: {
   // Island form: over the row's top gap only, gone at the islands' top (over them the glass would
   // have nothing to blur). Plain form: the full width down to the row's foot, gone 24pt below it,
   // so the title has the page's own colour behind its line.
-  const fade = () =>
-    plain()
-      ? `linear-gradient(to bottom, ${paper()} 0px, ${paper()} ${phoneBarRoom()}px, ${clear()} ${phoneBarFade(true)}px)`
-      : `linear-gradient(to bottom, ${paper()}, ${clear()})`;
+  const plainFadeGradient = () =>
+    `linear-gradient(to bottom, ${paper()} 0px, ${paper()} ${phoneBarRoom()}px, ${clear()} ${phoneBarFade(true)}px)`;
+  const fade = () => (plain() ? plainFadeGradient() : `linear-gradient(to bottom, ${paper()}, ${clear()})`);
+
+  // Smooth Plain -> Island condensation when a new topic sends its first message and gains its island.
+  let wasPlain = untracked(plain);
+  const plainFadeExiting = signal(false);
+  const plainExit = createAnimatedValue(0);
+  const islandEnter = createAnimatedValue(1);
+  let plainGen = 0;
+
+  effect(() => {
+    const isPlain = plain();
+    untracked(() => {
+      if (wasPlain && !isPlain) {
+        wasPlain = false;
+        const enterMs = motionMs(PHONE_BAR_ISLAND_ENTER_MS);
+        const exitMs = motionMs(PHONE_BAR_PLAIN_EXIT_MS);
+        if (enterMs > 0) {
+          islandEnter.set(0);
+          void islandEnter.timing(1, { duration: enterMs, easing: MOTION_EASE });
+        } else {
+          islandEnter.set(1);
+        }
+        if (exitMs > 0) {
+          const run = ++plainGen;
+          plainFadeExiting.set(true);
+          plainExit.set(1);
+          void plainExit.timing(0, { duration: exitMs, easing: MOTION_EXIT_EASE }).then(() => {
+            if (run === plainGen) plainFadeExiting.set(false);
+          });
+        } else {
+          plainFadeExiting.set(false);
+        }
+      } else if (!wasPlain && isPlain) {
+        wasPlain = true;
+        plainGen += 1;
+        plainFadeExiting.set(false);
+        islandEnter.set(1);
+      }
+    });
+  });
+
+  // Smooth entrance and width accommodation when the right actions pill appears over the row.
+  let hadActions = untracked(() => Boolean(props.actions));
+  const actionsEnter = createAnimatedValue(1);
+  effect(() => {
+    const hasActions = Boolean(props.actions);
+    untracked(() => {
+      if (!hadActions && hasActions) {
+        hadActions = true;
+        const ms = motionMs(MOTION_NORMAL);
+        if (ms > 0) {
+          LayoutAnimation.configureNext({ duration: ms, update: { type: "bezier", bezier: MOTION_EASE } });
+          actionsEnter.set(0);
+          void actionsEnter.timing(1, { duration: ms, easing: MOTION_EASE });
+        }
+      } else if (hadActions && !hasActions) {
+        hadActions = false;
+        actionsEnter.set(1);
+      }
+    });
+  });
+
+  cleanup(() => {
+    plainGen += 1;
+  });
+
   return (
     <View
       class={`relative z-10 ${props.class ?? ""}`}
@@ -228,6 +339,14 @@ export function PhoneBar(props: {
       onLayout={(event: LayoutEvent) => width.set(event.bounds.size.width)}
       testID={props.testID ?? "phone-bar"}
     >
+      {/* Outgoing plain fade dissolving smoothly as an island takes over. */}
+      <If when={plainFadeExiting()}>
+        <View
+          accessibilityElementsHidden
+          class="absolute left-0 right-0 top-0"
+          style={{ height: phoneBarFade(true), pointerEvents: "none", backgroundImage: plainFadeGradient(), opacity: plainExit }}
+        />
+      </If>
       {/* The fade (see above). In the plain form it reaches past the row's foot, over the page under it. */}
       <View
         accessibilityElementsHidden
@@ -263,12 +382,30 @@ export function PhoneBar(props: {
           </View>
         </If>
         <If when={props.island} else={<View class="flex-1" style={{ pointerEvents: "none" }} />}>
-          <View class="min-w-0 flex-1 flex-row" style={{ pointerEvents: "box-none" }}>
+          <View
+            class="min-w-0 flex-1 flex-row"
+            style={{
+              pointerEvents: "box-none",
+              opacity: islandEnter,
+              transform: [
+                { translateY: islandEnter.interpolate({ inputRange: [0, 1], outputRange: [-3, 0] }) },
+                { scale: islandEnter.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) },
+              ],
+            }}
+          >
             {props.island}
           </View>
         </If>
         <If when={props.actions} else={plain() ? <View style={{ width: PHONE_BAR_ISLAND, height: PHONE_BAR_ISLAND }} onLayout={(event: LayoutEvent) => right.set(event.bounds.size.width)} testID="phone-bar-slot-end" /> : undefined}>
-          <View class="shrink-0 flex-row items-center" style={{ gap: PHONE_BAR_GAP }} onLayout={(event: LayoutEvent) => right.set(event.bounds.size.width)}>
+          <View
+            class="shrink-0 flex-row items-center"
+            style={{
+              gap: PHONE_BAR_GAP,
+              opacity: actionsEnter,
+              transform: [{ scale: actionsEnter.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) }],
+            }}
+            onLayout={(event: LayoutEvent) => right.set(event.bounds.size.width)}
+          >
             {props.actions}
           </View>
         </If>
