@@ -34,7 +34,7 @@ test("no field named for an elapsed time is a plain input", () => {
 test("the fields that hold durations are these", () => {
   const durations = fields.filter(usesDurationEditor).map((field) => field.path);
   const expected = [
-    "llm.cache_ttl", "llm.request_timeout", "llm.image.request_timeout", "llm.transcription.request_timeout", "timeout",
+    "llm.cache_ttl", "llm.request_timeout", "llm.image.request_timeout", "llm.transcription.request_timeout", "llm.speech.request_timeout", "timeout",
     "tools.codemode.timeout", "tools.url_fetch.timeout", "tools.web_search.timeout", "tools.bash.timeout",
     "tools.bash.elevation.approval_timeout", "tools.powershell.timeout", "tools.powershell.elevation.approval_timeout",
     "telegram.poll_timeout", ...CHANNELS.map((channel) => `${channel}.task_timeout`),
