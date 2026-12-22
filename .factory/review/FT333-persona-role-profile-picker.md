@@ -1,6 +1,6 @@
 ---
 branch: factory/FT333-persona-role-profile-picker
-round: 1
+round: 2
 ---
 # Reuse the Jobs profile picker for Persona roles
 
@@ -46,3 +46,16 @@ notes:
 - Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages, 21 no tests). `nsh check` passes. `web/console-nsh/scripts/test.sh`: 256 files, 1 failed — `tests/chat-solo-mode.test.tsx` (`expected [] to equal ["false"]` at line 196), reproduced twice on an `origin/master` export, so a base failure in `notes:`, not a branch regression. New `settings-role-profile.test.tsx`: 7 passed. Nine files failed on first parallel run and passed on script rerun (flake).
 - Installs: none (nsh-extra v0.10.1 is pinned). Review made no commits; worktree clean at the reviewed head. Not checked: no real coding-CLI end-to-end run, no browser visual or screen-reader check of the picker; the P1 is from the full static call chain. The coder's test script left three `/tmp/nsh.*` symlinks during the run, cleaned up by the script.
 - Round 1 of 3: moved review/ → new/ for a fix round. No linked GitHub issue or PR in the item.
+
+## factory · 2026-12-22 11:04
+Fix round 2 built on `factory/FT333-persona-role-profile-picker` (6abe9aaab).
+
+What was built: the P1 from the round-1 review. A direct coder thread started by `work_thread` with a coding-agent role now hands the CLI that role's name and prompt ahead of every task, through the same `agent.RoleTaskText` the `coder` tool uses (the old unexported `roleTaskText` is now that one exported helper, still the only definition). Placement is after `/clear` and `/think` handling and before attached files, so those still work in a role's thread. `TopicCoder.RoleGiven` (`role_given`, omitted when false) records that a role was chosen for the topic: `CreateCoderTopic` sets it from its role id, ignoring the caller's field. Only a chosen role's prompt is delivered — a person-opened coder topic, or `work_thread` with `coder` and no `role`, keeps sending tasks exactly as before, so existing direct coder topics do not change. A task starting with `/` is sent unwrapped, on the reasoning that a CLI only reads a command at the start; not confirmed against any real backend. The P3 docs contradiction ("A role carries no choice of coder") is removed and `docs/agents.md` describes the rule. The P2 picker filtering was left alone (notes only in this round). Round-1 coder threads carry no marker and will not get the prompt; that commit is unreleased.
+
+Decisions: a new persisted field rather than injecting the set's first role's prompt into every coder topic, which would have changed all existing ones. The task kept in history stays the person's own text.
+
+Installs: none.
+
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages; re-verified here on the touched packages). New `TestDirectCoderThreadReadsItsRolePromptInEveryTask` drives the real `work_thread` tool with only a role and asserts the exact prompt the fake codex CLI received across the first task, a follow-up, `/think`, a file attachment, `/compact`, `/clear` and the task after it; `TestDirectCoderTopicWithoutAChosenRolePromptIsUnchanged` covers person-opened, coder-without-role and prompt-less role; `TestConsoleFileStoreCoderTopicKeepsRoleGiven` covers the marker across a session update and journal reload. Removing the delivery fails the first, dropping the chosen-role condition fails the second. Console sources unchanged, so `nsh check` and the Console test script were not run.
+
+Not checked: no real coding CLI end-to-end (fake codex only); no browser check (UI unchanged this round).
