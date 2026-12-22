@@ -35,13 +35,29 @@ If you mainly want to see how to configure `integration.Config`, use `PreparedRu
 | Returns | `integration.Config` |
 | Description | Returns the default config. `Overrides` starts as an empty map, `Features` comes from `DefaultFeatures()`, and `Inspect` is the zero value. |
 
+### `NewChecked(cfg Config) (*Runtime, error)`
+
+| Item | Value |
+| --- | --- |
+| Parameters | `cfg integration.Config`: explicit config assembled by the host program |
+| Returns | `*integration.Runtime`, `error` |
+| Description | Validates configuration and builds an immutable runtime snapshot. Preferred over `New(cfg)`. |
+
 ### `New(cfg Config) *Runtime`
 
 | Item | Value |
 | --- | --- |
 | Parameters | `cfg integration.Config`: explicit config assembled by the host program |
 | Returns | `*integration.Runtime` |
-| Description | Builds a reusable runtime and snapshots defaults plus overrides during construction. |
+| Description | Legacy constructor retained for compatibility (deprecated: prefer `NewChecked`). Check `rt.Err()` before use. |
+
+### `RunAskpassIfRequested()`
+
+| Item | Value |
+| --- | --- |
+| Parameters | none |
+| Returns | none (exits process via `os.Exit` when invoked as `sudo` askpass helper) |
+| Description | Must be called at the very start of `main()` (before writing to stdout) if your embedded program enables `tools.bash.elevation.enabled` on Linux/macOS without a custom `askpass` binary. Companion constants: `ElevateCommandEnv`, `ElevateDeadlineEnv`, `ElevateDeclinedMarker`, `ElevateTimedOutMarker`. |
 
 ## Config-Related Types
 
@@ -101,7 +117,9 @@ If you mainly want to see how to configure `integration.Config`, use `PreparedRu
 | --- | --- | --- |
 | `Engine` | `*agent.Engine` | Prepared engine ready to run. |
 | `Model` | `string` | Model name resolved from the current main route. |
+| `ContextWindowTokens` | `int64` | Resolved context window size in tokens for the selected model, when known. |
 | `Cleanup` | `func() error` | Releases temporary resources such as inspect output or MCP wiring. |
+| `SaveFoundTools` | `func(*agent.Context)` | Persists `tool_search` discoveries after `Engine.Run` when running with a topic scope. |
 
 ### `type RunTaskOptions struct`
 
@@ -131,10 +149,14 @@ If you mainly want to see how to configure `integration.Config`, use `PreparedRu
 | Field | Type | Description |
 | --- | --- | --- |
 | `Name` | `string` | Profile name. |
+| `Source` | `string` | Profile definition source. |
+| `Description` | `string` | Optional human/agent hint describing what the profile is suited for. |
 | `InferenceProvider` | `string` | Human-facing inference provider when known. |
 | `Provider` | `string` | Resolved provider name. |
 | `ModelName` | `string` | Resolved model name. |
 | `APIBase` | `string` | Resolved API base when present. |
+| `Abilities` | `[]string` | Declared abilities (`text`, `decision`, `image`, `transcription`, `speech`). |
+| `EvaluateOnly` | `bool` | `true` when the profile handles only `Evaluate` requests and cannot chat. |
 
 ### `type LLMProfileCandidate struct`
 
@@ -225,6 +247,36 @@ If you mainly want to see how to configure `integration.Config`, use `PreparedRu
 | Parameters | none |
 | Returns | none |
 | Description | Clears the manual `main_loop` override for this runtime instance and returns to the configured route policy. |
+
+### `(*Runtime).Err() error` & `(*Runtime).Close() error`
+
+| Method | Returns | Description |
+| --- | --- | --- |
+| `Err()` | `error` | Returns any initialization error recorded by `New(cfg)`. |
+| `Close()` | `error` | Closes warm coding CLI sessions and usage recorders owned by this runtime. |
+
+### `(*Runtime).Evaluate(ctx context.Context, req llm.EvaluateRequest, opts EvaluateOptions) (*llm.EvaluateResult, error)`
+
+| Item | Value |
+| --- | --- |
+| Parameters | `ctx context.Context`, `req llm.EvaluateRequest`, `opts integration.EvaluateOptions` (`Profile string`) |
+| Returns | `*llm.EvaluateResult`, `error` |
+| Description | Runs a fast closed-choice/boolean/score evaluation on `llm.routes.decision` (or `opts.Profile`) without entering the agent loop. |
+
+### `(*Runtime).RunJobs(ctx context.Context) error`
+
+| Item | Value |
+| --- | --- |
+| Parameters | `ctx context.Context`: runs until canceled |
+| Returns | `error` |
+| Description | Runs the shared scheduled job and Heartbeat loop in-process when no channel bot or `ServeRuntimeAPI` owner is already running it. |
+
+### `(*Runtime).RunCoderTurn(ctx context.Context, req CoderTurnRequest) (CoderTurnResult, error)` & `(*Runtime).ResetCoderSession(topicID string)`
+
+| Method | Description |
+| --- | --- |
+| `RunCoderTurn(ctx, req)` | Drives a direct coding CLI turn (`codex`, `claude`, `agy`, `grok`) with streaming `CoderEvent` callbacks, approvals/questions (`CoderQuestion` / `CoderAnswer`), usage (`CoderUsage`), and quota (`CoderQuota`). |
+| `ResetCoderSession(topicID)` | Closes warm coding CLI sessions associated with `topicID`. |
 
 ### `(*Runtime).RequestTimeout() time.Duration`
 

@@ -1,5 +1,5 @@
 // The Memories page's grouping, in plain functions so they can be tested without the page
-// (docs/feat/feat_20261027_memories.md). Who may hear a memory is never decided here: the runtime
+// (docs/memories.md). Who may hear a memory is never decided here: the runtime
 // answers that (GET /memories?hear_as=…).
 
 // subjectKind is the kind of a subject or an audience: owner, general, contact or conversation.

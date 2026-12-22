@@ -9,8 +9,8 @@ morph console
 `morph console serve` remains supported with the same flags and behavior.
 
 Stack:
-- A TSX app on [nsh](https://nsh.dev) 0.4.0, one source for the web Console, the desktop app
-  (`desktop/nsh`, GPUI) and the Android app.
+- A TSX app on [nsh](https://nsh.dev) 0.10.1, one source for the web Console, the desktop app
+  (`desktop/nsh`: GTK 4 on Linux, GPUI on macOS and Windows), the Android app, and the iOS app.
 - The web build is a static site (`web/console-nsh/scripts/build-web.sh`); it needs nsh and Node.
 - `web/console-nsh/PORTING.md` lists the nsh traps already found.
 
@@ -30,7 +30,7 @@ data and management operations.
   - Its runtime API uses the shared `daemonruntime` handler. With an explicit `server.auth_token`, the same handler is available at `<console.base_path>/runtime` on the Web listener (and can also dial outbound to a `morph relay serve` server via `server.relay.*` under **Settings -> Remote Control**, exposing `https://<relay>/e/<endpoint_id>/runtime` across NAT without opening an inbound port).
   - If `server.auth_token` is unset, the local runtime generates an internal in-process token, refuses external `<console.base_path>/runtime` requests, and keeps any configured relay tunnel disconnected.
   - An explicitly started Console publishes a private loopback control endpoint with generated credentials for local service control. Ordinary terminal chat executes in its own process.
-  - Task/topic changes are written to stable segments under `<file_state_dir>/journal/`. When `tasks.persistence_targets` contains `console`, its task projection is also saved and restored across process restarts.
+  - Task/topic changes are written to `<file_state_dir>/journal/journal.db` (SQLite). When `tasks.persistence_targets` contains `console`, its task projection is also saved and restored across process restarts.
   - The local runtime currently provides topic-aware APIs (`GET /topics`, `DELETE /topics/{topic_id}`) and runs awareness through the shared direct awareness runtime. Periodic heartbeat is optional; `/poke` remains available when heartbeat is disabled.
 - Additional remote runtime endpoints can be configured under `console.endpoints` in `config.yaml`. Each `url` is the complete runtime API base URL; new built-in runtime servers use `/runtime`.
 - Remote runtime endpoints still use the shared runtime API contract, but topic APIs are only available when that runtime injects `TopicReader` / `TopicDeleter`.
@@ -140,7 +140,7 @@ ID) and, in `args`, `target: "child"`, `child_id`, `child_task_id` and `parent_r
 ## Other topics and workspaces
 
 A Console chat task runs in its topic's workspace. The owner's own chat runs (sent
-from the Console chat, or from `mistermorph chat`, in one of the owner's topics) also
+from the Console chat, or from `morph chat`, in one of the owner's topics) also
 get four tools that reach past that topic:
 
 - `workspace_list` lists the workspaces the agent knows: those attached to the
@@ -247,13 +247,13 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   file content or search text. A reply from before uses were kept names its source and
   says its details were not recorded.
 - **Avatars.** Each topic records who works there, the agent's avatar in it
-  ([Agents](agents.md)): a name from the set the avatars take, and one of the Morph logo's
+  ([Agents](arch/agents.md)): a name from the set the avatars take, and one of the Morph logo's
   colourways (the topic's `avatar`). The sets are the subagents' (Great scientists,
   musicians, artists) and the rare names, built from two parts, a prefix and a core, as a
   rare item's in Diablo II is; the avatars take the rare names unless the Persona page's
   Names and roles panel gives them another, and never the subagents' set. With the avatars
   on a role set (`avatars.role_set`), a new topic's avatar takes a role in place of a name
-  ([Agents](agents.md#roles)): the topic's `avatar` then holds `role_set`, `role` and
+  ([Agents](arch/agents.md#roles)): the topic's `avatar` then holds `role_set`, `role` and
   `name` (the role's name, "Builder-2" for a second one at work at the same time), shown
   as recorded in every language. The runtime draws the
   name when the topic comes into being, with one no other topic's avatar has while one is
@@ -401,7 +401,7 @@ Settings that only apply after a restart (`process_restart` and `runtime_restart
          |
          v
  +-------+-----------------------------------------------+
- | file_state_dir/journal/events.*.jsonl                 |
+ | file_state_dir/journal/journal.db                     |
  | task/topic facts for ConsoleFileStore replay          |
  +-------------------------------------------------------+
 ```
@@ -435,7 +435,7 @@ Settings that only apply after a restart (`process_restart` and `runtime_restart
   - editing a sent message: under each of the person's messages with text in their own topic, Edit (a pencil, the same quiet 24pt button) sits just left of Copy; on desktops both show on hover or keyboard focus, on touch screens always. Edit puts the message in the composer, marks its bubble with a blue edge, fades every row the edit will replace, and shows a one-line quote bar above the field (the voice bar's shape: a pencil, `EDITING`, the message cut with an ellipsis, Cancel at the right). Send says `Send edited message`. Cancel, Escape and leaving the topic end the edit without a request and give back the draft the composer held before (it was never overwritten). An empty edit cannot be sent. Sending calls `POST /tasks/{task_id}/replace`: until the runtime takes it the conversation stays on screen as it was; once taken, the message and everything after it go, the edit and its reply follow, and the earlier draft comes back. A refused edit shows the error and stays open with its text for another try; when the reloaded conversation no longer holds the message (another device edited it, or the runtime took the edit but could not start its run), the edit ends. While a reply runs or waits (an approval, a question) no message shows Edit, an open edit cannot be sent, and the runtime refuses edits too: the reply is never stopped implicitly. An edit carries text alone: attaching is off while editing, the draft's files wait with the draft, and the edited message's own files go with the new text. Commands (other than `/think`) are not editable. Agent Link and TODO item topics have no Edit. The removed turns leave the stored history and every later prompt; a context checkpoint that summarized a removed turn is dropped by the next run, and the topic's coder sessions are reset
   - what other agents send the local agent over Agent Link is kept in one topic per agent (`_agentlink_<instance_id>`, named after the agent). The sidebar's agents button (shown once such a topic exists) lists them with each agent's profile image, the latest first; the date and tag views leave them out. An agent's topic is read-only: a note replaces the composer, and it cannot be renamed, tagged or deleted
   - each TODO (cron) item's runs are kept in a topic of its own (`_cron_<task_id>`, named after the item); the heartbeat stays in Awareness. Runs from before this were recorded in Awareness and stay there. The topic is renamed with the item: when the item is saved in TODO, and otherwise at its next run. The sidebar's TODO button (an alarm clock, always shown) lists them, the latest run first, and the list follows new runs. Each has a second row with the provider and model its item runs with (`OpenAI · gpt-5.2`), read from `/todo/tasks` while the list is shown: the item's LLM profile, or `jobs_default_route` (`awareness` -> `heartbeat` -> built-in `default`, falling back to `llm_default_route` when omitted) when it names none or one that is no longer configured; an item that is gone (a one-time item that has run, or a deleted one) shows what its latest run used, or `No longer scheduled` when no run recorded it; before any item has run, the list is empty and says so, and pressing the button again returns to the date list; the date and tag views leave them out. The sidebar is shown for them even when there is no other topic. An item's topic is read-only: the runtime refuses a task submitted to it, and it cannot be renamed, tagged or deleted. In place of the composer it has the item's toolbar: the bottom navigation's capsule (the same glass where the window draws glass, else opaque; the same hairline, shadow, height and gap above the foot), centred, with two buttons. Start runs the item once now (`POST /todo/tasks/{id}/run`; its schedule is untouched) and stays busy until the runtime lists the run; while the runtime runs the item it reads Stop, which stops that execution alone (`POST /todo/tasks/{id}/stop` with its `run_id`). View Job opens the item on the TODO page by its ID (`/todo?task=<id>`; the page selects it once the list has loaded and drops the query, and says so when the item is gone). The item is the one the topic's ID names, on the agent the topic belongs to; the toolbar reads `/todo/tasks` when the topic opens and whenever the topic's activity changes (a run started by the schedule or elsewhere), and `/todo/runs` every 5 seconds while it is open. It never shows a run it has not been told of: while loading, after a failed load (said above the capsule) and for an item that is gone (a quiet line above it), Start is disabled and nothing reads Stop; View Job stays available except for a gone item. A failed Start or Stop is said above the capsule and leaves the button as the runtime says. Answers for a topic or agent no longer open are dropped. Its title is the item's; its icon is generated from the item's task at its first run, the way a person's topic gets one, with an alarm clock until then. The right panel's regenerate button redoes the icon alone, and there is no rename or delete button. The panel's Workspace tab shows the workspace the item's runs use, read-only, and is hidden when there is none: the item's `workspace_dir` (source `todo`), else the default workspace, and for an item that is gone, the one its latest run was given. `PUT` and `DELETE /workspace` refuse a TODO item's topic with `400`. Each run records its context under the topic, for the Window Used row and its inspector. While it is open, it checks for new runs every 5 seconds
-  - a TODO item's scheduled runs that found nothing to do are folded in its topic. When a run its schedule fired ends `done`, the runtime asks the decision route one closed question (`result`, `nothing` or `problem`; scene `todo.run_outcome`) about the item's task text and the run's final output, and stores the answer in the task as `result.outcome`, beside `result.final`. Only when `llm.routes.decision` uses a different profile from the main loop: otherwise, and when the call fails, takes more than 30 seconds or answers anything else, no `outcome` is stored and the run is shown in full; the check never fails a run. Manual, failed and stopped runs, heartbeat runs and runs from before the check are not checked. Consecutive `nothing` runs are one centred line (a hollow mark, `8 runs, nothing to do`, the time span, a caret); one such run folds too, and any other run ends the group and is shown in full. The line opens to one row per run (its time and its reply cut to one line; the task message is not repeated), and a row pressed shows that run in full under it. Nothing is deleted. A `nothing` run does not move the topic up the TODO list or mark it unread, and raises no notification: a scheduled run moves its topic up when it ends, unless it found nothing to do (a manual run moves it as it starts), and `/topics/activity` leaves such a run out of `latest_done_task_id`. Design: [Folding the runs of a TODO item that found nothing to do](feat/feat_20261116_quiet_runs_fold.html)
+  - a TODO item's scheduled runs that found nothing to do are folded in its topic. When a run its schedule fired ends `done`, the runtime asks the decision route one closed question (`result`, `nothing` or `problem`; scene `todo.run_outcome`) about the item's task text and the run's final output, and stores the answer in the task as `result.outcome`, beside `result.final`. Only when `llm.routes.decision` uses a different profile from the main loop: otherwise, and when the call fails, takes more than 30 seconds or answers anything else, no `outcome` is stored and the run is shown in full; the check never fails a run. Manual, failed and stopped runs, heartbeat runs and runs from before the check are not checked. Consecutive `nothing` runs are one centred line (a hollow mark, `8 runs, nothing to do`, the time span, a caret); one such run folds too, and any other run ends the group and is shown in full. The line opens to one row per run (its time and its reply cut to one line; the task message is not repeated), and a row pressed shows that run in full under it. Nothing is deleted. A `nothing` run does not move the topic up the TODO list or mark it unread, and raises no notification: a scheduled run moves its topic up when it ends, unless it found nothing to do (a manual run moves it as it starts), and `/topics/activity` leaves such a run out of `latest_done_task_id`.
   - receive task progress over WebSocket for local and remote Console endpoints, with `/tasks/{id}` polling as fallback
 - Tasks:
   - list + detail (read-only)
@@ -599,7 +599,7 @@ The Console has one human user, and Setup's first page asks how to address them 
 
 ## Names and roles
 
-The Persona page's second panel says what the agent's helpers go by ([Agents](agents.md#roles)). It is saved by the page's save bar, with the persona.
+The Persona page's second panel says what the agent's helpers go by ([Agents](arch/agents.md#roles)). It is saved by the page's save bar, with the persona.
 
 - Two selects, **Avatars** and **Subagents and coders**. Each lists the name sets (Great scientists, musicians, artists, Rare names) and then the role sets, each with how many roles it has. A name set the other select has is greyed; a role set never is, and both may take the same one. A role set without roles is not offered.
 - Under them, **Role sets**: one row per set (its name, how many roles, and which kind is on it), and a dashed button that adds a set. A row opens the set in the side pane (a sheet on phones).
@@ -607,7 +607,7 @@ The Persona page's second panel says what the agent's helpers go by ([Agents](ag
 - Nothing is written until the save bar's Save. A set a kind is on keeps its last role. Deleting a set a kind is on puts that kind back on its name set (on the first free one, when the other kind has that name set).
 - The templates (Engineering Team, Research Team, Writing Team) are listed like the owner's own sets and can be edited or deleted; a changed one is saved as the owner's set under the same name. Their texts are in English in every Console language.
 
-`GET /settings/agent` returns the picks as `tools.agent_role_set` and `avatars.role_set` (empty when the kind is on its name set, or when the stored id names no set), and every set under `role_sets`: `id`, `name`, `template` (the template it came from), `builtin` (a template not changed) and `roles` (`id`, `name`, `use_when`, `prompt`, `model_profile`: a profile's name, or `coder:<backend>` for a coding agent, see [Agents](agents.md#assigning-a-role)). `PUT /settings/agent` takes the two picks and, under `role_sets`, the whole list as it should be; a set or a role without an `id` gets one made from its name. A pick that names no set, or a set with no roles, is refused, as is a list that leaves a kind on a set that is gone or empty. A runtime that reports no `role_sets` gets the panel with the name sets alone.
+`GET /settings/agent` returns the picks as `tools.agent_role_set` and `avatars.role_set` (empty when the kind is on its name set, or when the stored id names no set), and every set under `role_sets`: `id`, `name`, `template` (the template it came from), `builtin` (a template not changed) and `roles` (`id`, `name`, `use_when`, `prompt`, `model_profile`: a profile's name, or `coder:<backend>` for a coding agent, see [Agents](arch/agents.md#assigning-a-role)). `PUT /settings/agent` takes the two picks and, under `role_sets`, the whole list as it should be; a set or a role without an `id` gets one made from its name. A pick that names no set, or a set with no roles, is refused, as is a list that leaves a kind on a set that is gone or empty. A runtime that reports no `role_sets` gets the panel with the name sets alone.
 
 A helper that took a role shows its role's name wherever a worker's or an avatar's name shows (the worker panels, a Solo thread's card and its participants, the reply's head), as recorded and the same in every language.
 
@@ -697,7 +697,7 @@ Notes:
 
 ## Shared topics in the terminal
 
-`mistermorph chat` (or `morph`) executes locally. It does not start Console,
+`morph chat` (or `morph`) executes locally. It does not start Console,
 bind `console.listen`, or require a runtime token. Start `morph console`
 separately to use the Web UI.
 
@@ -741,10 +741,10 @@ shell/secret manager. Explicit URLs never inherit automatic local credentials or
 the local configuration token. Do not put the token in a URL or CLI flag.
 
 ```bash
-mistermorph chat
-mistermorph chat --topic <topic-id>
-mistermorph chat --runtime-url http://127.0.0.1:9080/runtime
-mistermorph chat --runtime-url https://morph.example.com/morph/runtime --topic <topic-id>
+morph chat
+morph chat --topic <topic-id>
+morph chat --runtime-url http://127.0.0.1:9080/runtime
+morph chat --runtime-url https://morph.example.com/morph/runtime --topic <topic-id>
 ```
 
 Use the full runtime API base URL, including any reverse-proxy prefix. Non-loopback
@@ -818,15 +818,14 @@ Input recall history is saved locally, including multiline input. `/status` uses
 the normal labelled display, and the startup header shows the provider and model.
 The Console process must also be updated for the restored commands and records.
 Remote chat does not read local topic files or import terminal input history.
-Server persistence settings still apply. See the [design](feat/feat_20260917_tui_shared_topics.md)
-for storage and execution boundaries.
+Server persistence settings still apply.
 
 ## State Storage
 
-The agent's state is in SQLite, next to the journal and the memories (see `docs/feat/feat_20261108_agent_db.md`):
+The agent's state is in SQLite, next to the journal and the memories:
 
 - `<file_state_dir>/agent.db`: the config (unless `--config` names a file), the identity and soul, the heartbeat workflows, contacts (with an index of every channel identifier), the contacts bus inbox and outbox, the TODO list, Console login sessions, Agent Link peers, each conversation's context use, latest request snapshot and workspace, and the recently used workspaces.
-- `<file_state_dir>/usage.db`: LLM usage, one row per call (`stats.llm_usage.retention_days` bounds it); also the coder tool's runs and the last subscription quota of each coding CLI (`coder_quota`: Codex, Claude Code, the Antigravity CLI).
+- `<file_state_dir>/usage.db`: LLM usage, one row per call (`stats.llm_usage.retention_days` bounds it); also the coder tool's runs and the last subscription quota of each coding CLI (`coder_quota`: Codex, Claude Code, the Antigravity CLI, Grok Build).
 
 Each change is one transaction; there are no lock files for these stores (the TODO scheduler keeps `locks/cron.scheduler.lck`). The files an older version kept (`config.yaml` at the default path, `persona/identity.yaml`, `persona/soul.md`, `HEARTBEAT.md`, `contacts/ACTIVE.md`, `INACTIVE.md`, `bus_inbox.json`, `bus_outbox.json`, `cron.yaml`, `console/sessions.json`, `agentlink/peers.json`, `topics/*/context*.json` and `workspace.json`, `stats/llm_usage/*.jsonl`) are imported the first time the database opens after the config is loaded (so a custom `contacts.dir_name` is honoured) and renamed `*.imported`; a record that does not parse is skipped and listed in the database's `meta` table under `import_rejects:<store>`.
 

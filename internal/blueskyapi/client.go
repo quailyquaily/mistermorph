@@ -1,6 +1,6 @@
 // Package blueskyapi is the small AT Protocol client the Bluesky channel needs: an app-password
 // session, direct messages through the chat service, mention notifications, threads and posts.
-// See docs/feat/feat_20261011_x_bluesky_channels.md.
+// See docs/channels/bluesky.md.
 package blueskyapi
 
 import (

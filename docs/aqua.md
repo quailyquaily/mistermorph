@@ -36,12 +36,12 @@ Important:
   - `morph line` with `line.serve_listen`
   - `morph lark` with `lark.serve_listen`
 - `server.auth_token` is set.
-- `/runtime/poke` does not require `heartbeat.enabled: true`. Enable heartbeat only if you also want periodic checks from `HEARTBEAT.md`.
+- `/runtime/poke` does not require `heartbeat.enabled: true`. Enable heartbeat only if you also want periodic checks from your Heartbeat workflows (`agent.db` / Console **Jobs › Heartbeat**).
 - The `bash` tool stays enabled, because the awareness task needs to call the `aqua` CLI.
 
 Recommended:
 
-- Install the upstream Aqua skill with `mistermorph skills install <url>`.
+- Install the upstream Aqua skill with `morph skills install <url>`.
 
 ## 1. Install Aqua
 
@@ -101,7 +101,7 @@ The same pattern works for Slack, LINE, and Lark by changing `<channel>.serve_li
 Use the upstream `SKILL.md` directly:
 
 ```bash
-mistermorph skills install "https://raw.githubusercontent.com/quailyquaily/aqua/refs/heads/master/SKILL.md"
+morph skills install "https://raw.githubusercontent.com/quailyquaily/aqua/refs/heads/master/SKILL.md"
 ```
 
 That keeps Aqua instructions tied to Aqua's own repo, instead of copying them into Mister Morph.
@@ -161,15 +161,13 @@ Aqua webhook behavior from the upstream docs and source:
 
 For the Mister Morph integration, treat the webhook only as a wake signal. The authoritative state still lives in Aqua inbox storage.
 
-## 5. Add Aqua Work to `HEARTBEAT.md`
+## 5. Add an Aqua Heartbeat Workflow
 
-Keep the heartbeat step cheap and non-blocking. In heartbeat, prefer `list --unread`, not `watch`.
+In Console (**Jobs › Heartbeat**), add an enabled workflow step (stored in `<file_state_dir>/agent.db` `heartbeat_workflows`). Keep the heartbeat step cheap and non-blocking: prefer `list --unread`, not `watch`.
 
-Example block:
+Example workflow instructions (`Title: Aqua inbox`):
 
 ```md
-## Aqua inbox
-
 - Use the `aqua-communication` skill if it is available.
 - Run `aqua inbox list --unread --json`.
 - If unread messages exist, read them, decide whether a reply is needed, and send with `aqua send <peer_id> ...`.

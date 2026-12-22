@@ -54,7 +54,7 @@ case "${1:-}" in
     esac
     if [[ "$nsh_version" != "$patched_nsh" ]]; then
       echo "android/src patches nsh $patched_nsh's Android runtime (com.longbridge.nsh: ${patched_classes[*]}), not nsh $nsh_version's:" >&2
-      echo "check whether nsh $nsh_version fixed what they fix (docs/feat/feat_20261128_composer_image_paste.md), then drop them or patch its own files" >&2
+      echo "check whether nsh $nsh_version fixed what they fix (docs/arch/trace-upstream.md), then drop them or patch its own files" >&2
       exit 1
     fi
     for file in "$runtime_dex" "$aar" "$android_jar" "$build_tools/d8" "$build_tools/core-lambda-stubs.jar"; do

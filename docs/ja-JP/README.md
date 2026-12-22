@@ -1,43 +1,42 @@
 # Mister Morph
 
-ローカルまたは各種チャネル接続で動かす Agent 向けのデスクトップ App、CLI、そして再利用可能な Go ランタイムです。
+AI Agent 向けのデスクトップ App、CLI、そして再利用可能な Go ランタイムです。
 
 他の言語：[English](../../README.md) | [简体中文](../zh-CN/README.md)
 
-まず触ってみたいだけなら、いまはデスクトップ App が最短です。Console UI を同梱し、ローカルバックエンドの起動も引き受け、初回セットアップも App 内で完結します。
+まず試すなら、[ダウンロードページ](https://mistermorph.com/downloads/) からデスクトップ App を入手するのが最短です。Console UI を同梱し、ローカルバックエンドの起動から初回セットアップまで案内します。
 
 ## Mister Morph を選ぶ理由
 
-- 🖥️ App 起点で始めやすい: デスクトップ App によって以前のような複数ターミナル前提の導入が不要になり、必要なら CLI もそのまま使えます。
-- 🧩 再利用可能な Go コア: デスクトップ App、CLI、Console バックエンドとして動かすだけでなく、他の Go プロジェクトへ組み込むこともできます。
-- 🤝 Connection: [Aqua](https://mistermorph.com/aqua) により、複数の agent が会話し、いっしょに計画し、協調できます。
-- 🛠️ 実用的な拡張モデル: 組み込みツール、`SKILL.md` ベースのスキル、Go への組み込みでローカル利用から自動化、統合までカバーします。
-- 🔒 セキュリティを前提にした設計: auth profiles、送信先ポリシー、承認、秘匿化がランタイムモデルに組み込まれています。
+- 🖥️ App 起点のセットアップ: デスクトップ App で迷わず始められ、サーバー運用やスクリプト自動化には CLI を使えます。
+- 🧩 再利用可能な Go コア: デスクトップ App、CLI、Console バックエンドとして動かすほか、他の Go プロジェクトへ組み込むこともできます。
+- 🤝 マルチエージェント連携: [Aqua](https://mistermorph.com/aqua) と Agent Link により、複数の Agent が会話し、計画し、協調できます。
+- 🛠️ 実用的な拡張性: 組み込みツール、`SKILL.md` スキル、プラグイン（Hooks、Canvas、JS チャネル）、Go 組み込みでローカル利用から自動化まで対応します。
+- 🔒 セキュリティ重視の設計: Auth Profiles、送信先ポリシー、特権昇格の承認、秘匿化が標準で組み込まれています。
 
 ## クイックスタート
 
 ### デスクトップ App（推奨）
 
-1. [GitHub Releases](https://github.com/quailyquaily/mistermorph/releases) ページから対象プラットフォームの配布物を取得します。
+1. [ダウンロードページ](https://mistermorph.com/downloads/) から対象プラットフォームの配布物を取得します（全リリースと変更履歴は [mistermorph.com/releases](https://mistermorph.com/releases/)、[GitHub Releases](https://github.com/quailyquaily/mistermorph/releases) には直近 10 件を掲載）：
    - macOS: `MrMorph-darwin-arm64.dmg`
    - Linux: `MrMorph-linux-amd64.AppImage` または `MrMorph-linux-amd64.deb`
    - Windows: `MrMorph-windows-amd64.zip`
 2. App を起動します。
-3. App 内のセットアップフローを完了します。
-4. そのまま Console UI を使います。`morph console serve` を手動で起動する必要はありません。
+3. 初回セットアップを完了し、Agent を使い始めます。
 
 ビルド、パッケージ、プラットフォーム別メモは [../app.md](../app.md) を参照してください。
 
 ### CLI
 
-まず CLI をインストールします。
+CLI をインストールします：
 
 ```bash
 curl -fsSL -o /tmp/install-mistermorph.sh https://raw.githubusercontent.com/quailyquaily/mistermorph/refs/heads/master/scripts/install-release.sh
 sudo bash /tmp/install-mistermorph.sh
 ```
 
-またはソースからインストールします。
+またはソースからビルドします：
 
 ```bash
 git clone https://github.com/quailyquaily/mistermorph.git
@@ -45,33 +44,38 @@ cd mistermorph
 go build -o "$(go env GOPATH)/bin/morph" ./cmd/mistermorph
 ```
 
-ワークスペースを初期化し、API Key を設定して、1 回タスクを実行します。
+初期設定を行い、API Key を設定してタスクを 1 回実行します：
 
 ```bash
 morph install
 export MISTER_MORPH_LLM_API_KEY="YOUR_API_KEY"
-morph run --task "Hello!"
+morph run "Hello!"
 ```
 
-まだ `config.yaml` がない場合、`morph install` がセットアップウィザードを起動し、必要なワークスペースファイルを書き出します。
+`morph install` はセットアップウィザードを起動し、設定・Persona・初期状態を `~/.morph/agent.db` に保存します。
+
+引数なしで `morph`（`morph chat` と同等）を実行するとターミナルチャットが始まります。Agent はローカルで動作し、同じ状態ディレクトリを通じて Web Console とトピックや履歴を共有します（Console の起動やトークン設定は不要です）。`/topics` で既存トピックを開き、ブラウザ UI が必要なときは `morph console` を使います（従来の `morph console serve` や `morph run --task "Hello!"` も引き続き利用できます）。詳細は [../chat.md](../chat.md) または `morph --help` を参照してください。
 
 CLI モードと設定の詳細は [../modes.md](../modes.md) と [../configuration.md](../configuration.md) を参照してください。
 
 ## Mister Morph に含まれるもの
 
-- 初回セットアップと内蔵 Console UI を備えたデスクトップ App
-- 単発タスク、スクリプト、自動化、サーバーモード向けの CLI
-- ブラウザ上で設定、運用、監視を行うローカル Console サーバー
-- Telegram、Slack、LINE、Lark 向けランタイム
-- 他プロジェクトへ組み込める Go 統合レイヤー
-- 組み込みツール群と `SKILL.md` ベースのスキルシステム
-- auth profiles、送信先ポリシー、承認、秘匿化などのセキュリティ制御
+- デスクトップ App（macOS、Linux、Windows）およびモバイル Console クライアント（Android、iOS）
+- 対話チャット、単発タスク、スクリプト、自動化、サーバーモード向けの CLI
+- 設定、ランタイム管理、ジョブスケジュール、監視を行うローカル Console サーバー
+- Telegram、Slack、LINE、Lark、Mixin、Discord、WeChat、WeCom、WhatsApp、Bluesky、X の組み込みチャネルランタイムと JavaScript チャネルプラグイン
+- 他プロジェクトへ組み込める Go 統合レイヤー（`integration/`）
+- 組み込みツール群、`SKILL.md` スキルシステム、MCP クライアント、Claude Code / `.morph-plugin` プラグイン
+- Auth Profiles、送信先ポリシー、特権昇格の承認、秘匿化などのセキュリティ制御
 
 ## ドキュメント
 
+オンラインドキュメント：[docs.mistermorph.com](https://docs.mistermorph.com)
+
 まず読むもの：
 
-- [デスクトップ App](../app.md)
+- [デスクトップ & モバイル App](../app.md)
+- [ターミナルチャット](../chat.md)
 - [モード](../modes.md)
 - [設定](../configuration.md)
 - [トラブルシュート](../troubleshoots.md)
@@ -79,25 +83,29 @@ CLI モードと設定の詳細は [../modes.md](../modes.md) と [../configurat
 リファレンス：
 
 - [Console](../console.md)
+- [Runtime API](../runtime-api.md)
 - [Aqua 通信](../aqua.md)
 - [Tools](../tools.md)
+- [Memories](../memories.md)
 - [Skills](../skills.md)
+- [Plugins](../plugins.md)
 - [Security](../security.md)
 - [Integration](../integration.md)
-- [Architecture](../arch.md)
+- [Architecture](../arch/arch.md)
 
 チャネル設定：
 
-- [Telegram](../telegram.md)
-- [Slack](../slack.md)
-- [LINE](../line.md)
-- [Lark](../lark.md)
-- [Mixin Messenger](../mixin.md)
-- [Discord](../discord.md)
-- [WeChat](../wechat.md)
-- [WhatsApp](../whatsapp.md)
-- [Bluesky](../bluesky.md)
-- [X](../x.md)
+- [Telegram](../channels/telegram.md)
+- [Slack](../channels/slack.md)
+- [LINE](../channels/line.md)
+- [Lark](../channels/lark.md)
+- [Mixin Messenger](../channels/mixin.md)
+- [Discord](../channels/discord.md)
+- [WeChat](../channels/wechat.md)
+- [WeCom](../channels/wecom.md)
+- [WhatsApp](../channels/whatsapp.md)
+- [Bluesky](../channels/bluesky.md)
+- [X](../channels/x.md)
 
 完全なドキュメント一覧は [../README.md](../README.md) を参照してください。
 
@@ -111,7 +119,7 @@ CLI モードと設定の詳細は [../modes.md](../modes.md) と [../configurat
 go test ./...
 ```
 
-Console は `web/console-nsh/` にある nsh (0.10.1) の TSX アプリで、Web 版・デスクトップ版・Android 版を共通のソースから作ります。ローカルビルドの詳細は [../console.md](../console.md) と [../app.md](../app.md) を参照してください。
+これらのスクリプトは nsh (0.10.1) ベースの Console (`web/console-nsh/`) と、Rust を使うデスクトップシェル (`desktop/nsh/`) をビルドします。詳細は [../console.md](../console.md) と [../app.md](../app.md) を参照してください。
 
 ## 設定テンプレート
 

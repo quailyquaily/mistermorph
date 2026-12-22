@@ -14,5 +14,5 @@ JavaScript channel plugin implementing X (Twitter) API v2 Direct Messages and Pu
 ## Quick Run
 
 ```bash
-X_JS_CLIENT_ID="..." X_JS_REFRESH_TOKEN="..." mistermorph plugins channel ./plugins/channel-x
+X_JS_CLIENT_ID="..." X_JS_REFRESH_TOKEN="..." morph plugins channel ./plugins/channel-x
 ```

@@ -9,7 +9,7 @@ description: Focuses on integration.Config, custom tools, run modes, and channel
 
 `integration.Config` is the only explicit config entry point in the `integration` package.
 
-Your host program can read environment variables, config files, or a database, write the final values into `Config`, then pass it to `integration.New(cfg)`.
+Your host program can read environment variables, config files, or a database, write the final values into `Config`, then pass it to `integration.NewChecked(cfg)`.
 
 ### Example
 
@@ -103,7 +103,7 @@ Important semantics:
 
 ### Config Snapshot
 
-Once configuration is complete, call `integration.New(cfg)` to snapshot the config and create the agent runtime.
+Once configuration is complete, call `rt, err := integration.NewChecked(cfg)` (and `defer rt.Close()`) to validate, snapshot the config, and create the agent runtime.
 
 ## Custom Tools
 
@@ -161,7 +161,11 @@ func main() {
   cfg.Set("llm.model", "gpt-5.4")
   cfg.Set("llm.api_key", os.Getenv("OPENAI_API_KEY"))
 
-  rt := integration.New(cfg)
+  rt, err := integration.NewChecked(cfg)
+  if err != nil {
+    panic(err)
+  }
+  defer rt.Close()
   reg := rt.NewRegistry()
   reg.Register(&EchoTool{})
 
@@ -200,9 +204,12 @@ if err != nil {
 }
 defer prepared.Cleanup()
 
-final, _, err := prepared.Engine.Run(context.Background(), task, agent.RunOptions{
+final, runCtx, err := prepared.Engine.Run(context.Background(), task, agent.RunOptions{
   Model: prepared.Model,
 })
+if prepared.SaveFoundTools != nil {
+  prepared.SaveFoundTools(runCtx)
+}
 ```
 
 ### Convenience API
@@ -259,7 +266,7 @@ _, _, err := rt.RunTask(ctx, "/ctx compact", agent.RunOptions{
 })
 ```
 
-`NewTelegramBot(...)` and `NewSlackBot(...)` already manage checkpoint state per conversation and recognize `/ctx compact`. See [Runtime Commands](/guide/runtime-commands).
+`NewTelegramBot(...)`, `NewSlackBot(...)`, and the other channel bot constructors already manage checkpoint state per conversation and recognize `/ctx compact`. See [Commands](/guide/runtime-commands).
 
 ## Channel Integration
 

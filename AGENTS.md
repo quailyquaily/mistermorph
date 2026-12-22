@@ -2,43 +2,47 @@
 
 ## Project Structure & Module Organization
 
-- `cmd/mistermorph/`: CLI entrypoint and subcommands.
-- `agent/`: agent engine (loop, parsing, prompts, logging).
-- `llm/`: shared LLM types/interfaces used by the agent and providers.
-- `providers/`: LLM backends (currently `providers/uniai/`).
-- `tools/` and `tools/builtin/`: tool registry and built-ins (`web_search`, `url_fetch`, `bash`, `read_file`).
-- `skills/`: skill discovery and selection logic for `SKILL.md`.
-- `internal/plugins/`: Claude Code-format plugins (skills, command hooks, agent files as a role set, offered jobs); `docs/plugins.md` says what is read.
-- `plugins/`: small plugins people can install, each from its own folder; `internal/plugins/builtin/` holds the ones that come inside the program.
-- `demo/`: embedding examples (`demo/embed-go/`, `demo/embed-cli/`).
-- `wrappers/acp/`: optional stdio bridges for external ACP agents (Codex app-server, Claude Code print mode, Cursor CLI `agent acp` proxy).
-- Root configs: `assets/config/config.example.yaml` (template) and `config.yaml` (local). `mistermorph` in repo root is a build artifact.
+- `cmd/mistermorph/`: CLI entrypoint (`morph`) and subcommands (`run`, `chat`, `console`, `config`, `state`, `skills`, `plugins`, `relay`, `auth`, channel commands).
+- `agent/`: agent engine (loop, parsing, prompts, sub-agents, compaction, logging).
+- `integration/`: embeddable Go runtime API (`NewChecked`, `RunTask`, `ServeRuntimeAPI`, channel bots, coder passthrough).
+- `llm/`: shared LLM types, interfaces, pricing/context catalogs (`model_context_windows.yaml`, `model_latest.yaml`).
+- `providers/`: LLM backends (`providers/uniai/`, `providers/codex/`, `providers/xaioauth/`).
+- `tools/` and `tools/builtin/`: tool registry, built-ins (`bash`, `powershell`, `read_file`, `write_file`, `url_fetch`, `web_search`, `contacts_*`, `agent_send`, `todo_list`, `job_manage`, `plan_create`, `image_*`, `channel_post`), and channel-specific tools (`tools/{telegram,slack,lark,discord,mixin,accountdm}/`).
+- `skills/`: skill discovery, selection, and installation logic for `SKILL.md`.
+- `internal/plugins/`: Claude Code-format and `.morph-plugin` plugins (skills, command hooks, agent files as a role set, offered jobs, Console Canvas pages, and embedded `moejs` JavaScript channel plugins); `docs/plugins.md` documents the contract.
+- `plugins/`: installable plugins (`achievements`, `fact-check`, `daily-mood`, `take-care`, `channel-discord`, `channel-x`); `internal/plugins/builtin/` is reserved for compiled-in plugins.
+- `internal/codersessions/` and `internal/coderusage/`: persistent stdio/ACP sessions and quota/usage readers for external coding CLIs (`codex`, `claude`, `agy`, `grok`).
+- `demo/`: embedding examples (`demo/embed-go/`, `demo/embed-cli/`, `demo/embed-console/`).
+- `docs/`: repository documentation (`docs/channels/`, `docs/console/`, `docs/arch/`, `docs/release/`), plus `web/vitepress/` for the public docs site (`docs.mistermorph.com`).
+- Configs: `assets/config/config.example.yaml` is the canonical template. Without `--config`, runtime config and state live in `~/.morph/agent.db` (`morph config` / Console Settings).
 
 ## Build, Test, and Development Commands
 
-- Build: `go build -o ./bin/mistermorph ./cmd/mistermorph`
+- Build CLI (without rebuilding Console): `go build -o ./bin/morph ./cmd/mistermorph`
+- Build CLI with embedded web Console: `./scripts/build-backend.sh --output ./bin/morph`
+- Build desktop app + embedded backend: `./scripts/build-desktop.sh --release`
 - Run (no build): `go run ./cmd/mistermorph --help`
 - Test: `go test ./...`
 - Static checks: `go vet ./...`
 - Example run:
-  - `./bin/mistermorph run --task "Summarize this repo" --provider openai --model gpt-5.2 --api-key "$OPENAI_API_KEY"`
+  - `./bin/morph run "Summarize this repo" --provider openai --model gpt-5.4 --api-key "$MISTER_MORPH_LLM_API_KEY"`
 
-### Console (`web/console-nsh`)
+### Console (`web/console-nsh`) & Desktop (`desktop/nsh`)
 
-The Console is a TSX app on nsh (0.10.1). The web Console, the desktop app (`desktop/nsh`) and the
-Android app are all built from it; the CLI embeds its web build.
+The Console is a TSX app on nsh (`0.10.1`). The web Console, the desktop app (`desktop/nsh`, GTK 4 on Linux and GPUI on macOS/Windows), the Android app, and the iOS app are all built from it; the CLI embeds its web build.
 
 - Type check: `nsh check` (in `web/console-nsh`).
-- Tests: `web/console-nsh/scripts/test.sh` runs the test files several at a time (about 3 minutes); one file: `nsh test --web-host tests/noHost.js tests/<name>.test.tsx` in `web/console-nsh`.
-- Web build: `web/console-nsh/scripts/build-web.sh <dir>`; Android: `web/console-nsh/scripts/build-android.sh`.
-- `scripts/build-backend.sh` builds the web Console, stages it and builds the backend with it embedded.
-- `web/console-nsh/PORTING.md` lists the nsh traps already found.
+- Tests: `web/console-nsh/scripts/test.sh` runs the test files in parallel batches (~3 minutes); single file: `nsh test --web-host tests/noHost.js tests/<name>.test.tsx` in `web/console-nsh`.
+- Web build: `web/console-nsh/scripts/build-web.sh <dir>`; Android: `web/console-nsh/scripts/build-android.sh`; iOS: `web/console-nsh/scripts/build-ios.sh`.
+- `scripts/build-backend.sh` builds the web Console, stages it, and builds the Go backend with it embedded.
+- `web/console-nsh/PORTING.md` lists nsh platform quirks and porting traps; `docs/arch/trace-upstream.md` tracks local nsh patches.
 
 ## Demos (Embedding)
 
 - Go library demo: `cd demo/embed-go && OPENAI_API_KEY="..." go run . --task "List files and summarize."`
-- CLI subprocess demo: `go build -o ./bin/mistermorph ./cmd/mistermorph`, then `cd demo/embed-cli && MISTER_MORPH_BIN=../../bin/mistermorph OPENAI_API_KEY="..." go run . --task "Search for OpenAI and fetch the first result"`
-- Both demos require network access (OpenAI-compatible provider).
+- CLI subprocess demo: `go build -o ./bin/morph ./cmd/mistermorph`, then `cd demo/embed-cli && MISTER_MORPH_BIN=../../bin/morph OPENAI_API_KEY="..." go run . --task "Search for OpenAI and fetch the first result"`
+- Console endpoint demo: `cd demo/embed-console && OPENAI_API_KEY="..." go run .`
+- Demos require network access to an OpenAI-compatible provider.
 
 ## Coding Style & Naming Conventions
 
@@ -51,16 +55,16 @@ Android app are all built from it; the CLI embeds its web build.
 - Use the standard `testing` package; colocate tests as `*_test.go` next to the code they cover.
 - Prefer table-driven tests and subtests (`t.Run("case", ...)`) for tool/provider edge cases.
 
-## Agent Hooks & Webhooks
+## Engine Hooks & HTTP Endpoints
 
-- There’s no built-in inbound webhook/HTTP server.
-- The engine supports step hooks via `agent.Hook` + `agent.WithHook(...)` (runs once per step, before the LLM call).
-- For outgoing webhooks and complex HTTP needs, implement it in a hook or use a tool; built-in `url_fetch` supports GET/POST/PUT/DELETE with optional headers/body.
+- `agent.Engine` itself has no HTTP server; it supports per-step hooks via `agent.Hook` + `agent.WithHook(...)`, tool hooks via `agent.WithToolHooks(...)`, and stop hooks via `agent.WithStopHook(...)`.
+- Inbound HTTP/WebSocket surfaces live in runtime layers: `morph console` (`cmd/mistermorph/consolecmd`), the `/runtime` control API and `POST /poke` triggers (`internal/daemonruntime`), `morph relay serve` (`internal/relaytunnel`), and `morph line` (`internal/channelruntime/line`).
+- Built-in `url_fetch` supports `GET`, `POST`, `PUT`, `PATCH`, and `DELETE` with optional headers, body, and `auth_profile`.
 
 ## Security & Configuration Tips
 
-- Prefer `MISTER_MORPH_API_KEY` over committing `api_key` in config; treat logs as sensitive when enabling debug/thought output.
-- When adding/changing config keys, update `assets/config/config.example.yaml` (the template used for docs and examples).
+- Prefer `MISTER_MORPH_LLM_API_KEY` (or system keyring `${secret:...}` / `${aws-sm:...}` references) over committing plaintext secrets; treat logs as sensitive when enabling debug/thought output.
+- When adding/changing config keys, update `assets/config/config.example.yaml` (the canonical template used for docs and defaults verification).
 
 ## Model Catalogs
 

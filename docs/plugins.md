@@ -16,21 +16,21 @@ also bring [roles](#roles-from-agent-files) for the agent's helpers and offer
 ## Installing
 
 ```bash
-mistermorph plugins install https://github.com/Innei/artideck   # a git URL
-mistermorph plugins install https://example.com/my-plugin.zip   # a remote .zip archive
-mistermorph plugins install https://example.com/my-plugin/      # an HTTP(S) manifest directory URL
-mistermorph plugins install ./my-plugin.zip                     # a local .zip archive
-mistermorph plugins install ./my-plugin                         # a local folder
-mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
-mistermorph plugins list
-mistermorph plugins update <name>
-mistermorph plugins disable <name>                   # keep it, stop using it
-mistermorph plugins enable <name>
-mistermorph plugins config <name>                    # view or edit plugin settings
-mistermorph plugins jobs [<name>]                    # the scheduled jobs plugins offer
-mistermorph plugins jobs add <name> <job>            # add one of them
-mistermorph plugins validate [<folder>]              # check a plugin's folder; installs nothing
-mistermorph plugins remove <name>
+morph plugins install https://github.com/Innei/artideck   # a git URL
+morph plugins install https://example.com/my-plugin.zip   # a remote .zip archive
+morph plugins install https://example.com/my-plugin/      # an HTTP(S) manifest directory URL
+morph plugins install ./my-plugin.zip                     # a local .zip archive
+morph plugins install ./my-plugin                         # a local folder
+morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
+morph plugins list
+morph plugins update <name>
+morph plugins disable <name>                   # keep it, stop using it
+morph plugins enable <name>
+morph plugins config <name>                    # view or edit plugin settings
+morph plugins jobs [<name>]                    # the scheduled jobs plugins offer
+morph plugins jobs add <name> <job>            # add one of them
+morph plugins validate [<folder>]              # check a plugin's folder; installs nothing
+morph plugins remove <name>
 ```
 
 - **Git URLs** are cloned into `file_state_dir/plugins/<name>` (usually `~/.morph/plugins`).
@@ -102,7 +102,7 @@ The repository's `plugins/` folder keeps example plugins, small enough to read q
 be installed on demand or copied from. None of them are installed by default:
 
 ```bash
-mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/achievements
+morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/achievements
 ```
 
 | Plugin | What it does |
@@ -111,6 +111,8 @@ mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/mas
 | `fact-check` | When an answer states two or more figures (years, percentages, amounts) and the agent used no tool in that reply, the answer goes back once: check them or say which are unsure. Figures the person wrote themselves do not count. |
 | `daily-mood` | Gives the agent a mood for the day on top of its persona: the same in every conversation of a day, another one tomorrow. |
 | `take-care` | Tells the agent when it is between 1 and 5 at night on its machine, or when you have been talking for three hours without a pause, so it can suggest a break. Once a night, once a stretch. |
+| `channel-discord` | Embedded JavaScript (`moejs`) channel plugin implementing Discord Gateway v10 and REST API v10 (`discord_js`). |
+| `channel-x` | Embedded JavaScript (`moejs`) channel plugin implementing X API v2 DMs, public mentions, and owner `channel_post` (`x_js`). |
 
 ### In the Console
 
@@ -212,7 +214,7 @@ as written, and the scripts they call are not shown. Approve a plugin only from 
 | Part | Where | Here |
 | --- | --- | --- |
 | Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | `name`, `version`, `description`, `skills`, `hooks`, `agents`; in the first also `env`, `config`, `canvas` and `jobs`. Optional: without either the folder's name is the plugin's. |
-| Configuration | The `config` list in `.morph-plugin/plugin.json` | User settings shown in **Settings › Plugins** and `mistermorph plugins config`. See [Plugin configuration](#plugin-configuration). |
+| Configuration | The `config` list in `.morph-plugin/plugin.json` | User settings shown in **Settings › Plugins** and `morph plugins config`. See [Plugin configuration](#plugin-configuration). |
 | Skills | `skills/<skill>/SKILL.md`, plus the manifest's `skills` paths | Listed with the agent's other skills as `<plugin>:<skill>`. |
 | Hooks | `hooks/hooks.json`, plus the manifest's `hooks` | Command hooks for the events below. |
 | Page | The file the morph manifest's `canvas` names | Shown in the Console beside a chat. See [A page in the Console](#a-page-in-the-console). |
@@ -276,7 +278,7 @@ manifests. When it is there, morph reads it and does not look at the Claude Code
 ### Plugin configuration
 
 A native manifest can declare a `config` array of settings that the person fills in under
-**Settings › Plugins** (or via `mistermorph plugins config <name> set <key>=<value>`):
+**Settings › Plugins** (or via `morph plugins config <name> set <key>=<value>`):
 
 ```json
 "config": [
@@ -324,7 +326,7 @@ Plugin hooks and skills vary by run kind (`MISTERMORPH_RUN_SOURCE`):
 
 ### Roles from agent files
 
-A plugin's agent files are roles for the agent's helpers ([Roles](agents.md#roles)). The files are
+A plugin's agent files are roles for the agent's helpers ([Roles](arch/agents.md#roles)). The files are
 in the form Claude Code plugins use: Markdown with frontmatter, in `agents/`, or where the
 manifest's `agents` points.
 
@@ -344,7 +346,7 @@ You review. Change nothing. Report P0 and P1 findings only.
 | `description` | The role's "use when" line, which the agent picks by (at most 300 characters) |
 | The body | The role's prompt (at most 20,000 characters) |
 | `tools` | The only tools a helper with the role may use. A comma-separated line or a list. Claude Code's names become the names here (`Read` is `read_file`, `Write` and `Edit` are `write_file`, `Bash` is `bash`, `WebFetch` is `url_fetch`, `WebSearch` is `web_search`, `Task` and `Agent` are `spawn`); a pattern such as `Bash(git *)` names the tool, and the pattern is not read. A name with no tool here (`Grep`, `Glob`) stays in the list and matches nothing. Without `tools` the role limits nothing. |
-| `model_profile` | The role's model profile, one of `llm.profiles`, or a coding agent as `coder:<backend>` (`coder:claude`); see [Agents](agents.md#assigning-a-role) |
+| `model_profile` | The role's model profile, one of `llm.profiles`, or a coding agent as `coder:<backend>` (`coder:claude`); see [Agents](arch/agents.md#assigning-a-role) |
 | `model`, `disallowedTools` and other keys | Not read |
 
 All of a plugin's agents together are one role set, with the id `plugin:<plugin name>`. It is
@@ -400,9 +402,9 @@ A native manifest can offer scheduled jobs:
 the ones they want:
 
 ```bash
-mistermorph plugins jobs                      # every offer, and whether it was added
-mistermorph plugins jobs add legion-13 sweep  # add one
-mistermorph plugins jobs add legion-13 sweep --chat-id tg:-100123 --cron "0 * * * *" --disabled
+morph plugins jobs                      # every offer, and whether it was added
+morph plugins jobs add legion-13 sweep  # add one
+morph plugins jobs add legion-13 sweep --chat-id tg:-100123 --cron "0 * * * *" --disabled
 ```
 
 - `--chat-id` says where the job's results go (the Console when left out); `--cron`, `--tz` and
@@ -471,11 +473,11 @@ A native manifest can declare a `channel` block backed by an ES module running i
   `replyMention`, `sendProactive`, `notifyTargets`, `sendApproval`, and `updateApproval`.
 - **Running a channel plugin**:
   ```bash
-  mistermorph plugins validate ./plugins/channel-discord
-  mistermorph plugins channel ./plugins/channel-discord --set bot_token="..."
+  morph plugins validate ./plugins/channel-discord
+  morph plugins channel ./plugins/channel-discord --set bot_token="..."
   # Or after installing and configuring:
-  mistermorph plugins install ./plugins/channel-x --yes
-  mistermorph plugins channel channel-x
+  morph plugins install ./plugins/channel-x --yes
+  morph plugins channel channel-x
   ```
   Reference implementations live in `plugins/channel-discord` (`discord_js`) and
   `plugins/channel-x` (`x_js`).
@@ -483,8 +485,8 @@ A native manifest can declare a `channel` block backed by an ES module running i
 ### Checking a plugin
 
 ```bash
-mistermorph plugins validate ./my-plugin        # exits 1 when there is a problem
-mistermorph plugins validate ./my-plugin --json
+morph plugins validate ./my-plugin        # exits 1 when there is a problem
+morph plugins validate ./my-plugin --json
 ```
 
 `validate` reads a folder as an install would, prints what the plugin brings, and installs and
@@ -610,7 +612,7 @@ pause, seek and the position are the element's):
   page still cannot fetch or connect, so it learns what to play from its state (an action's
   command can ask the service and write the list there). A setting that is empty or holds another
   kind of address adds nothing.
-- The install approval card and `mistermorph plugins validate` list the media sources. A page can
+- The install approval card and `morph plugins validate` list the media sources. A page can
   put what it knows into the address of what it plays, so a declared origin can be told things:
   declare only origins the plugin's own content comes from.
 - Checked in a browser. Whether the desktop app's and the phone apps' web views load media from
@@ -806,7 +808,7 @@ sequenceDiagram
     A-->>U: answer
 
     Note over U,B: Later, by itself (Console conversations)
-    B->>A: mistermorph plugins notify
+    B->>A: morph plugins notify
     A->>M: a new message in the same conversation
     A-->>U: answer
 ```
@@ -833,7 +835,7 @@ without one). It gets a JSON object on standard input and these variables:
 The rest of the environment is the bash tool's (PATH, HOME and a short allowlist), not the
 agent's own.
 
-A shell has nothing to read a JSON object with. `mistermorph plugins field <name>` prints one
+A shell has nothing to read a JSON object with. `morph plugins field <name>` prints one
 field of the object on standard input (a string as it is, anything else as JSON, nothing when it
 is missing), so a hook script needs no `jq`:
 
@@ -934,9 +936,9 @@ A program a plugin leaves running (a comment watcher, a build monitor) can send 
 the conversation that started it:
 
 ```bash
-mistermorph plugins notify "The build failed: see /tmp/build.log"
+morph plugins notify "The build failed: see /tmp/build.log"
 echo '{"wakeMessage":"...","session":"console:abc"}' | \
-  mistermorph plugins notify --text-field wakeMessage --session-field session
+  morph plugins notify --text-field wakeMessage --session-field session
 ```
 
 The conversation is `--session`, else `$MISTERMORPH_SESSION_ID`, which every bash command and hook
@@ -963,7 +965,7 @@ that name; how is up to the plugin.
 and reports on, and you a way to answer on them.
 
 ```bash
-mistermorph plugins install https://github.com/Innei/artideck
+morph plugins install https://github.com/Innei/artideck
 ```
 
 Artideck's own tools need Node.js 20.12 or newer; its hooks download their helper program on

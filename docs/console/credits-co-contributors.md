@@ -1,6 +1,6 @@
 # Credits: co-contributors
 
-Credits (Settings › Credits, and `mistermorph credits`) names three groups: the code's
+Credits (Settings › Credits, and `morph credits`) names three groups: the code's
 contributors, the open source projects the product ships with, and **co-contributors**: people
 whose requests were accepted and built. A co-contributor did not necessarily write any code: the
 group's name and its place apart from Contributors say so in the Console, and the CLI adds a line.

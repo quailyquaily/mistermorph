@@ -1,13 +1,11 @@
 ---
-title: Create Your Own AI Agent in 24 Lines
-description: Use the integration package provided by Mister Morph to create your own AI agent.
+title: Create Your Own AI Agent
+description: Use the integration package provided by Mister Morph to embed an AI agent into your Go program.
 ---
 
-# Embed an Agent into Your Program
+# Create Your Own AI Agent
 
-`integration` is a wrapper around the agent capabilities provided by Mister Morph.
-
-You can use it to embed AI agent capabilities into your own Go program with very little setup.
+`integration` wraps Mister Morph's agent loop, built-in tools, skills, Guard policies, and channel runners into a clean Go API so you can embed an AI agent with minimal setup.
 
 ## Minimal Example
 
@@ -17,6 +15,8 @@ package main
 import (
   "context"
   "fmt"
+  "os"
+
   "github.com/quailyquaily/mistermorph/agent"
   "github.com/quailyquaily/mistermorph/integration"
 )
@@ -26,12 +26,15 @@ func main() {
   cfg.AddPromptBlock("[[ Project Policy ]]\n- Answer in French by default.")
   cfg.Set("llm.inference_provider", "openai")
   cfg.Set("llm.model", "gpt-5.4")
-  cfg.Set("llm.api_key", "YOUR_API_KEY_HERE")
+  cfg.Set("llm.api_key", os.Getenv("OPENAI_API_KEY"))
 
-  rt := integration.New(cfg)
+  rt, err := integration.NewChecked(cfg)
+  if err != nil {
+    panic(err)
+  }
+  defer rt.Close()
 
-  task := "Hello!"
-  final, _, err := rt.RunTask(context.Background(), task, agent.RunOptions{})
+  final, _, err := rt.RunTask(context.Background(), "Hello!", agent.RunOptions{})
   if err != nil {
     panic(err)
   }
@@ -40,11 +43,14 @@ func main() {
 }
 ```
 
-In this example:
+Key calls:
+- `cfg.AddPromptBlock(...)`: appends a static policy block to the system prompt.
+- `cfg.Set(...)`: overrides any setting from [Config Fields](/guide/config-reference).
+- `integration.NewChecked(cfg)`: validates configuration and builds an immutable runtime snapshot (`defer rt.Close()` cleans up warm coding CLI sessions and usage recorders).
+- `rt.RunTask(...)`: runs a one-shot task and returns the final output.
 
-- `cfg.AddPromptBlock(...)`
-  Adds a custom prompt block.
-- `cfg.Set(...)`
-  Sets agent configuration. Any field from `config.yaml` can be set here. See [Config Fields](/guide/config-reference).
-- `rt.RunTask(...)`
-  Runs a task quickly and returns the result in the return value.
+## Working Demos in the Repository
+
+- [`demo/embed-go/`](https://github.com/quailyquaily/mistermorph/tree/master/demo/embed-go) — Go library embedding (one-shot task, Telegram bot, Slack bot)
+- [`demo/embed-console/`](https://github.com/quailyquaily/mistermorph/tree/master/demo/embed-console) — expose `rt.ServeRuntimeAPI(...)` so a Console UI can chat with and monitor your Go program ([Connect a Console to Your Program](/guide/connect-console))
+- [`demo/embed-cli/`](https://github.com/quailyquaily/mistermorph/tree/master/demo/embed-cli) — invoke `morph` as a subprocess

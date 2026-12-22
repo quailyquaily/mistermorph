@@ -1,5 +1,5 @@
 // Package elevate runs a shell command with administrator rights after the user approves it in a
-// system dialog (docs/feat/feat_20261024_elevated_commands.md).
+// system dialog (docs/tools.md).
 //
 // On Linux and macOS the command runs under `sudo -k -A`. sudo reads the password from an askpass
 // program. By default the running mistermorph binary is that program: started with

@@ -449,7 +449,7 @@ tools:
   # subagent runs on the role's model profile unless the call names one. A role that lists tools
   # limits its subagent to them, and is not given to a coder. Empty means the name
   # set. An id that names no set, or a set without roles, reads as empty. May be the same set as
-  # avatars.role_set. See docs/agents.md (Roles).
+  # avatars.role_set. See docs/arch/agents.md (Roles).
   agent_role_set: ""
   # Maximum spawn sub-agents and coder workers running at the same time in one top-level task,
   # shared across both tools (in any mix). Additional calls in one turn wait and start in call
@@ -592,7 +592,7 @@ tools:
     # Linux and macOS: a command the agent marks `elevated: true` runs as root through
     # `sudo -k -A`, after the user approves it in a system dialog on this machine that shows the
     # command. Every command needs its own approval, and the password goes to sudo only.
-    # See docs/feat/feat_20261024_elevated_commands.md.
+    # See docs/tools.md.
     elevation:
       # Default: true. Embedded programs default to false and also call
       # integration.RunAskpassIfRequested() at the start of main.
@@ -611,9 +611,9 @@ tools:
       # "mistermorph: administrator approval timed out" to stderr, or the command reads as failed.
       # See docs/integration.md.
       askpass: ""
-      # Where the approval is asked. auto: in the Console chat or chat that started the task, else
+      # where the approval is asked. auto: in the Console chat or chat that started the task, else
       # in the desktop dialog. client: only there. dialog: only in the desktop dialog.
-      # See docs/feat/feat_20261026_elevation_client_approval.md.
+      # See docs/tools.md.
       approver: "auto"
       # The password goes to the runtime over the client's connection, protected only by it: reach
       # the Console over HTTPS, an SSH tunnel or a VPN such as WireGuard. The web Console shows a
@@ -708,7 +708,7 @@ contacts:
     reply_timeout: "2m"
     # Files over Agent Link (agent_send with path) have fixed limits: 2 MiB per message, 16 MiB
     # waiting in the queue; received files are kept under file_cache_dir/agentlink/ for 7 days,
-    # at most 256 files and 64 MiB. See docs/feat/feat_20261111_agentlink_file_transfer.md.
+    # at most 256 files and 64 MiB. See docs/tools.md.
 
 # Memories: facts the agent saves on purpose, such as a correction, who someone is, or a deadline
 # (docs/memories.md). They live in <file_state_dir>/memory.db. A run sees only the memories its
@@ -717,7 +717,7 @@ contacts:
 memories:
   enabled: true
 
-# The avatars: the agent at work in each topic (docs/agents.md). Each topic's avatar gets a name
+# The avatars: the agent at work in each topic (docs/arch/agents.md). Each topic's avatar gets a name
 # when the topic comes into being, from name_set: one of the sets tools.agent_name_set takes
 # ("scientists", "musicians", "artists", "rare"), and not the one it takes. A missing or unknown
 # value means "rare". Changing it names later topics' avatars; those already named keep their names.

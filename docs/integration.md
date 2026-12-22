@@ -2,10 +2,11 @@
 
 ## Embedding to other projects
 
-Two common integration options:
+Three common integration options:
 
 - As a Go library: see `demo/embed-go/`.
 - As a subprocess CLI: see `demo/embed-cli/`.
+- Connecting a Console UI to your own Go program: see `demo/embed-console/`.
 
 For Go-library embedding with built-in wiring, use `integration`:
 
@@ -29,6 +30,7 @@ cfg.Set("llm.api_key", os.Getenv("OPENAI_API_KEY"))
 
 rt, err := integration.NewChecked(cfg)
 if err != nil { /* ... */ }
+defer rt.Close()
 
 reg := rt.NewRegistry() // built-in tools wiring
 prepared, err := rt.NewRunEngineWithRegistry(ctx, task, reg)
@@ -47,18 +49,18 @@ check `rt.Err()` before creating registries, engines, or bots.
 
 ## Capability matrix
 
-| Capability | `NewRunEngine` / `RunTask` | `NewTelegramBot` | `NewSlackBot` |
-| --- | --- | --- | --- |
-| Configured built-in tools | Yes | Yes | Yes |
-| Per-task references to enabled tools such as `$bash` | Yes | Yes | Yes |
-| Configured `image_generate` and `image_edit` tools | Yes | Yes | Yes |
-| MCP tools from `mcp.servers` | Yes | Yes | Yes |
-| Skills, Guard, prompt blocks, and LLM routes | Yes | Yes | Yes |
-| Elevated commands (`elevated` on `bash`/`powershell`; off by default, see [Elevated commands](#elevated-commands)) | Yes | Yes (the dialog shows on the bot's machine) | Yes (the dialog shows on the bot's machine) |
-| Create and edit jobs (`job_manage`) | Yes | Yes | Yes |
-| Run jobs: on schedule, by poke, by message trigger (see [Jobs](#jobs)) | Only while `RunJobs` or a bot runs | Yes, while `Run` runs | Yes, while `Run` runs |
+| Capability | `NewRunEngine` / `RunTask` | Channel bots (`NewTelegramBot`, `NewSlackBot`, `NewDiscordBot`, `NewMixinBot`, `NewWeChatBot`, `NewWhatsAppBot`) |
+| --- | --- | --- |
+| Configured built-in tools | Yes | Yes |
+| Per-task references to enabled tools such as `$bash` | Yes | Yes |
+| Configured `image_generate` and `image_edit` tools | Yes | Yes |
+| MCP tools from `mcp.servers` | Yes | Yes |
+| Skills, Guard, prompt blocks, and LLM routes | Yes | Yes |
+| Elevated commands (`elevated` on `bash`/`powershell`; off by default, see [Elevated commands](#elevated-commands)) | Yes | Yes (unless `approver` routes to chat, the dialog shows on the bot's machine) |
+| Create and edit jobs (`job_manage`) | Yes | Yes |
+| Run jobs: on schedule, by poke, by message trigger (see [Jobs](#jobs)) | Only while `RunJobs` or a bot runs | Yes, while `Run` runs |
 
-The Integration package does not currently expose LINE or Lark bot constructors. Use the CLI for those channel runtimes.
+The Integration package does not currently expose LINE, Lark, Bluesky, or X bot constructors. Use the `morph` CLI for those channel runtimes.
 
 `PreparedRun` owns the LLM, image, inspector, and MCP resources created while preparing that run. Always call `PreparedRun.Cleanup`; repeated calls are safe. Telegram and Slack runners connect MCP servers with the context passed to `Run` and close those connections when `Run` exits. With jobs on, the job loop (see [Jobs](#jobs)) connects the MCP servers once more for its runs and closes them when it stops. `BotRunner.Close` cancels an active run.
 
@@ -68,7 +70,7 @@ Set `workspace_dir` to an existing project directory when direct integration run
 
 ## Jobs
 
-Jobs that `job_manage` creates are kept in the state folder (`agent.db` beside `cron.yaml`), as the CLI keeps them. A runtime runs them in one job loop: the awareness loop of the CLI commands, which runs due jobs, the heartbeat, and the jobs started by hand, by `POST /poke/{job_id}` and by message triggers. No `mistermorph` process is needed.
+Jobs that `job_manage` creates are kept in the state folder (`agent.db`), as the CLI keeps them. A runtime runs them in one job loop: the awareness loop of the CLI commands, which runs due jobs, the heartbeat, and the jobs started by hand, by `POST /poke/{job_id}` and by message triggers. No separate `morph` process is needed.
 
 The loop runs only while the runtime has an owner. Each of these is one:
 
@@ -96,7 +98,7 @@ With the loop running:
 
 Jobs are off, and no loop or trigger starts, when `tools.job_manage.enabled` is false, when `BuiltinToolNames` leaves out `job_manage`, or when `cron.enabled` is false. `RunJobs` then returns nil at once.
 
-Another process running jobs on the same state folder (a `mistermorph` command, another embedded runtime) shares the scheduler lock of the job list: one of them schedules at a time, so a scheduled run starts only once.
+Another process running jobs on the same state folder (a `morph` command, another embedded runtime) shares the scheduler lock of the job list: one of them schedules at a time, so a scheduled run starts only once.
 
 ## Tool search and codemode for embedder tools
 
@@ -121,8 +123,7 @@ With a `TopicID`, `RunTaskWithOptions` treats the topic as one conversation: the
 The `bash` tool (Linux, macOS) and the `powershell` tool (Windows) can run a command as root or
 administrator after the user approves it in a system dialog that shows the command. The model asks
 for it with `elevated: true`; it never writes `sudo` itself. How it works and why it is safe:
-[Elevated commands](tools.md#elevated-commands) and
-`docs/feat/feat_20261024_elevated_commands.md`.
+[Elevated commands](tools.md#elevated-commands).
 
 Embedded programs have it off by default. To turn it on:
 
@@ -134,7 +135,9 @@ func main() {
 	cfg := integration.DefaultConfig()
 	cfg.Set("tools.bash.elevation.enabled", true)       // Linux, macOS
 	cfg.Set("tools.powershell.elevation.enabled", true) // Windows
-	rt := integration.New(cfg)
+	rt, err := integration.NewChecked(cfg)
+	if err != nil { /* ... */ }
+	defer rt.Close()
 	// ...
 }
 ```
@@ -258,7 +261,11 @@ Example:
 ```go
 cfg := integration.DefaultConfig()
 cfg.Set("llm.profiles", map[string]any{
-	"cheap": map[string]any{"model": "gpt-4.1-mini"},
+	"cheap": map[string]any{
+		"provider": "openai",
+		"model":    "gpt-5-mini",
+		"api_key":  os.Getenv("OPENAI_API_KEY"),
+	},
 	"reasoning": map[string]any{
 		"provider": "xai",
 		"model":    "grok-4.1-fast-reasoning",

@@ -1,43 +1,40 @@
 # Plugins
 
-Small plugins for Mister Morph, kept here so they can be installed and copied from. Each is a
-manifest, a hook list and one shell script. [docs/plugins.md](../docs/plugins.md) describes the
-plugin system.
+Installable plugins for Mister Morph, kept here so they can be installed directly or used as templates. [docs/plugins.md](../docs/plugins.md) describes the full plugin system.
 
-| Plugin | What it does | Hooks it uses |
+| Plugin | What it does | Surface |
 | --- | --- | --- |
-| [`achievements`](achievements) | Unlocks 64 paper-medal badges for what happens in your conversations, with a Console canvas page and `announce` config switch. | `UserPromptSubmit`, `PostToolUse` |
-| [`fact-check`](fact-check) | Sends an answer back once when it states figures the agent never looked up. | `UserPromptSubmit`, `PostToolUse`, `Stop` |
-| [`daily-mood`](daily-mood) | Gives the agent a slightly different mood each day. | `SessionStart` |
-| [`take-care`](take-care) | Lets the agent know when it is very late or you have been at it for hours. | `UserPromptSubmit` |
+| [`achievements`](achievements) | Unlocks 64 paper-medal badges for what happens in your conversations, with a Console canvas page and `announce` config switch. | Hooks (`UserPromptSubmit`, `PostToolUse`) + Canvas |
+| [`fact-check`](fact-check) | Sends an answer back once when it states figures the agent never looked up. | Hooks (`UserPromptSubmit`, `PostToolUse`, `Stop`) |
+| [`daily-mood`](daily-mood) | Gives the agent a slightly different mood each day. | Hook (`SessionStart`) |
+| [`take-care`](take-care) | Lets the agent know when it is very late or you have been at it for hours. | Hook (`UserPromptSubmit`) |
+| [`channel-discord`](channel-discord) | Embedded JavaScript (`moejs`) channel adapter for Discord Gateway v10 + REST API v10 (`discord_js`). | JS Channel (`morph plugins channel`) |
+| [`channel-x`](channel-x) | Embedded JavaScript (`moejs`) channel adapter for X API v2 DMs, mentions, and owner `channel_post` (`x_js`). | JS Channel (`morph plugins channel`) |
 
 Install one:
 
 ```bash
-mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
+morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
 ```
 
-or, from a checkout of this repository (the folder is then read in place, so edits apply at once):
+or, from a checkout of this repository (the folder is linked in place, so edits apply immediately):
 
 ```bash
-mistermorph plugins install ./plugins/fact-check
+morph plugins install ./plugins/fact-check
 ```
 
-Either way the plugin is shown first, with every command its hooks run, and installed when you
-say yes.
+Either way the plugin is shown first, with every command its hooks run, and installed when you confirm.
 
-In the Console: **Settings › Plugins › +**, with the link to the plugin's folder as the source.
+In the Console: **Settings › Plugins › +**, with the link or local path to the plugin's folder as the source.
 
 ## Writing your own
 
-Copy one of these folders. A plugin needs:
+Copy one of these folders. A hook plugin needs:
 
-- `.morph-plugin/plugin.json`: its name, version and description, and where its hooks are.
+- `.morph-plugin/plugin.json`: its name, version, description, and component paths (`hooks`, `canvas`, `channel`, etc.).
 - `hooks/hooks.json`: which command runs on which event.
-- The script. It gets the event as a JSON object on standard input; read a field of it with
-  `"$MISTERMORPH_BIN" plugins field <name>`. `$MORPH_PLUGIN_DATA` is a folder it may keep files in.
+- The script. It receives the event as a JSON object on standard input; read a field with `"$MISTERMORPH_BIN" plugins field <name>`. `$MORPH_PLUGIN_DATA` is a writable directory for persistent plugin data.
 
-What a `SessionStart` or `UserPromptSubmit` hook prints is a note the agent reads. A `Stop` hook
-that exits with code 2 sends the answer back, with what it wrote to standard error as the reason.
+What a `SessionStart` or `UserPromptSubmit` hook prints is added as a note for the agent. A `Stop` hook that exits with code `2` sends the answer back for another turn, using standard error as the reason.
 
-Add the plugin to the table above and to the one in [docs/plugins.md](../docs/plugins.md).
+Add new repository plugins to the table above and to [docs/plugins.md](../docs/plugins.md).

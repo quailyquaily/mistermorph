@@ -11,8 +11,8 @@ Effective precedence is:
 
 1. CLI flags
 2. `MISTER_MORPH_*` env vars
-3. `config.yaml`
-4. code defaults
+3. Active config store (`<file_state_dir>/agent.db` by default, or the `--config` file)
+4. Built-in defaults
 
 ## Complete Support Rule
 
@@ -39,11 +39,17 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 ## High-Frequency Variables
 
 - `MISTER_MORPH_CONFIG`
+- `MISTER_MORPH_FILE_STATE_DIR`
+- `MISTER_MORPH_FILE_CACHE_DIR`
+- `MISTER_MORPH_WORKSPACE_DIR`
+- `MISTER_MORPH_LLM_INFERENCE_PROVIDER`
 - `MISTER_MORPH_LLM_PROVIDER`
 - `MISTER_MORPH_LLM_ENDPOINT`
 - `MISTER_MORPH_LLM_MODEL`
 - `MISTER_MORPH_LLM_API_KEY`
 - `MISTER_MORPH_SERVER_AUTH_TOKEN`
+- `MISTER_MORPH_SERVER_RELAY_TOKEN`
+- `MISTER_MORPH_RELAY_TOKEN`
 - `MISTER_MORPH_CONSOLE_PASSWORD`
 - `MISTER_MORPH_CONSOLE_PASSWORD_HASH`
 - `MISTER_MORPH_TELEGRAM_BOT_TOKEN`
@@ -56,12 +62,12 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 - `MISTER_MORPH_MIXIN_KEYSTORE_FILE`
 - `MISTER_MORPH_DISCORD_BOT_TOKEN`
 - `MISTER_MORPH_WECHAT_BOT_TOKEN`
+- `MISTER_MORPH_WECOM_BOT_ID`
+- `MISTER_MORPH_WECOM_BOT_SECRET`
 - `MISTER_MORPH_WHATSAPP_API_TOKEN`
 - `MISTER_MORPH_BLUESKY_APP_PASSWORD`
 - `MISTER_MORPH_X_CLIENT_SECRET`
 - `MISTER_MORPH_X_REFRESH_TOKEN`
-- `MISTER_MORPH_FILE_STATE_DIR`
-- `MISTER_MORPH_FILE_CACHE_DIR`
 
 ## `${ENV_VAR}` Expansion Inside Config
 
@@ -81,14 +87,15 @@ mcp:
 
 Notes:
 
-- only `${NAME}` form is expanded
-- bare `$NAME` is not expanded
-- missing vars become empty string with warning
+- only `${NAME}` form is expanded (bare `$NAME` is not expanded)
+- missing environment variables expand to empty string with a warning
+- secret scalar fields also support **OS keyring references** (`${secret:<opaque-id>}`, written automatically by interactive setup and Console Settings) and **AWS Secrets Manager references** (`${aws-sm:<secret-id>}` or `${aws-sm:<secret-id>#<json-field>}`)
 
-## Compatibility / Special Env Vars
+## Runtime & Special Environment Variables
 
-- `NO_COLOR` and `TERM=dumb`
-  - affect CLI color output behavior only
+- `MISTERMORPH_RUNTIME_TOKEN`: Bearer token read by `morph chat --runtime-url <url>` when connecting to an explicit remote Console `/runtime` API (note: no underscore between `MISTER` and `MORPH`).
+- `MISTER_MORPH_DISABLE_KEYRING=1`: Disables OS keyring reads/writes completely (stores submitted secrets in the `0600` config store instead; existing `${secret:...}` references fail to load).
+- `NO_COLOR` and `TERM=dumb`: Disable ANSI color output in the CLI.
 
 ## Practical Pattern
 

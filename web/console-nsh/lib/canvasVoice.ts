@@ -1,5 +1,5 @@
 // Host-proxied button-driven voice turns for a plugin canvas declaring `"capabilities": ["voice"]`
-// (docs/feat/feat_20261215_plugin_canvas_voice_bridge.md).
+// (docs/plugins.md).
 //
 // The page stays inside its sandbox (`connect-src 'none'`, no bearer token, no raw audio bytes over
 // `postMessage`). When the person taps to speak, the host opens its microphone (`voiceRecording`)

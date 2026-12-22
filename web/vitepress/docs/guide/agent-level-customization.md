@@ -36,7 +36,7 @@ func main() {
 
   spec := agent.DefaultPromptSpec()
   spec.Blocks = append(spec.Blocks, agent.PromptBlock{
-    Content: "[[ Runtime Rule ]]\\nAnswer in one short paragraph.",
+    Content: "[[ Runtime Rule ]]\nAnswer in one short paragraph.",
   })
 
   eng := agent.New(client, reg, agent.Config{
@@ -88,8 +88,14 @@ engine := agent.New(
 )
 ```
 
-## Other Low-Level Hooks
+## Other Low-Level Hooks & Options
 
+- `agent.WithHook(...)` (runs once per step before the LLM call)
+- `agent.WithToolHooks(...)` (pre/post tool execution hooks)
+- `agent.WithStopHook(...)` (inspect or reject final answers before returning)
+- `agent.WithEngineToolsConfig(...)` (`spawn` / `coder` availability, role sets, concurrency)
+- `agent.WithCodeMode(...)` and `agent.WithToolSearch(...)`
+- `agent.WithGuard(...)`
 - `agent.WithParamsBuilder(...)`
 - `agent.WithOnToolSuccess(...)`
 - `agent.WithFallbackFinal(...)`

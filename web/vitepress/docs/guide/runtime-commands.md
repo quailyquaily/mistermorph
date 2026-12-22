@@ -1,107 +1,66 @@
 ---
 title: Commands
-description: Commands supported by chat, Console, and channel runtimes.
+description: Slash commands supported by terminal chat, Web Console, and channel runtimes.
 ---
 
 # Commands
 
-Commands are messages that start with `/` inside interactive chat, Console tasks, or channel runtimes.
+Commands are messages that start with `/` inside interactive terminal chat (`morph`), Web Console, or channel runtimes.
 
-> In Slack, `/` triggers Slack's own command system, so add a leading space before `/`, for example ` /models`.
+> In Slack, `/` triggers Slack's built-in slash command picker, so add a leading space before `/` (for example ` /models`), and mention the bot in channels.
 >
-> In Slack group chats, commands must explicitly address the bot. In Telegram group chats, normal bot commands such as `/models@BotName` are supported.
->
-> In Mixin groups, prefix the command with the bot's Mixin ID mention, for example `@7000123456 /models`.
->
-> On Discord, the commands are also registered as slash commands. A typed command in a server must mention the bot, for example `@Morph /models`.
+> In Telegram groups, `/models@BotName` is supported. In Mixin groups, prefix with the bot's mention (`@7000123456 /models`). On Discord, commands are registered as native slash commands and also work via `@Morph /models`.
 
 ## Common Commands
 
-These commands are available in CLI chat, Console Web, Telegram, Slack, LINE, Lark, Mixin Messenger, Discord, WeChat, WhatsApp, and Bluesky and X direct messages (public mentions take no commands).
+Available across CLI chat, Web Console, Telegram, Slack, LINE, Lark, Mixin Messenger, Discord, WeChat, WhatsApp, and Bluesky / X direct messages (public mentions take no commands):
 
 | Command | What it does |
 |---|---|
 | `/help` | Lists currently available commands. |
-| `/stop` | Stops the current running task in this conversation. |
-| `/models` | Shows the current model. |
-| `/think <task>` | Runs the task through the `think` LLM route. |
-| `/skills` | Shows current skills. |
-| `/ctx` | Shows context-window usage for the current conversation. |
-| `/ctx compact` | Compacts older conversation context into a checkpoint now. |
-| `/workspace` | Shows the current workspace directory. |
+| `/stop` | Stops the active running task in this conversation. |
+| `/models` | Shows or switches the active model profile (`list`, `set <profile>`, `reset`). |
+| `/think <task>` | Runs `<task>` through `llm.routes.think` with `reasoning_effort=xhigh`. |
+| `/skills` | Lists skills loaded for this runtime/conversation. |
+| `/ctx` | Shows context-window usage for the current conversation (no LLM call). |
+| `/ctx compact` | Immediately compacts older conversation history into a checkpoint summary. |
+| `/workspace` | Shows, attaches (`attach <dir>`), or detaches (`detach`) the conversation workspace. |
 
-`/stop` only targets the active task in the same runtime and conversation, topic, or thread. If no task is running, Mister Morph replies `🤔`. If the stop request is accepted, it replies `👌`.
+While a task is running, sending an ordinary non-command message steers the active task rather than queuing a separate turn (`👌` when accepted, `😵‍💫` when the run can no longer take steer input).
 
-While a task is running, a normal non-command message is treated as steer input for that same task instead of creating a new task. Accepted steer input replies `👌`. If the task exists but can no longer accept steer input, it replies `😵‍💫`.
+### `/clear` (and alias `/reset`)
 
-`/clear` clears the conversation history. It is available in CLI chat, Console Web, Telegram, Mixin Messenger, Discord, WeChat, WhatsApp, and Bluesky and X direct messages. Its former name, `/reset`, still works.
+Available in CLI chat, Web Console, Telegram, Mixin, Discord, WeChat, WhatsApp, and Bluesky / X direct messages:
 
-`/ctx` does not call the LLM. If no agent turn has recorded usage yet, it says no context usage has been recorded.
+- In **CLI chat and Web Console**, `/clear` resets the topic's model context and compaction checkpoint (and clears `tool_search` discoveries) while **preserving** the saved conversation history in Web Console.
+- On **chat channels**, `/clear` resets conversation history, sticky skills, and checkpoint state for that chat.
 
-`/ctx compact` makes one checkpoint LLM request without checking the automatic compaction threshold. It does not enter the normal agent loop, and neither the command nor its confirmation is added to conversation history. It returns an error when context compaction is disabled or there is no safe history prefix to compact.
+## CLI Chat Commands (`morph` / `morph chat`)
 
-For `/workspace`, these forms are supported:
-
-| Command | What it does |
-|---|---|
-| `/workspace` | Shows the current workspace directory. |
-| `/workspace attach <dir>` | Attaches or replaces the workspace directory. |
-| `/workspace detach` | Detaches the current workspace. |
-
-For `/models`, these forms are supported:
+In addition to all common commands above, terminal chat provides topic management, sub-agent inspection, child steering, and approval controls:
 
 | Command | What it does |
 |---|---|
-| `/models` | Shows the current model. |
-| `/models list` | Lists configured model profiles. |
-| `/models set <profile_name>` | Switches the current model. |
-| `/models reset` | Resets model selection to automatic mode. |
+| `/topics` | Opens the interactive topic picker for the current workspace. |
+| `/topic new` | Starts or resumes a new-topic draft. |
+| `/topic switch <id>` | Switches to an existing topic by ID. |
+| `/topic history [more]` | Redisplays loaded history or loads the next older page. |
+| `/topic title regenerate` | Regenerates the topic title and icon (connected Console runtime). |
+| `/topic delete` | Deletes the current topic after confirmation. |
+| `/solo` | Opens Solo, the owner's single pinned conversation. |
+| `/agents [id]` | Inspects sub-agent (`spawn` / `coder`) execution records (aliases: `/agent`, `/subagents`; shortcut: `Ctrl+G`). |
+| `/steer <child-id> <msg>` | Sends a direct message to a running `spawn` sub-agent at its next step. |
+| `/approve`, `/deny` | Approves or denies the pending Guard/install/elevation request (`y`/`n` also works in the panel). |
+| `/status` | Displays full endpoint, topic, workspace, and context status. |
+| `/init` | Generates an `AGENTS.md` repository guide in the current workspace. |
+| `/update` | Regenerates and overwrites `AGENTS.md` in the current workspace. |
+| `/exit`, `/quit` | Exits terminal chat (disconnects without stopping remote server tasks when using `--runtime-url`). |
 
-For `/think`, put the task text after the command:
+## Channel-Specific Commands
 
-| Command | What it does |
+| Channel | Extra commands |
 |---|---|
-| `/think <task>` | Strips the command prefix, resolves `llm.routes.think`, and temporarily applies `reasoning_effort=xhigh` for that task. |
-
-## CLI Chat Only
-
-These commands are available in `mistermorph chat`.
-
-| Command | What it does |
-|---|---|
-| `/exit` | Exits the chat session. |
-| `/quit` | Exits the chat session. |
-| `/clear` | Clears the current conversation history. |
-| `/init` | Generates an `AGENTS.md` file for the current project. |
-| `/update` | Regenerates `AGENTS.md` and overwrites the existing file. |
-
-## Telegram Only
-
-These commands are only available in Telegram.
-
-| Command | What it does |
-|---|---|
-| `/id` | Shows the current Telegram chat id and chat type. |
-| `/clear` | Clears chat history, sticky skills, known mentions, and init state for that chat. |
-
-## Mixin Messenger Only
-
-| Command | What it does |
-|---|---|
-| `/id` | Shows the current Mixin conversation UUID and type. |
-| `/clear` | Clears conversation history, sticky skills, and checkpoint state. |
-
-## Discord Only
-
-| Command | What it does |
-|---|---|
-| `/id` | Shows the current chat id (`discord:<channel_id>`), server id, chat type, and your user reference. |
-| `/clear` | Clears conversation history, sticky skills, and checkpoint state. |
-| `/approve <id>`, `/deny <id>` | Decides a pending approval; the approval message also has buttons. |
-
-## WeChat, WhatsApp, and Bluesky and X direct messages
-
-| Command | What it does |
-|---|---|
-| `/id` | Shows the chat id (`wechat:<user_id>`, `whatsapp:<user_id>`, `bluesky:<did>` or `x:<user_id>`), your user reference, and the bot or agent account. |
-| `/approve <id>`, `/deny <id>` | Decides a pending approval. |
+| Telegram | `/id` (chat ID & chat type), `/approve <id>`, `/deny <id>` |
+| Mixin Messenger | `/id` (Mixin conversation UUID & type), `/approve <id>`, `/deny <id>` |
+| Discord | `/id` (chat ID `discord:<channel_id>`, guild ID, type, user ref), `/approve <id>`, `/deny <id>` (plus interactive buttons) |
+| WeChat, WhatsApp, Bluesky DMs, X DMs | `/id` (`<channel>:<peer_id>`, user ref, bot account), `/approve <id>`, `/deny <id>` |

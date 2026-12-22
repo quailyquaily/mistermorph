@@ -262,16 +262,13 @@ part's tests run on the JDK alone: `web/console-nsh/scripts/android-host.sh test
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` secrets: Android only
 updates an app signed with the same key, so releases are never signed with a runner's debug key.
 Putting the app on Google Play (a dedicated Play-compliant App Bundle built with `--format aab --store play`, and what Play asks of the app first)
-is in [Android Release](android_release.md).
+is in [Android Release](release/android_release.md).
 
 Wide tables and code blocks in replies scroll sideways inside the chat, and the Jobs graph scrolls
 both ways when it is larger than the screen. nsh 0.6.0's Android scroll view cancelled such a drag
 in the scroll view around it, and the build replaced it with a patched copy; nsh 0.8.0's own scroll
-view leaves a drag to the scroll view inside that took it, so the copy is gone (see
-[the feature notes](feat/feat_20261125_android_nested_scroll.md) and
-[the upgrade's](feat/feat_20261202_nsh_0_8_upgrade.md)). One class of nsh's is still replaced from
-the app's own Java: the field (`InputBox`), which reads a pasted image within the Console's limits
-([composer image paste](feat/feat_20261128_composer_image_paste.md)); the build checks that it is
+view leaves a drag to the scroll view inside that took it, so the copy is gone. One class of nsh's is still replaced from
+the app's own Java: the field (`InputBox`), which reads a pasted image within the Console's limits; the build checks that it is
 nsh 0.10.1 it patches.
 
 Task notifications work as in the web console, with the same option: Settings → System → Topic task
@@ -280,8 +277,7 @@ foreground, the app shows a notification with the topic's name and whether the t
 failed, nothing of its text; TODO items' runs never notify. Pressing it opens the topic, or the chat
 when the topic is gone. The app asks for Android's notification permission only from that row's
 button (Android 13 and newer ask; older versions allow notifications unless they were turned off in
-the system settings). See [the feature notes](feat/feat_20261110_android_task_notifications.md) for how
-it works and its limits.
+the system settings).
 
 Saving files works with Android's own picker: a file the agent sent (its download icon button),
 a workspace or artifact download, or a log export asks where to save it in the system's "save to"

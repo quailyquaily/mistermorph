@@ -80,9 +80,9 @@ tools:
     enabled: true       # default; false sends every MCP tool with every request
 ```
 
-`tool_search` is offered only when there is something to find: MCP tools, or an enabled on-demand server. Without MCP, requests are unchanged.
+`tool_search` is offered whenever there are deferred tools to discover: MCP tools, an enabled `on_demand` server, or deferred built-in tools (`memory_search`, `journal_search`, `config_get`, `config_set`, Console owner tools, or `contacts_send` outside awareness runs).
 
-- Built-in tools stay visible. MCP tools are hidden, and the model finds them with the `tool_search` tool by name or description.
+- Core built-in tools (`read_file`, `write_file`, `bash`, `url_fetch`, `web_search`, `spawn`, etc.) stay visible; MCP tools and deferred built-ins stay hidden until the model finds them with `tool_search` by name or description.
 - A search can name a server (`server`), which connects an enabled on-demand server for that task and searches its tools. Give servers a `description` so they can be found before connecting.
 - A found tool can be called from the next step, and stays visible for the rest of the conversation. `/clear` forgets it.
 - `$mcp_<name>` still makes all of that server's allowed tools visible from the first request.

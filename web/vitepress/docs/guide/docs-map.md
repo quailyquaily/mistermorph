@@ -1,6 +1,6 @@
 ---
 title: Repository Docs Map
-description: Where to find deeper design and runtime documents in the repo.
+description: Where to find deeper product, channel, Console, architecture, and release documents in the repository.
 ---
 
 # Repository Docs Map
@@ -36,29 +36,52 @@ description: Where to find deeper design and runtime documents in the repo.
   - [Security and Guard](/guide/security-and-guard)
   - [Config Patterns](/guide/config-patterns)
 
-## Core and Architecture
+## Product & Reference (`docs/`)
 
-- [`docs/arch.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch.md)
-- [`docs/integration.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/integration.md)
-- [`docs/prompt.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/prompt.md)
+- [`docs/README.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/README.md) — full repository docs index
+- [`docs/app.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/app.md) — Desktop (macOS, Linux, Windows) and Android apps
+- [`docs/chat.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/chat.md) — Terminal chat (`morph` / `morph chat`), shared topics, sub-agent inspector
+- [`docs/modes.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/modes.md) — CLI runtime entrypoints overview
+- [`docs/configuration.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/configuration.md) — Config store (`agent.db`), snapshots, retries, deadlines, OAuth
+- [`docs/console.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/console.md) — Console SPA, Solo, work threads, endpoints, SQLite storage
+- [`docs/runtime-api.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/runtime-api.md) — `/runtime` HTTP & WebSocket API ([Control OpenAPI](https://github.com/quailyquaily/mistermorph/blob/master/docs/runtime-api.control.openapi.yaml), [Full OpenAPI](https://github.com/quailyquaily/mistermorph/blob/master/docs/runtime-api.full.openapi.yaml))
+- [`docs/tools.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/tools.md) — Complete built-in, engine, and runtime tool reference
+- [`docs/memories.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/memories.md) — Audience-scoped memories (`memory.db`) and journal search
+- [`docs/skills.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/skills.md) — `SKILL.md` discovery and installation
+- [`docs/plugins.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/plugins.md) — Hooks, roles, jobs, Canvas pages, and JavaScript channel plugins
+- [`docs/aqua.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/aqua.md) — Aqua multi-agent messaging and `/runtime/poke`
+- [`docs/security.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/security.md) — Threat model, Guard, `auth_profiles`, command elevation, `systemd` hardening
+- [`docs/integration.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/integration.md) — Embedding Mister Morph as a Go library
+- [`docs/troubleshoots.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/troubleshoots.md) — Known provider and channel workarounds
 
-## Runtime and Channels
+## Channels (`docs/channels/`)
 
-- [`docs/console.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/console.md)
-- [`docs/slack.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/slack.md)
-- [`docs/line.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/line.md)
-- [`docs/lark.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/lark.md)
-- [`docs/mixin.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/mixin.md)
-- [`docs/discord.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/discord.md)
-- [`docs/wechat.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/wechat.md)
-- [`docs/whatsapp.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/whatsapp.md)
-- [`docs/bluesky.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/bluesky.md)
-- [`docs/x.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/x.md)
+- [`docs/channels/telegram.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/telegram.md)
+- [`docs/channels/slack.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/slack.md)
+- [`docs/channels/line.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/line.md)
+- [`docs/channels/lark.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/lark.md)
+- [`docs/channels/mixin.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/mixin.md)
+- [`docs/channels/discord.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/discord.md)
+- [`docs/channels/wechat.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/wechat.md)
+- [`docs/channels/wecom.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/wecom.md)
+- [`docs/channels/whatsapp.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/whatsapp.md)
+- [`docs/channels/bluesky.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/bluesky.md)
+- [`docs/channels/x.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/x.md)
 
-## Governance and State
+## Architecture (`docs/arch/`) & Console Specs (`docs/console/`)
 
-- [`docs/security.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/security.md)
-- [`docs/tools.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/tools.md)
-- [`docs/skills.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/skills.md)
-- [`docs/plugins.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/plugins.md)
-- [`docs/bus.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/bus.md)
+- [`docs/arch/arch.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/arch.md) — System architecture and execution flows
+- [`docs/arch/agents.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/agents.md) — Avatars, Sub-agents, Neighbors, and Roles
+- [`docs/arch/runtime_layers.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/runtime_layers.md) — Channel adapter -> `runtimecore` -> `taskruntime` layering
+- [`docs/arch/prompt.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/prompt.md) — Prompt composition, cache boundaries, and `mister_morph_meta`
+- [`docs/arch/bus.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/bus.md) — In-process message bus, conversation keys, and outbox state machine
+- [`docs/arch/ext.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/ext.md) — Downstream build extension points
+- [`docs/arch/trace-upstream.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/trace-upstream.md) — `nsh` upstream PRs and carried patches
+- [`docs/console/`](https://github.com/quailyquaily/mistermorph/tree/master/docs/console) — Console UI/UX, voice conversation, shortcuts, and web performance specs
+
+## Release & Signing (`docs/release/`)
+
+- [`docs/release/os_signing.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/release/os_signing.md)
+- [`docs/release/apple_signing_linux.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/release/apple_signing_linux.md)
+- [`docs/release/ios_release.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/release/ios_release.md) & [`ios_app_store_listing.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/release/ios_app_store_listing.md)
+- [`docs/release/android_release.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/release/android_release.md) & [`android_play_listing.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/release/android_play_listing.md)

@@ -261,7 +261,7 @@ into the chat composer with Ctrl+V (Command+V), Shift+Insert, the macOS menu bar
 (the same key, sent to the focused field) or the field's right-click Paste becomes a pending
 attachment of the draft, through the same upload as picked and dropped files. The paste's text, if
 any, goes into the field as before; nothing is sent. What the Console checks and refuses is the
-same on every platform (see `docs/feat/feat_20261128_composer_image_paste.md`).
+same on every platform.
 
 - **What the app reads.** nsh reads the clipboard once, as the user pastes, and hands the field's `onPaste` the
   images with their bytes. Paste is enabled in the right-click menu for an image-only clipboard
@@ -297,7 +297,7 @@ its pastes (`pasteBehavior="report"`); `src/paste.rs` `goes_in_at_once` lets eve
 once, in the window (`nsh-paste-intent.patch`). That gate is in the patched GPUI backend only: on
 Linux the host does not name `pasteIntent`, so a file manager's copy attaches its files (GTK
 reads the copied file list) while a directory among them, and a path pasted as text, are not asked
-about: the text goes in as any paste does. See `docs/feat/feat_20261130_composer_paste_intent.md`.
+about: the text goes in as any paste does.
 
 ## Installing an update
 
@@ -379,7 +379,7 @@ regenerated).
 
 `vendor/nsh-platform-gpui` is nsh-platform-gpui 0.10.1 with the patches in `patches/` applied, wired
 in through `[patch.crates-io]` in Cargo.toml. Which of them have gone to nsh, and the pull requests
-that carry them: [docs/trace-upstream.md](../../docs/trace-upstream.md). Drop the vendored copy once nsh or GPUI Fast ship
+that carry them: [docs/arch/trace-upstream.md](../../docs/arch/trace-upstream.md). Drop the vendored copy once nsh or GPUI Fast ship
 these. To rebuild it: copy the crate from the cargo registry to `crates/gpui/nsh-platform-gpui` in a
 scratch git repo, `git apply` each patch in order, and copy the result back. The order: `nsh-wayland-touchpad`,
 `nsh-gpui-masks`, `nsh-scroll-speed`, `nsh-paste-images`, `nsh-paste-paths`, `nsh-paste-intent`,

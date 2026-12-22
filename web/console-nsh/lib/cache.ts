@@ -1,6 +1,6 @@
 // Starts the cache of the pages' last answers (lib/core/resource-cache.js): gives it its store on
 // disk in the phone apps, reads what the first frame shows, and empties it when another account
-// logs in (docs/feat/feat_20261120_console_local_cache.md). A logout, a rejected session and
+// logs in. A logout, a rejected session and
 // another server empty it where they happen.
 import { effect, untracked } from "nsh";
 import * as nativeFs from "fs/promises";

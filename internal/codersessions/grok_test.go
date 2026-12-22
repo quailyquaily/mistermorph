@@ -17,7 +17,7 @@ import (
 )
 
 // fakeGrok stands in for `grok agent stdio`. Its lines have the form grok 1.0.92 sent in the
-// protocol spike (docs/feat/feat_20261126_coder_grok_build_acp.md), with placeholder ids and
+// protocol spike, with placeholder ids and
 // texts. The task's text picks what it does. What it receives goes to MM_GROK_LOG.
 //
 //	MM_GROK_CAPS     resume (default), load or none: how a session can be reopened

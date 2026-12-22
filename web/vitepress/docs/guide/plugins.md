@@ -1,6 +1,6 @@
 ---
 title: Plugins
-description: Install plugins that add skills, hooks, roles, scheduled jobs, settings and a page in the Console.
+description: Install plugins that add skills, hooks, roles, scheduled jobs, settings, Console pages, and JavaScript channels.
 ---
 
 # Plugins
@@ -17,6 +17,7 @@ A skill only adds instructions. A plugin can also act on its own, and can bring 
 | Jobs | Scheduled jobs the plugin offers; the owner adds the ones they want |
 | Settings | Fields the owner fills in under **Settings › Plugins** |
 | A page | One HTML page shown in the Console beside a chat |
+| Channel | An embedded JavaScript (`moejs`) messaging channel adapter run via `morph plugins channel` or Console |
 
 ::: warning
 A plugin's hooks are shell commands that run with your user's rights, outside the guard and outside the bash tool's deny lists. Install only plugins you trust, as you would any program.
@@ -25,23 +26,25 @@ A plugin's hooks are shell commands that run with your user's rights, outside th
 ## Install
 
 ```bash
-mistermorph plugins install https://github.com/owner/repo      # a git URL
-mistermorph plugins install https://example.com/my-plugin.zip  # a .zip archive
-mistermorph plugins install ./my-plugin                        # a local folder (linked, not copied)
-mistermorph plugins list
-mistermorph plugins update <name>
-mistermorph plugins disable <name>
-mistermorph plugins enable <name>
-mistermorph plugins config <name>
-mistermorph plugins remove <name>
+morph plugins install https://github.com/owner/repo      # a git URL
+morph plugins install https://example.com/my-plugin.zip  # a .zip archive
+morph plugins install ./my-plugin                        # a local folder (linked, not copied)
+morph plugins list
+morph plugins update <name>
+morph plugins disable <name>
+morph plugins enable <name>
+morph plugins config <name>
+morph plugins remove <name>
 ```
 
-`install` fetches the plugin and shows what it brings before anything is installed: its skills, every shell command its hooks run, what it sets in the environment, its page and the media sources that page declares, and the jobs it offers. It installs only when you answer `y` (`--yes` skips the question).
+`install` fetches the plugin and shows what it brings before anything is installed: its skills, every shell command its hooks run, what it sets in the environment, its page and the media sources that page declares, any JavaScript channel adapter, and the jobs it offers. It installs only when you answer `y` (`--yes` skips the question; `--replace` replaces an existing plugin of the same name while keeping its data directory).
+
+Hook scripts can inspect JSON event fields on stdin with `"$MISTERMORPH_BIN" plugins field <name>` and post asynchronous notices back to a conversation with `"$MISTERMORPH_BIN" plugins notify`.
 
 A plugin kept in a folder of a repository is named by the link to that folder on GitHub:
 
 ```bash
-mistermorph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
+morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
 ```
 
 ### In the Console
@@ -83,7 +86,7 @@ A plugin made for Mister Morph has `.morph-plugin/plugin.json`. When it is there
 Check a folder without installing it:
 
 ```bash
-mistermorph plugins validate ./my-plugin
+morph plugins validate ./my-plugin
 ```
 
 It prints what the plugin brings and reports as problems what an install would skip quietly: a manifest or hooks file that does not load, a `canvas`, `config` or `jobs` block that does not read, an agent file that is left out, a hook command that names a file the plugin does not have.
@@ -120,15 +123,15 @@ A role's `tools` line limits the tools a helper with that role may use, and `mod
 A manifest can offer scheduled jobs. Installing a plugin adds none of them: the owner adds the ones they want.
 
 ```bash
-mistermorph plugins jobs                      # every offer, and whether it was added
-mistermorph plugins jobs add legion-13 sweep  # add one
+morph plugins jobs                      # every offer, and whether it was added
+morph plugins jobs add legion-13 sweep  # add one
 ```
 
 An added job is the owner's: it is changed, switched off and deleted like any other job, and an update of the plugin does not touch it.
 
 ## Settings
 
-The `config` list declares the fields shown under **Settings › Plugins** and `mistermorph plugins config`. Types: `string`, `text`, `path`, `number`, `boolean`, `select` and `secret`.
+The `config` list declares the fields shown under **Settings › Plugins** and `morph plugins config`. Types: `string`, `text`, `path`, `number`, `boolean`, `select` and `secret`.
 
 - Every hook and page action of the plugin receives each field as `MORPH_PLUGIN_CONFIG_<KEY>`.
 - A field that also names an `env` variable sets it in the conversation's shell tools too.
@@ -161,6 +164,17 @@ With the `"voice"` capability and a chat beside it, the page can run voice turns
 
 - `voice_start` with `"meter": true` only listens: the page gets the level and the pitch, nothing is transcribed and no task starts.
 - Where the host tells it (`init.voice.can_pitch`), each `voice` event of a recording carries `pitch` in Hz, or `0` where there is no voiced sound. The browser and the desktop app tell the pitch.
+
+## JavaScript Channel Plugins
+
+A `.morph-plugin/plugin.json` manifest can declare `"channel"` pointing to an embedded QuickJS (`moejs`) channel script (with its own icon, config fields, and optional `"posts"` capability for owner `channel_post` timelines). Run a channel plugin standalone or inside Console:
+
+```bash
+morph plugins channel ./plugins/channel-discord
+morph plugins channel ./plugins/channel-x
+```
+
+In Console (**Settings › Channels**), installed channel plugins appear alongside built-in channels and can be supervised via `console.managed_runtimes: ["plugin:<channel_id>"]`.
 
 ## Config
 

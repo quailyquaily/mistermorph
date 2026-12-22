@@ -4,8 +4,6 @@ The agent keeps memories: facts it saves on purpose because they change later an
 
 Memories are not a log of conversations. The [journal](./configuration.md#task-journal-and-projections) is that record, and the agent can search it. A memory is what the journal cannot give back quickly: the one fact, with why it matters and how to apply it.
 
-Design: [feat_20261027_memories.md](./feat/feat_20261027_memories.md).
-
 ## Who hears what
 
 Every run has an **audience**, set by the runtime from where the message came from. The model never picks it.
@@ -16,7 +14,7 @@ Every run has an **audience**, set by the runtime from where the message came fr
 | A direct message from anyone else | that contact |
 | A group, channel or thread | that conversation |
 | Heartbeat tasks | the owner, reading only |
-| Cron tasks, `mistermorph run`, subagents | none: no memories, no journal search |
+| Cron tasks, `morph run`, subagents | none: no memories, no journal search |
 
 A group is a public square. Even when the agent knows people in it, it hears only memories learned in that group and public ones. What someone told it in private stays out of the prompt, so it cannot be repeated there.
 

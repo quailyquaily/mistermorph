@@ -6,15 +6,15 @@ The canonical config template is [../assets/config/config.example.yaml](../asset
 
 ## Sources and Precedence
 
-`mistermorph` uses Viper. You can configure it with:
+`morph` uses Viper. You can configure it with:
 
 - CLI flags
 - environment variables
-- a config file
+- `<file_state_dir>/agent.db` (default) or a `--config` file
 
 Precedence:
 
-`CLI flag > MISTER_MORPH_* env > ~/.morph/config.yaml > default`
+`CLI flag > MISTER_MORPH_* env > agent.db (or --config file) > default`
 
 Supported config file formats:
 
@@ -123,20 +123,19 @@ run with that config until process exit
 
 `console serve` is different because the process stays alive. It uses runtime snapshots.
 
-Resolved console config path:
+Resolved console config store:
 
-- `--config`, if explicitly set
-- otherwise `~/.morph/config.yaml`
-- if it does not exist yet, `~/.morph/config.yaml` is still the default write target
+- `--config <path>`, if explicitly set (YAML/JSON/TOML/INI file)
+- otherwise `<file_state_dir>/agent.db` (importing a legacy `~/.morph/config.yaml` once on first start)
 
 Snapshot build flow:
 
 ```text
-               startup / config file change
+               startup / config store change
                            |
                            v
         +-------------------------------------------+
-        | loadConsoleRuntimeConfig(configPath, ...)  |
+        | loadConsoleRuntimeConfig(configStore, ...) |
         | ----------------------------------------- |
         | 1. shared defaults                         |
         | 2. MISTER_MORPH_* env                      |
@@ -154,15 +153,15 @@ Snapshot build flow:
                     v               v
           +----------------+   +----------------------+
           | Console Local  |   | Managed Runtimes     |
-          | in-process rt  |   | telegram / slack     |
+          | in-process rt  |   | channels / plugins   |
           +----------------+   +----------------------+
 ```
 
 What this means in practice:
 
 - The runtime does not use the global process `viper` as live mutable state.
-- A running `console serve` instance works from its current snapshot.
-- When `config.yaml` changes, a new snapshot is built and swapped in.
+- A running `morph console` instance works from its current snapshot.
+- When config in `agent.db` (or the `--config` file) changes, a new snapshot is built and swapped in.
 - If rebuilding fails, the old snapshot keeps running.
 - In-flight tasks keep their bound generation. New tasks use the next generation only after the swap.
 
@@ -193,7 +192,7 @@ Accepted task and topic changes from every runtime are written to the unified jo
 
 The first start after upgrading imports the older `events.*.jsonl` segments into the database once and leaves them on disk; a line that cannot be read is kept in the database as it was. Existing configs that still set `tasks.rotate_max_bytes` load without error and ignore the key.
 
-Use `mistermorph state compact` to reclaim space across the state databases (`journal/journal.db`, `agent.db`, `usage.db`): it folds intermediate snapshots of finished tasks, purges history before `topic_deleted` and `task_replace` tombstones, prunes orphaned topic contexts and expired contact bus records, and runs `VACUUM` when free pages exceed the threshold.
+Use `morph state compact` to reclaim space across the state databases (`journal/journal.db`, `agent.db`, `usage.db`): it folds intermediate snapshots of finished tasks, purges history before `topic_deleted` and `task_replace` tombstones, prunes orphaned topic contexts and expired contact bus records, and runs `VACUUM` when free pages exceed the threshold.
 
 ## Backing Up State
 
@@ -218,57 +217,18 @@ With memories on, a run that has an audience (the owner, a contact in a direct m
 
 ## Console Update Path
 
-The console Web API and setup repair path do not mutate runtime state directly. They only write YAML to the resolved config path.
-
-```text
-browser / repair UI
-        |
-        v
-PUT /api/settings/*    or    PUT /api/setup/file?key=config
-        |
-        v
-write config.yaml only
-        |
-        v
-no direct global viper mutation
-no direct runtime restart call
-        |
-        v
-console config poller notices file fingerprint change
-        |
-        v
-build new snapshot
-    |                    |
-    | success            | failure
-    v                    v
-prepare local generation
-prepare managed runtimes
-        |
-        v
-apply both sides
-        |
-        v
-new tasks use new generation       keep old snapshot
-old in-flight tasks finish on old generation
-```
-
-This separation is intentional:
-
-- the write path is responsible only for durable config
-- the runtime layer is responsible only for consuming snapshots
-- concurrency stays inside each runtime instance, not inside the config writer
-- config writes are atomic replace, so the poller sees either the old file or the new file
+The Console Web API and setup repair path do not mutate in-memory runtime state directly. They persist config changes to the active config store (`agent.db` by default, or the `--config` YAML file), after which the Console snapshot poller rebuilds and atomically swaps in a new immutable runtime snapshot while in-flight tasks finish on their existing generation.
 
 ## Console Startup With Invalid Config
 
-`console serve` tries to build a runtime snapshot from the resolved config path at startup.
+`morph console` tries to build a runtime snapshot from the active config store at startup.
 
-If the config file is invalid:
+If the config is invalid:
 
 - the HTTP server still starts
 - the runtime falls back to a defaults-only snapshot
-- the setup repair UI can fix `config.yaml`
-- later successful file changes replace the fallback snapshot
+- Console Settings / setup repair UI (or `morph config`) can fix the stored config
+- the next valid config change replaces the fallback snapshot
 
 This avoids a deadlock where a broken config prevents the repair UI from starting.
 
@@ -276,6 +236,7 @@ This avoids a deadlock where a broken config prevents the repair UI from startin
 
 Global flags:
 
+- `--state-dir`
 - `--config`
 - `--log-level`
 - `--log-format`
@@ -436,10 +397,10 @@ cache hit.
 - `llm.tools_emulation_mode` controls tool-call emulation for models without native tool calling.
 - `llm.profiles` defines independent named LLM configurations; blank fields do not fall back to top-level `llm` values.
 - `llm.description` and `llm.profiles.<name>.description` are optional notes on what a profile is good for. `list_model_profiles` shows them to the agent when it picks a profile for a `spawn` subtask or `work_thread` (`model_profile`). They are hints, not instructions, and do not change routing.
-- `llm.abilities` and `llm.profiles.<name>.abilities` list what a profile can be used for: `text` (chat with tool calls, including subtasks), `image`, `decision`. Empty or unset means `text` only. Unknown values are config errors. Only profiles with `text` that are not Evaluate-only (see below) can run `spawn` subtasks. Apart from decision-only profiles, routes do not check abilities yet.
+- `llm.abilities` and `llm.profiles.<name>.abilities` list what a profile can be used for: `text` (chat with tool calls, including subtasks), `image`, `decision`, `transcription` (STT), `speech` (TTS). Empty or unset means `text` only. Unknown values are config errors. Only profiles with `text` that are not Evaluate-only (see below) can run `spawn` subtasks.
 - A profile whose abilities include `decision` but not `text` (for example `abilities: [decision]`) is decision-only: it answers only Evaluate requests (yes/no, a choice, a score) and never chats. Any provider may be decision-only. On `openai` and `openai_response_compatible` it calls the native decision API, OpenAI Decisions (`POST <api base>/v1/decisions`); on every other provider it answers by emulating Evaluate through Chat. A `typesafe` profile is always decision-only, whatever its abilities say. Decision-only profiles serve only `llm.routes.decision` (as its profile, a candidate or a fallback); the main loop, subtasks, `/models set` and the chat profile picker leave them out, and the default LLM cannot be one. Other profiles answer Evaluate requests by emulating them through Chat, including OpenAI profiles.
 - When `llm.routes.decision` uses a different profile from the main loop, it also judges each scheduled TODO run that ended done: one Evaluate choice (`result`, `nothing` or `problem`) stored on the run as `result.outcome`. The Console folds the runs that found nothing to do (see [Console](console.md)). Without such a profile the runs are not judged; the main model is never asked instead.
-- `llm.routes` routes semantic purposes such as `main_loop`, `addressing`, `awareness`, `think`, `plan_create`, `privacy`, and `image`. `heartbeat` is still accepted as a legacy alias for `awareness`.
+- `llm.routes` routes semantic purposes: `main_loop`, `decision` (`addressing` is accepted as a legacy alias), `awareness` (`heartbeat` is accepted as a legacy alias), `think`, `plan_create`, `privacy`, `image`, `transcription`, and `speech`.
 - `llm.routes.image` picks the profile that `image_generate` and `image_edit` use. It takes one profile (a name, or an object with `profile`); candidates and fallbacks are not supported. Without it, images use the model the task is running on. `llm.image.request_timeout` and `llm.image.options.*` apply to whichever model makes the images.
 - `llm.image.provider`, `llm.image.endpoint`, `llm.image.api_key`, and `llm.image.model` are no longer read. Startup logs a warning when a config still sets them; move those values into a profile and set `llm.routes.image` to its name.
 - Each route can be a simple profile name or an object with `profile`, `candidates`, and `fallback_profiles`.
@@ -491,13 +452,13 @@ Tools:
   the set they were named from. The Console sets it on the Persona page (Names and roles:
   Subagents and coders).
 - `tools.agent_role_set` puts new `spawn` subagents and `coder` workers on a role set
-  ([Agents](agents.md#roles)) in place of the name set, whose key keeps its value. It is the id of
-  a role set: a template (`engineering`, `research`, `writing`) or one of the owner's own, kept in
-  `agent.db`. While it is set, `spawn` and `coder` need a `role`
+  ([Agents](arch/agents.md#roles)) in place of the name set, whose key keeps its value. It is the id of
+  a role set: a template (`engineering`, `research`, `writing`), one of the owner's own kept in
+  `agent.db`, or `plugin:<name>` for an installed plugin's agent files. While it is set, `spawn` and `coder` need a `role`
   ([Tools](tools.md#roles)). Empty (the default) means the name set. A settings save that names
   no set, or a set without roles, is refused; such a value already in the config reads as empty.
   It may be the same set as `avatars.role_set`.
-- `avatars.name_set` picks the names the avatars at work in topics get ([Agents](agents.md)), from
+- `avatars.name_set` picks the names the avatars at work in topics get ([Agents](arch/agents.md)), from
   the same sets: `rare` (default), `scientists`, `musicians` or `artists`, never the subagents' set.
   A missing or unknown value means `rare`. A topic's avatar is named when the topic comes into being,
   so a change names later topics' avatars and leaves the others as they are. The Console sets it on

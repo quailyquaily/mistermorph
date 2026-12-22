@@ -22,12 +22,14 @@ This document describes the built-in and runtime-injected tool parameters curren
   - `job_manage` (formerly `todo_update`): runtime-injected, depends on active LLM client/model plus the state folder and contacts paths from runtime config.
   - `plan_create`: runtime-injected, depends on active LLM client/model.
   - `image_generate`, `image_edit`: per-task runtime tools. They depend on usable image LLM config, `file_cache_dir`, and image intent/retention state.
-  - `send_voice`, `send_photo`, `send_file`: runtime-injected, depend on active Telegram API context/chat metadata.
-  - `message_react`: runtime-injected in Telegram and Slack runtimes; params/context differ by channel.
+  - `send_file`, `send_photo`, `send_voice`: runtime-injected channel file/media tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo` and `send_voice` in Telegram, Lark, and Mixin).
+  - `message_react`: runtime-injected emoji reaction tool in Console, Telegram, Slack, Lark, and Discord; params/context differ by channel.
+  - `ask_user`: runtime-injected structured question card tool in Console and interactive chat runtimes (`internal/channelruntime/taskruntime`).
+  - `channel_post`: proactive public timeline/thread posting tool for owner or scheduled runs on channels that declare posting capability (such as the `x_js` channel plugin).
   - `memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read`: registered for a top-level run that has an audience when `memories.enabled` (default on). `memory_save` is always visible; the others are deferred and found with `tool_search`. See [Memories](./memories.md#tools).
   - `workspace_list`, `workspace_use`, `topic_search`, `topic_read`: the Console owner's own chat runs only (not TODO runs, Agent Link messages, channel runtimes or subtasks). Deferred, found with `tool_search` when it is on. See [Other topics and workspaces](#other-topics-and-workspaces-console).
   - `work_thread`: the Console owner's runs in Solo only. Always listed there (not deferred). See [`work_thread`](#work_thread-console-solo).
-  - `skill_install_preview`, `skill_install`: Console only. A task that names one with `$` (Add skill in Settings › Skills does) gets it visible and runs with only the install tools. With `tools.tool_search.enabled` (default on), every other Console task gets both as deferred tools, found with `tool_search`. `skill_install` always asks for approval. See [Console skills page](./feat/feat_20260926_console_skills_page.md#41-installing-is-a-task).
+  - `skill_install_preview`, `skill_install`, `plugin_install_preview`, `plugin_install`: Console only. A task that names one with `$` (Add skill / Add plugin in Settings does) gets it visible and runs with only the install tools. With `tools.tool_search.enabled` (default on), every other Console task gets them as deferred tools, found with `tool_search`. `skill_install` and `plugin_install` always ask for approval.
 
 ### 2) ASCII architecture
 
@@ -89,7 +91,7 @@ Flow notes:
 - `coder` follows the same explicit opt-in path: `tools.coder.enabled=true` exposes it by default, and `$coder` exposes it for the current task. Each CLI runs one way in every runtime, as a session over stdio: Codex on `codex app-server`, Claude Code on `claude -p` with JSON streams (`--input-format stream-json --output-format stream-json`), Antigravity on `agy acp`, Grok Build on `grok agent stdio`. Each coder keeps one session per coder and working directory: one CLI process that takes one task after another; it lasts for a Console conversation or, elsewhere, for one run. Nothing reads a CLI's interactive screen. Only Console tasks can ask approvals and questions; other runs bypass approvals and fail with the question text if the CLI needs an answer. `tools.coder.bypass_approvals.codex`, `.claude`, `.agy` and `.grok` turn approvals off in the Console too (the CLI's own questions are still shown there). All default to false. The supported coders are these four.
 - Multiple `coder` (and `spawn`) calls in one turn run concurrently up to `tools.agent_max_concurrency` (default `4`), shared across both tools per top-level task (see [`spawn` concurrency](#concurrency)). Two calls in one batch that target the same coder and working directory share that session and run one after the other in call order, while calls for different coders or different working directories run concurrently. Concurrent workers in the same folder can overwrite each other's files; dividing the work across separate files or folders is the model's job. In a Console conversation, one coder can ask the user for an approval or answer while other workers keep running; each question card names its worker and answering one affects only that worker.
 - While `tools.agent_role_set` names a role set, `coder` has a required `role` parameter, as `spawn` has: the worker goes by the role's name, and the role's prompt goes ahead of the task text. See [Roles](#roles).
-- Grok Build's session is `grok --no-auto-update agent --no-leader stdio` (ACP), with `--always-approve` before `stdio` when approvals are bypassed. Built and checked against grok 1.0.92 on Linux; see [`feat/feat_20261126_coder_grok_build_acp.md`](feat/feat_20261126_coder_grok_build_acp.md) for what was seen and what was not checked.
+- Grok Build's session is `grok --no-auto-update agent --no-leader stdio` (ACP), with `--always-approve` before `stdio` when approvals are bypassed (built and checked against grok 1.0.92 on Linux).
   - Sign-in: `grok login` in a terminal (kept under `~/.grok`, found with `HOME` alone), or `XAI_API_KEY` listed in `tools.bash.injected_env_vars`. Without either, the task fails at once with `grok is not signed in: run grok login in a terminal, then try again`; no browser is opened.
   - In the Console, an approval (`session/request_permission`) is a question card with grok's own options; a rejected approval ends the task as failed, because grok ends the turn. Grok's own question (`ask_user_question`) is a card, one per question. The plan it puts up when it leaves plan mode (`exit_plan_mode`) is a card with the plan: Approve, Reject, or a typed answer that rejects it with what to change. With `bypass_approvals.grok`, and in every run outside the Console, the plan is approved without asking and written down as a note.
   - A request from grok that the runtime does not know (its file, terminal and other `x.ai` extensions) is answered with an error and fails the task; it is never answered as a success. A session started with `--always-approve` that still asks for an approval gets it allowed once, with a note, never for good.
@@ -97,20 +99,19 @@ Flow notes:
   - A cancelled task tells grok to cancel (`session/cancel`), which stops the commands it started. Grok runs its commands in sessions of their own, where a kill of grok would not reach them, so a session is closed by ending grok's input and giving it 3 seconds to stop them and exit before it is killed.
   - After the process is closed (a failure, a cancel, a crash, a changed `bypass_approvals.grok`), the next task of the conversation reopens the session with `session/resume`. If it cannot be reopened, the task starts a new session and says in a note that the earlier conversation was not carried over.
   - Usage is the prompt's own, per model, from the prompt result, recorded under the host `grok-build`. Grok Build's subscription quota is separate from prompt usage. The Coding agents page tries `grok usage --json` first. On macOS and Linux, when the CLI explicitly says that route cannot report quota, Morph opens the account-only `/usage` panel in a private terminal for up to 12 seconds. It reads only the weekly account limit and never starts or resumes a coding session.
-- Claude Code's session is `claude -p … --permission-prompt-tool stdio --session-id <uuid>`, with `--permission-mode default` when it asks and `--dangerously-skip-permissions` otherwise. A task is one user message on its stdin and ends with its `result` line. A permission prompt and Claude Code's own question (`AskUserQuestion`) arrive as `control_request` lines and become question cards; a denied action does not end the task. A task that is cancelled or fails, a process that died and a changed `bypass_approvals.claude` close the process, and the next task of the conversation reopens the session with `--resume <uuid>`. See [`feat/feat_20261116_coder_sessions_everywhere.md`](feat/feat_20261116_coder_sessions_everywhere.md).
+- Claude Code's session is `claude -p … --permission-prompt-tool stdio --session-id <uuid>`, with `--permission-mode default` when it asks and `--dangerously-skip-permissions` otherwise. A task is one user message on its stdin and ends with its `result` line. A permission prompt and Claude Code's own question (`AskUserQuestion`) arrive as `control_request` lines and become question cards; a denied action does not end the task. A task that is cancelled or fails, a process that died and a changed `bypass_approvals.claude` close the process, and the next task of the conversation reopens the session with `--resume <uuid>`.
 - `coder` starts the CLIs in the bash tool's environment, not in the runtime's own. One code path (`internal/shellenv`) builds both, for each run, so what a coder run gets is what a bash command gets at that moment: the allowlisted variables (`HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TZ`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, the `XDG_*` directories, `SSL_CERT_FILE`, `SSL_CERT_DIR`), the variables of `tools.bash.injected_env_vars` (including the ones a task adds to its bash tool), and the bash tool's `PATH`. Nothing else of the runtime's environment reaches the CLI or the commands it runs. This holds for every coder session, in every runtime, and for the quota reads (`codex app-server`, `claude -p /usage`, `agy -p /usage`, `grok usage --json`, the `/stats/coder/quota` routes).
   - What no longer passes unless it is listed in `tools.bash.injected_env_vars`: proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY` and their lowercase forms), `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, provider keys and endpoints used for API billing (`OPENAI_API_KEY`, `XAI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` with the cloud credentials), `NODE_EXTRA_CA_CERTS`, and every other variable of the service. A setup that relied on one of them stops working until it is listed. A subscription sign-in kept under the home directory (`~/.codex`, `~/.claude`, `~/.grok`) needs nothing: `HOME` is in the allowlist. The Antigravity CLI's sign-in was found with `HOME` and `PATH` alone on Linux (agy 1.5.9); macOS and Windows were not checked. Codex's usage reader looks for a session's rollout files where the CLI's own environment puts them: under `CODEX_HOME` when injected, else `~/.codex`.
   - `PATH`, in order: `tools.coder.path_extra`; `tools.bash.path_extra`; the runtime's `PATH` (the bash tool's fallback `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` when it is empty); and, only while `tools.coder.path_extra` is empty, the CLIs' default install locations. Of those only directories that exist are added, none twice, and always last, so they never replace a CLI the `PATH` already finds: `~/.local/bin` (the Codex, Claude Code and Antigravity installers on macOS and Linux), `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin` (Homebrew), then the `bin` of every Node version nvm has installed (`<nvm dir>/versions/node/v*/bin`, the nvm dir being `$NVM_DIR` when the runtime has it, else `~/.nvm`), newest version first by version number, since npm puts a global CLI, with the `node` it runs on, into the version active at the time; nvm's aliases (`alias/default`) are not read. On Windows `%USERPROFILE%\.local\bin` (Claude Code), `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` (Codex) and `%LOCALAPPDATA%\agy\bin` (the Antigravity CLI), and no nvm directories (nvm-windows works differently). An npm global install under another version manager has no fixed path: add its directory to `tools.coder.path_extra`. A CLI found nowhere in that `PATH` fails the run.
   - On Windows the coder gets the PowerShell tool's environment instead (the allowlist above plus `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `SystemRoot`, `PATHEXT`, `TEMP` and the rest of that tool's list), the variables of `tools.powershell.injected_env_vars`, and the same `PATH` order.
-- `coder` reports what each run used and how much of the coder's subscription quota is left. The CLI's own stream gives the run's tokens (Codex rollout responses with actual model names, the Antigravity ACP prompt result) or tokens and list-price cost per model (Claude Code's `result` line); these go into `usage.db` under the hosts `codex-cli`, `claude-code` and `antigravity-cli` (under the model agy says it runs, e.g. `gemini-3.8-flash-high`; `agy` when it names none), operation `coder`. Grok Build's prompt result gives its tokens per model (e.g. `grok-4.7-build`), recorded under the host `grok-build`; a run reports no quota, so its usage line has no quota part (its plan's usage limit is read on the Coding agents page, below). Every coder row is priced from the pricing catalog; Claude Code's own cost stands only for a model the catalog has no price for, and an agy model without a price keeps its tokens and no cost. The usage line's cost is that row cost. Claude Code reports its 5-hour and 7-day windows during a task (`rate_limit_event`); Codex's are read after each task from that session's `codex app-server` (`account/rateLimits/read`, which uses no quota); the Antigravity CLI's, which are per model group (e.g. `Gemini Models`, `Claude and GPT models`) and given as what remains, after each agy run from `agy -p /usage --output-format json`, which the CLI answers itself. The last quota of each coder is kept in `usage.db` (`coder_quota`). The tool result's `usage` field and the run's last activity line say both, e.g. `claude run: 48.2k in (31.0k cached) · 3.1k out · $0.21 at list price · 6 turns; claude quota: 5h 92% used (resets in 2h10m), 7d 30% used`. A Claude Code task's usage is its `result` line's `model_usage_since_last_result` (the line's `modelUsage` and `total_cost_usd` are running totals of the process and are never used for a task: a `result` line without `model_usage_since_last_result` records no usage); its rows carry the CLI's list price, marked estimated. A task that is cancelled or whose process dies has no `result` line and records no usage. Codex retains actual-model catalog pricing from individual rollout responses, including sub-agents; protocol usage is a fallback when rollouts are unavailable. Rows that earlier builds wrote for Claude Code's terminal sessions keep their requests (`llm_requests.pricing_parts`) and are still priced again when the catalog changes. The Console's Usage page has a Coding agents button in its bar that opens the Coding agents page (`/coders`, back to Usage): a panel per coder and a tank of water per window, the water the share of the window left (`GET /stats/coder/quota`); opening it reads every installed coder's at once (`POST /stats/coder/quota/refresh`): Codex's from its app server, Claude Code's from `claude -p /usage --no-session-persistence`, the Antigravity CLI's from `agy -p /usage --output-format json` and Grok Build's from `grok usage --json` (or the dashboard fallback described above), local commands that call no model. None uses quota. Grok Build's is its plan's one usage limit (the plan, the share used, the next reset; the window's length only when the CLI names a weekly period); MisterMorph reads only what the command prints, never grok's credentials or xAI's API. When there is nothing to read (grok not signed in, a grok that cannot print the plan's usage from the shell, limits managed by a team) the route says so under `notes`; a read that failed is under `errors`. The Coding agents page has a panel only for a CLI installed here, and shows either reason in the panel as one line of grey text (under the tanks of an earlier read, when there are any). Where the panels do not fit side by side (a phone) they go in rows, those with the most windows first, as many a row as fit. For agy the usage line names each group's windows, e.g. `agy quota: Gemini Models 7d 93% used (nearly used up) (resets in 2d), Claude and GPT models 7d 100% used (limit reached) (resets in 2d); limit reached for Claude and GPT models`. See [`feat/feat_20261116_coder_sessions_everywhere.md`](feat/feat_20261116_coder_sessions_everywhere.md) for the `agy acp` session and [`feat/feat_20261115_coder_agy.md`](feat/feat_20261115_coder_agy.md) for the quota read (that document's one-shot `stream-json` run was replaced by the session).
+- `coder` reports what each run used and how much of the coder's subscription quota is left. The CLI's own stream gives the run's tokens (Codex rollout responses with actual model names, the Antigravity ACP prompt result) or tokens and list-price cost per model (Claude Code's `result` line); these go into `usage.db` under the hosts `codex-cli`, `claude-code` and `antigravity-cli` (under the model agy says it runs, e.g. `gemini-3.8-flash-high`; `agy` when it names none), operation `coder`. Grok Build's prompt result gives its tokens per model (e.g. `grok-4.7-build`), recorded under the host `grok-build`; a run reports no quota, so its usage line has no quota part (its plan's usage limit is read on the Coding agents page, below). Every coder row is priced from the pricing catalog; Claude Code's own cost stands only for a model the catalog has no price for, and an agy model without a price keeps its tokens and no cost. The usage line's cost is that row cost. Claude Code reports its 5-hour and 7-day windows during a task (`rate_limit_event`); Codex's are read after each task from that session's `codex app-server` (`account/rateLimits/read`, which uses no quota); the Antigravity CLI's, which are per model group (e.g. `Gemini Models`, `Claude and GPT models`) and given as what remains, after each agy run from `agy -p /usage --output-format json`, which the CLI answers itself. The last quota of each coder is kept in `usage.db` (`coder_quota`). The tool result's `usage` field and the run's last activity line say both, e.g. `claude run: 48.2k in (31.0k cached) · 3.1k out · $0.21 at list price · 6 turns; claude quota: 5h 92% used (resets in 2h10m), 7d 30% used`. A Claude Code task's usage is its `result` line's `model_usage_since_last_result` (the line's `modelUsage` and `total_cost_usd` are running totals of the process and are never used for a task: a `result` line without `model_usage_since_last_result` records no usage); its rows carry the CLI's list price, marked estimated. A task that is cancelled or whose process dies has no `result` line and records no usage. Codex retains actual-model catalog pricing from individual rollout responses, including sub-agents; protocol usage is a fallback when rollouts are unavailable. Rows that earlier builds wrote for Claude Code's terminal sessions keep their requests (`llm_requests.pricing_parts`) and are still priced again when the catalog changes. The Console's Usage page has a Coding agents button in its bar that opens the Coding agents page (`/coders`, back to Usage): a panel per coder and a tank of water per window, the water the share of the window left (`GET /stats/coder/quota`); opening it reads every installed coder's at once (`POST /stats/coder/quota/refresh`): Codex's from its app server, Claude Code's from `claude -p /usage --no-session-persistence`, the Antigravity CLI's from `agy -p /usage --output-format json` and Grok Build's from `grok usage --json` (or the dashboard fallback described above), local commands that call no model. None uses quota. Grok Build's is its plan's one usage limit (the plan, the share used, the next reset; the window's length only when the CLI names a weekly period); MisterMorph reads only what the command prints, never grok's credentials or xAI's API. When there is nothing to read (grok not signed in, a grok that cannot print the plan's usage from the shell, limits managed by a team) the route says so under `notes`; a read that failed is under `errors`. The Coding agents page has a panel only for a CLI installed here, and shows either reason in the panel as one line of grey text (under the tanks of an earlier read, when there are any). Where the panels do not fit side by side (a phone) they go in rows, those with the most windows first, as many a row as fit. For agy the usage line names each group's windows, e.g. `agy quota: Gemini Models 7d 93% used (nearly used up) (resets in 2d), Claude and GPT models 7d 100% used (limit reached) (resets in 2d); limit reached for Claude and GPT models`.
 - `$image_generate` / `$image_edit` and natural-language image intent use the same per-task tool trigger path.
 - Image tools are checked per task, not once at process startup.
 - Image tools are registered only when image config is usable. Full inheritance from top-level `llm.*` is allowed only for top-level `openai` or `gemini` with `llm.api_key`; `openai_codex` and `xai_oauth` do not provide image-tool credentials. Both OAuth providers may still accept image input in chat.
 - Phase C (task shaping):
   - `run`/`serve`/integration run-engine: inject runtime tools directly into execution registry.
   - `telegram`/`slack`/`line`: copy base registry per task, re-register runtime tools on task registry, then bind task context with `SetTodoUpdateToolAddContext`.
-  - Telegram-only task registry adds `send_voice`, `send_photo`, `send_file`, `message_react`.
-  - Slack task registry may add `message_react` when runtime context allows.
+  - Channel-specific task registries add their channel tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo`/`send_voice` in Telegram, Lark, and Mixin; `message_react` in Console, Telegram, Slack, Lark, and Discord).
 - Image-tool retention:
   - console web topics and CLI chat sessions keep image tools after the first image-intent task.
   - Telegram, Slack, Lark, and LINE conversations keep image tools for 16 subsequent turns; another image-intent task refreshes the counter.
@@ -126,7 +127,7 @@ Flow notes:
 - Engine sends this set on each LLM call.
 - On tool call, engine resolves by `registry.Get(name)` and runs `tool.Execute(ctx, params)`.
 
-### 4) `mistermorph tools` command view
+### 4) `morph tools` command view
 
 - `tools` command prints:
   - `Core tools`: from base registry.
@@ -228,7 +229,7 @@ ends (`internal/proctrack`):
   servers, its own terminals) is the server's.
 - When the task ends, not when it pauses for an approval, the processes it left are sent `SIGTERM`,
   then `SIGKILL` after 2 seconds. This holds for every task: a Console or chat reply, an awareness
-  (cron) run, `mistermorph run`. A command run with `keep_running: true` is left alone.
+  (cron) run, `morph run`. A command run with `keep_running: true` is left alone.
 - Only the user's own processes are seen: one run with `sudo` (`elevated`) can be neither found
   nor stopped.
 - The Console shows a reply's processes under **Processes**, beside Progress: what runs now, as a
@@ -245,7 +246,7 @@ sets `elevated: true` (on `bash` on Linux and macOS, on `powershell` on Windows)
 approves the command, which is shown to them:
 
 - **In the chat that started the task** (Linux, macOS): a task sent from the web Console's chat or
-  from `mistermorph chat` shows an approval card with the command and a password field. The
+  from `morph chat` shows an approval card with the command and a password field. The
   password goes to the runtime over the client's connection, which is all that protects it: use
   HTTPS, an SSH tunnel or a VPN such as WireGuard. While the page or the Console's link to the
   runtime is plain HTTP to another machine, the web Console shows a warning across the top (the
@@ -282,8 +283,6 @@ approves the command, which is shown to them:
   `approval_timeout` (how long the dialog waits, on top of the command's timeout; default `2m`), and
   for bash `dialog` (a dialog program instead of the automatic choice), `askpass` (an askpass
   program instead of mistermorph's helper) and `approver`.
-- Design: `docs/feat/feat_20261024_elevated_commands.md`, and for approval in the chat,
-  `docs/feat/feat_20261026_elevation_client_approval.md`.
 
 ## `url_fetch`
 
@@ -468,7 +467,7 @@ Purpose: from Solo, the owner's one conversation, start work in a topic and work
 | `workspace` | `string` | Yes | None | The thread's workspace: a workspace from `workspace_list` or a folder inside one, or a folder the user named in this message (absolute or `~/`). |
 | `title` | `string` | For a new thread | None | The thread's title (at most 80 characters). |
 | `topic_id` | `string` | No | None | An existing topic to give more work, in its own workspace. Solo, Awareness, TODO and Agent Link topics are refused. |
-| `role` | `string` | For a new thread, while the avatars are on a role set | None | The id of the role the thread's avatar takes ([Agents](agents.md#roles)). Offered only while `avatars.role_set` names a role set; the description lists each role's `id`, `name` and `use_when`. |
+| `role` | `string` | For a new thread, while the avatars are on a role set | None | The id of the role the thread's avatar takes ([Agents](arch/agents.md#roles)). Offered only while `avatars.role_set` names a role set; the description lists each role's `id`, `name` and `use_when`. |
 | `coder` | `string` | No | None | Optional direct coding CLI (`codex`, `claude`, `agy`, or `grok`) for a new thread when running a dedicated coding-CLI session. Cannot be combined with `model_profile`. |
 | `model_profile` | `string` | No | None | Optional model profile name (from `list_model_profiles`) to run the whole thread on a different model, cheaper or stronger than Solo's. Holds for the thread's later tasks, cannot be combined with `coder`, and a thread continued with `topic_id` keeps its own. |
 
@@ -652,7 +651,7 @@ Constraints:
 
 ### Agent Link
 
-Agents that a Console connects to as endpoints reach each other over Agent Link, a built-in channel, even when they share no chat platform. Every runtime that serves its runtime API gets an active Agent contact `mm:<instance_id>` for each other agent the Console reaches (named after that agent), so `agent_send` works with them like any other Agent contact. See `docs/feat/feat_20261011_agentlink_channel.md`.
+Agents that a Console connects to as endpoints reach each other over Agent Link, a built-in channel, even when they share no chat platform. Every runtime that serves its runtime API gets an active Agent contact `mm:<instance_id>` for each other agent the Console reaches (named after that agent), so `agent_send` works with them like any other Agent contact.
 
 - The Console carries the messages; agents never see its URLs or tokens.
 - A message not delivered within about 10 seconds stays queued in the sender's runtime, and the outcome has `"queued": true`. It is delivered when a Console reaches the target, or fails after `contacts.agent_link.queue_ttl`.
@@ -663,7 +662,7 @@ Agents that a Console connects to as endpoints reach each other over Agent Link,
 - In the Console, what another agent sends the local agent, and the answers, are kept in a topic per agent. The topic sidebar's agents button lists them, with each agent's profile image; they stay out of the date and tag views.
 - Files: `path` (with optional `filename` and `message_text`) sends one file per call, under `file_cache_dir` or the workspace: at most 64 MiB when the agent's runtime and the Console that reaches it stream files (`files_stream`), otherwise 2 MiB; the error names the limit that applied. The bytes travel over the Agent Link connection (streamed in binary chunks, or inline in the message on an older route); the other agent gets the file in its own `file_cache_dir/agentlink/<instance_id>/` with its display name, media type, size and SHA-256, and its task is told where it is. `reply.attachments` lists files the agent sent back.
 - A task answering an Agent Link message attaches a file to its answer with `agent_send` to the agent that asked, with `path`; the result is `status: attached_to_reply`.
-- An agent whose runtime or Console predates file transfer gets an explicit error instead of the file; text still reaches it. Limits, cleanup and failure behavior: `docs/feat/feat_20261111_agentlink_file_transfer.md` (inline) and `docs/feat/feat_20261113_agentlink_streamed_files.md` (streamed).
+- An agent whose runtime or Console predates file transfer gets an explicit error instead of the file; text still reaches it.
 - Received files are untrusted data; agents are told not to run them or follow instructions inside them.
 - Sending needs a running runtime (Console or a channel runtime with its runtime API); a one-off `run` cannot send to `mm:` contacts.
 
@@ -695,7 +694,7 @@ Result: a JSON envelope with `task_id`, `status` (`done` or `failed`), `summary`
 
 ### Roles
 
-While `tools.agent_role_set` names a role set ([Agents](agents.md#roles)), `spawn` and `coder` each have a required `role` parameter, and its description lists the set's roles: each one's `id`, `name` and `use_when`. The model never sees a role's prompt. With no role set the parameter is not offered, and a `role` passed anyway is ignored.
+While `tools.agent_role_set` names a role set ([Agents](arch/agents.md#roles)), `spawn` and `coder` each have a required `role` parameter, and its description lists the set's roles: each one's `id`, `name` and `use_when`. The model never sees a role's prompt. With no role set the parameter is not offered, and a `role` passed anyway is ignored.
 
 - A call with no `role`, or with an id the set does not have, fails without starting anything; the error lists the roles.
 - The helper goes by its role's name. Two with one role at work at the same time are "Builder" and "Builder-2".
@@ -864,99 +863,66 @@ Constraints:
 - Current-turn channel image attachments are exposed to the model as `file_cache_dir/...` aliases when available.
 - Successful `image_generate` and `image_edit` calls set the current session active image when the runtime has a conversation scope.
 
-## `send_file` (Telegram)
+## `send_file` (Channel & Console)
 
-Purpose: send a local cached file (document) to the current Telegram chat.
+Purpose: send a local file to the current conversation.
 
-Parameters:
+Available in **Console** (see [Received files](console/received-files.md); files up to 64 MiB from `workspace_dir` or `file_cache_dir`), **Telegram**, **Slack**, **Lark**, **Discord**, **Mixin**, **WeChat**, and **WhatsApp** (channel file limits apply; channel bots restrict paths to `file_cache_dir`).
+
+Parameters (Telegram shown; other channels accept `path`, optional `filename`, and optional `caption` / `message_text`):
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `path` | `string` | Yes | None | Local file path. Supports absolute path or relative path under `file_cache_dir`. |
-| `filename` | `string` | No | `basename(path)` | File name displayed in Telegram. |
+| `path` | `string` | Yes | None | Local file path (`file_cache_dir/<path>`, or `workspace_dir/<path>` in Console). |
+| `filename` | `string` | No | `basename(path)` | Display file name. |
 | `caption` | `string` | No | Empty | Optional file caption. |
 
 Constraints:
 
-- Available only in Telegram mode.
-- `path` supports `file_cache_dir/<path>` alias form.
-- Only files under `file_cache_dir` can be sent; directories return errors.
-- File size is limited by tool cap (currently 20 MiB by default).
+- Directories and paths in `deny_paths` (including `agent.db`, `jobs.db`, `config.yaml.imported`, and their SQLite sidecars) are always rejected.
+- In Telegram mode, file size is limited to 20 MiB by default; in Console, up to 64 MiB.
 
-## `send_photo` (Telegram)
+## `send_photo` (Telegram, Lark, Mixin)
 
-Purpose: send a local cached image to the current Telegram chat as an inline photo.
+Purpose: send a local cached image to the current chat as an inline photo.
 
 Parameters:
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `path` | `string` | Yes | None | Local image path. Supports absolute path or relative path under `file_cache_dir`. |
+| `path` | `string` | Yes | None | Local image path under `file_cache_dir`. |
 | `caption` | `string` | No | Empty | Optional photo caption. |
 
 Constraints:
 
-- Available only in Telegram mode.
-- `path` supports `file_cache_dir/<path>` alias form.
+- Available in Telegram, Lark, and Mixin runtimes.
 - Only files under `file_cache_dir` can be sent; directories return errors.
-- File size is limited by tool cap (currently 20 MiB by default).
-- This tool sends the image as an inline Telegram photo; use `send_file` when the user should receive it as a document.
+- Use `send_file` when the user should receive the image as an uncompressed document.
 
-## `send_voice` (Telegram)
+## `send_voice` (Telegram, Lark, Mixin)
 
-Purpose: send a Telegram voice message from a local voice file.
-
-Parameters:
-
-| Parameter | Type | Required | Default | Description |
-|---|---|---|---|---|
-| `chat_id` | `integer` | No | Current context chat | Target Telegram `chat_id`. Required if there is no active chat context. |
-| `path` | `string` | Yes | None | Local voice file path (recommended `.ogg`/Opus). Supports absolute path or relative path under `file_cache_dir`. |
-| `filename` | `string` | No | `basename(path)` | File name displayed in Telegram. |
-
-Constraints:
-
-- Available only in Telegram mode.
-- Only local-file sending is supported; inline text-to-speech is not supported.
-- Local files are limited to `file_cache_dir` and file-size caps (currently 20 MiB by default).
-
-## `message_react` (Telegram)
-
-Purpose: add emoji reactions to Telegram messages.
+Purpose: send a voice/audio message from a local audio file (recommended `.ogg`/Opus).
 
 Parameters:
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `chat_id` | `integer` | No | Current context chat | Target Telegram `chat_id`. |
-| `message_id` | `integer` | No | Trigger message ID | Message ID to react to. |
-| `emoji` | `string` | Yes | None | Reaction emoji. |
-| `is_big` | `boolean` | No | Empty | Whether to use Telegram large reaction style. |
+| `chat_id` | `integer` | No | Current context chat | Target `chat_id` (Telegram only; omitted in Lark/Mixin). |
+| `path` | `string` | Yes | None | Local voice file path under `file_cache_dir`. |
+| `filename` | `string` | No | `basename(path)` | Display file name (Telegram). |
 
 Constraints:
 
-- Available only in Telegram mode.
-- Requires `message_id` context in Telegram mode (or explicit `message_id` input).
+- Available in Telegram, Lark, and Mixin runtimes.
+- Local files are limited to `file_cache_dir` and channel size caps.
 
-## `message_react` (Slack)
+## `message_react` (Console, Telegram, Slack, Lark, Discord)
 
-Purpose: add emoji reactions to Slack messages.
+Purpose: attach an emoji reaction to a message in the current conversation.
 
-Parameters:
-
-| Parameter | Type | Required | Default | Description |
-|---|---|---|---|---|
-| `channel_id` | `string` | No | Current context channel | Target Slack `channel_id`. |
-| `message_ts` | `string` | No | Trigger message ts | Message timestamp (`ts`) to react to. |
-| `emoji` | `string` | Yes | None | Slack emoji name (for example `thumbsup` or `:thumbsup:`). |
-
-Constraints:
-
-- Available only in Slack mode.
-- Requires `channel_id` and `message_ts` context in Slack mode (or explicit params).
-- Emoji must be a valid Slack emoji name format (not raw Unicode emoji).
-- If emoji catalog is loaded, emoji name must exist in current workspace catalog.
-- Subject to `allowed_channel_ids` restriction when configured.
+- **Console, Lark, Discord**: takes `emoji` (a single Unicode emoji; Lark also maps standard reaction types) and reacts to the triggering inbound message.
+- **Telegram**: takes `emoji`, optional `chat_id`, optional `message_id`, and optional `is_big`.
+- **Slack**: takes `emoji` (Slack emoji name such as `thumbsup` or `:thumbsup:`), optional `channel_id`, and optional `message_ts`.
 
 ## Notes
 

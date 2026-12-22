@@ -1,29 +1,29 @@
 ---
 title: LLM Routing Policies
-description: Choose profiles, traffic splitting, and error fallback for different llm purposes.
+description: Configure independent named profiles, abilities, traffic splitting, retries, and error fallback across LLM purposes.
 ---
 
 # LLM Routing Policies
 
-Mister Morph provides flexible routing policies to solve the following problems:
+Mister Morph separates **named LLM profiles** (`llm.profiles`) from **semantic routes** (`llm.routes`) so you can:
 
-1. Different purposes may need different LLM configs.
-2. LLM requests may need traffic splitting.
-3. When one LLM config fails, it should be possible to fall back to a backup LLM config.
+1. Assign different models/providers to main chat, fast decisions, background jobs, deep thinking, incognito chats, images, transcription, and speech.
+2. Split traffic across weighted candidate profiles per run.
+3. Retry transient failures and fall back cleanly to backup profiles.
 
 ## LLM Profiles
 
-Each profile is an LLM config. Top-level `llm.*` is itself the default profile, and `llm.profiles.<name>` is used to declare named profiles.
+Top-level `llm.*` defines the reserved `default` profile. Additional profiles are declared under `llm.profiles.<name>`.
+
+::: warning Important: Profiles Do Not Inherit
+Each named profile under `llm.profiles.<name>` is **completely independent**. Blank fields do **not** inherit `inference_provider`, `provider`, `endpoint`, `api_key`, `model`, or `cache_ttl` from top-level `llm.*`. Always specify the provider, model, and credentials on every named profile.
+:::
 
 Notes:
-
-- Named profiles inherit from top-level `llm.*` and only override the fields they change.
-- `default` is a reserved name that means "continue using top-level `llm.*`".
-- Use `inference_provider` for the user-facing provider choice. `provider` is the derived protocol provider and is mainly for older configs or advanced overrides.
-
-In the example below, the top-level model is OpenAI GPT-5.4. Two additional profiles are defined: GPT-4o mini and Claude Opus 4.6.
-
-From the names, you can already see the intent: GPT-4o mini is for cheaper work, while Claude Opus 4.6 is for deeper reasoning.
+- `default` is reserved and always refers to top-level `llm.*`.
+- Prefer `inference_provider` (such as `openai`, `anthropic`, `gemini`, `xai`, `deepseek`, `openrouter`, `groq`, `openai_codex`, `xai_oauth`, `bedrock`, `cloudflare`, `typesafe`) for user-facing provider configuration.
+- Optional `description` helps the agent choose a `model_profile` when `list_model_profiles` is exposed alongside `spawn` or `work_thread`.
+- Optional `abilities` declares what a profile can do: `text` (default when omitted), `decision`, `image`, `transcription`, `speech`. Profiles with `abilities: [decision]` (without `text`) or `inference_provider: typesafe` are decision-only and excluded from main chat and subtasks.
 
 ```yaml
 llm:
@@ -32,60 +32,64 @@ llm:
   api_key: "${OPENAI_API_KEY}"
 
   profiles:
-    cheap:
-      model: "gpt-4o-mini"
+    fast:
+      inference_provider: "openai"
+      model: "gpt-5-mini"
+      api_key: "${OPENAI_API_KEY}"
+      abilities: ["text", "decision"]
+      description: "Fast, low-cost profile for triage and short subtasks"
+
     reasoning:
       inference_provider: "anthropic"
       model: "claude-opus-4-6"
       api_key: "${CLAUDE_API_KEY}"
-```
+      abilities: ["text"]
+      description: "Deep reasoning profile for planning and complex reviews"
 
-In other words, profiles define which reusable LLM configs exist, so that the routing, traffic splitting, and fallback features can use them later.
-
-## Routing
-
-`llm.routes.*` defines how different llm purposes should use different model configs.
-
-Besides `main_loop`, which is responsible for running the agent itself, the other purposes are separate llm calls. You can think of them as simple sub-agents.
-
-### Currently supported purposes
-
-- `main_loop`: main agent loop.
-- `addressing`: only used for addressing detection in group chats or channels.
-- `awareness`: only used for scheduled awareness tasks.
-- `heartbeat`: legacy alias for `awareness`.
-- `think`: only used by the `/think <task>` command prefix. It also temporarily applies `reasoning_effort=xhigh`.
-- `plan_create`: only used for planning requests inside the `plan_create` tool.
-- `transcription`: speech-to-text for voice input: inbound voice messages (Telegram, WhatsApp, Mixin) and the Console mic button. It takes one profile, with no split or fallbacks. Unset, transcription is off: voice messages reach the agent as audio files and the Console hides its mic. The profile must use OpenAI, an OpenAI-compatible API (such as Groq), or Cloudflare Workers AI; give it `abilities: ["transcription"]` so it is not offered for subtasks.
-  While you record in the Console, browsers with speech recognition (Chrome, Edge, Safari) show the words live above the input. That preview comes from the browser's own speech service (Chrome sends the audio to Google) and can be turned off with the eye button; the text put in the draft always comes from this profile.
-
-```yaml
-llm:
-  profiles:
     ears:
-      abilities: ["transcription"]
-      inference_provider: openai
-      model: gpt-4o-mini-transcribe
+      inference_provider: "openai"
+      model: "gpt-4o-mini-transcribe"
       api_key: "${OPENAI_API_KEY}"
-  routes:
-    transcription: ears
+      abilities: ["transcription"]
+
+    voice:
+      inference_provider: "openai"
+      model: "gpt-4o-mini-tts"
+      api_key: "${OPENAI_API_KEY}"
+      abilities: ["speech"]
 ```
 
-In the example below, plan creation and `/think` use the `reasoning` profile, which means `claude-opus-4-6`; group-chat addressing uses the cheaper `gpt-4o-mini` through `cheap`:
+## Supported Route Purposes (`llm.routes.*`)
+
+- `main_loop`: primary multi-step agent loop.
+- `decision` (legacy alias: `addressing`): structured `llm.Evaluate` choices — group-chat addressing, lightweight emoji pre-checks, and folding scheduled job runs that found nothing to do (`todo.run_outcome`).
+- `awareness` (legacy alias: `heartbeat`): scheduled jobs (TODOs) and Heartbeat workflows.
+- `think`: used by `/think <task>` (also temporarily applies `reasoning_effort: "xhigh"`).
+- `plan_create`: step generation inside the `plan_create` tool.
+- `privacy`: default model for Console incognito topics.
+- `image`: single profile used by `image_generate` and `image_edit` (no weighted candidates or fallbacks).
+- `transcription`: single speech-to-text profile for inbound voice messages (Telegram, WhatsApp, Mixin) and Console microphone / voice conversation mode (OpenAI, OpenAI-compatible such as Groq, or Cloudflare Workers AI).
+- `speech`: single text-to-speech profile for Console full-duplex voice conversation mode and plugin canvas voice bridges (`llm.speech.voice` / `llm.speech.instructions`).
+
+Example routing table:
 
 ```yaml
 llm:
   routes:
-    plan_create: reasoning
-    think: reasoning
-    addressing: cheap
+    main_loop:
+      profile: "default"
+      fallback_profiles: ["reasoning"]
+    decision: "fast"
+    awareness: "fast"
+    think: "reasoning"
+    plan_create: "reasoning"
+    transcription: "ears"
+    speech: "voice"
 ```
 
-### Traffic splitting for a route
+## Weighted Traffic Splitting
 
-Mister Morph supports traffic splitting for LLM requests. Use the `candidates` field to define the split table.
-
-The example below shows how to split traffic between `default_apple` and `default_banana` (you need to define them first under `llm.profiles`):
+Routes that support candidates (`main_loop`, `decision`, `awareness`, `think`, `plan_create`, `privacy`) can split runs across multiple profiles by weight:
 
 ```yaml
 llm:
@@ -93,57 +97,33 @@ llm:
     main_loop:
       candidates:
         - profile: "default"
+          weight: 2
+        - profile: "reasoning"
           weight: 1
-        - profile: "default_apple"
-          weight: 1
-        - profile: "default_banana"
-          weight: 1
+      fallback_profiles: ["fast"]
 ```
 
-Rules:
+- One candidate is selected deterministically per `run_id` and reused for all steps of that run.
+- If the selected candidate fails with a fallback-eligible error, remaining candidates in the route are tried before `fallback_profiles`.
 
-- `candidates.weight` controls the selection weight.
-- Within one run loop, only one profile is used. Profiles are not interleaved. Selection is based on `run_id`.
-- If the current llm hits a fallback-eligible error, the runtime first tries the remaining candidates under the same route.
+## Retries and Fallback Behavior
 
-### Route fallback
+- **Same-profile retries**: transient and unclassified request errors (request timeouts, network/EOF failures, HTTP `5xx`, HTTP `400`, invalid provider payloads) retry the **same profile up to 5 times** after the initial attempt (3 attempts with at least 300s timeout for context compaction), using jittered exponential backoff (`0.5–1s`, `1–2s`, `2–4s`, `4–8s`, `8–16s`). Each retry logs `llm_request_retry`.
+- **Immediate fallback errors**: authentication, permission, not-found, unsupported-format, validation, and rate-limit responses (HTTP `401`, `403`, `404`, `415`, `422`, `429`) skip same-profile retries and move straight to the next candidate or `fallback_profiles` entry.
+- **Cancellation & deadlines**: explicit user stop (`/stop` / `Escape`) or task `timeout` expiry halts retries immediately.
 
-Besides traffic splitting, Mister Morph supports error fallback for LLM requests. For example:
-
-```yaml
-llm:
-  routes:
-    plan_create:
-      profile: "reasoning"
-      fallback_profiles: [ "default" ]
-```
-
-If the current llm hits a fallback-eligible error, and no other candidate is available, the runtime tries the configs in `fallback_profiles` one by one.
-
-For request timeouts, the runtime first retries the same profile up to five times
-after the initial attempt. This includes network timeouts and HTTP 408/504 errors.
-Retries wait 0.5–1, 1–2, 2–4, 4–8, and 8–16 seconds, with random jitter to avoid
-synchronized retry bursts. Only after these attempts fail does the runtime move
-to another candidate or fallback profile. Each backup profile has the same retry
-limit. Other errors retain the fallback behavior described above.
-
-Timeout retries also apply when no fallback is configured. Each attempt gets a
-fresh `llm.request_timeout`, but all attempts and waits share the task's deadline.
-Cancellation or task expiry stops retries and fallback immediately. For example,
-six requests at the default 90-second timeout can use nine minutes plus backoff;
-a shorter task deadline stops them earlier. Retries repeat only the LLM request,
-not tools already executed in earlier steps. Logs record each scheduled retry as
-`llm_request_timeout_retry`, including its profile, retry number, and delay.
-
-## How to write this in integration
-
-The configuration style is similar. You just replace YAML with `cfg.Set(...)`:
+## Configuring Routes in Go (`integration`)
 
 ```go
 cfg := integration.DefaultConfig()
+cfg.Set("llm.profiles.fast", map[string]any{
+	"inference_provider": "openai",
+	"model":              "gpt-5-mini",
+	"api_key":            os.Getenv("OPENAI_API_KEY"),
+})
 cfg.Set("llm.routes.plan_create", "reasoning")
-cfg.Set("llm.routes.addressing", map[string]any{
-  "profile": "cheap",
-  "fallback_profiles": []string{"default"},
+cfg.Set("llm.routes.decision", map[string]any{
+	"profile":           "fast",
+	"fallback_profiles": []string{"default"},
 })
 ```

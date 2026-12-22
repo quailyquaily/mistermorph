@@ -1,86 +1,93 @@
 # Modes
 
-This page collects the runtime entrypoints that are not covered in the top-level README.
+This page collects the runtime entrypoints beyond one-shot `morph run` and the desktop App.
 
-The README focuses on:
+## Terminal Chat
 
-- `morph run`
-- the desktop App wrapper
-
-For the other runtime modes, use the docs below.
-
-## Terminal chat
-
-- Command: `morph chat` (also the default for `morph`)
-- Purpose: run the agent locally and share topics and history with Web Console through the same state directory; Console is started separately. Includes a subagent thread inspector
+- Command: `morph` or `morph chat`
+- Purpose: run the agent interactively in the terminal while sharing topics and history with Web Console through the same state directory (or connecting remotely via `--runtime-url`). Includes a sub-agent thread inspector (`/agents`, `/steer`).
 - Docs: [chat.md](./chat.md)
 
 ## Console
 
-- Command: `morph console` (`morph console serve` remains supported)
-- Purpose: local web UI backend plus in-process local runtime
+- Command: `morph console` (`morph console serve` remains supported; `morph console stop` stops a local server)
+- Purpose: local Web UI backend, `/runtime` HTTP/WebSocket control surface, job scheduler, and managed channel supervisor (`console.managed_runtimes`).
 - Docs: [console.md](./console.md)
+
+## Remote Relay
+
+- Command: `morph relay serve`
+- Purpose: lightweight relay server that bridges Remote Control clients to outbound Console runtime tunnels (`server.relay`).
+- Docs: [configuration.md](./configuration.md)
 
 ## Telegram
 
 - Command: `morph telegram`
-- Purpose: long-polling Telegram bot runtime
-- Docs: [telegram.md](./telegram.md)
+- Purpose: long-polling Telegram bot runtime (private chats, groups, supergroup topics).
+- Docs: [channels/telegram.md](./channels/telegram.md)
 
 ## Slack
 
 - Command: `morph slack`
-- Purpose: Slack Socket Mode runtime
-- Docs: [slack.md](./slack.md)
+- Purpose: Slack Socket Mode bot runtime (DMs, channels, threads).
+- Docs: [channels/slack.md](./channels/slack.md)
 
 ## LINE
 
 - Command: `morph line`
-- Purpose: LINE webhook runtime
-- Docs: [line.md](./line.md)
+- Purpose: LINE Messaging API webhook runtime.
+- Docs: [channels/line.md](./channels/line.md)
 
 ## Lark
 
 - Command: `morph lark`
-- Purpose: Lark webhook runtime
-- Docs: [lark.md](./lark.md)
+- Purpose: Lark / Feishu WebSocket long-connection bot runtime.
+- Docs: [channels/lark.md](./channels/lark.md)
 
 ## Mixin Messenger
 
 - Command: `morph mixin`
-- Purpose: Mixin Blaze WebSocket bot runtime
-- Docs: [mixin.md](./mixin.md)
+- Purpose: Mixin Blaze WebSocket bot runtime.
+- Docs: [channels/mixin.md](./channels/mixin.md)
 
 ## Discord
 
 - Command: `morph discord`
-- Purpose: Discord Gateway bot runtime (DMs, server channels, threads)
-- Docs: [discord.md](./discord.md)
+- Purpose: Discord Gateway WebSocket bot runtime (DMs, server channels, threads).
+- Docs: [channels/discord.md](./channels/discord.md)
 
 ## WeChat
 
-- Command: `morph wechat` (`morph wechat login` to connect by QR code)
-- Purpose: WeChat bot runtime over Tencent's iLink protocol (private chats)
-- Docs: [wechat.md](./wechat.md)
+- Command: `morph wechat` (`morph wechat login` to pair via QR code)
+- Purpose: WeChat iLink long-polling bot runtime (private chats).
+- Docs: [channels/wechat.md](./channels/wechat.md)
+
+## WeCom
+
+- Runtime: managed inside Console (`console.managed_runtimes: ["wecom"]` or paired from Console Channels UI)
+- Purpose: Enterprise WeChat (WeCom) Intelligent Robot outbound TLS WebSocket assistant (1:1 owner chat).
+- Docs: [channels/wecom.md](./channels/wecom.md)
 
 ## WhatsApp
 
 - Command: `morph whatsapp`
-- Purpose: WhatsApp Agent Platform runtime (a private chat with the agent's creator)
-- Docs: [whatsapp.md](./whatsapp.md)
+- Purpose: WhatsApp Agent Platform v1 long-polling runtime (private chat with the agent's creator).
+- Docs: [channels/whatsapp.md](./channels/whatsapp.md)
 
 ## Bluesky
 
 - Command: `morph bluesky`
-- Purpose: a Bluesky account: direct messages, and replies to public mentions
-- Docs: [bluesky.md](./bluesky.md)
+- Purpose: Bluesky account runtime polling direct messages and public mentions/replies.
+- Docs: [channels/bluesky.md](./channels/bluesky.md)
 
 ## X
 
-- Command: `morph x` (`morph x login` to authorize the account)
-- Purpose: an X account: direct messages, and replies to public mentions once X approves AI replies
-- Docs: [x.md](./x.md)
+- Command: `morph x` (`morph x login` to authorize via OAuth 2.0)
+- Purpose: X (Twitter) API v2 account runtime polling direct messages and public mentions.
+- Docs: [channels/x.md](./channels/x.md)
 
-## Note
+## JavaScript Channel Plugins
 
-Legacy standalone daemon mode (`morph serve`) has been removed.
+- Command: `morph plugins channel <plugin-name|channel-id|folder>` (or `plugin:<id>` in `console.managed_runtimes`)
+- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (such as `plugins/channel-discord` or `plugins/channel-x`).
+- Docs: [plugins.md](./plugins.md)

@@ -1,7 +1,7 @@
 // Package whatsappapi is the small client for the WhatsApp Agent Platform v1 that the WhatsApp
 // channel needs: long-polled updates and text messages to the agent's creator. It follows the
 // developer manual, Version 1 (2026-08-25); see
-// docs/feat/feat_20261001_wechat_whatsapp_channels_research.md.
+// docs/channels/whatsapp.md.
 package whatsappapi
 
 import (

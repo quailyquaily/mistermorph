@@ -1,5 +1,5 @@
 // Package discord runs Morph as a Discord bot: it listens on the Gateway, answers DMs and, in
-// servers, the messages its group trigger accepts. See docs/feat/feat_20260930_discord_channel.md.
+// servers, the messages its group trigger accepts. See docs/channels/discord.md.
 package discord
 
 import (

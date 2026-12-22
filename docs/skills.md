@@ -4,7 +4,7 @@ title: Skills
 
 # Skills
 
-`mistermorph` supports “skills”: small, self-contained folders that contain a `SKILL.md` file (required) plus optional scripts/resources. Skills are discovered from a set of root directories and can be loaded automatically or referenced explicitly for one run.
+Mister Morph supports “skills”: small, self-contained folders that contain a `SKILL.md` file (required) plus optional scripts/resources. Skills are discovered from a set of root directories and can be loaded automatically or referenced explicitly for one run.
 
 Important: a skill is **not automatically a tool**. Skills add prompt context; tools are registered separately (e.g. `url_fetch`, `web_search`). If a skill includes scripts that you want the agent to execute, you must enable the `bash` tool (or implement a dedicated tool).
 
@@ -20,7 +20,7 @@ You can add custom roots via `--skills-dir` when listing or running.
 
 ## Listing skills
 
-- List: `mistermorph skills list`
+- List: `morph skills list`
 
 ## How skills are chosen
 
@@ -37,9 +37,9 @@ You can request skills via config:
 
 ## Installing / updating built-in skills
 
-`mistermorph` ships some built-in skills under `assets/skills/`. To install (or update) them into your user skills directory:
+Mister Morph ships some built-in skills under `assets/skills/`. To install (or update) them into your user skills directory:
 
-- `mistermorph skills install`
+- `morph skills install`
 
 By default this writes to `~/.morph/skills`.
 
@@ -55,7 +55,9 @@ After installation, the built-in skills are picked up automatically via the defa
 
 If you have a URL that points directly to a `SKILL.md` file, you can install/update it into `~/.morph/skills`:
 
-- `mistermorph skills install "https://example.com/skill.md"`
+- `morph skills install "https://example.com/skill.md"`
+
+In Console (**Settings › Skills**), users can also browse the configured Skill Store (`skills.store.index_url`) or start an install task that previews and installs a skill via `skill_install_preview` and `skill_install` (with mandatory approval).
 
 Notes:
 

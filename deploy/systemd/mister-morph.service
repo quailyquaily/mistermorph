@@ -9,11 +9,11 @@ StartLimitBurst=10
 Type=simple
 
 # Example deployment layout:
-# - Binary:  /opt/morph/mistermorph
+# - Binary:  /opt/morph/morph
 # - Config:  /opt/morph/config.yaml
 # - Skills:  /opt/morph/skills (set skills.dirs accordingly in config)
-# Or ExecStart=/opt/morph/mistermorph --config /opt/morph/config.yaml --log-level info telegram
-ExecStart=/opt/morph/mistermorph --config /opt/morph/config.yaml --log-level info serve --server-listen 127.0.0.1:8787
+# Or ExecStart=/opt/morph/morph --config /opt/morph/config.yaml --log-level info console --console-listen 127.0.0.1:9080
+ExecStart=/opt/morph/morph --config /opt/morph/config.yaml --log-level info telegram
 
 # Secrets/config via environment (recommended).
 # Suggested split:

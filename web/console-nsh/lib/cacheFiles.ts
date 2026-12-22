@@ -1,5 +1,5 @@
 // The cache's store on disk for the phone apps: one file per entry in the app's own data
-// directory, and an index of them (docs/feat/feat_20261120_console_local_cache.md). It answers
+// directory, and an index of them. It answers
 // lib/core/resource-cache.js's store: `get`, `set`, `remove`, `clear`, `eager`.
 //
 // Not nsh's `Storage`: the app reads every saved value into memory when it starts

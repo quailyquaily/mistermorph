@@ -20,14 +20,17 @@ skills:
   enabled: true
   dir_name: "skills"
   load: []
+  store:
+    index_url: "https://mistermorph.com/data/skills.json"
 ```
 
 Where:
 
-- `enabled`: whether skills are loaded
-- `load`: the skill ids/names to load. For example, `["apple", "banana"]` means only those two skills are loaded. If empty, all discovered skills are loaded.
+- `enabled`: whether skills are loaded automatically or from `load`. Even when `enabled: false`, an explicit `$skill-name` in task text still loads that skill for that single run.
+- `load`: the skill ids/names to load. For example, `["apple", "banana"]` loads only those two skills; `[]` loads all discovered skills.
+- `store.index_url`: catalog URL read by Console (**Settings › Skills**) when browsing installable skills (`""` turns the store catalog off).
 
-Task text can also trigger loading via `$skill-name` or `$skill-id`.
+Task text can always trigger loading via `$skill-name` or `$skill-id`.
 
 ## Skill Injection
 
@@ -45,13 +48,13 @@ The actual `SKILL.md` content must be loaded by the model via `read_file`.
 ```bash
 # Show which skills can currently be discovered. Useful for confirming installs
 # and checking whether your skill directories are being picked up.
-mistermorph skills list
+morph skills list
 # Install or update built-in skills into the local skills directory. The default
 # destination is ~/.morph/skills.
-mistermorph skills install
+morph skills install
 # Install a single skill from a remote SKILL.md. Useful for bringing in an
 # external skill.
-mistermorph skills install "https://example.com/SKILL.md"
+morph skills install "https://example.com/SKILL.md"
 ```
 
 Common companion flags:

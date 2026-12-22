@@ -13,7 +13,7 @@
 //   told to the app (PasteNotices: `morph.paste.refused`) instead of a log line alone.
 // nsh 0.10 itself keeps a URI out of the text before Android 12, which this file did for 0.8.0.
 // scripts/android-host.sh builds it into the APK in place of the runtime's own InputBox classes,
-// for nsh 0.10.1 only; see docs/feat/feat_20261128_composer_image_paste.md. Drop it once nsh ships
+// for nsh 0.10.1 only; see docs/arch/trace-upstream.md. Drop it once nsh ships
 // the rest.
 package com.longbridge.nsh;
 

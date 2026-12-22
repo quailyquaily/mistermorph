@@ -1,195 +1,111 @@
 ---
 title: Subagents
-description: "Typical scenarios first, then a high-level overview, then the current implementation details and test prompts."
+description: Delegate isolated work with spawn, external coding CLIs (coder), roles, and subtask shell runs.
 ---
 
 # Subagents
 
-## Common Scenarios
+## Choosing the Right Isolation Boundary
 
-Use a subagent boundary mainly in these cases:
+Mister Morph provides three synchronous subtask mechanisms that keep noisy intermediate steps out of the parent conversation context:
 
-- A shell command is slow or noisy, and you want its output isolated from the parent loop.
-- The work is still multi-step, but you want the inner execution to operate with a narrower tool set.
-- You want one compact final result instead of leaking raw intermediate output back to the parent.
-- The child work should run in the local Codex, Claude Code or Antigravity (`agy`) CLI.
-
-Choose the entry like this:
-
-- Use `bash.run_in_subtask=true` for one concrete shell command.
-- Use `spawn` when the inner execution still needs agent-style tool use such as `read_file`, `url_fetch`, or `bash`.
-- Use `coder` when the inner execution should be delegated to local Codex, Claude Code or the Antigravity CLI.
-- Do not add an isolated layer for trivial one-step work the parent can finish directly.
-
-## Overview
-
-Mistermorph currently exposes three isolated-task entries:
-
-| Entry | Starts another LLM loop | Best for | Returns |
+| Entry | Engine | Best for | Returns |
 |---|---|---|---|
-| `spawn` | Yes | an inner agent that still needs tools and reasoning | `SubtaskResult` JSON envelope |
-| `coder` | No local inner Mister Morph loop; starts Codex, Claude Code or Antigravity CLI | coding subtasks handled by local coding-agent CLIs | `SubtaskResult` JSON envelope |
-| `bash.run_in_subtask=true` | No | one shell command with isolated execution/output | `SubtaskResult` JSON envelope |
+| `spawn` | Child `agent.Engine` loop | Multi-step research, file inspection, or tool workflows with a restricted tool whitelist | `SubtaskResult` JSON envelope |
+| `coder` | External coding CLI (`codex`, `claude`, `agy`, `grok`) | Repository coding, refactoring, and test-fix loops delegated to a local coding CLI | `SubtaskResult` JSON envelope |
+| `bash` (`run_in_subtask: true`) | Single isolated shell process | One noisy or slow shell command that needs no follow-up LLM reasoning | `SubtaskResult` JSON envelope |
 
-Shared behavior:
+> For background tasks that run asynchronously in their own topic while you keep chatting, use **Solo's `work_thread`** tool in Console instead.
 
-- All three are synchronous. The parent waits until the inner run finishes.
-- All three share the same depth limit.
-- All three return the same top-level envelope shape.
-- These paths do not send the raw inner transcript back into the parent loop by default.
+## Concurrency and Nesting
 
-This feature is about isolation and result collection. It is not a background job system yet.
+- **Parallel fan-out**: when a top-level task (depth `0`) emits multiple `spawn` and/or `coder` calls in a single turn, they run concurrently up to `tools.agent_max_concurrency` (default `4`, shared across both tools; `1` runs sequentially). Calls targeting the same `(coder, cwd)` session serialize in call order so they share state safely.
+- **Nesting depth (`2`)**: `SubtaskMaxDepth` is `2`. If the parent includes `"spawn"` in a depth-1 `spawn` call's `tools` whitelist, that sub-agent can itself call `spawn` (sequentially) up to depth `2`. `coder` is never re-exposed inside child sub-agents.
+- **Live child steering**: in Web Console or terminal chat (`/agents`, `/steer <child-id> <message>`), users can send messages directly to a running `spawn` sub-agent without stopping the parent task.
+- **Approvals**: `spawn` sub-agents cannot pause for Guard approvals — if a sub-agent hits a guarded tool call, it fails immediately and instructs the parent agent to invoke that tool directly.
 
-## Current Implementation
+## `spawn`
 
-### `spawn`
-
-`spawn` is an engine-scoped tool. It appears only after an agent engine is assembled for a run.
+`spawn` starts an isolated child `agent.Engine` run.
 
 Parameters:
+- `task` (`string`, required): self-contained instructions (the child does not see parent conversation history).
+- `tools` (`string[]`, required): non-empty whitelist of tool names taken from the parent registry (include `"spawn"` to permit depth-2 nesting).
+- `model_profile` (`string`, optional): named text-capable profile from `llm.profiles` (discoverable via `list_model_profiles`), or `"default"` for top-level `llm.*`. *(Note: passing `model` is rejected with an error; always use `model_profile`.)*
+- `role` (`string`, required while `tools.agent_role_set` is set): role ID from the active role set (such as `"engineering"`, `"research"`, `"writing"`, a custom set in `agent.db`, or `"plugin:<name>"`).
+- `output_schema` (`string`, optional): contract label requiring the sub-agent's final output to be valid JSON.
+- `observe_profile` (`string`, optional): `default`, `long_shell`, or `web_extract`.
 
-- `task`: required prompt for the inner agent.
-- `tools`: required non-empty tool-name array.
-- `model`: optional model override for the inner agent.
-- `output_schema`: optional structured-output label.
-- `observe_profile`: optional observer hint. Supported values are `default`, `long_shell`, and `web_extract`.
+## `coder`
 
-Current behavior:
-
-- The inner registry is built from the tool names passed in `tools`.
-- Unknown or unavailable tool names are ignored.
-- If no usable tool remains, the call fails.
-- `spawn` is never re-exposed inside the inner agent, even if listed in `tools`.
-
-### `coder`
-
-`coder` is also an engine-scoped tool.
+`coder` delegates a task to a local coding CLI over a non-interactive stdio/ACP session:
 
 Parameters:
+- `coder` (`string`, required unless inferred from a `coder:<backend>` role): `codex`, `claude`, `agy`, or `grok`.
+- `task` (`string`, required): coding instructions for the CLI.
+- `cwd` (`string`, optional): working directory override.
+- `role` (`string`, required while `tools.agent_role_set` is set): role ID whose prompt is prepended to the task text (roles that restrict `tools` are excluded from `coder`).
 
-- `coder`: required backend, `codex`, `claude` or `agy` (the Antigravity CLI)
-- `task`: required prompt for the coding CLI
-- `cwd`: optional working-directory override
+Supported coding CLIs:
+- **Codex (`codex`)**: `codex app-server` (JSON-RPC over stdio).
+- **Claude Code (`claude`)**: `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool stdio --session-id <uuid>` (resumed across Console turns via `--resume <uuid>`).
+- **Antigravity (`agy`)**: `agy acp` (ACP over stdio; sign in once in a terminal first).
+- **Grok Build (`grok`)**: `grok --no-auto-update agent --no-leader stdio` (ACP over stdio; sign in with `grok login` or inject `XAI_API_KEY`).
 
-Current behavior:
+Session and environment rules:
+- **Session lifetime**: in a Console conversation, each `(coder, cwd)` session stays warm across tasks so subsequent turns build on prior context; outside Console, sessions last for one task.
+- **Permissions**: in Console, coder permission requests and `AskUserQuestion` / plan cards appear interactively unless `tools.coder.bypass_approvals.<backend>` (`codex`, `claude`, `agy`, `grok`) is `true`. Outside Console, approvals are bypassed and interactive CLI questions fail the call.
+- **Clean environment**: coders launch in the `bash` tool's allowlisted environment (`powershell` on Windows) plus `tools.bash.injected_env_vars` — service secrets never leak automatically. Proxy variables, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, or API-billing keys must be listed in `injected_env_vars` when needed.
+- **PATH resolution**: `tools.coder.path_extra`, then `tools.bash.path_extra`, then process `PATH`, then (when `tools.coder.path_extra` is empty) standard install directories (`~/.local/bin`, Homebrew, `nvm` Node bins, and Windows `%LOCALAPPDATA%` CLI paths).
 
-- each CLI runs as a session over stdio, the same way in every runtime: `codex` on `codex app-server`, `claude` on `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --session-id <uuid>`, `agy` on `agy acp`
-- a session is one CLI process that takes one task after another: it lasts for a Console conversation, or for one run anywhere else
-- only a Console conversation's sessions ask the user to approve actions and show the CLI's own questions; every other run has approvals bypassed (Claude Code: `--dangerously-skip-permissions`), and a question the CLI asks there fails the task with the question as its error
-- what the CLI reports while it works is emitted as tool-output events; no terminal is involved and no CLI screen is read
-- the final result is normalized into the same `SubtaskResult` envelope used by `spawn`
-- `coder` is never re-exposed inside isolated child runs
+## `bash` with `run_in_subtask: true`
 
-### `bash.run_in_subtask=true`
+Runs a single shell command inside the subtask boundary without starting a second LLM loop (`output_schema: "subtask.bash.result.v1"`, `observe_profile: "long_shell"`). Works even when `tools.spawn.enabled: false`.
 
-This is the lighter isolated-execution path.
+## `SubtaskResult` Envelope
 
-- It uses the direct isolated path behind `bash`.
-- It does not start a second LLM loop.
-- Its `output_schema` is fixed to `subtask.bash.result.v1`.
-- Its observer profile is fixed to `long_shell`.
-
-Use it when the inner work is already one concrete shell step and does not need more tool decisions.
-
-### Depth Limit
-
-The current depth limit is `1`.
-
-- A root run can enter one isolated extra layer.
-- A run that is already inside that layer cannot enter another one.
-
-### `output_schema`
-
-`output_schema` is only a contract label. It is not a built-in JSON Schema registry.
-
-If you set it for `spawn`:
-
-- the inner agent is told to produce JSON final output;
-- the runtime requires the final output to be JSON or JSON-parsable text;
-- the same identifier is echoed back in the result envelope.
-
-Mistermorph does not validate the returned object against a real schema definition.
-
-### Result Envelope
-
-All three entries return JSON in this shape:
+All three entries return a normalized JSON envelope:
 
 ```json
 {
-  "task_id": "sub_123",
+  "task_id": "sub_01j...",
   "status": "done",
   "summary": "subtask completed",
   "output_kind": "text",
   "output_schema": "",
-  "output": "child result",
-  "error": ""
+  "output": "concise findings...",
+  "error": "",
+  "usage": "claude run: 48.2k in (31.0k cached) · 3.1k out · $0.21 at list price",
+  "worker": {
+    "id": "wrk_1",
+    "kind": "coder",
+    "name": "Builder"
+  }
 }
 ```
 
-Meaning of the fields:
+Optional fields include `worker` (display identity/role metadata), `usage` (coder token/cost and remaining quota summary), `user_messages` (messages steered to the child by the user), and `note`.
 
-- `status`: currently `done` or `failed`.
-- `summary`: short status text for the isolated run.
-- `output_kind`: `text` or `json`.
-- `output_schema`: empty for plain text output, or the identifier you passed in.
-- `output`: the result payload.
-- `error`: set only when the run fails.
+## Configuration and Go Embedding
 
-For `bash.run_in_subtask=true`, `output` is structured JSON with `exit_code`, truncation flags, `stdout`, and `stderr`.
-
-### Test Prompts
-
-These are good smoke tests when `spawn` and `bash` are enabled.
-
-#### Prompt 1: `spawn` + `bash`, return one line
-
-```text
-You must call the spawn tool. Do not answer directly. Allow the inner agent to use only bash. Have it run `printf 'alpha\nbeta\ngamma\n' | sed -n '2p'`. Return only the second line.
+```yaml
+tools:
+  spawn:
+    enabled: true
+  coder:
+    enabled: false
+    path_extra: []
+    bypass_approvals:
+      codex: false
+      claude: false
+      agy: false
+      grok: false
+  agent_name_set: "scientists"   # scientists | musicians | artists | rare
+  agent_role_set: ""             # e.g. "engineering" or "plugin:my-team"
+  agent_max_concurrency: 4
 ```
 
-Expected result: `beta`
-
-#### Prompt 2: `spawn` + `bash`, return structured JSON
-
-```text
-You must call the spawn tool and set output_schema to `subagent.demo.echo.v1`. Allow the inner agent to use only bash. Have it run `echo '{"ok":true,"value":42}'`. Return structured JSON only, with no explanation.
-```
-
-Expected result:
-
-```json
-{"ok":true,"value":42}
-```
-
-#### Prompt 3: `bash.run_in_subtask=true`
-
-```text
-Call the bash tool and set `run_in_subtask` to true. Run `printf 'one\ntwo\nthree\n' | tail -n 1`. Do not explain anything. Return only the last line.
-```
-
-Expected result: `three`
-
-#### Prompt 4: longer isolated shell run
-
-```text
-Call the bash tool and set `run_in_subtask` to true. Run `sleep 1; echo SUBAGENT_BASH_OK`. Reply with stdout only.
-```
-
-Expected result: `SUBAGENT_BASH_OK`
-
-### Config and Embedding
-
-- `tools.spawn.enabled` controls only the explicit `spawn` tool entry.
-- `tools.coder.enabled` controls whether the explicit `coder` tool entry is exposed by default. It defaults to false because the child Codex / Claude Code / Antigravity / Grok Build CLI process runs with approval and permission prompts bypassed. `$coder` can still expose it for one task.
-- `coder` starts `codex`, `claude`, `agy` and `grok` in the `bash` tool's environment (the `powershell` tool's on Windows), not in the service's: the allowlisted variables (`HOME`, `LANG`, `TERM`, `USER`, ...), the variables of `tools.bash.injected_env_vars` (`tools.powershell.injected_env_vars` on Windows), and nothing else. Proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`), `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME` and provider keys such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `XAI_API_KEY` reach the CLIs only when listed there. A subscription sign-in under the home directory needs nothing (for Grok Build: `grok login`, kept under `~/.grok`).
-- The CLIs' PATH, in order: `tools.coder.path_extra`, `tools.bash.path_extra`, the service's PATH, and, only while `tools.coder.path_extra` is empty, the default install locations that exist: `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, then the `bin` of every Node version nvm has installed (`$NVM_DIR`, else `~/.nvm`, `/versions/node/v*/bin`), newest version first; on Windows `%USERPROFILE%\.local\bin`, `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` and `%LOCALAPPDATA%\agy\bin`. They come last, so they never replace a CLI the PATH already finds.
-- `tools.coder.path_extra` prepends directories to that PATH for the coder only. Set it when the CLIs are somewhere else, such as an npm global directory under a version manager other than nvm; setting it turns the default install locations off.
-- `tools.coder.bypass_approvals.codex`, `tools.coder.bypass_approvals.claude`, `tools.coder.bypass_approvals.agy` and `tools.coder.bypass_approvals.grok` (default false) apply to the Console, where the coders' sessions ask the user to approve actions. Set one to true to start that CLI without approval prompts or sandbox: Codex with approval policy `never` and sandbox `danger-full-access`, Claude Code and the Antigravity CLI with `--dangerously-skip-permissions`, Grok Build with `--always-approve` (its plans are then approved without asking too). A running session is reopened with the new setting before its next task. A question the CLI itself asks is still shown. Only turn this on where the CLI may run anything the service user can.
-- Direct isolated runs such as `bash.run_in_subtask=true` still work even if `tools.spawn.enabled=false`.
-- `integration.Config.BuiltinToolNames` can include or omit `spawn` and `coder`.
-- If you build an engine directly with `agent.New(...)`, `spawn` is enabled by default, while `coder` is disabled by default. Override them with `agent.WithSpawnToolEnabled(...)` and `agent.WithCoderToolEnabled(...)`.
-
-Example:
+In Go embedding via `integration`:
 
 ```go
 cfg := integration.DefaultConfig()
@@ -198,8 +114,9 @@ cfg.Set("tools.spawn.enabled", true)
 cfg.Set("tools.coder.enabled", true)
 ```
 
-See also:
+When constructing a low-level `agent.Engine` directly with `agent.New(...)`, configure engine tools via `agent.WithEngineToolsConfig(agent.EngineToolsConfig{SpawnEnabled: true, CoderEnabled: false})`.
 
+See also:
 - [Built-in Tools](/guide/built-in-tools)
-- [Create Your Own AI Agent: Advanced](/guide/build-your-own-agent-advanced)
+- [`docs/arch/agents.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/agents.md)
 - [Config Fields](/guide/config-reference)

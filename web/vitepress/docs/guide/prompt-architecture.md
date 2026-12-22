@@ -1,109 +1,68 @@
 ---
 title: Prompt Architecture
-description: Introduces how the Agent's prompt mechanism works.
+description: How Mister Morph composes system prompts, cache boundaries, memories, and decision-route evaluations.
 ---
 
 # Prompt Architecture
 
-In Mister Morph's main loop, the only purpose of the prompt is to assemble a reasonable state for the Agent.
+Mister Morph assembles each LLM request in deterministic layers so conversation prefixes stay cache-friendly while dynamic per-turn state (memories, clock metadata, found tools) stays fresh.
 
-> Prompt state is assembled from explicit files, policies, runtime metadata, and conversation history. There is no separate long-term or short-term memory injection.
+## Main Loop Prompt Composition
 
-In Mister Morph, these layers are assembled around `agent/prompts/system.md`.
+### 1. System Prompt Skeleton (`agent/prompts/system.md`)
 
-## Main Loop
-
-### Static Prompt Skeleton
-
-This template roughly looks like this:
+`BuildSystemPrompt(...)` renders the base template around:
 
 ```md
 ## Persona
-{{ identity }}
+{{ identity and soul }}
 
 ## Available Skills
-{{ skills }}
+{{ skill frontmatter summaries }}
+
+## Conversation Context / Agent Handoff
+{{ channel, avatar role, or sub-agent handoff context }}
 
 ## Reference Format
-{{ internal reference conventions }}
+{{ contact and job reference conventions }}
 
 ## Additional Policies
-{{ large extra policy blocks }}
+{{ channel blocks, tool_search, codemode, plan_create, todo workflow }}
 
-## Response Format
-{{ expected output format }}
-
-## Rules
-{{ built-in rules and additional rules }}
+## Response Format & Rules
+{{ structured output schema and behavioral rules }}
 ```
 
-### Runtime Prompt
+Runtime inputs feeding the system prompt:
+- **Persona (`agent.db`)**: `ApplyPersonaIdentity(...)` reads the identity (`[identity.yaml]`) and soul (`[soul.md]`) stored in `<file_state_dir>/agent.db` (legacy `persona/identity.yaml` and `persona/soul.md` files are imported once on upgrade). If the topic's avatar or sub-agent carries a role (`avatars.role_set` / `tools.agent_role_set`), the role's prompt is appended as trusted instructions.
+- **Skills**: only frontmatter metadata (`name`, `file_path`, `description`, optional `auth_profiles`) is injected; full `SKILL.md` bodies are read on demand via `read_file`.
+- **Runtime blocks (`internal/promptprofile/`)**: channel policies (`Telegram`, `Slack`, `LINE`, `Lark`, `Discord`, `Mixin`, `Console`, social/account DMs), `[[ Tool Search ]]` (when `tools.tool_search.enabled`), and `[[ Code Mode ]]` (when `tools.codemode.enabled`).
 
-Once a concrete run starts, the runtime keeps adding current context.
+### 2. Request Message Stack & Cache Boundaries
 
-Common sources include:
-
-- local persona files such as `persona/identity.yaml` and `persona/soul.md`
-- metadata for the skills enabled in this run
-- extra policy blocks
-
-This layer changes with the current task, current channel, and current local state. The final prompt used in CLI, Telegram, and Slack does not have to be identical.
-
-### Message Orchestration Outside the Prompt
-
-After the final system prompt is ready, the main Agent still arranges a message stack in the request.
-
-Runtime metadata is injected as a user-role JSON envelope under `mister_morph_meta`. Typical fields include trigger or correlation data when present, runtime clock fields such as `now_utc` / `now_local` / `now_local_weekday`, and host facts such as `host_os`.
-
-The order can be understood like this:
+Outside the system prompt, the engine arranges the message sequence so static and historical turns form a stable prefix ahead of per-run metadata:
 
 ```text
-[system] final system prompt
-   ->
-[user] context checkpoint (if any)
-   ->
-[user / assistant] individual history messages
-   ->
-[user] runtime metadata
-   ->
-[user] current message or raw task
+[tools]            visible tool schemas (grows as tool_search discovers deferred/MCP tools)
+[system]           final system prompt                                          [*] cache marker
+[user]             compaction checkpoint summary (if context was compacted)
+[user / assistant] individual conversation history turns                        [*] cache marker
+[user]             {"mister_morph_meta": {...}} (run_id, clock, host_os, trigger)
+[user]             [[ Saved Memories ]] (when memories.enabled and run has an audience)
+[user]             current user message or task (+ any expanded job references)
 ```
 
-Channel history preserves each message boundary. Inbound messages use `user`; replies sent by the current Agent use `assistant` and the Agent's response shape (`{"type": "final", "output": ...}`), so the model does not copy an inbound record as its answer. Other bots remain external participants. Compaction preserves runtime metadata without including it in the summary.
+Key design properties:
+- **Two cache markers at most**: placed on a request copy at the end of the system prompt and on the last message before `mister_morph_meta`. Everything after `mister_morph_meta` changes every run and is never marked.
+- **Provider cache support**: Anthropic, Claude on Bedrock (history marker), OpenAI (`openai` / `openai_resp`) on GPT-5.6, GPT-6 Astra/Sol/Luna, and GPT-6.1 Sol, and `openai_codex` session cache keys preserve prompt caching automatically; unsupported markers are stripped cleanly for other providers.
+- **Audience-scoped memories out of the system prompt**: keeping `[[ Saved Memories ]]` (from `<file_state_dir>/memory.db`) right before the current turn means saving a new memory never invalidates the conversation's cached prefix.
+- **Compaction**: at `context_compaction.trigger_ratio` (default `0.80` of the model's context window), older turns are summarized into a checkpoint while preserving `mister_morph_meta` in place.
 
-With caching enabled, the engine marks the end of history or the checkpoint on a request copy. Anthropic and OpenAI GPT-5.6 (Chat Completions and Responses) preserve this marker alongside the system marker. Cache hits still depend on the provider and an unchanged prefix.
+## Independent Calls Outside the Main Loop
 
+Not every model call builds the full main-loop prompt or exposes the tool registry:
 
-## Independent Prompts
+- **Decision-route evaluations (`llm.Evaluate` on `llm.routes.decision`)**: structured closed-choice evaluations used for group-chat addressing (`strict` / `smart` / `talkative`), lightweight emoji pre-checks (`grouptrigger.DecideLightweight`), and quiet scheduled-job folding (`todo.run_outcome`). Supports `decision`-only profiles (including native OpenAI Decisions and `typesafe`).
+- **Narrow helper calls (`llm.Chat`)**: `plan_create` step generation, background topic title/icon generation, remote skill install safety review, and job reference / semantic deletion matching.
 
-Mister Morph also has another class of calls that does not first build the main Agent's full system prompt, and may not enter the multi-step tool loop at all. Instead, it builds a smaller dedicated prompt and makes a single `llm.Chat` call.
-
-Independent prompts are used for:
-
-- deciding how to step into a group chat
-- task planning
-- some narrow semantic judgment or matching tasks
-
-### Relationship to the Main Loop
-
-You can think of the two paths like this:
-
-```text
-Main Agent main loop
-  -> full system prompt
-  -> checkpoint / history / runtime metadata / current message
-  -> can run multiple steps and call tools
-
-Independent llm.Chat
-  -> dedicated system prompt / user prompt
-  -> single call
-  -> solves one narrow problem only
-```
-
-For example, when the Agent decides how to enter a group chat, it checks:
-
-- whether this message is addressing it
-- whether it should interject now
-- whether a lightweight response, such as an emoji, is enough
-
-That decision happens before the main loop, so a smaller dedicated prompt is more suitable than the full main system prompt.
+For deeper implementation details, see [`docs/arch/prompt.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/arch/prompt.md).

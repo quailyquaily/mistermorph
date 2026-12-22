@@ -1,5 +1,5 @@
 // Package rolesets holds the role sets the agent's helpers take their roles from
-// (docs/feat/feat_20261206_roles_system.html): the avatars at work in its topics take one set, and
+// (docs/arch/agents.md): the avatars at work in its topics take one set, and
 // its subagents and coders take one, each in place of a name set (internal/namesets) when the owner
 // picks one (avatars.role_set, tools.agent_role_set).
 //

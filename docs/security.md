@@ -163,7 +163,7 @@ Built-in redactors cover common patterns:
 For `MISTER_MORPH_*`, Guard redacts both the variable name and its value. For example:
 
 ```text
-MISTER_MORPH_API_KEY=...
+MISTER_MORPH_LLM_API_KEY=...
 ```
 
 becomes:
@@ -219,7 +219,7 @@ Audit:
 
 Task data retention:
 
-- Accepted task and topic changes are written to `<file_state_dir>/journal/`, including task text and available conversation participant identifiers and nicknames.
+- Accepted task and topic changes are written to `<file_state_dir>/journal/journal.db`, including task text and available conversation participant identifiers and nicknames.
 - `tasks.persistence_targets` controls task projection recovery. It does not disable journal records for targets omitted from the list.
 
 ## Systemd sandbox
@@ -237,7 +237,7 @@ systemd provides a first-class “service hardening” feature set for this. Unl
 
 The recommended unit assumes:
 
-- Binary: `/opt/morph/mistermorph`
+- Binary: `/opt/morph/morph`
 - Config: `/opt/morph/config.yaml`
 - Skills: `/opt/morph/skills` (set `file_state_dir: /opt/morph` and `skills.dir_name: skills`)
 - Persistent state (guard approvals, tasks, contacts, etc.): `/var/lib/morph/`
@@ -391,4 +391,4 @@ The example unit also enables common isolation options:
 - systemd hardening is not a perfect sandbox. If you need stronger isolation, consider running in a container/VM.
 - If you enable the `bash` tool, treat it as high risk. Prefer keeping it disabled in long-lived runtime processes, or requiring confirmations and using a strict allowlist of read-only bind mounts.
 - Even with profile-based auth, avoid enabling arbitrary outbound execution paths (e.g. shelling out to network tools). Prefer structured tools with explicit allowlists and fail-closed policy.
-- Guard M1 is intentionally small: Telegram approval UX and durable task storage across daemon restarts are not implemented yet.
+- Guard approvals are supported across Console, terminal chat (`/approve`, `/deny`), and interactive chat channels (Telegram, Discord, Mixin, WeChat, WhatsApp, Bluesky DMs, X DMs, WeCom), with durable task and topic facts persisted in `journal/journal.db`.

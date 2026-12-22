@@ -8,7 +8,7 @@ name: Build Android App for Google Play
 # Secrets: the release keystore the APK uses (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
 # ANDROID_KEY_ALIAS), which is also Play's upload key, and PLAY_SERVICE_ACCOUNT_JSON (a Google Cloud
 # service account's JSON key, invited in Play Console with release rights for this app;
-# docs/android_release.md, Part 10). Without the key the bundle is still built and kept as the run's
+# docs/release/android_release.md, Part 10). Without the key the bundle is still built and kept as the run's
 # artifact, and nothing is uploaded.
 #
 # Play takes uploads from the API only for an app whose first bundle was uploaded by hand

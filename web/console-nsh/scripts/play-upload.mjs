@@ -3,7 +3,7 @@
 // testflight-submit.mjs sends the iOS build to TestFlight: one edit that uploads the bundle, puts it
 // on the track as a release with notes, and is committed. Internal testing needs no review, so
 // testers get it within minutes; production stays a press in the Play Console
-// (docs/android_release.md, Part 9).
+// (docs/release/android_release.md, Part 9).
 //
 //   VERSION=0.3.188 PLAY_BUNDLE=dist/MrMorph.aab node scripts/play-upload.mjs
 //

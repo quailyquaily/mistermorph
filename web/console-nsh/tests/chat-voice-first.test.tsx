@@ -1,4 +1,4 @@
-// Voice mode on the chat page (docs/feat/feat_20261218_console_composer_voice_mode.md): with
+// Voice mode on the chat page (docs/console/voice-conversation.md): with
 // Composer mode set to Voice on this device (`mistermorph.composerMode`), an agent that transcribes
 // and a device that records, an empty composer is the speak bar. The words go into the draft and
 // nothing is sent by them; the page's own focus (after a send, on opening a topic) goes to the bar

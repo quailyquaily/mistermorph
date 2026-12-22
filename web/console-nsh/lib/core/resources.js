@@ -68,7 +68,7 @@ async function loadResource(key, loader, options = {}) {
 
 // What a page shows at once when it opens: the answer its request gave last time, from memory or
 // (in the phone apps) from disk. The page still asks; the answer it gets replaces this one
-// (lib/core/resource-cache.js, docs/feat/feat_20261120_console_local_cache.md).
+// (lib/core/resource-cache.js).
 
 /** The key's last answer if memory has it, without a request; undefined otherwise. */
 function peekResource(key) {

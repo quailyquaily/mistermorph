@@ -24,7 +24,7 @@ stays the reference for behaviour, states and copy until the cutover.
 | `lib/router.ts` | Routes, the guard, `navigate()`, `currentRoute()`, `setLeaveGuard()`, the last committed `navigation()` |
 | `components/chat/historyJump.ts`, `JumpToLatest.tsx` | The phone's "Jump to latest" over the conversation: the reader's own scrolling told from everything else that moves the list (docs/console/chat-jump-to-latest.md) |
 | `lib/navMotion.ts` | Which way a navigation moves (further in, back, the navigation's order); `lib/navOrder.ts` is that order |
-| `lib/core/resource-cache.js`, `lib/cache.ts`, `lib/cacheFiles.ts` | The pages' last answers, shown while a page asks again: in memory everywhere, on disk in the phone apps. Pages use `peekResource` / `readResource` / `writeResource` from `lib/core/resources.js` (docs/feat/feat_20261120_console_local_cache.md) |
+| `lib/core/resource-cache.js`, `lib/cache.ts`, `lib/cacheFiles.ts` | The pages' last answers, shown while a page asks again: in memory everywhere, on disk in the phone apps. Pages use `peekResource` / `readResource` / `writeResource` from `lib/core/resources.js` |
 | `lib/scrollMemory.ts` | Where a page's columns were scrolled, in memory only: `useScrollMemory({ column, area, selection, ready })` on a page's `Scroll` or `List` (docs/console/scroll-memory.md) |
 | `lib/shell.ts` | The frame's state: endpoints, nav items, mobile breakpoint, where the phone's navigation stands (`mobileNavState`) |
 | `lib/pagePresented.ts` | Which page the page host has in place: the visual end of a page switch |
@@ -569,8 +569,8 @@ Headless tests prove behaviour, not the look.
   `SaveDocumentActivity` shows `ACTION_CREATE_DOCUMENT`, then the file is streamed from the console
   into the chosen document). `lib/mobileHost.ts` asks `morph.file.saveSupport` at boot and only then
   lists `saveFile`; headless tests play the native part with those two handlers. Task notifications come from the app's own Java (a JobScheduler job reading
-  `/api/notifications/events` while the app is away: the page, and its socket, are suspended then);
-  see `docs/feat/feat_20261110_android_task_notifications.md`.
+  `/api/notifications/events` while the app is away: the page, and its socket, are suspended then;
+  see `docs/app.md`).
 
 ### nsh 0.6.0
 
@@ -602,8 +602,7 @@ Headless tests prove behaviour, not the look.
   inside saw the move: a sideways drag on a wide table or code block in the chat, or a vertical drag
   on the Jobs graph once it is wider than the view, scrolled nothing. The app built a patched copy
   (`ScrollBox`, `ScrollClaim`) until nsh 0.8.0, whose scroll view stands aside once a scroll view
-  inside has claimed the drag (`childClaimed`). See
-  `docs/feat/feat_20261125_android_nested_scroll.md`.
+  inside has claimed the drag (`childClaimed`).
 - The desktop runtime's parts are cargo features of `nsh-platform-gpui`, on by default: `net`
   (fetch), `websocket`, `svg`, `shader`, `crypto`, `zlib` and the base components. 0.5.0 built
   them in. `desktop/nsh/Cargo.toml` turns the defaults off (no `webview`, no nsh `updater`), so
@@ -621,7 +620,7 @@ Headless tests prove behaviour, not the look.
   (android/src/com/longbridge/nsh/InputBox.java, nsh 0.10.1's since the upgrade; `scripts/android-host.sh`
   refuses any other nsh version). `nsh test --target web` runs `app.paste` as a
   real ClipboardEvent in Chrome; Chrome refuses to start under a long TMPDIR (its socket path), a
-  short or relative one works. See `docs/feat/feat_20261128_composer_image_paste.md`.
+  short or relative one works.
 - The web runtime reads a paste's files before it raises `onPaste`, to the handler of the time of the
   paste: the page, topic or agent may be another by then, the handler's component gone, and a later,
   smaller paste already there. host.js `watchPastes` tells the app at the ClipboardEvent and marks the

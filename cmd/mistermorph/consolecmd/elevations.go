@@ -16,7 +16,7 @@ import (
 )
 
 // An elevated command of a task started from the Console chat or chat asks there for the sudo
-// password (docs/feat/feat_20261026_elevation_client_approval.md). The password is protected by the
+// password (docs/tools.md). The password is protected by the
 // connection: HTTPS, loopback, an SSH tunnel or a VPN. The runtime cannot tell whether that is the
 // case (a TLS proxy or a VPN looks like plain HTTP to it), so the web card warns from what the
 // browser knows.

@@ -1,7 +1,7 @@
 // Package xchannel runs Morph as an X (Twitter) account: direct messages through the shared
 // accountdm engine, and public mentions through socialpost. Every X API call is billed, so polling
 // is slow by default and the day's usage is shown in the overview. See
-// docs/feat/feat_20261011_x_bluesky_channels.md.
+// docs/channels/x.md.
 package xchannel
 
 import (
