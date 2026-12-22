@@ -11,10 +11,11 @@
 // cells with nothing to scroll. The frame's right line is drawn by the rows, at the cells' end,
 // not by that scroll view: a table cut by the reply's edge shows open cells there, which read as
 // "more this way", and the frame closes once it is scrolled to its end.
-import { Image, Scroll, signal, Text, View } from "nsh";
+import { Image, platform, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, TextView, type TextViewClasses, type TextViewCodeBlock } from "nsh/base";
 import { ICONS } from "../icons";
 import { pushNotice } from "../../lib/core/notices.js";
+import { isMobile } from "../../lib/layout";
 import { copyText, openExternal } from "../../lib/platform";
 import { CODE_PANEL, CODE_TOKEN_COLORS, expandTabs, highlightCode } from "./codeHighlight";
 import { t } from "./i18n";
@@ -52,6 +53,15 @@ function tokenColor(kind: string) {
   return kind === "plain" ? CODE_PANEL.text : CODE_TOKEN_COLORS[kind as keyof typeof CODE_TOKEN_COLORS];
 }
 
+/**
+ * Whether a code block's copy button waits for the pointer: only where there is one to hover with
+ * and the window has the desktop layout. A touch screen has no hover, and the phone layout (a
+ * narrow window on a desktop too) shows it always. Reactive: it follows the window's width.
+ */
+function codeCopyOnHover() {
+  return platform.desktop && !isMobile();
+}
+
 function CodeBlock(props: { block: TextViewCodeBlock; copyLabel: string; selectable: boolean }) {
   const copied = signal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -81,10 +91,13 @@ function CodeBlock(props: { block: TextViewCodeBlock; copyLabel: string; selecta
         onPress={copy}
         accessibilityLabel={props.copyLabel}
         testID="chat-code-copy"
-        class={`absolute right-2.5 top-2.5 size-7 items-center justify-center ${CONTROL_CORNERS} opacity-0 transition duration-150 group-hover:opacity-100 focus:opacity-100 hover:bg-[${CODE_PANEL.surface}]`}
+        class={`absolute right-2.5 top-2.5 size-7 items-center justify-center ${CONTROL_CORNERS} ${
+          codeCopyOnHover() ? "opacity-0 group-hover:opacity-100 focus:opacity-100" : "opacity-100"
+        } transition duration-150 hover:bg-[${CODE_PANEL.surface}]`}
       >
         <Image class="overflow-hidden"
           src={copied() ? ICONS.PhCheck : ICONS.PhCopy}
+          testID={copied() ? "chat-code-copied" : undefined}
           accessibilityElementsHidden
           style={{ width: 14, height: 14, tintColor: copied() ? CODE_PANEL.bright : CODE_PANEL.muted }}
         />
