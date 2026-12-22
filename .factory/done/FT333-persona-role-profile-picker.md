@@ -70,3 +70,6 @@ notes:
 - Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages, 21 no tests; first check failed on a full temporary filesystem, rerun passed). New round-2 tests pass individually. Console sources unchanged in round 2, so `nsh check` and the Console test script were not rerun; the round-1 `tests/chat-solo-mode.test.tsx` base failure stands as recorded there.
 - Installs: none. Review made no commits; worktree clean at the reviewed head. Not checked: no real coding-CLI end-to-end run (fake codex only), no browser visual or screen-reader check.
 - Round 2 of 3: moved review/ → ready/. No linked GitHub issue or PR in the item.
+
+## factory · 2026-12-22 20:54
+Shipped: merge 0995e9c2d; tag v0.3.209. No linked issue or PR. Branch retained (ship clean not configured). Go factory test and Console nsh check/full suite passed on merged base; desktop cargo test passed for FT332. The pre-existing Console solo test failures were fixed in commit 67f3d4e33 before shipping; no tests bypassed.
