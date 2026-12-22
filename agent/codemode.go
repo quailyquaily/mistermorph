@@ -21,6 +21,8 @@ const (
 	DefaultCodeModeTimeout      = 120 * time.Second
 	DefaultCodeModeMaxToolCalls = 256
 	DefaultCodeModeMaxParallel  = 4
+	// DefaultCodeModeMaxMemoryBytes is the memory limit of one script's JavaScript runtime.
+	DefaultCodeModeMaxMemoryBytes = int64(64 << 20)
 )
 
 // CodeModeOptions turn on codemode: a tool that runs a JavaScript program calling the run's tools.
@@ -29,6 +31,8 @@ type CodeModeOptions struct {
 	Timeout          time.Duration
 	MaxToolCalls     int
 	MaxParallelCalls int
+	// MaxMemoryBytes is the memory limit of one script's JavaScript runtime.
+	MaxMemoryBytes int64
 }
 
 // WithCodeMode enables codemode for the engine's runs. Subtasks never get it.
@@ -42,6 +46,9 @@ func WithCodeMode(opts CodeModeOptions) Option {
 		}
 		if opts.MaxParallelCalls <= 0 {
 			opts.MaxParallelCalls = DefaultCodeModeMaxParallel
+		}
+		if opts.MaxMemoryBytes <= 0 {
+			opts.MaxMemoryBytes = DefaultCodeModeMaxMemoryBytes
 		}
 		e.codeMode = &opts
 	}
@@ -108,9 +115,10 @@ func (t *codeModeTool) Execute(ctx context.Context, params map[string]any) (stri
 		selected: map[string]tools.Tool{},
 	}
 	result := codemode.Run(ctx, code, host, codemode.Limits{
-		Timeout:      opts.Timeout,
-		MaxToolCalls: opts.MaxToolCalls,
-		MaxParallel:  opts.MaxParallelCalls,
+		Timeout:        opts.Timeout,
+		MaxToolCalls:   opts.MaxToolCalls,
+		MaxParallel:    opts.MaxParallelCalls,
+		MaxMemoryBytes: opts.MaxMemoryBytes,
 	}, codeModeMemory)
 	if result.Status == codemode.StatusRequiresDirectCall && result.Pending != nil {
 		host.showForDirectCall(result.Pending.Tool)

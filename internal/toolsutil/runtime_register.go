@@ -33,6 +33,8 @@ type CodeModeConfig struct {
 	Timeout          time.Duration
 	MaxToolCalls     int
 	MaxParallelCalls int
+	// MaxMemoryBytes is the memory limit of one script's JavaScript runtime.
+	MaxMemoryBytes int64
 }
 
 // ToolSearchConfig is tools.tool_search: when enabled, MCP tools and tools.Deferred tools stay
@@ -45,6 +47,7 @@ type runtimeRegisterConfigReader interface {
 	GetBool(string) bool
 	GetDuration(string) time.Duration
 	GetInt(string) int
+	GetInt64(string) int64
 	GetString(string) string
 	GetStringSlice(string) []string
 	IsSet(string) bool
@@ -87,6 +90,7 @@ func LoadRuntimeToolsRegisterConfigFromReader(r runtimeRegisterConfigReader) Run
 			Timeout:          r.GetDuration("tools.codemode.timeout"),
 			MaxToolCalls:     r.GetInt("tools.codemode.max_tool_calls"),
 			MaxParallelCalls: r.GetInt("tools.codemode.max_parallel_calls"),
+			MaxMemoryBytes:   r.GetInt64("tools.codemode.max_memory_bytes"),
 		},
 	}
 }

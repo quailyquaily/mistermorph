@@ -22,7 +22,10 @@ const finishGrace = 5 * time.Second
 
 var (
 	errOutputLimit = errors.New("output limit reached")
+	// errMemoryLimit: the memory watcher stopped the invocation (the whole process's heap).
 	errMemoryLimit = errors.New("memory limit reached")
+	// errScriptMemoryLimit: the invocation's own runtime passed Limits.MaxMemoryBytes.
+	errScriptMemoryLimit = errors.New("script memory limit reached")
 )
 
 // Run executes code as the body of an async function and returns how it ended. It never returns
@@ -41,9 +44,9 @@ type invocation struct {
 	result Result
 
 	rt *moejs.Runtime
-	// opsCtx bounds host operations: the deadline, the task's cancellation and the memory
-	// watcher end it. ctx, its child, also ends when the script must stop for other reasons,
-	// such as the output limit, while started operations may still finish.
+	// opsCtx bounds host operations: the deadline, the task's cancellation, the memory watcher
+	// and the script's own memory limit end it. ctx, its child, also ends when the script must
+	// stop for other reasons, such as the output limit, while started operations may still finish.
 	opsCtx     context.Context
 	cancelOps  context.CancelCauseFunc
 	ctx        context.Context
@@ -55,7 +58,9 @@ type invocation struct {
 	resultSize int
 	outputSize int
 	stop       error
-	unhandled  map[moejs.Value]moejs.Value
+	// memoryLimitHit: the runtime stopped the script at Limits.MaxMemoryBytes.
+	memoryLimitHit bool
+	unhandled      map[moejs.Value]moejs.Value
 }
 
 type pendingOp struct {
@@ -111,7 +116,7 @@ func (inv *invocation) run(parent context.Context, code string, watcher *MemoryW
 		return
 	}
 
-	rt := moejs.NewRuntime(moejs.Options{DisableDynamicCode: true})
+	rt := moejs.NewRuntime(moejs.Options{DisableDynamicCode: true, MemoryLimit: inv.limits.MaxMemoryBytes})
 	inv.rt = rt
 	stopInterrupt := context.AfterFunc(ctx, func() { rt.Interrupt(context.Cause(ctx)) })
 	defer stopInterrupt()
@@ -492,6 +497,12 @@ func (inv *invocation) stopWithError(err error) {
 func (inv *invocation) endWithError(err error) {
 	var interrupted *moejs.InterruptedError
 	if errors.As(err, &interrupted) {
+		if inv.passedMemoryLimit(err) {
+			// The runtime stopped itself, so nothing has cancelled the invocation yet: do it
+			// here, which also stops the operations the script started.
+			inv.memoryLimitHit = true
+			inv.cancelOps(errScriptMemoryLimit)
+		}
 		inv.endFromContext()
 		return
 	}
@@ -503,8 +514,21 @@ func (inv *invocation) endWithError(err error) {
 	inv.fail(scriptError(err))
 }
 
-// endFromContext sets the status of an invocation that its context, the output limit or the
-// memory watcher ended.
+// passedMemoryLimit reports whether the interrupt err came from the runtime's own stop at its
+// memory limit. The limit's interrupt is the runtime's single pending one, which the
+// invocation's own (a deadline, a cancellation, the watcher, the output limit) can replace
+// before the script returns, and err then carries that one. The runtime counts the hit either
+// way, and nothing else counts one: an allocation of a known size that throws a RangeError does
+// not.
+func (inv *invocation) passedMemoryLimit(err error) bool {
+	if errors.Is(err, moejs.ErrMemoryLimit) {
+		return true
+	}
+	return inv.rt != nil && inv.rt.Stats().MemoryLimitHits > 0
+}
+
+// endFromContext sets the status of an invocation that its context, the output limit, its memory
+// limit or the memory watcher ended.
 func (inv *invocation) endFromContext() {
 	if inv.stop == nil {
 		inv.stop = context.Canceled
@@ -515,6 +539,10 @@ func (inv *invocation) endFromContext() {
 	}
 	cause := context.Cause(inv.ctx)
 	switch {
+	case inv.memoryLimitHit:
+		// Whatever else ended the context about then, the script had passed its limit.
+		inv.result.Status = StatusMemoryLimit
+		inv.result.Error = fmt.Sprintf("the script passed its memory limit of %d bytes; keep less data in memory at once", inv.limits.MaxMemoryBytes)
 	case errors.Is(cause, errOutputLimit):
 		inv.result.Status = StatusOutputLimit
 		inv.result.Error = fmt.Sprintf("output passed %d bytes or %d items", MaxOutputBytes, MaxOutputItems)
@@ -532,7 +560,7 @@ func (inv *invocation) endFromContext() {
 }
 
 func validLimits(l Limits) error {
-	if l.Timeout <= 0 || l.MaxToolCalls <= 0 || l.MaxParallel <= 0 {
+	if l.Timeout <= 0 || l.MaxToolCalls <= 0 || l.MaxParallel <= 0 || l.MaxMemoryBytes <= 0 {
 		return fmt.Errorf("codemode limits must be positive")
 	}
 	return nil

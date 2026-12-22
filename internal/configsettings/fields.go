@@ -93,6 +93,7 @@ func AgentFields() []Field {
 		{Path: "tools.codemode.timeout", Kind: KindDuration, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.codemode.max_tool_calls", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &one},
 		{Path: "tools.codemode.max_parallel_calls", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &one},
+		{Path: "tools.codemode.max_memory_bytes", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &one},
 		{Path: "tools.plan_create.max_steps", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &one},
 		{Path: "tools.image_generate.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.image_edit.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},

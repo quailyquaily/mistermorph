@@ -54,6 +54,9 @@ test("counts, sizes, ratios and limits keep their own inputs", () => {
   }
   assert.equal(byPath.get("llm.temperature").type, "float");
   assert.equal(byPath.get("file_cache.max_total_bytes").editor, "bytes");
+  assert.equal(byPath.get("tools.codemode.max_memory_bytes").editor, "bytes");
+  assert.equal(byPath.get("tools.codemode.max_memory_bytes").type, "int");
+  assert.match(byPath.get("tools.codemode.max_memory_bytes").note, /64 MiB.*Approximate.*not a cap on process memory.*tool results/);
   assert.equal(byPath.get("context_compaction.trigger_ratio").editor, "percent");
   assert.equal(byPath.get("secrets.aws_secrets_manager.region").duration, undefined);
 });

@@ -305,3 +305,37 @@ func TestToolOutputNamesItsCall(t *testing.T) {
 		})
 	}
 }
+
+// A script that keeps more than the engine's memory limit ends with memory_limit, the run goes on,
+// and the model reads why; the default limit is 64 MiB.
+func TestCodeModeMemoryLimit(t *testing.T) {
+	defaults := New(newMockClient(), tools.NewRegistry(), Config{}, DefaultPromptSpec(), WithCodeMode(CodeModeOptions{}))
+	if got := defaults.codeMode.MaxMemoryBytes; got != 64<<20 {
+		t.Fatalf("default memory limit = %d, want 64 MiB", got)
+	}
+
+	f := newCodeTestFixture()
+	client := newMockClient(
+		codeCall(`await tools.read_file({path: "a.txt"}); const keep = []; for (;;) keep.push({i: keep.length, s: "abc" + keep.length});`),
+		codeCall(`const keep = []; for (let i = 0; i < 1000; i++) keep.push({i}); return keep.length`),
+		finalResponse("done"),
+	)
+	engine := New(client, f.reg, Config{MaxSteps: 4}, DefaultPromptSpec(), WithCodeMode(CodeModeOptions{MaxMemoryBytes: 4 << 20}))
+	if _, _, err := engine.Run(context.Background(), "x", RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.calls) != 3 {
+		t.Fatalf("model requests = %d, want 3", len(client.calls))
+	}
+	out := codeObservation(t, client.calls[1])
+	if out.Status != "memory_limit" || !strings.Contains(out.Error, "the script passed its memory limit of 4194304 bytes") {
+		t.Fatalf("observation = %+v", out)
+	}
+	if len(out.Calls) != 1 || out.Calls[0].Tool != "read_file" || out.Calls[0].Outcome != "succeeded" {
+		t.Fatalf("calls = %+v", out.Calls)
+	}
+	// The next script of the same run has a runtime and a budget of its own.
+	if next := codeObservation(t, client.calls[2]); next.Status != "completed" || next.Output[0] != "1000" {
+		t.Fatalf("next observation = %+v", next)
+	}
+}

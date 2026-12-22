@@ -362,6 +362,7 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.codemode.timeout", 120*time.Second)
 	v.SetDefault("tools.codemode.max_tool_calls", 256)
 	v.SetDefault("tools.codemode.max_parallel_calls", 4)
+	v.SetDefault("tools.codemode.max_memory_bytes", int64(64*1024*1024))
 
 	// Memories the agent saves on purpose, scoped to who may hear them (docs/memories.md).
 	v.SetDefault("memories.enabled", true)

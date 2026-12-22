@@ -27,7 +27,7 @@ Reviewed on 2026-10-07 at commit [`81508091e81452055003d1459f84c4323ca8303d`](ht
 - moejs is pure Go, requires Go 1.25, supports async functions and host promises, and is currently alpha. The repository already uses Go 1.25. [README](https://github.com/Calcium-Ion/moejs/blob/81508091e81452055003d1459f84c4323ca8303d/README.md)
 - One goroutine owns a runtime. Interrupts can come from another goroutine. Host promise settlement must run on the runtime's owner, and settlement can execute queued JavaScript jobs. [Runtime API](https://github.com/Calcium-Ion/moejs/blob/81508091e81452055003d1459f84c4323ca8303d/runtime.go), [Promise API](https://github.com/Calcium-Ion/moejs/blob/81508091e81452055003d1459f84c4323ca8303d/promise.go)
 - Imports are host-controlled. Dynamic code can be disabled; those options do not limit the host's initial compilation. Value conversion can invoke JavaScript getters and other user code. [Guide](https://github.com/Calcium-Ion/moejs/blob/81508091e81452055003d1459f84c4323ca8303d/docs/guide.md)
-- A per-realm heap or allocation budget is not implemented. [Known limits](https://github.com/Calcium-Ion/moejs/blob/81508091e81452055003d1459f84c4323ca8303d/TODO.md)
+- A per-realm heap or allocation budget is not implemented at that commit (moejs v0.1.1 has one; see "Per-script memory limit" below). [Known limits](https://github.com/Calcium-Ion/moejs/blob/81508091e81452055003d1459f84c4323ca8303d/TODO.md)
 
 Pin the dependency to a reviewed revision during implementation. Do not treat the upstream plugin benchmarks as evidence of MisterMorph performance or sandbox security.
 
@@ -250,11 +250,23 @@ On termination, reject new calls, drop queued host work, handle started work as 
 
 V1 embeds moejs in the Go process. This provides a controlled capability surface, **not a hard memory or process-isolation boundary**. Source, result, and output caps do not bound JavaScript heap allocations or every temporary allocation during serialization. An allocation-heavy script can still exhaust the host process.
 
-Do not advertise `max_memory_bytes`, claim that Go's process-wide soft memory limit is a per-script quota, or call an output cap a heap limit. The feature is on by default, so document this limitation for operators along with `tools.codemode.enabled: false`. Hard memory containment would require a verified runtime allocation limit or a separately constrained worker process; either is separate work, not a hidden requirement for this first implementation.
+For v1, which pinned a moejs without a runtime allocation limit: do not advertise `max_memory_bytes`, claim that Go's process-wide soft memory limit is a per-script quota, or call an output cap a heap limit. The feature is on by default, so document this limitation for operators along with `tools.codemode.enabled: false`. Hard memory containment would require a verified runtime allocation limit or a separately constrained worker process; either is separate work, not a hidden requirement for this first implementation.
+
+#### Per-script memory limit (added 2026-12-22)
+
+moejs v0.1.1 (module path `github.com/MoeForge/moejs`) has the verified runtime allocation limit this section asked for, `Options.MemoryLimit`, so each invocation's runtime now gets one: `tools.codemode.max_memory_bytes`, 64 MiB by default. It bounds what the script's JavaScript keeps plus what it allocated since the runtime last measured its heap; a script that passes it is interrupted (it cannot catch that), ends with `memory_limit` and its started calls are cancelled, while other invocations go on. Allocations of a known size throw a catchable `RangeError` instead.
+
+- `tools.codemode.max_memory_bytes` is a whole number of bytes and must be positive. The Console refuses anything else; a value in the config file that is not a positive number makes setting up Code Mode fail with an error instead of running scripts without a limit or with the default. A change applies to runs of the next runtime generation, like the other codemode limits.
+- Every invocation has a new runtime, so the limit is each script's own: a hit never stops another invocation, and the next script of the same run starts with a full budget.
+- The hit is the runtime's single pending interrupt. The invocation's own interrupt (deadline, cancellation, watcher) can replace it before the script returns, and the runtime's error then names that one; the invocation asks the runtime whether it counted a hit (`Stats().MemoryLimitHits`) and reports `memory_limit` with the script's message whenever it did.
+- The runtime only stops itself, so the invocation cancels the operations context at a hit: started tool calls are handled as on cancellation rather than awaited.
+- Sizing: seven results of about 1 MiB each (the most one script may read is 8 MiB), all parsed with `JSON.parse` and kept, fit in 64 MiB with room (they fit in 32 MiB, not in 16 MiB, in the test's data). Heavier processing of the largest results can come nearer; raise the limit for such workloads.
+
+It is still not a hard boundary. The count is approximate and a script can pass it by a small factor before it stops; tool results are the host's Go strings and count only once the script copies or parses them; the tools' own memory and concurrent scripts are beyond it. The process-wide watcher below stays as the safety net, and its stop keeps its own message.
 
 #### Memory monitoring
 
-moejs keeps no per-runtime allocation count, so script memory can only be observed through the process. While at least one invocation runs, one watcher samples the process heap every 100 ms through `runtime/metrics`, which does not stop the world: `/memory/classes/heap/objects:bytes` for the current heap (`/gc/heap/live:bytes` only changes at each GC) and `/gc/heap/allocs:bytes` for bytes allocated.
+The pinned moejs of v1 kept no per-runtime allocation count, so script memory could only be observed through the process. While at least one invocation runs, one watcher samples the process heap every 100 ms through `runtime/metrics`, which does not stop the world: `/memory/classes/heap/objects:bytes` for the current heap (`/gc/heap/live:bytes` only changes at each GC) and `/gc/heap/allocs:bytes` for bytes allocated.
 
 - Each invocation reports its approximate peak heap growth and bytes allocated in its result diagnostics and logs. Other tasks allocate at the same time, so these are labelled approximate.
 - When the current heap passes a ceiling (90% of the Go memory limit when one is set, otherwise a fixed implementation constant), the watcher interrupts every running invocation with a `memory_limit` status and logs a warning. Their started tool calls are handled as on cancellation.
