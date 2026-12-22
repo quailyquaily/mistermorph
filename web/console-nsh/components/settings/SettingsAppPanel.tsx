@@ -1,9 +1,9 @@
 // Settings' App section (the Vue console's SettingsAppPanel: install this agent as an app) and the
-// Updates card of the System section: the shell's and the server's versions side by side, one
-// button that checks both, each one's own download, one list of release notes for what the checks
-// found, and automatic updates (the desktop app's own: only it downloads in the background). The
-// desktop app also installs a downloaded update itself, on a press of "Restart to update".
-import type { ViewRef } from "nsh";
+// Updates card of the System section: a head that says where things stand with the one action it
+// needs (the design is the "Updates panel redesign" canvas), the shell's and the core's versions
+// below it, what is new in the release found, and automatic updates (the desktop app's own: only it
+// downloads in the background). The desktop app installs a downloaded update itself, on a press of
+// "Restart to update".
 import { cleanup, computed, effect, Image, signal, Text, untracked, View } from "nsh";
 import appLogo from "../../assets/images/app_logo_current.svg";
 import { endpointApiFetch, endpointState, localeState, runtimeEndpointByRef } from "../../lib/core/context.js";
@@ -31,7 +31,6 @@ import { Button, confirm, Markdown } from "../ui";
 import { isMobile } from "../../lib/shell";
 import { SettingRow, SettingsCard, SettingSwitch } from "../settings-page/parts";
 import { createImageUse, ImageOf } from "../shared/usableImage";
-import { boundsFrame, createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import { t } from "./DialogShell";
 
 const UPDATE_RELEASES_URL = "https://mistermorph.com/releases/";
@@ -117,8 +116,6 @@ export interface SettingsUpdatePanelProps {
   configRevision?: string;
   /** A change saved: the config file's new revision, for the page's other saves. */
   onConfigRevision?: (revision: string) => void;
-  /** Layout probe for tests: a target's download box (`shell.release`, `server.release`), its downloads column (`<target>.downloads`) and each download button (`button:<testID>`) on the page. */
-  onPartLayout?: PartLayoutListener;
 }
 
 interface UpdateResult {
@@ -265,18 +262,24 @@ function createUpdateCheck() {
 type UpdateCheck = ReturnType<typeof createUpdateCheck>;
 
 /**
- * The Updates card. Two versions in one list, each from its own source and with its own check; one
- * button runs every check there is, and each answers (or fails) for itself:
+ * The Updates card. Its head (the app's logo, a title, a line under it, one action) tells the check
+ * that matters most (`lead`): a release found, else a failed check, one running, a development
+ * build, one not run, and last "Up to date". Below it, a row per component with its installed
+ * version and, when its check found one, the release (`v0.3.206 → v0.3.207`); a failed check says
+ * so in its row. Each version comes from its own source and has its own check:
  * - Shell version: the installed app the Console runs in (lib/platform.ts `shellInfo`), absent in a
  *   browser. The desktop app checks for itself; the Android app compares its installed version with
  *   the release's (the server's check with `download_os=android` reads the release feed and finds the
  *   APK); elsewhere, or without a known installed version, the row says checking is unavailable.
- * - Server version: the connected console server's (`GET /settings/auto-update`), checked by the
+ * - Core version: the connected console server's (`GET /settings/auto-update`), checked by the
  *   server (`POST /settings/auto-update/check`). In a browser that check also names this device's
  *   download (`download_os`), as there is no shell to update.
  * A failed or missing lookup of one is "Unknown" there, never the other's version.
- * What the checks found is told once, below both: the release notes, shared by the components
- * that found the same release. A download stays its component's own, under its row.
+ * The card checks by itself when it opens, except the desktop app's own check while automatic
+ * updates are off: that check downloads the release, so the head offers it instead.
+ * What the checks found is told once, below the rows: the release notes as a list (each release
+ * under its name when the shell and the core found different ones), with the releases page at
+ * the section's top right.
  * Automatic updates are the desktop app's: it alone downloads a new version in the background, so
  * the switch is there only in it. A browser and the phone apps show no switch at all.
  */
@@ -294,7 +297,6 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
   const shell = shellInfo();
   const shellMode = shell ? shellCheck(shell, { checkUpdate: canCheckDesktopUpdate() }) : null;
   const checks: Record<UpdateTarget, UpdateCheck> = { shell: createUpdateCheck(), server: createUpdateCheck() };
-  const parts = createPartProbe(() => props.onPartLayout);
   let seq = 0;
   const copiedTimers: Partial<Record<UpdateTarget, ReturnType<typeof setTimeout>>> = {};
   cleanup(() => {
@@ -312,7 +314,8 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
     if (next) revision.set(next);
   }
 
-  async function load() {
+  /** Reads the server's settings; true when they came. */
+  async function load(): Promise<boolean> {
     const requestSeq = ++seq;
     const target = endpointRef();
     loading.set(true);
@@ -328,7 +331,7 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
         endpointApiFetch(target, "/settings/auto-update"),
         desktopPrefPromise,
       ]);
-      if (!isCurrent(requestSeq, target)) return;
+      if (!isCurrent(requestSeq, target)) return false;
       const version = trim(data?.current_version);
       serverVersion.set(version);
       serverLookup.set(version ? "known" : "unknown");
@@ -340,14 +343,16 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
       } else {
         apply(data);
       }
+      return true;
     } catch (e) {
       const desktopPref = await desktopPrefPromise;
-      if (!isCurrent(requestSeq, target)) return;
+      if (!isCurrent(requestSeq, target)) return false;
       if (localAutoUpdate && desktopPref) {
         enabled.set(desktopPref.enabled === true);
       }
       serverLookup.set("unknown");
       pushNotice({ type: "error", text: (e as Error)?.message || t("msg_load_failed") });
+      return false;
     } finally {
       if (isCurrent(requestSeq, target)) loading.set(false);
     }
@@ -412,7 +417,7 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
     return (await endpointApiFetch(target, `/settings/auto-update/check?${query}`, { method: "POST" })) as UpdateResult;
   }
 
-  /** The one button: every check there is, side by side. Each ends for itself, so one's failure leaves the other's answer. */
+  /** Every check there is, side by side. Each ends for itself, so one's failure leaves the other's answer. */
   async function checkAll() {
     if (untracked(checkDisabled)) return;
     await Promise.all(checkable().map((which) => runCheck(which)));
@@ -471,71 +476,131 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
     }
   }
 
-  const stateText = (which: UpdateTarget) => {
-    const check = checks[which];
-    if (which === "shell" && shellMode?.mode === "unavailable") {
+  // Where the core runs: inside the desktop app, or on the server the Console talks to.
+  const coreHost = () => {
+    try {
+      return new URL(origin()).host;
+    } catch {
+      return "";
+    }
+  };
+  const coreLocal = () => isDesktop() && !onRemoteServer();
+  const coreNote = () => (coreLocal() ? t("settings_update_core_local") : coreHost() ? t("settings_update_core_on", { host: coreHost() }) : "");
+  const shellNote = () => {
+    if (!shell) return "";
+    if (shellMode?.mode === "unavailable") {
       if (shellMode.reason === "store") return t("settings_update_shell_store");
       return shellMode.reason === "unknown_version" ? t("settings_update_shell_unknown_version") : t("settings_update_shell_unsupported");
     }
-    const current = check.result();
+    return t(`settings_update_shell_${shell.kind}`);
+  };
+  const versionOrUnknown = (version: string) => (version ? displayVersion(version) : t("settings_update_version_unknown"));
+  // The installed app's version, from its host only; "Unknown" when the host cannot tell.
+  const shellVersion = () => {
+    if (!shell) return "";
+    const fromCheck = checks.shell.native() ? trim(checks.shell.result()?.current_version) : "";
+    return versionOrUnknown(shell.version || fromCheck);
+  };
+  // The core's version, from its server only. A build of another channel than the one the checks
+  // read says so, as its check then offers a switch.
+  const coreVersion = () => {
+    if (serverLookup() === "loading") return t("settings_update_version_loading");
+    if (serverLookup() === "unknown") return versionOrUnknown("");
+    const built = buildChannel();
+    const version = displayVersion(serverVersion());
+    return built && built !== UPDATE_CHANNEL ? `${version} · ${channelLabel(built)}` : version;
+  };
+
+  /**
+   * The check the head of the card is about. A shell not checked yet comes first: its check waits
+   * for a press (the desktop app's downloads the release), and the head is where that press is.
+   * Then the first that found a release, else the first that failed, one still running, a
+   * development build, and last an up-to-date one. The shell comes before the core: updating the
+   * app is what this device can do itself.
+   */
+  const lead = computed((): UpdateTarget => {
+    const targets = checkable();
+    if (targets.includes("shell") && checks.shell.state() === "idle") return "shell";
+    const first = (state: string) => targets.find((which) => checks[which].state() === state);
+    return first("available") ?? first("error") ?? first("checking") ?? first("unknown") ?? first("idle") ?? first("current") ?? "server";
+  });
+  // From opening until the checks that run by themselves have started, the head says it checks.
+  const starting = signal(true);
+  const leadState = () => (loading() || starting() ? "checking" : checks[lead()].state());
+  const leadResult = () => checks[lead()].result();
+  // The desktop app's own download, ready for "Restart to update".
+  const installable = (which: UpdateTarget) => {
+    const check = checks[which];
+    return which === "shell" && check.native() && canInstallDesktopUpdate() && check.result()?.installable === true && !check.installError();
+  };
+  const heroTitle = () => {
+    const current = leadResult();
     const version = displayVersion(current?.latest_version);
-    const name = channelLabel(current?.channel);
-    switch (check.state()) {
+    switch (leadState()) {
       case "checking":
         return t("settings_update_checking");
       case "error":
-        return t("settings_update_failed", { error: check.error() });
+        return t("settings_update_check_failed");
       case "available":
-        return current?.channel_switch === true
-          ? t("settings_update_switch_available", { channel: name, version })
-          : t("settings_update_available", { version });
+        if (current?.channel_switch === true) return t("settings_update_switch_available", { channel: channelLabel(current?.channel), version });
+        if (installable(lead())) return t("settings_update_ready", { version });
+        return lead() === "server" && shell ? t("settings_update_core_available", { version }) : t("settings_update_available", { version });
       case "unknown":
-        return t("settings_update_dev_build", { version });
+        return t("settings_update_dev_title");
       case "current":
         return t("settings_update_up_to_date");
       default:
         return t("settings_update_not_checked");
     }
   };
-  const stateTone = (which: UpdateTarget) => {
-    const state = checks[which].state();
-    return state === "error" ? "text-danger" : state === "available" ? "text-ink" : state === "current" ? "text-ok" : "text-muted-foreground";
-  };
-  const installed = (version: string) => t("settings_update_installed", { version: version ? displayVersion(version) : t("settings_update_version_unknown") });
-  // The installed app's version, from its host only; "Unknown" when the host cannot tell.
-  const shellText = () => {
-    if (!shell) return "";
-    const fromCheck = checks.shell.native() ? trim(checks.shell.result()?.current_version) : "";
-    return `${installed(shell.version || fromCheck)} · ${t(`settings_update_shell_${shell.kind}`)}`;
-  };
-  // The connected server's version, from that server only. A build of another channel than the one
-  // the checks read says so, as its check then offers a switch.
-  const serverText = () => {
-    if (serverLookup() === "loading") return t("settings_update_version_loading");
-    if (serverLookup() === "unknown") return installed("");
-    const built = buildChannel();
-    return built && built !== UPDATE_CHANNEL ? `${installed(serverVersion())} · ${channelLabel(built)}` : installed(serverVersion());
+  // The line under the head's title: what the release is waiting on. The download's own notes
+  // (installing, a failure, why there is no file) are the release's, below it.
+  const heroNote = () => {
+    const which = lead();
+    const check = checks[which];
+    const state = leadState();
+    if (state === "unknown") return t("settings_update_dev_note", { version: displayVersion(leadResult()?.latest_version) });
+    if (state !== "available" || check.installing() || check.installError()) return "";
+    if (installable(which)) return t("settings_update_ready_note");
+    if (which === "shell" && check.native() && trim(leadResult()?.install_reason)) return t("settings_update_cannot_install");
+    if (which === "server" && check.serverOnly()) return coreLocal() || !coreHost() ? t("settings_update_core_where") : t("settings_update_core_where_on", { host: coreHost() });
+    return "";
   };
 
-  /** A component's row: its name, the installed version, and what its check says is available. */
+  /** A component's row: its name, what it is, its installed version and the release its check found. */
   function versionRow(which: UpdateTarget, first: boolean) {
+    const check = checks[which];
+    const newer = () => (check.state() === "available" ? displayVersion(check.result()?.latest_version) : "");
     return (
       <Row
         first={first}
-        title={t(which === "shell" ? "settings_update_shell_title" : "settings_update_server_title")}
-        note={which === "shell" ? shellText() : serverText()}
+        inline
+        title={t(which === "shell" ? "settings_update_shell_title" : "settings_update_core_title")}
+        note={which === "shell" ? shellNote() : coreNote()}
         testID={`settings-update-${which}`}
         status={
-          // The view holds the test id, so a test reads which row says what (`id:… >> text:…`).
-          <View testID={`settings-update-${which}-state`}>
-            <Text class={`text-xs text-(--text-xs) leading-(--leading-17-4) ${stateTone(which)}`}>{stateText(which)}</Text>
-          </View>
+          <If when={check.error()}>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-danger" testID={`settings-update-${which}-error`}>
+              {t("settings_update_failed", { error: check.error() })}
+            </Text>
+          </If>
         }
-      />
+      >
+        <View class="shrink-0 flex-row items-center gap-1.5" testID={`settings-update-${which}-state`}>
+          <Text class="text-sm text-(--text-sm) leading-(--leading-18-9) tabular-nums text-foreground" testID={`settings-update-${which}-version`}>
+            {which === "shell" ? shellVersion() : coreVersion()}
+          </Text>
+          <If when={newer()}>
+            <Text class="text-sm text-(--text-sm) leading-(--leading-18-9) tabular-nums text-ink" testID={`settings-update-${which}-latest`}>
+              {`→ ${newer()}`}
+            </Text>
+          </If>
+        </View>
+      </Row>
     );
   }
 
-  // What the checks found, for the shared notes: the shell's first.
+  // What the checks found, for the notes: the shell's first.
   const noteEntries = computed(() => {
     const found = [];
     for (const which of ["shell", "server"] as const) {
@@ -553,49 +618,100 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
       component: t(entry.targets.length > 1 ? "settings_update_component_both" : `settings_update_component_${entry.targets[0]}`),
       version: entry.version,
     });
+  // One release: its version is the section's title and its date stands beside it. Several (the
+  // shell and the core found different ones): each is named above its notes.
+  const singleNote = () => (noteEntries().length === 1 ? noteEntries()[0] : null);
+  const notesTitle = () => {
+    const single = singleNote();
+    return single ? t("settings_update_whats_new_in", { version: single.version }) : t("settings_update_whats_new");
+  };
+  const runAll = () => void checkAll();
 
-  // Loads when shown and when the endpoint changes.
+  // Loads when shown and when the endpoint changes, then checks what costs nothing to check: the
+  // desktop app's own check downloads the release, so it runs by itself only while automatic
+  // updates are on. Otherwise the head offers the check.
   effect(() => {
     void props.endpointRef;
-    untracked(() => void load());
+    untracked(() => {
+      starting.set(true);
+      const loaded = load();
+      const requestSeq = seq;
+      // A server that could not be read is not checked by itself either: the head offers the check.
+      void loaded.then((ok) => {
+        if (requestSeq !== seq) return;
+        if (ok) {
+          const native = shellMode?.mode === "native";
+          const auto = checkable().filter((which) => !(which === "shell" && native && !untracked(enabled)));
+          // Each check marks itself running before it awaits anything.
+          void Promise.all(auto.map((which) => runCheck(which)));
+        }
+        starting.set(false);
+      });
+    });
   });
 
-  return (
-    <SettingsCard
-      title={t("settings_auto_update_card_title")}
-      // A browser has no app of ours to check: the server alone.
-
-      list
-      actions={
-        <Button
-          variant="outlined"
-          size="xs"
-          label={t("settings_update_check_action")}
-          loading={checkingAny()}
-          disabled={checkDisabled()}
-          onPress={() => void checkAll()}
-          testID="settings-update-check"
-        />
+  const heroAction = (which: UpdateTarget) => (
+    <If
+      when={leadState() === "available"}
+      else={
+        <If when={leadState() === "error" || leadState() === "idle"}>
+          <Button
+            variant="outlined"
+            size="xs"
+            label={t(leadState() === "error" ? "settings_update_retry" : "settings_update_check_action")}
+            disabled={checkDisabled()}
+            onPress={runAll}
+            testID="settings-update-check"
+          />
+        </If>
       }
     >
+      <ReleaseAction target={which} check={checks[which]} installable={() => installable(which)} />
+    </If>
+  );
+
+  return (
+    <SettingsCard title={t("settings_auto_update_card_title")} list>
       <View testID="settings-update">
-        <If when={shell}>
-          <>
-            {versionRow("shell", true)}
-            <ReleaseBox target="shell" check={checks.shell} parts={parts} onPartLayout={props.onPartLayout} timers={copiedTimers} />
-          </>
-        </If>
-        {versionRow("server", !shell)}
-        <ReleaseBox target="server" check={checks.server} parts={parts} onPartLayout={props.onPartLayout} timers={copiedTimers} />
-        <If when={noteEntries().length > 0}>
-          <View class="gap-3 border-t border-line-soft py-3" testID="settings-update-notes">
-            <View class="flex-row items-center gap-2">
-              <Text role="header" class="min-w-0 flex-1 text-sm text-(--text-sm) font-medium leading-(--leading-18-9) text-foreground">
-                {t("settings_update_notes_title")}
+        <View class="flex-row flex-wrap items-center gap-x-3.5 gap-y-3 py-3" testID="settings-update-head">
+          <View class="overflow-hidden rounded-[14px] border border-line/70 bg-paper" style={{ width: 56, height: 56 }}>
+            <Image src={appLogo} accessibilityElementsHidden class="absolute left-0 top-0 overflow-hidden" style={{ width: 54, height: 54 }} />
+          </View>
+          <View class="min-w-[180px] flex-1 gap-1">
+            <Text role="header" class="text-base text-(--text-base) font-semibold text-subtle" testID="settings-update-title">
+              {heroTitle()}
+            </Text>
+            <If when={heroNote()}>
+              <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" testID="settings-update-note">
+                {heroNote()}
               </Text>
+            </If>
+            <If when={leadState() === "available"}>
+              <If when={lead() === "shell"} else={<ReleaseDetails target="server" check={checks.server} installable={() => installable("server")} timers={copiedTimers} />}>
+                <ReleaseDetails target="shell" check={checks.shell} installable={() => installable("shell")} timers={copiedTimers} />
+              </If>
+            </If>
+          </View>
+          <If when={lead() === "shell"} else={heroAction("server")}>
+            {heroAction("shell")}
+          </If>
+        </View>
+        <If when={shell}>{versionRow("shell", false)}</If>
+        {versionRow("server", false)}
+        <If when={noteEntries().length > 0}>
+          <View class="gap-2.5 border-t border-line-soft pb-4 pt-3" testID="settings-update-notes">
+            <View class="min-h-8 flex-row items-center gap-3">
+              <Text role="header" class="min-w-0 flex-1 text-sm text-(--text-sm) font-medium text-foreground">
+                {notesTitle()}
+              </Text>
+              <If when={singleNote() && formatReleaseDate(singleNote()!.date)}>
+                <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="settings-update-notes-date">
+                  {formatReleaseDate(singleNote()?.date ?? "")}
+                </Text>
+              </If>
               <Button
-                variant="plain"
-                size="xxs"
+                variant="outlined"
+                size="xs"
                 icon="PhArrowUpRight"
                 label={t("settings_update_all_releases")}
                 onPress={() => openExternal(`${UPDATE_RELEASES_URL}?channel=${UPDATE_CHANNEL}`)}
@@ -604,15 +720,17 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
             </View>
             <Each of={noteEntries()} key={(entry) => entry.key}>
               {(entry) => (
-                <View class="gap-1.5" testID="settings-update-note">
-                  <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-                    <Text class="text-xs text-(--text-xs) font-semibold text-subtle" testID="settings-update-note-title">
-                      {noteTitle(entry())}
-                    </Text>
-                    <If when={formatReleaseDate(entry().date)}>
-                      <Text class="text-xs text-(--text-xs) text-muted-foreground">{formatReleaseDate(entry().date)}</Text>
-                    </If>
-                  </View>
+                <View class="gap-1.5" testID="settings-update-note-entry">
+                  <If when={!singleNote()}>
+                    <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+                      <Text class="text-xs text-(--text-xs) font-semibold text-subtle" testID="settings-update-note-title">
+                        {noteTitle(entry())}
+                      </Text>
+                      <If when={formatReleaseDate(entry().date)}>
+                        <Text class="text-xs text-(--text-xs) text-muted-foreground">{formatReleaseDate(entry().date)}</Text>
+                      </If>
+                    </View>
+                  </If>
                   <If when={entry().notes} else={<Text class="text-xs text-(--text-xs) text-muted-foreground">{t("settings_desktop_update_changelog_empty")}</Text>}>
                     <Markdown source={entry().notes} class="text-xs text-(--text-xs)" />
                   </If>
@@ -637,46 +755,26 @@ export function SettingsUpdatePanel(props: SettingsUpdatePanelProps) {
   );
 }
 
+/** The download a check found: one file, a pick of several, or none (and why). */
+function releaseChoice(check: UpdateCheck) {
+  return computed(() => (check.serverOnly() ? ({ kind: "none", reason: "server" } as const) : downloadChoice(check.result(), check.device(), check.native())));
+}
+
 /**
- * The download of the release a target's check found, under that target's row: the file for it (or
- * why there is none), with the file's checksum. Only this component's: the other's is under its own
- * row. The release's notes are the card's shared list.
- *
- * The desktop app's own row has "Restart to update" in the download's place when its check says the
- * update is downloaded and the app can install it (`installable`), and the app has the host method
- * (`canInstallDesktopUpdate`: an older app with a newer Console keeps the download). The press asks
- * first, as it closes the app; while it installs the button is busy and a line says so; a failure is
- * told here and the download comes back. Nothing installs without that press.
+ * Under the head's title, for a release that waits on a download by hand: why there is no file to
+ * download (or that one must be picked), the install's progress or failure, and the checksum of the
+ * one file offered (never the server's own when the download is another's). A release the desktop
+ * app installs itself shows no checksum: the app checks the file's signature.
  */
-function ReleaseBox(props: {
+function ReleaseDetails(props: {
   target: UpdateTarget;
   check: UpdateCheck;
-  parts: ReturnType<typeof createPartProbe>;
-  onPartLayout?: PartLayoutListener;
+  installable: () => boolean;
   timers: Partial<Record<UpdateTarget, ReturnType<typeof setTimeout>>>;
 }) {
   const check = props.check;
   const id = (name: string) => `settings-update-${props.target}-${name}`;
-  let downloadsNode: ViewRef | undefined;
-  const result = () => check.result();
-  const hasRelease = () => (check.state() === "available" || check.state() === "unknown") && Boolean(trim(result()?.latest_version));
-  const choice = computed(() =>
-    check.serverOnly() ? ({ kind: "none", reason: "server" } as const) : downloadChoice(result(), check.device(), check.native()),
-  );
-  const singleFile = () => {
-    const current = choice();
-    return current.kind === "file" ? current.file : null;
-  };
-  const choiceFiles = () => {
-    const current = choice();
-    return current.kind === "choose" ? current.files : [];
-  };
-  const fileSystem = (file: DownloadFile) => systemName(file.os, file.arch, t("settings_update_arch_apple_silicon"));
-  const fileLabel = (file: DownloadFile) => {
-    const system = fileSystem(file);
-    return system ? t("settings_update_download_for", { system }) : t("settings_desktop_update_download_action");
-  };
-  // Why there is no file to download, and what to do instead.
+  const choice = releaseChoice(check);
   const downloadNote = () => {
     const current = choice();
     if (current.kind === "choose") return t("settings_update_download_choose");
@@ -685,7 +783,7 @@ function ReleaseBox(props: {
     const system = systemName(device.os, device.arch, t("settings_update_arch_apple_silicon"));
     switch (current.reason) {
       case "server":
-        return t("settings_update_server_download_note");
+        return "";
       case "unknown_platform":
         return t("settings_update_download_unknown");
       case "unreachable":
@@ -696,8 +794,10 @@ function ReleaseBox(props: {
         return t("settings_update_download_pick");
     }
   };
-  // The checksum of the one file offered: never the server's own when the download is another's.
-  const checksum = () => trim(singleFile()?.checksum);
+  const checksum = () => {
+    const current = choice();
+    return props.installable() || current.kind !== "file" ? "" : trim(current.file.checksum);
+  };
   const checksumShort = () => {
     const value = checksum().replace(/^sha256:/i, "");
     return value.length > 24 ? `${value.slice(0, 12)}…${value.slice(-8)}` : value;
@@ -721,9 +821,72 @@ function ReleaseBox(props: {
     }
   }
 
-  // The desktop app installs this one itself. After a failed try the download is offered again.
-  const installable = () =>
-    props.target === "shell" && check.native() && canInstallDesktopUpdate() && result()?.installable === true && !check.installError();
+  const noteClass = "text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground";
+  return (
+    <>
+      <If when={check.installing()}>
+        <Text class={noteClass} testID={id("install-progress")}>
+          {t("settings_update_installing")}
+        </Text>
+      </If>
+      <If when={check.installError()}>
+        <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-danger" testID={id("install-error")}>
+          {t("settings_update_install_failed", { error: check.installError() })}
+        </Text>
+      </If>
+      <If when={!props.installable() && downloadNote()}>
+        <Text class={noteClass} testID={id("download-note")}>
+          {downloadNote()}
+        </Text>
+      </If>
+      <If when={checksum()}>
+        {/* The checksum is read as text; the button beside it copies it. */}
+        <View class="flex-row items-center gap-1.5" testID={id("release")}>
+          <Text class="text-xs text-(--text-xs) text-muted-foreground">SHA256</Text>
+          <Text class="font-mono text-xs text-(--text-xs) text-foreground" testID={id("checksum-value")}>
+            {checksumShort()}
+          </Text>
+          <Button
+            variant="plain"
+            size="xxs"
+            iconOnly
+            icon={check.copied() ? "PhCheckCircle" : "PhCopy"}
+            label={`${t("action_copy")} SHA256`}
+            title={checksum()}
+            onPress={() => void copyChecksum()}
+            testID={id("checksum")}
+          />
+        </View>
+      </If>
+    </>
+  );
+}
+
+/**
+ * The head's action for a release: "Restart to update" when the desktop app has the release
+ * downloaded and can install it (`installable`: its check says so and the app has the host method,
+ * `canInstallDesktopUpdate`), the file for this device, a download per build to pick from, or the
+ * releases page. The press of "Restart to update" asks first, as it closes the app; while it
+ * installs the button is busy; a failure is told under the title and the download comes back.
+ * Nothing installs without that press.
+ */
+function ReleaseAction(props: { target: UpdateTarget; check: UpdateCheck; installable: () => boolean }) {
+  const check = props.check;
+  const id = (name: string) => `settings-update-${props.target}-${name}`;
+  const result = () => check.result();
+  const choice = releaseChoice(check);
+  const singleFiles = () => {
+    const current = choice();
+    return current.kind === "file" ? [current.file] : [];
+  };
+  const choiceFiles = () => {
+    const current = choice();
+    return current.kind === "choose" ? current.files : [];
+  };
+  const fileLabel = (file: DownloadFile) => {
+    const system = systemName(file.os, file.arch, t("settings_update_arch_apple_silicon"));
+    return system ? t("settings_update_download_for", { system }) : t("settings_desktop_update_download_action");
+  };
 
   async function install() {
     if (untracked(check.installing)) return;
@@ -749,131 +912,48 @@ function ReleaseBox(props: {
     openExternal(`${UPDATE_RELEASES_URL}?channel=${encodeURIComponent(trim(untracked(result)?.channel) || UPDATE_CHANNEL)}`);
   }
 
-  const probeButton = (testID: string) =>
-    props.onPartLayout
-      ? (event: Parameters<typeof boundsFrame>[0]) => props.parts.report(`button:${testID}`, downloadsNode, () => boundsFrame(event))
-      : undefined;
-
-  function downloadButton(file: DownloadFile | null) {
-    if (!file) {
-      return (
-        <Button
-          variant="outlined"
-          icon="PhArrowUpRight"
-          label={t("settings_update_open_releases")}
-          onPress={openReleases}
-          onLayout={probeButton(id("open-releases"))}
-          testID={id("open-releases")}
-        />
-      );
-    }
-    // A download is an icon button, named by which file it is (the system and build it is for):
-    // that name is its accessible name and its tooltip. The same words are plain text beside it,
-    // not part of the button: what the reader checks before taking the file, and what tells one of
-    // several from the others. On phones the row takes the card's width and a long name wraps.
-    const testID = choice().kind === "choose" ? id(`download-${file.os}-${file.arch}`) : id("download");
-    return (
-      <View class={`flex-row items-center gap-2 ${isMobile() ? "" : "justify-end"}`} onLayout={probeButton(`${testID}-row`)} testID={`${testID}-row`}>
-        <Text class={`min-w-0 text-sm text-(--text-sm) text-foreground ${isMobile() ? "flex-1" : "shrink"}`} testID={`${testID}-label`}>
-          {fileLabel(file)}
-        </Text>
-        <Button
-          variant="outlined"
-          icon="PhCloudArrowDown"
-          label={fileLabel(file)}
-          onPress={() => openExternal(file.url)}
-          onLayout={probeButton(testID)}
-          testID={testID}
-        />
-      </View>
-    );
-  }
+  // A download names the system it is for on its own label. A button shows a glyph or text, not
+  // both (ui.tsx Button), so these read as text alone.
+  const downloadButton = (file: DownloadFile, testID: string) => (
+    <Button variant="outlined" size="xs" label={fileLabel(file)} onPress={() => openExternal(file.url)} testID={testID} />
+  );
 
   return (
-    <If when={hasRelease()}>
-      <View
-        class={isMobile() ? "gap-3 pb-3" : "flex-row items-start gap-3 pb-3"}
-        {...props.parts.probe(() => `${props.target}.release`)}
-        testID={id("release")}
-      >
-        {/* On wider screens this column also keeps the downloads at the row's end. */}
-        <If when={checksum() || !isMobile()}>
-          <View class={isMobile() ? "gap-1.5" : "min-w-0 flex-1 gap-1.5"}>
-            <If when={checksum()}>
-              {/* The checksum is read as text; the button beside it copies it. */}
-              <View class="flex-row items-center gap-1.5">
-                <Text class="text-xs text-(--text-xs) text-subtle">SHA256</Text>
-                <Text class="font-mono text-xs text-(--text-xs) text-foreground" testID={id("checksum-value")}>
-                  {checksumShort()}
-                </Text>
-                <Button
-                  variant="plain"
-                  size="xxs"
-                  icon={check.copied() ? "PhCheckCircle" : "PhCopy"}
-                  label={t("action_copy")}
-                  title={checksum()}
-                  accessibilityLabel={`${t("action_copy")} SHA256`}
-                  onPress={() => void copyChecksum()}
-                  testID={id("checksum")}
-                />
-              </View>
-            </If>
-          </View>
-        </If>
-        <View
-          class={isMobile() ? "w-full gap-2" : "gap-2"}
-          ref={(node: ViewRef) => (downloadsNode = node)}
-          onLayout={() => props.parts.report(`${props.target}.downloads`, downloadsNode)}
-          testID={id("downloads")}
-        >
-          <If when={check.installError()}>
-            <Text class={`text-xs text-(--text-xs) text-danger ${isMobile() ? "" : "max-w-60"}`} testID={id("install-error")}>
-              {t("settings_update_install_failed", { error: check.installError() })}
-            </Text>
-          </If>
+    <View class={isMobile() ? "w-full items-start gap-2" : "items-end gap-2"} testID={id("downloads")}>
+      <If
+        when={props.installable()}
+        else={
           <If
-            when={installable()}
+            when={choice().kind === "file"}
             else={
-              <>
-                <If when={downloadNote()}>
-                  <Text class={`text-xs text-(--text-xs) text-muted-foreground ${isMobile() ? "" : "max-w-60"}`} testID={id("download-note")}>
-                    {downloadNote()}
-                  </Text>
-                </If>
-                <If
-                  when={choice().kind === "file"}
-                  else={
-                    <If when={choice().kind === "choose"} else={downloadButton(null)}>
-                      <Each of={choiceFiles()} key={(file) => file.url}>
-                        {(file) => downloadButton(file())}
-                      </Each>
-                    </If>
-                  }
-                >
-                  {downloadButton(singleFile())}
-                </If>
-              </>
+              <If
+                when={choice().kind === "choose"}
+                else={
+                  <Button variant="outlined" size="xs" label={t("settings_update_open_releases")} onPress={openReleases} testID={id("open-releases")} />
+                }
+              >
+                <Each of={choiceFiles()} key={(file) => file.url}>
+                  {(file) => downloadButton(file(), id(`download-${file().os}-${file().arch}`))}
+                </Each>
+              </If>
             }
           >
-            <>
-              <If when={check.installing()}>
-                <Text class={`text-xs text-(--text-xs) text-muted-foreground ${isMobile() ? "" : "max-w-60"}`} testID={id("install-progress")}>
-                  {t("settings_update_installing")}
-                </Text>
-              </If>
-              <Button
-                variant="primary"
-                label={t("settings_update_install_action")}
-                loading={check.installing()}
-                disabled={check.installing()}
-                onPress={() => void install()}
-                onLayout={probeButton(id("install"))}
-                testID={id("install")}
-              />
-            </>
+            <Each of={singleFiles()} key={(file) => file.url}>
+              {(file) => downloadButton(file(), id("download"))}
+            </Each>
           </If>
-        </View>
-      </View>
-    </If>
+        }
+      >
+        <Button
+          variant="primary"
+          size="xs"
+          label={t("settings_update_install_action")}
+          loading={check.installing()}
+          disabled={check.installing()}
+          onPress={() => void install()}
+          testID={id("install")}
+        />
+      </If>
+    </View>
   );
 }

@@ -1,6 +1,6 @@
 // The desktop app installs a downloaded update itself (Settings › System › Updates): when its own
-// check says the update is downloaded and installable, the shell's row has "Restart to update" in
-// the download's place. The press asks first (it closes the app), then calls the host
+// check says the update is downloaded and installable, the card's head says it is ready and has
+// "Restart to update" in the download's place. The press asks first (it closes the app), then calls the host
 // (`morph.desktop.installUpdate`); the card says it is installing, or what failed. Without the
 // host's `installUpdate` feature (an older app), or when the check says the app cannot install it,
 // the download link stays.
@@ -55,9 +55,9 @@ async function openDesktop(options: { check: unknown; features?: string[]; insta
       "POST /settings/auto-update/check": { body: SERVER },
     },
   });
-  await fixture.app.waitFor("Installed: v0.9.0");
-  await fixture.app.press("id:settings-update-check");
-  await fixture.app.waitUntil(() => fixture.app.shows("id:settings-update-shell-state >> text:Available: v1.0.0"));
+  await fixture.app.waitFor("id:settings-update-server-state >> text:v0.9.0");
+  // Automatic updates are on, so the card checks by itself when it opens.
+  await fixture.app.waitUntil(() => fixture.app.shows("id:settings-update-shell-state >> text:→ v1.0.0"));
   return fixture;
 }
 
@@ -65,14 +65,18 @@ const installCalls = (app: Opened["app"]) => app.host.calls().filter((call) => c
 
 test("an installable update: Restart to update in the download's place, a confirm first, then the host installs", async () => {
   const { app } = await openDesktop({ check: INSTALLABLE });
+  expect(app.shows("id:settings-update-head >> text:v1.0.0 is ready")).toBe(true);
+  expect(app.shows("id:settings-update-head >> text:It downloaded in the background.")).toBe(true);
   expect(app.count("id:settings-update-shell-install")).toBe(1);
   expect(app.texts()).toContain("Restart to update");
   // In the link's place, not beside it.
   expect(app.count("id:settings-update-shell-download")).toBe(0);
   expect(app.count("id:settings-update-shell-open-releases")).toBe(0);
-  // The release is still told: its checksum and notes.
-  expect(app.shows("id:settings-update-shell-checksum-value")).toBe(true);
+  // The app checks the file's signature itself: no checksum. What's new is told.
+  expect(app.count("id:settings-update-shell-checksum-value")).toBe(0);
   expect(app.count("id:settings-update-notes")).toBe(1);
+  expect(app.texts()).toContain("What's new in v1.0.0");
+  expect(app.texts()).toContain("Faster startup");
   // Nothing installs before the press, or with it alone.
   expect(installCalls(app)).toHaveLength(0);
   await app.press("id:settings-update-shell-install");
@@ -99,13 +103,11 @@ test("an installable update: Restart to update in the download's place, a confir
   expect(installCalls(app)).toHaveLength(1);
 });
 
-test("a failed install is told in the card and the download comes back; a new check offers it again", async () => {
-  let fail = true;
+test("a failed install is told in the card and the download comes back", async () => {
   const { app } = await openDesktop({
     check: INSTALLABLE,
     install: () => {
-      if (fail) throw new Error("codesign does not verify the new app: a sealed resource is missing");
-      return { ok: true };
+      throw new Error("codesign does not verify the new app: a sealed resource is missing");
     },
   });
   await app.press("id:settings-update-shell-install");
@@ -117,15 +119,11 @@ test("a failed install is told in the card and the download comes back; a new ch
   expect(app.count("id:settings-update-shell-install-progress")).toBe(0);
   expect(app.count("id:settings-update-shell-install")).toBe(0);
   expect(app.count("id:settings-update-shell-download")).toBe(1);
+  // The head no longer says it is ready; the file's checksum is there for a download by hand.
+  expect(app.shows("id:settings-update-head >> text:v1.0.0 is available")).toBe(true);
+  expect(app.shows("id:settings-update-shell-checksum-value")).toBe(true);
   await app.press("id:settings-update-shell-download");
   expect(app.openedUrls()).toEqual([ASSET]);
-
-  // Checking again starts over.
-  fail = false;
-  await app.press("id:settings-update-check");
-  await app.waitUntil(() => app.count("id:settings-update-shell-install") === 1);
-  expect(app.count("id:settings-update-shell-install-error")).toBe(0);
-  expect(app.count("id:settings-update-shell-download")).toBe(0);
 });
 
 for (const reason of ["no_key", "unsigned", "bad_signature", "package_format", "translocated", "not_writable", "not_downloaded", "unsupported_os"]) {
@@ -134,6 +132,8 @@ for (const reason of ["no_key", "unsigned", "bad_signature", "package_format", "
     expect(app.count("id:settings-update-shell-install")).toBe(0);
     expect(app.texts()).not.toContain("Restart to update");
     expect(app.count("id:settings-update-shell-download")).toBe(1);
+    // Its file's checksum, to check a download by hand.
+    expect(app.shows("id:settings-update-shell-release >> text:aaaaaaaaaaaa…aaaaaaaa")).toBe(true);
     await app.press("id:settings-update-shell-download");
     expect(app.openedUrls()).toEqual([ASSET]);
     expect(installCalls(app)).toHaveLength(0);
@@ -174,14 +174,14 @@ test("a browser has no automatic-updates switch, and keeps the versions, the not
       "POST /settings/auto-update/check": { body: { ...SERVER, update_available: true, latest_version: "1.0.0", release_notes: "- Faster startup", download } },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
+  await app.waitFor("id:settings-update-server-state >> text:v0.9.0");
   // Not there at all: no switch, no title, no hint, not a disabled one.
   expect(app.count("id:settings-update-auto")).toBe(0);
   expect(app.texts()).not.toContain("Automatic updates");
   expect(app.texts()).not.toContain("Download new versions in the background when the app starts.");
   expect(app.count("label:Automatic updates")).toBe(0);
-  await app.press("id:settings-update-check");
-  await app.waitUntil(() => app.shows("id:settings-update-server-state >> text:Available: v1.0.0"));
+  // The browser's check costs nothing: it runs by itself.
+  await app.waitUntil(() => app.shows("id:settings-update-server-state >> text:→ v1.0.0"));
   expect(app.count("id:settings-update-auto")).toBe(0);
   expect(app.count("id:settings-update-notes")).toBe(1);
   await app.press("id:settings-update-server-download");
@@ -209,12 +209,12 @@ test("the phone app has no automatic-updates switch, and keeps the versions, the
           : { body: release },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
-  expect(app.texts()).toContain("Installed: v0.8.0 · Android app");
+  await app.waitFor("id:settings-update-server-state >> text:v0.9.0");
+  expect(app.shows("id:settings-update-shell-state >> text:v0.8.0")).toBe(true);
+  expect(app.texts()).toContain("Android app");
   expect(app.count("id:settings-update-auto")).toBe(0);
   expect(app.texts()).not.toContain("Automatic updates");
   expect(app.texts()).not.toContain("Download new versions in the background when the app starts.");
-  await app.press("id:settings-update-check");
   await app.waitFor("Download for Android");
   expect(app.count("id:settings-update-auto")).toBe(0);
   expect(app.count("id:settings-update-shell-install")).toBe(0);
@@ -236,7 +236,7 @@ test("on a remote server an older desktop app without desktopAutoUpdate hides it
       "GET /settings/auto-update": { body: AUTO_UPDATE },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
+  await app.waitFor("id:settings-update-server-state >> text:v0.9.0");
   expect(app.count("id:settings-update-auto")).toBe(0);
   expect(app.texts()).not.toContain("Automatic updates");
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
@@ -266,8 +266,13 @@ test("with desktopAutoUpdate, the desktop app shows and saves automatic updates 
       "POST /settings/auto-update/check": { body: SERVER },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
+  await app.waitFor("id:settings-update-server-state >> text:v0.9.0");
   expect(app.count("id:settings-update-auto")).toBe(1);
+  // Automatic updates are off here: the app's own check (which downloads) waits for a press, and
+  // nothing asked the host for it yet.
+  await app.waitFor("id:settings-update-check");
+  expect(app.shows("id:settings-update-head >> text:Not checked yet")).toBe(true);
+  expect(app.host.calls().some((call) => call.name === "morph.desktop.checkUpdate")).toBe(false);
   expect(app.texts()).toContain("Automatic updates");
 
   // Toggling persists via desktop host RPC and never sends PUT /settings/auto-update to the remote server.
@@ -276,7 +281,7 @@ test("with desktopAutoUpdate, the desktop app shows and saves automatic updates 
   expect(app.host.calls().find((call) => call.name === "morph.desktop.setAutoUpdate")?.data).toEqual({ enabled: true });
   expect(calls.some((call) => call.method === "PUT" && call.path === "/settings/auto-update")).toBe(false);
 
-  // Manual Check for updates offers in-place Restart to update even while connected to a remote server.
+  // Check for updates offers in-place Restart to update even while connected to a remote server.
   await app.press("id:settings-update-check");
   await app.waitFor("Restart to update");
   expect(app.count("id:settings-update-shell-install")).toBe(1);

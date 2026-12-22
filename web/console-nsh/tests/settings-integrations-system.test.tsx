@@ -56,7 +56,19 @@ const RELEASE = {
 const SERVER_ASSET = { platform: "linux-amd64", asset_url: "https://downloads.example/MrMorph-linux-amd64.tar.gz", checksum: "sha256:" + "f".repeat(64) };
 const APK = "https://downloads.example/MrMorph-android.apk";
 
-test("Updates: shows the version, finds a release, opens this device's download and copies its checksum", async () => {
+/** The core's version shown: the card has read the server's settings. */
+const LOADED = "id:settings-update-server-state >> text:v0.9.0";
+/** Whether a component's row (its version, the release found, a failed check, its note) reads `text`. */
+const says = (app: { shows(selector: string): boolean }, target: "shell" | "server", text: string) =>
+  app.shows(`id:settings-update-${target} >> text:${text}`);
+/** Whether the card's head (its title, the line under it) reads `text`. */
+const heads = (app: { shows(selector: string): boolean }, text: string) => app.shows(`id:settings-update-head >> text:${text}`);
+/** The card's texts, one per line: the notes' items are among them. */
+const notesText = (app: { texts(): string[] }) => app.texts().join("\n");
+/** The names heading each release in the notes ("Shell · v2.0.0"), in order: none while one release is the section's own title. */
+const noteTitles = (app: { texts(): string[] }) => app.texts().filter((text) => /^(Shell|Core|Shell and core) · v/.test(text));
+
+test("Updates: checks by itself, opens this device's download and copies its checksum; what's new is a list", async () => {
   const { app, calls } = await openFixture({
     view: "app",
     host: { "morph.client.platform": BROWSER.macChrome },
@@ -77,28 +89,31 @@ test("Updates: shows the version, finds a release, opens this device's download 
       },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
-  expect(app.texts()).toContain("Not checked yet");
-  expect(app.shows("id:settings-update-server-download")).toBe(false);
-  await app.press("id:settings-update-check");
-  await app.waitFor("Available: v1.0.0");
+  await app.waitFor(LOADED);
+  // No button to ask: the check runs as the card opens.
+  await app.waitFor("Download for macOS (Apple silicon)");
+  expect(app.count("id:settings-update-check")).toBe(0);
   const check = calls.find((call) => call.path === "/settings/auto-update/check");
   expect(check?.query.get("channel")).toBe("community");
   expect(check?.query.get("download_os")).toBe("darwin");
   expect(check?.query.get("download_arch")).toBe("arm64");
-  // The release is told once, in the shared notes, as the server's.
-  await app.waitFor("Server · v1.0.0");
-  expect(app.count("id:settings-update-note")).toBe(1);
-  expect(app.texts().some((text) => text.includes("Faster startup"))).toBe(true);
+  expect(heads(app, "v1.0.0 is available")).toBe(true);
+  expect(says(app, "server", "→ v1.0.0")).toBe(true);
+  // One release: its version is the section's title, its date beside it, its notes a list.
+  expect(app.texts()).toContain("What's new in v1.0.0");
+  expect(app.shows("id:settings-update-notes-date")).toBe(true);
+  expect(noteTitles(app)).toEqual([]);
+  expect(notesText(app)).toContain("Faster startup");
+  expect(app.count("id:settings-update-note-entry")).toBe(1);
   expect(app.texts().some((text) => text.includes("Changelog"))).toBe(false);
-  expect(app.texts()).toContain("Download for macOS (Apple silicon)");
   await app.press("id:settings-update-server-download");
   expect(app.openedUrls()).toContain("https://downloads.example/morph-1.0.0.dmg");
   expect(app.openedUrls()).not.toContain(SERVER_ASSET.asset_url);
-  // An icon button, named by its former label; the checksum is text beside its copy button.
+  // An icon button at the section's top right, named by its label.
   expect(app.texts()).not.toContain("All releases");
   await app.press("label:All releases");
   expect(app.openedUrls()).toContain("https://mistermorph.com/releases/?channel=community");
+  // The checksum is text under the title, beside its copy button.
   expect(app.texts()).toContain("SHA256");
   expect(app.shows("id:settings-update-server-checksum-value")).toBe(true);
   await app.press("id:settings-update-server-checksum");
@@ -117,8 +132,6 @@ test("Updates: Android in a browser on a Linux server downloads the Android app,
       },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
-  await app.press("id:settings-update-check");
   await app.waitFor("Download for Android");
   const check = calls.find((call) => call.path === "/settings/auto-update/check");
   expect(check?.query.get("download_os")).toBe("android");
@@ -134,8 +147,6 @@ test("Updates: an older server without a download offers its file only to the sa
   // The server answers as before this change: only its own file, for linux-amd64.
   const api = { "GET /settings/auto-update": { body: AUTO_UPDATE }, "POST /settings/auto-update/check": { body: { ...RELEASE, ...SERVER_ASSET } } };
   const android = await openFixture({ view: "app", host: { "morph.client.platform": BROWSER.android }, api });
-  await android.app.waitFor("Installed: v0.9.0");
-  await android.app.press("id:settings-update-check");
   await android.app.waitFor("Pick a download for this device on the releases page.");
   expect(android.app.shows("id:settings-update-server-download")).toBe(false);
   expect(android.app.shows("id:settings-update-server-checksum")).toBe(false);
@@ -143,8 +154,6 @@ test("Updates: an older server without a download offers its file only to the sa
   expect(android.app.openedUrls()).toEqual(["https://mistermorph.com/releases/?channel=community"]);
 
   const linux = await openFixture({ view: "app", host: { "morph.client.platform": BROWSER.linuxAmd64 }, api });
-  await linux.app.waitFor("Installed: v0.9.0");
-  await linux.app.press("id:settings-update-check");
   await linux.app.waitFor("Download for Linux (x86-64)");
   await linux.app.press("id:settings-update-server-download");
   expect(linux.app.openedUrls()).toEqual([SERVER_ASSET.asset_url]);
@@ -172,8 +181,6 @@ test("Updates: a system of unknown architecture picks its build; each opens its 
       },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
-  await app.press("id:settings-update-check");
   await app.waitFor("Pick the build for this device.");
   expect(calls.find((call) => call.path === "/settings/auto-update/check")?.query.has("download_arch")).toBe(false);
   expect(app.texts()).toContain("Download for Linux (x86-64)");
@@ -185,28 +192,26 @@ test("Updates: a system of unknown architecture picks its build; each opens its 
 });
 
 test("Updates: no download for an unknown system or an unpublished one; the releases page instead", async () => {
-  let download: Record<string, unknown> = { status: "unavailable", reason: "unknown_platform" };
-  const { app, calls } = await openFixture({
-    view: "app",
-    // No `morph.client.platform`: the host cannot tell.
-    api: {
-      "GET /settings/auto-update": { body: AUTO_UPDATE },
-      "POST /settings/auto-update/check": () => ({ body: { ...RELEASE, ...SERVER_ASSET, download } }),
-    },
-  });
-  await app.waitFor("Installed: v0.9.0");
-  await app.press("id:settings-update-check");
-  await app.waitFor("Couldn't tell which system this device runs. Pick a download on the releases page.");
-  expect(calls.find((call) => call.path === "/settings/auto-update/check")?.query.get("download_os")).toBe("");
-  expect(app.shows("id:settings-update-server-download")).toBe(false);
-  expect(app.shows("id:settings-update-server-checksum")).toBe(false);
-  await app.press("id:settings-update-server-open-releases");
-  expect(app.openedUrls()).toEqual(["https://mistermorph.com/releases/?channel=community"]);
+  const open = (download: Record<string, unknown>) =>
+    openFixture({
+      view: "app",
+      // No `morph.client.platform`: the host cannot tell.
+      api: {
+        "GET /settings/auto-update": { body: AUTO_UPDATE },
+        "POST /settings/auto-update/check": { body: { ...RELEASE, ...SERVER_ASSET, download } },
+      },
+    });
+  const unknown = await open({ status: "unavailable", reason: "unknown_platform" });
+  await unknown.app.waitFor("Couldn't tell which system this device runs. Pick a download on the releases page.");
+  expect(unknown.calls.find((call) => call.path === "/settings/auto-update/check")?.query.get("download_os")).toBe("");
+  expect(unknown.app.shows("id:settings-update-server-download")).toBe(false);
+  expect(unknown.app.shows("id:settings-update-server-checksum")).toBe(false);
+  await unknown.app.press("id:settings-update-server-open-releases");
+  expect(unknown.app.openedUrls()).toEqual(["https://mistermorph.com/releases/?channel=community"]);
 
-  download = { status: "unavailable", reason: "unreachable", os: "android" };
-  await app.press("id:settings-update-check");
-  await app.waitFor("Couldn't load this release's downloads. Pick one on the releases page.");
-  expect(app.shows("id:settings-update-server-download")).toBe(false);
+  const unreachable = await open({ status: "unavailable", reason: "unreachable", os: "android" });
+  await unreachable.app.waitFor("Couldn't load this release's downloads. Pick one on the releases page.");
+  expect(unreachable.app.shows("id:settings-update-server-download")).toBe(false);
 });
 
 test("Updates: the Android app's own message for a release without the app", async () => {
@@ -218,15 +223,13 @@ test("Updates: the Android app's own message for a release without the app", asy
       "POST /settings/auto-update/check": { body: { ...RELEASE, ...SERVER_ASSET, download: { status: "unavailable", reason: "not_published", os: "android" } } },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
-  await app.press("id:settings-update-check");
   await app.waitFor("This release has no download for Android.");
   expect(app.shows("id:settings-update-server-download")).toBe(false);
   expect(app.shows("id:settings-update-server-open-releases")).toBe(true);
 });
 
-test("Updates: a failed check drops the last download and its notes", async () => {
-  let fail = false;
+test("Updates: a failed check says why and offers Try again, which finds the release with its download and notes", async () => {
+  let fail = true;
   const { app } = await openFixture({
     view: "app",
     host: { "morph.client.platform": BROWSER.android },
@@ -238,12 +241,9 @@ test("Updates: a failed check drops the last download and its notes", async () =
           : { body: { ...RELEASE, ...SERVER_ASSET, download: { status: "available", os: "android", url: APK } } },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
-  await app.press("id:settings-update-check");
-  await app.waitFor("Download for Android");
-  fail = true;
-  await app.press("id:settings-update-check");
   await app.waitFor("Couldn't check for updates: release feed unreachable");
+  expect(heads(app, "Couldn't check for updates")).toBe(true);
+  expect(app.texts()).toContain("Try again");
   expect(app.shows("id:settings-update-server-download")).toBe(false);
   expect(app.shows("id:settings-update-server-open-releases")).toBe(false);
   expect(app.shows("id:settings-update-notes")).toBe(false);
@@ -252,6 +252,8 @@ test("Updates: a failed check drops the last download and its notes", async () =
   await app.press("id:settings-update-check");
   await app.waitFor("Download for Android");
   expect(app.shows("id:settings-update-notes")).toBe(true);
+  expect(says(app, "server", "Couldn't check for updates: release feed unreachable")).toBe(false);
+  expect(app.count("id:settings-update-check")).toBe(0);
 });
 
 test("Updates: a failed check says why; up to date says so", async () => {
@@ -264,14 +266,13 @@ test("Updates: a failed check says why; up to date says so", async () => {
         fail ? { status: 500, body: { error: "release feed unreachable" } } : { body: { channel: "community", latest_version: "0.9.0" } },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
-  await app.press("id:settings-update-check");
   await app.waitFor("Couldn't check for updates: release feed unreachable");
   fail = false;
   await app.press("id:settings-update-check");
-  await app.waitFor("Up to date");
+  await app.waitUntil(() => heads(app, "Up to date"));
   expect(app.shows("id:settings-update-server-release")).toBe(false);
   expect(app.shows("id:settings-update-notes")).toBe(false);
+  expect(app.count("id:settings-update-check")).toBe(0);
 });
 
 // The switch is the desktop app's (tests/desktop-update-install.test.tsx: absent elsewhere).
@@ -290,7 +291,7 @@ test("Updates: automatic updates save with the page's revision; a failed save re
       },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
+  await app.waitFor(LOADED);
   await app.press("id:settings-update-auto");
   await app.waitUntil(() => eventsNamed("update.revision").length === 1);
   const put = calls.find((call) => call.method === "PUT");
@@ -300,10 +301,6 @@ test("Updates: automatic updates save with the page's revision; a failed save re
   await app.waitFor("config changed on disk");
   await app.waitUntil(() => calls.filter((call) => call.method === "GET" && call.path === "/settings/auto-update").length === 2);
 });
-
-/** Whether a row's update state reads `text`. */
-const says = (app: { shows(selector: string): boolean }, target: "shell" | "server", text: string) =>
-  app.shows(`id:settings-update-${target}-state >> text:${text}`);
 
 const DESKTOP_CHECK = {
   status: "current_version_unknown",
@@ -315,7 +312,7 @@ const DESKTOP_CHECK = {
   checksum: "sha256:desktop",
 };
 
-test("Updates: the desktop app's version is the shell's, the server's its own; one check asks the host for the shell and the server for itself", async () => {
+test("Updates: the desktop app's version is the shell's, the core's its own; the app's check waits for a press while automatic updates are off", async () => {
   const { app, calls } = await openFixture({
     view: "app",
     runtime: "desktop",
@@ -326,39 +323,36 @@ test("Updates: the desktop app's version is the shell's, the server's its own; o
     },
     host: { "morph.desktop.checkUpdate": DESKTOP_CHECK },
   });
-  await app.waitFor("Installed: v1.2.3 · Desktop app");
-  expect(app.texts()).toContain("Installed: v0.9.0");
+  await app.waitFor("id:settings-update-shell-state >> text:v1.2.3");
+  expect(says(app, "shell", "Desktop app")).toBe(true);
+  expect(app.shows(LOADED)).toBe(true);
+  expect(says(app, "server", "Built into this app")).toBe(true);
   expect(app.texts()).toContain("Shell version");
-  expect(app.texts()).toContain("Server version");
-  expect(says(app, "shell", "Not checked yet")).toBe(true);
-  expect(says(app, "server", "Not checked yet")).toBe(true);
+  expect(app.texts()).toContain("Core version");
+  // The core's check costs nothing and runs by itself; the app's own downloads, so it waits.
+  await app.waitUntil(() => says(app, "server", "→ v1.0.0"));
+  expect(heads(app, "Not checked yet")).toBe(true);
+  expect(app.host.calls().some((call) => call.name === "morph.desktop.checkUpdate")).toBe(false);
   await app.press("id:settings-update-check");
-  await app.waitUntil(() => says(app, "shell", "Development build. The latest release is v2.0.0."));
-  await app.waitUntil(() => says(app, "server", "Available: v1.0.0"));
-  // Each component was asked once, by its own check: the host for the shell, the server for itself.
+  await app.waitUntil(() => app.host.calls().some((call) => call.name === "morph.desktop.checkUpdate"));
+  // The app is a development build; the core's release is the head's, with the releases page.
+  await app.waitUntil(() => heads(app, "v1.0.0 is available for the core"));
+  expect(heads(app, "The core updates where it runs.")).toBe(true);
   expect(app.host.calls().filter((call) => call.name === "morph.desktop.checkUpdate")).toHaveLength(1);
   const checks = calls.filter((call) => call.path === "/settings/auto-update/check");
-  expect(checks).toHaveLength(1);
-  // The server's check names no device: there is a shell to update here.
-  expect(checks[0].query.has("download_os")).toBe(false);
+  // Once by itself, once with the press. Neither names a device: there is a shell to update here.
+  expect(checks).toHaveLength(2);
+  expect(checks.some((call) => call.query.has("download_os"))).toBe(false);
   expect(app.host.calls().some((call) => call.name === "morph.client.platform")).toBe(false);
-  // The shell's own file, under the plain label as before; opening it is the reader's own press.
-  expect(app.openedUrls()).toEqual([]);
-  expect(app.texts()).toContain("Download");
-  await app.press("id:settings-update-shell-download");
-  expect(app.openedUrls()).toEqual(["https://downloads.example/MrMorph-darwin-arm64.tar.gz"]);
-  // The server's is not this machine's: the releases page, never the server's own file.
-  await app.waitFor("The server updates where it runs. Its builds are on the releases page.");
+  // The core's file is not this machine's: the releases page, never the server's own file.
   expect(app.shows("id:settings-update-server-download")).toBe(false);
+  expect(app.openedUrls()).toEqual([]);
   await app.press("id:settings-update-server-open-releases");
   expect(app.openedUrls()).toContain("https://mistermorph.com/releases/?channel=community");
   // The versions stay where they came from.
-  expect(app.texts()).toContain("Installed: v1.2.3 · Desktop app");
-  expect(app.texts()).toContain("Installed: v0.9.0");
+  expect(app.shows("id:settings-update-shell-state >> text:v1.2.3")).toBe(true);
+  expect(app.shows(LOADED)).toBe(true);
 });
-
-/** The titles of the shared notes' entries ("Shell and server · v1.0.0"), in order. */
-const noteTitles = (app: { texts(): string[] }) => app.texts().filter((text) => /^(Shell|Server|Shell and server) · v/.test(text));
 
 test("Updates: no channel to pick and no Pro; every check reads Community, whatever channel is saved", async () => {
   const { app, calls } = await openFixture({
@@ -372,19 +366,19 @@ test("Updates: no channel to pick and no Pro; every check reads Community, whate
     },
     host: { "morph.desktop.checkUpdate": { ...DESKTOP_CHECK, channel: "community" } },
   });
-  await app.waitFor("Installed: v0.9.0");
+  await app.waitFor(LOADED);
   expect(app.shows("id:settings-update-channel")).toBe(false);
   expect(app.count("label:Release channel")).toBe(0);
   expect(app.texts().some((text) => /\bPro\b|Release channel|Community/.test(text))).toBe(false);
-  // One control checks: no check button of the shell's or the server's own.
-  expect(app.count("id:settings-update-check")).toBe(1);
+  // One control checks: no check button of the shell's or the core's own.
+  await app.waitUntil(() => app.enabled("id:settings-update-check"));
   expect(app.count("label:Check for updates")).toBe(1);
   expect(app.shows("id:settings-update-shell-check")).toBe(false);
   expect(app.shows("id:settings-update-server-check")).toBe(false);
   await app.press("id:settings-update-check");
-  await app.waitUntil(() => says(app, "server", "Available: v1.0.0"));
-  await app.waitUntil(() => says(app, "shell", "Development build. The latest release is v2.0.0."));
-  expect(calls.find((call) => call.path === "/settings/auto-update/check")?.query.get("channel")).toBe("community");
+  await app.waitUntil(() => says(app, "server", "→ v1.0.0"));
+  await app.waitUntil(() => app.host.calls().some((call) => call.name === "morph.desktop.checkUpdate"));
+  expect(calls.filter((call) => call.path === "/settings/auto-update/check").every((call) => call.query.get("channel") === "community")).toBe(true);
   expect(app.host.calls().find((call) => call.name === "morph.desktop.checkUpdate")?.data).toEqual({ channel: "community" });
   // Checking saved nothing: the stored channel is as it was.
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
@@ -394,7 +388,7 @@ test("Updates: no channel to pick and no Pro; every check reads Community, whate
   expect(calls.find((call) => call.method === "PUT")?.json.auto_update).toEqual({ enabled: true });
 });
 
-test("Updates: while the checks run the one button is off and says so; a press then asks nothing again", async () => {
+test("Updates: Check for updates is off while a check runs; a press then asks nothing again", async () => {
   const { app, calls } = await openFixture({
     view: "app",
     runtime: "desktop",
@@ -408,26 +402,24 @@ test("Updates: while the checks run the one button is off and says so; a press t
   });
   const serverChecks = () => calls.filter((call) => call.path === "/settings/auto-update/check");
   const shellChecks = () => app.host.calls().filter((call) => call.name === "morph.desktop.checkUpdate");
-  await app.waitFor("Installed: v0.9.0");
-  void app.press("id:settings-update-check").catch(() => {});
-  await app.waitUntil(() => says(app, "server", "Checking for updates…"));
-  // The shell's answer is shown while the server's is awaited; the button stays off until both end.
-  await app.waitUntil(() => says(app, "shell", "Development build. The latest release is v2.0.0."));
+  await app.waitFor(LOADED);
+  // The core's own check runs as the card opens; the button waits for it.
+  await app.waitFor("id:settings-update-check");
   expect(app.enabled("id:settings-update-check")).toBe(false);
   await app.press("id:settings-update-check").catch(() => {});
-  await app.waitUntil(() => says(app, "server", "Available: v1.0.0"));
+  await app.waitUntil(() => says(app, "server", "→ v1.0.0"));
   expect(serverChecks()).toHaveLength(1);
-  expect(shellChecks()).toHaveLength(1);
-  // Once both ended, a press is another round: each component asked once more.
+  expect(shellChecks()).toHaveLength(0);
+  // Then a press is a round of every check: each asked once more.
   await app.waitUntil(() => app.enabled("id:settings-update-check"));
   await app.press("id:settings-update-check");
-  await app.waitUntil(() => serverChecks().length === 2 && shellChecks().length === 2);
-  await app.waitUntil(() => app.enabled("id:settings-update-check"));
+  await app.waitUntil(() => serverChecks().length === 2 && shellChecks().length === 1);
+  await app.waitUntil(() => heads(app, "v1.0.0 is available for the core"));
   expect(serverChecks()).toHaveLength(2);
-  expect(shellChecks()).toHaveLength(2);
+  expect(shellChecks()).toHaveLength(1);
 });
 
-test("Updates: the server's check failing leaves the shell's answer, its download and its notes", async () => {
+test("Updates: the core's check failing leaves the shell's answer, its download and its notes", async () => {
   const { app } = await openFixture({
     view: "app",
     runtime: "desktop",
@@ -438,18 +430,18 @@ test("Updates: the server's check failing leaves the shell's answer, its downloa
     },
     host: { "morph.desktop.checkUpdate": { ...DESKTOP_CHECK, status: "update_available", update_available: true, current_version: "1.2.3", release_notes: "- Shell fix" } },
   });
-  await app.waitFor("Installed: v0.9.0");
-  await app.press("id:settings-update-check");
   await app.waitUntil(() => says(app, "server", "Couldn't check for updates: release feed unreachable"));
-  await app.waitUntil(() => says(app, "shell", "Available: v2.0.0"));
+  await app.press("id:settings-update-check");
+  await app.waitUntil(() => says(app, "shell", "→ v2.0.0"));
+  expect(heads(app, "v2.0.0 is available")).toBe(true);
   expect(app.shows("id:settings-update-shell-download")).toBe(true);
   expect(app.shows("id:settings-update-server-release")).toBe(false);
-  expect(noteTitles(app)).toEqual(["Shell · v2.0.0"]);
-  expect(app.texts().some((text) => text.includes("Shell fix"))).toBe(true);
-  expect(app.enabled("id:settings-update-check")).toBe(true);
+  expect(says(app, "server", "Couldn't check for updates: release feed unreachable")).toBe(true);
+  expect(app.texts()).toContain("What's new in v2.0.0");
+  expect(notesText(app)).toContain("Shell fix");
 });
 
-test("Updates: the shell's check failing leaves the server's answer and its notes", async () => {
+test("Updates: the shell's check failing leaves the core's answer and its notes", async () => {
   const { app } = await openFixture({
     view: "app",
     runtime: "desktop",
@@ -460,18 +452,37 @@ test("Updates: the shell's check failing leaves the server's answer and its note
     },
     // No `morph.desktop.checkUpdate`: the host's check fails.
   });
-  await app.waitFor("Installed: v0.9.0");
+  await app.waitUntil(() => says(app, "server", "→ v1.0.0"));
   await app.press("id:settings-update-check");
-  await app.waitUntil(() => says(app, "server", "Available: v1.0.0"));
-  await app.waitUntil(() => app.shows("id:settings-update-shell-state >> text:/^Couldn't check for updates: /"));
+  await app.waitUntil(() => app.shows("id:settings-update-shell >> text:/^Couldn't check for updates: /"));
+  // A release found comes before a failed check in the head.
+  expect(heads(app, "v1.0.0 is available for the core")).toBe(true);
   expect(app.shows("id:settings-update-shell-release")).toBe(false);
   expect(app.shows("id:settings-update-server-open-releases")).toBe(true);
-  expect(noteTitles(app)).toEqual(["Server · v1.0.0"]);
-  expect(app.texts().some((text) => text.includes("Faster startup"))).toBe(true);
+  expect(app.texts()).toContain("What's new in v1.0.0");
+  expect(notesText(app)).toContain("Faster startup");
 });
 
+/** A desktop app whose own check answers `shellAnswer`, checked with a press beside the core's. */
+async function openBoth(shellAnswer: Record<string, unknown>) {
+  const opened = await openFixture({
+    view: "app",
+    runtime: "desktop",
+    features: ["checkUpdate"],
+    api: {
+      "GET /settings/auto-update": { body: AUTO_UPDATE },
+      "POST /settings/auto-update/check": { body: { ...RELEASE, ...SERVER_ASSET } },
+    },
+    host: { "morph.desktop.checkUpdate": shellAnswer },
+  });
+  await opened.app.waitUntil(() => opened.app.enabled("id:settings-update-check"));
+  await opened.app.press("id:settings-update-check");
+  await opened.app.waitUntil(() => opened.app.shows("id:settings-update-shell-state >> text:/^→ /"));
+  return opened.app;
+}
+
 test("Updates: one release for both is told once, for both; different releases each have their entry", async () => {
-  let shellAnswer: Record<string, unknown> = {
+  const shellAnswer = {
     ...DESKTOP_CHECK,
     status: "update_available",
     update_available: true,
@@ -481,40 +492,26 @@ test("Updates: one release for both is told once, for both; different releases e
     // The same notes, spaced otherwise.
     release_notes: `## Changelog\n\n-   ${SHA}   Faster startup\n`,
   };
-  const { app } = await openFixture({
-    view: "app",
-    runtime: "desktop",
-    features: ["checkUpdate"],
-    api: {
-      "GET /settings/auto-update": { body: AUTO_UPDATE },
-      "POST /settings/auto-update/check": { body: { ...RELEASE, ...SERVER_ASSET } },
-    },
-    host: { "morph.desktop.checkUpdate": () => shellAnswer },
-  });
-  await app.waitFor("Installed: v0.9.0");
-  await app.press("id:settings-update-check");
-  await app.waitUntil(() => says(app, "shell", "Available: v1.0.0") && says(app, "server", "Available: v1.0.0"));
-  expect(noteTitles(app)).toEqual(["Shell and server · v1.0.0"]);
-  expect(app.texts().filter((text) => text.includes("Faster startup"))).toHaveLength(1);
-  expect(app.count("id:settings-update-all-releases")).toBe(1);
-  // Each keeps its own download under its own row.
-  expect(app.shows("id:settings-update-shell-download")).toBe(true);
-  expect(app.shows("id:settings-update-server-open-releases")).toBe(true);
+  const same = await openBoth(shellAnswer);
+  expect(says(same, "shell", "→ v1.0.0") && says(same, "server", "→ v1.0.0")).toBe(true);
+  expect(same.texts()).toContain("What's new in v1.0.0");
+  expect(noteTitles(same)).toEqual([]);
+  expect(notesText(same).split("Faster startup")).toHaveLength(2);
+  expect(same.count("id:settings-update-all-releases")).toBe(1);
+  // The head is the shell's: its download.
+  expect(same.shows("id:settings-update-shell-download")).toBe(true);
 
   // Another version for the shell: its own entry, the shell's first.
-  shellAnswer = { ...shellAnswer, latest_version: "2.0.0", release_notes: "- New window" };
-  await app.press("id:settings-update-check");
-  await app.waitUntil(() => says(app, "shell", "Available: v2.0.0"));
-  await app.waitUntil(() => noteTitles(app).length === 2);
-  expect(noteTitles(app)).toEqual(["Shell · v2.0.0", "Server · v1.0.0"]);
-  expect(app.texts().some((text) => text.includes("New window"))).toBe(true);
-  expect(app.texts().filter((text) => text.includes("Faster startup"))).toHaveLength(1);
+  const other = await openBoth({ ...shellAnswer, latest_version: "2.0.0", release_notes: "- New window" });
+  expect(other.texts()).toContain("What's new");
+  expect(noteTitles(other)).toEqual(["Shell · v2.0.0", "Core · v1.0.0"]);
+  expect(notesText(other)).toContain("New window");
+  expect(notesText(other).split("Faster startup")).toHaveLength(2);
 
   // The same version with other notes is not passed off as one release.
-  shellAnswer = { ...shellAnswer, latest_version: "1.0.0", release_notes: "- Shell only fix" };
-  await app.press("id:settings-update-check");
-  await app.waitUntil(() => app.texts().some((text) => text.includes("Shell only fix")));
-  expect(noteTitles(app)).toEqual(["Shell · v1.0.0", "Server · v1.0.0"]);
+  const notes = await openBoth({ ...shellAnswer, release_notes: "- Shell only fix" });
+  expect(notesText(notes)).toContain("Shell only fix");
+  expect(noteTitles(notes)).toEqual(["Shell · v1.0.0", "Core · v1.0.0"]);
 });
 
 test("Updates: a server that cannot be read is Unknown, never the desktop app's version", async () => {
@@ -526,12 +523,12 @@ test("Updates: a server that cannot be read is Unknown, never the desktop app's 
     host: { "morph.desktop.checkUpdate": DESKTOP_CHECK },
   });
   await app.waitFor("backend unreachable");
-  expect(app.texts()).toContain("Installed: v1.2.3 · Desktop app");
-  expect(app.texts()).toContain("Installed: Unknown");
-  expect(app.texts().filter((text) => text.includes("v1.2.3"))).toEqual(["Installed: v1.2.3 · Desktop app"]);
+  expect(app.shows("id:settings-update-shell-state >> text:v1.2.3")).toBe(true);
+  await app.waitUntil(() => app.shows("id:settings-update-server-state >> text:Unknown"));
+  expect(app.texts().filter((text) => text.includes("v1.2.3"))).toEqual(["v1.2.3"]);
 });
 
-test("Updates: a desktop host that does not tell its version is Unknown, never the server's; without a check it says so", async () => {
+test("Updates: a desktop host that does not tell its version is Unknown, never the core's; without a check it says so", async () => {
   const { app, calls } = await openFixture({
     view: "app",
     runtime: "desktop",
@@ -543,12 +540,11 @@ test("Updates: a desktop host that does not tell its version is Unknown, never t
       "POST /settings/auto-update/check": { body: { channel: "community", latest_version: "0.9.0" } },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
-  expect(app.texts()).toContain("Installed: Unknown · Desktop app");
+  await app.waitFor(LOADED);
+  expect(app.shows("id:settings-update-shell-state >> text:Unknown")).toBe(true);
   expect(says(app, "shell", "Update checks aren't available for this app.")).toBe(true);
-  // The one button still checks what can be checked: the server only.
-  await app.press("id:settings-update-check");
-  await app.waitUntil(() => says(app, "server", "Up to date"));
+  // What can be checked is checked by itself: the core only.
+  await app.waitUntil(() => heads(app, "Up to date"));
   expect(says(app, "shell", "Update checks aren't available for this app.")).toBe(true);
   expect(calls.filter((call) => call.path === "/settings/auto-update/check")).toHaveLength(1);
   expect(app.host.calls().some((call) => call.name === "morph.desktop.checkUpdate")).toBe(false);
@@ -564,10 +560,10 @@ test("Updates: a host's `shell` is the shell's version", async () => {
     api: { "GET /settings/auto-update": { body: AUTO_UPDATE } },
     host: { "morph.desktop.checkUpdate": DESKTOP_CHECK },
   });
-  await app.waitFor("Installed: v1.4.0 · Desktop app");
+  await app.waitFor("id:settings-update-shell-state >> text:v1.4.0");
 });
 
-test("Updates: a browser has no shell: only the server's version and check", async () => {
+test("Updates: a browser has no shell: only the core's version and check", async () => {
   const { app, calls } = await openFixture({
     view: "app",
     host: { "morph.client.platform": BROWSER.linuxAmd64 },
@@ -576,21 +572,21 @@ test("Updates: a browser has no shell: only the server's version and check", asy
       "POST /settings/auto-update/check": { body: { ...RELEASE, ...SERVER_ASSET } },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
-  expect(app.texts()).toContain("Server version");
+  await app.waitFor(LOADED);
+  expect(app.texts()).toContain("Core version");
   expect(app.texts()).not.toContain("Shell version");
   expect(app.shows("id:settings-update-shell")).toBe(false);
-  expect(app.count("id:settings-update-check")).toBe(1);
   expect(app.texts().some((text) => text.includes("Desktop app") || text.includes("Android app") || text.includes("iOS app"))).toBe(false);
-  await app.press("id:settings-update-check");
-  await app.waitUntil(() => says(app, "server", "Available: v1.0.0"));
+  await app.waitUntil(() => says(app, "server", "→ v1.0.0"));
+  expect(says(app, "server", "On console.test")).toBe(true);
+  expect(app.count("id:settings-update-check")).toBe(0);
   // The browser's check still names this device's download, and it is the only check.
   expect(calls.filter((call) => call.path === "/settings/auto-update/check")).toHaveLength(1);
   expect(calls.find((call) => call.path === "/settings/auto-update/check")?.query.get("download_os")).toBe("linux");
-  expect(noteTitles(app)).toEqual(["Server · v1.0.0"]);
+  expect(app.texts()).toContain("What's new in v1.0.0");
 });
 
-test("Updates: another server starts over: its own version, no last server's result, Unknown when it fails", async () => {
+test("Updates: another server starts over: its own version and check, no last server's result, Unknown when it fails", async () => {
   const { app } = await openFixture({
     view: "app",
     host: { "morph.client.platform": BROWSER.linuxAmd64 },
@@ -603,25 +599,30 @@ test("Updates: another server starts over: its own version, no last server's res
           ? { body: { ...AUTO_UPDATE, current_version: "1.1.0", build_channel: "pro" } }
           : { status: 502, body: { error: "server unreachable" } };
       },
+      "POST /proxy": (request) =>
+        String(request.query.get("uri")).startsWith("/settings/auto-update/check")
+          ? { body: { ...RELEASE, current_version: "1.1.0", latest_version: "1.2.0", download: { status: "available", os: "linux", arch: "amd64", url: "https://downloads.example/v1.2.0/MrMorph-linux-amd64.tar.gz" } } }
+          : { status: 404, body: { error: "no stub" } },
     },
   });
-  await app.waitFor("Installed: v0.9.0");
-  await app.press("id:settings-update-check");
-  await app.waitUntil(() => says(app, "server", "Available: v1.0.0"));
+  await app.waitUntil(() => says(app, "server", "→ v1.0.0"));
   await app.waitFor("id:settings-update-server-release");
 
   await app.host.send("morph.fixture.endpoint", "ep_new");
   // A build of another channel than the one checked says so beside its version.
-  await app.waitFor("Installed: v1.1.0 · Pro");
-  expect(app.texts()).not.toContain("Installed: v0.9.0");
-  expect(says(app, "server", "Not checked yet")).toBe(true);
-  expect(app.shows("id:settings-update-server-release")).toBe(false);
-  expect(app.shows("id:settings-update-notes")).toBe(false);
+  await app.waitFor("id:settings-update-server-state >> text:v1.1.0 · Pro");
+  expect(says(app, "server", "v0.9.0")).toBe(false);
+  // Its own check, run as it loads: its own release and file, none of the last server's.
+  await app.waitUntil(() => says(app, "server", "→ v1.2.0"));
+  expect(says(app, "server", "→ v1.0.0")).toBe(false);
+  await app.press("id:settings-update-server-download");
+  expect(app.openedUrls()).toEqual(["https://downloads.example/v1.2.0/MrMorph-linux-amd64.tar.gz"]);
 
   await app.host.send("morph.fixture.endpoint", "ep_gone");
   await app.waitFor("server unreachable");
-  await app.waitUntil(() => app.texts().includes("Installed: Unknown"));
-  expect(app.texts().some((text) => text.includes("v1.1.0") || text.includes("v0.9.0"))).toBe(false);
+  await app.waitUntil(() => app.shows("id:settings-update-server-state >> text:Unknown"));
+  expect(app.texts().some((text) => text.includes("v1.1.0") || text.includes("v0.9.0") || text.includes("v1.2.0"))).toBe(false);
+  expect(app.shows("id:settings-update-notes")).toBe(false);
 });
 
 test("Updates: a failed load shows a notice", async () => {
@@ -711,24 +712,4 @@ test("Notifications on the desktop: the system's service answers, or its absence
   expect(missing.app.enabled(BUTTON)).toBe(false);
   expect(missing.app.shows(`${BUTTON} >> text:Unavailable`)).toBe(true);
   expect(missing.app.texts()).not.toContain("Background notifications are unavailable in this browser context.");
-});
-
-test("Updates: a second check that finds another file offers that one", async () => {
-  let url = "https://downloads.example/v1.0.0/MrMorph-android.apk";
-  const { app } = await openFixture({
-    view: "app",
-    host: { "morph.client.platform": BROWSER.android },
-    api: {
-      "GET /settings/auto-update": { body: AUTO_UPDATE },
-      "POST /settings/auto-update/check": () => ({ body: { ...RELEASE, ...SERVER_ASSET, download: { status: "available", os: "android", url } } }),
-    },
-  });
-  await app.waitFor("Installed: v0.9.0");
-  await app.press("id:settings-update-check");
-  await app.waitFor("Download for Android");
-  url = "https://downloads.example/v1.0.1/MrMorph-android.apk";
-  await app.press("id:settings-update-check");
-  await app.waitFor("Download for Android");
-  await app.press("id:settings-update-server-download");
-  expect(app.openedUrls()).toEqual(["https://downloads.example/v1.0.1/MrMorph-android.apk"]);
 });

@@ -243,7 +243,6 @@ function AppScenario() {
         endpointRef={updateEndpoint()}
         configRevision="rev-1"
         onConfigRevision={(revision) => report("update.revision", revision)}
-        onPartLayout={option("probeUpdate", false) ? (name, frame) => report("update.part", { name, frame }) : undefined}
       />
       {/* "Restart to update" asks first. */}
       <ConfirmHost />
