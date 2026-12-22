@@ -7,6 +7,7 @@
 mod attention;
 mod backend;
 mod config;
+mod connection;
 mod desktop_log;
 mod files;
 mod host;
@@ -108,10 +109,26 @@ fn main() -> ExitCode {
     // The backend starts while the window opens; not at all while the saved proxy blocks the
     // start (the window shows why, src/shell), nor when the Console chose a remote server on its
     // login page: the window then opens the Console on that server at once, and the local core
-    // starts only when the user goes back to it (`morph.desktop.useLocal`).
-    let remote = launch.blocked().is_none() && desktop.remote_server().is_some();
-    if launch.blocked().is_none() {
-        if remote {
+    // starts only when the user goes back to it (`morph.desktop.useLocal`). Nor on a first
+    // launch (src/connection.rs): the window opens the Console on the choice between the local
+    // core and a remote server, and the local core starts only once it is chosen.
+    let blocked = launch.blocked().is_some();
+    let remote = !blocked && desktop.remote_server().is_some();
+    let choosing = connection::needs_choice(
+        blocked,
+        remote,
+        desktop.connection_choice().is_some(),
+        connection::local_installed(
+            desktop.config_path.as_deref(),
+            &paths::default_config_path(),
+            std::env::var(connection::STATE_DIR_ENV).ok().as_deref(),
+        ),
+    );
+    if !blocked {
+        if choosing {
+            desktop.ask_connection_choice();
+            desktop.ui(host::Ui::OpenChoice);
+        } else if remote {
             desktop.ui(host::Ui::OpenRemote);
         } else {
             shell::start_backend(&desktop);

@@ -102,6 +102,31 @@ no local backend can be read. Choosing **This computer** again forgets the addre
 already runs in this session, the Console switches to it at once; otherwise the Console calls
 `morph.desktop.useLocal`, and the shell starts the backend and reloads the Console, as a restart does.
 
+### The first launch: local core or remote server
+
+A fresh installation asks where to connect before anything starts. The shell starts no backend and
+opens the Console on a page with two cards, **This computer** and **Remote server**, and **Next**
+(`/connection-choice`, `pages/login/ConnectionChoicePage.tsx`):
+
+- **This computer**: the Console calls `morph.desktop.useLocal`. The shell saves the choice
+  (`mistermorph_desktop_connection_v1` = `local`), starts the backend and reloads the Console on it,
+  and the automatic login leads into Setup as on any first run. If the backend does not start, the
+  startup error view shows; the choice stays saved, so the next launch starts the local core again.
+- **Remote server**: the Console goes to the login page with the server dialog open on the address.
+  No backend is started and nothing is saved until an address was checked and saved
+  (`mistermorph_console_server_v1`, as above). Until then the login page has a **Back** button to the
+  choice, so an address that does not answer never leaves the user without a way on.
+
+A launch asks only when all of this holds (`src/connection.rs`, decided in `main.rs` before the
+window opens): the saved proxy does not block the start, no remote server is saved, no local choice
+is saved, and there is no local installation. A local installation is known by the config file the
+launch resolved (`--config`, or `~/.morph/config.yaml`), by `~/.morph/config.yaml.imported`, or by
+`agent.db` in the state folder (`MISTER_MORPH_FILE_STATE_DIR`, else `~/.morph`). Every other launch
+goes on as before, and the server is still changed from the login page's **Change server**.
+
+The shell tells the Console of such a launch in its boot data (`firstLaunchConnection: true`, with
+an empty `origin` and `/connection-choice` as the location); the page shows only then.
+
 On a remote server the Console treats the server as any other remote one:
 
 - Settings' restart asks that server (`POST /system/restart`), not the shell.
