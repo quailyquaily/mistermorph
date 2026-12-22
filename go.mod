@@ -6,7 +6,7 @@ require (
 	charm.land/bubbles/v2 v2.2.0
 	charm.land/bubbletea/v2 v2.0.9
 	charm.land/lipgloss/v2 v2.0.6
-	github.com/Calcium-Ion/moejs v0.1.0-alpha.5.0.20261006033145-81508091e814
+	github.com/MoeForge/moejs v0.1.1
 	github.com/alecthomas/chroma/v2 v2.23.1
 	github.com/aws/aws-sdk-go-v2 v1.43.4
 	github.com/aws/aws-sdk-go-v2/config v1.32.35
@@ -18,6 +18,7 @@ require (
 	github.com/ebitengine/purego v0.9.1
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
+	github.com/hashicorp/yamux v0.1.2
 	github.com/hinshun/vt10x v0.0.0-20220301184237-5011da428d02
 	github.com/larksuite/oapi-sdk-go/v3 v3.8.1
 	github.com/lyricat/goutils v1.2.3
@@ -44,8 +45,8 @@ require (
 )
 
 require (
+	github.com/MoeForge/moego v0.1.0-alpha.3 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
-	github.com/hashicorp/yamux v0.1.2 // indirect
 )
 
 require (
