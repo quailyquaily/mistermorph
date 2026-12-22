@@ -45,9 +45,9 @@ test("a clearable field resets to the default, and an environment variable locks
   expect(JSON.parse(out(app, "saved"))).toEqual({ config_changes: {}, reset: ["llm.temperature"] });
   // MODEL comes from the environment: shown locked, by name.
   expect(app.shows("text:MODEL=gpt-5")).toBe(true);
-  // A flag manages Listen, which needs a restart.
+  // A flag manages Listen, which needs a restart: the page's restart banner tells that after a save, not the field.
   expect(app.shows("text:Managed by a command-line flag")).toBe(true);
-  expect(app.texts()).toContain("Restart required");
+  expect(app.texts()).not.toContain("Restart required");
   // With the config in agent.db the state folder is where agent.db is: locked, and it says how to move it.
   expect(app.enabled("label:State directory")).toBe(false);
   expect(app.shows("text:/^The folder agent.db is in.*--state-dir or MISTER_MORPH_FILE_STATE_DIR/")).toBe(true);

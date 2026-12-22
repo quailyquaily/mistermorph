@@ -396,6 +396,8 @@ export const SYSTEM_CONFIG_GROUPS = [
   {
     id: "logging",
     title: "Logging",
+    // Two short selects: one row on a phone too.
+    paired: true,
     fields: [
       { path: "logging.level", label: "Level", type: "select", options: LOGGING_LEVEL_OPTIONS },
       { path: "logging.format", label: "Format", type: "select", options: ["text", "json"] },

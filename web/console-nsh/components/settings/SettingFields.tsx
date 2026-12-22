@@ -124,14 +124,15 @@ function Part(props: {
  * A settings form's grid (the Vue console's `.settings-form-grid`): fields two to a row where there
  * is room, a wide field on a row of its own.
  */
-export function SettingFieldGrid(props: { children?: JSX.Element; class?: string; testID?: string; tight?: boolean }) {
-  const single = InSidePane() || false;
+export function SettingFieldGrid(props: { children?: JSX.Element; class?: string; testID?: string; tight?: boolean; paired?: boolean }) {
+  // `paired`: short controls that fit two to a row on a phone as well (Logging's two selects).
+  const single = InSidePane() || (isMobile() && !props.paired);
   // Two equal columns, 16pt apart (`.config-settings-fields`); `tight`: 12pt (`.settings-form-grid`,
   // the LLM form). A wide field spans the row (`col-span-full`). One column (a plain stack, where
   // every field takes the width) on phones and in side panes.
   return (
     <View
-      class={`${single || isMobile() ? "" : "grid grid-cols-2"} ${props.tight ? "gap-3" : "gap-4"} ${props.class ?? ""}`}
+      class={`${single ? "" : "grid grid-cols-2"} ${props.tight || (props.paired && isMobile()) ? "gap-3" : "gap-4"} ${props.class ?? ""}`}
       testID={props.testID}
     >
       {props.children}

@@ -14,7 +14,7 @@ import { isMobile } from "../../lib/shell";
 import { buildConfigUpdate, createConfigDraft } from "../../lib/core/config-fields.js";
 import { Button, TextField } from "../ui";
 import { useRevealRow } from "../settings-page/reveal";
-import { LoadingLine, RestartTag, SettingSwitch, SettingsCard } from "../settings-page/parts";
+import { LoadingLine, SettingSwitch, SettingsCard } from "../settings-page/parts";
 import { EnvManagedField } from "./EnvManagedField";
 import { SecretInput } from "./SecretInput";
 import { jsonTextError, SettingJson } from "./SettingJson";
@@ -61,6 +61,8 @@ export interface ConfigGroup {
   id: string;
   title?: string;
   note?: string;
+  /** Two fields to a row on phones too: for a group of short controls, such as two selects. */
+  paired?: boolean;
   fields: ConfigField[];
   [key: string]: unknown;
 }
@@ -231,10 +233,8 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
         fieldInactive(field) ||
         (group && groupInactiveNote(group)),
     );
-  const restartRequired = (field: ConfigField) => {
-    const mode = stateFor(field).apply_mode;
-    return mode === "runtime_restart" || mode === "process_restart";
-  };
+  // A field that needs a restart says nothing of it: saving one brings up the page's restart
+  // banner ("Some saved changes take effect after a restart."), which says it once for all.
   const environmentManaged = (field: ConfigField) => {
     const source = stateFor(field).source;
     return source === "environment_override" || source === "config_env_ref";
@@ -334,7 +334,6 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
     />
   );
 
-  const restartTag = () => <RestartTag />;
 
   // What the panel's Save asks of a json field (config-fields.js: it must parse), asked when its
   // dialog applies, so a draft that could not be saved never reaches the panel.
@@ -480,7 +479,6 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
           <If when={fieldInactive(field)}>
             <Text class="text-xs text-(--text-xs) italic text-muted-foreground">{dependencyNote(field)}</Text>
           </If>
-          <If when={restartRequired(field)}>{restartTag()}</If>
         </View>
         <SettingSwitch
           checked={Boolean(draft()[field.path])}
@@ -521,7 +519,6 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
       class="col-span-full"
       value={String(draft()[field.path] ?? "")}
       label={field.label || field.path}
-      labelRight={restartRequired(field) ? restartTag() : undefined}
       note={fieldInactive(field) ? dependencyNote(field) : field.note}
       noteItalic={fieldInactive(field)}
       below={sourceRow(field)}
@@ -547,7 +544,6 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
             else={
               <SettingField
                 label={field.label}
-                labelRight={restartRequired(field) ? restartTag() : undefined}
                 wide={wide()}
                 inactive={fieldInactive(field)}
                 note={fieldInactive(field) ? dependencyNote(field) : field.note}
@@ -596,7 +592,7 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
               <View class={`border-b border-line-soft ${isMobile() ? "-mt-3" : "-mt-4"}`}>{props.lead}</View>
             </If>
             <View class={groupInactiveNote(group()) ? "opacity-60" : ""}>
-              <SettingFieldGrid>
+              <SettingFieldGrid paired={group().paired}>
                 <Each of={visibleFields(group())} key={(field) => field.path}>
                   {(field) => fieldView(field(), group())}
                 </Each>
