@@ -209,13 +209,15 @@ func RolePromptBlock(name, prompt string) PromptBlock {
 	return PromptBlock{Content: fmt.Sprintf("## Your role: %s\n\nYour owner gave this role these instructions. Follow them in this work:\n\n%s", name, prompt)}
 }
 
-// roleTaskText puts a role's prompt ahead of a coder's task text: the coding CLI's system prompt
-// is its own, so the task is where the role's instructions can go.
-func roleTaskText(role *WorkerRole, task string) string {
-	if role == nil || strings.TrimSpace(role.Prompt) == "" {
+// RoleTaskText puts a role's prompt ahead of the task text a coding CLI is given: the CLI's system
+// prompt is its own, so the task is where the role's instructions can go. A role without a prompt
+// leaves the task as it is.
+func RoleTaskText(name, prompt, task string) string {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
 		return task
 	}
-	return fmt.Sprintf("Your role: %s\n%s\n\nTask:\n%s", strings.TrimSpace(role.Name), strings.TrimSpace(role.Prompt), task)
+	return fmt.Sprintf("Your role: %s\n%s\n\nTask:\n%s", strings.TrimSpace(name), prompt, task)
 }
 
 // workerRolesFromContext is the role set of the task the context runs in, nil for a task on a

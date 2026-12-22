@@ -142,10 +142,10 @@ A role is not a kind of agent. It is an attribute a helper of any kind can carry
 | `name` | People | What the helper is called: "Builder" |
 | `use_when` | The agent | One line on what work suits this role. The agent chooses by it |
 | `prompt` | The helper | Instructions added to the helper's own, for as long as it works |
-| `model_profile` | The runtime | Optional. One of `llm.profiles` that can do text |
+| `model_profile` | The runtime | Optional. One of `llm.profiles` that can do text, or a coding agent as `coder:<backend>` ([Assigning a role](#assigning-a-role)) |
 | `tools` | The runtime | Optional. The only tools a helper with the role may use, by name (`read_file`, `bash`, ...). Empty limits nothing |
 
-A role carries no choice of coder, and adds no tool: the call that starts the helper lists its tools, and a role's `tools` can only take from that list.
+A role adds no tool: the call that starts the helper lists its tools, and a role's `tools` can only take from that list.
 
 - A `spawn` call that asks for a tool outside the role's `tools` is refused and told the list (`spawn` itself is a tool like any other here). The agent sees each role's list beside its "use when" line.
 - A role with `tools` cannot be given to a `coder`: a coding CLI's tools are its own and cannot be limited, so such roles are not offered to `coder`, and a call that names one fails. Start that helper with `spawn`.
@@ -193,6 +193,7 @@ Once a kind is on a role set, whoever starts a helper of that kind must give it 
 - A role's `model_profile` can name a coding agent in place of a model profile: `coder:codex`, `coder:claude`, `coder:agy` or `coder:grok`, which is what the Console's picker (Settings → Persona → Roles, the same picker a job has) stores for one. Such a role's work goes to that coding agent, and the value is never read as a profile's name:
   - `coder` runs that agent when the call names no `coder`; a `coder` the call gives is used instead.
   - `work_thread` starts a new thread on such a role as a direct coder thread on that agent, with the role, unless the call gives its own `coder` or `model_profile`.
+  - A direct coder thread has no system prompt of the runtime's, so the prompt of the role `work_thread` gave it goes ahead of the text of every task in it, as for a `coder` sub-agent: the first task, and each one sent to the thread after. A `/clear` or `/think` is handled first, attached files stay at the end, and a task that starts with `/` (a command for the CLI) is sent as it is. A direct coder topic nobody chose a role for (one a person opens, or a `work_thread` call with `coder` and no `role`) sends its tasks as they are, whatever role its avatar is named after.
   - `spawn` refuses such a role and says to use `coder` with it: a sub-agent is not started on the parent's model in its place. A call that gives its own `model_profile` runs on that profile, with the role's prompt.
   - A value that starts with `coder:` and names no coding agent the runtime knows is neither: `spawn` and a new `work_thread` refuse the role unless the call gives its own `model_profile` (or, for a thread, `coder`), and `coder` needs its `coder` parameter as for any other role.
 - A task takes the sub-agents' role set as it is when the task starts, and keeps it to its end.

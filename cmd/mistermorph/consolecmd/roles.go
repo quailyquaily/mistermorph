@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
@@ -69,6 +70,22 @@ func (r *consoleLocalRuntime) topicRolePromptBlock(generation *consoleLocalRunti
 		return agent.PromptBlock{}
 	}
 	return agent.RolePromptBlock(name, role.Prompt)
+}
+
+// directCoderRoleTask is the task text a direct coder topic's CLI is given: the prompt of the role
+// chosen for the topic goes ahead of it, for every task in the topic, as the coder tool does for a
+// sub-agent's role (agent.RoleTaskText). The text is left as it is for a topic nobody chose a role
+// for, for a role without a prompt, and for a task that starts with "/": that is a command for the
+// CLI, which reads it only at the start of the text.
+func (r *consoleLocalRuntime) directCoderRoleTask(generation *consoleLocalRuntimeGeneration, topicID string, coder daemonruntime.TopicCoder, taskText string) string {
+	if !coder.RoleGiven || strings.HasPrefix(taskText, "/") {
+		return taskText
+	}
+	role, name, ok := r.topicRole(generation, topicID)
+	if !ok {
+		return taskText
+	}
+	return agent.RoleTaskText(name, role.Prompt, taskText)
 }
 
 // validateThreadModelProfile checks that profile exists in generation's config and can run a

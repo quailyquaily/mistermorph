@@ -310,7 +310,10 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	if err != nil {
 		return nil, nil, err
 	}
-	prompt, err := formatDirectCoderPromptWithFiles(taskText, validatedFileReferences, cwd, fileCacheDir)
+	// The role's prompt goes in after /clear and /think are handled, so they still work in a role's
+	// thread, and before the attached files, which stay at the end of what the CLI reads. The task
+	// kept in the topic's history is the person's own text.
+	prompt, err := formatDirectCoderPromptWithFiles(r.directCoderRoleTask(generation, job.TopicID, coder, taskText), validatedFileReferences, cwd, fileCacheDir)
 	if err != nil {
 		return nil, nil, err
 	}

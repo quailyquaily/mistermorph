@@ -16,6 +16,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"github.com/spf13/viper"
 )
 
@@ -526,4 +527,184 @@ func TestDirectCoderWorkspaceFallbackAndSoloIntegration(t *testing.T) {
 	if calls := h.provider.snapshot(); len(calls) != 0 {
 		t.Fatalf("outer LLM calls = %d, want 0", len(calls))
 	}
+}
+
+// codexGot is the prompt the fake codex CLI was handed, read back from its reply
+// ("codex:<prompt> cwd=<dir> turn=<n>").
+func codexGot(t *testing.T, task daemonruntime.TaskInfo) string {
+	t.Helper()
+	if task.Status != daemonruntime.TaskDone {
+		t.Fatalf("task %s status = %s, error = %q", task.ID, task.Status, task.Error)
+	}
+	out := chathistory.TaskResultOutput(task.Result)
+	end := strings.LastIndex(out, " cwd=")
+	if !strings.HasPrefix(out, "codex:") || end < 0 {
+		t.Fatalf("task %s output = %q, want the fake codex reply", task.ID, out)
+	}
+	return out[len("codex:"):end]
+}
+
+// A role on a coding agent, given to work_thread with nothing else, starts a direct coder thread,
+// and the role's prompt is the thread's instructions: the coding CLI reads it ahead of every task
+// in the thread, the first one and each one a person sends after. /clear and /think still work,
+// and attached files stay at the end of the text.
+func TestDirectCoderThreadReadsItsRolePromptInEveryTask(t *testing.T) {
+	installFakeConsoleCoderCommand(t)
+	stateDir := t.TempDir()
+	if _, err := rolesets.ForStateDir(stateDir).Replace(context.Background(), append(rolesets.Templates(), rolesets.Set{
+		ID: "crew", Name: "Crew", Roles: []rolesets.Role{
+			{ID: "lead", Name: "Lead", UseWhen: "Deciding what to do.", Prompt: "LEAD-PROMPT: split the work."},
+			{ID: "mechanic", Name: "Mechanic", UseWhen: "Writing code.", Prompt: "MECHANIC-PROMPT: keep the tests green.", ModelProfile: "coder:codex"},
+		},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	h := startSoloHarness(t, stateDir, t.TempDir(), t.TempDir(), func(reader *viper.Viper) {
+		reader.Set("avatars.role_set", "crew")
+	})
+	const rolePrefix = "Your role: Mechanic\nMECHANIC-PROMPT: keep the tests green.\n\nTask:\n"
+
+	h.provider.setThreadTask("refactor-pkg")
+	h.provider.mu.Lock()
+	h.provider.threadRole = "mechanic"
+	h.provider.mu.Unlock()
+	ws := t.TempDir()
+	card := h.dispatch(t, ws)
+	topic, ok := h.rt.store.GetTopic(card.TopicID)
+	if !ok || topic.Coder == nil || topic.Coder.Backend != "codex" || !topic.Coder.RoleGiven ||
+		topic.Avatar == nil || topic.Avatar.Role != "mechanic" || topic.Avatar.Name != "Mechanic" {
+		t.Fatalf("thread topic = %+v, coder = %+v, avatar = %+v", topic, topic.Coder, topic.Avatar)
+	}
+	first := waitConsoleTaskTerminal(t, h.client, card.TaskID)
+	if got, want := codexGot(t, first), rolePrefix+"refactor-pkg"; got != want {
+		t.Fatalf("first task: the CLI was handed %q, want %q", got, want)
+	}
+	// What the topic keeps and shows is the task itself.
+	if first.Task != "refactor-pkg" {
+		t.Fatalf("first task is kept as %q", first.Task)
+	}
+	h.rt.soloSyncs.Wait()
+
+	// More work in the thread, sent by a person: the role's prompt again.
+	sent := h.chat(card.TopicID, "one more thing")
+	second := waitConsoleTaskTerminal(t, h.client, sent.ID)
+	if got, want := codexGot(t, second), rolePrefix+"one more thing"; got != want {
+		t.Fatalf("second task: the CLI was handed %q, want %q", got, want)
+	}
+	if second.Task != "one more thing" {
+		t.Fatalf("second task is kept as %q", second.Task)
+	}
+	h.rt.soloSyncs.Wait()
+
+	// /think is taken off first, and the role's prompt goes ahead of what is left.
+	sent = h.chat(card.TopicID, "/think harder now")
+	if got, want := codexGot(t, waitConsoleTaskTerminal(t, h.client, sent.ID)), rolePrefix+"harder now"; got != want {
+		t.Fatalf("/think task: the CLI was handed %q, want %q", got, want)
+	}
+	h.rt.soloSyncs.Wait()
+
+	// Attached files stay at the end, after the task.
+	if err := os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var withFile daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		TopicID:        card.TopicID,
+		Task:           "read the notes",
+		FileReferences: []daemonruntime.FileReference{{DirName: "workspace_dir", Path: "notes.txt"}},
+		Trigger:        &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &withFile)
+	got := codexGot(t, waitConsoleTaskTerminal(t, h.client, withFile.ID))
+	if !strings.HasPrefix(got, rolePrefix+"read the notes\n\nAttached local files:\n- ") || !strings.HasSuffix(got, "notes.txt") {
+		t.Fatalf("task with a file: the CLI was handed %q", got)
+	}
+	h.rt.soloSyncs.Wait()
+
+	// A command for the CLI is left at the start of the text, where the CLI reads it.
+	sent = h.chat(card.TopicID, "/compact")
+	if got := codexGot(t, waitConsoleTaskTerminal(t, h.client, sent.ID)); got != "/compact" {
+		t.Fatalf("CLI command: the CLI was handed %q", got)
+	}
+	h.rt.soloSyncs.Wait()
+
+	// /clear resets the session and hands the CLI nothing; the task after it reads the prompt.
+	sent = h.chat(card.TopicID, "/clear")
+	cleared := waitConsoleTaskTerminal(t, h.client, sent.ID)
+	if out := chathistory.TaskResultOutput(cleared.Result); cleared.Status != daemonruntime.TaskDone || out != "Session reset." {
+		t.Fatalf("/clear = %s %q", cleared.Status, out)
+	}
+	h.rt.soloSyncs.Wait()
+	sent = h.chat(card.TopicID, "start again")
+	if got, want := codexGot(t, waitConsoleTaskTerminal(t, h.client, sent.ID)), rolePrefix+"start again"; got != want {
+		t.Fatalf("task after /clear: the CLI was handed %q, want %q", got, want)
+	}
+	h.rt.soloSyncs.Wait()
+	if calls, _ := h.provider.requestsFor(card.TaskID); len(calls) != 0 {
+		t.Fatalf("the coder thread asked the outer model %d times", len(calls))
+	}
+}
+
+// A direct coder topic hands the CLI the task as it is when nobody chose a role for it (its avatar
+// only took the set's first role), and when its role has no prompt.
+func TestDirectCoderTopicWithoutAChosenRolePromptIsUnchanged(t *testing.T) {
+	installFakeConsoleCoderCommand(t)
+	stateDir := t.TempDir()
+	if _, err := rolesets.ForStateDir(stateDir).Replace(context.Background(), append(rolesets.Templates(), rolesets.Set{
+		ID: "crew", Name: "Crew", Roles: []rolesets.Role{
+			{ID: "lead", Name: "Lead", UseWhen: "Deciding what to do.", Prompt: "LEAD-PROMPT: split the work."},
+			{ID: "quiet", Name: "Quiet", UseWhen: "Writing code.", ModelProfile: "coder:codex"},
+		},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	h := startSoloHarness(t, stateDir, t.TempDir(), t.TempDir(), func(reader *viper.Viper) {
+		reader.Set("avatars.role_set", "crew")
+	})
+
+	t.Run("a topic a person opens", func(t *testing.T) {
+		var opened daemonruntime.SubmitTaskResponse
+		h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+			Task:    "hello-plain",
+			Coder:   "codex",
+			Trigger: &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+		}, &opened)
+		topic, ok := h.rt.store.GetTopic(opened.TopicID)
+		if !ok || topic.Coder == nil || topic.Coder.RoleGiven || topic.Avatar == nil || topic.Avatar.Role != "lead" {
+			t.Fatalf("opened topic coder = %+v, avatar = %+v", topic.Coder, topic.Avatar)
+		}
+		if got := codexGot(t, waitConsoleTaskTerminal(t, h.client, opened.ID)); got != "hello-plain" {
+			t.Fatalf("the CLI was handed %q", got)
+		}
+		sent := h.chat(opened.TopicID, "and again")
+		if got := codexGot(t, waitConsoleTaskTerminal(t, h.client, sent.ID)); got != "and again" {
+			t.Fatalf("second task: the CLI was handed %q", got)
+		}
+	})
+
+	t.Run("a thread started with a coder and no role", func(t *testing.T) {
+		started, err := h.rt.startSoloThread(context.Background(), ownertools.ThreadRequest{Title: "Plain", Task: "plain-thread", Coder: "codex"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := codexGot(t, waitConsoleTaskTerminal(t, h.client, started.TaskID)); got != "plain-thread" {
+			t.Fatalf("the CLI was handed %q", got)
+		}
+		h.rt.soloSyncs.Wait()
+	})
+
+	t.Run("a role without a prompt", func(t *testing.T) {
+		h.provider.setThreadTask("quiet-work")
+		h.provider.mu.Lock()
+		h.provider.threadRole = "quiet"
+		h.provider.mu.Unlock()
+		card := h.dispatch(t, t.TempDir())
+		topic, ok := h.rt.store.GetTopic(card.TopicID)
+		if !ok || topic.Coder == nil || !topic.Coder.RoleGiven || topic.Avatar == nil || topic.Avatar.Role != "quiet" {
+			t.Fatalf("thread coder = %+v, avatar = %+v", topic.Coder, topic.Avatar)
+		}
+		if got := codexGot(t, waitConsoleTaskTerminal(t, h.client, card.TaskID)); got != "quiet-work" {
+			t.Fatalf("the CLI was handed %q", got)
+		}
+		h.rt.soloSyncs.Wait()
+	})
 }

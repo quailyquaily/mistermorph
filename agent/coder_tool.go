@@ -176,7 +176,9 @@ func (t *coderTool) Execute(ctx context.Context, params map[string]any) (string,
 	}
 	// The role's prompt goes ahead of the task. A model profile of the role's is not used, the CLI
 	// runs its own model; a coding agent the role names is the backend of a call that names none.
-	req.Task = roleTaskText(role, req.Task)
+	if role != nil {
+		req.Task = RoleTaskText(role.Name, role.Prompt, req.Task)
+	}
 	req.CoderEnv = t.coderEnv()
 	req.BypassApprovals = t.deps.BypassApprovals[req.Backend]
 

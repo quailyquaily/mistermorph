@@ -19,6 +19,10 @@ type TopicCoder struct {
 	WorkspaceDir    string `json:"workspace_dir,omitempty"`
 	SessionID       string `json:"session_id,omitempty"`
 	BypassApprovals bool   `json:"bypass_approvals,omitempty"`
+	// RoleGiven says the topic was started with a role chosen for it (work_thread's role): that
+	// role's prompt goes ahead of every task the CLI is given. A coder topic whose avatar only
+	// took the set's first role, nobody having chosen one, sends its tasks as they are.
+	RoleGiven bool `json:"role_given,omitempty"`
 }
 
 func ValidTopicCoderBackend(raw string) (string, bool) {
@@ -49,6 +53,7 @@ func NormalizeTopicCoder(in *TopicCoder) (*TopicCoder, error) {
 		WorkspaceDir:    strings.TrimSpace(in.WorkspaceDir),
 		SessionID:       strings.TrimSpace(in.SessionID),
 		BypassApprovals: in.BypassApprovals,
+		RoleGiven:       in.RoleGiven,
 	}, nil
 }
 
