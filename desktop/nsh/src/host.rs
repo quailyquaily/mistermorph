@@ -135,6 +135,8 @@ pub struct Desktop {
     ready: AtomicBool,
     /// This launch is a first one that has not chosen where to connect yet (src/connection.rs).
     choosing: AtomicBool,
+    /// `--route`: where the first boot opens, instead of where the app last was.
+    start_route: Mutex<Option<String>>,
     /// The monitor installed in the app's engine while Settings › Status watches it.
     vm: Mutex<Option<Arc<PerfMonitor>>>,
     /// The package the last update check found installable: what `morph.desktop.installUpdate`
@@ -207,6 +209,7 @@ impl Desktop {
             speaker: Arc::new(crate::speaker::Speaker::new(crate::voice::Recorder::default_parent())),
             ready: AtomicBool::new(false),
             choosing: AtomicBool::new(false),
+            start_route: Mutex::new(None),
             vm: Mutex::new(None),
             update: Mutex::new(None),
             installing: AtomicBool::new(false),
@@ -331,7 +334,12 @@ impl Desktop {
     /// connect says so (`firstLaunchConnection`) and opens on the choice, wherever it last was.
     pub fn boot(&self) -> Value {
         let choosing = self.choosing();
-        let location = if choosing { CONNECTION_CHOICE_LOCATION.to_owned() } else { lock(&self.app_state).location.clone() };
+        let start = lock(&self.start_route).take();
+        let location = if choosing {
+            CONNECTION_CHOICE_LOCATION.to_owned()
+        } else {
+            start.unwrap_or_else(|| lock(&self.app_state).location.clone())
+        };
         let mut boot = json!({
             "runtime": "desktop",
             "origin": self.origin(),
@@ -347,6 +355,11 @@ impl Desktop {
             boot["firstLaunchConnection"] = json!(true);
         }
         boot
+    }
+
+    /// `--route`: the next boot opens on `route` (once), instead of where the app last was.
+    pub fn open_at(&self, route: String) {
+        *lock(&self.start_route) = Some(route);
     }
 
     /// Marks this launch as a first one that asks where to connect (main.rs, before the window).
@@ -1000,6 +1013,16 @@ mod tests {
         desktop.set_value("local", REMOTE_SERVER_KEY, Some("  ".into())).unwrap();
         assert_eq!(desktop.remote_server(), None);
         desktop.set_value("local", REMOTE_SERVER_KEY, None).unwrap();
+    }
+
+    #[test]
+    fn a_start_route_opens_the_first_boot_only() {
+        let desktop = test_desktop();
+        desktop.remember_location("/e/default/chat");
+        desktop.open_at("/e/default/troubleshooting".into());
+        assert_eq!(desktop.boot()["location"], "/e/default/troubleshooting");
+        // A later boot (the Console loaded again) is back where the app was.
+        assert_eq!(desktop.boot()["location"], "/e/default/chat");
     }
 
     #[test]

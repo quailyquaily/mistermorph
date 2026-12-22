@@ -194,6 +194,34 @@ pub fn extract_config_path(args: &[String]) -> Option<String> {
     None
 }
 
+/// The value of `--<name> <value>` or `--<name>=<value>`; none when absent or blank.
+fn flag_value(args: &[String], name: &str) -> Option<String> {
+    let flag = format!("--{name}");
+    let prefix = format!("--{name}=");
+    let mut iter = args.iter().map(|a| a.trim());
+    while let Some(arg) = iter.next() {
+        let value = if arg == flag { iter.next() } else { arg.strip_prefix(prefix.as_str()) };
+        if let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) {
+            return Some(value.to_owned());
+        }
+    }
+    None
+}
+
+/// `--route <path>`: the Console route this launch opens on, for previewing and debugging a page
+/// (`/connection-choice`, `/e/default/troubleshooting`, `/__ui-components`). A path the app could
+/// not start at (not starting with `/`) is none.
+pub fn extract_route(args: &[String]) -> Option<String> {
+    let route = flag_value(args, "route")?;
+    route.starts_with('/').then(|| crate::store::normalize_location(&route)).filter(|route| route.starts_with('/'))
+}
+
+/// `--startup-error <kind>`: the window shows the startup error view for that kind
+/// (`startup_error::PREVIEW_KINDS`) instead of starting the backend, for previewing it.
+pub fn extract_startup_error(args: &[String]) -> Option<String> {
+    flag_value(args, "startup-error")
+}
+
 pub fn has_check_update_arg(args: &[String]) -> bool {
     args.iter().any(|a| a.trim() == CHECK_UPDATE_ARG)
 }
@@ -210,6 +238,18 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn reads_the_preview_flags() {
+        assert_eq!(extract_route(&args(&["--route", "/connection-choice"])).as_deref(), Some("/connection-choice"));
+        assert_eq!(extract_route(&args(&["--config", "x.yaml", "--route=/e/default/troubleshooting"])).as_deref(), Some("/e/default/troubleshooting"));
+        assert_eq!(extract_route(&args(&["--route", "settings"])), None);
+        assert_eq!(extract_route(&args(&["--route", "//evil.example/x"])), Some("/".to_owned()));
+        assert_eq!(extract_route(&args(&["--route"])), None);
+        assert_eq!(extract_route(&args(&[])), None);
+        assert_eq!(extract_startup_error(&args(&["--startup-error", "backend_timeout"])).as_deref(), Some("backend_timeout"));
+        assert_eq!(extract_startup_error(&args(&["--startup-error="])), None);
     }
 
     #[test]

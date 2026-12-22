@@ -40,6 +40,20 @@ impl StartupError {
         }
     }
 
+    /// A made-up failure that `classify` reads as `kind`, for `--startup-error`; none for a kind it
+    /// does not know (`PREVIEW_KINDS` lists them).
+    pub fn preview_detail(kind: &str) -> Option<&'static str> {
+        Some(match kind {
+            "backend_missing" => "preview: cannot find runnable mistermorph backend binary",
+            "backend_exited" => "preview: backend exited before readiness (exit status 1)",
+            "backend_timeout" => "preview: backend did not become ready before timeout",
+            "backend_start_failed" => "preview: start desktop console host: permission denied",
+            "loopback_failed" => "preview: listen tcp 127.0.0.1:0: address already in use",
+            "unknown" => "preview: something else went wrong",
+            _ => return None,
+        })
+    }
+
     /// Names the explicit network proxy the start failed under.
     pub fn with_proxy(mut self, proxy: Option<String>) -> StartupError {
         self.proxy = proxy.unwrap_or_default();
@@ -52,9 +66,21 @@ impl StartupError {
     }
 }
 
+/// The kinds `--startup-error` takes.
+pub const PREVIEW_KINDS: [&str; 6] = ["backend_missing", "backend_exited", "backend_timeout", "backend_start_failed", "loopback_failed", "unknown"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_preview_reads_as_its_kind() {
+        for kind in PREVIEW_KINDS {
+            let detail = StartupError::preview_detail(kind).unwrap();
+            assert_eq!(StartupError::classify(detail, None).kind, kind);
+        }
+        assert_eq!(StartupError::preview_detail("nope"), None);
+    }
 
     #[test]
     fn classifies() {
