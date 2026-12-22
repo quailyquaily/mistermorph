@@ -27,3 +27,6 @@ verdict: pass
 notes:
 - [P2] web/console-nsh/tests/chat-solo-mode.test.tsx:196: 手机从会话返回 Solo 后，面板关闭状态未按预期保存；第 207 行 Android 返回操作同样。origin/master 独立复测一致（2 个用例失败），与本分支无关，不进 fix:。
 Tests: gofmt clean; go vet ./... pass; go test ./... pass; nsh check pass; new headless chat-code-copy 18/18 pass; Chrome web/chat-code-copy 4/4 pass; full Console suite scripts/test.sh 256 files, 1 failed file (chat-solo-mode, pre-existing on master as above). Installs: nsh auto-installed nsh-extra 0.10.1, TypeScript 7.0.2 downloaded; no system installs. Checked: full diff, platform.desktop && !isMobile() invariant, 980px breakpoint both directions, desktop hover/focus preserved, copy content, 1400ms feedback, accessibility label, narrow-layout occlusion/scroll. Not checked: real phones/tablets, touch-screen laptop native desktop app in wide window (plan caveat: stays hover-only). Written outside dir: /tmp/ft331-x5NDFgzT.
+
+## factory · 2026-12-22 10:04
+Shipped: merged into `master` at `07b164cd7`, tagged `v0.3.208` and pushed. No linked issue/PR to close. Branch not deleted (`clean` not in ship actions).

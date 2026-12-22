@@ -30,3 +30,6 @@ notes:
 - [P3] tests/chat-solo-mode.test.tsx:196: pre-existing failure on origin/master (same on this branch, 13/15 both): phone returning to Solo panel-closed persistence assertion `expected [] to equal ["false"]`; not caused by this branch, recorded here only per base-failure separation.
 - [P3] tests/chat-solo-mode.test.tsx:207: pre-existing failure on origin/master (same on this branch): `expected undefined to be "false"`; not caused by this branch.
 Review (Codex, read-only): single ChatWorkerRoster at web/console-nsh/components/chat/ChatHistoryItem.tsx:681-694, below step messages/reply/solo sources/approval and directly above the DETAILS footer row; no workers => no roster/spacing; roster internals/order/appearance/selection/focus unchanged; worker and DETAILS presses independent; no backend/solo scope creep. Tests re-run in review: gofmt clean, go vet pass, go test ./... pass (186 ok), nsh check pass, 15 related Console test files 137/137 including new chat-worker-placement 4/4 and chat-detail-panel 26/26. Not checked: no visual/browser UI check; full serial Console suite not run. Installs: none unpinned. Worktree clean at head after review.
+
+## factory · 2026-12-22 10:04
+Shipped: merged into `master` at `ca45d4fc8`, tagged `v0.3.208` and pushed. No linked issue/PR to close. Branch not deleted (`clean` not in ship actions).
