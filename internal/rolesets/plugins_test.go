@@ -141,3 +141,22 @@ func TestRoleToolsAreChecked(t *testing.T) {
 		t.Fatal("the template itself was changed")
 	}
 }
+
+// A plugin's agent file can put its role on a coding agent the way the owner's role can:
+// "coder:<backend>" as its model_profile, which the engine reads as that agent.
+func TestPluginAgentOnACodingAgent(t *testing.T) {
+	state := t.TempDir()
+	root := filepath.Join(t.TempDir(), "coders")
+	writePluginFile(t, filepath.Join(root, ".morph-plugin", "plugin.json"), `{"name":"coders"}`)
+	writePluginFile(t, filepath.Join(root, "agents", "builder.md"), "---\nname: Builder\ndescription: Builds.\nmodel_profile: coder:claude\n---\nKeep the tests green.\n")
+	if _, err := plugins.NewStore(state).Install(context.Background(), plugins.InstallOptions{Source: root, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+	set := Pick{ID: "plugin:coders", StateDir: state}.Set()
+	if set == nil || len(set.Roles) != 1 || set.Roles[0].ModelProfile != "coder:claude" {
+		t.Fatalf("set = %+v", set)
+	}
+	if got := ToWorkerRoles(set).Roles[0].CoderBackend(); got != "claude" {
+		t.Fatalf("coding agent = %q", got)
+	}
+}

@@ -2015,6 +2015,19 @@ function llmProfileMenuItems(jobsDefaultRouteModel, profiles, vendorMeta, availa
   ];
 }
 
+/** The picker's tabs: models and coding agents, when the list has both; undefined for one kind. */
+function llmProfileTabs(items) {
+  const list = Array.isArray(items) ? items : [];
+  const hasCoders = list.some((item) => item.group === "coders");
+  const hasModels = list.some((item) => item.group !== "coders");
+  return hasCoders && hasModels
+    ? [
+        { id: "models", label: t("models_title") },
+        { id: "coders", label: t("stats_coders_title") },
+      ]
+    : undefined;
+}
+
 function llmProfileItem(items, task) {
   const coder = coderMeta(task?.coder);
   if (coder) {
@@ -2101,5 +2114,6 @@ export {
   chatMenuItems,
   chatItem,
   llmProfileMenuItems,
+  llmProfileTabs,
   llmProfileItem,
 };

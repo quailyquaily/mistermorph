@@ -43,6 +43,8 @@ function ItemMedia(props: { item: TodoMenuItem | undefined; size?: number }) {
 export function TodoSelect(props: {
   /** The field's name, shown before the value (the Vue #prepend). */
   label: string;
+  /** Keep the name out of the trigger, for a field that has it written above; it still names the control. */
+  hideLabel?: boolean;
   items: TodoMenuItem[];
   /** Optional tab groups over the rows when 2+ tabs are provided. */
   tabs?: PickerTab[];
@@ -79,7 +81,9 @@ export function TodoSelect(props: {
     }));
   const triggerBody = () => (
     <View class="flex-1 flex-row items-center gap-2">
-      <Prepend medium>{props.label}</Prepend>
+      <If when={!props.hideLabel}>
+        <Prepend medium>{props.label}</Prepend>
+      </If>
       <If when={!props.hideSelectedMedia}>
         <ItemMedia item={props.current ?? undefined} />
       </If>
@@ -125,7 +129,7 @@ export function TodoSelect(props: {
             <View
               role="button"
               accessibilityLabel={props.label}
-              accessibilityState={{ expanded: shown() }}
+              accessibilityState={{ expanded: shown(), disabled: !!props.disabled }}
               testID={props.testID}
               onLayout={(event) => triggerWidth.set(event.bounds.size.width)}
               class={`${FIELD_FRAME} ${FIELD_PAD} hover:border-outline-line-hover ${shown() ? "border-ring" : ""} ${

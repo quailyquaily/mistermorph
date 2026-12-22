@@ -196,3 +196,38 @@ func TestSoloWorkThreadWithoutARoleSet(t *testing.T) {
 	}
 	h.rt.soloSyncs.Wait()
 }
+
+// A role on a coding agent ("coder:<backend>" as its model profile) names no model profile: a
+// thread on it is never put on a profile of that name, even one the config has.
+func TestThreadRoleCodingAgentIsNoModelProfile(t *testing.T) {
+	h := roleHarness(t, func(reader *viper.Viper) {
+		profiles := reader.GetStringMap("llm.profiles")
+		profiles["coder:codex"] = map[string]any{"model": "trap-model", "endpoint": reader.GetString("llm.endpoint"), "api_key": reader.GetString("llm.api_key")}
+		reader.Set("llm.profiles", profiles)
+	})
+	generation, err := h.rt.captureGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer generation.release()
+	topic, err := h.rt.store.CreateThreadTopicWithRole("Report", daemonruntime.ConsoleSoloTopicID, "builder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.rt.threadModelProfile(generation, topic.ID); got != "fast" {
+		t.Fatalf("thread profile = %q, want the role's", got)
+	}
+	for _, value := range []string{"coder:codex", " Coder:Codex ", "coder:cobol"} {
+		if _, err := rolesets.ForStateDir(generation.paths.StateDir).Replace(context.Background(), append(rolesets.Templates(), rolesets.Set{
+			ID: "crew", Name: "Crew", Roles: []rolesets.Role{
+				{ID: "lead", Name: "Lead", UseWhen: "Deciding what to do.", Prompt: "LEAD-PROMPT: split the work."},
+				{ID: "builder", Name: "Builder", UseWhen: "Writing code.", Prompt: "BUILDER-PROMPT: keep the tests green.", ModelProfile: value},
+			},
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.rt.threadModelProfile(generation, topic.ID); got != "" {
+			t.Fatalf("thread profile for a role on %q = %q", value, got)
+		}
+	}
+}

@@ -422,3 +422,81 @@ func TestWorkThreadModelProfile(t *testing.T) {
 		})
 	}
 }
+
+// A role on a coding agent ("coder:<backend>" as its model profile) starts a new thread as a
+// direct coder thread on that agent, with the role. The call's own coder or model_profile stands
+// in its place; a role that names no coding agent this runtime knows starts nothing; roles on a
+// profile and on none are as they were.
+func TestWorkThreadTakesItsRolesCodingAgent(t *testing.T) {
+	f := newFixture(t)
+	dir := mustMkdir(t, filepath.Join(f.root, "proj"))
+	if err := f.ws.RecordUse(dir, f.deps.now()); err != nil {
+		t.Fatal(err)
+	}
+	f.deps.ThreadRoles = func() *agent.WorkerRoleSet {
+		return &agent.WorkerRoleSet{ID: "engineering", Roles: []agent.WorkerRole{
+			{ID: "builder", Name: "Builder", UseWhen: "Structured changes.", ModelProfile: " Coder:Claude "},
+			{ID: "odd", Name: "Odd", UseWhen: "Nothing.", ModelProfile: "coder:cobol"},
+			{ID: "thinker", Name: "Thinker", UseWhen: "Hard questions.", ModelProfile: "fast"},
+			{ID: "lead", Name: "Lead", UseWhen: "Coordinating work."},
+		}}
+	}
+	var checked []string
+	f.deps.CheckThreadModelProfile = func(profile string) error {
+		checked = append(checked, profile)
+		return nil
+	}
+	tool, started := f.workThread("go")
+	if schema := tool.ParameterSchema(); !strings.Contains(schema, "builder (Builder): Structured changes. [runs on the coding agent claude]") {
+		t.Fatalf("schema does not say which role runs on a coding agent: %s", schema)
+	}
+
+	cases := []struct {
+		name        string
+		params      map[string]any
+		wantCoder   string
+		wantProfile string
+	}{
+		{name: "the role's coding agent", params: map[string]any{"role": "builder"}, wantCoder: "claude"},
+		{name: "the call's coder wins", params: map[string]any{"role": "builder", "coder": "codex"}, wantCoder: "codex"},
+		{name: "the call's profile wins", params: map[string]any{"role": "builder", "model_profile": "deep"}, wantProfile: "deep"},
+		{name: "an unknown coding agent with the call's coder", params: map[string]any{"role": "odd", "coder": "grok"}, wantCoder: "grok"},
+		{name: "an unknown coding agent with the call's profile", params: map[string]any{"role": "odd", "model_profile": "deep"}, wantProfile: "deep"},
+		{name: "a role on a profile", params: map[string]any{"role": "thinker"}},
+		{name: "a role on none", params: map[string]any{"role": "lead"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			params := map[string]any{"title": "x", "task": "y", "workspace": dir}
+			for k, v := range tc.params {
+				params[k] = v
+			}
+			before := len(started.reqs)
+			if _, err := callThread(t, tool, ownerCtx(), params); err != nil {
+				t.Fatal(err)
+			}
+			if len(started.reqs) != before+1 {
+				t.Fatalf("started %d threads", len(started.reqs)-before)
+			}
+			got := started.reqs[len(started.reqs)-1]
+			if got.Coder != tc.wantCoder || got.ModelProfile != tc.wantProfile || got.Role != tc.params["role"] {
+				t.Fatalf("request = %+v, want coder %q, profile %q", got, tc.wantCoder, tc.wantProfile)
+			}
+		})
+	}
+	// The role's value was never checked as a model profile.
+	for _, profile := range checked {
+		if strings.Contains(strings.ToLower(profile), "coder") {
+			t.Fatalf("checked %q as a model profile", profile)
+		}
+	}
+
+	before := len(started.reqs)
+	_, err := callThread(t, tool, ownerCtx(), map[string]any{"title": "x", "task": "y", "workspace": dir, "role": "odd"})
+	if err == nil || !strings.Contains(err.Error(), `the role odd is set to run on "coder:cobol"`) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(started.reqs) != before {
+		t.Fatal("a thread started for a role on a coding agent nobody knows")
+	}
+}

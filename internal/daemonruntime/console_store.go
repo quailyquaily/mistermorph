@@ -251,11 +251,14 @@ func (s *ConsoleFileStore) CreateThreadTopicWithModelProfile(title, startedFrom,
 }
 
 // CreateCoderTopic creates a topic bound to a direct coding-CLI session (codex, claude, agy, grok).
+// A roleID is the role chosen for the topic's avatar, as in CreateThreadTopicWithRole; the topic
+// records that one was chosen (TopicCoder.RoleGiven).
 func (s *ConsoleFileStore) CreateCoderTopic(title, startedFrom, roleID string, coder TopicCoder) (TopicInfo, error) {
 	norm, err := taskdomain.NormalizeTopicCoder(&coder)
 	if err != nil {
 		return TopicInfo{}, BadRequest(err.Error())
 	}
+	norm.RoleGiven = strings.TrimSpace(roleID) != ""
 	startedFrom = strings.TrimSpace(startedFrom)
 	if startedFrom != "" && !IsSoloTopicID(startedFrom) {
 		return TopicInfo{}, BadRequest("invalid started_from topic")

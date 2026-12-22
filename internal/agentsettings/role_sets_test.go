@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/rolesets"
 )
 
@@ -263,5 +264,51 @@ func TestRoleSetPickThatNamesNothing(t *testing.T) {
 	}
 	if view, code := f.put(`{"tools":{"agent_role_set":"writing"}}`); code != http.StatusOK || view.Tools.AgentRoleSet != "writing" || view.Avatars.RoleSet != "" {
 		t.Fatalf("a real pick = %d %+v", code, view.Tools)
+	}
+}
+
+// A role's model_profile keeps a coding agent choice ("coder:<backend>", what the Console's
+// picker gives one) as it keeps a profile's name: saved, read back, changed and cleared, with the
+// role's other fields and the other roles as they were. Neither is checked against what the
+// config or the machine has now: a profile or a coding agent that is gone stays the role's choice.
+func TestRoleSetsSaveKeepsACodingAgentChoice(t *testing.T) {
+	f := newRoleSetsFixture(t, "")
+	templates, _ := json.Marshal(rolesets.Templates())
+	save := func(builder, sketcher string) rolesets.Set {
+		t.Helper()
+		roles, _ := json.Marshal([]map[string]any{
+			{"id": "builder", "name": "Builder", "use_when": "Structured changes.", "prompt": "Keep the tests green.", "model_profile": builder, "tools": []string{}},
+			{"id": "sketcher", "name": "Sketcher", "use_when": "Rough ideas.", "prompt": "Draw fast.", "model_profile": sketcher, "tools": []string{"read_file"}},
+		})
+		_, code := f.put(`{"role_sets":` + strings.TrimSuffix(string(templates), "]") + `,{"id":"crew","name":"Crew","roles":` + string(roles) + `}]}`)
+		if code != http.StatusOK {
+			t.Fatalf("save = %d", code)
+		}
+		// What a reload reads.
+		set, ok, err := rolesets.ForStateDir(f.stateDir).Get(context.Background(), "crew")
+		if err != nil || !ok || len(set.Roles) != 2 {
+			t.Fatalf("crew = %+v, %v, %v", set, ok, err)
+		}
+		if b, s := set.Roles[0], set.Roles[1]; b.Prompt != "Keep the tests green." || b.UseWhen != "Structured changes." || s.Prompt != "Draw fast." || strings.Join(s.Tools, ",") != "read_file" {
+			t.Fatalf("the roles' other fields changed: %+v", set.Roles)
+		}
+		return set
+	}
+	for _, tc := range []struct{ builder, sketcher string }{
+		{"coder:codex", "cheap"},
+		{"coder:claude", "cheap"},
+		{"reasoning", "coder:grok"},
+		{"coder:cobol", "gone-profile"},
+		{"", ""},
+	} {
+		set := save(tc.builder, tc.sketcher)
+		if set.Roles[0].ModelProfile != tc.builder || set.Roles[1].ModelProfile != tc.sketcher {
+			t.Fatalf("saved %q, %q; read %q, %q", tc.builder, tc.sketcher, set.Roles[0].ModelProfile, set.Roles[1].ModelProfile)
+		}
+		worker := rolesets.ToWorkerRoles(&set)
+		backend, _ := agent.RoleProfileCoder(tc.builder)
+		if got := worker.Roles[0].CoderBackend(); got != backend {
+			t.Fatalf("the engine reads %q as the coding agent %q, want %q", tc.builder, got, backend)
+		}
 	}
 }

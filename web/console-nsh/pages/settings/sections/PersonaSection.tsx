@@ -21,6 +21,8 @@ import { SettingText } from "../../../components/settings/SettingText";
 import { WORKER_NAME_SETS } from "../../../lib/core/worker-identity.js";
 import defaultProfileImage from "../../../assets/images/app_logo_current.svg";
 import { isMobile } from "../../../lib/shell";
+import { TodoSelect } from "../../../components/todo/TodoSelect";
+import { roleProfileAfterChoice, roleProfileIsCoder, roleProfileItem, roleProfileTabs } from "../roleProfile";
 import { ROLE_SET_OPTION_PREFIX, type RoleSetDraft } from "../roleSets";
 import type { SettingsStore } from "../store";
 import { t } from "../i18n";
@@ -171,17 +173,14 @@ function NameSetsPanel(props: { s: SettingsStore; disabled: boolean }) {
 /**
  * A role set, in the pane at the right (a sheet on phones): its name, then its roles, each a fold
  * with its name, the line the agent chooses it by, its prompt (a longer text, edited in a dialog)
- * and the model profile its subagents and threads run on. Edits are drafts the page's save bar
+ * and what its subagents and threads run on: a model profile or a coding agent, chosen with the
+ * Jobs page's profile picker. Edits are drafts the page's save bar
  * saves; closing the pane keeps them.
  */
 export function RoleSetPane(props: { s: SettingsStore }) {
   const s = props.s;
   // A plugin's set is read from the plugin: it is shown, and nothing of it is changed here.
   const locked = () => s.agentLoading() || s.agentSaving() || s.agentSettingsReadOnly() || !!s.roleSets.opened()?.plugin;
-  const profiles = () => [
-    { title: t("settings_role_model_default"), value: "" },
-    ...s.profileOptions().map((item) => ({ title: item.title, value: item.value })),
-  ];
   return (
     <SettingsPane
       open={!!s.roleSets.opened()}
@@ -280,14 +279,18 @@ export function RoleSetPane(props: { s: SettingsStore }) {
                               testID={id("prompt")}
                             />
                             <SettingField small label={t("settings_role_model_profile")}>
-                              <SettingSelect
-                                value={role().model_profile}
-                                options={profiles()}
-                                onChange={(value) => update("model_profile", value)}
+                              <TodoSelect
                                 label={t("settings_role_model_profile")}
-                                placeholder={t("settings_role_model_default")}
+                                hideLabel
+                                items={s.roleProfileItems()}
+                                tabs={roleProfileTabs(s.roleProfileItems())}
+                                current={roleProfileItem(s.roleProfileItems(), role().model_profile)}
+                                placeholder={t("todo_llm_profile_placeholder")}
+                                searchable
+                                hideSelectedMedia={!roleProfileIsCoder(role().model_profile)}
                                 disabled={locked()}
                                 testID={id("model-profile")}
+                                onChange={(value) => update("model_profile", roleProfileAfterChoice(untracked(role).model_profile, value))}
                               />
                             </SettingField>
                             <SettingField small label={t("settings_role_tools")}>

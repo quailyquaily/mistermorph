@@ -76,6 +76,7 @@ import { reactiveRecord } from "../../lib/stores/reactive-record.js";
 import { DEFAULT_WORKER_NAME_SET, normalizeWorkerNameSet, WORKER_NAME_SETS } from "../../lib/core/worker-identity.js";
 import { DEFAULT_AVATAR_NAME_SET } from "../../lib/core/avatar-identity.js";
 import { createRoleSets, ROLE_SET_OPTION_PREFIX } from "./roleSets";
+import { availableCodersOf, roleProfileItems as buildRoleProfileItems } from "./roleProfile";
 
 /** The set value names, or the avatars' default for a missing or unknown one (avatars.name_set). */
 function normalizeAvatarNameSet(value: unknown) {
@@ -521,6 +522,32 @@ export function createSettingsStore() {
     newSetName: () => t("settings_role_set_new"),
     newRoleName: () => t("settings_role_new"),
   });
+  // The coding agents the endpoint's machine has, for the roles' profile picker: what the composer's
+  // picker reads too (GET /stats/coder/quota, `available`). Empty until read, and for an endpoint
+  // that does not say: the picker then lists the models alone, and a role keeps a coding agent it has.
+  const roleCoders = signal<Record<string, boolean>>({});
+  let roleCodersRef = "";
+  let roleCodersSeq = 0;
+  async function loadRoleCoders(endpointRef: string) {
+    const target = trimText(endpointRef) || LOCAL_CONSOLE_ENDPOINT_REF;
+    if (roleCodersRef === target) return;
+    roleCodersRef = target;
+    const seq = ++roleCodersSeq;
+    try {
+      const data: any = await runtimeApiFetchForEndpoint(target, "/stats/coder/quota");
+      if (seq === roleCodersSeq) roleCoders.set(availableCodersOf(data?.available));
+    } catch {
+      if (seq !== roleCodersSeq) return;
+      roleCoders.set({});
+      // A failed read is asked again when the page is next opened.
+      roleCodersRef = "";
+    }
+  }
+  function resetRoleCoders() {
+    roleCodersSeq += 1;
+    roleCodersRef = "";
+    roleCoders.set({});
+  }
   // Set when a remote endpoint has no /settings/agent routes (HTTP 404): the agent, routes, tools
   // and MCP sections then show a hint instead of an editable form.
   const agentSettingsUnsupported = signal(false);
@@ -1457,6 +1484,15 @@ export function createSettingsStore() {
         abilities: splitAbilities(profile.abilities),
       }))
       .filter((item) => item.value !== ""),
+  );
+  // The rows of a role's profile picker (the Jobs page's list): the default with the default
+  // model under it, the saved profiles, and the coding agents the machine has.
+  const roleProfileItems = computed(() =>
+    buildRoleProfileItems(
+      trimText(state.llm.model),
+      state.llm.profiles.filter((profile) => !profile._draft).map((profile) => ({ name: trimText(profile.name), model: trimText(profile.model) })),
+      roleCoders(),
+    ),
   );
   // Routes can also name the top-level model, which is the "default" profile.
   const routeProfileOptions = computed(() => [
@@ -3827,6 +3863,8 @@ export function createSettingsStore() {
       }
       if (sectionID === "persona") {
         if (!personaSettingsLoaded() && !personaLoading()) void loadPersonaSettings(settingsEndpointRef());
+        // The roles' profile picker lists the coding agents the machine has.
+        void loadRoleCoders(settingsEndpointRef());
         // The subagent name set on the same page is an agent setting.
         if (!agentSettingsLoaded() && !agentLoading()) void loadAgentSettings(settingsEndpointRef());
         else ensureLoadedAgentSnapshotsForSection(sectionID);
@@ -3851,6 +3889,7 @@ export function createSettingsStore() {
     batch(() => {
       agentLoading.set(false);
       resetAgentSettingsState();
+      resetRoleCoders();
       personaLoading.set(false);
       resetPersonaSettingsState();
       personaErr.set("");
@@ -4009,6 +4048,7 @@ export function createSettingsStore() {
     groupTriggerItems,
     apiBasePickerItems,
     profileOptions,
+    roleProfileItems,
     routeProfileOptions,
     updateDefaultLLMField,
     updateProfileField,

@@ -135,3 +135,52 @@ func TestUpdateTopicCoderRoute(t *testing.T) {
 		t.Fatalf("got.Coder = %+v, want bypass=true session_id=\"\"", got.Coder)
 	}
 }
+
+// A coder topic keeps whether a role was chosen for it: over a session change, and over a restart
+// that reads the journal back. What the caller puts in the field itself is not used.
+func TestConsoleFileStoreCoderTopicKeepsRoleGiven(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	openStore := func() *ConsoleFileStore {
+		t.Helper()
+		store, err := NewConsoleFileStore(ConsoleFileStoreOptions{
+			RootDir:              filepath.Join(tmp, "tasks"),
+			Persist:              true,
+			JournalDir:           filepath.Join(tmp, "journal"),
+			TopicsProjectionPath: filepath.Join(tmp, "topics.json"),
+		})
+		if err != nil {
+			t.Fatalf("NewConsoleFileStore() error = %v", err)
+		}
+		return store
+	}
+
+	store := openStore()
+	chosen, err := store.CreateCoderTopic("With a role", ConsoleSoloTopicID, "builder", TopicCoder{Backend: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := store.CreateCoderTopic("Plain", "", "", TopicCoder{Backend: "codex", RoleGiven: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chosen.Coder == nil || !chosen.Coder.RoleGiven || plain.Coder == nil || plain.Coder.RoleGiven {
+		t.Fatalf("created: chosen = %+v, plain = %+v", chosen.Coder, plain.Coder)
+	}
+	if _, err := store.UpdateTopicCoder(chosen.ID, func(c *TopicCoder) error {
+		c.SessionID = "sess-1"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := openStore()
+	got, ok := reopened.GetTopic(chosen.ID)
+	if !ok || got.Coder == nil || !got.Coder.RoleGiven || got.Coder.SessionID != "sess-1" {
+		t.Fatalf("reopened chosen = %+v", got.Coder)
+	}
+	if got, ok := reopened.GetTopic(plain.ID); !ok || got.Coder == nil || got.Coder.RoleGiven {
+		t.Fatalf("reopened plain = %+v", got.Coder)
+	}
+}
