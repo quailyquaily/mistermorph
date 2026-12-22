@@ -5427,7 +5427,11 @@ export function createChatController() {
   effect(() => {
     const entered = soloEntry() !== "";
     untracked(() => {
-      if (entered && mobileMode() && workspaceSidebarOpen()) shutWorkspaceSidebar();
+      if (!entered || !mobileMode()) return;
+      // Not open, it is still kept as shut (once: not again when it is already so), and another
+      // panel at the right (the canvas) stays as it is.
+      if (workspaceSidebarOpen()) shutWorkspaceSidebar();
+      else if (localStore.getItem(WORKSPACE_SIDEBAR_OPEN_STORAGE_KEY) !== "false") rememberWorkspaceSidebarOpen(false);
     });
   });
 
