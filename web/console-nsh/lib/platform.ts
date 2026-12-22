@@ -45,6 +45,11 @@ export interface Boot {
   features: string[];
   /** Whether the browser treats the page as a secure context; absent from older hosts. */
   secureContext?: boolean;
+  /**
+   * The desktop app's first launch: nothing says yet whether it uses its local core or a remote
+   * server, and its host started neither (`awaitingConnectionChoice`). Absent everywhere else.
+   */
+  firstLaunchConnection?: boolean;
 }
 
 let config: Boot = {
@@ -190,6 +195,17 @@ export const serverAddress = () => {
  * then chooses between its local core and a remote server.
  */
 export const canChooseServer = () => isMobile() || (isDesktop() && hasFeature("remoteServer"));
+
+/**
+ * The desktop app's first launch, with the choice between its local core and a remote server
+ * still to make (pages/login/ConnectionChoicePage.tsx): its host said so and started no local
+ * core, and no remote server is saved. Over once a remote server is saved (`setServer`); choosing
+ * the local core (`useLocalServer`) has the host start it and open the app again without the mark.
+ */
+export const awaitingConnectionChoice = () => {
+  void serverSeq();
+  return isDesktop() && config.firstLaunchConnection === true && !hostServer.origin && serverAddress() === "";
+};
 
 /** The desktop app talks to a remote server, not to its own local core. */
 export const onRemoteServer = () => isDesktop() && serverAddress() !== "";

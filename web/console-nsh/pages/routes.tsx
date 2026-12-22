@@ -10,6 +10,7 @@ import { PageStack } from "../components/frame/PageStack";
 import { ChatPage } from "./chat/ChatPage";
 import { ContactsPage } from "./contacts/ContactsPage";
 import { ContextPage } from "./context/ContextPage";
+import { ConnectionChoicePage } from "./login/ConnectionChoicePage";
 import { LoginPage } from "./login/LoginPage";
 import { LogsPage } from "./logs/LogsPage";
 import { MemoriesPage } from "./memories/MemoriesPage";
@@ -35,6 +36,7 @@ function NotFound() {
 
 const PAGES: Record<PageKey, () => JSX.Element> = {
   login: () => <LoginPage />,
+  connectionChoice: () => <ConnectionChoicePage />,
   bootPreview: () => <NotFound />,
   componentsPreview: () => <NotFound />,
   uiComponents: () => <UiComponentsPage />,

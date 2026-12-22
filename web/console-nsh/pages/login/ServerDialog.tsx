@@ -3,6 +3,8 @@
 // The desktop app has one, its local core: here it chooses between that one ("This computer") and a
 // remote server, which it then opens on without starting the local core (lib/platform.ts
 // `setServer`, `useLocalServer`). Saving a remote address checks that a console answers there first.
+// On the desktop app's first launch no local core runs yet (ConnectionChoicePage.tsx): the dialog
+// opens on the remote server, and "This computer" there asks the host to start the local core.
 //
 // The address is typed, or read from a QR code: "Scan QR code" shows the camera in the field's
 // place (QrScanner.tsx) and puts what a code holds into the field, when it is a server address by
@@ -15,7 +17,7 @@ import { Button, Modal, Tabs, TextField } from "../../components/ui";
 import { authState, configureApiBase, translate as t } from "../../lib/core/context.js";
 import { forgetSession } from "../../lib/logout";
 import { parseServer } from "../../lib/mobileHost";
-import { isMobile, serverAddress, setServer, useLocalServer } from "../../lib/platform";
+import { awaitingConnectionChoice, isMobile, serverAddress, setServer, useLocalServer } from "../../lib/platform";
 import { type ScanEvent, type ScanFailure, scannedServer } from "../../lib/qrScan";
 import { QrScanner } from "./QrScanner";
 import { WEB_SAFE_CARD_CORNERS } from "../../components/corners";
@@ -60,7 +62,10 @@ type Place = "local" | "remote";
 export function ServerDialog(props: { open: boolean; onClose: () => void; onSaved: (address: string) => void }) {
   // The desktop app chooses where; the phone app only has a remote server.
   const choosing = !isMobile();
-  const place = signal<Place>(choosing && !serverAddress() ? "local" : "remote");
+  // Without a saved address the desktop app is on its local core, except on its first launch,
+  // which came for a remote server (ConnectionChoicePage.tsx): no local core runs there.
+  const startPlace = (): Place => (choosing && !serverAddress() && !awaitingConnectionChoice() ? "local" : "remote");
+  const place = signal<Place>(startPlace());
   const address = signal(serverAddress());
   const err = signal("");
   const busy = signal(false);
@@ -77,7 +82,7 @@ export function ServerDialog(props: { open: boolean; onClose: () => void; onSave
       scanning.set(false);
       cameraReady.set(false);
       if (!open) return;
-      place.set(choosing && !serverAddress() ? "local" : "remote");
+      place.set(startPlace());
       address.set(serverAddress());
       err.set("");
       busy.set(false);
@@ -123,7 +128,7 @@ export function ServerDialog(props: { open: boolean; onClose: () => void; onSave
 
   /** The desktop app back on its local core: at once when it runs, else after the app starts it. */
   async function saveLocal() {
-    if (!serverAddress()) {
+    if (!serverAddress() && !awaitingConnectionChoice()) {
       // Already there.
       props.onSaved("");
       return;

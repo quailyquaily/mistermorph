@@ -56,6 +56,8 @@ export interface ConsoleOptions {
   /** The console server's origin the host reports (`ORIGIN`, plain HTTP); API stubs answer any. */
   origin?: string;
   features?: string[];
+  /** More of the host's boot data (`Boot` in lib/platform.ts), over the defaults: `{ firstLaunchConnection: true }`. */
+  boot?: Record<string, unknown>;
   locale?: string;
   /**
    * `"android"`: the phone app on Android, whose own host (lib/mobileHost.ts) answers `morph.*`
@@ -310,6 +312,7 @@ export async function openConsole(options: ConsoleOptions = {}): Promise<{ app: 
           languages: ["en-US"],
           desktopVersion: options.runtime === "desktop" ? "0.0.0-test" : "",
           features: options.features ?? ["pickFile", "saveFile"],
+          ...(options.boot || {}),
         },
         "morph.kv.set": null,
         "morph.history": null,

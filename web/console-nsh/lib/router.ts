@@ -40,6 +40,7 @@ import { initialLocation, isBrowser, isVisible, onHistoryPop, onKvChange, onVisi
 /** Which page a route shows (pages/routes.tsx maps each to its component). */
 export type PageKey =
   | "login"
+  | "connectionChoice"
   | "bootPreview"
   | "componentsPreview"
   | "uiComponents"
@@ -99,6 +100,9 @@ const ENDPOINT_SCOPE = "/e/:endpoint_ref";
 
 const ROUTES: RouteDef[] = [
   { pattern: "/login", page: "login", meta: { public: true, shellless: true } },
+  // The desktop app's first launch: its local core or a remote server, before either is used
+  // (pages/login/ConnectionChoicePage.tsx). Public as the login page is: no server to ask yet.
+  { pattern: "/connection-choice", page: "connectionChoice", meta: { public: true, shellless: true } },
   { pattern: "/__boot-preview", page: "bootPreview", meta: { public: true, shellless: true } },
   { pattern: "/__components", page: "componentsPreview", meta: { public: true, shellless: true } },
   // The UI component gallery, a testing page (pages/ui-components): an underscore address beside the
