@@ -19,8 +19,8 @@ func CodeModeOption(reg *tools.Registry, cfg toolsutil.CodeModeConfig) (agent.Op
 	if !cfg.Enabled || reg == nil {
 		return nil, nil
 	}
-	if cfg.Timeout <= 0 || cfg.MaxToolCalls <= 0 || cfg.MaxParallelCalls <= 0 {
-		return nil, fmt.Errorf("tools.codemode.timeout, max_tool_calls and max_parallel_calls must be positive")
+	if cfg.Timeout <= 0 || cfg.MaxToolCalls <= 0 || cfg.MaxParallelCalls <= 0 || cfg.MaxMemoryBytes <= 0 {
+		return nil, fmt.Errorf("tools.codemode.timeout, max_tool_calls, max_parallel_calls and max_memory_bytes must be positive")
 	}
 	if _, exists := reg.Get("codemode"); exists {
 		return nil, fmt.Errorf("a registered tool is named codemode, which Code Mode needs; rename that tool or turn tools.codemode off")
@@ -29,6 +29,7 @@ func CodeModeOption(reg *tools.Registry, cfg toolsutil.CodeModeConfig) (agent.Op
 		Timeout:          cfg.Timeout,
 		MaxToolCalls:     cfg.MaxToolCalls,
 		MaxParallelCalls: cfg.MaxParallelCalls,
+		MaxMemoryBytes:   cfg.MaxMemoryBytes,
 	}), nil
 }
 

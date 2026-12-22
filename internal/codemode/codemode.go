@@ -3,8 +3,10 @@
 // owns the JavaScript side: a fresh runtime per invocation, the bridge globals, ordering and
 // concurrency of host operations, limits, cancellation and the result.
 //
-// The runtime runs inside the Go process. It limits what a script can reach, not how much memory
-// it allocates; see MemoryWatcher.
+// The runtime runs inside the Go process. It limits what a script can reach, and each invocation's
+// runtime has a memory limit (Limits.MaxMemoryBytes) that stops the script that passes it. That
+// limit counts what the script's JavaScript keeps, not tool results or other memory of the
+// process, so MemoryWatcher still watches the whole process.
 package codemode
 
 import (
@@ -28,6 +30,11 @@ type Limits struct {
 	Timeout      time.Duration
 	MaxToolCalls int
 	MaxParallel  int
+	// MaxMemoryBytes is the memory limit of the invocation's runtime: what the script's
+	// JavaScript may keep, plus what it allocated since the runtime last measured that. The count
+	// is approximate, and a script can pass it by a small factor before it stops. Tool results
+	// the host hands to the script are not counted until the script copies or parses them.
+	MaxMemoryBytes int64
 }
 
 // OpKind is what a host operation does.

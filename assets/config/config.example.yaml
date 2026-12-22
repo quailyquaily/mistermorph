@@ -505,9 +505,7 @@ tools:
     # and filter tool calls in one step and keep intermediate results out of the conversation.
     # Scripts cannot call bash, powershell, plan_create, message_react, tool_search or tools that
     # need approval. Scripts run inside this process: they cannot reach files, network or the
-    # environment except through tools, but their memory use is only watched, not capped (running
-    # scripts stop when the process heap passes 90% of GOMEMLIMIT, or 2 GiB without one).
-    # Set false to turn it off.
+    # environment except through tools. Set false to turn it off.
     enabled: true
     # Longest one script may run, including the tool calls it waits for.
     timeout: "120s"
@@ -515,6 +513,14 @@ tools:
     max_tool_calls: 256
     # Most read-only tool calls one script may run at the same time.
     max_parallel_calls: 4
+    # Most memory one script's JavaScript may keep, in bytes (64 MiB). A script that passes it
+    # stops with memory_limit; the count is approximate, and a script can pass it by a small
+    # factor before it stops. Tool results count only once the script copies or parses them, and
+    # the tools' own memory never does, so this is not a cap on the process: besides it, every
+    # running script stops when the process heap passes 90% of GOMEMLIMIT, or 2 GiB without one.
+    # Must be a positive whole number of bytes: with any other value runs fail with an error
+    # instead of running scripts without a limit. A change applies to runs that start after it.
+    max_memory_bytes: 67108864
   plan_create:
     # Enable planning tool (plan_create) in run/serve/telegram runtimes. Off by default; a task that
     # names $plan_create still gets it.

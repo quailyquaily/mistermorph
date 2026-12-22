@@ -17,10 +17,12 @@ const (
 	memorySampleInterval = 100 * time.Millisecond
 )
 
-// MemoryWatcher samples the process heap while invocations run. moejs keeps no per-runtime
-// allocation count, so it can only see the whole process: usage it reports is approximate, and
-// when the heap passes the ceiling it stops every running invocation, which may not be the one that
-// allocated. It is a safety net, not a quota.
+// MemoryWatcher samples the process heap while invocations run. Each invocation's runtime has its
+// own memory limit (Limits.MaxMemoryBytes), but that counts only what the script's JavaScript
+// keeps: tool results, the tools' own work and several scripts at once are beyond it. The watcher
+// sees the whole process: usage it reports is approximate, and when the heap passes the ceiling it
+// stops every running invocation, which may not be the one that allocated. It is a safety net,
+// not a quota.
 type MemoryWatcher struct {
 	interval time.Duration
 	ceiling  func() uint64

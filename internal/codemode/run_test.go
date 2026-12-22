@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/MoeForge/moejs"
 )
 
 type fakeTool func(ctx context.Context, args map[string]any) (string, error)
@@ -92,7 +94,7 @@ func sleepy(d time.Duration, result string) fakeTool {
 	}
 }
 
-var defaultLimits = Limits{Timeout: 5 * time.Second, MaxToolCalls: 32, MaxParallel: 4}
+var defaultLimits = Limits{Timeout: 5 * time.Second, MaxToolCalls: 32, MaxParallel: 4, MaxMemoryBytes: 64 << 20}
 
 func run(t *testing.T, host *fakeHost, code string) Result {
 	t.Helper()
@@ -257,7 +259,7 @@ func TestRunDecisions(t *testing.T) {
 
 func TestRunCallBudget(t *testing.T) {
 	host := &fakeHost{tools: map[string]fakeTool{"echo": echo}}
-	r := Run(context.Background(), `const out = []; for (let i = 0; i < 3; i++) { try { await tools.echo({i}) ; out.push("ok") } catch (e) { out.push(e.message) } } return out`, host, Limits{Timeout: time.Second, MaxToolCalls: 2, MaxParallel: 1}, nil)
+	r := Run(context.Background(), `const out = []; for (let i = 0; i < 3; i++) { try { await tools.echo({i}) ; out.push("ok") } catch (e) { out.push(e.message) } } return out`, host, Limits{Timeout: time.Second, MaxToolCalls: 2, MaxParallel: 1, MaxMemoryBytes: 64 << 20}, nil)
 	if r.Status != StatusCompleted || !strings.Contains(r.Output[0], `"ok","ok","this script already made 2 tool operations`) {
 		t.Fatalf("result = %+v", r)
 	}
@@ -284,14 +286,14 @@ func TestRunEnding(t *testing.T) {
 	t.Run("timeout interrupts a loop", func(t *testing.T) {
 		host := &fakeHost{tools: map[string]fakeTool{}}
 		start := time.Now()
-		r := Run(context.Background(), `while (true) {}`, host, Limits{Timeout: 100 * time.Millisecond, MaxToolCalls: 1, MaxParallel: 1}, nil)
+		r := Run(context.Background(), `while (true) {}`, host, Limits{Timeout: 100 * time.Millisecond, MaxToolCalls: 1, MaxParallel: 1, MaxMemoryBytes: 64 << 20}, nil)
 		if r.Status != StatusTimedOut || time.Since(start) > 2*time.Second {
 			t.Fatalf("result = %+v after %v", r, time.Since(start))
 		}
 	})
 	t.Run("timeout cancels a started call", func(t *testing.T) {
 		host := &fakeHost{tools: map[string]fakeTool{"slow": sleepy(10*time.Second, "s")}}
-		r := Run(context.Background(), `await tools.slow({})`, host, Limits{Timeout: 100 * time.Millisecond, MaxToolCalls: 1, MaxParallel: 1}, nil)
+		r := Run(context.Background(), `await tools.slow({})`, host, Limits{Timeout: 100 * time.Millisecond, MaxToolCalls: 1, MaxParallel: 1, MaxMemoryBytes: 64 << 20}, nil)
 		if r.Status != StatusTimedOut || outcomes(r) != "0:slow:cancelled" {
 			t.Fatalf("result = %s %s", r.Status, outcomes(r))
 		}
@@ -333,6 +335,207 @@ func TestRunResultLimits(t *testing.T) {
 	r := run(t, host, `try { await tools.big({}) } catch (e) { return e.message }`)
 	if r.Status != StatusCompleted || !strings.Contains(r.Output[0], "the operation ran") || r.Ops[0].Outcome != OutcomeSucceeded {
 		t.Fatalf("result = %+v", r)
+	}
+}
+
+// hog keeps everything it allocates, so no measurement of the runtime's heap can save it.
+const hog = `const keep = []; for (;;) keep.push({i: keep.length, s: "abc" + keep.length});`
+
+func memoryLimits(maxMemory int64) Limits {
+	limits := defaultLimits
+	limits.MaxMemoryBytes = maxMemory
+	return limits
+}
+
+func TestRunMemoryLimit(t *testing.T) {
+	t.Run("a script that keeps too much stops with memory_limit", func(t *testing.T) {
+		r := Run(context.Background(), hog, &fakeHost{}, memoryLimits(4<<20), nil)
+		if r.Status != StatusMemoryLimit || !strings.Contains(r.Error, "the script passed its memory limit of 4194304 bytes") {
+			t.Fatalf("result = %s %q", r.Status, r.Error)
+		}
+	})
+	t.Run("the script cannot catch the stop", func(t *testing.T) {
+		code := `const keep = []; try { for (;;) keep.push({i: keep.length, s: "abc" + keep.length}); } catch (e) { text("caught") } finally { text("finally") } return "survived"`
+		r := Run(context.Background(), code, &fakeHost{}, memoryLimits(4<<20), nil)
+		if r.Status != StatusMemoryLimit || len(r.Output) != 0 {
+			t.Fatalf("result = %s %v %q", r.Status, r.Output, r.Error)
+		}
+	})
+	t.Run("garbage the script does not keep is not counted against it", func(t *testing.T) {
+		code := `let n = 0; for (let i = 0; i < 300000; i++) { const o = {i, s: "k" + i, a: [i, i + 1]}; n += o.a.length; } return n`
+		r := Run(context.Background(), code, &fakeHost{}, memoryLimits(1<<20), nil)
+		if r.Status != StatusCompleted || r.Output[0] != "600000" {
+			t.Fatalf("result = %+v", r)
+		}
+	})
+	t.Run("an allocation of a known size fails as an error the script can catch", func(t *testing.T) {
+		r := Run(context.Background(), `try { "y".repeat(8 << 20) } catch (e) { return e.name }`, &fakeHost{}, memoryLimits(4<<20), nil)
+		if r.Status != StatusCompleted || r.Output[0] != "RangeError" {
+			t.Fatalf("result = %+v", r)
+		}
+	})
+	t.Run("tool results are not counted until the script copies them", func(t *testing.T) {
+		big := strings.Repeat("x", MaxResultBytes)
+		host := &fakeHost{tools: map[string]fakeTool{"big": func(context.Context, map[string]any) (string, error) { return big, nil }}}
+		code := `let n = 0; const keep = []; for (let i = 0; i < 6; i++) { const r = await tools.big({}); keep.push(r); n += r.length } return n`
+		r := Run(context.Background(), code, host, memoryLimits(2<<20), nil)
+		if r.Status != StatusCompleted || r.Output[0] != fmt.Sprint(6*MaxResultBytes) {
+			t.Fatalf("result = %s %v %q", r.Status, r.Output, r.Error)
+		}
+	})
+	t.Run("the default limit has room to parse and keep the largest results", func(t *testing.T) {
+		row := `{"id":123456,"name":"some name here","tags":["a","b","c"],"score":1.25},`
+		rows := (MaxResultBytes - 16) / len(row)
+		page := "[" + strings.Repeat(row, rows) + `{"id":0}]`
+		host := &fakeHost{tools: map[string]fakeTool{"page": func(context.Context, map[string]any) (string, error) { return page, nil }}}
+		// Seven results of about 1 MiB each: all the results one script may read (MaxTotalResultBytes).
+		code := `const all = []; for (let i = 0; i < 7; i++) all.push(JSON.parse(await tools.page({}))); return all.reduce((n, rows) => n + rows.length, 0)`
+		r := Run(context.Background(), code, host, defaultLimits, nil)
+		if r.Status != StatusCompleted || r.Output[0] != fmt.Sprint(7*(rows+1)) {
+			t.Fatalf("result = %s %v %q", r.Status, r.Output, r.Error)
+		}
+	})
+	t.Run("what the script keeps across tool calls counts", func(t *testing.T) {
+		host := &fakeHost{tools: map[string]fakeTool{"echo": echo}}
+		code := `const keep = []; for (let i = 0; i < 30; i++) { await tools.echo({i}); for (let j = 0; j < 5000; j++) keep.push({i, j, s: "abc" + j}); } return keep.length`
+		r := Run(context.Background(), code, host, memoryLimits(4<<20), nil)
+		if r.Status != StatusMemoryLimit || !strings.Contains(r.Error, "the script passed its memory limit of 4194304 bytes") {
+			t.Fatalf("result = %s %v %q", r.Status, r.Output, r.Error)
+		}
+		// The same work without keeping it completes under the same limit.
+		code = `let n = 0; for (let i = 0; i < 30; i++) { await tools.echo({i}); const rows = []; for (let j = 0; j < 5000; j++) rows.push({i, j, s: "abc" + j}); n += rows.length } return n`
+		if r := Run(context.Background(), code, host, memoryLimits(4<<20), nil); r.Status != StatusCompleted || r.Output[0] != "150000" {
+			t.Fatalf("result = %s %v %q", r.Status, r.Output, r.Error)
+		}
+	})
+	t.Run("a limit that is not positive is refused", func(t *testing.T) {
+		for _, limit := range []int64{0, -1} {
+			r := Run(context.Background(), `return 1`, &fakeHost{}, memoryLimits(limit), nil)
+			if r.Status != StatusFailed || !strings.Contains(r.Error, "must be positive") {
+				t.Fatalf("limit %d: result = %+v", limit, r)
+			}
+		}
+	})
+}
+
+// The runtime stops itself at its limit, which cancels nothing by itself: the invocation must
+// stop the operations the script left running instead of waiting for them.
+func TestRunMemoryLimitStopsRunningOperations(t *testing.T) {
+	host := &fakeHost{
+		tools: map[string]fakeTool{"slow": sleepy(30*time.Second, "s"), "quick": echo},
+		safe:  map[string]bool{"slow": true, "quick": true},
+	}
+	started := time.Now()
+	r := Run(context.Background(), `const pending = tools.slow({}); await tools.quick({}); `+hog, host, memoryLimits(4<<20), nil)
+	if r.Status != StatusMemoryLimit || outcomes(r) != "1:quick:succeeded,0:slow:cancelled" {
+		t.Fatalf("result = %s %q %s", r.Status, r.Error, outcomes(r))
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("the invocation waited %s for an operation it should have cancelled", elapsed)
+	}
+}
+
+// A hit of one invocation's limit is that invocation's alone.
+func TestRunMemoryLimitLeavesOtherInvocationsAlone(t *testing.T) {
+	host := &fakeHost{tools: map[string]fakeTool{"wait": sleepy(300*time.Millisecond, "waited")}}
+	other := make(chan Result, 1)
+	go func() {
+		other <- Run(context.Background(), `const r = await tools.wait({}); const rows = []; for (let i = 0; i < 1000; i++) rows.push({i}); return r + rows.length`, host, defaultLimits, nil)
+	}()
+	for i := 0; i < 3; i++ {
+		if r := Run(context.Background(), hog, &fakeHost{}, memoryLimits(4<<20), nil); r.Status != StatusMemoryLimit {
+			t.Fatalf("hog %d: result = %s %q", i, r.Status, r.Error)
+		}
+	}
+	if r := <-other; r.Status != StatusCompleted || r.Output[0] != "waited1000" {
+		t.Fatalf("other invocation = %+v", r)
+	}
+}
+
+// The limit's interrupt is the runtime's only pending one: a deadline or a cancellation that comes
+// between the hit and the script's return replaces it, and the runtime's error then names that
+// one. The invocation still reports the limit, and an interrupt without a hit keeps its own status.
+func TestRunMemoryLimitSurvivesAReplacedInterrupt(t *testing.T) {
+	hit := func(t *testing.T, code string) *moejs.Runtime {
+		t.Helper()
+		rt := moejs.NewRuntime(moejs.Options{MemoryLimit: 4 << 20})
+		mod, err := moejs.Compile("hit.js", "export function main() {"+code+"}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.Load(mod); err != nil {
+			t.Fatal(err)
+		}
+		main, _ := mod.Hook("main")
+		_, err = rt.Call(main)
+		if wantHit := code == hog; errors.Is(err, moejs.ErrMemoryLimit) != wantHit || (rt.Stats().MemoryLimitHits > 0) != wantHit {
+			t.Fatalf("call error = %v, hits = %d, want a hit: %v", err, rt.Stats().MemoryLimitHits, wantHit)
+		}
+		return rt
+	}
+	cases := []struct {
+		name       string
+		code       string
+		end        func(cancelParent context.CancelFunc, inv *invocation)
+		replaced   error
+		wantStatus Status
+		wantError  string
+	}{
+		{name: "deadline after a hit", code: hog, replaced: context.DeadlineExceeded,
+			end:        func(_ context.CancelFunc, inv *invocation) { <-inv.ctx.Done() },
+			wantStatus: StatusMemoryLimit, wantError: "the script passed its memory limit of 4194304 bytes"},
+		{name: "cancellation after a hit", code: hog, replaced: context.Canceled,
+			end:        func(cancelParent context.CancelFunc, _ *invocation) { cancelParent() },
+			wantStatus: StatusMemoryLimit, wantError: "the script passed its memory limit of 4194304 bytes"},
+		{name: "watcher after a hit", code: hog, replaced: errMemoryLimit,
+			end:        func(_ context.CancelFunc, inv *invocation) { inv.cancelOps(errMemoryLimit) },
+			wantStatus: StatusMemoryLimit, wantError: "the script passed its memory limit of 4194304 bytes"},
+		{name: "deadline without a hit", code: `return 1`, replaced: context.DeadlineExceeded,
+			end:        func(_ context.CancelFunc, inv *invocation) { <-inv.ctx.Done() },
+			wantStatus: StatusTimedOut, wantError: "deadline"},
+		{name: "cancellation without a hit", code: `return 1`, replaced: context.Canceled,
+			end:        func(cancelParent context.CancelFunc, _ *invocation) { cancelParent() },
+			wantStatus: StatusCancelled, wantError: "cancelled"},
+		{name: "watcher without a hit", code: `return 1`, replaced: errMemoryLimit,
+			end:        func(_ context.CancelFunc, inv *invocation) { inv.cancelOps(errMemoryLimit) },
+			wantStatus: StatusMemoryLimit, wantError: "the process passed its memory ceiling"},
+		{name: "a caught RangeError is not a hit", code: `try { "y".repeat(8 << 20) } catch (e) {} return 1`, replaced: context.DeadlineExceeded,
+			end:        func(_ context.CancelFunc, inv *invocation) { <-inv.ctx.Done() },
+			wantStatus: StatusTimedOut, wantError: "deadline"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parent, cancelParent := context.WithCancel(context.Background())
+			defer cancelParent()
+			timeoutCtx, cancelTimeout := context.WithTimeout(parent, 20*time.Millisecond)
+			defer cancelTimeout()
+			inv := &invocation{limits: memoryLimits(4 << 20), rt: hit(t, tc.code), running: map[int]*pendingOp{}}
+			inv.opsCtx, inv.cancelOps = context.WithCancelCause(timeoutCtx)
+			inv.ctx, inv.cancel = context.WithCancelCause(inv.opsCtx)
+			defer inv.cancel(nil)
+			tc.end(cancelParent, inv)
+			inv.endWithError(&moejs.InterruptedError{Value: tc.replaced})
+			if inv.result.Status != tc.wantStatus || !strings.Contains(inv.result.Error, tc.wantError) {
+				t.Fatalf("result = %s %q, want %s %q", inv.result.Status, inv.result.Error, tc.wantStatus, tc.wantError)
+			}
+			if inv.opsCtx.Err() == nil {
+				t.Fatal("the invocation's operations were not cancelled")
+			}
+		})
+	}
+}
+
+// The watcher's stop keeps its own message: it is the process, not the script, that ran out.
+func TestRunMemoryLimitMessagesDiffer(t *testing.T) {
+	watcher := &MemoryWatcher{
+		interval: 5 * time.Millisecond,
+		ceiling:  func() uint64 { return 1000 },
+		read:     func() (uint64, uint64) { return 5000, 5000 },
+	}
+	host := &fakeHost{tools: map[string]fakeTool{"slow": sleepy(10*time.Second, "s")}}
+	r := Run(context.Background(), `await tools.slow({})`, host, defaultLimits, watcher)
+	if r.Status != StatusMemoryLimit || !strings.Contains(r.Error, "the process passed its memory ceiling") {
+		t.Fatalf("result = %s %q", r.Status, r.Error)
 	}
 }
 

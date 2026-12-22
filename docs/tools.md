@@ -747,7 +747,7 @@ Registered next to `spawn` or `work_thread` only when more than one profile can 
 
 ## `codemode`
 
-Purpose: run a JavaScript program that calls the run's tools, so the model can chain and filter several tool calls in one step and keep intermediate results out of the conversation. It runs on [moejs](https://github.com/Calcium-Ion/moejs), inside the process.
+Purpose: run a JavaScript program that calls the run's tools, so the model can chain and filter several tool calls in one step and keep intermediate results out of the conversation. It runs on [moejs](https://github.com/MoeForge/moejs), inside the process.
 
 Parameters:
 
@@ -799,8 +799,9 @@ Rules:
 - Read-only (parallel-safe) calls run concurrently up to `max_parallel_calls`; any other call runs alone, in issue order.
 - When the script ends, calls it issued but that have not started are dropped (`not_started`); started calls finish within the deadline. A timeout or cancellation cancels them.
 - One script is one step toward `max_steps`.
-- Limits: `timeout` (default 120s, also bounded by the task deadline), `max_tool_calls` (256, including searches), `max_parallel_calls` (4); source 64 KiB, one tool argument object 256 KiB, one result 1 MiB, all results 8 MiB, output 64 KiB or 256 items.
-- Memory is watched, not capped: while scripts run, the process heap is sampled every 100 ms, each result logs its approximate heap growth, and running scripts stop with `memory_limit` when the heap passes 90% of `GOMEMLIMIT` (2 GiB without one). A single large allocation can still exhaust the process. Set `tools.codemode.enabled: false` to turn it off.
+- Limits: `timeout` (default 120s, also bounded by the task deadline), `max_tool_calls` (256, including searches), `max_parallel_calls` (4), `max_memory_bytes` (64 MiB); source 64 KiB, one tool argument object 256 KiB, one result 1 MiB, all results 8 MiB, output 64 KiB or 256 items.
+- Memory: each script's runtime has its own limit, `tools.codemode.max_memory_bytes` (64 MiB, must be positive). It bounds what the script's JavaScript keeps, plus what it allocated since the runtime last measured that, so a script that makes garbage but keeps little is not stopped. A script that passes it stops with `memory_limit` ("the script passed its memory limit of N bytes"), cannot catch that, and its running calls are cancelled; other scripts go on. An allocation whose size is known before it is made (`"x".repeat(n)`, `new ArrayBuffer(n)`) throws a `RangeError` the script can catch instead. The count is approximate: a script can pass the limit by a small factor before it stops. The value is a whole number of bytes; one that is not positive is refused (in the Console when saving, and at run setup for a hand-edited file, where the run fails rather than go without a limit). A change applies to runs that start after it is saved (the next runtime generation), not to a script already running. Every script has its own runtime and so its own budget.
+- That limit is not a cap on the process. Tool results count only once the script copies or parses them (they have their own limits above), and the tools' own memory and several scripts at once are beyond it. So the process heap is still sampled every 100 ms while scripts run, each result logs its approximate heap growth, and every running script stops with `memory_limit` ("the process passed its memory ceiling") when the heap passes 90% of `GOMEMLIMIT` (2 GiB without one). A single large allocation outside a script can still exhaust the process. Set `tools.codemode.enabled: false` to turn codemode off.
 - In the Console activity panel a script is one entry with its calls listed under it; the CLI prints them indented under `▸ codemode`.
 - Tool events, `tool_call_params` logs and the `chat` command's tool activity line and transcript never show a script's source, only `code_chars` and `code_lines`: a script can pass secrets to its calls (such as `job_manage` `bash_env` values) through any expression, which is only known once it runs. Each call the script makes is shown on its own, with that tool's redaction. The conversation and run state keep the source.
 
