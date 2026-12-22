@@ -74,6 +74,15 @@ pub const FEATURES: &[&str] = &[
 /// local core (`SERVER_KEY` in web/console-nsh/lib/mobileHost.ts, which the phone app uses too).
 pub const REMOTE_SERVER_KEY: &str = "mistermorph_console_server_v1";
 
+/// The saved value that says the local core was chosen (`"local"`), on the first launch's choice
+/// page or later on the login page (`Desktop::use_local`). A remote server is its own record
+/// ([`REMOTE_SERVER_KEY`]); with neither, and no local installation, a launch asks first
+/// (src/connection.rs).
+pub const CONNECTION_CHOICE_KEY: &str = "mistermorph_desktop_connection_v1";
+
+/// Where the Console opens while a first launch asks where to connect (lib/router.ts).
+pub const CONNECTION_CHOICE_LOCATION: &str = "/connection-choice";
+
 /// Work for the main thread, where the window and GPUI's dialogs are.
 pub enum Ui {
     Title(String),
@@ -90,6 +99,9 @@ pub enum Ui {
     BackendFailed(String),
     /// The Console opens on the remote server it saved, without the local core.
     OpenRemote,
+    /// A first launch: the Console opens on the choice between the local core and a remote
+    /// server, and nothing is started before it is made.
+    OpenChoice,
     /// Back to the local core from a run that opened on a remote server: start it, then open the
     /// Console on it again.
     UseLocal,
@@ -121,6 +133,8 @@ pub struct Desktop {
     pub voice: crate::voice::Recorder,
     pub speaker: Arc<crate::speaker::Speaker>,
     ready: AtomicBool,
+    /// This launch is a first one that has not chosen where to connect yet (src/connection.rs).
+    choosing: AtomicBool,
     /// The monitor installed in the app's engine while Settings › Status watches it.
     vm: Mutex<Option<Arc<PerfMonitor>>>,
     /// The package the last update check found installable: what `morph.desktop.installUpdate`
@@ -192,6 +206,7 @@ impl Desktop {
             voice: crate::voice::Recorder::new(crate::voice::Recorder::default_parent()),
             speaker: Arc::new(crate::speaker::Speaker::new(crate::voice::Recorder::default_parent())),
             ready: AtomicBool::new(false),
+            choosing: AtomicBool::new(false),
             vm: Mutex::new(None),
             update: Mutex::new(None),
             installing: AtomicBool::new(false),
@@ -312,19 +327,57 @@ impl Desktop {
         if pasted { crate::paste::recheck(&picked.path) } else { Ok(picked) }
     }
 
-    /// The app's boot data (`Boot` in platform.ts).
+    /// The app's boot data (`Boot` in platform.ts). A first launch that has not chosen where to
+    /// connect says so (`firstLaunchConnection`) and opens on the choice, wherever it last was.
     pub fn boot(&self) -> Value {
-        json!({
+        let choosing = self.choosing();
+        let location = if choosing { CONNECTION_CHOICE_LOCATION.to_owned() } else { lock(&self.app_state).location.clone() };
+        let mut boot = json!({
             "runtime": "desktop",
             "origin": self.origin(),
             "basePath": crate::backend::DEFAULT_BASE_PATH,
-            "location": lock(&self.app_state).location.clone(),
+            "location": location,
             "kv": lock(&self.kv).values().clone(),
             "session": lock(&self.session).clone(),
             "languages": languages(sys_locale::get_locales()),
             "desktopVersion": crate::update::DESKTOP_VERSION,
             "features": FEATURES,
-        })
+        });
+        if choosing {
+            boot["firstLaunchConnection"] = json!(true);
+        }
+        boot
+    }
+
+    /// Marks this launch as a first one that asks where to connect (main.rs, before the window).
+    pub fn ask_connection_choice(&self) {
+        self.choosing.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether this launch still waits for the choice of where to connect.
+    pub fn choosing(&self) -> bool {
+        self.choosing.load(Ordering::SeqCst)
+    }
+
+    /// The saved choice of the local core (`"local"`); none when it was never made.
+    pub fn connection_choice(&self) -> Option<String> {
+        crate::connection::saved_choice(lock(&self.kv).values().get(CONNECTION_CHOICE_KEY).map(String::as_str))
+    }
+
+    /// `morph.desktop.useLocal`: the local core is the choice. The remote server is forgotten and
+    /// the choice saved before the window hears of it, so that the Console the app opens on the
+    /// started core reads neither a remote server nor a first launch. `true`: the core is not
+    /// running; the window starts it and opens the Console again on it (`Ui::UseLocal`).
+    pub fn use_local(&self) -> Result<bool, String> {
+        self.set_value("local", REMOTE_SERVER_KEY, None)?;
+        self.set_value("local", CONNECTION_CHOICE_KEY, Some("local".to_owned()))?;
+        self.choosing.store(false, Ordering::SeqCst);
+        let starting = self.origin().is_empty();
+        self.log.line(&format!("desktop_window use local core starting={starting}"));
+        if starting {
+            self.ui(Ui::UseLocal);
+        }
+        Ok(starting)
     }
 
     fn set_value(&self, area: &str, key: &str, value: Option<String>) -> Result<(), String> {
@@ -336,8 +389,13 @@ impl Desktop {
             };
             return Ok(());
         }
+        // A remote server saved, or a choice: the first launch's question is answered.
+        let answered = (key == REMOTE_SERVER_KEY || key == CONNECTION_CHOICE_KEY) && value.as_deref().is_some_and(|v| !v.trim().is_empty());
         let saved = lock(&self.kv).set(key, value);
         self.kv_changed.notify_all();
+        if answered && saved.is_ok() {
+            self.choosing.store(false, Ordering::SeqCst);
+        }
         saved
     }
 
@@ -378,6 +436,10 @@ impl Desktop {
 
     fn remember_location(&self, url: &str) {
         let location = crate::store::normalize_location(url);
+        // The first launch's choice is no place to come back to: a later launch opens where it was.
+        if location.split(['?', '#']).next() == Some(CONNECTION_CHOICE_LOCATION) {
+            return;
+        }
         let mut state = lock(&self.app_state);
         if state.location == location {
             return;
@@ -830,20 +892,16 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
         d.ui(Ui::Restart);
     });
 
-    // Back to the local core: the remote server is forgotten here too, so that the Console the
-    // app opens on the started core does not read it again. `true`: the core is starting, and the
-    // app opens again; `false`: it runs already, and the Console only points at it.
+    // The local core, from a remote server or from the first launch's choice: the remote server
+    // is forgotten here too, so that the Console the app opens on the started core does not read
+    // it again. `true`: the core is starting, and the app opens again; `false`: it runs already,
+    // and the Console only points at it.
     let d = desktop.clone();
-    host.handle("morph.desktop.useLocal", move |call| {
-        if let Err(err) = d.set_value("local", REMOTE_SERVER_KEY, None) {
-            d.log.line(&format!("desktop_window forget remote server failed: {err}"));
-            return call.reject(err);
-        }
-        let starting = d.origin().is_empty();
-        d.log.line(&format!("desktop_window use local core starting={starting}"));
-        call.resolve(json!(starting));
-        if starting {
-            d.ui(Ui::UseLocal);
+    host.handle("morph.desktop.useLocal", move |call| match d.use_local() {
+        Ok(starting) => call.resolve(json!(starting)),
+        Err(err) => {
+            d.log.line(&format!("desktop_window use local core failed: {err}"));
+            call.reject(err)
         }
     });
 
@@ -942,6 +1000,76 @@ mod tests {
         desktop.set_value("local", REMOTE_SERVER_KEY, Some("  ".into())).unwrap();
         assert_eq!(desktop.remote_server(), None);
         desktop.set_value("local", REMOTE_SERVER_KEY, None).unwrap();
+    }
+
+    #[test]
+    fn a_first_launch_opens_on_the_choice_until_it_is_made() {
+        let desktop = test_desktop();
+        // Any other launch: no mark, and the place it was last at.
+        desktop.remember_location("/e/default/chat");
+        assert_eq!(desktop.boot()["location"], "/e/default/chat");
+        assert!(desktop.boot().get("firstLaunchConnection").is_none());
+
+        desktop.ask_connection_choice();
+        assert_eq!(desktop.boot()["firstLaunchConnection"], true);
+        assert_eq!(desktop.boot()["location"], CONNECTION_CHOICE_LOCATION);
+        // The choice page is not remembered as the place to come back to.
+        desktop.remember_location("/connection-choice");
+        assert_eq!(lock(&desktop.app_state).location, "/e/default/chat");
+        // Nothing that is not an answer ends it.
+        desktop.set_value("local", "quail-language", Some("ja".into())).unwrap();
+        desktop.set_value("local", REMOTE_SERVER_KEY, Some("  ".into())).unwrap();
+        desktop.set_value("session", REMOTE_SERVER_KEY, Some("http://x".into())).unwrap();
+        assert!(desktop.choosing());
+
+        // A remote server saved is the answer; the local core was never asked for.
+        desktop.set_value("local", REMOTE_SERVER_KEY, Some("https://morph.example.com".into())).unwrap();
+        assert!(!desktop.choosing());
+        assert!(desktop.boot().get("firstLaunchConnection").is_none());
+        assert_eq!(desktop.boot()["location"], "/e/default/chat");
+        assert_eq!(desktop.connection_choice(), None);
+    }
+
+    #[test]
+    fn choosing_the_local_core_saves_the_choice_and_starts_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("kv.json");
+        let (ui, mut rx) = futures::channel::mpsc::unbounded();
+        let log = Arc::new(DesktopLog::none());
+        let supervisor = Supervisor::spawn(crate::backend::BackendConfig::new(None), log.clone());
+        let proxy = Arc::new(crate::proxy::Launch::new(Vec::new(), None, Arc::new(crate::proxy_secret::MemoryStore::default())));
+        let desktop = Desktop::with_stores(
+            log,
+            Instant::now(),
+            None,
+            AutoUpdate::default(),
+            supervisor,
+            proxy,
+            ui,
+            KvStore::load(Some(file.clone())),
+            AppState::default(),
+        );
+        desktop.set_value("local", REMOTE_SERVER_KEY, Some("https://morph.example.com".into())).unwrap();
+        desktop.ask_connection_choice();
+        assert_eq!(desktop.connection_choice(), None);
+        // Nothing was sent to the window before the choice.
+        assert!(rx.try_recv().is_err());
+
+        // The core is not running: the window is told to start it, after the choice is on disk.
+        assert_eq!(desktop.use_local(), Ok(true));
+        assert!(matches!(rx.try_recv(), Ok(Ui::UseLocal)));
+        assert!(!desktop.choosing());
+        assert_eq!(desktop.connection_choice(), Some("local".to_owned()));
+        assert_eq!(desktop.remote_server(), None);
+        // The next launch reads the same: a choice, and no remote server.
+        let again = KvStore::load(Some(file));
+        assert_eq!(again.values().get(CONNECTION_CHOICE_KEY).map(String::as_str), Some("local"));
+        assert!(!again.values().contains_key(REMOTE_SERVER_KEY));
+
+        // The core runs already: the Console only points at it.
+        desktop.set_origin("http://127.0.0.1:9080".to_owned());
+        assert_eq!(desktop.use_local(), Ok(false));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

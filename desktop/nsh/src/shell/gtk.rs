@@ -349,6 +349,14 @@ impl Shell {
                     self.open_console();
                 }
             }
+            // Only from the start, on a first launch: no local core yet, the Console asks where to
+            // connect (src/connection.rs).
+            Ui::OpenChoice => {
+                if matches!(*self.state.borrow(), State::Starting) {
+                    self.desktop.log.line("desktop_window opens on the connection choice; the local core is not started");
+                    self.open_console();
+                }
+            }
             // The local core starts as after a restart, and the Console opens again on it.
             Ui::UseLocal => {
                 if self.desktop.origin().is_empty() {

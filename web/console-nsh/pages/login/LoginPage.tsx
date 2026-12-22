@@ -40,7 +40,7 @@ import { rootEntryEndpoint } from "../../lib/core/endpoints.js";
 import { classifyLoginFailure, connectionDiagnosis, isTailscaleAddress } from "../../lib/core/request-error.js";
 import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupEntryStage, setupStagePath } from "../../lib/core/setup.js";
 import { textScale } from "../../lib/stores/fontSizeStore.js";
-import { canChooseServer, diagnoseConnection, hasFeature, isMobile, origin, serverAddress } from "../../lib/platform";
+import { awaitingConnectionChoice, canChooseServer, diagnoseConnection, hasFeature, isMobile, origin, serverAddress } from "../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../lib/router";
 import { ServerDialog } from "./ServerDialog";
 
@@ -129,7 +129,11 @@ export function LoginPage() {
   // The phone app has no server of its own, and the desktop app may use a remote one instead of its
   // own: the user chooses it in a dialog.
   const serverOpen = signal(false);
-  const localCore = () => !isMobile() && canChooseServer() && !server();
+  // The desktop app's first launch came here for a remote server (ConnectionChoicePage.tsx): no
+  // local core runs and no address is saved yet, so there is no server to log in to. The dialog
+  // takes the address, and Back goes to the choice again.
+  const choosing = () => awaitingConnectionChoice();
+  const localCore = () => !isMobile() && canChooseServer() && !server() && !choosing();
   // /login?stay skips the automatic session check and redirect, e.g. to preview this page.
   const stay = () => {
     const value = currentRoute().query.stay;
@@ -185,7 +189,7 @@ export function LoginPage() {
 
   async function submit() {
     if (busy()) return;
-    if (isMobile() && !serverAddress()) {
+    if ((isMobile() && !serverAddress()) || choosing()) {
       serverOpen.set(true);
       return;
     }
@@ -231,7 +235,7 @@ export function LoginPage() {
   // Once, after the page's elements exist: log in by itself when the console has no password.
   effect(() => untracked(() => void start()));
   async function start() {
-    if (isMobile() && !serverAddress()) {
+    if ((isMobile() && !serverAddress()) || choosing()) {
       serverOpen.set(true);
       return;
     }
@@ -436,6 +440,18 @@ export function LoginPage() {
             testID="login-foot"
             onLayout={probe ? (event) => probe("foot", event.bounds) : undefined}
           >
+            {/* Only on the desktop app's first launch, while no server is saved: back to the choice. */}
+            <If when={choosing()}>
+              <Button
+                variant="plain"
+                size="xs"
+                label={t("action_back")}
+                disabled={busy()}
+                class="shrink-0"
+                testID="login-connection-back"
+                onPress={() => void navigate("/connection-choice", { replace: true })}
+              />
+            </If>
             {/* Only where there is one: an empty slot and the row's gap would push the language off centre. */}
             <If when={hasFeature("networkProxy")}>
               <View class="shrink-0" onLayout={probe ? (event) => probe("proxy", event.bounds) : undefined}>
