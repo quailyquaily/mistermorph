@@ -30,3 +30,13 @@ Note on this item file: the owner section signature lacked HH:MM, so the item wa
 
 ## factory · 2026-12-22 19:33
 Built on factory/FT325-moejs-runtime-memory-limit (611458610 chore(deps): upgrade moejs to v0.1.1; 3642f656d test(console) stale duration list; 6d15b9a34 feat(codemode): per-script memory limit). Tests: Go gate passes (gofmt clean, go vet ./..., go test ./... 186 packages); Console scripts/test.sh 257 files, 1 failed (tests/chat-solo-mode.test.tsx, 2 tests) — reproduced on unmodified origin/master by this run, pre-existing and unrelated, so the build is pushed with that Console failure recorded for review. Installs: none beyond go get github.com/MoeForge/moejs@v0.1.1 (pulls MoeForge/moego v0.1.0-alpha.3 indirectly) and go mod tidy (yamux became direct; demo/embed-console go directive 1.26.0 and uniai v0.1.84). Not checked: no visual check of the new settings field in Chrome; live interrupt-race timing (covered by constructed-interrupt test); linux/386 and demo/embed-go failures pre-exist on base.
+
+## factory · review · 2026-12-22 19:42
+head: 6d15b9a34b48919846fec8a9bb584f50070c8c9d
+verdict: pass
+notes:
+- [P2] internal/codemode/run.go:571: 脚本抛出的对象在执行 `message` getter 或 `toJSON()` 时超限，`describeThrown` 忽略了运行时错误。实测 `MemoryLimitHits=1`，返回 `failed` 且错误信息为空。此路径也应报告 `memory_limit`。
+- [P3] assets/config/config.example.yaml:521: 示例承诺非正整数配置均会报错，但手写 YAML 的 `true` 被转换为 1 字节，`67108864.5` 被截断为 67108864 字节。保护仍生效，文档应准确说明转换行为。
+- [P3] web/console-nsh/tests/chat-solo-mode.test.tsx:196: 第 196、207 行的两项断言在分支和 `origin/master` 上均失败，实际值完全一致。属于既有问题。
+
+Validation: Codex reviewed all 22 files in origin/master...HEAD against the request and latest plan. No merge conflict with `master` (merge-tree clean). Go gate passes (`gofmt` clean, `go vet ./...`, `go test ./...` 186 packages); four related packages pass with `-race` (×5 for cancellation/isolation/interrupt-replacement/watcher); `nsh check` passes; `config-field-groups.test.mjs` 4/4; Console settings tests 29/29 in `scripts/test.sh` run; `chat-solo-mode` fails 2 tests identically on branch and `origin/master` after retry (pre-existing, not a branch failure). Cross-builds windows/amd64, darwin/arm64, linux/arm64 and `demo/embed-console`/`embed-cli` pass; linux/386 Lark SDK and `demo/embed-go` untidy failures reproduce on base. No installs. Not checked: full 257-file Console suite not rerun, no Chrome visual check, interrupt replacement verified by constructed test not a live timing race.
