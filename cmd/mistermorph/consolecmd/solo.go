@@ -313,20 +313,31 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 			originExists = true
 		}
 	}
+	var (
+		preTaskID     string
+		threadProfile string
+	)
 	inherited := false
 	if !continued && !isDirectCoder && originSnap != nil && !originSnap.Incognito && !r.store.TopicIncognito(originTopicID) && len(originSnap.PrefixMessages) > 0 {
-		threadProfile := r.threadModelProfile(generation, topicID)
-		threadRoute, threadModel, routeErr := resolveConsoleAdmittedRoute(generation, req.Task, "", threadProfile, "", false)
+		// Pre-generate the task ID so weighted route selection and every admission input
+		// (profile, privacy flag, /think purpose) match acceptTaskWithOptions exactly.
+		// workThreadTaskWithOriginNote only appends a trailing note, so /think extraction
+		// on req.Task matches the admitted taskText whether or not inheritance succeeds.
+		preTaskID = r.nextConsoleTaskID(time.Now().UTC())
+		threadRoute, threadModel, resolvedProfile, routeErr := r.resolveTaskAdmissionRoute(generation, req.Task, "", "", topicID, preTaskID)
 		if routeErr != nil {
 			r.currentLogger().Warn("console_work_thread_route_resolve_failed", "topic_id", topicID, "origin_topic_id", originTopicID, "error", routeErr.Error())
-		} else if sameWorkThreadRoute(originSnap.Route, originSnap.Model, originSnap.Scene, threadRoute, threadModel, "console.loop") {
-			threadConversationKey := buildConsoleConversationKey(topicID)
-			checkpointRoot := generation.paths.CheckpointRoot
-			if err := persistInheritedWorkThreadPrefix(ctx, checkpointRoot, threadConversationKey, originSnap); err != nil {
-				r.currentLogger().Warn("console_work_thread_prefix_save_failed", "topic_id", topicID, "origin_topic_id", originTopicID, "error", err.Error())
-				_ = contextcheckpoint.Reset(ctx, checkpointRoot, threadConversationKey)
-			} else {
-				inherited = true
+		} else {
+			threadProfile = resolvedProfile
+			if sameWorkThreadRoute(originSnap.Route, originSnap.Model, originSnap.Scene, threadRoute, threadModel, "console.loop") {
+				threadConversationKey := buildConsoleConversationKey(topicID)
+				checkpointRoot := generation.paths.CheckpointRoot
+				if err := persistInheritedWorkThreadPrefix(ctx, checkpointRoot, threadConversationKey, originSnap); err != nil {
+					r.currentLogger().Warn("console_work_thread_prefix_save_failed", "topic_id", topicID, "origin_topic_id", originTopicID, "error", err.Error())
+					_ = contextcheckpoint.Reset(ctx, checkpointRoot, threadConversationKey)
+				} else {
+					inherited = true
+				}
 			}
 		}
 	}
@@ -335,7 +346,7 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		taskText = workThreadTaskWithOriginNote(req.Task, originTopicID, req.OriginTaskID, originExists, !isDirectCoder)
 	}
 	trigger := daemonruntime.TaskTrigger{Source: "ui", Event: daemonruntime.SoloThreadTriggerEvent, Ref: consoleChatTriggerRef}
-	job, resp, err := r.acceptTask(generation, taskText, "", "", consoleDefaultTimeoutFromReader(generation.reader), topicID, "", req.WorkspaceDir, nil, trigger)
+	job, resp, _, err := r.acceptTaskWithOptions(generation, taskText, "", threadProfile, consoleDefaultTimeoutFromReader(generation.reader), topicID, "", req.WorkspaceDir, nil, trigger, acceptTaskOptions{taskID: preTaskID})
 	if err != nil {
 		if createdTopic {
 			if _, delErr := r.deleteTopic(topicID); delErr != nil {

@@ -147,6 +147,7 @@ type consoleLocalRuntime struct {
 	taskUpdater                 daemonruntime.TaskUpdater
 	bus                         *busruntime.Inproc
 	beforeConsoleInboundPublish func()
+	nextTaskIDFunc              func(time.Time) string
 	*consoleExecutionState
 	steerRepliesOnce        sync.Once
 	steerReplies            *runtimecontrol.SteerResponder

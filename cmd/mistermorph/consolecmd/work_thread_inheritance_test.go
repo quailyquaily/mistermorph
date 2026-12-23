@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/contextcheckpoint"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
+	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/solo"
@@ -806,5 +809,185 @@ func TestWorkThreadIncognitoOriginDoesNotInherit(t *testing.T) {
 	lastUser := lastUserMessageContent(t, decodeRecordedMessages(t, reqs[0]))
 	if !strings.Contains(lastUser, "Origin: topic "+incTopic.ID) {
 		t.Fatalf("incognito origin fallback lacked FT335 origin note:\n%s", lastUser)
+	}
+}
+
+// Regression test for weighted main_loop.candidates: work-thread inheritance must judge route
+// equality using the same task ID selection key that acceptTaskWithOptions admits the thread's
+// first task on, rather than the empty key (which always picks candidate 0).
+func TestWorkThreadInheritanceWeightedMainLoopCandidates(t *testing.T) {
+	configureWeightedMainLoop := func(reader *viper.Viper) {
+		base := strings.TrimSuffix(reader.GetString("llm.endpoint"), "/v1")
+		apiKey := reader.GetString("llm.api_key")
+		reader.Set("llm.profiles", map[string]any{
+			"cand_a": map[string]any{
+				"provider": "openai",
+				"model":    "cand-a-model",
+				"endpoint": base + "/cand-a/v1",
+				"api_key":  apiKey,
+			},
+			"cand_b": map[string]any{
+				"provider": "openai",
+				"model":    "cand-b-model",
+				"endpoint": base + "/cand-b/v1",
+				"api_key":  apiKey,
+			},
+		})
+		reader.Set("llm.routes", map[string]any{
+			"main_loop": map[string]any{
+				"candidates": []map[string]any{
+					{"profile": "cand_a", "weight": 1},
+					{"profile": "cand_b", "weight": 1},
+				},
+			},
+		})
+	}
+
+	type testCase struct {
+		name        string
+		originModel string
+		threadModel string
+		wantInherit bool
+	}
+	cases := []testCase{
+		{name: "origin_a_thread_a_inherits", originModel: "cand-a-model", threadModel: "cand-a-model", wantInherit: true},
+		{name: "origin_a_thread_b_no_inherit", originModel: "cand-a-model", threadModel: "cand-b-model", wantInherit: false},
+		{name: "origin_b_thread_a_no_inherit", originModel: "cand-b-model", threadModel: "cand-a-model", wantInherit: false},
+		{name: "origin_b_thread_b_inherits", originModel: "cand-b-model", threadModel: "cand-b-model", wantInherit: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSoloHarnessWith(t, configureWeightedMainLoop)
+			gen, err := h.rt.captureGeneration()
+			if err != nil {
+				t.Fatalf("captureGeneration() error = %v", err)
+			}
+			weightedRoute, err := gen.commonDeps.ResolveLLMRoute(llmutil.RoutePurposeMainLoop)
+			gen.release()
+			if err != nil {
+				t.Fatalf("ResolveLLMRoute(main_loop) error = %v", err)
+			}
+			if len(weightedRoute.Candidates) != 2 {
+				t.Fatalf("main_loop candidates = %d, want 2", len(weightedRoute.Candidates))
+			}
+			// Confirm empty selection key always resolves to candidate 0 (cand-a-model),
+			// which is what previously diverged from admission on cand-b-model.
+			if got := llmutil.SelectRouteCandidate(weightedRoute, "").ClientConfig.Model; got != "cand-a-model" {
+				t.Fatalf("empty selection key model = %q, want cand-a-model", got)
+			}
+
+			keysByModel := map[string][]string{}
+			for i := 0; i < 200 && (len(keysByModel["cand-a-model"]) < 2 || len(keysByModel["cand-b-model"]) < 2); i++ {
+				key := fmt.Sprintf("console_weighted_%s_%d", tc.name, i)
+				selected := llmutil.SelectRouteCandidate(weightedRoute, key)
+				m := selected.ClientConfig.Model
+				if len(keysByModel[m]) < 2 {
+					keysByModel[m] = append(keysByModel[m], key)
+				}
+			}
+			if len(keysByModel["cand-a-model"]) < 2 || len(keysByModel["cand-b-model"]) < 2 {
+				t.Fatalf("failed to find two selection keys for each weighted candidate: %#v", keysByModel)
+			}
+			originKey := keysByModel[tc.originModel][0]
+			threadKey := keysByModel[tc.threadModel][1]
+
+			origin, err := h.rt.store.CreateNamedTopic("Weighted origin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			project := t.TempDir()
+			h.provider.setThreadTask("thread-work weighted task")
+
+			canary := "weighted-origin-canary-" + tc.name
+			prior := h.chat(origin.ID, canary)
+			h.client.wait(prior.ID, daemonruntime.TaskDone)
+
+			var queueMu sync.Mutex
+			queuedIDs := []string{originKey, threadKey}
+			h.rt.nextTaskIDFunc = func(time.Time) string {
+				queueMu.Lock()
+				defer queueMu.Unlock()
+				if len(queuedIDs) == 0 {
+					return ""
+				}
+				id := queuedIDs[0]
+				queuedIDs = queuedIDs[1:]
+				return id
+			}
+
+			dispatch := h.chat(origin.ID, "ordinary-dispatch "+project+" weighted check")
+			if dispatch.ID != originKey {
+				t.Fatalf("dispatch task ID = %q, want %q", dispatch.ID, originKey)
+			}
+			h.client.wait(dispatch.ID, daemonruntime.TaskDone)
+
+			var card daemonruntime.SoloThread
+			for _, task := range h.topicTasks(origin.ID) {
+				if rec, ok := solo.ThreadOf(task); ok && rec.Kind == daemonruntime.SoloRecordCard && rec.OriginTaskID == dispatch.ID {
+					card = rec
+				}
+			}
+			if card.TaskID == "" {
+				t.Fatal("origin topic did not record a thread card")
+			}
+			if card.TaskID != threadKey {
+				t.Fatalf("thread task ID = %q, want %q", card.TaskID, threadKey)
+			}
+			h.client.wait(card.TaskID, daemonruntime.TaskDone)
+			h.rt.soloSyncs.Wait()
+
+			// Verify both origin and thread actually admitted and ran on their expected candidate models.
+			var originTask, threadTask daemonruntime.TaskInfo
+			h.client.ok("GET", "/tasks/"+dispatch.ID, nil, &originTask)
+			h.client.ok("GET", "/tasks/"+card.TaskID, nil, &threadTask)
+			if originTask.Model != tc.originModel {
+				t.Fatalf("admitted origin model = %q, want %q", originTask.Model, tc.originModel)
+			}
+			if threadTask.Model != tc.threadModel {
+				t.Fatalf("admitted thread model = %q, want %q", threadTask.Model, tc.threadModel)
+			}
+
+			// Persisted work_thread_prefix.json presence must match actual admitted route equality.
+			threadConvKey := buildConsoleConversationKey(card.TopicID)
+			_, foundPrefix, err := contextcheckpoint.LoadWorkThreadPrefix(h.rt.runtimePaths.CheckpointRoot, threadConvKey)
+			if err != nil {
+				t.Fatalf("LoadWorkThreadPrefix() error = %v", err)
+			}
+			if foundPrefix != tc.wantInherit {
+				t.Fatalf("work_thread_prefix.json found = %t, want %t (origin=%s thread=%s)", foundPrefix, tc.wantInherit, tc.originModel, tc.threadModel)
+			}
+
+			originBodies := h.provider.rawBodiesFor(dispatch.ID)
+			threadBodies := h.provider.rawBodiesFor(card.TaskID)
+			if len(originBodies) == 0 || len(threadBodies) == 0 {
+				t.Fatalf("missing wire bodies: origin=%d thread=%d", len(originBodies), len(threadBodies))
+			}
+			if got := decodeWireRequest(t, originBodies[0]).Model; got != tc.originModel {
+				t.Fatalf("origin wire model = %q, want %q", got, tc.originModel)
+			}
+			if got := decodeWireRequest(t, threadBodies[0]).Model; got != tc.threadModel {
+				t.Fatalf("thread wire model = %q, want %q", got, tc.threadModel)
+			}
+
+			if tc.wantInherit {
+				assertByteIdenticalPrefix(t, originBodies[0], threadBodies[0], "ordinary-dispatch "+project+" weighted check", "thread-work weighted task")
+				if threadTask.Task != "thread-work weighted task" {
+					t.Fatalf("inherited thread stored task = %q, want exact task without origin note", threadTask.Task)
+				}
+			} else {
+				reqs, _ := h.provider.requestsFor(card.TaskID)
+				if len(reqs) == 0 {
+					t.Fatal("thread sent no request")
+				}
+				if strings.Contains(reqs[0], canary) {
+					t.Fatalf("different-route weighted thread inherited origin history:\n%s", reqs[0])
+				}
+				lastUser := lastUserMessageContent(t, decodeRecordedMessages(t, reqs[0]))
+				if !strings.Contains(lastUser, "Origin: topic "+origin.ID) || !strings.Contains(lastUser, "topic_read") {
+					t.Fatalf("different-route weighted thread lacks FT335 origin note:\n%s", lastUser)
+				}
+			}
+		})
 	}
 }
