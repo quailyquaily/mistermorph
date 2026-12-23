@@ -332,6 +332,9 @@ func (e *Engine) runBeforeToolHooks(ctx context.Context, tc ToolCall, tool tools
 	}
 
 	if !updated {
+		if refusal := confineToolCall(ctx, toolHooks, tc, current); refusal != "" {
+			return ToolHookBeforeResult{Refusal: refusal}
+		}
 		return ToolHookBeforeResult{}
 	}
 	if err := schemaInfo.validate(current); err != nil {
@@ -347,11 +350,29 @@ func (e *Engine) runBeforeToolHooks(ctx context.Context, tc ToolCall, tool tools
 			Refusal: fmt.Sprintf("The plugin %s updated input for %s failed validation: %s", plugin, tc.Name, err.Error()),
 		}
 	}
+	if refusal := confineToolCall(ctx, toolHooks, tc, normalized); refusal != "" {
+		return ToolHookBeforeResult{Refusal: refusal}
+	}
 	return ToolHookBeforeResult{
 		Updated:   true,
 		Params:    normalized,
 		UpdatedBy: updatedBy,
 	}
+}
+
+// confineToolCall asks the hooks' Confine about the call as it will run, with params as its input.
+func confineToolCall(ctx context.Context, toolHooks []ToolHooks, tc ToolCall, params map[string]any) string {
+	for _, hooks := range toolHooks {
+		if hooks.Confine == nil {
+			continue
+		}
+		final := tc
+		final.Params = cloneToolParams(params)
+		if refusal := strings.TrimSpace(hooks.Confine(ctx, final)); refusal != "" {
+			return refusal
+		}
+	}
+	return ""
 }
 
 func (e *Engine) runAfterToolHooks(ctx context.Context, tc ToolCall, tool tools.Tool, observation string, toolErr error) string {

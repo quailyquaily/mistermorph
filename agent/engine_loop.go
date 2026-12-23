@@ -68,7 +68,10 @@ type engineLoopState struct {
 	// steps when a run starts/resumes, and never persisted in resume state.
 	toolRunCounts map[string]int
 
-	metaMessageIndex        *int
+	metaMessageIndex *int
+	// onPrefix is given the run's cached prefix as its first step's request sends it; see
+	// handOutPrefix.
+	onPrefix                func(RunPrefix)
 	contextMessageCount     int // the messages right after the metadata that are this run's context
 	fixedMessageCount       int
 	messageBoundaries       map[int]string
@@ -1205,6 +1208,9 @@ func formatSteerItem(item SteerItem) string {
 	if item.Handled {
 		b.WriteString("[[ Runtime Steer: Already Handled ]]\n")
 		b.WriteString("The user sent this while the current task was running. A steer reply beside this run already handled it in full and answered the user. It is here for continuity only: do NOT answer it again, and do NOT repeat what the steer reply did (for example, do not start another work_thread for it). Go on with the current task.\n\n")
+	} else if strings.TrimSpace(item.Reply) == "" {
+		b.WriteString("[[ Runtime Steer ]]\n")
+		b.WriteString("The user sent this while the current task was running. Apply it to this same turn. A steer reply was attempted beside this run, but no answer of it reached the user: answer the message yourself where it needs one, and do not repeat the actions the steer reply already completed.\n\n")
 	} else {
 		b.WriteString("[[ Runtime Steer ]]\n")
 		b.WriteString("The user sent this while the current task was running. Apply it to this same turn. A steer reply beside this run already answered the user; act consistently with what it looked at and promised, and do not repeat the actions it already completed.\n\n")

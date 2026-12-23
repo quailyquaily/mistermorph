@@ -128,6 +128,10 @@ type ToolHooks struct {
 	// Before runs before a call. A non-empty result refuses the call: the tool is not run and the
 	// model gets the text as the call's result.
 	Before func(ctx context.Context, tc ToolCall) string
+	// Confine, when set, runs after the Before and BeforeInput of every hook, on the call as it
+	// will run: with the input those hooks left it. A non-empty result refuses the call like
+	// Before's. It is for a limit that must hold whatever another hook makes of the input.
+	Confine func(ctx context.Context, tc ToolCall) string
 	// BeforeInput, when set, runs instead of Before and may refuse the call or replace its input
 	// parameters using mapper to project and canonicalize tool-supported hook aliases.
 	BeforeInput func(ctx context.Context, tc ToolCall, mapper ToolInputMapper) ToolHookBeforeResult
@@ -580,18 +584,10 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		requestedWrites = nil
 		runTools = append([]llm.Tool(nil), opts.Prefix.Tools...)
 	}
-	if opts.OnPrefix != nil && opts.Prefix == nil && metaMessageIndex != nil && !opts.ContextCompactionOnly {
-		opts.OnPrefix(RunPrefix{
-			SessionID:           strings.TrimSpace(opts.SessionID),
-			Model:               model,
-			Scene:               strings.TrimSpace(opts.Scene),
-			Messages:            append([]llm.Message(nil), messages[:*metaMessageIndex]...),
-			Tools:               append([]llm.Tool(nil), runTools...),
-			ReasoningDetails:    opts.ReasoningDetails,
-			ContextWindowTokens: contextWindowTokens,
-			fixedMessageCount:   fixedMessageCount,
-			hasCheckpoint:       hasCheckpoint,
-		})
+	// A run on another run's prefix, and one that only compacts, hand out no prefix of their own.
+	onPrefix := opts.OnPrefix
+	if opts.Prefix != nil || opts.ContextCompactionOnly {
+		onPrefix = nil
 	}
 
 	var extraParams map[string]any
@@ -611,6 +607,7 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		extraParams:           extraParams,
 		tools:                 runTools,
 		noApprovals:           opts.NoApprovals,
+		onPrefix:              onPrefix,
 		search:                search,
 		planRequired:          false,
 		requestedWrites:       requestedWrites,

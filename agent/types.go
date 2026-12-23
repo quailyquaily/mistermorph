@@ -126,8 +126,9 @@ type SettledSteerSource interface {
 	DrainSettled(ctx context.Context, at SteerCheckpoint) []SteerItem
 }
 
-// RunPrefix is the cached prefix of a run's requests: what its first model request sends before
-// mister_morph_meta (the system prompt, the checkpoint and the history) and its tools, with the
+// RunPrefix is the cached prefix of a run's requests: what its first model request really sends
+// before mister_morph_meta (the system prompt, the checkpoint and the history, as compacted for
+// that request) and its tools, with the
 // request fields a provider's cache key is derived from. A run started with RunOptions.Prefix
 // sends the same bytes there.
 type RunPrefix struct {
@@ -196,8 +197,9 @@ type RunOptions struct {
 	// SteerSource provides user input that arrived while this run was active.
 	// Items are injected at safe checkpoints before model calls.
 	SteerSource SteerSource
-	// OnPrefix, when set, is given the run's cached prefix once its first request is laid out,
-	// before any model is asked.
+	// OnPrefix, when set, is given the run's cached prefix as its first model request sends it,
+	// just before that request: after the hooks and any compaction of the context that come
+	// first. It is called again when that first request is sent again after a compaction.
 	OnPrefix func(RunPrefix)
 	// Prefix, when set, is another run's cached prefix this run starts from instead of building
 	// its own system prompt, checkpoint, history and tools: Model, Scene, SessionID, History and

@@ -66,6 +66,7 @@ func (e *Engine) callMainWithContextCompaction(ctx context.Context, st *engineLo
 	}
 
 	request := e.mainRequest(st, reqTools)
+	handOutPrefix(st, step, reqTools)
 	result, err := e.client.Chat(llm.WithRequestLayout(ctx, mainRequestLayout(st, request)), request)
 	if err == nil {
 		e.recordSuccessfulMainInput(st, request, result)
@@ -104,6 +105,7 @@ func (e *Engine) callMainWithContextCompaction(ctx context.Context, st *engineLo
 	}
 
 	retryRequest := e.mainRequest(st, reqTools)
+	handOutPrefix(st, step, reqTools)
 	retryResult, retryErr := e.client.Chat(llm.WithRequestLayout(ctx, mainRequestLayout(st, retryRequest)), retryRequest)
 	if retryErr != nil {
 		if llm.IsContextLengthError(retryErr) {
@@ -120,6 +122,32 @@ func (e *Engine) callMainWithContextCompaction(ctx context.Context, st *engineLo
 	e.recordSuccessfulMainInput(st, retryRequest, retryResult)
 	st.protectedMessageIndexes = nil
 	return retryResult, nil
+}
+
+// handOutPrefix gives RunOptions.OnPrefix the run's cached prefix as the request of its first
+// step sends it: after the hooks and the compaction that come before that request, so with the
+// checkpoint and the history the provider is really sent (and caches). A first request that is
+// sent again after a compaction hands out the new prefix. Later steps hand out nothing: what
+// they send before mister_morph_meta is this prefix until the context is compacted again.
+func handOutPrefix(st *engineLoopState, step int, reqTools []llm.Tool) {
+	if st.onPrefix == nil || st.metaMessageIndex == nil || step != 0 {
+		return
+	}
+	meta := *st.metaMessageIndex
+	if meta < 0 || meta > len(st.messages) {
+		return
+	}
+	st.onPrefix(RunPrefix{
+		SessionID:           st.sessionID,
+		Model:               st.model,
+		Scene:               st.scene,
+		Messages:            append([]llm.Message(nil), st.messages[:meta]...),
+		Tools:               append([]llm.Tool(nil), reqTools...),
+		ReasoningDetails:    st.reasoningDetails,
+		ContextWindowTokens: st.contextWindowTokens,
+		fixedMessageCount:   st.fixedMessageCount,
+		hasCheckpoint:       st.hasCheckpoint,
+	})
 }
 
 // mainRequestLayout tags the messages of a main request: the system prompt, the summary of compacted
