@@ -66,11 +66,13 @@ type SteerResult struct {
 	Reason string `json:"reason,omitempty"`
 
 	// What a SteerResponder needs to reply to the input.
-	control  *RunControl
-	entry    *activeRun
-	input    string
-	seq      uint64
-	ticket   *SteerTicket
+	control *RunControl
+	entry   *activeRun
+	input   string
+	seq     uint64
+	ticket  *SteerTicket
+	// handle settles input queued in flight (SteerForReply); nil for input queued settled.
+	handle   *SteerHandle
 	question string
 }
 
@@ -82,6 +84,12 @@ func (r SteerResult) Input() string {
 // Ticket follows a queued input; it is nil for an answer and for input that was not queued.
 func (r SteerResult) Ticket() *SteerTicket {
 	return r.ticket
+}
+
+// Abandon settles input queued by SteerForReply that no reply will be written for after all: the
+// run takes it in as it came. It does nothing for input already settled.
+func (r SteerResult) Abandon() {
+	r.handle.SettleAsIs()
 }
 
 type RunControl struct {
@@ -310,7 +318,23 @@ func (c *RunControl) Steerable(runtime string, conversationKey string) bool {
 	return entry != nil && entry.SteerQueue != nil
 }
 
+// Steer hands input to the conversation's run, which takes it in as it is at its next checkpoint.
+// It is for input nothing replies to (an Agent Link peer's answer, a direct caller): the input is
+// queued settled, so the run never waits for it.
 func (c *RunControl) Steer(runtime string, conversationKey string, input string) SteerResult {
+	return c.steer(runtime, conversationKey, input, false)
+}
+
+// SteerForReply hands input to the conversation's run like Steer, for a caller that gives the
+// result to a SteerResponder at once. The input is queued in flight, under the queue's lock: the
+// run takes it in only once its steer reply has settled it (SteerHandle), with what the reply did.
+// The responder settles it whatever happens to the reply; a caller that will not respond calls
+// SteerResult.Abandon, and input neither settled nor abandoned settles itself at its deadline.
+func (c *RunControl) SteerForReply(runtime string, conversationKey string, input string) SteerResult {
+	return c.steer(runtime, conversationKey, input, true)
+}
+
+func (c *RunControl) steer(runtime string, conversationKey string, input string, inFlight bool) SteerResult {
 	key, err := keyFrom(runtime, conversationKey)
 	input = strings.TrimSpace(input)
 	if c == nil || err != nil || input == "" {
@@ -343,7 +367,7 @@ func (c *RunControl) Steer(runtime string, conversationKey string, input string)
 		result.Reason = SteerRejectedStopping
 		return result
 	}
-	ticket, _, pushErr := entry.SteerQueue.PushTicket(input)
+	ticket, handle, _, pushErr := entry.SteerQueue.push(input, inFlight)
 	if pushErr != nil {
 		c.mu.Unlock()
 		result.Reason = SteerRejectedFinishing
@@ -354,7 +378,7 @@ func (c *RunControl) Steer(runtime string, conversationKey string, input string)
 	}
 	c.mu.Unlock()
 	emitControlEvent(entry, agent.EventKindSteerQueued, "", input)
-	result.Queued, result.ticket = true, ticket
+	result.Queued, result.ticket, result.handle = true, ticket, handle
 	return result
 }
 

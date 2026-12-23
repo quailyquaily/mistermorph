@@ -659,7 +659,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 
 			// Steer active run in this conversation if one is already executing:
 			if !chatcommands.IsContextCompactCommand(text) && text != "" {
-				if steerRes := runControl.Steer(channelID, conversationKey, text); steerRes.Found {
+				if steerRes := runControl.SteerForReply(channelID, conversationKey, text); steerRes.Found {
 					return steerReplies.Respond(steerRes, func(rCtx context.Context, sr runtimecontrol.SteerReply) error {
 						_, sErr := sendSplitText(rCtx, ev.ChatID, sr.Text, ev.MessageID, ev.InteractionToken)
 						return sErr

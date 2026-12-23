@@ -41,6 +41,12 @@ func (p *sharedTopicsProvider) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 	raw, _ := json.Marshal(req.Messages)
 	isTask := strings.Contains(string(raw), "console_task_id")
+	// A steer run replies to a message sent into a running task, on that task's own prefix: it
+	// carries the task's metadata, and the steer role after it.
+	isSteer := isTask && strings.Contains(string(raw), "[[ Steer Reply ]]")
+	if isSteer {
+		isTask = false
+	}
 	if isTask {
 		p.mu.Lock()
 		p.requests = append(p.requests, llm.Request{Messages: req.Messages})
@@ -64,8 +70,8 @@ func (p *sharedTopicsProvider) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	if isTask {
 		output = `{"type":"final","output":"acceptance-answer","is_lightweight":false}`
 	}
-	if len(req.Messages) > 0 && strings.Contains(req.Messages[0].Content, "sent the message below while you were working on a task") {
-		output = "acceptance-steer-reply: I will keep the answer shorter."
+	if isSteer {
+		output = `{"type":"final","output":"[MAIN_TASK:APPLY] acceptance-steer-reply: I will keep the answer shorter.","is_lightweight":false}`
 	}
 	if isTask && strings.Contains(req.Messages[len(req.Messages)-1].Content, "acceptance-approval") {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -317,6 +323,10 @@ func TestSharedTopicsIntegrationStopIsolationAndSteer(t *testing.T) {
 	stored := a.wait(steer.ID, daemonruntime.TaskDone)
 	if stored.SteerTargetTaskID != active.ID || !strings.Contains(fmt.Sprint(stored.Result), "acceptance-steer-reply") {
 		t.Fatalf("steer task: %+v", stored)
+	}
+	// The header the steer run starts its reply with is for the runtime, not for the person.
+	if strings.Contains(fmt.Sprint(stored.Result), "MAIN_TASK") {
+		t.Fatalf("steer task shows the disposition header: %+v", stored.Result)
 	}
 	b.wait(active.ID, daemonruntime.TaskRunning)
 	b.ok("POST", "/topics/"+active.TopicID+"/stop", nil, &stop)

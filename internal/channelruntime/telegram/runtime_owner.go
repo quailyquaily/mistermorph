@@ -1295,7 +1295,7 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 		mentionUsers = mentionUsers[:mentionUserSnapshotLimit]
 	}
 	if !contextCompactionOnly && len(downloaded) == 0 && len(imageAttachments) == 0 {
-		if result := s.runControl.Steer("telegram", conversationKey, text); result.Found {
+		if result := s.runControl.SteerForReply("telegram", conversationKey, text); result.Found {
 			messageID := message.MessageID
 			if respondErr := s.steerReplies.Respond(result, func(replyCtx context.Context, reply runtimecontrol.SteerReply) error {
 				correlationID := fmt.Sprintf("telegram:steer:%d:%d", chatID, messageID)

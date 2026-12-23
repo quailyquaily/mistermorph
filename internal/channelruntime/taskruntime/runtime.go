@@ -27,6 +27,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/memories"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/promptprofile"
+	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
@@ -416,6 +417,10 @@ type preparedRuntimeRun struct {
 	memories         *memories.Store
 	audience         audience.Audience
 	memoriesReadOnly bool
+	// newSteerEngine builds the engine of the run's steer runs (steer_runner.go): the run's
+	// client, registry, prompt and tools, with a steer run's hooks and bounds.
+	newSteerEngine func() *agent.Engine
+	steerTools     runtimecontrol.SteerRunTools
 }
 
 // PreparedEngine owns the Engine and all per-run clients created while
@@ -494,6 +499,20 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 			sessionID = scope.ConversationKey
 		}
 	}
+	// Messages steered into this run are replied to by steer runs on its cached prefix, from its
+	// first request until it returns. The runner closes before the run's clients do.
+	var onPrefix func(agent.RunPrefix)
+	if binder, ok := req.SteerSource.(steerRunnerBinder); ok && prepared.newSteerEngine != nil && agent.SubtaskDepthFromContext(ctx) == 0 {
+		steer := &steerRunner{
+			logger:    prepared.logger,
+			ctx:       ctx,
+			meta:      cloneMeta(req.Meta),
+			newEngine: prepared.newSteerEngine,
+			has:       prepared.steerTools,
+		}
+		defer steer.close()
+		onPrefix = func(prefix agent.RunPrefix) { steer.bind(binder, prefix) }
+	}
 	final, runCtx, err := prepared.engine.Run(ctx, prepared.task, agent.RunOptions{
 		SessionID:                sessionID,
 		Model:                    prepared.model,
@@ -505,6 +524,7 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 		ReasoningDetails:         req.ReasoningDetails,
 		OnStream:                 req.OnStream,
 		SteerSource:              req.SteerSource,
+		OnPrefix:                 onPrefix,
 		ContextWindowTokens:      prepared.contextWindowTokens,
 		ContextCheckpointStore:   req.ContextCheckpointStore,
 		HistoryBoundaries:        append([]string(nil), req.HistoryBoundaries...),
@@ -880,18 +900,34 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		agent.WithEngineToolsConfig(engineToolsConfig),
 	}
 	engineOpts = append(engineOpts, agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, userQuestionsFromContext(ctx))))
+	// steerOpts are the options of the run's steer engine: what decides the tools the run has
+	// (the same registry and engine tools, so a steer run can call what it may), with the steer
+	// run's own default-deny hook first. It takes none of the run's hooks on steps and stops,
+	// its callbacks, its insights or its context notes.
+	steerOpts := []agent.Option{
+		agent.WithLogger(logger.With("steer_run", true)),
+		agent.WithLogOptions(rt.LogOptions),
+		agent.WithSubtaskRunner(boundSubtaskRunner{runtime: rt, route: mainRoute}),
+		agent.WithEngineToolsConfig(engineToolsConfig),
+		agent.WithToolHooks(steerToolHooks(hasWorkThreadTool(reg))),
+		// Kept for the same engine tools as the run's; a steer run may call none of them.
+		agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, userQuestionsFromContext(ctx))),
+	}
 
 	_, hasWorkThread := reg.Get("work_thread")
 	if engineToolsConfig.SpawnEnabled || engineToolsConfig.ToolTriggers["spawn"] || hasWorkThread {
 		if lister := ModelProfileLister(rt.commonDeps, mainRoute.Profile); lister != nil {
 			engineOpts = append(engineOpts, agent.WithModelProfiles(lister))
+			steerOpts = append(steerOpts, agent.WithModelProfiles(lister))
 		}
 	}
 	if systemPromptCacheControl != nil {
 		engineOpts = append(engineOpts, agent.WithSystemPromptCacheControl(systemPromptCacheControl))
+		steerOpts = append(steerOpts, agent.WithSystemPromptCacheControl(systemPromptCacheControl))
 	}
 	if rt.SharedGuard != nil {
 		engineOpts = append(engineOpts, agent.WithGuard(rt.SharedGuard))
+		steerOpts = append(steerOpts, agent.WithGuard(rt.SharedGuard))
 	}
 	if req.Hook != nil {
 		engineOpts = append(engineOpts, agent.WithHook(req.Hook))
@@ -907,6 +943,8 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	if pluginRun != nil {
 		engineOpts = append(engineOpts, pluginEngineOptions(pluginRun)...)
+		// A call the steer hook lets through still goes through the plugins' tool hooks.
+		steerOpts = append(steerOpts, agent.WithToolEnv(pluginRun.Env()), agent.WithToolHooks(PluginToolHooks(pluginRun)))
 	}
 	if req.PlanStepUpdate != nil {
 		engineOpts = append(engineOpts, agent.WithPlanStepUpdate(req.PlanStepUpdate))
@@ -925,6 +963,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	if toolSearchOption != nil {
 		engineOpts = append(engineOpts, toolSearchOption)
+		steerOpts = append(steerOpts, toolSearchOption)
 	}
 	// Subtasks (DisableRuntimeTools) never get codemode.
 	if !req.DisableRuntimeTools {
@@ -934,7 +973,16 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		}
 		if codeModeOption != nil {
 			engineOpts = append(engineOpts, codeModeOption)
+			steerOpts = append(steerOpts, codeModeOption)
 		}
+	}
+	steerCfg := agentCfg
+	steerCfg.MaxSteps = SteerRunMaxSteps
+	newSteerEngine := func() *agent.Engine {
+		// The engine adds its own blocks to the spec it is given: not to the run's.
+		steerSpec := promptSpec
+		steerSpec.Blocks = append([]agent.PromptBlock(nil), promptSpec.Blocks...)
+		return agent.New(mainClient, reg, steerCfg, steerSpec, steerOpts...)
 	}
 	engine := agent.New(
 		mainClient,
@@ -960,7 +1008,17 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		memories:            memoryStore,
 		audience:            memoryAudience,
 		memoriesReadOnly:    memoriesReadOnly,
+		newSteerEngine:      newSteerEngine,
+		steerTools:          steerRunToolsOf(reg, toolSearchOption != nil, memoriesReadOnly),
 	}, nil
+}
+
+func hasWorkThreadTool(reg *tools.Registry) bool {
+	if reg == nil {
+		return false
+	}
+	_, ok := reg.Get("work_thread")
+	return ok
 }
 
 // searchableStaticToolTriggers adds, for a run with tool search on, the trigger that registers an

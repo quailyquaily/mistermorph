@@ -205,7 +205,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 			}
 		}
 	}
-	dir, err := t.deps.threadWorkspace(stringParam(params, "workspace"))
+	dir, err := t.deps.threadWorkspace(stringParam(params, "workspace"), SteeredTextFromContext(ctx))
 	if err != nil {
 		return "", err
 	}
@@ -256,7 +256,9 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 
 // threadWorkspace checks a thread's workspace as workspace_use checks a switch: an existing folder
 // the agent may use (not denied, not its state), and one it knows or the user named in this message.
-func (d *Deps) threadWorkspace(raw string) (string, error) {
+// steered is a message the user sent while the task was running, when the call answers it: a
+// folder named there counts like one named in the task's own message.
+func (d *Deps) threadWorkspace(raw string, steered string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", fmt.Errorf("workspace is required: ask the user which project folder the work belongs to when it is not clear")
@@ -280,7 +282,7 @@ func (d *Deps) threadWorkspace(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !isKnownDir(known, dir, real) && !mentionsAnyPath(d.UserText, raw, dir, displayPath(dir, d.HomeDir)) {
+	if !isKnownDir(known, dir, real) && !mentionsAnyPath(d.UserText+"\n"+steered, raw, dir, displayPath(dir, d.HomeDir)) {
 		return "", fmt.Errorf("%s is not a workspace you know (see workspace_list) nor a folder the user named in this message; ask the user which workspace to use", displayPath(dir, d.HomeDir))
 	}
 	return dir, nil
@@ -370,4 +372,25 @@ func (d *Deps) checkThreadTopic(ctx context.Context, topicID, dir, coder, modelP
 		return fmt.Errorf("topic %s works in %s, not %s; pass its own workspace, or start a new thread for the other one", topicID, displayPath(current, d.HomeDir), displayPath(dir, d.HomeDir))
 	}
 	return nil
+}
+
+type steeredTextKey struct{}
+
+// WithSteeredText gives the tool calls made under ctx the message they answer: one the user sent
+// while the run's task was running (a steer reply's run). work_thread takes a folder named there as
+// one the user named.
+func WithSteeredText(ctx context.Context, text string) context.Context {
+	if text = strings.TrimSpace(text); text == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, steeredTextKey{}, text)
+}
+
+// SteeredTextFromContext is the message given by WithSteeredText, or "".
+func SteeredTextFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	text, _ := ctx.Value(steeredTextKey{}).(string)
+	return text
 }

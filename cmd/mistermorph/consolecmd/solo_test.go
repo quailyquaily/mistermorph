@@ -53,10 +53,14 @@ type soloProvider struct {
 	rawBodies []string
 	entered   chan struct{}
 	release   chan struct{}
+	// holdEntered and holdRelease hold the first model call of a "main-hold" task, so a test can
+	// send messages into the running task.
+	holdEntered chan struct{}
+	holdRelease chan struct{}
 }
 
 func newSoloProvider() *soloProvider {
-	return &soloProvider{entered: make(chan struct{}, 4), release: make(chan struct{})}
+	return &soloProvider{entered: make(chan struct{}, 4), release: make(chan struct{}), holdEntered: make(chan struct{}, 4), holdRelease: make(chan struct{})}
 }
 
 func (p *soloProvider) setThreadTask(task string) {
@@ -152,7 +156,38 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				workThreadCalled = true
 			}
 		}
+		// A steer run's request: the steer role note follows the run's metadata.
+		isSteer := strings.Contains(string(raw), "[[ Steer Reply ]]")
 		switch {
+		case isSteer && strings.Contains(userText, "steer-thread") && !workThreadCalled && !hasWorkThread && toolResults == 0:
+			writeSoloToolCall(w, "tool_search", `{"query":"work_thread"}`)
+			return
+		case isSteer && strings.Contains(userText, "steer-thread") && !workThreadCalled:
+			args, _ := json.Marshal(map[string]any{"title": "Design doc", "task": p.dispatchedTask(), "workspace": soloWordAfter(userText, "steer-thread")})
+			writeSoloToolCall(w, "work_thread", string(args))
+			return
+		case isSteer && strings.Contains(userText, "steer-thread"):
+			output = `{"type":"final","output":"[MAIN_TASK:CONTINUE] I started a thread for the design doc.","is_lightweight":false}`
+		case isSteer && strings.Contains(userText, "steer-bash") && toolResults == 0:
+			writeSoloToolCall(w, "bash", `{"cmd":"touch steer-ran.txt"}`)
+			return
+		case isSteer && strings.Contains(userText, "steer-bash"):
+			output = `{"type":"final","output":"[MAIN_TASK:CONTINUE] The task will run that command.","is_lightweight":false}`
+		case isSteer:
+			output = `{"type":"final","output":"[MAIN_TASK:CONTINUE] We chose postgres.","is_lightweight":false}`
+		case strings.Contains(userText, "[[ Runtime Steer"):
+			output = `{"type":"final","output":"Plan written, with the steered message applied.","is_lightweight":false}`
+		case strings.Contains(userText, "main-hold"):
+			select {
+			case p.holdEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-p.holdRelease:
+			case <-r.Context().Done():
+				return
+			}
+			output = `{"type":"final","output":"Plan written.","is_lightweight":false}`
 		case (strings.Contains(userText, "ordinary-dispatch") || strings.Contains(userText, "solo-dispatch")) && !workThreadCalled && !hasWorkThread && toolResults == 0:
 			// work_thread is deferred when tool_search is enabled (in both Solo and ordinary topics).
 			writeSoloToolCall(w, "tool_search", `{"query":"work_thread"}`)
@@ -305,6 +340,11 @@ func startSoloHarness(t *testing.T, stateDir, cacheDir, soloWS string, configure
 		case <-provider.release:
 		default:
 			close(provider.release)
+		}
+		select {
+		case <-provider.holdRelease:
+		default:
+			close(provider.holdRelease)
 		}
 	})
 	reader := consoleRuntimeBoundaryReader(stateDir, cacheDir)
