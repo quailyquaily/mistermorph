@@ -41,6 +41,10 @@ import { initialLocation, isBrowser, isVisible, onHistoryPop, onKvChange, onVisi
 export type PageKey =
   | "login"
   | "connectionChoice"
+  | "remoteServer"
+  | "onboardingChoicePreview"
+  | "onboardingRemotePreview"
+  | "onboardingRemotePhonePreview"
   | "bootPreview"
   | "componentsPreview"
   | "uiComponents"
@@ -103,6 +107,15 @@ const ROUTES: RouteDef[] = [
   // The desktop app's first launch: its local core or a remote server, before either is used
   // (pages/login/ConnectionChoicePage.tsx). Public as the login page is: no server to ask yet.
   { pattern: "/connection-choice", page: "connectionChoice", meta: { public: true, shellless: true } },
+  // Onboarding's remote server address, for the desktop app's remote choice and the phone app
+  // without a server (pages/login/RemoteServerPage.tsx). Public: no server to ask yet.
+  { pattern: "/connection-remote", page: "remoteServer", meta: { public: true, shellless: true } },
+  // Onboarding's pages to look at in any Console, the web one included (docs/console/onboarding.md):
+  // the real pages, which neither redirect nor save anything there. Public, as the pages they show.
+  // A page each: one page's instance is kept across its own addresses (`pageInstanceKey`).
+  { pattern: "/__onboarding_route_choice", page: "onboardingChoicePreview", meta: { public: true, shellless: true } },
+  { pattern: "/__onboarding_route_remote", page: "onboardingRemotePreview", meta: { public: true, shellless: true } },
+  { pattern: "/__onboarding_route_remote_phone", page: "onboardingRemotePhonePreview", meta: { public: true, shellless: true } },
   { pattern: "/__boot-preview", page: "bootPreview", meta: { public: true, shellless: true } },
   { pattern: "/__components", page: "componentsPreview", meta: { public: true, shellless: true } },
   // The UI component gallery, a testing page (pages/ui-components): an underscore address beside the

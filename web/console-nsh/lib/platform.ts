@@ -196,16 +196,40 @@ export const serverAddress = () => {
  */
 export const canChooseServer = () => isMobile() || (isDesktop() && hasFeature("remoteServer"));
 
+/** Setup's first step went back to the connection choice, and no place is chosen yet. */
+const choosingAgain = signal(false);
+
 /**
  * The desktop app's first launch, with the choice between its local core and a remote server
  * still to make (pages/login/ConnectionChoicePage.tsx): its host said so and started no local
  * core, and no remote server is saved. Over once a remote server is saved (`setServer`); choosing
  * the local core (`useLocalServer`) has the host start it and open the app again without the mark.
+ * Also the choice made again from Setup's first step (`reopenConnectionChoice`), until a place is
+ * chosen.
  */
 export const awaitingConnectionChoice = () => {
   void serverSeq();
-  return isDesktop() && config.firstLaunchConnection === true && !hostServer.origin && serverAddress() === "";
+  if (!isDesktop() || serverAddress() !== "") return false;
+  return choosingAgain() || (config.firstLaunchConnection === true && !hostServer.origin);
 };
+
+/** Whether Setup's first step leads back to the connection choice: the desktop app that can open on a remote server. */
+export const canReopenConnectionChoice = () => isDesktop() && hasFeature("remoteServer");
+
+/**
+ * Where the app connects is chosen again, from Setup's first step (docs/console/onboarding.md): the
+ * remote server is forgotten and the Console points at the desktop app's local core as the host
+ * started it (or at none, when it opened on the remote server, and in the phone app). The caller
+ * re-reads `origin()` (`configureApiBase`), drops a remote server's session and opens the choice or
+ * the Remote server page. A local core that runs keeps running.
+ */
+export function reopenConnectionChoice() {
+  cacheClear();
+  localStore.removeItem(mobileHost.SERVER_KEY);
+  config = { ...config, origin: hostServer.origin, basePath: hostServer.basePath, secureContext: hostServer.secureContext };
+  choosingAgain.set(true);
+  touchServer();
+}
 
 /** The desktop app talks to a remote server, not to its own local core. */
 export const onRemoteServer = () => isDesktop() && serverAddress() !== "";
@@ -223,6 +247,7 @@ export function setServer(raw: string): string | null {
   cacheClear();
   config = { ...config, ...serverConfig(server) };
   localStore.setItem(mobileHost.SERVER_KEY, server.address);
+  choosingAgain.set(false);
   touchServer();
   return server.address;
 }
@@ -236,6 +261,7 @@ export function setServer(raw: string): string | null {
 export async function useLocalServer(): Promise<"here" | "starting"> {
   cacheClear();
   localStore.removeItem(mobileHost.SERVER_KEY);
+  choosingAgain.set(false);
   if (hostServer.origin) {
     config = { ...config, origin: hostServer.origin, basePath: hostServer.basePath, secureContext: hostServer.secureContext };
     touchServer();

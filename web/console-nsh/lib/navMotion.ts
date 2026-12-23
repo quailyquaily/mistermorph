@@ -46,7 +46,7 @@ const CHILD_PAGES: { prefix: string; tab: string; depth: number }[] = [
   { prefix: "/solo", tab: "/chat", depth: 1 },
 ];
 
-const SHELLLESS = ["/login", "/connection-choice", "/__boot-preview", "/__components", "/__ui-components", "/troubleshooting"];
+const SHELLLESS = ["/login", "/connection-choice", "/connection-remote", "/__onboarding_route_choice", "/__onboarding_route_remote", "/__onboarding_route_remote_phone", "/__boot-preview", "/__components", "/__ui-components", "/troubleshooting"];
 
 function frameOf(pagePath: string, fullPath: string): NavPosition["frame"] {
   if (fullPath === "/" || SHELLLESS.some((prefix) => pagePath === prefix || pagePath.startsWith(`${prefix}/`))) return "shellless";

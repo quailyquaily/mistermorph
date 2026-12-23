@@ -39,6 +39,7 @@ Online documentation site: [docs.mistermorph.com](https://docs.mistermorph.com) 
 
 ## Console UI & Engineering (`docs/console/`)
 
+- [Onboarding](./console/onboarding.md)
 - [UI Components Gallery](./console/ui-components.md)
 - [Corners & Geometry](./console/corners.md)
 - [Font Size Scale](./console/font-size.md)

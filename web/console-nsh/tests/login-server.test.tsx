@@ -1,4 +1,5 @@
-// The phone app's console server on the login page (pages/login/LoginPage.tsx, ServerDialog.tsx):
+// The phone app's console server: without one, onboarding's Remote server page
+// (pages/login/RemoteServerPage.tsx) asks for it; on the login page (LoginPage.tsx, ServerDialog.tsx)
 // the card names the server and the button that changes it, the dialog takes a typed address or
 // one read from a QR code, and only Save checks and saves it. A scan fills the field and nothing
 // else: no request goes to the scanned address, nothing is saved and nobody is logged in; a code
@@ -8,6 +9,7 @@
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
 import { type ApiRequest, loginProbe, MOBILE_SERVER_KEY, openConsole, ORIGIN } from "./harness";
+import { APPEARANCE_DONE, setupWorld, without } from "./setupStub";
 
 const saved = (app: App) => String(app.storage()[MOBILE_SERVER_KEY] || "");
 /** The requests that went to `host`, whatever they asked. */
@@ -79,15 +81,58 @@ test("the card names the server and a labeled button changes it; a typed address
   expect(logins(calls)).toHaveLength(0);
 });
 
-test("without a server the dialog opens by itself, and the card says none is set", async () => {
-  const { app } = await openConsole({ platform: "android", password: true, loginProbe: true, location: "/login", kv: { [MOBILE_SERVER_KEY]: "" } });
-  await app.waitFor("id:login-server-input");
-  expect(app.value("id:login-server-input")).toBe("");
-  expect(app.enabled("id:login-server-save")).toBe(false);
-  await app.back();
-  await app.waitFor("id:login-server-dialog", { state: "gone" });
-  await app.waitFor("id:login-server >> text:No server set yet");
-  await app.waitFor("role:button[Set server]");
+test("without a server the login page sends the phone to the Remote server page, whose Next saves it and goes on to log in", async () => {
+  const { app, calls } = await openConsole({ platform: "android", password: true, loginProbe: true, location: "/login", kv: { [MOBILE_SERVER_KEY]: "" } });
+  await app.waitFor("id:remote-server-input");
+  await app.waitFor("role:header[Remote server]");
+  expect(app.value("id:remote-server-input")).toBe("");
+  expect(app.enabled("id:remote-server-next")).toBe(false);
+  // The phone app has no other place to go back to, and a scanner.
+  expect(app.shows("id:remote-server-back")).toBe(false);
+  await app.waitFor("id:remote-server-scan");
+  await app.waitFor("text:Scan a QR code that holds the address to fill it in. Nothing is saved until you press Next.");
+
+  await app.type("id:remote-server-input", "192.168.1.20:9080");
+  await app.press("id:remote-server-next");
+  await app.waitFor("id:login-password");
+  expect(String(sentTo(calls, "192.168.1.20:9080")[0].url)).toBe("http://192.168.1.20:9080/api/auth/config");
+  expect(saved(app)).toBe("http://192.168.1.20:9080");
+  await app.waitFor("id:login-server >> text:http://192.168.1.20:9080");
+});
+
+test("the Remote server page's scan only fills the field, and names Next", async () => {
+  const { app, calls } = await openConsole({ platform: "android", password: true, loginProbe: true, location: "/login", kv: { [MOBILE_SERVER_KEY]: "" } });
+  const probe = loginProbe(app);
+  await app.waitFor("id:remote-server-scan");
+  const before = calls.length;
+  await app.press("id:remote-server-scan");
+  await app.waitFor("id:remote-server-camera");
+  expect(app.shows("id:remote-server-next")).toBe(false);
+  await probe.say({ type: "ready" });
+  await app.waitFor("Point the camera at a QR code of the server address.");
+  await probe.say({ type: "result", text: "http://192.168.1.20:9080/console/?from=qr" });
+  await app.waitFor("id:remote-server-input");
+  expect(app.value("id:remote-server-input")).toBe("http://192.168.1.20:9080/console");
+  await noted(app, "remote-server-scan-filled", "Scanned address filled in. Check it, then press Next.");
+  // A draft: nothing asked of anyone, nothing saved.
+  await app.wait(300);
+  expect(calls.length).toBe(before);
+  expect(saved(app)).toBe("");
+});
+
+test("Setup's first step in the phone app: Previous opens the Remote server page on the server's address", async () => {
+  const { api } = setupWorld({ userName: "", local: without("llm", "persona", "soul") });
+  const { app } = await openConsole({ platform: "android", location: "/e/default/setup/user", api, kv: APPEARANCE_DONE });
+  await app.waitFor("id:setup-stage-user");
+  await app.press("id:setup-previous");
+  await app.waitFor("id:remote-server");
+  expect(app.value("id:remote-server-input")).toBe(ORIGIN);
+  // Forgotten until Next saves one again, and nowhere else to go back to.
+  expect(saved(app)).toBe("");
+  expect(app.shows("id:remote-server-back")).toBe(false);
+  await app.press("id:remote-server-next");
+  await app.waitFor("id:setup-stage-user");
+  expect(saved(app)).toBe(ORIGIN);
 });
 
 test("a server that does not answer is not saved", async () => {

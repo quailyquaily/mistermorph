@@ -16,6 +16,8 @@ import type { AdjustedImage } from "../../components/settings/ImageUploadField";
 import type { SetupPickerItem } from "../../components/settings/SetupPickerDialog";
 import type { ConnectionBenchmark } from "../../components/settings/SetupConnectionTestDialog";
 import {
+  authState,
+  configureApiBase,
   currentLocale,
   endpointApiFetch,
   formatTime,
@@ -93,7 +95,9 @@ import { modelIDsFromPayload } from "../../lib/core/provider-models.js";
 import { createProviderModelFill } from "../../components/settings/providerModelFill";
 import { findSoulPreset, SOUL_PRESETS } from "../../lib/core/soul-presets.js";
 import { endpointState, fontSizeState, themeState } from "../../lib/stores/index.js";
-import { openExternal } from "../../lib/platform";
+import { forgetSession } from "../../lib/logout";
+import { canReopenConnectionChoice, isMobile, openExternal, reopenConnectionChoice, serverAddress } from "../../lib/platform";
+import { REMOTE_SERVER_PATH } from "../login/RemoteServerPage";
 import { currentPath, currentRoute, locationOf, navigate, route as shownRoute } from "../../lib/router";
 import { uploadPersonaProfileImage } from "./profile-image-upload";
 import {
@@ -409,7 +413,11 @@ export function useSetup() {
     if (at < 0) return "";
     return steps()[at + 1] || "done";
   };
-  const showPrevious = () => !inRepairMode() && !inOverviewEdit() && previousStage() !== "";
+  // Onboarding (docs/console/onboarding.md): before the first step is where the app connects, and
+  // Previous goes back to it. The desktop app's choice on its local core; on a remote server, and in
+  // the phone app, the Remote server page.
+  const previousIsConnection = () => previousStage() === "" && !inReentryMode() && (isMobile() || canReopenConnectionChoice());
+  const showPrevious = () => !inRepairMode() && !inOverviewEdit() && (previousStage() !== "" || previousIsConnection());
   const stageKicker = () =>
     `[[ ${t("setup_title")} // ${
       stageMeta().kickerKey ? t(stageMeta().kickerKey!) : t("setup_stage_short", { current: stageIndex() })
@@ -1525,8 +1533,21 @@ export function useSetup() {
   }
 
   function goPrevious() {
+    if (untracked(saving)) return;
+    if (untracked(previousIsConnection)) {
+      const remote = serverAddress();
+      // A remote server's session means nothing to the place chosen next.
+      if (remote) {
+        authState.clear();
+        forgetSession();
+      }
+      reopenConnectionChoice();
+      configureApiBase();
+      void navigate(remote ? locationOf(REMOTE_SERVER_PATH, { server: remote }) : "/connection-choice", { replace: true });
+      return;
+    }
     const previous = untracked(previousStage);
-    if (!previous || untracked(saving)) return;
+    if (!previous) return;
     void navigate(locationOf(setupStagePath(previous, routeEndpointRef()), untracked(currentRoute).query));
   }
 

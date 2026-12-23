@@ -5,9 +5,14 @@
 //
 // The local core: the host saves the choice, starts the core and opens the app again on it
 // (lib/platform.ts `useLocalServer`), where the automatic login leads into Setup as on any first
-// run. A remote server: on to the login page, whose server dialog takes the address, checks it and
-// saves it (pages/login/ServerDialog.tsx); the local core is never started on the way, and nothing
-// is saved before an address was checked, so Back there comes here again with the choice open.
+// run. A remote server: on to onboarding's Remote server page (RemoteServerPage.tsx), which takes
+// the address, checks it, saves it and goes on to the login page (docs/console/onboarding.md); the
+// local core is never started on the way, and nothing is saved before an address was checked, so
+// Back there comes here again with the choice open.
+//
+// `preview` (`/__onboarding_route_choice`): the page in any Console, the web one included, which
+// never redirects and starts nothing: the remote server goes on to the Remote server page's preview,
+// and the local core to "/", where the Console it runs in stands in for a started local core.
 //
 // The cards are the chat mode's (components/shared/ModeCard.tsx) without their second line: a
 // drawing, the name, and the tick on the chosen one.
@@ -21,6 +26,7 @@ import { withAlpha } from "../../components/motion/color";
 import { configureApiBase, translate as t } from "../../lib/core/context.js";
 import { awaitingConnectionChoice, useLocalServer } from "../../lib/platform";
 import { navigate } from "../../lib/router";
+import { ONBOARDING_PREVIEW, REMOTE_SERVER_PATH } from "./RemoteServerPage";
 
 /** Where the app connects: its own local core, or a remote console server. */
 export type ConnectionPlace = "local" | "remote";
@@ -122,7 +128,7 @@ function ConnectionArt(props: { place: ConnectionPlace }) {
   );
 }
 
-export function ConnectionChoicePage() {
+export function ConnectionChoicePage(props: { preview?: boolean }) {
   const choice = signal<ConnectionPlace | null>(null);
   const busy = signal(false);
   const err = signal("");
@@ -131,7 +137,7 @@ export function ConnectionChoicePage() {
   // made, the address opens the app as "/" does.
   effect(() =>
     untracked(() => {
-      if (!awaitingConnectionChoice()) void navigate("/", { replace: true });
+      if (!props.preview && !awaitingConnectionChoice()) void navigate("/", { replace: true });
     }),
   );
 
@@ -139,9 +145,13 @@ export function ConnectionChoicePage() {
     const place = choice();
     if (!place || busy()) return;
     err.set("");
+    if (props.preview) {
+      await navigate(place === "remote" ? ONBOARDING_PREVIEW.remote : "/");
+      return;
+    }
     if (place === "remote") {
-      // Nothing is saved yet: the login page asks for the address, and comes back here on Back.
-      await navigate("/login", { replace: true });
+      // Nothing is saved yet: the Remote server page asks for the address, and comes back here on Back.
+      await navigate(REMOTE_SERVER_PATH, { replace: true });
       return;
     }
     busy.set(true);

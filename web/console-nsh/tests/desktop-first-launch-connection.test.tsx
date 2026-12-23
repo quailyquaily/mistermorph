@@ -2,15 +2,16 @@
 // `awaitingConnectionChoice`): its host started no local core, says so in its boot data
 // (`firstLaunchConnection`, an origin of "") and opens the Console on the choice between the local
 // core and a remote server. The local core is asked of the host (`morph.desktop.useLocal`), which
-// saves the choice, starts the core and opens the app again on it. A remote server goes on to the
-// login page's server dialog: the host is never asked for the local core, nothing is saved before
-// an address was checked, and Back comes to the choice again. A launch that is not a first one
+// saves the choice, starts the core and opens the app again on it. A remote server goes on to
+// onboarding's Remote server page (pages/login/RemoteServerPage.tsx): the host is never asked for the
+// local core, nothing is saved before an address was checked, and Back comes to the choice again. A launch that is not a first one
 // (a saved remote server, a running local core, no mark from the host, a browser) never shows it.
 // The host's side of it (what a first launch is, what it saves) is desktop/nsh src/connection.rs
 // and src/host.rs, with their own tests.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
 import { type ApiRequest, MOBILE_SERVER_KEY, openConsole, ORIGIN } from "./harness";
+import { APPEARANCE_DONE, setupWorld, without } from "./setupStub";
 
 const FEATURES = ["pickFile", "saveFile", "restart", "remoteServer"];
 const REMOTE = "http://192.168.1.20:9080";
@@ -46,8 +47,8 @@ async function chooseRemote(app: App) {
   await app.waitFor("id:connection-choice");
   await app.press("id:connection-choice-option-remote");
   await app.press("id:connection-choice-next");
-  // The login page, with the dialog open on the address.
-  await app.waitFor("id:login-server-input");
+  // The Remote server page, on the address.
+  await app.waitFor("id:remote-server-input");
 }
 
 test("a first launch shows the title, the two places and Next, which waits for a choice", async () => {
@@ -92,10 +93,10 @@ test("the choice is made from the keyboard", async () => {
   await app.keyboard.press("enter");
   await app.waitFor("id:connection-choice-chosen-remote");
   expect(app.count("id:connection-choice-chosen-local")).toBe(0);
-  // Next, the next stop: on to the login page's server dialog.
+  // Next, the next stop: on to the Remote server page.
   await app.keyboard.press("tab");
   await app.keyboard.press("enter");
-  await app.waitFor("id:login-server-input");
+  await app.waitFor("id:remote-server-input");
 });
 
 test("the local core: Next asks the host to start it, and the app opened again on it goes on as any local run", async () => {
@@ -149,33 +150,23 @@ test("the local core that the host cannot start says so and keeps the choice to 
   expect(app.enabled("id:connection-choice-next")).toBe(false);
 });
 
-test("a remote server: Next opens the server dialog without the local core, and Back returns to the choice", async () => {
+test("a remote server: Next opens the Remote server page without the local core, and Back returns to the choice", async () => {
   const { app, calls } = await openFresh({ password: true });
   await chooseRemote(app);
-  // The address is asked for at once: no tab for a local core that does not run is chosen.
-  expect(app.value("id:login-server-input")).toBe("");
-  expect(app.enabled("id:login-server-save")).toBe(false);
+  // The address is asked for at once, on a page of its own: there is nothing to log in to yet.
+  await app.waitFor("role:header[Remote server]");
+  expect(app.value("id:remote-server-input")).toBe("");
+  expect(app.enabled("id:remote-server-next")).toBe(false);
+  expect(app.shows("id:login-password")).toBe(false);
+  // The desktop app has no scanner.
+  expect(app.shows("id:remote-server-scan")).toBe(false);
   // Nothing was saved, asked of a server, or started.
   expect(saved(app)[MOBILE_SERVER_KEY] || "").toBe("");
   expect(calls).toHaveLength(0);
   expect(localAsked(app)).toBe(0);
 
-  // Leaving the dialog leaves the login page with no server, and the way back.
-  await app.press("role:button[Cancel]");
-  await app.waitFor("id:login-server-dialog", { state: "gone" });
-  await app.waitFor("id:login-server >> text:No server set yet");
-  await app.waitFor("role:button[Set server]");
-  expect(app.shows("id:login-server >> text:This computer")).toBe(false);
-  // Log in has no server to ask: it asks for one.
-  await app.press("role:button[Log in]");
-  await app.waitFor("id:login-server-input");
-  expect(calls).toHaveLength(0);
-  await app.press("role:button[Cancel]");
-  await app.waitFor("id:login-server-dialog", { state: "gone" });
-
-  await app.press("id:login-connection-back");
+  await app.press("id:remote-server-back");
   await app.waitFor("id:connection-choice");
-  expect(app.shows("id:login-password")).toBe(false);
   expect(app.enabled("id:connection-choice-next")).toBe(false);
   expect(saved(app)[MOBILE_SERVER_KEY] || "").toBe("");
   expect(localAsked(app)).toBe(0);
@@ -188,24 +179,22 @@ test("a remote server that is no address or does not answer says so; back at the
   });
   await chooseRemote(app);
   // Not an http(s) address: said under the field, nothing asked or saved.
-  await app.type("id:login-server-input", "ftp://files.example.com");
-  await app.press("id:login-server-save");
+  await app.type("id:remote-server-input", "ftp://files.example.com");
+  await app.press("id:remote-server-next");
   await app.waitFor("Enter the console's address (http:// or https://)");
   expect(calls).toHaveLength(0);
-  // Nothing answers as a console there: said too, and the dialog stays for another address.
-  await app.clear("id:login-server-input");
-  await app.type("id:login-server-input", "192.168.1.99:9080");
-  await app.press("id:login-server-save");
+  // Nothing answers as a console there: said too, and the page stays for another address.
+  await app.clear("id:remote-server-input");
+  await app.type("id:remote-server-input", "192.168.1.99:9080");
+  await app.press("id:remote-server-next");
   await app.waitUntil(() => sentTo(calls, "192.168.1.99").length === 1);
-  await app.waitUntil(() => app.enabled("id:login-server-input"));
-  expect(app.shows("id:login-server-dialog")).toBe(true);
+  await app.waitUntil(() => app.enabled("id:remote-server-input"));
+  expect(app.shows("id:remote-server")).toBe(true);
   expect(app.texts().some((text) => text.includes("http://192.168.1.99:9080") && text.includes("HTTP 502"))).toBe(true);
   expect(saved(app)[MOBILE_SERVER_KEY] || "").toBe("");
 
   // Still a first launch: the way back is there, and the other choice works.
-  await app.press("role:button[Cancel]");
-  await app.waitFor("id:login-server-dialog", { state: "gone" });
-  await app.press("id:login-connection-back");
+  await app.press("id:remote-server-back");
   await app.waitFor("id:connection-choice");
   expect(localAsked(app)).toBe(0);
   await app.press("id:connection-choice-option-local");
@@ -219,13 +208,13 @@ test("a failed address can be corrected in place: the checked one is saved, logg
     api: { "GET /auth/config": (request) => (String(request.url).includes("192.168.1.99") ? { status: 502, body: {} } : { body: { password_required: false } }) },
   });
   await chooseRemote(app);
-  await app.type("id:login-server-input", "192.168.1.99:9080");
-  await app.press("id:login-server-save");
+  await app.type("id:remote-server-input", "192.168.1.99:9080");
+  await app.press("id:remote-server-next");
   await app.waitUntil(() => sentTo(calls, "192.168.1.99").length === 1);
-  await app.waitUntil(() => app.enabled("id:login-server-input"));
-  await app.clear("id:login-server-input");
-  await app.type("id:login-server-input", "192.168.1.20:9080");
-  await app.press("id:login-server-save");
+  await app.waitUntil(() => app.enabled("id:remote-server-input"));
+  await app.clear("id:remote-server-input");
+  await app.type("id:remote-server-input", "192.168.1.20:9080");
+  await app.press("id:remote-server-next");
   // Checked there, saved, and the console without a password logs in by itself: on to the app.
   await app.waitFor("id:nav-chat");
   expect(String(sentTo(calls, "192.168.1.20:9080")[0].url)).toBe(`${REMOTE}/api/auth/config`);
@@ -248,12 +237,13 @@ test("a failed address can be corrected in place: the checked one is saved, logg
 test("a saved remote server with a password: the login page has no way back to the choice", async () => {
   const { app } = await openFresh({ password: true });
   await chooseRemote(app);
-  await app.type("id:login-server-input", "192.168.1.20:9080");
-  await app.press("id:login-server-save");
-  await app.waitFor("id:login-server-dialog", { state: "gone" });
+  await app.type("id:remote-server-input", "192.168.1.20:9080");
+  await app.press("id:remote-server-next");
+  // On to the login page for that server's password.
+  await app.waitFor("id:login-password");
   await app.waitFor(`id:login-server >> text:${REMOTE}`);
-  // The choice is made: the server is changed where it always was.
-  expect(app.shows("id:login-connection-back")).toBe(false);
+  // The choice is made: no way back to it, and the server is changed where it always was.
+  expect(app.shows("id:remote-server")).toBe(false);
   await app.waitFor("role:button[Change server]");
   expect(saved(app)[MOBILE_SERVER_KEY]).toBe(REMOTE);
 });
@@ -269,7 +259,7 @@ test("a launch that is not a first one never shows the choice", async () => {
   const login = await openConsole({ runtime: "desktop", features: FEATURES, password: true, location: "/login" });
   await login.app.waitFor("id:login-password");
   await login.app.waitFor("id:login-server >> text:This computer");
-  expect(login.app.shows("id:login-connection-back")).toBe(false);
+  expect(login.app.shows("id:remote-server")).toBe(false);
   expect(login.app.shows("id:login-server-dialog")).toBe(false);
 
   // A mark beside a running local core, or beside a saved remote server, is no first launch.
@@ -286,4 +276,81 @@ test("a launch that is not a first one never shows the choice", async () => {
   const web = await openConsole({ location: CHOICE, boot: { firstLaunchConnection: true } });
   await web.app.waitFor("id:nav-chat");
   expect(web.app.shows("id:connection-choice")).toBe(false);
+
+  // Nor a Remote server page: the address opens the app, on the desktop's local core and in a browser.
+  for (const opened of [
+    await openConsole({ runtime: "desktop", features: FEATURES, location: "/connection-remote" }),
+    await openConsole({ location: "/connection-remote" }),
+  ]) {
+    await opened.app.waitFor("id:nav-chat");
+    expect(opened.app.shows("id:remote-server")).toBe(false);
+  }
+});
+
+// Setup's first step, in the desktop app: Previous goes back to the choice of where it connects.
+const SETUP_FIRST = "/e/default/setup/user";
+
+test("Setup's first step on the local core: Previous opens the choice, and the local core again goes back to Setup", async () => {
+  // A first run: no name and nothing of the agent set up.
+  const { api } = setupWorld({ userName: "", local: without("llm", "persona", "soul") });
+  const { app, calls } = await openConsole({ runtime: "desktop", features: FEATURES, location: SETUP_FIRST, api, kv: APPEARANCE_DONE });
+  await app.waitFor("id:setup-stage-user");
+  await app.waitFor("id:setup-actions >> text:Previous");
+  await app.press("id:setup-previous");
+  await app.waitFor("id:connection-choice");
+  // Nothing is chosen at first, and the running local core is used again without the host.
+  expect(app.enabled("id:connection-choice-next")).toBe(false);
+  await app.press("id:connection-choice-option-local");
+  await app.press("id:connection-choice-next");
+  await app.waitFor("id:setup-stage-user");
+  expect(localAsked(app)).toBe(0);
+  expect(calls.every((call) => String(call.url).startsWith(ORIGIN))).toBe(true);
+});
+
+test("Setup's first step on the local core: Previous, then a remote server, asks for its address instead of logging in to the local core", async () => {
+  const { api } = setupWorld();
+  const { app } = await openConsole({ runtime: "desktop", features: FEATURES, location: SETUP_FIRST, api, kv: APPEARANCE_DONE });
+  await app.waitFor("id:setup-stage-user");
+  await app.press("id:setup-previous");
+  await chooseRemote(app);
+  // The address is asked for, and the local core's session does not log in by itself meanwhile.
+  expect(app.value("id:remote-server-input")).toBe("");
+  await app.wait(300);
+  expect(app.shows("id:setup-page")).toBe(false);
+  // Back comes to the choice again.
+  await app.press("id:remote-server-back");
+  await app.waitFor("id:connection-choice");
+  expect(localAsked(app)).toBe(0);
+});
+
+test("Setup's first step on a remote server: Previous opens the Remote server page on its address, and the choice is behind it", async () => {
+  const { api } = setupWorld();
+  const { app } = await openConsole({
+    runtime: "desktop",
+    features: FEATURES,
+    origin: "",
+    location: SETUP_FIRST,
+    api,
+    kv: { ...APPEARANCE_DONE, [MOBILE_SERVER_KEY]: REMOTE },
+    host: { "morph.desktop.useLocal": true },
+  });
+  await app.waitFor("id:setup-stage-user");
+  await app.press("id:setup-previous");
+  await app.waitFor("id:remote-server");
+  // The address it was on, to correct or keep; forgotten until Next saves one again.
+  expect(app.value("id:remote-server-input")).toBe(REMOTE);
+  expect(saved(app)[MOBILE_SERVER_KEY] || "").toBe("");
+  await app.press("id:remote-server-back");
+  await app.waitFor("id:connection-choice");
+  await app.press("id:connection-choice-option-local");
+  await app.press("id:connection-choice-next");
+  await app.waitUntil(() => localAsked(app) === 1);
+});
+
+test("Setup's first step has no Previous in a browser", async () => {
+  const { api } = setupWorld();
+  const web = await openConsole({ location: SETUP_FIRST, api, kv: APPEARANCE_DONE });
+  await web.app.waitFor("id:setup-stage-user");
+  await web.app.waitFor("id:setup-submit");
+  expect(web.app.shows("id:setup-previous")).toBe(false);
 });
