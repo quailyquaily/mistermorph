@@ -76,11 +76,23 @@ func waitForHold(t *testing.T, h soloHarness) {
 }
 
 func TestConsoleSteerRunInheritsPrefixAndStartsWorkThread(t *testing.T) {
-	h := newSoloHarness(t)
-	origin, err := h.rt.store.CreateNamedTopic("Architecture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Run("an ordinary owner topic", func(t *testing.T) {
+		h := newSoloHarness(t)
+		origin, err := h.rt.store.CreateNamedTopic("Architecture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		testConsoleSteerRunStartsWorkThread(t, h, origin.ID)
+	})
+	t.Run("the Solo topic", func(t *testing.T) {
+		testConsoleSteerRunStartsWorkThread(t, newSoloHarness(t), daemonruntime.ConsoleSoloTopicID)
+	})
+}
+
+// testConsoleSteerRunStartsWorkThread steers a message into a task of the topic, whose steer
+// reply starts a work thread for it.
+func testConsoleSteerRunStartsWorkThread(t *testing.T, h soloHarness, originID string) {
+	origin := struct{ ID string }{ID: originID}
 	project := t.TempDir()
 	h.provider.setThreadTask("thread-work draft the design doc")
 

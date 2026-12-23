@@ -62,7 +62,9 @@ func steerToolRefusal(tc agent.ToolCall) (why string, refused bool) {
 	if name != "url_fetch" {
 		return "", false
 	}
-	// url_fetch reads only: GET or HEAD, with nothing sent and nothing saved.
+	// url_fetch reads only: GET or HEAD, with nothing sent and nothing saved. These are the calls
+	// the tool itself runs as a bodiless read (tools/builtin/url_fetch.go): it takes a null or ""
+	// body on GET and HEAD as no body.
 	method := "GET"
 	if raw, ok := tc.Params["method"]; ok && raw != nil {
 		text, isText := raw.(string)
@@ -76,27 +78,15 @@ func steerToolRefusal(tc agent.ToolCall) (why string, refused bool) {
 	if method != "GET" && method != "HEAD" {
 		return "only GET and HEAD requests are allowed, not " + method, true
 	}
-	if !emptyToolParam(tc.Params["body"]) {
+	if body, ok := tc.Params["body"]; ok && body != nil && body != "" {
 		return "a request body is not allowed", true
 	}
-	if !emptyToolParam(tc.Params["download_path"]) {
-		return "saving the response to a file is not allowed", true
+	if path, ok := tc.Params["download_path"]; ok && path != nil {
+		if text, isText := path.(string); !isText || strings.TrimSpace(text) != "" {
+			return "saving the response to a file is not allowed", true
+		}
 	}
 	return "", false
-}
-
-func emptyToolParam(value any) bool {
-	switch typed := value.(type) {
-	case nil:
-		return true
-	case string:
-		return strings.TrimSpace(typed) == ""
-	case map[string]any:
-		return len(typed) == 0
-	case []any:
-		return len(typed) == 0
-	}
-	return false
 }
 
 // steerRunState is what one steer run's tool hook notes.
@@ -106,21 +96,22 @@ type steerRunState struct {
 
 type steerRunStateKey struct{}
 
-// steerToolHooks is the steer run's default-deny PreToolUse hook: it runs before any other hook
-// and before the guard, so a refused call reaches neither a plugin nor a tool.
+// steerToolHooks is the steer run's default-deny PreToolUse hook. It checks a call twice: before
+// any other hook and before the guard, so a refused call reaches neither a plugin nor a tool; and
+// again after every hook (Confine), on the input the call will really run with, so a plugin's
+// updatedInput cannot turn a call that was let through into one a steer run may not make.
 func steerToolHooks(workThread bool) agent.ToolHooks {
-	return agent.ToolHooks{
-		Before: func(ctx context.Context, tc agent.ToolCall) string {
-			why, refused := steerToolRefusal(tc)
-			if !refused {
-				return ""
-			}
-			if state, ok := ctx.Value(steerRunStateKey{}).(*steerRunState); ok && state != nil {
-				state.blocked.Store(true)
-			}
-			return runtimecontrol.SteerBlockedToolObservation(tc.Name, workThread, why)
-		},
+	check := func(ctx context.Context, tc agent.ToolCall) string {
+		why, refused := steerToolRefusal(tc)
+		if !refused {
+			return ""
+		}
+		if state, ok := ctx.Value(steerRunStateKey{}).(*steerRunState); ok && state != nil {
+			state.blocked.Store(true)
+		}
+		return runtimecontrol.SteerBlockedToolObservation(tc.Name, workThread, why)
 	}
+	return agent.ToolHooks{Before: check, Confine: check}
 }
 
 // steerRunnerBinder is the steer source a run can bind its steer runner to
@@ -156,15 +147,19 @@ type steerRunner struct {
 	runs   sync.WaitGroup
 }
 
-// bind starts serving: prefix is what the run's first request sends before mister_morph_meta.
+// bind starts serving: prefix is what the run's first request sends before mister_morph_meta. A
+// later call (the first request sent again after a compaction) replaces the prefix.
 func (s *steerRunner) bind(binder steerRunnerBinder, prefix agent.RunPrefix) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.prefix != nil {
+	if s.closed {
 		return
 	}
+	first := s.prefix == nil
 	s.prefix = &prefix
-	s.unbind = binder.BindSteerRunner(s)
+	if first {
+		s.unbind = binder.BindSteerRunner(s)
+	}
 }
 
 func (s *steerRunner) close() {
@@ -315,8 +310,9 @@ func oneLine(text string, limit int) string {
 	return text
 }
 
-// steerRunToolsOf says which of the tools a steer run may call the run's registry has.
-func steerRunToolsOf(reg *tools.Registry, toolSearch bool, memoriesReadOnly bool) runtimecontrol.SteerRunTools {
+// steerRunToolsOf says which of the tools a steer run may call the run has: those of its registry,
+// and the engine's own tool_search and list_model_profiles when the run's engine registers them.
+func steerRunToolsOf(reg *tools.Registry, toolSearch bool, modelProfiles bool, memoriesReadOnly bool) runtimecontrol.SteerRunTools {
 	var has runtimecontrol.SteerRunTools
 	if reg == nil {
 		return has
@@ -341,6 +337,9 @@ func steerRunToolsOf(reg *tools.Registry, toolSearch bool, memoriesReadOnly bool
 	}
 	if toolSearch {
 		has.Allowed = append(has.Allowed, "tool_search")
+	}
+	if modelProfiles {
+		has.Allowed = append(has.Allowed, "list_model_profiles")
 	}
 	sort.Strings(has.Allowed)
 	return has

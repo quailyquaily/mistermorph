@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -68,6 +69,7 @@ type steerHarness struct {
 	steerRunIDs  []string
 	replies      []runtimecontrol.SteerReply
 	plainReplies int
+	compactions  int
 	// steerScript answers the steer run's model calls, by call number from 1.
 	steerScript func(call int, req llm.Request) llm.Result
 	// mainScript answers the task's model calls, by call number from 1; onMain runs inside each.
@@ -86,7 +88,16 @@ func isSteerRequest(req llm.Request) bool {
 	return false
 }
 
+// steerHarnessCheckpoint is what the harness's model answers a request to compact the context.
+const steerHarnessCheckpoint = `{"summary":"Earlier: the user and the agent went through the launch notes.","user_intent":["Plan the launch."],"references":{"files":[],"directories":[],"urls":[]},"progress":{"completed":[],"in_progress":[],"pending":[]},"intermediate_results":[]}`
+
 func (h *steerHarness) Chat(ctx context.Context, req llm.Request) (llm.Result, error) {
+	if strings.HasSuffix(req.Scene, "context_compact") {
+		h.mu.Lock()
+		h.compactions++
+		h.mu.Unlock()
+		return llm.Result{Text: steerHarnessCheckpoint}, nil
+	}
 	if isSteerRequest(req) {
 		h.mu.Lock()
 		h.steerReqs = append(h.steerReqs, req)
@@ -112,14 +123,43 @@ func (h *steerHarness) Chat(ctx context.Context, req llm.Request) (llm.Result, e
 
 func newSteerHarness(t *testing.T, toolSearch bool, toolNames ...string) *steerHarness {
 	t.Helper()
+	return newSteerHarnessWith(t, steerHarnessOptions{toolSearch: toolSearch, stubs: toolNames})
+}
+
+type steerHarnessOptions struct {
+	toolSearch bool
+	// stubs are the names of the run's stub tools ("deferred:" marks one tool search hides); real
+	// are tools registered as they are.
+	stubs []string
+	real  []tools.Tool
+	// pluginStateDir, when set, is the state dir whose installed plugins the run has.
+	pluginStateDir string
+	// llmValues, when set, is the LLM config the run's model profiles are listed from.
+	llmValues *llmutil.RuntimeValues
+	// contextWindow, when set, is the context window of the run's route.
+	contextWindow int64
+}
+
+func newSteerHarnessWith(t *testing.T, opts steerHarnessOptions) *steerHarness {
+	t.Helper()
+	toolSearch, toolNames := opts.toolSearch, opts.stubs
 	h := &steerHarness{t: t, control: runtimecontrol.New(), stateDir: t.TempDir(), tools: map[string]*steerStubTool{}}
+	paths := runtimepaths.Paths{CheckpointRoot: h.stateDir}
+	if opts.pluginStateDir != "" {
+		paths.StateDir, paths.PluginsDir = opts.pluginStateDir, filepath.Join(opts.pluginStateDir, "plugins")
+	}
 	for _, name := range toolNames {
 		deferred := strings.HasPrefix(name, "deferred:")
 		name = strings.TrimPrefix(name, "deferred:")
 		h.tools[name] = &steerStubTool{name: name, deferred: deferred}
 	}
-	route := llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-5.2"}}
+	route := llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-5.2", ContextWindowTokens: opts.contextWindow}}
+	var llmValues func() (llmutil.RuntimeValues, error)
+	if opts.llmValues != nil {
+		llmValues = func() (llmutil.RuntimeValues, error) { return *opts.llmValues, nil }
+	}
 	rt, err := Bootstrap(depsutil.CommonDependencies{
+		LLMValues:       llmValues,
 		Logger:          func() (*slog.Logger, error) { return slog.Default(), nil },
 		LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
 		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return route, nil },
@@ -129,10 +169,13 @@ func newSteerHarness(t *testing.T, toolSearch bool, toolNames ...string) *steerH
 			for _, name := range toolNames {
 				reg.Register(h.tools[strings.TrimPrefix(name, "deferred:")])
 			}
+			for _, tool := range opts.real {
+				reg.Register(tool)
+			}
 			return reg
 		},
 		RuntimeToolsConfig: toolsutil.RuntimeToolsRegisterConfig{ToolSearch: toolsutil.ToolSearchConfig{Enabled: toolSearch}},
-		RuntimePaths:       runtimepaths.Paths{CheckpointRoot: h.stateDir},
+		RuntimePaths:       paths,
 		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
 			spec := agent.DefaultPromptSpec()
 			spec.Blocks = append(spec.Blocks, agent.PromptBlock{Content: "Persona: you are Morph, a careful assistant."})
@@ -365,6 +408,7 @@ func TestSteerRunToolConfinement(t *testing.T) {
 		{tool: "url_fetch", args: map[string]any{"url": "https://example.com"}, allowed: true},
 		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": "get", "body": ""}, allowed: true},
 		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": "HEAD"}, allowed: true},
+		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": "HEAD", "body": nil, "download_path": ""}, allowed: true},
 		{tool: "workspace_list", allowed: true},
 		{tool: "topic_search", args: map[string]any{"query": "pricing"}, allowed: true},
 		{tool: "topic_read", args: map[string]any{"topic_id": "t1"}, allowed: true},
@@ -379,6 +423,11 @@ func TestSteerRunToolConfinement(t *testing.T) {
 		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": "DELETE"}},
 		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "body": "x=1"}},
 		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": "GET", "body": map[string]any{"x": 1}}},
+		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": "GET", "body": map[string]any{}}},
+		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "body": " "}},
+		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": 7}},
+		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": "HEAD", "download_path": "a.pdf"}},
+		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "download_path": 3}},
 		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "download_path": "a.pdf"}},
 		{tool: "bash", args: map[string]any{"cmd": "rm -rf ."}},
 		{tool: "powershell", args: map[string]any{"cmd": "ls"}},

@@ -181,22 +181,36 @@ func (r *SteerResponder) handle(job steerJob) {
 	// waits for a reply nobody writes.
 	defer result.Abandon()
 	reply := SteerReply{TaskID: result.TaskID, Input: result.input}
-	// handled is set when the reply answered or dispatched the input in full: it holds whether
-	// or not the run takes the input in.
-	handled := false
+	// pending is what a steer run leaves the input, settled once its reply is delivered.
+	var pending *SteerSettlement
 	switch {
 	case !result.Queued:
 		reply.Status, reply.Text = SteerNotQueued, SteerRejectedText(result.Reason)
 	case dropped(result.ticket):
 		reply.Status, reply.Text = SteerNotApplied, steerNotAppliedText(result.ticket.Outcome())
 	default:
-		reply, handled = r.write(result)
-		if reply.Status == SteerReplied && dropped(result.ticket) && (!handled || result.ticket.Outcome() == SteerStopped) {
+		reply, pending = r.write(result)
+		outcome := result.ticket.Outcome()
+		// A reply that answered or dispatched the input in full holds though the run ended.
+		full := pending != nil && pending.Disposition == SteerContinue && reply.Status == SteerReplied
+		switch {
+		case reply.Status == SteerReplied && dropped(result.ticket) && (!full || outcome == SteerStopped):
 			// The run ended while the reply was written: the reply would promise what will not happen.
-			reply.Status, reply.Text = SteerNotApplied, steerNotAppliedText(result.ticket.Outcome())
+			reply.Status, reply.Text = SteerNotApplied, steerNotAppliedText(outcome)
+		case reply.Status == SteerReplyFailed && outcome == SteerStopped:
+			// The stop ended the reply too: it is the stop that is told, not a reply that failed.
+			reply.Status, reply.Text, reply.Err = SteerNotApplied, steerNotAppliedText(outcome), nil
 		}
 	}
-	if !r.deliver(job.deliver, reply) {
+	if pending != nil {
+		// The run waits for the delivery as it waited for the reply.
+		result.handle.begin(r.timeout + steerSettleGrace)
+	}
+	delivered := r.deliver(job.deliver, reply)
+	// handled is set when the reply answered or dispatched the input in full and reached the
+	// person: it holds whether or not the run takes the input in.
+	handled := r.settle(result, pending, delivered && reply.Status == SteerReplied)
+	if !delivered {
 		return
 	}
 	if reply.Status == SteerReplied || reply.Status == SteerReplyFailed {
@@ -212,6 +226,24 @@ func (r *SteerResponder) handle(job steerJob) {
 			}
 		}
 	}
+}
+
+// settle settles in-flight input with what its steer run left it, now that the reply's delivery
+// is known, and reports whether the reply handled the input in full. Only a reply the person got
+// counts: one that was not delivered (the channel refused it, the Console could not store it)
+// answered nothing, so the input is left to the running task (SteerApply) with the tools the
+// steer run used and no reply.
+func (r *SteerResponder) settle(result SteerResult, pending *SteerSettlement, replied bool) (handled bool) {
+	if pending == nil {
+		return false
+	}
+	settlement := *pending
+	if !replied {
+		settlement.Reply, settlement.Disposition = "", SteerApply
+	}
+	settled := result.handle.Settle(settlement)
+	// A reply that settled late (the run took the input as it came) handled nothing for the run.
+	return settlement.Disposition == SteerContinue && (settled || result.ticket.Outcome() == SteerDropped)
 }
 
 // watch tells the person when a run that got a reply's input drops it, instead of taking it in.
@@ -235,9 +267,10 @@ func (r *SteerResponder) watch(job steerJob, replied SteerReply) {
 	})
 }
 
-// write writes the reply to queued input and settles the input. handled reports a reply that
-// answered or dispatched the input in full (SteerContinue).
-func (r *SteerResponder) write(result SteerResult) (reply SteerReply, handled bool) {
+// write writes the reply to queued input. pending is what a steer run leaves input in flight: the
+// input is settled with it once the reply is delivered (settle). It is nil when there is nothing
+// left to settle: the plain reply, whose input the run takes as it came, and an answer.
+func (r *SteerResponder) write(result SteerResult) (reply SteerReply, pending *SteerSettlement) {
 	reply = SteerReply{TaskID: result.TaskID, Input: result.input}
 	fail := func(err error) SteerReply {
 		r.logger.Warn("steer_reply_failed", "task_id", result.TaskID, "answered", result.Answered, "error", err.Error())
@@ -252,7 +285,7 @@ func (r *SteerResponder) write(result SteerResult) (reply SteerReply, handled bo
 		runner = result.entry.SteerQueue.steerRunner()
 	}
 	if runner == nil && r.generate == nil {
-		return fail(errSteerReplyUnavailable), false
+		return fail(errSteerReplyUnavailable), nil
 	}
 	if runner == nil {
 		result.Abandon()
@@ -260,7 +293,7 @@ func (r *SteerResponder) write(result SteerResult) (reply SteerReply, handled bo
 	select {
 	case r.concurrency <- struct{}{}:
 	case <-r.ctx.Done():
-		return fail(r.ctx.Err()), false
+		return fail(r.ctx.Err()), nil
 	}
 	defer func() { <-r.concurrency }()
 	ctx, cancel := context.WithTimeout(r.ctx, r.timeout)
@@ -269,50 +302,52 @@ func (r *SteerResponder) write(result SteerResult) (reply SteerReply, handled bo
 	if runner != nil && (result.Answered || result.handle.begin(r.timeout+steerSettleGrace)) {
 		run, err := runSteer(ctx, runner, req)
 		if !errors.Is(err, ErrSteerRunnerClosed) {
-			return r.settleRun(result, reply, run, err, fail)
+			return r.runSettlement(result, reply, run, err, fail)
 		}
 	}
 	// The plain reply: the run takes the input in as it came.
 	result.Abandon()
 	if r.generate == nil {
-		return fail(errSteerReplyUnavailable), false
+		return fail(errSteerReplyUnavailable), nil
 	}
 	text, err := generateSteerReply(ctx, r.generate, req)
 	if err != nil {
-		return fail(err), false
+		return fail(err), nil
 	}
 	// A plain replier is told of no header, but one a model wrote all the same is not shown.
 	_, text = ParseSteerDisposition(text)
 	text, err = MeaningfulSteerReply(text)
 	if err != nil {
-		return fail(err), false
+		return fail(err), nil
 	}
 	reply.Status, reply.Text = SteerReplied, text
-	return reply, false
+	return reply, nil
 }
 
-// settleRun turns a steer run's result into the reply and the input's settlement. The safe
-// settlement is SteerApply: a run that failed, wrote no usable reply, left the header out or
+// runSettlement turns a steer run's result into the reply and what the input settles with. The
+// safe settlement is SteerApply: a run that failed, wrote no usable reply, left the header out or
 // tried a tool it may not use leaves the input to the running task.
-func (r *SteerResponder) settleRun(result SteerResult, reply SteerReply, run SteerRunResult, runErr error, fail func(error) SteerReply) (SteerReply, bool) {
-	settlement := SteerSettlement{Tools: run.Tools, Disposition: SteerApply, Replied: true}
+func (r *SteerResponder) runSettlement(result SteerResult, reply SteerReply, run SteerRunResult, runErr error, fail func(error) SteerReply) (SteerReply, *SteerSettlement) {
+	settlement := &SteerSettlement{Tools: run.Tools, Disposition: SteerApply, Replied: true}
+	if result.Answered {
+		// An answer went to the question, not the queue: there is nothing to settle.
+		settlement = nil
+	}
 	disposition, text := ParseSteerDisposition(run.Text)
 	if runErr == nil {
 		text, runErr = MeaningfulSteerReply(text)
 	}
 	if runErr != nil {
-		result.handle.Settle(settlement)
-		return fail(runErr), false
+		return fail(runErr), settlement
 	}
 	if run.Blocked {
 		disposition = SteerApply
 	}
-	settlement.Reply, settlement.Disposition = text, disposition
-	// An answer went to the question, not the queue: there is nothing to settle.
-	settled := result.Answered || result.handle.Settle(settlement)
+	if settlement != nil {
+		settlement.Reply, settlement.Disposition = text, disposition
+	}
 	reply.Status, reply.Text = SteerReplied, text
-	// A reply that settled late (the run took the input as it came) handled nothing for the run.
-	return reply, disposition == SteerContinue && (settled || result.ticket.Outcome() == SteerDropped) && !result.Answered
+	return reply, settlement
 }
 
 func runSteer(ctx context.Context, runner SteerRunner, req SteerReplyRequest) (run SteerRunResult, err error) {

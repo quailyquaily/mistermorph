@@ -914,11 +914,14 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, userQuestionsFromContext(ctx))),
 	}
 
+	// modelProfiles is set when the engines register list_model_profiles.
+	modelProfiles := false
 	_, hasWorkThread := reg.Get("work_thread")
 	if engineToolsConfig.SpawnEnabled || engineToolsConfig.ToolTriggers["spawn"] || hasWorkThread {
 		if lister := ModelProfileLister(rt.commonDeps, mainRoute.Profile); lister != nil {
 			engineOpts = append(engineOpts, agent.WithModelProfiles(lister))
 			steerOpts = append(steerOpts, agent.WithModelProfiles(lister))
+			modelProfiles = true
 		}
 	}
 	if systemPromptCacheControl != nil {
@@ -943,7 +946,8 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	if pluginRun != nil {
 		engineOpts = append(engineOpts, pluginEngineOptions(pluginRun)...)
-		// A call the steer hook lets through still goes through the plugins' tool hooks.
+		// A call the steer hook lets through still goes through the plugins' tool hooks; the steer
+		// hook then checks the input they leave it (agent.ToolHooks.Confine).
 		steerOpts = append(steerOpts, agent.WithToolEnv(pluginRun.Env()), agent.WithToolHooks(PluginToolHooks(pluginRun)))
 	}
 	if req.PlanStepUpdate != nil {
@@ -1009,7 +1013,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		audience:            memoryAudience,
 		memoriesReadOnly:    memoriesReadOnly,
 		newSteerEngine:      newSteerEngine,
-		steerTools:          steerRunToolsOf(reg, toolSearchOption != nil, memoriesReadOnly),
+		steerTools:          steerRunToolsOf(reg, toolSearchOption != nil, modelProfiles, memoriesReadOnly),
 	}, nil
 }
 
