@@ -11,7 +11,7 @@ Mister Morph ships a built-in JavaScript (`moejs`) channel plugin for Discord (`
 
 ## Plugin configuration
 
-Configure `channel-discord` in Console (**Settings › Channels › Discord**), via `morph plugins config set channel-discord <key> <value>`, or via `--set <key>=<value>`:
+Configure `channel-discord` in Console (**Settings › Channels › Discord**), via `morph plugins config channel-discord set <key>=<value>`, or via `--set <key>=<value>`:
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ Configure `channel-discord` in Console (**Settings › Channels › Discord**), 
 | `allowed_channel_ids` | string | `""` | Comma- or newline-separated channel snowflake IDs; threads inherit their parent channel's permission, and heartbeat notifications target listed channels. |
 | `allowed_user_ids` | string | `""` | Comma- or newline-separated user snowflake IDs allowed to DM the bot (empty allows anyone; other bots must be listed explicitly). |
 | `group_trigger_mode` | enum | `"strict"` | Server trigger policy: `strict`, `smart`, or `talkative`. |
-| `base_url` | string | `"https://discord.com/api/v10"` | Optional Discord REST API v10 base URL override. |
+| `base_url` | string | `""` | Optional Discord REST API v10 base URL override (defaults to `https://discord.com/api/v10`). |
 
 Turn on **Developer Mode** in Discord (**Settings → Advanced**) to copy snowflake IDs, or send `/id` to the bot.
 

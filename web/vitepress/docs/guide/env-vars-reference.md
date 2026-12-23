@@ -60,14 +60,19 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 - `MISTER_MORPH_LARK_APP_ID`
 - `MISTER_MORPH_LARK_APP_SECRET`
 - `MISTER_MORPH_MIXIN_KEYSTORE_FILE`
-- `MISTER_MORPH_DISCORD_BOT_TOKEN`
 - `MISTER_MORPH_WECHAT_BOT_TOKEN`
 - `MISTER_MORPH_WECOM_BOT_ID`
 - `MISTER_MORPH_WECOM_BOT_SECRET`
 - `MISTER_MORPH_WHATSAPP_API_TOKEN`
 - `MISTER_MORPH_BLUESKY_APP_PASSWORD`
-- `MISTER_MORPH_X_CLIENT_SECRET`
-- `MISTER_MORPH_X_REFRESH_TOKEN`
+
+Built-in JavaScript channel plugins (`channel-discord` and `channel-x`) read their own declared environment variables when plugin config fields are left empty:
+
+- `DISCORD_BOT_TOKEN`
+- `X_CLIENT_ID`
+- `X_CLIENT_SECRET`
+- `X_REFRESH_TOKEN`
+- `X_OWNER_USER_IDS`
 
 ## `${ENV_VAR}` Expansion Inside Config
 

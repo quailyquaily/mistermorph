@@ -87,7 +87,7 @@ These requests run outside the normal agent step-loop tool-registration path:
   - Forced finalization request when step or token limits are reached (`tools: none`, `agent/engine_helpers.go`).
   - Plan generation request inside `plan_create` (`tools: none`, `tools/builtin/plan_create.go`).
 - **Group-chat addressing and lightweight pre-check** (`llm.Evaluate` on the `decision` route):
-  - Group addressing and lightweight reaction/reply decisions across Telegram, Slack, LINE, Lark, and Discord. May apply local `message_react` when context allows, without exposing full runtime registry tools (`internal/grouptrigger/`, `internal/channelruntime/{telegram,slack,line,lark,discord}/`).
+  - Group addressing and lightweight reaction/reply decisions across Telegram, Slack, LINE, Lark, and plugin channels (such as Discord). May apply local `message_react` when context allows, without exposing full runtime registry tools (`internal/grouptrigger/`, `internal/channelruntime/{telegram,slack,line,lark,pluginchannel}/`).
 - **TODO / job references and semantic matching**:
   - Reference-ID rewrite and semantic job deletion matching (`tools: none`, `tools/builtin/job_manage.go`, `internal/todo/reference_llm.go`).
 - **Skills installer**:
@@ -117,7 +117,7 @@ platform event
   -> platform send
 ```
 
-- Channel runtimes: `internal/channelruntime/{telegram,slack,line,lark,discord,mixin,wechat,whatsapp,bluesky,xchannel,accountdm,agentlink,pluginchannel}/*`
+- Channel runtimes: `internal/channelruntime/{telegram,slack,line,lark,mixin,wechat,whatsapp,bluesky,accountdm,agentlink,pluginchannel}/*`
 - Shared channel core: `internal/channelruntime/core/*`, `internal/channelruntime/taskruntime/*`
 
 ## 4. Topic Docs
