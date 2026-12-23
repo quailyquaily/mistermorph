@@ -1,3 +1,7 @@
+---
+branch: factory/FT341-bump-go-to-1.26.10
+round: 1
+---
 # Bump Go toolchain to 1.26.10 (fix eMudhra intermediate CA trust store)
 
 ## lyric · 2026-12-23 23:11
@@ -21,3 +25,12 @@ Do not touch:
 
 Acceptance: `go.mod` and `demo/embed-console/go.mod` declare `go 1.26.10`; both Dockerfiles build with `golang:1.26.10-alpine`; `gofmt -l .` empty, `go vet ./...` and `go test ./...` pass under Go 1.26.10 (the manager verified this exact change on master a0a5fe66 before filing: vet clean, full `go test ./...` green, 178 packages ok).
 
+## factory · plan · 2026-12-23 23:34
+Behaviour: bump exactly the four pins in scope — `go.mod` and `demo/embed-console/go.mod` to `go 1.26.10`, `deploy/cloudflare/Dockerfile` to `golang:1.26.10-alpine`, `deploy/lightsail/Dockerfile` to `golang:1.26.10-alpine`. Verify the untouched floors (`demo/embed-cli` go 1.22, `demo/embed-go` go 1.24.6) and `.github/workflows/` stay unchanged. If a pin is already 1.26.10, leave it; if the `golang:1.26.10-alpine` tag does not exist, report that instead of inventing an alternative.
+Design: version pins only, no code or state changes. Invariant: `go.sum` must not change; no dependency bumps.
+Scope: in — the four files above. Out — workflows, embed-cli/embed-go floors, go.sum, dependencies, code.
+Decisions: none open; scope fully specified by owner, pins edited literally.
+Checking: grep all four pins; diff touches only those files; `gofmt -l .` empty, `go vet ./...` and `go test ./...` pass under Go 1.26.10; untouched files unchanged via git diff.
+
+## factory · 2026-12-23 23:34
+Built on `factory/FT341-bump-go-to-1.26.10` at `1c4d8f3ba`: the four pins bumped (`go.mod`, `demo/embed-console/go.mod`, `deploy/cloudflare/Dockerfile`, `deploy/lightsail/Dockerfile`); `go.sum`, `demo/embed-cli/go.mod`, `demo/embed-go/go.mod` and `.github/workflows/` unchanged. No installs. Decisions: gate run with the downloaded 1.26.10 toolchain first on PATH and `GOTOOLCHAIN=local` under the throwaway HOME (the machine default `~/.config/go/env` setting does not apply there); no merge of `origin/master` needed (already an ancestor). Tests pass under Go 1.26.10: gofmt clean, vet clean, `go test ./...` green (178 packages ok, manager re-verified). Not checked: neither Docker image was built (`golang:1.26.10-alpine` tag verified to exist via Docker Hub API, HTTP 200); CI picking up 1.26.10 via `go-version-file: go.mod` not exercised. No UI changed.
