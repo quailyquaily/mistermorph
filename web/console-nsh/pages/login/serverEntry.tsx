@@ -17,6 +17,9 @@ import { serverAddress, setServer } from "../../lib/platform";
 import { type ScanEvent, type ScanFailure, scannedServer } from "../../lib/qrScan";
 import { QrScanner } from "./QrScanner";
 
+/** The quiet field's placeholder: an example address, the same in every language. */
+const QUIET_PLACEHOLDER = "192.168.1.5:9080";
+
 /** The camera's box: tall enough to aim with, short enough for a small phone's sheet. */
 const CAMERA_HEIGHT = 240;
 
@@ -55,10 +58,10 @@ const SCAN_FAILURES: Record<ScanFailure, string> = {
 export type ServerEntry = ReturnType<typeof useServerEntry>;
 
 /**
- * The address being entered, a scan of it, and its save. `words`: what the scan's help and a scan
- * that filled the field say, each naming the button that saves.
+ * The address being entered, a scan of it, and its save. `filledKey`: what a scan that filled the
+ * field says (it names the button that saves).
  */
-export function useServerEntry(words: { help: string; filled: string } = { help: "login_scan_help", filled: "login_scan_filled" }) {
+export function useServerEntry(filledKey = "login_scan_filled") {
   const address = signal("");
   const err = signal("");
   const busy = signal(false);
@@ -117,7 +120,7 @@ export function useServerEntry(words: { help: string; filled: string } = { help:
     // A draft, as if typed: saving is the user's to do.
     address.set(scanned);
     err.set("");
-    scanNote.set({ text: t(words.filled), failed: false });
+    scanNote.set({ text: t(filledKey), failed: false });
   }
 
   /**
@@ -163,10 +166,10 @@ export function useServerEntry(words: { help: string; filled: string } = { help:
     return saved;
   }
 
-  return { address, err, busy, scanning, cameraReady, scanNote, words, reset, edit, startScan, stopScan, onScan, check, save };
+  return { address, err, busy, scanning, cameraReady, scanNote, reset, edit, startScan, stopScan, onScan, check, save };
 }
 
-/** The address field, and on the phone the scan button with what the last scan came to. */
+/** The address field, and on the phone the scan button inside its end, with what the last scan came to under it. */
 export function ServerAddressFields(props: {
   e: ServerEntry;
   /** The QR scan: the phone app (the desktop app has no scanner). */
@@ -174,17 +177,24 @@ export function ServerAddressFields(props: {
   /** Test ids start with it: `<prefix>-input`, `<prefix>-scan`, … */
   prefix: string;
   onSubmit: () => void;
+  /**
+   * The onboarding page's quiet field (RemoteServerPage.tsx): its title already says what goes in,
+   * so the field has no visible label, one example as its placeholder, no hint line, and no scan
+   * help until a scan has something to say.
+   */
+  quiet?: boolean;
 }) {
   const e = props.e;
   return (
     <>
       <TextField
-        label={t("login_server_address")}
+        label={props.quiet ? undefined : t("login_server_address")}
+        accessibilityLabel={t("login_server_address")}
         value={e.address()}
         onChange={e.edit}
         onSubmit={props.onSubmit}
-        placeholder={t("login_server_placeholder")}
-        hint={t("login_server_hint")}
+        placeholder={props.quiet ? QUIET_PLACEHOLDER : t("login_server_placeholder")}
+        hint={props.quiet ? undefined : t("login_server_hint")}
         keyboardType="url"
         mono
         // After a scan the note under the field is what to read: the keyboard stays down.
@@ -193,23 +203,32 @@ export function ServerAddressFields(props: {
         disabled={e.busy()}
         error={e.err()}
         testID={`${props.prefix}-input`}
+        trailing={
+          props.scan ? (
+            // Inside the field's end, as a secret field's buttons are (components/settings/SecretInput.tsx).
+            <View class="shrink-0 flex-row items-center pr-1">
+              <Button
+                variant="plain"
+                size="xs"
+                iconOnly
+                icon="PhQrCode"
+                title={t("login_scan_button")}
+                disabled={e.busy()}
+                testID={`${props.prefix}-scan`}
+                onPress={e.startScan}
+              />
+            </View>
+          ) : undefined
+        }
       />
       {/* What a scan came to is read out as it appears. */}
-      <If when={props.scan}>
+      <If when={props.scan && !(props.quiet && !e.scanNote())}>
         <View class="gap-2" android={{ accessibilityLiveRegion: "polite" }}>
-          <Button
-            variant="outlined"
-            block
-            label={t("login_scan_button")}
-            disabled={e.busy()}
-            testID={`${props.prefix}-scan`}
-            onPress={e.startScan}
-          />
           <If
             when={e.scanNote()}
             else={
               <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" testID={`${props.prefix}-scan-help`}>
-                {t(e.words.help)}
+                {t("login_scan_help")}
               </Text>
             }
           >

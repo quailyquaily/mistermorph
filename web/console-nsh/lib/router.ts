@@ -45,6 +45,7 @@ export type PageKey =
   | "onboardingChoicePreview"
   | "onboardingRemotePreview"
   | "onboardingRemotePhonePreview"
+  | "debug"
   | "bootPreview"
   | "componentsPreview"
   | "uiComponents"
@@ -110,6 +111,9 @@ const ROUTES: RouteDef[] = [
   // Onboarding's remote server address, for the desktop app's remote choice and the phone app
   // without a server (pages/login/RemoteServerPage.tsx). Public: no server to ask yet.
   { pattern: "/connection-remote", page: "remoteServer", meta: { public: true, shellless: true } },
+  // The index of the pages below for looking at and debugging the app (pages/debug/DebugPage.tsx).
+  // Public, as the onboarding previews it lists.
+  { pattern: "/__debug", page: "debug", meta: { public: true, shellless: true } },
   // Onboarding's pages to look at in any Console, the web one included (docs/console/onboarding.md):
   // the real pages, which neither redirect nor save anything there. Public, as the pages they show.
   // A page each: one page's instance is kept across its own addresses (`pageInstanceKey`).

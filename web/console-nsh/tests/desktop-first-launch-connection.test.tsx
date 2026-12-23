@@ -55,14 +55,15 @@ test("a first launch shows the title, the two places and Next, which waits for a
   const { app, calls } = await openFresh();
   await app.waitFor("id:connection-choice");
   await app.waitFor("id:connection-choice-title");
-  await app.waitFor("text:Console server");
-  await app.waitFor("role:radiogroup[Console server]");
+  await app.waitFor("role:header[Where should Morph run?]");
+  await app.waitFor("text:Run it on this computer, or connect to a Morph already running on another machine.");
+  await app.waitFor("role:radiogroup[Where should Morph run?]");
   await app.waitFor("id:connection-choice-option-local >> text:This computer");
   await app.waitFor("id:connection-choice-option-remote >> text:Remote server");
   await app.waitFor("role:radio[This computer]");
   await app.waitFor("role:radio[Remote server]");
   // A title, the two names and Next: no line of description anywhere.
-  expect(app.texts().filter((text) => text.trim() !== "").sort()).toEqual(["Console server", "Next", "Remote server", "This computer"]);
+  expect(app.texts().filter((text) => text.trim() !== "").sort()).toEqual(["Next", "Remote server", "Run it on this computer, or connect to a Morph already running on another machine.", "This computer", "Where should Morph run?"]);
   // Nothing is chosen, so Next does nothing yet.
   expect(app.count("id:connection-choice-chosen-local")).toBe(0);
   expect(app.count("id:connection-choice-chosen-remote")).toBe(0);

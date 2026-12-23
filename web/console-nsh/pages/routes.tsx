@@ -13,6 +13,7 @@ import { ContextPage } from "./context/ContextPage";
 import { ConnectionChoicePage } from "./login/ConnectionChoicePage";
 import { LoginPage } from "./login/LoginPage";
 import { RemoteServerPage } from "./login/RemoteServerPage";
+import { DebugPage } from "./debug/DebugPage";
 import { LogsPage } from "./logs/LogsPage";
 import { MemoriesPage } from "./memories/MemoriesPage";
 import { OverviewPage } from "./overview/OverviewPage";
@@ -42,6 +43,7 @@ const PAGES: Record<PageKey, () => JSX.Element> = {
   onboardingChoicePreview: () => <ConnectionChoicePage preview />,
   onboardingRemotePreview: () => <RemoteServerPage preview="desktop" />,
   onboardingRemotePhonePreview: () => <RemoteServerPage preview="phone" />,
+  debug: () => <DebugPage />,
   bootPreview: () => <NotFound />,
   componentsPreview: () => <NotFound />,
   uiComponents: () => <UiComponentsPage />,

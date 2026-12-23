@@ -1,7 +1,7 @@
 // The desktop app's first launch: its local core, or a remote console server. The app's host
 // opens the Console here on a fresh installation, before it starts anything (desktop/nsh
-// src/connection.rs), and `awaitingConnectionChoice` says the choice is still to make. A title, the
-// two places as cards and Next: nothing is chosen at first, and Next waits for a choice.
+// src/connection.rs), and `awaitingConnectionChoice` says the choice is still to make. A title and
+// what the choice is, the two places as cards and Next: nothing is chosen at first, and Next waits for a choice.
 //
 // The local core: the host saves the choice, starts the core and opens the app again on it
 // (lib/platform.ts `useLocalServer`), where the automatic login leads into Setup as on any first
@@ -177,10 +177,15 @@ export function ConnectionChoicePage(props: { preview?: boolean }) {
         style={phone() ? { paddingTop: windowSize().height * 0.12, paddingBottom: 24 } : { paddingTop: 24, paddingBottom: windowSize().height * 0.1 }}
       >
         <View class="w-full gap-5" style={{ maxWidth: 400 }}>
-          <Text role="header" class="text-center text-lg text-(--text-lg) font-semibold leading-(--leading-24) text-foreground" testID="connection-choice-title">
-            {t("login_server_title")}
-          </Text>
-          <View role="radiogroup" accessibilityLabel={t("login_server_title")} class="gap-2.5" testID="connection-choice-options">
+          <View class="gap-2">
+            <Text role="header" class="text-center text-lg text-(--text-lg) font-semibold leading-(--leading-24) text-foreground" testID="connection-choice-title">
+              {t("onboarding_choice_title")}
+            </Text>
+            <Text class="text-center text-sm text-(--text-sm) leading-normal text-muted-foreground" testID="connection-choice-description">
+              {t("onboarding_choice_description")}
+            </Text>
+          </View>
+          <View role="radiogroup" accessibilityLabel={t("onboarding_choice_title")} class="gap-2.5" testID="connection-choice-options">
             {PLACES.map((place) => (
               <BaseButton
                 role="radio"

@@ -9,7 +9,8 @@ in each language and in each theme, on a desktop window and on a phone.
   (`/__boot-preview`, `/__components`). The former address, `/ui-components`, is now an unknown
   address like any other; it does not redirect.
 - **No entry:** nothing in the sidebar, the phone's bottom navigation, its More sheet or any menu
-  leads to it. Type the address.
+  leads to it. Type the address, or open it from `/__debug`, the index of the testing pages
+  (`pages/debug/DebugPage.tsx`).
 - **Way out:** the page has no navigation and no button of its own to leave by: type another
   address, or go back.
 - **Access:** the route is not public. It passes the same guard as every workspace page: a valid

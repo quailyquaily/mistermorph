@@ -90,7 +90,7 @@ test("without a server the login page sends the phone to the Remote server page,
   // The phone app has no other place to go back to, and a scanner.
   expect(app.shows("id:remote-server-back")).toBe(false);
   await app.waitFor("id:remote-server-scan");
-  await app.waitFor("text:Scan a QR code that holds the address to fill it in. Nothing is saved until you press Next.");
+  await app.waitFor("text:The address of a running Morph.");
 
   await app.type("id:remote-server-input", "192.168.1.20:9080");
   await app.press("id:remote-server-next");

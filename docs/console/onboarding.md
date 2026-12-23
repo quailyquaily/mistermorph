@@ -116,12 +116,12 @@ Files are under `web/console-nsh/`.
 ### Remote server
 
 - The same frame as the connection choice: a title, what to enter, the address field, then Next.
-- The address field and, on the phone, the QR scan are the server dialog's
-  (`pages/login/serverEntry.tsx`, shared with `ServerDialog.tsx`).
+- The address field and, on the phone, the QR scan, an icon button inside the field's end, are the
+  server dialog's (`pages/login/serverEntry.tsx`, shared with `ServerDialog.tsx`).
 - **Next** checks the server (`GET /api/auth/config`), saves the address and goes to login. A failed
   check says why under the field and saves nothing.
-- **Back**, on the desktop, goes to the connection choice. The phone app has no Back: there is
-  nowhere to go back to.
+- **Back**, on the desktop, goes to the connection choice: the outlined round button in the page's
+  top left corner. The phone app has no Back: there is nowhere to go back to.
 - `?server=<address>` fills the field (Setup's Previous). Without it the field starts from the saved
   address.
 - Only the phone app, and the desktop app while it chooses where to connect, open it. Anywhere else
@@ -143,8 +143,8 @@ repair or an edit from the last page:
 
 ## Preview
 
-The pages open in any Console, the web one included, at these addresses. They never redirect,
-start nothing and save nothing.
+The pages open in any Console, the web one included, at these addresses, each listed at `/__debug`.
+They never redirect, start nothing and save nothing.
 
 | Address                           | Shows                                              |
 | --------------------------------- | -------------------------------------------------- |

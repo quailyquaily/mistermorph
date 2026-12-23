@@ -3459,13 +3459,15 @@ export function backButtonCircle(mobile: boolean, desktopSize?: BackButtonSize):
  * circle of the floating page bar (components/frame/phoneBar.tsx): 44pt, on an island's glass
  * ground; a bar that also shows on wide windows keeps its `desktopSize` there (Context's 32pt).
  * It sits in a wrapper that the bar's row centres. `title` is its tooltip and accessible name:
- * where it goes back to.
+ * where it goes back to. `outlined`: the outlined circle, for a page with no bar of its own (the
+ * onboarding pages' corner, pages/login/RemoteServerPage.tsx).
  */
 export function BackButton(props: {
   title: string;
   onPress: () => void;
   testID?: string;
   desktopSize?: BackButtonSize;
+  outlined?: boolean;
   /** Hears its frame on the page as `back`, and its arrow's as `back-icon` (tests). */
   onPartLayout?: PartLayoutListener;
 }) {
@@ -3492,7 +3494,7 @@ export function BackButton(props: {
       </If>
       <CircleButton
         size={backButtonCircle(isMobile(), props.desktopSize)}
-        variant="plain"
+        variant={props.outlined ? "outlined" : "plain"}
         title={props.title}
         testID={props.testID}
         onPress={() => props.onPress()}
