@@ -34,3 +34,9 @@ Checking: grep all four pins; diff touches only those files; `gofmt -l .` empty,
 
 ## factory · 2026-12-23 23:34
 Built on `factory/FT341-bump-go-to-1.26.10` at `1c4d8f3ba`: the four pins bumped (`go.mod`, `demo/embed-console/go.mod`, `deploy/cloudflare/Dockerfile`, `deploy/lightsail/Dockerfile`); `go.sum`, `demo/embed-cli/go.mod`, `demo/embed-go/go.mod` and `.github/workflows/` unchanged. No installs. Decisions: gate run with the downloaded 1.26.10 toolchain first on PATH and `GOTOOLCHAIN=local` under the throwaway HOME (the machine default `~/.config/go/env` setting does not apply there); no merge of `origin/master` needed (already an ancestor). Tests pass under Go 1.26.10: gofmt clean, vet clean, `go test ./...` green (178 packages ok, manager re-verified). Not checked: neither Docker image was built (`golang:1.26.10-alpine` tag verified to exist via Docker Hub API, HTTP 200); CI picking up 1.26.10 via `go-version-file: go.mod` not exercised. No UI changed.
+
+## factory · review · 2026-12-23 23:40
+head: 1c4d8f3ba340013015649e1c6ade90c40b342360
+verdict: pass
+notes:
+- Docker images not built in review; golang:1.26.10-alpine tag verified active on Docker Hub. Nested demo modules not separately tested (root test command only, per factory.toml).
