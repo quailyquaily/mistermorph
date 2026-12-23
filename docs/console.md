@@ -197,14 +197,18 @@ topics.
 
 A Solo message is an owner chat run (it gets the tools in
 [Other topics and workspaces](#other-topics-and-workspaces)) with one tool more,
-`work_thread`. The agent decides per message: answer inline, recall from memory, the
+`work_thread` (always listed in Solo). Ordinary owner topics that are not themselves work
+threads also get `work_thread` as a deferred tool (found with `tool_search` when
+`tools.tool_search.enabled` is on); work threads themselves cannot start further threads.
+The agent decides per message: answer inline, recall from memory, the
 journal or another topic (`topic_search`/`topic_read`), or work. Work that needs a
-project folder or takes long goes into a **work thread**: an ordinary topic, titled for
-the work, marked as started from Solo (`started_from: "_solo"` on the topic, a mark in
-the topic list), with the workspace it needs attached. Its task goes through the normal
-task queue in the background, so Solo answers the next message meanwhile. `work_thread`
-can also give an existing thread (or other ordinary topic) more work in its own
-workspace. Short work in a known workspace may run in Solo itself with `workspace_use`.
+project folder or takes long goes into a **work thread**: a separate topic, titled for
+the work, marked with the topic that started it (`started_from: "_solo"` from Solo, or
+the ordinary origin topic's ID; marked in the topic list), with the workspace it needs
+attached. Its task goes through the normal task queue in the background, so the calling
+topic answers the next message meanwhile. `work_thread` can also give an existing thread
+(or other ordinary topic, not the caller's own) more work in its own workspace. Short
+work in a known workspace may run in the current topic with `workspace_use`.
 
 - **Workspace.** The thread's workspace is required and checked as `workspace_use`
   checks a path (a known workspace or a folder the user named in the message; never a
@@ -216,21 +220,23 @@ workspace. Short work in a known workspace may run in Solo itself with `workspac
   workspace asks for none either, as in any owner chat. Everything else asks as in any
   topic: Guard approvals, forced-approval tools and a coding agent's own permission
   settings.
-- **Cards.** Solo shows a card for each thread it started: title, workspace and state
+- **Cards.** The origin topic (Solo or an ordinary topic) shows a card for each thread it
+  started: title, workspace and state
   (running, waiting for you, done, failed, stopped), followed live while the thread
   runs. Pressing the card anywhere opens the thread; the card is also one Tab stop, a link
   named after the thread and its state. While the thread runs, the border beam travels the
   card (with reduced motion it rests) and the heading shows no state; the other states show
   an icon there in the state's colour (a question mark, a tick, a cross, a stop square),
   with the state's words as its label and tooltip, since the heading says what happened.
-  When the thread's task ends, Solo gets its summary
+  When the thread's task ends, the origin topic gets its summary
   (the start of the thread's reply, or why it failed or stopped), a card that opens the
   thread the same way; the links and buttons in the summary's text keep their own presses.
-  Cards and summaries are finished tasks of the Solo topic (`solothread_<task id>`,
-  `solosummary_<task id>`, with `result.solo_thread`); the summary is written once, also
-  when the thread ended while the runtime was down, however far back the thread started.
-  Editing an earlier Solo message drops the messages after it but keeps these cards and
-  summaries: the threads run on in their own topics.
+  Cards and summaries are finished tasks of the origin topic (`solothread_<task id>`,
+  `solosummary_<task id>`, with `result.solo_thread`, including `origin_topic_id`); the
+  summary is written once, also when the thread ended while the runtime was down, however
+  far back the thread started. Editing or clearing earlier messages in the origin topic
+  drops those messages but keeps these cards and summaries: the threads run on in their
+  own topics.
 - **Chips.** Under each Solo reply, chips name what its run actually used, from its own
   successful tool calls: the workspace (shell tools, `workspace_use`, and `read_file`/
   `write_file` on a file really inside it, symlinks resolved), the

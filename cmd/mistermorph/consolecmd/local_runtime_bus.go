@@ -44,7 +44,7 @@ func (r *consoleLocalRuntime) submitTaskViaBusWithOptions(ctx context.Context, g
 	if err != nil {
 		return daemonruntime.SubmitTaskResponse{}, false, err
 	}
-	if strings.TrimSpace(opts.startedFrom) != "" && daemonruntime.IsSoloTopicID(opts.startedFrom) {
+	if originTopicID := strings.TrimSpace(opts.startedFrom); originTopicID != "" {
 		cardTitle := ""
 		var avatar *daemonruntime.TopicAvatar
 		if topic, ok := r.store.GetTopic(job.TopicID); ok && topic != nil {
@@ -56,18 +56,19 @@ func (r *consoleLocalRuntime) submitTaskViaBusWithOptions(ctx context.Context, g
 		}
 		display := ownertools.DisplayPath(job.WorkspaceDir, workspace.HostHomeDir())
 		if cardErr := r.writeSoloThreadCard(daemonruntime.SoloThread{
-			Kind:         daemonruntime.SoloRecordCard,
-			TopicID:      job.TopicID,
-			TaskID:       job.TaskID,
-			Title:        cardTitle,
-			Workspace:    display,
-			WorkspaceDir: job.WorkspaceDir,
-			ModelProfile: job.LLMProfile,
-			State:        daemonruntime.SoloThreadRunning,
-			StartedAt:    job.CreatedAt.UTC().Format(time.RFC3339),
-			Avatar:       avatar,
+			Kind:          daemonruntime.SoloRecordCard,
+			TopicID:       job.TopicID,
+			TaskID:        job.TaskID,
+			Title:         cardTitle,
+			Workspace:     display,
+			WorkspaceDir:  job.WorkspaceDir,
+			OriginTopicID: originTopicID,
+			ModelProfile:  job.LLMProfile,
+			State:         daemonruntime.SoloThreadRunning,
+			StartedAt:     job.CreatedAt.UTC().Format(time.RFC3339),
+			Avatar:        avatar,
 		}); cardErr != nil {
-			_ = runtimecore.MarkTaskFailed(r.store, job.TaskID, "Solo could not record the thread: "+cardErr.Error(), false)
+			_ = runtimecore.MarkTaskFailed(r.store, job.TaskID, "Could not record the thread: "+cardErr.Error(), false)
 			return daemonruntime.SubmitTaskResponse{}, false, cardErr
 		}
 	}
@@ -190,7 +191,7 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 	if topicID == "" {
 		topicTitle = seedConsoleTopicTitle(task, explicitTopicTitle)
 		if directCoderBackend != "" {
-			if startedFrom != "" {
+			if daemonruntime.IsSoloTopicID(startedFrom) {
 				r.ensureSoloTopic()
 			}
 			bypass := consoleDefaultCoderBypassApprovals(generation.reader, directCoderBackend)
@@ -208,7 +209,9 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 			topicID = created.ID
 			createdTopic = true
 		} else if startedFrom != "" {
-			r.ensureSoloTopic()
+			if daemonruntime.IsSoloTopicID(startedFrom) {
+				r.ensureSoloTopic()
+			}
 			created, err := r.store.CreateThreadTopicWithRole(topicTitle, startedFrom, "")
 			if err != nil {
 				return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err

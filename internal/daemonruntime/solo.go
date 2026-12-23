@@ -2,11 +2,12 @@ package daemonruntime
 
 import "strings"
 
-// Solo's records: what the Solo conversation shows of its work threads, kept as finished tasks of
-// the Solo topic so they load, page and survive a restart with the rest of its history. A thread
-// card ("solothread_<thread task id>") is written when Solo starts a thread and follows its task's
-// state; the thread's summary ("solosummary_<thread task id>") is written once, when that task
-// ends. Their IDs come from the thread task's, so writing either twice changes nothing.
+// Work thread records: what an origin conversation (Solo or an ordinary owner topic) shows of its
+// work threads, kept as finished tasks of that origin topic so they load, page and survive a
+// restart with the rest of its history. A thread card ("solothread_<thread task id>") is written
+// when a thread starts and follows its task's state; the thread's summary
+// ("solosummary_<thread task id>") is written once, when that task ends. Their IDs come from the
+// thread task's, so writing either twice changes nothing.
 const (
 	SoloThreadCardPrefix    = "solothread_"
 	SoloThreadSummaryPrefix = "solosummary_"
@@ -17,7 +18,8 @@ const (
 	// threads it started and the sources it read ([]SoloSource).
 	SoloSourcesResultKey = "solo_sources"
 
-	// SoloThreadTriggerEvent is the trigger event of a work thread's task that Solo started.
+	// SoloThreadTriggerEvent is the trigger event of a work thread's task started from Solo or an
+	// ordinary topic.
 	SoloThreadTriggerEvent = "solo_thread"
 )
 
@@ -44,8 +46,11 @@ type SoloThread struct {
 	Title        string `json:"title"`
 	Workspace    string `json:"workspace,omitempty"`
 	WorkspaceDir string `json:"workspace_dir,omitempty"`
-	// OriginTaskID is the Solo task whose run started the thread.
+	// OriginTaskID is the origin topic's task whose run started the thread.
 	OriginTaskID string `json:"origin_task_id,omitempty"`
+	// OriginTopicID is the topic whose run started the thread; empty means Solo ("_solo") for
+	// records written before ordinary topics could start work threads.
+	OriginTopicID string `json:"origin_topic_id,omitempty"`
 	// ModelProfile is the model profile the thread's task runs on when one applies (assigned on
 	// the thread or taken from its role), and "" when the default route is used.
 	ModelProfile string `json:"model_profile,omitempty"`
@@ -283,6 +288,15 @@ const SoloSourceUseMaxCount = 9999
 type SoloSourceUse struct {
 	Action string `json:"action"`
 	Count  int    `json:"count"`
+}
+
+// OriginTopic is the topic the thread's card and summary live in (OriginTopicID, or Solo when
+// empty in older records).
+func (t SoloThread) OriginTopic() string {
+	if id := strings.TrimSpace(t.OriginTopicID); id != "" {
+		return id
+	}
+	return ConsoleSoloTopicID
 }
 
 // SoloThreadCardID is the ID of the card of the thread whose task is taskID.

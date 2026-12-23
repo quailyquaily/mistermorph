@@ -32,6 +32,26 @@ func consoleOwnerChatRun(job consoleLocalTaskJob) bool {
 	return true
 }
 
+// consoleWorkThreadEligible reports whether a Console owner chat run may use work_thread:
+// Solo's runs, and runs in ordinary owner topics that are not themselves work threads.
+func (r *consoleLocalRuntime) consoleWorkThreadEligible(job consoleLocalTaskJob) bool {
+	if !consoleOwnerChatRun(job) {
+		return false
+	}
+	topicID := strings.TrimSpace(job.TopicID)
+	if daemonruntime.IsSoloTopicID(topicID) {
+		return true
+	}
+	if topicID == "" || r == nil || r.store == nil {
+		return false
+	}
+	if topicID == daemonruntime.ConsoleDefaultTopicID {
+		return !r.store.TopicIsWorkThread(topicID)
+	}
+	topic, ok := r.store.GetTopic(topicID)
+	return ok && topic != nil && topic.DeletedAt == nil && strings.TrimSpace(topic.StartedFrom) == ""
+}
+
 // ownerTools builds workspace_list, workspace_use, topic_search and topic_read for one owner chat
 // run, bound to its task ID and its workspace switch.
 func (r *consoleLocalRuntime) ownerTools(generation *consoleLocalRuntimeGeneration, job consoleLocalTaskJob, sw *pathroots.WorkspaceSwitch) []tools.Tool {
@@ -45,6 +65,7 @@ func (r *consoleLocalRuntime) ownerTools(generation *consoleLocalRuntimeGenerati
 func (r *consoleLocalRuntime) ownerToolDeps(generation *consoleLocalRuntimeGeneration, job consoleLocalTaskJob, sw *pathroots.WorkspaceSwitch) ownertools.Deps {
 	deps := r.knownWorkspaceDeps(generation)
 	deps.RunID = job.TaskID
+	deps.CallerTopicID = strings.TrimSpace(job.TopicID)
 	deps.TopicWorkspace = func(ctx context.Context, topicID string) (string, string, error) {
 		res, err := r.workspaceForTopic(ctx, topicID, deps.DefaultWorkspaceDir)
 		return res.WorkspaceDir, res.Source, err
@@ -78,11 +99,18 @@ func (r *consoleLocalRuntime) knownWorkspaceDeps(generation *consoleLocalRuntime
 }
 
 // ownerToolsPromptBlock tells an owner chat run when to reach past its own topic and workspace.
-func ownerToolsPromptBlock() agent.PromptBlock {
-	return agent.PromptBlock{Content: "## Other Topics and Workspaces\n\n" +
+// Ordinary topics that may start work threads (canStartWorkThread) are also told work_thread
+// exists and when to use it; Solo has its own Solo prompt block, and work threads cannot start
+// further threads.
+func ownerToolsPromptBlock(canStartWorkThread bool) agent.PromptBlock {
+	content := "## Other Topics and Workspaces\n\n" +
 		"This is the owner's own Console chat. When the user refers to another conversation or to earlier work you cannot see here, find it with topic_search and read it with topic_read. " +
-		"When the task needs another project folder, see the known ones with workspace_list and switch this task to one with workspace_use: your file and shell tools then work there for the rest of the task, and the topic's attached workspace does not change. " +
-		"Find these tools with tool_search when they are not listed."}
+		"When the task needs another project folder, see the known ones with workspace_list and switch this task to one with workspace_use: your file and shell tools then work there for the rest of the task, and the topic's attached workspace does not change. "
+	if canStartWorkThread {
+		content += "When work has a goal of its own that needs a project folder or will take more than a short while (or the user asks for work \"in an avatar\"), start a work thread with work_thread: it runs in the background in its own topic and workspace while this topic stays free, and its card and summary arrive here. "
+	}
+	content += "Find these tools with tool_search when they are not listed."
+	return agent.PromptBlock{Content: content}
 }
 
 // recordWorkspaceUse notes that a run started in dir, for workspace_list's recent workspaces.

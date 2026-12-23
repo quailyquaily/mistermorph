@@ -227,7 +227,7 @@ func (s *ConsoleFileStore) CreateNamedTopic(title string) (TopicInfo, error) {
 }
 
 // CreateThreadTopic creates an empty work thread: a topic of the person's, named title (kept
-// like a name the person gave), that the run of startedFrom (the Solo topic) started.
+// like a name the person gave), that the run of startedFrom (Solo or an ordinary topic) started.
 func (s *ConsoleFileStore) CreateThreadTopic(title, startedFrom string) (TopicInfo, error) {
 	return s.CreateThreadTopicWithRole(title, startedFrom, "")
 }
@@ -242,10 +242,14 @@ func (s *ConsoleFileStore) CreateThreadTopicWithRole(title, startedFrom, roleID 
 // CreateThreadTopicWithModelProfile is CreateThreadTopicWithRole with an assigned model profile
 // stored with the thread's topic for every later task in it that names no profile of its own.
 func (s *ConsoleFileStore) CreateThreadTopicWithModelProfile(title, startedFrom, roleID, modelProfile string) (TopicInfo, error) {
+	startedFrom = strings.TrimSpace(startedFrom)
+	if startedFrom == "" {
+		return TopicInfo{}, BadRequest("invalid started_from topic")
+	}
 	return s.createTopicInfoWithRole(TopicInfo{
 		Title:           strings.TrimSpace(title),
 		TitleCustomized: strings.TrimSpace(title) != "",
-		StartedFrom:     strings.TrimSpace(startedFrom),
+		StartedFrom:     startedFrom,
 		ModelProfile:    strings.TrimSpace(modelProfile),
 	}, roleID)
 }
@@ -260,9 +264,6 @@ func (s *ConsoleFileStore) CreateCoderTopic(title, startedFrom, roleID string, c
 	}
 	norm.RoleGiven = strings.TrimSpace(roleID) != ""
 	startedFrom = strings.TrimSpace(startedFrom)
-	if startedFrom != "" && !IsSoloTopicID(startedFrom) {
-		return TopicInfo{}, BadRequest("invalid started_from topic")
-	}
 	return s.createTopicInfoWithRole(TopicInfo{
 		Title:           strings.TrimSpace(title),
 		Icon:            "code",
@@ -270,6 +271,48 @@ func (s *ConsoleFileStore) CreateCoderTopic(title, startedFrom, roleID string, c
 		StartedFrom:     startedFrom,
 		Coder:           norm,
 	}, roleID)
+}
+
+// ValidateThreadOrigin reports whether origin may start a work thread: Solo, the default topic,
+// or an existing non-deleted ordinary topic that is not itself a work thread and not a reserved
+// system topic (Awareness, TODO, Agent Link).
+func (s *ConsoleFileStore) ValidateThreadOrigin(origin string) error {
+	if s == nil {
+		return fmt.Errorf("console task store is nil")
+	}
+	unlock, err := s.lockShared()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.validThreadOriginLocked(origin)
+}
+
+func (s *ConsoleFileStore) validThreadOriginLocked(origin string) error {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return BadRequest("invalid started_from topic")
+	}
+	if IsSoloTopicID(origin) {
+		return nil
+	}
+	if origin == ConsoleDefaultTopicID {
+		if topic, ok := s.topics[origin]; ok && (topicDeleted(topic) || strings.TrimSpace(topic.StartedFrom) != "") {
+			return BadRequest("invalid started_from topic")
+		}
+		return nil
+	}
+	if IsReservedTopicID(origin) {
+		return BadRequest("invalid started_from topic")
+	}
+	topic, ok := s.topics[origin]
+	if !ok || topicDeleted(topic) {
+		return BadRequest("invalid started_from topic")
+	}
+	if strings.TrimSpace(topic.StartedFrom) != "" {
+		return BadRequest("a work thread cannot start another work thread")
+	}
+	return nil
 }
 
 // EnsureSoloTopic returns the Solo conversation, creating it on first use: one per agent, kept in
@@ -327,6 +370,11 @@ func (s *ConsoleFileStore) createTopicInfoWithRole(topic TopicInfo, roleID strin
 		return TopicInfo{}, err
 	}
 	defer unlock()
+	if strings.TrimSpace(topic.StartedFrom) != "" {
+		if err := s.validThreadOriginLocked(topic.StartedFrom); err != nil {
+			return TopicInfo{}, err
+		}
+	}
 	topic.Avatar = s.newTopicAvatarWithRoleLocked(roleID)
 	cursor, err := s.appendTopicEventLocked(taskdomain.JournalTypeTopicUpsert, topic, now, TaskTrigger{})
 	if err != nil {
@@ -459,16 +507,16 @@ func (s *ConsoleFileStore) ReplaceTopicTasks(targetID string, info TaskInfo, tri
 			return nil, ErrTopicRunning
 		}
 	}
-	// The topic's tasks newest first: the edited message and everything newer go. In Solo, the
-	// cards and summaries of its work threads stay: the threads run on in their own topics whatever
-	// becomes of the message that started them, and their cards are the way to them.
+	// The topic's tasks newest first: the edited message and everything newer go. Work thread
+	// cards and summaries stay: the threads run on in their own topics whatever becomes of the
+	// message that started them, and their cards are the way to them.
 	removed := make([]string, 0, 4)
 	for _, id := range s.orderedIDsByTopic[info.TopicID] {
 		item := s.items[id]
 		if id != targetID && !taskComesBefore(item, target) {
 			continue
 		}
-		if IsSoloTopicID(info.TopicID) && soloRecordID(id) {
+		if soloRecordID(id) {
 			continue
 		}
 		removed = append(removed, id)
@@ -522,7 +570,7 @@ func (s *ConsoleFileStore) ClearTopicTasks(keepID string) ([]string, error) {
 		if id == keepID || activeConsoleTask(s.items[id]) {
 			continue
 		}
-		if IsSoloTopicID(topicID) && soloRecordID(id) {
+		if soloRecordID(id) {
 			continue
 		}
 		removed = append(removed, id)
@@ -702,6 +750,13 @@ func (s *ConsoleFileStore) Get(id string) (*TaskInfo, bool) {
 	}
 	cp := item
 	return &cp, true
+}
+
+// TopicIsWorkThread reports whether the stored topic id is a work thread started from another
+// topic (Solo or an ordinary topic).
+func (s *ConsoleFileStore) TopicIsWorkThread(id string) bool {
+	topic, ok := s.GetTopic(id)
+	return ok && strings.TrimSpace(topic.StartedFrom) != ""
 }
 
 // TopicStartedFromSolo reports whether the stored topic id is a work thread Solo started.
