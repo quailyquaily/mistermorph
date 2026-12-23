@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/llm"
@@ -469,4 +470,130 @@ func TestRun_NoApprovalsRefusesInsteadOfPausing(t *testing.T) {
 	if len(runCtx.Steps) != 1 || runCtx.Steps[0].Error == nil || !strings.Contains(runCtx.Steps[0].Observation, "needs the user's approval") {
 		t.Fatalf("steps = %+v, want the call refused", runCtx.Steps)
 	}
+}
+
+// A run on another run's prefix has no history of its own: its context notes (WithRunContext) are
+// found with the history the prefix carries, without the summary of compacted context.
+func TestRun_PrefixRunFindsItsContextNotesWithThePrefixHistory(t *testing.T) {
+	history := []llm.Message{
+		{Role: "user", Content: "too old to count"},
+		{Role: "user", Content: "earlier question"},
+		{Role: "assistant", Content: "earlier answer"},
+	}
+	for _, tc := range []struct {
+		name       string
+		checkpoint bool
+	}{
+		{name: "history only"},
+		{name: "after a checkpoint", checkpoint: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mainInput RunInput
+			engine := New(newMockClient(finalResponse("main done")), baseRegistry(), baseCfg(), DefaultPromptSpec(),
+				WithSystemPromptCacheControl(&llm.CacheControl{TTL: "5m"}),
+				WithRunContext(func(_ context.Context, in RunInput) []string { mainInput = in; return nil }))
+			opts := RunOptions{
+				History: append([]llm.Message(nil), history...),
+				Meta:    map[string]any{"trigger": "ui"},
+			}
+			if tc.checkpoint {
+				store := newRunLocalCheckpointStore()
+				now := time.Now().UTC()
+				if err := store.Save(context.Background(), 0, ContextCheckpoint{
+					Version: 1, Revision: 1, CompactionCount: 1, CreatedAt: now, UpdatedAt: now,
+					Message: llm.Message{Role: "user", Content: `{"context_checkpoint":{"summary":"Earlier: a long talk."}}`},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				opts.ContextCheckpointStore = store
+			}
+			var prefix *RunPrefix
+			opts.OnPrefix = func(p RunPrefix) { prefix = &p }
+			if _, _, err := engine.Run(context.Background(), "main task", opts); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			wantMessages := 1 + len(history)
+			if tc.checkpoint {
+				wantMessages++
+			}
+			if prefix == nil || len(prefix.Messages) != wantMessages || prefix.hasCheckpoint != tc.checkpoint {
+				t.Fatalf("prefix = %+v, want %d messages", prefix, wantMessages)
+			}
+			if len(mainInput.History) != len(history) {
+				t.Fatalf("the main run's context history = %+v", mainInput.History)
+			}
+
+			var sideInput RunInput
+			calls := 0
+			sideClient := newMockClient(finalResponse("side done"))
+			side := New(sideClient, baseRegistry(), Config{MaxSteps: 2}, DefaultPromptSpec(),
+				WithRunContext(func(_ context.Context, in RunInput) []string {
+					sideInput = in
+					calls++
+					return []string{"side context note"}
+				}))
+			current := &llm.Message{Role: "user", Content: "side question"}
+			if _, _, err := side.RunSidecar(context.Background(), "side question", RunOptions{
+				Prefix:            prefix,
+				History:           []llm.Message{{Role: "user", Content: "not the prefix's history"}},
+				Meta:              map[string]any{"trigger": "ui"},
+				AfterHistoryNotes: []string{"side note"},
+				CurrentMessage:    current,
+			}); err != nil {
+				t.Fatalf("RunSidecar() error = %v", err)
+			}
+			if calls != 1 || sideInput.Task != "side question" || sideInput.Current != current {
+				t.Fatalf("context input = %+v (calls %d), want the side run's task and current message", sideInput, calls)
+			}
+			if len(sideInput.History) != len(history) {
+				t.Fatalf("context history = %+v, want the prefix's %d history messages", sideInput.History, len(history))
+			}
+			for i, want := range history {
+				got := sideInput.History[i]
+				text := got.Content
+				for _, part := range got.Parts {
+					if part.Type == llm.PartTypeText {
+						text = part.Text
+					}
+				}
+				if got.Role != want.Role || text != want.Content {
+					t.Fatalf("context history[%d] = %+v, want %+v", i, got, want)
+				}
+			}
+			// The prefix itself is sent as it was, with the notes after mister_morph_meta.
+			sideReq := sideClient.allCalls()[0]
+			if !reflect.DeepEqual(sideReq.Messages[:wantMessages], prefix.Messages) {
+				t.Fatalf("side prefix differs:\nwant=%+v\ngot =%+v", prefix.Messages, sideReq.Messages[:wantMessages])
+			}
+			tail := sideReq.Messages[wantMessages:]
+			if len(tail) != 4 || !strings.Contains(tail[0].Content, "mister_morph_meta") || tail[1].Content != "side context note" || tail[2].Content != "side note" || tail[3].Content != "side question" {
+				t.Fatalf("side messages after the prefix = %+v", tail)
+			}
+		})
+	}
+
+	t.Run("a prefix without history, or with counts out of range", func(t *testing.T) {
+		system := llm.Message{Role: "system", Content: "s"}
+		summary := llm.Message{Role: "user", Content: "summary"}
+		turn := llm.Message{Role: "user", Content: "turn"}
+		for _, tc := range []struct {
+			messages   []llm.Message
+			fixed      int
+			checkpoint bool
+			want       int
+		}{
+			{[]llm.Message{system}, 1, false, 0},
+			{[]llm.Message{system, summary}, 1, true, 0},
+			{[]llm.Message{system, summary, turn}, 1, true, 1},
+			{[]llm.Message{system, turn}, 1, false, 1},
+			{[]llm.Message{system}, 1, true, 0},
+			{[]llm.Message{system, turn}, 7, false, 0},
+			{[]llm.Message{system, turn}, -3, false, 2},
+			{nil, 0, true, 0},
+		} {
+			if got := prefixHistory(tc.messages, tc.fixed, tc.checkpoint); len(got) != tc.want {
+				t.Errorf("prefixHistory(%d messages, fixed %d, checkpoint %v) = %d messages, want %d", len(tc.messages), tc.fixed, tc.checkpoint, len(got), tc.want)
+			}
+		}
+	})
 }

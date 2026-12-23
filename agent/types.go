@@ -203,8 +203,9 @@ type RunOptions struct {
 	OnPrefix func(RunPrefix)
 	// Prefix, when set, is another run's cached prefix this run starts from instead of building
 	// its own system prompt, checkpoint, history and tools: Model, Scene, SessionID, History and
-	// ContextCheckpointStore are not read, and the context is not compacted. Meta,
-	// AfterHistoryNotes and CurrentMessage follow it as in any run.
+	// ContextCheckpointStore are not read, and the context is not compacted. Meta, the engine's
+	// context notes (WithRunContext, found with the prefix's history), AfterHistoryNotes and
+	// CurrentMessage follow it as in any run.
 	Prefix *RunPrefix
 	// NoApprovals refuses a tool call that needs the user's approval instead of pausing the run
 	// for it.

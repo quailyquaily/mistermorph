@@ -53,7 +53,8 @@ func WithSystemPromptCacheControl(ctrl *llm.CacheControl) Option {
 type RunContext func(ctx context.Context, in RunInput) []string
 
 // RunInput is what a run starts from: the task, the current message when the caller gives one, and
-// the history before it.
+// the history before it. For a run on another run's prefix (RunOptions.Prefix) the history is the
+// one that prefix carries.
 type RunInput struct {
 	Task    string
 	Current *llm.Message
@@ -482,11 +483,14 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		return nil, agentCtx, fmt.Errorf("load context checkpoint: %w", err)
 	}
 	messageBoundaries := make(map[int]string)
+	// contextHistory is the history the run's context notes are found with (RunInput.History).
+	contextHistory := opts.History
 	if opts.Prefix != nil {
 		// Another run's prefix, as that run sent it: its system prompt, checkpoint and history.
 		messages = append([]llm.Message(nil), opts.Prefix.Messages...)
-		fixedMessageCount = min(opts.Prefix.fixedMessageCount, len(messages))
+		fixedMessageCount = max(0, min(opts.Prefix.fixedMessageCount, len(messages)))
 		hasCheckpoint = opts.Prefix.hasCheckpoint
+		contextHistory = prefixHistory(messages, fixedMessageCount, hasCheckpoint)
 	} else if hasCheckpoint {
 		messages, err = insertLoadedCheckpoint(messages, fixedMessageCount, loadedCheckpoint)
 		if err != nil {
@@ -531,7 +535,7 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		index := len(messages)
 		metaMessageIndex = &index
 		messages = append(messages, llm.Message{Role: "user", Content: metaMsg})
-		input := RunInput{Task: task, Current: opts.CurrentMessage, History: opts.History}
+		input := RunInput{Task: task, Current: opts.CurrentMessage, History: contextHistory}
 		for _, fn := range e.runContext {
 			for _, note := range fn(ctx, input) {
 				if strings.TrimSpace(note) == "" {
@@ -630,6 +634,19 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		loopState.protectLastMessage()
 	}
 	return e.runLoop(ctx, loopState)
+}
+
+// prefixHistory is the history a prefix carries: its messages after the fixed ones, without the
+// summary of compacted context, which sits right after them when the prefix has one.
+func prefixHistory(messages []llm.Message, fixedMessageCount int, hasCheckpoint bool) []llm.Message {
+	start := max(0, fixedMessageCount)
+	if hasCheckpoint {
+		start++
+	}
+	if start >= len(messages) {
+		return nil
+	}
+	return append([]llm.Message(nil), messages[start:]...)
 }
 
 func sortedMapKeys(m map[string]any) []string {
