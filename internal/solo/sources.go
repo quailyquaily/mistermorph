@@ -30,8 +30,8 @@ type SourceCollector struct {
 	threads map[string]bool
 	// started are, by thread topic, the tasks the run's work_thread calls started there.
 	started map[string][]string
-	// soloThread reports whether a topic is a work thread Solo started, from the topic's own
-	// stored record; nil knows none.
+	// soloThread reports whether a topic is a work thread, from the topic's own stored record; nil
+	// knows none.
 	soloThread func(topicID string) bool
 }
 
@@ -39,10 +39,10 @@ func NewSourceCollector(runID string) *SourceCollector {
 	return &SourceCollector{runID: strings.TrimSpace(runID), home: workspace.HostHomeDir(), seen: map[string]int{}, threads: map[string]bool{}, started: map[string][]string{}}
 }
 
-// WithSoloThreads tells the collector which topics are work threads Solo started: soloThread
-// answers from the topic's stored record (its started_from), never from what a tool call said. A
-// topic the run reads that is one shows as a thread, as it did under the reply that started it;
-// every other topic read stays a topic.
+// WithSoloThreads tells the collector which topics are work threads: soloThread answers from the
+// topic's stored record (its started_from), never from what a tool call said. A topic the run
+// reads that is one shows as a thread, as it did under the reply that started it; every other
+// topic read stays a topic.
 func (c *SourceCollector) WithSoloThreads(soloThread func(topicID string) bool) *SourceCollector {
 	if c != nil {
 		c.mu.Lock()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -48,6 +49,8 @@ type soloProvider struct {
 	models []string
 	// toolNames is the tool names offered in each recorded request, in the order of requests.
 	toolNames [][]string
+	// rawBodies holds the full HTTP request body JSON for each recorded main-loop request.
+	rawBodies []string
 	entered   chan struct{}
 	release   chan struct{}
 }
@@ -86,9 +89,14 @@ func (p *soloProvider) snapshot() []string {
 }
 
 func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
 	var req struct {
-		Model    string        `json:"model"`
-		Messages []llm.Message `json:"messages"`
+		Model    string            `json:"model"`
+		Messages []json.RawMessage `json:"messages"`
 		Tools    []struct {
 			Function struct {
 				Name string `json:"name"`
@@ -96,43 +104,72 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} `json:"tools"`
 		Stream bool `json:"stream"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.Unmarshal(bodyBytes, &req); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	raw, _ := json.Marshal(req.Messages)
+	msgs := make([]llm.Message, len(req.Messages))
+	for i, rawMsg := range req.Messages {
+		_ = json.Unmarshal(rawMsg, &msgs[i])
+	}
+	raw, _ := json.Marshal(msgs)
 	output := `{"title":"Solo","icon":"book-open"}`
-	if strings.Contains(string(raw), "console_task_id") && len(req.Messages) > 0 {
+	if strings.Contains(string(raw), "console_task_id") && len(msgs) > 0 {
 		offered := make([]string, 0, len(req.Tools))
+		hasWorkThread := false
 		for _, tool := range req.Tools {
 			if name := strings.TrimSpace(tool.Function.Name); name != "" {
 				offered = append(offered, name)
+				if name == ownertools.WorkThreadName {
+					hasWorkThread = true
+				}
 			}
 		}
 		p.mu.Lock()
 		p.requests = append(p.requests, string(raw))
 		p.models = append(p.models, req.Model)
 		p.toolNames = append(p.toolNames, offered)
+		p.rawBodies = append(p.rawBodies, string(bodyBytes))
 		role := p.threadRole
 		modelProfile := p.threadModelProfile
 		p.mu.Unlock()
-		last := req.Messages[len(req.Messages)-1]
+		last := msgs[len(msgs)-1]
 		userText := ""
-		for i := len(req.Messages) - 1; i >= 0; i-- {
-			if req.Messages[i].Role == "user" {
-				userText = req.Messages[i].Content
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if msgs[i].Role == "user" {
+				userText = msgs[i].Content
 				break
 			}
 		}
 		toolDone := last.Role == "tool"
 		toolResults := 0
-		for i := len(req.Messages) - 1; i >= 0 && req.Messages[i].Role != "user"; i-- {
-			if req.Messages[i].Role == "tool" {
+		workThreadCalled := false
+		for i := len(msgs) - 1; i >= 0 && msgs[i].Role != "user"; i-- {
+			if msgs[i].Role == "tool" {
 				toolResults++
+			}
+			if msgs[i].Role == "assistant" && strings.Contains(string(req.Messages[i]), `"name":"work_thread"`) {
+				workThreadCalled = true
 			}
 		}
 		switch {
-		case strings.Contains(userText, "solo-dispatch") && !toolDone:
+		case (strings.Contains(userText, "ordinary-dispatch") || strings.Contains(userText, "solo-dispatch")) && !workThreadCalled && !hasWorkThread && toolResults == 0:
+			// work_thread is deferred when tool_search is enabled (in both Solo and ordinary topics).
+			writeSoloToolCall(w, "tool_search", `{"query":"work_thread"}`)
+			return
+		case strings.Contains(userText, "ordinary-dispatch") && !workThreadCalled:
+			dir := soloWordAfter(userText, "ordinary-dispatch")
+			call := map[string]any{"title": "Build report", "task": p.dispatchedTask(), "workspace": dir}
+			if role != "" {
+				call["role"] = role
+			}
+			if modelProfile != "" {
+				call["model_profile"] = modelProfile
+			}
+			args, _ := json.Marshal(call)
+			writeSoloToolCall(w, "work_thread", string(args))
+			return
+		case strings.Contains(userText, "solo-dispatch") && !workThreadCalled:
 			dir := strings.TrimSpace(userText[strings.Index(userText, "solo-dispatch")+len("solo-dispatch"):])
 			if cut := strings.IndexAny(dir, " \n\"\\"); cut >= 0 {
 				dir = dir[:cut]
@@ -177,6 +214,11 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case strings.Contains(userText, "thread-switch") && toolResults == 2:
 			writeSoloToolCall(w, "write_file", `{"path":"switched.txt","content":"made after the switch"}`)
 			return
+		case strings.Contains(userText, "thread-search-work-thread") && toolResults == 0:
+			writeSoloToolCall(w, "tool_search", `{"query":"work_thread"}`)
+			return
+		case strings.Contains(userText, "thread-search-work-thread"):
+			output = `{"type":"final","output":"searched work_thread","is_lightweight":false}`
 		case strings.Contains(userText, "thread-switch") && toolResults == 3:
 			writeSoloToolCall(w, "bash", `{"cmd":"pwd > switched-pwd.txt"}`)
 			return
@@ -193,6 +235,8 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			output = `{"type":"final","output":"Report ready: 42 pages","is_lightweight":false}`
+		case toolResults == 2 && strings.Contains(userText, "ordinary-dispatch"):
+			output = `{"type":"final","output":"I started a thread from this topic.","is_lightweight":false}`
 		case toolDone && strings.Contains(userText, "solo-dispatch"):
 			output = `{"type":"final","output":"I started a thread for the report.","is_lightweight":false}`
 		case toolResults == 2 && strings.Contains(userText, "solo-recall"):
@@ -204,6 +248,8 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			output = fmt.Sprintf(`{"type":"final","output":%q,"is_lightweight":false}`, "answer for "+marker)
 		}
+	} else if len(msgs) > 0 && strings.Contains(msgs[0].Content, "Create one context checkpoint") {
+		output = `{"summary":"Compacted origin and thread history.","user_intent":["finish the thread work"],"references":{"files":[],"directories":[],"urls":[]},"progress":{"completed":["reviewed origin"],"in_progress":[],"pending":[]},"intermediate_results":[]}`
 	}
 	if req.Stream {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -538,22 +584,25 @@ func TestSoloStartsWorkThreadThatRunsWhileSoloAnswers(t *testing.T) {
 	}
 
 	// The next Solo run is told about the thread and what it came to; the thread's own
-	// conversation stays in the thread.
+	// conversation stays in the thread (and the thread does not see messages sent to Solo
+	// after it was created).
 	next := h.chat(daemonruntime.ConsoleSoloTopicID, "solo-after what came of it")
 	h.client.wait(next.ID, daemonruntime.TaskDone)
-	var soloRequest, threadRequest string
+	var soloRequest string
 	for _, raw := range h.provider.snapshot() {
 		if strings.Contains(raw, "solo-after") {
 			soloRequest = raw
 		}
-		if threadRequest == "" && strings.Contains(raw, "thread-block build the report") && !strings.Contains(raw, "solo-dispatch") {
-			threadRequest = raw
-		}
 	}
+	threadReqs, _ := h.provider.requestsFor(rec.TaskID)
+	if len(threadReqs) == 0 {
+		t.Fatal("thread sent no model request")
+	}
+	threadRequest := threadReqs[0]
 	if !strings.Contains(soloRequest, "Recent work threads") || !strings.Contains(soloRequest, rec.TopicID) || !strings.Contains(soloRequest, "42 pages") {
 		t.Fatalf("Solo prompt lacks the thread: %s", soloRequest)
 	}
-	if threadRequest == "" || strings.Contains(threadRequest, "how are you") {
+	if !strings.Contains(threadRequest, "solo-dispatch") || strings.Contains(threadRequest, "how are you") {
 		t.Fatalf("thread request = %q", threadRequest)
 	}
 }
@@ -577,9 +626,314 @@ func TestSoloAnswersFromAnotherTopicWithItsChip(t *testing.T) {
 		fmt.Sprint(sources[0].Uses) != "[{read 1}]" {
 		t.Fatalf("chips = %+v, want the Pricing topic", sources)
 	}
-	// An ordinary topic's reply carries no chips, and its runs have no work_thread.
+	// An ordinary topic's reply carries no chips.
 	if got := soloSourcesOf(t, h.client.wait(earlier.ID, daemonruntime.TaskDone)); len(got) != 0 {
 		t.Fatalf("ordinary topic chips = %+v", got)
+	}
+}
+
+func (h soloHarness) topicTasks(topicID string) []daemonruntime.TaskInfo {
+	var page struct {
+		Items []daemonruntime.TaskInfo `json:"items"`
+	}
+	h.client.ok("GET", "/tasks?topic_id="+url.QueryEscape(topicID)+"&limit=100", nil, &page)
+	return page.Items
+}
+
+func TestOrdinaryTopicStartsWorkThreadViaToolSearch(t *testing.T) {
+	h := newSoloHarnessWith(t, func(reader *viper.Viper) {
+		configureThreadProfiles(reader)
+		reader.Set("tools.tool_search.enabled", true)
+		reader.Set("tools.spawn.enabled", false)
+	})
+	origin, err := h.rt.store.CreateNamedTopic("Release prep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := t.TempDir()
+
+	// An ordinary topic discovers work_thread via tool_search and starts a thread in its own topic.
+	dispatch := h.chat(origin.ID, "ordinary-dispatch "+project+" build the report")
+	done := h.client.wait(dispatch.ID, daemonruntime.TaskDone)
+	if !strings.Contains(fmt.Sprint(done.Result), "I started a thread from this topic") {
+		t.Fatalf("ordinary reply = %+v", done.Result)
+	}
+	select {
+	case <-h.provider.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the thread's task did not reach the model")
+	}
+
+	// First request in the ordinary topic: work_thread is deferred (not listed initially),
+	// tool_search and list_model_profiles are offered, and ownerToolsPromptBlock mentions work_thread.
+	originReqs, _ := h.provider.requestsFor(dispatch.ID)
+	originTools := h.provider.toolsFor(dispatch.ID)
+	if len(originTools) < 2 || len(originReqs) < 2 {
+		t.Fatalf("ordinary topic requests = %d, tools = %v", len(originReqs), originTools)
+	}
+	for _, name := range originTools[0] {
+		if name == ownertools.WorkThreadName {
+			t.Fatalf("work_thread was listed on the first request of an ordinary topic: %v", originTools[0])
+		}
+	}
+	hasListProfiles := false
+	for _, name := range originTools[0] {
+		if name == "list_model_profiles" {
+			hasListProfiles = true
+		}
+	}
+	if !hasListProfiles {
+		t.Fatalf("list_model_profiles not offered on ordinary topic with work_thread: %v", originTools[0])
+	}
+	if !strings.Contains(originReqs[0], "start a work thread with work_thread") {
+		t.Fatalf("ordinary topic prompt lacks work_thread hint: %s", originReqs[0])
+	}
+
+	// The card lives in the ordinary origin topic (never in Solo).
+	var card daemonruntime.TaskInfo
+	for _, task := range h.topicTasks(origin.ID) {
+		if strings.HasPrefix(task.ID, daemonruntime.SoloThreadCardPrefix) {
+			card = task
+		}
+	}
+	rec, ok := solo.ThreadOf(card)
+	if !ok || rec.Title != "Build report" || rec.OriginTaskID != dispatch.ID || rec.OriginTopicID != origin.ID || rec.State != daemonruntime.SoloThreadRunning {
+		t.Fatalf("ordinary card = %+v (%+v)", rec, card)
+	}
+	for _, task := range h.soloTasks() {
+		if strings.HasPrefix(task.ID, daemonruntime.SoloThreadCardPrefix) || strings.HasPrefix(task.ID, daemonruntime.SoloThreadSummaryPrefix) {
+			t.Fatalf("unexpected thread record in Solo: %+v", task)
+		}
+	}
+
+	// The thread topic records StartedFrom = origin.ID and has its workspace attached.
+	thread, ok := h.rt.store.GetTopic(rec.TopicID)
+	if !ok || thread.Title != "Build report" || thread.StartedFrom != origin.ID {
+		t.Fatalf("thread topic = %+v, want StartedFrom=%s", thread, origin.ID)
+	}
+	if !h.rt.store.TopicIsWorkThread(rec.TopicID) || h.rt.store.TopicStartedFromSolo(rec.TopicID) {
+		t.Fatalf("predicates wrong for ordinary-origin thread %s", rec.TopicID)
+	}
+	var ws daemonruntime.WorkspaceResolution
+	h.client.ok("GET", "/workspace?topic_id="+rec.TopicID, nil, &ws)
+	if ws.WorkspaceDir != project {
+		t.Fatalf("thread workspace = %+v, want %s", ws, project)
+	}
+
+	// The thread's own run shares the uniform owner-tools system prompt (for cache identity)
+	// while NOT registering or offering work_thread in its tool set.
+	threadReqs, _ := h.provider.requestsFor(rec.TaskID)
+	threadTools := h.provider.toolsFor(rec.TaskID)
+	if len(threadReqs) == 0 || len(threadTools) == 0 {
+		t.Fatalf("thread requests = %d, tools = %v", len(threadReqs), threadTools)
+	}
+	for _, name := range threadTools[0] {
+		if name == ownertools.WorkThreadName {
+			t.Fatalf("work thread was offered work_thread: %v", threadTools[0])
+		}
+	}
+
+	// When the thread ends, its card updates and its summary lands in the ordinary origin topic (once).
+	close(h.provider.release)
+	h.client.wait(rec.TaskID, daemonruntime.TaskDone)
+	doneCard := h.waitRecord(t, card.ID, daemonruntime.SoloThreadDone)
+	if !strings.Contains(doneCard.Summary, "Report ready: 42 pages") || doneCard.OriginTopicID != origin.ID {
+		t.Fatalf("done card = %+v", doneCard)
+	}
+	summaryTask, ok := h.rt.store.Get(daemonruntime.SoloThreadSummaryID(rec.TaskID))
+	if !ok || summaryTask.TopicID != origin.ID {
+		t.Fatalf("summary task = %+v, want topic %s", summaryTask, origin.ID)
+	}
+	summaryRec, ok := solo.ThreadOf(*summaryTask)
+	if !ok || summaryRec.Kind != daemonruntime.SoloRecordSummary || !strings.Contains(summaryRec.Summary, "42 pages") {
+		t.Fatalf("summary record = %+v", summaryRec)
+	}
+	// Solo reading this ordinary-origin thread still classifies it as a thread chip.
+	h.rt.ensureSoloTopic()
+	report := h.chat(daemonruntime.ConsoleSoloTopicID, "solo-recall "+rec.TopicID+" check thread")
+	reportSources := soloSourcesOf(t, h.client.wait(report.ID, daemonruntime.TaskDone))
+	if len(reportSources) != 1 || reportSources[0].Kind != daemonruntime.SoloSourceThread || reportSources[0].ID != rec.TopicID {
+		t.Fatalf("Solo recall chips for ordinary-origin thread = %+v", reportSources)
+	}
+}
+
+func TestOrdinaryTopicWorkThreadTakesRoleAndModelProfile(t *testing.T) {
+	h := roleHarness(t, func(reader *viper.Viper) {
+		reader.Set("tools.tool_search.enabled", true)
+	})
+	origin, err := h.rt.store.CreateNamedTopic("Backend refactor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.provider.setThreadTask("thread-work write the report")
+	h.provider.mu.Lock()
+	h.provider.threadRole = "builder"
+	h.provider.mu.Unlock()
+
+	dispatch := h.chat(origin.ID, "ordinary-dispatch "+t.TempDir()+" do it")
+	h.client.wait(dispatch.ID, daemonruntime.TaskDone)
+
+	var card daemonruntime.SoloThread
+	for _, task := range h.topicTasks(origin.ID) {
+		if strings.HasPrefix(task.ID, daemonruntime.SoloThreadCardPrefix) {
+			if rec, ok := solo.ThreadOf(task); ok {
+				card = rec
+			}
+		}
+	}
+	if card.TaskID == "" || card.OriginTopicID != origin.ID {
+		t.Fatalf("no card in ordinary origin topic: %+v", card)
+	}
+	topic, ok := h.rt.store.GetTopic(card.TopicID)
+	if !ok || topic.StartedFrom != origin.ID || topic.Avatar == nil || topic.Avatar.Name != "Builder" || topic.Avatar.Role != "builder" {
+		t.Fatalf("thread topic = %+v", topic)
+	}
+	h.client.wait(card.TaskID, daemonruntime.TaskDone)
+	requests, models := h.provider.requestsFor(card.TaskID)
+	if len(requests) == 0 {
+		t.Fatal("thread made no model requests")
+	}
+	for i, raw := range requests {
+		if !strings.Contains(raw, "BUILDER-PROMPT: keep the tests green.") {
+			t.Fatalf("thread request %d lacks role prompt: %s", i, raw)
+		}
+		if models[i] != "fast-model" {
+			t.Fatalf("thread request %d ran on %q, want fast-model", i, models[i])
+		}
+	}
+}
+
+func TestOrdinaryTopicReconcilePostsSummaryAfterRestart(t *testing.T) {
+	rt, _, _ := newConsoleProgressPersistenceRuntime(t, nil, "work", false)
+	origin, err := rt.store.CreateNamedTopic("Planning")
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := rt.store.CreateThreadTopic("Migrate", origin.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trigger := daemonruntime.TaskTrigger{Source: "ui", Event: daemonruntime.SoloThreadTriggerEvent, Ref: consoleChatTriggerRef}
+	if err := rt.store.UpsertWithTrigger(daemonruntime.TaskInfo{ID: "ord_task_1", TopicID: thread.ID, Task: "migrate", Status: daemonruntime.TaskRunning}, trigger, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.writeSoloThreadCard(daemonruntime.SoloThread{
+		Kind:          daemonruntime.SoloRecordCard,
+		TopicID:       thread.ID,
+		TaskID:        "ord_task_1",
+		OriginTopicID: origin.ID,
+		Title:         "Migrate",
+		Workspace:     "~/db",
+		State:         daemonruntime.SoloThreadRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.store.Update("ord_task_1", func(info *daemonruntime.TaskInfo) {
+		info.Status = daemonruntime.TaskDone
+		info.Result = map[string]any{"final": map[string]any{"output": "Migration finished."}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rt.soloSyncs.Wait()
+	rt.reconcileSoloThreads()
+	rt.reconcileSoloThreads()
+
+	card, ok := rt.store.Get(daemonruntime.SoloThreadCardID("ord_task_1"))
+	if !ok || card.TopicID != origin.ID {
+		t.Fatalf("card = %+v, want topic %s", card, origin.ID)
+	}
+	rec, _ := solo.ThreadOf(*card)
+	if rec.State != daemonruntime.SoloThreadDone || !strings.Contains(rec.Summary, "Migration finished.") {
+		t.Fatalf("card rec = %+v", rec)
+	}
+	summary, ok := rt.store.Get(daemonruntime.SoloThreadSummaryID("ord_task_1"))
+	if !ok || summary.TopicID != origin.ID {
+		t.Fatalf("summary = %+v, want topic %s", summary, origin.ID)
+	}
+	// Solo stays untouched.
+	if soloRecs := rt.soloThreadRecords(0); len(soloRecs) != 0 {
+		t.Fatalf("soloThreadRecords = %+v, want empty", soloRecs)
+	}
+}
+
+func TestOrdinaryTopicStartedFromBusAndRefusals(t *testing.T) {
+	h := newSoloHarness(t)
+	origin, err := h.rt.store.CreateNamedTopic("Design")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// POST /tasks with started_from = ordinary topic succeeds and puts card in origin.
+	var created daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		Task:        "hello from bus thread",
+		StartedFrom: origin.ID,
+		Trigger:     &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &created)
+	h.client.wait(created.ID, daemonruntime.TaskDone)
+	threadTopic, ok := h.rt.store.GetTopic(created.TopicID)
+	if !ok || threadTopic.StartedFrom != origin.ID {
+		t.Fatalf("bus thread topic = %+v, want StartedFrom=%s", threadTopic, origin.ID)
+	}
+	card, ok := h.rt.store.Get(daemonruntime.SoloThreadCardID(created.ID))
+	if !ok || card.TopicID != origin.ID {
+		t.Fatalf("bus card = %+v, want topic %s", card, origin.ID)
+	}
+
+	// Refused started_from via POST /tasks: work thread (no chains), missing, reserved system topics.
+	for name, badOrigin := range map[string]string{
+		"work thread": created.TopicID,
+		"missing":     "no-such-topic",
+		"awareness":   daemonruntime.ConsoleAwarenessTopicID,
+		"cron":        daemonruntime.CronTopicID("j1"),
+		"agentlink":   daemonruntime.AgentLinkTopicID("peer"),
+	} {
+		if status := h.client.request("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+			Task:        "nope",
+			StartedFrom: badOrigin,
+		}, nil); status != http.StatusBadRequest {
+			t.Fatalf("POST /tasks started_from=%s (%s): HTTP %d, want 400", badOrigin, name, status)
+		}
+	}
+
+	// Deleted origin topic between registration and starter call is refused; nothing starts.
+	doomed, err := h.rt.store.CreateNamedTopic("Doomed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.rt.store.DeleteTopic(doomed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.rt.startSoloThread(context.Background(), ownertools.ThreadRequest{
+		Title:         "Late",
+		Task:          "work",
+		WorkspaceDir:  t.TempDir(),
+		OriginTopicID: doomed.ID,
+	}); err == nil {
+		t.Fatal("startSoloThread succeeded for deleted origin topic, want error")
+	}
+
+	// Ordinary topic with tool_search disabled gets work_thread listed directly (not deferred).
+	h2 := newSoloHarnessWith(t, func(reader *viper.Viper) {
+		reader.Set("tools.tool_search.enabled", false)
+	})
+	ord2, err := h2.rt.store.CreateNamedTopic("No search")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := h2.chat(ord2.ID, "just say hi")
+	h2.client.wait(resp.ID, daemonruntime.TaskDone)
+	toolsOffered := h2.provider.toolsFor(resp.ID)
+	if len(toolsOffered) == 0 {
+		t.Fatal("no requests recorded")
+	}
+	foundWT := false
+	for _, name := range toolsOffered[0] {
+		if name == ownertools.WorkThreadName {
+			foundWT = true
+		}
+	}
+	if !foundWT {
+		t.Fatalf("work_thread not listed in ordinary topic when tool_search is disabled: %v", toolsOffered[0])
 	}
 }
 
@@ -794,15 +1148,32 @@ func TestConsoleSoloRun(t *testing.T) {
 	}
 }
 
-func TestOrdinaryTopicRunHasNoWorkThread(t *testing.T) {
+func TestWorkThreadRunHasNoWorkThread(t *testing.T) {
 	rt, job, _ := newConsoleProgressPersistenceRuntime(t, []consoleProgressPersistenceLLMStep{
 		{result: llm.Result{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "work_thread", Arguments: map[string]any{"title": "x", "task": "y", "workspace": os.TempDir()}}}}},
 		{result: llm.Result{Text: `{"type":"final","output":"done"}`}},
 	}, "work", false)
+	thread, err := rt.store.CreateThreadTopic("Existing thread", daemonruntime.ConsoleSoloTopicID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.TopicID = thread.ID
+	job.ConversationKey = buildConsoleConversationKey(thread.ID)
 	job.Trigger = daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef}
+	if err := rt.store.UpsertWithTrigger(daemonruntime.TaskInfo{
+		ID:        job.TaskID,
+		Status:    daemonruntime.TaskQueued,
+		Task:      job.Task,
+		Model:     "test-model",
+		Timeout:   job.Timeout.String(),
+		CreatedAt: job.CreatedAt,
+		TopicID:   job.TopicID,
+	}, job.Trigger, ""); err != nil {
+		t.Fatal(err)
+	}
 	entries := ownerToolActivity(t, rt, job)
 	if entry := entries["work_thread"]; entry.Error == "" {
-		t.Fatalf("work_thread ran in an ordinary topic: %+v", entry)
+		t.Fatalf("work_thread ran inside a work thread: %+v", entry)
 	}
 	if records := rt.soloThreadRecords(0); len(records) != 0 {
 		t.Fatalf("records = %+v", records)
@@ -851,4 +1222,252 @@ func TestSoloSummaryQuotesTheThreadsReply(t *testing.T) {
 	if rec, _ := solo.ThreadOf(*summary); !strings.Contains(rec.Summary, ">>> THREAD REPLY END <<<") {
 		t.Fatalf("summary record = %+v", rec)
 	}
+}
+
+func TestWorkThreadTaskWithOriginNote(t *testing.T) {
+	t.Run("new thread note with topic and task id", func(t *testing.T) {
+		got := workThreadTaskWithOriginNote("Build the report.", "_solo", "task_origin_1", true, true)
+		if !strings.HasPrefix(got, "Build the report.\n\n") {
+			t.Fatalf("note is not delimited as a trailing paragraph: %q", got)
+		}
+		for _, want := range []string{"_solo", "task_origin_1", "topic_read", "tool_search", "when it is not listed"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("note lacks %q: %q", want, got)
+			}
+		}
+		if strings.Contains(got, "Solo") {
+			t.Fatalf("note must not hardcode the word Solo: %q", got)
+		}
+	})
+
+	t.Run("direct coder variant omits topic_read and tool_search", func(t *testing.T) {
+		got := workThreadTaskWithOriginNote("Refactor pkg", "topic_abc", "task_2", true, false)
+		if !strings.HasPrefix(got, "Refactor pkg\n\n") {
+			t.Fatalf("note is not delimited as a trailing paragraph: %q", got)
+		}
+		for _, want := range []string{"topic_abc", "task_2"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("coder note lacks %q: %q", want, got)
+			}
+		}
+		for _, forbid := range []string{"topic_read", "tool_search"} {
+			if strings.Contains(got, forbid) {
+				t.Fatalf("coder note must not promise %q: %q", forbid, got)
+			}
+		}
+	})
+
+	t.Run("gone origin leaves task unchanged", func(t *testing.T) {
+		got := workThreadTaskWithOriginNote("Build the report.", "_solo", "task_origin_1", false, true)
+		if got != "Build the report." {
+			t.Fatalf("got = %q, want task unchanged", got)
+		}
+	})
+
+	t.Run("empty origin task id names topic only", func(t *testing.T) {
+		got := workThreadTaskWithOriginNote("Build the report.", "topic_abc", "", true, true)
+		if !strings.Contains(got, "topic topic_abc.") || !strings.Contains(got, "topic_read") {
+			t.Fatalf("got = %q", got)
+		}
+		if strings.Contains(got, ", task") {
+			t.Fatalf("note mentions empty task id: %q", got)
+		}
+		gotCoder := workThreadTaskWithOriginNote("Build the report.", "topic_abc", "", true, false)
+		if gotCoder != "Build the report.\n\nOrigin: topic topic_abc." {
+			t.Fatalf("coder empty task id got = %q", gotCoder)
+		}
+	})
+
+	t.Run("empty origin topic leaves task unchanged", func(t *testing.T) {
+		got := workThreadTaskWithOriginNote("Build the report.", "   ", "task_origin_1", true, true)
+		if got != "Build the report." {
+			t.Fatalf("got = %q, want task unchanged", got)
+		}
+	})
+
+	t.Run("empty task leaves task unchanged", func(t *testing.T) {
+		if got := workThreadTaskWithOriginNote("", "_solo", "task_origin_1", true, true); got != "" {
+			t.Fatalf("empty task got = %q, want empty", got)
+		}
+		if got := workThreadTaskWithOriginNote("   ", "_solo", "task_origin_1", true, true); got != "   " {
+			t.Fatalf("whitespace task got = %q, want unchanged", got)
+		}
+	})
+}
+
+func decodeRecordedMessages(t *testing.T, raw string) []llm.Message {
+	t.Helper()
+	var msgs []llm.Message
+	if err := json.Unmarshal([]byte(raw), &msgs); err != nil {
+		t.Fatalf("decode recorded messages: %v", err)
+	}
+	return msgs
+}
+
+func lastUserMessageContent(t *testing.T, msgs []llm.Message) string {
+	t.Helper()
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" {
+			return msgs[i].Content
+		}
+	}
+	t.Fatalf("no user message in %+v", msgs)
+	return ""
+}
+
+func TestWorkThreadOriginNoteInModelRequests(t *testing.T) {
+	t.Run("different-profile new thread, continuation, plain user message, and ordinary topic", func(t *testing.T) {
+		h := newSoloHarnessWith(t, configureThreadProfiles)
+		project := t.TempDir()
+		h.provider.setThreadTask("thread-work build the report")
+		h.provider.mu.Lock()
+		h.provider.threadModelProfile = "cheap"
+		h.provider.mu.Unlock()
+
+		// 1. New work thread on a different model_profile does not inherit and carries the origin note.
+		card := h.dispatch(t, project)
+		h.client.wait(card.TaskID, daemonruntime.TaskDone)
+		h.rt.soloSyncs.Wait()
+
+		reqs, _ := h.provider.requestsFor(card.TaskID)
+		if len(reqs) == 0 {
+			t.Fatal("thread sent no model request")
+		}
+		msgs := decodeRecordedMessages(t, reqs[0])
+		for _, m := range msgs {
+			if m.Role == "system" && strings.Contains(m.Content, "Origin: topic") {
+				t.Fatalf("origin note must not be placed in system prompt: %s", m.Content)
+			}
+		}
+		firstUser := lastUserMessageContent(t, msgs)
+		for _, want := range []string{"thread-work build the report", daemonruntime.ConsoleSoloTopicID, card.OriginTaskID, "topic_read", "when it is not listed"} {
+			if !strings.Contains(firstUser, want) {
+				t.Fatalf("first thread request user message lacks %q:\n%s", want, firstUser)
+			}
+		}
+		var storedFirst daemonruntime.TaskInfo
+		h.client.ok("GET", "/tasks/"+card.TaskID, nil, &storedFirst)
+		if !strings.Contains(storedFirst.Task, daemonruntime.ConsoleSoloTopicID) || !strings.Contains(storedFirst.Task, card.OriginTaskID) {
+			t.Fatalf("stored TaskInfo.Task lacks origin note: %q", storedFirst.Task)
+		}
+
+		// 2. Continued task via work_thread (topic_id) carries the note too.
+		cont, err := h.rt.startSoloThread(context.Background(), ownertools.ThreadRequest{
+			TopicID:       card.TopicID,
+			Task:          "follow-up check",
+			WorkspaceDir:  project,
+			OriginTopicID: daemonruntime.ConsoleSoloTopicID,
+			OriginTaskID:  "solo_followup_42",
+		})
+		if err != nil {
+			t.Fatalf("continue thread: %v", err)
+		}
+		h.client.wait(cont.TaskID, daemonruntime.TaskDone)
+		h.rt.soloSyncs.Wait()
+		contReqs, _ := h.provider.requestsFor(cont.TaskID)
+		if len(contReqs) == 0 {
+			t.Fatal("continued task sent no model request")
+		}
+		contUser := lastUserMessageContent(t, decodeRecordedMessages(t, contReqs[0]))
+		for _, want := range []string{"follow-up check", daemonruntime.ConsoleSoloTopicID, "solo_followup_42", "topic_read"} {
+			if !strings.Contains(contUser, want) {
+				t.Fatalf("continued task user message lacks %q:\n%s", want, contUser)
+			}
+		}
+
+		// 3. Plain later user message in the thread topic gets NO new origin note.
+		plain := h.chat(card.TopicID, "plain owner follow-up")
+		h.client.wait(plain.ID, daemonruntime.TaskDone)
+		var storedPlain daemonruntime.TaskInfo
+		h.client.ok("GET", "/tasks/"+plain.ID, nil, &storedPlain)
+		if storedPlain.Task != "plain owner follow-up" {
+			t.Fatalf("plain user task was modified: %q", storedPlain.Task)
+		}
+		plainReqs, _ := h.provider.requestsFor(plain.ID)
+		if len(plainReqs) == 0 {
+			t.Fatal("plain user message sent no model request")
+		}
+		plainUser := lastUserMessageContent(t, decodeRecordedMessages(t, plainReqs[0]))
+		if strings.Contains(plainUser, "Origin: topic") || strings.Contains(plainUser, "topic_read") {
+			t.Fatalf("plain later user message got an origin note:\n%s", plainUser)
+		}
+
+		// 4. An ordinary topic that is not a work thread gets NO origin note.
+		ordinary, err := h.rt.store.CreateNamedTopic("Ordinary")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ordTask := h.chat(ordinary.ID, "ordinary topic message")
+		h.client.wait(ordTask.ID, daemonruntime.TaskDone)
+		ordReqs, _ := h.provider.requestsFor(ordTask.ID)
+		if len(ordReqs) == 0 {
+			t.Fatal("ordinary topic sent no model request")
+		}
+		if strings.Contains(ordReqs[0], "Origin: topic") {
+			t.Fatalf("ordinary topic request got an origin note:\n%s", ordReqs[0])
+		}
+	})
+
+	t.Run("tool_search disabled lists topic_read and note remains valid", func(t *testing.T) {
+		h := newSoloHarnessWith(t, func(reader *viper.Viper) {
+			configureThreadProfiles(reader)
+			reader.Set("tools.tool_search.enabled", false)
+		})
+		project := t.TempDir()
+		h.provider.setThreadTask("thread-work check with search off")
+		h.provider.mu.Lock()
+		h.provider.threadModelProfile = "cheap"
+		h.provider.mu.Unlock()
+
+		card := h.dispatch(t, project)
+		h.client.wait(card.TaskID, daemonruntime.TaskDone)
+		h.rt.soloSyncs.Wait()
+
+		reqs, _ := h.provider.requestsFor(card.TaskID)
+		if len(reqs) == 0 {
+			t.Fatal("thread sent no model request")
+		}
+		firstUser := lastUserMessageContent(t, decodeRecordedMessages(t, reqs[0]))
+		for _, want := range []string{daemonruntime.ConsoleSoloTopicID, card.OriginTaskID, "topic_read", "when it is not listed"} {
+			if !strings.Contains(firstUser, want) {
+				t.Fatalf("thread user message lacks %q:\n%s", want, firstUser)
+			}
+		}
+		offered := h.provider.toolsFor(card.TaskID)
+		if len(offered) == 0 {
+			t.Fatal("no tools recorded for thread")
+		}
+		foundTopicRead := false
+		for _, name := range offered[0] {
+			if name == ownertools.TopicReadName {
+				foundTopicRead = true
+				break
+			}
+		}
+		if !foundTopicRead {
+			t.Fatalf("topic_read not listed when tools.tool_search.enabled=false: %v", offered[0])
+		}
+	})
+
+	t.Run("gone origin topic is rejected before starting a thread", func(t *testing.T) {
+		h := newSoloHarness(t)
+		project := t.TempDir()
+		origin, err := h.rt.store.CreateNamedTopic("Soon gone")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.rt.deleteTopic(origin.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := h.rt.startSoloThread(context.Background(), ownertools.ThreadRequest{
+			Title:         "Orphan",
+			Task:          "check orphan task",
+			WorkspaceDir:  project,
+			OriginTopicID: origin.ID,
+			OriginTaskID:  "gone_task_99",
+		}); err == nil {
+			t.Fatal("startSoloThread with deleted origin unexpectedly succeeded")
+		}
+	})
 }

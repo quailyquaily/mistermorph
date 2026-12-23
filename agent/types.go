@@ -130,6 +130,10 @@ type RunOptions struct {
 	Scene     string
 	History   []llm.Message
 	Meta      map[string]any
+	// AfterHistoryNotes are per-run user-role context messages appended immediately after
+	// mister_morph_meta (alongside WithRunContext notes) and before CurrentMessage or task.
+	// They sit after the history cache marker and are excluded from compaction summaries.
+	AfterHistoryNotes []string
 	// CurrentMessage, when set, is appended as the final user turn after meta and history.
 	CurrentMessage *llm.Message
 	// OnStream receives provider stream events for each model call in this run.

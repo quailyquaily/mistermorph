@@ -47,13 +47,23 @@ func ThreadOf(info daemonruntime.TaskInfo) (daemonruntime.SoloThread, bool) {
 // 0). It reads Solo's whole history page by page, so a card stays found however many messages
 // came after it.
 func ThreadRecords(reader daemonruntime.TaskReader, limit int) []daemonruntime.SoloThread {
+	return threadRecordsInTopic(reader, daemonruntime.ConsoleSoloTopicID, limit)
+}
+
+// AllThreadRecords are the work thread cards across every non-deleted topic (Solo and ordinary
+// topics), newest first. Used to catch up on threads that ended while nothing was watching.
+func AllThreadRecords(reader daemonruntime.TaskReader) []daemonruntime.SoloThread {
+	return threadRecordsInTopic(reader, "", 0)
+}
+
+func threadRecordsInTopic(reader daemonruntime.TaskReader, topicID string, limit int) []daemonruntime.SoloThread {
 	if reader == nil {
 		return nil
 	}
 	var out []daemonruntime.SoloThread
 	cursor := ""
 	for {
-		tasks := reader.List(daemonruntime.TaskListOptions{TopicID: daemonruntime.ConsoleSoloTopicID, Limit: recordPage, Cursor: cursor})
+		tasks := reader.List(daemonruntime.TaskListOptions{TopicID: topicID, Limit: recordPage, Cursor: cursor})
 		for _, task := range tasks {
 			if daemonruntime.SoloThreadTaskIDFromCard(task.ID) == "" {
 				continue
@@ -96,7 +106,7 @@ func PromptBlock(mode string, records []daemonruntime.SoloThread) agent.PromptBl
 		b.WriteString("This Solo is open in the terminal chat, which cannot start work threads: do short work here in the chat's own workspace. For work that needs another project folder or will take long, say that it can be started from Solo in the Console (or in a terminal chat connected to it with --runtime-url), where it runs as a work thread in the background. ")
 		b.WriteString("A work thread is an avatar (you yourself, at work in a topic of its own), so work asked for \"in an avatar\" is work for a thread too. ")
 	} else {
-		b.WriteString("Work that needs a project folder or will take more than a short while goes into a work thread with work_thread: a topic of its own, with its workspace, running in the background while Solo stays free. Give it a short title and a complete task (the thread does not see this conversation), then answer briefly; do not wait for it. ")
+		b.WriteString("Work that needs a project folder or will take more than a short while goes into a work thread with work_thread (find it with tool_search when it is not listed): a topic of its own, with its workspace, running in the background while Solo stays free. A new thread on the same model profile inherits this conversation, while a thread on a different profile, a direct coder thread, or a continued thread does not; either way, give it a short title and a clear task saying what to do, then answer briefly; do not wait for it. ")
 		b.WriteString("A work thread is an avatar: you yourself, at work in a topic of its own. When the user asks for work \"in an avatar\" (or \"as an avatar\", \"with an avatar\"), start a work thread for it, whatever its size; work asked for \"in a subagent\" is spawn's instead, a helper for a piece of this run's own work. ")
 		b.WriteString("Give an earlier thread more work by passing its topic_id. Short work in a known workspace may run here with workspace_use. ")
 		b.WriteString("When it is not clear which workspace a piece of work belongs to, ask the user (ask_user, or in your reply) instead of guessing; never invent a path. ")

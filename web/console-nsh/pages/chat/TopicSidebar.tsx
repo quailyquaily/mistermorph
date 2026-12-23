@@ -414,9 +414,14 @@ export function TopicSidebar(props: {
               <FadeText text={c.cronTopicModel(topic())} class="font-mono text-xs text-(--text-xs) text-muted-foreground" noTooltip />
             </If>
           </View>
-          {/* A work thread Solo started is marked as such. */}
-          <If when={c.topicStartedFromSolo(topic())}>
-            <View role="image" accessibilityLabel={t("chat_topic_from_solo")} tooltip={<Tip text={t("chat_topic_from_solo")} />} testID={`chat-topic-from-solo-${topicID()}`}>
+          {/* A work thread (started from Solo or an ordinary topic) is marked as such. */}
+          <If when={c.topicIsWorkThread(topic())}>
+            <View
+              role="image"
+              accessibilityLabel={c.topicStartedFromSolo(topic()) ? t("chat_topic_from_solo") : t("chat_topic_work_thread")}
+              tooltip={<Tip text={c.topicStartedFromSolo(topic()) ? t("chat_topic_from_solo") : t("chat_topic_work_thread")} />}
+              testID={`chat-topic-from-solo-${topicID()}`}
+            >
               <Icon name="PhArrowsSplit" size={13} color="muted-foreground" />
             </View>
           </If>

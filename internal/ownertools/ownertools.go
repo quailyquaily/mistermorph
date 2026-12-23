@@ -1,10 +1,11 @@
 // Package ownertools gives the Console owner's chat runs the tools that reach past the run's own
 // topic: workspace_list and workspace_use (the workspaces the agent knows, and switching the run to
-// another one), topic_search and topic_read (the owner's other Console topics), and, in Solo's
-// runs, work_thread (starting work in a topic and workspace of its own). The owner may see
-// every Console topic and use every workspace, so only the owner's own chat runs get them: channel
-// runtimes, cron runs and subagents do not. Each tool is built for one run and checks, when it is
-// called, that the call comes from that run, as the owner, and not from a subtask.
+// another one), topic_search and topic_read (the owner's other Console topics), and, in Solo's and
+// ordinary topics' runs (not work threads themselves), work_thread (starting work in a topic and
+// workspace of its own). The owner may see every Console topic and use every workspace, so only the
+// owner's own chat runs get them: channel runtimes, cron runs and subagents do not. Each tool is
+// built for one run and checks, when it is called, that the call comes from that run, as the owner,
+// and not from a subtask.
 package ownertools
 
 import (
@@ -49,6 +50,9 @@ type Topics interface {
 type Deps struct {
 	// RunID is the run the tools are built for; a call from any other run (a subtask) is refused.
 	RunID string
+	// CallerTopicID is the topic of the run the tools are built for; work_thread uses it as the
+	// thread's origin and refuses topic_id equal to it. Empty means Solo in callers that omit it.
+	CallerTopicID string
 	// Topics is the Console's topic and task store.
 	Topics Topics
 	// Workspaces holds the topics' workspace attachments and the recent workspace uses.
@@ -77,9 +81,6 @@ type Deps struct {
 	// CheckThreadModelProfile validates a model_profile name for a new work thread (must exist
 	// in config and support text chat, listing usable profile names on error).
 	CheckThreadModelProfile func(profile string) error
-	// Direct exposes the four tools from the first step (Deferred() == false), as in Solo and its
-	// work threads, instead of hiding them behind tool_search.
-	Direct bool
 }
 
 // threadRoles is the roles a new work thread picks from, nil while the avatars are on a name set.
@@ -93,22 +94,22 @@ func (d *Deps) threadRoles() []agent.WorkerRole {
 	return nil
 }
 
-// New returns the tools for one owner Console chat run. They are deferred in ordinary topics
-// (found with tool_search when it is on) and directly visible when deps.Direct is true (Solo and
-// Solo work threads).
+// New returns the tools for one owner Console chat run. workspace_list and topic_search are
+// always listed directly; workspace_use and topic_read are deferred (found with tool_search when
+// it is on, listed with the others when it is off).
 func New(deps Deps) []tools.Tool {
 	d := &deps
-	base := ownerTool{direct: deps.Direct}
+	direct := ownerTool{direct: true}
 	return []tools.Tool{
-		&workspaceListTool{ownerTool: base, deps: d},
-		&workspaceUseTool{ownerTool: base, deps: d},
-		&topicSearchTool{ownerTool: base, deps: d},
-		&topicReadTool{ownerTool: base, deps: d},
+		&workspaceListTool{ownerTool: direct, deps: d},
+		&workspaceUseTool{deps: d},
+		&topicSearchTool{ownerTool: direct, deps: d},
+		&topicReadTool{deps: d},
 	}
 }
 
 // Catalog is every tool here, built without dependencies, for listing their schemas: the four
-// every owner chat run gets, and work_thread, which Solo's runs get.
+// every owner chat run gets, and work_thread, which Solo and ordinary owner topics get.
 func Catalog() []tools.Tool {
 	return append(New(Deps{}), NewWorkThread(Deps{}, nil))
 }
@@ -120,8 +121,8 @@ func (d *Deps) now() time.Time {
 	return time.Now()
 }
 
-// ownerTool is what every tool here shares: deferred unless direct (Solo and its work threads),
-// kept from subtasks, and checked at each call.
+// ownerTool is what every tool here shares: deferred by default unless direct is set
+// (workspace_list and topic_search), kept from subtasks, and checked at each call.
 type ownerTool struct {
 	direct bool
 }

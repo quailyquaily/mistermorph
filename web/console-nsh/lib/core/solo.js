@@ -22,6 +22,11 @@ export function topicStartedFromSolo(topic) {
   return isSoloTopicID(topic?.started_from ?? topic?.startedFrom);
 }
 
+/** Whether a topic is a work thread started from another topic (Solo or an ordinary topic). */
+export function topicIsWorkThread(topic) {
+  return String(topic?.started_from ?? topic?.startedFrom ?? "").trim() !== "";
+}
+
 /** Whether a thread in this state has ended. */
 export function soloThreadEnded(state) {
   return state === "done" || state === "failed" || state === "canceled";

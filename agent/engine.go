@@ -514,6 +514,13 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 				contextMessageCount++
 			}
 		}
+		for _, note := range opts.AfterHistoryNotes {
+			if strings.TrimSpace(note) == "" {
+				continue
+			}
+			messages = append(messages, llm.Message{Role: "user", Content: note})
+			contextMessageCount++
+		}
 		log.Debug(
 			"run_meta_injected",
 			"meta_bytes", len(metaMsg),

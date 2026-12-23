@@ -10,6 +10,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	awarenessdomain "github.com/quailyquaily/mistermorph/internal/awareness"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/llm"
@@ -168,7 +169,24 @@ func TestWorkspaceUseActivitySummary(t *testing.T) {
 	}
 }
 
-func TestOwnerToolsDirectInSoloAndThreadsDeferredInRegularTopics(t *testing.T) {
+func TestOwnerToolDepsPopulatesCallerTopicID(t *testing.T) {
+	rt, job, _ := newConsoleProgressPersistenceRuntime(t, nil, "work", false)
+	gen, err := rt.captureGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gen.release()
+	job.TopicID = "  _solo  "
+	deps := rt.ownerToolDeps(gen, job, pathroots.NewWorkspaceSwitch(t.TempDir()))
+	if deps.CallerTopicID != "_solo" {
+		t.Fatalf("CallerTopicID = %q, want _solo", deps.CallerTopicID)
+	}
+	if deps.RunID != job.TaskID {
+		t.Fatalf("RunID = %q, want %q", deps.RunID, job.TaskID)
+	}
+}
+
+func TestOwnerToolsDirectAndDeferredVisibilityAcrossOwnerRuns(t *testing.T) {
 	rt, _, _ := newConsoleProgressPersistenceRuntime(t, nil, "work", false)
 	gen, err := rt.captureGeneration()
 	if err != nil {
@@ -189,48 +207,32 @@ func TestOwnerToolsDirectInSoloAndThreadsDeferredInRegularTopics(t *testing.T) {
 	soloThread := daemonruntime.TaskTrigger{Source: "ui", Event: daemonruntime.SoloThreadTriggerEvent, Ref: consoleChatTriggerRef}
 	sw := pathroots.NewWorkspaceSwitch(t.TempDir())
 
-	cases := []struct {
-		name         string
-		job          consoleLocalTaskJob
-		wantDeferred bool
+	jobs := []struct {
+		name string
+		job  consoleLocalTaskJob
 	}{
-		{
-			name:         "regular topic is deferred",
-			job:          consoleLocalTaskJob{TaskID: "t-plain", TopicID: plainTopic.ID, Trigger: chat},
-			wantDeferred: true,
-		},
-		{
-			name:         "solo topic is directly visible",
-			job:          consoleLocalTaskJob{TaskID: "t-solo", TopicID: daemonruntime.ConsoleSoloTopicID, Trigger: chat},
-			wantDeferred: false,
-		},
-		{
-			name:         "solo thread trigger is directly visible",
-			job:          consoleLocalTaskJob{TaskID: "t-thread-start", TopicID: threadTopic.ID, Trigger: soloThread},
-			wantDeferred: false,
-		},
-		{
-			name:         "follow-up chat in solo thread topic is directly visible",
-			job:          consoleLocalTaskJob{TaskID: "t-thread-followup", TopicID: threadTopic.ID, Trigger: chat},
-			wantDeferred: false,
-		},
+		{name: "regular topic", job: consoleLocalTaskJob{TaskID: "t-plain", TopicID: plainTopic.ID, Trigger: chat}},
+		{name: "solo topic", job: consoleLocalTaskJob{TaskID: "t-solo", TopicID: daemonruntime.ConsoleSoloTopicID, Trigger: chat}},
+		{name: "work thread start", job: consoleLocalTaskJob{TaskID: "t-thread-start", TopicID: threadTopic.ID, Trigger: soloThread}},
+		{name: "work thread follow-up", job: consoleLocalTaskJob{TaskID: "t-thread-followup", TopicID: threadTopic.ID, Trigger: chat}},
 	}
 
-	for _, tc := range cases {
+	for _, tc := range jobs {
 		t.Run(tc.name, func(t *testing.T) {
 			built := rt.ownerTools(gen, tc.job, sw)
 			if len(built) != 4 {
 				t.Fatalf("ownerTools count = %d, want 4", len(built))
 			}
 			for _, tool := range built {
-				if got := tools.IsDeferred(tool); got != tc.wantDeferred {
-					t.Fatalf("%s deferred = %v, want %v", tool.Name(), got, tc.wantDeferred)
+				wantDeferred := tool.Name() != ownertools.WorkspaceListName && tool.Name() != ownertools.TopicSearchName
+				if got := tools.IsDeferred(tool); got != wantDeferred {
+					t.Fatalf("%s deferred = %v, want %v", tool.Name(), got, wantDeferred)
 				}
 			}
-			block := ownerToolsPromptBlock(!tc.wantDeferred)
-			if strings.Contains(block.Content, "tool_search") != tc.wantDeferred {
-				t.Fatalf("prompt block tool_search hint = %v, want %v: %q", !tc.wantDeferred, tc.wantDeferred, block.Content)
-			}
 		})
+	}
+	block := ownerToolsPromptBlock()
+	if !strings.Contains(block.Content, "tool_search") {
+		t.Fatalf("prompt block missing tool_search hint: %q", block.Content)
 	}
 }

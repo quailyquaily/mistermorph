@@ -53,6 +53,7 @@ const c = {
   topicTitle: (topic: any) => String(topic?.title ?? ""),
   topicTimeLabel: () => "",
   isCronTopicID: () => false,
+  topicIsWorkThread: (topic: any) => Boolean(String(topic?.started_from ?? "").trim()),
   topicStartedFromSolo: (topic: any) => topic?.started_from === "_solo",
   cronTopicModel: () => "",
   topicIcon: (topic: any) => topicIcon(topic),

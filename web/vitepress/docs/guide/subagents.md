@@ -15,7 +15,7 @@ Mister Morph provides three synchronous subtask mechanisms that keep noisy inter
 | `coder` | External coding CLI (`codex`, `claude`, `agy`, `grok`) | Repository coding, refactoring, and test-fix loops delegated to a local coding CLI | `SubtaskResult` JSON envelope |
 | `bash` (`run_in_subtask: true`) | Single isolated shell process | One noisy or slow shell command that needs no follow-up LLM reasoning | `SubtaskResult` JSON envelope |
 
-> For background tasks that run asynchronously in their own topic while you keep chatting, use **Solo's `work_thread`** tool in Console instead.
+> For background tasks that run asynchronously in their own topic and workspace while you keep chatting, use the **`work_thread`** tool (discoverable via `tool_search` in Solo and ordinary Console owner topics) instead.
 
 ## Concurrency and Nesting
 

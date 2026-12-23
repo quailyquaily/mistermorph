@@ -30,8 +30,8 @@ Tools are grouped into three registration lifetimes:
   - `ask_user`: structured question-card tool injected in Console and interactive chat runtimes (`internal/channelruntime/taskruntime`).
   - `channel_post`: proactive public timeline/thread posting tool for owner or scheduled runs on channels that declare posting capability (such as the built-in `x` channel plugin).
   - [`memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read`](#memory-and-journal-tools): registered for top-level runs that have an audience when `memories.enabled` is on (default `true`). `memory_save` is always visible; the other four are deferred and discovered via `tool_search`. See [Memories](./memories.md#tools).
-  - [`workspace_list`, `workspace_use`, `topic_search`, `topic_read`](#other-topics-and-workspaces-console): registered exclusively for the Console owner's own chat runs (never in TODO runs, Agent Link messages, channel runtimes, or subtasks). Always visible in **Solo** and **Solo work threads**; deferred via `tool_search` in ordinary Console chat topics when `tools.tool_search.enabled` is on.
-  - [`work_thread`](#work_thread-console-solo): registered exclusively for the Console owner's runs in Solo. Always visible there (not deferred).
+  - [`workspace_list`, `workspace_use`, `topic_search`, `topic_read`](#other-topics-and-workspaces-console): registered exclusively for the Console owner's own chat runs (never in TODO runs, Agent Link messages, channel runtimes, or subtasks). `workspace_list` and `topic_search` are always visible across Solo, ordinary owner topics, and work threads; `workspace_use` and `topic_read` are deferred via `tool_search` when `tools.tool_search.enabled` is on.
+  - [`work_thread`](#work_thread-console): deferred in both Solo and ordinary owner topics (found via `tool_search` when `tools.tool_search.enabled` is on; listed directly when tool search is off). Work threads cannot start other threads.
   - `skill_install_preview`, `skill_install`, `plugin_install_preview`, `plugin_install`: Console only. Naming one explicitly with `$` (as **Add skill** / **Add plugin** in Console Settings does) exposes it directly and restricts the run to only the install tools. When `tools.tool_search.enabled` is on (default `true`), all other Console tasks receive them as deferred tools discovered via `tool_search`. `skill_install` and `plugin_install` always require user approval.
 
 ### Registration pipeline
@@ -464,7 +464,7 @@ Returns `{status, id, subject, name, visibility, notes}` where `status` is `crea
 
 ## Other topics and workspaces (Console)
 
-Purpose: allow the owner's Console chat runs to inspect and switch workspaces or search and read other Console topics. Registered exclusively for the Console owner's interactive chat runs; calls from any other runtime, audience, or subtask are refused. See [Console](./console.md#other-topics-and-workspaces).
+Purpose: allow the owner's Console chat runs to inspect and switch workspaces or search and read other Console topics. Registered exclusively for the Console owner's interactive chat runs; calls from any other runtime, audience, or subtask are refused. `workspace_list` and `topic_search` stay directly visible in every owner chat run (Solo, ordinary topics, and work threads); `workspace_use` and `topic_read` are deferred behind `tool_search` when enabled. See [Console](./console.md#other-topics-and-workspaces).
 
 ### `workspace_list`
 
@@ -495,27 +495,30 @@ Behavior and constraints:
 
 ---
 
-## `work_thread` (Console Solo)
+## `work_thread` (Console)
 
-Purpose: from **Solo** (the owner's unified Console conversation), launch or continue background work in a dedicated topic and workspace while Solo stays free to answer subsequent messages. Registered exclusively for the owner's runs in Solo; refused in any other topic, runtime, audience, or subtask. See [Console](./console.md#solo).
+The Console owner can start or continue background work in another topic and workspace. Both Solo and ordinary owner topics without `started_from` register `work_thread` as a deferred tool—found with `tool_search` when `tools.tool_search.enabled` is on, and listed directly when tool search is off—so Solo, ordinary topics, and work threads share the same initial visible tool set. Work threads, TODO, Awareness, Agent Link, channel runtimes, other audiences, subtasks and codemode scripts cannot call it. See [Console](./console.md#solo).
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `task` | `string` | Yes | None | Self-contained instructions for the thread (the thread does not see Solo's conversation history). |
+| `task` | `string` | Yes | None | Clear instructions for what the thread should do and report back. A new model-backed thread on the same model profile inherits the originating conversation's context; threads on a different profile, direct coder threads, and continuations (`topic_id`) do not inherit context and receive a trailing origin note instead, so their `task` should be self-contained. |
 | `workspace` | `string` | Yes | None | Target workspace: an entry from `workspace_list`, a subdirectory inside one, or a path explicitly named by the user in the current message (absolute or `~/`). |
 | `title` | `string` | For new threads | None | Thread topic title (max `80` characters). |
-| `topic_id` | `string` | No | None | Existing work-thread topic ID to continue in its own workspace. Solo, Awareness, TODO, and Agent Link topics are rejected. |
+| `topic_id` | `string` | No | None | Existing thread or ordinary topic ID to continue in its own workspace. The caller's own topic, Solo, Awareness, TODO, and Agent Link topics are rejected. |
 | `role` | `string` | For new threads when `avatars.role_set` is active | None | Role ID for the thread's avatar ([Agents](arch/agents.md#roles)). Offered only while `avatars.role_set` names a role set; schema description lists each role's `id`, `name`, and `use_when`. |
 | `coder` | `string` | No | None | Run a new thread directly as a dedicated coding-CLI session (`codex`, `claude`, `agy`, or `grok`). Mutually exclusive with `model_profile`. |
 | `model_profile` | `string` | No | None | Named model profile (from `list_model_profiles`) to run the entire thread—including its future tasks—on a specific model. Mutually exclusive with `coder`; persisted on new threads and immutable when continuing via `topic_id`. |
 
 ### Execution lifecycle and return payload
 
-- Creates a new topic tagged `started_from: "_solo"` with `workspace` attached (or continues `topic_id`), records a thread card in Solo, enqueues the task on the Console queue, and returns immediately with:
+- For new topics, the runtime sets `started_from` to the calling topic ID (`_solo` for Solo) and attaches `workspace`. Continuing `topic_id` preserves its original `started_from`. In both cases the runtime records a card in the calling topic, queues the task and returns immediately with:
   - `topic_id`, `task_id`, `title`, `workspace`, `state` (`"running"`), `continued`, `note`
   - `works_as` (when a role is assigned—e.g. `"Builder"`, or `"Builder-2"` if another Builder is concurrently active)
   - `model_profile` (when running on a named profile)
-- When the background task finishes, its summary is delivered back to Solo.
+- **Context inheritance vs. origin note:**
+  - When a new model-backed thread (`topic_id` omitted, not direct coder) is started from Solo or an ordinary non-incognito topic and resolves to the same LLM route (`provider`, `model`, `endpoint`, and scene `"console.loop"`) as the calling run, the thread inherits the origin's context once at creation: the origin's checkpoint (if any), rendered origin history, and the calling turn's user message as one more history record. The inherited prefix is persisted separately in the thread's topic state (`work_thread_prefix.json`) rather than as thread messages—so `topic_read`, `topic_search`, and the Console UI show only the thread's own messages—and stays prepended on later runs until thread compaction folds it. Tools already discovered via `tool_search` in the calling run are not inherited. Inherited threads receive `task` with no trailing origin note.
+  - Otherwise—continuations (`topic_id`), direct coder threads, threads whose resolved route differs (named `model_profile` or role profile on another route), incognito origins, or prefix-capture fallback—no context is inherited, and the runtime appends a short trailing origin note naming the origin topic ID and origin task ID (plus a `topic_read` pointer for model-backed threads; direct coder threads receive the origin IDs only). Later plain user messages sent directly in the thread topic receive no origin note.
+- When the background task finishes, its summary is delivered to the calling topic.
 
 ### Roles, model profiles, and `coder` precedence
 
@@ -530,7 +533,7 @@ Purpose: from **Solo** (the owner's unified Console conversation), launch or con
 ### Workspace, approvals, and restrictions
 
 - Fails without starting anything if `workspace` is missing, unknown, or denied (prompting the model to ask the user which workspace to use), or if `topic_id` already has a task running.
-- The thread owns its attached workspace: no workspace-switch approval is requested (even when different from Solo's workspace, or after a subsequent `workspace_use` inside the thread). Guard approvals and coding-CLI permission prompts behave identically to any other Console topic.
+- The thread owns its attached workspace: no workspace-switch approval is requested (even when different from the calling topic's workspace, or after a subsequent `workspace_use` inside the thread). Guard approvals and coding-CLI permission prompts behave identically to any other Console topic.
 - Cannot be called from [`codemode`](#codemode) scripts.
 
 ---
@@ -761,7 +764,7 @@ Subtasks have a fixed, non-configurable maximum depth of **`2`** (main task = de
 
 ## `list_model_profiles`
 
-Purpose: inspect configured text-capable model profiles selectable by [`spawn`](#spawn) or [`work_thread`](#work_thread-console-solo). Takes no parameters, performs no network/LLM calls, and is read-only.
+Purpose: inspect configured text-capable model profiles selectable by [`spawn`](#spawn) or [`work_thread`](#work_thread-console). Takes no parameters, performs no network/LLM calls, and is read-only.
 
 Registered alongside `spawn` or `work_thread` only when at least two usable profiles exist (`default` plus named profiles whose `abilities` are empty or include `text`, excluding Evaluate-only `typesafe` profiles). Prompts instruct the model to call it once before choosing an alternate profile and reuse the output in later turns.
 

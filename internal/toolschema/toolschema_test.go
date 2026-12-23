@@ -6,6 +6,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/memorytools"
+	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/tools"
 	dmtools "github.com/quailyquaily/mistermorph/tools/accountdm"
@@ -42,6 +43,12 @@ func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
 		wantDeferred := tool.Name() != "memory_save"
 		if tools.IsDeferred(tool) != wantDeferred {
 			t.Errorf("memory tool %s deferred = %v, want %v", tool.Name(), tools.IsDeferred(tool), wantDeferred)
+		}
+	}
+	for _, tool := range ownertools.Catalog() {
+		wantDeferred := tool.Name() != ownertools.WorkspaceListName && tool.Name() != ownertools.TopicSearchName
+		if tools.IsDeferred(tool) != wantDeferred {
+			t.Errorf("owner tool %s deferred = %v, want %v", tool.Name(), tools.IsDeferred(tool), wantDeferred)
 		}
 	}
 

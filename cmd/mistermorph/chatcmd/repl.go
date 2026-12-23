@@ -689,7 +689,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 					}
 					currentTurn.trace = chattrace.NewCollector(runID, pathroots.New(sess.workspaceDir, sess.fileStateDir, sess.fileCacheDir), g, nil)
 					if daemonruntime.IsSoloTopicID(task.TopicID) {
-						currentTurn.soloSources = solo.NewSourceCollector(runID).WithSoloThreads(sess.sharedTopics.TopicStartedFromSolo)
+						currentTurn.soloSources = solo.NewSourceCollector(runID).WithSoloThreads(sess.sharedTopics.TopicIsWorkThread)
 					}
 				}
 				checkpointStore, checkpointErr := contextcheckpoint.NewFileStore(sess.contextCheckpointRoot(), sess.conversationKey())

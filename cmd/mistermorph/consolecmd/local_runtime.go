@@ -147,6 +147,7 @@ type consoleLocalRuntime struct {
 	taskUpdater                 daemonruntime.TaskUpdater
 	bus                         *busruntime.Inproc
 	beforeConsoleInboundPublish func()
+	nextTaskIDFunc              func(time.Time) string
 	*consoleExecutionState
 	steerRepliesOnce        sync.Once
 	steerReplies            *runtimecontrol.SteerResponder
@@ -1792,8 +1793,8 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 		reqCoder = normalizedCoder
 	}
 	if reqStartedFrom != "" {
-		if !daemonruntime.IsSoloTopicID(reqStartedFrom) {
-			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("invalid started_from")
+		if err := r.store.ValidateThreadOrigin(reqStartedFrom); err != nil {
+			return daemonruntime.SubmitTaskResponse{}, err
 		}
 		if topicID != "" {
 			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("started_from is only valid when creating a new topic")
@@ -2715,7 +2716,7 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 	// A Solo reply shows what its run used: the workspace, the threads and the sources (solo.go).
 	var soloSources *solo.SourceCollector
 	if consoleSoloRun(job) {
-		soloSources = solo.NewSourceCollector(job.TaskID).WithSoloThreads(r.store.TopicStartedFromSolo)
+		soloSources = solo.NewSourceCollector(job.TaskID).WithSoloThreads(r.store.TopicIsWorkThread)
 	}
 	eventSink := agent.EventSinkFunc(func(ctx context.Context, event agent.Event) {
 		trace.HandleEvent(ctx, event)
@@ -3064,6 +3065,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	}
 	ownerRun := consoleOwnerChatRun(job)
 	soloRun := ownerRun && daemonruntime.IsSoloTopicID(job.TopicID)
+	ordinaryWorkThreadRun := ownerRun && !soloRun && r.consoleWorkThreadEligible(job)
 	var workspaceSwitch *pathroots.WorkspaceSwitch
 	if ownerRun {
 		// A work thread Solo started is such a run too: the workspace Solo chose for it (checked by
@@ -3196,6 +3198,41 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		return nil, nil, err
 	}
 	historyBoundaries := checkpointHistory.HistoryBoundaries
+	if len(checkpointHistory.PrefixMessages) > 0 {
+		historyMsgs = append(append([]llm.Message(nil), checkpointHistory.PrefixMessages...), historyMsgs...)
+		historyBoundaries = append(append([]string(nil), checkpointHistory.PrefixBoundaries...), historyBoundaries...)
+	}
+	var originSnap *workThreadOriginSnapshot
+	if (soloRun || ordinaryWorkThreadRun) && !incognito {
+		originCheckpoint, hasOriginCheckpoint, cpErr := checkpointHistory.Store.Load(ctx)
+		if cpErr != nil {
+			if generation.logger != nil {
+				generation.logger.Warn("console_work_thread_origin_checkpoint_load_failed", "topic_id", job.TopicID, "error", cpErr.Error())
+			}
+		} else {
+			callingItem := newConsoleInboundHistoryItem(promptJob)
+			callingMsgs := chathistory.RenderHistoryMessages([]chathistory.ChatHistoryItem{callingItem})
+			prefixMsgs := append([]llm.Message(nil), historyMsgs...)
+			prefixBounds := append([]string(nil), historyBoundaries...)
+			if len(callingMsgs) > 0 {
+				prefixMsgs = append(prefixMsgs, callingMsgs[0])
+				prefixBounds = append(prefixBounds, chathistory.BoundaryForItem(callingItem))
+			}
+			originSnap = &workThreadOriginSnapshot{
+				TopicID:             strings.TrimSpace(job.TopicID),
+				TaskID:              strings.TrimSpace(job.TaskID),
+				ConversationKey:     conversationKey,
+				Scene:               "console.loop",
+				Route:               selectedRoute,
+				Model:               model,
+				Incognito:           incognito,
+				HasOriginCheckpoint: hasOriginCheckpoint,
+				OriginCheckpoint:    originCheckpoint,
+				PrefixMessages:      prefixMsgs,
+				PrefixBoundaries:    prefixBounds,
+			}
+		}
+	}
 	traceID := strings.TrimSpace(job.Trigger.TraceID)
 	if traceID == "" {
 		traceID = job.TaskID
@@ -3213,6 +3250,30 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	if pokeMeta := job.WakeSignal.MetaValue(); pokeMeta != nil {
 		meta["poke"] = pokeMeta
 	}
+	var afterHistoryNotes []string
+	if ownerRun {
+		if block := workspace.PromptBlock(job.WorkspaceDir); strings.TrimSpace(block.Content) != "" {
+			afterHistoryNotes = append(afterHistoryNotes, strings.TrimSpace(block.Content))
+		}
+		if block, err := consoleArtifactPreviewPromptBlock(job.WorkspaceDir); err == nil && strings.TrimSpace(block.Content) != "" {
+			afterHistoryNotes = append(afterHistoryNotes, strings.TrimSpace(block.Content))
+		} else if err != nil && generation.logger != nil {
+			generation.logger.Warn("console_artifact_preview_prompt_render_failed", "error", err.Error())
+		}
+		if block := consoleFileReferencesPromptBlock(job.FileReferences); strings.TrimSpace(block.Content) != "" {
+			afterHistoryNotes = append(afterHistoryNotes, strings.TrimSpace(block.Content))
+		}
+		if soloRun {
+			if block := r.soloPromptBlock(); strings.TrimSpace(block.Content) != "" {
+				afterHistoryNotes = append(afterHistoryNotes, strings.TrimSpace(block.Content))
+			}
+		}
+		// The role of the topic's avatar: its prompt is the topic's instructions, for every task
+		// in it. It adds no tool.
+		if block := r.topicRolePromptBlock(generation, job.TopicID); strings.TrimSpace(block.Content) != "" {
+			afterHistoryNotes = append(afterHistoryNotes, strings.TrimSpace(block.Content))
+		}
+	}
 	promptAugment := func(spec *agent.PromptSpec, reg *tools.Registry) {
 		toolsutil.SetJobManageToolAddContext(reg, todo.AddResolveContext{
 			Channel:         "console",
@@ -3220,42 +3281,42 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 			SpeakerUsername: consoleParticipantKey,
 			UserInputRaw:    job.Task,
 		})
-		prefixBlocks := make([]agent.PromptBlock, 0, 5)
-		if block := workspace.PromptBlock(job.WorkspaceDir); strings.TrimSpace(block.Content) != "" {
-			prefixBlocks = append(prefixBlocks, block)
-		}
-		if block, err := consoleArtifactPreviewPromptBlock(job.WorkspaceDir); err == nil && strings.TrimSpace(block.Content) != "" {
-			prefixBlocks = append(prefixBlocks, block)
-		} else if err != nil && generation.logger != nil {
-			generation.logger.Warn("console_artifact_preview_prompt_render_failed", "error", err.Error())
-		}
-		if block := consoleFileReferencesPromptBlock(job.FileReferences); strings.TrimSpace(block.Content) != "" {
-			prefixBlocks = append(prefixBlocks, block)
-		}
-		// The task of an action of a plugin's page is told what the action is and where the page's
-		// state is kept.
-		if job.Trigger.Source == plugins.CanvasTriggerSource {
-			if content := plugins.CanvasTaskPrompt(runtimepaths.FromReader(generation.reader).StateDir, job.Trigger.Ref); content != "" {
-				prefixBlocks = append(prefixBlocks, agent.PromptBlock{Content: content})
+		if !ownerRun {
+			prefixBlocks := make([]agent.PromptBlock, 0, 5)
+			if block := workspace.PromptBlock(job.WorkspaceDir); strings.TrimSpace(block.Content) != "" {
+				prefixBlocks = append(prefixBlocks, block)
 			}
-		}
-		if len(prefixBlocks) > 0 {
-			spec.Blocks = append(prefixBlocks, spec.Blocks...)
+			if block, err := consoleArtifactPreviewPromptBlock(job.WorkspaceDir); err == nil && strings.TrimSpace(block.Content) != "" {
+				prefixBlocks = append(prefixBlocks, block)
+			} else if err != nil && generation.logger != nil {
+				generation.logger.Warn("console_artifact_preview_prompt_render_failed", "error", err.Error())
+			}
+			if block := consoleFileReferencesPromptBlock(job.FileReferences); strings.TrimSpace(block.Content) != "" {
+				prefixBlocks = append(prefixBlocks, block)
+			}
+			// The task of an action of a plugin's page is told what the action is and where the page's
+			// state is kept.
+			if job.Trigger.Source == plugins.CanvasTriggerSource {
+				if content := plugins.CanvasTaskPrompt(runtimepaths.FromReader(generation.reader).StateDir, job.Trigger.Ref); content != "" {
+					prefixBlocks = append(prefixBlocks, agent.PromptBlock{Content: content})
+				}
+			}
+			if len(prefixBlocks) > 0 {
+				spec.Blocks = append(prefixBlocks, spec.Blocks...)
+			}
 		}
 		if !job.WakeSignal.IsZero() {
 			promptprofile.AppendWakeSignalBlock(spec, job.WakeSignal.Normalize())
 		}
 		promptprofile.AppendConsoleRuntimeBlocks(spec)
 		if ownerRun {
-			spec.Blocks = append(spec.Blocks, ownerToolsPromptBlock(r.consoleSoloOrThreadOwnerRun(job)))
-		}
-		if soloRun {
-			spec.Blocks = append(spec.Blocks, r.soloPromptBlock())
-		}
-		// The role of the topic's avatar: its prompt is the topic's instructions, for every task
-		// in it. It adds no tool.
-		if block := r.topicRolePromptBlock(generation, job.TopicID); block.Content != "" {
-			spec.Blocks = append(spec.Blocks, block)
+			spec.Blocks = append(spec.Blocks, ownerToolsPromptBlock())
+		} else {
+			// The role of the topic's avatar: its prompt is the topic's instructions, for every task
+			// in it. It adds no tool.
+			if block := r.topicRolePromptBlock(generation, job.TopicID); block.Content != "" {
+				spec.Blocks = append(spec.Blocks, block)
+			}
 		}
 	}
 	reactTool := newConsoleMessageReactTool(r.store, r.streamHub, job)
@@ -3289,8 +3350,11 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 			}
 		}
 	}
-	if soloRun {
-		if err := reg.Replace(ownertools.NewWorkThread(r.ownerToolDeps(generation, job, workspaceSwitch), r.startSoloThread)); err != nil {
+	if soloRun || ordinaryWorkThreadRun {
+		starter := func(callCtx context.Context, req ownertools.ThreadRequest) (ownertools.ThreadStarted, error) {
+			return r.startSoloThreadWithOrigin(callCtx, req, originSnap)
+		}
+		if err := reg.Replace(ownertools.NewWorkThread(r.ownerToolDeps(generation, job, workspaceSwitch), starter)); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -3321,6 +3385,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		OnStream:                onStream,
 		SteerSource:             steerSource,
 		Meta:                    meta,
+		AfterHistoryNotes:       afterHistoryNotes,
 		PromptAugment:           promptAugment,
 		PlanStepUpdate:          planStepUpdate,
 		ImageToolScope:          imageToolScope,

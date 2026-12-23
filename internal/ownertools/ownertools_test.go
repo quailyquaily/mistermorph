@@ -543,22 +543,19 @@ func TestToolsRefuseOutsideTheOwnersRun(t *testing.T) {
 			}
 		}
 	}
-	// Built without a run (the schema catalog), they never run.
+	// Built without a run (the schema catalog), they never run. workspace_list and topic_search are
+	// directly visible; workspace_use, topic_read and work_thread are deferred; all are excluded
+	// from subtasks.
 	for _, tool := range Catalog() {
 		if _, err := tool.Execute(ownerCtx(), map[string]any{}); err == nil {
 			t.Fatalf("catalog %s ran", tool.Name())
 		}
-		// work_thread is how Solo hands off work: always listed in Solo's runs.
-		if tool.Name() != WorkThreadName && !tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) {
-			t.Fatalf("%s is not deferred and kept from subtasks", tool.Name())
+		wantDeferred := tool.Name() != WorkspaceListName && tool.Name() != TopicSearchName
+		if tools.IsDeferred(tool) != wantDeferred || !tools.IsSubtaskExcluded(tool) {
+			t.Fatalf("%s: deferred=%v (want %v), subtaskExcluded=%v (want true)", tool.Name(), tools.IsDeferred(tool), wantDeferred, tools.IsSubtaskExcluded(tool))
 		}
 	}
 	if !tools.IsCodeModeExcluded(f.tools[WorkspaceUseName]) {
 		t.Fatal("workspace_use can be called from a script")
-	}
-	for _, tool := range New(Deps{Direct: true}) {
-		if tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) {
-			t.Fatalf("direct %s: deferred=%v subtaskExcluded=%v, want false/true", tool.Name(), tools.IsDeferred(tool), tools.IsSubtaskExcluded(tool))
-		}
 	}
 }

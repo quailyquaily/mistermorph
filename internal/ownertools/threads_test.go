@@ -57,8 +57,8 @@ func TestWorkThreadStartsInAKnownOrNamedWorkspace(t *testing.T) {
 	named := mustMkdir(t, filepath.Join(f.root, "named"))
 
 	tool, started := f.workThread("please work in " + named + " today")
-	if tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) || !tools.IsCodeModeExcluded(tool) {
-		t.Fatal("work_thread must be listed, kept from subtasks and called directly")
+	if !tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) || !tools.IsCodeModeExcluded(tool) {
+		t.Fatal("work_thread must be deferred, kept from subtasks and called directly")
 	}
 	for _, dir := range []string{known, filepath.Join(known), named} {
 		out, err := callThread(t, tool, ownerCtx(), map[string]any{"title": "  Build   it ", "task": "do it", "workspace": dir})
@@ -148,17 +148,122 @@ func TestWorkThreadIsTheOwnersSoloRunsAlone(t *testing.T) {
 	if _, err := NewWorkThread(f.deps, nil).Execute(ownerCtx(), params); err == nil {
 		t.Fatal("work_thread without a starter ran")
 	}
+	// A work thread topic itself cannot start another work thread, nor can reserved non-Solo/non-default topics.
+	if err := f.ws.RecordUse(f.topicWS, f.deps.now()); err != nil {
+		t.Fatal(err)
+	}
+	threadTopic, err := f.topics.CreateThreadTopic("Already a thread", daemonruntime.ConsoleSoloTopicID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deletedOrigin, err := f.topics.CreateNamedTopic("Deleted origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.topics.DeleteTopic(deletedOrigin.ID); err != nil {
+		t.Fatal(err)
+	}
+	for name, caller := range map[string]string{
+		"work thread": threadTopic.ID,
+		"deleted":     deletedOrigin.ID,
+		"awareness":   daemonruntime.ConsoleAwarenessTopicID,
+		"cron":        daemonruntime.CronTopicID("j1"),
+		"agentlink":   daemonruntime.AgentLinkTopicID("peer"),
+	} {
+		deps := f.deps
+		deps.CallerTopicID = caller
+		if _, err := NewWorkThread(deps, started.start).Execute(ownerCtx(), params); err == nil {
+			t.Fatalf("%s caller: work_thread succeeded, want refusal", name)
+		}
+	}
 	if len(started.reqs) != 0 {
 		t.Fatal("started a thread")
 	}
 }
 
+func TestWorkThreadOrdinaryTopicOriginAndDeferred(t *testing.T) {
+	f := newFixture(t)
+	if err := f.ws.RecordUse(f.topicWS, f.deps.now()); err != nil {
+		t.Fatal(err)
+	}
+	origin := f.topic("Feature design")
+	deps := f.deps
+	deps.CallerTopicID = origin
+	started := &startedThreads{}
+	tool := NewWorkThread(deps, started.start)
+
+	if !tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) || !tools.IsCodeModeExcluded(tool) {
+		t.Fatal("work_thread must be deferred, kept from subtasks, and excluded from codemode")
+	}
+	desc := tool.Description()
+	if strings.Contains(desc, "in Solo") || strings.Contains(desc, "while Solo") {
+		t.Fatalf("ordinary work_thread description still says Solo: %s", desc)
+	}
+	for _, want := range []string{"is an avatar", `"in an avatar"`, "spawn", "card here"} {
+		if !strings.Contains(desc, want) {
+			t.Fatalf("ordinary work_thread description lacks %q: %s", want, desc)
+		}
+	}
+
+	// Continuing the caller's own topic is refused.
+	if _, err := callThread(t, tool, ownerCtx(), map[string]any{"task": "more", "workspace": f.topicWS, "topic_id": origin}); err == nil || !strings.Contains(err.Error(), "current topic") {
+		t.Fatalf("self topic_id error = %v, want current topic refusal", err)
+	}
+
+	// Starting a new thread carries OriginTopicID and returns an origin-neutral note.
+	out, err := callThread(t, tool, ownerCtx(), map[string]any{"title": "Write tests", "task": "add unit tests", "workspace": f.topicWS})
+	if err != nil {
+		t.Fatalf("ordinary start error = %v", err)
+	}
+	if strings.Contains(out, "in Solo") || !strings.Contains(out, "card here") {
+		t.Fatalf("ordinary result note = %s", out)
+	}
+	if len(started.reqs) != 1 || started.reqs[0].OriginTopicID != origin {
+		t.Fatalf("requests = %+v, want OriginTopicID=%s", started.reqs, origin)
+	}
+}
+
 func TestWorkThreadDescriptionSaysItIsAnAvatar(t *testing.T) {
-	description := (&WorkThreadTool{}).Description()
-	for _, want := range []string{"is an avatar", `"in an avatar"`, "spawn"} {
+	tool := &WorkThreadTool{}
+	if !tools.IsDeferred(tool) {
+		t.Fatal("work_thread must be deferred by default")
+	}
+	description := tool.Description()
+	for _, want := range []string{"is an avatar", `"in an avatar"`, "spawn", "inherits this conversation", "where it came from", "task must still clearly state what to do"} {
 		if !strings.Contains(description, want) {
 			t.Fatalf("work_thread description lacks %q: %s", want, description)
 		}
+	}
+	if strings.Contains(description, "does not see this conversation") {
+		t.Fatalf("work_thread description still claims unconditional blindness: %s", description)
+	}
+}
+
+func TestWorkThreadPopulatesOriginTopicIDFromCallerTopicID(t *testing.T) {
+	f := newFixture(t)
+	if err := f.ws.RecordUse(f.topicWS, f.deps.now()); err != nil {
+		t.Fatal(err)
+	}
+	f.deps.CallerTopicID = "  _solo  "
+	tool, started := f.workThread("go")
+	if _, err := callThread(t, tool, ownerCtx(), map[string]any{"title": "New", "task": "do it", "workspace": f.topicWS}); err != nil {
+		t.Fatal(err)
+	}
+	if len(started.reqs) != 1 || started.reqs[0].OriginTopicID != "_solo" || started.reqs[0].OriginTaskID != runID {
+		t.Fatalf("new thread request = %+v", started.reqs)
+	}
+
+	topicID := f.topic("Existing")
+	if _, _, err := f.ws.Set(ConsoleScopePrefix+topicID, workspace.Attachment{WorkspaceDir: f.topicWS}); err != nil {
+		t.Fatal(err)
+	}
+	f.deps.CallerTopicID = "topic_origin_1"
+	tool, started = f.workThread("continue")
+	if _, err := callThread(t, tool, ownerCtx(), map[string]any{"task": "more work", "workspace": f.topicWS, "topic_id": topicID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(started.reqs) != 1 || started.reqs[0].OriginTopicID != "topic_origin_1" || started.reqs[0].OriginTaskID != runID {
+		t.Fatalf("continued thread request = %+v", started.reqs)
 	}
 }
 

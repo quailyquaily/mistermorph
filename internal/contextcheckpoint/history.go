@@ -13,6 +13,8 @@ import (
 
 type PreparedHistory struct {
 	Store                  *FileStore
+	PrefixMessages         []llm.Message
+	PrefixBoundaries       []string
 	History                []chathistory.ChatHistoryItem
 	HistoryBoundaries      []string
 	CurrentMessageBoundary string
@@ -27,22 +29,95 @@ func PrepareHistory(ctx context.Context, root string, conversationKey string, hi
 	if err != nil {
 		return PreparedHistory{}, fmt.Errorf("load context checkpoint: %w", err)
 	}
+	prefix, hasPrefix, err := LoadWorkThreadPrefix(root, conversationKey)
+	if err != nil {
+		return PreparedHistory{}, fmt.Errorf("load work thread prefix: %w", err)
+	}
 	coveredThrough := ""
 	if found {
-		coveredThrough = checkpoint.CoveredThrough
+		coveredThrough = strings.TrimSpace(checkpoint.CoveredThrough)
 	}
-	if found && checkpointOutlived(history, coveredThrough) {
+
+	var prefixMessages []llm.Message
+	var prefixBoundaries []string
+	filterThreadHistoryThrough := coveredThrough
+
+	if hasPrefix {
+		switch {
+		case !found:
+			// No checkpoint yet: prepend the entire inherited prefix ahead of thread history.
+			prefixMessages = append([]llm.Message(nil), prefix.Messages...)
+			prefixBoundaries = append([]string(nil), prefix.Boundaries...)
+			filterThreadHistoryThrough = ""
+		case coveredThrough != "" && !checkpointOutlived(history, coveredThrough):
+			// A thread compaction covered through a native thread history boundary, which is
+			// strictly after the inherited prefix. Drop the prefix file and filter thread history.
+			if clearErr := ClearWorkThreadPrefix(root, conversationKey); clearErr != nil {
+				return PreparedHistory{}, clearErr
+			}
+			filterThreadHistoryThrough = coveredThrough
+		case boundaryIndex(prefix.Boundaries, coveredThrough) >= 0:
+			// A compaction covered part or all of the inherited prefix. Keep only the uncovered
+			// tail of the prefix (empty when covered through the last prefix boundary) and keep
+			// the checkpoint alive without filtering thread history.
+			idx := boundaryIndex(prefix.Boundaries, coveredThrough)
+			if idx+1 < len(prefix.Messages) {
+				prefixMessages = append([]llm.Message(nil), prefix.Messages[idx+1:]...)
+				prefixBoundaries = append([]string(nil), prefix.Boundaries[idx+1:]...)
+			}
+			// Persist the folded prefix state so subsequent runs stop prepending covered messages
+			// while still recognizing coveredThrough as a valid non-outlived checkpoint boundary.
+			folded := prefix
+			folded.Messages = prefixMessages
+			folded.Boundaries = prefixBoundaries
+			folded.SeededCheckpoint = true
+			folded.SeededCoveredThrough = coveredThrough
+			if saveErr := SaveWorkThreadPrefix(root, conversationKey, folded); saveErr != nil {
+				return PreparedHistory{}, fmt.Errorf("update folded work thread prefix: %w", saveErr)
+			}
+			filterThreadHistoryThrough = ""
+		case prefix.SeededCheckpoint && coveredThrough != "" && coveredThrough == strings.TrimSpace(prefix.SeededCoveredThrough):
+			// Seeded origin checkpoint (or folded prefix checkpoint with empty tail): keep it
+			// alive and prepend whatever prefix tail remains ahead of all thread history.
+			prefixMessages = append([]llm.Message(nil), prefix.Messages...)
+			prefixBoundaries = append([]string(nil), prefix.Boundaries...)
+			filterThreadHistoryThrough = ""
+		case coveredThrough == "":
+			// A checkpoint without a boundary cannot be placed; keep it and prepend prefix.
+			prefixMessages = append([]llm.Message(nil), prefix.Messages...)
+			prefixBoundaries = append([]string(nil), prefix.Boundaries...)
+			filterThreadHistoryThrough = ""
+		default:
+			// The checkpoint has outlived both the inherited prefix and the thread's own history
+			// window. Expire it and drop the prefix if a post-seed compaction had already passed it.
+			if err := store.Delete(ctx, checkpoint.Revision); err != nil && !errors.Is(err, agent.ErrContextCheckpointRevisionConflict) {
+				return PreparedHistory{}, fmt.Errorf("expire context checkpoint: %w", err)
+			}
+			if !prefix.SeededCheckpoint || checkpoint.Revision > 1 {
+				if clearErr := ClearWorkThreadPrefix(root, conversationKey); clearErr != nil {
+					return PreparedHistory{}, clearErr
+				}
+			} else {
+				prefixMessages = append([]llm.Message(nil), prefix.Messages...)
+				prefixBoundaries = append([]string(nil), prefix.Boundaries...)
+			}
+			filterThreadHistoryThrough = ""
+		}
+	} else if found && checkpointOutlived(history, coveredThrough) {
 		// The history window has moved past everything the checkpoint summarizes, so those turns
 		// would have dropped out of the prompt without compaction too. Keeping the checkpoint would
 		// carry an old topic (and its unfinished work) into the conversation for good.
 		if err := store.Delete(ctx, checkpoint.Revision); err != nil && !errors.Is(err, agent.ErrContextCheckpointRevisionConflict) {
 			return PreparedHistory{}, fmt.Errorf("expire context checkpoint: %w", err)
 		}
-		coveredThrough = ""
+		filterThreadHistoryThrough = ""
 	}
-	filtered := chathistory.FilterAfterBoundary(history, coveredThrough)
+
+	filtered := chathistory.FilterAfterBoundary(history, filterThreadHistoryThrough)
 	prepared := PreparedHistory{
 		Store:                  store,
+		PrefixMessages:         prefixMessages,
+		PrefixBoundaries:       prefixBoundaries,
 		History:                filtered,
 		CurrentMessageBoundary: chathistory.BoundaryForItem(current),
 	}
@@ -71,8 +146,12 @@ func Reset(ctx context.Context, root string, conversationKey string) error {
 	if strings.TrimSpace(conversationKey) == "" {
 		return nil
 	}
-	// A reset also forgets the tools the conversation found through tool search.
+	// A reset also forgets the tools the conversation found through tool search
+	// and any inherited work-thread prefix.
 	if err := ClearFoundTools(root, conversationKey); err != nil {
+		return err
+	}
+	if err := ClearWorkThreadPrefix(root, conversationKey); err != nil {
 		return err
 	}
 	store, err := NewFileStore(root, conversationKey)

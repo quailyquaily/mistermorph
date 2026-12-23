@@ -48,12 +48,14 @@ Outside the system prompt, the engine arranges the message sequence so static an
 [user]             compaction checkpoint summary (if context was compacted)
 [user / assistant] individual conversation history turns                        [*] cache marker
 [user]             {"mister_morph_meta": {...}} (run_id, clock, host_os, trigger)
-[user]             [[ Saved Memories ]] (when memories.enabled and run has an audience)
-[user]             current user message or task (+ any expanded job references)
+[user]             after-history notes: [[ Saved Memories ]], job refs, and (in Console owner
+                   runs) workspace, artifact preview, file refs, Solo status, and avatar role
+[user]             current user message or task
 ```
 
 Key design properties:
 - **Two cache markers at most**: placed on a request copy at the end of the system prompt and on the last message before `mister_morph_meta`. Everything after `mister_morph_meta` changes every run and is never marked.
+- **Shared prefix for Console work threads**: in Console owner runs, per-topic/per-run blocks (`workspace`, artifact preview, file references, Solo recent threads, and avatar role) sit after `mister_morph_meta` rather than inside `system`, and Solo, ordinary topics, and work threads share the exact same initial visible tool set (`workspace_list` and `topic_search` listed; `workspace_use`, `topic_read`, and `work_thread` deferred). When Solo or a non-incognito ordinary topic starts a new work thread on the same LLM route, the thread inherits the origin's checkpoint, rendered history, and calling turn on a byte-identical cached prefix.
 - **Provider cache support**: Anthropic, Claude on Bedrock (history marker), OpenAI (`openai` / `openai_resp`) on GPT-5.6, GPT-6 Astra/Sol/Luna, and GPT-6.1 Sol, and `openai_codex` session cache keys preserve prompt caching automatically; unsupported markers are stripped cleanly for other providers.
 - **Audience-scoped memories out of the system prompt**: keeping `[[ Saved Memories ]]` (from `<file_state_dir>/memory.db`) right before the current turn means saving a new memory never invalidates the conversation's cached prefix.
 - **Compaction**: at `context_compaction.trigger_ratio` (default `0.80` of the model's context window), older turns are summarized into a checkpoint while preserving `mister_morph_meta` in place.
