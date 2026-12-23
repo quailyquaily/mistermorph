@@ -46,7 +46,7 @@ func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
 		}
 	}
 	for _, tool := range ownertools.Catalog() {
-		wantDeferred := tool.Name() != ownertools.WorkspaceListName && tool.Name() != ownertools.TopicSearchName
+		wantDeferred := tool.Name() != ownertools.WorkspaceListName && tool.Name() != ownertools.TopicSearchName && tool.Name() != ownertools.WorkThreadName
 		if tools.IsDeferred(tool) != wantDeferred {
 			t.Errorf("owner tool %s deferred = %v, want %v", tool.Name(), tools.IsDeferred(tool), wantDeferred)
 		}

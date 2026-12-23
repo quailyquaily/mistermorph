@@ -31,7 +31,7 @@ Tools are grouped into three registration lifetimes:
   - `channel_post`: proactive public timeline/thread posting tool for owner or scheduled runs on channels that declare posting capability (such as the built-in `x` channel plugin).
   - [`memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read`](#memory-and-journal-tools): registered for top-level runs that have an audience when `memories.enabled` is on (default `true`). `memory_save` is always visible; the other four are deferred and discovered via `tool_search`. See [Memories](./memories.md#tools).
   - [`workspace_list`, `workspace_use`, `topic_search`, `topic_read`](#other-topics-and-workspaces-console): registered exclusively for the Console owner's own chat runs (never in TODO runs, Agent Link messages, channel runtimes, or subtasks). `workspace_list` and `topic_search` are always visible across Solo, ordinary owner topics, and work threads; `workspace_use` and `topic_read` are deferred via `tool_search` when `tools.tool_search.enabled` is on.
-  - [`work_thread`](#work_thread-console): deferred in both Solo and ordinary owner topics (found via `tool_search` when `tools.tool_search.enabled` is on; listed directly when tool search is off). Work threads cannot start other threads.
+  - [`work_thread`](#work_thread-console): always visible with one unified schema across Solo, ordinary owner topics, and work threads so every Console owner run shares the same cached tool prefix across turns; calling it inside a work thread itself is refused at execution time.
   - `skill_install_preview`, `skill_install`, `plugin_install_preview`, `plugin_install`: Console only. Naming one explicitly with `$` (as **Add skill** / **Add plugin** in Console Settings does) exposes it directly and restricts the run to only the install tools. When `tools.tool_search.enabled` is on (default `true`), all other Console tasks receive them as deferred tools discovered via `tool_search`. `skill_install` and `plugin_install` always require user approval.
 
 ### Registration pipeline
@@ -497,12 +497,12 @@ Behavior and constraints:
 
 ## `work_thread` (Console)
 
-The Console owner can start or continue background work in another topic and workspace. Both Solo and ordinary owner topics without `started_from` register `work_thread` as a deferred tool—found with `tool_search` when `tools.tool_search.enabled` is on, and listed directly when tool search is off—so Solo, ordinary topics, and work threads share the same initial visible tool set. Work threads, TODO, Awareness, Agent Link, channel runtimes, other audiences, subtasks and codemode scripts cannot call it. See [Console](./console.md#solo).
+The Console owner can start or continue background work in another topic (and optional workspace). `work_thread` is always directly visible (`Deferred() == false`) with one unified schema across Solo, ordinary owner topics, and work threads so all three share an identical cached tool prefix across every turn; calling it inside a work thread itself (`started_from` set) is refused at execution time, and TODO, Awareness, Agent Link, channel runtimes, other audiences, subtasks, and codemode scripts cannot call it. See [Console](./console.md#solo).
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `task` | `string` | Yes | None | Clear instructions for what the thread should do and report back. A new model-backed thread on the same model profile inherits the originating conversation's context; threads on a different profile, direct coder threads, and continuations (`topic_id`) do not inherit context and receive a trailing origin note instead, so their `task` should be self-contained. |
-| `workspace` | `string` | Yes | None | Target workspace: an entry from `workspace_list`, a subdirectory inside one, or a path explicitly named by the user in the current message (absolute or `~/`). |
+| `workspace` | `string` | For new coding-CLI threads (`coder`) | None | Optional target workspace: an entry from `workspace_list`, a subdirectory inside one, or a path explicitly named by the user in the current message (absolute or `~/`). Omit for folderless background work (such as network checks, long commands, web research, or writing) or when continuing an existing thread via `topic_id`. |
 | `title` | `string` | For new threads | None | Thread topic title (max `80` characters). |
 | `topic_id` | `string` | No | None | Existing thread or ordinary topic ID to continue in its own workspace. The caller's own topic, Solo, Awareness, TODO, and Agent Link topics are rejected. |
 | `role` | `string` | For new threads when `avatars.role_set` is active | None | Role ID for the thread's avatar ([Agents](arch/agents.md#roles)). Offered only while `avatars.role_set` names a role set; schema description lists each role's `id`, `name`, and `use_when`. |
@@ -511,7 +511,7 @@ The Console owner can start or continue background work in another topic and wor
 
 ### Execution lifecycle and return payload
 
-- For new topics, the runtime sets `started_from` to the calling topic ID (`_solo` for Solo) and attaches `workspace`. Continuing `topic_id` preserves its original `started_from`. In both cases the runtime records a card in the calling topic, queues the task and returns immediately with:
+- For new topics, the runtime sets `started_from` to the calling topic ID (`_solo` for Solo) and attaches `workspace` when provided (model-backed threads may omit `workspace` for folderless background work; new coding-CLI threads require it). Continuing `topic_id` preserves its original `started_from` and attached workspace. In both cases the runtime records a card in the calling topic, queues the task and returns immediately with:
   - `topic_id`, `task_id`, `title`, `workspace`, `state` (`"running"`), `continued`, `note`
   - `works_as` (when a role is assigned—e.g. `"Builder"`, or `"Builder-2"` if another Builder is concurrently active)
   - `model_profile` (when running on a named profile)

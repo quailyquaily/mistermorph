@@ -1022,12 +1022,22 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}, nil
 }
 
+type workThreadCapability interface {
+	CanStartWorkThread() bool
+}
+
 func hasWorkThreadTool(reg *tools.Registry) bool {
 	if reg == nil {
 		return false
 	}
-	_, ok := reg.Get("work_thread")
-	return ok
+	tool, ok := reg.Get("work_thread")
+	if !ok {
+		return false
+	}
+	if cap, ok := tool.(workThreadCapability); ok {
+		return cap.CanStartWorkThread()
+	}
+	return true
 }
 
 // searchableStaticToolTriggers adds, for a run with tool search on, the trigger that registers an

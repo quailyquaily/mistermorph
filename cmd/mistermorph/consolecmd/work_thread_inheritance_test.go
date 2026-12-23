@@ -536,9 +536,12 @@ func TestConsoleOwnerSystemPromptStabilityAndMovedBlocks(t *testing.T) {
 	if !bytes.Equal(canonicalJSON(t, reqSoloBefore.Tools), canonicalJSON(t, reqThread1.Tools)) {
 		t.Fatalf("Solo vs work thread initial tools differ:\nsolo=%s\nthread=%s", string(reqSoloBefore.Tools), string(reqThread1.Tools))
 	}
-	// Note: SoloAfter may have found work_thread in found_tools.json during dispatch; its system prompt
-	// still stayed identical, while reqSoloAfter.Tools legitimately includes found tool work_thread.
-	_ = reqSoloAfter
+	// Because work_thread is directly listed with one unified schema across Solo, ordinary topics,
+	// and work threads, Solo's subsequent turns after dispatching a thread ALSO keep the exact same
+	// tools JSON as the work thread!
+	if !bytes.Equal(canonicalJSON(t, reqSoloAfter.Tools), canonicalJSON(t, reqThread1.Tools)) {
+		t.Fatalf("Solo after dispatch vs work thread tools differ:\nsoloAfter=%s\nthread=%s", string(reqSoloAfter.Tools), string(reqThread1.Tools))
+	}
 
 	// Verify moved blocks are ABSENT from system prompt.
 	for _, forbidden := range []string{"## Solo", "## Workspace", "## Console Artifact Preview", "## Task File References", "## Your role:", "LEAD-PROMPT", wsA, wsB} {
@@ -691,10 +694,11 @@ func TestWorkThreadCompactionFoldsInheritedPrefixEndToEnd(t *testing.T) {
 	}
 }
 
-// Checking (7): work_thread deferred when tool_search on, listed when off; work thread has no
-// work_thread callable or findable; tools discovered via tool_search in calling run do NOT enter thread.
-func TestWorkThreadDeferredVisibilityRefusalAndNoFoundToolsInheritance(t *testing.T) {
-	t.Run("tool_search on defers work_thread, thread cannot find it, discovered tools not inherited", func(t *testing.T) {
+// Checking (7): work_thread is directly listed with one byte-identical schema across Solo, ordinary
+// topics, and work threads (refused at execution time inside a work thread), while tools discovered
+// via tool_search in the calling run (such as topic_read) do NOT leak into the new thread.
+func TestWorkThreadDirectVisibilityRefusalAndNoFoundToolsInheritance(t *testing.T) {
+	t.Run("work_thread directly listed everywhere for cache identity, discovered tools not inherited", func(t *testing.T) {
 		h := newSoloHarness(t)
 		project := t.TempDir()
 
@@ -708,36 +712,37 @@ func TestWorkThreadDeferredVisibilityRefusalAndNoFoundToolsInheritance(t *testin
 		recall := h.chat(daemonruntime.ConsoleSoloTopicID, "solo-recall "+other.ID+" check ref")
 		h.client.wait(recall.ID, daemonruntime.TaskDone)
 
-		// Now dispatch a work thread from Solo whose task tries to tool_search for work_thread.
-		h.provider.setThreadTask("thread-search-work-thread try finding work_thread")
+		// Now dispatch a work thread from Solo.
+		h.provider.setThreadTask("thread-work check direct visibility")
 		card := h.dispatch(t, project)
 		h.client.wait(card.TaskID, daemonruntime.TaskDone)
 		h.rt.soloSyncs.Wait()
 
-		// Solo's first turn (recall) did NOT list work_thread initially.
+		// Solo's first turn (recall) ALREADY listed work_thread directly on turn 1.
 		recallTools := h.provider.toolsFor(recall.ID)
-		if len(recallTools) == 0 || slices.Contains(recallTools[0], ownertools.WorkThreadName) {
-			t.Fatalf("Solo listed work_thread on first turn with tool_search on: %v", recallTools)
+		if len(recallTools) == 0 || !slices.Contains(recallTools[0], ownertools.WorkThreadName) {
+			t.Fatalf("Solo missed direct work_thread on first turn: %v", recallTools)
 		}
 		// Solo's dispatch turn HAD topic_read from Solo's found_tools.json...
 		dispatchTools := h.provider.toolsFor(card.OriginTaskID)
 		if len(dispatchTools) == 0 || !slices.Contains(dispatchTools[0], ownertools.TopicReadName) {
 			t.Fatalf("Solo dispatch turn did not retain topic_read in found_tools: %v", dispatchTools)
 		}
-		// ...but the new work thread must NOT inherit Solo's discovered topic_read or work_thread!
+		// ...while the new work thread does NOT inherit Solo's discovered topic_read, and keeps the
+		// shared direct work_thread schema.
 		threadTools := h.provider.toolsFor(card.TaskID)
-		if len(threadTools) < 2 {
-			t.Fatalf("thread tools batches = %v, want at least 2 (before and after tool_search)", threadTools)
+		if len(threadTools) == 0 {
+			t.Fatalf("thread recorded no tool batches")
 		}
 		if slices.Contains(threadTools[0], ownertools.TopicReadName) {
 			t.Fatalf("work thread inherited Solo's discovered tool topic_read: %v", threadTools[0])
 		}
-		if slices.Contains(threadTools[0], ownertools.WorkThreadName) || slices.Contains(threadTools[1], ownertools.WorkThreadName) {
-			t.Fatalf("work thread offered or found work_thread via tool_search: %v", threadTools)
+		if !slices.Contains(threadTools[0], ownertools.WorkThreadName) {
+			t.Fatalf("work thread missed shared work_thread schema: %v", threadTools[0])
 		}
 	})
 
-	t.Run("tool_search off lists work_thread in Solo and ordinary topic, absent in work thread", func(t *testing.T) {
+	t.Run("tool_search off lists work_thread identically across Solo and work thread", func(t *testing.T) {
 		h := newSoloHarnessWith(t, func(reader *viper.Viper) {
 			reader.Set("tools.tool_search.enabled", false)
 		})
@@ -753,8 +758,8 @@ func TestWorkThreadDeferredVisibilityRefusalAndNoFoundToolsInheritance(t *testin
 			t.Fatalf("Solo tools with tool_search off = %v, want work_thread listed", soloTools)
 		}
 		threadTools := h.provider.toolsFor(card.TaskID)
-		if len(threadTools) == 0 || slices.Contains(threadTools[0], ownertools.WorkThreadName) {
-			t.Fatalf("work thread listed work_thread with tool_search off: %v", threadTools)
+		if len(threadTools) == 0 || !slices.Contains(threadTools[0], ownertools.WorkThreadName) {
+			t.Fatalf("work thread tools with tool_search off = %v, want shared work_thread schema", threadTools)
 		}
 	})
 }

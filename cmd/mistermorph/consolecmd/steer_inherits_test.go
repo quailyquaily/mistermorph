@@ -138,8 +138,8 @@ func testConsoleSteerRunStartsWorkThread(t *testing.T, h soloHarness, originID s
 	if len(mainBodies) != 1 {
 		t.Fatalf("task model requests = %d, want 1", len(mainBodies))
 	}
-	if len(steerBodies) != 3 {
-		t.Fatalf("steer model requests = %d, want 3 (tool_search, work_thread, reply)", len(steerBodies))
+	if len(steerBodies) != 2 {
+		t.Fatalf("steer model requests = %d, want 2 (direct work_thread, reply)", len(steerBodies))
 	}
 	assertSteerSharesPrefix(t, mainBodies[0], steerBodies[0], steered)
 
@@ -206,5 +206,39 @@ func TestConsoleSteerRunRefusesBashAndLeavesTheMessageToTheTask(t *testing.T) {
 	}
 	if strings.Contains(mainBodies[1], "MAIN_TASK") {
 		t.Fatal("the task's steer note carries the disposition header")
+	}
+}
+
+func TestConsoleSteerInsideWorkThreadRefusesWorkThread(t *testing.T) {
+	h := newSoloHarness(t)
+	project := t.TempDir()
+	thread, err := h.rt.store.CreateThreadTopic("Worker", daemonruntime.ConsoleSoloTopicID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := h.chat(thread.ID, "ordinary-context we chose postgres")
+	h.client.wait(earlier.ID, daemonruntime.TaskDone)
+
+	main := h.chat(thread.ID, "main-hold write the migration plan")
+	waitForHold(t, h)
+	steered := "steer-thread " + project + " also draft a design doc"
+	steer := h.chat(thread.ID, steered)
+	h.client.wait(steer.ID, daemonruntime.TaskDone)
+
+	close(h.provider.holdRelease)
+	mainTask := h.client.wait(main.ID, daemonruntime.TaskDone)
+	if output := chathistory.TaskResultOutput(mainTask.Result); output != "Plan written, with the steered message applied." {
+		t.Fatalf("task output = %q, want blocked work_thread in steer to force APPLY", output)
+	}
+	if records := h.rt.soloThreadRecords(0); len(records) != 0 {
+		t.Fatalf("work thread steer unexpectedly spawned threads: %+v", records)
+	}
+	mainBodies, steerBodies := steerWireBodies(h, main.ID)
+	if len(mainBodies) != 2 || len(steerBodies) != 2 {
+		t.Fatalf("model requests: task=%d steer=%d, want 2 and 2", len(mainBodies), len(steerBodies))
+	}
+	assertSteerSharesPrefix(t, mainBodies[0], steerBodies[0], steered)
+	if !strings.Contains(steerBodies[1], "work_thread cannot run inside a steer reply (a work thread cannot start another work thread)") {
+		t.Fatalf("steer refusal missing work-thread reason:\n%s", steerBodies[1])
 	}
 }

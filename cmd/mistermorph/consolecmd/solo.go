@@ -358,7 +358,15 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		}
 		return ownertools.ThreadStarted{}, err
 	}
-	display := ownertools.DisplayPath(job.WorkspaceDir, workspace.HostHomeDir())
+	cardWorkspaceDir := ""
+	if strings.TrimSpace(req.WorkspaceDir) != "" || isDirectCoder {
+		cardWorkspaceDir = job.WorkspaceDir
+	} else if wsStore := r.currentWorkspaceStore(); wsStore != nil {
+		if attached, lookErr := workspace.LookupWorkspaceDir(wsStore, buildConsoleConversationKey(topicID)); lookErr == nil && strings.TrimSpace(attached) != "" {
+			cardWorkspaceDir = attached
+		}
+	}
+	display := ownertools.DisplayPath(cardWorkspaceDir, workspace.HostHomeDir())
 	started := ownertools.ThreadStarted{
 		TopicID:      topicID,
 		TaskID:       job.TaskID,
@@ -376,7 +384,7 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		TaskID:        job.TaskID,
 		Title:         title,
 		Workspace:     display,
-		WorkspaceDir:  job.WorkspaceDir,
+		WorkspaceDir:  cardWorkspaceDir,
 		OriginTaskID:  strings.TrimSpace(req.OriginTaskID),
 		OriginTopicID: originTopicID,
 		ModelProfile:  job.LLMProfile,
@@ -438,7 +446,10 @@ func soloCardText(rec daemonruntime.SoloThread) string {
 	if rec.Continued {
 		verb = "Gave more work to thread"
 	}
-	meta := fmt.Sprintf("topic %s, workspace %s", rec.TopicID, rec.Workspace)
+	meta := fmt.Sprintf("topic %s", rec.TopicID)
+	if ws := strings.TrimSpace(rec.Workspace); ws != "" {
+		meta += ", workspace " + ws
+	}
 	if profile := strings.TrimSpace(rec.ModelProfile); profile != "" {
 		meta += ", model_profile " + profile
 	}
@@ -715,7 +726,11 @@ func (r *consoleLocalRuntime) postSoloSummaryLocked(rec daemonruntime.SoloThread
 		head = fmt.Sprintf("Work thread %q failed", rec.Title)
 	}
 	// The reply goes into Solo's history, which a later Solo run reads as its own: quoted as data.
-	text := fmt.Sprintf("%s (topic %s, workspace %s).", head, rec.TopicID, rec.Workspace)
+	meta := fmt.Sprintf("topic %s", rec.TopicID)
+	if ws := strings.TrimSpace(rec.Workspace); ws != "" {
+		meta += ", workspace " + ws
+	}
+	text := fmt.Sprintf("%s (%s).", head, meta)
 	if quoted := solo.QuoteReply(rec.Summary); quoted != "" {
 		text += "\n\n" + quoted
 	}

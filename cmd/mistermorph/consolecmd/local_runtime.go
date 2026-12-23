@@ -3360,10 +3360,11 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 				return nil, nil, err
 			}
 		}
-	}
-	if soloRun || ordinaryWorkThreadRun {
-		starter := func(callCtx context.Context, req ownertools.ThreadRequest) (ownertools.ThreadStarted, error) {
-			return r.startSoloThreadWithOrigin(callCtx, req, originSnap)
+		var starter ownertools.ThreadStarter
+		if soloRun || ordinaryWorkThreadRun {
+			starter = func(callCtx context.Context, req ownertools.ThreadRequest) (ownertools.ThreadStarted, error) {
+				return r.startSoloThreadWithOrigin(callCtx, req, originSnap)
+			}
 		}
 		if err := reg.Replace(ownertools.NewWorkThread(r.ownerToolDeps(generation, job, workspaceSwitch), starter)); err != nil {
 			return nil, nil, err

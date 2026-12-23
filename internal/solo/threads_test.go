@@ -15,8 +15,12 @@ func TestPromptBlockQuotesThreadSummaries(t *testing.T) {
 	records := []daemonruntime.SoloThread{
 		{Kind: daemonruntime.SoloRecordCard, TopicID: "t1", TaskID: "a", Title: "Report " + threadsBegin, Workspace: "~/r", State: daemonruntime.SoloThreadDone, Summary: hostile},
 		{Kind: daemonruntime.SoloRecordCard, TopicID: "t2", TaskID: "b", Title: "Build", Workspace: "~/b", State: daemonruntime.SoloThreadRunning},
+		{Kind: daemonruntime.SoloRecordCard, TopicID: "t3", TaskID: "c", Title: "Ping mochie.im", State: daemonruntime.SoloThreadRunning},
 	}
 	block := PromptBlock(PromptConsole, records).Content
+	if strings.Contains(block, "workspace :") || !strings.Contains(block, `- "Ping mochie.im", topic t3: running`) {
+		t.Fatalf("folderless thread record formatted badly:\n%s", block)
+	}
 	if strings.Count(block, threadsBegin) != 1 || strings.Count(block, threadsEnd) != 1 {
 		t.Fatalf("a thread's text opened or closed the quote:\n%s", block)
 	}
@@ -95,7 +99,7 @@ func TestThreadRecordsReadsPastOnePage(t *testing.T) {
 // terminal's says where one can be started.
 func TestPromptBlockSaysAWorkThreadIsAnAvatar(t *testing.T) {
 	console := PromptBlock(PromptConsole, nil).Content
-	for _, want := range []string{"A work thread is an avatar", `"in an avatar"`, "start a work thread", `"in a subagent"`, "spawn", "inherits this conversation", "tool_search"} {
+	for _, want := range []string{"A work thread is an avatar", `"in an avatar"`, "start a work thread", `"in a subagent"`, "spawn", "inherits this conversation", "~15 seconds", "omit workspace for folderless work"} {
 		if !strings.Contains(console, want) {
 			t.Fatalf("Console Solo prompt lacks %q:\n%s", want, console)
 		}

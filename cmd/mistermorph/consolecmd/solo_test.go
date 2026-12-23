@@ -270,7 +270,7 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			output = `{"type":"final","output":"Report ready: 42 pages","is_lightweight":false}`
-		case toolResults == 2 && strings.Contains(userText, "ordinary-dispatch"):
+		case toolDone && workThreadCalled && strings.Contains(userText, "ordinary-dispatch"):
 			output = `{"type":"final","output":"I started a thread from this topic.","is_lightweight":false}`
 		case toolDone && strings.Contains(userText, "solo-dispatch"):
 			output = `{"type":"final","output":"I started a thread for the report.","is_lightweight":false}`
@@ -704,17 +704,21 @@ func TestOrdinaryTopicStartsWorkThreadViaToolSearch(t *testing.T) {
 		t.Fatal("the thread's task did not reach the model")
 	}
 
-	// First request in the ordinary topic: work_thread is deferred (not listed initially),
-	// tool_search and list_model_profiles are offered, and ownerToolsPromptBlock mentions work_thread.
+	// First request in the ordinary topic: work_thread and list_model_profiles are listed directly,
+	// and ownerToolsPromptBlock mentions work_thread.
 	originReqs, _ := h.provider.requestsFor(dispatch.ID)
 	originTools := h.provider.toolsFor(dispatch.ID)
 	if len(originTools) < 2 || len(originReqs) < 2 {
 		t.Fatalf("ordinary topic requests = %d, tools = %v", len(originReqs), originTools)
 	}
+	hasWorkThread := false
 	for _, name := range originTools[0] {
 		if name == ownertools.WorkThreadName {
-			t.Fatalf("work_thread was listed on the first request of an ordinary topic: %v", originTools[0])
+			hasWorkThread = true
 		}
+	}
+	if !hasWorkThread {
+		t.Fatalf("work_thread was not listed on the first request of an ordinary topic: %v", originTools[0])
 	}
 	hasListProfiles := false
 	for _, name := range originTools[0] {
@@ -760,17 +764,21 @@ func TestOrdinaryTopicStartsWorkThreadViaToolSearch(t *testing.T) {
 		t.Fatalf("thread workspace = %+v, want %s", ws, project)
 	}
 
-	// The thread's own run shares the uniform owner-tools system prompt (for cache identity)
-	// while NOT registering or offering work_thread in its tool set.
+	// The thread's own run shares the uniform owner-tools system prompt AND the exact same work_thread
+	// tool schema (for prompt-cache identity across every turn), while refusing work_thread if called.
 	threadReqs, _ := h.provider.requestsFor(rec.TaskID)
 	threadTools := h.provider.toolsFor(rec.TaskID)
 	if len(threadReqs) == 0 || len(threadTools) == 0 {
 		t.Fatalf("thread requests = %d, tools = %v", len(threadReqs), threadTools)
 	}
+	threadHasWT := false
 	for _, name := range threadTools[0] {
 		if name == ownertools.WorkThreadName {
-			t.Fatalf("work thread was offered work_thread: %v", threadTools[0])
+			threadHasWT = true
 		}
+	}
+	if !threadHasWT {
+		t.Fatalf("work thread missed shared work_thread schema: %v", threadTools[0])
 	}
 
 	// When the thread ends, its card updates and its summary lands in the ordinary origin topic (once).
@@ -1510,4 +1518,56 @@ func TestWorkThreadOriginNoteInModelRequests(t *testing.T) {
 			t.Fatal("startSoloThread with deleted origin unexpectedly succeeded")
 		}
 	})
+}
+
+func TestSoloStartsFolderlessWorkThread(t *testing.T) {
+	defaultWS := t.TempDir()
+	h := newSoloHarnessWith(t, func(reader *viper.Viper) {
+		// Even when a global workspace_dir exists, a folderless work_thread keeps an empty card
+		// workspace rather than claiming an unattached project folder.
+		reader.Set("workspace_dir", defaultWS)
+	})
+	if strings.Contains(ownerToolsPromptBlock().Content, "~15 seconds") {
+		t.Fatalf("shared ownerToolsPromptBlock must not carry Solo-only wall-clock prompt:\n%s", ownerToolsPromptBlock().Content)
+	}
+	if !strings.Contains(h.rt.soloPromptBlock().Content, "~15 seconds") {
+		t.Fatalf("Solo prompt block lacks wall-clock guidance:\n%s", h.rt.soloPromptBlock().Content)
+	}
+
+	started, err := h.rt.startSoloThread(context.Background(), ownertools.ThreadRequest{
+		Title:         "Ping mochie.im",
+		Task:          "ping mochie.im for 120s",
+		OriginTopicID: daemonruntime.ConsoleSoloTopicID,
+		OriginTaskID:  "solo_task_1",
+	})
+	if err != nil {
+		t.Fatalf("startSoloThread folderless error = %v", err)
+	}
+	if started.Workspace != "" {
+		t.Fatalf("started.Workspace = %q, want empty for folderless thread", started.Workspace)
+	}
+	h.client.wait(started.TaskID, daemonruntime.TaskDone)
+	h.rt.soloSyncs.Wait()
+
+	cardTask, ok := h.rt.store.Get(daemonruntime.SoloThreadCardID(started.TaskID))
+	if !ok || cardTask == nil {
+		t.Fatal("missing solo thread card")
+	}
+	cardOutput := chathistory.TaskResultOutput(cardTask.Result)
+	if strings.Contains(cardOutput, "workspace") {
+		t.Fatalf("folderless card text should omit workspace, got: %q", cardOutput)
+	}
+	rec, ok := solo.ThreadOf(*cardTask)
+	if !ok || rec.Workspace != "" || rec.WorkspaceDir != "" {
+		t.Fatalf("folderless card record = %+v, want empty Workspace/WorkspaceDir", rec)
+	}
+
+	summaryTask, ok := h.rt.store.Get(daemonruntime.SoloThreadSummaryID(started.TaskID))
+	if !ok || summaryTask == nil {
+		t.Fatal("missing solo thread summary")
+	}
+	summaryOutput := chathistory.TaskResultOutput(summaryTask.Result)
+	if strings.Contains(summaryOutput, "workspace") {
+		t.Fatalf("folderless summary text should omit workspace, got: %q", summaryOutput)
+	}
 }

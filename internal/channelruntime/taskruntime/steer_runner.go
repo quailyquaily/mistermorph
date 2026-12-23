@@ -107,6 +107,9 @@ type steerRunStateKey struct{}
 func steerToolHooks(workThread bool) agent.ToolHooks {
 	check := func(ctx context.Context, tc agent.ToolCall) string {
 		why, refused := steerToolRefusal(tc)
+		if !refused && !workThread && strings.EqualFold(strings.TrimSpace(tc.Name), ownertools.WorkThreadName) {
+			why, refused = "a work thread cannot start another work thread", true
+		}
 		if !refused {
 			return ""
 		}
@@ -297,9 +300,12 @@ func steerToolUses(runCtx *agent.Context) []runtimecontrol.SteerToolUse {
 }
 
 // steerStepRefused tells a call that was not let through (the steer hook, a plugin hook, the
-// guard, an approval nobody can give) from one that ran and failed.
+// guard, an approval nobody can give, or work_thread inside a work thread) from one that ran and failed.
 func steerStepRefused(step agent.Step) bool {
 	if _, refused := steerToolRefusal(agent.ToolCall{Name: step.Action, Params: step.ActionInput}); refused {
+		return true
+	}
+	if strings.Contains(step.Observation, "cannot run inside a steer reply") {
 		return true
 	}
 	if step.Error == nil {
@@ -339,6 +345,9 @@ func steerRunToolsOf(reg *tools.Registry, toolSearch bool, modelProfiles bool, m
 			has.MemorySave = true
 		}
 		if name == ownertools.WorkThreadName {
+			if !hasWorkThreadTool(reg) {
+				continue
+			}
 			has.WorkThread = true
 		}
 		has.Allowed = append(has.Allowed, name)

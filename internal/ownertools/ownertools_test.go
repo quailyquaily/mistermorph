@@ -543,14 +543,14 @@ func TestToolsRefuseOutsideTheOwnersRun(t *testing.T) {
 			}
 		}
 	}
-	// Built without a run (the schema catalog), they never run. workspace_list and topic_search are
-	// directly visible; workspace_use, topic_read and work_thread are deferred; all are excluded
+	// Built without a run (the schema catalog), they never run. workspace_list, topic_search, and
+	// work_thread are directly visible; workspace_use and topic_read are deferred; all are excluded
 	// from subtasks.
 	for _, tool := range Catalog() {
 		if _, err := tool.Execute(ownerCtx(), map[string]any{}); err == nil {
 			t.Fatalf("catalog %s ran", tool.Name())
 		}
-		wantDeferred := tool.Name() != WorkspaceListName && tool.Name() != TopicSearchName
+		wantDeferred := tool.Name() != WorkspaceListName && tool.Name() != TopicSearchName && tool.Name() != WorkThreadName
 		if tools.IsDeferred(tool) != wantDeferred || !tools.IsSubtaskExcluded(tool) {
 			t.Fatalf("%s: deferred=%v (want %v), subtaskExcluded=%v (want true)", tool.Name(), tools.IsDeferred(tool), wantDeferred, tools.IsSubtaskExcluded(tool))
 		}

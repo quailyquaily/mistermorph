@@ -105,8 +105,8 @@ func ownerToolsPromptBlock() agent.PromptBlock {
 	content := "## Other Topics and Workspaces\n\n" +
 		"This is the owner's own Console chat. When the user refers to another conversation or to earlier work you cannot see here, find it with topic_search and read it with topic_read. " +
 		"When the task needs another project folder, see the known ones with workspace_list and switch this task to one with workspace_use: your file and shell tools then work there for the rest of the task, and the topic's attached workspace does not change. " +
-		"When work has a goal of its own that needs a project folder or will take more than a short while (or the user asks for work \"in an avatar\"), start a work thread with work_thread (available in Solo and ordinary topics, not inside a work thread): it runs in the background in its own topic and workspace while this topic stays free, and its card and summary arrive here. " +
-		"workspace_list and topic_search are listed directly; find workspace_use, topic_read, and work_thread with tool_search when they are not listed."
+		"When work has a goal of its own that needs a project folder or will take more than a short while (or the user asks for work \"in an avatar\"), start a work thread with work_thread (available in Solo and ordinary topics, not inside a work thread): it runs in the background in its own topic (with workspace when the work belongs to a project folder, or omitting workspace when it does not) while this topic stays free, and its card and summary arrive here. " +
+		"workspace_list, topic_search, and work_thread are listed directly; find workspace_use and topic_read with tool_search when they are not listed."
 	return agent.PromptBlock{Content: content}
 }
 
