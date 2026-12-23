@@ -1194,3 +1194,244 @@ func TestSoloSummaryQuotesTheThreadsReply(t *testing.T) {
 		t.Fatalf("summary record = %+v", rec)
 	}
 }
+
+func TestWorkThreadTaskWithOriginNote(t *testing.T) {
+	t.Run("new thread note with topic and task id", func(t *testing.T) {
+		got := workThreadTaskWithOriginNote("Build the report.", "_solo", "task_origin_1", true, true)
+		if !strings.HasPrefix(got, "Build the report.\n\n") {
+			t.Fatalf("note is not delimited as a trailing paragraph: %q", got)
+		}
+		for _, want := range []string{"_solo", "task_origin_1", "topic_read", "tool_search", "when it is not listed"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("note lacks %q: %q", want, got)
+			}
+		}
+		if strings.Contains(got, "Solo") {
+			t.Fatalf("note must not hardcode the word Solo: %q", got)
+		}
+	})
+
+	t.Run("direct coder variant omits topic_read and tool_search", func(t *testing.T) {
+		got := workThreadTaskWithOriginNote("Refactor pkg", "topic_abc", "task_2", true, false)
+		if !strings.HasPrefix(got, "Refactor pkg\n\n") {
+			t.Fatalf("note is not delimited as a trailing paragraph: %q", got)
+		}
+		for _, want := range []string{"topic_abc", "task_2"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("coder note lacks %q: %q", want, got)
+			}
+		}
+		for _, forbid := range []string{"topic_read", "tool_search"} {
+			if strings.Contains(got, forbid) {
+				t.Fatalf("coder note must not promise %q: %q", forbid, got)
+			}
+		}
+	})
+
+	t.Run("gone origin leaves task unchanged", func(t *testing.T) {
+		got := workThreadTaskWithOriginNote("Build the report.", "_solo", "task_origin_1", false, true)
+		if got != "Build the report." {
+			t.Fatalf("got = %q, want task unchanged", got)
+		}
+	})
+
+	t.Run("empty origin task id names topic only", func(t *testing.T) {
+		got := workThreadTaskWithOriginNote("Build the report.", "topic_abc", "", true, true)
+		if !strings.Contains(got, "topic topic_abc.") || !strings.Contains(got, "topic_read") {
+			t.Fatalf("got = %q", got)
+		}
+		if strings.Contains(got, ", task") {
+			t.Fatalf("note mentions empty task id: %q", got)
+		}
+		gotCoder := workThreadTaskWithOriginNote("Build the report.", "topic_abc", "", true, false)
+		if gotCoder != "Build the report.\n\nOrigin: topic topic_abc." {
+			t.Fatalf("coder empty task id got = %q", gotCoder)
+		}
+	})
+
+	t.Run("empty origin topic leaves task unchanged", func(t *testing.T) {
+		got := workThreadTaskWithOriginNote("Build the report.", "   ", "task_origin_1", true, true)
+		if got != "Build the report." {
+			t.Fatalf("got = %q, want task unchanged", got)
+		}
+	})
+
+	t.Run("empty task leaves task unchanged", func(t *testing.T) {
+		if got := workThreadTaskWithOriginNote("", "_solo", "task_origin_1", true, true); got != "" {
+			t.Fatalf("empty task got = %q, want empty", got)
+		}
+		if got := workThreadTaskWithOriginNote("   ", "_solo", "task_origin_1", true, true); got != "   " {
+			t.Fatalf("whitespace task got = %q, want unchanged", got)
+		}
+	})
+}
+
+func decodeRecordedMessages(t *testing.T, raw string) []llm.Message {
+	t.Helper()
+	var msgs []llm.Message
+	if err := json.Unmarshal([]byte(raw), &msgs); err != nil {
+		t.Fatalf("decode recorded messages: %v", err)
+	}
+	return msgs
+}
+
+func lastUserMessageContent(t *testing.T, msgs []llm.Message) string {
+	t.Helper()
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" {
+			return msgs[i].Content
+		}
+	}
+	t.Fatalf("no user message in %+v", msgs)
+	return ""
+}
+
+func TestWorkThreadOriginNoteInModelRequests(t *testing.T) {
+	t.Run("new thread, continuation, plain user message, and ordinary topic", func(t *testing.T) {
+		h := newSoloHarness(t)
+		project := t.TempDir()
+		h.provider.setThreadTask("thread-work build the report")
+
+		// 1. New work thread started from Solo via work_thread.
+		card := h.dispatch(t, project)
+		h.client.wait(card.TaskID, daemonruntime.TaskDone)
+		h.rt.soloSyncs.Wait()
+
+		reqs, _ := h.provider.requestsFor(card.TaskID)
+		if len(reqs) == 0 {
+			t.Fatal("thread sent no model request")
+		}
+		msgs := decodeRecordedMessages(t, reqs[0])
+		for _, m := range msgs {
+			if m.Role == "system" && strings.Contains(m.Content, "Origin: topic") {
+				t.Fatalf("origin note must not be placed in system prompt: %s", m.Content)
+			}
+		}
+		firstUser := lastUserMessageContent(t, msgs)
+		for _, want := range []string{"thread-work build the report", daemonruntime.ConsoleSoloTopicID, card.OriginTaskID, "topic_read", "when it is not listed"} {
+			if !strings.Contains(firstUser, want) {
+				t.Fatalf("first thread request user message lacks %q:\n%s", want, firstUser)
+			}
+		}
+		var storedFirst daemonruntime.TaskInfo
+		h.client.ok("GET", "/tasks/"+card.TaskID, nil, &storedFirst)
+		if !strings.Contains(storedFirst.Task, daemonruntime.ConsoleSoloTopicID) || !strings.Contains(storedFirst.Task, card.OriginTaskID) {
+			t.Fatalf("stored TaskInfo.Task lacks origin note: %q", storedFirst.Task)
+		}
+
+		// 2. Continued task via work_thread (topic_id) carries the note too.
+		cont, err := h.rt.startSoloThread(context.Background(), ownertools.ThreadRequest{
+			TopicID:       card.TopicID,
+			Task:          "follow-up check",
+			WorkspaceDir:  project,
+			OriginTopicID: daemonruntime.ConsoleSoloTopicID,
+			OriginTaskID:  "solo_followup_42",
+		})
+		if err != nil {
+			t.Fatalf("continue thread: %v", err)
+		}
+		h.client.wait(cont.TaskID, daemonruntime.TaskDone)
+		h.rt.soloSyncs.Wait()
+		contReqs, _ := h.provider.requestsFor(cont.TaskID)
+		if len(contReqs) == 0 {
+			t.Fatal("continued task sent no model request")
+		}
+		contUser := lastUserMessageContent(t, decodeRecordedMessages(t, contReqs[0]))
+		for _, want := range []string{"follow-up check", daemonruntime.ConsoleSoloTopicID, "solo_followup_42", "topic_read"} {
+			if !strings.Contains(contUser, want) {
+				t.Fatalf("continued task user message lacks %q:\n%s", want, contUser)
+			}
+		}
+
+		// 3. Plain later user message in the thread topic gets NO new origin note.
+		plain := h.chat(card.TopicID, "plain owner follow-up")
+		h.client.wait(plain.ID, daemonruntime.TaskDone)
+		var storedPlain daemonruntime.TaskInfo
+		h.client.ok("GET", "/tasks/"+plain.ID, nil, &storedPlain)
+		if storedPlain.Task != "plain owner follow-up" {
+			t.Fatalf("plain user task was modified: %q", storedPlain.Task)
+		}
+		plainReqs, _ := h.provider.requestsFor(plain.ID)
+		if len(plainReqs) == 0 {
+			t.Fatal("plain user message sent no model request")
+		}
+		plainUser := lastUserMessageContent(t, decodeRecordedMessages(t, plainReqs[0]))
+		if strings.Contains(plainUser, "Origin: topic") || strings.Contains(plainUser, "topic_read") {
+			t.Fatalf("plain later user message got an origin note:\n%s", plainUser)
+		}
+
+		// 4. An ordinary topic that is not a work thread gets NO origin note.
+		ordinary, err := h.rt.store.CreateNamedTopic("Ordinary")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ordTask := h.chat(ordinary.ID, "ordinary topic message")
+		h.client.wait(ordTask.ID, daemonruntime.TaskDone)
+		ordReqs, _ := h.provider.requestsFor(ordTask.ID)
+		if len(ordReqs) == 0 {
+			t.Fatal("ordinary topic sent no model request")
+		}
+		if strings.Contains(ordReqs[0], "Origin: topic") {
+			t.Fatalf("ordinary topic request got an origin note:\n%s", ordReqs[0])
+		}
+	})
+
+	t.Run("tool_search disabled lists topic_read and note remains valid", func(t *testing.T) {
+		h := newSoloHarnessWith(t, func(reader *viper.Viper) {
+			reader.Set("tools.tool_search.enabled", false)
+		})
+		project := t.TempDir()
+		h.provider.setThreadTask("thread-work check with search off")
+
+		card := h.dispatch(t, project)
+		h.client.wait(card.TaskID, daemonruntime.TaskDone)
+		h.rt.soloSyncs.Wait()
+
+		reqs, _ := h.provider.requestsFor(card.TaskID)
+		if len(reqs) == 0 {
+			t.Fatal("thread sent no model request")
+		}
+		firstUser := lastUserMessageContent(t, decodeRecordedMessages(t, reqs[0]))
+		for _, want := range []string{daemonruntime.ConsoleSoloTopicID, card.OriginTaskID, "topic_read", "when it is not listed"} {
+			if !strings.Contains(firstUser, want) {
+				t.Fatalf("thread user message lacks %q:\n%s", want, firstUser)
+			}
+		}
+		offered := h.provider.toolsFor(card.TaskID)
+		if len(offered) == 0 {
+			t.Fatal("no tools recorded for thread")
+		}
+		foundTopicRead := false
+		for _, name := range offered[0] {
+			if name == ownertools.TopicReadName {
+				foundTopicRead = true
+				break
+			}
+		}
+		if !foundTopicRead {
+			t.Fatalf("topic_read not listed when tools.tool_search.enabled=false: %v", offered[0])
+		}
+	})
+
+	t.Run("gone origin topic is rejected before starting a thread", func(t *testing.T) {
+		h := newSoloHarness(t)
+		project := t.TempDir()
+		origin, err := h.rt.store.CreateNamedTopic("Soon gone")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.rt.deleteTopic(origin.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := h.rt.startSoloThread(context.Background(), ownertools.ThreadRequest{
+			Title:         "Orphan",
+			Task:          "check orphan task",
+			WorkspaceDir:  project,
+			OriginTopicID: origin.ID,
+			OriginTaskID:  "gone_task_99",
+		}); err == nil {
+			t.Fatal("startSoloThread with deleted origin unexpectedly succeeded")
+		}
+	})
+}

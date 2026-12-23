@@ -499,7 +499,7 @@ The Console owner can start or continue background work in another topic and wor
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `task` | `string` | Yes | None | Self-contained instructions for the thread (the thread does not see the calling topic's conversation history). |
+| `task` | `string` | Yes | None | Complete, self-contained instructions for the thread (the thread does not inherit the originating conversation, though it is told where it came from and can read it with `topic_read` if needed). |
 | `workspace` | `string` | Yes | None | Target workspace: an entry from `workspace_list`, a subdirectory inside one, or a path explicitly named by the user in the current message (absolute or `~/`). |
 | `title` | `string` | For new threads | None | Thread topic title (max `80` characters). |
 | `topic_id` | `string` | No | None | Existing thread or ordinary topic ID to continue in its own workspace. The caller's own topic, Solo, Awareness, TODO, and Agent Link topics are rejected. |
@@ -513,6 +513,7 @@ The Console owner can start or continue background work in another topic and wor
   - `topic_id`, `task_id`, `title`, `workspace`, `state` (`"running"`), `continued`, `note`
   - `works_as` (when a role is assigned—e.g. `"Builder"`, or `"Builder-2"` if another Builder is concurrently active)
   - `model_profile` (when running on a named profile)
+- Appends a short trailing origin note to the submitted task (for both new threads and `topic_id` continuations) naming the origin topic ID and origin task ID, and—for ordinary model-backed threads—pointing to `topic_read` (found with `tool_search` when it is not listed) if the instructions leave out needed context. Direct coder threads receive the origin IDs without a `topic_read` pointer; if the origin topic no longer exists, no note is appended. Later plain user messages sent directly in the thread topic receive no origin note.
 - When the background task finishes, its summary is delivered to the calling topic.
 
 ### Roles, model profiles, and `coder` precedence

@@ -110,6 +110,31 @@ func consoleSoloThreadTask(trigger daemonruntime.TaskTrigger) bool {
 	return strings.TrimSpace(trigger.Event) == daemonruntime.SoloThreadTriggerEvent
 }
 
+// workThreadTaskWithOriginNote appends a short trailing note telling a work thread which topic
+// (and task, when known) started it, and—for ordinary model-backed threads—how to read that
+// conversation with topic_read when instructions leave out something it needs. It is the single
+// point that constructs the origin note so per-thread context policies can switch it in one place.
+func workThreadTaskWithOriginNote(task, originTopicID, originTaskID string, originExists, canReadOrigin bool) string {
+	if strings.TrimSpace(task) == "" || !originExists {
+		return task
+	}
+	originTopicID = strings.TrimSpace(originTopicID)
+	if originTopicID == "" {
+		return task
+	}
+	originTaskID = strings.TrimSpace(originTaskID)
+	var note string
+	if originTaskID != "" {
+		note = fmt.Sprintf("Origin: topic %s, task %s.", originTopicID, originTaskID)
+	} else {
+		note = fmt.Sprintf("Origin: topic %s.", originTopicID)
+	}
+	if canReadOrigin {
+		note += " If these instructions leave out something you need, read that conversation with topic_read (found with tool_search when it is not listed) before guessing or asking."
+	}
+	return strings.TrimRight(task, " \t\r\n") + "\n\n" + note
+}
+
 // startSoloThread is work_thread's starter: it records the thread's task in its topic (a new one
 // named for the work, or the existing one), records the thread's card in the origin topic (Solo
 // or an ordinary owner topic), then hands the task to the queue like any Console task. It does not
@@ -151,6 +176,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 	continued := topicID != ""
 	createdTopic := false
 	var avatar *daemonruntime.TopicAvatar
+	isDirectCoder := reqCoder != ""
 	if continued {
 		if topicID == originTopicID {
 			return ownertools.ThreadStarted{}, fmt.Errorf("%s is the current topic; work_thread cannot target its own topic — do the work here or start a new thread", topicID)
@@ -175,6 +201,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 			title = strings.TrimSpace(topic.Title)
 		}
 		avatar = topic.Avatar
+		isDirectCoder = topic.Coder != nil
 	} else if reqCoder != "" {
 		resolvedDir, _, dirErr := r.resolveDirectCoderWorkspaceDir(generation, "", req.WorkspaceDir)
 		if dirErr != nil {
@@ -192,6 +219,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		topicID = topic.ID
 		createdTopic = true
 		avatar = topic.Avatar
+		isDirectCoder = true
 	} else {
 		if reqModelProfile != "" {
 			if err := validateThreadModelProfile(generation, reqModelProfile); err != nil {
@@ -205,9 +233,17 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		topicID = topic.ID
 		createdTopic = true
 		avatar = topic.Avatar
+		isDirectCoder = false
 	}
+	originExists := false
+	if originTopicID != "" {
+		if origin, ok := r.store.GetTopic(originTopicID); ok && origin != nil && origin.DeletedAt == nil && origin.ID == originTopicID {
+			originExists = true
+		}
+	}
+	taskText := workThreadTaskWithOriginNote(req.Task, originTopicID, req.OriginTaskID, originExists, !isDirectCoder)
 	trigger := daemonruntime.TaskTrigger{Source: "ui", Event: daemonruntime.SoloThreadTriggerEvent, Ref: consoleChatTriggerRef}
-	job, resp, err := r.acceptTask(generation, req.Task, "", "", consoleDefaultTimeoutFromReader(generation.reader), topicID, "", req.WorkspaceDir, nil, trigger)
+	job, resp, err := r.acceptTask(generation, taskText, "", "", consoleDefaultTimeoutFromReader(generation.reader), topicID, "", req.WorkspaceDir, nil, trigger)
 	if err != nil {
 		if createdTopic {
 			if _, delErr := r.deleteTopic(topicID); delErr != nil {
