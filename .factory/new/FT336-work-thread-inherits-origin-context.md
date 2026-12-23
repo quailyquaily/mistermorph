@@ -90,3 +90,14 @@ Tests: factory test (gofmt clean, go vet ./..., go test ./...) passes, re-run by
 Not checked: live provider cache hits (structure only, see above). No web/console-nsh sources changed by FT336 itself (FT334's web changes ride along in the prerequisite merge), so nsh check/scripts/test.sh not run for this item.
 
 Written outside worktree/TMPDIR: none.
+
+## factory · review · 2026-12-23 11:26
+head: debd0f5a3db0c70d93d6dc83267ee61f9ec64dd1
+verdict: fix
+fix:
+- [P1] cmd/mistermorph/consolecmd/solo.go:319: with weighted `main_loop.candidates`, the inheritance decision resolves the thread route with an empty selection key (always the first candidate), while the actual task admission in local_runtime_bus.go:148 re-selects with the new task ID. The two picks can differ, so origin history can be handed to a different model/endpoint than judged, or a same-route thread wrongly loses inheritance. The inheritance decision must use the route the task will actually be admitted on.
+notes:
+- [P2] internal/channelruntime/taskruntime/runtime.go:879: with `spawn` off and at least two available model profiles, the origin registers `list_model_profiles` and adds its system prompt, the work thread gets neither. Same-route tool definitions and system message still differ.
+- [P2] cmd/mistermorph/consolecmd/local_runtime.go:3206: the origin snapshot is fixed before the engine runs. If the engine auto-compacts before calling `work_thread`, the thread still inherits pre-compaction history and the old checkpoint, not the prefix of the actual calling request. Existing tests cover a pre-existing checkpoint and the thread's own manual compaction only.
+- [P2] cmd/mistermorph/consolecmd/local_runtime.go:3378: with a separate `decision` route configured, a source message with file references skips lightweight precheck while a plain thread task may pass it and get `PrecheckText`. `LightweightDecided` changes reply rules in the system prompt, so same-route system message and cache key differ.
+- [P3] docs/arch/prompt.md:118: the byte-identical prefix claim is too absolute. Tools the origin previously discovered and retained enter later requests' tool lists, the thread does not inherit them, and `derivedPromptCacheKey` includes the actual tool list. State this shared-cache limitation explicitly.
