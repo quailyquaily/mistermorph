@@ -49,6 +49,8 @@ func TestURLFetchTool_BodilessReads(t *testing.T) {
 		{name: "GET", params: map[string]any{}, wantMethod: "GET", wantBody: true},
 		{name: "GET with an empty body", params: map[string]any{"method": "get", "body": ""}, wantMethod: "GET", wantBody: true},
 		{name: "GET with a null body", params: map[string]any{"method": "GET", "body": nil}, wantMethod: "GET", wantBody: true},
+		{name: "GET with a null method", params: map[string]any{"method": nil}, wantMethod: "GET", wantBody: true},
+		{name: "GET with an empty method", params: map[string]any{"method": " "}, wantMethod: "GET", wantBody: true},
 		{name: "HEAD", params: map[string]any{"method": "HEAD"}, wantMethod: "HEAD"},
 		{name: "HEAD with an empty body", params: map[string]any{"method": "head", "body": ""}, wantMethod: "HEAD"},
 		{name: "DELETE with an empty body", params: map[string]any{"method": "DELETE", "body": ""}, wantMethod: "DELETE", wantBody: true},

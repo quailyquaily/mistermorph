@@ -79,6 +79,8 @@ func TestSteerRunFetchesWithTheRealURLFetchTool(t *testing.T) {
 		{name: "GET", args: map[string]any{"method": "GET"}, want: "GET /notes", wantBody: true},
 		{name: "GET with an empty body", args: map[string]any{"method": "get", "body": ""}, want: "GET /notes", wantBody: true},
 		{name: "GET with a null body and an empty download path", args: map[string]any{"body": nil, "download_path": ""}, want: "GET /notes", wantBody: true},
+		{name: "GET with a null method", args: map[string]any{"method": nil}, want: "GET /notes", wantBody: true},
+		{name: "GET with an empty method", args: map[string]any{"method": ""}, want: "GET /notes", wantBody: true},
 		{name: "HEAD", args: map[string]any{"method": "HEAD"}, want: "HEAD /notes"},
 		{name: "HEAD with an empty body", args: map[string]any{"method": "head", "body": ""}, want: "HEAD /notes"},
 		{name: "POST", args: map[string]any{"method": "POST"}},

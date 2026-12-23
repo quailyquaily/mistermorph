@@ -182,7 +182,9 @@ func (t *URLFetchTool) Execute(ctx context.Context, params map[string]any) (stri
 	downloadPath = strings.TrimSpace(downloadPath)
 
 	method := http.MethodGet
-	if v, ok := params["method"]; ok {
+	// A null method is no method, as a null body is no body: models fill optional parameters in
+	// with null.
+	if v, ok := params["method"]; ok && v != nil {
 		s, ok := v.(string)
 		if !ok {
 			return "", fmt.Errorf("invalid param: method must be a string (for more complex requests, use curl)")
