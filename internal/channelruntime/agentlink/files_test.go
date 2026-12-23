@@ -1,7 +1,11 @@
 package agentlink
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"os"
@@ -22,15 +26,21 @@ import (
 type promptLLM struct {
 	mu       sync.Mutex
 	requests []string
+	images   []llm.Part
 }
 
 func (p *promptLLM) Chat(_ context.Context, req llm.Request) (llm.Result, error) {
 	var b strings.Builder
+	p.mu.Lock()
 	for _, m := range req.Messages {
 		b.WriteString(m.Content)
 		b.WriteString("\n")
+		for _, part := range m.Parts {
+			if part.Type == llm.PartTypeImageBase64 {
+				p.images = append(p.images, part)
+			}
+		}
 	}
-	p.mu.Lock()
 	p.requests = append(p.requests, b.String())
 	p.mu.Unlock()
 	return llm.Result{Text: `{"type":"final","output":"pong"}`}, nil
@@ -47,12 +57,34 @@ func (p *promptLLM) seen(text string) bool {
 	return false
 }
 
+func (p *promptLLM) takeImages() []llm.Part {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	images := p.images
+	p.images = nil
+	return images
+}
+
+func testPNG(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 2, 1))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
 func TestRunnerTakesFiles(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	deps := testDeps(t)
 	model := &promptLLM{}
+	deps.ResolveLLMRoute = func(string) (llmutil.ResolvedRoute, error) {
+		var route llmutil.ResolvedRoute
+		route.ClientConfig.Model = "grok-4.7"
+		return route, nil
+	}
 	deps.CreateLLMClient = func(llmutil.ResolvedRoute) (llm.Client, error) { return model, nil }
 	stop := Start(ctx, deps, Options{MaxHops: 3})
 	defer stop()
@@ -99,7 +131,49 @@ func TestRunnerTakesFiles(t *testing.T) {
 		}
 	})
 
+	t.Run("only the current turn sees the image bytes", func(t *testing.T) {
+		if len(model.takeImages()) != 0 {
+			t.Fatal("non-image file sent as an image")
+		}
+		data := testPNG(t)
+		photo, err := link.NewAttachment("picture.png", data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := busruntime.MessageEnvelope{Text: "describe the picture", SessionID: "0194d8f0-0000-7000-8000-000000000019"}
+		before := len(got.snapshot())
+		res, err := sender.SendWithAttachments(ctx, runner.InstanceID(), env, []link.Attachment{photo}, 1, 5*time.Second)
+		if err != nil || res.Status != link.StatusDelivered {
+			t.Fatalf("SendWithAttachments() = %+v, %v", res, err)
+		}
+		waitFor(t, "picture reply", func() bool { return len(got.snapshot()) == before+1 })
+		images := model.takeImages()
+		if len(images) != 1 {
+			t.Fatalf("model received %d images, want 1", len(images))
+		}
+		encoded := base64.StdEncoding.EncodeToString(data)
+		if images[0].MIMEType != "image/png" || images[0].DataBase64 != encoded {
+			t.Fatal("model did not get the original PNG")
+		}
+		if !model.seen("describe the picture") || !model.seen("picture.png") || !model.seen("untrusted data") || model.seen(encoded) {
+			t.Fatal("expected caption and untrusted file notes, but no image bytes in text")
+		}
+		env.Text = "follow up"
+		if _, err := sender.Send(ctx, runner.InstanceID(), env, 1, 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "follow-up reply", func() bool { return len(got.snapshot()) == before+2 })
+		if len(model.takeImages()) != 0 {
+			t.Fatal("replayed image bytes from history")
+		}
+	})
+
 	t.Run("a deactivated agent's file is refused", func(t *testing.T) {
+		inbox := filepath.Join(deps.RuntimePaths.CacheDir, link.InboxDirName, sender.InstanceID())
+		before, err := os.ReadDir(inbox)
+		if err != nil {
+			t.Fatal(err)
+		}
 		store := contacts.NewStore(deps.RuntimePaths.ContactsDir)
 		contactID := link.ContactID(sender.InstanceID())
 		waitFor(t, "contact", func() bool {
@@ -115,8 +189,8 @@ func TestRunnerTakesFiles(t *testing.T) {
 		if err != nil || res.Status != link.StatusRejected || res.Reason != link.ReasonUnauthorized {
 			t.Fatalf("SendWithAttachments() = %+v, %v; want rejected unauthorized", res, err)
 		}
-		if entries, _ := os.ReadDir(filepath.Join(deps.RuntimePaths.CacheDir, link.InboxDirName, sender.InstanceID())); len(entries) != 1 {
-			t.Fatalf("inbox has %d files, want only the earlier one", len(entries))
+		if entries, err := os.ReadDir(inbox); err != nil || len(entries) != len(before) {
+			t.Fatalf("inbox after rejection: %v, %v; want %d files", entries, err, len(before))
 		}
 	})
 }
