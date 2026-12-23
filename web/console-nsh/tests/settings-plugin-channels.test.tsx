@@ -95,13 +95,16 @@ test("installed JS channel plugins appear on Settings › Channels, open their c
 
   await app.waitFor("id:settings-channel-plugin:discord");
   await app.waitFor("id:settings-channel-plugin:custom_js");
-  await app.waitFor("id:settings-channels-add-plugin");
+  // The Channels page has no "Add Plugin" button; that lives on the Plugins page.
+  expect(app.shows("id:settings-channels-add-plugin")).toBe(false);
+  expect(app.shows("text:Add Plugin")).toBe(false);
   expect(app.shows("id:settings-channel-plugin:discord-running")).toBe(false);
 
   // Open the configured Discord JS plugin tile and enable "Run in Console".
   // The channel drawer hides the plugin manifest description and forwards field placeholders.
   await app.press("id:settings-channel-plugin:discord");
   await app.waitFor("id:settings-channel-plugin-discord");
+  expect(app.shows("id:settings-channel-plugin-enable")).toBe(false);
   expect(app.shows("text:Discord Gateway v10 JS channel plugin.")).toBe(false);
   await app.waitFor("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-channel-run-in-console-switch");
@@ -114,4 +117,119 @@ test("installed JS channel plugins appear on Settings › Channels, open their c
   await app.waitUntil(() => savedManagedRuntimes.includes("plugin:discord"));
   expect(savedManagedRuntimes).toEqual(["telegram", "plugin:discord"]);
   await app.waitFor("id:settings-channel-plugin:discord-running");
+});
+
+function channelPlugin(id: string, title: string, enabled: boolean | undefined) {
+  return {
+    name: `channel-${id}`,
+    source: `/plugins/channel-${id}`,
+    linked: true,
+    ...(enabled === undefined ? {} : { enabled }),
+    version: "0.1.0",
+    description: `${title} JS channel plugin.`,
+    skills: [],
+    hooks: [],
+    channel: { id, title, entry: "channel.js", contact_protocols: [id], capabilities: ["dm"] },
+    config_fields: [{ key: "api_key", label: `${title} API Key`, type: "secret", required: true }],
+    config: {},
+    config_secrets: { api_key: { configured: true, source: "file" } },
+    config_missing: [],
+  };
+}
+
+function channelsConsolePayload(managed: string[] = []) {
+  return {
+    config_revision: "rev-1",
+    managed_runtimes: managed,
+    telegram: { bot_token: "", allowed_chat_ids: [], group_trigger_mode: "smart" },
+    secret_fields: {},
+    env_managed: {},
+    config_values: {},
+    field_states: {},
+    endpoints: [],
+    auth_profiles: [],
+  };
+}
+
+test("a JS channel plugin that is turned off has no entry on Settings › Channels", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      "GET /settings/console": () => ({ body: channelsConsolePayload(["plugin:off_js"]) }),
+      "GET /settings/plugins": () => ({
+        body: {
+          ok: true,
+          active: true,
+          items: [channelPlugin("on_js", "On JS", true), channelPlugin("off_js", "Off JS", false), channelPlugin("plain_js", "Plain JS", undefined)],
+        },
+      }),
+    },
+  });
+
+  // A plugin that is on, or says nothing about it, keeps its tile.
+  await app.waitFor("id:settings-channel-plugin:on_js");
+  await app.waitFor("id:settings-channel-plugin:plain_js");
+  // The one that is off is in neither group, even though it is listed as running in the Console.
+  expect(app.shows("id:settings-channel-plugin:off_js")).toBe(false);
+  expect(app.shows("id:settings-channel-plugin:off_js-running")).toBe(false);
+  expect(app.shows("text:Off JS")).toBe(false);
+  expect(app.shows("id:settings-channels-add-plugin")).toBe(false);
+
+  // The plugin that is on opens as before, without a switch for the plugin itself.
+  await app.press("id:settings-channel-plugin:on_js");
+  await app.waitFor("id:settings-channel-plugin-on_js");
+  await app.waitFor("text:On JS API Key");
+  await app.waitFor("id:settings-channel-run-in-console-switch");
+  expect(app.shows("id:settings-channel-plugin-enable")).toBe(false);
+});
+
+test("a channel pane open on a plugin shuts when that plugin is turned off", async () => {
+  let enabled = true;
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      "GET /settings/console": () => ({ body: channelsConsolePayload() }),
+      "GET /settings/plugins": () => ({ body: { ok: true, active: true, items: [channelPlugin("on_js", "On JS", enabled)] } }),
+      // The plugin was turned off elsewhere; a settings save brings back the new list.
+      "POST /settings/plugins/config": () => {
+        enabled = false;
+        return { body: { ok: true, active: true, items: [channelPlugin("on_js", "On JS", enabled)] } };
+      },
+    },
+  });
+
+  await app.waitFor("id:settings-channel-plugin:on_js");
+  await app.press("id:settings-channel-plugin:on_js");
+  await app.waitFor("id:settings-channel-plugin-on_js");
+  await app.waitFor("id:settings-channel-run-in-console-switch");
+  expect(app.shows("id:settings-channel-menu")).toBe(true);
+
+  await app.press("id:plugin-config-api_key-clear");
+  await app.waitUntil(() => !app.shows("id:settings-channel-plugin:on_js"));
+  // Nothing of it is left: no pane body, no "Run in Console" row, no "···" menu, no pane.
+  await app.waitUntil(() => !app.shows("id:settings-channel-close"));
+  expect(app.shows("id:settings-channel-plugin-on_js")).toBe(false);
+  expect(app.shows("id:settings-channel-run-in-console-switch")).toBe(false);
+  expect(app.shows("id:settings-channel-menu")).toBe(false);
+  expect(app.shows("text:On JS")).toBe(false);
+});
+
+test("Settings › Channels without any channel plugin has no Add Plugin button", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      "GET /settings/console": () => ({ body: channelsConsolePayload() }),
+      "GET /settings/plugins": () => ({ body: { ok: true, active: true, items: [] } }),
+    },
+  });
+
+  await app.waitFor("id:settings-channel-telegram");
+  expect(app.shows("id:settings-channels-add-plugin")).toBe(false);
+  expect(app.shows("text:Add Plugin")).toBe(false);
 });

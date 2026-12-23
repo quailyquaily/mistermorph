@@ -1255,10 +1255,15 @@ export function createSettingsStore() {
   function isPluginChannelId(id: string) {
     return String(id || "").startsWith("plugin:");
   }
+  // A plugin that is turned off has no entry on the Channels page: no tile, no pane, no menu.
+  // The tiles and every pane lookup read this one list, so they cannot disagree.
+  function enabledChannelPlugins() {
+    return channelPlugins().filter((p) => Boolean(p?.channel?.id) && p.enabled !== false);
+  }
   function findPluginChannel(id: string): PluginItem | null {
     if (!isPluginChannelId(id)) return null;
     const channelId = id.slice("plugin:".length);
-    return channelPlugins().find((p) => p?.channel?.id === channelId) || null;
+    return enabledChannelPlugins().find((p) => p?.channel?.id === channelId) || null;
   }
   const openPluginChannel = computed(() => findPluginChannel(openChannel()));
   function channelManagedItem(id: string) {
@@ -1285,27 +1290,25 @@ export function createSettingsStore() {
         dirty: !!consoleDirtyOf[item.id]?.(),
       };
     });
-    const pluginItems = channelPlugins()
-      .filter((p) => Boolean(p?.channel?.id))
-      .map((p) => {
-        const ch = p.channel!;
-        const id = `plugin:${ch.id}`;
-        const missing = Array.isArray(p.config_missing) ? p.config_missing : [];
-        const configured = p.enabled !== false && !p.error && !p.channel_problem && missing.length === 0;
-        const runtimeEnabled = !!pluginManagedRuntimes()[id];
-        const loadedEnabled = !!loadedPluginManagedRuntimes()[id];
-        return {
-          id,
-          titleKey: "",
-          title: trimText(ch.title) || p.name,
-          iconDataUrl: trimText(ch.icon_data_url),
-          isPlugin: true,
-          required: [] as string[],
-          configured,
-          running: configured && runtimeEnabled,
-          dirty: runtimeEnabled !== loadedEnabled,
-        };
-      });
+    const pluginItems = enabledChannelPlugins().map((p) => {
+      const ch = p.channel!;
+      const id = `plugin:${ch.id}`;
+      const missing = Array.isArray(p.config_missing) ? p.config_missing : [];
+      const configured = !p.error && !p.channel_problem && missing.length === 0;
+      const runtimeEnabled = !!pluginManagedRuntimes()[id];
+      const loadedEnabled = !!loadedPluginManagedRuntimes()[id];
+      return {
+        id,
+        titleKey: "",
+        title: trimText(ch.title) || p.name,
+        iconDataUrl: trimText(ch.icon_data_url),
+        isPlugin: true,
+        required: [] as string[],
+        configured,
+        running: configured && runtimeEnabled,
+        dirty: runtimeEnabled !== loadedEnabled,
+      };
+    });
     return [...builtIn, ...pluginItems];
   });
   // Configured channels first, then the ones not set up; an empty group is not shown.
@@ -2531,6 +2534,7 @@ export function createSettingsStore() {
   ]);
   function channelActionMenuItems(channel: string) {
     if (isPluginChannelId(channel)) {
+      if (!findPluginChannel(channel)) return [];
       return [
         {
           id: "plugins",
@@ -3906,6 +3910,12 @@ export function createSettingsStore() {
         sectionSaveFailed.set("");
       }),
     );
+  });
+
+  // A plugin channel whose plugin is gone or turned off has no entry, so a pane open on it shuts.
+  effect(() => {
+    const id = openChannel();
+    if (isPluginChannelId(id) && !openPluginChannel()) untracked(() => openChannel.set(""));
   });
 
   // Another endpoint: its own settings, from scratch.
