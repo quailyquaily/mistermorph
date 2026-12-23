@@ -73,7 +73,15 @@ export interface ToolChannel {
   title: string;
   icon?: IconName;
   logo?: ImageAsset;
+  logoSrc?: string;
   tools: string[];
+}
+
+export interface ReadonlyToolItem {
+  id: string;
+  icon: IconName;
+  titleKey?: string;
+  noteKey: string;
 }
 
 // Tools a channel runtime adds in its own chats. They have no setting: each follows its channel.
@@ -84,46 +92,39 @@ export const TOOL_CHANNELS: ToolChannel[] = [
     id: "console",
     title: "Console",
     icon: "PhAppWindow",
-    tools: [
-      "send_file",
-      "message_react",
-      "ask_user",
-      "skill_install_preview",
-      "skill_install",
-      "plugin_install_preview",
-      "plugin_install",
-      "workspace_list",
-      "workspace_use",
-      "topic_search",
-      "topic_read",
-      "work_thread",
-    ],
+    tools: ["send_file", "message_react", "ask_user", "channel_post"],
   },
   { id: "telegram", title: "Telegram", logo: telegramLogo, tools: ["send_file", "send_photo", "send_voice", "message_react", "ask_user"] },
   { id: "slack", title: "Slack", logo: slackLogo, tools: ["send_file", "message_react", "ask_user"] },
   { id: "lark", title: "Lark", logo: larkLogo, tools: ["send_file", "send_photo", "send_voice", "message_react"] },
   { id: "mixin", title: "Mixin", logo: mixinLogo, tools: ["send_file", "send_photo", "send_voice"] },
+  { id: "discord", title: "Discord", logo: discordLogo, tools: ["send_file", "message_react"] },
   { id: "wechat", title: "WeChat", logo: wechatLogo, tools: ["send_file"] },
   { id: "whatsapp", title: "WhatsApp", logo: whatsappLogo, tools: ["send_file"] },
+  { id: "x", title: "X", logo: xLogo, tools: ["channel_post"] },
 ];
 
-// Rows of the channel tool matrix: the tools channel runtimes add, by name.
-export const TOOL_CHANNEL_ROWS: { id: string; icon: IconName }[] = [
-  { id: "send_file", icon: "PhPaperclip" },
-  { id: "send_photo", icon: "PhImage" },
-  { id: "send_voice", icon: "PhMicrophone" },
-  { id: "message_react", icon: "PhSmiley" },
-  { id: "ask_user", icon: "PhQuestion" },
-  { id: "skill_install_preview", icon: "PhEye" },
-  { id: "skill_install", icon: "PhDownloadSimple" },
-  { id: "plugin_install_preview", icon: "PhEye" },
-  { id: "plugin_install", icon: "PhPuzzlePiece" },
-  // The owner's own chat runs: other workspaces and topics (internal/ownertools).
-  { id: "workspace_list", icon: "PhFolder" },
-  { id: "workspace_use", icon: "PhFolderOpen" },
-  { id: "topic_search", icon: "PhMagnifyingGlass" },
-  { id: "topic_read", icon: "PhChats" },
-  { id: "work_thread", icon: "PhArrowSquareOut" },
+// Cross-channel tools added by messaging and Console runtimes, listed with their supported channels.
+export const TOOL_CHANNEL_ITEMS: ReadonlyToolItem[] = [
+  { id: "send_file", icon: "PhPaperclip", noteKey: "settings_channel_tool_note_send_file" },
+  { id: "send_photo", icon: "PhImage", noteKey: "settings_channel_tool_note_send_photo" },
+  { id: "send_voice", icon: "PhMicrophone", noteKey: "settings_channel_tool_note_send_voice" },
+  { id: "message_react", icon: "PhSmiley", noteKey: "settings_channel_tool_note_message_react" },
+  { id: "ask_user", icon: "PhQuestion", noteKey: "settings_channel_tool_note_ask_user" },
+  { id: "channel_post", icon: "PhBroadcast", noteKey: "settings_channel_tool_note_channel_post" },
+];
+
+// Console-only tools available in the owner's Console chats (and Solo).
+export const TOOL_CONSOLE_ITEMS: ReadonlyToolItem[] = [
+  { id: "workspace_list", icon: "PhFolder", noteKey: "settings_console_tool_note_workspace_list" },
+  { id: "workspace_use", icon: "PhFolderOpen", noteKey: "settings_console_tool_note_workspace_use" },
+  { id: "topic_search", icon: "PhMagnifyingGlass", noteKey: "settings_console_tool_note_topic_search" },
+  { id: "topic_read", icon: "PhChats", noteKey: "settings_console_tool_note_topic_read" },
+  { id: "work_thread", icon: "PhArrowSquareOut", noteKey: "settings_console_tool_note_work_thread" },
+  { id: "skill_install_preview", icon: "PhEye", noteKey: "settings_console_tool_note_skill_install_preview" },
+  { id: "skill_install", icon: "PhDownloadSimple", noteKey: "settings_console_tool_note_skill_install" },
+  { id: "plugin_install_preview", icon: "PhEye", noteKey: "settings_console_tool_note_plugin_install_preview" },
+  { id: "plugin_install", icon: "PhPuzzlePiece", noteKey: "settings_console_tool_note_plugin_install" },
 ];
 
 export const MANAGED_RUNTIME_ITEMS = [

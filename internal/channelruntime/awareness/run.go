@@ -707,6 +707,12 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	if d.ToolTriggers != nil {
 		toolTriggers = d.ToolTriggers(task)
 	}
+	var explicitVisible []string
+	for name, triggered := range toolTriggers {
+		if triggered && name != toolsutil.BuiltinImageGenerate && name != toolsutil.BuiltinImageEdit {
+			explicitVisible = append(explicitVisible, name)
+		}
+	}
 	if len(opts.BashEnv) > 0 {
 		if toolTriggers == nil {
 			toolTriggers = make(map[string]bool)
@@ -827,7 +833,7 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 		}()
 	}
 	// Tool search applies here too; awareness runs have no conversation to remember finds.
-	var referenced []string
+	referenced := append([]string(nil), explicitVisible...)
 	for _, tool := range reg.All() {
 		if !registeredBefore[tool.Name()] {
 			referenced = append(referenced, tool.Name())

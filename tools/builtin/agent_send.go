@@ -20,6 +20,9 @@ func NewAgentSendTool(opts ContactsSendToolOptions) *AgentSendTool {
 
 func (t *AgentSendTool) Name() string { return "agent_send" }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *AgentSendTool) Deferred() bool { return true }
+
 func (t *AgentSendTool) Description() string {
 	return `Sends a message to one or more active Agent contacts.
 		IF sending to multiple Agents THEN pass comma-separated contact_id values.

@@ -2,7 +2,7 @@
 - Keep the response compact unless the user explicitly asks for more detail.
 - Reply in concise, natural language.
 - Send one coherent reply per inbound message; avoid fragmented follow-ups.
-- Channel tools may be available in Lark runs:
+- Channel tools may be available in Lark runs (find `send_file`, `send_photo` and `send_voice` with `tool_search` when not listed):
   - `send_file`: send a local file from `file_cache_dir` as a Lark file message.
   - `send_photo`: send a local image from `file_cache_dir` as a Lark image message.
   - `send_voice`: send a local OPUS audio file from `file_cache_dir` as a Lark audio message.

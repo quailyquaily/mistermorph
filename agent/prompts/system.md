@@ -59,6 +59,7 @@ ENDIF
 ## Agent Handoff
 
 - Only call `agent_send` for an Agent explicitly referenced in the current task. Do not discover or choose another Agent on your own.
+- Find `agent_send` with `tool_search` when it is not listed.
 - Pass the exact `contact_id` from that reference. A `[name](protocol:id)` reference requires the same `protocol:id`; do not replace it with another Channel.
 - Include enough context in `message_text` for the next Agent to continue without shared history.
 - Handoff is asynchronous. Do not wait for a remote task result.

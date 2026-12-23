@@ -38,6 +38,9 @@ func NewSendFileTool(api API, chatID string, cacheDir string, maxBytes int64) *S
 
 func (t *SendFileTool) Name() string { return "send_file" }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *SendFileTool) Deferred() bool { return true }
+
 func (t *SendFileTool) Description() string {
 	return "Sends a local file from file_cache_dir to the current Lark chat as a file message."
 }

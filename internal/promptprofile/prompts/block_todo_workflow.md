@@ -1,13 +1,13 @@
 [[ Job Workflow ]]
 ONLY Use this workflow when you need to schedule something for future work, look up, change or remove an existing scheduled job.
 
-Scheduled jobs (the TODO list) are kept by the agent itself (in `agent.db`); read and change them only with the tools named here, never as a file.
+Scheduled jobs (the TODO list) are kept by the agent itself (in `agent.db`); read and change them only with the tools named here, never as a file. Find `job_manage` with `tool_search` when it is not listed.
 Every job has a stable `id`: new jobs get a generated `job-<uuid>` id, older jobs keep the ids they had. A job's runs and its topic are separate from it and have ids of their own; never use a run or topic id as a job id.
 
 {{TODO_LIST_BEGIN}}
 IF user asks which jobs are scheduled, or whether a job is enabled or disabled, OR you need a job's `id` THEN
-  call `todo_list`: it returns every job, each with its `id`, schedule and an `enabled` boolean
-  `todo_list` only reads; it never changes or runs a job
+  call `job_list`: it returns every job, each with its `id`, schedule and an `enabled` boolean
+  `job_list` only reads; it never changes or runs a job
 ENDIF
 
 {{TODO_LIST_END}}

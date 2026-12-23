@@ -12,13 +12,17 @@ Mister Morph registers tools in four layers according to the runtime environment
 3. **Runtime tools**: injected when an active LLM client/model or audience/Console scope is present (`job_manage`, `plan_create`, `image_*`, memory/journal tools, Console owner & Solo tools).
 4. **Channel tools**: injected inside concrete messaging or Console runtimes (`send_file`, `send_photo`, `send_voice`, `message_react`, `ask_user`, `channel_post`).
 
-With `tools.tool_search.enabled: true` (the default), MCP tools and low-frequency built-in tools are **deferred** out of initial requests until the model discovers them with `tool_search`, keeping prompt token overhead small. A disabled tool (`tools.<name>.enabled: false`) can also be opted in for a single turn by naming `$tool_name` in task text.
+With `tools.tool_search.enabled: true` (the default), tool visibility follows three tiers:
+
+- **Always visible (Core + orchestration & lightweight interaction)**: `read_file`, `write_file`, `bash` / `powershell`, `url_fetch`, `web_search`, `contacts_list`, `job_list`, `memory_save`, `tool_search`, `codemode`, `spawn`, `coder`, `list_model_profiles`, plus context-specific direct tools (`ask_user`, `message_react`, Solo's `work_thread` and `workspace_*` / `topic_*` in Solo and work threads, and `channel_post` on post-capable channels).
+- **Progressive disclosure (`tool_search`)**: MCP tools, `job_manage`, `plan_create`, `agent_send`, `contacts_send` (in ordinary chats), `send_file` / `send_photo` / `send_voice`, `memory_search` / `memory_forget` / `journal_search` / `journal_read`, `config_get` / `config_set`, Console owner tools (`workspace_*`, `topic_*`) in regular Console topics, and Console install tools (`skill_install*`, `plugin_install*`). Naming `$tool_name` in task text exposes an enabled or disabled built-in tool immediately for that turn.
+- **Intent-triggered**: `image_generate` and `image_edit` attach dynamically when a turn carries image intent (or `$image_generate` / `$image_edit`) or retains active image session state.
 
 ## Tool Groups at a Glance
 
 | Group | Tools |
 |---|---|
-| Static tools | `read_file`, `write_file`, `bash`, `powershell`, `url_fetch`, `web_search`, `contacts_list`, `contacts_send`, `agent_send`, `todo_list`, `config_get`, `config_set` |
+| Static tools | `read_file`, `write_file`, `bash`, `powershell`, `url_fetch`, `web_search`, `contacts_list`, `contacts_send`, `agent_send`, `job_list`, `config_get`, `config_set` |
 | Engine tools | `spawn`, `coder`, `codemode`, `tool_search`, `list_model_profiles` |
 | Runtime & audience tools | `job_manage`, `plan_create`, `image_generate`, `image_edit`, `memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read` |
 | Console owner & Solo tools | `workspace_list`, `workspace_use`, `topic_search`, `topic_read`, `work_thread`, `skill_install_preview`, `skill_install`, `plugin_install_preview`, `plugin_install` |
@@ -64,11 +68,11 @@ Runs a web search (DuckDuckGo HTML by default) and returns result titles, URLs, 
 
 - `contacts_list`: reads known contacts from `<file_state_dir>/agent.db`.
 - `contacts_send`: sends an outbound message (or file attachment) to a contact across Telegram, Slack, LINE, Lark, Mixin, Discord, WeChat, WeCom, WhatsApp, Bluesky, X, or JS channel plugins. Visible in awareness runs; deferred behind `tool_search` in ordinary chat runs.
-- `agent_send`: exposed when at least one active contact has `kind: agent` (including automatic `mm:<instance_id>` Agent Link peers connected to the same Console); sends messages or files up to 64 MiB and waits up to `contacts.agent_link.reply_timeout` for the peer agent's reply.
+- `agent_send`: registered when at least one active contact has `kind: agent` (including automatic `mm:<instance_id>` Agent Link peers connected to the same Console); deferred behind `tool_search` when `tools.tool_search.enabled` is on. Sends messages or files up to 64 MiB and waits up to `contacts.agent_link.reply_timeout` for the peer agent's reply.
 
-### `todo_list`
+### `job_list`
 
-Read-only static tool that lists every scheduled job in `<file_state_dir>/agent.db` (`id`, `title`, `content`, schedule, `enabled`, and `bash_env_names` without exposing secret values). Remains available even when `job_manage` is disabled.
+Read-only static tool (formerly `todo_list`; legacy alias `todo_list` remains accepted) that lists every scheduled job in `<file_state_dir>/agent.db` (`id`, `title`, `content`, schedule, `enabled`, and `bash_env_names` without exposing secret values). Always visible in the core static set, even when `job_manage` is disabled.
 
 ### `config_get` and `config_set`
 
@@ -103,14 +107,14 @@ Enabled by default (`tools.codemode.enabled: true`). Lets the model write a smal
 
 ### `job_manage`
 
-Creates, reads, updates, and deletes scheduled jobs in `<file_state_dir>/agent.db` (legacy alias `todo_update` remains accepted):
+Deferred runtime tool (found via `tool_search`, or exposed directly via `$job_manage`; legacy alias `todo_update` remains accepted) that creates, reads, updates, and deletes scheduled jobs in `<file_state_dir>/agent.db`:
 - Actions: `add_once` (`at`), `add_recurring` (`cron`), `get` (`id`), `update` (`id` + partial fields), and `delete` (`id` or semantic `content` match).
 - Supports `title`, `content`, `at`, `cron`, `tz`, `enabled`, `chat_id`, `workspace_dir`, `bash_env`, multi-trigger edits (`add_triggers`, `remove_trigger_ids` for `schedule`, `poke`, `message`), and job dependency chains (`uses`, `join: "all" | "any"`).
 - Never echoes `bash_env` secret values in results or logs (returns `bash_env_names` only). See [TODO and Heartbeat](/guide/todo-and-heartbeat).
 
 ### `plan_create`
 
-Generates a structured step plan (off by default via `tools.plan_create.enabled: false`; `$plan_create` enables it for one task; capped by `tools.plan_create.max_steps`).
+Deferred runtime tool (found via `tool_search`, or exposed directly via `$plan_create`) that generates a structured step plan (off by default via `tools.plan_create.enabled: false`; `$plan_create` enables it for one task; capped by `tools.plan_create.max_steps`).
 
 ### `image_generate` & `image_edit`
 
@@ -124,14 +128,14 @@ Registered when `memories.enabled: true` (default) and the run has an audience:
 
 ### Console Owner & Solo Tools
 
-- `workspace_list`, `workspace_use`, `topic_search`, `topic_read`: deferred tools available exclusively in the Console owner's chat topics to switch workspaces or inspect other topics.
+- `workspace_list`, `workspace_use`, `topic_search`, `topic_read`: available exclusively in the Console owner's chat topics to switch workspaces or inspect other topics—always visible in **Solo** and **Solo work threads**, and deferred via `tool_search` in regular Console topics.
 - `work_thread`: available in **Solo** to launch or continue background work threads in dedicated topics/workspaces (optionally bound to a `role`, `model_profile`, or direct `coder`).
 - `skill_install_preview` / `skill_install` and `plugin_install_preview` / `plugin_install`: Console-only preview and approval-gated installation tools.
 
 ## Channel & Interactive Tools
 
-- `send_file`: sends a local file to the current conversation in Console (up to 64 MiB from `workspace_dir` or `file_cache_dir`), Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp.
-- `send_photo` & `send_voice`: send inline photos or voice/audio messages in Telegram, Lark, and Mixin.
+- `send_file`: deferred tool (found via `tool_search`) that sends a local file to the current conversation in Console (up to 64 MiB from `workspace_dir` or `file_cache_dir`), Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp.
+- `send_photo` & `send_voice`: deferred tools (found via `tool_search`) that send inline photos or voice/audio messages in Telegram, Lark, and Mixin.
 - `message_react`: attaches an emoji reaction to the triggering message in Console, Telegram, Slack, Lark, and Discord.
 - `ask_user`: presents structured single/multi-choice question cards in Console and interactive chat sessions.
 - `channel_post`: publishes a post or thread on channels with proactive posting capability (such as the built-in `x` channel plugin) during owner or scheduled runs.

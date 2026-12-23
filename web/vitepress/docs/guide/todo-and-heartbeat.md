@@ -201,4 +201,4 @@ Each heartbeat tick works like this:
 
 If `cron.enabled` is false, Heartbeat does not run. Heartbeat does not read user TODOs; user TODOs are triggered independently by the scheduler reading the `jobs` table in `agent.db`.
 
-For the tools that list and update TODOs, see [`todo_list`](/guide/built-in-tools#todo-list) and [`job_manage`](/guide/built-in-tools#job-manage). For state directory placement, see [Filesystem Roots](/guide/filesystem-roots).
+For the tools that list and update TODOs, see [`job_list`](/guide/built-in-tools#job-list) and [`job_manage`](/guide/built-in-tools#job-manage). For state directory placement, see [Filesystem Roots](/guide/filesystem-roots).

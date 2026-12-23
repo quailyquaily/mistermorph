@@ -123,17 +123,21 @@ test("read-only settings: the servers are shown but cannot change", async () => 
   expect(app.enabled("id:mcp-enable-0")).toBe(false);
 });
 
-test("the Tools page saves its tools alone, and has no Load skills", async () => {
+test("the Tools page saves its tools alone, lists channel and Console tools separately, and has no Load skills", async () => {
   const rt = runtime();
   const { app } = await open(rt.api, "/e/default/settings/tools");
-  await app.waitFor("id:settings-tool-matrix");
+  await app.waitFor("id:settings-tool-channels");
+  await app.waitFor("id:settings-tool-console");
   expect(app.shows("id:settings-agent-name-set")).toBe(false);
-  // The matrix has what each channel's chats add: the Console sends files and asks, as Telegram
-  // and Slack do; a channel without questions has no ask_user.
-  for (const cell of ["send_file-console", "ask_user-console", "ask_user-telegram", "ask_user-slack", "send_file-whatsapp"]) {
-    expect(app.shows(`id:settings-tool-matrix-${cell}`)).toBe(true);
+  expect(app.shows("id:settings-tool-matrix")).toBe(false);
+  // Channel tools list their supported channel badges; Console-only tools live in their own group.
+  for (const badge of ["send_file-console", "send_file-discord", "send_file-whatsapp", "ask_user-console", "ask_user-telegram", "ask_user-slack", "channel_post-x"]) {
+    expect(app.shows(`id:settings-tool-channel-${badge}`)).toBe(true);
   }
-  expect(app.shows("id:settings-tool-matrix-ask_user-lark")).toBe(false);
+  expect(app.shows("id:settings-tool-channel-ask_user-lark")).toBe(false);
+  for (const consoleTool of ["workspace_list", "workspace_use", "topic_search", "topic_read", "work_thread", "skill_install", "plugin_install"]) {
+    expect(app.shows(`id:settings-tool-${consoleTool}`)).toBe(true);
+  }
   expect(app.shows("label:Load skills")).toBe(false);
   await app.press("label:bash");
   await app.waitFor("id:settings-save-bar");

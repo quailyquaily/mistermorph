@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/clifmt"
+	"github.com/quailyquaily/mistermorph/internal/mcphost"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/spf13/cobra"
@@ -33,19 +34,27 @@ func runToolsCmd(cmd *cobra.Command, _ []string, registryFactory func() *tools.R
 			r = reg
 		}
 	}
+	toolSearchOn := viper.GetBool("tools.tool_search.enabled")
 	corePreviews := make(map[string]toolPreview, len(r.All()))
+	extraPreviews := map[string]toolPreview{}
 	for _, tool := range r.All() {
 		name := strings.TrimSpace(tool.Name())
 		if name == "" {
 			continue
 		}
+		desc := strings.TrimSpace(tool.Description())
+		if toolSearchOn && (tools.IsDeferred(tool) || mcphost.IsTool(tool)) {
+			addToolPreview(extraPreviews, toolPreview{
+				Name:        name,
+				Description: "[deferred] " + desc,
+			})
+			continue
+		}
 		corePreviews[name] = toolPreview{
 			Name:        name,
-			Description: strings.TrimSpace(tool.Description()),
+			Description: desc,
 		}
 	}
-
-	extraPreviews := map[string]toolPreview{}
 	if viper.GetBool("tools.spawn.enabled") {
 		addToolPreview(extraPreviews, toolPreview{
 			Name:        "spawn",
@@ -62,9 +71,13 @@ func runToolsCmd(cmd *cobra.Command, _ []string, registryFactory func() *tools.R
 	toolsutil.RegisterRuntimeTools(r, toolsutil.LoadRuntimeToolsRegisterConfigFromViper(), toolsutil.RuntimeToolLLMOptions{})
 	for _, name := range []string{toolsutil.BuiltinPlanCreate, toolsutil.BuiltinJobManage} {
 		if t, ok := r.Get(name); ok {
+			desc := strings.TrimSpace(t.Description())
+			if toolSearchOn && tools.IsDeferred(t) {
+				desc = "[deferred] " + desc
+			}
 			addToolPreview(extraPreviews, toolPreview{
 				Name:        t.Name(),
-				Description: t.Description(),
+				Description: desc,
 			})
 		}
 	}

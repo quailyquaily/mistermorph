@@ -38,7 +38,14 @@ func TestToolEnabledPrefersJobManageAndFallsBackToTodoUpdate(t *testing.T) {
 }
 
 func TestCanonicalToolName(t *testing.T) {
-	for in, want := range map[string]string{"todo_update": "job_manage", " TODO_UPDATE ": "job_manage", "job_manage": "job_manage", "todo_list": "todo_list"} {
+	for in, want := range map[string]string{
+		"todo_update":   "job_manage",
+		" TODO_UPDATE ": "job_manage",
+		"job_manage":    "job_manage",
+		"todo_list":     "job_list",
+		" TODO_LIST ":   "job_list",
+		"job_list":      "job_list",
+	} {
 		if got := CanonicalToolName(in); got != want {
 			t.Fatalf("CanonicalToolName(%q) = %q, want %q", in, got, want)
 		}

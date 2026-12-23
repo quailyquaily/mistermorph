@@ -30,6 +30,9 @@ func NewSendPhotoTool(api API, chatID string, cacheDir string, maxBytes int64) *
 
 func (t *SendPhotoTool) Name() string { return "send_photo" }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *SendPhotoTool) Deferred() bool { return true }
+
 func (t *SendPhotoTool) Description() string {
 	return "Sends a local image from file_cache_dir to the current Lark chat as an image message. Use send_file when it should be delivered as a file."
 }

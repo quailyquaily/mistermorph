@@ -47,6 +47,9 @@ func NewSendFileTool(api API, chatID int64, messageThreadID int64, cacheDir stri
 
 func (t *SendFileTool) Name() string { return "send_file" }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *SendFileTool) Deferred() bool { return true }
+
 func (t *SendFileTool) Description() string {
 	return "Sends a local file (from file_cache_dir) back to the current chat as a document. If you need more advanced behavior, describe it in text instead."
 }

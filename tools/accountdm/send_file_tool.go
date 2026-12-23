@@ -33,6 +33,9 @@ func NewSendFileTool(platform string, send SendFunc, cacheDir string, maxBytes i
 
 func (t *SendFileTool) Name() string { return t.name }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *SendFileTool) Deferred() bool { return true }
+
 func (t *SendFileTool) Description() string {
 	return fmt.Sprintf("Sends a local file under file_cache_dir to the user in this %s chat: an image or video is sent as one, anything else as a file. Use it to send generated artifacts. Files over %d MB are refused.", t.platform, t.maxBytes>>20)
 }

@@ -198,7 +198,7 @@ func AppendTodoWorkflowBlock(spec *agent.PromptSpec, registry *tools.Registry) {
 	if _, ok := registry.Get("job_manage"); !ok {
 		return
 	}
-	_, canList := registry.Get("todo_list")
+	_, canList := registry.Get("job_list")
 	content := strings.TrimSpace(todoWorkflowListSection(todoWorkflowBlockTemplateSource, canList))
 	if content == "" {
 		return

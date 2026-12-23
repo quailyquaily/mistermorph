@@ -556,4 +556,9 @@ func TestToolsRefuseOutsideTheOwnersRun(t *testing.T) {
 	if !tools.IsCodeModeExcluded(f.tools[WorkspaceUseName]) {
 		t.Fatal("workspace_use can be called from a script")
 	}
+	for _, tool := range New(Deps{Direct: true}) {
+		if tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) {
+			t.Fatalf("direct %s: deferred=%v subtaskExcluded=%v, want false/true", tool.Name(), tools.IsDeferred(tool), tools.IsSubtaskExcluded(tool))
+		}
+	}
 }

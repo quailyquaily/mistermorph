@@ -38,6 +38,7 @@ func TestRunTaskJobManageKeepsBashEnvAndKeepsValuesOutOfOutput(t *testing.T) {
 	cfg.Set("logging.file.dir", logDir)
 
 	calls := []llm.ToolCall{
+		{ID: "find", Name: "tool_search", Arguments: map[string]any{"query": "job_manage"}},
 		{ID: "edit", Name: "todo_update", Arguments: map[string]any{
 			"action": "update", "id": "weekly-report", "content": "Write the weekly report with charts",
 		}},

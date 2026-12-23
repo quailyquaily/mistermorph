@@ -46,7 +46,8 @@ func TestRunTaskJobManageFromCodeModeKeepsValuesOutOfOutput(t *testing.T) {
 	cfg.Set("logging.include_tool_params", true)
 	cfg.Set("logging.file.dir", logDir)
 
-	edit := `const token = ["synthetic", "dynamic", "value", "0098"].join("-");
+	edit := `await searchTools("job_manage");
+const token = ["synthetic", "dynamic", "value", "0098"].join("-");
 let unknown = "";
 try {
   await tools.job_manage({action: "update", id: "no-such-task", bash_env: [{name: "API_TOKEN", value: "synthetic-secret-value-0099"}]});

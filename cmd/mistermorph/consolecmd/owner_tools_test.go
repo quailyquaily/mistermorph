@@ -13,6 +13,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/llm"
+	"github.com/quailyquaily/mistermorph/tools"
 )
 
 func TestConsoleOwnerChatRun(t *testing.T) {
@@ -164,5 +165,72 @@ func TestWorkspaceUseActivitySummary(t *testing.T) {
 	event.Error = "refused"
 	if got := workspaceUseActivitySummary(event); got != "" {
 		t.Fatalf("failed call summary = %q", got)
+	}
+}
+
+func TestOwnerToolsDirectInSoloAndThreadsDeferredInRegularTopics(t *testing.T) {
+	rt, _, _ := newConsoleProgressPersistenceRuntime(t, nil, "work", false)
+	gen, err := rt.captureGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gen.release()
+
+	plainTopic, err := rt.store.CreateNamedTopic("Plain topic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadTopic, err := rt.store.CreateThreadTopic("Solo work thread", daemonruntime.ConsoleSoloTopicID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chat := daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef}
+	soloThread := daemonruntime.TaskTrigger{Source: "ui", Event: daemonruntime.SoloThreadTriggerEvent, Ref: consoleChatTriggerRef}
+	sw := pathroots.NewWorkspaceSwitch(t.TempDir())
+
+	cases := []struct {
+		name         string
+		job          consoleLocalTaskJob
+		wantDeferred bool
+	}{
+		{
+			name:         "regular topic is deferred",
+			job:          consoleLocalTaskJob{TaskID: "t-plain", TopicID: plainTopic.ID, Trigger: chat},
+			wantDeferred: true,
+		},
+		{
+			name:         "solo topic is directly visible",
+			job:          consoleLocalTaskJob{TaskID: "t-solo", TopicID: daemonruntime.ConsoleSoloTopicID, Trigger: chat},
+			wantDeferred: false,
+		},
+		{
+			name:         "solo thread trigger is directly visible",
+			job:          consoleLocalTaskJob{TaskID: "t-thread-start", TopicID: threadTopic.ID, Trigger: soloThread},
+			wantDeferred: false,
+		},
+		{
+			name:         "follow-up chat in solo thread topic is directly visible",
+			job:          consoleLocalTaskJob{TaskID: "t-thread-followup", TopicID: threadTopic.ID, Trigger: chat},
+			wantDeferred: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			built := rt.ownerTools(gen, tc.job, sw)
+			if len(built) != 4 {
+				t.Fatalf("ownerTools count = %d, want 4", len(built))
+			}
+			for _, tool := range built {
+				if got := tools.IsDeferred(tool); got != tc.wantDeferred {
+					t.Fatalf("%s deferred = %v, want %v", tool.Name(), got, tc.wantDeferred)
+				}
+			}
+			block := ownerToolsPromptBlock(!tc.wantDeferred)
+			if strings.Contains(block.Content, "tool_search") != tc.wantDeferred {
+				t.Fatalf("prompt block tool_search hint = %v, want %v: %q", !tc.wantDeferred, tc.wantDeferred, block.Content)
+			}
+		})
 	}
 }

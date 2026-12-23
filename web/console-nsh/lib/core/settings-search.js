@@ -145,7 +145,7 @@ export function buildSettingsSearchIndex(t, { sections = [], channels = [], tool
   if (has("tools")) {
     const where = [sectionTitles.get("tools")];
     for (const tool of tools) {
-      const title = t(tool.titleKey);
+      const title = tool.titleKey ? t(tool.titleKey) : tool.id;
       entries.push({ title, note: t(tool.noteKey), where, target: { section: "tools", text: title } });
       const groups = TOOL_ADVANCED_CONFIG_GROUPS[tool.id];
       if (groups) {

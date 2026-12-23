@@ -7,16 +7,18 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/toolschema"
+	"github.com/quailyquaily/mistermorph/tools/builtin"
 )
 
 // toolSchemaCatalog adds to the built-in tools the Console's own send_file and message_react,
-// which this package defines, the owner's cross-topic and workspace tools, and ask_user in the
-// channels whose chats can put a question to the person.
+// which this package defines, channel_post, the owner's cross-topic and workspace tools, and
+// ask_user in the channels whose chats can put a question to the person.
 var toolSchemaCatalog = sync.OnceValue(func() toolschema.Catalog {
 	catalog := toolschema.Build()
 	catalog.Channels["console"] = append(catalog.Channels["console"],
 		toolschema.Describe(&consoleSendFileTool{}),
 		toolschema.Describe(&consoleMessageReactTool{}),
+		toolschema.Describe(builtin.NewChannelPostTool()),
 	)
 	// The owner's own chat runs reach other topics and workspaces (internal/ownertools).
 	for _, tool := range ownertools.Catalog() {

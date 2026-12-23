@@ -3,14 +3,78 @@ package toolschema
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/memorytools"
+	"github.com/quailyquaily/mistermorph/internal/pathroots"
+	"github.com/quailyquaily/mistermorph/tools"
+	dmtools "github.com/quailyquaily/mistermorph/tools/accountdm"
+	"github.com/quailyquaily/mistermorph/tools/builtin"
+	larktools "github.com/quailyquaily/mistermorph/tools/lark"
+	mixintools "github.com/quailyquaily/mistermorph/tools/mixin"
+	slacktools "github.com/quailyquaily/mistermorph/tools/slack"
+	telegramtools "github.com/quailyquaily/mistermorph/tools/telegram"
 )
+
+func TestDefaultVisibilityAndDeferredTools(t *testing.T) {
+	var roots pathroots.PathRoots
+	coreVisible := []tools.Tool{
+		builtin.NewReadFileTool(0),
+		builtin.NewWriteFileTool(true, 0, roots),
+		builtin.NewBashTool(true, 0, 0, roots),
+		builtin.NewPowerShellTool(true, 0, 0, roots),
+		builtin.NewURLFetchTool(true, 0, 0, "", ""),
+		builtin.NewWebSearchTool(true, "", 0, 0, ""),
+		builtin.NewContactsListTool("", ""),
+		builtin.NewJobListTool(""),
+		builtin.NewChannelPostTool(),
+		telegramtools.NewReactTool(nil, 0, 0, nil),
+		slacktools.NewReactTool(nil, "", "", nil, nil),
+		larktools.NewReactTool(nil, ""),
+	}
+	coreVisible = append(coreVisible, agent.EngineTools()...)
+	for _, tool := range coreVisible {
+		if tools.IsDeferred(tool) {
+			t.Errorf("core/direct tool %s should not be deferred", tool.Name())
+		}
+	}
+	for _, tool := range memorytools.Catalog() {
+		wantDeferred := tool.Name() != "memory_save"
+		if tools.IsDeferred(tool) != wantDeferred {
+			t.Errorf("memory tool %s deferred = %v, want %v", tool.Name(), tools.IsDeferred(tool), wantDeferred)
+		}
+	}
+
+	deferredTools := []tools.Tool{
+		builtin.NewPlanCreateTool(nil, "", nil, 0),
+		builtin.NewJobManageTool(true, "", ""),
+		builtin.NewAgentSendTool(builtin.ContactsSendToolOptions{}),
+		builtin.NewDeferredContactsSendTool(builtin.ContactsSendToolOptions{}),
+		telegramtools.NewSendFileTool(nil, 0, 0, "", 0),
+		telegramtools.NewSendPhotoTool(nil, 0, 0, "", 0),
+		telegramtools.NewSendVoiceTool(nil, 0, 0, "", 0, nil),
+		slacktools.NewSendFileTool(nil, "", "", nil, "", 0),
+		larktools.NewSendFileTool(nil, "", "", 0),
+		larktools.NewSendPhotoTool(nil, "", "", 0),
+		larktools.NewSendVoiceTool(nil, "", "", 0),
+		mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentFile),
+		mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentPhoto),
+		mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentAudio),
+		dmtools.NewSendFileTool("Discord", nil, "", 0),
+	}
+	for _, tool := range deferredTools {
+		if !tools.IsDeferred(tool) {
+			t.Errorf("tool %s should be deferred", tool.Name())
+		}
+	}
+}
 
 func TestBuildListsEveryToolOnTheToolsPage(t *testing.T) {
 	catalog := Build()
 	for _, name := range []string{
 		"read_file", "write_file", "bash", "powershell", "url_fetch", "web_search",
-		"plan_create", "job_manage", "todo_list", "codemode", "tool_search", "spawn", "coder",
-		"contacts_send", "agent_send", "image_generate", "image_edit",
+		"plan_create", "job_manage", "job_list", "codemode", "tool_search", "spawn", "coder",
+		"contacts_send", "agent_send", "image_generate", "image_edit", "channel_post",
 		"memory_save", "memory_search", "memory_forget", "journal_search", "journal_read",
 	} {
 		tool, ok := catalog.Tools[name]
@@ -28,6 +92,8 @@ func TestBuildListsEveryToolOnTheToolsPage(t *testing.T) {
 		"mixin":    {"send_file", "send_photo", "send_voice"},
 		"wechat":   {"send_file"},
 		"whatsapp": {"send_file"},
+		"discord":  {"send_file", "message_react"},
+		"x":        {"channel_post"},
 	}
 	for channel, names := range channels {
 		got := catalog.Channels[channel]

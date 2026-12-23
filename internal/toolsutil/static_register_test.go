@@ -287,8 +287,8 @@ func TestRegisterStaticToolsTodoList(t *testing.T) {
 			}
 		})
 	}
-	if !IsKnownBuiltinToolName("todo_list") {
-		t.Fatal("todo_list is not a known built-in tool name")
+	if !IsKnownBuiltinToolName("job_list") || !IsKnownBuiltinToolName("todo_list") {
+		t.Fatal("job_list / legacy todo_list is not a known built-in tool name")
 	}
 }
 

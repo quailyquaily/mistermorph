@@ -77,6 +77,9 @@ type Deps struct {
 	// CheckThreadModelProfile validates a model_profile name for a new work thread (must exist
 	// in config and support text chat, listing usable profile names on error).
 	CheckThreadModelProfile func(profile string) error
+	// Direct exposes the four tools from the first step (Deferred() == false), as in Solo and its
+	// work threads, instead of hiding them behind tool_search.
+	Direct bool
 }
 
 // threadRoles is the roles a new work thread picks from, nil while the avatars are on a name set.
@@ -90,15 +93,17 @@ func (d *Deps) threadRoles() []agent.WorkerRole {
 	return nil
 }
 
-// New returns the tools for one owner Console chat run. They are deferred: found with tool_search
-// when it is on, listed with the others when it is off.
+// New returns the tools for one owner Console chat run. They are deferred in ordinary topics
+// (found with tool_search when it is on) and directly visible when deps.Direct is true (Solo and
+// Solo work threads).
 func New(deps Deps) []tools.Tool {
 	d := &deps
+	base := ownerTool{direct: deps.Direct}
 	return []tools.Tool{
-		&workspaceListTool{deps: d},
-		&workspaceUseTool{deps: d},
-		&topicSearchTool{deps: d},
-		&topicReadTool{deps: d},
+		&workspaceListTool{ownerTool: base, deps: d},
+		&workspaceUseTool{ownerTool: base, deps: d},
+		&topicSearchTool{ownerTool: base, deps: d},
+		&topicReadTool{ownerTool: base, deps: d},
 	}
 }
 
@@ -115,10 +120,13 @@ func (d *Deps) now() time.Time {
 	return time.Now()
 }
 
-// ownerTool is what every tool here shares: deferred, kept from subtasks, and checked at each call.
-type ownerTool struct{}
+// ownerTool is what every tool here shares: deferred unless direct (Solo and its work threads),
+// kept from subtasks, and checked at each call.
+type ownerTool struct {
+	direct bool
+}
 
-func (ownerTool) Deferred() bool        { return true }
+func (t ownerTool) Deferred() bool      { return !t.direct }
 func (ownerTool) SubtaskExcluded() bool { return true }
 
 // errNotOwnerRun is the error of a call from anywhere but the owner's own Console chat run.

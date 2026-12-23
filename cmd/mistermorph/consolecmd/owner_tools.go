@@ -32,6 +32,18 @@ func consoleOwnerChatRun(job consoleLocalTaskJob) bool {
 	return true
 }
 
+// consoleSoloOrThreadOwnerRun reports whether job is an owner chat run in Solo itself or in a
+// work thread Solo started (including follow-up messages the owner sends directly in that thread).
+func (r *consoleLocalRuntime) consoleSoloOrThreadOwnerRun(job consoleLocalTaskJob) bool {
+	if !consoleOwnerChatRun(job) {
+		return false
+	}
+	if daemonruntime.IsSoloTopicID(job.TopicID) || consoleSoloThreadTask(job.Trigger) {
+		return true
+	}
+	return r != nil && r.store != nil && r.store.TopicStartedFromSolo(job.TopicID)
+}
+
 // ownerTools builds workspace_list, workspace_use, topic_search and topic_read for one owner chat
 // run, bound to its task ID and its workspace switch.
 func (r *consoleLocalRuntime) ownerTools(generation *consoleLocalRuntimeGeneration, job consoleLocalTaskJob, sw *pathroots.WorkspaceSwitch) []tools.Tool {
@@ -53,6 +65,7 @@ func (r *consoleLocalRuntime) ownerToolDeps(generation *consoleLocalRuntimeGener
 	deps.UserText = job.Task
 	deps.ThreadRoles = func() *agent.WorkerRoleSet { return threadRoles(generation) }
 	deps.CheckThreadModelProfile = func(profile string) error { return validateThreadModelProfile(generation, profile) }
+	deps.Direct = r.consoleSoloOrThreadOwnerRun(job)
 	return deps
 }
 
@@ -78,11 +91,14 @@ func (r *consoleLocalRuntime) knownWorkspaceDeps(generation *consoleLocalRuntime
 }
 
 // ownerToolsPromptBlock tells an owner chat run when to reach past its own topic and workspace.
-func ownerToolsPromptBlock() agent.PromptBlock {
-	return agent.PromptBlock{Content: "## Other Topics and Workspaces\n\n" +
+func ownerToolsPromptBlock(direct bool) agent.PromptBlock {
+	body := "## Other Topics and Workspaces\n\n" +
 		"This is the owner's own Console chat. When the user refers to another conversation or to earlier work you cannot see here, find it with topic_search and read it with topic_read. " +
-		"When the task needs another project folder, see the known ones with workspace_list and switch this task to one with workspace_use: your file and shell tools then work there for the rest of the task, and the topic's attached workspace does not change. " +
-		"Find these tools with tool_search when they are not listed."}
+		"When the task needs another project folder, see the known ones with workspace_list and switch this task to one with workspace_use: your file and shell tools then work there for the rest of the task, and the topic's attached workspace does not change."
+	if !direct {
+		body += " Find these tools with tool_search when they are not listed."
+	}
+	return agent.PromptBlock{Content: body}
 }
 
 // recordWorkspaceUse notes that a run started in dir, for workspace_list's recent workspaces.

@@ -11,6 +11,12 @@ const (
 	// this name reaches job_manage.
 	LegacyToolName = "todo_update"
 
+	// ListToolName is the read-only tool that lists every scheduled job.
+	ListToolName = "job_list"
+	// LegacyListToolName is the list tool's earlier name. A call, a tool selection or a $ reference
+	// by this name reaches job_list.
+	LegacyListToolName = "todo_list"
+
 	// EnabledKey switches job_manage on and off.
 	EnabledKey = "tools.job_manage.enabled"
 	// LegacyEnabledKey is the earlier switch; it applies while EnabledKey is not set.
@@ -35,11 +41,16 @@ func ToolEnabled(r Reader) bool {
 	return r.GetBool(LegacyEnabledKey)
 }
 
-// CanonicalToolName is name with the legacy tool name replaced by job_manage; any other name is
-// returned as it is.
+// CanonicalToolName is name with legacy tool names replaced by job_manage / job_list; any other
+// name is returned as it is.
 func CanonicalToolName(name string) string {
-	if strings.EqualFold(strings.TrimSpace(name), LegacyToolName) {
+	trimmed := strings.TrimSpace(name)
+	switch {
+	case strings.EqualFold(trimmed, LegacyToolName):
 		return ToolName
+	case strings.EqualFold(trimmed, LegacyListToolName):
+		return ListToolName
+	default:
+		return name
 	}
-	return name
 }

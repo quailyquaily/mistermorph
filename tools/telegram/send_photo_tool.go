@@ -32,6 +32,9 @@ func NewSendPhotoTool(api API, chatID int64, messageThreadID int64, cacheDir str
 
 func (t *SendPhotoTool) Name() string { return "send_photo" }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *SendPhotoTool) Deferred() bool { return true }
+
 func (t *SendPhotoTool) Description() string {
 	return "Sends a local image (from file_cache_dir) back to the current chat as an inline Telegram photo. Use send_file instead when you want it delivered as a document."
 }

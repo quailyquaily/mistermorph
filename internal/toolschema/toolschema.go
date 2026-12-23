@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	"github.com/quailyquaily/mistermorph/internal/memorytools"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
@@ -48,10 +49,11 @@ func Build() Catalog {
 		builtin.NewContactsSendTool(builtin.ContactsSendToolOptions{}),
 		builtin.NewAgentSendTool(builtin.ContactsSendToolOptions{}),
 		builtin.NewJobManageTool(true, "", ""),
-		builtin.NewTodoListTool(""),
+		builtin.NewJobListTool(""),
 		builtin.NewPlanCreateTool(nil, "", nil, 0),
 		builtin.NewImageGenerateTool(builtin.ImageToolConfig{}),
 		builtin.NewImageEditTool(builtin.ImageToolConfig{}),
+		builtin.NewChannelPostTool(),
 	}
 	general = append(general, agent.EngineTools()...)
 	general = append(general, memorytools.Catalog()...)
@@ -83,6 +85,13 @@ func Build() Catalog {
 		},
 		"wechat":   {dmtools.NewSendFileTool("WeChat", nil, "", 0)},
 		"whatsapp": {dmtools.NewSendFileTool("WhatsApp", nil, "", 0)},
+		"discord": {
+			dmtools.NewSendFileTool("Discord", nil, "", 10<<20),
+			pluginchannel.NewReactToolForSchema("Discord"),
+		},
+		"x": {
+			builtin.NewChannelPostTool(),
+		},
 	}
 
 	out := Catalog{Tools: map[string]Tool{}, Channels: map[string][]Tool{}}

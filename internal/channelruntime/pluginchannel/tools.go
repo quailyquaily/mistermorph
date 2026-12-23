@@ -15,6 +15,11 @@ type ReactTool struct {
 	react            func(ctx context.Context, req ReactionRequest) error
 }
 
+// NewReactToolForSchema returns an inert message_react tool for parameter schema inspection.
+func NewReactToolForSchema(platform string) *ReactTool {
+	return newReactTool(platform, "", "", nil)
+}
+
 func newReactTool(platform, chatID, defaultMessageID string, react func(context.Context, ReactionRequest) error) *ReactTool {
 	return &ReactTool{
 		platform:         strings.TrimSpace(platform),

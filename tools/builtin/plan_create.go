@@ -36,6 +36,9 @@ func NewPlanCreateToolWithPersona(client llm.Client, defaultModel string, toolNa
 
 func (t *planCreateTool) Name() string { return "plan_create" }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *planCreateTool) Deferred() bool { return true }
+
 func (t *planCreateTool) Description() string {
 	return "Generate a concise execution plan for a task as JSON (plan object with thought/steps). Use when you want a plan before execution."
 }

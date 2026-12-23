@@ -29,8 +29,9 @@ const (
 	BuiltinURLFetch      = "url_fetch"
 	BuiltinWebSearch     = "web_search"
 	BuiltinPlanCreate    = "plan_create"
-	BuiltinJobManage     = "job_manage"
-	BuiltinTodoList      = "todo_list"
+	BuiltinJobManage     = jobconfig.ToolName
+	BuiltinJobList       = jobconfig.ListToolName
+	BuiltinTodoList      = BuiltinJobList
 	BuiltinImageGenerate = "image_generate"
 	BuiltinImageEdit     = "image_edit"
 	BuiltinContactsSend  = "contacts_send"
@@ -58,7 +59,7 @@ var builtinToolNameSet = map[string]struct{}{
 	BuiltinWebSearch:     {},
 	BuiltinPlanCreate:    {},
 	BuiltinJobManage:     {},
-	BuiltinTodoList:      {},
+	BuiltinJobList:       {},
 	BuiltinImageGenerate: {},
 	BuiltinImageEdit:     {},
 	BuiltinContactsSend:  {},
@@ -383,7 +384,16 @@ func RegisterStaticTools(reg *tools.Registry, cfg StaticRegistryConfig, selected
 		if len(selected) == 0 {
 			return true
 		}
-		return selected[name]
+		if selected[name] {
+			return true
+		}
+		if name == BuiltinJobList && selected[jobconfig.LegacyListToolName] {
+			return true
+		}
+		if name == BuiltinJobManage && selected[jobconfig.LegacyToolName] {
+			return true
+		}
+		return false
 	}
 	isEnabled := func(name string, enabled bool) bool {
 		return enabled || triggers[name]
@@ -466,10 +476,10 @@ func RegisterStaticTools(reg *tools.Registry, cfg StaticRegistryConfig, selected
 		_ = reg.Replace(builtin.NewContactsListTool(cfg.ContactsSend.StateDir, cfg.ContactsSend.ContactsDir))
 	}
 
-	// todo_list reads the TODO list in jobs.db. It only reads, so it does not depend on
+	// job_list reads the scheduled jobs in agent.db. It only reads, so it does not depend on
 	// tools.job_manage.enabled.
-	if isSelected(BuiltinTodoList) && strings.TrimSpace(cfg.TodoList.CronPath) != "" {
-		_ = reg.Replace(builtin.NewTodoListTool(cfg.TodoList.CronPath))
+	if isSelected(BuiltinJobList) && strings.TrimSpace(cfg.TodoList.CronPath) != "" {
+		_ = reg.Replace(builtin.NewJobListTool(cfg.TodoList.CronPath))
 	}
 
 	contactSendOpts := builtin.ContactsSendToolOptions{

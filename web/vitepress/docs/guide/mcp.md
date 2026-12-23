@@ -80,9 +80,9 @@ tools:
     enabled: true       # default; false sends every MCP tool with every request
 ```
 
-`tool_search` is offered whenever there are deferred tools to discover: MCP tools, an enabled `on_demand` server, or deferred built-in tools (`memory_search`, `journal_search`, `config_get`, `config_set`, Console owner tools, or `contacts_send` outside awareness runs).
+`tool_search` is offered whenever there are deferred tools to discover: MCP tools, an enabled `on_demand` server, or deferred built-in tools (`job_manage`, `plan_create`, `agent_send`, `contacts_send` outside awareness runs, `send_file` / `send_photo` / `send_voice`, `memory_search` / `memory_forget` / `journal_search` / `journal_read`, `config_get` / `config_set`, Console owner tools in regular topics, and Console install tools).
 
-- Core built-in tools (`read_file`, `write_file`, `bash`, `url_fetch`, `web_search`, `spawn`, etc.) stay visible; MCP tools and deferred built-ins stay hidden until the model finds them with `tool_search` by name or description.
+- Core tools (`read_file`, `write_file`, `bash` / `powershell`, `url_fetch`, `web_search`, `contacts_list`, `job_list`, `memory_save`, `codemode`, `spawn`, `coder`, `list_model_profiles`, plus direct interactive tools such as `ask_user`, `message_react`, `work_thread` and `workspace_*` / `topic_*` in Solo and work threads, and `channel_post`) stay visible from the first step; MCP tools and deferred built-ins stay hidden until the model finds them with `tool_search` by name or description.
 - A search can name a server (`server`), which connects an enabled on-demand server for that task and searches its tools. Give servers a `description` so they can be found before connecting.
 - A found tool can be called from the next step, and stays visible for the rest of the conversation. `/clear` forgets it.
 - `$mcp_<name>` still makes all of that server's allowed tools visible from the first request.

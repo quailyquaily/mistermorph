@@ -82,6 +82,9 @@ func (t *JobManageTool) SetAddContext(ctx todo.AddResolveContext) {
 
 func (t *JobManageTool) Name() string { return jobconfig.ToolName }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *JobManageTool) Deferred() bool { return true }
+
 func (t *JobManageTool) Description() string {
 	return "Manages jobs: the scheduled agent tasks of the TODO list. Supports add_once, add_recurring, get, update, and delete actions. " +
 		"Every job has a stable id (new jobs get a generated `job-<uuid>` id, returned by add); get, update and delete take that id. " +

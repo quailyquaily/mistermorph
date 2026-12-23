@@ -9,11 +9,12 @@ This document specifies the built-in and runtime-injected tools implemented in M
 Tools are grouped into three registration lifetimes:
 
 - **Static tools** (constructed directly from configuration and Contacts/state storage):
-  - `read_file`, `write_file`, `bash`, `powershell`, `url_fetch`, `web_search`, `contacts_send`, `agent_send`, `contacts_list`, `todo_list`, `config_get`, `config_set`.
+  - `read_file`, `write_file`, `bash`, `powershell`, `url_fetch`, `web_search`, `contacts_send`, `agent_send`, `contacts_list`, `job_list`, `config_get`, `config_set`.
+  - Core visible static tools: `read_file`, `write_file`, `bash` (`powershell` when enabled), `url_fetch`, `web_search`, `contacts_list`, and [`job_list`](#job_list) (formerly `todo_list`).
   - [`contacts_send`](#contacts_send): visible by default in awareness runs (heartbeat, cron) when enabled; an explicit `$contacts_send` token exposes it for a single task. Ordinary runs (Console, Telegram, Slack, and other channel runtimes) register it as a deferred tool when enabled and `tools.tool_search.enabled` is on (hidden until discovered via `tool_search`). Group chats and Bluesky/X public threads still require an explicit `$contacts_send`.
-  - [`agent_send`](#agent_send): exposed only while at least one active Contact has `kind: agent`.
+  - [`agent_send`](#agent_send): registered while at least one active Contact has `kind: agent`; deferred via `tool_search` when `tools.tool_search.enabled` is on (unless explicitly `$agent_send`-referenced).
   - [`contacts_list`](#contacts_list): lists contacts stored in `agent.db` whenever a contacts folder is configured.
-  - [`todo_list`](#todo_list): lists scheduled jobs stored in `agent.db` whenever the runtime has a state folder. Read-only; independent of `tools.job_manage.enabled`.
+  - [`job_list`](#job_list) (formerly `todo_list`): lists scheduled jobs stored in `agent.db` whenever the runtime has a state folder. Read-only; independent of `tools.job_manage.enabled`.
   - [`config_get` and `config_set`](#config_get-and-config_set): inspect and update the agent's configuration as deferred tools discovered via `tool_search` (registered only while `tools.tool_search.enabled` is on and the runtime knows its config location). Awareness runs (heartbeat, cron) receive `config_get` only.
 - **Engine-scoped tools** (registered when `agent.New(...)` assembles an engine for a run):
   - [`spawn`](#spawn): delegates an isolated subtask; depends on the active subtask runner and parent tool lookup.
@@ -21,15 +22,15 @@ Tools are grouped into three registration lifetimes:
   - [`coder`](#coder): drives a persistent local session with Codex (`codex`), Claude Code (`claude`), Antigravity (`agy`), or Grok Build (`grok`); depends on the active subtask runner.
   - [`codemode`](#codemode): registered when `tools.codemode.enabled` is on (default `true`); executes a sandboxed JavaScript program that calls the run's tools. Never exposed to subtasks.
 - **Runtime-dependent tools** (injected per run or per task once runtime services and audience context are bound):
-  - [`job_manage`](#job_manage) (formerly `todo_update`): depends on the active LLM client/model, state folder, and contacts paths from runtime config.
-  - [`plan_create`](#plan_create): depends on the active LLM client and model.
+  - [`job_manage`](#job_manage) (formerly `todo_update`): depends on the active LLM client/model, state folder, and contacts paths from runtime config. Deferred via `tool_search` when `tools.tool_search.enabled` is on (unless explicitly `$job_manage`-referenced).
+  - [`plan_create`](#plan_create): depends on the active LLM client and model. Deferred via `tool_search` when `tools.tool_search.enabled` is on (unless explicitly `$plan_create`-referenced).
   - [`image_generate`](#image_generate), [`image_edit`](#image_edit): evaluated per task; depend on usable image LLM configuration, `file_cache_dir`, and image intent or session retention state.
-  - [`send_file`](#send_file-channel-and-console), [`send_photo`](#send_photo-telegram-lark-mixin), [`send_voice`](#send_voice-telegram-lark-mixin): channel media delivery tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo` and `send_voice` in Telegram, Lark, and Mixin).
+  - [`send_file`](#send_file-channel-and-console), [`send_photo`](#send_photo-telegram-lark-mixin), [`send_voice`](#send_voice-telegram-lark-mixin): channel media delivery tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo` and `send_voice` in Telegram, Lark, and Mixin). Deferred via `tool_search` when `tools.tool_search.enabled` is on.
   - [`message_react`](#message_react-console-telegram-slack-lark-discord): emoji reaction tool in Console, Telegram, Slack, Lark, and Discord; parameters and target context differ by channel.
   - `ask_user`: structured question-card tool injected in Console and interactive chat runtimes (`internal/channelruntime/taskruntime`).
   - `channel_post`: proactive public timeline/thread posting tool for owner or scheduled runs on channels that declare posting capability (such as the built-in `x` channel plugin).
   - [`memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read`](#memory-and-journal-tools): registered for top-level runs that have an audience when `memories.enabled` is on (default `true`). `memory_save` is always visible; the other four are deferred and discovered via `tool_search`. See [Memories](./memories.md#tools).
-  - [`workspace_list`, `workspace_use`, `topic_search`, `topic_read`](#other-topics-and-workspaces-console): registered exclusively for the Console owner's own chat runs (never in TODO runs, Agent Link messages, channel runtimes, or subtasks). Deferred; discovered via `tool_search` when enabled.
+  - [`workspace_list`, `workspace_use`, `topic_search`, `topic_read`](#other-topics-and-workspaces-console): registered exclusively for the Console owner's own chat runs (never in TODO runs, Agent Link messages, channel runtimes, or subtasks). Always visible in **Solo** and **Solo work threads**; deferred via `tool_search` in ordinary Console chat topics when `tools.tool_search.enabled` is on.
   - [`work_thread`](#work_thread-console-solo): registered exclusively for the Console owner's runs in Solo. Always visible there (not deferred).
   - `skill_install_preview`, `skill_install`, `plugin_install_preview`, `plugin_install`: Console only. Naming one explicitly with `$` (as **Add skill** / **Add plugin** in Console Settings does) exposes it directly and restricts the run to only the install tools. When `tools.tool_search.enabled` is on (default `true`), all other Console tasks receive them as deferred tools discovered via `tool_search`. `skill_install` and `plugin_install` always require user approval.
 
@@ -123,8 +124,8 @@ Design invariants across all phases:
 
 Running `morph tools` prints a static inspection summary divided into:
 
-- **Core tools:** entries from the static base registry.
-- **Extra tools:** preview of engine-scoped and runtime-dependent tools (`spawn`, `coder`, `plan_create`, `job_manage`, and image tools when task intent allows them). `list_model_profiles` depends on the configured profile set and is omitted from the static preview.
+- **Core tools:** always-visible static tools from the base registry (`read_file`, `write_file`, `bash` / `powershell`, `url_fetch`, `web_search`, `contacts_list`, `job_list`).
+- **Extra tools:** engine-scoped tools (`spawn`, `coder`), runtime-dependent tools (`plan_create`, `job_manage`), and—when `tools.tool_search.enabled` is active—deferred built-in tools and MCP tools (prefixed `[deferred]`), plus image tools when task intent allows them. `list_model_profiles` depends on the configured profile set and is omitted from the static preview.
 - **Telegram tools:** static preview rows for Telegram runtime tools.
 
 ---
@@ -303,7 +304,7 @@ Purpose: query the web and return structured search results (backed by DuckDuckG
 
 ## `job_manage`
 
-Purpose: create, inspect, update in place, or delete scheduled TODO jobs stored in `file_state_dir/agent.db`.
+Purpose: create, inspect, update in place, or delete scheduled TODO jobs stored in `file_state_dir/agent.db`. Deferred behind `tool_search` by default when `tools.tool_search.enabled` is on (or exposed directly on step 1 via `$job_manage`).
 
 ### Compatibility alias (`todo_update`)
 
@@ -365,7 +366,7 @@ All actions return a JSON object containing:
 
 ### Constraints, retries, and errors
 
-- **Transactional SQLite sharing:** `job_manage`, the scheduler, the Console, and `todo_list` share the `jobs` table in `agent.db` across processes; every write executes in a single transaction.
+- **Transactional SQLite sharing:** `job_manage`, the scheduler, the Console, and `job_list` share the `jobs` table in `agent.db` across processes; every write executes in a single transaction.
 - **LLM dependency:** `add_*` (when `people` resolution runs) and semantic `delete` (when `id` is omitted) require an injected LLM client and model; `add_*` also validates Markdown reference IDs before writing. `get`, `update`, and `delete` by `id` require no LLM. Semantic `delete` without `id` errors on zero matches or ambiguous multi-matches.
 - **One-time retry schedule:** if a scheduled one-time (`at`) job run fails, the scheduler retries after `1`, `5`, `15`, and `60` minutes before stopping; updating the job with a new `at` resets retry state.
 - **Graph & trigger validation:** `triggers`, `uses`, and `join` enforce the exact validation rules and error messages of `PUT /todo/tasks`—rejecting unknown trigger `kind`s, schedule triggers without strictly one of `at` or `cron`, duplicate `poke` triggers, message triggers missing `channel` or `chat_id`, unknown upstream jobs, self-references, dependency cycles (naming the loop), duplicate entries in `uses`, unknown `join` modes, and deletion of any job currently referenced in another job's `uses`.
@@ -397,9 +398,9 @@ All actions return a JSON object containing:
 
 ---
 
-## `todo_list`
+## `job_list`
 
-Purpose: list all scheduled TODO jobs (one-time and recurring, enabled and disabled) stored in `<file_state_dir>/agent.db`.
+Purpose: list all scheduled jobs (one-time and recurring, enabled and disabled) stored in `<file_state_dir>/agent.db` (legacy alias `todo_list` remains accepted).
 
 Parameters: none (always reads the runtime's own `jobs` table; extra parameters are ignored).
 
@@ -425,7 +426,8 @@ Returns JSON:
 
 Notes:
 
-- Strictly read-only: never modifies jobs or computes upcoming fire times.
+- Strictly read-only and always visible in the core static set: never modifies jobs or computes upcoming fire times.
+- Backward compatibility for `todo_list` remains active: tool calls named `todo_list`, `BuiltinToolNames` entries naming `todo_list`, and `$todo_list` task references resolve automatically to `job_list`.
 - Registered whenever the runtime has a state folder, even if `job_manage` is disabled (must be included in `BuiltinToolNames` when an explicit allowlist is set).
 - Unreadable state (such as a corrupted `agent.db` or failed `cron.yaml` import) returns an explicit error rather than an empty list.
 
@@ -675,7 +677,7 @@ Shares the exact parameter schema, envelope format, batch planner, sender, and o
 
 Constraints:
 
-- **Dynamic registration:** exposed only when at least one active Contact has `kind: agent` (re-queried from `contacts` when preparing each task). Has no separate `enabled` config key—deactivating or deleting all Agent contacts hides the tool.
+- **Dynamic registration & deferred visibility:** registered only when at least one active Contact has `kind: agent` (re-queried from `contacts` when preparing each task), and deferred behind `tool_search` when `tools.tool_search.enabled` is on (unless explicitly `$agent_send`-referenced). Has no separate `enabled` config key—deactivating or deleting all Agent contacts removes the tool.
 - **Strict target verification:** every target is re-verified immediately before planning delivery. Protocol handles such as `tg:@username` must resolve to an active `kind: agent` Contact; arbitrary raw addresses cannot bypass this check, and multi-target calls abort completely if any target is not an active Agent.
 - **Per-contact cooldown (`contacts.agent_send.cooldown`):** after a successful send to an Agent contact (via either `agent_send` or `contacts_send`), further sends to that contact are rejected until the cooldown expires (default `30s`; `0` disables). Failed sends do not trigger cooldown.
 
@@ -948,7 +950,7 @@ No other globals or host capabilities exist: timers, `import`, `eval`, filesyste
 
 ## `plan_create`
 
-Purpose: generate a structured JSON execution plan (typically invoked automatically by the engine on complex multi-step tasks).
+Purpose: generate a structured JSON execution plan for complex multi-step tasks. Deferred behind `tool_search` when `tools.tool_search.enabled` is on (or exposed directly via `$plan_create`).
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -1001,7 +1003,7 @@ Constraints:
 
 ## `send_file` (Channel and Console)
 
-Purpose: send a local file directly to the active conversation.
+Purpose: send a local file directly to the active conversation. Deferred behind `tool_search` across Console and all channel runtimes when `tools.tool_search.enabled` is on.
 
 Availability and roots:
 - **Console:** files up to `64` MiB from `workspace_dir` or `file_cache_dir` (see [Received files](console/received-files.md)).
@@ -1022,7 +1024,7 @@ Constraints:
 
 ## `send_photo` (Telegram, Lark, Mixin)
 
-Purpose: send a cached image into the active chat rendered inline as a photo.
+Purpose: send a cached image into the active chat rendered inline as a photo. Deferred behind `tool_search` when `tools.tool_search.enabled` is on.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -1037,7 +1039,7 @@ Constraints:
 
 ## `send_voice` (Telegram, Lark, Mixin)
 
-Purpose: send a local audio file (`.ogg`/Opus recommended) as an inline voice message.
+Purpose: send a local audio file (`.ogg`/Opus recommended) as an inline voice message. Deferred behind `tool_search` when `tools.tool_search.enabled` is on.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|

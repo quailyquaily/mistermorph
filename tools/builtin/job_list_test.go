@@ -226,8 +226,8 @@ func TestTodoListReadFailuresAreErrors(t *testing.T) {
 		if err == nil || out != "" {
 			t.Fatalf("Execute() = %q, %v; want an error", out, err)
 		}
-		if !strings.Contains(err.Error(), "todo_list") {
-			t.Fatalf("error = %v, want it to name todo_list", err)
+		if !strings.Contains(err.Error(), "job_list") {
+			t.Fatalf("error = %v, want it to name job_list", err)
 		}
 	})
 	t.Run("state folder is a file", func(t *testing.T) {
@@ -258,8 +258,8 @@ func TestTodoListReadFailuresAreErrors(t *testing.T) {
 }
 
 func TestTodoListSchemaTakesNoParameters(t *testing.T) {
-	tool := NewTodoListTool("")
-	if tool.Name() != "todo_list" {
+	tool := NewJobListTool("")
+	if tool.Name() != "job_list" {
 		t.Fatalf("name = %q", tool.Name())
 	}
 	var schema struct {

@@ -91,9 +91,12 @@ import { t } from "./i18n";
 import {
   CHANNEL_GROUP_TRIGGER_VALUES,
   CHANNEL_ITEMS,
+  CHANNEL_LOGOS,
   LOCAL_CONSOLE_ENDPOINT_REF,
   MANAGED_RUNTIME_ITEMS,
+  TOOL_CHANNELS,
   type SettingsSection,
+  type ToolChannel,
   type ToolItem,
 } from "./constants";
 
@@ -2862,12 +2865,47 @@ export function createSettingsStore() {
       toolSchemaPreview.json = String(err?.message || err || "");
     }
   }
+  const toolChannels = computed<ToolChannel[]>(() => {
+    const known = new Set(TOOL_CHANNELS.map((ch) => ch.id));
+    const extras: ToolChannel[] = [];
+    for (const p of channelPlugins()) {
+      const ch = p?.channel;
+      if (!ch?.id || p.enabled === false || known.has(ch.id)) continue;
+      const caps = Array.isArray(ch.capabilities) ? ch.capabilities : [];
+      const pluginTools: string[] = [];
+      if (caps.includes("files")) pluginTools.push("send_file");
+      if (caps.includes("reactions")) pluginTools.push("message_react");
+      if (caps.includes("posts")) pluginTools.push("channel_post");
+      if (pluginTools.length === 0) continue;
+      known.add(ch.id);
+      const iconDataUrl = trimText(ch.icon_data_url);
+      extras.push({
+        id: ch.id,
+        title: trimText(ch.title) || p.name,
+        logo: CHANNEL_LOGOS[ch.id],
+        logoSrc: iconDataUrl || undefined,
+        icon: !CHANNEL_LOGOS[ch.id] && !iconDataUrl ? "PhPuzzlePiece" : undefined,
+        tools: pluginTools,
+      });
+    }
+    return extras.length > 0 ? [...TOOL_CHANNELS, ...extras] : TOOL_CHANNELS;
+  });
+
   function previewToolSchema(item: ToolItem) {
     return showToolSchema(item.id, (catalog) => catalog?.tools?.[item.id]);
   }
   function previewChannelToolSchema(channel: { id: string; title: string }, row: { id: string }) {
     return showToolSchema(`${row.id} · ${channel.title}`, (catalog) =>
-      (catalog?.channels?.[channel.id] || []).find((tool: any) => tool.name === row.id),
+      (catalog?.channels?.[channel.id] || []).find((tool: any) => tool.name === row.id) ||
+      (row.id === "send_file" ? (catalog?.channels?.discord || []).find((tool: any) => tool.name === "send_file") : null) ||
+      (row.id === "message_react" ? (catalog?.channels?.discord || []).find((tool: any) => tool.name === "message_react") : null) ||
+      catalog?.tools?.[row.id] ||
+      (catalog?.channels?.console || []).find((tool: any) => tool.name === row.id),
+    );
+  }
+  function previewConsoleToolSchema(item: { id: string }) {
+    return showToolSchema(item.id, (catalog) =>
+      (catalog?.channels?.console || []).find((tool: any) => tool.name === item.id) || catalog?.tools?.[item.id],
     );
   }
   function setToolEnabled(id: string, value: boolean) {
@@ -3790,6 +3828,7 @@ export function createSettingsStore() {
     untracked(() => {
       // General's Setup row opens the agent's setup, where its settings can be changed.
       if (["agent", "tools", "mcp", "general"].includes(sectionID)) {
+        if (sectionID === "tools" && selectedEndpointIsConsole()) void loadChannelPlugins();
         if (!agentSettingsLoaded() && !agentLoading()) {
           void loadAgentSettings(settingsEndpointRef());
           return;
@@ -4070,9 +4109,11 @@ export function createSettingsStore() {
     registerAdvancedPanelSave,
     saveAdvancedSettings,
     // tools
+    toolChannels,
     toolSchemaPreview,
     previewToolSchema,
     previewChannelToolSchema,
+    previewConsoleToolSchema,
     setToolEnabled,
     agentNameSet,
     agentNameSetSupported,

@@ -43,7 +43,7 @@ These appenders run across the main task execution flows: awareness tasks (`inte
 
 ### 5. Tool search and Code Mode
 
-- With `tools.tool_search.enabled`, the system prompt lists only visible tools and appends a `[[ Tool Search ]]` block; hidden MCP tools do not appear in prompt text. Each LLM request's `Tools` slice carries the active visible set, expanding as `tool_search` discovers deferred tools.
+- With `tools.tool_search.enabled`, the system prompt lists only visible tools and appends a `[[ Tool Search ]]` block; hidden MCP tools and deferred built-in tools (`plan_create`, `job_manage`, `agent_send`, `contacts_send`, `config_*`, `memory_search` / `memory_forget` / `journal_*`, Console owner & install tools, and channel `send_file` / `send_photo` / `send_voice` tools) stay out of initial schemas until discovered via `tool_search` (or explicitly `$`-referenced). Each LLM request's `Tools` slice carries the active visible set, expanding as `tool_search` discovers deferred tools.
 - With `tools.codemode.enabled` (default `true`), the system prompt appends a `[[ Code Mode ]]` block describing the script API without repeating tool schemas. See [`codemode`](../tools.md#codemode).
 
 ## Group Trigger and Addressing

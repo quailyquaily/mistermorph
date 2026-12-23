@@ -34,6 +34,9 @@ func NewSendVoiceTool(api API, defaultChatID int64, messageThreadID int64, cache
 
 func (t *SendVoiceTool) Name() string { return "send_voice" }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *SendVoiceTool) Deferred() bool { return true }
+
 func (t *SendVoiceTool) Description() string {
 	return "Sends a Telegram voice message from a local audio file under `file_cache_dir`. Use chat_id when not running in an active chat context." +
 		"It only sends an existing local voice file. If you do not have a file path, try to generate one."

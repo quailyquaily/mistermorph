@@ -67,6 +67,9 @@ func (t *SendAttachmentTool) Name() string {
 	}
 }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *SendAttachmentTool) Deferred() bool { return true }
+
 func (t *SendAttachmentTool) Description() string {
 	switch t.kind {
 	case AttachmentPhoto:

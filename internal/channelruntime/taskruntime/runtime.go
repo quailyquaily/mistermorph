@@ -684,6 +684,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		referenceText = text
 	}
 	var toolTriggers map[string]bool
+	var explicitVisible []string
 	runtimeToolsConfig := rt.commonDeps.RuntimeToolsConfig
 	if req.RuntimeToolsConfig != nil {
 		runtimeToolsConfig = *req.RuntimeToolsConfig
@@ -711,6 +712,11 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 				toolTriggers = make(map[string]bool)
 			}
 			toolTriggers[name] = true
+		}
+		for name, triggered := range toolTriggers {
+			if triggered && name != toolsutil.BuiltinImageGenerate && name != toolsutil.BuiltinImageEdit {
+				explicitVisible = append(explicitVisible, name)
+			}
 		}
 		if rt.commonDeps.RegisterTriggeredStaticTools != nil {
 			reg.Remove(toolsutil.BuiltinAgentSend)
@@ -804,7 +810,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 					foundTools = found
 				}
 			}
-			visible := append(newToolNames(reg, registeredBefore), foundTools...)
+			visible := append(append(newToolNames(reg, registeredBefore), foundTools...), explicitVisible...)
 			option, closeSearch, searchErr := ToolSearchOption(reg, rt.commonDeps.MCPServers, runtimeToolsConfig.ToolSearch, visible, logger)
 			if searchErr != nil {
 				return preparedRuntimeRun{}, searchErr

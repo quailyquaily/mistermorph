@@ -42,6 +42,9 @@ func NewSendFileTool(api API, defaultChannelID, defaultThreadTS string, allowedC
 
 func (t *SendFileTool) Name() string { return "send_file" }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *SendFileTool) Deferred() bool { return true }
+
 func (t *SendFileTool) Description() string {
 	return "Uploads a local file under file_cache_dir to Slack. Use this when you need to send generated artifacts back to the current channel."
 }

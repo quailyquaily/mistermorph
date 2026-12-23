@@ -3247,7 +3247,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		}
 		promptprofile.AppendConsoleRuntimeBlocks(spec)
 		if ownerRun {
-			spec.Blocks = append(spec.Blocks, ownerToolsPromptBlock())
+			spec.Blocks = append(spec.Blocks, ownerToolsPromptBlock(r.consoleSoloOrThreadOwnerRun(job)))
 		}
 		if soloRun {
 			spec.Blocks = append(spec.Blocks, r.soloPromptBlock())

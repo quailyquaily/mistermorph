@@ -30,6 +30,9 @@ func NewSendVoiceTool(api API, chatID string, cacheDir string, maxBytes int64) *
 
 func (t *SendVoiceTool) Name() string { return "send_voice" }
 
+// Deferred reports whether tool search hides the tool until the model finds it.
+func (t *SendVoiceTool) Deferred() bool { return true }
+
 func (t *SendVoiceTool) Description() string {
 	return "Sends a local OPUS audio file from file_cache_dir to the current Lark chat as an audio message."
 }

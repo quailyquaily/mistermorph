@@ -214,29 +214,44 @@ func TestToolSearchDefaultsOnAndStaysOutWithoutMCP(t *testing.T) {
 	}
 
 	route := llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-5.2"}}
-	client := &scriptedClient{}
-	rt, err := Bootstrap(depsutil.CommonDependencies{
-		Logger:             func() (*slog.Logger, error) { return slog.Default(), nil },
-		LogOptions:         func() agent.LogOptions { return agent.LogOptions{} },
-		ResolveLLMRoute:    func(string) (llmutil.ResolvedRoute, error) { return route, nil },
-		CreateLLMClient:    func(llmutil.ResolvedRoute) (llm.Client, error) { return client, nil },
-		Registry:           func() *tools.Registry { return tools.NewRegistry() },
-		RuntimeToolsConfig: cfg,
-		PromptSpec: func(_ context.Context, _ *slog.Logger, _ agent.LogOptions, _ string, _ llm.Client, _ string, _ []string) (agent.PromptSpec, []string, error) {
-			return agent.DefaultPromptSpec(), nil, nil
-		},
-	}, BootstrapOptions{AgentConfig: agent.Config{MaxSteps: 2}})
-	if err != nil {
-		t.Fatal(err)
+	runWith := func(runCfg toolsutil.RuntimeToolsRegisterConfig) *scriptedClient {
+		client := &scriptedClient{}
+		rt, err := Bootstrap(depsutil.CommonDependencies{
+			Logger:             func() (*slog.Logger, error) { return slog.Default(), nil },
+			LogOptions:         func() agent.LogOptions { return agent.LogOptions{} },
+			ResolveLLMRoute:    func(string) (llmutil.ResolvedRoute, error) { return route, nil },
+			CreateLLMClient:    func(llmutil.ResolvedRoute) (llm.Client, error) { return client, nil },
+			Registry:           func() *tools.Registry { return tools.NewRegistry() },
+			RuntimeToolsConfig: runCfg,
+			PromptSpec: func(_ context.Context, _ *slog.Logger, _ agent.LogOptions, _ string, _ llm.Client, _ string, _ []string) (agent.PromptSpec, []string, error) {
+				return agent.DefaultPromptSpec(), nil, nil
+			},
+		}, BootstrapOptions{AgentConfig: agent.Config{MaxSteps: 2}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rt.Run(context.Background(), RunRequest{Task: "hello"}); err != nil {
+			t.Fatal(err)
+		}
+		return client
 	}
-	if _, err := rt.Run(context.Background(), RunRequest{Task: "hello"}); err != nil {
-		t.Fatal(err)
+
+	// With default runtime tools, job_manage is deferred, so tool_search turns on and hides job_manage.
+	defaultClient := runWith(cfg)
+	if got := requestTools(defaultClient.requests[0]); !strings.Contains(got, "tool_search") || strings.Contains(got, "job_manage") {
+		t.Fatalf("default runtime tools = %s, want tool_search without job_manage", got)
 	}
+
+	// With no MCP and no deferred tools registered, tool_search stays out completely.
+	noDeferredCfg := cfg
+	noDeferredCfg.JobManage.Enabled = false
+	noDeferredCfg.PlanCreate.Enabled = false
+	client := runWith(noDeferredCfg)
 	if got := requestTools(client.requests[0]); strings.Contains(got, "tool_search") {
-		t.Fatalf("no MCP configured, but tools = %s", got)
+		t.Fatalf("no MCP or deferred tools configured, but tools = %s", got)
 	}
 	if strings.Contains(client.requests[0].Messages[0].Content, "[[ Tool Search ]]") {
-		t.Fatal("no MCP configured, but the prompt has the tool search block")
+		t.Fatal("no MCP or deferred tools configured, but the prompt has the tool search block")
 	}
 }
 

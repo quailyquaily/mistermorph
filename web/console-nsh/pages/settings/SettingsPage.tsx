@@ -31,6 +31,8 @@ import {
   SETTINGS_SECTION_GROUPS,
   SETTINGS_SECTION_IDS,
   type SettingsSection,
+  TOOL_CHANNEL_ITEMS,
+  TOOL_CONSOLE_ITEMS,
   TOOL_ITEMS,
 } from "./constants";
 import { t } from "./i18n";
@@ -304,7 +306,7 @@ export function SettingsPage() {
     (buildSettingsSearchIndex as any)(t, {
       sections: s.settingsSections(),
       channels: s.channelTiles(),
-      tools: TOOL_ITEMS,
+      tools: [...TOOL_ITEMS, ...TOOL_CHANNEL_ITEMS, ...TOOL_CONSOLE_ITEMS],
       app: isBrowser(),
       networkProxy: hasFeature("networkProxy"),
     });
