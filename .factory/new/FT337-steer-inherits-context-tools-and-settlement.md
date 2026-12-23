@@ -109,3 +109,16 @@ All channels (`console`, `telegram`, `slack`, `lark`, `mixin`, `line`, `accountd
 
 ## factory · 2026-12-23 17:26
 Built in 3 commits on factory/FT337-steer-inherits-context-tools-and-settlement (65fed4f8d feat(agent), 6ac3fbd51 feat(runtimecontrol), fb22a6fae docs; head 6ac3fbd51): prefix-inheriting steer runner bound per taskruntime run, default-deny confinement (5 steps, 45s, no new config), generalized SteerQueue settlement barrier with CONTINUE/APPLY handoff, Console + all channel runtimes wired through one SteerResponder, docs updated in docs/chat.md, docs/console.md, docs/arch/prompt.md. Decisions as in plan above. Installs: none. Tests: full gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed on final tree (178 packages ok, per coder; manager re-verified gofmt, vet on touched packages, and go test for runtimecontrol/agent/taskruntime). Not checked: live provider cache hits (request structure asserted only), Console UI not looked at (web/console-nsh untouched), per-channel end-to-end beyond shared taskruntime tests. Race runs on runtimecontrol/agent and steer tests passed before last small edits and were not repeated.
+
+## factory · review · 2026-12-23 17:30
+head: 6ac3fbd51a9044015eb03c75d75a80da0384be4c
+verdict: fix
+fix:
+- [P1] internal/channelruntime/taskruntime/runtime.go:947: 插件的 PreToolUse 在 steer 白名单检查之后执行，可通过 updatedInput 将已获准的 url_fetch GET 改成 POST 或加 download_path，agent/engine_loop.go:521 接受改写后不重查；实际执行的最终参数必须满足 steer 限制，违规拒绝并强制 APPLY。
+- [P1] internal/channelruntime/taskruntime/steer_runner.go:76: 白名单允许 HEAD 与显式空 body，但真实工具 tools/builtin/url_fetch.go:195 不支持 HEAD、第 246 行拒绝带空 body 的 GET，验收要求的请求实际执行不了；现有测试用 steerStubTool 掩盖了差异，修复须让真实工具路径可用并用真实工具或等价路径测试。
+- [P1] agent/engine.go:584: OnPrefix 在首轮上下文压缩之前保存历史，长对话触发压缩（agent/context_compaction_engine.go:62）后主请求用新 checkpoint 与缩短历史、steer 仍用压缩前内容且禁用自身压缩，前缀不一致甚至可能超窗；应以主任务实际发送的首轮请求为准。
+- [P1] internal/runtimecontrol/steer_responder.go:312: 在第 199 行实际投递回复之前就结算 CONTINUE，Telegram 发布或 Console 写入失败时主任务仍把输入标为已答并直接返回原 Final、用户收不到答案；须确认投递成功后才算已处理，投递失败保留工具记录并回退 APPLY。
+notes:
+- [P2] internal/runtimecontrol/steer_responder.go:194: 停止导致真实 runner 返回取消错误时回复状态为 SteerReplyFailed、不进停止提示分支，用户可能收到“将在下一步处理”的错误提示；停止测试用的是取消后仍返回成功的模拟 runner。
+- [P2] internal/channelruntime/taskruntime/steer_runner.go:325: 生成允许工具列表时明确跳过 list_model_profiles，角色提示没列出这个已获准工具；confinement 测试也未覆盖它。
+- [P2] cmd/mistermorph/consolecmd/steer_inherits_test.go:79: 线程继承测试是普通命名话题，未直接覆盖 Solo 话题；新增测试也未直接验证真实 guard 审批拒绝与旧 generation 延迟解绑。
