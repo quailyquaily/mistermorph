@@ -132,3 +132,16 @@ verdict: pass
 notes:
 - [P2] internal/channelruntime/taskruntime/steer_runner.go:69: explicit method: null passes the steer whitelist but the real tool rejects it at tools/builtin/url_fetch.go:185-189; whitelist and real tool should treat empty method consistently.
 - [P3] docs/console.md:142: says steer inherits memories, but internal/channelruntime/taskruntime/runtime.go:938-940 registers MemoriesRunContext only on the main engine; the docs should distinguish memory rules in the system prompt from dynamically injected saved memories.
+
+## lyric · 2026-12-23 18:58
+
+Please add two follow-up improvements on this branch before shipping (neither touches the cached prefix before `mister_morph_meta`):
+
+1. **Carry the active run's post-meta `AfterHistoryNotes` and `MemoriesRunContext` into the steer run.**
+   - In `internal/channelruntime/taskruntime/runtime.go` and `internal/channelruntime/taskruntime/steer_runner.go`, pass the active run's `RunRequest.AfterHistoryNotes` (cloned) ahead of `runtimecontrol.SteerRunNotes(req, s.has)` in the steer run's `AfterHistoryNotes`. In Console (`cmd/mistermorph/consolecmd/local_runtime.go`), `AfterHistoryNotes` carries the topic's attached workspace (`workspace.PromptBlock`), artifact preview, task file references, Solo block (`soloPromptBlock`), and avatar role block (`topicRolePromptBlock`); without them, a steer run in a workspace-attached topic or Solo does not see the topic's attached workspace path (which `work_thread` requires) or role instructions unless it calls `workspace_list` first.
+   - Register `agent.WithRunContext(MemoriesRunContext(memoryStore, memoryAudience, steerLogger))` on `steerOpts` when `memoryStore != nil` (and `JobReferencesRunContext(jobReferences)` when non-nil; do **not** attach `memoryReminderHook`), so the steer run also receives the `[[ Saved Memories ]]` block after `mister_morph_meta`. In `agent/engine.go`, when `opts.Prefix != nil` clears `opts.History`, pass the trailing history slice from `opts.Prefix.Messages` (after `fixedMessageCount`, skipping the checkpoint summary if `hasCheckpoint`) into `RunInput.History` for `e.runContext`, so `memoryQuery` still ranks relevant memories using the steered message together with the recent turns.
+   - Keep a test verifying that the cached prefix up to `*metaMessageIndex - 1` remains byte-identical while the steer request after `mister_morph_meta` contains the active run's `AfterHistoryNotes` (e.g. attached workspace block) and `[[ Saved Memories ]]`.
+
+2. **Allow read-only memory and journal lookup tools in `steerAllowedTools`.**
+   - `steerAllowedTools` in `internal/channelruntime/taskruntime/steer_runner.go` currently allows `memory_save` (`memorytools.SaveName`) while blocking the read-only lookup tools registered by `AttachMemories`: `memory_search` (`memorytools.SearchName`), `journal_search` (`memorytools.JournalSearchName`), and `journal_read` (`memorytools.JournalReadName`), keeping `memory_forget` blocked.
+   - Add `memory_search`, `journal_search`, and `journal_read` to `steerAllowedTools` and to `steerRunToolsOf` (`SteerRunTools.Allowed` when registered), and cover them (plus `memory_forget` remaining blocked) in the steer confinement and role-note tests.
