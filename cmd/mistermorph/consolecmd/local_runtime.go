@@ -1879,7 +1879,7 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	// progress, where it would arrive as the person's words.
 	canvasAction := trigger.Source == plugins.CanvasTriggerSource
 	if !isDirectCoder && !canvasAction && !hasJobReferences && !contextCompactionOnly && !chatcommands.IsClearCommand(command) && command != "/init" && command != "/update" && len(req.FileReferences) == 0 {
-		if result := r.trySteerConsoleRun(task, strings.TrimSpace(req.TopicID)); result.Found {
+		if result := r.trySteerConsoleRunForReply(task, strings.TrimSpace(req.TopicID)); result.Found {
 			resp, err := r.submitSteerTask(
 				generation,
 				result,
@@ -1934,11 +1934,22 @@ func consoleJobReferenceRequester(trigger daemonruntime.TaskTrigger) *jobrefs.Re
 	return nil
 }
 
+// trySteerConsoleRun hands task to the run of topicID as it is, for a caller that replies to
+// nothing (an Agent Link peer's answer): the run takes it in at its next checkpoint.
 func (r *consoleLocalRuntime) trySteerConsoleRun(task string, topicID string) runtimecontrol.SteerResult {
 	if r == nil || r.runControl == nil || strings.TrimSpace(task) == "" {
 		return runtimecontrol.SteerResult{}
 	}
 	return r.runControl.Steer("console", buildConsoleConversationKey(topicID), task)
+}
+
+// trySteerConsoleRunForReply hands a person's message to the run of topicID for submitSteerTask to
+// reply to: the run takes it in once the steer reply has settled it.
+func (r *consoleLocalRuntime) trySteerConsoleRunForReply(task string, topicID string) runtimecontrol.SteerResult {
+	if r == nil || r.runControl == nil || strings.TrimSpace(task) == "" {
+		return runtimecontrol.SteerResult{}
+	}
+	return r.runControl.SteerForReply("console", buildConsoleConversationKey(topicID), task)
 }
 
 func (r *consoleLocalRuntime) stopTask(_ context.Context, req daemonruntime.StopTaskRequest) (daemonruntime.StopTaskResponse, error) {

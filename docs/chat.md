@@ -70,6 +70,17 @@ Subagent inspection works in both local execution and remote Console sessions (w
 
 Truncated fields and omitted entries are explicitly marked in the UI.
 
+## Messages sent while a task runs
+
+Plain text entered while a turn is active steers the main agent: the message is queued for the running turn, and you get a short reply to it right away. In `morph chat` the reply is a plain one-call reply written from the turn's task, conversation and progress; the turn takes the message in at its next step. In the Console and in every channel (Telegram, Slack, Lark, Mixin, LINE, account DMs, plugin channels), whose tasks run through the shared task runtime, the reply is written by a *steer run* on the running task's own cached prefix:
+
+- **Same context, no cache miss**: the steer run sends the task's model, scene, tool schemas, system prompt, checkpoint and history unchanged, and adds everything of its own after `mister_morph_meta`: the saved memories found for your message and the turns before it, the task's own notes there (job references and, in the Console, the topic's attached workspace, artifact preview, file references, Solo block and avatar role), then the task's state (task, progress, elapsed time, earlier steer exchanges) and the steer role.
+- **Safe tools only**: it may read (`read_file`, `web_search`, `url_fetch` with `GET`/`HEAD` and no body or `download_path`, `workspace_list`, `topic_search`, `topic_read`, `job_list`, `contacts_list`, `list_model_profiles`, `tool_search`, and the memory and journal lookups `memory_search`, `journal_search`, `journal_read`), save a memory (`memory_save`; `memory_forget` is refused), and—where the task has it—start a `work_thread`. Everything else (`bash`, `write_file`, `spawn`, `ask_user`, `job_manage`, sending messages or files, MCP tools, anything needing approval) is refused inside the steer run and left to the running task.
+- **Settled before the task reads it**: the task waits at its next checkpoint (before a model request, or on its final answer) for the reply being written and delivered to you, bounded by the reply timeout, then reads the message with what the steer run did and told you. A message the steer run handled in full is not answered or acted on twice; one it left to the task (`[MAIN_TASK:APPLY]`, also the fallback when the reply fails, could not be delivered to you, or a tool was refused) is applied in the same turn. The `[MAIN_TASK:…]` header the steer run writes never reaches you.
+- **Stops and endings**: `/stop` ends the wait immediately and the message is reported as not applied. A message sent when the task is already finishing or stopping is refused with a notice, so you can send it again as a new task.
+
+See [Console → Composer, Steering, and Stopping](console.md#composer-steering-and-stopping) for the full tool list and [Prompt → Request Layout and Prompt Caching](arch/prompt.md#request-layout-and-prompt-caching) for the request layout.
+
 ## Message a running subagent
 
 Use `/steer <child-id> <message>` while a turn is active to redirect any running child subagent (including nested subagents). `<child-id>` accepts any full ID, unique prefix, or worker label (such as `worker-2`) shown in `/agents`.

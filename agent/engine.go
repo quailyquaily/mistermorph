@@ -53,7 +53,8 @@ func WithSystemPromptCacheControl(ctrl *llm.CacheControl) Option {
 type RunContext func(ctx context.Context, in RunInput) []string
 
 // RunInput is what a run starts from: the task, the current message when the caller gives one, and
-// the history before it.
+// the history before it. For a run on another run's prefix (RunOptions.Prefix) the history is the
+// one that prefix carries.
 type RunInput struct {
 	Task    string
 	Current *llm.Message
@@ -128,6 +129,10 @@ type ToolHooks struct {
 	// Before runs before a call. A non-empty result refuses the call: the tool is not run and the
 	// model gets the text as the call's result.
 	Before func(ctx context.Context, tc ToolCall) string
+	// Confine, when set, runs after the Before and BeforeInput of every hook, on the call as it
+	// will run: with the input those hooks left it. A non-empty result refuses the call like
+	// Before's. It is for a limit that must hold whatever another hook makes of the input.
+	Confine func(ctx context.Context, tc ToolCall) string
 	// BeforeInput, when set, runs instead of Before and may refuse the call or replace its input
 	// parameters using mapper to project and canonicalize tool-supported hook aliases.
 	BeforeInput func(ctx context.Context, tc ToolCall, mapper ToolInputMapper) ToolHookBeforeResult
@@ -393,7 +398,23 @@ func (e *Engine) Run(ctx context.Context, task string, opts RunOptions) (*Final,
 	return final, agentCtx, err
 }
 
+// RunSidecar runs task beside a run in progress, for that run's task: it shares the task's run id
+// (llmstats) and keeps no processes of its own, so its end sweeps none of the task's.
+func (e *Engine) RunSidecar(ctx context.Context, task string, opts RunOptions) (*Final, *Context, error) {
+	return e.run(ctx, task, opts)
+}
+
 func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final, *Context, error) {
+	if prefix := opts.Prefix; prefix != nil {
+		opts.Model, opts.Scene, opts.SessionID = prefix.Model, prefix.Scene, prefix.SessionID
+		opts.ReasoningDetails = prefix.ReasoningDetails
+		opts.History, opts.HistoryBoundaries = nil, nil
+		opts.ContextCheckpointStore = nil
+		opts.DisableContextCompaction = true
+		if opts.ContextWindowTokens <= 0 {
+			opts.ContextWindowTokens = prefix.ContextWindowTokens
+		}
+	}
 	ctx = withWorkerScopeRoles(ctx, e.engineToolsConfig.WorkerNameSet, e.engineToolsConfig.workerRoles())
 	ctx = withTaskAgentMaxConcurrency(ctx, e.engineToolsConfig.AgentMaxConcurrency)
 	agentCtx := NewContext(task, e.config.MaxSteps)
@@ -432,7 +453,9 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 	search := e.startToolSearch(ctx, visibleNames, nil)
 	promptRegistry := e.visibleRegistry(search)
 	var systemPrompt string
-	if e.promptBuilder != nil {
+	if opts.Prefix != nil {
+		// The prefix carries the system prompt.
+	} else if e.promptBuilder != nil {
 		systemPrompt = e.promptBuilder(promptRegistry, task)
 	} else {
 		systemPrompt = BuildSystemPrompt(promptRegistry, e.spec)
@@ -460,7 +483,15 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		return nil, agentCtx, fmt.Errorf("load context checkpoint: %w", err)
 	}
 	messageBoundaries := make(map[int]string)
-	if hasCheckpoint {
+	// contextHistory is the history the run's context notes are found with (RunInput.History).
+	contextHistory := opts.History
+	if opts.Prefix != nil {
+		// Another run's prefix, as that run sent it: its system prompt, checkpoint and history.
+		messages = append([]llm.Message(nil), opts.Prefix.Messages...)
+		fixedMessageCount = max(0, min(opts.Prefix.fixedMessageCount, len(messages)))
+		hasCheckpoint = opts.Prefix.hasCheckpoint
+		contextHistory = prefixHistory(messages, fixedMessageCount, hasCheckpoint)
+	} else if hasCheckpoint {
 		messages, err = insertLoadedCheckpoint(messages, fixedMessageCount, loadedCheckpoint)
 		if err != nil {
 			return nil, agentCtx, fmt.Errorf("load context checkpoint: %w", err)
@@ -504,7 +535,7 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		index := len(messages)
 		metaMessageIndex = &index
 		messages = append(messages, llm.Message{Role: "user", Content: metaMsg})
-		input := RunInput{Task: task, Current: opts.CurrentMessage, History: opts.History}
+		input := RunInput{Task: task, Current: opts.CurrentMessage, History: contextHistory}
 		for _, fn := range e.runContext {
 			for _, note := range fn(ctx, input) {
 				if strings.TrimSpace(note) == "" {
@@ -551,6 +582,17 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 	}
 
 	requestedWrites := ExtractFileWritePaths(task)
+	runTools := e.llmToolsForRun(search)
+	if opts.Prefix != nil {
+		// A run beside another writes no file the task names, and sends that run's tools.
+		requestedWrites = nil
+		runTools = append([]llm.Tool(nil), opts.Prefix.Tools...)
+	}
+	// A run on another run's prefix, and one that only compacts, hand out no prefix of their own.
+	onPrefix := opts.OnPrefix
+	if opts.Prefix != nil || opts.ContextCompactionOnly {
+		onPrefix = nil
+	}
 
 	var extraParams map[string]any
 	if e.paramsBuilder != nil {
@@ -567,7 +609,9 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		messages:              messages,
 		agentCtx:              agentCtx,
 		extraParams:           extraParams,
-		tools:                 e.llmToolsForRun(search),
+		tools:                 runTools,
+		noApprovals:           opts.NoApprovals,
+		onPrefix:              onPrefix,
 		search:                search,
 		planRequired:          false,
 		requestedWrites:       requestedWrites,
@@ -590,6 +634,19 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		loopState.protectLastMessage()
 	}
 	return e.runLoop(ctx, loopState)
+}
+
+// prefixHistory is the history a prefix carries: its messages after the fixed ones, without the
+// summary of compacted context, which sits right after them when the prefix has one.
+func prefixHistory(messages []llm.Message, fixedMessageCount int, hasCheckpoint bool) []llm.Message {
+	start := max(0, fixedMessageCount)
+	if hasCheckpoint {
+		start++
+	}
+	if start >= len(messages) {
+		return nil
+	}
+	return append([]llm.Message(nil), messages[start:]...)
 }
 
 func sortedMapKeys(m map[string]any) []string {

@@ -533,7 +533,7 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			)
 		}
 		if !contextCompactionOnly && len(inbound.ImageKeys) == 0 && len(inbound.ImageAttachments) == 0 {
-			if result := runControl.Steer("lark", msg.ConversationKey, text); result.Found {
+			if result := runControl.SteerForReply("lark", msg.ConversationKey, text); result.Found {
 				chatID, messageID := inbound.ChatID, inbound.MessageID
 				return steerReplies.Respond(result, func(replyCtx context.Context, reply runtimecontrol.SteerReply) error {
 					correlationID := fmt.Sprintf("lark:steer:%s:%s", chatID, messageID)

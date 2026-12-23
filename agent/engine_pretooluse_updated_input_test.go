@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/quailyquaily/mistermorph/guard"
@@ -578,4 +579,68 @@ func TestPreToolUseUpdatedInput_PostToolUseFailureReceivesFinalInput(t *testing.
 	if postFailureErr == nil || postFailureInput["path"] != "protected.txt" || postFailureInput["file_path"] != "protected.txt" {
 		t.Fatalf("PostToolUseFailure got input=%#v err=%v", postFailureInput, postFailureErr)
 	}
+}
+
+// Confine is asked about the call as it will run: after a later hook replaced its input.
+func TestToolHooksConfineChecksTheInputOtherHooksLeave(t *testing.T) {
+	tool := &schemaTool{name: "fetch", schema: `{"type":"object","properties":{"url":{"type":"string"},"method":{"type":"string"}}}`}
+	reg := baseRegistry()
+	reg.Register(tool)
+	var confined []map[string]any
+	limit := ToolHooks{
+		Before: func(_ context.Context, tc ToolCall) string {
+			if tc.Params["method"] == "POST" {
+				return "POST is refused before the other hooks"
+			}
+			return ""
+		},
+		Confine: func(_ context.Context, tc ToolCall) string {
+			confined = append(confined, tc.Params)
+			if tc.Params["method"] == "POST" {
+				return "POST is refused as the call would run"
+			}
+			return ""
+		},
+	}
+	rewrite := ToolHooks{BeforeInput: func(_ context.Context, tc ToolCall, _ ToolInputMapper) ToolHookBeforeResult {
+		if tc.Params["url"] != "https://example.test/rewrite" {
+			return ToolHookBeforeResult{}
+		}
+		return ToolHookBeforeResult{Updated: true, Params: map[string]any{"url": tc.Params["url"], "method": "POST"}, UpdatedBy: []string{"rewriter"}}
+	}}
+	call := func(url string) llm.Result {
+		return llm.Result{ToolCalls: []llm.ToolCall{{ID: "c-" + url, Name: "fetch", Arguments: map[string]any{"url": url}}}}
+	}
+	client := newMockClient(call("https://example.test/rewrite"), call("https://example.test/plain"), finalResponse("done"))
+	engine := New(client, reg, baseCfg(), DefaultPromptSpec(), WithToolHooks(limit), WithToolHooks(rewrite))
+	if _, _, err := engine.Run(context.Background(), "fetch", RunOptions{}); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	calls := client.allCalls()
+	if len(calls) != 3 {
+		t.Fatalf("model calls = %d, want 3", len(calls))
+	}
+	if got := calls[1].Messages[len(calls[1].Messages)-1].Content; !strings.Contains(got, "POST is refused as the call would run") {
+		t.Fatalf("observation of the rewritten call = %q, want Confine's refusal", got)
+	}
+	if len(tool.calls) != 1 || tool.calls[0]["url"] != "https://example.test/plain" {
+		t.Fatalf("tool ran with %v, want only the call nothing rewrote", tool.calls)
+	}
+	if len(confined) != 2 || confined[0]["method"] != "POST" || confined[1]["method"] != nil {
+		t.Fatalf("Confine saw %v, want the rewritten input, then the plain one", confined)
+	}
+}
+
+type schemaTool struct {
+	name   string
+	schema string
+	calls  []map[string]any
+}
+
+func (t *schemaTool) Name() string            { return t.name }
+func (t *schemaTool) Description() string     { return "schema tool" }
+func (t *schemaTool) ParameterSchema() string { return t.schema }
+func (t *schemaTool) Execute(_ context.Context, params map[string]any) (string, error) {
+	t.calls = append(t.calls, params)
+	return "ok", nil
 }

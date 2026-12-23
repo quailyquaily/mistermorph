@@ -605,3 +605,24 @@ func TestWorkThreadTakesItsRolesCodingAgent(t *testing.T) {
 		t.Fatal("a thread started for a role on a coding agent nobody knows")
 	}
 }
+
+func TestWorkThreadTakesAFolderNamedInASteeredMessage(t *testing.T) {
+	f := newFixture(t)
+	named := mustMkdir(t, filepath.Join(f.root, "steered"))
+	// The task's own message names no folder; a message sent while it runs does.
+	tool, started := f.workThread("build the report")
+	params := map[string]any{"title": "Design doc", "task": "draft it", "workspace": named}
+	if _, err := callThread(t, tool, ownerCtx(), params); err == nil || !strings.Contains(err.Error(), "ask the user which workspace") {
+		t.Fatalf("without the steered message: error = %v, want the workspace refused", err)
+	}
+	ctx := WithSteeredText(ownerCtx(), "also draft a design doc in "+named)
+	if SteeredTextFromContext(ctx) == "" || SteeredTextFromContext(ownerCtx()) != "" {
+		t.Fatal("the steered message is not carried by its context alone")
+	}
+	if _, err := callThread(t, tool, ctx, params); err != nil {
+		t.Fatalf("with the steered message: %v", err)
+	}
+	if len(started.reqs) != 1 || started.reqs[0].WorkspaceDir != named || started.reqs[0].OriginTaskID != runID {
+		t.Fatalf("started = %+v, want one thread in the named folder, from the steered task", started.reqs)
+	}
+}

@@ -108,7 +108,7 @@ func chatSteerConversation(history []llm.Message) []runtimecontrol.ConversationL
 func (s *chatSession) steerActiveTurn(turn *activeChatTurn, input string, show func(text string)) error {
 	var result runtimecontrol.SteerResult
 	if turn != nil && turn.steering != nil {
-		result = turn.steering.control.Steer(chatSteerRuntime, turn.steering.key, input)
+		result = turn.steering.control.SteerForReply(chatSteerRuntime, turn.steering.key, input)
 	}
 	if !result.Found {
 		// The turn takes no more messages: it is ending.

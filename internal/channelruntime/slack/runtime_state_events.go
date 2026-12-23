@@ -171,7 +171,7 @@ func (s *slackRuntimeState) enqueueInbound(ctx context.Context, msg busruntime.B
 		if controlKey == "" {
 			controlKey = msg.ConversationKey
 		}
-		if result := s.runControl.Steer("slack", controlKey, text); result.Found {
+		if result := s.runControl.SteerForReply("slack", controlKey, text); result.Found {
 			teamID, channelID, threadTS, messageTS := inbound.TeamID, inbound.ChannelID, inbound.ThreadTS, inbound.MessageTS
 			return s.steerReplies.Respond(result, func(replyCtx context.Context, reply runtimecontrol.SteerReply) error {
 				correlationID := fmt.Sprintf("slack:steer:%s:%s", channelID, messageTS)

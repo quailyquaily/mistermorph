@@ -112,8 +112,8 @@ func (t *URLFetchTool) ParameterSchema() string {
 			},
 			"method": map[string]any{
 				"type":        "string",
-				"description": "Optional HTTP method. Defaults to GET.",
-				"enum":        []string{"GET", "POST", "PUT", "PATCH", "DELETE"},
+				"description": "Optional HTTP method. Defaults to GET. HEAD returns the status and content type without a body.",
+				"enum":        []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"},
 			},
 			"auth_profile": map[string]any{
 				"type":        "string",
@@ -182,7 +182,9 @@ func (t *URLFetchTool) Execute(ctx context.Context, params map[string]any) (stri
 	downloadPath = strings.TrimSpace(downloadPath)
 
 	method := http.MethodGet
-	if v, ok := params["method"]; ok {
+	// A null method is no method, as a null body is no body: models fill optional parameters in
+	// with null.
+	if v, ok := params["method"]; ok && v != nil {
 		s, ok := v.(string)
 		if !ok {
 			return "", fmt.Errorf("invalid param: method must be a string (for more complex requests, use curl)")
@@ -193,9 +195,12 @@ func (t *URLFetchTool) Execute(ctx context.Context, params map[string]any) (stri
 		}
 	}
 	switch method {
-	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 	default:
-		return "", fmt.Errorf("unsupported method: %s (url_fetch supports GET, POST, PUT, PATCH, DELETE; for other methods use curl)", method)
+		return "", fmt.Errorf("unsupported method: %s (url_fetch supports GET, HEAD, POST, PUT, PATCH, DELETE; for other methods use curl)", method)
+	}
+	if method == http.MethodHead && downloadPath != "" {
+		return "", fmt.Errorf("download_path is not supported with HEAD: a HEAD response has no body to save")
 	}
 
 	timeout := t.Timeout
@@ -221,7 +226,10 @@ func (t *URLFetchTool) Execute(ctx context.Context, params map[string]any) (stri
 	var bodyReader io.Reader
 	var bodyProvided bool
 	var inferredContentType string
-	if v, ok := params["body"]; ok {
+	takesBody := method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch
+	// An empty body (null or "") on a method that takes none is no body: models fill the
+	// parameter in on a plain GET.
+	if v, ok := params["body"]; ok && (takesBody || !emptyRequestBody(v)) {
 		bodyProvided = true
 		if v != nil {
 			switch x := v.(type) {
@@ -243,10 +251,8 @@ func (t *URLFetchTool) Execute(ctx context.Context, params map[string]any) (stri
 			}
 		}
 	}
-	if bodyProvided && method != http.MethodPost && method != http.MethodPut {
-		if method != http.MethodPatch {
-			return "", fmt.Errorf("request body is only supported for POST/PUT/PATCH in url_fetch (use curl for %s with a body)", method)
-		}
+	if bodyProvided && !takesBody {
+		return "", fmt.Errorf("request body is only supported for POST/PUT/PATCH in url_fetch (use curl for %s with a body)", method)
 	}
 
 	req, err := http.NewRequestWithContext(reqCtx, method, u.String(), bodyReader)
@@ -640,6 +646,15 @@ func (t *URLFetchTool) Execute(ctx context.Context, params map[string]any) (stri
 		return out, fmt.Errorf("non-2xx status: %d", resp.StatusCode)
 	}
 	return out, nil
+}
+
+// emptyRequestBody reports a body parameter that carries nothing: null or the empty string.
+func emptyRequestBody(v any) bool {
+	if v == nil {
+		return true
+	}
+	text, ok := v.(string)
+	return ok && text == ""
 }
 
 func isReaderAllowlistedURL(u *url.URL) bool {

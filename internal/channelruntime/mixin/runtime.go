@@ -467,7 +467,7 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			return commandErr
 		}
 		if !chatcommands.IsContextCompactCommand(text) {
-			if result := runControl.Steer("mixin", conversationKey, text); result.Found {
+			if result := runControl.SteerForReply("mixin", conversationKey, text); result.Found {
 				conversationID, recipient, messageID := inbound.ConversationID, mixinReplyRecipient(inbound.ChatType, inbound.FromUserID), inbound.MessageID
 				return steerReplies.Respond(result, func(replyCtx context.Context, reply runtimecontrol.SteerReply) error {
 					correlationID := "mixin:steer:" + messageID

@@ -28,8 +28,11 @@ func (r *consoleLocalRuntime) steerResponder() *runtimecontrol.SteerResponder {
 	return r.steerReplies
 }
 
-// writeSteerReply writes the reply to a steered message with the model the task it steers runs
-// with: the task's model and LLM profile, or else the main model.
+// writeSteerReply writes the plain reply to a steered message: the one given when the task it
+// steers has no steer runner bound (it is not past preparing yet, or it is a coder's or a resumed
+// run). Otherwise the task's own steer runner replies, on the task's cached prefix
+// (taskruntime's steer runner, shared with the channels). The plain reply is written with the
+// model the task runs with: the task's model and LLM profile, or else the main model.
 func (r *consoleLocalRuntime) writeSteerReply(ctx context.Context, req runtimecontrol.SteerReplyRequest) (string, error) {
 	generation, err := r.captureGeneration()
 	if err != nil {
@@ -78,8 +81,10 @@ func (r *consoleLocalRuntime) steerConsoleConversation(job consoleLocalTaskJob) 
 // submitSteerTask records a message steered into a running task as a task of its own, running
 // until its reply is written. The reply, or what kept the message from the task, is its output.
 func (r *consoleLocalRuntime) submitSteerTask(generation *consoleLocalRuntimeGeneration, result runtimecontrol.SteerResult, task string, timeout time.Duration, topicID string, topicTitle string, workspaceDir string, trigger daemonruntime.TaskTrigger) (daemonruntime.SubmitTaskResponse, error) {
+	// Until the responder has the message, a failure here leaves it to the run as it came.
 	job, _, err := r.acceptTask(generation, task, "", "", timeout, topicID, topicTitle, workspaceDir, nil, trigger)
 	if err != nil {
+		result.Abandon()
 		return daemonruntime.SubmitTaskResponse{}, err
 	}
 	// The message moves the target's reply below it only when the message reached the target.
@@ -94,6 +99,7 @@ func (r *consoleLocalRuntime) submitSteerTask(generation *consoleLocalRuntimeGen
 		info.StartedAt = &startedAt
 		info.SteerTargetTaskID = steerTargetTaskID
 	}); err != nil {
+		result.Abandon()
 		return daemonruntime.SubmitTaskResponse{}, err
 	}
 	steerTaskID := job.TaskID

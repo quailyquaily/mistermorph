@@ -596,7 +596,7 @@ func runLineLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			)
 		}
 		if !contextCompactionOnly && !inbound.ImagePending && len(inbound.ImageAttachments) == 0 {
-			if result := runControl.Steer("line", msg.ConversationKey, text); result.Found {
+			if result := runControl.SteerForReply("line", msg.ConversationKey, text); result.Found {
 				chatID, messageID, replyToken := inbound.ChatID, inbound.MessageID, inbound.ReplyToken
 				return steerReplies.Respond(result, func(replyCtx context.Context, reply runtimecontrol.SteerReply) error {
 					correlationID := fmt.Sprintf("line:steer:%s:%s", chatID, messageID)

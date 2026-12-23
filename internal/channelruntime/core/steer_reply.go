@@ -11,8 +11,11 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 )
 
-// GenerationSteerReplier writes replies to input steered into a channel's runs with the main
-// model of the channel's current runtime generation: the model its tasks run with by default.
+// GenerationSteerReplier writes the plain replies to input steered into a channel's runs, with the
+// main model of the channel's current runtime generation: the model its tasks run with by default.
+// It is the fallback of the channel's SteerResponder. A run past preparing replies itself, through
+// the steer runner taskruntime.Runtime.Run binds to its steer queue: on the run's cached prefix,
+// with the tools a steer reply may use.
 func GenerationSteerReplier(generations *RuntimeGenerationManager) runtimecontrol.SteerReplyFunc {
 	return func(ctx context.Context, req runtimecontrol.SteerReplyRequest) (string, error) {
 		lease, err := generations.Capture()

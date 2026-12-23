@@ -270,10 +270,10 @@ Purpose: perform HTTP/HTTPS requests and return the response or stream it to a l
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `url` | `string` | Yes | None | Target URL (`http` and `https` only). |
-| `method` | `string` | No | `GET` | HTTP method: `GET`, `POST`, `PUT`, `PATCH`, or `DELETE`. |
+| `method` | `string` | No | `GET` | HTTP method: `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, or `DELETE`. `HEAD` returns the status and content type without a body, and takes no `download_path`. |
 | `auth_profile` | `string` | No | None | Configured auth profile ID (available when secrets/auth profiles are enabled). |
 | `headers` | `object<string,string>` | No | None | Custom request headers (subject to header allowlist/denylist). |
-| `body` | `string\|object\|array\|number\|boolean\|null` | No | None | Request payload (`POST`, `PUT`, and `PATCH` only). |
+| `body` | `string\|object\|array\|number\|boolean\|null` | No | None | Request payload (`POST`, `PUT`, and `PATCH` only; `null` or `""` on another method counts as no body). |
 | `download_path` | `string` | No | None | Save response body under `file_cache_dir` and return download metadata instead of body text. |
 | `timeout_seconds` | `number` | No | `tools.url_fetch.timeout` | Per-call timeout override in seconds. |
 | `max_bytes` | `integer` | No | `tools.url_fetch.max_bytes` (or download cap) | Maximum response bytes to read. |
