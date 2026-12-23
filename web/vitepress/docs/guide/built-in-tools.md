@@ -57,7 +57,7 @@ Execute local shell commands (`bash` on Linux/macOS, `powershell` on Windows).
 
 ### `url_fetch`
 
-Makes HTTP(S) requests (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), returns truncated text, or saves binary downloads via `download_path`. Supports `auth_profile` for server-side credential injection without exposing secrets to the model.
+Makes HTTP(S) requests (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`), returns truncated text, or saves binary downloads via `download_path`. Supports `auth_profile` for server-side credential injection without exposing secrets to the model.
 - Plain unauthenticated `GET` requests for allowlisted public social posts, shared chats, articles, and video URLs try Defuddle, then Jina Reader, then direct fetch.
 
 ### `web_search`
