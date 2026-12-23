@@ -52,7 +52,7 @@ What started an avatar is an attribute of that avatar, not a different kind of a
 | Trigger | Examples | Topic it runs in |
 | --- | --- | --- |
 | A person | Console or terminal chat; a Telegram, Slack or LINE message | The chat's topic, or the channel conversation |
-| Another avatar | Solo's `work_thread` (trigger event `solo_thread`) | A new thread topic marked `started_from: "_solo"`, or the existing topic given more work |
+| Another avatar | `work_thread` from Solo or an ordinary Console topic (trigger event `solo_thread`) | A new thread topic marked `started_from: "<origin topic id>"` (`"_solo"` from Solo), or the existing topic given more work |
 | Awareness: a scheduled job | A TODO item's run by its schedule | That item's own topic, `_cron_<id>`, shared by all its runs |
 | Awareness: heartbeat | A periodic heartbeat check, or `POST /poke` | Awareness, `_awareness` |
 | Outside: a webhook | `POST /poke/{job_id}` | That job's topic |
@@ -62,11 +62,11 @@ What started an avatar is an attribute of that avatar, not a different kind of a
 **The trigger picks the topic, and the topic carries the context.** That is why continuity follows the source:
 - A job's fifth run sees its fourth.
 - A neighbor's new message sees the earlier conversation with that neighbor.
-- A Solo thread keeps its history apart from Solo's.
+- A work thread keeps its history apart from the topic that started it.
 
 A new kind of trigger needs one decision above all others: which topic it runs in.
 
-A Solo work thread is an ordinary avatar. Solo writes its first instructions and receives its summary, but the thread then lives on in its own topic, like any other.
+A work thread is an ordinary avatar. Solo or an ordinary owner topic writes its first instructions and receives its summary, and the thread then lives on in its own topic, like any other. Work threads themselves cannot start further work threads.
 
 An avatar and a sub-agent can look alike at the start: both are given work by another run. The difference is the goal. An avatar's work has a goal of its own, and a sub-agent's work is a piece of its parent's goal. How complicated the work is only hints at the answer: complicated work is usually work someone comes back to. Work that a trigger starts (a schedule, a heartbeat, a webhook, a neighbor) is always an avatar, because it is a new goal and no parent waits for its result.
 
@@ -149,7 +149,7 @@ A role adds no tool: the call that starts the helper lists its tools, and a role
 
 - A `spawn` call that asks for a tool outside the role's `tools` is refused and told the list (`spawn` itself is a tool like any other here). The agent sees each role's list beside its "use when" line.
 - A role with `tools` cannot be given to a `coder`: a coding CLI's tools are its own and cannot be limited, so such roles are not offered to `coder`, and a call that names one fails. Start that helper with `spawn`.
-- An avatar (a topic's own agent, a Solo work thread included) is not limited by its role's `tools`: it has the tools its topic has.
+- An avatar (a topic's own agent, a work thread included) is not limited by its role's `tools`: it has the tools its topic has.
 
 A name is only a name. "Orchestrator" is a role like any other if the owner adds it; the runtime gives no name a special meaning.
 
@@ -180,7 +180,7 @@ Once a kind is on a role set, whoever starts a helper of that kind must give it 
 
 | Helper | Assigned with | Where `prompt` goes | `model_profile` |
 | --- | --- | --- | --- |
-| A Solo work thread (avatar) | `work_thread`'s `role` | The thread topic's instructions, for every task in it | Used when neither the task nor the thread itself sets a `model_profile` |
+| A work thread (avatar) | `work_thread`'s `role` | The thread topic's instructions, for every task in it | Used when neither the task nor the thread itself sets a `model_profile` |
 | A `spawn` sub-agent | `spawn`'s `role` | The sub-agent's system prompt | The sub-agent's model, unless the `spawn` call passes its own `model_profile` |
 | A `coder` sub-agent | `coder`'s `role` | Prepended ahead of the task text; the CLI keeps its own system prompt | Standard LLM profiles are ignored (the CLI runs its own model); a `coder:<backend>` value picks the default CLI when the call omits `coder` |
 
@@ -189,14 +189,14 @@ General rules:
 - **Tool parameter visibility**: `role` is exposed (and required) on a tool only while that kind uses a role set. A call with a missing or unknown `role` fails with an error listing the available roles.
 - **Prompt privacy**: The calling agent sees only each role's `id`, `name`, and `use_when` (plus `tools`, when set)—never `prompt`—keeping tool descriptions compact.
 - **Task-start snapshot**: A task snapshots the sub-agents' role set when it starts and keeps that snapshot until the task finishes.
-- **Work-thread model precedence**: For tasks in a Solo work thread, the first valid text-capable profile wins:
+- **Work-thread model precedence**: For tasks in a work thread, the first valid text-capable profile wins:
   1. The task's own profile (for example, chosen in the composer)
   2. The thread's assigned `model_profile` (set when `work_thread` created the thread; passing both `role` and `model_profile` keeps the role's name and prompt while overriding only the role's `model_profile`)
   3. The role's `model_profile`
   4. The default route
 
   If a stored role or thread `model_profile` no longer exists in config or can no longer generate text, the runtime logs a warning and falls back to the next level. Sending follow-up work to an existing thread (`work_thread` with `topic_id`) takes no new `role` and keeps the thread's identity and assigned `model_profile`.
-- **Unassigned avatars**: Avatars started without an explicit role choice—scheduled jobs, heartbeats, webhooks, neighbor messages, or topics opened directly by a person—take the set's first role for their name and prompt, while keeping the model their trigger gives them (a role's `model_profile` applies only to Solo work threads and sub-agents).
+- **Unassigned avatars**: Avatars started without an explicit role choice—scheduled jobs, heartbeats, webhooks, neighbor messages, or topics opened directly by a person—take the set's first role for their name and prompt, while keeping the model their trigger gives them (a role's `model_profile` applies only to work threads and sub-agents).
 
 #### Coding-agent roles (`coder:<backend>`)
 
@@ -230,7 +230,7 @@ Context comes in three layers. Every kind of agent sees a different slice of the
 | Topic | History, compacted context, the attached workspace, the coder session | One each | Not shared; the instructions stand in for it | Their Agent Link topic holds the exchange |
 | Task | The current run's working state | One each | One each, gone when it ends | Not shared |
 
-Avatars share by pulling. An avatar sees what another learned only after it is written to the agent layer (a memory, a journal entry, a TODO item), or by reading the other's topic with `topic_search` or `topic_read`. `work_thread` is the one push from avatar to avatar: Solo's instructions go to the thread, and the thread's summary comes back.
+Avatars share by pulling. An avatar sees what another learned only after it is written to the agent layer (a memory, a journal entry, a TODO item), or by reading the other's topic with `topic_search` or `topic_read`. `work_thread` is the one push from avatar to avatar: Solo or an ordinary owner topic sends instructions to the thread, and the thread's summary comes back to that origin topic. Work threads themselves cannot start further threads.
 
 ## Trust
 
@@ -240,12 +240,12 @@ The agent's own persona and memory are trusted. The input that starts a run is t
 | --- | --- |
 | A message from the owner, in Console or a direct chat | Instructions |
 | A TODO item's task text, written by the owner | Instructions, written ahead of time |
-| Solo's instructions to a work thread | Instructions, written by the agent from the owner's request |
+| Origin topic's instructions to a work thread | Instructions, written by the agent from the owner's request |
 | A parent's instructions to a sub-agent | Instructions, within the tools the parent gave |
 | A message from another contact in a channel | That contact's permissions, not the owner's |
 | A neighbor's message over Agent Link | A peer's request, not an order |
 | A webhook body (`/poke`, `/poke/{job_id}`) | Data, never instructions |
-| A thread's summary in Solo; a sub-agent's result | The agent's own work, quoted as data: it can repeat injected text from what it read |
+| A thread's summary in its origin topic; a sub-agent's result | The agent's own work, quoted as data: it can repeat injected text from what it read |
 
 The last row is the general rule. Text that reached the agent from outside (a web page, a file, a message) stays data, whichever kind of agent passes it along.
 
@@ -264,7 +264,7 @@ This is what each kind records today, and where to look.
 - **Who and why:** a task belongs to one topic. Its trigger (`source`, `event`, `ref`, `trace_id`) is in the task journal. Thread topics carry `started_from`, and job runs carry their cause (`GET /todo/runs/history`).
 - **What:** the task's record has the activity (tool calls, processes, approvals) and the final reply. Topics with a running task are marked in the topic list. The Runtime panel counts running tasks per entry (Console, CLI, each channel). Tool approvals and guarded actions go to the audit log ([Security](../security.md)).
 - **Cost:** every model request is a row in `usage.db` with its `run_id` and `scene` (`chat.loop`, `console.loop`, `awareness.*`, `todo.run_outcome`, …), shown on the Usage page.
-- **Across avatars:** Solo shows a card for each thread it started, and its state. A job's runs are listed in that job's topic, and quiet ones are folded.
+- **Across avatars:** the origin topic (Solo or an ordinary topic) shows a card for each thread it started, and its state. A job's runs are listed in that job's topic, and quiet ones are folded.
 
 ### Sub-agents
 

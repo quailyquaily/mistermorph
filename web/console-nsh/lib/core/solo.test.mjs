@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, soloSourcesOf, soloThreadEnded, soloThreadOf, topicStartedFromSolo } from "./solo.js";
+import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, soloSourcesOf, soloThreadEnded, soloThreadOf, topicIsWorkThread, topicStartedFromSolo } from "./solo.js";
 
 test("Solo's topic and the threads it started", () => {
   assert.equal(isSoloTopicID(" _solo "), true);
   assert.equal(isSoloTopicID("_solo2"), false);
   assert.equal(topicStartedFromSolo({ started_from: "_solo" }), true);
+  assert.equal(topicStartedFromSolo({ started_from: "topic-1" }), false);
   assert.equal(topicStartedFromSolo({ id: "t1" }), false);
+  assert.equal(topicIsWorkThread({ started_from: "_solo" }), true);
+  assert.equal(topicIsWorkThread({ started_from: "topic-1" }), true);
+  assert.equal(topicIsWorkThread({ startedFrom: "topic-2" }), true);
+  assert.equal(topicIsWorkThread({ started_from: "   " }), false);
+  assert.equal(topicIsWorkThread({ id: "t1" }), false);
 });
 
 test("a task's thread record", () => {

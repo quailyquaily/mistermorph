@@ -47,13 +47,23 @@ func ThreadOf(info daemonruntime.TaskInfo) (daemonruntime.SoloThread, bool) {
 // 0). It reads Solo's whole history page by page, so a card stays found however many messages
 // came after it.
 func ThreadRecords(reader daemonruntime.TaskReader, limit int) []daemonruntime.SoloThread {
+	return threadRecordsInTopic(reader, daemonruntime.ConsoleSoloTopicID, limit)
+}
+
+// AllThreadRecords are the work thread cards across every non-deleted topic (Solo and ordinary
+// topics), newest first. Used to catch up on threads that ended while nothing was watching.
+func AllThreadRecords(reader daemonruntime.TaskReader) []daemonruntime.SoloThread {
+	return threadRecordsInTopic(reader, "", 0)
+}
+
+func threadRecordsInTopic(reader daemonruntime.TaskReader, topicID string, limit int) []daemonruntime.SoloThread {
 	if reader == nil {
 		return nil
 	}
 	var out []daemonruntime.SoloThread
 	cursor := ""
 	for {
-		tasks := reader.List(daemonruntime.TaskListOptions{TopicID: daemonruntime.ConsoleSoloTopicID, Limit: recordPage, Cursor: cursor})
+		tasks := reader.List(daemonruntime.TaskListOptions{TopicID: topicID, Limit: recordPage, Cursor: cursor})
 		for _, task := range tasks {
 			if daemonruntime.SoloThreadTaskIDFromCard(task.ID) == "" {
 				continue

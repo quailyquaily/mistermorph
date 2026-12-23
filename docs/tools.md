@@ -30,7 +30,7 @@ Tools are grouped into three registration lifetimes:
   - `channel_post`: proactive public timeline/thread posting tool for owner or scheduled runs on channels that declare posting capability (such as the built-in `x` channel plugin).
   - [`memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read`](#memory-and-journal-tools): registered for top-level runs that have an audience when `memories.enabled` is on (default `true`). `memory_save` is always visible; the other four are deferred and discovered via `tool_search`. See [Memories](./memories.md#tools).
   - [`workspace_list`, `workspace_use`, `topic_search`, `topic_read`](#other-topics-and-workspaces-console): registered exclusively for the Console owner's own chat runs (never in TODO runs, Agent Link messages, channel runtimes, or subtasks). Deferred; discovered via `tool_search` when enabled.
-  - [`work_thread`](#work_thread-console-solo): registered exclusively for the Console owner's runs in Solo. Always visible there (not deferred).
+  - [`work_thread`](#work_thread-console): Always listed in Solo. In ordinary owner topics, use `tool_search` to find it when tool search is enabled. Work threads cannot start other threads.
   - `skill_install_preview`, `skill_install`, `plugin_install_preview`, `plugin_install`: Console only. Naming one explicitly with `$` (as **Add skill** / **Add plugin** in Console Settings does) exposes it directly and restricts the run to only the install tools. When `tools.tool_search.enabled` is on (default `true`), all other Console tasks receive them as deferred tools discovered via `tool_search`. `skill_install` and `plugin_install` always require user approval.
 
 ### Registration pipeline
@@ -493,27 +493,27 @@ Behavior and constraints:
 
 ---
 
-## `work_thread` (Console Solo)
+## `work_thread` (Console)
 
-Purpose: from **Solo** (the owner's unified Console conversation), launch or continue background work in a dedicated topic and workspace while Solo stays free to answer subsequent messages. Registered exclusively for the owner's runs in Solo; refused in any other topic, runtime, audience, or subtask. See [Console](./console.md#solo).
+The Console owner can start or continue background work in another topic and workspace. Solo always lists `work_thread`. Ordinary owner topics without `started_from` list it only when `tools.tool_search.enabled` is off. Otherwise, find it with `tool_search`. Work threads, TODO, Awareness, Agent Link, channel runtimes, other audiences, subtasks and codemode scripts cannot call it. See [Console](./console.md#solo).
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `task` | `string` | Yes | None | Self-contained instructions for the thread (the thread does not see Solo's conversation history). |
+| `task` | `string` | Yes | None | Self-contained instructions for the thread (the thread does not see the calling topic's conversation history). |
 | `workspace` | `string` | Yes | None | Target workspace: an entry from `workspace_list`, a subdirectory inside one, or a path explicitly named by the user in the current message (absolute or `~/`). |
 | `title` | `string` | For new threads | None | Thread topic title (max `80` characters). |
-| `topic_id` | `string` | No | None | Existing work-thread topic ID to continue in its own workspace. Solo, Awareness, TODO, and Agent Link topics are rejected. |
+| `topic_id` | `string` | No | None | Existing thread or ordinary topic ID to continue in its own workspace. The caller's own topic, Solo, Awareness, TODO, and Agent Link topics are rejected. |
 | `role` | `string` | For new threads when `avatars.role_set` is active | None | Role ID for the thread's avatar ([Agents](arch/agents.md#roles)). Offered only while `avatars.role_set` names a role set; schema description lists each role's `id`, `name`, and `use_when`. |
 | `coder` | `string` | No | None | Run a new thread directly as a dedicated coding-CLI session (`codex`, `claude`, `agy`, or `grok`). Mutually exclusive with `model_profile`. |
 | `model_profile` | `string` | No | None | Named model profile (from `list_model_profiles`) to run the entire thread—including its future tasks—on a specific model. Mutually exclusive with `coder`; persisted on new threads and immutable when continuing via `topic_id`. |
 
 ### Execution lifecycle and return payload
 
-- Creates a new topic tagged `started_from: "_solo"` with `workspace` attached (or continues `topic_id`), records a thread card in Solo, enqueues the task on the Console queue, and returns immediately with:
+- For new topics, the runtime sets `started_from` to the calling topic ID (`_solo` for Solo) and attaches `workspace`. Continuing `topic_id` preserves its original `started_from`. In both cases the runtime records a card in the calling topic, queues the task and returns immediately with:
   - `topic_id`, `task_id`, `title`, `workspace`, `state` (`"running"`), `continued`, `note`
   - `works_as` (when a role is assigned—e.g. `"Builder"`, or `"Builder-2"` if another Builder is concurrently active)
   - `model_profile` (when running on a named profile)
-- When the background task finishes, its summary is delivered back to Solo.
+- When the background task finishes, its summary is delivered to the calling topic.
 
 ### Roles, model profiles, and `coder` precedence
 
@@ -528,7 +528,7 @@ Purpose: from **Solo** (the owner's unified Console conversation), launch or con
 ### Workspace, approvals, and restrictions
 
 - Fails without starting anything if `workspace` is missing, unknown, or denied (prompting the model to ask the user which workspace to use), or if `topic_id` already has a task running.
-- The thread owns its attached workspace: no workspace-switch approval is requested (even when different from Solo's workspace, or after a subsequent `workspace_use` inside the thread). Guard approvals and coding-CLI permission prompts behave identically to any other Console topic.
+- The thread owns its attached workspace: no workspace-switch approval is requested (even when different from the calling topic's workspace, or after a subsequent `workspace_use` inside the thread). Guard approvals and coding-CLI permission prompts behave identically to any other Console topic.
 - Cannot be called from [`codemode`](#codemode) scripts.
 
 ---
@@ -759,7 +759,7 @@ Subtasks have a fixed, non-configurable maximum depth of **`2`** (main task = de
 
 ## `list_model_profiles`
 
-Purpose: inspect configured text-capable model profiles selectable by [`spawn`](#spawn) or [`work_thread`](#work_thread-console-solo). Takes no parameters, performs no network/LLM calls, and is read-only.
+Purpose: inspect configured text-capable model profiles selectable by [`spawn`](#spawn) or [`work_thread`](#work_thread-console). Takes no parameters, performs no network/LLM calls, and is read-only.
 
 Registered alongside `spawn` or `work_thread` only when at least two usable profiles exist (`default` plus named profiles whose `abilities` are empty or include `text`, excluding Evaluate-only `typesafe` profiles). Prompts instruct the model to call it once before choosing an alternate profile and reuse the output in later turns.
 

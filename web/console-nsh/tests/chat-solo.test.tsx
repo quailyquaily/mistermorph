@@ -294,3 +294,67 @@ test("a thread card with a model profile shows it on both card and summary", asy
   expect(app.count("id:chat-solo-thread.summary.done >> id:chat-solo-thread-model-profile")).toBe(1);
   expect(app.shows("id:chat-solo-thread.summary.done >> text:cheap")).toBe(true);
 });
+
+test("a work thread started from an ordinary topic carries the sidebar mark, and its origin topic follows its live card and summary", async () => {
+  let state = "running";
+  const topics = [
+    ...TOPICS,
+    topic("thread-from-topic", "Fix parser", { started_from: "topic-2" }),
+  ];
+  const originTasks = () => {
+    const items: any[] = [
+      done("t2", "Fix the parser in ~/proj", "Started a work thread for the parser.", "topic-2"),
+      {
+        id: "solothread_tt2",
+        task: "",
+        topic_id: "topic-2",
+        status: "done",
+        created_at: T1,
+        started_at: T1,
+        finished_at: T1,
+        result: {
+          final: { output: 'Started work thread "Fix parser" (topic thread-from-topic, workspace ~/proj).' },
+          solo_thread: { kind: "card", topic_id: "thread-from-topic", task_id: "tt2", origin_topic_id: "topic-2", title: "Fix parser", workspace: "~/proj", state },
+        },
+      },
+    ];
+    if (state === "done") {
+      items.push({
+        id: "solosummary_tt2",
+        task: "",
+        topic_id: "topic-2",
+        status: "done",
+        created_at: T2,
+        started_at: T2,
+        finished_at: T2,
+        result: {
+          final: { output: 'Work thread "Fix parser" is done (topic thread-from-topic, workspace ~/proj).\n\nParser fixed.' },
+          solo_thread: { kind: "summary", topic_id: "thread-from-topic", task_id: "tt2", origin_topic_id: "topic-2", title: "Fix parser", workspace: "~/proj", state: "done", summary: "Parser fixed." },
+        },
+      });
+    }
+    return items;
+  };
+  const api: Record<string, ApiHandler> = {
+    "GET /proxy:/topics": { body: { items: topics } },
+    "GET /proxy:/tasks": (request: ApiRequest) => {
+      const uri = request.uri || "";
+      if (uri.includes("topic_id=topic-2")) return { body: { items: originTasks() } };
+      if (uri.includes("topic_id=thread-from-topic")) return { body: { items: [done("tt2", "fix parser", "Parser fixed.", "thread-from-topic")] } };
+      return { body: { items: [] } };
+    },
+    "GET /proxy:/todo/tasks": { body: { tasks: [] } },
+  };
+  const { app } = await openConsole({ location: "/e/default/chat/topic-2", clock: true, api });
+  // The work thread started from an ordinary topic carries the sidebar mark.
+  await app.waitFor("id:chat-topic-from-solo-thread-from-topic");
+  expect(app.shows("id:chat-topic-from-solo-topic-2")).toBe(false);
+  // The ordinary origin topic shows the live card and updates to done + summary when it ends.
+  await app.waitFor("id:chat-solo-thread.card.running");
+  expect(app.shows("id:chat-solo-thread.card.running >> text:Fix parser")).toBe(true);
+  state = "done";
+  await app.clock!.runFor(3000);
+  await app.waitFor("id:chat-solo-thread.card.done");
+  await app.waitFor("id:chat-solo-thread.summary.done");
+  await app.waitFor("text:/Parser fixed/");
+});

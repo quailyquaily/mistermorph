@@ -74,7 +74,7 @@ import { nextStreamPrefix, STREAM_TICK_MS } from "../../lib/core/stream-smoother
 import { buildTreeRows, hasOwnTreePath, setTreeExpanded, setTreeItems } from "../../lib/core/workspace-tree.js";
 import { TOPIC_PAGE_LIMIT, topicIcon, useTopicMetadata } from "../../lib/core/topic-metadata.js";
 import { chatModeState, composerModeState } from "../../lib/stores/index.js";
-import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID, soloSourcesOf, soloThreadOf, soloThreadOfSource, topicStartedFromSolo } from "../../lib/core/solo.js";
+import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID, soloSourcesOf, soloThreadOf, soloThreadOfSource, topicIsWorkThread, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { cronSidebarGroups, cronTopicModels, cronTopicModelText, cronTopicsOf, isCronTopicID, topicJobID, topicSidebarViewFor } from "../../lib/core/chat-cron-topics.js";
 import {
   shownConversationTopic,
@@ -5335,10 +5335,11 @@ export function createChatController() {
   }
   cleanup(onVisibilityChange(onPageVisibilityChange));
 
-  // An open Solo follows the work threads it started while any runs (FT186): their cards change
-  // state and their summaries come in. A thread the topic list does not have yet joins it.
+  // An open conversation follows the work threads it started while any runs (FT186, FT334): their
+  // cards change state and their summaries come in. A thread the topic list does not have yet
+  // joins it.
   const soloLiveThreads = computed(() =>
-    isSoloTopicID(normalizeTopicID(selectedTopicID())) && !creatingTopic() ? liveSoloThreads(chatHistoryItems()).join("|") : "",
+    Boolean(normalizeTopicID(selectedTopicID())) && !creatingTopic() ? liveSoloThreads(chatHistoryItems()).join("|") : "",
   );
   effect(() => {
     const live = soloLiveThreads();
@@ -5792,6 +5793,7 @@ export function createChatController() {
     cronTopicModel,
     isCronTopicID,
     isSoloTopicID,
+    topicIsWorkThread,
     topicStartedFromSolo,
     toggleTopicGroup,
     // actions

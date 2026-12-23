@@ -111,11 +111,22 @@ func consoleSoloThreadTask(trigger daemonruntime.TaskTrigger) bool {
 }
 
 // startSoloThread is work_thread's starter: it records the thread's task in its topic (a new one
-// named for the work, or the existing one), records the thread's card in Solo, then hands the task
-// to the queue like any Console task. It does not wait for the task.
+// named for the work, or the existing one), records the thread's card in the origin topic (Solo
+// or an ordinary owner topic), then hands the task to the queue like any Console task. It does not
+// wait for the task.
 func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.ThreadRequest) (ownertools.ThreadStarted, error) {
 	if r == nil || r.store == nil {
 		return ownertools.ThreadStarted{}, fmt.Errorf("console runtime is not initialized")
+	}
+	originTopicID := strings.TrimSpace(req.OriginTopicID)
+	if originTopicID == "" {
+		originTopicID = daemonruntime.ConsoleSoloTopicID
+	}
+	if err := r.store.ValidateThreadOrigin(originTopicID); err != nil {
+		return ownertools.ThreadStarted{}, err
+	}
+	if daemonruntime.IsSoloTopicID(originTopicID) {
+		r.ensureSoloTopic()
 	}
 	generation, err := r.captureGeneration()
 	if err != nil {
@@ -141,6 +152,9 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 	createdTopic := false
 	var avatar *daemonruntime.TopicAvatar
 	if continued {
+		if topicID == originTopicID {
+			return ownertools.ThreadStarted{}, fmt.Errorf("%s is the current topic; work_thread cannot target its own topic — do the work here or start a new thread", topicID)
+		}
 		topic, ok := r.store.GetTopic(topicID)
 		if !ok || topic == nil || topic.DeletedAt != nil {
 			return ownertools.ThreadStarted{}, fmt.Errorf("no topic %s", topicID)
@@ -167,7 +181,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 			return ownertools.ThreadStarted{}, dirErr
 		}
 		req.WorkspaceDir = resolvedDir
-		topic, err := r.store.CreateCoderTopic(title, daemonruntime.ConsoleSoloTopicID, req.Role, daemonruntime.TopicCoder{
+		topic, err := r.store.CreateCoderTopic(title, originTopicID, req.Role, daemonruntime.TopicCoder{
 			Backend:         reqCoder,
 			WorkspaceDir:    resolvedDir,
 			BypassApprovals: consoleDefaultCoderBypassApprovals(generation.reader, reqCoder),
@@ -184,7 +198,7 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 				return ownertools.ThreadStarted{}, err
 			}
 		}
-		topic, err := r.store.CreateThreadTopicWithModelProfile(title, daemonruntime.ConsoleSoloTopicID, req.Role, reqModelProfile)
+		topic, err := r.store.CreateThreadTopicWithModelProfile(title, originTopicID, req.Role, reqModelProfile)
 		if err != nil {
 			return ownertools.ThreadStarted{}, err
 		}
@@ -218,24 +232,25 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 		started.Helper = avatar.Name
 	}
 	if err := r.writeSoloThreadCard(daemonruntime.SoloThread{
-		Kind:         daemonruntime.SoloRecordCard,
-		TopicID:      topicID,
-		TaskID:       job.TaskID,
-		Title:        title,
-		Workspace:    display,
-		WorkspaceDir: job.WorkspaceDir,
-		OriginTaskID: strings.TrimSpace(req.OriginTaskID),
-		ModelProfile: job.LLMProfile,
-		State:        daemonruntime.SoloThreadRunning,
-		StartedAt:    job.CreatedAt.UTC().Format(time.RFC3339),
-		Continued:    continued,
-		Avatar:       avatar,
+		Kind:          daemonruntime.SoloRecordCard,
+		TopicID:       topicID,
+		TaskID:        job.TaskID,
+		Title:         title,
+		Workspace:     display,
+		WorkspaceDir:  job.WorkspaceDir,
+		OriginTaskID:  strings.TrimSpace(req.OriginTaskID),
+		OriginTopicID: originTopicID,
+		ModelProfile:  job.LLMProfile,
+		State:         daemonruntime.SoloThreadRunning,
+		StartedAt:     job.CreatedAt.UTC().Format(time.RFC3339),
+		Continued:     continued,
+		Avatar:        avatar,
 	}); err != nil {
-		// Without its card the thread would run unseen from Solo: it does not start.
-		_ = runtimecore.MarkTaskFailed(r.store, job.TaskID, "Solo could not record the thread: "+err.Error(), false)
+		// Without its card the thread would run unseen from its origin topic: it does not start.
+		_ = runtimecore.MarkTaskFailed(r.store, job.TaskID, "Could not record the thread: "+err.Error(), false)
 		return ownertools.ThreadStarted{}, err
 	}
-	// The thread's task outlives the Solo run that started it.
+	// The thread's task outlives the origin run that started it.
 	_, transferred, err := r.publishAcceptedTask(context.Background(), job, resp)
 	if transferred {
 		releaseGeneration = false
@@ -247,21 +262,22 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 	return started, nil
 }
 
-// soloRecordInfo is a Solo record as a finished task of the Solo topic, its text what the agent
-// reads of it in Solo's history.
+// soloRecordInfo is a work thread record as a finished task of its origin topic (Solo or an
+// ordinary owner topic), its text what the agent reads of it in that topic's history.
 func soloRecordInfo(id string, rec daemonruntime.SoloThread, text string, at time.Time, userDisplayName string) daemonruntime.TaskInfo {
+	originTopicID := rec.OriginTopic()
 	at = at.UTC()
 	finished := at
 	return daemonruntime.TaskInfo{
 		ID:         id,
 		Status:     daemonruntime.TaskDone,
-		TopicID:    daemonruntime.ConsoleSoloTopicID,
+		TopicID:    originTopicID,
 		CreatedAt:  at,
 		StartedAt:  &finished,
 		FinishedAt: &finished,
 		Result:     soloRecordResult(rec, text),
 		Conversation: runtimecore.ConversationWithAudience(runtimecore.BuildTaskConversation(
-			buildConsoleConversationKey(daemonruntime.ConsoleSoloTopicID),
+			buildConsoleConversationKey(originTopicID),
 			"private",
 			consoleParticipantKey,
 			userDisplayName,
@@ -319,8 +335,8 @@ func (r *consoleLocalRuntime) observeSoloThreadTask(previous, next daemonruntime
 }
 
 // syncSoloThread brings a thread's card up to its task's state and, once the task has ended,
-// posts the thread's summary to Solo: once, whatever calls it again (a later update, the check
-// after a restart).
+// posts the thread's summary to its origin topic (Solo or an ordinary topic): once, whatever calls
+// it again (a later update, the check after a restart).
 func (r *consoleLocalRuntime) syncSoloThread(taskID string) {
 	if r == nil || r.store == nil {
 		return
@@ -330,11 +346,18 @@ func (r *consoleLocalRuntime) syncSoloThread(taskID string) {
 	defer r.soloMu.Unlock()
 	cardID := daemonruntime.SoloThreadCardID(taskID)
 	card, ok := r.store.Get(cardID)
-	if !ok || card == nil || card.TopicID != daemonruntime.ConsoleSoloTopicID {
+	if !ok || card == nil {
 		return
 	}
 	rec, ok := solo.ThreadOf(*card)
 	if !ok {
+		return
+	}
+	originTopicID := rec.OriginTopic()
+	if card.TopicID != originTopicID {
+		return
+	}
+	if origin, ok := r.store.GetTopic(originTopicID); ok && origin != nil && origin.DeletedAt != nil {
 		return
 	}
 	task, found := r.store.Get(taskID)
@@ -477,11 +500,18 @@ func (r *consoleLocalRuntime) writeSoloThreadParticipants(taskID string, reading
 	defer r.soloMu.Unlock()
 	cardID := daemonruntime.SoloThreadCardID(taskID)
 	card, ok := r.store.Get(cardID)
-	if !ok || card == nil || card.TopicID != daemonruntime.ConsoleSoloTopicID {
+	if !ok || card == nil {
 		return
 	}
 	rec, ok := solo.ThreadOf(*card)
 	if !ok {
+		return
+	}
+	originTopicID := rec.OriginTopic()
+	if card.TopicID != originTopicID {
+		return
+	}
+	if origin, ok := r.store.GetTopic(originTopicID); ok && origin != nil && origin.DeletedAt != nil {
 		return
 	}
 	more, moreOmitted := reading()
@@ -564,10 +594,14 @@ func (r *consoleLocalRuntime) soloThreadRecords(limit int) []daemonruntime.SoloT
 	return solo.ThreadRecords(r.store, limit)
 }
 
-// reconcileSoloThreads catches up on the threads whose end Solo missed: their task ended (or was
-// failed by the recovery after a restart) while nothing was watching.
+// reconcileSoloThreads catches up on work threads whose end was missed (in Solo or any ordinary
+// topic): their task ended (or was failed by the recovery after a restart) while nothing was
+// watching.
 func (r *consoleLocalRuntime) reconcileSoloThreads() {
-	for _, rec := range r.soloThreadRecords(0) {
+	if r == nil || r.store == nil {
+		return
+	}
+	for _, rec := range solo.AllThreadRecords(r.store) {
 		if _, ok := r.store.Get(daemonruntime.SoloThreadSummaryID(rec.TaskID)); ok {
 			continue
 		}

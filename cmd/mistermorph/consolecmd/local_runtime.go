@@ -1792,8 +1792,8 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 		reqCoder = normalizedCoder
 	}
 	if reqStartedFrom != "" {
-		if !daemonruntime.IsSoloTopicID(reqStartedFrom) {
-			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("invalid started_from")
+		if err := r.store.ValidateThreadOrigin(reqStartedFrom); err != nil {
+			return daemonruntime.SubmitTaskResponse{}, err
 		}
 		if topicID != "" {
 			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("started_from is only valid when creating a new topic")
@@ -2715,7 +2715,7 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 	// A Solo reply shows what its run used: the workspace, the threads and the sources (solo.go).
 	var soloSources *solo.SourceCollector
 	if consoleSoloRun(job) {
-		soloSources = solo.NewSourceCollector(job.TaskID).WithSoloThreads(r.store.TopicStartedFromSolo)
+		soloSources = solo.NewSourceCollector(job.TaskID).WithSoloThreads(r.store.TopicIsWorkThread)
 	}
 	eventSink := agent.EventSinkFunc(func(ctx context.Context, event agent.Event) {
 		trace.HandleEvent(ctx, event)
@@ -3064,6 +3064,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	}
 	ownerRun := consoleOwnerChatRun(job)
 	soloRun := ownerRun && daemonruntime.IsSoloTopicID(job.TopicID)
+	ordinaryWorkThreadRun := ownerRun && !soloRun && r.consoleWorkThreadEligible(job)
 	var workspaceSwitch *pathroots.WorkspaceSwitch
 	if ownerRun {
 		// A work thread Solo started is such a run too: the workspace Solo chose for it (checked by
@@ -3247,7 +3248,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		}
 		promptprofile.AppendConsoleRuntimeBlocks(spec)
 		if ownerRun {
-			spec.Blocks = append(spec.Blocks, ownerToolsPromptBlock())
+			spec.Blocks = append(spec.Blocks, ownerToolsPromptBlock(ordinaryWorkThreadRun))
 		}
 		if soloRun {
 			spec.Blocks = append(spec.Blocks, r.soloPromptBlock())
@@ -3291,6 +3292,11 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	}
 	if soloRun {
 		if err := reg.Replace(ownertools.NewWorkThread(r.ownerToolDeps(generation, job, workspaceSwitch), r.startSoloThread)); err != nil {
+			return nil, nil, err
+		}
+	} else if ordinaryWorkThreadRun {
+		deferred := generation.reader != nil && generation.reader.GetBool("tools.tool_search.enabled")
+		if err := reg.Replace(ownertools.NewWorkThread(r.ownerToolDeps(generation, job, workspaceSwitch), r.startSoloThread).WithDeferred(deferred)); err != nil {
 			return nil, nil, err
 		}
 	}
