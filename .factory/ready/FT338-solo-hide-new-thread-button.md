@@ -23,3 +23,10 @@ Checking: nsh check passes; full Console suite via web/console-nsh/scripts/test.
 
 ## factory · 2026-12-23 19:33
 Built on factory/FT338-solo-hide-new-thread-button at df1a86f83 ("fix(console): drop the new thread button from Solo"), pushed to origin. Removed the wide dashboard-head and mobile-pill Solo new-thread buttons; mobileActionCount updated 2 -> 1. Tests updated to assert the button is absent in Solo (wide and phone). Tests pass: nsh check clean, Console suite 261 files / 0 failed. Installs: none. Not checked by hand: the UI itself (headless tests only); Go test gate not run (no Go files in the diff). startNewSoloThread is now uncalled from the UI and was kept deliberately (see plan).
+
+## factory · review · 2026-12-23 19:49
+head: df1a86f836336e8e8e4923d3a7b719ce4901a79a
+verdict: pass
+notes:
+- [P3] web/console-nsh/pages/chat/chatController.ts:4559: `startNewSoloThread` (exported at :5825) now has no UI caller and is the only setter of `startedFromSoloDraft=true`; the `solo_thread_new` title branches at :1071 and :1387 are unreachable from the UI. Kept deliberately per plan (deleting it would pull `startedFromSoloDraft` cleanup outside this item's scope); ordinary new-topic flow still clears the flag at :4540. Not a defect for FT338.
+- [P3] web/console-nsh/tests/chat-coder-topics.test.tsx:181: the old Solo direct-coder end-to-end (press +, pick coder, send, thread appears) is removed with the button; ordinary-topic direct-coder coverage in the same file is unchanged and still passes.
