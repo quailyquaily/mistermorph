@@ -8,8 +8,8 @@ Installable plugins for Mister Morph, kept here so they can be installed directl
 | [`fact-check`](fact-check) | Sends an answer back once when it states figures the agent never looked up. | Hooks (`UserPromptSubmit`, `PostToolUse`, `Stop`) |
 | [`daily-mood`](daily-mood) | Gives the agent a slightly different mood each day. | Hook (`SessionStart`) |
 | [`take-care`](take-care) | Lets the agent know when it is very late or you have been at it for hours. | Hook (`UserPromptSubmit`) |
-| [`channel-discord`](channel-discord) | Embedded JavaScript (`moejs`) channel adapter for Discord Gateway v10 + REST API v10 (`discord_js`). | JS Channel (`morph plugins channel`) |
-| [`channel-x`](channel-x) | Embedded JavaScript (`moejs`) channel adapter for X API v2 DMs, mentions, and owner `channel_post` (`x_js`). | JS Channel (`morph plugins channel`) |
+
+> The Discord (`channel-discord`) and X (`channel-x`) JavaScript channel plugins ship built-in under [`internal/plugins/builtin/`](../internal/plugins/builtin) and appear automatically in Console **Settings › Channels** and `morph plugins list`.
 
 Install one:
 

@@ -14,7 +14,6 @@ import (
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/chatcmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/configcmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/consolecmd"
-	"github.com/quailyquaily/mistermorph/cmd/mistermorph/discordcmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/larkcmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/linecmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/mixincmd"
@@ -27,7 +26,6 @@ import (
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/telegramcmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/wechatcmd"
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/whatsappcmd"
-	"github.com/quailyquaily/mistermorph/cmd/mistermorph/xcmd"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/configstore"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
@@ -181,13 +179,6 @@ func newRootRuntime() *rootRuntime {
 		HandleSkillCommand: mixinRuntime.HandleSkillCommand,
 	}))
 
-	discordRuntime := newChannelCommandRuntime()
-	cmd.AddCommand(discordcmd.NewCommand(discordcmd.Dependencies{
-		Dependencies:       discordRuntime.Dependencies(registryResolver, guardResolver),
-		HandleModelCommand: discordRuntime.HandleModelCommand,
-		HandleSkillCommand: discordRuntime.HandleSkillCommand,
-	}))
-
 	wechatRuntime := newChannelCommandRuntime()
 	cmd.AddCommand(wechatcmd.NewCommand(wechatcmd.Dependencies{
 		Dependencies:       wechatRuntime.Dependencies(registryResolver, guardResolver),
@@ -208,13 +199,6 @@ func newRootRuntime() *rootRuntime {
 		Dependencies:       blueskyRuntime.Dependencies(registryResolver, guardResolver),
 		HandleModelCommand: blueskyRuntime.HandleModelCommand,
 		HandleSkillCommand: blueskyRuntime.HandleSkillCommand,
-	}))
-
-	xRuntime := newChannelCommandRuntime()
-	cmd.AddCommand(xcmd.NewCommand(xcmd.Dependencies{
-		Dependencies:       xRuntime.Dependencies(registryResolver, guardResolver),
-		HandleModelCommand: xRuntime.HandleModelCommand,
-		HandleSkillCommand: xRuntime.HandleSkillCommand,
 	}))
 	cmd.AddCommand(newToolsCmd(registryResolver.Registry))
 	cmd.AddCommand(newAuthCmd())
@@ -738,7 +722,7 @@ func shouldPrepareRootRegistry(cmd *cobra.Command) bool {
 	switch cmd.CommandPath() {
 	case "morph", "morph chat":
 		return !cmd.Flags().Changed("runtime-url")
-	case "morph run", "morph telegram", "morph slack", "morph line", "morph lark", "morph mixin", "morph discord", "morph wechat", "morph whatsapp", "morph bluesky", "morph x", "morph plugins channel", "morph tools":
+	case "morph run", "morph telegram", "morph slack", "morph line", "morph lark", "morph mixin", "morph wechat", "morph whatsapp", "morph bluesky", "morph plugins channel", "morph tools":
 		return true
 	default:
 		return false

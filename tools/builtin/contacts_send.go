@@ -37,8 +37,6 @@ type ContactsSendToolOptions struct {
 	LarkAppSecret     string
 	LarkBaseURL       string
 	MixinKeystoreFile string
-	DiscordBotToken   string
-	DiscordBaseURL    string
 	FailureCooldown   time.Duration
 	// AgentSendCooldown is the minimum interval between sends to the same Agent contact.
 	AgentSendCooldown time.Duration
@@ -225,8 +223,6 @@ func executeContactSendTool(ctx context.Context, params map[string]any, opts Con
 		LarkAppSecret:     strings.TrimSpace(opts.LarkAppSecret),
 		LarkBaseURL:       strings.TrimSpace(opts.LarkBaseURL),
 		MixinKeystoreFile: strings.TrimSpace(opts.MixinKeystoreFile),
-		DiscordBotToken:   strings.TrimSpace(opts.DiscordBotToken),
-		DiscordBaseURL:    strings.TrimSpace(opts.DiscordBaseURL),
 		AgentLinkStateDir: strings.TrimSpace(opts.StateDir),
 	})
 	if err != nil {

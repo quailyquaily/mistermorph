@@ -31,7 +31,6 @@ type runtimeSnapshot struct {
 	Telegram            channelopts.TelegramConfig
 	Slack               channelopts.SlackConfig
 	Mixin               channelopts.MixinConfig
-	Discord             channelopts.DiscordConfig
 	WeChat              channelopts.WeChatConfig
 	WhatsApp            channelopts.WhatsAppConfig
 	MCPServers          []mcphost.ServerConfig

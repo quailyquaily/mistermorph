@@ -52,7 +52,7 @@ _ = runCtx
 
 ## Capability matrix
 
-| Capability | `NewRunEngine` / `RunTask` | Channel bots (`NewTelegramBot`, `NewSlackBot`, `NewDiscordBot`, `NewMixinBot`, `NewWeChatBot`, `NewWhatsAppBot`) |
+| Capability | `NewRunEngine` / `RunTask` | Channel bots (`NewTelegramBot`, `NewSlackBot`, `NewMixinBot`, `NewWeChatBot`, `NewWhatsAppBot`) |
 | --- | --- | --- |
 | Configured built-in tools | Yes | Yes |
 | Per-task references to enabled tools (e.g. `$bash`) | Yes | Yes |
@@ -63,7 +63,7 @@ _ = runCtx
 | Create and edit jobs (`job_manage`) | Yes | Yes |
 | Execute jobs: scheduled, poke, and message triggers (see [Jobs](#jobs)) | While `RunJobs` or a bot runs | Yes, while `Run` is active |
 
-> `integration` does not currently export LINE, Lark, Bluesky, or X bot constructors; run those channels through the `morph` CLI.
+> `integration` does not currently export LINE, Lark, Bluesky, Discord, or X bot constructors; run those channels through the `morph` CLI (`morph <channel>` or `morph plugins channel <id>`).
 
 ## Jobs
 
@@ -73,7 +73,7 @@ Jobs created via `job_manage` are stored in `<file_state_dir>/agent.db` (identic
 
 Each `Runtime` runs at most **one** job loop at a time, reference-counted across active owners:
 
-- Any channel bot's `Run` (`NewTelegramBot`, `NewSlackBot`, `NewDiscordBot`, `NewMixinBot`, `NewWeChatBot`, `NewWhatsAppBot`) while active
+- Any channel bot's `Run` (`NewTelegramBot`, `NewSlackBot`, `NewMixinBot`, `NewWeChatBot`, `NewWhatsAppBot`) while active
 - `ServeRuntimeAPI` while serving
 - `rt.RunJobs(ctx)` until `ctx` is canceled (use this when running neither a bot nor `ServeRuntimeAPI`, or to keep jobs alive independently)
 

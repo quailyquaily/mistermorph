@@ -7,7 +7,7 @@ import { authState, configureApiBase, endpointApiFetch, endpointState } from "..
 import { boot, hasFeature } from "../../lib/platform";
 import { Button, ConfirmHost, NoticeHost } from "../../components/ui";
 import { CodexAuthDialog, useXAIAuthFlow, XAIAuthDialog } from "../../components/settings/AuthDialogs";
-import { WeChatLoginPanel, XLoginPanel } from "../../components/settings/ChannelLoginPanels";
+import { WeChatLoginPanel } from "../../components/settings/ChannelLoginPanels";
 import { MCPSettingsPanel, type MCPServer } from "../../components/settings/MCPSettingsPanel";
 import { PluginsPanel } from "../../components/settings/PluginsPanel";
 import { ConsoleEndpointsPanel, type ConsoleEndpointConfig } from "../../components/settings/ConsoleEndpointsPanel";
@@ -80,7 +80,6 @@ function AuthScenario() {
 
 function ChannelsScenario() {
   const configured = signal(option("configured", false));
-  const loggedIn = signal(option("loggedIn", false));
   return (
     <View class="gap-6 p-4">
       <WeChatLoginPanel
@@ -91,17 +90,6 @@ function ChannelsScenario() {
         onChanged={() => {
           report("wechat.changed");
           configured.set(!untracked(configured));
-        }}
-      />
-      <XLoginPanel
-        request={endpointApiFetch}
-        endpointRef={LOCAL}
-        loggedIn={loggedIn()}
-        username={loggedIn() ? "morph" : ""}
-        ready={option("ready", true)}
-        onChanged={() => {
-          report("x.changed");
-          loggedIn.set(!untracked(loggedIn));
         }}
       />
     </View>

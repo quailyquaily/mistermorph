@@ -268,17 +268,15 @@ export const CHANNEL_CONFIG_GROUPS = [
   channelFields("line", { title: "LINE", baseURL: true, webhook: true }),
   channelFields("lark", { title: "Lark", baseURL: true }),
   channelFields("mixin", { title: "Mixin", group: false }),
-  channelFields("discord", { title: "Discord", baseURL: true }),
   channelFields("wechat", { title: "WeChat" }),
   channelFields("whatsapp", { title: "WhatsApp" }),
   socialChannelFields("bluesky", "Bluesky"),
-  socialChannelFields("x", "X", { baseURL: true, cost: true }),
 ];
 
-// Bluesky and X: direct messages and public mentions, each with its own switch, poll and lists.
+// Bluesky: direct messages and public mentions, each with its own switch, poll and lists.
 function socialChannelFields(channel, title, options = {}) {
   const group = channelFields(channel, { title, baseURL: options.baseURL });
-  const ids = { type: "string_list", wide: true, editor: "rows", placeholder: channel === "x" ? "@username" : "alice.bsky.social", addLabel: "Add user" };
+  const ids = { type: "string_list", wide: true, editor: "rows", placeholder: "alice.bsky.social", addLabel: "Add user" };
   group.fields.unshift(
     { path: `${channel}.owners`, label: "Owners (heartbeat notifications)", ...ids },
     { path: `${channel}.dm.enabled`, label: "Answer direct messages", type: "bool" },
@@ -291,12 +289,6 @@ function socialChannelFields(channel, title, options = {}) {
     { path: `${channel}.mentions.thread_context_depth`, label: "Posts read above a mention", type: "int", dependsOn: `${channel}.mentions.enabled` },
     { path: `${channel}.mentions.max_reply_posts`, label: "Posts per answer", type: "int", dependsOn: `${channel}.mentions.enabled` },
   );
-  if (options.cost) {
-    group.fields.splice(group.fields.findIndex((field) => field.path === `${channel}.mentions.max_reply_posts`) + 1, 0,
-      { path: `${channel}.mentions.max_posts_per_day`, label: "Posts per day (0 is no limit)", type: "int", dependsOn: `${channel}.mentions.enabled` },
-      { path: `${channel}.mentions.allow_links_in_posts`, label: "Allow links in posts (cost more)", type: "bool", dependsOn: `${channel}.mentions.enabled` },
-    );
-  }
   return group;
 }
 
@@ -318,7 +310,6 @@ export const CHANNEL_TRIGGER_CONFIG_GROUPS = [
   channelTriggerFields("slack", "Slack"),
   channelTriggerFields("line", "LINE"),
   channelTriggerFields("lark", "Lark"),
-  channelTriggerFields("discord", "Discord"),
 ];
 
 // Heartbeat is a built-in cron task, so the scheduler switch comes first and gates it.

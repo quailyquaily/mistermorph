@@ -154,7 +154,7 @@ func publicThreadAuthor(t *testing.T, authorContactID string) (contacts.Contact,
 	case strings.HasPrefix(authorContactID, "bluesky_user:"):
 		contact.Channel, contact.BlueskyUserID = contacts.ChannelBluesky, strings.TrimPrefix(authorContactID, "bluesky_user:")
 	case strings.HasPrefix(authorContactID, "x_user:"):
-		contact.Channel, contact.XUserID = contacts.ChannelX, strings.TrimPrefix(authorContactID, "x_user:")
+		contact.Channel = "x"
 	default:
 		t.Fatalf("author %q is neither a Bluesky nor an X user", authorContactID)
 	}

@@ -58,7 +58,7 @@ func sensitiveFields() []configsettings.Field {
 // output holds the secret, the variable's value or name, or the reference's id.
 func TestGetNeverReturnsASensitiveValue(t *testing.T) {
 	fields := sensitiveFields()
-	if len(fields) < 20 {
+	if len(fields) < 17 {
 		t.Fatalf("only %d sensitive fields: the registry changed shape", len(fields))
 	}
 	const envName = "FT179_TEST_SECRET_VARIABLE"

@@ -140,12 +140,6 @@ export function normalizeConsoleGroupTriggerMode(value: unknown) {
   return CHANNEL_GROUP_TRIGGER_VALUES.includes(next) ? next : "talkative";
 }
 
-// Discord defaults to strict: the one mode that works without the Message Content intent.
-export function normalizeDiscordGroupTriggerMode(value: unknown) {
-  const next = String(value || "").trim().toLowerCase();
-  return CHANNEL_GROUP_TRIGGER_VALUES.includes(next) ? next : "strict";
-}
-
 function parseConfigListText(value: unknown) {
   return normalizeNamedList(String(value || "").split(/\r?\n|,/));
 }
@@ -202,20 +196,11 @@ const EMPTY_CHANNELS = {
   slack: () => ({ bot_token: "", app_token: "", allowed_team_ids_text: "", allowed_channel_ids_text: "", group_trigger_mode: "talkative" }),
   line: () => ({ channel_access_token: "", channel_secret: "", allowed_group_ids_text: "", group_trigger_mode: "talkative" }),
   lark: () => ({ app_id: "", app_secret: "", allowed_chat_ids_text: "", group_trigger_mode: "talkative" }),
-  discord: () => ({
-    bot_token: "",
-    allowed_guild_ids_text: "",
-    allowed_channel_ids_text: "",
-    allowed_user_ids_text: "",
-    group_trigger_mode: "strict",
-  }),
   // WeChat has nothing to edit: the bot comes from QR login (its token never reaches the browser),
   // and bot_id shows which bot is connected.
   wechat: () => ({ bot_id: "" }),
   whatsapp: () => ({ api_token: "" }),
   bluesky: () => ({ service_url: "", identifier: "", app_password: "" }),
-  // The saved login is read-only here, changed by the X login panel.
-  x: () => ({ client_id: "", client_secret: "", refresh_token: "", login: { logged_in: false, username: "" } }),
   mixin: () => ({ keystore_file: "", allowed_conversation_ids_text: "" }),
   guard: () => ({
     enabled: true,
@@ -492,11 +477,9 @@ export function createSettingsStore() {
     line: reactiveRecord(EMPTY_CHANNELS.line()) as Record<string, any>,
     lark: reactiveRecord(EMPTY_CHANNELS.lark()) as Record<string, any>,
     mixin: reactiveRecord(EMPTY_CHANNELS.mixin()) as Record<string, any>,
-    discord: reactiveRecord(EMPTY_CHANNELS.discord()) as Record<string, any>,
     wechat: reactiveRecord(EMPTY_CHANNELS.wechat()) as Record<string, any>,
     whatsapp: reactiveRecord(EMPTY_CHANNELS.whatsapp()) as Record<string, any>,
     bluesky: reactiveRecord(EMPTY_CHANNELS.bluesky()) as Record<string, any>,
-    x: reactiveRecord(EMPTY_CHANNELS.x()) as Record<string, any>,
     guard: reactiveRecord(EMPTY_CHANNELS.guard()) as Record<string, any>,
   };
   // The Persona page's name sets: the subagents' (tools.agent_name_set, shared by spawn and coder)
@@ -507,7 +490,7 @@ export function createSettingsStore() {
   // False for a runtime too old to report a set: it would ignore one sent to it.
   const agentNameSetSupported = signal(true);
   const avatarNameSetSupported = signal(true);
-  type ChannelKind = "telegram" | "slack" | "line" | "lark" | "mixin" | "discord" | "wechat" | "whatsapp" | "bluesky" | "x" | "guard";
+  type ChannelKind = "telegram" | "slack" | "line" | "lark" | "mixin" | "wechat" | "whatsapp" | "bluesky" | "guard";
   const channelState = (kind: string) => (state as any)[kind] as Record<string, any> | undefined;
 
   /* --- agent --- */
@@ -651,7 +634,7 @@ export function createSettingsStore() {
   const pluginChannelConfigError = signal("");
   const pluginChannelWorking = signal(false);
   const loadedConsole: Record<string, ReturnType<typeof signal<string>>> = {};
-  for (const scope of ["runtimes", "telegram", "slack", "line", "lark", "mixin", "discord", "whatsapp", "bluesky", "x", "guard"]) {
+  for (const scope of ["runtimes", "telegram", "slack", "line", "lark", "mixin", "whatsapp", "bluesky", "guard"]) {
     loadedConsole[scope] = signal("");
   }
 
@@ -886,26 +869,12 @@ export function createSettingsStore() {
         keystore_file: trimText(state.mixin.keystore_file),
         allowed_conversation_ids: parseConfigListText(state.mixin.allowed_conversation_ids_text),
       }),
-    discord: () =>
-      JSON.stringify({
-        bot_token: trimText(state.discord.bot_token),
-        allowed_guild_ids: parseConfigListText(state.discord.allowed_guild_ids_text),
-        allowed_channel_ids: parseConfigListText(state.discord.allowed_channel_ids_text),
-        allowed_user_ids: parseConfigListText(state.discord.allowed_user_ids_text),
-        group_trigger_mode: normalizeDiscordGroupTriggerMode(state.discord.group_trigger_mode),
-      }),
     whatsapp: () => JSON.stringify({ api_token: trimText(state.whatsapp.api_token) }),
     bluesky: () =>
       JSON.stringify({
         service_url: trimText(state.bluesky.service_url),
         identifier: trimText(state.bluesky.identifier),
         app_password: trimText(state.bluesky.app_password),
-      }),
-    x: () =>
-      JSON.stringify({
-        client_id: trimText(state.x.client_id),
-        client_secret: trimText(state.x.client_secret),
-        refresh_token: trimText(state.x.refresh_token),
       }),
     guard: () =>
       JSON.stringify({
@@ -928,10 +897,8 @@ export function createSettingsStore() {
     slack: ["slack.bot_token", "slack.app_token"],
     line: ["line.channel_access_token", "line.channel_secret"],
     lark: ["lark.app_secret"],
-    discord: ["discord.bot_token"],
     whatsapp: ["whatsapp.api_token"],
     bluesky: ["bluesky.app_password"],
-    x: ["x.client_secret", "x.refresh_token"],
   };
   const consoleDirtyOf: Record<string, () => boolean> = {};
   for (const scope of Object.keys(CONSOLE_SNAPSHOTS)) {
@@ -1212,10 +1179,8 @@ export function createSettingsStore() {
       ["line", "settings_console_line_title"],
       ["lark", "settings_console_lark_title"],
       ["mixin", "settings_console_mixin_title"],
-      ["discord", "settings_console_discord_title"],
       ["whatsapp", "settings_console_whatsapp_title"],
       ["bluesky", "settings_console_bluesky_title"],
-      ["x", "settings_console_x_title"],
       ["runtimes", "settings_channel_run_in_console"],
     ],
     security: [["guard", "settings_console_guard_title"]],
@@ -1279,9 +1244,6 @@ export function createSettingsStore() {
     if (kind === "wecom") {
       const path = `wecom.${field}`;
       return !!consoleFieldStates()[path]?.configured || trimText(consoleConfigValues()[path]) !== "";
-    }
-    if (kind === "x" && field === "login") {
-      return state.x.login?.logged_in === true || channelFieldSet("x", "refresh_token");
     }
     return (
       trimText(channelState(kind)?.[field]) !== "" || consoleSecretField(kind, field)?.configured === true || consoleFieldEnvManaged(kind, field)
@@ -1353,10 +1315,7 @@ export function createSettingsStore() {
   // Each threshold is read in one trigger mode only: confidence in smart, interject in talkative;
   // strict reads neither. "Record all group messages" applies in every mode.
   function channelTriggerHiddenPaths(id: string) {
-    const mode =
-      id === "discord"
-        ? normalizeDiscordGroupTriggerMode(state.discord.group_trigger_mode)
-        : normalizeConsoleGroupTriggerMode(channelState(id)?.group_trigger_mode);
+    const mode = normalizeConsoleGroupTriggerMode(channelState(id)?.group_trigger_mode);
     const confidence = `${id}.addressing_confidence_threshold`;
     const interject = `${id}.addressing_interject_threshold`;
     if (mode === "smart") return [interject];
@@ -1378,8 +1337,6 @@ export function createSettingsStore() {
   function closeChannelPane() {
     openChannel.set("");
   }
-  // A login uses the saved client ID, so it waits until the pane is saved.
-  const xLoginReady = computed(() => trimText(state.x.client_id) !== "" && !consoleDirtyOf.x());
 
   /* --- models (profiles) --- */
   const openProfileKey = signal("");
@@ -2992,10 +2949,8 @@ export function createSettingsStore() {
     { id: "line", slice: () => state.line },
     { id: "lark", slice: () => state.lark },
     { id: "mixin", slice: () => state.mixin },
-    { id: "discord", slice: () => state.discord },
     { id: "whatsapp", slice: () => state.whatsapp },
     { id: "bluesky", slice: () => state.bluesky },
-    { id: "x", slice: () => state.x },
     { id: "guard", slice: () => state.guard },
   ].map((scope) => ({ ...scope, dirty: () => untracked(consoleDirtyOf[scope.id]), sync: () => {} }));
 
@@ -3012,6 +2967,8 @@ export function createSettingsStore() {
     for (const entry of values) {
       if (typeof entry === "string" && isPluginChannelId(entry)) {
         nextPluginRuntimes[entry] = true;
+      } else if (entry === "discord" || entry === "x") {
+        nextPluginRuntimes[`plugin:${entry}`] = true;
       }
     }
     const telegram = obj(data?.telegram);
@@ -3019,11 +2976,9 @@ export function createSettingsStore() {
     const line = obj(data?.line);
     const lark = obj(data?.lark);
     const mixin = obj(data?.mixin);
-    const discord = obj(data?.discord);
     const wechat = obj(data?.wechat);
     const whatsapp = obj(data?.whatsapp);
     const bluesky = obj(data?.bluesky);
-    const x = obj(data?.x);
     const guard = obj(data?.guard);
     const guardURLFetch = obj(obj(guard.network).url_fetch);
     const guardRedaction = obj(guard.redaction);
@@ -3058,20 +3013,11 @@ export function createSettingsStore() {
       state.lark.group_trigger_mode = normalizeConsoleGroupTriggerMode(lark.group_trigger_mode);
       state.mixin.keystore_file = str(mixin.keystore_file);
       state.mixin.allowed_conversation_ids_text = formatConfigList(mixin.allowed_conversation_ids);
-      state.discord.bot_token = str(discord.bot_token);
-      state.discord.allowed_guild_ids_text = formatConfigList(discord.allowed_guild_ids);
-      state.discord.allowed_channel_ids_text = formatConfigList(discord.allowed_channel_ids);
-      state.discord.allowed_user_ids_text = formatConfigList(discord.allowed_user_ids);
-      state.discord.group_trigger_mode = normalizeDiscordGroupTriggerMode(discord.group_trigger_mode);
       state.wechat.bot_id = str(wechat.bot_id);
       state.whatsapp.api_token = str(whatsapp.api_token);
       state.bluesky.service_url = str(bluesky.service_url);
       state.bluesky.identifier = str(bluesky.identifier);
       state.bluesky.app_password = str(bluesky.app_password);
-      state.x.client_id = str(x.client_id);
-      state.x.client_secret = str(x.client_secret);
-      state.x.refresh_token = str(x.refresh_token);
-      state.x.login = { logged_in: x.login?.logged_in === true, username: str(x.login?.username) };
       state.guard.enabled = typeof guard.enabled === "boolean" ? guard.enabled : true;
       state.guard.url_fetch_allowed_url_prefixes_text = formatConfigList(guardURLFetch.allowed_url_prefixes);
       state.guard.deny_private_ips = typeof guardURLFetch.deny_private_ips === "boolean" ? guardURLFetch.deny_private_ips : true;
@@ -3430,7 +3376,7 @@ export function createSettingsStore() {
     });
   }
   function updateGroupTrigger(kind: ChannelKind, value: string) {
-    updateChannelField(kind, "group_trigger_mode", value || (kind === "discord" ? "strict" : "talkative"));
+    updateChannelField(kind, "group_trigger_mode", value || "talkative");
   }
 
   function setManagedRuntimeEnabled(id: string, value: boolean) {
@@ -3485,13 +3431,6 @@ export function createSettingsStore() {
       keystore_file: consoleFieldRawValue(envOf("mixin"), "keystore_file") || trimText(state.mixin.keystore_file),
       allowed_conversation_ids: parseConfigListText(state.mixin.allowed_conversation_ids_text),
     };
-    const discord: Record<string, any> = {
-      allowed_guild_ids: parseConfigListText(state.discord.allowed_guild_ids_text),
-      allowed_channel_ids: parseConfigListText(state.discord.allowed_channel_ids_text),
-      allowed_user_ids: parseConfigListText(state.discord.allowed_user_ids_text),
-      group_trigger_mode: normalizeDiscordGroupTriggerMode(state.discord.group_trigger_mode),
-    };
-    discord.bot_token = secret("discord", "bot_token");
     const whatsapp: Record<string, any> = {};
     whatsapp.api_token = secret("whatsapp", "api_token");
     const bluesky: Record<string, any> = {
@@ -3499,9 +3438,6 @@ export function createSettingsStore() {
       identifier: trimText(state.bluesky.identifier),
     };
     bluesky.app_password = secret("bluesky", "app_password");
-    const x: Record<string, any> = { client_id: trimText(state.x.client_id) };
-    x.client_secret = secret("x", "client_secret");
-    x.refresh_token = secret("x", "refresh_token");
     const guard = {
       enabled: !!state.guard.enabled,
       network: {
@@ -3515,7 +3451,7 @@ export function createSettingsStore() {
       redaction: { enabled: !!state.guard.redaction_enabled },
       approvals: { enabled: !!state.guard.approvals_enabled },
     };
-    const all: Record<string, any> = { managed_runtimes, telegram, slack, line, lark, mixin, discord, whatsapp, bluesky, x, guard };
+    const all: Record<string, any> = { managed_runtimes, telegram, slack, line, lark, mixin, whatsapp, bluesky, guard };
     if (target === "runtimes") return { managed_runtimes };
     if (target in all) return { [target]: all[target] };
     return all;
@@ -3525,7 +3461,7 @@ export function createSettingsStore() {
     target: string | string[] = "all",
     { notify = true, configUpdate = null as ConfigUpdate | null } = {},
   ) {
-    const known = ["runtimes", "telegram", "slack", "line", "lark", "mixin", "discord", "whatsapp", "bluesky", "x", "guard"];
+    const known = ["runtimes", "telegram", "slack", "line", "lark", "mixin", "whatsapp", "bluesky", "guard"];
     const requested = Array.isArray(target) ? target.map(String) : [String(target)];
     const targets = requested.includes("all") ? ["all"] : requested.filter((item) => known.includes(item));
     if (!untracked(selectedEndpointIsConsole) || targets.length === 0) return false;
@@ -4196,7 +4132,6 @@ export function createSettingsStore() {
     setPluginChannelEnabled,
     openChannelPane,
     closeChannelPane,
-    xLoginReady,
     // persona
     personaLoading,
     personaSaving,

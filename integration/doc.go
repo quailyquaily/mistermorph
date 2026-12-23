@@ -7,7 +7,7 @@
 //
 // In addition to one-shot task execution (RunTask), it can also expose
 // long-running channel runners via Runtime.NewTelegramBot(...),
-// Runtime.NewSlackBot(...), Runtime.NewMixinBot(...), Runtime.NewDiscordBot(...),
+// Runtime.NewSlackBot(...), Runtime.NewMixinBot(...),
 // Runtime.NewWeChatBot(...), and Runtime.NewWhatsAppBot(...).
 //
 // Jobs (job_manage) run in one job loop per Runtime while a channel bot,

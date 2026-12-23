@@ -137,11 +137,10 @@ All channel commands support `--inspect-prompt` and `--inspect-request`:
 - **`line`**: `--line-channel-access-token`, `--line-channel-secret`, `--line-base-url`, `--line-webhook-listen`, `--line-webhook-path`, `--line-allowed-group-id` (repeatable), `--line-group-trigger-mode`, `--line-addressing-confidence-threshold`, `--line-addressing-interject-threshold`, `--line-task-timeout`, `--line-max-concurrency`.
 - **`lark`**: `--lark-app-id`, `--lark-app-secret`, `--lark-base-url`, `--lark-allowed-chat-id` (repeatable), `--lark-group-trigger-mode`, `--lark-addressing-confidence-threshold`, `--lark-addressing-interject-threshold`, `--lark-task-timeout`, `--lark-max-concurrency`.
 - **`mixin`**: `--mixin-keystore-file`, `--mixin-allowed-conversation-id` (repeatable), `--mixin-task-timeout`, `--mixin-max-concurrency`.
-- **`discord`**: `--discord-bot-token`, `--discord-allowed-guild-id` (repeatable), `--discord-allowed-channel-id` (repeatable), `--discord-allowed-user-id` (repeatable), `--discord-group-trigger-mode`, `--discord-addressing-confidence-threshold`, `--discord-addressing-interject-threshold`, `--discord-task-timeout`, `--discord-max-concurrency`.
 - **`wechat`**: `--wechat-bot-token`, `--wechat-task-timeout`, `--wechat-max-concurrency`; subcommands `wechat login` and `wechat logout`.
 - **`whatsapp`**: `--whatsapp-api-token`, `--whatsapp-task-timeout`, `--whatsapp-max-concurrency`.
 - **`bluesky`**: `--bluesky-identifier`, `--bluesky-app-password`, `--bluesky-task-timeout`, `--bluesky-max-concurrency`.
-- **`x`**: `--x-refresh-token`, `--x-task-timeout`, `--x-max-concurrency`; subcommands `x login` (`--redirect-url`) and `x logout`.
+- **`plugins channel <name|id|folder>`**: runs built-in (`discord`, `x`) and installed JavaScript channel plugins (`--set key=value`, `--task-timeout`, `--max-concurrency`, `--serve-listen`).
 
 ## Utility Commands
 

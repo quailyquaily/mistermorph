@@ -38,7 +38,7 @@ function apiBase(host) {
 
 function parseIdSet(raw) {
   const set = new Set();
-  for (const part of String(raw || "").split(",")) {
+  for (const part of String(raw || "").split(/[\s,]+/)) {
     const id = part.trim();
     if (id) set.add(id);
   }
@@ -855,7 +855,7 @@ export default {
         : `https://x.com/i/web/status/${firstId}`
       : "";
     return {
-      channel: "x_js",
+      channel: "x",
       postIds,
       url,
     };

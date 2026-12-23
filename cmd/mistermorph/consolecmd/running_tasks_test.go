@@ -64,8 +64,8 @@ func TestConsoleOverviewRunningTasks(t *testing.T) {
 	rt.SetManagedRuntimeTasks("lark", newChannelTaskStore(t, "lark", 1))
 	rt.SetManagedRuntimeRunning("lark", true)
 	rt.SetManagedRuntimeRunning("lark", false)
-	rt.SetManagedRuntimeTasks("discord", newChannelTaskStore(t, "discord", 0))
-	rt.SetManagedRuntimeRunning("discord", true)
+	rt.SetManagedRuntimeTasks("plugin:discord", newChannelTaskStore(t, "discord", 0))
+	rt.SetManagedRuntimeRunning("plugin:discord", true)
 
 	payload, err := rt.routesOptions("token").Overview(context.Background())
 	if err != nil {

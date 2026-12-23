@@ -99,7 +99,7 @@ func TestResolveDecisionChannel_InvalidProtocolHint(t *testing.T) {
 		ContactID: "contact:test",
 		Channel:   ChannelTelegram,
 	}, ShareDecision{
-		ChatID: "discord:abc",
+		ChatID: "mixin:abc",
 	})
 	if err == nil {
 		t.Fatalf("ResolveDecisionChannel() expected error")
@@ -176,22 +176,35 @@ func TestSyntheticMixinReferenceIsChatTarget(t *testing.T) {
 	}
 }
 
-func TestResolveDecisionChannel_DiscordTargets(t *testing.T) {
-	contact := Contact{ContactID: "discord_user:42", Channel: ChannelDiscord, DiscordUserID: "42", DiscordChannelIDs: []string{"200"}}
-	if channel, err := ResolveDecisionChannel(contact, ShareDecision{}); err != nil || channel != ChannelDiscord {
+func TestResolveDecisionChannel_DiscordAndXPluginTargets(t *testing.T) {
+	contact := Contact{ContactID: "discord_user:42", Channel: "discord"}
+	if channel, err := ResolveDecisionChannel(contact, ShareDecision{}); err != nil || channel != "discord" {
 		t.Fatalf("default route = %q, %v", channel, err)
 	}
-	if channel, err := ResolveDecisionChannel(contact, ShareDecision{ChatID: "discord:200"}); err != nil || channel != ChannelDiscord {
+	if channel, err := ResolveDecisionChannel(contact, ShareDecision{ChatID: "discord:200"}); err != nil || channel != "discord" {
 		t.Fatalf("chat route = %q, %v", channel, err)
 	}
-	if contactReferenceChannel("discord_user:42") != ChannelDiscord || contactReferenceChannel("discord:200") != ChannelDiscord {
+	if contactReferenceChannel("discord_user:42") != "discord" || contactReferenceChannel("discord:200") != "discord" {
 		t.Fatal("discord references do not map to the discord channel")
+	}
+	if contactReferenceChannel("x_user:700") != "x" || contactReferenceChannel("x:timeline") != "x" {
+		t.Fatal("x references do not map to the x channel")
 	}
 }
 
-func TestSyntheticDiscordReferenceIsChannelTarget(t *testing.T) {
-	contact, ok, err := syntheticChatContact("discord:200")
-	if err != nil || !ok || contact.Channel != ChannelDiscord || len(contact.DiscordChannelIDs) != 1 || contact.DiscordChannelIDs[0] != "200" {
-		t.Fatalf("syntheticChatContact() = %#v, %v, %v", contact, ok, err)
+func TestSyntheticDiscordAndXReferencesArePluginTargets(t *testing.T) {
+	for _, tc := range []struct {
+		ref     string
+		channel string
+	}{
+		{ref: "discord:200", channel: "discord"},
+		{ref: "discord_user:42", channel: "discord"},
+		{ref: "x_user:700", channel: "x"},
+		{ref: "x:timeline", channel: "x"},
+	} {
+		contact, ok, err := syntheticChatContact(tc.ref)
+		if err != nil || !ok || contact.Channel != tc.channel || contact.ContactID != tc.ref {
+			t.Fatalf("syntheticChatContact(%q) = %#v, %v, %v", tc.ref, contact, ok, err)
+		}
 	}
 }

@@ -240,7 +240,7 @@ When `memories.enabled` is `true`, runs with an audience (the owner, a direct-me
 
 - **`morph telegram`:** `--telegram-bot-token`, `--telegram-allowed-chat-id` (repeatable), `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`.
 - **`morph slack`:** `--slack-bot-token`, `--slack-app-token`, `--slack-allowed-team-id` (repeatable), `--slack-allowed-channel-id` (repeatable), `--slack-group-trigger-mode`, `--slack-addressing-confidence-threshold`, `--slack-addressing-interject-threshold`, `--slack-task-timeout`, `--slack-max-concurrency`.
-- **Other channel runtimes:** `morph line`, `morph lark`, `morph discord`, `morph mixin`, `morph wechat`, `morph whatsapp`, `morph bluesky`, `morph x` (run `morph <channel> --help` for channel-specific flags).
+- **Other channel runtimes:** `morph line`, `morph lark`, `morph mixin`, `morph wechat`, `morph whatsapp`, `morph bluesky` (run `morph <channel> --help` for channel-specific flags), plus built-in JavaScript channel plugins via `morph plugins channel discord` and `morph plugins channel x`.
 
 ### Administration Subcommands
 

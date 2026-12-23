@@ -380,7 +380,7 @@ func (stubGuardedBashTool) Execute(_ context.Context, _ map[string]any) (string,
 }
 
 func TestDiscordJSPluginEndToEnd(t *testing.T) {
-	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "plugins", "channel-discord"))
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "plugins", "builtin", "channel-discord"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestDiscordJSPluginEndToEnd(t *testing.T) {
 	if !report.OK() {
 		t.Fatalf("plugins.Validate(channel-discord) failed: %+v", report.Problems)
 	}
-	if report.Plugin == nil || report.Plugin.Channel == nil || report.Plugin.Channel.ID != "discord_js" {
+	if report.Plugin == nil || report.Plugin.Channel == nil || report.Plugin.Channel.ID != "discord" {
 		t.Fatalf("unexpected channel preview: %+v", report.Plugin)
 	}
 
@@ -549,11 +549,11 @@ func TestDiscordJSPluginEndToEnd(t *testing.T) {
 		defer mockDiscord.mu.Unlock()
 		hasChannelID := false
 		for _, msg := range mockDiscord.messages {
-			if msg["_channel"] == "200" && strings.Contains(asStr(msg["content"]), "chat_id=discord_js:200") {
+			if msg["_channel"] == "200" && strings.Contains(asStr(msg["content"]), "chat_id=discord:200") {
 				hasChannelID = true
 			}
 		}
-		hasSlash := len(mockDiscord.webhookEdits) > 0 && strings.Contains(asStr(mockDiscord.webhookEdits[0]["content"]), "chat_id=discord_js:200")
+		hasSlash := len(mockDiscord.webhookEdits) > 0 && strings.Contains(asStr(mockDiscord.webhookEdits[0]["content"]), "chat_id=discord:200")
 		return hasChannelID && hasSlash
 	})
 
@@ -619,7 +619,7 @@ func TestDiscordJSPluginEndToEnd(t *testing.T) {
 		return resumedDone && buttonCleared
 	})
 
-	// 6. Proactive contacts_send to discord_js_user:5 opens DM channel and delivers message!
+	// 6. Proactive contacts_send to discord_user:5 opens DM channel and delivers message!
 	sender, err := contactsruntime.NewRoutingSender(ctx, contactsruntime.SenderOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -627,14 +627,14 @@ func TestDiscordJSPluginEndToEnd(t *testing.T) {
 	defer sender.Close()
 	contactsSvc := contacts.NewService(contacts.NewStoreInStateDir(paths.StateDir, paths.ContactsDir))
 	outcome, err := contactsSvc.SendDecision(ctx, time.Now().UTC(), contacts.ShareDecision{
-		ContactID:      "discord_js_user:5",
+		ContactID:      "discord_user:5",
 		ItemID:         "item-discord-proactive",
 		ContentType:    "application/json",
 		PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(`{"text":"hello via contacts_send"}`)),
 		IdempotencyKey: "idem-discord-proactive",
 	}, sender)
 	if err != nil || !outcome.Accepted {
-		t.Fatalf("SendDecision(discord_js_user:5): outcome=%+v err=%v", outcome, err)
+		t.Fatalf("SendDecision(discord_user:5): outcome=%+v err=%v", outcome, err)
 	}
 
 	waitFor("proactive DM opened and sent", func() bool {
@@ -668,7 +668,7 @@ func TestDiscordJSPluginEndToEnd(t *testing.T) {
 }
 
 func TestDiscordJSPluginResumeBotIDStrictUnsupportedAndProactiveFile(t *testing.T) {
-	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "plugins", "channel-discord"))
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "plugins", "builtin", "channel-discord"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -770,7 +770,7 @@ func TestDiscordJSPluginResumeBotIDStrictUnsupportedAndProactiveFile(t *testing.
 		mockDiscord.mu.Lock()
 		defer mockDiscord.mu.Unlock()
 		for _, msg := range mockDiscord.messages {
-			if msg["_channel"] == "200" && strings.Contains(asStr(msg["content"]), "chat_id=discord_js:200") {
+			if msg["_channel"] == "200" && strings.Contains(asStr(msg["content"]), "chat_id=discord:200") {
 				return true
 			}
 		}
@@ -785,7 +785,7 @@ func TestDiscordJSPluginResumeBotIDStrictUnsupportedAndProactiveFile(t *testing.
 	}
 	mockDiscord.mu.Unlock()
 
-	// Proactive contacts_send file delivery to discord_js_user:5 (DM) and discord_js:200 (channel)!
+	// Proactive contacts_send file delivery to discord_user:5 (DM) and discord:200 (channel)!
 	proactiveFile := filepath.Join(cacheDir, "summary.txt")
 	proactiveBody := []byte("PROACTIVE_FILE_DATA")
 	if err := os.WriteFile(proactiveFile, proactiveBody, 0o644); err != nil {
@@ -799,9 +799,9 @@ func TestDiscordJSPluginResumeBotIDStrictUnsupportedAndProactiveFile(t *testing.
 	}
 	contactsSvc := contacts.NewService(contacts.NewStoreInStateDir(paths.StateDir, paths.ContactsDir))
 
-	// User protocol: discord_js_user:5 must open DM channel dm-for-5 and upload file+caption.
+	// User protocol: discord_user:5 must open DM channel dm-for-5 and upload file+caption.
 	fileOutcomeDM, err := contactsSvc.SendDecision(ctx1, time.Now().UTC(), contacts.ShareDecision{
-		ContactID:      "discord_js_user:5",
+		ContactID:      "discord_user:5",
 		ItemID:         "item-file-dm",
 		ContentType:    "application/json",
 		PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(`{"text":"summary caption for DM"}`)),
@@ -812,18 +812,18 @@ func TestDiscordJSPluginResumeBotIDStrictUnsupportedAndProactiveFile(t *testing.
 		t.Fatalf("proactive DM file send failed: outcome=%+v err=%v", fileOutcomeDM, err)
 	}
 
-	// Channel protocol: discord_js:200 must upload directly to channel 200 with file+caption.
+	// Channel protocol: discord:200 must upload directly to channel 200 with file+caption.
 	_, err = contactsSvc.UpsertContact(ctx1, contacts.Contact{
-		ContactID:       "discord_js:200",
+		ContactID:       "discord:200",
 		Kind:            contacts.KindHuman,
-		Channel:         "discord_js",
+		Channel:         "discord",
 		ContactNickname: "general",
 	}, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
 	fileOutcomeCh, err := contactsSvc.SendDecision(ctx1, time.Now().UTC(), contacts.ShareDecision{
-		ContactID:      "discord_js:200",
+		ContactID:      "discord:200",
 		ItemID:         "item-file-ch",
 		ContentType:    "application/json",
 		PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(`{"text":"channel report caption"}`)),
@@ -909,7 +909,7 @@ func TestDiscordJSPluginResumeBotIDStrictUnsupportedAndProactiveFile(t *testing.
 		mockDiscord.mu.Lock()
 		defer mockDiscord.mu.Unlock()
 		for _, msg := range mockDiscord.messages {
-			if ref, ok := msg["message_reference"].(map[string]any); ok && asStr(ref["message_id"]) == "801" && strings.Contains(asStr(msg["content"]), "chat_id=discord_js:200") {
+			if ref, ok := msg["message_reference"].(map[string]any); ok && asStr(ref["message_id"]) == "801" && strings.Contains(asStr(msg["content"]), "chat_id=discord:200") {
 				return true
 			}
 		}
@@ -950,7 +950,7 @@ func TestDiscordJSPluginResumeBotIDStrictUnsupportedAndProactiveFile(t *testing.
 		mockDiscord.mu.Lock()
 		defer mockDiscord.mu.Unlock()
 		for _, msg := range mockDiscord.messages {
-			if ref, ok := msg["message_reference"].(map[string]any); ok && asStr(ref["message_id"]) == "802" && strings.Contains(asStr(msg["content"]), "chat_id=discord_js:200") {
+			if ref, ok := msg["message_reference"].(map[string]any); ok && asStr(ref["message_id"]) == "802" && strings.Contains(asStr(msg["content"]), "chat_id=discord:200") {
 				return true
 			}
 		}

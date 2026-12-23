@@ -165,8 +165,6 @@ type StaticContactsSendConfig struct {
 	LarkAppSecret     string
 	LarkBaseURL       string
 	MixinKeystoreFile string
-	DiscordBotToken   string
-	DiscordBaseURL    string
 	FailureCooldown   time.Duration
 	AgentSendCooldown time.Duration
 	StateDir          string
@@ -303,8 +301,6 @@ func StaticRegistryConfigFromReader(reader StaticRegistryConfigReader) (StaticRe
 			LarkAppSecret:         strings.TrimSpace(reader.GetString("lark.app_secret")),
 			LarkBaseURL:           strings.TrimSpace(reader.GetString("lark.base_url")),
 			MixinKeystoreFile:     pathutil.ResolveConfigRelativePath(reader.GetString("mixin.keystore_file"), reader.GetString("config")),
-			DiscordBotToken:       strings.TrimSpace(reader.GetString("discord.bot_token")),
-			DiscordBaseURL:        strings.TrimSpace(reader.GetString("discord.base_url")),
 			FailureCooldown:       failureCooldown,
 			AgentSendCooldown:     reader.GetDuration("contacts.agent_send.cooldown"),
 			StateDir:              paths.StateDir,
@@ -489,8 +485,6 @@ func RegisterStaticTools(reg *tools.Registry, cfg StaticRegistryConfig, selected
 		LarkAppSecret:         strings.TrimSpace(cfg.ContactsSend.LarkAppSecret),
 		LarkBaseURL:           strings.TrimSpace(cfg.ContactsSend.LarkBaseURL),
 		MixinKeystoreFile:     strings.TrimSpace(cfg.ContactsSend.MixinKeystoreFile),
-		DiscordBotToken:       strings.TrimSpace(cfg.ContactsSend.DiscordBotToken),
-		DiscordBaseURL:        strings.TrimSpace(cfg.ContactsSend.DiscordBaseURL),
 		FailureCooldown:       cfg.ContactsSend.FailureCooldown,
 		AgentSendCooldown:     cfg.ContactsSend.AgentSendCooldown,
 		StateDir:              cfg.ContactsSend.StateDir,

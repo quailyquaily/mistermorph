@@ -258,12 +258,6 @@ func (s *Service) upsertContact(ctx context.Context, contact Contact, now time.T
 		if len(contact.MixinChatIDs) == 0 && len(existing.MixinChatIDs) > 0 {
 			contact.MixinChatIDs = append([]string(nil), existing.MixinChatIDs...)
 		}
-		if contact.DiscordUserID == "" && existing.DiscordUserID != "" {
-			contact.DiscordUserID = existing.DiscordUserID
-		}
-		if contact.DiscordDMChannelID == "" && existing.DiscordDMChannelID != "" {
-			contact.DiscordDMChannelID = existing.DiscordDMChannelID
-		}
 		if contact.WeChatUserID == "" && existing.WeChatUserID != "" {
 			contact.WeChatUserID = existing.WeChatUserID
 		}
@@ -272,12 +266,6 @@ func (s *Service) upsertContact(ctx context.Context, contact Contact, now time.T
 		}
 		if contact.BlueskyUserID == "" && existing.BlueskyUserID != "" {
 			contact.BlueskyUserID = existing.BlueskyUserID
-		}
-		if contact.XUserID == "" && existing.XUserID != "" {
-			contact.XUserID = existing.XUserID
-		}
-		if len(contact.DiscordChannelIDs) == 0 && len(existing.DiscordChannelIDs) > 0 {
-			contact.DiscordChannelIDs = append([]string(nil), existing.DiscordChannelIDs...)
 		}
 		if strings.TrimSpace(contact.SlackTeamID) == "" && strings.TrimSpace(existing.SlackTeamID) != "" {
 			contact.SlackTeamID = existing.SlackTeamID
@@ -364,11 +352,9 @@ func (s *Service) pairCandidates(ctx context.Context, candidate Contact) ([]Cont
 		{"line_user_id", refid.NormalizeLineID(candidate.LineUserID)},
 		{"lark_open_id", refid.NormalizeLarkID(candidate.LarkOpenID)},
 		{"mixin_user_id", refid.NormalizeMixinID(candidate.MixinUserID)},
-		{"discord_user_id", refid.NormalizeDiscordID(candidate.DiscordUserID)},
 		{"wechat_user_id", refid.NormalizeWeChatID(candidate.WeChatUserID)},
 		{"whatsapp_user_id", refid.NormalizeWhatsAppID(candidate.WhatsAppUserID)},
 		{"bluesky_user_id", refid.NormalizeBlueskyID(candidate.BlueskyUserID)},
-		{"x_user_id", refid.NormalizeXUserID(candidate.XUserID)},
 	}
 	if candidate.TGUserID > 0 {
 		probes = append(probes, struct{ field, value string }{"tg_user_id", strconv.FormatInt(candidate.TGUserID, 10)})
@@ -420,9 +406,6 @@ func pairContactIdentityMatches(a, b Contact) bool {
 	if aUserID, bUserID := refid.NormalizeMixinID(a.MixinUserID), refid.NormalizeMixinID(b.MixinUserID); aUserID != "" && aUserID == bUserID {
 		return true
 	}
-	if aUserID, bUserID := refid.NormalizeDiscordID(a.DiscordUserID), refid.NormalizeDiscordID(b.DiscordUserID); aUserID != "" && aUserID == bUserID {
-		return true
-	}
 	if aID, bID := refid.NormalizeWeChatID(a.WeChatUserID), refid.NormalizeWeChatID(b.WeChatUserID); aID != "" && aID == bID {
 		return true
 	}
@@ -430,9 +413,6 @@ func pairContactIdentityMatches(a, b Contact) bool {
 		return true
 	}
 	if aID, bID := refid.NormalizeBlueskyID(a.BlueskyUserID), refid.NormalizeBlueskyID(b.BlueskyUserID); aID != "" && aID == bID {
-		return true
-	}
-	if aID, bID := refid.NormalizeXUserID(a.XUserID), refid.NormalizeXUserID(b.XUserID); aID != "" && aID == bID {
 		return true
 	}
 	return false
@@ -677,7 +657,7 @@ func contactNotFoundError(contactID string) error {
 	contactID = strings.TrimSpace(contactID)
 	if protocol, id, ok := refid.Parse(contactID); ok {
 		switch protocol {
-		case "tg", "slack", "line", "line_user", "lark", "lark_user", "mixin", "discord", "discord_user", "wechat", "wechat_user", "whatsapp", "whatsapp_user", "bluesky", "bluesky_user", "x", "x_user":
+		case "tg", "slack", "line", "line_user", "lark", "lark_user", "mixin", "wechat", "wechat_user", "whatsapp", "whatsapp_user", "bluesky", "bluesky_user":
 			return fmt.Errorf("contact not found: %s", contactID)
 		default:
 			if _, ok := LookupPluginChannelByProtocol(protocol); ok {
@@ -754,11 +734,6 @@ func syntheticChatContact(contactID string) (Contact, bool, error) {
 	} else if ok {
 		return Contact{ContactID: value, Synthetic: true, Kind: KindHuman, Channel: ChannelMixin, MixinChatIDs: []string{chatID}}, true, nil
 	}
-	if chatID, ok, err := refid.ParseDiscordChatIDHint(value); err != nil {
-		return Contact{}, false, err
-	} else if ok {
-		return Contact{ContactID: value, Synthetic: true, Kind: KindHuman, Channel: ChannelDiscord, DiscordChannelIDs: []string{chatID}}, true, nil
-	}
 	if protocol, id, ok := refid.Parse(value); ok && strings.TrimSpace(id) != "" {
 		if ch, registered := LookupPluginChannelByProtocol(protocol); registered {
 			return Contact{ContactID: protocol + ":" + strings.TrimSpace(id), Synthetic: true, Kind: KindHuman, Channel: ch}, true, nil
@@ -803,16 +778,12 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 			available = hasLarkTarget(contact)
 		case ChannelMixin:
 			available = hasMixinTarget(contact)
-		case ChannelDiscord:
-			available = hasDiscordTarget(contact)
 		case ChannelWeChat:
 			available = refid.NormalizeWeChatID(contact.WeChatUserID) != ""
 		case ChannelWhatsApp:
 			available = refid.NormalizeWhatsAppID(contact.WhatsAppUserID) != ""
 		case ChannelBluesky:
 			available = refid.NormalizeBlueskyID(contact.BlueskyUserID) != ""
-		case ChannelX:
-			available = refid.NormalizeXUserID(contact.XUserID) != ""
 		case ChannelAgentLink:
 			_, available = AgentLinkInstanceID(contact.ContactID)
 		default:
@@ -846,10 +817,6 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 		if hasMixinTarget(contact) {
 			return ChannelMixin, nil
 		}
-	case ChannelDiscord:
-		if hasDiscordTarget(contact) {
-			return ChannelDiscord, nil
-		}
 	case ChannelWeChat:
 		if refid.NormalizeWeChatID(contact.WeChatUserID) != "" {
 			return ChannelWeChat, nil
@@ -861,10 +828,6 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 	case ChannelBluesky:
 		if refid.NormalizeBlueskyID(contact.BlueskyUserID) != "" {
 			return ChannelBluesky, nil
-		}
-	case ChannelX:
-		if refid.NormalizeXUserID(contact.XUserID) != "" {
-			return ChannelX, nil
 		}
 	default:
 		if ch := normalizeContactChannel(contact.Channel); ch != "" && IsPluginChannel(ch) && HasPluginChannelTarget(ch, contact) {
@@ -886,9 +849,6 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 	if hasMixinTarget(contact) {
 		return ChannelMixin, nil
 	}
-	if hasDiscordTarget(contact) {
-		return ChannelDiscord, nil
-	}
 	if refid.NormalizeWhatsAppID(contact.WhatsAppUserID) != "" {
 		return ChannelWhatsApp, nil
 	}
@@ -897,9 +857,6 @@ func ResolveDecisionChannel(contact Contact, decision ShareDecision) (string, er
 	}
 	if refid.NormalizeBlueskyID(contact.BlueskyUserID) != "" {
 		return ChannelBluesky, nil
-	}
-	if refid.NormalizeXUserID(contact.XUserID) != "" {
-		return ChannelX, nil
 	}
 	if _, ok := AgentLinkInstanceID(contact.ContactID); ok {
 		return ChannelAgentLink, nil
@@ -926,16 +883,12 @@ func contactReferenceChannel(contactID string) string {
 		return ChannelLark
 	case "mixin":
 		return ChannelMixin
-	case "discord", "discord_user":
-		return ChannelDiscord
 	case "wechat", "wechat_user":
 		return ChannelWeChat
 	case "whatsapp", "whatsapp_user":
 		return ChannelWhatsApp
 	case "bluesky", "bluesky_user":
 		return ChannelBluesky
-	case "x", "x_user":
-		return ChannelX
 	case agentLinkProtocol:
 		return ChannelAgentLink
 	default:
@@ -1126,22 +1079,6 @@ func hasLarkTarget(contact Contact) bool {
 	return ok && chatID != ""
 }
 
-func hasDiscordTarget(contact Contact) bool {
-	if refid.NormalizeDiscordID(contact.DiscordUserID) != "" || refid.NormalizeDiscordID(contact.DiscordDMChannelID) != "" {
-		return true
-	}
-	for _, raw := range contact.DiscordChannelIDs {
-		if refid.NormalizeDiscordID(raw) != "" {
-			return true
-		}
-	}
-	if _, ok := refid.ParseDiscordUserContactID(contact.ContactID); ok {
-		return true
-	}
-	_, ok, err := refid.ParseDiscordChatIDHint(contact.ContactID)
-	return ok && err == nil
-}
-
 func hasMixinTarget(contact Contact) bool {
 	if refid.NormalizeMixinID(contact.MixinUserID) != "" {
 		return true
@@ -1213,14 +1150,6 @@ func deriveContactID(contact Contact) string {
 			return "mixin:" + chatID
 		}
 	}
-	if userID := refid.NormalizeDiscordID(contact.DiscordUserID); userID != "" {
-		return "discord_user:" + userID
-	}
-	for _, raw := range contact.DiscordChannelIDs {
-		if channelID := refid.NormalizeDiscordID(raw); channelID != "" {
-			return "discord:" + channelID
-		}
-	}
 	for _, raw := range normalizeStringSlice(contact.LarkChatIDs) {
 		chatID := refid.NormalizeLarkID(raw)
 		if chatID != "" {
@@ -1273,9 +1202,6 @@ func resolveChannelFromChatIDHint(chatID string) (string, bool, error) {
 		case "mixin":
 			_, _, err := refid.ParseMixinChatIDHint(value)
 			return ChannelMixin, true, err
-		case "discord":
-			_, _, err := refid.ParseDiscordChatIDHint(value)
-			return ChannelDiscord, true, err
 		case "wechat":
 			_, _, err := refid.ParseWeChatChatIDHint(value)
 			return ChannelWeChat, true, err
@@ -1285,9 +1211,6 @@ func resolveChannelFromChatIDHint(chatID string) (string, bool, error) {
 		case "bluesky":
 			_, _, err := refid.ParseBlueskyChatIDHint(value)
 			return ChannelBluesky, true, err
-		case "x":
-			_, _, err := refid.ParseXChatIDHint(value)
-			return ChannelX, true, err
 		case agentLinkProtocol:
 			if _, ok := AgentLinkInstanceID(value); !ok {
 				return ChannelAgentLink, true, fmt.Errorf("invalid agent link chat_id %q", value)

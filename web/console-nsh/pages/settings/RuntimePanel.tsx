@@ -31,8 +31,8 @@ import { t } from "./i18n";
 
 const POKE_BODY_LIMIT = 10 * 1024;
 const CHANNELS = ["telegram", "slack", "line", "lark", "mixin", "discord", "wechat", "whatsapp", "bluesky", "x"];
-// The account channels report their connection status.
-const STATUS_CHANNELS = new Set(["wechat", "whatsapp", "bluesky", "x"]);
+// Account and plugin channels report their connection status.
+const STATUS_CHANNELS = new Set(["discord", "wechat", "whatsapp", "bluesky", "x"]);
 // Where tasks come from besides the channels, in the Console's runtime: its own chat and the chat
 // command (`morph chat`), local or over the API. Neither needs configuring.
 const LOCAL_ENTRIES: { key: string; title: string; icon: "PhDesktop" | "PhTerminalWindow" }[] = [

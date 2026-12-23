@@ -22,7 +22,7 @@ import { EnvManagedField } from "../../../components/settings/EnvManagedField";
 import { PluginConfigSection } from "../../../components/settings/PluginConfigSection";
 import { InSidePane } from "../../../components/settings/SettingFields";
 import { SecretInput } from "../../../components/settings/SecretInput";
-import { WeChatLoginPanel, XLoginPanel } from "../../../components/settings/ChannelLoginPanels";
+import { WeChatLoginPanel } from "../../../components/settings/ChannelLoginPanels";
 import { WorkspaceDirPickerDialog } from "../../../components/shared/WorkspaceDirPickerDialog";
 import { DirtyDot, PaneHead, SettingField, SettingsCard, SettingToggleRow } from "../../../components/settings-page/parts";
 import { copyText } from "../../../lib/platform";
@@ -41,8 +41,7 @@ type Field =
   | { kind: "list"; field: string; key: string; rows: number; placeholderKey?: string }
   | { kind: "trigger" }
   | { kind: "wecom" }
-  | { kind: "wechat" }
-  | { kind: "xlogin" };
+  | { kind: "wechat" };
 
 // Each channel's fields, in the Vue page's order. `key` is the i18n stem: `<stem>_label`,
 // `<stem>_placeholder`, `<stem>_note`.
@@ -90,34 +89,6 @@ const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
       { kind: "list", field: "allowed_conversation_ids_text", key: "settings_console_mixin_allowed_conversation_ids", rows: 4 },
     ],
   },
-  discord: {
-    metaKey: "settings_console_discord_token_note",
-    fields: [
-      { kind: "secret", field: "bot_token", key: "settings_console_discord_bot_token" },
-      {
-        kind: "list",
-        field: "allowed_guild_ids_text",
-        key: "settings_console_discord_allowed_guild_ids",
-        rows: 3,
-        placeholderKey: "settings_console_discord_allowed_ids_placeholder",
-      },
-      {
-        kind: "list",
-        field: "allowed_channel_ids_text",
-        key: "settings_console_discord_allowed_channel_ids",
-        rows: 3,
-        placeholderKey: "settings_console_discord_allowed_ids_placeholder",
-      },
-      {
-        kind: "list",
-        field: "allowed_user_ids_text",
-        key: "settings_console_discord_allowed_user_ids",
-        rows: 3,
-        placeholderKey: "settings_console_discord_allowed_ids_placeholder",
-      },
-      { kind: "trigger" },
-    ],
-  },
   wecom: { metaKey: "settings_wecom_note", fields: [{ kind: "wecom" }] },
   wechat: { metaKey: "settings_console_wechat_note", fields: [{ kind: "wechat" }] },
   whatsapp: {
@@ -130,14 +101,6 @@ const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
       { kind: "text", field: "identifier", key: "settings_console_bluesky_identifier", note: true },
       { kind: "secret", field: "app_password", key: "settings_console_bluesky_app_password", note: true },
       { kind: "text", field: "service_url", key: "settings_console_bluesky_service_url", note: true },
-    ],
-  },
-  x: {
-    metaKey: "settings_console_x_note",
-    fields: [
-      { kind: "text", field: "client_id", key: "settings_console_x_client_id", note: true },
-      { kind: "secret", field: "client_secret", key: "settings_console_x_client_secret", note: true },
-      { kind: "xlogin" },
     ],
   },
 };
@@ -177,7 +140,7 @@ function ChannelTile(props: {
   const lit = () => props.item.configured || hovered();
   const phone = () => isMobile();
   const label = () => props.item.title || t(props.item.titleKey);
-  const imageSrc = () => (props.item.iconDataUrl ? props.item.iconDataUrl : CHANNEL_LOGOS[props.item.id]);
+  const imageSrc = () => (props.item.iconDataUrl ? props.item.iconDataUrl : CHANNEL_LOGOS[props.item.id.replace(/^plugin:/, "")]);
   return (
     <View class={phone() ? "min-w-0" : ""} onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)}>
       <BaseButton
@@ -346,12 +309,11 @@ function ChannelField(props: { s: SettingsStore; channel: string; field: Field }
         </SettingField>
       );
     case "trigger": {
-      const fallback = channel === "discord" ? "strict" : "talkative";
       return (
         <SettingField label={t("settings_console_group_trigger_label")} note={t(`settings_console_${channel}_group_trigger_note`)}>
           <SelectField
             items={s.groupTriggerItems().map((item) => ({ value: item.value, label: item.title }))}
-            value={s.groupTriggerItems().some((item) => item.value === draft().group_trigger_mode) ? draft().group_trigger_mode : fallback}
+            value={s.groupTriggerItems().some((item) => item.value === draft().group_trigger_mode) ? draft().group_trigger_mode : "talkative"}
             onChange={(value) => s.updateGroupTrigger(channel as any, value)}
             testID={`settings-${channel}-group-trigger`}
           />
@@ -377,27 +339,6 @@ function ChannelField(props: { s: SettingsStore; channel: string; field: Field }
             }
           >
             <EnvManagedField name={s.consoleFieldManagedHeadline("wechat", "bot_token")} />
-          </If>
-        </SettingField>
-      );
-    case "xlogin":
-      return (
-        <SettingField label={t("settings_console_x_account_label")} note={t("settings_console_x_account_note")}>
-          <If
-            when={s.consoleFieldEnvManaged("x", "refresh_token")}
-            else={
-              <XLoginPanel
-                request={endpointApiFetch as any}
-                endpointRef={s.settingsEndpointRef()}
-                loggedIn={s.state.x.login?.logged_in === true}
-                username={s.state.x.login?.username || ""}
-                ready={s.xLoginReady()}
-                disabled={busy()}
-                onChanged={() => void s.reloadConsoleSettingsAfterLogin()}
-              />
-            }
-          >
-            <EnvManagedField name={s.consoleFieldManagedHeadline("x", "refresh_token")} />
           </If>
         </SettingField>
       );
@@ -905,9 +846,6 @@ function ChannelPaneBody(props: { s: SettingsStore; wecomConfig: WeComConfigStat
       <If when={pluginItem()}>
         {(plugin) => (
           <View class="gap-4" testID={`settings-channel-plugin-${plugin().channel?.id || plugin().name}`}>
-            <If when={Boolean(plugin().description)}>
-              <Text class="text-xs text-(--text-xs) leading-(--leading-18) text-muted-foreground">{plugin().description}</Text>
-            </If>
             <If when={plugin().enabled === false}>
               <View class="border-b border-line-soft pb-2">
                 <SettingToggleRow

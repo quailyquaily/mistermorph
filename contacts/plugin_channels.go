@@ -17,10 +17,21 @@ var (
 	pluginChannelsMu sync.RWMutex
 	pluginChannels   = map[string]*pluginChannelEntry{}
 	pluginProtocols  = map[string]string{}
+
+	defaultPluginChannels = map[string]*pluginChannelEntry{
+		"discord": {channelID: "discord", protocols: []string{"discord", "discord_user"}},
+		"x":       {channelID: "x", protocols: []string{"x", "x_user"}},
+	}
+	defaultPluginProtocols = map[string]string{
+		"discord":      "discord",
+		"discord_user": "discord",
+		"x":            "x",
+		"x_user":       "x",
+	}
 )
 
 // RegisterPluginChannel registers a running or installed plugin channel and its contact/chat ID
-// protocols (e.g. "discord_js", "discord_js_user"). Calling the returned function unregisters it.
+// protocols (e.g. "discord", "discord_user"). Calling the returned function unregisters it.
 func RegisterPluginChannel(channelID string, protocols []string) func() {
 	channelID = strings.ToLower(strings.TrimSpace(channelID))
 	if channelID == "" {
@@ -71,6 +82,10 @@ func IsPluginChannel(channelID string) bool {
 	pluginChannelsMu.RLock()
 	_, ok := pluginChannels[channelID]
 	pluginChannelsMu.RUnlock()
+	if ok {
+		return true
+	}
+	_, ok = defaultPluginChannels[channelID]
 	return ok
 }
 
@@ -83,6 +98,10 @@ func LookupPluginChannelByProtocol(protocol string) (string, bool) {
 	pluginChannelsMu.RLock()
 	ch, ok := pluginProtocols[protocol]
 	pluginChannelsMu.RUnlock()
+	if ok {
+		return ch, true
+	}
+	ch, ok = defaultPluginProtocols[protocol]
 	return ch, ok
 }
 
@@ -128,6 +147,9 @@ func PluginChannelSenderContactIDs(channelID, userID string) []string {
 	}
 	pluginChannelsMu.RLock()
 	entry := pluginChannels[channelID]
+	if entry == nil {
+		entry = defaultPluginChannels[channelID]
+	}
 	var protocols []string
 	if entry != nil {
 		protocols = append(protocols, entry.protocols...)

@@ -60,11 +60,18 @@ A repository, archive, or folder with no manifest, no skills, and no hooks is re
 
 ### Built-in plugins
 
-No plugins are pre-installed by default. If a custom build embeds folders under `internal/plugins/builtin/`, each appears with `built in` as its source (unpacked to `file_state_dir/plugins/.builtin` when `bash` is available). Built-in plugins can be disabled, but cannot be updated, replaced, or removed.
+Folders embedded under `internal/plugins/builtin/` unpack automatically to `file_state_dir/plugins/.builtin/` and appear with `built in` as their source:
+
+| Plugin | Channel ID | Description |
+| --- | --- | --- |
+| `channel-discord` | `discord` | Embedded JavaScript (`moejs`) channel plugin implementing Discord Gateway v10 and REST API v10. |
+| `channel-x` | `x` | Embedded JavaScript (`moejs`) channel plugin implementing X API v2 direct messages, public mentions, and owner `channel_post`. |
+
+Built-in plugins can be configured and enabled/disabled in **Settings › Channels** or **Settings › Plugins**, or run standalone via `morph plugins channel <id>`, but cannot be updated, replaced, or removed.
 
 ### Plugins in this repository
 
-The repository's `plugins/` directory provides reference and example plugins meant to be installed on demand or adapted. None are installed by default:
+The repository's `plugins/` directory provides optional installable plugins meant to be installed on demand or adapted:
 
 ```bash
 morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/achievements
@@ -76,8 +83,6 @@ morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/pl
 | `fact-check` | When a tool-free reply states two or more figures (years, percentages, amounts) not provided by the user, sends the reply back once so the agent verifies them or flags uncertainty. |
 | `daily-mood` | Adds a daily mood on top of the agent's persona—consistent across all conversations for the day, rotating daily. |
 | `take-care` | Notifies the agent between 01:00 and 05:00 local machine time, or after three hours of continuous conversation without a pause, so it can suggest a break (at most once per night and once per stretch). |
-| `channel-discord` | Embedded JavaScript (`moejs`) channel plugin implementing Discord Gateway v10 and REST API v10 (`discord_js`). |
-| `channel-x` | Embedded JavaScript (`moejs`) channel plugin implementing X API v2 direct messages, public mentions, and owner `channel_post` (`x_js`). |
 
 ### In the Console
 
@@ -219,22 +224,32 @@ A native manifest can declare up to 32 user-configurable fields under `config`, 
   },
   { "key": "max_seconds", "type": "number", "default": 180, "min": 60, "max": 600, "integer": true },
   { "key": "strict_mode", "type": "boolean", "default": false },
-  { "key": "vocab_dir", "type": "path", "default": "~/vocab" },
-  { "key": "api_key", "type": "secret", "label": "Dictionary API Key", "required": true, "env": "LINGO_API_KEY" }
+  { "key": "vocab_dir", "type": "path", "default": "~/vocab", "placeholder": "~/vocab" },
+  {
+    "key": "api_key",
+    "type": "secret",
+    "label": "Dictionary API Key",
+    "placeholder": "Paste your API key",
+    "description": "Stored in the OS keyring when available.",
+    "required": true,
+    "env": "LINGO_API_KEY"
+  }
 ]
 ```
+
+Common field attributes: `key` (required, `[a-z][a-z0-9_]{0,63}`), `type` (required), `label`, `description` (also accepts `help`), `placeholder`, `default`, `required`, and `env`.
 
 #### Field types
 
 | Type | Options and behavior |
 | --- | --- |
-| `string` | Single-line text; optional `default`. |
-| `text` | Multi-line text; optional `default`. |
-| `path` | Directory path on the agent's machine (`~` expanded at runtime; folder picker in the Console). |
-| `number` | Numeric value; optional `min`, `max`, `integer`, and `default`. |
+| `string` | Single-line text; optional `default` and `placeholder`. |
+| `text` | Multi-line text; optional `default` and `placeholder`. |
+| `path` | Directory path on the agent's machine (`~` expanded at runtime; folder picker in the Console; optional `default` and `placeholder`). |
+| `number` | Numeric value; optional `min`, `max`, `integer`, `default`, and `placeholder`. |
 | `boolean` | Boolean switch; `default`: `true` or `false`. |
-| `select` | Dropdown; requires non-empty `options: [{"value", "label"}]`, optional `default`. |
-| `secret` | Sensitive credential; **cannot** declare a `default`. |
+| `select` | Dropdown; requires non-empty `options: [{"value", "label"}]`, optional `default` and `placeholder`. |
+| `secret` | Sensitive credential; optional `placeholder`; **cannot** declare a `default`. |
 
 #### Storage and secret handling
 
@@ -340,11 +355,11 @@ A native manifest can declare a `channel` adapter backed by an ES module executi
 ```json
 {
   "channel": {
-    "id": "discord_js",
-    "title": "Discord (JS Plugin)",
+    "id": "discord",
+    "title": "Discord",
     "entry": "channel.js",
     "icon": "icon.svg",
-    "contact_prefixes": ["discord_js:", "discord_js_user:"],
+    "contact_prefixes": ["discord:", "discord_user:"],
     "max_text_length": 2000,
     "max_file_bytes": 10485760,
     "stream_min_interval_ms": 500,
@@ -384,15 +399,16 @@ Every exported hook `(host, req)` receives `host`:
 #### Running and testing a channel plugin
 
 ```bash
-morph plugins validate ./plugins/channel-discord
-morph plugins channel ./plugins/channel-discord --set bot_token="..."
+# Run a built-in channel plugin by channel ID or plugin name:
+DISCORD_BOT_TOKEN="..." morph plugins channel discord
+morph plugins channel x
 
-# Or after installing and configuring:
-morph plugins install ./plugins/channel-x --yes
-morph plugins channel channel-x
+# Validate and test a local channel plugin folder during development:
+morph plugins validate ./my-channel-plugin
+morph plugins channel ./my-channel-plugin --set bot_token="..."
 ```
 
-Complete reference implementations live in `plugins/channel-discord` (`discord_js`) and `plugins/channel-x` (`x_js`).
+Complete reference implementations live in `internal/plugins/builtin/channel-discord` (`discord`) and `internal/plugins/builtin/channel-x` (`x`).
 
 ### Checking a plugin
 

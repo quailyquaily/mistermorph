@@ -26,7 +26,6 @@ import { openSidePanes } from "../../components/shared/sidePaneOver";
 import { SettingsSaveBar, SettingsRestartBanner } from "../../components/settings-page/SaveBar";
 import { createRevealRegistry, findRow, RevealContext } from "../../components/settings-page/reveal";
 import {
-  CHANNEL_ITEMS,
   SETTINGS_DEFAULT_SECTION_ID,
   SETTINGS_SECTION_ALIASES,
   SETTINGS_SECTION_GROUPS,
@@ -304,7 +303,7 @@ export function SettingsPage() {
   const searchIndex = () =>
     (buildSettingsSearchIndex as any)(t, {
       sections: s.settingsSections(),
-      channels: CHANNEL_ITEMS,
+      channels: s.channelTiles(),
       tools: TOOL_ITEMS,
       app: isBrowser(),
       networkProxy: hasFeature("networkProxy"),

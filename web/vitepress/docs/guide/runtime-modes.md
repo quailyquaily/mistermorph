@@ -94,15 +94,15 @@ morph mixin --log-level info
 
 Set `mixin.keystore_file` to the Ed25519 keystore from Mixin Developer Dashboard. See [`docs/channels/mixin.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/mixin.md).
 
-## Discord Bot (`morph discord`)
+## Discord Bot (`morph plugins channel discord`)
 
-Discord Gateway WebSocket runtime for DMs, server channels, and threads:
+Built-in JavaScript (`moejs`) Discord Gateway v10 runtime for DMs, server channels, and threads:
 
 ```bash
-morph discord --log-level info
+DISCORD_BOT_TOKEN="..." morph plugins channel discord
 ```
 
-Set `discord.bot_token` (or `MISTER_MORPH_DISCORD_BOT_TOKEN`). See [`docs/channels/discord.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/discord.md).
+Configure in Console (**Settings › Channels › Discord**) or via `DISCORD_BOT_TOKEN`. See [`docs/channels/discord.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/discord.md).
 
 ## WeChat Bot (`morph wechat`)
 
@@ -139,23 +139,23 @@ morph bluesky --log-level info
 
 Set `bluesky.identifier` and `bluesky.app_password` (or `MISTER_MORPH_BLUESKY_APP_PASSWORD`). See [`docs/channels/bluesky.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/bluesky.md).
 
-## X Account (`morph x`)
+## X Account (`morph plugins channel x`)
 
-Polls an X (Twitter) API v2 account's direct messages and (once approved by X) public mentions. Every X API call is billed:
+Built-in JavaScript (`moejs`) X (Twitter) API v2 runtime polling direct messages and (once approved by X) public mentions, plus owner `channel_post`. Every X API call is billed:
 
 ```bash
-morph x login
-morph x --log-level info
+X_CLIENT_ID="..." X_REFRESH_TOKEN="..." morph plugins channel x
 ```
 
-Set `x.client_id`, then authorize once with `morph x login` (or from Console's X pane). See [`docs/channels/x.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/x.md).
+Configure in Console (**Settings › Channels › X**) or via `morph plugins config set channel-x ...`. See [`docs/channels/x.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/x.md).
 
 ## JavaScript Channel Plugins (`morph plugins channel`)
 
-Run an embedded JavaScript (`moejs`) channel plugin standalone or inside `console.managed_runtimes` (`"plugin:<id>"`):
+Run any built-in or installed JavaScript (`moejs`) channel plugin standalone or inside `console.managed_runtimes` (`"plugin:<id>"`):
 
 ```bash
-morph plugins channel ./plugins/channel-discord
+morph plugins channel discord
+morph plugins channel ./my-channel-plugin
 ```
 
 See [Plugins](/guide/plugins).

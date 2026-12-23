@@ -14,7 +14,6 @@ function remoteControlPayload(overrides: Record<string, unknown> = {}) {
     managed_runtimes: [],
     telegram: {},
     slack: {},
-    discord: {},
     guard: { enabled: true, network: { url_fetch: { allowed_url_prefixes: ["https://"] } } },
     secret_fields: {},
     env_managed: {},

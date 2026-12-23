@@ -129,7 +129,6 @@ type server struct {
 	limiter                     *loginLimiter
 	xaiLogins                   *xaiLoginStore
 	wechatLogins                *wechatLoginStore
-	xLogins                     *xLoginStore
 	xaiOAuth                    xaiauth.OAuthConfig
 	endpoints                   []runtimeEndpoint
 	endpointByRef               map[string]runtimeEndpoint
@@ -444,7 +443,6 @@ func newServerWithContext(ctx context.Context, cfg serveConfig) (*server, error)
 		limiter:          newLoginLimiter(),
 		xaiLogins:        newXAILoginStore(),
 		wechatLogins:     newWeChatLoginStore(),
-		xLogins:          newXLoginStore(),
 		xaiOAuth:         xaiauth.OAuthConfig{},
 		endpoints:        endpoints,
 		endpointByRef:    endpointByRef,

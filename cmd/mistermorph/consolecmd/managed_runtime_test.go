@@ -395,11 +395,11 @@ func TestManagedRuntimeSupervisorRejectsMissingConfigReader(t *testing.T) {
 }
 
 func TestManagedRuntimePluginChannelKindAndTaskStore(t *testing.T) {
-	kinds, err := normalizeManagedRuntimeKinds([]string{"telegram", "plugin:discord_js", "plugin:x_js", "plugin:discord_js"})
+	kinds, err := normalizeManagedRuntimeKinds([]string{"telegram", "plugin:discord", "plugin:x", "discord", "x"})
 	if err != nil {
 		t.Fatalf("normalizeManagedRuntimeKinds() error = %v", err)
 	}
-	if len(kinds) != 3 || kinds[1] != "plugin:discord_js" || kinds[2] != "plugin:x_js" {
+	if len(kinds) != 3 || kinds[1] != "plugin:discord" || kinds[2] != "plugin:x" {
 		t.Fatalf("kinds = %v", kinds)
 	}
 
@@ -409,26 +409,26 @@ func TestManagedRuntimePluginChannelKindAndTaskStore(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	store, err := newManagedRuntimeTaskStore("plugin:discord_js", 10, depsutil.CommonDependencies{
+	store, err := newManagedRuntimeTaskStore("plugin:discord", 10, depsutil.CommonDependencies{
 		RuntimePaths: runtimepaths.Paths{
 			TasksDir:   filepath.Join(dir, "tasks"),
 			JournalDir: filepath.Join(dir, "journal"),
 		},
 	})
 	if err != nil || store == nil {
-		t.Fatalf("newManagedRuntimeTaskStore(plugin:discord_js) = %v, %v", store, err)
+		t.Fatalf("newManagedRuntimeTaskStore(plugin:discord) = %v, %v", store, err)
 	}
 
-	// Missing plugin skips cleanly without crashing reload preparation.
+	// Unconfigured/missing plugin skips cleanly without crashing reload preparation.
 	v := viper.New()
 	v.Set("file_state_dir", dir)
-	v.Set("console.managed_runtimes", []string{"plugin:discord_js"})
+	v.Set("console.managed_runtimes", []string{"plugin:discord"})
 	supervisor := newManagedRuntimeSupervisor(nil, false, false)
 	prepared, err := supervisor.PrepareReload(v)
 	if err != nil {
 		t.Fatalf("PrepareReload() error = %v", err)
 	}
 	if len(prepared.children) != 0 {
-		t.Fatalf("expected 0 started children when plugin is not installed, got %d", len(prepared.children))
+		t.Fatalf("expected 0 started children when plugin is not configured, got %d", len(prepared.children))
 	}
 }

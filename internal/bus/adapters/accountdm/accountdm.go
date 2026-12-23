@@ -20,7 +20,7 @@ import (
 // IsAccountDMChannel reports a private account channel. WeCom uses a scoped runtime.
 func IsAccountDMChannel(channel busruntime.Channel) bool {
 	switch channel {
-	case busruntime.ChannelWeChat, busruntime.ChannelWhatsApp, busruntime.ChannelBluesky, busruntime.ChannelX, busruntime.ChannelWeCom:
+	case busruntime.ChannelWeChat, busruntime.ChannelWhatsApp, busruntime.ChannelBluesky, busruntime.ChannelWeCom:
 		return true
 	}
 	return false

@@ -29,13 +29,9 @@ type observedContactCandidate struct {
 	MixinUserID         string
 	MixinIdentityNumber string
 	MixinChatIDs        []string
-	DiscordUserID       string
-	DiscordDMChannelID  string
-	DiscordChannelIDs   []string
 	WeChatUserID        string
 	WhatsAppUserID      string
 	BlueskyUserID       string
-	XUserID             string
 	SlackTeamID         string
 	SlackUserID         string
 	SlackDMChannelID    string
@@ -79,9 +75,7 @@ func (s *Service) ObserveInboundBusMessageWithResult(ctx context.Context, msg bu
 		return ObserveInboundResult{}, s.observeLarkInboundBusMessage(ctx, msg, now)
 	case busruntime.ChannelMixin:
 		return ObserveInboundResult{}, s.observeMixinInboundBusMessage(ctx, msg, now)
-	case busruntime.ChannelDiscord:
-		return ObserveInboundResult{}, s.observeDiscordInboundBusMessage(ctx, msg, now)
-	case busruntime.ChannelWeChat, busruntime.ChannelWhatsApp, busruntime.ChannelBluesky, busruntime.ChannelX:
+	case busruntime.ChannelWeChat, busruntime.ChannelWhatsApp, busruntime.ChannelBluesky:
 		return ObserveInboundResult{}, s.observeAccountDMInboundBusMessage(ctx, msg, now)
 	default:
 		return ObserveInboundResult{}, nil
@@ -349,45 +343,8 @@ func (s *Service) observeMixinInboundBusMessage(ctx context.Context, msg busrunt
 	}}, now)
 }
 
-// observeDiscordInboundBusMessage records the sender as discord_user:<id>, with the DM channel for a
-// private message or the channel for a server message.
-func (s *Service) observeDiscordInboundBusMessage(ctx context.Context, msg busruntime.BusMessage, now time.Time) error {
-	channelID, err := busruntime.ParseDiscordConversationKey(msg.ConversationKey)
-	if err != nil {
-		return err
-	}
-	userID := refid.NormalizeDiscordID(msg.Extensions.FromUserRef)
-	if userID == "" {
-		userID = refid.NormalizeDiscordID(msg.ParticipantKey)
-	}
-	if userID == "" {
-		return nil
-	}
-	nickname := strings.TrimSpace(msg.Extensions.FromDisplayName)
-	if nickname == "" {
-		nickname = strings.TrimSpace(msg.Extensions.FromUsername)
-	}
-	kind := KindHuman
-	if msg.Extensions.FromIsAgent {
-		kind = KindAgent
-	}
-	candidate := observedContactCandidate{
-		PrimaryContactID: "discord_user:" + userID,
-		Kind:             kind,
-		Channel:          ChannelDiscord,
-		Nickname:         nickname,
-		DiscordUserID:    userID,
-	}
-	if strings.EqualFold(strings.TrimSpace(msg.Extensions.ChatType), "private") {
-		candidate.DiscordDMChannelID = channelID
-	} else {
-		candidate.DiscordChannelIDs = []string{channelID}
-	}
-	return s.applyObservedCandidates(ctx, []observedContactCandidate{candidate}, now)
-}
-
 // observeAccountDMInboundBusMessage records the sender of a private message on an account channel
-// as <channel>_user:<id> (wechat_user, whatsapp_user, bluesky_user, x_user). These conversations
+// as <channel>_user:<id> (wechat_user, whatsapp_user, bluesky_user). These conversations
 // are private chats of one bound account, so the peer in the conversation key is the sender.
 func (s *Service) observeAccountDMInboundBusMessage(ctx context.Context, msg busruntime.BusMessage, now time.Time) error {
 	_, peerID, err := busruntime.ParseAccountConversationKey(msg.Channel, msg.ConversationKey)
@@ -418,12 +375,6 @@ func (s *Service) observeAccountDMInboundBusMessage(ctx context.Context, msg bus
 			return nil
 		}
 		candidate.PrimaryContactID, candidate.Channel, candidate.BlueskyUserID = "bluesky_user:"+id, ChannelBluesky, id
-	case busruntime.ChannelX:
-		id := refid.NormalizeXUserID(peerID)
-		if id == "" {
-			return nil
-		}
-		candidate.PrimaryContactID, candidate.Channel, candidate.XUserID = "x_user:"+id, ChannelX, id
 	default:
 		return nil
 	}
@@ -545,7 +496,7 @@ func (s *Service) upsertObservedCandidate(ctx context.Context, candidate observe
 		applyObservedLineMerge(&existing, candidate)
 		applyObservedLarkMerge(&existing, candidate)
 		applyObservedMixinMerge(&existing, candidate)
-		applyObservedDiscordMerge(&existing, candidate)
+		applyObservedAccountDMMerge(&existing, candidate)
 		applyObservedSlackMerge(&existing, candidate)
 		existing.LastInteractionAt = &lastInteraction
 		return s.UpsertContact(ctx, existing, now)
@@ -564,13 +515,9 @@ func (s *Service) upsertObservedCandidate(ctx context.Context, candidate observe
 		MixinUserID:         refid.NormalizeMixinID(candidate.MixinUserID),
 		MixinIdentityNumber: strings.TrimSpace(candidate.MixinIdentityNumber),
 		MixinChatIDs:        normalizeMixinIDs(candidate.MixinChatIDs),
-		DiscordUserID:       refid.NormalizeDiscordID(candidate.DiscordUserID),
-		DiscordDMChannelID:  refid.NormalizeDiscordID(candidate.DiscordDMChannelID),
-		DiscordChannelIDs:   normalizeDiscordIDs(candidate.DiscordChannelIDs),
 		WeChatUserID:        refid.NormalizeWeChatID(candidate.WeChatUserID),
 		WhatsAppUserID:      refid.NormalizeWhatsAppID(candidate.WhatsAppUserID),
 		BlueskyUserID:       refid.NormalizeBlueskyID(candidate.BlueskyUserID),
-		XUserID:             refid.NormalizeXUserID(candidate.XUserID),
 		SlackTeamID:         strings.TrimSpace(candidate.SlackTeamID),
 		SlackUserID:         strings.TrimSpace(candidate.SlackUserID),
 		SlackDMChannelID:    strings.TrimSpace(candidate.SlackDMChannelID),
@@ -581,7 +528,7 @@ func (s *Service) upsertObservedCandidate(ctx context.Context, candidate observe
 	applyObservedLineMerge(&contact, candidate)
 	applyObservedLarkMerge(&contact, candidate)
 	applyObservedMixinMerge(&contact, candidate)
-	applyObservedDiscordMerge(&contact, candidate)
+	applyObservedAccountDMMerge(&contact, candidate)
 	applyObservedSlackMerge(&contact, candidate)
 	return s.UpsertContact(ctx, contact, now)
 }
@@ -705,7 +652,7 @@ func applyObservedMixinMerge(contact *Contact, candidate observedContactCandidat
 	contact.MixinChatIDs = mergeMixinChatIDs(contact.MixinChatIDs, candidate.MixinChatIDs...)
 }
 
-func applyObservedDiscordMerge(contact *Contact, candidate observedContactCandidate) {
+func applyObservedAccountDMMerge(contact *Contact, candidate observedContactCandidate) {
 	if contact == nil {
 		return
 	}
@@ -718,16 +665,6 @@ func applyObservedDiscordMerge(contact *Contact, candidate observedContactCandid
 	if id := refid.NormalizeBlueskyID(candidate.BlueskyUserID); id != "" && contact.BlueskyUserID == "" {
 		contact.BlueskyUserID = id
 	}
-	if id := refid.NormalizeXUserID(candidate.XUserID); id != "" && contact.XUserID == "" {
-		contact.XUserID = id
-	}
-	if userID := refid.NormalizeDiscordID(candidate.DiscordUserID); userID != "" && contact.DiscordUserID == "" {
-		contact.DiscordUserID = userID
-	}
-	if dm := refid.NormalizeDiscordID(candidate.DiscordDMChannelID); dm != "" {
-		contact.DiscordDMChannelID = dm
-	}
-	contact.DiscordChannelIDs = normalizeDiscordIDs(append(append([]string(nil), contact.DiscordChannelIDs...), candidate.DiscordChannelIDs...))
 }
 
 func mergeObservedTGGroupChatIDs(base []int64, chatID int64) []int64 {
@@ -775,19 +712,6 @@ func normalizeMixinIDs(items []string) []string {
 	seen := make(map[string]bool, len(items))
 	for _, raw := range items {
 		id := refid.NormalizeMixinID(raw)
-		if id != "" && !seen[id] {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
-func normalizeDiscordIDs(items []string) []string {
-	out := make([]string, 0, len(items))
-	seen := make(map[string]bool, len(items))
-	for _, raw := range items {
-		id := refid.NormalizeDiscordID(raw)
 		if id != "" && !seen[id] {
 			seen[id] = true
 			out = append(out, id)

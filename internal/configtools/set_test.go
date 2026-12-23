@@ -164,7 +164,7 @@ func TestSetRefusesDeniedPathsBeforeAsking(t *testing.T) {
 		"guard.enabled", "guard.approvals.enabled", "guard", "secrets.allow_profiles", "secrets",
 		"console.password", "console.listen", "console", "server.auth_token", "server.relay", "server.relay.enabled", "server.relay.url", "server.relay.token", "relay", "relay.token", "llm.endpoint", "LLM.Endpoint",
 		"llm", "llm.profiles.cheap.endpoint", "llm.profiles.cheap.api_key", "mcp.servers", "mcp",
-		"file_state_dir", "workspace_dir", "slack.base_url", "bluesky.service_url", "x.owners", "bluesky.owners", "admins",
+		"file_state_dir", "workspace_dir", "slack.base_url", "bluesky.service_url", "bluesky.owners", "admins",
 		"tools.bash.deny_paths", "tools.read_file.deny_paths", "tools.bash.injected_env_vars", "tools.bash.elevation.enabled",
 		"tools.coder.bypass_approvals.codex", "tools", "tools.bash", "auth_profiles.jsonbill", "logging.redact_keys", "llm.headers",
 	} {

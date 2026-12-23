@@ -574,8 +574,6 @@ func taskIDPrefix(channel busruntime.Channel) string {
 		return "wx"
 	case busruntime.ChannelBluesky:
 		return "bsky"
-	case busruntime.ChannelX:
-		return "xdm"
 	}
 	return "wa"
 }

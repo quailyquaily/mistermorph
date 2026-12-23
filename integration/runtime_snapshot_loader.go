@@ -104,7 +104,6 @@ func loadRuntimeSnapshotFromReader(v *viper.Viper) runtimeSnapshot {
 		Telegram:            channelopts.TelegramConfigFromReader(v),
 		Slack:               channelopts.SlackConfigFromReader(v),
 		Mixin:               channelopts.MixinConfigFromReader(v),
-		Discord:             channelopts.DiscordConfigFromReader(v),
 		WeChat:              channelopts.WeChatConfigFromReader(v),
 		WhatsApp:            channelopts.WhatsAppConfigFromReader(v),
 		MCPServers:          mcphost.MCPConfigFromReader(v),

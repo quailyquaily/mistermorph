@@ -131,6 +131,7 @@ func parseManifestConfig(file string, raw json.RawMessage, staticEnv map[string]
 			Type        string          `json:"type"`
 			Label       string          `json:"label"`
 			Description string          `json:"description"`
+			Help        string          `json:"help"`
 			Placeholder string          `json:"placeholder"`
 			Default     json.RawMessage `json:"default"`
 			Required    bool            `json:"required"`
@@ -161,11 +162,15 @@ func parseManifestConfig(file string, raw json.RawMessage, staticEnv map[string]
 			return nil, fmt.Errorf("%s: config.%s: unknown type %q", file, key, decoded.Type)
 		}
 
+		desc := strings.TrimSpace(decoded.Description)
+		if desc == "" {
+			desc = strings.TrimSpace(decoded.Help)
+		}
 		field := ConfigField{
 			Key:         key,
 			Type:        kind,
 			Label:       strings.TrimSpace(decoded.Label),
-			Description: strings.TrimSpace(decoded.Description),
+			Description: desc,
 			Placeholder: strings.TrimSpace(decoded.Placeholder),
 			Required:    decoded.Required,
 		}

@@ -1,4 +1,4 @@
-// WeChat QR login and X OAuth login (components/settings/ChannelLoginPanels.tsx).
+// WeChat QR login (components/settings/ChannelLoginPanels.tsx).
 import { expect, test } from "nsh/test";
 import { openFixture } from "./fixtures/integrations-harness";
 
@@ -96,48 +96,4 @@ test("WeChat: a failed disconnect shows the error", async () => {
   await app.press("Disconnect");
   await app.press("Click again to disconnect");
   await app.waitFor("logout failed upstream");
-});
-
-test("X: needs the client ID first", async () => {
-  const { app } = await openFixture({ view: "channels", params: { ready: false } });
-  await app.waitFor("Save the Client ID first.");
-  expect(app.enabled("Log in to X")).toBe(false);
-});
-
-test("X: login opens X, waits for the redirect, and reports the account", async () => {
-  // X approves once the wait has been seen: under nsh 0.8 the press step settled over both quick
-  // answers, and the login had ended before the wait was looked for.
-  let approved = false;
-  const { app, eventsNamed } = await openFixture({
-    view: "channels",
-    api: {
-      "POST /settings/x/login/start": { body: { session_id: "x-1", authorize_url: "https://x.example/oauth?state=1" } },
-      "POST /settings/x/login/poll": () => (approved ? { delay: 50, body: { done: true, connected: true, username: "morph" } } : { delay: 50, body: { done: false } }),
-    },
-  });
-  await app.press("Log in to X");
-  await app.waitFor("Approve in the X tab that opened. This waits until X sends you back.");
-  expect(app.openedUrls()).toContain("https://x.example/oauth?state=1");
-  approved = true;
-  await app.waitFor("Logged in as @morph.");
-  expect(eventsNamed("x.changed").length).toBe(1);
-  await app.waitFor("@morph");
-});
-
-test("X: a refused authorization shows X's error; logout takes a second press", async () => {
-  const { app, calls } = await openFixture({
-    view: "channels",
-    params: { loggedIn: true },
-    api: {
-      "POST /settings/x/login/start": { body: { session_id: "x-2", authorize_url: "https://x.example/oauth?state=2" } },
-      "POST /settings/x/login/poll": { body: { done: true, connected: false, error: "access_denied" } },
-      "POST /settings/x/logout": { body: {} },
-    },
-  });
-  await app.press("Log in again");
-  await app.waitFor("access_denied");
-  await app.press("Log out");
-  await app.waitFor("Click again to log out");
-  await app.press("Click again to log out");
-  await app.waitUntil(() => calls.some((call) => call.path === "/settings/x/logout"));
 });

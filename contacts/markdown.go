@@ -40,13 +40,9 @@ type contactProfileSection struct {
 	MixinUserID         string   `yaml:"mixin_user_id"`
 	MixinIdentityNumber string   `yaml:"mixin_identity_number"`
 	MixinChatIDs        []string `yaml:"mixin_chat_ids"`
-	DiscordUserID       string   `yaml:"discord_user_id"`
-	DiscordDMChannelID  string   `yaml:"discord_dm_channel_id"`
-	DiscordChannelIDs   []string `yaml:"discord_channel_ids"`
 	WeChatUserID        string   `yaml:"wechat_user_id,omitempty"`
 	WhatsAppUserID      string   `yaml:"whatsapp_user_id,omitempty"`
 	BlueskyUserID       string   `yaml:"bluesky_user_id,omitempty"`
-	XUserID             string   `yaml:"x_user_id,omitempty"`
 	SlackTeamID         string   `yaml:"slack_team_id"`
 	SlackUserID         string   `yaml:"slack_user_id"`
 	SlackDMChannelID    string   `yaml:"slack_dm_channel_id"`
@@ -177,13 +173,9 @@ func contactFromProfileSection(title string, profile contactProfileSection) (Con
 		MixinUserID:         refid.NormalizeMixinID(profile.MixinUserID),
 		MixinIdentityNumber: strings.TrimSpace(profile.MixinIdentityNumber),
 		MixinChatIDs:        normalizeMixinIDs(profile.MixinChatIDs),
-		DiscordUserID:       refid.NormalizeDiscordID(profile.DiscordUserID),
-		DiscordDMChannelID:  refid.NormalizeDiscordID(profile.DiscordDMChannelID),
-		DiscordChannelIDs:   normalizeDiscordIDs(profile.DiscordChannelIDs),
 		WeChatUserID:        refid.NormalizeWeChatID(profile.WeChatUserID),
 		WhatsAppUserID:      refid.NormalizeWhatsAppID(profile.WhatsAppUserID),
 		BlueskyUserID:       refid.NormalizeBlueskyID(profile.BlueskyUserID),
-		XUserID:             refid.NormalizeXUserID(profile.XUserID),
 		SlackTeamID:         strings.TrimSpace(profile.SlackTeamID),
 		SlackUserID:         strings.TrimSpace(profile.SlackUserID),
 		SlackDMChannelID:    strings.TrimSpace(profile.SlackDMChannelID),
@@ -232,10 +224,14 @@ func contactFromProfileSection(title string, profile contactProfileSection) (Con
 	case "":
 		channel := strings.ToLower(strings.TrimSpace(profile.Channel))
 		switch channel {
-		case "", ChannelTelegram, ChannelSlack, ChannelLine, ChannelLark, ChannelMixin, ChannelDiscord, ChannelWeChat, ChannelWhatsApp, ChannelBluesky, ChannelX:
+		case "", ChannelTelegram, ChannelSlack, ChannelLine, ChannelLark, ChannelMixin, ChannelWeChat, ChannelWhatsApp, ChannelBluesky:
 			contact.Kind = KindHuman
 		default:
-			contact.Kind = KindAgent
+			if IsPluginChannel(channel) {
+				contact.Kind = KindHuman
+			} else {
+				contact.Kind = KindAgent
+			}
 		}
 	default:
 		return Contact{}, fmt.Errorf("invalid contact kind: %s", profile.Kind)
@@ -284,13 +280,9 @@ func profileSectionFromContact(contact Contact) (contactProfileSection, string) 
 		MixinUserID:         refid.NormalizeMixinID(contact.MixinUserID),
 		MixinIdentityNumber: strings.TrimSpace(contact.MixinIdentityNumber),
 		MixinChatIDs:        normalizeMixinIDs(contact.MixinChatIDs),
-		DiscordUserID:       refid.NormalizeDiscordID(contact.DiscordUserID),
-		DiscordDMChannelID:  refid.NormalizeDiscordID(contact.DiscordDMChannelID),
-		DiscordChannelIDs:   normalizeDiscordIDs(contact.DiscordChannelIDs),
 		WeChatUserID:        refid.NormalizeWeChatID(contact.WeChatUserID),
 		WhatsAppUserID:      refid.NormalizeWhatsAppID(contact.WhatsAppUserID),
 		BlueskyUserID:       refid.NormalizeBlueskyID(contact.BlueskyUserID),
-		XUserID:             refid.NormalizeXUserID(contact.XUserID),
 		SlackTeamID:         strings.TrimSpace(contact.SlackTeamID),
 		SlackUserID:         strings.TrimSpace(contact.SlackUserID),
 		SlackDMChannelID:    strings.TrimSpace(contact.SlackDMChannelID),
@@ -309,18 +301,16 @@ func profileSectionFromContact(contact Contact) (contactProfileSection, string) 
 			profile.Channel = ChannelLark
 		case profile.MixinUserID != "" || len(profile.MixinChatIDs) > 0 || strings.HasPrefix(strings.ToLower(profile.ContactID), "mixin:"):
 			profile.Channel = ChannelMixin
-		case profile.DiscordUserID != "" || profile.DiscordDMChannelID != "" || len(profile.DiscordChannelIDs) > 0 || strings.HasPrefix(strings.ToLower(profile.ContactID), "discord"):
-			profile.Channel = ChannelDiscord
 		case profile.WeChatUserID != "" || strings.HasPrefix(strings.ToLower(profile.ContactID), "wechat"):
 			profile.Channel = ChannelWeChat
 		case profile.WhatsAppUserID != "" || strings.HasPrefix(strings.ToLower(profile.ContactID), "whatsapp"):
 			profile.Channel = ChannelWhatsApp
 		case profile.BlueskyUserID != "" || strings.HasPrefix(strings.ToLower(profile.ContactID), "bluesky"):
 			profile.Channel = ChannelBluesky
-		case profile.XUserID != "" || strings.HasPrefix(strings.ToLower(profile.ContactID), "x_user:") || strings.HasPrefix(strings.ToLower(profile.ContactID), "x:"):
-			profile.Channel = ChannelX
 		case profile.SlackTeamID != "" || profile.SlackUserID != "" || profile.SlackDMChannelID != "" || len(profile.SlackChannelIDs) > 0 || strings.HasPrefix(strings.ToLower(profile.ContactID), "slack:"):
 			profile.Channel = ChannelSlack
+		case contactReferenceChannel(profile.ContactID) != "":
+			profile.Channel = contactReferenceChannel(profile.ContactID)
 		default:
 			profile.Channel = strings.TrimSpace(string(normalizeKind(contact.Kind)))
 		}
@@ -514,13 +504,9 @@ func normalizeContact(c Contact, now time.Time) Contact {
 	c.MixinUserID = refid.NormalizeMixinID(c.MixinUserID)
 	c.MixinIdentityNumber = strings.TrimSpace(c.MixinIdentityNumber)
 	c.MixinChatIDs = normalizeMixinIDs(c.MixinChatIDs)
-	c.DiscordUserID = refid.NormalizeDiscordID(c.DiscordUserID)
-	c.DiscordDMChannelID = refid.NormalizeDiscordID(c.DiscordDMChannelID)
-	c.DiscordChannelIDs = normalizeDiscordIDs(c.DiscordChannelIDs)
 	c.WeChatUserID = refid.NormalizeWeChatID(c.WeChatUserID)
 	c.WhatsAppUserID = refid.NormalizeWhatsAppID(c.WhatsAppUserID)
 	c.BlueskyUserID = refid.NormalizeBlueskyID(c.BlueskyUserID)
-	c.XUserID = refid.NormalizeXUserID(c.XUserID)
 	for i := range c.LarkChatIDs {
 		c.LarkChatIDs[i] = refid.NormalizeLarkID(c.LarkChatIDs[i])
 	}
@@ -544,9 +530,6 @@ func normalizeContact(c Contact, now time.Time) Contact {
 	}
 	if len(c.MixinChatIDs) == 0 {
 		c.MixinChatIDs = nil
-	}
-	if len(c.DiscordChannelIDs) == 0 {
-		c.DiscordChannelIDs = nil
 	}
 	if len(c.SlackChannelIDs) == 0 {
 		c.SlackChannelIDs = nil
@@ -599,18 +582,16 @@ func normalizeContact(c Contact, now time.Time) Contact {
 			c.Channel = ChannelLark
 		case strings.HasPrefix(strings.ToLower(c.ContactID), "mixin:"), c.MixinUserID != "", len(c.MixinChatIDs) > 0:
 			c.Channel = ChannelMixin
-		case strings.HasPrefix(strings.ToLower(c.ContactID), "discord"), c.DiscordUserID != "", c.DiscordDMChannelID != "", len(c.DiscordChannelIDs) > 0:
-			c.Channel = ChannelDiscord
 		case strings.HasPrefix(strings.ToLower(c.ContactID), "wechat"), c.WeChatUserID != "":
 			c.Channel = ChannelWeChat
 		case strings.HasPrefix(strings.ToLower(c.ContactID), "whatsapp"), c.WhatsAppUserID != "":
 			c.Channel = ChannelWhatsApp
 		case strings.HasPrefix(strings.ToLower(c.ContactID), "bluesky"), c.BlueskyUserID != "":
 			c.Channel = ChannelBluesky
-		case strings.HasPrefix(strings.ToLower(c.ContactID), "x_user:"), strings.HasPrefix(strings.ToLower(c.ContactID), "x:"), c.XUserID != "":
-			c.Channel = ChannelX
 		case strings.HasPrefix(strings.ToLower(c.ContactID), "slack:"), c.SlackTeamID != "", c.SlackUserID != "", c.SlackDMChannelID != "", len(c.SlackChannelIDs) > 0:
 			c.Channel = ChannelSlack
+		case contactReferenceChannel(c.ContactID) != "":
+			c.Channel = contactReferenceChannel(c.ContactID)
 		}
 	}
 	if c.Channel == "" && c.Kind == KindHuman {
@@ -672,14 +653,6 @@ func normalizeContact(c Contact, now time.Time) Contact {
 			c.MixinUserID = id
 		}
 	}
-	if c.DiscordUserID == "" {
-		if id, ok := refid.ParseDiscordUserContactID(c.ContactID); ok {
-			c.DiscordUserID = id
-		}
-	}
-	if chatID, ok, err := refid.ParseDiscordChatIDHint(c.ContactID); ok && err == nil {
-		c.DiscordChannelIDs = normalizeDiscordIDs(append(c.DiscordChannelIDs, chatID))
-	}
 	if c.WeChatUserID == "" {
 		if id, ok := refid.ParseWeChatUserContactID(c.ContactID); ok {
 			c.WeChatUserID = id
@@ -693,11 +666,6 @@ func normalizeContact(c Contact, now time.Time) Contact {
 	if c.BlueskyUserID == "" {
 		if id, ok := refid.ParseBlueskyUserContactID(c.ContactID); ok {
 			c.BlueskyUserID = id
-		}
-	}
-	if c.XUserID == "" {
-		if id, ok := refid.ParseXUserContactID(c.ContactID); ok {
-			c.XUserID = id
 		}
 	}
 
@@ -716,7 +684,7 @@ func normalizeContact(c Contact, now time.Time) Contact {
 func normalizeContactChannel(raw string) string {
 	value := strings.ToLower(strings.TrimSpace(raw))
 	switch value {
-	case ChannelConsole, ChannelTelegram, ChannelSlack, ChannelLine, ChannelLark, ChannelMixin, ChannelDiscord, ChannelWeChat, ChannelWhatsApp, ChannelBluesky, ChannelX, ChannelAgentLink:
+	case ChannelConsole, ChannelTelegram, ChannelSlack, ChannelLine, ChannelLark, ChannelMixin, ChannelWeChat, ChannelWhatsApp, ChannelBluesky, ChannelAgentLink:
 		return value
 	default:
 		if IsPluginChannel(value) {

@@ -97,35 +97,8 @@ func BuildMixinConversationKey(conversationID string) (string, error) {
 	return BuildConversationKey(ChannelMixin, id.String())
 }
 
-// BuildDiscordConversationKey keys a Discord channel, thread or DM channel by its snowflake ID.
-func BuildDiscordConversationKey(channelID string) (string, error) {
-	channelID, err := normalizeDiscordSnowflake(channelID)
-	if err != nil {
-		return "", err
-	}
-	return BuildConversationKey(ChannelDiscord, channelID)
-}
-
-func ParseDiscordConversationKey(conversationKey string) (string, error) {
-	const prefix = "discord:"
-	value := strings.TrimSpace(conversationKey)
-	if !strings.HasPrefix(strings.ToLower(value), prefix) {
-		return "", fmt.Errorf("discord conversation key is invalid")
-	}
-	return normalizeDiscordSnowflake(value[len(prefix):])
-}
-
-func normalizeDiscordSnowflake(value string) (string, error) {
-	value = strings.TrimSpace(value)
-	id, err := strconv.ParseUint(value, 10, 64)
-	if err != nil || id == 0 {
-		return "", fmt.Errorf("discord channel id is invalid")
-	}
-	return strconv.FormatUint(id, 10), nil
-}
-
 // BuildAccountConversationKey keys a private conversation of a bound account with one peer:
-// "<prefix>:<account>:<peer>". The account channels (WeChat, WhatsApp, Bluesky, X) keep the account
+// "<prefix>:<account>:<peer>". The account channels (WeChat, WhatsApp, Bluesky) keep the account
 // in the key, so rebinding to another account never reads the old account's history. Neither part
 // may contain ":" or spaces.
 func BuildAccountConversationKey(channel Channel, accountID, peerID string) (string, error) {
@@ -187,8 +160,6 @@ func conversationKeyPrefix(channel Channel) string {
 		return "line"
 	case ChannelLark:
 		return "lark"
-	case ChannelDiscord:
-		return "discord"
 	case ChannelMixin:
 		return "mixin"
 	case ChannelWeCom:
@@ -199,8 +170,6 @@ func conversationKeyPrefix(channel Channel) string {
 		return "whatsapp"
 	case ChannelBluesky:
 		return "bluesky"
-	case ChannelX:
-		return "x"
 	default:
 		return ""
 	}

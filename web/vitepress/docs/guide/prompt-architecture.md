@@ -36,7 +36,7 @@ Mister Morph assembles each LLM request in deterministic layers so conversation 
 Runtime inputs feeding the system prompt:
 - **Persona (`agent.db`)**: `ApplyPersonaIdentity(...)` reads the identity (`[identity.yaml]`) and soul (`[soul.md]`) stored in `<file_state_dir>/agent.db` (legacy `persona/identity.yaml` and `persona/soul.md` files are imported once on upgrade). If the topic's avatar or sub-agent carries a role (`avatars.role_set` / `tools.agent_role_set`), the role's prompt is appended as trusted instructions.
 - **Skills**: only frontmatter metadata (`name`, `file_path`, `description`, optional `auth_profiles`) is injected; full `SKILL.md` bodies are read on demand via `read_file`.
-- **Runtime blocks (`internal/promptprofile/`)**: channel policies (`Telegram`, `Slack`, `LINE`, `Lark`, `Discord`, `Mixin`, `Console`, social/account DMs), `[[ Tool Search ]]` (when `tools.tool_search.enabled`), and `[[ Code Mode ]]` (when `tools.codemode.enabled`).
+- **Runtime blocks (`internal/promptprofile/`)**: channel policies (`Telegram`, `Slack`, `LINE`, `Lark`, `Mixin`, `Console`, social/account DMs), `[[ Tool Search ]]` (when `tools.tool_search.enabled`), and `[[ Code Mode ]]` (when `tools.codemode.enabled`).
 
 ### 2. Request Message Stack & Cache Boundaries
 

@@ -176,7 +176,7 @@ func ConsoleFields() []Field {
 	}
 
 	groupTrigger := []string{"smart", "strict", "talkative"}
-	for _, channel := range []string{"telegram", "slack", "line", "lark", "discord"} {
+	for _, channel := range []string{"telegram", "slack", "line", "lark"} {
 		fields = append(fields,
 			Field{Path: channel + ".group_trigger_mode", Kind: KindString, ApplyMode: ApplyRuntimeRestart, Enum: groupTrigger},
 			Field{Path: channel + ".record_untriggered", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
@@ -217,11 +217,6 @@ func ConsoleFields() []Field {
 		Field{Path: "whatsapp.task_timeout", Kind: KindDuration, ApplyMode: ApplyRuntimeRestart},
 		Field{Path: "whatsapp.max_concurrency", Kind: KindInt, ApplyMode: ApplyRuntimeRestart, Min: &one},
 		Field{Path: "whatsapp.serve_listen", Kind: KindString, ApplyMode: ApplyProcessRestart},
-		Field{Path: "discord.base_url", Kind: KindString, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "discord.bot_token", Kind: KindString, Sensitive: true, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "discord.allowed_guild_ids", Kind: KindStringList, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "discord.allowed_channel_ids", Kind: KindStringList, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "discord.allowed_user_ids", Kind: KindStringList, ApplyMode: ApplyRuntimeRestart},
 		Field{Path: "wecom.confirmed_chat", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
 		Field{Path: "wecom.bot_id", Kind: KindString, ApplyMode: ApplyRuntimeRestart},
 		Field{Path: "wecom.bot_secret", Kind: KindString, Sensitive: true, ApplyMode: ApplyRuntimeRestart},
@@ -245,25 +240,6 @@ func ConsoleFields() []Field {
 		Field{Path: "bluesky.task_timeout", Kind: KindDuration, ApplyMode: ApplyRuntimeRestart},
 		Field{Path: "bluesky.max_concurrency", Kind: KindInt, ApplyMode: ApplyRuntimeRestart, Min: &one},
 		Field{Path: "bluesky.serve_listen", Kind: KindString, ApplyMode: ApplyProcessRestart},
-		Field{Path: "x.client_id", Kind: KindString, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.client_secret", Kind: KindString, Sensitive: true, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.refresh_token", Kind: KindString, Sensitive: true, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.base_url", Kind: KindString, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.owners", Kind: KindStringList, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.dm.enabled", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.dm.poll_interval", Kind: KindDuration, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.dm.allowed_user_ids", Kind: KindStringList, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.mentions.enabled", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.mentions.poll_interval", Kind: KindDuration, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.mentions.allowed_user_ids", Kind: KindStringList, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.mentions.blocked_user_ids", Kind: KindStringList, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.mentions.thread_context_depth", Kind: KindInt, ApplyMode: ApplyRuntimeRestart, Min: &zero},
-		Field{Path: "x.mentions.max_reply_posts", Kind: KindInt, ApplyMode: ApplyRuntimeRestart, Min: &one},
-		Field{Path: "x.mentions.max_posts_per_day", Kind: KindInt, ApplyMode: ApplyRuntimeRestart, Min: &zero},
-		Field{Path: "x.mentions.allow_links_in_posts", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.task_timeout", Kind: KindDuration, ApplyMode: ApplyRuntimeRestart},
-		Field{Path: "x.max_concurrency", Kind: KindInt, ApplyMode: ApplyRuntimeRestart, Min: &one},
-		Field{Path: "x.serve_listen", Kind: KindString, ApplyMode: ApplyProcessRestart},
 	)
 	return fields
 }

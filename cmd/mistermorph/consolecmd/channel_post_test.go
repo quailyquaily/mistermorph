@@ -42,7 +42,7 @@ func (s *consoleStubPostingSender) CreatePost(ctx context.Context, req livesend.
 	s.mu.Lock()
 	s.posts = append(s.posts, req)
 	s.mu.Unlock()
-	return livesend.PostResult{Channel: "x_js", PostIDs: []string{"post-1"}, URL: "https://x.com/morph/status/post-1"}, nil
+	return livesend.PostResult{Channel: "x", PostIDs: []string{"post-1"}, URL: "https://x.com/morph/status/post-1"}, nil
 }
 
 type consoleChannelPostLLM struct {
@@ -125,7 +125,7 @@ func TestConsoleLocalOwnerSessionSeesAndExecutesChannelPost(t *testing.T) {
 	rt := &consoleLocalRuntime{store: store, streamHub: newConsoleStreamHub()}
 
 	sender := &consoleStubPostingSender{}
-	unregister := livesend.Register("x_js", sender)
+	unregister := livesend.Register("x", sender)
 	defer unregister()
 
 	if err := store.Upsert(daemonruntime.TaskInfo{

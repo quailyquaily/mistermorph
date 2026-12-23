@@ -318,21 +318,6 @@ Shell defaults are platform-specific:
 - `mixin.max_concurrency`
 - `mixin.serve_listen`
 
-## Discord
-
-- `discord.base_url`
-- `discord.bot_token`
-- `discord.allowed_guild_ids`
-- `discord.allowed_channel_ids`
-- `discord.allowed_user_ids`
-- `discord.group_trigger_mode`
-- `discord.record_untriggered`
-- `discord.addressing_confidence_threshold`
-- `discord.addressing_interject_threshold`
-- `discord.task_timeout`
-- `discord.max_concurrency`
-- `discord.serve_listen`
-
 ## WeChat
 
 - `wechat.bot_token`
@@ -374,27 +359,7 @@ Shell defaults are platform-specific:
 - `bluesky.max_concurrency`
 - `bluesky.serve_listen`
 
-## X
-
-- `x.client_id`
-- `x.client_secret`
-- `x.refresh_token`
-- `x.base_url`
-- `x.owners`
-- `x.dm.enabled`
-- `x.dm.poll_interval`
-- `x.dm.allowed_user_ids`
-- `x.mentions.enabled`
-- `x.mentions.poll_interval`
-- `x.mentions.allowed_user_ids`
-- `x.mentions.blocked_user_ids`
-- `x.mentions.thread_context_depth`
-- `x.mentions.max_reply_posts`
-- `x.mentions.max_posts_per_day`
-- `x.mentions.allow_links_in_posts`
-- `x.task_timeout`
-- `x.max_concurrency`
-- `x.serve_listen`
+> Discord (`channel-discord`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
 
 ## Cron & Heartbeat
 

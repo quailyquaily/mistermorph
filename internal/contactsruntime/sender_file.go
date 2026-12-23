@@ -14,25 +14,21 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/quailyquaily/mistermorph/contacts"
-	discordbus "github.com/quailyquaily/mistermorph/internal/bus/adapters/discord"
 	mixinbus "github.com/quailyquaily/mistermorph/internal/bus/adapters/mixin"
 	slackbus "github.com/quailyquaily/mistermorph/internal/bus/adapters/slack"
 	telegrambus "github.com/quailyquaily/mistermorph/internal/bus/adapters/telegram"
-	"github.com/quailyquaily/mistermorph/internal/discordapi"
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/mixinapi"
 	"github.com/quailyquaily/mistermorph/internal/telegramapi"
 )
 
-// File size limits per channel. contacts_send never uploads more than 20 MiB; Discord's file tool
-// default is lower. WeChat and WhatsApp check their own transport limits.
+// File size limits per channel. contacts_send never uploads more than 20 MiB.
+// WeChat, WhatsApp, and plugin channels check their own transport limits.
 const (
-	fileMaxBytes        = int64(20 << 20)
-	discordFileMaxBytes = int64(10 << 20)
+	fileMaxBytes = int64(20 << 20)
 )
 
 // File sends call each channel's upload directly instead of going through the bus, which carries
@@ -119,45 +115,6 @@ func (s *RoutingSender) sendLarkFile(ctx context.Context, target larkSendTarget,
 	}
 	if caption != "" {
 		if err := s.lark.SendMessage(ctx, resolved.ReceiveIDType, resolved.ReceiveID, "text", map[string]string{"text": caption}); err != nil {
-			return true, false, &contacts.PartialDeliveryError{Err: err}
-		}
-	}
-	return true, false, nil
-}
-
-func (s *RoutingSender) sendDiscordFile(ctx context.Context, target discordSendTarget, decision contacts.ShareDecision) (bool, bool, error) {
-	if s.discordInitErr != nil {
-		return false, false, s.discordInitErr
-	}
-	file, caption, err := prepareFileSend(decision, discordFileMaxBytes)
-	if err != nil {
-		return false, false, err
-	}
-	channelID, err := s.discordChannelID(ctx, target)
-	if err != nil {
-		return false, false, err
-	}
-	data, err := os.ReadFile(file.Path)
-	if err != nil {
-		return false, false, err
-	}
-	contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(file.Filename)))
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-	attach := utf8.RuneCountInString(caption) <= discordapi.MaxMessageLength
-	msg := discordapi.MessageCreate{
-		AllowedMentions: discordapi.NoMentions(),
-		Files:           []discordapi.File{{Name: file.Filename, ContentType: contentType, Data: data}},
-	}
-	if attach {
-		msg.Content = caption
-	}
-	if _, err := s.discordClient.CreateMessage(ctx, channelID, msg); err != nil {
-		return false, false, err
-	}
-	if caption != "" && !attach {
-		if err := s.sendDiscordTarget(ctx, channelID, caption, discordbus.SendTextOptions{}); err != nil {
 			return true, false, &contacts.PartialDeliveryError{Err: err}
 		}
 	}

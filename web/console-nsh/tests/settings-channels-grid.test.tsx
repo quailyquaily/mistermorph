@@ -32,7 +32,6 @@ function consoleSettings() {
     managed_runtimes: ["telegram"],
     telegram: { bot_token: "", allowed_chat_ids: ["42"], group_trigger_mode: "smart" },
     slack: {},
-    discord: {},
     secret_fields: {
       telegram: { bot_token: { configured: true, editable: true } },
       slack: { bot_token: { configured: true, editable: true }, app_token: { configured: true, editable: true } },

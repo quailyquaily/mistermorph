@@ -35,10 +35,9 @@ Runtime block appenders in `internal/promptprofile/`:
 - `AppendSlackRuntimeBlocks(...)`
 - `AppendLineRuntimeBlocks(...)`
 - `AppendLarkRuntimeBlocks(...)`
-- `AppendDiscordRuntimeBlocks(...)`
 - `AppendMixinRuntimeBlocks(...)`
 - `AppendConsoleRuntimeBlocks(...)`
-- Account and social channel blocks (`block_wechat.md`, `block_whatsapp.md`, `block_bluesky.md`, `block_x.md`, `block_social_post.md`)
+- Account and social channel blocks (`block_wechat.md`, `block_whatsapp.md`, `block_bluesky.md`, `block_social_post.md`)
 
 These appenders run across the main task execution flows: awareness tasks (`internal/channelruntime/awareness`), `runTelegramTask(...)`, `runSlackTask(...)`, `taskruntime` (`runOneTask(...)`), and CLI `morph run` (`runcmd.New(...)`).
 
@@ -65,7 +64,7 @@ These appenders run across the main task execution flows: awareness tasks (`inte
 When a `decision`-route pre-check has already chosen a text reply (`RunRequest.LightweightDecided`), `PromptSpec.LightweightDecided` is set on the run:
 
 - The base system prompt omits the `reaction` / `is_lightweight` final fields and lightweight-acknowledgment rules.
-- Channel blocks (`block_telegram.md`, `block_slack.md`, `block_discord.md`, `block_lark.md`, `block_console.md`) omit their reaction-only rules.
+- Channel blocks (`block_telegram.md`, `block_slack.md`, `block_lark.md`, `block_console.md`) omit their reaction-only rules.
 - The output parser ignores any `is_lightweight` claim unless the run has already executed a reaction.
 
 ## Template Index

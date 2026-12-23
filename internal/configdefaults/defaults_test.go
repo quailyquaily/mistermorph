@@ -90,7 +90,6 @@ func TestApplyRecordsAllGroupMessagesByDefault(t *testing.T) {
 		"slack.record_untriggered",
 		"line.record_untriggered",
 		"lark.record_untriggered",
-		"discord.record_untriggered",
 	} {
 		if !v.IsSet(key) {
 			t.Fatalf("%s has no registered default", key)
@@ -98,20 +97,6 @@ func TestApplyRecordsAllGroupMessagesByDefault(t *testing.T) {
 		if !v.GetBool(key) {
 			t.Fatalf("%s = false, want true", key)
 		}
-	}
-}
-
-func TestApplySetsDiscordDefaults(t *testing.T) {
-	v := viper.New()
-	Apply(v)
-	if got := v.GetString("discord.group_trigger_mode"); got != "strict" {
-		t.Fatalf("discord.group_trigger_mode = %q, want strict", got)
-	}
-	if got := v.GetString("discord.base_url"); got != "https://discord.com/api/v10" {
-		t.Fatalf("discord.base_url = %q", got)
-	}
-	if got := v.GetInt("discord.max_concurrency"); got != DefaultChannelMaxConcurrency {
-		t.Fatalf("discord.max_concurrency = %d", got)
 	}
 }
 
@@ -164,7 +149,7 @@ func TestTaskConcurrencyDefaultsAreEightAndMatchConfigTemplate(t *testing.T) {
 		t.Fatalf("defaults = channel %d cron %d, want 8 8", DefaultChannelMaxConcurrency, DefaultCronMaxConcurrency)
 	}
 	keys := []string{"console.max_concurrency", "cron.max_concurrency"}
-	for _, channel := range []string{"telegram", "slack", "line", "lark", "mixin", "discord", "wechat", "whatsapp", "bluesky", "x"} {
+	for _, channel := range []string{"telegram", "slack", "line", "lark", "mixin", "wechat", "whatsapp", "bluesky"} {
 		keys = append(keys, channel+".max_concurrency")
 	}
 	for _, key := range keys {

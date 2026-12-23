@@ -1,135 +1,70 @@
 # Discord
 
-Mister Morph can run as a Discord bot in direct messages, server channels, and threads. It receives events over the Discord Gateway (a WebSocket) and sends replies through the Discord REST API. There is no webhook to host.
+Mister Morph ships a built-in JavaScript (`moejs`) channel plugin for Discord (`channel-discord`, channel ID `discord`). It connects to Discord Gateway v10 over WebSocket and sends replies through the Discord REST API v10—no webhook server is required.
 
 ## Create the bot
 
 1. In the [Discord Developer Portal](https://discord.com/developers/applications), create an Application, open **Bot**, and copy the bot token.
-2. Keep the token out of the repository. Put it in `config.yaml` or set `MISTER_MORPH_DISCORD_BOT_TOKEN`.
-3. Invite the bot to a server: under **OAuth2 → URL Generator**, pick the `bot` scope and at least these permissions: View Channels, Send Messages, Send Messages in Threads, Read Message History, Add Reactions, Attach Files.
-4. Only for the `smart` and `talkative` trigger modes: under **Bot → Privileged Gateway Intents**, turn on **Message Content Intent**. The default `strict` mode does not need it.
+2. Keep the token out of version control. Configure it in Console **Settings › Channels › Discord** (stored encrypted in plugin config) or pass `DISCORD_BOT_TOKEN` in the environment.
+3. Invite the bot to a server: under **OAuth2 → URL Generator**, select the `bot` scope and at least View Channels, Send Messages, Send Messages in Threads, Read Message History, Add Reactions, and Attach Files.
+4. Only for `smart` and `talkative` trigger modes: under **Bot → Privileged Gateway Intents**, enable **Message Content Intent**. The default `strict` mode does not require it.
 
-## Configuration
+## Plugin configuration
 
-```yaml
-discord:
-  bot_token: ""                 # or MISTER_MORPH_DISCORD_BOT_TOKEN
-  allowed_guild_ids: []         # servers; empty allows every server the bot is in
-  allowed_channel_ids: []       # channels; a thread is allowed when its parent is
-  allowed_user_ids: []          # DMs; empty allows anyone
-  group_trigger_mode: "strict"  # strict | smart | talkative
-  record_untriggered: true
-  addressing_confidence_threshold: 0.6
-  addressing_interject_threshold: 0.6
-  task_timeout: "0s"
-  max_concurrency: 8
-  serve_listen: ""
-```
+Configure `channel-discord` in Console (**Settings › Channels › Discord**), via `morph plugins config set channel-discord <key> <value>`, or via `--set <key>=<value>`:
 
-All IDs are Discord snowflakes (numbers). Turn on **Developer Mode** in Discord (Settings → Advanced) to copy them from the right-click menu, or send `/id` to the bot.
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bot_token` | secret | `""` | Discord bot token (falls back to `DISCORD_BOT_TOKEN`). |
+| `allowed_guild_ids` | string | `""` | Comma- or newline-separated server snowflake IDs (empty allows all servers). |
+| `allowed_channel_ids` | string | `""` | Comma- or newline-separated channel snowflake IDs; threads inherit their parent channel's permission, and heartbeat notifications target listed channels. |
+| `allowed_user_ids` | string | `""` | Comma- or newline-separated user snowflake IDs allowed to DM the bot (empty allows anyone; other bots must be listed explicitly). |
+| `group_trigger_mode` | enum | `"strict"` | Server trigger policy: `strict`, `smart`, or `talkative`. |
+| `base_url` | string | `"https://discord.com/api/v10"` | Optional Discord REST API v10 base URL override. |
 
-`allowed_user_ids` applies to direct messages. Another bot can DM this one only when it is listed there or paired, even when the list is empty, so two bots never answer each other in a loop. Messages from other bots in servers are ignored.
+Turn on **Developer Mode** in Discord (**Settings → Advanced**) to copy snowflake IDs, or send `/id` to the bot.
 
-## Start the runtime
+## Run inside Console
+
+In Console, open **Settings › Channels › Discord**, save `bot_token` (and optional allowlists), then turn on **Run in Console** (which adds `"plugin:discord"` to `console.managed_runtimes`).
+
+Do not run the same bot inside Console and as a separate `morph plugins channel discord` process at the same time—both would connect to the Gateway and answer every message.
+
+## Run standalone from the CLI
 
 ```bash
-morph discord
+DISCORD_BOT_TOKEN="..." morph plugins channel discord
 ```
 
-The main CLI overrides are:
+Or pass overrides and runtime flags directly:
 
-```text
---discord-bot-token
---discord-allowed-guild-id
---discord-allowed-channel-id
---discord-allowed-user-id
---discord-group-trigger-mode
---discord-addressing-confidence-threshold
---discord-addressing-interject-threshold
---discord-task-timeout
---discord-max-concurrency
+```bash
+morph plugins channel discord \
+  --set group_trigger_mode=smart \
+  --max-concurrency 8 \
+  --task-timeout 5m \
+  --serve-listen 127.0.0.1:8793
 ```
-
-To expose the standard remote Runtime API, set a server token; the default listen address is `127.0.0.1:8793`:
-
-```yaml
-server:
-  auth_token: "${MISTER_MORPH_SERVER_AUTH_TOKEN}"
-
-discord:
-  serve_listen: "127.0.0.1:8793"
-```
-
-The API base path is `/runtime`.
-
-When heartbeat or cron is enabled, `morph discord` runs them next to the bot. Heartbeat notifications go to `discord.allowed_channel_ids`; with no channel listed, they are not sent.
-
-## Run it inside Console
-
-```yaml
-console:
-  managed_runtimes: ["discord"]
-```
-
-The Discord runtime then shares the Console task store and does not appear as a separate endpoint. Its configuration is in Console Settings → Channels.
-
-Do not run the same bot as a managed runtime and as a separate `morph discord` process at the same time: both would answer every message.
 
 ## Direct messages and servers
 
-Every DM starts a task.
+Every direct message from an allowed user starts a task.
 
-In servers, `group_trigger_mode` decides which messages do:
+In servers, `group_trigger_mode` controls which messages trigger a run:
 
-- `strict` (default): a message that mentions the bot, or replies to one of its messages.
-- `smart`: every message goes through the addressing model; it must judge the message addressed to the bot.
-- `talkative`: every message goes through the addressing model; the bot may also join in when it has something to add.
+- `strict` (default): messages that `@mention` the bot or reply to one of its messages.
+- `smart`: evaluates channel messages with the addressing model and answers when addressed.
+- `talkative`: evaluates channel messages with the addressing model and may chime in when helpful.
 
-Each channel and each thread is its own conversation, keyed `discord:<channel_id>`. In servers the answer replies to the triggering message. Answers never ping anyone: `@everyone`, roles and users quoted in an answer are shown but not notified.
+Each channel and thread has its own conversation keyed `discord:<channel_id>`. Replies quote the triggering message and suppress `@everyone`, role, and user pings (`allowed_mentions: { parse: [] }`).
 
-## Commands
+## Commands, streaming, files, reactions, and approvals
 
-The bot registers its commands as Discord slash commands when it connects: `/help`, `/models`, `/skills`, `/ctx`, `/workspace`, `/think`, `/clear`, `/stop`, `/id`, `/approve`, `/deny`, `/pair`. Pick one from Discord's command menu; Discord shows "thinking…" until the answer replaces it. A newly registered command can take a minute to appear in the menu.
+- **Slash & text commands**: Registers `/help`, `/models`, `/skills`, `/ctx`, `/workspace`, `/think`, `/clear`, `/stop`, `/id`, `/approve`, `/deny` on connect. Text commands work directly in DMs and via `@Bot /command` in servers.
+- **Streaming & attachments**: Shows typing indicators, streams and edits partial replies smoothly (`stream` + `edit` capabilities), splits messages over 2,000 characters cleanly outside code fences, and downloads inbound image attachments into `file_cache_dir`.
+- **Tools**: Tasks in Discord can call `message_react` (add an emoji reaction) and `send_file` (upload cached files up to 10 MiB).
+- **Approvals**: Posts interactive **Approve** and **Deny** buttons when a tool call requires confirmation (and updates the card once resolved); `/approve <id>` and `/deny <id>` also work.
 
-The same commands also work as typed text. In DMs, type them as they are. In servers, a typed command must mention the bot, so several bots in one channel do not all answer it:
+## Contacts
 
-```text
-@Morph /models
-@Morph /stop
-```
-
-## Progress, files and reactions
-
-While a task runs the bot shows "typing…". A planned task gets one plan message that is edited as steps start and finish, and each finished step's note is sent as a message of its own before the final answer. Answers longer than 2,000 characters are split at paragraphs and lines, never inside a code block.
-
-Images sent to the bot are downloaded to `file_cache_dir/discord/` and given to the model. Other attachments are named in the message text with their size, but not downloaded.
-
-Inside a Discord task the agent can use:
-
-```text
-message_react  add an emoji reaction to the triggering message
-send_file      upload a file from file_cache_dir (up to 10 MB)
-```
-
-## Approvals
-
-When a tool needs approval, the bot posts what is asked and why, with **Approve** and **Deny** buttons. Anyone who may use the bot in that conversation can press them, and the decision is recorded as theirs. The message then shows the outcome in place of the buttons; so does a decision made in the Console, and an approval that expires or fails. The text commands `/approve <id>` and `/deny <id>` work too; in servers, mention the bot.
-
-## Contacts and Agent pairing
-
-Discord users are stored as `discord_user:<user_id>`, and channels are referenced as `discord:<channel_id>`. `contacts_send` can message a user (through their DM channel, opened when needed) or a channel.
-
-Administrators are configured with a Discord user ID:
-
-```yaml
-admins:
-  - discord_user:123456789012345678
-```
-
-`/pair @Agent` in a DM starts Agent pairing as on the other channels, and the target must already be an active Agent in Contacts. Pairing runs over DMs, and Discord does not let one bot DM another, so pairing two Morph bots that are both on Discord does not complete.
-
-## Current limits
-
-- No streaming: the answer is sent when it is complete.
-- Voice and stage channels are not supported. A forum post works as a thread.
-- A session that cannot be resumed after a long disconnection misses the messages sent meanwhile; they are not fetched back from channel history.
+Discord users are stored as `discord_user:<user_id>` and channels as `discord:<channel_id>`. `contacts_send` can message either a user (opening a DM channel automatically when needed) or a channel.

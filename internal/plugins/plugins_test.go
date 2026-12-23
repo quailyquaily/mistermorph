@@ -965,22 +965,23 @@ func withSyntheticBuiltin(t *testing.T) {
 }
 
 func TestBuiltinPlugin(t *testing.T) {
-	// By default the program ships no built-in plugins, and retired built-in records (such as
-	// earlier built-in achievements records) drop out cleanly so the user can install plugins/achievements.
+	// By default the program ships built-in channel plugins (channel-discord, channel-x), and retired
+	// built-in records (such as earlier built-in achievements records) drop out cleanly so the user
+	// can install plugins/achievements.
 	func() {
 		old := builtinsInTests
 		builtinsInTests = true
 		defer func() { builtinsInTests = old }()
 
 		defaultStore := NewStore(t.TempDir())
-		if records, err := defaultStore.List(); err != nil || len(records) != 0 {
-			t.Fatalf("default built-in List = %+v, %v; want empty", records, err)
+		if records, err := defaultStore.List(); err != nil || len(records) != 2 || records[0].Name != "channel-discord" || records[1].Name != "channel-x" {
+			t.Fatalf("default built-in List = %+v, %v; want [channel-discord, channel-x]", records, err)
 		}
 		if err := defaultStore.save([]Record{{Name: "achievements", Source: BuiltinSource, Builtin: true, Enabled: true}}); err != nil {
 			t.Fatal(err)
 		}
-		if records, err := defaultStore.List(); err != nil || len(records) != 0 {
-			t.Fatalf("List with retired built-in achievements = %+v, %v; want empty", records, err)
+		if records, err := defaultStore.List(); err != nil || len(records) != 2 || records[0].Name != "channel-discord" || records[1].Name != "channel-x" {
+			t.Fatalf("List with retired built-in achievements = %+v, %v; want [channel-discord, channel-x]", records, err)
 		}
 		rec, err := defaultStore.Install(context.Background(), InstallOptions{Source: achievementsDir(t), FromPerson: true})
 		if err != nil || rec.Builtin || !rec.Linked {

@@ -42,16 +42,12 @@ func SenderContactIDs(sender InboundSender) []string {
 		return nonEmptyIDs(larkContactIDFromUser(userID))
 	case ChannelMixin:
 		return prefixedID("mixin:", refid.NormalizeMixinID(userID))
-	case ChannelDiscord:
-		return prefixedID("discord_user:", refid.NormalizeDiscordID(userID))
 	case ChannelWeChat:
 		return prefixedID("wechat_user:", refid.NormalizeWeChatID(userID))
 	case ChannelWhatsApp:
 		return prefixedID("whatsapp_user:", refid.NormalizeWhatsAppID(userID))
 	case ChannelBluesky:
 		return prefixedID("bluesky_user:", refid.NormalizeBlueskyID(userID))
-	case ChannelX:
-		return prefixedID("x_user:", refid.NormalizeXUserID(userID))
 	default:
 		return PluginChannelSenderContactIDs(sender.Channel, userID)
 	}

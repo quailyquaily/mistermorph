@@ -102,7 +102,6 @@ export const TOOL_CHANNELS: ToolChannel[] = [
   { id: "telegram", title: "Telegram", logo: telegramLogo, tools: ["send_file", "send_photo", "send_voice", "message_react", "ask_user"] },
   { id: "slack", title: "Slack", logo: slackLogo, tools: ["send_file", "message_react", "ask_user"] },
   { id: "lark", title: "Lark", logo: larkLogo, tools: ["send_file", "send_photo", "send_voice", "message_react"] },
-  { id: "discord", title: "Discord", logo: discordLogo, tools: ["send_file", "message_react"] },
   { id: "mixin", title: "Mixin", logo: mixinLogo, tools: ["send_file", "send_photo", "send_voice"] },
   { id: "wechat", title: "WeChat", logo: wechatLogo, tools: ["send_file"] },
   { id: "whatsapp", title: "WhatsApp", logo: whatsappLogo, tools: ["send_file"] },
@@ -132,12 +131,10 @@ export const MANAGED_RUNTIME_ITEMS = [
   { id: "slack", titleKey: "settings_console_runtime_slack", noteKey: "settings_console_runtime_note_slack" },
   { id: "lark", titleKey: "settings_console_runtime_lark", noteKey: "settings_console_runtime_note_lark" },
   { id: "mixin", titleKey: "settings_console_runtime_mixin", noteKey: "settings_console_runtime_note_mixin" },
-  { id: "discord", titleKey: "settings_console_runtime_discord", noteKey: "settings_console_runtime_note_discord" },
   { id: "wecom", titleKey: "settings_wecom_title", noteKey: "settings_wecom_note" },
   { id: "wechat", titleKey: "settings_console_runtime_wechat", noteKey: "settings_console_runtime_note_wechat" },
   { id: "whatsapp", titleKey: "settings_console_runtime_whatsapp", noteKey: "settings_console_runtime_note_whatsapp" },
   { id: "bluesky", titleKey: "settings_console_runtime_bluesky", noteKey: "settings_console_runtime_note_bluesky" },
-  { id: "x", titleKey: "settings_console_runtime_x", noteKey: "settings_console_runtime_note_x" },
 ];
 
 // The channels on the Channels page. A channel counts as configured when every credential it needs
@@ -145,12 +142,10 @@ export const MANAGED_RUNTIME_ITEMS = [
 export const CHANNEL_ITEMS = [
   { id: "telegram", titleKey: "settings_console_telegram_title", required: ["bot_token"] },
   { id: "slack", titleKey: "settings_console_slack_title", required: ["bot_token", "app_token"] },
-  { id: "discord", titleKey: "settings_console_discord_title", required: ["bot_token"] },
   { id: "wecom", titleKey: "settings_wecom_title", required: ["bot_id", "bot_secret"] },
   { id: "wechat", titleKey: "settings_console_wechat_title", required: ["bot_token"] },
   { id: "whatsapp", titleKey: "settings_console_whatsapp_title", required: ["api_token"] },
   { id: "bluesky", titleKey: "settings_console_bluesky_title", required: ["identifier", "app_password"] },
-  { id: "x", titleKey: "settings_console_x_title", required: ["client_id", "login"] },
   { id: "lark", titleKey: "settings_console_lark_title", required: ["app_id", "app_secret"] },
   { id: "line", titleKey: "settings_console_line_title", required: ["channel_access_token", "channel_secret"] },
   { id: "mixin", titleKey: "settings_console_mixin_title", required: ["keystore_file"] },

@@ -134,7 +134,7 @@ Registered when `memories.enabled: true` (default) and the run has an audience:
 - `send_photo` & `send_voice`: send inline photos or voice/audio messages in Telegram, Lark, and Mixin.
 - `message_react`: attaches an emoji reaction to the triggering message in Console, Telegram, Slack, Lark, and Discord.
 - `ask_user`: presents structured single/multi-choice question cards in Console and interactive chat sessions.
-- `channel_post`: publishes a post or thread on channels with proactive posting capability (such as the `x_js` channel plugin) during owner or scheduled runs.
+- `channel_post`: publishes a post or thread on channels with proactive posting capability (such as the built-in `x` channel plugin) during owner or scheduled runs.
 
 ## Tool Selection in Go Embedding
 

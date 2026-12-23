@@ -14,7 +14,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelopts"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
-	discordruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/discord"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
@@ -69,18 +68,6 @@ type MixinOptions struct {
 	AllowedConversationIDs []string
 	TaskTimeout            time.Duration
 	MaxConcurrency         int
-}
-
-type DiscordOptions struct {
-	BotToken                      string
-	AllowedGuildIDs               []string
-	AllowedChannelIDs             []string
-	AllowedUserIDs                []string
-	TaskTimeout                   time.Duration
-	MaxConcurrency                int
-	GroupTriggerMode              string
-	AddressingConfidenceThreshold float64
-	AddressingInterjectThreshold  float64
 }
 
 // WeChatOptions runs a WeChat bot (private chats, over Tencent's iLink protocol). BotToken, BotID
@@ -161,19 +148,6 @@ func (rt *Runtime) NewMixinBot(opts MixinOptions) (BotRunner, error) {
 		return nil, fmt.Errorf("mixin credentials: %w", err)
 	}
 	return &mixinBotRunner{rt: rt, opts: opts, credentials: credentials}, nil
-}
-
-func (rt *Runtime) NewDiscordBot(opts DiscordOptions) (BotRunner, error) {
-	if rt == nil {
-		return nil, fmt.Errorf("runtime is nil")
-	}
-	if err := rt.snapshot().InitErr; err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(opts.BotToken) == "" {
-		return nil, fmt.Errorf("discord bot token is required")
-	}
-	return &discordBotRunner{rt: rt, opts: opts}, nil
 }
 
 func (rt *Runtime) NewWeChatBot(opts WeChatOptions) (BotRunner, error) {
@@ -329,7 +303,6 @@ type channelRunners struct {
 	telegram func(context.Context, telegramruntime.Dependencies, telegramruntime.RunOptions) error
 	slack    func(context.Context, slackruntime.Dependencies, slackruntime.RunOptions) error
 	mixin    func(context.Context, mixinruntime.Dependencies, mixinruntime.RunOptions) error
-	discord  func(context.Context, discordruntime.Dependencies, discordruntime.RunOptions) error
 	wechat   func(context.Context, accountdm.Dependencies, wechatruntime.RunOptions) error
 	whatsapp func(context.Context, accountdm.Dependencies, whatsappruntime.RunOptions) error
 }
@@ -343,9 +316,6 @@ func normalizeChannelRunners(in channelRunners) channelRunners {
 	}
 	if in.mixin == nil {
 		in.mixin = mixinruntime.Run
-	}
-	if in.discord == nil {
-		in.discord = discordruntime.Run
 	}
 	if in.wechat == nil {
 		in.wechat = wechatruntime.Run
@@ -398,51 +368,6 @@ func (r *mixinBotRunner) Run(ctx context.Context) error {
 }
 
 func (r *mixinBotRunner) Close() error {
-	if r == nil {
-		return nil
-	}
-	return r.state.close()
-}
-
-type discordBotRunner struct {
-	rt    *Runtime
-	opts  DiscordOptions
-	state runState
-}
-
-func (r *discordBotRunner) Run(ctx context.Context) error {
-	if r == nil {
-		return fmt.Errorf("discord runner is nil")
-	}
-	return runChannelLoop(ctx, &r.state, "discord", r.rt, func(runCtx context.Context, snap runtimeSnapshot, jobs jobHooks) (runErr error) {
-		common, cleanup, err := r.rt.prepareChannelDependencies(runCtx, snap)
-		if err != nil {
-			return err
-		}
-		defer func() { runErr = errors.Join(runErr, cleanup()) }()
-		runOpts := channelopts.BuildDiscordRunOptions(snap.Discord, channelopts.DiscordInput{
-			BotToken:                      r.opts.BotToken,
-			AllowedGuildIDs:               append([]string(nil), r.opts.AllowedGuildIDs...),
-			AllowedChannelIDs:             append([]string(nil), r.opts.AllowedChannelIDs...),
-			AllowedUserIDs:                append([]string(nil), r.opts.AllowedUserIDs...),
-			GroupTriggerMode:              r.opts.GroupTriggerMode,
-			AddressingConfidenceThreshold: r.opts.AddressingConfidenceThreshold,
-			AddressingInterjectThreshold:  r.opts.AddressingInterjectThreshold,
-			TaskTimeout:                   r.opts.TaskTimeout,
-			MaxConcurrency:                r.opts.MaxConcurrency,
-			InspectPrompt:                 r.rt.inspect.Prompt,
-			InspectRequest:                r.rt.inspect.Request,
-		})
-		runOpts.EngineToolsConfig.SpawnEnabled = runOpts.EngineToolsConfig.SpawnEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinSpawn)
-		runOpts.EngineToolsConfig.CoderEnabled = runOpts.EngineToolsConfig.CoderEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinCoder)
-		runOpts.Poke, runOpts.CronRun = jobs.Poke, jobs.CronRun
-		deps := r.rt.discordDependencies(snap)
-		deps.CommonDependencies = common
-		return r.rt.buildDeps.channels.discord(runCtx, deps, runOpts)
-	})
-}
-
-func (r *discordBotRunner) Close() error {
 	if r == nil {
 		return nil
 	}
@@ -770,18 +695,6 @@ func (rt *Runtime) mixinDependencies(snap runtimeSnapshot) mixinruntime.Dependen
 	base := rt.sharedDependencies(snap)
 	return mixinruntime.Dependencies{
 		CommonDependencies: base,
-		HandleModelCommand: func(text string) (string, bool, error) {
-			return llmselect.ExecuteCommandText(snap.LLMValues, rt.selection, text)
-		},
-		HandleSkillCommand: func(currentLoaded []string) (string, error) {
-			return skillsutil.RenderSkillStatus(snap.SkillsConfig, currentLoaded)
-		},
-	}
-}
-
-func (rt *Runtime) discordDependencies(snap runtimeSnapshot) discordruntime.Dependencies {
-	return discordruntime.Dependencies{
-		CommonDependencies: rt.sharedDependencies(snap),
 		HandleModelCommand: func(text string) (string, bool, error) {
 			return llmselect.ExecuteCommandText(snap.LLMValues, rt.selection, text)
 		},

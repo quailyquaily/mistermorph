@@ -1,13 +1,13 @@
 {
   "name": "channel-x",
-  "description": "X (Twitter) API v2 Direct Messages and Mentions channel plugin running in embedded JavaScript.",
+  "description": "X account for direct messages, mentions, and public posts.",
   "version": "0.1.0",
   "channel": {
-    "id": "x_js",
-    "title": "X (JS Plugin)",
+    "id": "x",
+    "title": "X",
     "entry": "channel.js",
     "icon": "icon.svg",
-    "contact_prefixes": ["x_js:", "x_js_user:"],
+    "contact_prefixes": ["x:", "x_user:"],
     "max_text_length": 10000,
     "max_file_bytes": 10485760,
     "capabilities": ["dm", "mentions", "posts"]
@@ -18,44 +18,40 @@
       "label": "OAuth 2.0 Client ID",
       "type": "string",
       "required": true,
-      "env": "X_JS_CLIENT_ID",
-      "help": "X OAuth 2.0 App Client ID."
+      "env": "X_CLIENT_ID",
+      "placeholder": "OAuth 2.0 client ID of the X app"
     },
     {
       "key": "client_secret",
       "label": "OAuth 2.0 Client Secret",
       "type": "secret",
-      "env": "X_JS_CLIENT_SECRET",
-      "help": "Optional X OAuth 2.0 Client Secret for confidential clients."
+      "env": "X_CLIENT_SECRET",
+      "placeholder": "Only for a confidential app",
+      "description": "Leave empty for a public (native) app."
     },
     {
       "key": "refresh_token",
       "label": "OAuth 2.0 Refresh Token",
       "type": "secret",
       "required": true,
-      "env": "X_JS_REFRESH_TOKEN",
-      "help": "Initial OAuth 2.0 refresh token; rotated tokens are persisted automatically in plugin storage."
-    },
-    {
-      "key": "base_url",
-      "label": "API Base URL",
-      "type": "string",
-      "default": "https://api.x.com",
-      "help": "X API v2 base URL."
+      "env": "X_REFRESH_TOKEN",
+      "placeholder": "Initial OAuth 2.0 refresh token",
+      "description": "Rotated refresh tokens are saved automatically in plugin storage."
     },
     {
       "key": "owner_user_ids",
       "label": "Owner X User IDs",
       "type": "string",
-      "env": "X_JS_OWNER_USER_IDS",
-      "help": "Optional comma-separated X user IDs treated as the agent owner in DMs (authorized to publish public posts)."
+      "env": "X_OWNER_USER_IDS",
+      "placeholder": "Comma-separated X user IDs",
+      "description": "Accounts treated as the owner in DMs and authorized to publish public posts."
     },
     {
       "key": "posts_enabled",
       "label": "Enable Proactive Public Posts",
       "type": "boolean",
       "default": true,
-      "help": "Allow owner conversations and scheduled cron/heartbeat jobs to publish public posts and threads."
+      "description": "Allow owner conversations and scheduled cron/heartbeat jobs to publish public posts and threads."
     },
     {
       "key": "max_thread_posts",
@@ -85,13 +81,15 @@
       "key": "dm_allowed_user_ids",
       "label": "Allowed DM User IDs",
       "type": "string",
-      "help": "Optional comma-separated X user IDs allowed to DM this agent."
+      "placeholder": "Comma-separated X user IDs",
+      "description": "Leave empty to allow DMs from anyone. Set this on public accounts."
     },
     {
       "key": "mentions_enabled",
       "label": "Enable Public Mentions",
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "Answering public mentions requires X's approval for automated AI replies."
     },
     {
       "key": "mentions_poll_interval_sec",
@@ -103,13 +101,13 @@
       "key": "mentions_allowed_user_ids",
       "label": "Allowed Mention User IDs",
       "type": "string",
-      "help": "Optional comma-separated X user IDs allowed to trigger public replies."
+      "placeholder": "Comma-separated X user IDs"
     },
     {
       "key": "mentions_blocked_user_ids",
       "label": "Blocked Mention User IDs",
       "type": "string",
-      "help": "Optional comma-separated X user IDs ignored for public replies."
+      "placeholder": "Comma-separated X user IDs"
     },
     {
       "key": "thread_context_depth",
@@ -134,6 +132,13 @@
       "label": "Allow URLs in Public Replies",
       "type": "boolean",
       "default": false
+    },
+    {
+      "key": "base_url",
+      "label": "API Base URL",
+      "type": "string",
+      "placeholder": "https://api.x.com",
+      "description": "Leave empty for the default X API v2 endpoint."
     }
   ]
 }

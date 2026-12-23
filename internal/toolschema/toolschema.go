@@ -15,7 +15,6 @@ import (
 	"github.com/quailyquaily/mistermorph/tools"
 	dmtools "github.com/quailyquaily/mistermorph/tools/accountdm"
 	"github.com/quailyquaily/mistermorph/tools/builtin"
-	discordtools "github.com/quailyquaily/mistermorph/tools/discord"
 	larktools "github.com/quailyquaily/mistermorph/tools/lark"
 	mixintools "github.com/quailyquaily/mistermorph/tools/mixin"
 	slacktools "github.com/quailyquaily/mistermorph/tools/slack"
@@ -76,10 +75,6 @@ func Build() Catalog {
 			larktools.NewSendPhotoTool(nil, "", "", 0),
 			larktools.NewSendVoiceTool(nil, "", "", 0),
 			larktools.NewReactTool(nil, ""),
-		},
-		"discord": {
-			discordtools.NewSendFileTool(nil, "", "", "", 0),
-			discordtools.NewReactTool(nil, "", ""),
 		},
 		"mixin": {
 			mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentFile),

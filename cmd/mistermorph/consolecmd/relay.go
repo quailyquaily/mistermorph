@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 
@@ -60,14 +59,7 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
 		}),
 		OnChange: func() {
-			if s.managed != nil {
-				reader := s.currentRuntimeConfigReader()
-				go func() {
-					if reloadErr := s.managed.ReloadConfig(reader); reloadErr != nil {
-						slog.Warn("plugin_managed_runtime_reload_failed", "error", reloadErr)
-					}
-				}()
-			}
+			go s.reloadManagedRuntimesForLogin()
 		},
 	})
 	register := func(path string, handler http.HandlerFunc) {
@@ -99,9 +91,6 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 	register("/settings/console/relay-status", s.handleConsoleRelayStatus)
 	register("/settings/wechat/login/start", s.handleWeChatLoginStart)
 	register("/settings/wechat/login/poll", s.handleWeChatLoginPoll)
-	register("/settings/x/login/start", s.handleXLoginStart)
-	register("/settings/x/login/poll", s.handleXLoginPoll)
-	register("/settings/x/logout", s.handleXLogout)
 	register("/settings/wechat/logout", s.handleWeChatLogout)
 	register("/settings/system", s.handleSystemSettings)
 	register("/settings/auto-update", s.handleAutoUpdateSettings)
@@ -318,4 +307,21 @@ func (s *server) handleConsoleRelayStatus(w http.ResponseWriter, r *http.Request
 	}
 	configsettings.ApplyRuntimeOverrides(&configView, s.cfg.runtimeOverrides)
 	writeJSON(w, http.StatusOK, s.relayStatusFromConfigView(configView))
+}
+
+// reloadManagedRuntimesForLogin restarts the managed runtimes after a login or plugin configuration
+// changed outside config, which the config poller would not notice.
+func (s *server) reloadManagedRuntimesForLogin() {
+	if s.managed == nil {
+		return
+	}
+	s.settingsWriteMu.Lock()
+	defer s.settingsWriteMu.Unlock()
+	if s.wecomPolicyPending {
+		s.logger().Warn("managed_runtime_login_waiting_for_config_reload")
+		return
+	}
+	if err := s.managed.ReloadConfig(s.currentRuntimeConfigReader()); err != nil {
+		s.logger().Warn("managed_runtime_reload_after_login_failed", "error", err.Error())
+	}
 }

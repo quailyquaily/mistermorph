@@ -42,10 +42,6 @@ func builtinNames() []string {
 	if testing.Testing() && !builtinsInTests {
 		return nil
 	}
-	// Hooks run with bash: without one a built-in plugin would only fill the log.
-	if !hasBash() {
-		return nil
-	}
 	entries, _ := fs.ReadDir(builtinFS, "builtin")
 	var names []string
 	for _, entry := range entries {

@@ -52,8 +52,8 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 
 ## Discord
 
-- Command: `morph discord`
-- Purpose: Discord Gateway WebSocket bot runtime (DMs, server channels, threads).
+- Command: `morph plugins channel discord` (or `plugin:discord` in `console.managed_runtimes`)
+- Purpose: Built-in JavaScript (`moejs`) Discord Gateway v10 bot runtime (DMs, server channels, threads).
 - Docs: [channels/discord.md](./channels/discord.md)
 
 ## WeChat
@@ -82,12 +82,12 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 
 ## X
 
-- Command: `morph x` (`morph x login` to authorize via OAuth 2.0)
-- Purpose: X (Twitter) API v2 account runtime polling direct messages and public mentions.
+- Command: `morph plugins channel x` (or `plugin:x` in `console.managed_runtimes`)
+- Purpose: Built-in JavaScript (`moejs`) X (Twitter) API v2 runtime polling direct messages and public mentions, plus owner `channel_post`.
 - Docs: [channels/x.md](./channels/x.md)
 
 ## JavaScript Channel Plugins
 
 - Command: `morph plugins channel <plugin-name|channel-id|folder>` (or `plugin:<id>` in `console.managed_runtimes`)
-- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (such as `plugins/channel-discord` or `plugins/channel-x`).
+- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `discord` and `x` under `internal/plugins/builtin/`).
 - Docs: [plugins.md](./plugins.md)

@@ -1,0 +1,77 @@
+{
+  "name": "channel-discord",
+  "description": "Discord bot for direct messages, server channels, and threads.",
+  "version": "0.1.0",
+  "channel": {
+    "id": "discord",
+    "title": "Discord",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["discord:", "discord_user:"],
+    "max_text_length": 2000,
+    "max_file_bytes": 10485760,
+    "stream_min_interval_ms": 500,
+    "group_trigger_default": "strict",
+    "capabilities": [
+      "dm",
+      "group",
+      "files",
+      "typing",
+      "edit",
+      "delete",
+      "stream",
+      "reactions",
+      "approvals"
+    ]
+  },
+  "config": [
+    {
+      "key": "bot_token",
+      "label": "Bot Token",
+      "type": "secret",
+      "required": true,
+      "env": "DISCORD_BOT_TOKEN",
+      "placeholder": "Bot token from the Discord Developer Portal"
+    },
+    {
+      "key": "allowed_guild_ids",
+      "label": "Allowed Server IDs",
+      "type": "string",
+      "placeholder": "Comma-separated server IDs",
+      "description": "Leave empty to allow every server the bot is in."
+    },
+    {
+      "key": "allowed_channel_ids",
+      "label": "Allowed Channel IDs",
+      "type": "string",
+      "placeholder": "Comma-separated channel IDs",
+      "description": "A thread is allowed when its parent channel is. Leave empty to allow all channels."
+    },
+    {
+      "key": "allowed_user_ids",
+      "label": "Allowed User IDs (DMs)",
+      "type": "string",
+      "placeholder": "Comma-separated user IDs",
+      "description": "Leave empty to allow DMs from anyone. Other bots must be listed."
+    },
+    {
+      "key": "group_trigger_mode",
+      "label": "Group Trigger Mode",
+      "type": "select",
+      "default": "strict",
+      "description": "Strict answers mentions and replies only. Smart and Talkative read every message and need the Message Content intent.",
+      "options": [
+        { "value": "strict", "label": "Strict (mentions and replies only)" },
+        { "value": "smart", "label": "Smart (LLM addressing)" },
+        { "value": "talkative", "label": "Talkative (LLM addressing + interjections)" }
+      ]
+    },
+    {
+      "key": "base_url",
+      "label": "API Base URL",
+      "type": "string",
+      "placeholder": "https://discord.com/api/v10",
+      "description": "Leave empty for the default Discord API v10 endpoint."
+    }
+  ]
+}

@@ -273,7 +273,7 @@ func (l *xTestLLM) Chat(_ context.Context, req llm.Request) (llm.Result, error) 
 }
 
 func TestXJSPluginEndToEnd(t *testing.T) {
-	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "plugins", "channel-x"))
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "plugins", "builtin", "channel-x"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestXJSPluginEndToEnd(t *testing.T) {
 	if !report.OK() {
 		t.Fatalf("plugins.Validate(channel-x) failed: %+v", report.Problems)
 	}
-	if report.Plugin == nil || report.Plugin.Channel == nil || report.Plugin.Channel.ID != "x_js" {
+	if report.Plugin == nil || report.Plugin.Channel == nil || report.Plugin.Channel.ID != "x" {
 		t.Fatalf("unexpected channel preview: %+v", report.Plugin)
 	}
 
@@ -419,8 +419,8 @@ func TestXJSPluginEndToEnd(t *testing.T) {
 	}
 
 	// Verify proactive contacts_send:
-	// - Allowed for x_js_user:700 (Alice DMed first)
-	// - Refused for x_js_user:999 (Stranger never DMed first)
+	// - Allowed for x_user:700 (Alice DMed first)
+	// - Refused for x_user:999 (Stranger never DMed first)
 	sender, err := contactsruntime.NewRoutingSender(ctx, contactsruntime.SenderOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -429,7 +429,7 @@ func TestXJSPluginEndToEnd(t *testing.T) {
 	contactsSvc := contacts.NewService(contacts.NewStoreInStateDir(paths.StateDir, paths.ContactsDir))
 
 	okOutcome, err := contactsSvc.SendDecision(ctx, time.Now().UTC(), contacts.ShareDecision{
-		ContactID:      "x_js_user:700",
+		ContactID:      "x_user:700",
 		ItemID:         "x-proactive-ok",
 		ContentType:    "application/json",
 		PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(`{"text":"proactive DM to Alice"}`)),
@@ -439,12 +439,12 @@ func TestXJSPluginEndToEnd(t *testing.T) {
 		t.Fatalf("proactive DM to user who messaged first failed: outcome=%+v err=%v", okOutcome, err)
 	}
 
-	// Upsert stranger contact x_js_user:999 and verify proactive send is rejected!
+	// Upsert stranger contact x_user:999 and verify proactive send is rejected!
 	now := time.Now().UTC()
 	_, err = contactsSvc.UpsertContact(ctx, contacts.Contact{
-		ContactID:         "x_js_user:999",
+		ContactID:         "x_user:999",
 		Kind:              contacts.KindHuman,
-		Channel:           "x_js",
+		Channel:           "x",
 		ContactNickname:   "Stranger",
 		LastInteractionAt: &now,
 	}, now)
@@ -452,14 +452,14 @@ func TestXJSPluginEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	deniedOutcome, deniedErr := contactsSvc.SendDecision(ctx, now, contacts.ShareDecision{
-		ContactID:      "x_js_user:999",
+		ContactID:      "x_user:999",
 		ItemID:         "x-proactive-denied",
 		ContentType:    "application/json",
 		PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(`{"text":"unsolicited spam"}`)),
 		IdempotencyKey: "idem-x-proactive-denied",
 	}, sender)
 	if deniedErr == nil && deniedOutcome.Accepted {
-		t.Fatalf("expected proactive DM to stranger x_js_user:999 to be refused, got accepted: %+v", deniedOutcome)
+		t.Fatalf("expected proactive DM to stranger x_user:999 to be refused, got accepted: %+v", deniedOutcome)
 	}
 
 	// Verify status extra carries x_usage!
@@ -538,7 +538,7 @@ func (l *xProactivePostLLM) Chat(_ context.Context, req llm.Request) (llm.Result
 }
 
 func TestXJSPluginProactivePostingAndPermissions(t *testing.T) {
-	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "plugins", "channel-x"))
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "plugins", "builtin", "channel-x"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -711,11 +711,11 @@ func TestXJSPluginProactivePostingAndPermissions(t *testing.T) {
 		t.Fatalf("expected second tweet to chain onto %q, got %+v", first.ID, second)
 	}
 
-	// 2. Verify permission blocks outsider / public mention / unauthenticated contexts on BOTH channel_post and x_js:timeline!
+	// 2. Verify permission blocks outsider / public mention / unauthenticated contexts on BOTH channel_post and x:timeline!
 	postTool := builtin.NewChannelPostTool()
 	for name, badCtx := range map[string]context.Context{
-		"contact_dm":     audience.NewContext(ctx, audience.Contact("x_js_user:799")),
-		"public_mention": audience.NewContext(ctx, audience.Conversation("x_js:1003")),
+		"contact_dm":     audience.NewContext(ctx, audience.Contact("x_user:799")),
+		"public_mention": audience.NewContext(ctx, audience.Conversation("x:1003")),
 		"zero_audience":  ctx,
 	} {
 		if _, pErr := postTool.Execute(badCtx, map[string]any{"text": "unauthorized tweet"}); pErr == nil {
@@ -730,31 +730,31 @@ func TestXJSPluginProactivePostingAndPermissions(t *testing.T) {
 	defer sender.Close()
 	contactsSvc := contacts.NewService(contacts.NewStoreInStateDir(paths.StateDir, paths.ContactsDir))
 
-	// Outsider context trying contacts_send to x_js:timeline MUST be rejected!
-	outsiderCtx := audience.NewContext(ctx, audience.Contact("x_js_user:799"))
+	// Outsider context trying contacts_send to x:timeline MUST be rejected!
+	outsiderCtx := audience.NewContext(ctx, audience.Contact("x_user:799"))
 	badOutcome, badErr := contactsSvc.SendDecision(outsiderCtx, time.Now().UTC(), contacts.ShareDecision{
-		ContactID:      "x_js:timeline",
+		ContactID:      "x:timeline",
 		ItemID:         "bad-timeline-post",
 		ContentType:    "application/json",
 		PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(`{"text":"outsider timeline injection"}`)),
 		IdempotencyKey: "idem-bad-timeline",
 	}, sender)
 	if badErr == nil && badOutcome.Accepted {
-		t.Fatalf("expected outsider contacts_send(x_js:timeline) to be rejected, got %+v", badOutcome)
+		t.Fatalf("expected outsider contacts_send(x:timeline) to be rejected, got %+v", badOutcome)
 	}
 
-	// 3. Authorized Cron / Heartbeat context (livesend.WithPostAuthorized) sending long text to x_js:timeline MUST succeed and split thread!
+	// 3. Authorized Cron / Heartbeat context (livesend.WithPostAuthorized) sending long text to x:timeline MUST succeed and split thread!
 	cronCtx := livesend.WithPostAuthorized(ctx)
 	longCronPost := strings.Repeat("定时任务自动播报今日进展", 15) // 180 CJK chars = 360 weighted units -> 2-tweet thread
 	cronOutcome, cronErr := contactsSvc.SendDecision(cronCtx, time.Now().UTC(), contacts.ShareDecision{
-		ContactID:      "x_js:timeline",
+		ContactID:      "x:timeline",
 		ItemID:         "cron-timeline-post",
 		ContentType:    "application/json",
 		PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"text":%q}`, longCronPost))),
 		IdempotencyKey: "idem-cron-timeline",
 	}, sender)
 	if cronErr != nil || !cronOutcome.Accepted {
-		t.Fatalf("authorized cron contacts_send(x_js:timeline) failed: outcome=%+v err=%v", cronOutcome, cronErr)
+		t.Fatalf("authorized cron contacts_send(x:timeline) failed: outcome=%+v err=%v", cronOutcome, cronErr)
 	}
 
 	tweetsMu.Lock()
@@ -779,7 +779,7 @@ func TestXJSPluginProactivePostingAndPermissions(t *testing.T) {
 }
 
 func TestXJSPluginOAuthRotationAndCredentialReplacement(t *testing.T) {
-	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "plugins", "channel-x"))
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "plugins", "builtin", "channel-x"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -971,7 +971,7 @@ func TestXJSPluginOAuthRotationAndCredentialReplacement(t *testing.T) {
 }
 
 func TestXJSPluginDMRetryThreeFailuresThenSkipAndRejectsProactiveFile(t *testing.T) {
-	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "plugins", "channel-x"))
+	pluginRoot, err := filepath.Abs(filepath.Join("..", "..", "plugins", "builtin", "channel-x"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1106,7 +1106,7 @@ func TestXJSPluginDMRetryThreeFailuresThenSkipAndRejectsProactiveFile(t *testing
 	if err := os.WriteFile(tmpFile, []byte("abc"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := livesend.SendFile(ctx, "x_js", "x_js_user:700", tmpFile, "note.txt", "cap"); err == nil {
+	if err := livesend.SendFile(ctx, "x", "x_user:700", tmpFile, "note.txt", "cap"); err == nil {
 		t.Fatal("expected livesend.SendFile on x_js to fail")
 	}
 

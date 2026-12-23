@@ -93,7 +93,7 @@ func newChannelCmd(d ChannelDependencies) *cobra.Command {
 				return fmt.Errorf("plugin %q is missing required configuration: %s", plugin.Name, strings.Join(missing, ", "))
 			}
 
-			baseCfg := channelopts.DiscordConfigFromViper()
+			baseCfg := channelopts.PluginChannelConfigFromViper()
 			hbCfg := channelopts.HeartbeatConfigFromViper()
 			cronCfg := channelopts.CronConfigFromViper()
 			runtimeToolsConfig := toolsutil.LoadRuntimeToolsRegisterConfigFromViper()

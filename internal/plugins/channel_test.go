@@ -209,3 +209,53 @@ func TestChannelIconValidationAndHTTPView(t *testing.T) {
 		}
 	})
 }
+
+func TestBuiltinChannelPluginsDiscordAndX(t *testing.T) {
+	prev := builtinsInTests
+	builtinsInTests = true
+	t.Cleanup(func() { builtinsInTests = prev })
+
+	store := NewStore(t.TempDir())
+	records, err := store.List()
+	if err != nil {
+		t.Fatalf("store.List(): %v", err)
+	}
+
+	byName := map[string]Record{}
+	for _, r := range records {
+		byName[r.Name] = r
+	}
+
+	for _, tc := range []struct {
+		name      string
+		channelID string
+		protocols []string
+	}{
+		{name: "channel-discord", channelID: "discord", protocols: []string{"discord", "discord_user"}},
+		{name: "channel-x", channelID: "x", protocols: []string{"x", "x_user"}},
+	} {
+		rec, ok := byName[tc.name]
+		if !ok {
+			t.Fatalf("missing built-in plugin %s in %+v", tc.name, records)
+		}
+		if !rec.Builtin || !rec.Enabled || rec.Source != BuiltinSource {
+			t.Fatalf("unexpected built-in record for %s: %+v", tc.name, rec)
+		}
+		p, err := store.Load(rec)
+		if err != nil {
+			t.Fatalf("store.Load(%s): %v", tc.name, err)
+		}
+		if p.Channel == nil || p.Channel.ID != tc.channelID {
+			t.Fatalf("%s channel = %+v, want %s", tc.name, p.Channel, tc.channelID)
+		}
+		if !strings.HasPrefix(p.Channel.IconDataURL, "data:image/svg+xml;base64,") {
+			t.Fatalf("%s missing SVG icon_data_url: %q", tc.name, p.Channel.IconDataURL)
+		}
+		if strings.Join(p.Channel.ContactProtocols, ",") != strings.Join(tc.protocols, ",") {
+			t.Fatalf("%s protocols = %v, want %v", tc.name, p.Channel.ContactProtocols, tc.protocols)
+		}
+		if len(p.Config) == 0 || p.Config[0].Placeholder == "" {
+			t.Fatalf("%s expected config fields with placeholder, got %+v", tc.name, p.Config)
+		}
+	}
+}

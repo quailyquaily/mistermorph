@@ -29,8 +29,7 @@ func fullContact() Contact {
 		LineUserID: "Uline", LineChatIDs: []string{"Cline1", "Cline2"},
 		LarkOpenID: "ou_lark", LarkChatIDs: []string{"oc_lark"},
 		MixinUserID: "6b0f0a7e-1c39-4b5c-9d8b-6f1b1a2c3d4e", MixinIdentityNumber: "7000", MixinChatIDs: []string{"0d3f8c1a-2b4e-4f6a-8c9d-1e2f3a4b5c6d"},
-		DiscordUserID: "111", DiscordDMChannelID: "222", DiscordChannelIDs: []string{"333", "444"},
-		WeChatUserID: "wx_user", WhatsAppUserID: "15551234567", BlueskyUserID: "did:plc:abc", XUserID: "123456",
+		WeChatUserID: "wx_user", WhatsAppUserID: "15551234567", BlueskyUserID: "did:plc:abc",
 		SlackTeamID: "T1", SlackUserID: "U1", SlackDMChannelID: "D1", SlackChannelIDs: []string{"C1", "C2"},
 		CooldownUntil: &cooldown, LastInteractionAt: &last,
 	}

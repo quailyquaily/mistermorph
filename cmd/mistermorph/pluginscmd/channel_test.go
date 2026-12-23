@@ -22,18 +22,18 @@ func TestChannelPluginsValidateAndLoadTarget(t *testing.T) {
 		secretLen int
 	}{
 		{
-			relDir:    filepath.Join("..", "..", "..", "plugins", "channel-discord"),
+			relDir:    filepath.Join("..", "..", "..", "internal", "plugins", "builtin", "channel-discord"),
 			wantName:  "channel-discord",
-			wantChan:  "discord_js",
+			wantChan:  "discord",
 			setArgs:   []string{"bot_token=secret-discord-token", "group_trigger_mode=smart"},
 			wantKey:   "group_trigger_mode",
 			wantVal:   "smart",
 			secretLen: 1,
 		},
 		{
-			relDir:    filepath.Join("..", "..", "..", "plugins", "channel-x"),
+			relDir:    filepath.Join("..", "..", "..", "internal", "plugins", "builtin", "channel-x"),
 			wantName:  "channel-x",
-			wantChan:  "x_js",
+			wantChan:  "x",
 			setArgs:   []string{"client_id=cid", "refresh_token=secret-rt-token", "mentions_enabled=true", "max_reply_posts=2"},
 			wantKey:   "mentions_enabled",
 			wantVal:   true,

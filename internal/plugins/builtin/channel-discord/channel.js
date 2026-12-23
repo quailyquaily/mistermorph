@@ -39,7 +39,7 @@ async function saveGatewaySession(host, sessionId, resumeGatewayUrl, seq) {
 
 function parseIdSet(raw) {
   const set = new Set();
-  for (const part of String(raw || "").split(",")) {
+  for (const part of String(raw || "").split(/[\s,]+/)) {
     const id = part.trim();
     if (id) set.add(id);
   }
@@ -167,7 +167,7 @@ async function resolveChannelTarget(host, rawTarget) {
     id = target.slice(colon + 1).trim();
   }
   if (!id) throw new Error(`invalid discord target: ${rawTarget}`);
-  if (protocol === "discord_js_user") {
+  if (protocol === "discord_user") {
     if (dmChannels.has(id)) return dmChannels.get(id);
     const dm = await discordRequest(host, "POST", "/users/@me/channels", { recipient_id: id });
     if (!dm || !dm.id) throw new Error(`failed to open Discord DM channel for user ${id}`);

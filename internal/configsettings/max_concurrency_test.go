@@ -22,7 +22,7 @@ func consoleField(t *testing.T, path string) Field {
 
 func TestTaskConcurrencyFieldsDefaultToEightAndRestartRuntime(t *testing.T) {
 	paths := []string{"console.max_concurrency", "cron.max_concurrency"}
-	for _, channel := range []string{"telegram", "slack", "line", "lark", "mixin", "discord", "wechat", "whatsapp", "bluesky", "x"} {
+	for _, channel := range []string{"telegram", "slack", "line", "lark", "mixin", "wechat", "whatsapp", "bluesky"} {
 		paths = append(paths, channel+".max_concurrency")
 	}
 	view, err := View(nil, ConsoleFields())

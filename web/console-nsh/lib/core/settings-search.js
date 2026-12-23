@@ -87,17 +87,9 @@ const CHANNEL_FIELDS = {
     "settings_console_group_trigger_label",
   ],
   mixin: ["settings_console_mixin_keystore_file_label", "settings_console_mixin_allowed_conversation_ids_label"],
-  discord: [
-    "settings_console_discord_bot_token_label",
-    "settings_console_discord_allowed_guild_ids_label",
-    "settings_console_discord_allowed_channel_ids_label",
-    "settings_console_discord_allowed_user_ids_label",
-    "settings_console_group_trigger_label",
-  ],
   wechat: ["settings_console_wechat_account_label"],
   whatsapp: ["settings_console_whatsapp_api_token_label"],
   bluesky: ["settings_console_bluesky_identifier_label", "settings_console_bluesky_app_password_label", "settings_console_bluesky_service_url_label"],
-  x: ["settings_console_x_client_id_label", "settings_console_x_client_secret_label", "settings_console_x_account_label"],
 };
 
 function fieldEntries(groups, where, target) {
@@ -167,7 +159,7 @@ export function buildSettingsSearchIndex(t, { sections = [], channels = [], tool
   if (has("channels")) {
     const where = [sectionTitles.get("channels")];
     for (const channel of channels) {
-      const name = t(channel.titleKey);
+      const name = channel.title || t(channel.titleKey);
       const channelWhere = [...where, name];
       entries.push({ title: name, where, target: { section: "channels", channel: channel.id } });
       for (const key of CHANNEL_FIELDS[channel.id] || []) {

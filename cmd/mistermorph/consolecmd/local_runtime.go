@@ -69,7 +69,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/wecom"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/internal/xaiauth"
-	"github.com/quailyquaily/mistermorph/internal/xlogin"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/spf13/viper"
@@ -161,7 +160,6 @@ type consoleLocalRuntime struct {
 	managedRuntimeRunning   map[string]bool
 	managedRuntimeTasks     map[string]daemonruntime.TaskReader
 	mixinConnected          atomic.Bool
-	discordConnected        atomic.Bool
 	accountDMStatus         map[string]string
 	awarenessMu             sync.Mutex
 	topicTitleRegenerations sync.Map
@@ -1602,6 +1600,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			generation.acquire()
 			defer generation.release()
 			reader := generation.reader
+			stateDir := reader.GetString("file_state_dir")
+			discordPlugin, _, _, discordMissing, _, _ := resolveManagedPluginChannel(stateDir, "discord")
+			xPlugin, _, _, xMissing, _, _ := resolveManagedPluginChannel(stateDir, "x")
 			return map[string]any{
 				"llm": overviewLLMForGeneration(generation),
 				"channel": map[string]any{
@@ -1612,21 +1613,21 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"lark_configured": strings.TrimSpace(reader.GetString("lark.app_id")) != "" &&
 						strings.TrimSpace(reader.GetString("lark.app_secret")) != "",
 					"mixin_configured":    strings.TrimSpace(reader.GetString("mixin.keystore_file")) != "",
-					"discord_configured":  strings.TrimSpace(reader.GetString("discord.bot_token")) != "",
+					"discord_configured":  discordPlugin != nil && discordMissing == "",
 					"wechat_configured":   strings.TrimSpace(reader.GetString("wechat.bot_token")) != "",
 					"whatsapp_configured": strings.TrimSpace(reader.GetString("whatsapp.api_token")) != "",
 					"bluesky_configured": strings.TrimSpace(reader.GetString("bluesky.identifier")) != "" &&
 						strings.TrimSpace(reader.GetString("bluesky.app_password")) != "",
-					"x_configured": strings.TrimSpace(reader.GetString("x.client_id")) != "" &&
-						xlogin.Configured(reader.GetString("file_state_dir"), reader.GetString("x.refresh_token")),
+					"x_configured":       xPlugin != nil && xMissing == "",
 					"running":            "console",
 					"telegram_running":   r.isManagedRuntimeRunning("telegram"),
 					"slack_running":      r.isManagedRuntimeRunning("slack"),
 					"lark_running":       r.isManagedRuntimeRunning("lark"),
 					"mixin_running":      r.isManagedRuntimeRunning("mixin"),
 					"mixin_connected":    r.mixinConnected.Load(),
-					"discord_running":    r.isManagedRuntimeRunning("discord"),
-					"discord_connected":  r.discordConnected.Load(),
+					"discord_running":    r.isManagedRuntimeRunning("plugin:discord"),
+					"discord_status":     r.accountDMStatusOf("discord"),
+					"discord_connected":  r.accountDMStatusOf("discord") == "online",
 					"wechat_running":     r.isManagedRuntimeRunning("wechat"),
 					"wechat_status":      r.accountDMStatusOf("wechat"),
 					"wechat_connected":   r.accountDMStatusOf("wechat") == "online",
@@ -1636,7 +1637,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"bluesky_running":    r.isManagedRuntimeRunning("bluesky"),
 					"bluesky_status":     r.accountDMStatusOf("bluesky"),
 					"bluesky_connected":  r.accountDMStatusOf("bluesky") == "online",
-					"x_running":          r.isManagedRuntimeRunning("x"),
+					"x_running":          r.isManagedRuntimeRunning("plugin:x"),
 					"x_status":           r.accountDMStatusOf("x"),
 					"x_connected":        r.accountDMStatusOf("x") == "online",
 				},
@@ -1714,8 +1715,12 @@ func (r *consoleLocalRuntime) runningTaskCounts() map[string]any {
 	}
 	r.managedRuntimeMu.RUnlock()
 	for kind, tasks := range stores {
-		if counts, ok := daemonruntime.CountRunningTasks(tasks, daemonruntime.ChannelRunningTaskEntry(kind), kind); ok {
-			out[kind] = counts[kind]
+		entry := kind
+		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
+			entry = channelID
+		}
+		if counts, ok := daemonruntime.CountRunningTasks(tasks, daemonruntime.ChannelRunningTaskEntry(entry), entry); ok {
+			out[entry] = counts[entry]
 		}
 	}
 	return out

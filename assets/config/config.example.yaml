@@ -743,7 +743,7 @@ tasks:
   dir_name: "tasks"
   # Targets whose task projections are restored after restart.
   # Accepted task and topic changes from every target are still written to the journal.
-  # Supported values: console, telegram, slack, line, lark, mixin, discord, wechat, whatsapp
+  # Supported values: console, telegram, slack, line, lark, mixin, wechat, whatsapp
   persistence_targets: ["console"]
 
 skills:
@@ -769,7 +769,7 @@ plugins:
 # Shared runtime server settings.
 server:
   # Bearer token required for submit/get endpoints.
-  # Also used by channel runtime APIs (telegram/slack/line/lark/mixin/discord/console runtime API server).
+  # Also used by channel runtime APIs (telegram/slack/line/lark/mixin/console runtime API server).
   # Prefer env var: MISTER_MORPH_SERVER_AUTH_TOKEN.
   # Default `morph chat` uses automatic local credentials and does not require this.
   # For `chat --runtime-url`, supply this token via MISTERMORPH_RUNTIME_TOKEN.
@@ -830,9 +830,9 @@ console:
   # Managed runtimes are merged into Console itself:
   # - they do not appear as separate endpoints
   # - they do not run their own heartbeat
-  # Supported values today: telegram, slack, lark, mixin, discord, wecom, wechat, whatsapp, bluesky, x,
-  # or "plugin:<channel_id>" for an installed JS channel plugin (e.g. "plugin:discord_js", "plugin:x_js").
-  managed_runtimes: [] # e.g. ["telegram", "slack", "discord", "plugin:discord_js"]
+  # Supported values today: telegram, slack, lark, mixin, wecom, wechat, whatsapp, bluesky,
+  # or "plugin:<channel_id>" for a built-in or installed JS channel plugin (e.g. "plugin:discord", "plugin:x").
+  managed_runtimes: [] # e.g. ["telegram", "slack", "plugin:discord", "plugin:x"]
   # Console always includes one built-in local runtime endpoint in-process.
   # Additional external runtime endpoints shown in Console endpoint selector.
   # Use ${ENV_VAR} syntax in auth_token to reference environment variables.
@@ -987,40 +987,6 @@ mixin:
   # Protected by server.auth_token.
   serve_listen: ""
 
-# Discord bot mode (`morph discord`, Gateway WebSocket, servers + DMs).
-discord:
-  # REST base URL (override for mock/testing only).
-  base_url: "https://discord.com/api/v10"
-  # Bot token from the Developer Portal (Bot -> Token). Prefer env var: MISTER_MORPH_DISCORD_BOT_TOKEN
-  bot_token: ""
-  # Optional allowlist of server (guild) IDs. Empty allows every server the bot is in.
-  allowed_guild_ids: []
-  # Optional allowlist of channel IDs (a thread is allowed when its parent is).
-  # Empty allows all channels in allowed servers.
-  allowed_channel_ids: []
-  # Optional allowlist of user IDs for direct messages. Empty allows DMs from anyone who can reach the bot.
-  # Other bots are allowed only when listed here or paired.
-  allowed_user_ids: []
-  # Group trigger mode in servers:
-  # - strict: only @mentions of the bot and replies to it trigger.
-  # - smart: every server message goes through addressing LLM classification; `addressed=true` is required.
-  # - talkative: every server message goes through addressing LLM classification; does not require `addressed=true`.
-  # smart and talkative need the privileged Message Content intent (Developer Portal -> Bot).
-  group_trigger_mode: "strict"
-  # Record every server message to the shared journal, also those that do not trigger a reply.
-  record_untriggered: true
-  # smart mode: reply when the likelihood that a group message is addressed to the agent (0-1) is at least this.
-  addressing_confidence_threshold: 0.6
-  # talkative mode: join when the agent's wish to interject (0-1) is above this.
-  addressing_interject_threshold: 0.6
-  # Per-message agent timeout (0 uses top-level timeout).
-  task_timeout: "0s"
-  # Max number of conversations processed concurrently.
-  max_concurrency: 8
-  # Runtime API listen address for Discord runtime (standard base path: `/runtime`).
-  # Protected by server.auth_token.
-  serve_listen: ""
-
 # WeCom Intelligent Robot (private paired Console channel).
 # Add "wecom" to console.managed_runtimes to connect.
 wecom:
@@ -1097,48 +1063,6 @@ bluesky:
   # Protected by server.auth_token. Served when dm.enabled is on.
   serve_listen: ""
 
-# X (Twitter) account mode (`morph x`): direct messages, and replies to public mentions.
-# Use an account made for the agent with X's "Automated" label, and register an app in the X
-# Developer Console (OAuth 2.0, callback http://127.0.0.1:8765/x/callback). Every X API call is
-# billed to the app's credits.
-x:
-  # OAuth 2.0 client ID of the X app.
-  client_id: ""
-  # OAuth 2.0 client secret, for a confidential app. Prefer env var: MISTER_MORPH_X_CLIENT_SECRET
-  client_secret: ""
-  # Log in once with `morph x login` (or Console > Settings > Channels > X): the login is kept in
-  # file_state_dir/auth/x.json and renewed by the runtime. A refresh token here, or in
-  # MISTER_MORPH_X_REFRESH_TOKEN, is used instead of it (for headless setups).
-  refresh_token: ""
-  # API base URL (override for mock/testing only).
-  base_url: ""
-  # User IDs or @usernames of the account's owners: heartbeat notifications go to them. X lets the
-  # account message only people who messaged it first.
-  owners: []
-  dm:
-    enabled: true
-    # Each poll is billed; keep it slow.
-    poll_interval: "60s"
-    # User IDs or @usernames who may message the agent. Empty allows anyone who can message the
-    # account; they can then run tasks and approve tool calls.
-    allowed_user_ids: []
-  mentions:
-    # Off until X approves AI-generated replies for the app (X Developer Guidelines).
-    enabled: false
-    poll_interval: "120s"
-    allowed_user_ids: []
-    blocked_user_ids: []
-    # Each post read is billed, so the agent reads few posts above a mention.
-    thread_context_depth: 3
-    max_reply_posts: 3
-    # The most posts made in a UTC day; 0 is no limit.
-    max_posts_per_day: 50
-    # A post with a link costs over 13 times as much; off removes links from replies.
-    allow_links_in_posts: false
-  task_timeout: "0s"
-  max_concurrency: 8
-  serve_listen: ""
-
 # Heartbeat (periodic awareness/checkpoint).
 # Heartbeat is scheduled by the cron service; set cron.enabled: true to run it.
 heartbeat:
@@ -1148,7 +1072,6 @@ heartbeat:
   # Delivery target is runtime-specific:
   # - `morph telegram`: `telegram.allowed_chat_ids`
   # - `morph slack`: `slack.allowed_channel_ids`
-  # - `morph discord`: `discord.allowed_channel_ids`
   interval: "30m"
 
 # Cron task service: runs the scheduled jobs (the TODO list) kept in the jobs table of

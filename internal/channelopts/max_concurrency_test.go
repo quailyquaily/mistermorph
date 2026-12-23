@@ -18,11 +18,9 @@ func TestTaskRunnerMaxConcurrencyFromReader(t *testing.T) {
 		"line":     func(r ConfigReader) int { return LineConfigFromReader(r).MaxConcurrency },
 		"lark":     func(r ConfigReader) int { return LarkConfigFromReader(r).MaxConcurrency },
 		"mixin":    func(r ConfigReader) int { return MixinConfigFromReader(r).MaxConcurrency },
-		"discord":  func(r ConfigReader) int { return DiscordConfigFromReader(r).MaxConcurrency },
 		"wechat":   func(r ConfigReader) int { return WeChatConfigFromReader(r).MaxConcurrency },
 		"whatsapp": func(r ConfigReader) int { return WhatsAppConfigFromReader(r).MaxConcurrency },
 		"bluesky":  func(r ConfigReader) int { return BlueskyConfigFromReader(r).MaxConcurrency },
-		"x":        func(r ConfigReader) int { return XConfigFromReader(r).MaxConcurrency },
 		"cron":     func(r ConfigReader) int { return CronConfigFromReader(r).MaxConcurrency },
 	}
 	for section, read := range readers {

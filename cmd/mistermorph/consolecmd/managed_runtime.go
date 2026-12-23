@@ -18,7 +18,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
 	blueskyruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/bluesky"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
-	discordruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/discord"
 	larkruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/lark"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
@@ -26,7 +25,6 @@ import (
 	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	whatsappruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/whatsapp"
-	xruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/xchannel"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
@@ -40,7 +38,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/startupprofile"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
-	"github.com/quailyquaily/mistermorph/internal/xlogin"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/spf13/viper"
@@ -51,11 +48,9 @@ const (
 	managedRuntimeSlack        = "slack"
 	managedRuntimeLark         = "lark"
 	managedRuntimeMixin        = "mixin"
-	managedRuntimeDiscord      = "discord"
 	managedRuntimeWeChat       = "wechat"
 	managedRuntimeWhatsApp     = "whatsapp"
 	managedRuntimeBluesky      = "bluesky"
-	managedRuntimeX            = "x"
 	managedRuntimePluginPrefix = "plugin:"
 )
 
@@ -114,7 +109,9 @@ func normalizeManagedRuntimeKinds(raw []string) ([]string, error) {
 			continue
 		}
 		switch kind {
-		case managedRuntimeTelegram, managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeDiscord, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, managedRuntimeX, "wecom":
+		case "discord", "x":
+			kind = managedRuntimePluginPrefix + kind
+		case managedRuntimeTelegram, managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, "wecom":
 		default:
 			if _, ok := parsePluginManagedRuntimeKind(kind); !ok {
 				return nil, fmt.Errorf("unsupported console.managed_runtimes entry %q", item)
@@ -397,9 +394,7 @@ func stopManagedRuntimeExecution(active *managedRuntimeExecution, localRuntime *
 			switch kind {
 			case managedRuntimeMixin:
 				localRuntime.mixinConnected.Store(false)
-			case managedRuntimeDiscord:
-				localRuntime.discordConnected.Store(false)
-			case managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, managedRuntimeX:
+			case managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky:
 				localRuntime.SetAccountDMStatus(kind, "")
 			default:
 				if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
@@ -573,41 +568,6 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		return func(ctx context.Context) error {
 			return mixinruntime.Run(ctx, runtimeDeps, runOpts)
 		}, cleanup, runOpts.TaskStore, usedMCP, nil
-	case managedRuntimeDiscord:
-		deps, cleanup, usedMCP, err := buildManagedRuntimeDepsWithSharedMCP(ctx, s.logger(), reader, sharedMCP)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		cfg := channelopts.DiscordConfigFromReader(reader)
-		runOpts := channelopts.BuildDiscordRunOptions(cfg, channelopts.DiscordInput{
-			BotToken:      strings.TrimSpace(reader.GetString("discord.bot_token")),
-			InspectPrompt: s.inspectPrompt, InspectRequest: s.inspectRequest,
-		})
-		runOpts.ServerListen = ""
-		runOpts.ServerAuthToken = ""
-		runOpts.ServerRelay = daemonruntime.RelayOptions{}
-		runOpts.OnConnectionChange = func(connected bool) {
-			if s.localRuntime != nil {
-				s.localRuntime.discordConnected.Store(connected)
-			}
-		}
-		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.ServerMaxQueue, deps)
-		if err != nil {
-			cleanup()
-			return nil, nil, nil, nil, err
-		}
-		runtimeDeps := discordruntime.Dependencies{
-			CommonDependencies: deps,
-			HandleModelCommand: func(text string) (string, bool, error) {
-				return llmselect.ExecuteCommandText(runtimeValues, llmselect.ProcessStore(), text)
-			},
-			HandleSkillCommand: func(currentLoaded []string) (string, error) {
-				return skillsutil.RenderSkillStatus(skillsutil.SkillsConfigFromReader(reader), currentLoaded)
-			},
-		}
-		return func(ctx context.Context) error {
-			return discordruntime.Run(ctx, runtimeDeps, runOpts)
-		}, cleanup, runOpts.TaskStore, usedMCP, nil
 	case managedRuntimeWeChat:
 		deps, cleanup, usedMCP, err := buildManagedRuntimeDepsWithSharedMCP(ctx, s.logger(), reader, sharedMCP)
 		if err != nil {
@@ -668,26 +628,6 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 			s.accountDMStatusFunc(kind)(blueskyruntime.StatusConnecting)
 			return blueskyruntime.Run(ctx, runtimeDeps, runOpts)
 		}, cleanup, runOpts.TaskStore, usedMCP, nil
-	case managedRuntimeX:
-		deps, cleanup, usedMCP, err := buildManagedRuntimeDepsWithSharedMCP(ctx, s.logger(), reader, sharedMCP)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		runOpts := channelopts.BuildXRunOptions(channelopts.XConfigFromReader(reader), "console", s.inspectPrompt, s.inspectRequest)
-		runOpts.ServerListen = ""
-		runOpts.ServerAuthToken = ""
-		runOpts.ServerRelay = daemonruntime.RelayOptions{}
-		runOpts.OnStatusChange = s.accountDMStatusFunc(kind)
-		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.ServerMaxQueue, deps)
-		if err != nil {
-			cleanup()
-			return nil, nil, nil, nil, err
-		}
-		runtimeDeps := s.accountDMDependencies(deps, runtimeValues, reader)
-		return func(ctx context.Context) error {
-			s.accountDMStatusFunc(kind)(xruntime.StatusConnecting)
-			return xruntime.Run(ctx, runtimeDeps, runOpts)
-		}, cleanup, runOpts.TaskStore, usedMCP, nil
 	default:
 		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
 			return s.buildPluginChannelRuntime(ctx, kind, channelID, runtimeValues, reader, sharedMCP)
@@ -734,7 +674,7 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	baseCfg := channelopts.DiscordConfigFromReader(reader)
+	baseCfg := channelopts.PluginChannelConfigFromReader(reader)
 	effMode := ""
 	if mode, ok := values["group_trigger_mode"].(string); ok {
 		effMode = strings.TrimSpace(mode)
@@ -807,10 +747,6 @@ func managedRuntimeMissingCredential(kind string, reader *viper.Viper) (string, 
 		if strings.TrimSpace(reader.GetString("mixin.keystore_file")) == "" {
 			return "mixin.keystore_file", "set MISTER_MORPH_MIXIN_KEYSTORE_FILE or mixin.keystore_file", true
 		}
-	case managedRuntimeDiscord:
-		if strings.TrimSpace(reader.GetString("discord.bot_token")) == "" {
-			return "discord.bot_token", "set MISTER_MORPH_DISCORD_BOT_TOKEN or discord.bot_token", true
-		}
 	case managedRuntimeWeChat:
 		if strings.TrimSpace(reader.GetString("wechat.bot_token")) == "" {
 			return "wechat.bot_token", "log in to WeChat from Settings > Channels, run `morph wechat login`, or set MISTER_MORPH_WECHAT_BOT_TOKEN", true
@@ -825,13 +761,6 @@ func managedRuntimeMissingCredential(kind string, reader *viper.Viper) (string, 
 		}
 		if strings.TrimSpace(reader.GetString("bluesky.app_password")) == "" {
 			return "bluesky.app_password", "set MISTER_MORPH_BLUESKY_APP_PASSWORD or bluesky.app_password", true
-		}
-	case managedRuntimeX:
-		if strings.TrimSpace(reader.GetString("x.client_id")) == "" {
-			return "x.client_id", "set x.client_id to the X app's OAuth 2.0 client ID", true
-		}
-		if !xlogin.Configured(reader.GetString("file_state_dir"), reader.GetString("x.refresh_token")) {
-			return "x login", "log in from Settings > Channels > X, or run `morph x login`", true
 		}
 	default:
 		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
@@ -886,7 +815,7 @@ func managedRuntimeKindsFromReader(r interface {
 
 func newManagedRuntimeTaskStore(kind string, maxItems int, deps depsutil.CommonDependencies) (daemonruntime.TaskView, error) {
 	switch kind {
-	case managedRuntimeTelegram, managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeDiscord, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, managedRuntimeX:
+	case managedRuntimeTelegram, managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky:
 		return daemonruntime.NewTaskViewForTarget(kind, maxItems, daemonruntime.TaskViewConfig{
 			PersistenceTargets: deps.TaskPersistenceTargets,
 			TasksDir:           deps.RuntimePaths.TasksDir,

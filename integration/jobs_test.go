@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
-	discordruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/discord"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
@@ -64,7 +63,7 @@ func jobsTestConfig(t *testing.T) Config {
 func newJobsHarness(t *testing.T, cfg Config) *jobsHarness {
 	t.Helper()
 	h := &jobsHarness{t: t, started: map[string]chan jobHooks{}}
-	for _, name := range []string{"telegram", "slack", "mixin", "discord", "wechat", "whatsapp"} {
+	for _, name := range []string{"telegram", "slack", "mixin", "wechat", "whatsapp"} {
 		h.started[name] = make(chan jobHooks, 8)
 	}
 	h.rt = newRuntime(cfg, runtimeBuildDependencies{
@@ -94,9 +93,6 @@ func newJobsHarness(t *testing.T, cfg Config) *jobsHarness {
 			},
 			mixin: func(ctx context.Context, _ mixinruntime.Dependencies, _ mixinruntime.RunOptions) error {
 				return h.fakeBot(ctx, "mixin", jobHooks{})
-			},
-			discord: func(ctx context.Context, _ discordruntime.Dependencies, opts discordruntime.RunOptions) error {
-				return h.fakeBot(ctx, "discord", jobHooks{Poke: opts.Poke, CronRun: opts.CronRun})
 			},
 			wechat: func(ctx context.Context, _ accountdm.Dependencies, opts wechatruntime.RunOptions) error {
 				return h.fakeBot(ctx, "wechat", jobHooks{Poke: opts.Poke, CronRun: opts.CronRun})
@@ -211,8 +207,6 @@ func (h *jobsHarness) startBot(name string) *runningBot {
 		runner, err = h.rt.NewSlackBot(SlackOptions{BotToken: "xoxb-test", AppToken: "xapp-test"})
 	case "mixin":
 		runner, err = h.rt.NewMixinBot(validMixinOptions())
-	case "discord":
-		runner, err = h.rt.NewDiscordBot(DiscordOptions{BotToken: "test"})
 	case "wechat":
 		runner, err = h.rt.NewWeChatBot(WeChatOptions{BotToken: "test"})
 	case "whatsapp":
@@ -366,7 +360,7 @@ func TestChannelBotStartsJobsFromMessagesAndPokes(t *testing.T) {
 // started afterwards starts a new loop.
 func TestChannelBotsShareOneJobLoop(t *testing.T) {
 	h := newJobsHarness(t, jobsTestConfig(t))
-	names := []string{"telegram", "slack", "mixin", "discord", "wechat", "whatsapp"}
+	names := []string{"telegram", "slack", "mixin", "wechat", "whatsapp"}
 	bots := map[string]*runningBot{}
 	for _, name := range names {
 		bots[name] = h.startBot(name)

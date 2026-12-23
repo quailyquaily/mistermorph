@@ -167,14 +167,15 @@ With the `"voice"` capability and a chat beside it, the page can run voice turns
 
 ## JavaScript Channel Plugins
 
-A `.morph-plugin/plugin.json` manifest can declare `"channel"` pointing to an embedded QuickJS (`moejs`) channel script (with its own icon, config fields, and optional `"posts"` capability for owner `channel_post` timelines). Run a channel plugin standalone or inside Console:
+A `.morph-plugin/plugin.json` manifest can declare `"channel"` pointing to an embedded QuickJS (`moejs`) channel script (with its own icon, config fields, and optional `"posts"` capability for owner `channel_post` timelines). Discord (`channel-discord`, ID `discord`) and X (`channel-x`, ID `x`) ship built-in; run a channel plugin standalone or inside Console:
 
 ```bash
-morph plugins channel ./plugins/channel-discord
-morph plugins channel ./plugins/channel-x
+morph plugins channel discord
+morph plugins channel x
+morph plugins channel ./my-channel-plugin
 ```
 
-In Console (**Settings › Channels**), installed channel plugins appear alongside built-in channels and can be supervised via `console.managed_runtimes: ["plugin:<channel_id>"]`.
+In Console (**Settings › Channels**), built-in and installed channel plugins appear alongside Go channels and can be supervised via `console.managed_runtimes: ["plugin:<channel_id>"]`.
 
 ## Config
 

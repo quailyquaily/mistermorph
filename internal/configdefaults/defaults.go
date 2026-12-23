@@ -28,21 +28,17 @@ const (
 	DefaultServerMaxQueue         = 100
 	DefaultGroupTriggerMode       = "talkative"
 	DefaultAddressingThreshold    = 0.6
-	// Discord defaults to strict: the only mode that works without the privileged Message Content
-	// intent.
-	DefaultDiscordGroupTriggerMode = "strict"
-	DefaultDiscordBaseURL          = "https://discord.com/api/v10"
-	DefaultTelegramPollTimeout     = 30 * time.Second
-	DefaultSlackBaseURL            = "https://slack.com/api"
-	DefaultLineBaseURL             = "https://api.line.me"
-	DefaultLineWebhookListen       = "127.0.0.1:18080"
-	DefaultLineWebhookPath         = "/line/webhook"
-	DefaultLarkBaseURL             = "https://open.feishu.cn/open-apis"
-	DefaultAgentSendCooldown       = 30 * time.Second
-	DefaultAgentLinkMaxHops        = 6
-	DefaultAgentLinkQueueTTL       = 24 * time.Hour
-	DefaultAgentLinkInactiveAfter  = 24 * time.Hour
-	DefaultAgentLinkReplyTimeout   = 2 * time.Minute
+	DefaultTelegramPollTimeout    = 30 * time.Second
+	DefaultSlackBaseURL           = "https://slack.com/api"
+	DefaultLineBaseURL            = "https://api.line.me"
+	DefaultLineWebhookListen      = "127.0.0.1:18080"
+	DefaultLineWebhookPath        = "/line/webhook"
+	DefaultLarkBaseURL            = "https://open.feishu.cn/open-apis"
+	DefaultAgentSendCooldown      = 30 * time.Second
+	DefaultAgentLinkMaxHops       = 6
+	DefaultAgentLinkQueueTTL      = 24 * time.Hour
+	DefaultAgentLinkInactiveAfter = 24 * time.Hour
+	DefaultAgentLinkReplyTimeout  = 2 * time.Minute
 )
 
 // Apply sets all shared defaults used by CLI and desktop console mode.
@@ -187,19 +183,6 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("mixin.max_concurrency", DefaultChannelMaxConcurrency)
 	v.SetDefault("mixin.serve_listen", "")
 
-	v.SetDefault("discord.base_url", DefaultDiscordBaseURL)
-	v.SetDefault("discord.bot_token", "")
-	v.SetDefault("discord.allowed_guild_ids", []string{})
-	v.SetDefault("discord.allowed_channel_ids", []string{})
-	v.SetDefault("discord.allowed_user_ids", []string{})
-	v.SetDefault("discord.group_trigger_mode", DefaultDiscordGroupTriggerMode)
-	v.SetDefault("discord.record_untriggered", true)
-	v.SetDefault("discord.addressing_confidence_threshold", DefaultAddressingThreshold)
-	v.SetDefault("discord.addressing_interject_threshold", DefaultAddressingThreshold)
-	v.SetDefault("discord.task_timeout", 0*time.Second)
-	v.SetDefault("discord.max_concurrency", DefaultChannelMaxConcurrency)
-	v.SetDefault("discord.serve_listen", "")
-
 	v.SetDefault("wecom.bot_id", "")
 	v.SetDefault("wecom.bot_secret", "")
 	v.SetDefault("wecom.confirmed_chat", false)
@@ -231,26 +214,6 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("bluesky.task_timeout", 0*time.Second)
 	v.SetDefault("bluesky.max_concurrency", DefaultChannelMaxConcurrency)
 	v.SetDefault("bluesky.serve_listen", "")
-
-	v.SetDefault("x.client_id", "")
-	v.SetDefault("x.client_secret", "")
-	v.SetDefault("x.refresh_token", "")
-	v.SetDefault("x.base_url", "")
-	v.SetDefault("x.owners", []string{})
-	v.SetDefault("x.dm.enabled", true)
-	v.SetDefault("x.dm.poll_interval", 60*time.Second)
-	v.SetDefault("x.dm.allowed_user_ids", []string{})
-	v.SetDefault("x.mentions.enabled", false)
-	v.SetDefault("x.mentions.poll_interval", 120*time.Second)
-	v.SetDefault("x.mentions.allowed_user_ids", []string{})
-	v.SetDefault("x.mentions.blocked_user_ids", []string{})
-	v.SetDefault("x.mentions.thread_context_depth", 3)
-	v.SetDefault("x.mentions.max_reply_posts", 3)
-	v.SetDefault("x.mentions.max_posts_per_day", 50)
-	v.SetDefault("x.mentions.allow_links_in_posts", false)
-	v.SetDefault("x.task_timeout", 0*time.Second)
-	v.SetDefault("x.max_concurrency", DefaultChannelMaxConcurrency)
-	v.SetDefault("x.serve_listen", "")
 
 	v.SetDefault("heartbeat.enabled", true)
 	v.SetDefault("heartbeat.interval", DefaultHeartbeatInterval)

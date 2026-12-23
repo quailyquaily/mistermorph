@@ -16,25 +16,25 @@ test("installed JS channel plugins appear on Settings › Channels, open their c
     items: [
       {
         name: "channel-discord",
-        source: "/plugins/channel-discord",
-        linked: true,
+        source: "builtin",
+        builtin: true,
         enabled: true,
         version: "0.1.0",
         description: "Discord Gateway v10 JS channel plugin.",
         skills: [],
         hooks: [],
         channel: {
-          id: "discord_js",
-          title: "Discord (JS Plugin)",
+          id: "discord",
+          title: "Discord",
           entry: "channel.js",
           icon: "icon.svg",
           icon_data_url: DISCORD_SVG_DATA_URL,
-          contact_protocols: ["discord_js", "discord_js_user"],
+          contact_protocols: ["discord", "discord_user"],
           capabilities: ["dm", "group", "stream"],
         },
         config_fields: [
-          { key: "bot_token", label: "Bot Token", type: "secret", required: true },
-          { key: "allowed_guild_ids", label: "Allowed Guild IDs", type: "string" },
+          { key: "bot_token", label: "Bot Token", type: "secret", required: true, placeholder: "Bot token from the Discord Developer Portal" },
+          { key: "allowed_guild_ids", label: "Allowed Server IDs", type: "string", placeholder: "Comma-separated server IDs" },
         ],
         config: { allowed_guild_ids: "100" },
         config_secrets: { bot_token: { configured: true, source: "file" } },
@@ -93,23 +93,25 @@ test("installed JS channel plugins appear on Settings › Channels, open their c
     },
   });
 
-  await app.waitFor("id:settings-channel-plugin:discord_js");
+  await app.waitFor("id:settings-channel-plugin:discord");
   await app.waitFor("id:settings-channel-plugin:custom_js");
   await app.waitFor("id:settings-channels-add-plugin");
-  expect(app.shows("id:settings-channel-plugin:discord_js-running")).toBe(false);
+  expect(app.shows("id:settings-channel-plugin:discord-running")).toBe(false);
 
   // Open the configured Discord JS plugin tile and enable "Run in Console".
-  await app.press("id:settings-channel-plugin:discord_js");
-  await app.waitFor("id:settings-channel-plugin-discord_js");
+  // The channel drawer hides the plugin manifest description and forwards field placeholders.
+  await app.press("id:settings-channel-plugin:discord");
+  await app.waitFor("id:settings-channel-plugin-discord");
+  expect(app.shows("text:Discord Gateway v10 JS channel plugin.")).toBe(false);
   await app.waitFor("id:settings-channel-run-in-console-switch");
   await app.press("id:settings-channel-run-in-console-switch");
 
-  // Closing the pane shows the unsaved dot on the plugin tile, and saving persists "plugin:discord_js".
+  // Closing the pane shows the unsaved dot on the plugin tile, and saving persists "plugin:discord".
   await app.press("id:settings-channel-close");
-  await app.waitFor("id:settings-channel-plugin:discord_js-dirty");
+  await app.waitFor("id:settings-channel-plugin:discord-dirty");
   await app.waitFor("id:settings-save-bar-save");
   await app.press("id:settings-save-bar-save");
-  await app.waitUntil(() => savedManagedRuntimes.includes("plugin:discord_js"));
-  expect(savedManagedRuntimes).toEqual(["telegram", "plugin:discord_js"]);
-  await app.waitFor("id:settings-channel-plugin:discord_js-running");
+  await app.waitUntil(() => savedManagedRuntimes.includes("plugin:discord"));
+  expect(savedManagedRuntimes).toEqual(["telegram", "plugin:discord"]);
+  await app.waitFor("id:settings-channel-plugin:discord-running");
 });

@@ -23,13 +23,11 @@ const (
 	ChannelSlack    Channel = Channel(channels.Slack)
 	ChannelLine     Channel = Channel(channels.Line)
 	ChannelLark     Channel = Channel(channels.Lark)
-	ChannelDiscord  Channel = Channel(channels.Discord)
 	ChannelMixin    Channel = Channel(channels.Mixin)
 	ChannelWeChat   Channel = Channel(channels.WeChat)
 	ChannelWeCom    Channel = Channel(channels.WeCom)
 	ChannelWhatsApp Channel = Channel(channels.WhatsApp)
 	ChannelBluesky  Channel = Channel(channels.Bluesky)
-	ChannelX        Channel = Channel(channels.X)
 )
 
 type MessageExtensions struct {

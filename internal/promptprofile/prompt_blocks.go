@@ -49,9 +49,6 @@ var larkRuntimePromptBlockTemplateSource string
 //go:embed prompts/block_mixin.md
 var mixinRuntimePromptBlockTemplateSource string
 
-//go:embed prompts/block_discord.md
-var discordRuntimePromptBlockTemplateSource string
-
 //go:embed prompts/block_wechat.md
 var weChatRuntimePromptBlock string
 
@@ -60,9 +57,6 @@ var whatsAppRuntimePromptBlock string
 
 //go:embed prompts/block_bluesky.md
 var blueskyRuntimePromptBlock string
-
-//go:embed prompts/block_x.md
-var xRuntimePromptBlock string
 
 //go:embed prompts/block_social_post.md
 var socialPostRuntimePromptBlock string
@@ -115,12 +109,6 @@ var mixinRuntimePromptBlockTemplate = prompttmpl.MustParse(
 	template.FuncMap{},
 )
 
-var discordRuntimePromptBlockTemplate = prompttmpl.MustParse(
-	"discord_runtime_block",
-	discordRuntimePromptBlockTemplateSource,
-	template.FuncMap{},
-)
-
 type telegramRuntimePromptBlockData struct {
 	IsGroup            bool
 	LightweightDecided bool
@@ -147,11 +135,6 @@ type larkRuntimePromptBlockData struct {
 
 type mixinRuntimePromptBlockData struct {
 	IsGroup bool
-}
-
-type discordRuntimePromptBlockData struct {
-	IsGroup            bool
-	LightweightDecided bool
 }
 
 type groupUsernamesPromptBlockData struct {
@@ -454,20 +437,6 @@ func AppendMixinRuntimeBlocks(spec *agent.PromptSpec, isGroup bool) {
 	}
 }
 
-func AppendDiscordRuntimeBlocks(spec *agent.PromptSpec, isGroup bool) {
-	content, err := prompttmpl.Render(discordRuntimePromptBlockTemplate, discordRuntimePromptBlockData{
-		IsGroup:            isGroup,
-		LightweightDecided: spec.LightweightDecided,
-	})
-	if err != nil {
-		return
-	}
-	content = strings.TrimSpace(content)
-	if content != "" {
-		spec.Blocks = append(spec.Blocks, agent.PromptBlock{Content: content})
-	}
-}
-
 // AppendWeChatRuntimeBlocks adds the WeChat channel's policies.
 func AppendWeChatRuntimeBlocks(spec *agent.PromptSpec) {
 	appendStaticBlock(spec, weChatRuntimePromptBlock)
@@ -481,11 +450,6 @@ func AppendWhatsAppRuntimeBlocks(spec *agent.PromptSpec) {
 // AppendBlueskyRuntimeBlocks adds the Bluesky direct-message policies.
 func AppendBlueskyRuntimeBlocks(spec *agent.PromptSpec) {
 	appendStaticBlock(spec, blueskyRuntimePromptBlock)
-}
-
-// AppendXRuntimeBlocks adds the X direct-message policies.
-func AppendXRuntimeBlocks(spec *agent.PromptSpec) {
-	appendStaticBlock(spec, xRuntimePromptBlock)
 }
 
 // SocialPostPolicy describes where a public reply goes, for its prompt block.

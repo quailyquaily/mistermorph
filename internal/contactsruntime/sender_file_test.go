@@ -243,58 +243,6 @@ func TestSendLarkFile(t *testing.T) {
 	}
 }
 
-func TestSendDiscordFile(t *testing.T) {
-	tests := []struct {
-		name       string
-		caption    string
-		wantPaths  int
-		wantInFile string
-	}{
-		{name: "caption attached", caption: "report", wantPaths: 2, wantInFile: "report"},
-		{name: "long caption follows", caption: strings.Repeat("x", 2100), wantPaths: 4},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			platform := &fakePlatform{reply: func(path string) (int, string) {
-				if path == "/api/users/@me/channels" {
-					return http.StatusOK, `{"id":"900","type":1}`
-				}
-				return http.StatusOK, `{"id":"1","channel_id":"900"}`
-			}}
-			srv := platform.serve(t)
-			sender := newFileSender(t, SenderOptions{DiscordBotToken: "tok", DiscordBaseURL: srv.URL + "/api"})
-			contact := contacts.Contact{ContactID: "discord_user:42", Channel: contacts.ChannelDiscord, DiscordUserID: "42"}
-			if _, _, err := sender.Send(context.Background(), contact, fileDecision(contact.ContactID, writeShareFile(t, "discord-bytes"), tt.caption)); err != nil {
-				t.Fatalf("Send() error = %v", err)
-			}
-			if got := platform.paths(); len(got) != tt.wantPaths || got[0] != "/api/users/@me/channels" || got[1] != "/api/channels/900/messages" {
-				t.Fatalf("requests = %v", got)
-			}
-			fileMsg := platform.requests[1]
-			var payload map[string]any
-			_ = json.Unmarshal([]byte(fileMsg.fields["payload_json"]), &payload)
-			content, _ := payload["content"].(string)
-			if fileMsg.filename != "weekly-report.pdf" || fileMsg.file != "discord-bytes" || content != tt.wantInFile {
-				t.Fatalf("file message = %+v, content %q", fileMsg, content)
-			}
-		})
-	}
-}
-
-func TestSendDiscordFileRespectsItsLimit(t *testing.T) {
-	sender := newFileSender(t, SenderOptions{DiscordBotToken: "tok", DiscordBaseURL: "http://127.0.0.1:1/api"})
-	file := writeShareFile(t, "x")
-	if err := os.Truncate(file.Path, discordFileMaxBytes+1); err != nil {
-		t.Fatal(err)
-	}
-	file.Size = discordFileMaxBytes + 1
-	contact := contacts.Contact{ContactID: "discord:200", Channel: contacts.ChannelDiscord, DiscordChannelIDs: []string{"200"}}
-	_, _, err := sender.Send(context.Background(), contact, fileDecision(contact.ContactID, file, ""))
-	if err == nil || !strings.Contains(err.Error(), "too large") {
-		t.Fatalf("Send() error = %v", err)
-	}
-}
-
 func TestSendMixinFile(t *testing.T) {
 	const conversationID = "8f7059b9-b1b2-4ed8-a99f-4ac2f07a9a34"
 	const botID = "773e5e77-4107-45c2-b648-8fc722ed77f5"

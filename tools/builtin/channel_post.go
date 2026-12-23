@@ -51,7 +51,7 @@ func (t *ChannelPostTool) ParameterSchema() string {
 			},
 			"channel": map[string]any{
 				"type":        "string",
-				"description": "Optional channel ID (for example x_js). Defaults to the active post-capable channel when only one is running.",
+				"description": "Optional channel ID (for example x). Defaults to the active post-capable channel when only one is running.",
 			},
 		},
 	}

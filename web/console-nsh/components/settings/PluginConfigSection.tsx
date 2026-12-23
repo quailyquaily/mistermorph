@@ -329,7 +329,7 @@ export function PluginConfigSection(props: PluginConfigSectionProps) {
                           hint={field().type === "number" ? numberHint(field()) : field().description}
                           placeholder={
                             field().placeholder ||
-                            (field().type === "number" && field().default !== undefined ? String(field().default) : "")
+                            (field().default !== undefined && field().default !== null ? String(field().default) : "")
                           }
                           multiline={field().type === "text"}
                           rows={field().type === "text" ? 3 : undefined}
@@ -402,6 +402,7 @@ export function PluginConfigSection(props: PluginConfigSectionProps) {
                   <SelectField
                     label={fieldTitle(field())}
                     hint={field().description}
+                    placeholder={field().placeholder}
                     items={(field().options ?? []).map((opt) => ({ value: opt.value, label: opt.label || opt.value }))}
                     value={String(draftValues()[field().key] ?? "") || null}
                     disabled={props.disabled}
