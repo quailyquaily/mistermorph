@@ -166,3 +166,20 @@ func TestWorkspaceUseActivitySummary(t *testing.T) {
 		t.Fatalf("failed call summary = %q", got)
 	}
 }
+
+func TestOwnerToolDepsPopulatesCallerTopicID(t *testing.T) {
+	rt, job, _ := newConsoleProgressPersistenceRuntime(t, nil, "work", false)
+	gen, err := rt.captureGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gen.release()
+	job.TopicID = "  _solo  "
+	deps := rt.ownerToolDeps(gen, job, pathroots.NewWorkspaceSwitch(t.TempDir()))
+	if deps.CallerTopicID != "_solo" {
+		t.Fatalf("CallerTopicID = %q, want _solo", deps.CallerTopicID)
+	}
+	if deps.RunID != job.TaskID {
+		t.Fatalf("RunID = %q, want %q", deps.RunID, job.TaskID)
+	}
+}

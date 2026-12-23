@@ -28,10 +28,10 @@ type ThreadRequest struct {
 	Title        string
 	Task         string
 	WorkspaceDir string
-	// OriginTaskID is the origin topic's task whose run starts the thread.
+	// OriginTaskID is the origin topic's task whose run starts or continues the thread.
 	OriginTaskID string
-	// OriginTopicID is the topic whose run starts the thread (Solo "_solo" or an ordinary topic).
-	// Empty defaults to Solo in the starter.
+	// OriginTopicID is the topic whose run starts or continues the thread (Solo "_solo" or an
+	// ordinary topic). Empty defaults to Solo in the starter.
 	OriginTopicID string
 	// Role is the ID of the role a new thread's avatar takes, with the avatars on a role set; ""
 	// otherwise, and for an existing thread, which keeps who it is.
@@ -106,7 +106,7 @@ func (t *WorkThreadTool) Description() string {
 	if t.isSoloOrigin() {
 		return "Starts a work thread: an ordinary topic of the owner's, with its own workspace, where a task you describe runs in the background while Solo stays free for the next message. " +
 			"A work thread is an avatar, you yourself at work in a topic of your own: work the user asks for \"in an avatar\" goes here (a subagent, for a piece of this run's work, is spawn). " +
-			"Use it for work that needs a project folder or will take more than a short while. The thread does not see this conversation: task must say everything it needs. " +
+			"Use it for work that needs a project folder or will take more than a short while. The thread is told where it came from and can read that conversation if needed, but task must still say everything it needs. " +
 			"workspace is required: a workspace from workspace_list (or a folder inside one), or a folder the user named in this message; when it is not clear which one the work belongs to, ask the user instead of guessing. " +
 			"Pass topic_id (from an earlier work_thread or topic_search) to give an existing thread more work in its own workspace. " +
 			"Pass model_profile (from list_model_profiles) to run a new thread on a different model, cheaper or stronger than Solo's: it holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own. " +
@@ -115,7 +115,7 @@ func (t *WorkThreadTool) Description() string {
 	}
 	return "Starts a work thread: a separate topic of the owner's, with its own workspace, where a task you describe runs in the background while this topic stays free for the next message. " +
 		"A work thread is an avatar, you yourself at work in a topic of your own: work the user asks for \"in an avatar\" goes here (a subagent, for a piece of this run's work, is spawn). " +
-		"Use it for work with a goal of its own that needs a project folder or will take more than a short while. The thread does not see this conversation: task must say everything it needs. " +
+		"Use it for work with a goal of its own that needs a project folder or will take more than a short while. The thread is told where it came from and can read that conversation if needed, but task must still say everything it needs. " +
 		"workspace is required: a workspace from workspace_list (or a folder inside one), or a folder the user named in this message; when it is not clear which one the work belongs to, ask the user instead of guessing. " +
 		"Pass topic_id (from an earlier work_thread or topic_search) to give an existing thread more work in its own workspace (not this topic). " +
 		"Pass model_profile (from list_model_profiles) to run a new thread on a different model, cheaper or stronger than this topic's: it holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own. " +
@@ -235,8 +235,8 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		Title:         title,
 		Task:          task,
 		WorkspaceDir:  dir,
-		OriginTaskID:  strings.TrimSpace(t.deps.RunID),
 		OriginTopicID: strings.TrimSpace(t.deps.CallerTopicID),
+		OriginTaskID:  strings.TrimSpace(t.deps.RunID),
 		Role:          roleID,
 		Coder:         coder,
 		ModelProfile:  modelProfile,

@@ -230,7 +230,7 @@ Context comes in three layers. Every kind of agent sees a different slice of the
 | Topic | History, compacted context, the attached workspace, the coder session | One each | Not shared; the instructions stand in for it | Their Agent Link topic holds the exchange |
 | Task | The current run's working state | One each | One each, gone when it ends | Not shared |
 
-Avatars share by pulling. An avatar sees what another learned only after it is written to the agent layer (a memory, a journal entry, a TODO item), or by reading the other's topic with `topic_search` or `topic_read`. `work_thread` is the one push from avatar to avatar: Solo or an ordinary owner topic sends instructions to the thread, and the thread's summary comes back to that origin topic. Work threads themselves cannot start further threads.
+Avatars share by pulling. An avatar sees what another learned only after it is written to the agent layer (a memory, a journal entry, a TODO item), or by reading the other's topic with `topic_search` or `topic_read`. `work_thread` is the one push from avatar to avatar: Solo or an ordinary owner topic sends instructions to the thread, and the thread's summary comes back to that origin topic. Work threads themselves cannot start further threads. Each task `work_thread` submits also carries a short trailing note naming the origin topic and task ID (when the origin topic still exists); an ordinary thread can use `topic_read` (found with `tool_search` when deferred) to pull missing context from that conversation before guessing or asking, while a direct coder thread gets the origin IDs only.
 
 ## Trust
 
