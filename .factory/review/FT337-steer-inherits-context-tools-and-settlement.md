@@ -1,6 +1,6 @@
 ---
 branch: factory/FT337-steer-inherits-context-tools-and-settlement
-round: 1
+round: 2
 ---
 # Steer replies inherit the active run's cached prefix, run safe tools, and settle before the main run drains them
 
@@ -122,3 +122,6 @@ notes:
 - [P2] internal/runtimecontrol/steer_responder.go:194: 停止导致真实 runner 返回取消错误时回复状态为 SteerReplyFailed、不进停止提示分支，用户可能收到“将在下一步处理”的错误提示；停止测试用的是取消后仍返回成功的模拟 runner。
 - [P2] internal/channelruntime/taskruntime/steer_runner.go:325: 生成允许工具列表时明确跳过 list_model_profiles，角色提示没列出这个已获准工具；confinement 测试也未覆盖它。
 - [P2] cmd/mistermorph/consolecmd/steer_inherits_test.go:79: 线程继承测试是普通命名话题，未直接覆盖 Solo 话题；新增测试也未直接验证真实 guard 审批拒绝与旧 generation 延迟解绑。
+
+## factory · 2026-12-23 18:11
+Fix round 2 built in 3 commits on factory/FT337-steer-inherits-context-tools-and-settlement (2bbceacee fix(url_fetch), 0f91bb200 fix(agent), f86e06d00 fix(runtimecontrol); head f86e06d00): (1) steer PreToolUse confinement now re-validates the final tool+input after every plugin hook's updatedInput (ToolHooks.Confine), violation refused and forces APPLY; tested with a real plugin rewriting GET to POST/DELETE/body/download_path. (2) Real url_fetch tool now runs HEAD and treats null/"" body on GET/HEAD/DELETE as no body (download_path refused with HEAD; auth profiles still reject HEAD); whitelist tightened to absent/null/"" body, no download_path; tests use the real tool against httptest. (3) OnPrefix now fires at the actual first sent request after compaction (and again on context-length re-send), so steer inherits the post-compaction checkpoint/history the main run really sent. (4) SteerResponder settles CONTINUE only after successful delivery; delivery failure settles APPLY retaining the tool record, main run answers itself. P2 notes also fixed: stopped/cancelled steer gets the stopped notice not a misleading next-step reply; list_model_profiles in the allowed role note + test; Console work_thread steer test now covers Solo plus ordinary topics. No new plan/replan: design held, findings were isolated slips. Installs: none. Tests: full gate test -z "$(gofmt -l .)" && go vet ./... && go test ./... passed on final tree (178 packages ok, coder); race on agent/runtimecontrol/taskruntime/tools/builtin/ownertools and consolecmd Steer|Solo passed (coder). Manager re-verified gofmt, vet on touched packages, and targeted go test (agent, runtimecontrol, taskruntime, tools/builtin, consolecmd Steer|Prefix|UrlFetch|Compaction|PreToolUse|Solo) passed; never paths untouched. Not checked: live provider cache hits (request structure only), real Telegram/Console delivery failure (simulated), per-channel end-to-end beyond shared taskruntime tests, Console UI not looked at (web/console-nsh untouched). Written outside worktree/$TMPDIR: ~/.claude/projects memory note (coder), and a ~/.morph shared-memory file timestamped in the coder's early ad-hoc test window (unconfirmed owner).
