@@ -45,3 +45,4 @@ usage.db
 usage.db-*
 memory.db
 memory.db-*
+.claude/settings.local.json
