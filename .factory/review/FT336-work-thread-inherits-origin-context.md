@@ -1,6 +1,6 @@
 ---
 branch: factory/FT336-work-thread-inherits-origin-context
-round: 1
+round: 2
 ---
 # Work threads inherit the origin's context on a shared cached prefix
 
@@ -101,3 +101,20 @@ notes:
 - [P2] cmd/mistermorph/consolecmd/local_runtime.go:3206: the origin snapshot is fixed before the engine runs. If the engine auto-compacts before calling `work_thread`, the thread still inherits pre-compaction history and the old checkpoint, not the prefix of the actual calling request. Existing tests cover a pre-existing checkpoint and the thread's own manual compaction only.
 - [P2] cmd/mistermorph/consolecmd/local_runtime.go:3378: with a separate `decision` route configured, a source message with file references skips lightweight precheck while a plain thread task may pass it and get `PrecheckText`. `LightweightDecided` changes reply rules in the system prompt, so same-route system message and cache key differ.
 - [P3] docs/arch/prompt.md:118: the byte-identical prefix claim is too absolute. Tools the origin previously discovered and retained enter later requests' tool lists, the thread does not inherit them, and `derivedPromptCacheKey` includes the actual tool list. State this shared-cache limitation explicitly.
+
+## factory · 2026-12-23 11:41
+
+Fix round 2 built on `factory/FT336-work-thread-inherits-origin-context` at `68be00351` (from `debd0f5a3`).
+
+What was fixed (P1):
+- Shared task ID + extracted `resolveTaskAdmissionRoute`: `startSoloThreadWithOrigin` pre-generates the thread task ID, resolves the candidate route with that selection key (same profile derivation via `threadModelProfile`, privacy via `TopicIncognito(topicID)`, and /think extraction as admission; the origin note only appends trailing text), and passes the same task ID into `acceptTaskWithOptions` via `acceptTaskOptions.taskID`. Other callers unchanged. Inheritance now uses the route the task is actually admitted on, including under weighted `main_loop.candidates`.
+- Regression test `TestWorkThreadInheritanceWeightedMainLoopCandidates`: two weighted candidates differing in model and endpoint, selection keys found for each, all four (origin, thread) combinations verified — prefix persistence, wire prefix identity, and FT335 origin-note fallback match the admitted candidate, not the empty-key first candidate.
+- P3 doc note: `docs/arch/prompt.md` now scopes the byte-identical claim and explicitly states the discovered-tools limitation (origin-retained `tool_search` tools enter its later tool lists, thread does not inherit them, `derivedPromptCacheKey` includes the actual tool list).
+
+Decisions: pre-generating task ID (shared selection key) over deciding after admission, so no task is recorded with wrong text and mutated; narrow `nextTaskIDFunc` hook for deterministic weighted test. P2 review notes left untouched (out of fix: scope).
+
+Installs: none.
+
+Tests: factory test (gofmt clean, go vet ./..., go test ./...) passes, re-run by manager in worktree; targeted `TestWorkThread -race` also passed under coder. Not checked: live provider cache hits (structure only, as before). No web/console-nsh sources changed, so nsh check/test.sh not run.
+
+Written outside worktree/TMPDIR: none.
