@@ -777,14 +777,6 @@ export function ChatPage() {
         </If>
         <If when={view.soloMode() && hasThreadsButton(view)}>
           <ToolbarPillToggle
-            icon="PhPlus"
-            plain
-            label={t("solo_thread_new")}
-            selected={false}
-            onPress={() => view.startNewSoloThread()}
-            testID="solo-threads-new-mobile"
-          />
-          <ToolbarPillToggle
             icon="PhSquaresFour"
             plain
             label={t("solo_dashboard_title")}
@@ -820,7 +812,7 @@ export function ChatPage() {
     // the right pill while the conversation is open, so the middle island yields room smoothly.
     const mobileActionCount = () =>
       (view.incognitoButtonShown() ? 1 : 0) +
-      (view.soloMode() && hasThreadsButton(view) ? 2 : 0) +
+      (view.soloMode() && hasThreadsButton(view) ? 1 : 0) +
       (bar.canvas() ? 1 : 0) +
       (bar.workspace() ? 1 : 0);
     let lastMobileActions: number | null = null;
@@ -962,7 +954,6 @@ export function ChatPage() {
                 onOpenChange={(open) => c.chooseSoloGroups(open)}
                 onOpenTopic={(id, topic) => c.openTopicFromSolo(id, topic)}
                 onSeeAll={(page) => c.openSoloOverview(page)}
-                onNewThread={() => c.startNewSoloThread()}
                 selected={c.soloOpenTopicID()}
                 home={{ selected: c.soloConversationShown(), onPress: () => c.backToSolo() }}
                 top={

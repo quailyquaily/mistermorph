@@ -155,6 +155,9 @@ test("Solo's row is the way back from a thread, at the dashboard's head; at Solo
   await app.waitFor(DASHBOARD);
   // At Solo there is nowhere to go back to: no row, and the head keeps its place over the sections.
   expect(app.count(HOME)).toBe(0);
+  // Solo offers no "new thread" button, there or beside a thread.
+  const noNewThread = (a: typeof app) => [a.count("id:solo-threads-new"), a.count("id:solo-threads-new-mobile"), a.count("label:New thread")];
+  expect(noNewThread(app)).toEqual([0, 0, 0]);
   const head = y(app, "id:solo-pinned-section");
   await app.press(row("ask"));
   await app.waitFor("text:Conversation of ask.");
@@ -166,6 +169,7 @@ test("Solo's row is the way back from a thread, at the dashboard's head; at Solo
   expect(y(app, "id:solo-pinned-section")).toBe(head);
   // No other way back takes room there: the row is it.
   expect(app.count("id:chat-solo-back")).toBe(0);
+  expect(noNewThread(app)).toEqual([0, 0, 0]);
   await app.press(HOME);
   await app.waitFor("text:Solo answers here.");
   await settle(app, 1500);
@@ -179,10 +183,14 @@ test("Solo's row is the way back from a thread, at the dashboard's head; at Solo
   expect(none.app.count("id:solo-pinned-empty")).toBe(1);
   // A phone's sheet lies over Solo's conversation: it has no row for it.
   const phone = await openSoloWork(work(), { width: 390, height: 844 });
+  // Its toolbar pill has the dashboard's entry, and no "new thread" beside it.
+  await phone.app.waitFor("id:chat-toolbar >> id:chat-solo-threads-button");
+  expect(noNewThread(phone.app)).toEqual([0, 0, 0]);
   await phone.app.press("id:chat-solo-threads-button");
   await settle(phone.app);
   await phone.app.waitFor("id:chat-solo-threads >> id:solo-pinned-section");
   expect(phone.app.count(HOME)).toBe(0);
+  expect(noNewThread(phone.app)).toEqual([0, 0, 0]);
 });
 
 test("a topic opened from an overview has the way back there over the dashboard, and Solo's row still goes to Solo", async () => {
