@@ -2,6 +2,7 @@
 // logs in by itself (lib/logout.ts, lib/stores/authStore.js, lib/core/context.js
 // `ensureConsoleSession`): until Log in is pressed, which needs no password there, and also after the
 // app is opened again. Only a logout by hand does this: a first launch logs in by itself as before.
+// The page a console without a password stays on has no password field (login-no-password.test.tsx).
 import { expect, test } from "nsh/test";
 import { type ApiRequest, openConsole } from "./harness";
 
@@ -31,13 +32,15 @@ test("after a logout a console without a password stays on the login page until 
   expect(logins(calls)).toBe(1);
 
   await app.press("id:settings-logout");
-  await app.waitFor("id:login-password");
+  await app.waitFor("id:login-submit");
   await app.wait(800);
   // Not logged in again behind the user's back.
   expect(logins(calls)).toBe(1);
-  expect(app.shows("id:login-password")).toBe(true);
+  expect(app.shows("id:login-submit")).toBe(true);
+  // Nothing to type a password in: the console has none.
+  expect(app.count("id:login-password")).toBe(0);
 
-  // An empty password is enough here: the console has none.
+  // Log in alone is enough here.
   await app.press("role:button[Log in]");
   await app.waitFor("id:nav-chat");
   expect(logins(calls)).toBe(2);
@@ -48,21 +51,21 @@ test("the logout holds when the app is opened again, and a login ends it", async
   const first = await openConsole({ location: "/e/default/settings/general", api: QUIET });
   await first.app.waitFor("id:settings-logout");
   await first.app.press("id:settings-logout");
-  await first.app.waitFor("id:login-password");
+  await first.app.waitFor("id:login-submit");
 
   // Opened again where it was left, and at a page that needs a session: the login page, no login.
   const kv = saved(first.app);
   expect(kv.mistermorph_console_auth_v1).toBe(undefined);
   for (const location of ["/login", "/e/default/chat"]) {
     const again = await openConsole({ location, kv, api: QUIET });
-    await again.app.waitFor("id:login-password");
+    await again.app.waitFor("id:login-submit");
     await again.app.wait(600);
     expect({ location, logins: logins(again.calls) }).toEqual({ location, logins: 0 });
   }
 
   // Logging in ends it: the next launch logs in by itself again.
   const third = await openConsole({ location: "/login", kv, api: QUIET });
-  await third.app.waitFor("id:login-password");
+  await third.app.waitFor("id:login-submit");
   await third.app.press("role:button[Log in]");
   await third.app.waitFor("id:nav-chat");
   const fourth = await openConsole({ location: "/", kv: { ...saved(third.app, kv), mistermorph_console_auth_v1: "" }, api: QUIET });
