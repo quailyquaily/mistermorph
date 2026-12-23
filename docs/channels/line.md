@@ -54,59 +54,23 @@ LINE Messaging API send
 
 ## 1. LINE Console Step-by-Step (Do This First)
 
-Follow this sequence in LINE Developers Console so you can actually start `morph line`:
+Follow this sequence in the LINE Developers Console to prepare credentials and verify your webhook:
 
-1. Create a LINE Messaging API channel.
-- Go to LINE Developers Console.
-- Create/select a Provider.
-- Create a `Messaging API` channel (not LIFF-only).
-
-2. Get `Channel secret`.
-- Open the channel.
-- Go to `Basic settings`.
-- Copy `Channel secret`.
-- Map it to `line.channel_secret`.
-
-3. Get `Channel access token`.
-- Open the channel.
-- Go to `Messaging API`.
-- Issue/copy a channel access token.
-- Map it to `line.channel_access_token`.
-
-4. Start local runtime first.
-- Run `morph line` locally and expose webhook port:
-```bash
-morph line \
-  --line-channel-access-token "$MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN" \
-  --line-channel-secret "$MISTER_MORPH_LINE_CHANNEL_SECRET" \
-  --line-webhook-listen 127.0.0.1:18080 \
-  --line-webhook-path /line/webhook
-```
-
-5. Expose local webhook to public internet.
-- LINE must reach your webhook over public HTTPS.
-- Example with `ngrok`:
-```bash
-ngrok http 18080
-```
-- If ngrok gives `https://abc123.ngrok-free.app`, your webhook URL is:
-  `https://abc123.ngrok-free.app/line/webhook`
-
-6. Configure webhook in LINE Console.
-- Open channel -> `Messaging API`.
-- Set `Webhook URL` to your public URL above.
-- Turn on `Use webhook`.
-- Click `Verify` and ensure it succeeds.
-
-7. Enable group join.
-- Open channel -> `Messaging API`.
-- Turn on `Allow bot to join group chats`.
-- If this is off, adding bot to a group may immediately show `left the group`.
-
-8. Do a real message test.
-- Send a private message to the bot account.
-- You should see runtime log `line_task_enqueued`.
-- If this works, token/secret/webhook wiring is correct.
+1. **Create a LINE Messaging API channel**: open the LINE Developers Console, create or select a Provider, and create a `Messaging API` channel (not LIFF-only).
+2. **Copy the Channel secret**: open **Basic settings**, copy **Channel secret**, and map it to `line.channel_secret` (or `MISTER_MORPH_LINE_CHANNEL_SECRET`).
+3. **Issue a Channel access token**: open **Messaging API**, issue a long-lived **Channel access token**, and map it to `line.channel_access_token` (or `MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN`).
+4. **Start `morph line` locally**:
+   ```bash
+   morph line \
+     --line-channel-access-token "$MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN" \
+     --line-channel-secret "$MISTER_MORPH_LINE_CHANNEL_SECRET" \
+     --line-webhook-listen 127.0.0.1:18080 \
+     --line-webhook-path /line/webhook
+   ```
+5. **Expose the local webhook over public HTTPS** (required by LINE): for example, `ngrok http 18080` produces a public URL such as `https://abc123.ngrok-free.app/line/webhook`.
+6. **Verify the webhook in LINE Console**: under **Messaging API**, set **Webhook URL** to your public HTTPS endpoint, enable **Use webhook**, and click **Verify**.
+7. **Allow group chats**: under **Messaging API**, enable **Allow bot to join group chats** (when disabled, inviting the bot to a group causes it to leave immediately).
+8. **Send a test message**: send a direct message to the bot account and confirm `line_task_enqueued` appears in the runtime logs.
 
 ## 2. Required Config
 
@@ -161,14 +125,14 @@ Field notes:
 
 ## 4. Group Trigger Rules
 
-In group chats, LINE runtime currently treats these as explicit triggers:
-- bot user id is in `mention_users`
-- message text starts with `/` (command-style prefix)
+In group chats, the LINE runtime treats either of the following as an explicit trigger:
+- The bot's user ID appears in `mention_users`.
+- The message text starts with `/` (command prefix).
 
 Notes:
-- when explicit trigger matches, message enters main task directly.
-- otherwise behavior depends on `group_trigger_mode` (`strict|smart|talkative`).
-- `reply-to-bot` explicit signal is not used yet in LINE because webhook payload in current path does not provide a stable reply-target identity field.
+- Matching an explicit trigger sends the message straight into the main task run.
+- Non-explicit group messages follow `group_trigger_mode` (`strict`, `smart`, or `talkative`).
+- `reply-to-bot` is not treated as an explicit trigger on LINE because webhook payloads do not carry a stable reply-target user ID.
 
 ## 5. Run Command
 
@@ -199,12 +163,12 @@ Outbound checks:
 - no LINE reaction log should appear (`message_react` is not offered on LINE)
 - if reply token is expired, fallback log `line_reply_failed_fallback_push` should appear and message is sent via push
 
-## 7. Prompt/Request Dump Inspection
+## 7. Prompt and Request Dump Inspection
 
-To inspect LINE prompt and request payloads, run with:
+To inspect LINE prompt and request payloads, pass `--inspect-prompt` and `--inspect-request`:
 
 ```bash
-go run ./cmd/mistermorph line \
+morph line \
   --line-channel-access-token "$MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN" \
   --line-channel-secret "$MISTER_MORPH_LINE_CHANNEL_SECRET" \
   --inspect-prompt \

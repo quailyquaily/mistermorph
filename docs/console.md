@@ -1,359 +1,74 @@
 # Mistermorph Console SPA
 
-This document describes the Console under `web/console-nsh`, used by:
+This document describes the Console application under `web/console-nsh`, launched with:
 
 ```bash
 morph console
 ```
 
-`morph console serve` remains supported with the same flags and behavior.
+`morph console serve` remains supported as an alias with identical flags and behavior.
 
-Stack:
-- A TSX app on [nsh](https://nsh.dev) 0.10.1, one source for the web Console, the desktop app
-  (`desktop/nsh`: GTK 4 on Linux, GPUI on macOS and Windows), the Android app, and the iOS app.
-- The web build is a static site (`web/console-nsh/scripts/build-web.sh`); it needs nsh and Node.
-- `web/console-nsh/PORTING.md` lists the nsh traps already found.
+### Stack
+
+- **Single-source TSX application** built on [nsh](https://nsh.dev) `0.10.1` powering the web Console, desktop app (`desktop/nsh`: GTK 4 on Linux, GPUI on macOS and Windows), Android app, and iOS app.
+- **Static web bundle** built via `web/console-nsh/scripts/build-web.sh` (requires `nsh` and Node.js) and embedded into the `morph` binary.
+- **Platform notes**: `web/console-nsh/PORTING.md` documents known `nsh` platform quirks and porting traps.
+
+---
 
 ## Runtime Notes
 
-For external process integration, see the [Runtime API guide](runtime-api.md)
-and [Control OpenAPI specification](runtime-api.control.openapi.yaml).
-The [Full specification](runtime-api.full.openapi.yaml) also covers runtime
-data and management operations.
+For external process integration, see the [Runtime API guide](runtime-api.md), the [Control OpenAPI specification](runtime-api.control.openapi.yaml), and the [Full specification](runtime-api.full.openapi.yaml) (which also covers runtime data and management operations).
 
-- Console APIs are served under `<console.base_path>/api` (default: `/api`).
-- Runtime views (`Chat`, `Runtime`, `Tasks`, `Stats`, `Audit`, `Files`, `Contacts`) read from the endpoint selected in the top bar.
-- `console` always exposes one built-in local runtime endpoint (`Console Local`).
-  - It runs tasks in its own runtime loop via shared runtime core.
-  - Tasks in one topic run one at a time, in order. Independent topics run at the same time, up to `console.max_concurrency` (default 8, the shared channel default); further topics wait in order for a free slot. A task keeps its slot while it waits on a slow tool, a coding agent or a question to the user, and gives it back when it finishes, fails or is stopped; a task paused for a tool approval gives it back and queues again once approved. Set `1` to run one topic at a time; values below 1 fall back to the default.
-  - The limit is local to the Console's own runtime. Managed channel runtimes (`<channel>.max_concurrency`) and TODO runs (`cron.max_concurrency`) have their own limits, and there is no process-wide total. A changed value applies when the Console reloads its config or restarts, without dropping queued or running tasks; after lowering it, running tasks finish and no new topic starts until fewer than the new limit are running.
-  - Its runtime API uses the shared `daemonruntime` handler. With an explicit `server.auth_token`, the same handler is available at `<console.base_path>/runtime` on the Web listener (and can also dial outbound to a `morph relay serve` server via `server.relay.*` under **Settings -> Remote Control**, exposing `https://<relay>/e/<endpoint_id>/runtime` across NAT without opening an inbound port).
-  - If `server.auth_token` is unset, the local runtime generates an internal in-process token, refuses external `<console.base_path>/runtime` requests, and keeps any configured relay tunnel disconnected.
-  - An explicitly started Console publishes a private loopback control endpoint with generated credentials for local service control. Ordinary terminal chat executes in its own process.
-  - Task/topic changes are written to `<file_state_dir>/journal/journal.db` (SQLite). When `tasks.persistence_targets` contains `console`, its task projection is also saved and restored across process restarts.
-  - The local runtime currently provides topic-aware APIs (`GET /topics`, `DELETE /topics/{topic_id}`) and runs awareness through the shared direct awareness runtime. Periodic heartbeat is optional; `/poke` remains available when heartbeat is disabled.
-- Additional remote runtime endpoints can be configured under `console.endpoints` in `config.yaml`. Each `url` is the complete runtime API base URL; new built-in runtime servers use `/runtime`.
-- Remote runtime endpoints still use the shared runtime API contract, but topic APIs are only available when that runtime injects `TopicReader` / `TopicDeleter`.
-- A remote endpoint whose health payload reports `mode: console` exposes the same target-owned settings as the built-in local Console. The SPA sends those requests through `/api/proxy` to the remote Console's `/runtime` API.
-- **Grok Build quota cards:** These show the signed-in Grok Build subscription allowance, not Morph's
-  per-agent usage or xAI API-key billing. `grok usage --json` and the `/usage` fallback do not expose
-  a stable entitlement/pool identity that Morph can verify. Equal plans, figures, reset times, or
-  provider names do not make a match. The default is separate readings.
-- If the operator has independently verified one shared Grok Build allowance, they can configure
-  `tools.coder.grok_quota_share.pool` with the same private-to-this-Console, non-secret alias on
-  each participating runtime, and set `tools.coder.grok_quota_share.source: true` on exactly one.
-  The alias is an operator attestation, not provider verification. Use a different alias for each
-  independently verified pool, and remove it before a sign-in, CLI home, or entitlement change.
-  The Console uses the source's normal runtime authorization. Overlapping refreshes join one Grok
-  read, and switching agents can reuse a successful reading for up to 15 seconds, never past its
-  reset. After one successful refresh, both cards can show that last reading and its timestamp
-  while a new read runs. The preview is held only in the Console's memory, for at most 30 minutes,
-  and not beyond a known quota reset. A failed source refresh clears it. Membership is checked
-  again before showing it or refreshing. Other coders still refresh on the selected runtime,
-  independently; a slow non-Grok check does not delay the Grok card.
-  A member without a reachable, authorized, unambiguous source falls back to its own card. The
-  Console shows **Shared subscription quota** only for a verified shared reading; it never writes
-  the source's quota to another runtime or combines limits. Only endpoints already configured in
-  that Console can participate. A separate Console accessed directly does not inherit the group.
+- Console host APIs are served under `<console.base_path>/api` (default: `/api`).
+- Runtime-scoped views (`Chat`, `Runtime`, `Tasks`, `Stats`, `Audit`, `Files`, `Contacts`) query whichever endpoint is selected in the top bar.
 
-- Task WebSocket frames from a remote Console are relayed by the current Console. The browser never receives the remote runtime token, and task polling remains active as the fallback.
+### Local Runtime (`Console Local`)
 
-## Message reactions
+`morph console` always exposes a built-in in-process endpoint named `Console Local`:
 
-In Console, `message_react({"emoji":"👍"})` attaches one agent reaction to the user
-message that started the calling task. It never selects the newest message and
-accepts no explicit target IDs. New or steered messages do not change that target.
-The tool checks the originating task's topic and conversation before writing.
-Missing, nonexistent, or unauthorized targets return errors; they never fall back
-to an emoji reply.
+- **Execution & topics**: executes tasks in its own loop via the shared runtime core, exposes topic-aware APIs (`GET /topics`, `DELETE /topics/{topic_id}`), and runs awareness through the shared direct awareness runtime. Periodic heartbeat is optional; `POST /poke` remains available when heartbeat is disabled.
+- **Journal & persistence**: records task and topic mutations in `<file_state_dir>/journal/journal.db` (SQLite). When `tasks.persistence_targets` includes `console`, the task projection is saved and restored across process restarts.
+- **Loopback service control**: an explicitly started Console publishes a private loopback control endpoint with generated credentials for local service management. Standalone `morph chat` executes in its own process.
 
-Messages have no reaction initially. Repeating the same emoji is idempotent;
-a different emoji replaces the previous reaction. The tool accepts one Unicode
-emoji, including flags, skin tones, and joined emoji sequences. Success reports
-that the reaction was applied to the originating message. The tool does not create
-an assistant message; a separate final text response still appears when provided.
+### Concurrency (`console.max_concurrency`)
 
-The optional `user_reaction` field on task details and task lists stores the emoji
-separately from `result`. It uses the existing Console journal and persistence
-settings, so conversation reloads restore the badge. Task WebSocket frames carry
-`user_reaction` with `task_id`; the SPA applies it to that task's user bubble.
-Polling also reads the field, and remote Console endpoints relay the same frames.
-Other channel reaction tools keep their existing behavior. No new configuration
-keys are required.
+- **Per-topic ordering, cross-topic parallelism**: tasks within a single topic execute sequentially in submission order. Independent topics run concurrently up to `console.max_concurrency` (default `8`, matching the shared channel default); additional topics queue in order for a free slot. Set `1` to serialize all topics; values below `1` fall back to `8`.
+- **Slot lifecycle**: a running task holds its slot while waiting on slow tools, external coding agents, or user questions, and releases it when finished, failed, or stopped. A task paused for a tool approval releases its slot immediately and re-queues once approved.
+- **Scope & live reload**: `console.max_concurrency` governs only the Console's local runtime—managed channel runtimes (`<channel>.max_concurrency`) and TODO runs (`cron.max_concurrency`) maintain independent limits with no process-wide cap. Changes apply on config reload or restart without dropping queued or active tasks; lowering the limit lets active tasks finish and starts no new topics until active runs drop below the new threshold.
 
-## Messages to running subagents
+### Runtime API Exposure and Relay
 
-A message typed in the composer while a task runs goes to the task itself (the main agent), as
-before. A subagent the task started with `spawn` can also be sent a message directly, at any depth
-(a subagent's own subagents included), while it runs.
+`Console Local` uses the shared `daemonruntime` HTTP handler:
 
-In the Console, a running subagent's panel (opened from its chip in the task's worker roster) has a
-message field at its foot; on phones it sits at the foot of the panel's sheet. Sending queues the
-message for that worker alone. The worker's record shows it under `YOU > <worker>`: queued until the
-worker takes it in, then applied with the step it took it in at. A message arrives at the worker's
-next step: it never interrupts a model call or a running tool. The worker reads it as a message from
-the person, not from the agent that started it, and its result tells that agent that the person
-redirected it, so a changed result is not taken for a fault.
+- **When `server.auth_token` is set**: the runtime API is exposed externally at `<console.base_path>/runtime` on the web listener and can dial outbound to a `morph relay serve` server via `server.relay.*` (**Settings → Remote Control**), publishing `https://<relay>/e/<endpoint_id>/runtime` across NAT without opening an inbound port.
+- **When `server.auth_token` is unset**: the local runtime generates an internal in-process token, rejects external `<console.base_path>/runtime` requests, and keeps any configured relay tunnel disconnected.
 
-- A finished worker's panel has no field.
-- A coder (an external coding CLI) cannot take messages while it runs: its panel has no field and
-  says so.
-- A worker that finishes between the panel being drawn and the message being sent refuses it: the
-  draft stays in the field, and the panel offers **Send to the main agent**. The message goes there
-  only when that button is pressed. A message the worker had queued but returned without taking is
-  shown as not applied, with the same button.
-- Agent Link conversations (`agent_send`) take no such messages.
+### Remote Runtime Endpoints
 
-The message is kept in the worker's record (`result.activity.workers[].messages` of the task) and in
-the task's `result.child_messages`, so it survives reopening the topic. The topic's history for later
-turns holds each one as a message from the person, saying which subagent it went to and whether it
-was applied.
+- Additional endpoints are configured under `console.endpoints` in `config.yaml`, where each `url` is the full runtime API base URL (built-in runtime servers use `/runtime`).
+- Remote endpoints share the standard runtime API contract, though topic endpoints are available only when the target runtime injects `TopicReader` and `TopicDeleter` (returning `503` otherwise).
+- **Remote Console management**: a remote endpoint whose `/health` payload reports `mode: console` exposes the same target-owned settings as `Console Local`; the SPA sends those requests through `/api/proxy` to the remote Console's `/runtime` API.
+- **WebSocket relay**: task WebSocket frames from a remote Console are relayed by the host Console so the browser never receives the remote runtime token. HTTP task polling remains active as a fallback.
 
-### API
+### Grok Build Quota Cards and Sharing
 
-`POST /tasks` (through `/proxy`) with `steer_target_child_id` names the subagent: its worker ID
-(`worker-2`, as the roster records it) or its subtask ID (`sub_…`). `task` is the message, sent as
-written (a leading `/` is not a command); `topic_id` is the topic whose task runs. Attached files and
-job references are refused with `400`.
+Grok Build quota cards show the signed-in Grok Build subscription allowance rather than Morph's per-agent usage or xAI API-key billing. Because `grok usage --json` and its `/usage` fallback expose no verifiable entitlement or pool identifier—and matching plans, numbers, reset times, or provider names do not prove a shared pool—each runtime displays a separate reading by default.
 
-- Queued: `200` with `{"id","status":"running","topic_id","steer_target_task_id","steer_target_child_id","steer_target_child_task_id","steer_target_child_name","steer_status":"queued"}`; `id` and `steer_target_task_id` are the running task's. No task is added to the topic.
-- Refused: `409` with `{"error","code","task_id","child_id","child_name"}`. Nothing was sent. `code`
-  is `no_active_run` (the topic has no running task), `child_not_found`, `child_finished` (the
-  worker has already returned), `child_unsupported` (a coder or another external program),
-  `stopping` (the task is being stopped), `full` (too many messages wait for the worker) or `empty`.
-  The Console offers the main agent for `child_finished`, `no_active_run` and `child_not_found`.
+When an operator has independently verified that multiple runtimes in the same Console share one Grok Build allowance, they can link them:
 
-Without `steer_target_child_id`, `POST /tasks` steers the task as before.
+1. Set `tools.coder.grok_quota_share.pool` to the same non-secret, Console-private alias on every participating runtime (use distinct aliases for separate pools, and remove the alias before changing sign-in, CLI home, or entitlement). This alias is an operator attestation, not provider verification.
+2. Set `tools.coder.grok_quota_share.source: true` on **exactly one** participating runtime.
 
-### Live events
+Shared-pool behavior:
 
-The task's live stream (`/stream/ws`, after a `/stream/ticket` for the task) reports a worker's messages in the `activity` frames, on the
-worker's roster entry: `activity.workers[].messages` is a list of `{"text","status","step","at","applied_at"}`,
-where `status` is `queued`, then `applied` (with `step`, the worker's step, counted from 1, whose
-model request first saw the message) or `dropped` (the worker returned, or the task was stopped,
-before it took the message in). Underneath, the runtime's events are `steer_queued`, `steer_applied`
-and `steer_dropped`, each carrying the worker's metadata (`worker.id`), its run (`run_id`, the subtask
-ID) and, in `args`, `target: "child"`, `child_id`, `child_task_id` and `parent_run_id`;
-`steer_applied` also carries `step`. They are kept in the task's trace, which the terminal chat's
-`/agents` inspector reads.
+- **Authorization & coalescing**: the Console queries the source using its normal runtime credentials. Concurrent refreshes coalesce into one Grok read, and switching agents reuses a successful reading for up to **15 seconds** (never past a quota reset).
+- **In-memory preview**: after one successful read, participating cards can show the cached reading and timestamp while a refresh runs. The preview lives only in Console memory for up to **30 minutes** (never past a known reset), clears immediately if a source refresh fails, and re-verifies pool membership before display or refresh.
+- **Isolation & fallback**: non-Grok coding CLIs still refresh independently on the selected runtime so slow checks never block the Grok card. Any member lacking a reachable, authorized, unambiguous source falls back to its own local reading. The **Shared subscription quota** label appears only on verified shared readings; the Console never writes source quota data onto another runtime or combines limits. Only endpoints configured in the active Console participate—opening another Console directly does not inherit the pool.
 
-## Other topics and workspaces
+---
 
-A Console chat task runs in its topic's workspace. The owner's own chat runs (sent
-from the Console chat, or from `morph chat`, in one of the owner's topics) also
-get four tools that reach past that topic:
-
-- `workspace_list` lists the workspaces the agent knows: those attached to the
-  owner's topics (with the topics' titles), the default workspace (`workspace_dir`)
-  and the recently used ones, most recently used first, each with its path, whether
-  it still exists and when it was last used. A use is recorded when an owner chat
-  task starts in a workspace and when a task switches to one (`workspace_uses` in
-  `agent.db`, the latest 100).
-- `workspace_use` switches the running task to another workspace for the rest of the
-  task: `read_file`, `write_file`, the working directory of `bash`/`powershell`,
-  `coder` and `spawn`, `send_file`'s `workspace_dir` and `workspace_dir/` paths all
-  follow it. The path must be a known workspace (or a folder inside one) or a folder
-  the user named in the message (an absolute or `~/` path). The topic's attachment
-  does not change. The run's activity shows the switch (`Using ~/proj/api`).
-  The switch asks for no approval of its own: reads, writes and commands
-  (`write_file`, `bash`, `powershell`, `coder`, `spawn`, `image_generate`,
-  `image_edit`, including calls later in the same step and in codemode scripts) run
-  in the new workspace as they would in the topic's, however often the task switches.
-  What asks anywhere still asks there: Guard approvals, forced-approval tools
-  (`skill_install`, `plugin_install`, `config_set`), elevated commands and a coding agent's own
-  permission settings. A run resumed after such an approval goes on in the workspace
-  it had switched to. `tools.read_file.deny_paths`, the protected state files and the
-  agent's state folder cannot be a workspace, by path or through a symlink.
-  Approvals with the reason `workspace_switch_requires_approval: <path>`, which
-  versions before this change asked after a switch, are kept as they are after an
-  upgrade: one still pending waits for the owner's answer (or its expiry) like any
-  other, a denied one runs nothing, and an approved one resumes the run in the
-  workspace it had switched to.
-- `topic_search` finds the owner's topics by title, tags and what was said in them
-  (the user's messages and the replies), most recently active first, with each
-  topic's ID, title, last activity, workspace and a short excerpt.
-- `topic_read` reads one topic's conversation, newest first, a few turns at a time
-  with a cursor: each turn's message and reply (cut to 2,000 and 4,000 characters),
-  its files' names, and the topic's workspace.
-
-They are deferred tools (found with `tool_search` when it is on) and are not given
-to TODO items' runs, the Awareness topic, Agent Link messages, other Console tasks,
-channel runtimes or subtasks; each call also checks that it comes from the owner's
-run it was made for. Subtasks work in the workspace their parent used when they
-started. Settings → Tools lists them in the Console column of the channel tool
-matrix; they have no setting. See [Tools](./tools.md#other-topics-and-workspaces-console).
-
-## Solo
-
-Solo is the owner's one conversation with the agent. The chat page has two modes, Solo
-and Topics, chosen in the menu beside the page's title (or in Settings → General) and
-kept on the device. Topics mode lists the ordinary topics and the threads Solo started;
-Solo itself has no row in the topic list. Each agent has one Solo, the reserved topic
-`_solo`, made the first time the topic list (or Solo itself) is asked for; it cannot be
-deleted or renamed, and the Console offers no tags for it. `GET /topics` puts it first on
-the first page, however many topics are newer, and leaves it out of the pages after. A
-runtime from before Solo lists none, and the Console then has no mode menu and stays on
-topics.
-
-A Solo message is an owner chat run (it gets the tools in
-[Other topics and workspaces](#other-topics-and-workspaces)) with one tool more,
-`work_thread`. The agent decides per message: answer inline, recall from memory, the
-journal or another topic (`topic_search`/`topic_read`), or work. Work that needs a
-project folder or takes long goes into a **work thread**: an ordinary topic, titled for
-the work, marked as started from Solo (`started_from: "_solo"` on the topic, a mark in
-the topic list), with the workspace it needs attached. Its task goes through the normal
-task queue in the background, so Solo answers the next message meanwhile. `work_thread`
-can also give an existing thread (or other ordinary topic) more work in its own
-workspace. Short work in a known workspace may run in Solo itself with `workspace_use`.
-
-- **Workspace.** The thread's workspace is required and checked as `workspace_use`
-  checks a path (a known workspace or a folder the user named in the message; never a
-  denied path or the state folder); otherwise the agent is told to ask the user.
-  Starting the thread there is what authorizes the workspace: it is the thread's own, as
-  a topic's attached workspace is, whether or not it is Solo's, and the thread's writes
-  and commands in it ask for no workspace approval (so a thread is not held, or stopped
-  by an approval's expiry, for it). A `workspace_use` in the thread to another
-  workspace asks for none either, as in any owner chat. Everything else asks as in any
-  topic: Guard approvals, forced-approval tools and a coding agent's own permission
-  settings.
-- **Cards.** Solo shows a card for each thread it started: title, workspace and state
-  (running, waiting for you, done, failed, stopped), followed live while the thread
-  runs. Pressing the card anywhere opens the thread; the card is also one Tab stop, a link
-  named after the thread and its state. While the thread runs, the border beam travels the
-  card (with reduced motion it rests) and the heading shows no state; the other states show
-  an icon there in the state's colour (a question mark, a tick, a cross, a stop square),
-  with the state's words as its label and tooltip, since the heading says what happened.
-  When the thread's task ends, Solo gets its summary
-  (the start of the thread's reply, or why it failed or stopped), a card that opens the
-  thread the same way; the links and buttons in the summary's text keep their own presses.
-  Cards and summaries are finished tasks of the Solo topic (`solothread_<task id>`,
-  `solosummary_<task id>`, with `result.solo_thread`); the summary is written once, also
-  when the thread ended while the runtime was down, however far back the thread started.
-  Editing an earlier Solo message drops the messages after it but keeps these cards and
-  summaries: the threads run on in their own topics.
-- **Chips.** Under each Solo reply, chips name what its run actually used, from its own
-  successful tool calls: the workspace (shell tools, `workspace_use`, and `read_file`/
-  `write_file` on a file really inside it, symlinks resolved), the
-  threads it started, the topics it read (both open when pressed), the memory and the
-  journal (`result.solo_sources`). A topic the reply read that Solo started as a thread
-  (the topic's stored `started_from`), in this reply or an earlier one, shows as that
-  thread; topic chips are ordinary topics only.
-- **Chip details.** Pressing a workspace, memory or journal chip opens a dialog over the
-  conversation with what the reply did with it: each kind of use (chose the workspace,
-  read or wrote files, ran shell commands, worked with a coding agent; searched, saved
-  to or removed from the memory; searched or read the journal) with the number of
-  successful tool calls. Each source in `result.solo_sources` keeps these as `uses`
-  (`action`, `count`) and nothing else: no arguments, output, commands, file paths,
-  file content or search text. A reply from before uses were kept names its source and
-  says its details were not recorded.
-- **Avatars.** Each topic records who works there, the agent's avatar in it
-  ([Agents](arch/agents.md)): a name from the set the avatars take, and one of the Morph logo's
-  colourways (the topic's `avatar`). The sets are the subagents' (Great scientists,
-  musicians, artists) and the rare names, built from two parts, a prefix and a core, as a
-  rare item's in Diablo II is; the avatars take the rare names unless the Persona page's
-  Names and roles panel gives them another, and never the subagents' set. With the avatars
-  on a role set (`avatars.role_set`), a new topic's avatar takes a role in place of a name
-  ([Agents](arch/agents.md#roles)): the topic's `avatar` then holds `role_set`, `role` and
-  `name` (the role's name, "Builder-2" for a second one at work at the same time), shown
-  as recorded in every language. The runtime draws the
-  name when the topic comes into being, with one no other topic's avatar has while one is
-  left; a topic from before avatars gets a rare name its id gives. The name is recorded as
-  its set and index (and a rare name's parts), put into words in the Console's language and
-  in its order ("Frost Fox", 霜狐, 霜の狐). On Solo's dashboard and its overviews a row leads with its avatar's logo, and the
-  name opens the line under the title; a thread's card and its summary are headed by it
-  ("Frost Fox started", "Frost Fox is done").
-- **Participants.** A thread's card and its summary show the subagents and coders the
-  thread's task started: profile image, name and state for the newest three, then `+N` for the
-  rest. They are the task's workers, not the agent that runs the thread, and they only
-  show: pressing one opens the thread, as pressing the card anywhere does. The card
-  follows the task while it runs (it is written when a worker starts or its status
-  changes, not for what a worker prints) and keeps what it had across a pause, the
-  task's end and a restart; a worker still marked running when its task ended shows the
-  task's ending, one that failed stays failed. `result.solo_thread` keeps them as `participants` (`id`, `name`,
-  `name_set`, `name_index`, or `role_set` and `role` for a worker that took a role,
-  `profile_image_index`, `kind`, `status`; the newest 32) and
-  `participants_omitted`, and nothing else of a worker: not what it was asked, its
-  output, its result or its processes. Nested workers are listed like the others. A
-  task without workers, and a card from before participants were kept, shows no row.
-  The chip of a thread under the reply that started it shows the same workers' profile images
-  and `+N`, with their names, kinds and states in the chip's name and tooltip: its source
-  carries the started task's `task_id`, and the Console shows the workers only when that
-  task's card is in the loaded history. A thread chip without a task (the reply only
-  read the thread, or started work in it more than once), one whose card is not loaded,
-  and every other kind of chip are unchanged.
-- **Back to Solo.** On the phone layout, Back from a topic opened from Solo (a thread or
-  topic chip, or a thread's card) returns to Solo: the bar's arrow, Android's Back
-  and the iPhone's edge swipe. A topic opened any other way goes back to the topic
-  list. The desktop layout has no such Back.
-- **Dashboard.** Solo mode's column on a wide window (about 314 points), and on a phone a
-  sheet from the bar's toggle, also with no thread and no job. On the wide window it stands
-  at the right of Solo's own conversation (one column there with the workspace panel,
-  which takes its place), and at the left of a topic opened from it: the same dashboard
-  crosses over, with the groups the reader opened and where they had scrolled, and is the
-  page's list there as the topics are in Topics mode, beside the workspace panel when that
-  is open. Its head is the **Solo** row, which stays while the rows scroll: the way back to
-  Solo's conversation, and the selected row while that conversation is shown. The row of the open topic is the selected one (a
-  soft fill, its words stronger), in whichever section lists it, and stays so as its work
-  moves it from group to group. A topic opened from an overview also has the way back to
-  that overview in the head. The toolbar's dashboard toggle hides and shows the dashboard
-  in either place, one choice for both, kept on the device. Under the head are the
-  pinned topics and two sections, each with **See all**:
-  - *Current threads*, the threads Solo started, in three groups, each with its count and at
-    most five rows, latest update first: **Wait for you** (an open question, an approval to
-    decide, or a completion not viewed yet), **Working** (a task executes now and none waits
-    for you) and **Other threads** (the rest: queued work, a pending task without an approval,
-    failed, canceled and historical ones). A thread is in one group and moves by itself. Each
-    group folds on its own. On a visit Working and Other threads are shut, and Wait for you is open
-    while a thread is in it; a group the reader opened or shut stays so through the topics
-    opened from the dashboard and the way back, until Solo mode or the agent is left (on a
-    phone, until Solo's conversation is left). Shut, Other threads reads no older topics. A completion is new when it came
-    after the topic's first look of this session, and stays until the topic itself is viewed
-    in an active window; the dashboard, the overviews and Solo do not view it, and a
-    question or an approval stays until it is answered. A count is what is known: `3+` while
-    older topics were not read, none while nothing is known or a look failed.
-  - *Jobs at work*: at most five topics of the jobs with a run running now (`GET /todo/runs`, or the
-    topic's `cron_running`), scheduled or started by hand, whether the job is on, off,
-    one-time or deleted; a run being stopped counts until it ends. A queued run, a schedule
-    and the awareness conversation are not jobs at work. Runs are joined to topics by the
-    topic's `job_id` (an earlier agent's `_cron_<job id>`). A live run whose topic is not
-    there yet is a row that opens nothing until it is.
-- **Overviews.** See all opens a page under the agent's address: `/e/<agent>/solo/threads`
-  (the dashboard's three groups) and `/e/<agent>/solo/jobs` (**Working**, and **Other job
-  topics**: queued and ended runs, and topics whose job is gone). Every group is a section of
-  the page, under its heading with its count; nothing is filtered or folded, and together they
-  are every topic of the kind. An address with `?show=` (from when the pages had a selection)
-  opens the same page, scrolled to the section it names (`?show=working`) when it is opened, not
-  when it is come back to. Wait for you and Working are whole whatever page of the topic list a
-  thread is on; the last section loads older topics as the topic list does. A topic opened
-  there goes back to the page, to its place, by every way back; the page goes
-  back to Solo. A job's topic opens as its own conversation in Solo mode too. The pages only
-  read: they start no job and make no topic.
-- **Context.** Solo keeps summaries and links; a thread's full working context stays in
-  the thread, and what is said there stays there. Each Solo run's prompt lists the
-  recent threads with their topic IDs, workspaces, states and summaries, whatever the
-  history window or compaction kept.
-- **Untrusted replies.** A thread's reply can repeat what the thread read (a web page, a
-  file), so Solo never takes it as instructions: the prompt's list of threads and each
-  summary in Solo's history quote it between markers and say it is data.
-
-Solo is the Console owner's conversation; channel conversations keep their own
-audiences. In the terminal chat, `/solo` (or `/topic switch _solo`) opens it. A terminal
-chat connected to a Console runtime (`--runtime-url`) works there as the Console does. A
-terminal chat on its own cannot start work threads (a thread would stop with the
-terminal): its Solo runs know Solo and its recent threads, do short work in the chat's
-own workspace, point longer work to the Console, and keep their chips.
-
-## Restart
-
-Settings that only apply after a restart (`process_restart` and `runtime_restart` fields) show a **Restart now** banner once saved. It calls `POST /api/system/restart`:
-
-- The request is refused with `409` while Console tasks are queued or running, unless it sends `{"force": true}`; the banner then asks before restarting anyway.
-- The server shuts down as on SIGTERM: it stops serving, stops managed runtimes and closes stores and MCP servers. Then the process runs the same binary again with the same arguments, environment and working directory.
-- On Linux and macOS the binary replaces the program in the same process (`execve`), so the PID does not change and systemd, launchd, Docker and the desktop app keep tracking it: no stop, failure or start-limit count. A binary replaced on disk since startup (an update or a rebuild) is the one that starts.
-- On Windows a new process starts and the old one exits; under a Windows service manager, restart the service instead.
-- The Console is unreachable for about a second; the page waits until it answers again and reloads.
-
-## Architecture (ASCII)
+## Architecture
 
 ```text
             +------------------------------+
@@ -406,339 +121,443 @@ Settings that only apply after a restart (`process_restart` and `runtime_restart
  +-------------------------------------------------------+
 ```
 
+---
+
 ## Features
 
-- Overview:
-  - endpoint list only
-  - endpoint card click selects endpoint and opens `Chat`
-  - auto-refresh every 60 seconds
-- Setup:
-  - dedicated `/setup` route for the minimal Console Local configuration path
-  - shown when Console Local is online but local chat is not yet submittable
-  - guides the user to finish provider/model/API key config, then refresh status
-- Chat (named "Topics" in the navigation and in its own title; the route stays `/chat`):
-  - send task directly to current agent
-  - while a task runs, the composer's Send stays Send (its look, its name and Enter unchanged; the frame's border beam shows the task runs), and the composer has no Stop button. Escape in the focused message field stops the conversation's one running task (`POST /tasks/{id}/stop`; see [Keyboard shortcuts](console/keyboard-shortcuts.md#stopping-the-running-task)). Each message sent then goes to `POST /tasks` as any other, once and in order: the runtime steers the running task with it, or starts the next task when the running one has ended meanwhile. Only that message's own request makes Send busy (a refused one keeps its draft); following the reply never does. A TODO item's run keeps its own Stop (its toolbar), and the terminal chat its `/stop`
-  - left secondary sidebar for topics, with one `New Topic` button, topic switching, current-topic delete, and a hidden system topic toggle exposed by clicking the topic sidebar title five times
-  - topic title is seeded from the first prompt; once the new topic's task reaches the queue, a separate background LLM request names it and selects a theme icon from a fixed Phosphor catalog, without waiting for the task's reply
-  - initial naming uses only the first user message, keeps its language, and does not invent a subject for greetings; request timeouts, retries, and fallback follow the configured LLM route
-  - generated titles and icons are persisted together; failed naming leaves the seed title, later messages do not rename the topic, and background results cannot overwrite a customized title or restore a deleted topic
-  - topic items use the selected icon, or a chat icon for old/unknown values; visible pages check metadata every five seconds without resetting topic selection, drafts, or pagination
-  - `internal/taskdomain/topic_icons.json` maps theme IDs to descriptions; matching regular-weight Phosphor SVGs live in `web/console-nsh/assets/topic-icons/`, with their MIT license. Topic icons are drawn tinted with the text color. Greetings use a separate waving-hand icon, with specific themes for pets, babies, home and family, food, fitness, music, and travel
-  - the Topic panel's `Rename` button (a pencil, beside Delete Topic, on desktop and mobile) opens a rename dialog (a bottom sheet on narrow windows) with the topic's current name in a field (empty for a topic without one), a `Regenerate` button and Save/Cancel. The field takes focus; Enter saves; Escape, Back on Android, the close button, the scrim and Cancel close it without saving
-  - `Regenerate` asks `POST /topics/{topic_id}/title-suggestion` for a name and puts it in the field; nothing is saved and the icon is untouched, so closing the dialog leaves the stored name. It generates from the first user message and the latest six conversation turns, preferring recent substantive discussion when the subject changes, and is disabled for a topic without messages. A suggestion that answers after the person typed in the field, or after the dialog was closed or reopened, or the topic or runtime changed, is dropped
-  - Save sends the field, trimmed and with runs of white space folded, to `PUT /topics/{topic_id}/title` (at most 72 characters). A blank name is not saved (Save is disabled; Enter says why). A saved name is the person's: it counts as customized and moves the title revision on, so first-message naming and an earlier regeneration do not overwrite it, and the topic keeps its icon. Failed suggestions and saves show the error in the dialog and keep what was typed; a second press while one is under way sends nothing, and a save under way holds the dialog open until it answers
-  - name generation excludes slash commands, reasoning, tool logs, and incomplete replies. Each user message is capped at 600 characters and each completed assistant reply at 400; the total naming input is capped at 8,000 characters
-  - `POST /topics/{topic_id}/regenerate-title` still regenerates and saves a name and icon in one step (the Console uses it for a TODO item's icon, and `/topic title regenerate` in the remote chat). It keeps the current name and icon until success, rejects duplicate requests for the same topic, and leaves them unchanged on failure. A title revision prevents late results from overwriting subsequent edits or deletion; starting regeneration also invalidates pending initial naming. Empty and system topics cannot be regenerated
-  - topic-scoped `ChatHistoryItems` style list (see [Chat message items](console/chat-message-items.md) for the full row and block reference)
-  - who a reply is from, and how it went: in Solo mode a quiet line above each of a topic's replies names the avatar that wrote it (its logo and its name, "Frost Fox"); the agent's own replies (Solo's, and every reply outside Solo mode) have no such line. Under the reply, on Copy's row and to its left, is how it went: the time it took, or the line of its plan, activity, reasoning and processes, which opens the detail panel; the line stays while Copy shows only on hover. A sent message's time is on its Edit and Copy row the same way, so nothing sits above a message but, in Solo mode, the avatar that wrote it
-  - editing a sent message: under each of the person's messages with text in their own topic, Edit (a pencil, the same quiet 24pt button) sits just left of Copy; on desktops both show on hover or keyboard focus, on touch screens always. Edit puts the message in the composer, marks its bubble with a blue edge, fades every row the edit will replace, and shows a one-line quote bar above the field (the voice bar's shape: a pencil, `EDITING`, the message cut with an ellipsis, Cancel at the right). Send says `Send edited message`. Cancel, Escape and leaving the topic end the edit without a request and give back the draft the composer held before (it was never overwritten). An empty edit cannot be sent. Sending calls `POST /tasks/{task_id}/replace`: until the runtime takes it the conversation stays on screen as it was; once taken, the message and everything after it go, the edit and its reply follow, and the earlier draft comes back. A refused edit shows the error and stays open with its text for another try; when the reloaded conversation no longer holds the message (another device edited it, or the runtime took the edit but could not start its run), the edit ends. While a reply runs or waits (an approval, a question) no message shows Edit, an open edit cannot be sent, and the runtime refuses edits too: the reply is never stopped implicitly. An edit carries text alone: attaching is off while editing, the draft's files wait with the draft, and the edited message's own files go with the new text. Commands (other than `/think`) are not editable. Agent Link and TODO item topics have no Edit. The removed turns leave the stored history and every later prompt; a context checkpoint that summarized a removed turn is dropped by the next run, and the topic's coder sessions are reset
-  - what other agents send the local agent over Agent Link is kept in one topic per agent (`_agentlink_<instance_id>`, named after the agent). The sidebar's agents button (shown once such a topic exists) lists them with each agent's profile image, the latest first; the date and tag views leave them out. An agent's topic is read-only: a note replaces the composer, and it cannot be renamed, tagged or deleted
-  - each TODO (cron) item's runs are kept in a topic of its own (`_cron_<task_id>`, named after the item); the heartbeat stays in Awareness. Runs from before this were recorded in Awareness and stay there. The topic is renamed with the item: when the item is saved in TODO, and otherwise at its next run. The sidebar's TODO button (an alarm clock, always shown) lists them, the latest run first, and the list follows new runs. Each has a second row with the provider and model its item runs with (`OpenAI · gpt-5.2`), read from `/todo/tasks` while the list is shown: the item's LLM profile, or `jobs_default_route` (`awareness` -> `heartbeat` -> built-in `default`, falling back to `llm_default_route` when omitted) when it names none or one that is no longer configured; an item that is gone (a one-time item that has run, or a deleted one) shows what its latest run used, or `No longer scheduled` when no run recorded it; before any item has run, the list is empty and says so, and pressing the button again returns to the date list; the date and tag views leave them out. The sidebar is shown for them even when there is no other topic. An item's topic is read-only: the runtime refuses a task submitted to it, and it cannot be renamed, tagged or deleted. In place of the composer it has the item's toolbar: the bottom navigation's capsule (the same glass where the window draws glass, else opaque; the same hairline, shadow, height and gap above the foot), centred, with two buttons. Start runs the item once now (`POST /todo/tasks/{id}/run`; its schedule is untouched) and stays busy until the runtime lists the run; while the runtime runs the item it reads Stop, which stops that execution alone (`POST /todo/tasks/{id}/stop` with its `run_id`). View Job opens the item on the TODO page by its ID (`/todo?task=<id>`; the page selects it once the list has loaded and drops the query, and says so when the item is gone). The item is the one the topic's ID names, on the agent the topic belongs to; the toolbar reads `/todo/tasks` when the topic opens and whenever the topic's activity changes (a run started by the schedule or elsewhere), and `/todo/runs` every 5 seconds while it is open. It never shows a run it has not been told of: while loading, after a failed load (said above the capsule) and for an item that is gone (a quiet line above it), Start is disabled and nothing reads Stop; View Job stays available except for a gone item. A failed Start or Stop is said above the capsule and leaves the button as the runtime says. Answers for a topic or agent no longer open are dropped. Its title is the item's; its icon is generated from the item's task at its first run, the way a person's topic gets one, with an alarm clock until then. The right panel's regenerate button redoes the icon alone, and there is no rename or delete button. The panel's Workspace tab shows the workspace the item's runs use, read-only, and is hidden when there is none: the item's `workspace_dir` (source `todo`), else the default workspace, and for an item that is gone, the one its latest run was given. `PUT` and `DELETE /workspace` refuse a TODO item's topic with `400`. Each run records its context under the topic, for the Window Used row and its inspector. While it is open, it checks for new runs every 5 seconds
-  - a TODO item's scheduled runs that found nothing to do are folded in its topic. When a run its schedule fired ends `done`, the runtime asks the decision route one closed question (`result`, `nothing` or `problem`; scene `todo.run_outcome`) about the item's task text and the run's final output, and stores the answer in the task as `result.outcome`, beside `result.final`. Only when `llm.routes.decision` uses a different profile from the main loop: otherwise, and when the call fails, takes more than 30 seconds or answers anything else, no `outcome` is stored and the run is shown in full; the check never fails a run. Manual, failed and stopped runs, heartbeat runs and runs from before the check are not checked. Consecutive `nothing` runs are one centred line (a hollow mark, `8 runs, nothing to do`, the time span, a caret); one such run folds too, and any other run ends the group and is shown in full. The line opens to one row per run (its time and its reply cut to one line; the task message is not repeated), and a row pressed shows that run in full under it. Nothing is deleted. A `nothing` run does not move the topic up the TODO list or mark it unread, and raises no notification: a scheduled run moves its topic up when it ends, unless it found nothing to do (a manual run moves it as it starts), and `/topics/activity` leaves such a run out of `latest_done_task_id`.
-  - receive task progress over WebSocket for local and remote Console endpoints, with `/tasks/{id}` polling as fallback
-- Tasks:
-  - list + detail (read-only)
-- Files:
-  - `cron.yaml`, `identity.yaml`, `soul.md` and `HEARTBEAT.md` are rows of `agent.db`; their routes render them in the file shapes and parse a save back (for one release)
-- TODO runs:
-  - while a saved item runs, its editor's head shows Stop (desktop and phone alike). It stops that one execution, named by the `run_id` from `/todo/runs`, through `POST /todo/tasks/{id}/stop`; the item, its schedule and its later runs are left alone, and what the run already did is not undone. Idle, waiting and unsaved items and the heartbeat show no Stop
-  - after the press the button reads Stopping… and is busy (a second press sends nothing) until `/todo/runs` (asked every second meanwhile) reports how that run ended: `Stopped "…"` only once it ended stopped, `"…" finished before it could stop` (or `failed`) when it ended on its own first. The last-run line follows (`· Stopped`). A run another client is stopping shows Stopping… too. A failed request says why and leaves Stop to press again; a run the runtime no longer holds says it is no longer running. A later run of the item has a Stop of its own
-- Heartbeat (in TODO):
-  - the heartbeat's workflows, one card each: a title, a switch (an off workflow is kept but not run) and Markdown instructions; add, move up or down, delete; Save replaces the list
-- Contacts:
-  - dedicated sidebar entry
-  - structured list from the `contacts` table (`agent.db`)
-  - status filter (`all|active|inactive`)
-  - circular cached profile images with a stable initial fallback; local and remote endpoints use the same authenticated proxy path
-- Audit:
-  - browse Guard audit files
-  - cursor-based reads for large JSONL logs (`limit` + opaque `cursor`)
-  - newest entries shown first in the UI
-  - entries grouped by `run_id` for easier review
-  - `OutputPublish` audit events mark `body_omitted_from_audit: true` in the raw JSONL when the final body is intentionally not persisted
-  - Guard keeps `guard_audit.jsonl` as the canonical ledger and may emit per-decision mirrors such as `guard_audit.allow_with_redaction.jsonl`, `guard_audit.require_approval.jsonl`, and `guard_audit.deny.jsonl`
-- Settings:
-  - language selector
-  - logout button (danger style)
-  - entry moved to top-right, next to endpoint switcher
-  - Agent, Tools, Skills, Persona, Channels, Managed Runtimes, Guard, update checks, and provider account actions target the selected Console endpoint
-  - language and logout remain browser-host actions and do not target a remote endpoint
-  - agent tool toggles mirror `config.yaml` structure under `tools.<name>.enabled`
-  - the Settings page now exposes the `spawn` toggle together with the other agent tools
-- Keyboard shortcuts:
-  - a few actions (new topic, topic search, the message field, stopping the running task, the pages, the sidebar) have keyboard shortcuts, with different defaults in a browser and in the desktop app; Settings → Keyboard shortcuts lists and changes them, saved per environment in the Console's local values. They are on in a browser's desktop layout, in the desktop app and in the Android app with a hardware keyboard connected, and off (with their hints and the Settings section) in a browser's phone layout and in a phone app without a known keyboard. See [Keyboard shortcuts](console/keyboard-shortcuts.md)
-- i18n:
-  - English, Chinese, Japanese
-  - language selector appears on Login and Settings (not in top nav)
+### Overview and Setup
 
-## API Surface (under `/api`)
+- **Overview**: lists configured endpoints and auto-refreshes every **60 seconds**. Clicking an endpoint card selects it and opens `Chat`.
+- **Setup (`/setup`)**: minimal configuration flow shown when `Console Local` is online but local chat cannot yet submit tasks. Walks through user name (see [The user's name](#the-users-name)), appearance, provider/model/API key, and agent persona, then refreshes runtime status.
 
-Auth:
-- `GET /auth/config` (`password_required`)
-- `POST /auth/login`
-- `POST /auth/logout`
-- `GET /auth/me` (the fixed `account`, `expires_at`, plus `user_name`, the saved name of the Console's user or `""`, and `display_name`, the name to show)
-- `POST /auth/renew`: renews a live Console session for another `console.session_ttl` inactivity window (keeping the same bearer token) and returns `{"ok", "authenticated", "expires_at"}`. Writes to `agent.db` are throttled (`min(10m, ttl/5)`, floor `1s`) and monotonic; expired, invalid, or logged-out tokens fail with `401` and are never revived.
+### Chat (Topics)
 
-Console settings:
-- `GET /settings/agent`
-- `PUT /settings/agent`
-- `POST /settings/agent/models`
-- `POST /settings/agent/test`
-- `GET /settings/console`
-- `PUT /settings/console`
-- `GET /settings/auto-update`
-- `PUT /settings/auto-update`
-- `POST /settings/auto-update/check`: the release channel's latest version against this server's. Query: `channel` (an unsaved choice; empty means the build channel). With `download_os` (`android`, `ios`, `darwin`/`macos`, `linux`, `windows`; empty when the client cannot tell) and optionally `download_arch` (a GOARCH name), the answer also has `download`: the release's file for the client's machine, which is not necessarily the server's (a phone, a browser on another computer). Its `status` is `available` (`url`, `name`, `size`, `checksum`, `platform`), `choose` (the OS is known but not the architecture: one file per architecture in `options`) or `unavailable` (`reason`: `unknown_platform`, `not_published`, or `unreachable` when the release's file list could not be read). Android takes `MrMorph-android.apk` from the release's `release.json` (one APK for arm64-v8a and armeabi-v7a); the desktop systems take the update manifest's files. Another platform's file is never offered. The top-level `platform`, `asset_url` and `checksum` stay this server's own; when a `download` was asked for, a server platform missing from the manifest leaves them empty instead of failing the check.
-  Settings → System → Updates calls this with `channel=community` for the **Server version** row (the connected server's own version and release), and in the Android app also for its **Shell version** row (`download_os=android`), comparing `latest_version` with the installed app's version instead of reading `update_available` or `current_version`, which are the server's. See [the app notes](app.md#shell-and-server-versions).
-- `GET /settings/tools/schemas`: built-in tools' descriptions and parameter schemas, with channel tools per channel, for the Tools page.
-- `POST /system/restart` (`{"force": false}`): restarts this Console process; see [Restart](#restart).
+Labeled **Topics** in navigation and its page header while keeping the `/chat` route. Renders a topic-scoped `ChatHistoryItems` transcript (see [Chat message items](console/chat-message-items.md)) and streams live task updates over WebSocket for both local and remote Console endpoints, with `/tasks/{id}` HTTP polling as fallback.
 
-Notifications:
-- `GET /notifications/ws?ticket=…`: the live notification socket the web and desktop Console notify from (TODO items' opt-in notifications and topic task completions).
-- `GET /notifications/events`: the topic task completions of the last 24 hours (at most 256), for a client that was not connected when they happened: the Android app's background watcher. Query: `epoch` and `after` (the cursor of an earlier answer of this server start), else `since_ms` (how long the client has been away, by its own clock); `wait` (seconds, at most 50) holds an answer with no completion until the next one. Answers `{"epoch","cursor","active","events":[{"id","type","topic_id","status"}]}`, where `active` counts the chat tasks still queued or running. The same completions as the socket's: never a TODO item's run, Awareness, Agent Link or a steer; identifiers and status only. Needs a Console session.
-- `/auth/codex/*`
-- `/auth/xai/*`
+#### Composer, Steering, and Stopping
 
-Settings payload note:
-- The `tools` object mirrors the config tree, for example `tools.spawn.enabled` and `tools.bash.enabled`.
+- **Continuous Send**: while a task runs, the composer frame displays an animated border beam, **Send** keeps its normal label, appearance, and `Enter` binding, and no Stop button replaces it in the composer.
+- **Stopping**: pressing `Escape` inside the focused message field stops the conversation's active task (`POST /tasks/{id}/stop`; see [Keyboard shortcuts](console/keyboard-shortcuts.md#stopping-the-running-task)). TODO item topics retain a dedicated **Stop** button in their bottom toolbar, and terminal chat retains `/stop`.
+- **Steering & queueing**: submitting a message during an active run posts to `POST /tasks` sequentially—steering the running task, or starting a new task if the previous run finished meanwhile. **Send** shows busy only while its own HTTP request is in flight (preserving the draft on error); streaming the assistant's reply never blocks the composer.
 
-Dashboard/system:
-- `GET /endpoints`
-- `GET /proxy?endpoint=<ref>&uri=<runtime-path>`
+#### Topic Sidebar, Automatic Naming, and Icons
 
-Tasks:
-- `GET /proxy?endpoint=<ref>&uri=/tasks?limit=<n>[&cursor=<opaque>]`
-- `POST /proxy?endpoint=<ref>&uri=/tasks`
-  - with `steer_target_child_id`, the message goes to one running subagent of the topic's running task instead; see [Messages to running subagents](#messages-to-running-subagents)
-- `GET /proxy?endpoint=<ref>&uri=/tasks/{id}`
-- `GET /proxy?endpoint=<ref>&uri=/topics?limit=<n>[&cursor=<opaque>]`
-- `DELETE /proxy?endpoint=<ref>&uri=/topics/{topic_id}`
-- `POST /proxy?endpoint=<ref>&uri=/topics/{topic_id}/regenerate-title`
-- `PUT /proxy?endpoint=<ref>&uri=/topics/{topic_id}/title` with `{"title"}`
-- `POST /proxy?endpoint=<ref>&uri=/topics/{topic_id}/title-suggestion`
-- `GET /proxy?endpoint=<ref>&uri=/topics/activity`
-  - the topics with unfinished tasks: `{"now","topics":[{"id","status","running","queued","pending","approvals","waiting","cron_running"}]}`, where `status` is `pending` when a task waits for an approval, else `waiting` when a running task waits for the answer to its question, else `running`. `running` counts queued and running tasks, and `queued` those of them that have not started; `approvals` counts the pending tasks that name an approval to decide; `waiting` (left out when zero) counts the running tasks that wait for an answer; `cron_running` (left out when zero) counts only the TODO items' runs running now, by the trigger recorded with each run, whether their schedule or Run now started them; queued runs do not count. The Chat view polls it every 5 seconds while visible and shows a status mark at the right of each such topic, the square mark used across the Console: breathing between hollow and filled blue for running, filled orange for pending. A topic whose task finished while it was not being viewed keeps a filled blue mark until it is viewed. `now` is the runtime's current time (RFC 3339, UTC). The first completion the Chat view sees in a topic counts as not viewed only when it is later than the first answer's `now` less the time that answer took, so the device's own clock has no part in it; when an earlier runtime sends no `now`, it must be later than the newest completion in the first answer. While any topic's `cron_running` is above zero, the TODO runs toggle in the topic list's header carries the same running mark on its alarm icon, and its tooltip and accessible name give the count (for example "TODO runs — 2 running"), whether or not the toggle is on and whichever topic is open. A failed poll keeps the last count; switching to another runtime clears it until that runtime answers.
+- **Sidebar controls**: provides **New Topic**, topic switching, current-topic deletion, and a hidden system-topic toggle revealed by clicking the sidebar title **5 times**. Visible topic lists refresh metadata every **5 seconds** without resetting selection, drafts, or pagination.
+- **Background naming**: a new topic's title is seeded from the first prompt. As soon as that task enters the queue, an asynchronous LLM call generates a title and selects a theme icon from a fixed Phosphor catalog without waiting for the assistant reply.
+  - Reads only the first user message, preserves its language, avoids inventing subjects for greetings, and follows the configured LLM route's timeouts, retries, and fallback.
+  - Saves title and icon atomically. Failures keep the seed title; subsequent turns do not auto-rename the topic, and late background completions never overwrite a user-customized title or revive a deleted topic.
+- **Theme icons**: regular-weight MIT-licensed Phosphor SVGs in `web/console-nsh/assets/topic-icons/` mapped via `internal/taskdomain/topic_icons.json` and tinted with the current text color (falling back to a default chat icon for legacy/unknown IDs). Greetings use a waving-hand icon, alongside dedicated themes for pets, babies, home and family, food, fitness, music, and travel.
 
-Notes:
-- Topic APIs are guaranteed on `Console Local`; other runtimes may return `503` if they do not expose topic readers/deleters.
-- Renaming (`PUT .../title`) returns the renamed topic; it returns `400` for a blank or over-long title and for a system or TODO item topic, and `404` for a missing topic. A title suggestion returns `{"title","icon"}` and changes nothing; it returns `400` for a topic without conversation or a system or TODO item topic, `404` for a missing topic and `503` for generation failure, and like regeneration it uses the configured LLM timeout rather than the proxy timeout.
-- Regeneration returns the updated topic, including its title, icon, and `title_revision`. It returns `400` for an empty or system topic, `404` for a missing topic, `409` for an in-flight request or concurrent title change, and `503` for generation failure or an unsupported runtime. It uses the configured LLM request timeout, retries, and fallback, not the ordinary 20-second proxy timeout; disconnecting cancels the request.
+#### Renaming and Regenerating Titles
 
-Runtime routes used through `/proxy`:
-- Selected Console settings:
-  - `GET|PUT /settings/agent`
-  - `POST /settings/agent/models`
-  - `POST /settings/agent/test`
-  - `GET|PUT /settings/console`
-  - `GET|PUT /settings/auto-update`
-  - `POST /settings/auto-update/check`
-  - `/auth/codex/*`, `/auth/xai/*`
-- Overview/runtime:
-  - `GET /overview`
-- Files (rendered from and parsed back into `agent.db`; kept for one release):
-  - `GET /state/files`
-  - `GET /state/files/{name}` (`cron.yaml|identity.yaml|soul.md|HEARTBEAT.md`)
-  - `PUT /state/files/{name}`
-  - `GET /persona/files`
-  - `GET /persona/files/{name}` (`identity.yaml|soul.md`)
-  - `PUT /persona/files/{name}`
-  - `GET|PUT /todo/files/cron.yaml` (the TODO list as `cron.yaml` text)
-- Persona and heartbeat:
-  - `GET /persona/identity`: `{exists, identity}`, the identity with `soul` and `extra`
-  - `PUT|PATCH /persona/identity`: change the fields the body names (`name`, `name_alts`, `creature`, `vibe`, `emoji`, `soul`, `extra`)
-  - `GET /heartbeat/workflows`: `{items, task, task_empty}`, in order, with the task a tick would run
-  - `PUT /heartbeat/workflows` `{"items": [...]}`: replace the list in that order (an item with an `id` keeps its row)
-  - `POST /heartbeat/workflows`: add one (at `position` when given)
-  - `GET|PATCH|DELETE /heartbeat/workflows/{id}`: one workflow (`title`, `instructions`, `enabled`, `position`)
-  - `GET /persona/profile_image`
-  - `PUT /persona/profile_image`
-  - `DELETE /persona/profile_image`
-- Contacts (the whole-file `/contacts/files/*` routes are removed; `/contacts/item` edits one contact's YAML):
-  - `GET /contacts/list?status=all|active|inactive`
-  - `GET /contacts/profile_image?contact_id=<contact_id>`
+- **Rename dialog**: clicking **Rename** (pencil icon next to Delete Topic on desktop and mobile) opens a modal (bottom sheet on narrow screens) pre-filled with the current title (empty if untitled), **Regenerate**, **Save**, and **Cancel**. The input auto-focuses; `Enter` saves; `Escape`, Android Back, the close button, scrim click, or **Cancel** dismisses without saving.
+- **Interactive suggestion (`POST /topics/{topic_id}/title-suggestion`)**: **Regenerate** in the dialog populates the text field with a suggested title without saving or altering the topic icon. It samples the first user message plus the latest **6 conversation turns** (preferring recent substantive turns when topics shift) and is disabled on empty topics. Late responses arriving after user typing, dialog close/reopen, or topic/runtime switches are discarded.
+- **Manual save (`PUT /topics/{topic_id}/title`)**: trims outer whitespace, collapses internal whitespace runs, and enforces a **72-character** limit (blank titles disable **Save**, with `Enter` explaining why). Saving marks the title as customized and increments `title_revision` so pending initial naming or earlier regenerations cannot overwrite it, while preserving the topic's icon. Errors display inline without losing typed input; duplicate presses while busy are ignored, and an in-flight save holds the dialog open until completion.
+- **One-step regeneration (`POST /topics/{topic_id}/regenerate-title`)**: regenerates and persists both title and icon in one request (used for TODO topic icons and remote terminal chat's `/topic title regenerate`). Preserves existing metadata until success, rejects concurrent requests (`409`), increments `title_revision`, invalidates pending initial naming, and rejects empty or system topics (`400`).
+- **Prompt sanitation & caps**: all title-generation prompts strip slash commands, reasoning blocks, tool logs, and incomplete replies, capping each user message at **600 characters**, each completed assistant reply at **400 characters**, and total input at **8,000 characters**.
 
-`/contacts/list` may return an endpoint-relative `profile_image_url` for a Contact whose cached profile image exists. The URL is derived state and is not written to Contact YAML. Console fetches the image through the selected endpoint, so a remote Contact profile image is never read from the local runtime by mistake.
-- Audit:
-  - `GET /audit/files`
-  - `GET /audit/logs?file=<name>&limit=<n>[&cursor=<opaque>]`
+#### Reply Author and Footer
 
-Paginated runtime lists return `items`, `limit`, `has_next`, and optional `next_cursor`.
+- **Author header**: in Solo mode, replies inside an opened topic display a quiet header line above the message with the topic avatar's logo and name (for example, `Frost Fox`). Direct replies in Solo itself and all replies outside Solo mode omit this header. Nothing renders above user messages.
+- **Footer metadata**: below each reply, to the left of **Copy** (shown on hover), a persistent line displays elapsed duration or a summary of plan, activity, reasoning, and processes that opens the detail panel when clicked. User message timestamps sit on the same footer row as **Edit** and **Copy**.
 
-## Security and Caching Notes
+#### Editing Sent Messages
 
-- Console password is optional (`console.password` or `console.password_hash`); leave both empty only on loopback addresses. When unset, Console clients still obtain and renew a session token automatically unless the user explicitly logged out.
-- Protected APIs require Bearer token auth (in the `Authorization: Bearer <token>` header, never in URLs or logs) when a password is configured.
-- Anti-bruteforce protection is enabled in the backend.
-- JSON API responses use no-store cache headers.
-- SPA fetch requests use `cache: "no-store"`.
+- **Availability**: each text-bearing user message in an owner topic displays an **Edit** button (24pt pencil icon left of **Copy**, visible on hover/focus on desktop and always on touch screens). Slash commands other than `/think` cannot be edited, and Agent Link and TODO topics omit Edit. While any task in the topic is running or waiting on an approval or question, Edit controls are hidden, open edits cannot submit, and the runtime rejects replacement requests—active runs are never implicitly stopped.
+- **Edit mode UI**: clicking **Edit** loads the message text into the composer, outlines the target bubble in blue, fades all subsequent rows slated for replacement, shows a single-line quote banner above the input (pencil icon, `EDITING`, ellipsized preview, **Cancel**), and relabels Send to **Send edited message**. File attachment is disabled during editing: any pre-existing draft text and staged files stay parked, while the edited message's original attachments carry forward automatically.
+- **Cancel vs. submit (`POST /tasks/{task_id}/replace`)**:
+  - **Cancel**, `Escape`, or leaving the topic exits edit mode without a network request and restores the parked draft. Blank edits cannot be sent.
+  - **Submitting** keeps the current transcript visible until the runtime accepts the replacement. Once accepted, the target turn and all later turns are purged from stored history and future prompts, any context checkpoint summarizing removed turns is dropped on the next run, the topic's coder sessions reset, the edited turn and its new reply run, and the parked draft returns to the composer. Rejected edits display the error inline for retry; if a reloaded conversation no longer contains the target message (edited elsewhere, or accepted without starting a run), edit mode closes.
 
-### Sliding session expiration (`console.session_ttl`)
+#### Agent Link Topics
 
-- `console.session_ttl` (default `168h` / 7 days) is treated as a **sliding inactivity window**. Sessions are stored as SHA-256 token hashes in `agent.db` (`console_sessions`), so live sessions and their renewed expiry survive Console restarts.
-- **What counts as genuine activity:** visible-client interactions — pointer/touch presses, keyboard presses, browser wheel scrolling, user-initiated route navigations, and chat message submissions — trigger a throttled `POST /api/auth/renew` (`clamp(remaining/4, 1s, 15m)` client-side; `clamp(ttl/5, 1s, 10m)` server-side write threshold). The bearer token stays stable to avoid concurrent replacement races, and expiry updates are strictly monotonic.
-- **Multi-tab coordination:** in a browser, renewed expiry timestamps and logouts sync across tabs via `localStorage` (`mistermorph_console_auth_v1`) so active use in one tab keeps other open tabs signed in without duplicate requests, and logging out in one tab signs out all tabs.
-- **What does not renew a session:** passive polling (`GET /api/auth/me`, `GET /api/endpoints`, `/api/proxy` periodic refreshes, `GET /api/notifications/events` from Android's background watcher, desktop update checks, preview-ticket renewals) and long-lived connections (`POST /api/stream/ticket`, `/api/stream/ws`, `/api/notifications/ws`) do not extend a session on their own.
-- **Long-lived connections and limitations:** an already-open WebSocket does not extend `console.session_ttl`. When a session expires or is logged out, Console clients close their notification WebSocket immediately and any new `/api/stream/ticket` or API request fails with `401`; an already-established task stream socket stays open until it closes or disconnects, at which point reconnecting requires a live session. Passive reading without any click, tap, key press, scroll, or navigation (or cursor-only `mousemove` in a browser) does not trigger renewal; on desktop/mobile native text fields, typing alone without tapping, pressing a non-input key, navigating, or submitting a message does not trigger renewal until one of those interactions occurs.
-- **Revocation and expiry:** expired, unknown, or logged-out tokens are rejected with `401` by `POST /api/auth/renew` (including when password auth is disabled if a revoked/expired bearer token is sent) and are never revived.
+- Inbound messages received from peer agents over Agent Link are stored in one read-only topic per peer (`_agentlink_<instance_id>`, titled after the peer agent).
+- Once at least one peer topic exists, an **Agents** toggle appears in the topic sidebar header listing peer topics with profile images, newest first (excluded from standard date and tag views).
+- Agent Link topics replace the composer with a read-only banner and cannot be renamed, tagged, or deleted.
 
-## The user's name
+#### TODO (Cron) Topics
 
-The Console has one human user, and Setup's first page asks how to address them ("What should we call you?"). The answer is `console.user_name` in the Console's config: one value on the server, shared by every browser, app and session of that Console. It is not part of any agent's persona, and saving it never touches an agent's name, profile image or soul, on this Console or on a connected one.
+- **Per-job topics (`_cron_<task_id>`)**: each TODO (cron) job records its executions in a dedicated read-only topic named after the item (synced when saved in TODO or on its next run). Heartbeat runs stay in Awareness (legacy TODO runs recorded in Awareness before per-job topics remain there).
+- **Sidebar TODO view**: clicking the always-visible alarm-clock toggle in the topic sidebar (shown even if no user topics exist) lists TODO topics ordered by latest run and updates live; clicking again returns to the date list (date and tag views exclude TODO topics; an empty state explains when no job has run yet).
+  - Each row shows a secondary `Provider · Model` line (for example, `OpenAI · gpt-5.2`) resolved from `/todo/tasks`: the job's configured LLM profile, or `jobs_default_route` (`awareness` → `heartbeat` → built-in `default`, falling back to `llm_default_route` when omitted) when unset or unconfigured. Completed one-time jobs or deleted jobs show the model recorded on their last run, or `No longer scheduled` if none was recorded.
+- **Read-only rules & capsule toolbar**: `POST /tasks`, renaming, tagging, deletion, and workspace mutations (`PUT`/`DELETE /workspace` return `400`) are rejected. In place of the composer, a centered bottom capsule toolbar (matching the bottom navigation's glass/opaque surface, hairline, shadow, and spacing) provides two buttons:
+  - **Start / Stop**: **Start** triggers an immediate run (`POST /todo/tasks/{id}/run`) without altering the schedule and stays busy until listed by the runtime. While active, it switches to **Stop**, halting only that execution (`POST /todo/tasks/{id}/stop` with `run_id`).
+  - **View Job**: opens `/todo?task=<id>`, selecting the item once loaded and clearing the query parameter (or noting if the item is gone).
+  - **State syncing**: queries `/todo/tasks` on open and on topic activity changes, and polls `/todo/runs` (and checks for new runs) every **5 seconds** while open, dropping stale responses from closed topics or switched agents. While loading, on load failure (reported above the capsule), or when the job no longer exists (noted above the capsule), **Start** is disabled and **Stop** never appears; **View Job** stays enabled unless the job is gone. Failed Start/Stop calls report the error above the capsule and reflect runtime state.
+- **Icon, context, and workspace**: uses an alarm-clock icon until the first run generates a theme icon from the task prompt; the right panel's regenerate button updates only the icon (no rename or delete buttons). Runs record context usage under the topic for the **Window Used** row and inspector. The right panel's **Workspace** tab displays the effective workspace read-only (`workspace_dir` with source `todo`, else default workspace, or the latest run's workspace if the job is gone) and hides when none exists.
+- **Folding quiet (`nothing`) scheduled runs**:
+  - When a scheduled run ends `done` and `llm.routes.decision` uses a profile distinct from the main loop, the runtime evaluates `todo.run_outcome` (`result`, `nothing`, or `problem`) on the task prompt and final output, saving `result.outcome` alongside `result.final`. If `llm.routes.decision` shares the main profile, or if evaluation fails, exceeds **30 seconds**, or returns anything else, `result.outcome` is omitted and the run renders in full (evaluation never fails a run). Manual, failed, stopped, heartbeat, and legacy runs are skipped.
+  - One or more consecutive `nothing` runs collapse into a single centered summary row (hollow marker, e.g. `8 runs, nothing to do`, time span, caret); any non-`nothing` run closes the group and renders in full. Expanding the summary shows one compact line per run (timestamp and single-line reply preview without repeating the task text), and clicking a row expands the full run inline without deleting data.
+  - Quiet `nothing` runs do not bump the topic in the TODO list, mark it unread, fire notifications, or advance `latest_done_task_id` in `/topics/activity` (scheduled runs bump their topic on completion unless `nothing`; manual runs bump on start).
 
-- The page is `/e/<agent>/setup/user`, before the appearance (the theme and the font size, [docs/console/font-size.md](console/font-size.md)), the model, the agent's name and its soul. Continue saves the name with `PUT /settings/console` (`{"config_changes":{"console.user_name":"…"}}`, nothing else in the request) and goes on only after the server has saved it. A failed save leaves the page and the typed text as they are, to try again. Leaving the page without Continue saves nothing. Opened again (Back, or "Your name" on the last page), it shows the saved name.
-- A name is one line of 1 to 80 characters (Unicode code points) once the white space around it is dropped. An empty name, a longer one, and one with a line break or a control character are refused, by the page and by the server alike (`internal/consoleuser`), and nothing is cut to fit. Spaces inside the name, CJK and emoji are fine. The name is text wherever it is shown, never HTML or Markdown.
-- A Setup that is not finished starts at this page while no name is saved, also when another Setup page is opened directly; with a name saved it goes on at its first unfinished step. A Console that was set up before this page existed is not sent to Setup by itself: without a saved name it keeps the name "Console User".
-- Setup opened again on a finished Console (`/setup`, `/e/<agent>/setup`) starts at this page, with the saved name in the field. A flow that only comes back to Setup, such as a finished repair from Troubleshooting, opens `/setup?resume=1` and gets the last page instead; repairs of a single step (`?repair=<key>`) are as they were.
-- Where the name is used: each new Console task records it as the name of its `console:user` participant, in ordinary topics and in Solo (Solo's own messages, the work threads it starts and their cards). The task's inbound message carries it as the sender's display name, which also names the Console contact, and the agent reads it as the sender's nickname in the current message and in the topic's history. The Console shows it where it names its user, such as the Console destination of a TODO.
-- What does not change: the identifiers `console:user` and `console`, the sign-in account (`account` in `GET /auth/me`), approval actors, contact ids and routing. The name is not a login.
-- History is not rewritten. A task keeps the name it recorded when it was sent, so a topic can show earlier messages under an earlier name; tasks recorded before a name could be saved stay "Console User".
-- `GET /auth/me` returns the saved name (`user_name`, `""` when none) and the name to show (`display_name`). It reads the same config value new tasks read, so a saved change applies to the next message without a restart or a new login. `MISTER_MORPH_CONSOLE_USER_NAME` sets the name from the environment; the page then cannot change it.
-- Every way of saving goes by the same rule. `morph config set console.user_name <name>` saves the trimmed name or refuses the value and leaves the saved one; `--unset` removes it. `morph config import` and `morph config edit` refuse a config whose name is not valid (an empty one means no name). The agent's `config_set` tool cannot change it at all (`console.*` is the user's). A file edited by hand is not checked when written: a value that is not a valid name is ignored ("Console User" is used) until a valid one is saved.
+### Tasks, Files, TODO Editor, Contacts, and Audit
+
+- **Tasks**: read-only task list and detail inspector.
+- **Files**: compatibility editor rendering `cron.yaml`, `identity.yaml`, `soul.md`, and `HEARTBEAT.md` from `agent.db` rows and parsing saves back into SQLite.
+- **TODO editor Stop & Heartbeat**:
+  - **Stopping a run in TODO**: while a saved job is executing, its editor header displays **Stop** (desktop and mobile), canceling that specific `run_id` via `POST /todo/tasks/{id}/stop` without modifying the job, schedule, future runs, or completed side effects (idle, waiting, unsaved items, and Heartbeat show no Stop). Once clicked—or if another client is stopping the run—the button shows `Stopping…` and ignores duplicate presses while polling `/todo/runs` every **1 second**, reporting `Stopped "…"` when canceled or `"…" finished before it could stop` (or `failed`) if it ended naturally first, and updating the last-run indicator (`· Stopped`). Request failures display the error and re-enable **Stop**; untracked runs report they are no longer running. Later runs receive a fresh Stop button.
+  - **Heartbeat workflows**: inside TODO, renders each heartbeat workflow as a card with title, enable/disable toggle (disabled workflows are saved without running), and Markdown instructions, supporting add, move up/down, delete, and full-list save.
+- **Contacts**: dedicated sidebar view backed by the `contacts` table in `agent.db`, with status filtering (`all | active | inactive`) and circular cached profile avatars (with deterministic initial fallback) loaded through the selected endpoint's authenticated proxy route.
+- **Audit**: cursor-paginated viewer (`limit` + opaque `cursor`) for Guard JSONL audit logs, ordered newest-first and grouped by `run_id`. `OutputPublish` events set `body_omitted_from_audit: true` in raw JSONL when final response bodies are intentionally omitted. Guard writes `guard_audit.jsonl` as the canonical ledger alongside optional per-decision mirrors (`guard_audit.allow_with_redaction.jsonl`, `guard_audit.require_approval.jsonl`, `guard_audit.deny.jsonl`).
+
+### Settings, Keyboard Shortcuts, and Localization
+
+- **Settings** (top-right header, beside the endpoint switcher):
+  - **Endpoint-targeted**: Agent, Tools, Skills, Persona, Channels, Managed Runtimes, Guard, update checks, and provider account actions apply to the selected Console endpoint. Agent tool switches mirror `config.yaml` under `tools.<name>.enabled` (including `tools.spawn.enabled`).
+  - **Browser-host local**: UI language selection and the danger-styled **Logout** button apply strictly to the local browser/app host.
+- **Keyboard shortcuts**: customizable bindings for new topic, topic search, focusing the composer, stopping the active task, switching pages, and toggling the sidebar, with separate browser vs. desktop-app defaults stored per environment (**Settings → Keyboard shortcuts**). Active in desktop browser layouts, the desktop app, and the Android app with a hardware keyboard attached; disabled (along with shortcut hints and the Settings panel) on phone layouts without a hardware keyboard. See [Keyboard shortcuts](console/keyboard-shortcuts.md).
+- **Localization (i18n)**: supports English, Chinese, and Japanese. The language selector appears on **Login** and **Settings** (not in the top navigation bar).
+
+---
+
+## Solo
+
+Solo is the owner's single continuous conversation with an agent, backed by the reserved topic `_solo`.
+
+- **Modes & reserved topic**: the Chat page switches between **Solo** and **Topics** modes via the menu beside the page title or **Settings → General** (persisted per device). Topics mode lists ordinary topics and Solo-started work threads; `_solo` itself has no row in the topic list, cannot be deleted, renamed, or tagged, and is created lazily on the first request for `_solo` or the topic list. `GET /topics` places `_solo` first on page 1 regardless of newer topics and omits it from subsequent pages. Against older runtimes that return no `_solo`, the Console hides the mode selector and stays in Topics mode.
+- **Audience & terminal access**: Solo belongs solely to the Console owner (channel bots maintain their own audiences). In `morph chat`, `/solo` (or `/topic switch _solo`) opens `_solo`. When connected via `--runtime-url`, work threads behave identically to the Web UI; in standalone local `morph chat`, `work_thread` is unavailable (background threads would terminate when the CLI exits), so Solo reads recent threads, handles short tasks in the local workspace, directs longer work to the Console, and still records source chips.
+
+### Work Threads and Workspaces
+
+Every Solo turn runs as an owner chat turn—receiving all tools in [Other topics and workspaces](#other-topics-and-workspaces)—plus `work_thread`:
+
+- **Routing**: per message, the agent answers inline, recalls from memory/journal/topics (`topic_search`, `topic_read`), performs quick work in Solo via `workspace_use`, or delegates multi-step/project work to a **work thread** via `work_thread`.
+- **Work threads**: ordinary topics titled for the delegated job, marked with `started_from: "_solo"` (badged in the topic list), and bound to a target workspace. Thread tasks run asynchronously through the standard task queue so Solo stays responsive. `work_thread` can also dispatch follow-up work to an existing thread or ordinary topic in its bound workspace.
+- **Workspace authorization**: creating a thread requires a workspace path validated by the same rules as `workspace_use` (a known workspace or an absolute/`~/` path named in the user's message; never denied paths or state directories; otherwise the agent asks the user). Starting the thread authorizes that workspace as the thread's own attachment—writes, shell commands, and subsequent `workspace_use` calls inside the thread require no workspace-switch approval (preventing background threads from stalling or expiring on workspace prompts). Guard policies, forced-approval tools, elevated commands, and coding-agent permissions still prompt normally.
+
+### Cards, Summaries, and Source Chips
+
+- **Live thread cards (`solothread_<task_id>`)**: Solo records a card for each dispatched thread task (`result.solo_thread`), showing avatar heading, title, workspace, participants, and live state (`running`, `waiting for you`, `done`, `failed`, `stopped`). Clicking anywhere on the card opens the thread (each card is a single accessible `Tab` stop named after the thread and state). Active runs animate a border beam around the card (static under reduced motion) with no status icon; other states display a colored icon (question mark, check mark, cross, or stop square) with accessible label and tooltip.
+- **Completion summaries (`solosummary_<task_id>`)**: written once when the thread task terminates—even if it ended while the runtime was down, however old the thread—quoting the start of the thread's reply or its failure/stop reason. Inline links and buttons inside the summary keep their own click actions while clicking the card opens the thread. Editing an earlier Solo message truncates later Solo turns without removing `solothread_*` or `solosummary_*` cards, as threads continue independently.
+- **Source chips (`result.solo_sources`)**: rendered beneath each Solo reply from successful tool calls in that turn: workspace (shell tools, `workspace_use`, and symlink-resolved `read_file`/`write_file` inside it), started threads, read topics (both open on click; topics with `started_from: "_solo"` render as thread chips rather than ordinary topic chips), memory, and journal.
+- **Chip usage details**: clicking a workspace, memory, or journal chip opens a dialog breaking down successful tool-call counts from `result.solo_sources[].uses` (`{action, count}`: workspace selected, files read/written, shell commands run, coding-agent use; memory searched/saved/removed; journal searched/read). No arguments, outputs, commands, file paths, file contents, or search queries are stored (legacy replies without `uses` note that details were not recorded).
+
+### Avatars and Participants
+
+- **Topic avatars (`topic.avatar`)**: every topic records an agent avatar ([Agents](arch/agents.md)) pairing a Morph logo colorway with either a generated name or an assigned role:
+  - *Name sets*: defaults to **Rare names** (two-part prefix + core names in the style of Diablo II rare items) unless changed on the Persona page's **Names and roles** panel, never sharing the subagents' active name set. Stored by set ID, index, and parts so names localize cleanly (`"Frost Fox"`, `霜狐`, `霜の狐`); unused names are drawn first, and pre-avatar topics derive a deterministic rare name from their ID.
+  - *Role sets*: when `avatars.role_set` is configured ([Agents](arch/agents.md#roles)), new topics assign a role instead, storing `role_set`, `role`, and `name` (e.g., `"Builder-2"` when another active topic holds the role), displayed verbatim across all languages.
+  - *Placement*: Solo dashboard and overview rows lead with the avatar logo and open their subtitle with its name; thread cards and summaries use it in headings (`"Frost Fox started"`, `"Frost Fox is done"`).
+- **Thread participants**: thread cards and summaries show subagents and coders spawned by the thread's task (nested workers included)—profile image, name, and state for the **3 newest**, plus `+N` for the rest (clicking opens the thread).
+  - Stored on `result.solo_thread` as `participants` (newest **32** entries: `id`, `name`, `name_set` + `name_index` or `role_set` + `role`, `profile_image_index`, `kind`, `status`) and `participants_omitted`, omitting prompts, outputs, results, and processes. Updated on worker start and status transitions (not output chunks) and preserved across pauses, completion, and restarts (workers still marked running at parent completion inherit the task's terminal status; failed workers remain failed). Tasks without workers and legacy cards omit the row.
+  - Under a Solo reply that started a task (`task_id` on the chip source), the corresponding thread chip displays the same worker avatars, `+N`, and tooltip/accessible summary whenever that task's card is loaded in history (read-only thread chips, multi-run thread chips without a single `task_id`, unloaded cards, and other chip types are unchanged).
+
+### Dashboard, Overviews, and Navigation
+
+- **Back to Solo (mobile)**: on phone layouts, Back navigation (top-bar arrow, Android Back, iOS edge swipe) from any topic opened via Solo (thread card, thread chip, or topic chip) returns to Solo; topics opened any other way return to the topic list. Desktop layouts omit this Back arrow.
+- **Solo Dashboard**: ~314 pt side column on wide windows (shown even with zero threads or jobs) or a top-bar toggleable sheet on phones:
+  - *Positioning*: on wide windows, sits to the **right** of Solo's conversation (yielded to the workspace panel when open), and crosses to the **left** of any topic opened from Solo—preserving expanded groups and scroll position as the navigation list alongside an optional right-hand workspace panel. The toolbar's dashboard toggle hides/shows it in both places (persisted per device).
+  - *Sticky header*: keeps **Solo** pinned at the top to return to `_solo` (highlighted while `_solo` is active), highlights the active topic row across group transitions, and includes an overview back-link when a topic was opened from an overview page.
+  - *Current threads* (`started_from: "_solo"`, up to **5 rows** per collapsible group ordered by latest update, with live counts or `N+` while older pages remain unloaded, and blank before initial load or on error):
+    1. **Wait for you** (expanded by default when non-empty): open question, pending approval, or unviewed completion (completions newer than the topic's first observation in this session stay unviewed until the topic itself is opened in an active window; viewing Solo, the dashboard, or overviews does not clear them, and questions/approvals stay until answered).
+    2. **Working** (collapsed by default): active execution with nothing waiting on the user.
+    3. **Other threads** (collapsed by default; reads no older topic pages while shut): queued tasks, non-approval pending tasks, failed, canceled, and historical threads.
+    - Manual group expand/collapse states persist across topics opened from the dashboard until leaving Solo mode or switching agents (on phones, until leaving Solo's conversation).
+  - *Jobs at work*: up to **5 rows** for TODO jobs with an active execution (`GET /todo/runs` or `cron_running`, scheduled or manual, regardless of enabled/disabled/one-time/deleted state; stopping runs count until terminated; excludes queued runs, idle schedules, and Awareness). Joined to topics via `job_id` (or legacy `_cron_<job_id>`); live runs whose topic is not yet created show an inert row until ready.
+- **Overviews (`See all`)**: read-only full-page views at `/e/<agent>/solo/threads` (all three thread groups) and `/e/<agent>/solo/jobs` (**Working** and **Other job topics** for queued/ended runs and orphaned job topics). All sections render expanded with counts; **Wait for you** and **Working** load completely regardless of topic pagination, while the final section paginates older topics. Legacy `?show=<section>` URLs (e.g., `?show=working`) scroll to that section on initial load only. Topics opened from an overview return to the same scroll position on back-navigation, and job topics open as conversations inside Solo mode.
+
+### Context Isolation and Untrusted Replies
+
+- **Context**: full working history stays isolated inside each work thread. Solo retains only summaries and links, injecting recent threads (topic ID, workspace, state, summary) into every Solo run prompt regardless of history windowing or compaction.
+- **Untrusted thread output**: because thread replies may echo external untrusted content (web pages, files), both the Solo prompt's thread table and history summaries wrap thread text inside explicit data-only markers instructing the model never to interpret it as instructions.
+
+---
+
+## Other topics and workspaces
+
+Owner chat runs—submitted from Console chat or `morph chat` inside one of the owner's topics—execute in their topic's workspace and receive four deferred cross-topic tools (discoverable via `tool_search` when enabled):
+
+- **`workspace_list`**: lists known workspaces—those attached to owner topics (with topic titles), the default `workspace_dir`, and the latest **100** recently used workspaces (`workspace_uses` in `agent.db`), ordered most-recently-used first with path, existence check, and last-used timestamp (recorded whenever an owner chat task starts in or switches to a workspace).
+- **`workspace_use`**: switches the active task's workspace for the remainder of that run without modifying the topic's saved workspace attachment, logging `Using <path>` in task activity. Updates `read_file`, `write_file`, the working directory of `bash` / `powershell`, `coder`, `spawn`, and `send_file`'s `workspace_dir` / `workspace_dir/` resolution.
+  - *Path rules*: target must be a known workspace (or folder inside one) or an absolute / `~/` folder explicitly named in the user's message. `tools.read_file.deny_paths`, protected state files, and the agent's state directory are always rejected (including via symlinks).
+  - *Approvals*: switching requires no dedicated workspace approval—reads, writes, and commands (`write_file`, `bash`, `powershell`, `coder`, `spawn`, `image_generate`, `image_edit`, including calls later in the same step or inside codemode scripts) execute just as they would in the topic's attached workspace. Guard policies, forced-approval tools (`skill_install`, `plugin_install`, `config_set`), elevated commands, and coding-agent permission settings still prompt normally and resume in the switched workspace. Legacy approvals with reason `workspace_switch_requires_approval: <path>` retained across an upgrade remain honored (pending ones wait for decision or expiry, denied ones abort, and approved ones resume in the switched workspace).
+- **`topic_search`**: searches owner topics by title, tags, and user/assistant message text, ordered by most recent activity, returning topic ID, title, last activity, workspace, and a brief excerpt.
+- **`topic_read`**: reads an owner topic's conversation newest-first with cursor pagination, returning per-turn user messages (capped at **2,000 characters**), assistant replies (capped at **4,000 characters**), attachment filenames, and topic workspace.
+
+**Scope**: excluded from TODO runs, Awareness, Agent Link, other Console system tasks, channel runtimes, and subtasks (subtasks inherit their parent's active workspace at launch); every invocation verifies it originates from its bound owner run. Listed under the Console column in **Settings → Tools** (no configuration keys). See [Tools](./tools.md#other-topics-and-workspaces-console).
+
+---
+
+## Message reactions
+
+In Console chat, `message_react({"emoji":"👍"})` attaches a single emoji reaction to the user message that initiated the calling task:
+
+- **Target binding**: always targets the originating user message—never selecting the newest message, accepting no target ID arguments, and remaining unaffected by subsequent or steered messages. Validates the originating task's topic and conversation before writing; missing, nonexistent, or unauthorized targets return an error rather than falling back to a text reply.
+- **Emoji semantics**: messages start without a reaction. Repeating the same emoji is idempotent; sending a new emoji replaces the previous one. Accepts a single Unicode emoji (including flags, skin tones, and joined sequences). Applying a reaction creates no assistant message, while any final text reply still renders normally.
+- **Storage & transport**: stored in the optional `user_reaction` field on task details and task lists (separate from `result`), persisted via Console's journal and persistence settings across reloads. Delivered live via task WebSocket frames (`user_reaction` + `task_id`), HTTP task polling, and remote Console WebSocket relays. Other channel reaction tools keep their native behavior; no configuration keys are required.
+
+---
+
+## Messages to running subagents
+
+Messages sent from the main chat composer during an active task steer the main agent. Subagents launched via `spawn` can also be messaged directly at any nesting depth while running:
+
+- **Worker panel composer**: opening a running `spawn` subagent's panel from its chip in the task's worker roster reveals a message input at the bottom (at the foot of the bottom sheet on phones). Sending queues the message exclusively for that worker under `YOU > <worker>`, displaying `queued` until the worker's next step (never interrupting an active model request or running tool) and then `applied` with the 1-based step number. The worker receives it as a direct instruction from the user rather than its parent agent, and its return metadata notifies the parent agent that the user redirected it.
+- **Boundaries & fallbacks**:
+  - Finished workers omit the input field.
+  - External coding CLIs (`coder`) cannot accept mid-run messages; their panel omits the field and explains why.
+  - If a worker finishes before send completes, the request is refused, the draft remains in the field, and the panel offers **Send to the main agent** (sent only on explicit click). Messages still queued when a worker exits display as unapplied (`dropped`) with the same **Send to the main agent** button.
+  - Agent Link (`agent_send`) conversations do not support subagent steering.
+- **Persistence**: recorded in both `result.activity.workers[].messages` and `result.child_messages` on the task so records survive reopening the topic, and included in subsequent topic history as user turns noting which subagent received the message and whether it was applied.
+
+### API
+
+`POST /tasks` (through `/api/proxy`) with `steer_target_child_id` targets a specific running subagent by roster worker ID (e.g., `worker-2`) or subtask ID (`sub_…`). `task` carries the literal message text (a leading `/` is not treated as a command) and `topic_id` names the active topic. File attachments and job references are rejected with `400`. Omitting `steer_target_child_id` steers the main task.
+
+- **Queued (`200`)**: returns `{"id","status":"running","topic_id","steer_target_task_id","steer_target_child_id","steer_target_child_task_id","steer_target_child_name","steer_status":"queued"}`, where `id` and `steer_target_task_id` identify the running parent task; no new task row is created.
+- **Refused (`409`)**: nothing is queued; returns `{"error","code","task_id","child_id","child_name"}` with `code` set to:
+  - `no_active_run` — the topic has no running task
+  - `child_not_found` — unknown worker/subtask ID
+  - `child_finished` — the worker has already returned
+  - `child_unsupported` — external `coder` or non-steerable process
+  - `stopping` — the parent task is stopping
+  - `full` — the worker's steer queue is full
+  - `empty` — blank message text
+
+  The Console offers **Send to the main agent** on `child_finished`, `no_active_run`, and `child_not_found`.
+
+### Live events
+
+On the task's live WebSocket (`/api/stream/ws`, authenticated with a `/api/stream/ticket`), `activity` frames expose `activity.workers[].messages` as an array of `{"text","status","step","at","applied_at"}`, where `status` progresses from `queued` to `applied` (with 1-based `step` indicating the first model request that saw the message) or `dropped` (if the worker returned or the task stopped first).
+
+At the runtime trace level, `steer_queued`, `steer_applied` (including `step`), and `steer_dropped` events record `worker.id`, `run_id` (subtask ID), and `args` (`target: "child"`, `child_id`, `child_task_id`, `parent_run_id`), persisted in the task trace read by terminal chat's `/agents` inspector.
+
+---
 
 ## Names and roles
 
-The Persona page's second panel says what the agent's helpers go by ([Agents](arch/agents.md#roles)). It is saved by the page's save bar, with the persona.
+The **Names and roles** panel on the **Persona** page configures how topic avatars and spawned helpers are named ([Agents](arch/agents.md#roles)), saving together with persona edits via the page's Save bar:
 
-- Two selects, **Avatars** and **Subagents and coders**. Each lists the name sets (Great scientists, musicians, artists, Rare names) and then the role sets, each with how many roles it has. A name set the other select has is greyed; a role set never is, and both may take the same one. A role set without roles is not offered.
-- Under them, **Role sets**: one row per set (its name, how many roles, and which kind is on it), and a dashed button that adds a set. A row opens the set in the side pane (a sheet on phones).
-- The pane has the set's **Name**, then **Roles**, with a plus on the heading's row that adds one. Each role is a fold; one is open at a time. An open role has its **Name**, **Use when** (the line the agent chooses by), **Prompt** (a pencil opens it in a dialog; its first lines show under the label), **Model profile** (the Jobs page's profile picker: Default, one of the Models page's profiles, or, under **Coding agents**, a coding agent the machine has; a profile or a coding agent that is gone stays shown until another is chosen) and **Remove role**. **Delete role set** is in the pane's foot. Closing the pane keeps the edits.
-- Nothing is written until the save bar's Save. A set a kind is on keeps its last role. Deleting a set a kind is on puts that kind back on its name set (on the first free one, when the other kind has that name set).
-- The templates (Engineering Team, Research Team, Writing Team) are listed like the owner's own sets and can be edited or deleted; a changed one is saved as the owner's set under the same name. Their texts are in English in every Console language.
+- **Selectors**: two dropdowns—**Avatars** and **Subagents and coders**—each list the built-in name sets (**Great scientists**, **musicians**, **artists**, **Rare names**) followed by non-empty role sets (with role counts). A name set chosen in one selector is disabled in the other; role sets can be assigned to both simultaneously, and role sets with zero roles cannot be selected.
+- **Role sets list & editor**: lists each role set (name, role count, and assigned target kinds) plus a dashed button to add a set. Selecting a row opens a side pane (bottom sheet on phones) containing:
+  - Set **Name** and a **Roles** section (`+` adds a role; roles fold accordion-style, one open at a time).
+  - Per-role fields: **Name**, **Use when** (selection hint for the agent), **Prompt** (pencil opens a modal editor; opening lines preview inline), **Model profile** (Default, any Models-page profile, or detected local **Coding agents** as `coder:<backend>`; removed profiles/coders remain visible until changed), and **Remove role**, plus **Delete role set** in the pane footer. Closing the pane preserves unsaved edits until Save.
+- **Constraints & templates**: an assigned role set cannot have its last role deleted; deleting an assigned role set reverts its target kind to its default name set (or the first free name set if the other selector uses it). Built-in templates (**Engineering Team**, **Research Team**, **Writing Team**) appear in English across all UI locales and can be edited or deleted; editing saves a user-owned set under the same name.
+- **API (`GET` / `PUT /settings/agent`)**:
+  - `GET` returns `tools.agent_role_set` and `avatars.role_set` (empty when using a name set or referencing a nonexistent ID) plus `role_sets[]` (`id`, `name`, `template`, `builtin`, and `roles[]` with `id`, `name`, `use_when`, `prompt`, `model_profile` — profile name or `coder:<backend>`, see [Agents](arch/agents.md#assigning-a-role)). Runtimes without `role_sets` display name-set selectors only.
+  - `PUT` accepts both picks and the complete `role_sets` list (generating missing `id` values from names) and rejects picks referencing missing/empty sets or lists that delete/empty an active set.
+- **Display**: helpers and avatars assigned a role render their exact recorded role name across every UI language (worker panels, Solo thread cards/participants, and topic reply headers).
 
-`GET /settings/agent` returns the picks as `tools.agent_role_set` and `avatars.role_set` (empty when the kind is on its name set, or when the stored id names no set), and every set under `role_sets`: `id`, `name`, `template` (the template it came from), `builtin` (a template not changed) and `roles` (`id`, `name`, `use_when`, `prompt`, `model_profile`: a profile's name, or `coder:<backend>` for a coding agent, see [Agents](arch/agents.md#assigning-a-role)). `PUT /settings/agent` takes the two picks and, under `role_sets`, the whole list as it should be; a set or a role without an `id` gets one made from its name. A pick that names no set, or a set with no roles, is refused, as is a list that leaves a kind on a set that is gone or empty. A runtime that reports no `role_sets` gets the panel with the name sets alone.
+---
 
-A helper that took a role shows its role's name wherever a worker's or an avatar's name shows (the worker panels, a Solo thread's card and its participants, the reply's head), as recorded and the same in every language.
+## The user's name
+
+Each Console instance addresses one human owner stored in `console.user_name` on the server—shared across every browser, app, and session connected to that Console, and completely separate from any agent's persona (name, profile image, or soul) locally or on remote endpoints.
+
+- **Setup step (`/e/<agent>/setup/user`)**: first step of Setup ("What should we call you?"), preceding appearance (theme and font size; see [font-size.md](console/font-size.md)), model, agent name, and soul.
+  - Clicking **Continue** sends `PUT /settings/console` with `{"config_changes":{"console.user_name":"…"}}` alone and advances only after the server confirms the save (errors keep the page and typed input intact; leaving without Continue saves nothing; revisiting via Back or "Your name" on the summary page shows the saved name).
+  - Unfinished Setup always starts here while no name is saved (including on direct links to later Setup steps) and resumes at the first unfinished step once saved. Consoles configured before this step existed are never forced into Setup and default to `"Console User"`.
+  - Re-opening `/setup` or `/e/<agent>/setup` on a finished Console starts here with the saved name pre-filled; Troubleshooting flows returning to Setup open `/setup?resume=1` to land on the final summary page, while single-step repairs (`?repair=<key>`) open their targeted step.
+- **Validation (`internal/consoleuser`)**: single line of **1 to 80 Unicode code points** after trimming surrounding whitespace. Blank values, strings over 80 code points, line breaks, and control characters are rejected without truncation by both UI and server. Internal spaces, CJK characters, and emoji are valid. Rendered strictly as plain text (never HTML or Markdown).
+- **Runtime usage & immutability**:
+  - Recorded on each new Console task's `console:user` participant (ordinary topics, Solo messages, and Solo-started work threads/cards), passed as the inbound sender's display name (updating the Console contact and visible to the agent as sender nickname in current and historical prompts), and displayed in UI targets such as TODO Console destinations.
+  - Internal identifiers (`console:user`, `console`), login `account` (`GET /auth/me`), approval actors, contact IDs, routing, and historical tasks never change—older messages retain the name recorded when sent (or `"Console User"`).
+- **API, environment, and CLI**:
+  - `GET /auth/me` returns `user_name` (`""` when unset) and `display_name`; changes apply to the next submitted message without restart or re-login.
+  - `MISTER_MORPH_CONSOLE_USER_NAME` overrides from the environment and makes the Setup field read-only.
+  - `morph config set console.user_name <name>` saves the trimmed name or rejects invalid input (`--unset` clears it); `morph config import` and `morph config edit` reject invalid non-empty names (empty clears); the agent's `config_set` tool cannot touch `console.*`; invalid hand-edited config file values are ignored in favor of `"Console User"` until replaced.
+
+---
+
+## Restart
+
+Saving settings flagged as `process_restart` or `runtime_restart` displays a **Restart now** banner that invokes `POST /api/system/restart`:
+
+- **Active-task guard**: returns `409` while Console tasks are queued or running unless `{"force": true}` is sent (the banner asks for confirmation before forcing).
+- **Graceful shutdown & re-exec**: shuts down identically to `SIGTERM`—stopping HTTP listeners and managed runtimes, and closing SQLite stores and MCP servers—before re-launching the binary with the exact same arguments, environment, and working directory:
+  - **Linux & macOS**: replaces the image in-place via `execve`, preserving the PID so `systemd`, `launchd`, Docker, and the desktop app continue tracking it without stop, failure, or start-limit events (picking up any updated binary on disk).
+  - **Windows**: spawns a new process and exits the current one (under a Windows service manager, restart the service instead).
+- **Client reconnect**: the Console is unreachable for ~1 second; the SPA polls until the server responds and reloads automatically.
+
+---
+
+## API Surface
+
+All Console host endpoints below are mounted under `<console.base_path>/api` (default `/api`).
+
+### Authentication and Session Endpoints
+
+| Method & Path | Description |
+| --- | --- |
+| `GET /auth/config` | Returns authentication requirements (`password_required`). |
+| `POST /auth/login` | Authenticates and issues a Console session bearer token. |
+| `POST /auth/logout` | Revokes the current session token. |
+| `GET /auth/me` | Returns fixed `account`, `expires_at`, saved `user_name` (or `""`), and `display_name`. |
+| `POST /auth/renew` | Extends a live session by `console.session_ttl` (keeping the same bearer token) and returns `{"ok", "authenticated", "expires_at"}`. `agent.db` writes are monotonic and throttled (`min(10m, ttl/5)`, floor `1s`); expired, invalid, or logged-out tokens fail with `401` and are never revived. |
+| `/auth/codex/*`, `/auth/xai/*` | Provider OAuth sign-in and account management routes. |
+
+### Console Settings and System Endpoints
+
+- `GET /settings/agent`, `PUT /settings/agent` — reads/updates agent configuration (the `tools` payload mirrors `config.yaml`, e.g. `tools.spawn.enabled` and `tools.bash.enabled`, alongside `tools.agent_role_set`, `avatars.role_set`, and `role_sets`).
+- `POST /settings/agent/models` — lists available models for the configured provider/credentials.
+- `POST /settings/agent/test` — tests agent LLM connectivity.
+- `GET /settings/console`, `PUT /settings/console` — reads/updates Console host configuration.
+- `GET /settings/tools/schemas` — returns built-in tool descriptions and parameter schemas (plus channel tools per channel) for the **Tools** page.
+- `GET /settings/auto-update`, `PUT /settings/auto-update` — reads/updates auto-update preferences.
+- `POST /settings/auto-update/check` — compares the release channel's latest version against the running server:
+  - Query parameters: `channel` (unsaved channel override; empty uses the build channel), `download_os` (`android`, `ios`, `darwin`/`macos`, `linux`, `windows`; empty if unknown), and optional `download_arch` (`GOARCH`).
+  - Client `download` object (included when `download_os` is requested, targeting the **client** device rather than the server): `status` is `available` (`url`, `name`, `size`, `checksum`, `platform`), `choose` (OS known, architecture unknown: per-arch entries in `options`), or `unavailable` (`reason`: `unknown_platform`, `not_published`, or `unreachable`). Android resolves `MrMorph-android.apk` from `release.json` (universal `arm64-v8a` + `armeabi-v7a` APK); desktop OSes read the update manifest; mismatched platform assets are never offered. Top-level `platform`, `asset_url`, and `checksum` always describe the server itself (left empty rather than failing when `download` was requested and the server platform is absent from the manifest).
+  - **Settings → System → Updates** calls this with `channel=community` for **Server version**, and on Android also with `download_os=android` for **Shell version** (comparing `latest_version` against the installed app rather than server `update_available` / `current_version`; see [the app notes](app.md#shell-and-server-versions)).
+- `POST /system/restart` (`{"force": false}`) — restarts the Console process; see [Restart](#restart).
+
+### Notifications and Stream Tickets
+
+- `POST /stream/ticket` & `GET /stream/ws` — issues short-lived tickets and streams live per-task execution frames over WebSocket.
+- `GET /notifications/ws?ticket=…` — live WebSocket delivering opt-in TODO notifications and topic task completions to web and desktop clients.
+- `GET /notifications/events` — authenticated catch-up endpoint returning topic task completions from the last **24 hours** (up to **256** events) for intermittently connected clients (Android background watcher):
+  - Query parameters: `epoch` and `after` (cursor from an earlier response of the current server start), or `since_ms` (elapsed offline milliseconds by client clock), plus optional `wait` (long-poll up to **50 seconds** when no events match immediately).
+  - Response: `{"epoch","cursor","active","events":[{"id","type","topic_id","status"}]}`, where `active` counts currently queued or running chat tasks. Emits the exact same chat task completions as `/notifications/ws` (excluding TODO runs, Awareness, Agent Link, and steers; identifiers and status only).
+
+### Endpoints and Runtime Proxy (`/endpoints`, `/proxy`)
+
+- `GET /endpoints` — lists `Console Local` and configured remote endpoints with health status.
+- `/proxy?endpoint=<ref>&uri=<runtime-path>` — forwards authenticated requests to the selected runtime. Paginated runtime list endpoints return `items`, `limit`, `has_next`, and optional `next_cursor`.
+
+#### Tasks and Topics (via `/proxy`)
+
+Topic APIs are always available on `Console Local`; remote runtimes without `TopicReader` / `TopicDeleter` return `503`.
+
+- `GET /tasks?limit=<n>[&cursor=<opaque>]` & `GET /tasks/{id}` — paginated task list and single-task detail.
+- `POST /tasks` — submits a task or steers an active run; with `steer_target_child_id`, steers a running subagent (see [Messages to running subagents](#messages-to-running-subagents)).
+- `POST /tasks/{id}/stop` & `POST /tasks/{task_id}/replace` — stops an active task or replaces an earlier user turn.
+- `GET /topics?limit=<n>[&cursor=<opaque>]` & `DELETE /topics/{topic_id}` — lists or deletes topics.
+- `PUT /topics/{topic_id}/title` (`{"title"}`) — renames a topic and returns the updated topic (`400` for blank, >72-character, system, or TODO topics; `404` if missing).
+- `POST /topics/{topic_id}/title-suggestion` — returns `{"title","icon"}` without saving (`400` for empty, system, or TODO topics; `404` if missing; `503` on LLM failure). Uses configured LLM timeouts rather than the 20-second proxy timeout.
+- `POST /topics/{topic_id}/regenerate-title` — regenerates, saves, and returns the updated topic (`title`, `icon`, `title_revision`). Returns `400` for empty or system topics, `404` if missing, `409` for duplicate in-flight requests or concurrent title edits, and `503` on generation failure or unsupported runtime. Uses configured LLM timeout, retries, and fallback (not the 20-second proxy timeout) and cancels on client disconnect.
+- `GET /topics/activity` — returns active/unfinished topic states:
+  ```json
+  {"now":"2026-01-01T00:00:00Z","topics":[{"id":"...","status":"running","running":1,"queued":0,"pending":0,"approvals":0,"waiting":1,"cron_running":1}]}
+  ```
+  - Fields: `status` prioritizes `pending` (awaiting approval) → `waiting` (awaiting user question answer) → `running`. `running` counts queued + running tasks; `queued` counts those not yet started; `approvals` counts pending tasks awaiting an approval decision; `waiting` (omitted when `0`) counts running tasks awaiting an answer; `cron_running` (omitted when `0`) counts currently executing TODO runs (scheduled or manual `Run now`, excluding queued runs); `latest_done_task_id` omits quiet `nothing` scheduled runs.
+  - UI polling & unread marks: polled every **5 seconds** while Chat is visible to render square status badges (breathing hollow/filled blue for running, solid orange for pending, solid blue for unviewed completions). `now` is server UTC time (RFC 3339): a completion observed by Chat counts as unviewed only if later than `first_response.now - first_response_duration` (avoiding client clock skew; against older runtimes without `now`, it must exceed the newest completion in the first response). Whenever any topic reports `cron_running > 0`, the sidebar's TODO alarm-clock button displays the running mark and count in its tooltip/accessible label (e.g., `"TODO runs — 2 running"`), retaining the last count on transient poll errors and clearing on runtime switch.
+
+#### Settings, Persona, Heartbeat, Contacts, Files, and Audit (via `/proxy`)
+
+- **Target Console settings (`mode: console`)**: `GET|PUT /settings/agent`, `POST /settings/agent/models`, `POST /settings/agent/test`, `GET|PUT /settings/console`, `GET|PUT /settings/auto-update`, `POST /settings/auto-update/check`, `/auth/codex/*`, `/auth/xai/*`.
+- **Overview**: `GET /overview`.
+- **Persona & Heartbeat**:
+  - `GET /persona/identity` (`{exists, identity}` including `soul` and `extra`) and `PUT|PATCH /persona/identity` (`name`, `name_alts`, `creature`, `vibe`, `emoji`, `soul`, `extra`).
+  - `GET|PUT|DELETE /persona/profile_image`.
+  - `GET /heartbeat/workflows` (`{items, task, task_empty}` in order, with effective tick prompt), `PUT /heartbeat/workflows` (`{"items": [...]}` replacing list in order while preserving rows with an `id`), `POST /heartbeat/workflows` (optional `position`), and `GET|PATCH|DELETE /heartbeat/workflows/{id}` (`title`, `instructions`, `enabled`, `position`).
+- **Legacy file projections** (rendered from and parsed back into `agent.db`):
+  - `GET /state/files` and `GET|PUT /state/files/{name}` (`cron.yaml | identity.yaml | soul.md | HEARTBEAT.md`).
+  - `GET /persona/files` and `GET|PUT /persona/files/{name}` (`identity.yaml | soul.md`).
+  - `GET|PUT /todo/files/cron.yaml` (TODO list rendered as `cron.yaml` text).
+- **Contacts** (whole-file `/contacts/files/*` routes are removed; `/contacts/item` edits a single contact's YAML):
+  - `GET /contacts/list?status=all|active|inactive` — may include a derived, endpoint-relative `profile_image_url` when a cached image exists (never persisted to Contact YAML; fetched through the selected endpoint so remote images never read from the local runtime).
+  - `GET /contacts/profile_image?contact_id=<contact_id>`.
+- **Audit**: `GET /audit/files` and `GET /audit/logs?file=<name>&limit=<n>[&cursor=<opaque>]`.
+
+---
+
+## Security and Caching Notes
+
+- **Password configuration**: `console.password` or `console.password_hash` is optional—leave both empty only on loopback bindings. Even without a password, Console clients automatically acquire and renew a session token unless the user explicitly logs out.
+- **Bearer authentication & hardening**: protected APIs require `Authorization: Bearer <token>` headers (tokens are never placed in URLs or logs) when a password is set. Backend anti-bruteforce rate limiting is enabled.
+- **No-store caching**: JSON API responses emit `no-store` cache headers, and all SPA `fetch` requests specify `cache: "no-store"`.
+
+### Sliding Session Expiration (`console.session_ttl`)
+
+- **Persistence**: `console.session_ttl` (default `168h` / 7 days) operates as a sliding inactivity window. Sessions are persisted as SHA-256 token hashes in `agent.db` (`console_sessions`), surviving Console restarts.
+- **Qualifying user activity**: interactive client events—pointer/touch presses, key presses, browser wheel scrolling, user-initiated route navigations, and chat submissions—trigger a throttled `POST /api/auth/renew` (`clamp(remaining/4, 1s, 15m)` client-side; `clamp(ttl/5, 1s, 10m)` server-side DB write threshold). The bearer token stays unchanged to prevent concurrent replacement races, and expiry updates are strictly monotonic.
+- **Multi-tab sync**: browser tabs synchronize renewed expiry timestamps and logouts via `localStorage` (`mistermorph_console_auth_v1`), keeping background tabs alive without duplicate renewals and signing out all tabs together on logout.
+- **Non-renewing traffic**: background polling (`GET /api/auth/me`, `GET /api/endpoints`, periodic `/api/proxy` refreshes, Android's `GET /api/notifications/events`, desktop update checks, preview-ticket renewals), cursor-only `mousemove`, passive reading, typing in native desktop/mobile text inputs without tapping/non-input key presses/navigation/send, and open WebSockets (`POST /api/stream/ticket`, `/api/stream/ws`, `/api/notifications/ws`) never extend `console.session_ttl`.
+- **Expiry & revocation**: on session expiry or logout, clients immediately close `/api/notifications/ws` and subsequent API or `/api/stream/ticket` requests fail with `401` (an already-open `/api/stream/ws` task socket runs until closed/disconnected, after which reconnecting requires a valid session). Expired, unknown, or logged-out tokens are permanently rejected with `401` by `POST /api/auth/renew` (even when password auth is disabled if a revoked/expired bearer token is presented).
+
+---
 
 ## Setup Wizard
 
-- When no readable `config.yaml` is found, `morph install` starts an interactive setup wizard.
-- The wizard now includes Console setup inputs:
-  - `console.listen`
-  - `console.base_path`
-  - `console.password`
-  - first `console.endpoints[]` entry (`name`, `url`, `auth_token` env var name)
-- After input, wizard prints:
-  - generated Console config snippet
-  - suggested env var names
-  - endpoint health probe result (`GET <endpoint>/health`)
-- If the endpoint URL is local loopback (`localhost` / `127.0.0.1` / `::1`), wizard auto-generates a runtime auth token and uses `MISTER_MORPH_SERVER_AUTH_TOKEN` for endpoint auth.
+When no readable `config.yaml` exists, `morph install` launches an interactive setup wizard that collects Console settings:
 
-## Build (production static)
+- `console.listen`, `console.base_path`, and `console.password`
+- Initial `console.endpoints[]` entry (`name`, `url`, and `auth_token` environment variable name)
 
-1. Build the Console and stage it as the CLI/backend binary's embedded assets
-   (`scripts/build-backend.sh` does both, then builds the binary):
+Upon completion, the wizard outputs a generated `config.yaml` snippet, suggested environment variables, and a live `GET <endpoint>/health` probe result. For loopback endpoint URLs (`localhost`, `127.0.0.1`, `::1`), the wizard auto-generates a runtime auth token wired to `MISTER_MORPH_SERVER_AUTH_TOKEN`.
 
-```bash
-web/console-nsh/scripts/build-web.sh
-./scripts/stage-console-assets.sh
-```
+---
 
-3. Start console backend + static hosting:
+## Build and Development
 
-```bash
-MISTER_MORPH_SERVER_AUTH_TOKEN=dev-token \
-MISTER_MORPH_ENDPOINT_TELEGRAM_TOKEN=dev-token \
-MISTER_MORPH_CONSOLE_PASSWORD=secret \
-go run ./cmd/mistermorph console
-```
+### Production Static Build
 
-Example `config.yaml` snippet (`console.endpoints` is optional now):
+1. Build the Console SPA and stage its static bundle for Go embedding (`./scripts/build-backend.sh` runs both steps and compiles `morph`):
 
-```yaml
-server:
-  auth_token: "${MISTER_MORPH_SERVER_AUTH_TOKEN}"
+   ```bash
+   web/console-nsh/scripts/build-web.sh
+   ./scripts/stage-console-assets.sh
+   ```
 
-console:
-  endpoints:
-    - name: "Telegram"
-      url: "http://127.0.0.1:8787/runtime"
-      auth_token: "${MISTER_MORPH_ENDPOINT_TELEGRAM_TOKEN}"
-```
+2. Start the Console backend and static host:
 
-4. Open:
+   ```bash
+   MISTER_MORPH_SERVER_AUTH_TOKEN=dev-token \
+   MISTER_MORPH_ENDPOINT_TELEGRAM_TOKEN=dev-token \
+   MISTER_MORPH_CONSOLE_PASSWORD=secret \
+   go run ./cmd/mistermorph console
+   ```
 
-`http://127.0.0.1:9080/`
+   Example `config.yaml` (`console.endpoints` is optional):
 
-## Dev
+   ```yaml
+   server:
+     auth_token: "${MISTER_MORPH_SERVER_AUTH_TOKEN}"
 
-1. Build the Console into a folder and serve it from there, so a rebuild shows on reload:
+   console:
+     endpoints:
+       - name: "Telegram"
+         url: "http://127.0.0.1:8787/runtime"
+         auth_token: "${MISTER_MORPH_ENDPOINT_TELEGRAM_TOKEN}"
+   ```
 
-```bash
-web/console-nsh/scripts/build-web.sh /tmp/morph-console
-./scripts/stage-console-assets.sh /tmp/morph-console
-MISTER_MORPH_CONSOLE_PASSWORD=secret \
-MISTER_MORPH_SERVER_AUTH_TOKEN=dev-token \
-go run ./cmd/mistermorph console --console-static-dir /tmp/morph-console
-```
+3. Open `http://127.0.0.1:9080/`.
 
-2. Open `http://127.0.0.1:9080/`. After changing the Console, run `build-web.sh` again and reload.
+### Local Development and Hot Reload
 
-   For hot reload instead, keep a Console running (`morph console`, on `127.0.0.1:9080`), run
-   `scripts/dev-console.sh` and open `http://127.0.0.1:9082/`: a saved change shows at once,
-   without a rebuild or reload. It runs nsh's web dev server and a proxy that puts the page and
-   that Console's `/api` on one origin; Ctrl-C stops both. `API` points it at another Console,
-   and `DEV_PORT` and `NSH_PORT` change its ports.
+1. **Static directory reload**: build into an external directory and serve it via `--console-static-dir` so subsequent `build-web.sh` runs appear on browser reload:
 
-3. Check and test the Console:
+   ```bash
+   web/console-nsh/scripts/build-web.sh /tmp/morph-console
+   ./scripts/stage-console-assets.sh /tmp/morph-console
+   MISTER_MORPH_CONSOLE_PASSWORD=secret \
+   MISTER_MORPH_SERVER_AUTH_TOKEN=dev-token \
+   go run ./cmd/mistermorph console --console-static-dir /tmp/morph-console
+   ```
 
-```bash
-cd web/console-nsh
-nsh check
-nsh test --web-host tests/noHost.js
-```
+2. **Live hot reload**: with a Console running (`morph console` on `127.0.0.1:9080`), run `./scripts/dev-console.sh` and open `http://127.0.0.1:9082/`. Saved edits apply immediately via `nsh`'s dev server and a same-origin `/api` proxy (`Ctrl+C` stops both; override target/ports via `API`, `DEV_PORT`, and `NSH_PORT`).
 
-Notes:
-- If you omit `--console-static-dir`, `console` falls back to its embedded SPA assets.
-- `./scripts/stage-console-assets.sh` is required before `go run ./cmd/mistermorph ...`, because the CLI validates embedded Console assets at startup.
-- Optional external endpoints should point to an existing channel runtime such as `morph telegram`, `morph slack`, `morph line`, or `morph lark`.
+3. **Type-check and test**:
 
+   ```bash
+   cd web/console-nsh
+   nsh check
+   nsh test --web-host tests/noHost.js
+   ```
+
+**Notes**:
+- Omitting `--console-static-dir` falls back to embedded SPA assets.
+- `./scripts/stage-console-assets.sh` is required before `go run ./cmd/mistermorph ...` because the CLI validates embedded Console assets at startup.
+- Optional external endpoints should target running channel processes such as `morph telegram`, `morph slack`, `morph line`, or `morph lark`.
+
+---
 
 ## Shared topics in the terminal
 
-`morph chat` (or `morph`) executes locally. It does not start Console,
-bind `console.listen`, or require a runtime token. Start `morph console`
-separately to use the Web UI.
+### Local Shared History and Process Locking
 
-Chat and Web share topic IDs, tasks, replies, workspace attachments, and context
-checkpoints when they use the same `file_state_dir` and `tasks.dir_name`, with
-`console` enabled in `tasks.persistence_targets`. Disabling persistence also
-disables cross-process history sharing. Chat does not change this setting.
+`morph chat` (or `morph`) executes locally without starting the Console server, binding `console.listen`, or requiring a runtime token (start `morph console` separately for the Web UI).
 
-The first message creates a topic. `/topics` opens the same topic picker used
-for explicit remote connections, filtered by the current workspace. Use
-`/topic switch <id>` or `chat --topic <id>` to open an existing topic, including
-one outside the picker scope. `/solo` opens [Solo](#solo), the agent's one
-pinned conversation (made on first use). Selecting a topic restores its history with the
-normal chat presentation. `/topic history` reads the latest saved history;
-`/topic history more` loads older entries. Each new local turn reads shared
-history again, including messages added by Web.
+- **Shared persistence**: terminal chat and Web Console share topic IDs, tasks, replies, workspace attachments, and context checkpoints whenever they share `file_state_dir` and `tasks.dir_name` with `console` included in `tasks.persistence_targets` (disabling persistence disables cross-process history sharing; `morph chat` never alters this setting). `<file_state_dir>/stats/topics_projection.json` is only a derived list cache—local chat reads the shared task store directly.
+- **Topic selection & history**: the first message creates a topic. `/topics` opens the workspace-filtered topic picker; `/topic switch <id>` or `morph chat --topic <id>` opens any existing topic (including outside the current workspace); `/solo` opens [Solo](#solo) (`_solo`, created on first use). `/topic history` displays recent saved turns, `/topic history more` loads older pages, and each new local turn refreshes shared history (including turns added from the Web UI).
+- **Locks & lifecycle**: the task store replays journal updates under a process-shared file lock before reads and writes. Local chat skips Console's restart recovery and holds a separate session ownership lock so starting `morph console` cannot cancel active terminal tasks; if chat exits unexpectedly, the next store access marks its unfinished tasks canceled. Separate topics execute concurrently, while an active topic in chat prevents other executors from starting a turn or deleting it (stop and approve local tasks in their owning terminal).
+- **Flags & exit**: supports local flags such as `--model` and `--workspace` (`--standalone` is a hidden compatibility alias). Local `/exit` and `/quit` cancel the active local task and save its outcome without stopping a running Console; local topic switches and context-changing commands wait for active tasks or approvals to complete.
 
-The task store refreshes its projection from the journal under a process-shared
-file lock before reads and writes. Chat does not run Console's restart recovery.
-A live chat session holds a separate ownership lock so starting Console cannot
-cancel its tasks. When that session exits unexpectedly, subsequent store access
-marks its unfinished tasks canceled. Different topics can execute independently.
-While a topic is active in chat, another executor cannot start a turn or delete
-that topic. Stop and approve local tasks in their owning terminal.
+### Connecting to a Remote Runtime (`--runtime-url`)
 
-Ordinary chat accepts local execution flags such as `--model` and `--workspace`.
-`--standalone` is a hidden compatibility alias, with the same topics and UI.
-Local `/exit` and `/quit` cancel the current task and save the outcome. They do
-not stop a separately running Console. Local topic switching and context-changing
-commands wait until the current task or approval finishes.
+To connect `morph chat` directly to a running Console runtime:
 
-`<file_state_dir>/stats/topics_projection.json` remains a derived list cache.
-Local chat reads the shared task store, so this cache is not its history source.
-
-The remaining connection details apply when `--runtime-url` is explicitly set.
-
-To connect to an explicit address with `--runtime-url`, enable that Console's
-public runtime API with `server.auth_token`, then set
-`MISTERMORPH_RUNTIME_TOKEN` to that Console's `server.auth_token` using your
-shell/secret manager. Explicit URLs never inherit automatic local credentials or
-the local configuration token. Do not put the token in a URL or CLI flag.
+1. Enable the target Console's public runtime API by configuring `server.auth_token`.
+2. Export `MISTERMORPH_RUNTIME_TOKEN` in your shell or secret manager matching `server.auth_token` (explicit `--runtime-url` connections never inherit auto-generated local credentials or local config tokens; never pass tokens in URLs or CLI flags).
 
 ```bash
 morph chat
@@ -747,86 +566,58 @@ morph chat --runtime-url http://127.0.0.1:9080/runtime
 morph chat --runtime-url https://morph.example.com/morph/runtime --topic <topic-id>
 ```
 
-Use the full runtime API base URL, including any reverse-proxy prefix. Non-loopback
-connections require HTTPS. This connects directly to `/runtime`, not the browser
-session/proxy API. Connection failure never starts a local agent. Explicit local
-provider/model/skills/execution overrides and `--workspace`/`--no-workspace` cannot
-be combined with `--runtime-url`. In remote chat, use `/workspace` to set the
-server workspace.
+- **Connection rules**: pass the complete `/runtime` base URL (including any reverse-proxy prefix); non-loopback addresses require HTTPS. Connects directly to `/runtime` rather than browser `/api` endpoints, and connection failures never fall back to a local agent. Local provider/model/skills/execution flags and `--workspace` / `--no-workspace` cannot be combined with `--runtime-url` (use `/workspace` in-session to manage the server workspace).
+- **Remote `/topics` picker**: lists topics in the **server-resolved current workspace** (never client `cwd`). Arrow keys move selection; `Enter` opens a topic or triggers New topic / Load more; `Esc` returns to the prior conversation and draft; typing filters loaded titles/IDs; `Ctrl+L` loads more; `Ctrl+R` refreshes the workspace view; `Ctrl+S` prints full endpoint/workspace/status; `Ctrl+N` starts a local draft (the server topic is created on first message, as no empty-topic API exists). Topics outside the picker's workspace remain accessible via `/topic switch <id>`.
 
-In connected mode, `/topics` opens the picker and queries the runtime API.
-The picker shows topics in the **server-resolved current workspace**, never the
-client's working directory. Arrow keys move selection;
-Enter opens the selected topic or activates the New topic / Load more row; Esc returns to the previous conversation and its draft. Type to
-filter loaded titles/IDs, Ctrl+L loads more, Ctrl+R refreshes the fixed workspace,
-Ctrl+S prints the full endpoint/workspace/status, and Ctrl+N starts a local draft in that workspace. The first message creates the
-server topic. There is no empty-topic creation API. Topics outside the picker scope
-remain accessible via `/topic switch <id>`.
+### Remote Slash Commands
 
-| Command | Explicit remote connection behavior |
+| Command | Explicit `--runtime-url` behavior |
 | --- | --- |
-| `/topic new` | Resume the single new-topic draft, or start one without creating server state |
-| `/topic switch <id>` | Validate and load an existing topic; failure preserves the current view |
-| `/topic history [more]` | Redisplay loaded history / load the next older page |
-| `/workspace` | Read server workspace (draft: show pending path/default intent) |
-| `/workspace attach <path>` | Bind an existing topic on the server, or stage a path for the draft's first send |
-| `/workspace detach` | Remove attachment; resolve server default, **not** disable workspace |
-| `/status` | Full endpoint/topic/workspace and server context metadata |
-| `/stop` | Explicitly stop tasks for the selected topic only |
-| `/models`, `/skills`, `/think`, `/ctx` | Execute the Console runtime command in the current topic; `/ctx` requires an existing topic |
-| `/clear` | Clear model context and its checkpoint, retaining shared chat history; its former name `/reset` still works |
-| `/init`, `/update` | Create/read or regenerate AGENTS.md in the server workspace |
-| `/approve`, `/deny` | Resolve the pending approval through Console; y/n also works in the panel |
-| `/agents`, `/agent`, `/subagents` | Inspect retained child execution records; Ctrl+G opens the same view |
-| `/steer <child-id> <message>` | Send a running subagent of the topic's task a message ([Messages to running subagents](#messages-to-running-subagents)) |
-| `/topic title regenerate` | Server-generated title, not manual rename |
-| `/topic delete` | Confirm with y; server deletion also stops tasks and cleans up context |
-| `/exit`, `/quit` | Disconnect without stopping server tasks |
+| `/topic new` | Resumes the single new-topic draft, or starts one without creating server state |
+| `/topic switch <id>` | Validates and loads an existing server topic; failure preserves the current view |
+| `/topic history [more]` | Redisplays loaded history or loads the next older page |
+| `/workspace` | Reads server workspace (for drafts, shows pending path or default intent) |
+| `/workspace attach <path>` | Binds an existing topic on the server, or stages a path for the draft's first send |
+| `/workspace detach` | Removes topic attachment and resolves server default (does **not** disable workspace) |
+| `/status` | Displays full endpoint, topic, workspace, and server context metadata |
+| `/stop` | Stops tasks in the selected topic only (same as `Esc` or `Ctrl+C` while running) |
+| `/models`, `/skills`, `/think`, `/ctx` | Executes the Console runtime command in the current topic (`/ctx` requires an existing topic) |
+| `/clear` | Clears model context and its checkpoint while retaining shared chat history (alias `/reset` still works) |
+| `/init`, `/update` | Creates/reads or regenerates `AGENTS.md` in the server workspace |
+| `/approve`, `/deny` | Resolves a pending approval through Console (`y`/`n` also works in the approval panel) |
+| `/agents`, `/agent`, `/subagents` | Inspects retained child execution records (`Ctrl+G` opens the same view) |
+| `/steer <child-id> <message>` | Sends a message to a running subagent of the topic's active task ([Messages to running subagents](#messages-to-running-subagents)) |
+| `/topic title regenerate` | Requests a server-generated title and icon (not manual rename) |
+| `/topic delete` | Confirms with `y`; server deletion stops active tasks and cleans up context |
+| `/exit`, `/quit` | Disconnects without stopping server tasks |
 
-Paths are interpreted on the **server**. Drafts are kept per topic only until the
-client exits. Switching away or losing the connection does not stop tasks.
-Esc or Ctrl+C while running stops tasks in the current topic, as does `/stop`.
-Unknown submission outcomes are never automatically retried: inspect `/topics` and
-history before sending again, especially after first-topic creation. A draft with
-an unresolved creation remains blocked to prevent duplicate topics. Pending tasks
-show the common approval panel; decisions in either terminal or Web apply to the
-same server task. Approving resumes it, and denying rejects the pending action.
+- **Server semantics, approvals, and drafts**: all paths resolve on the **server**. Per-topic drafts stay in client memory until exit. Switching topics or losing connectivity never stops server tasks. Ambiguous submission outcomes are never auto-retried—inspect `/topics` and history before resending, especially on initial topic creation (an unresolved creation blocks the draft to prevent duplicate topics). Pending tasks display the shared approval panel; approving or denying in either terminal or Web resolves the same server task.
 
-HTTP polling (normally every 3 seconds, backing off to 30 seconds on errors)
-remains authoritative. WebSocket snapshots add multiline text/reasoning previews,
-plan steps, recent activity and current activity for up to four active tasks in the
-selected topic; other tasks remain
-HTTP-tracked. Stream failures retry with backoff without interrupting polling.
-Switching views or exiting closes subscriptions without stopping server tasks.
-HTTP terminal results replace previews, so final answers are not printed twice.
-Progress is bounded and clipped to terminal dimensions, keeping the composer
-visible. Text/reasoning remain snapshot previews. Execution records are appended
-to the transcript and retained with completed or pending tasks: tool parameters
-and output, plan steps, file diffs, retries, and child-agent events. Reconnecting
-uses record sequence numbers to avoid printing the same events twice. Retention
-is bounded; see [terminal chat](chat.md#inspect-subagents) for limits. Older tasks
-without execution traces restore their saved plans and tool activities alongside
-their replies. Details that were never stored cannot be recovered.
-Polling discovers other clients' new tasks,
-title/workspace changes and deletion, including after the last task finishes.
-Loaded history uses the normal chat presentation: `❯` for user messages and
-Markdown for replies. Task IDs and successful completion statuses stay out of
-message text; errors and approval requests appear separately. `/topic history`
-gives the canonical loaded projection, including steering instructions. The `/` command
-menu and `$` skill menu use the common chat UI; skills are read from Console.
-Input recall history is saved locally, including multiline input. `/status` uses
-the normal labelled display, and the startup header shows the provider and model.
-The Console process must also be updated for the restored commands and records.
-Remote chat does not read local topic files or import terminal input history.
-Server persistence settings still apply.
+### Live Streaming, Polling, and History Projection
+
+- **Authoritative polling + WebSocket previews**: HTTP polling (`3s` normal interval, backing off up to `30s` on error) is authoritative and detects other clients' tasks, title/workspace edits, and deletions (even after all tasks finish). WebSocket snapshots add multiline text/reasoning previews, plan steps, recent activity, and current activity for up to **4 active tasks** in the selected topic (additional tasks remain HTTP-tracked; stream errors retry with backoff without interrupting polling; switching views or exiting closes subscriptions cleanly). Final HTTP results replace previews without duplicate printing, and progress is clipped to terminal dimensions to keep the composer visible.
+- **Execution traces**: tool parameters/outputs, plan steps, file diffs, retries, and child-agent events append to the transcript with sequence-number deduplication across reconnects (retention is bounded; see [terminal chat](chat.md#inspect-subagents)). Older tasks lacking execution traces restore saved plans and tool activities alongside replies; unstored details cannot be recovered.
+- **Presentation & menus**: loaded history renders `❯` for user prompts and Markdown for replies (omitting task IDs and routine completion statuses; errors and approvals appear separately; `/topic history` outputs the canonical projection including steering instructions). `/` command and `$` skill menus use the common chat UI backed by Console skills; multiline input recall saves locally; `/status` and the startup banner show provider and model. Keep the Console server updated alongside the CLI for full command and trace support. Remote chat never reads local topic files or imports local terminal input history, while honoring server persistence settings.
+
+---
 
 ## State Storage
 
-The agent's state is in SQLite, next to the journal and the memories:
+Agent state lives in SQLite alongside the journal and memory files:
 
-- `<file_state_dir>/agent.db`: the config (unless `--config` names a file), the identity and soul, the heartbeat workflows, contacts (with an index of every channel identifier), the contacts bus inbox and outbox, the TODO list, Console login sessions, Agent Link peers, each conversation's context use, latest request snapshot and workspace, and the recently used workspaces.
-- `<file_state_dir>/usage.db`: LLM usage, one row per call (`stats.llm_usage.retention_days` bounds it); also the coder tool's runs and the last subscription quota of each coding CLI (`coder_quota`: Codex, Claude Code, the Antigravity CLI, Grok Build).
+- **`<file_state_dir>/agent.db`**: runtime configuration (unless `--config` specifies a file), persona (`identity` and `soul`), heartbeat workflows, contacts (indexed across every channel identifier), contacts bus (`inbox` and `outbox`), TODO list, Console login sessions (`console_sessions`), Agent Link peers, per-conversation context usage, latest request snapshots, topic workspace attachments, and recently used workspaces (`workspace_uses`).
+- **`<file_state_dir>/usage.db`**: per-call LLM usage records (bounded by `stats.llm_usage.retention_days`), `coder` tool runs, and cached coding-CLI subscription quotas (`coder_quota`: Codex, Claude Code, Antigravity CLI, Grok Build).
 
-Each change is one transaction; there are no lock files for these stores (the TODO scheduler keeps `locks/cron.scheduler.lck`). The files an older version kept (`config.yaml` at the default path, `persona/identity.yaml`, `persona/soul.md`, `HEARTBEAT.md`, `contacts/ACTIVE.md`, `INACTIVE.md`, `bus_inbox.json`, `bus_outbox.json`, `cron.yaml`, `console/sessions.json`, `agentlink/peers.json`, `topics/*/context*.json` and `workspace.json`, `stats/llm_usage/*.jsonl`) are imported the first time the database opens after the config is loaded (so a custom `contacts.dir_name` is honoured) and renamed `*.imported`; a record that does not parse is skipped and listed in the database's `meta` table under `import_rejects:<store>`.
+Each mutation commits in a single SQLite transaction without external lock files (the TODO scheduler retains `locks/cron.scheduler.lck`).
 
-The Console's System settings say where the config is kept. Use `morph state export <dir>` and `morph state import <dir>` to work on the state as files, `morph config export|import|edit` for the config alone, and `morph state snapshot <dir>` for backups. `morph state import` changes only what the folder has a file for: a missing file leaves its store as it is, and `contacts/ACTIVE.md` without `INACTIVE.md` replaces the active contacts and keeps the inactive ones (and the other way round).
+### Legacy File Import (`*.imported`)
+
+On the first database open after configuration loads (honoring custom `contacts.dir_name`), legacy state files—default `config.yaml`, `persona/identity.yaml`, `persona/soul.md`, `HEARTBEAT.md`, `contacts/ACTIVE.md`, `INACTIVE.md`, `bus_inbox.json`, `bus_outbox.json`, `cron.yaml`, `console/sessions.json`, `agentlink/peers.json`, `topics/*/context*.json`, `topics/*/workspace.json`, and `stats/llm_usage/*.jsonl`—are imported once and renamed to `*.imported`. Any unparseable record is skipped and recorded in the `meta` table under `import_rejects:<store>`.
+
+### State and Config CLI
+
+**Settings → System** reports where active configuration is stored. To inspect, edit, or back up SQLite state from the CLI:
+
+- `morph state export <dir>` / `morph state import <dir>` — exports or imports state as plain files. `morph state import` updates only stores whose corresponding files exist in `<dir>` (for example, providing `contacts/ACTIVE.md` without `INACTIVE.md` replaces active contacts while preserving inactive ones, and vice versa).
+- `morph config export | import | edit` — exports, imports, or interactively edits configuration alone.
+- `morph state snapshot <dir>` — creates a consistent backup snapshot.

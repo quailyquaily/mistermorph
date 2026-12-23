@@ -30,7 +30,7 @@ wecom:
 
 ## Access modes
 
-- **Standard paired mode** (`confirmed_chat: false`): accepts private text messages from the paired owner with replay/receipt deduplication, routes turns through Morph's agent loop using the configured workspace (`workspace_dir` / workspace attachments), tools (`tools.read_file`, `tools.bash`), and Guard, and supports passive replies, multi-part proactive delivery, Console-approved tool actions, and scheduled reminders.
+- **Standard paired mode** (`confirmed_chat: false`): accepts private text messages from the paired owner with replay and receipt deduplication. Turns run through Morph's agent loop using the configured workspace (`workspace_dir` / workspace attachments), tools (`tools.read_file`, `tools.bash`), and Guard, supporting passive replies, multi-part proactive delivery, Console-approved tool actions, and scheduled reminders.
 - **Confirmed chat mode** (`confirmed_chat: true`): text-only private chat with no tools, no proactive delivery, and no reminders. Each message receives a 60-second `/confirm <code>` challenge that must be echoed with the exact original text before reaching the model.
 
 ## Behavior and controls

@@ -1,9 +1,9 @@
 # nsh Upstream
 
-What Mister Morph sends to [nsh](https://github.com/longbridge/nsh): the pull requests and issues
-opened there, and, for each patch we carry against nsh, whether it has gone upstream and when it can
-be dropped. Update this page when a pull request or issue is opened, merged or closed, and on every
-nsh upgrade.
+Tracks what Mister Morph sends upstream to [nsh](https://github.com/longbridge/nsh): open and closed
+pull requests and issues, plus every local patch we carry against nsh, whether it has landed
+upstream, and when it can be dropped. Update this page whenever an upstream PR or issue is opened,
+merged, or closed, and on every nsh upgrade.
 
 Last checked: 2026-12-19, against nsh 0.10.1 (the version we pin and the latest release,
 2026-12-18) and nsh `main` at `d30879d`.

@@ -4,10 +4,10 @@ This document explains the runtime layering used by channel runtimes such as Tel
 
 The short version:
 
-- adapter layer decides whether a message should become a task
-- `runtimecore` decides when and where that task runs, and drives task status transitions
-- `daemonruntime.TaskView` holds the current task metadata view
-- `taskruntime` decides how that accepted task is executed
+- The **adapter layer** decides whether an inbound event should become a task.
+- **`runtimecore`** decides when and where an accepted task runs, and drives task status transitions.
+- **`daemonruntime.TaskView`** holds the current task metadata view.
+- **`taskruntime`** executes the accepted task through the agent engine.
 
 ## Three Layers
 
@@ -37,7 +37,7 @@ This is the worker and lifecycle layer.
 
 It includes:
 
-- per-conversation queue (16 waiting jobs; a message that finds it full is refused at once with a short busy reply and a canceled task, on Telegram, Slack, Discord and the account DM channels)
+- per-conversation queue (`16` waiting jobs; when full, new messages on Telegram, Slack, Discord, and account DM channels are rejected immediately with a busy reply and a `canceled` task record)
 - per-conversation worker
 - task status transitions
 - writing queued/running/done/failed snapshots into the runtime task view
@@ -156,10 +156,10 @@ So they should not live in the same abstraction.
 
 When reading or changing code, use this rule:
 
-- if the question is "should we respond?" or "how do we talk to this platform?", it belongs to the adapter layer
-- if the question is "when does this job run?" or "what task status should it have?", it belongs to `runtimecore`
-- if the question is "how is the accepted task exposed to `/tasks` or persisted to disk?", it belongs to the `daemonruntime.TaskView` layer
-- if the question is "how do we run the accepted task through the agent?", it belongs to `taskruntime`
+- **"Should we respond?" or "How do we talk to this platform?"** -> adapter layer
+- **"When does this job run?" or "What task status should it have?"** -> `runtimecore`
+- **"How is the accepted task exposed to `/tasks` or persisted to disk?"** -> `daemonruntime.TaskView`
+- **"How do we run the accepted task through the agent?"** -> `taskruntime`
 
 ## Code Pointers
 

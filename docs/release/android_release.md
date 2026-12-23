@@ -113,7 +113,7 @@ The app's **Dashboard** lists the tasks Play needs before a release. The text to
 Internal testing reaches up to 100 testers you name, in minutes, without review.
 
 1. Go to **Test and release** → **Testing** → **Internal testing** → **Testers**. Create an email list with your testers' Google accounts, and save.
-2. Click **Create new release**. The first time, the page asks about app signing: do Part 3, step 2.
+2. Click **Create new release**. The first time, the page asks about Play App Signing: follow Part 3, item 1 (keep **Use Google-generated key**).
 3. Upload `MrMorph.aab` (Part 4). This first one has to be by hand: Play takes uploads from the API only after it. If Play refuses it, see Troubleshooting.
 4. **Release name** fills itself from the version name. **Release notes**: a line, or a link to the release on GitHub.
 5. Click **Next**, then **Save and publish**.
@@ -128,7 +128,7 @@ Check on a real phone, at least:
 - [ ] On a tablet or a foldable, if you have one: the app rotates and resizes
 - [ ] Voice input, task notifications and saving a file
 - [ ] Settings → System → Updates offers no APK (Part 1, item 2)
-- [ ] An earlier `MrMorph-android.apk` updates to the Play build without losing its saved servers (only true if Part 3 used the release key)
+- [ ] An earlier `MrMorph-android.apk` updates to the Play build without losing its saved servers (applies only if Play App Signing uses the same app signing key rather than a separate Google-generated key; see Part 3)
 
 ## Part 8: Release to everyone (production)
 

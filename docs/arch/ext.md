@@ -56,7 +56,7 @@ export const routeExtensions = {
 };
 ```
 
-`setupFreePaths` is added to the setup guard's allowlist (lib/router.ts). It only bypasses the
+`setupFreePaths` is added to the setup guard's allowlist (`lib/router.ts`). It only bypasses the
 setup-completion guard; it does not make a route public, and normal Console auth still applies.
 There is no hook for extra pages yet.
 

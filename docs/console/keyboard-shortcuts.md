@@ -125,7 +125,7 @@ elsewhere.
 | New topic | `Mod+Shift+O` | `Mod+N` | on the Chat page |
 | Search topics | `Mod+K` | `Mod+K` | on the Chat page, while the topic list shows |
 | Go to the message field | `Mod+I` | `Mod+I` | on the Chat page, while a conversation shows |
-| Stop the running task | `Escape` | in the Chat page's message field, see below |
+| Stop the running task | `Escape` | `Escape` | in the Chat page's message field (see below) |
 | Go to Topics | `Alt+Shift+1` | `Mod+1` | on every page |
 | Go to Contacts | `Alt+Shift+2` | `Mod+2` | on every page |
 | Go to TODO | `Alt+Shift+3` | `Mod+3` | on every page |
@@ -171,11 +171,11 @@ It acts only while all of this holds, and does nothing otherwise:
   being dragged take it first. The press that ends one of those never also
   stops the task, nor do its repeats while the key stays down: press again.
 
-Once the runtime has taken the stop, the task counts as stopping until it has
-ended. A stop that failed is said as any other error of the page and can be
-asked again. A control that asked for the same execution's stop first is the
-only one to ask (`web/console-nsh/lib/stopRequests.ts`, which a TODO item's
-two Stop buttons share).
+Once the runtime accepts the stop request, the task counts as stopping until it
+has ended. A failed stop request is shown like any other page error and can be
+retried. Whichever control asks to stop an execution first deduplicates
+concurrent requests (`web/console-nsh/lib/stopRequests.ts`, shared with a TODO
+item's two Stop buttons).
 
 The keys can be changed like any other, but not to ones the message field
 uses itself (typing, moving, editing). Other keys than Escape also act while

@@ -105,11 +105,12 @@ in takes half as much again as the loudest that was heard then (`SUSPECT_OVER`).
 there whenever the agent speaks. So after a second of the agent's voice with nothing near it
 (`SUSPECT_NEAR`) it was somebody who stopped to think, and they cut in as before.
 
-All of this needs a host that takes most of the echo out of the recording before. A host says so when
-it starts a recording (`echoCancelled`). Where it does not, the agent would cut itself off as soon as
-it speaks. There the person can cut in while the agent thinks, between two pieces of a reply too,
-since nothing plays then. While it speaks the microphone is closed: the piece is heard out, and the
-cross ends the conversation.
+Full barge-in requires a host that removes speaker echo from the microphone stream beforehand. The
+host reports whether echo cancellation is active when starting a recording (`echoCancelled`). Without
+echo cancellation, the agent would cut itself off as soon as it spoke; on those hosts, the microphone
+closes during clip playback (so each spoken piece finishes cleanly, or the user ends voice mode with
+the close button) and re-opens while the agent thinks and between spoken pieces so the user can still
+cut in there.
 
 | Host | Microphone | Cutting in |
 |---|---|---|

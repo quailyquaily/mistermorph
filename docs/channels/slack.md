@@ -160,13 +160,17 @@ The Todo chat selector includes conversations recorded in active contacts as wel
 
 When fetching a Slack DM profile, Morph uses the other participant's display name, real name, or username. If no name is available, it uses the chat ID. Reading DM profiles requires `im:read`; resolving participant names requires `users:read`. For standalone `morph slack`, profile requests use the same effective bot token and API base URL as the Slack runtime, including a token supplied through `--slack-bot-token`.
 
-## 7. Run Example
+## 7. Start the Runtime
+
+Standalone CLI:
 
 ```bash
-go run ./cmd/mistermorph slack \
+morph slack \
   --slack-bot-token "$MISTER_MORPH_SLACK_BOT_TOKEN" \
   --slack-app-token "$MISTER_MORPH_SLACK_APP_TOKEN"
 ```
+
+Or run Slack inside Console by adding `"slack"` to `console.managed_runtimes` (or toggling **Run in Console** under **Settings → Channels → Slack**). Do not run the same Slack app in both a standalone `morph slack` process and Console at the same time.
 
 ## 8. Common Errors
 
@@ -199,32 +203,19 @@ go run ./cmd/mistermorph slack \
 
 ## 10. Thread Behavior (Bus Semantics)
 
-In the current implementation, Slack thread data is passed through fields in bus messages, not used as an independent routing key.
+Slack thread identifiers travel in bus message fields rather than as separate shard keys:
 
-- On inbound, Slack `thread_ts` is written into:
-  - `MessageEnvelope.reply_to`
-  - `extensions.reply_to`
-  - `extensions.thread_ts`
-- On outbound delivery to Slack, thread selection priority is:
-  1. `extensions.thread_ts`
-  2. `extensions.reply_to`
-  3. `MessageEnvelope.reply_to`
-- Bus ordering/sharding key is `conversation_key = slack:<team_id>:<channel_id>`.
-  Thread is not part of sharding, so different threads in the same channel share the same serialized worker.
+- **Inbound**: Slack `thread_ts` is copied to `MessageEnvelope.reply_to`, `extensions.reply_to`, and `extensions.thread_ts`.
+- **Outbound**: Delivery resolves the target thread in priority order: `extensions.thread_ts` -> `extensions.reply_to` -> `MessageEnvelope.reply_to`.
+- **Sharding**: Bus ordering uses `conversation_key = slack:<team_id>:<channel_id>`, so threads within the same channel share one serialized worker.
 
-### Status: Thread-Aware Context for `smart` Group Trigger
+### Thread-Scoped History Context
 
-Implemented in V1:
+Runtime conversation history is thread-aware for both group-addressing classification and main task execution:
 
-- Runtime history scope is now thread-aware:
-- when `thread_ts` is present, history context is isolated by thread;
-- when `thread_ts` is empty, behavior remains channel-scoped.
-- This applies to both addressing classification context and main task execution context.
-- Bus `conversation_key` remains `slack:<team_id>:<channel_id>` in V1.
-
-Remaining limitation:
-
-- History is thread-scoped only for messages observed after runtime start; there is no first-hit thread backfill from Slack API yet.
+- When `thread_ts` is present, history context is isolated to that thread.
+- When `thread_ts` is empty, history remains channel-scoped.
+- Limitation: thread history covers only messages observed since the runtime started; earlier thread messages are not backfilled from the Slack Web API on first hit.
 
 ## 11. Heartbeat Delivery
 

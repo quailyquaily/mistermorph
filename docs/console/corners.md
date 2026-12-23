@@ -53,18 +53,20 @@ a provider's logo.
    tall) and a 32pt calendar day still fit 8pt, as does a floating notice (38pt on one line, taller
    when its message wraps). Its 7pt mark is a small mark on the generic 2pt, whose curve just fits it.
 4. **Docked panels keep square edges.** Side sheets (`SidePane`, the workspace and skill store
-   sheets) and columns attached to a window edge are not rounded. The page beside the sidebar is
-   the exception: the sidebar's edge bends into the top and the bottom of the frame around the
-   page's top-left and bottom-left corners, at the card radius (12pt), and the sidebar's fill
-   fills what is left outside each bend. The sidebar's selected row already flares into that edge
-   in an arc, so an edge that met the frame at right angles was a square join on a line of arcs;
-   bent, the page reads as a rounded sheet lying beside the sidebar. The line above Usage stays
-   straight and stops at the edge's line. While the agent switcher is hovered or open, its tint
-   carries on over the fill outside the top bend (`BandEdge` `cap`). The sidebar itself stays a square column against the
-   window, and so does every other docked panel. The bends are drawn by the sidebar's own canvas
-   (`BandEdge`, `components/motion/Sag.tsx`), which reaches 12pt over the page and takes no
-   presses: the page's frame and content do not move (`tests/sidebar-edge-arcs.test.tsx`). They
-   are circular on every renderer, the line being drawn, not a box's border.
+   sheets) and columns attached to a window edge are not rounded.
+
+   The page beside the sidebar is the one exception: the sidebar's right edge bends into the top
+   and bottom of the frame around the page's top-left and bottom-left corners at the card radius
+   (12pt), and the sidebar's fill covers the corner area outside each bend. Because the sidebar's
+   selected row already flares into that edge in an arc, a right-angle join looked abrupt; with the
+   bends, the page reads as a rounded sheet resting beside the sidebar. The divider above Usage
+   stays straight and stops at the edge line, and while the agent switcher is hovered or open, its
+   tint continues across the fill outside the top bend (`BandEdge` `cap`). The sidebar itself stays
+   square against the window, as does every other docked panel. Both bends are drawn on the
+   sidebar's own canvas (`BandEdge` in `components/motion/Sag.tsx`), overhanging 12pt over the page
+   with `pointerEvents` off so the page's frame and content do not shift
+   (`tests/sidebar-edge-arcs.test.tsx`). Because the bends are canvas paths rather than box
+   borders, they draw as circular arcs on every renderer.
 5. **Only the corners change.** Colors, sizes, padding, text positions, behavior and accessibility
    stay as they were; `tests/corners.test.tsx` measures the controls' frames to hold that.
 6. **Fills, borders, focus halos and shadows follow the shape by themselves.** Do not add

@@ -14,10 +14,7 @@ Both, always:
 2. **On the way back:** the reader scrolled towards newer messages, 8 points net
    (`JUMP_DEADBAND`), while far.
 
-It stays through pauses. It goes when the reader scrolls 8 points net the other way, and the moment
-`D <= 2 * H`; nothing shows it again but another 8 points down while far. Scrolling up, opening a
-conversation, a place put back, another topic or agent, a load, the topic list, a pane sliding out
-and a wide window all have it hidden, and start over.
+It stays visible across pauses and hides as soon as the reader scrolls 8 points net upward or reaches `D <= 2 * H`; once hidden, only another 8-point downward scroll while far brings it back. Scrolling up, opening a conversation, restoring a scroll position, switching topics or agents, loading, returning to the topic list, sliding a pane out, or widening to the desktop layout all start with the button hidden.
 
 ## Geometry
 
@@ -31,11 +28,10 @@ In the list's own logical points, as its `onScroll` reports them:
 | `H` | list height - top cover - foot cover | |
 | `D` | `max(0, contentSize.height - offset.y - size.height)` | the content ends with the foot cover (`endInset`) and 20pt, so `D` is 0 where the newest message rests clear of the footer; past the end (a bounce) it is 0 |
 
-`onScroll` comes only with an offset. What changes the geometry without one is measured: the list's
-`onLayout` (keyboard, rotation, browser bars, safe areas), the covers' own signals (the composer
-growing, attachments, the font size), and, while the button shows, a row or the messages changing,
-which measures the list's end from its `footer` (a mark of no height: the 20pt gap before it is the
-room that was the end padding, so the content is as tall as it was). These can only hide it.
+`onScroll` reports only scroll offsets. Geometry changes that do not fire `onScroll` are tracked separately—and can only hide the button:
+- the list's `onLayout` (keyboard, rotation, browser bars, safe areas);
+- the covers' own signals (composer growth, attachments, font size);
+- while the button is visible, row or message updates, measuring the list's end from its zero-height `footer` marker (the 20pt gap before it replaces the former end padding so total content height stays unchanged).
 
 The button's box is 44pt square with its bottom edge on the float's measured top, in the composer's
 column; its 38pt face ends on the column's gutter, at the composer's right edge. It is laid out

@@ -22,10 +22,11 @@ with it and does not get smaller than at level 2.
   holds text (`col-*`) as a theme token. Classes name them: `text-sm text-(--text-sm)` (the named
   class gives its line height, a multiple of the size), `text-(--text-13)`,
   `leading-(--leading-17-4)`, `w-(--col-88)`.
-- `lib/core/typography.js` has the levels; `sizeTokens(level)` is the tokens at one. `nshTheme(theme,
-  level)` (`lib/core/themes.js`) puts them in the theme, and `lib/stores/appearance.js` shows the
-  theme and the level together with nsh's `setTheme`. That is the app's own theme, so it is the same
-  on the web, the desktop, Android and iOS, and it changes at once with no page made again.
+- `lib/core/typography.js` defines the five levels, and `sizeTokens(level)` computes the token map
+  for a given level. `nshTheme(theme, level)` (`lib/core/themes.js`) merges those tokens into the
+  theme, and `lib/stores/appearance.js` applies both theme and font level together via nsh's
+  `setTheme`. Because it updates the app's live nsh theme, it behaves identically across web,
+  desktop, Android, and iOS—updating in place without remounting the page.
 - What a class cannot say takes `textPoints(points)` or `textScale()` (`lib/stores`): the composer's
   line, the Markdown editor's font, a table's row height. `textEnlarged()` says that text is larger
   than standard, where a head cut to one row wraps instead (`components/shared/headRow.ts`).

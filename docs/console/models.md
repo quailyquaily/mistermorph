@@ -1,8 +1,8 @@
 # Models: what the models cost
 
-The Console's Models page shows every chat model morph has a price for, and what one request
+The Console's Models page shows every chat model Mister Morph has a price for, and what one request
 would cost on each. It opens from Usage (the Models button in its bar) at
-`/e/<agent>/models`, and its back arrow goes back to Usage.
+`/e/<agent>/models`, and its back arrow returns to Usage.
 
 ## What is on the page
 
@@ -67,7 +67,7 @@ sells. The pricing catalog does not say which models are current, and model name
 irregular for a rule (the current Terra is `gpt-6.1-terra` while Astra and Sol are at 6.2). It is
 updated with each uniai bump, as the context windows are (`AGENTS.md`, Model Catalogs).
 
-Prices are those of the catalog built into this version of morph, not live ones.
+Prices come from the catalog compiled into this version of `morph` (or `llm.pricing_file`), not live network fetches.
 
 ## Tests
 

@@ -73,7 +73,7 @@ Messages sent outside a reply go through the runtime in the same process (`morph
 
 - `contacts_send` to a `whatsapp_user:<user_id>` contact, or with `chat_id: whatsapp:<user_id>`, including files sent with its `path` parameter.
 - Cron tasks whose `chat_id` is `whatsapp:<user_id>`.
-- Heartbeat notifications, which `morph whatsapp` sends when heartbeat is enabled, to the agent's creator. The runtime remembers the creator once they have written (in `file_state_dir/accountdm/`), so notifications keep working after a restart.
+- Heartbeat notifications: when heartbeat is enabled, `morph whatsapp` sends notifications to the agent's creator. Once the creator sends a message, the runtime records their identity in `file_state_dir/accountdm/` so notifications continue working across restarts.
 
 WhatsApp users are stored as `whatsapp_user:<user_id>`; conversations are keyed `whatsapp:<agent_id>:<user_id>`. Send `/id` to see the IDs.
 

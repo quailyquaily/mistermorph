@@ -107,8 +107,8 @@ Images sent to the bot are downloaded to `file_cache_dir/discord/` and given to 
 Inside a Discord task the agent can use:
 
 ```text
-message_react       add an emoji reaction to the triggering message
-send_file   upload a file from file_cache_dir (up to 10 MB)
+message_react  add an emoji reaction to the triggering message
+send_file      upload a file from file_cache_dir (up to 10 MB)
 ```
 
 ## Approvals

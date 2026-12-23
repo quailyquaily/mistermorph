@@ -1,6 +1,6 @@
 # X
 
-Mister Morph can run an X (Twitter) account. It answers the account's direct messages and, once X approves it, posts that mention the account, in the thread. It polls the X API v2; there is no webhook to host.
+Mister Morph can run an X (Twitter) account, answering its direct messages and—once X approves automated replies—posts that mention the account in threads. It polls the X API v2 over HTTPS; there is no webhook to host.
 
 **Every X API call is billed** to your app's prepaid credits (pay-per-use; there is no free tier for new developers). At the time of writing: $0.015 per post, $0.20 per post with a link, $0.005 per post read, $0.010 per direct message read and $0.015 per direct message sent; X does not bill the same resource twice in a UTC day. Check X's pricing page before you start, and set a spending limit in the Developer Console.
 

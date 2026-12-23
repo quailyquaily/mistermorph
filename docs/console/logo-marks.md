@@ -3,12 +3,13 @@
 `components/shared/LogoMark.tsx` draws every provider's, model's and LLM profile's mark in the
 Console, on a filled plate with a hairline.
 
-1. **An LLM profile's mark is in a filled circle**, in every theme, selected or not, and so is its
-   fallback. The composer's picker and its list, the profiles in Settings and the TODO editor's
-   profile list do. The mark is its model's vendor's (`modelVendorMeta`, by the model's name),
-   the same wherever the profile shows and whatever its provider; a model of no known vendor shows
-   a chip, never initials. A provider's mark (the provider picker) is on a square, with initials
-   for a provider without one; a model's in the Stats ledger on a circle.
+1. **An LLM profile's mark sits in a filled circle** across every theme (selected or not), as does
+   its fallback—used in the composer's profile picker, Settings → Models profiles, and the TODO
+   editor's profile list. The mark comes from the model's vendor (`modelVendorMeta`, matched by
+   model name), staying consistent across surfaces regardless of inference provider; an unrecognized
+   model vendor shows a generic chip rather than initials. By contrast, a provider's mark (in the
+   provider picker) sits on a rounded square with initials as fallback, while a model's mark in the
+   Usage/Stats ledger sits on a circle.
 2. **The plate is light in every theme.** Marks keep their own colours and several are near black,
    so dark themes fill the plate light (`logo`) rather than recolour a mark. The fallback's ink is
    `logo-foreground`. The hairline keeps the plate's edge on a selected row of a light theme.

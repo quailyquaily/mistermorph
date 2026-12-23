@@ -1,43 +1,68 @@
-# Telegram Runtime: Trigger, Reaction, and Text Policy
+# Telegram Setup and Runtime Policy
 
-This document describes how Telegram runtime handles one inbound message.
+Mister Morph can run as a Telegram bot in private chats, groups, and supergroup forum topics. It polls updates via `getUpdates` (no public webhook required) and delivers replies through the Telegram Bot API.
 
-When an authorized sender is observed, Morph asynchronously reads that user's profile photo with `getUserProfilePhotos` and `getFile`. Morph stores the numeric sender ID as `tg_user_id`, so active Contacts can also be prewarmed when the Telegram runtime starts. The downloaded image is stored in the local Contact profile image cache for seven days. This does not delay message processing, and Bot Token file URLs are never written to Contact YAML or returned to Console.
+## 1. Configuration and Quickstart
 
-Code areas:
-- `internal/channelruntime/telegram/runtime.go`
-- `internal/channelruntime/telegram/trigger.go`
-- `internal/channelruntime/telegram/runtime_task.go`
-- `tools/telegram/react_tool.go`
-- `internal/grouptrigger/decision.go`
-- `internal/grouptrigger/addressing_prompts.go`
+Create a bot with `@BotFather` in Telegram, copy its bot token, and supply it via `MISTER_MORPH_TELEGRAM_BOT_TOKEN` (or `telegram.bot_token` in config):
 
-## 1) Mental Model
+```yaml
+telegram:
+  bot_token: ""                     # or MISTER_MORPH_TELEGRAM_BOT_TOKEN
+  allowed_chat_ids: []              # empty allows every chat
+  group_trigger_mode: "talkative"   # strict | smart | talkative
+  record_untriggered: true
+  addressing_confidence_threshold: 0.7
+  addressing_interject_threshold: 0.6
+  poll_timeout: "30s"
+  task_timeout: "0s"                # 0s uses the top-level timeout
+  max_concurrency: 8
+  serve_listen: ""                  # optional /runtime API address (protected by server.auth_token)
+```
 
-There are three separate decisions:
+### Run Standalone (`morph telegram`)
 
-1. Trigger decision: should this group message enter the main agent run?
-2. Reaction execution: did `message_react` actually run successfully?
-3. Text publish decision: should runtime publish `final.output` as text?
+```bash
+export MISTER_MORPH_TELEGRAM_BOT_TOKEN='123456:ABC-...'
+morph telegram
+```
 
-These are related, but not the same switch.
+Common CLI overrides: `--telegram-bot-token`, `--telegram-allowed-chat-id`, `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`, `--inspect-prompt`, and `--inspect-request`.
 
-### 1.1) Group Delivery Prerequisite
+### Run Inside Console
 
-Disabling Group Privacy in `@BotFather` does not update groups that the bot has
-already joined. Remove the bot from each existing group and add it again after
-disabling privacy. Alternatively, make the bot a group administrator. Telegram
-documents this requirement in [Privacy Mode](https://core.telegram.org/bots/features#privacy-mode).
+Add `"telegram"` to `console.managed_runtimes` (or toggle **Run in Console** under **Settings → Channels → Telegram**):
 
-This commonly appears as private messages working while group `@mentions`
-produce no Morph log at all. No restart is required. After adding the bot again:
+```yaml
+console:
+  managed_runtimes: ["telegram"]
+```
+
+Do not run the same bot token in both `morph telegram` and a Console-managed runtime at the same time; both processes would contend for the same `getUpdates` stream.
+
+### Group Delivery Prerequisite (BotFather Privacy Mode)
+
+Disabling Group Privacy in `@BotFather` does **not** update groups the bot has already joined. After turning privacy mode off, remove the bot from each existing group and add it back—or promote the bot to a group administrator (see Telegram's [Privacy Mode](https://core.telegram.org/bots/features#privacy-mode) docs).
+
+If private messages work while group `@mentions` produce no Morph logs at all, group privacy is still cached on that group. No Morph restart is needed after re-adding the bot:
 
 1. Send `/id@bot_username` in the group.
-2. Add the returned group ID to `telegram.allowed_chat_ids`, or leave the list
-   empty to allow every chat.
+2. Add the returned group ID to `telegram.allowed_chat_ids`, or leave `allowed_chat_ids` empty to allow every chat.
 3. Send `@bot_username ping` from a human account.
 
-## 2) End-to-End Flow
+### Contact Profile Photos
+
+When an authorized sender is observed, Morph asynchronously fetches their profile photo via `getUserProfilePhotos` and `getFile`, caching it locally for seven days without delaying message handling. Morph records the numeric sender ID as `tg_user_id` so active Contacts can also be prewarmed at startup. Bot-token file URLs are never written to Contact records or exposed to Console.
+
+---
+
+## 2. Inbound Decision Model and Flow
+
+Handling an inbound Telegram message involves three independent decisions:
+
+1. **Trigger decision**: should this group message enter the main agent run?
+2. **Reaction execution**: did `message_react` execute during pre-run or main run?
+3. **Text publish decision**: should the runtime send `final.output` as a text message?
 
 ```text
 Inbound Telegram message (group path shown)
@@ -47,10 +72,10 @@ Inbound Telegram message (group path shown)
      -> decide trigger yes/no
   -> if triggered: runTelegramTask (main run)
      -> main run may call message_react again
-     -> final.is_lightweight decides whether text is publishable
+     -> final.is_lightweight decides whether text is published
 ```
 
-### 2.1 Runtime Delivery Path (ASCII)
+### 2.1 Runtime Delivery Path
 
 ```text
                            +-------------------------+
@@ -59,226 +84,108 @@ Inbound Telegram message (group path shown)
                                         |
                            +------------v------------+
                            | prefilter + grouptrigger|
-                           +------+-------------------+
+                           +------+------------------+
                                   |
                      +------------+------------+
-                     | trigger no             | trigger yes
-                     |                        |
-             +-------v------+         +-------v------------------+
-             | ignore/end   |         | runTelegramTask          |
-             +--------------+         | agent.Engine + OnStream  |
-                                      +-----+--------------------+
-                                            |
-                        +-------------------+-------------------+
-                        |                                       |
-              +---------v-----------+                 +---------v-----------+
-              | main run output     |                 | final output        |
-              +---------+-----------+                 +---------+-----------+
-                        |                                       |
-                        +-------------------+-------------------+
-                                            |
-                                +-----------v-------------------+
-                                | publish outbound bus          |
-                                | final text                    |
-                                +-----------+-------------------+
-                                            |
-                                +-----------v-------------+
-                                | telegram delivery       |
-                                | adapter -> sendMessage  |
-                                +-------------------------+
+                     | trigger no              | trigger yes
+                     |                         |
+             +-------v------+          +-------v------------------+
+             | ignore / end |          | runTelegramTask          |
+             +--------------+          | agent.Engine             |
+                                       +------------+-------------+
+                                                    |
+                                       +------------v-------------+
+                                       | final.is_lightweight?    |
+                                       | false -> outbound bus    |
+                                       +------------+-------------+
+                                                    |
+                                       +------------v-------------+
+                                       | telegram delivery        |
+                                       | adapter -> sendMessage   |
+                                       +--------------------------+
 ```
 
-### 2.2 Pre Filter: `shouldSkipGroupReplyWithoutBodyMention`
+### 2.2 Group Reply Prefilter (`shouldSkipGroupReplyWithoutBodyMention`)
 
-Before addressing LLM, runtime applies a prefilter in group chats:
+Before invoking the addressing LLM in a group chat, `shouldSkipGroupReplyWithoutBodyMention` (`internal/channelruntime/telegram/trigger.go`) skips messages where **all** of the following hold:
 
-- function: `shouldSkipGroupReplyWithoutBodyMention`
-- file: `internal/channelruntime/telegram/trigger.go`
+- The sender is a human (not a bot).
+- `ReplyTo` is present (the message replies to an earlier message).
+- The reply target is **not** this bot.
+- The message body does not mention `@bot_username` (`groupBodyMentionReason(...) == false`).
 
-Current skip rule:
-
-- message is from a human (not bot)
-- message has `ReplyTo` (looks like a reply)
-- reply target is not this bot
-- message body does not mention this bot (`groupBodyMentionReason(...) == false`)
-
-If all match, runtime skips this message before `groupTriggerDecision(...)`.
-
-This prefilter is exactly where topic/thread reply-shape edge cases can affect triggering in supergroups.
+Topic and thread reply-shape edge cases in supergroups intersect here because forum topic messages often carry an implicit thread root in `ReplyTo`.
 
 Examples:
+- **Skipped by prefilter**: replying `"ok got it"` to Alice's message without mentioning `@bot_username`.
+- **Passed to `groupTriggerDecision(...)`**: a top-level message (`ReplyTo == nil`) such as `"@alice please grant me a few EC2 instances"`—not a reply, so in `smart` or `talkative` mode the addressing LLM still evaluates it.
 
-- Will be skipped by prefilter:
-  - Message is a reply to another human message.
-  - Body has no `@bot_username`.
-  - Example: replying to Alice with "ok got it" (no bot mention).
+## 3. Trigger Stage (Pre-Run)
 
-- Will NOT be skipped by this prefilter:
-  - Message is not a reply (`ReplyTo == nil`), even if body mentions someone else.
-  - Example: `@ballcatcat I do not have access to many EC2 instances in cp; please grant me a few.`
-  - This case continues into `groupTriggerDecision(...)`, and in `smart`/`talkative` mode may still trigger by LLM judgment.
+### 3.1 Group Trigger Modes and Explicit Signals
 
-## 3) Trigger Stage (Pre-Run)
+`telegram.group_trigger_mode` controls group triggering:
 
-### 3.1 Modes
+- `strict`: accepts only explicit triggers (reply to the bot, mention entity, body `@bot_username`, or command).
+- `smart`: accepts explicit triggers immediately; otherwise requires `confidence >= addressing_confidence_threshold` (how likely the message is addressed to the bot).
+- `talkative`: accepts explicit triggers immediately; otherwise requires `interject > addressing_interject_threshold` (how strongly the bot wants to join in).
 
-`group_trigger_mode` behavior:
+Reply format is classified alongside addressing via `reply` (`text` or `emoji`) and `emoji` (used when `reply` is `emoji`).
 
-- `strict`: only explicit triggers (reply/mention/command path) run.
-- `smart`: requires `confidence >= addressing_confidence_threshold`, where `confidence` is how likely the message is addressed to the bot.
-- `talkative`: requires `interject > addressing_interject_threshold`, where `interject` is how strongly the bot wants to join.
+### 3.2 Pre-Run `message_react` and Fallback
 
-How to reply is asked separately: `reply` (`text` or `emoji`), and `emoji` (which one, used only when `reply` is `emoji`).
+During group addressing (`grouptrigger.DecideViaLLM(...)`), the runtime binds a temporary `ReactTool` to the inbound `chat_id` and `message_id`:
 
-### 3.2 Explicit signals
+- **Direct tool call**: If the addressing model calls `message_react`, the Telegram reaction is sent immediately (`telegram_group_addressing_reaction_applied`). A pre-run reaction does not stop the pipeline; if the trigger decision accepts the message, the main run still starts.
+- **JSON fallback**: If no `message_react` tool call ran during the addressing loop, the runtime checks the parsed addressing JSON and fires one fallback `message_react` call when `is_lightweight == true` and `reaction` is non-empty. If `is_lightweight == true` but `reaction` is empty (and the model emitted no tool call under `tool_choice=auto`), no pre-run reaction is sent.
 
-Explicit signals include:
+### 3.3 Lightweight Pre-Check (`decision` Route)
 
-- reply to bot
-- mention entity
-- body `@bot_username` mention
+When `llm.routes.decision` uses a different profile from the main loop (`ChannelRuntimeBundle.LightweightPrecheck`), messages already addressed to the bot (private chats and explicitly triggered group messages) run a fast pre-check (`grouptrigger.DecideLightweight`) before bus publication to choose `"text or which emoji"`:
 
-If explicit match is true, trigger is accepted without LLM addressing threshold checks.
+- **Emoji**: the runtime sends the reaction, records the inbound message and reaction in history, and skips the main run.
+- **Text**: the message is published with `LightweightDecided`, stripping lightweight-reaction rules from the main run's prompt so `final.is_lightweight` stays `false`.
+- **Error or failed reaction**: falls back to the normal main run with standard lightweight rules.
 
-### 3.3 Pre-run `message_react`
+The pre-check is skipped for slash commands, `/compact`, messages with files or images, and messages steered into a running task. Group messages already classified as `text` during addressing also carry `LightweightDecided` without a second check.
 
-Addressing stage can now receive `message_react` as a callable tool.
-Runtime creates a temporary `ReactTool` bound to the current inbound `chat_id` and `message_id`.
+### 3.4 Addressing Output Metadata
 
-If addressing LLM calls it successfully:
+`Decision.Addressing` records classification metadata (`confidence`, `interject`, `impulse`, `is_lightweight`, `reason`). `Decision.Addressing.is_lightweight` describes only the pre-run classification; it does not suppress final text delivery on its own.
 
-- Telegram reaction is sent immediately.
-- Runtime logs `telegram_group_addressing_reaction_applied`.
+## 4. Main Run, Text Publishing, and Bus Boundary
 
-Important:
+Inside `runTelegramTask(...)`, the runtime builds a fresh tool registry and registers a main-run `ReactTool` instance (when the API client and `message_id` are present):
 
-- Pre-run reaction does not terminate the pipeline.
-- Trigger decision still continues.
-- If trigger is accepted, main run still starts.
+- **Main-run reaction tracking**: After `agent.Engine.Run(...)`, a non-nil `reactTool.LastReaction()` logs `message_reaction_applied` and appends an outbound reaction entry to history. Because pre-run and main-run use separate `ReactTool` instances, an inbound message can receive both a pre-run reaction and a main-run reaction when the `decision` route shares the main profile (whereas a separate `decision` profile suppresses main-run reaction-only replies via `LightweightDecided`).
+- **Text publish rule**: Final text delivery depends solely on `shouldPublishTelegramText(final) == !final.IsLightweight`:
+  - `final.is_lightweight == true`: text is not published.
+  - `final.is_lightweight == false`: final text is published over the outbound bus to the Telegram delivery adapter (`sendMessage`), alongside plan progress updates and error/file-download replies.
+- **Why draft streaming is disabled**: Telegram's `sendMessageDraft` behaves as transient preview UI rather than an in-place final message primitive, causing disappearing replies or duplicate shadow bubbles in private chats. The runtime therefore uses `typing` status tickers plus canonical final `sendMessage` delivery.
 
-### 3.4 Pre-run Lightweight Fallback Rule (Current Implementation)
+## 5. Behavior Matrix
 
-Addressing pre-run (in shared `grouptrigger.DecideViaLLM(...)`) tracks whether `message_react` has been executed successfully in the tool-call loop.
+| Pre-run reaction | Main-run reaction | `final.is_lightweight` | Outcome |
+| --- | --- | --- | --- |
+| Yes | No | `false` | Reaction + text reply |
+| Yes | Yes | `false` | Up to two reaction API calls + text reply |
+| Yes | No | `true` | Reaction only |
+| No | Yes | `true` | Reaction only |
+| No | No | *(main run skipped or `addressing.is_lightweight=true` with empty `reaction`)* | No reaction and no text (edge case when addressing omits `reaction` without calling `message_react`) |
 
-After parsing addressing JSON, runtime applies this fallback:
+## 6. Debugging Logs and Code Pointers
 
-- only when `is_lightweight == true`
-- and `reaction` is non-empty
-- and no successful pre-run `message_react` call happened yet
-
-then runtime executes one extra `message_react` with that `reaction` emoji.
-
-Important edge case:
-
-- if model returns `is_lightweight == true` but omits `reaction` (or returns empty string), pre-run does **not** execute `message_react` fallback.
-- with `tool_choice=auto`, model may also choose not to emit a tool call.
-- so "lightweight=true but no pre-run reaction" is possible in current behavior.
-
-### 3.5 Lightweight pre-check (decision route)
-
-When `llm.routes.decision` uses a different profile from the main loop
-(`ChannelRuntimeBundle.LightweightPrecheck`), messages addressed to the bot (private chats, and
-group messages accepted by an explicit trigger) are pre-checked before they are published to the
-bus: the decision route answers only "text or which emoji" (`grouptrigger.DecideLightweight`).
-
-- Emoji: the runtime reacts with it and records the inbound message and the reaction in history.
-  The main run does not start.
-- Text: the message is published with `LightweightDecided`, and the main run's prompt leaves out
-  the lightweight-reaction rules, so `final.is_lightweight` is always false.
-- Error, or the reaction fails: the main run starts as before, with the lightweight rules.
-
-The pre-check is skipped for commands, `/compact`, messages with files or images, and messages
-steered into a running task. A group message that the addressing classification judged as text
-is also published with `LightweightDecided`; it is not checked twice.
-
-### 3.6 Trigger output metadata
-
-`Decision.Addressing` contains fields like:
-
-- `confidence`
-- `interject`
-- `impulse`
-- `is_lightweight`
-- `reason`
-
-`Decision.Addressing.is_lightweight` is metadata from addressing classification.
-It is not the final text publish switch.
-
-## 4) Main Run (Generation Stage)
-
-Inside `runTelegramTask(...)`, runtime builds a fresh tool registry and registers `message_react` again (if API and `message_id` are available).
-
-Telegram draft streaming is currently not enabled in runtime.
-
-Reason:
-
-- Telegram Bot API `sendMessageDraft` behaves like preview UI rather than a same-bubble final message primitive.
-- In practice this caused either disappearing replies or unacceptable duplicate-shadow windows in private chat.
-- Current runtime therefore keeps Telegram on `typing` + canonical final `sendMessage`.
-
-After `agent.Engine.Run(...)`, runtime reads `reactTool.LastReaction()`:
-
-- `nil`: no successful main-run reaction
-- non-`nil`: successful main-run reaction, log `message_reaction_applied`, append outbound reaction history
-
-This `LastReaction()` reflects only the main-run `ReactTool` instance.
-
-## 5) Text Publish Rule
-
-Text publishing is controlled only by `final.is_lightweight`:
-
-- `final.is_lightweight == true` -> do not publish text
-- `final.is_lightweight == false` -> publish text
-
-Runtime function:
-
-- `shouldPublishTelegramText(final) == !final.IsLightweight`
-
-Pre-run reaction does not change this rule.
-
-Text delivery path when `final.is_lightweight == false`:
-
-- runtime publishes the final text through the normal outbound bus text path (delivery adapter -> `sendMessage`)
-- Telegram draft streaming is intentionally disabled in the current Bot API implementation
-- private chats still get typing/status feedback through the normal runtime ticker, but not inline draft preview
-
-## 6) Pre-Run vs Main-Run Reaction Interaction
-
-Pre-run and main-run use different `ReactTool` instances.
-
-Result:
-
-- pre-run may react once
-- main-run may react again
-- same inbound message may receive two reaction API calls
-
-This is expected when the decision route shares the main profile. With a separate decision
-profile, a pre-run that chose text publishes the message with `LightweightDecided`, and the main
-run no longer has the rules that lead it to react instead of replying (see 3.5).
-
-## 7) Logging Signals
-
-Useful logs for debugging:
-
+Key log events:
 - `telegram_group_ignored_reply_without_at_mention`
 - `telegram_group_ignored`
 - `telegram_group_trigger`
 - `telegram_group_addressing_reaction_applied`
 - `message_reaction_applied`
 
-## 8) Quick Behavior Matrix
-
-- pre-run reacted, main-run no reaction, `final.is_lightweight=false`: reaction + text
-- pre-run reacted, main-run reacted, `final.is_lightweight=false`: possibly two reactions + text
-- pre-run reacted, main-run no reaction, `final.is_lightweight=true`: reaction only
-- pre-run no reaction, main-run reacted, `final.is_lightweight=true`: reaction only
-- pre-run no reaction, main-run no reaction, `addressing.is_lightweight=true`: possible when addressing JSON has empty/missing `reaction` and no pre-run tool call
-
-## 9) Telegram Bus Boundary
-
-- Telegram outbound text remains canonical bus-driven delivery.
-- bus carries outbound events in Telegram runtime:
-  - plan progress
-  - error/file-download-error replies
-  - final text publish path
-- draft streaming is not enabled in the current runtime.
+Code locations:
+- `internal/channelruntime/telegram/runtime.go`
+- `internal/channelruntime/telegram/trigger.go`
+- `internal/channelruntime/telegram/runtime_task.go`
+- `tools/telegram/react_tool.go`
+- `internal/grouptrigger/decision.go`
+- `internal/grouptrigger/addressing_prompts.go`

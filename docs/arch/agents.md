@@ -180,25 +180,37 @@ Once a kind is on a role set, whoever starts a helper of that kind must give it 
 
 | Helper | Assigned with | Where `prompt` goes | `model_profile` |
 | --- | --- | --- | --- |
-| A Solo work thread (avatar) | `work_thread`'s `role` | The thread topic's instructions, for every task in it | Used when neither the task nor the thread itself has a `model_profile` (precedence: task's own profile > thread's assigned `model_profile` > role's `model_profile` > default route) |
-| A `spawn` sub-agent | `spawn`'s `role` | The sub-agent's system prompt | The sub-agent's model, unless the call gives its own `model_profile` |
-| A `coder` sub-agent | `coder`'s `role` | Ahead of the task text; the CLI's system prompt is its own | A profile is ignored: the CLI runs its own model. A coding agent (`coder:<backend>`) is the one the call runs when it names no `coder` |
+| A Solo work thread (avatar) | `work_thread`'s `role` | The thread topic's instructions, for every task in it | Used when neither the task nor the thread itself sets a `model_profile` |
+| A `spawn` sub-agent | `spawn`'s `role` | The sub-agent's system prompt | The sub-agent's model, unless the `spawn` call passes its own `model_profile` |
+| A `coder` sub-agent | `coder`'s `role` | Prepended ahead of the task text; the CLI keeps its own system prompt | Standard LLM profiles are ignored (the CLI runs its own model); a `coder:<backend>` value picks the default CLI when the call omits `coder` |
 
-- `role` is on a tool only while that kind is on a role set, and is then required. A call with no role, or an `id` the set does not have, fails, and the error lists the roles.
-- The agent sees each role's `id`, `name` and `use_when`, never the `prompt`. That keeps the list short in its context.
-- For a task in a Solo work thread, the first model profile that applies wins: the task's own profile (for example the composer's choice), the thread's assigned `model_profile` (set when `work_thread` started it), its role's `model_profile`, then the default route. When a thread is given both `role` and `model_profile`, the role still gives the thread its name and prompt while the assigned profile replaces only the role's `model_profile`.
-- A stored profile (whether a role's or a thread's assigned `model_profile`) that the config no longer has, or that can no longer do text, logs a warning and falls back to the next level in that order.
-- An avatar nobody chose a role for takes the set's first role: one a trigger starts (a schedule, a heartbeat, a webhook, a neighbor), and a topic a person opens. Its tasks read that role's prompt, and keep the model their trigger gives them: a role's model profile is for work threads and sub-agents.
-- More work for an existing thread (`work_thread` with `topic_id`) takes no role and keeps its assigned `model_profile`: the thread keeps who it is and what model profile it runs on.
-- A role's `model_profile` can name a coding agent in place of a model profile: `coder:codex`, `coder:claude`, `coder:agy` or `coder:grok`, which is what the Console's picker (Settings → Persona → Roles, the same picker a job has) stores for one. Such a role's work goes to that coding agent, and the value is never read as a profile's name:
-  - `coder` runs that agent when the call names no `coder`; a `coder` the call gives is used instead.
-  - `work_thread` starts a new thread on such a role as a direct coder thread on that agent, with the role, unless the call gives its own `coder` or `model_profile`.
-  - A direct coder thread has no system prompt of the runtime's, so the prompt of the role `work_thread` gave it goes ahead of the text of every task in it, as for a `coder` sub-agent: the first task, and each one sent to the thread after. A `/clear` or `/think` is handled first, attached files stay at the end, and a task that starts with `/` (a command for the CLI) is sent as it is. A direct coder topic nobody chose a role for (one a person opens, or a `work_thread` call with `coder` and no `role`) sends its tasks as they are, whatever role its avatar is named after.
-  - `spawn` refuses such a role and says to use `coder` with it: a sub-agent is not started on the parent's model in its place. A call that gives its own `model_profile` runs on that profile, with the role's prompt.
-  - A value that starts with `coder:` and names no coding agent the runtime knows is neither: `spawn` and a new `work_thread` refuse the role unless the call gives its own `model_profile` (or, for a thread, `coder`), and `coder` needs its `coder` parameter as for any other role.
-- A task takes the sub-agents' role set as it is when the task starts, and keeps it to its end.
+General rules:
 
-A role's `prompt` is written by the owner, or by the author of a plugin the owner installed and whose set the owner picked, so the helper reads it as instructions ([Trust](#trust)). It adds to the helper's instructions and never to its tools.
+- **Tool parameter visibility**: `role` is exposed (and required) on a tool only while that kind uses a role set. A call with a missing or unknown `role` fails with an error listing the available roles.
+- **Prompt privacy**: The calling agent sees only each role's `id`, `name`, and `use_when` (plus `tools`, when set)—never `prompt`—keeping tool descriptions compact.
+- **Task-start snapshot**: A task snapshots the sub-agents' role set when it starts and keeps that snapshot until the task finishes.
+- **Work-thread model precedence**: For tasks in a Solo work thread, the first valid text-capable profile wins:
+  1. The task's own profile (for example, chosen in the composer)
+  2. The thread's assigned `model_profile` (set when `work_thread` created the thread; passing both `role` and `model_profile` keeps the role's name and prompt while overriding only the role's `model_profile`)
+  3. The role's `model_profile`
+  4. The default route
+
+  If a stored role or thread `model_profile` no longer exists in config or can no longer generate text, the runtime logs a warning and falls back to the next level. Sending follow-up work to an existing thread (`work_thread` with `topic_id`) takes no new `role` and keeps the thread's identity and assigned `model_profile`.
+- **Unassigned avatars**: Avatars started without an explicit role choice—scheduled jobs, heartbeats, webhooks, neighbor messages, or topics opened directly by a person—take the set's first role for their name and prompt, while keeping the model their trigger gives them (a role's `model_profile` applies only to Solo work threads and sub-agents).
+
+#### Coding-agent roles (`coder:<backend>`)
+
+A role's `model_profile` can name a coding CLI instead of an LLM profile—`coder:codex`, `coder:claude`, `coder:agy`, or `coder:grok` (stored by the Console's picker in **Settings → Persona → Roles**, the same picker used by jobs). That value routes work to the named coding CLI and is never looked up as an `llm.profiles` name:
+
+| Caller | Behavior when role has `model_profile: "coder:<backend>"` |
+| --- | --- |
+| `coder` | Runs `<backend>` when the call omits `coder`; an explicit `coder` argument on the call overrides it. |
+| `work_thread` (new thread) | Opens a direct coder thread on `<backend>` with that role, unless the call supplies its own `coder` or `model_profile`. |
+| Direct coder thread tasks | Because a direct coder thread has no runtime system prompt, the role's `prompt` is prepended to every task sent to the thread (initial and follow-up), just like a `coder` sub-agent. `/clear` and `/think` are handled first, attached files remain at the end, and CLI slash commands (tasks starting with `/`) pass through untouched. Direct coder topics opened without choosing a role (by a person, or `work_thread` with `coder` and no `role`) send tasks untouched regardless of the avatar's fallback role. |
+| `spawn` | Refuses the role and tells the caller to use `coder` instead (never silently falling back to the parent's LLM), unless the `spawn` call explicitly passes its own `model_profile` (which runs on that profile with the role's prompt). |
+| Unknown `coder:*` backend | Treated as neither a valid profile nor a known coding CLI: `spawn` and new `work_thread` calls refuse the role unless given an explicit `model_profile` (or `coder` on `work_thread`), and `coder` requires an explicit `coder` argument. |
+
+A role's `prompt` is written by the owner—or by the author of an installed plugin whose role set the owner selected—so the helper reads it as trusted instructions ([Trust](#trust)). It adds to the helper's instructions and never expands its tools.
 
 ### What is recorded
 

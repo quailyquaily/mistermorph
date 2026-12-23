@@ -14,7 +14,7 @@ morph wechat login
 
 or in Console: Settings → Channels → WeChat → **Connect WeChat**.
 
-The login prints (or shows) a QR code link. Scan it with WeChat and confirm on the phone; if the phone shows a verification code, enter it when asked (a terminal login whose input has ended, as under a service or with `</dev/null`, stops with an error instead of asking). On success Morph saves:
+The login prints (or displays) a QR code link. Scan it with WeChat and confirm on your phone; if WeChat displays a verification code, enter it when prompted (in non-interactive terminals such as a service or `</dev/null`, login exits with an error instead of waiting for input). On success, Morph saves:
 
 - the bot token in the system keyring, referenced from config as `${secret:...}`;
 - `wechat.bot_id` and `wechat.base_url` in the active config store (`agent.db`, or `config.yaml` when `--config` is passed).
@@ -92,7 +92,7 @@ WeChat only accepts a message that carries the context of the user's latest mess
 
 - `contacts_send` to a `wechat_user:<user_id>` contact, or with `chat_id: wechat:<user_id>`, including files sent with its `path` parameter.
 - Cron tasks whose `chat_id` is `wechat:<user_id>`.
-- Heartbeat notifications, which `morph wechat` sends when heartbeat is enabled, to you: the runtime remembers who wrote to the bot (in `file_state_dir/accountdm/`), and on WeChat that is only the person who scanned.
+- Heartbeat notifications: when heartbeat is enabled, `morph wechat` sends notifications to users recorded in `file_state_dir/accountdm/` who have messaged the bot (on WeChat, only the user who scanned the login QR code).
 
 WeChat users are stored as `wechat_user:<user_id>`; conversations are keyed `wechat:<bot_id>:<user_id>`.
 

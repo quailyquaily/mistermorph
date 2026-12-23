@@ -306,15 +306,9 @@ Before enabling release signing:
 
 ## References
 
-- Apple Developer: Developer ID certificates
-  `https://developer.apple.com/help/account/create-certificates/create-developer-id-certificates/`
-- Apple Developer: Notarizing macOS software before distribution
-  `https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution`
-- Microsoft Learn: SmartScreen reputation for Windows app developers
-  `https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation`
-- Microsoft Learn: Artifact Signing quickstart
-  `https://learn.microsoft.com/azure/trusted-signing/quickstart`
-- Microsoft Learn: Set up signing integrations to use Artifact Signing
-  `https://learn.microsoft.com/azure/trusted-signing/how-to-signing-integrations`
-- Azure Trusted Signing GitHub Action
-  `https://github.com/Azure/trusted-signing-action`
+- [Apple Developer: Create Developer ID certificates](https://developer.apple.com/help/account/create-certificates/create-developer-id-certificates/)
+- [Apple Developer: Notarizing macOS software before distribution](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+- [Microsoft Learn: SmartScreen reputation for Windows app developers](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+- [Microsoft Learn: Artifact Signing quickstart](https://learn.microsoft.com/azure/trusted-signing/quickstart)
+- [Microsoft Learn: Set up signing integrations to use Artifact Signing](https://learn.microsoft.com/azure/trusted-signing/how-to-signing-integrations)
+- [Azure Trusted Signing GitHub Action](https://github.com/Azure/trusted-signing-action)

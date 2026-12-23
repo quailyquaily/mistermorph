@@ -1,84 +1,85 @@
----
-title: Skills
----
-
 # Skills
 
-Mister Morph supports “skills”: small, self-contained folders that contain a `SKILL.md` file (required) plus optional scripts/resources. Skills are discovered from a set of root directories and can be loaded automatically or referenced explicitly for one run.
+Skills are small, self-contained folders containing a required `SKILL.md` file plus optional scripts and reference assets. Mister Morph discovers skills recursively from configured root directories and loads them either automatically or when explicitly referenced in a task.
 
-Important: a skill is **not automatically a tool**. Skills add prompt context; tools are registered separately (e.g. `url_fetch`, `web_search`). If a skill includes scripts that you want the agent to execute, you must enable the `bash` tool (or implement a dedicated tool).
+> [!IMPORTANT]
+> A skill is **not** automatically a tool. Skills contribute prompt instructions, whereas tools (`url_fetch`, `web_search`, `bash`, etc.) are registered separately. If a skill ships helper scripts for the agent to run, enable the `bash` tool (or register a dedicated tool).
 
-## Discovery and priority (dedupe)
+## Discovery and priority
 
-Skills are discovered by scanning roots recursively for `SKILL.md`.
+Skills are discovered by scanning skill root directories recursively for `SKILL.md`.
 
-Default root:
+- **Default root**: `file_state_dir/skills` (typically `~/.morph/skills`).
+- **Additional roots**: Pass `--skills-dir <dir>` when listing skills or running tasks.
 
-1. `file_state_dir/skills` (usually `~/.morph/skills`)
+List all discovered skills with:
 
-You can add custom roots via `--skills-dir` when listing or running.
+```bash
+morph skills list
+```
 
-## Listing skills
+## How skills are selected
 
-- List: `morph skills list`
+Automatic skill loading is controlled by `skills.enabled`:
 
-## How skills are chosen
+| `skills.enabled` | Behavior |
+| --- | --- |
+| `true` | Loads skills configured in `skills.load` / CLI flags, plus any skill explicitly referenced as `$name` in the task text. |
+| `false` | Skips automatic and config/flag-based loading; explicit `$name` references in the task text still load that skill for the run. |
 
-Skill loading is controlled by `skills.enabled`:
+Configure default skills in `config.yaml`:
 
-- `false`: do not load skills automatically or from config/flags; an explicit `$name` task reference still loads that skill for the run
-- `true`: load skills requested by config/flags, or by an explicit `$name` task reference
+```yaml
+skills:
+  enabled: true
+  load: ["some-skill-id", "some-skill-name"] # use [] to load all discovered skills
+```
 
-You can request skills via config:
+Unknown skill names in `skills.load` are ignored.
 
-- `skills.load: ["some-skill-id", "some-skill-name"]`
-- `skills.load: []` means load all discovered skills
-- Unknown skill names in `skills.load` are ignored
+### Referencing a skill for a single run
 
-## Installing / updating built-in skills
+- Pass `--skill <name-or-id>` on the CLI for a one-off run.
+- Mention `$skill-name` or `$skill-id` anywhere in the task text (works even when `skills.enabled: false`).
+- Add the skill to `skills.load` for always-on loading (`[]` loads every discovered skill).
+- If a `$name` token matches neither a skill nor a tool, it is left as ordinary user text without raising an error or "not found" message.
 
-Mister Morph ships some built-in skills under `assets/skills/`. To install (or update) them into your user skills directory:
+## Installing built-in skills
 
-- `morph skills install`
+Mister Morph bundles built-in skills under `assets/skills/`. Install or update them into your user skills directory (`~/.morph/skills` by default):
 
-By default this writes to `~/.morph/skills`.
+```bash
+morph skills install
+```
 
-Useful flags:
+| Flag | Description |
+| --- | --- |
+| `--dry-run` | Print what would be written without modifying disk. |
+| `--clean` | Remove an existing destination skill folder before copying (destructive). |
+| `--dest <dir>` | Write to an alternate target directory (useful for testing). |
 
-- `--dry-run`: print what would be written
-- `--clean`: remove an existing skill directory before copying (destructive)
-- `--dest <dir>`: install somewhere else (useful for testing)
+Once installed, built-in skills are discovered automatically from the default root.
 
-After installation, the built-in skills are picked up automatically via the default roots.
+## Installing a remote `SKILL.md`
 
-## Installing a remote SKILL.md (single-file)
+Install or update a skill directly from a `SKILL.md` URL into `~/.morph/skills`:
 
-If you have a URL that points directly to a `SKILL.md` file, you can install/update it into `~/.morph/skills`:
+```bash
+morph skills install "https://example.com/skill.md"
+```
 
-- `morph skills install "https://example.com/skill.md"`
+In the Console (**Settings › Skills**), you can also browse the configured Skill Store (`skills.store.index_url`) or start an interactive install task that previews and installs a skill via `skill_install_preview` and `skill_install` with mandatory approval.
 
-In Console (**Settings › Skills**), users can also browse the configured Skill Store (`skills.store.index_url`) or start an install task that previews and installs a skill via `skill_install_preview` and `skill_install` (with mandatory approval).
+### Review and staging guarantees
 
-Notes:
-
-- The installer first prints the remote `SKILL.md` and asks for confirmation.
-- Then it uses the configured LLM to review the file (treating it as untrusted) and extract any explicitly required additional downloads (e.g. `scripts/...`).
-- Before writing anything, it prints a file plan + potential risks and asks for confirmation again.
-- Safety: downloaded files are only written to disk; they are **not executed** during install.
-- The `SKILL.md` written is the one that was printed and reviewed; it is not downloaded a second time, and no other download can take its place.
-- The files are downloaded into a temporary folder beside the skill and moved in when all of them are there. If a download fails, the installed skill is left as it was, with `--clean` too (which then replaces the whole folder instead of adding to it).
-- The destination folder name is exactly the `name:` in the YAML frontmatter (must match `[A-Za-z0-9_.-]+`).
-- All downloaded files are written under `~/.morph/skills/<name>/` (no paths outside the skills directory).
-
-## Using a skill
-
-- Use `--skill <name-or-id>` for one run.
-- Mention `$skill-name` or `$skill-id` in the task text to trigger that skill for the run. Explicit task references also work when `skills.enabled=false`.
-- Or add it to `skills.load` for always-on behavior (`[]` means all).
-- If `$name` does not match any skill or tool, it remains ordinary user text. It does not produce an error or a "not found" message.
+1. **Initial preview**: The installer prints the fetched `SKILL.md` and asks for confirmation.
+2. **LLM review**: It passes the file (treated as untrusted input) to the configured LLM to flag potential risks and extract any explicitly referenced companion downloads (such as `scripts/...`).
+3. **File plan confirmation**: Before writing to disk, it prints the planned file list and risk summary and asks for confirmation a second time.
+4. **No execution during install**: Downloaded files are written to disk only—never executed during installation.
+5. **Pinned content**: The `SKILL.md` written to disk is the exact copy printed and reviewed in step 1; it is never re-fetched or overwritten by companion downloads.
+6. **Atomic staging**: Files download into a temporary sibling directory and move into place only after every download succeeds. If any download fails, an already-installed version remains intact (including when `--clean` is set, which replaces the entire folder atomically on success).
+7. **Path confinement**: The destination folder name matches the YAML frontmatter `name:` field (`[A-Za-z0-9_.-]+`), and all files are confined strictly under `~/.morph/skills/<name>/`.
 
 ## A page in the Console
 
-A skill has no page of its own. To show a page beside a chat, with buttons that run commands or
-start tasks, ship the skill in a plugin and let the plugin's manifest claim the page: see
-[Plugins](plugins.md#a-page-in-the-console). A `canvas` key in a skill's frontmatter is ignored.
+Standalone skills cannot claim a Console UI page; any `canvas` key in a skill's YAML frontmatter is ignored. To pair a skill with an interactive sidebar page and actions, package the skill inside a plugin and declare `canvas` in `.morph-plugin/plugin.json`—see [Plugins](plugins.md#a-page-in-the-console).

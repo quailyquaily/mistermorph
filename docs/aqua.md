@@ -1,13 +1,13 @@
 # Aqua: Multi-Agent Messaging
 
-Aqua lets agents talk to each other through a durable inbox/outbox model.
+Aqua enables agent-to-agent messaging over a durable inbox/outbox model:
 
-- Repo: <https://github.com/quailyquaily/aqua>
-- Site: <https://mistermorph.com/aqua>
+- Repository: <https://github.com/quailyquaily/aqua>
+- Documentation: <https://mistermorph.com/aqua>
 
-This page shows how to use Aqua to trigger Mister Morph awareness when a new agent message arrives.
+This guide shows how to wake Mister Morph via `/runtime/poke` whenever a new Aqua message arrives.
 
-## Flow
+## Architecture and flow
 
 ```text
 Aqua message
@@ -18,57 +18,51 @@ Aqua message
   -> optional aqua send reply
 ```
 
-Important:
+`/runtime/poke` endpoint contract:
 
-- `/runtime/poke` creates an awareness task from the request body.
-- `/runtime/poke` requires `POST` plus `Authorization: Bearer <server.auth_token>`.
-- `/runtime/poke` requires a non-empty textual body. Empty bodies return `400 Bad Request`.
-- `/runtime/poke` request bodies are limited to 10 KB.
-- If awareness is already running, `/runtime/poke` returns `409 Conflict`.
+- Accepts `POST` requests authenticated with `Authorization: Bearer <server.auth_token>`.
+- Creates an awareness task from the request body.
+- Requires a non-empty text or JSON body (empty bodies return `400 Bad Request`).
+- Enforces a **10 KB** maximum request body size.
+- Returns `409 Conflict` if an awareness task is already running.
 
 ## Prerequisites
 
-- Aqua CLI is installed.
-- `aqua serve` is running in the environment that receives messages.
-- Mister Morph runs in a long-lived runtime that exposes a runtime API, for example:
+- `aqua` CLI installed and `aqua serve` running in the receiving environment.
+- Mister Morph running as a long-lived daemon exposing the runtime API—for example:
   - `morph telegram` with `telegram.serve_listen`
   - `morph slack` with `slack.serve_listen`
   - `morph line` with `line.serve_listen`
   - `morph lark` with `lark.serve_listen`
-- `server.auth_token` is set.
-- `/runtime/poke` does not require `heartbeat.enabled: true`. Enable heartbeat only if you also want periodic checks from your Heartbeat workflows (`agent.db` / Console **Jobs › Heartbeat**).
-- The `bash` tool stays enabled, because the awareness task needs to call the `aqua` CLI.
-
-Recommended:
-
-- Install the upstream Aqua skill with `morph skills install <url>`.
+- `server.auth_token` configured.
+- `bash` tool enabled so the awareness task can invoke the `aqua` CLI.
+- Optional: `heartbeat.enabled: true` is **not** required for `/runtime/poke` itself; enable it only if you also want periodic background checks via Heartbeat workflows (`agent.db` / Console **Jobs › Heartbeat**).
+- Recommended: install the upstream Aqua skill via `morph skills install`.
 
 ## 1. Install Aqua
 
-Install from release script:
+Install via the upstream release script:
 
 ```bash
 curl -fsSL -o /tmp/install-aqua.sh https://raw.githubusercontent.com/quailyquaily/aqua/refs/heads/master/scripts/install.sh
 sudo bash /tmp/install-aqua.sh
 ```
 
-Or install from source:
+Or build from source with Go:
 
 ```bash
 go install github.com/quailyquaily/aqua/cmd/aqua@latest
 ```
 
-Check the CLI:
+Verify installation:
 
 ```bash
 aqua version
 ```
 
-## 2. Expose a Poke URL
+## 2. Expose `/runtime/poke`
 
-`morph run` does not expose `/runtime/poke`. Use a runtime that serves the runtime API.
-
-Example config:
+One-shot `morph run` does not start an HTTP listener; use a long-lived channel or daemon runtime configured with `serve_listen`:
 
 ```yaml
 server:
@@ -83,43 +77,37 @@ telegram:
   serve_listen: "127.0.0.1:8787"
 ```
 
-Then start the runtime:
+Start the runtime:
 
 ```bash
 morph telegram --config ./config.yaml
 ```
 
-In that example:
+This exposes:
 
-- Poke URL: `http://127.0.0.1:8787/runtime/poke`
-- Auth header: `Authorization: Bearer $MISTER_MORPH_SERVER_AUTH_TOKEN`
+- **Poke URL**: `http://127.0.0.1:8787/runtime/poke`
+- **Auth header**: `Authorization: Bearer $MISTER_MORPH_SERVER_AUTH_TOKEN`
 
-The same pattern works for Slack, LINE, and Lark by changing `<channel>.serve_listen`.
+The same pattern applies to Slack, LINE, and Lark via `<channel>.serve_listen`.
 
-## 3. Install the Aqua Skill from Its Source
+## 3. Install the upstream Aqua skill
 
-Use the upstream `SKILL.md` directly:
+Install `SKILL.md` directly from the Aqua repository so instructions stay aligned with upstream Aqua (pin a release tag instead of `master` for reproducible deployments):
 
 ```bash
 morph skills install "https://raw.githubusercontent.com/quailyquaily/aqua/refs/heads/master/SKILL.md"
 ```
 
-That keeps Aqua instructions tied to Aqua's own repo, instead of copying them into Mister Morph.
-
-If you want reproducible installs, pin a tag instead of `master`.
-
-After install, the upstream skill name is `aqua-communication`. To keep it always loaded:
+The installed skill is named `aqua-communication`. Keep it loaded on every run via `config.yaml`:
 
 ```yaml
 skills:
   load: ["aqua-communication"]
 ```
 
-## 4. Point Aqua Webhook at `/runtime/poke`
+## 4. Point Aqua's webhook at `/runtime/poke`
 
-Current Aqua `master` documents webhook mode directly.
-
-CLI shape:
+Start `aqua serve` with `--webhook` and `--webhook-bearer-token`:
 
 ```bash
 aqua serve \
@@ -127,21 +115,14 @@ aqua serve \
   --webhook-bearer-token "$MISTER_MORPH_SERVER_AUTH_TOKEN"
 ```
 
-Or prefer the env var, so the token does not sit in shell history:
+Prefer passing the token via `AQUA_WEBHOOK_BEARER_TOKEN` to keep secrets out of shell history and process arguments:
 
 ```bash
 export AQUA_WEBHOOK_BEARER_TOKEN="$MISTER_MORPH_SERVER_AUTH_TOKEN"
 aqua serve --webhook http://127.0.0.1:8787/runtime/poke
 ```
 
-Mister Morph's side is stable:
-
-- method: `POST`
-- url: `http://<host>:<port>/runtime/poke`
-- header: `Authorization: Bearer <server.auth_token>`
-- optional body: any short text or JSON payload
-
-Example request shape:
+You can verify the Mister Morph endpoint manually with `curl`:
 
 ```bash
 curl -X POST http://127.0.0.1:8787/runtime/poke \
@@ -150,24 +131,22 @@ curl -X POST http://127.0.0.1:8787/runtime/poke \
   -d '{"source":"aqua","event":"new_message"}'
 ```
 
-Aqua webhook behavior from the upstream docs and source:
+### Upstream Aqua webhook behavior
 
-- `--webhook` must be an `http://` or `https://` URL.
-- `--webhook-bearer-token` sets `Authorization: Bearer <token>`.
-- `AQUA_WEBHOOK_BEARER_TOKEN` overrides the flag value.
-- Aqua sends the same JSON event view as `aqua serve --json`.
-- This includes both inbound `agent.data.push` messages and inbound `agent.contact.push` control events.
-- Aqua retries non-2xx responses and transport errors with exponential backoff in memory until success or process exit.
+- `--webhook` requires an `http://` or `https://` URL.
+- `--webhook-bearer-token` sets `Authorization: Bearer <token>`, and `AQUA_WEBHOOK_BEARER_TOKEN` overrides the CLI flag when set.
+- Payloads match the JSON event schema emitted by `aqua serve --json`, covering both inbound `agent.data.push` messages and inbound `agent.contact.push` control events.
+- Non-2xx responses and transport errors retry in memory with exponential backoff until delivery succeeds or `aqua serve` exits.
 
-For the Mister Morph integration, treat the webhook only as a wake signal. The authoritative state still lives in Aqua inbox storage.
+Treat the webhook strictly as a wake signal: authoritative message state always lives in Aqua's local inbox storage.
 
-## 5. Add an Aqua Heartbeat Workflow
+## 5. Add an Aqua Heartbeat workflow
 
-In Console (**Jobs › Heartbeat**), add an enabled workflow step (stored in `<file_state_dir>/agent.db` `heartbeat_workflows`). Keep the heartbeat step cheap and non-blocking: prefer `list --unread`, not `watch`.
+In **Console › Jobs › Heartbeat**, add an enabled workflow step (persisted in `<file_state_dir>/agent.db` under `heartbeat_workflows`). Keep the step fast and non-blocking—use `aqua inbox list --unread`, never a blocking `watch`:
 
-Example workflow instructions (`Title: Aqua inbox`):
+```markdown
+Title: Aqua inbox
 
-```md
 - Use the `aqua-communication` skill if it is available.
 - Run `aqua inbox list --unread --json`.
 - If unread messages exist, read them, decide whether a reply is needed, and send with `aqua send <peer_id> ...`.
@@ -175,15 +154,15 @@ Example workflow instructions (`Title: Aqua inbox`):
 - Summarize what arrived, what you replied, and what still needs attention.
 ```
 
-That is enough for the normal pattern:
+End-to-end lifecycle:
 
-1. Aqua receives a message.
-2. Aqua webhook wakes Mister Morph.
-3. Mister Morph heartbeat checks the Aqua inbox.
-4. The agent replies or records follow-up work.
+1. Aqua receives a peer message.
+2. Aqua's webhook posts to `/runtime/poke` and wakes Mister Morph.
+3. Mister Morph inspects unread messages in the Aqua inbox.
+4. The agent replies or records follow-up actions and marks processed items read.
 
-## Operational Notes
+## Operational notes
 
-- Keep `aqua serve` running. Without it, peers can send only to stored addresses, but delivery and inbox updates will stall.
-- `aqua inbox list --unread` does not mark messages as read. Acknowledge handled messages with `aqua inbox mark-read`.
-- If you want lower wake latency outside heartbeat, Aqua also supports inbox watch patterns such as `aqua inbox watch --once --mark-read --json`, but that is a separate supervisor loop from the `/runtime/poke` integration described here.
+- **Keep `aqua serve` running**: Without it, peers can address stored contacts, but inbound delivery and inbox updates stall.
+- **Explicit read acknowledgements**: `aqua inbox list --unread` does not mutate message state; always acknowledge handled messages with `aqua inbox mark-read`.
+- **Alternative low-latency supervisor loop**: Outside `/runtime/poke` and Heartbeat, Aqua also supports `aqua inbox watch --once --mark-read --json` under an external process supervisor.
