@@ -1,3 +1,7 @@
+---
+branch: factory/FT342-console-chat-live-snapshot-cache
+round: 1
+---
 # Console chat: preserve running tasks across view switches with an in-memory live snapshot
 
 ## lyric · 2026-12-24 07:55
@@ -136,3 +140,24 @@
   - `web/console-nsh` 下 `nsh check` 通过；
   - `web/console-nsh/scripts/test.sh` 通过，其中 `web/console-nsh/tests/local-cache.test.tsx`（含更新后的同会话断言与新增的 live 快照合并/清理/冷启动用例）及 `web/console-nsh/lib/core/chat-task-history.test.mjs`、`resource-cache.test.mjs` 全部通过；
   - 若实现次要优化 `syncTopicFromRoute()` 并行加载，补充对应路由切换测试确认行为无回归且减少串行等待。
+
+## factory · plan · 2026-12-24 08:27
+
+Behaviour:
+1. T0 first frame: on loadHistory, sync-peek in-memory live snapshot for (endpointRef,path) and merge with terminal history cache. If live non-empty (even with no terminal cache), show user row A + agent row with received insights/plan/text/activity/questions/elevations/reasoning + running status immediately. Terminal rows win by taskId; placeSteeredAgentsAfterUsers applied.
+2. T1: after GET /tasks, remote wins. Rebuild loaded from server; keepLiveTaskState sources from current rows + live snapshot so not-yet-persisted live fields do not flash empty before WS replay. Tasks now terminal or absent from remote page (except sentRows protection) removed from live; empty live key invalidated.
+3. T2: WS follow/poll updates overwrite live fields; terminal poll/stream removes taskId from live (delete key if empty).
+4. Writes: after submitTask gets taskID; throttled on stream flush; on non-terminal poll; sync fallback before leaving topic in loadHistory (old scope before clearing sockets/replacing items) and in cleanup(). No live row before taskId confirmed. Strip sourceFile/File/host objects; plain data only.
+5. Isolation/cleanup: live key = resourceKey("chat","live-history",endpointRef,path), group "live-history" limit 20. Never write live to history key. deleteSelectedTopic, /clear, submitMessageEdit invalidate/update live. cacheClear clears all memory.
+6. Secondary low priority: syncTopicFromRoute parallel load if clean; otherwise defer and note.
+
+Design: Pure helpers for extract/sanitize/merge/remove in chat-task-history.js, unit-testable. Controller owns peek/write/invalidate and scope checks. Resource cache: live-history GROUP_LIMITS=20; avoid queueing persist:false disk remove for never-persisted keys if safely possible. Invariants: terminal > live, remote > cache, live never persisted, live never overwrites terminal disk cache, scope must match before write.
+
+Scope: In chatController.ts, chat-task-history.js, resource-cache.js and tests. Out: server task store/streaming, keepHistoryAnswer terminal filter, CACHE_VERSION/disk format, persistence, topicActivity/WS protocol, never paths from factory.toml.
+
+Decisions: Independent live-history key/group (persist:false on history key would delete disk entry). Throttle stream writes + sync on leave. Secondary parallelisation only if trivial.
+
+Checking: nsh check; web/console-nsh/scripts/test.sh required; targeted tests updated (same-session T0, cold-start disk-only terminal only, terminal cleanup, multi-topic isolation). Factory test command from factory.toml with throwaway absolute HOME.
+
+## factory · 2026-12-24 08:57
+Built on `factory/FT342-console-chat-live-snapshot-cache` (770c7f3ac). Unfinished-task rows (user message, status, received insights/plan notes/streamed text) are kept in memory only under chat:live-history:<endpoint>:<path> (group live-history, limit 20, persist: false), written after submitTask gets a taskId, throttled on stream, on non-terminal poll, and synced before leaving a topic and in cleanup(); stripped of File/sourceFile host objects. T0 merges the live snapshot into the first frame (terminal rows win by taskId, placeSteeredAgentsAfterUsers applied); T1 remote GET /tasks wins and prunes terminal/absent tasks (sentRows protected); T2 stream/poll terminal removes the task from live. deleteSelectedTopic, /clear and message-edit update/invalidate live; cacheClear covers logout/401/server switch. resource-cache gains the independent live-history group and avoids queueing disk removes for never-persisted persist:false keys. Secondary optimisation done: syncTopicFromRoute loads history beside the topic list. No installs beyond repo-pinned dependencies. Tests pass: gofmt clean, go vet + go test ./... exit 0, nsh check no type errors, web/console-nsh/scripts/test.sh 262 files 0 failed (including updated local-cache, chat-task-history, resource-cache tests). Not checked by hand in a live browser/device: cross-page, same-page topic switch and mobile back-to-list flows were covered by automated tests, not manually on Web/Desktop/Android/iOS.
