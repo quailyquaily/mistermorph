@@ -13,12 +13,23 @@ const MAX_PERSISTED_CHARS = 1024 * 1024;
 /** How long writes to the store are gathered before they go. */
 const PERSIST_DELAY_MS = 250;
 /** How many entries of a group memory keeps (the least recently used go first). */
-const GROUP_LIMITS = { history: 20 };
+const GROUP_LIMITS = {
+  history: 20,
+  // The runs under way of a conversation, in memory only (persist: false): a set of their own,
+  // so they never put a conversation's kept history out.
+  "live-history": 20,
+};
 
 /** key -> { value, at, group }. A Map keeps insertion order: the first key is the oldest. */
 const entries = new Map();
 /** key -> { text, eager } | null (a removal), waiting for the store. */
 const pending = new Map();
+/**
+ * The keys written with `persist: false` whose removal from the store was already asked for, and
+ * which were not stored since: written again (a stream writes many times a second), there is
+ * nothing in the store to take out, and no removal is queued.
+ */
+const memoryOnly = new Set();
 let store = null;
 let persistTimer = null;
 let flushing = Promise.resolve();
@@ -64,6 +75,7 @@ function schedulePersist() {
 function setCacheStore(next) {
   store = next || null;
   pending.clear();
+  memoryOnly.clear();
 }
 
 /** The entry in memory now, `{ value, at }`, or undefined. */
@@ -114,7 +126,7 @@ function parseEntry(text) {
 
 /**
  * Keeps `value` as the key's last answer. `group` names a set memory keeps only so many of
- * (`"history"`); `eager` entries are read from the store before the app's first frame, the
+ * (`"history"`, `"live-history"`); `eager` entries are read from the store before the app's first frame, the
  * others when they are asked for; `persist: false` keeps the entry in memory only.
  */
 function cacheWrite(key, value, options = {}) {
@@ -123,7 +135,11 @@ function cacheWrite(key, value, options = {}) {
   trimGroup(entry.group);
   if (!store) return;
   let text = null;
-  if (options.persist !== false) {
+  if (options.persist === false) {
+    if (memoryOnly.has(key)) return;
+    memoryOnly.add(key);
+  } else {
+    memoryOnly.delete(key);
     try {
       text = JSON.stringify(entry);
     } catch (error) {
@@ -140,6 +156,7 @@ function cacheWrite(key, value, options = {}) {
 function cacheDrop(keyOrPrefix) {
   for (const key of [...entries.keys()]) if (matches(key, keyOrPrefix)) entries.delete(key);
   for (const key of [...pending.keys()]) if (matches(key, keyOrPrefix)) pending.delete(key);
+  // The store takes them out below: a key kept in memory only stays known as not stored.
   if (!store) return;
   const target = store;
   flushing = flushing.then(() => target.remove(keyOrPrefix)).catch((error) => console.warn("cache: remove", keyOrPrefix, error?.message || error));
@@ -150,9 +167,18 @@ function cacheClear() {
   generation += 1;
   entries.clear();
   pending.clear();
+  memoryOnly.clear();
   if (!store) return;
   const target = store;
   flushing = flushing.then(() => target.clear()).catch((error) => console.warn("cache: clear", error?.message || error));
+}
+
+/**
+ * A number that changes each time everything is forgotten (`cacheClear`): a page that keeps what
+ * it shows as it goes away compares it, so a session that ended does not get its rows back.
+ */
+function cacheEpoch() {
+  return generation;
 }
 
 /** Reads the store's eager entries into memory: once, before the first frame. */
@@ -202,9 +228,10 @@ function clearCacheStateForTests() {
   persistTimer = null;
   entries.clear();
   pending.clear();
+  memoryOnly.clear();
   store = null;
   flushing = Promise.resolve();
   generation += 1;
 }
 
-export { cacheClear, cacheDrop, cacheFlush, cacheHydrate, cachePeek, cacheRead, cacheWrite, clearCacheStateForTests, setCacheStore };
+export { cacheClear, cacheDrop, cacheEpoch, cacheFlush, cacheHydrate, cachePeek, cacheRead, cacheWrite, clearCacheStateForTests, setCacheStore };

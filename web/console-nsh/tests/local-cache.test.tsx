@@ -10,8 +10,8 @@ const NOW = new Date().toISOString();
 function topic(id: string, title: string) {
   return { id, title, created_at: NOW, updated_at: NOW };
 }
-function doneTask(id: string, task: string, output: string, topicID: string) {
-  return { id, task, topic_id: topicID, status: "done", created_at: NOW, started_at: NOW, finished_at: NOW, result: { final: { output } } };
+function doneTask(id: string, task: string, output: string, topicID: string, at = NOW) {
+  return { id, task, topic_id: topicID, status: "done", created_at: at, started_at: at, finished_at: at, result: { final: { output } } };
 }
 function runningTask(id: string, task: string, topicID: string) {
   return { id, task, topic_id: topicID, status: "running", created_at: NOW, started_at: NOW };
@@ -35,17 +35,21 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 function watched(body: unknown) {
   let app: App | null = null;
-  const seen: { texts: string[]; spinner: boolean }[] = [];
+  const seen: { texts: string[]; spinner: boolean; awaiting: boolean }[] = [];
   const handler: ApiHandler = async () => {
     const answer = body;
     if (app) {
       await sleep(150);
-      seen.push({ texts: app.texts(), spinner: app.shows("id:chat-topics-loading") });
+      seen.push({ texts: app.texts(), spinner: app.shows("id:chat-topics-loading"), awaiting: app.shows("id:chat-awaiting") });
     }
     return { body: answer };
   };
   return {
     handler,
+    /** What the route answers from now on. */
+    answer(nextBody: unknown) {
+      body = nextBody;
+    },
     /** From now on the route notes the screen of `next`, and answers `body`. */
     watch(next: App, nextBody: unknown = body) {
       app = next;
@@ -118,7 +122,7 @@ test("the to-do list opens again with its items", async () => {
   expect(app.count("id:todo-item-task-1")).toBe(1);
 });
 
-test("a conversation opens again with its finished runs, and the run still under way comes with the answer", async () => {
+test("a conversation opens again with its finished runs; a run under way comes with the answer, and is kept from then on", async () => {
   const history = watched({ items: [doneTask("t1", "Where to go?", "Try Lisbon.", "topic-1")] });
   const { app } = await openConsole({
     platform: "android",
@@ -150,7 +154,8 @@ test("a conversation opens again with its finished runs, and the run still under
   expect(history.last().texts).toContain("Try Lisbon.");
   expect(history.last().texts).not.toContain("And where to stay?");
 
-  // The run still under way is not kept: the next opening shows the finished one alone, then asks.
+  // This page has shown the run under way now: the next opening in this session has it in its
+  // first frame, after the finished one (and still asks).
   await app.back();
   await app.waitFor("id:chat-back", { state: "gone" });
   await app.press("id:chat-topic-topic-2");
@@ -159,8 +164,10 @@ test("a conversation opens again with its finished runs, and the run still under
   await app.waitFor("id:chat-back", { state: "gone" });
   await app.press("id:chat-topic-topic-1");
   await app.waitFor("text:And where to stay?");
+  expect(history.asked()).toBe(2);
   expect(history.last().texts).toContain("Try Lisbon.");
-  expect(history.last().texts).not.toContain("And where to stay?");
+  expect(history.last().texts).toContain("And where to stay?");
+  expect(history.last().texts.filter((text) => text === "And where to stay?").length).toBe(1);
 });
 
 test("the phone app, closed and opened again, shows its last topics and to-do items before the runtime answers", async () => {
@@ -229,4 +236,374 @@ test("a session the console rejects takes the kept answers with it, on the devic
   await app.press("id:mobile-nav-todo");
   await app.waitFor("id:login-password");
   await app.waitUntil(() => entries().length === 0, { timeout: 10000 });
+});
+
+/* ---------- the runs under way, kept in memory while the conversation is away (FT342) ---------- */
+
+const QUESTION = "And where to stay?";
+const INSIGHT = "Found the hotel list.";
+const STEP_NOTE = "Three hotels fit.";
+
+/**
+ * A runtime with two topics. Topic 1 has a finished run; a message sent there starts `t2`, which
+ * runs until `finish()`. As the Go runtime does, the task list has a running task's message and
+ * status only: its insights and plan are in the task's own answer (in the app: its stream).
+ */
+function liveWorld(options: { started?: boolean } = {}) {
+  let started = options.started === true;
+  let finished = false;
+  let insights = [INSIGHT];
+  let topics = [topic("topic-1", "Trip plans"), topic("topic-2", "Recipes")];
+  const sent: any[] = [];
+  const ended = () => doneTask("t2", QUESTION, "Stay in Alfama.", "topic-1");
+  const EARLIER = new Date(Date.now() - 60000).toISOString();
+  const listed = () => [...(started ? [finished ? ended() : runningTask("t2", QUESTION, "topic-1")] : []), doneTask("t1", "Where to go?", "Try Lisbon.", "topic-1", EARLIER)];
+  const history = watched(null);
+  let polls = 0;
+  let listsAnswered = 0;
+  const api: Record<string, ApiHandler> = {
+    "GET /proxy:/topics": () => ({ body: { items: topics } }),
+    "GET /proxy:/tasks": (request: ApiRequest) => {
+      if (!(request.uri || "").includes("topic_id=topic-1")) return { body: { items: [] } };
+      history.answer({ items: listed() });
+      return (history.handler as (request: ApiRequest) => Promise<{ body: unknown }>)(request).finally(() => (listsAnswered += 1));
+    },
+    "POST /proxy:/tasks": (request: ApiRequest) => {
+      sent.push(request.json);
+      started = true;
+      return { body: { id: "t2", status: "queued", topic_id: "topic-1" } };
+    },
+    "GET /proxy:/tasks/t2": () => {
+      polls += 1;
+      return {
+        body: finished
+          ? ended()
+          : {
+              ...runningTask("t2", QUESTION, "topic-1"),
+              result: { insights, plan: { steps: [{ step: "Search hotels", status: "completed", note: STEP_NOTE }, { step: "Compare them", status: "in_progress" }] } },
+            },
+      };
+    },
+    "DELETE /proxy:/topics/topic-1": () => {
+      topics = topics.filter((item) => item.id !== "topic-1");
+      started = false;
+      return { body: {} };
+    },
+  };
+  return {
+    api,
+    sent,
+    history,
+    /** How often the task's own answer was asked for, and how many task lists were answered. */
+    polls: () => polls,
+    listsAnswered: () => listsAnswered,
+    finish: () => (finished = true),
+    say: (next: string[]) => (insights = next),
+    /** Another device made the topic again, with nothing running. */
+    restoreTopic: () => (topics = [topic("topic-1", "Trip plans"), topic("topic-2", "Recipes")]),
+  };
+}
+
+/** The phone's topic list → topic 1's conversation. */
+async function openTrip(app: App) {
+  await app.press("id:chat-topic-topic-1");
+  await app.waitFor("id:chat-back");
+}
+/** The conversation → the phone's topic list. */
+async function leaveTopic(app: App) {
+  await app.back();
+  await app.waitFor("id:chat-back", { state: "gone" });
+}
+
+test("a run under way is there in the first frame when its conversation is opened again: the message, what the agent said so far, and that it runs", async () => {
+  const world = liveWorld();
+  const { app } = await openConsole({ platform: "android", location: "/e/default/chat", api: world.api });
+  await app.waitFor("Trip plans");
+  await openTrip(app);
+  await app.waitFor("text:Try Lisbon.");
+  await app.type("id:chat-composer-input", QUESTION);
+  await app.press("id:chat-composer-send");
+  await app.waitFor(`text:${INSIGHT}`, { timeout: 8000 });
+  await app.waitFor(`text:${STEP_NOTE}`);
+  expect(world.sent.length).toBe(1);
+
+  // Back to the topic list, and into another topic: none of it is shown there.
+  await leaveTopic(app);
+  await app.press("id:chat-topic-topic-2");
+  await app.waitFor("id:chat-back");
+  await gone(app, "text:Try Lisbon.");
+  expect(app.shows(`text:${QUESTION}`)).toBe(false);
+  expect(app.shows(`text:${INSIGHT}`)).toBe(false);
+  expect(app.shows("id:chat-awaiting")).toBe(false);
+  await leaveTopic(app);
+
+  // Back at once. While the runtime has not answered: the message, the insight, the finished
+  // step's note, and the reply still awaited, after the finished run.
+  world.history.watch(app);
+  world.say([INSIGHT, "Two of them are near the river."]);
+  const pollsBefore = world.polls();
+  const listsBefore = world.listsAnswered();
+  await openTrip(app);
+  await app.waitUntil(() => world.history.asked() === 1);
+  const first = world.history.last();
+  expect(first.texts).toContain("Try Lisbon.");
+  expect(first.texts).toContain(QUESTION);
+  expect(first.texts).toContain(INSIGHT);
+  expect(first.texts).toContain(STEP_NOTE);
+  expect(first.texts).not.toContain("Two of them are near the river.");
+  expect(first.awaiting).toBe(true);
+  expect(first.texts.filter((text) => text === QUESTION).length).toBe(1);
+  expect(first.texts.indexOf("Try Lisbon.")).toBeLessThan(first.texts.indexOf(QUESTION));
+
+  // The runtime's list has come (the message and the status, no more), the task's own answer has
+  // not: what the agent said so far stays. Then that answer brings what it said meanwhile.
+  await app.waitUntil(() => world.listsAnswered() > listsBefore);
+  await app.wait(300);
+  expect(world.polls()).toBe(pollsBefore);
+  const second = app.texts();
+  expect(second).toContain(QUESTION);
+  expect(second).toContain(INSIGHT);
+  expect(second).toContain(STEP_NOTE);
+  expect(second).not.toContain("Two of them are near the river.");
+  expect(second.filter((text) => text === QUESTION).length).toBe(1);
+  expect(app.shows("id:chat-awaiting")).toBe(true);
+  await app.waitFor("text:Two of them are near the river.", { timeout: 8000 });
+  expect(app.count(`text:${QUESTION}`)).toBe(1);
+
+  // To another page, so the chat page is gone, and back: the same, with what came meanwhile.
+  await leaveTopic(app);
+  await app.press("id:mobile-nav-todo");
+  await app.waitFor("id:todo-heartbeat-item");
+  await app.press("id:mobile-nav-chat");
+  await app.waitFor("Trip plans");
+  const askedBefore = world.history.asked();
+  await openTrip(app);
+  await app.waitUntil(() => world.history.asked() === askedBefore + 1);
+  expect(world.history.last().texts).toContain(QUESTION);
+  expect(world.history.last().texts).toContain("Two of them are near the river.");
+  expect(world.history.last().texts).toContain(STEP_NOTE);
+  expect(world.history.last().awaiting).toBe(true);
+
+  // The run ends: its reply, and nothing of it is kept as under way.
+  world.finish();
+  await app.waitFor("text:Stay in Alfama.", { timeout: 8000 });
+  await app.waitFor("id:chat-awaiting", { state: "gone" });
+  await leaveTopic(app);
+  const askedAtEnd = world.history.asked();
+  await openTrip(app);
+  await app.waitUntil(() => world.history.asked() === askedAtEnd + 1);
+  const settled = world.history.last();
+  expect(settled.texts).toContain("Stay in Alfama.");
+  expect(settled.texts.filter((text) => text === QUESTION).length).toBe(1);
+  expect(settled.texts).not.toContain(INSIGHT);
+  expect(settled.awaiting).toBe(false);
+});
+
+test("a run that ended while its conversation was away shows as it was, then as the runtime has it", async () => {
+  const world = liveWorld({ started: true });
+  const { app } = await openConsole({ platform: "android", location: "/e/default/chat", api: world.api });
+  await app.waitFor("Trip plans");
+  await openTrip(app);
+  await app.waitFor(`text:${INSIGHT}`, { timeout: 8000 });
+  await leaveTopic(app);
+
+  world.finish();
+  world.history.watch(app);
+  await openTrip(app);
+  await app.waitFor("text:Stay in Alfama.");
+  // The first frame was the snapshot; the runtime's answer replaced it, and it is kept no longer.
+  expect(world.history.last().texts).toContain(INSIGHT);
+  expect(world.history.last().awaiting).toBe(true);
+  expect(app.shows(`text:${INSIGHT}`)).toBe(false);
+  expect(app.shows("id:chat-awaiting")).toBe(false);
+  await leaveTopic(app);
+  await openTrip(app);
+  await app.waitUntil(() => world.history.asked() === 2);
+  expect(world.history.last().texts).toContain("Stay in Alfama.");
+  expect(world.history.last().texts).not.toContain(INSIGHT);
+  expect(world.history.last().awaiting).toBe(false);
+});
+
+test("on a desktop, a run under way is there at once after another page, and after another topic", async () => {
+  const world = liveWorld({ started: true });
+  const { app } = await openConsole({ location: "/e/default/chat/topic-1", api: world.api });
+  await app.waitFor(`text:${INSIGHT}`, { timeout: 8000 });
+  await app.waitFor(`text:${STEP_NOTE}`);
+
+  // Another page: the chat page goes, and comes back with the address's topic.
+  await app.press("id:nav-todo");
+  await gone(app, `text:${INSIGHT}`);
+  world.history.watch(app);
+  await app.press("id:nav-chat");
+  await app.waitUntil(() => world.history.asked() === 1);
+  expect(world.history.last().texts).toContain(QUESTION);
+  expect(world.history.last().texts).toContain(INSIGHT);
+  expect(world.history.last().texts).toContain(STEP_NOTE);
+  expect(world.history.last().awaiting).toBe(true);
+  await app.waitFor(`text:${INSIGHT}`);
+
+  // Another topic, on the same page: nothing of the run there; back, all of it at once.
+  await app.press("id:chat-topic-topic-2");
+  await gone(app, `text:${QUESTION}`);
+  expect(app.shows(`text:${INSIGHT}`)).toBe(false);
+  expect(app.shows("id:chat-awaiting")).toBe(false);
+  await app.press("id:chat-topic-topic-1");
+  await app.waitUntil(() => world.history.asked() === 2);
+  expect(world.history.last().texts).toContain(QUESTION);
+  expect(world.history.last().texts).toContain(INSIGHT);
+  expect(world.history.last().texts).toContain(STEP_NOTE);
+  expect(world.history.last().awaiting).toBe(true);
+  expect(world.history.last().texts.filter((text) => text === QUESTION).length).toBe(1);
+});
+
+test("the phone app, closed and opened again, shows the finished runs only: a run under way was never on disk", async () => {
+  const world = liveWorld({ started: true });
+  const first = await openConsole({ platform: "android", cacheFiles: true, location: "/e/default/chat", api: world.api });
+  await first.app.waitFor("Trip plans");
+  await openTrip(first.app);
+  await first.app.waitFor(`text:${INSIGHT}`, { timeout: 8000 });
+  // Left, with the run under way: this session would show it again at once.
+  await leaveTopic(first.app);
+  const files = () => Object.entries(first.app.storage()).filter(([key]) => key.startsWith("cachefs:"));
+  await first.app.waitUntil(() => files().some(([, text]) => String(text).includes("Try Lisbon.")), { timeout: 10000 });
+  // The store's writes are gathered for a moment: all of them are in by now.
+  await first.app.wait(600);
+  const kept = Object.fromEntries(files());
+  for (const text of Object.values(kept)) {
+    expect(String(text)).not.toContain(INSIGHT);
+    expect(String(text)).not.toContain(QUESTION);
+    expect(String(text)).not.toContain("live-history");
+  }
+
+  const again = liveWorld({ started: true });
+  const second = await openConsole({ platform: "android", cacheFiles: true, location: "/e/default/chat", kv: kept, api: again.api });
+  await second.app.waitFor("Trip plans");
+  again.history.watch(second.app);
+  await openTrip(second.app);
+  await second.app.waitFor(`text:${QUESTION}`);
+  // Before the runtime answered: last time's finished run, and nothing running.
+  expect(again.history.last().texts).toContain("Try Lisbon.");
+  expect(again.history.last().texts).not.toContain(QUESTION);
+  expect(again.history.last().texts).not.toContain(INSIGHT);
+  expect(again.history.last().awaiting).toBe(false);
+});
+
+test("a deleted topic takes its run under way with it", async () => {
+  const world = liveWorld({ started: true });
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    kv: { mistermorph_console_workspace_sidebar_open_v1: "true" },
+    api: world.api,
+  });
+  await app.waitFor(`text:${INSIGHT}`, { timeout: 8000 });
+  await app.waitFor("id:chat-topic-delete");
+  await app.press("id:chat-topic-delete");
+  await app.waitFor("id:dialog-action-delete");
+  await app.press("id:dialog-action-delete");
+  await app.waitFor("id:chat-topic-topic-1", { state: "gone" });
+
+  // The topic is there again (made by another device), with its finished run alone.
+  world.restoreTopic();
+  await app.press("id:nav-todo");
+  await gone(app, "id:chat-topic-topic-2");
+  await app.press("id:nav-chat");
+  await app.waitFor("id:chat-topic-topic-1");
+  world.history.watch(app);
+  await app.press("id:chat-topic-topic-1");
+  await app.waitFor("text:Try Lisbon.");
+  expect(world.history.asked()).toBe(1);
+  expect(world.history.last().texts).not.toContain(QUESTION);
+  expect(world.history.last().texts).not.toContain(INSIGHT);
+  expect(world.history.last().awaiting).toBe(false);
+});
+
+test("a session the console rejects takes the runs under way with it", async () => {
+  let rejected = false;
+  const expires = new Date(Date.now() + 86400000).toISOString();
+  const world = liveWorld({ started: true });
+  const { app } = await openConsole({
+    platform: "android",
+    password: true,
+    kv: { mistermorph_console_auth_v1: JSON.stringify({ token: "token-1", expiresAt: expires, account: "console" }) },
+    location: "/e/default/chat",
+    api: {
+      ...world.api,
+      "GET /auth/me": () => (rejected ? { status: 401, body: { error: "unauthorized" } } : { body: { account: "console", expires_at: expires } }),
+    },
+  });
+  await app.waitFor("Trip plans");
+  await openTrip(app);
+  await app.waitFor(`text:${INSIGHT}`, { timeout: 8000 });
+  await leaveTopic(app);
+  rejected = true;
+  await app.press("id:mobile-nav-todo");
+  await app.waitFor("id:login-password");
+
+  // Logged in again: the conversation opens with nothing of the session that ended.
+  rejected = false;
+  await app.type("id:login-password", "secret");
+  await app.press("role:button[Log in]");
+  await app.waitFor("id:mobile-nav-chat");
+  await app.press("id:mobile-nav-chat");
+  await app.waitFor("Trip plans");
+  world.history.watch(app);
+  await openTrip(app);
+  await app.waitFor(`text:${QUESTION}`);
+  expect(world.history.asked()).toBe(1);
+  expect(world.history.last().texts).not.toContain(QUESTION);
+  expect(world.history.last().texts).not.toContain(INSIGHT);
+  expect(world.history.last().texts).not.toContain("Try Lisbon.");
+  expect(world.history.last().awaiting).toBe(false);
+});
+
+/* ---------- a topic named by the address: its conversation loads beside the topic list ---------- */
+
+test("an address that changes to another topic asks for its conversation at once, not after the topic list; a topic that is not there falls back", async () => {
+  let slowTopics = false;
+  // The topic list's answer takes this long (a stub's delay: the test's steps do not wait for it).
+  const TOPICS_DELAY = 2500;
+  let topicsAskedAt = 0;
+  const order: string[] = [];
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-2",
+    api: {
+      "GET /proxy:/topics": () => {
+        order.push("topics asked");
+        if (slowTopics) topicsAskedAt = Date.now();
+        return { delay: slowTopics ? TOPICS_DELAY : 0, body: { items: [topic("topic-1", "Trip plans"), topic("topic-2", "Recipes")] } };
+      },
+      "GET /proxy:/topics/topic-9": { status: 404, body: { error: "not found" } },
+      "GET /proxy:/tasks": (request: ApiRequest) => {
+        const uri = request.uri || "";
+        order.push(`tasks asked ${/topic_id=([^&]*)/.exec(uri)?.[1] ?? ""}`);
+        if (uri.includes("topic_id=topic-1")) return { body: { items: [doneTask("t1", "Where to go?", "Try Lisbon.", "topic-1")] } };
+        if (uri.includes("topic_id=topic-2")) return { body: { items: [doneTask("t5", "What to cook?", "Try soup.", "topic-2")] } };
+        return { body: { items: [] } };
+      },
+    },
+  });
+  await app.waitFor("text:Try soup.");
+
+  // The browser's Back to an address with topic 1, while the topic list is slow.
+  slowTopics = true;
+  order.length = 0;
+  await app.host.send("morph.pop", { location: "/e/default/chat/topic-1" });
+  await app.waitFor("text:Try Lisbon.");
+  // The conversation was asked for, and shown, while the list was still on its way.
+  expect(topicsAskedAt).toBeGreaterThan(0);
+  expect(Date.now() - topicsAskedAt).toBeLessThan(TOPICS_DELAY);
+  expect(order).toEqual(["topics asked", "tasks asked topic-1"]);
+  expect(app.shows("text:Try soup.")).toBe(false);
+  // The list comes and confirms the topic: its conversation was asked for once.
+  await app.wait(TOPICS_DELAY + 500);
+  expect(order.filter((entry) => entry === "tasks asked topic-1").length).toBe(1);
+  expect(app.shows("text:Try Lisbon.")).toBe(true);
+  expect(app.shows("text:Try soup.")).toBe(false);
+
+  // An address with a topic the agent does not have: no conversation stays on screen for it.
+  slowTopics = false;
+  await app.host.send("morph.pop", { location: "/e/default/chat/topic-9" });
+  await gone(app, "text:Try Lisbon.");
+  await app.waitFor("id:chat-placeholder");
+  expect(app.shows("text:Try soup.")).toBe(false);
 });
