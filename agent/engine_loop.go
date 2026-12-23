@@ -36,6 +36,8 @@ type engineLoopState struct {
 	reasoningDetails bool
 	onStream         llm.StreamHandler
 	steerSource      SteerSource
+	// noApprovals refuses a call that needs the user's approval instead of pausing for it.
+	noApprovals bool
 	// stopHookContinues counts the times stop hooks kept this run going.
 	stopHookContinues int
 	parseFailures     int
@@ -120,7 +122,8 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 	defer func() {
 		if err != nil && final == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
 			SubtaskDepthFromContext(ctx) == 0 && !st.contextCompactionOnly && !st.deadlineConclusion {
-			e.applyFinalQueuedSteer(context.WithoutCancel(ctx), st, st.agentCtx.MaxSteps, "")
+			// The deadline passed: input still in flight is taken as it came, without waiting.
+			e.applyFinalQueuedSteer(context.WithoutCancel(ctx), ctx, st, st.agentCtx.MaxSteps)
 			final, agentCtx, err = e.forceConclusion(ctx, st, forceConclusionTaskDeadline, log)
 		}
 		event := Event{
@@ -180,7 +183,7 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 			return nil, st.agentCtx, fmt.Errorf("context cancelled at step %d: %w", step, err)
 		}
 		if st.pendingTool == nil {
-			e.applyQueuedSteer(ctx, st, step, "")
+			e.applyQueuedSteer(ctx, st, step, SteerCheckpointStep, "")
 			e.remindOfInsights(ctx, st, step)
 		}
 
@@ -360,7 +363,9 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 			continue
 
 		case TypeFinal, TypeFinalAnswer:
-			if e.applyQueuedSteer(ctx, st, step+1, result.Text) {
+			// The answer waits for the steer replies being written: an input they leave for
+			// this run goes into another step; one they handled in full ends with the answer.
+			if e.applyQueuedSteer(ctx, st, step+1, SteerCheckpointFinal, result.Text) {
 				continue
 			}
 			fp := resp.FinalPayload()
@@ -560,6 +565,9 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 					obs, denied, requiresApproval, preCheckErr := e.guardPreCheck(ctx, st, step, &tc, approvalIdentity)
 					if preCheckErr != nil {
 						return nil, st.agentCtx, preCheckErr
+					}
+					if requiresApproval != nil && st.noApprovals {
+						obs, denied, requiresApproval = "Error: blocked by guard (this call needs the user's approval, which cannot be asked for here)", true, nil
 					}
 					items[i].approved = wasApproved && !denied && requiresApproval == nil
 					if requiresApproval != nil {
@@ -1078,57 +1086,91 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 		}
 	}
 
-	e.applyFinalQueuedSteer(ctx, st, st.agentCtx.MaxSteps, "")
+	e.applyFinalQueuedSteer(ctx, ctx, st, st.agentCtx.MaxSteps)
 	return e.forceConclusion(ctx, st, conclusionReason, log)
 }
 
 // applyQueuedSteer takes in what the run's steer source holds, before the model request of step
-// (counted from 0, as the loop counts).
-func (e *Engine) applyQueuedSteer(ctx context.Context, st *engineLoopState, step int, assistantText string) bool {
+// (counted from 0, as the loop counts). It reports whether the run got messages to act on. At
+// SteerCheckpointFinal assistantText is the answer the model just gave: when every input was
+// already handled by its steer reply, nothing is added and the answer stands.
+func (e *Engine) applyQueuedSteer(ctx context.Context, st *engineLoopState, step int, at SteerCheckpoint, assistantText string) bool {
 	if st == nil || st.steerSource == nil {
 		return false
 	}
-	return e.applySteerItems(ctx, st, step, st.steerSource.Drain(), assistantText)
+	return e.applySteerItems(ctx, st, step, drainSteer(ctx, st.steerSource, at), at, assistantText)
 }
 
-func (e *Engine) applyFinalQueuedSteer(ctx context.Context, st *engineLoopState, step int, assistantText string) bool {
+// applyFinalQueuedSteer takes in the last of the run's steered input and closes the source.
+// waitCtx bounds the wait for input still in flight.
+func (e *Engine) applyFinalQueuedSteer(ctx context.Context, waitCtx context.Context, st *engineLoopState, step int) bool {
 	if st == nil || st.steerSource == nil {
 		return false
 	}
-	return e.applySteerItems(ctx, st, step, st.steerSource.DrainAndClose(), assistantText)
+	return e.applySteerItems(ctx, st, step, drainSteer(waitCtx, st.steerSource, SteerCheckpointClose), SteerCheckpointClose, "")
 }
 
-func (e *Engine) applySteerItems(ctx context.Context, st *engineLoopState, step int, items []string, assistantText string) bool {
+func drainSteer(ctx context.Context, source SteerSource, at SteerCheckpoint) []SteerItem {
+	if settled, ok := source.(SettledSteerSource); ok {
+		return settled.DrainSettled(ctx, at)
+	}
+	var texts []string
+	if at == SteerCheckpointClose {
+		texts = source.DrainAndClose()
+	} else {
+		texts = source.Drain()
+	}
+	items := make([]SteerItem, 0, len(texts))
+	for _, text := range texts {
+		items = append(items, SteerItem{Input: text})
+	}
+	return items
+}
+
+func (e *Engine) applySteerItems(ctx context.Context, st *engineLoopState, step int, drained []SteerItem, at SteerCheckpoint, assistantText string) bool {
+	items := make([]SteerItem, 0, len(drained))
+	texts := make([]string, 0, len(drained))
+	handled := 0
+	for _, item := range drained {
+		item.Input = strings.TrimSpace(item.Input)
+		if item.Input == "" {
+			continue
+		}
+		if !item.Sidecar {
+			item.Handled = false
+		}
+		if item.Handled {
+			handled++
+		}
+		items = append(items, item)
+		texts = append(texts, item.Input)
+	}
 	if len(items) == 0 {
 		return false
 	}
-	texts := make([]string, 0, len(items))
-	for _, item := range items {
-		text := strings.TrimSpace(item)
-		if text != "" {
-			texts = append(texts, text)
-		}
-	}
-	if len(texts) == 0 {
-		return false
-	}
-	if text := strings.TrimSpace(assistantText); text != "" {
-		st.messages = append(st.messages, llm.Message{Role: "assistant", Content: text})
-	}
 	// A subtask's messages come from the person, not from the agent that started it, and say so.
 	child := SubtaskDepthFromContext(ctx) > 0
-	for _, text := range texts {
-		content := formatSteerMessage(text)
-		if child {
-			content = formatChildSteerMessage(text)
-		}
-		st.messages = append(st.messages, llm.Message{
-			Role:    "user",
-			Content: content,
-		})
-	}
+	// The answer is given and every input was handled by its steer reply: the run is done.
+	finished := at == SteerCheckpointFinal && handled == len(items)
 	// Steps are counted from 1 here: the step whose model request is the first to see the messages.
 	applied := step + 1
+	if finished {
+		applied = step
+	} else {
+		if text := strings.TrimSpace(assistantText); text != "" {
+			st.messages = append(st.messages, llm.Message{Role: "assistant", Content: text})
+		}
+		for _, item := range items {
+			content := formatSteerItem(item)
+			if child {
+				content = formatChildSteerMessage(item.Input)
+			}
+			st.messages = append(st.messages, llm.Message{
+				Role:    "user",
+				Content: content,
+			})
+		}
+	}
 	if recorder, ok := st.steerSource.(SteerStepRecorder); ok {
 		recorder.SteerApplied(applied, texts)
 	}
@@ -1139,6 +1181,9 @@ func (e *Engine) applySteerItems(ctx context.Context, st *engineLoopState, step 
 	if child {
 		args["target"] = "child"
 	}
+	if handled > 0 {
+		args["handled_by_steer_reply"] = handled
+	}
 	EmitEvent(ctx, nil, Event{
 		Kind:       EventKindSteerApplied,
 		ActivityID: "steer",
@@ -1147,7 +1192,40 @@ func (e *Engine) applySteerItems(ctx context.Context, st *engineLoopState, step 
 		Text:       strings.Join(texts, "\n\n"),
 		Args:       args,
 	})
-	return true
+	return !finished
+}
+
+// formatSteerItem is a steered input as the run reads it: as it came, or with what the steer
+// reply written for it already did and told the person.
+func formatSteerItem(item SteerItem) string {
+	if !item.Sidecar {
+		return formatSteerMessage(item.Input)
+	}
+	var b strings.Builder
+	if item.Handled {
+		b.WriteString("[[ Runtime Steer: Already Handled ]]\n")
+		b.WriteString("The user sent this while the current task was running. A steer reply beside this run already handled it in full and answered the user. It is here for continuity only: do NOT answer it again, and do NOT repeat what the steer reply did (for example, do not start another work_thread for it). Go on with the current task.\n\n")
+	} else {
+		b.WriteString("[[ Runtime Steer ]]\n")
+		b.WriteString("The user sent this while the current task was running. Apply it to this same turn. A steer reply beside this run already answered the user; act consistently with what it looked at and promised, and do not repeat the actions it already completed.\n\n")
+	}
+	b.WriteString("User message:\n")
+	b.WriteString(item.Input)
+	if len(item.Tools) > 0 {
+		b.WriteString("\n\nWhat the steer reply did:")
+		for _, tool := range item.Tools {
+			if tool = strings.TrimSpace(tool); tool != "" {
+				b.WriteString("\n- " + tool)
+			}
+		}
+	}
+	if reply := strings.TrimSpace(item.Reply); reply != "" {
+		b.WriteString("\n\nWhat the steer reply told the user:\n")
+		b.WriteString(reply)
+	} else {
+		b.WriteString("\n\nNo steer reply reached the user for this message.")
+	}
+	return b.String()
 }
 
 func formatSteerMessage(text string) string {

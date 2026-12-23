@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 
@@ -91,6 +92,58 @@ type SteerSource interface {
 	Close()
 }
 
+// SteerCheckpoint says where a run stands when it takes steered input in.
+type SteerCheckpoint int
+
+const (
+	// SteerCheckpointStep: before a step's model request.
+	SteerCheckpointStep SteerCheckpoint = iota
+	// SteerCheckpointFinal: the model gave its final answer.
+	SteerCheckpointFinal
+	// SteerCheckpointClose: the run takes its last input; the source closes.
+	SteerCheckpointClose
+)
+
+// SteerItem is one steered input as a run takes it in.
+type SteerItem struct {
+	Input string
+	// Sidecar is set when a steer reply was already written to the person for the input, by a
+	// run beside this one. Reply is that reply, and Tools what it did (one summary per call).
+	Sidecar bool
+	Reply   string
+	Tools   []string
+	// Handled is set when the steer reply answered or dispatched the input in full: this run is
+	// told of it for continuity only, and must not answer it or repeat its actions.
+	Handled bool
+}
+
+// SettledSteerSource is a SteerSource whose inputs may still have a steer reply being written for
+// them. DrainSettled waits for those to settle (until ctx ends, or the source gives up on them),
+// then returns the settled inputs; at SteerCheckpointClose it also closes the source. A run asks
+// it instead of Drain and DrainAndClose.
+type SettledSteerSource interface {
+	SteerSource
+	DrainSettled(ctx context.Context, at SteerCheckpoint) []SteerItem
+}
+
+// RunPrefix is the cached prefix of a run's requests: what its first model request sends before
+// mister_morph_meta (the system prompt, the checkpoint and the history) and its tools, with the
+// request fields a provider's cache key is derived from. A run started with RunOptions.Prefix
+// sends the same bytes there.
+type RunPrefix struct {
+	SessionID        string
+	Model            string
+	Scene            string
+	Messages         []llm.Message
+	Tools            []llm.Tool
+	ReasoningDetails bool
+	// ContextWindowTokens is the window of the run's route.
+	ContextWindowTokens int64
+
+	fixedMessageCount int
+	hasCheckpoint     bool
+}
+
 type AgentResponse struct {
 	Type           string          `json:"type"`
 	ToolCall       *ToolCall       `json:"tool_call,omitempty"`
@@ -143,6 +196,17 @@ type RunOptions struct {
 	// SteerSource provides user input that arrived while this run was active.
 	// Items are injected at safe checkpoints before model calls.
 	SteerSource SteerSource
+	// OnPrefix, when set, is given the run's cached prefix once its first request is laid out,
+	// before any model is asked.
+	OnPrefix func(RunPrefix)
+	// Prefix, when set, is another run's cached prefix this run starts from instead of building
+	// its own system prompt, checkpoint, history and tools: Model, Scene, SessionID, History and
+	// ContextCheckpointStore are not read, and the context is not compacted. Meta,
+	// AfterHistoryNotes and CurrentMessage follow it as in any run.
+	Prefix *RunPrefix
+	// NoApprovals refuses a tool call that needs the user's approval instead of pausing the run
+	// for it.
+	NoApprovals bool
 	// SkipTaskMessage suppresses appending task as a trailing user message.
 	// Useful when the current user input is represented elsewhere and no raw task fallback should be added.
 	SkipTaskMessage bool

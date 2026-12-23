@@ -393,7 +393,23 @@ func (e *Engine) Run(ctx context.Context, task string, opts RunOptions) (*Final,
 	return final, agentCtx, err
 }
 
+// RunSidecar runs task beside a run in progress, for that run's task: it shares the task's run id
+// (llmstats) and keeps no processes of its own, so its end sweeps none of the task's.
+func (e *Engine) RunSidecar(ctx context.Context, task string, opts RunOptions) (*Final, *Context, error) {
+	return e.run(ctx, task, opts)
+}
+
 func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final, *Context, error) {
+	if prefix := opts.Prefix; prefix != nil {
+		opts.Model, opts.Scene, opts.SessionID = prefix.Model, prefix.Scene, prefix.SessionID
+		opts.ReasoningDetails = prefix.ReasoningDetails
+		opts.History, opts.HistoryBoundaries = nil, nil
+		opts.ContextCheckpointStore = nil
+		opts.DisableContextCompaction = true
+		if opts.ContextWindowTokens <= 0 {
+			opts.ContextWindowTokens = prefix.ContextWindowTokens
+		}
+	}
 	ctx = withWorkerScopeRoles(ctx, e.engineToolsConfig.WorkerNameSet, e.engineToolsConfig.workerRoles())
 	ctx = withTaskAgentMaxConcurrency(ctx, e.engineToolsConfig.AgentMaxConcurrency)
 	agentCtx := NewContext(task, e.config.MaxSteps)
@@ -432,7 +448,9 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 	search := e.startToolSearch(ctx, visibleNames, nil)
 	promptRegistry := e.visibleRegistry(search)
 	var systemPrompt string
-	if e.promptBuilder != nil {
+	if opts.Prefix != nil {
+		// The prefix carries the system prompt.
+	} else if e.promptBuilder != nil {
 		systemPrompt = e.promptBuilder(promptRegistry, task)
 	} else {
 		systemPrompt = BuildSystemPrompt(promptRegistry, e.spec)
@@ -460,7 +478,12 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		return nil, agentCtx, fmt.Errorf("load context checkpoint: %w", err)
 	}
 	messageBoundaries := make(map[int]string)
-	if hasCheckpoint {
+	if opts.Prefix != nil {
+		// Another run's prefix, as that run sent it: its system prompt, checkpoint and history.
+		messages = append([]llm.Message(nil), opts.Prefix.Messages...)
+		fixedMessageCount = min(opts.Prefix.fixedMessageCount, len(messages))
+		hasCheckpoint = opts.Prefix.hasCheckpoint
+	} else if hasCheckpoint {
 		messages, err = insertLoadedCheckpoint(messages, fixedMessageCount, loadedCheckpoint)
 		if err != nil {
 			return nil, agentCtx, fmt.Errorf("load context checkpoint: %w", err)
@@ -551,6 +574,25 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 	}
 
 	requestedWrites := ExtractFileWritePaths(task)
+	runTools := e.llmToolsForRun(search)
+	if opts.Prefix != nil {
+		// A run beside another writes no file the task names, and sends that run's tools.
+		requestedWrites = nil
+		runTools = append([]llm.Tool(nil), opts.Prefix.Tools...)
+	}
+	if opts.OnPrefix != nil && opts.Prefix == nil && metaMessageIndex != nil && !opts.ContextCompactionOnly {
+		opts.OnPrefix(RunPrefix{
+			SessionID:           strings.TrimSpace(opts.SessionID),
+			Model:               model,
+			Scene:               strings.TrimSpace(opts.Scene),
+			Messages:            append([]llm.Message(nil), messages[:*metaMessageIndex]...),
+			Tools:               append([]llm.Tool(nil), runTools...),
+			ReasoningDetails:    opts.ReasoningDetails,
+			ContextWindowTokens: contextWindowTokens,
+			fixedMessageCount:   fixedMessageCount,
+			hasCheckpoint:       hasCheckpoint,
+		})
+	}
 
 	var extraParams map[string]any
 	if e.paramsBuilder != nil {
@@ -567,7 +609,8 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		messages:              messages,
 		agentCtx:              agentCtx,
 		extraParams:           extraParams,
-		tools:                 e.llmToolsForRun(search),
+		tools:                 runTools,
+		noApprovals:           opts.NoApprovals,
 		search:                search,
 		planRequired:          false,
 		requestedWrites:       requestedWrites,
