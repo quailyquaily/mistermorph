@@ -13,10 +13,10 @@ import (
 )
 
 // Roles in the Console runtime (internal/rolesets). With the avatars on a role set
-// (avatars.role_set), each new topic's avatar takes a role: the one Solo's work_thread gives a
-// thread, or the set's first for a topic anything else starts. The avatar goes by the role's name,
-// every task in its topic reads the role's prompt, and a work thread's tasks run on the role's
-// model profile unless the task names one.
+// (avatars.role_set), each new topic's avatar takes a role: the one work_thread gives a thread,
+// or the set's first for a topic anything else starts. The avatar goes by the role's name, every
+// task in its topic reads the role's prompt, and a work thread's tasks run on the role's model
+// profile unless the task names one.
 
 // avatarRoleSet is the role set the avatars are on in reader's config, as the topic store takes
 // it; nil while they are on a name set.
@@ -32,7 +32,7 @@ func avatarRoleSet(reader rolesets.Reader) *taskdomain.AvatarRoleSet {
 	return out
 }
 
-// threadRoles is the roles work_thread offers a Solo run: the avatars' role set, nil without one.
+// threadRoles is the roles work_thread offers an eligible run: the avatars' role set, nil without one.
 func threadRoles(generation *consoleLocalRuntimeGeneration) *agent.WorkerRoleSet {
 	if generation == nil || generation.reader == nil {
 		return nil
@@ -125,7 +125,7 @@ func validateThreadModelProfile(generation *consoleLocalRuntimeGeneration, profi
 // when the config still has it as a usable text-capable profile. If the stored profile is no
 // longer available or cannot do text, it logs a warning and returns "".
 func (r *consoleLocalRuntime) threadAssignedModelProfile(generation *consoleLocalRuntimeGeneration, topicID string) string {
-	if r == nil || r.store == nil || generation == nil || !r.store.TopicStartedFromSolo(topicID) {
+	if r == nil || r.store == nil || generation == nil || !r.store.TopicIsWorkThread(topicID) {
 		return ""
 	}
 	topic, ok := r.store.GetTopic(topicID)
@@ -161,7 +161,7 @@ func (r *consoleLocalRuntime) threadModelProfile(generation *consoleLocalRuntime
 // work threads keep the model their own trigger gives them (the composer's choice, a job's
 // profile, the heartbeat's route).
 func (r *consoleLocalRuntime) threadRoleModelProfile(generation *consoleLocalRuntimeGeneration, topicID string) string {
-	if r == nil || r.store == nil || !r.store.TopicStartedFromSolo(topicID) {
+	if r == nil || r.store == nil || !r.store.TopicIsWorkThread(topicID) {
 		return ""
 	}
 	role, _, ok := r.topicRole(generation, topicID)

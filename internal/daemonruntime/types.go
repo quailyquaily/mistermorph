@@ -44,7 +44,8 @@ type SubmitTaskRequest struct {
 	Coder string `json:"coder,omitempty"`
 	// CoderBypassApprovals optionally overrides the initial approval policy of a new direct-coder topic.
 	CoderBypassApprovals *bool `json:"coder_bypass_approvals,omitempty"`
-	// StartedFrom marks a new topic (when TopicID is empty) as started from Solo ("_solo").
+	// StartedFrom marks a new topic (when TopicID is empty) as a work thread started from that
+	// origin topic (Solo "_solo" or an ordinary topic).
 	StartedFrom string `json:"started_from,omitempty"`
 }
 
