@@ -34,23 +34,27 @@ const (
 	steerToolOutcomeMaxRunes = 240
 )
 
-// steerAllowedTools are the tools a steer run may call: tool_search, reads, memory_save and
-// work_thread. Everything else is refused before it runs (steerToolRefusal), whatever the run's
-// tool schemas, which stay those of the task so its cached prefix is reused.
+// steerAllowedTools are the tools a steer run may call: tool_search, reads (the memory and journal
+// lookups among them), memory_save and work_thread. Everything else, memory_forget included, is
+// refused before it runs (steerToolRefusal), whatever the run's tool schemas, which stay those of
+// the task so its cached prefix is reused.
 var steerAllowedTools = map[string]bool{
-	"tool_search":                true,
-	"read_file":                  true,
-	"web_search":                 true,
-	"url_fetch":                  true,
-	ownertools.WorkspaceListName: true,
-	ownertools.TopicSearchName:   true,
-	ownertools.TopicReadName:     true,
-	jobconfig.ListToolName:       true,
-	jobconfig.LegacyListToolName: true,
-	"contacts_list":              true,
-	"list_model_profiles":        true,
-	memorytools.SaveName:         true,
-	ownertools.WorkThreadName:    true,
+	"tool_search":                 true,
+	"read_file":                   true,
+	"web_search":                  true,
+	"url_fetch":                   true,
+	ownertools.WorkspaceListName:  true,
+	ownertools.TopicSearchName:    true,
+	ownertools.TopicReadName:      true,
+	jobconfig.ListToolName:        true,
+	jobconfig.LegacyListToolName:  true,
+	"contacts_list":               true,
+	"list_model_profiles":         true,
+	memorytools.SaveName:          true,
+	memorytools.SearchName:        true,
+	memorytools.JournalSearchName: true,
+	memorytools.JournalReadName:   true,
+	ownertools.WorkThreadName:     true,
 }
 
 // steerToolRefusal says why a steer run may not make the call; "" for a call it may make.
@@ -64,7 +68,7 @@ func steerToolRefusal(tc agent.ToolCall) (why string, refused bool) {
 	}
 	// url_fetch reads only: GET or HEAD, with nothing sent and nothing saved. These are the calls
 	// the tool itself runs as a bodiless read (tools/builtin/url_fetch.go): it takes a null or ""
-	// body on GET and HEAD as no body.
+	// method as GET, and a null or "" body on GET and HEAD as no body.
 	method := "GET"
 	if raw, ok := tc.Params["method"]; ok && raw != nil {
 		text, isText := raw.(string)
@@ -134,6 +138,9 @@ type steerRunner struct {
 	meta      map[string]any
 	newEngine func() *agent.Engine
 	has       runtimecontrol.SteerRunTools
+	// notes are the run's own notes after mister_morph_meta (RunRequest.AfterHistoryNotes: the
+	// topic's workspace, role and the like). A steer run reads them ahead of its own.
+	notes []string
 
 	engineOnce sync.Once
 	engine     *agent.Engine
@@ -230,10 +237,11 @@ func (s *steerRunner) RunSteer(ctx context.Context, req runtimecontrol.SteerRepl
 		meta = map[string]any{}
 	}
 	meta["steer_reply"] = true
+	notes := append(append([]string(nil), s.notes...), runtimecontrol.SteerRunNotes(req, s.has)...)
 	final, agentCtx, err := s.engine.RunSidecar(runCtx, input, agent.RunOptions{
 		Prefix:            &prefix,
 		Meta:              meta,
-		AfterHistoryNotes: runtimecontrol.SteerRunNotes(req, s.has),
+		AfterHistoryNotes: notes,
 		CurrentMessage:    &llm.Message{Role: "user", Content: input},
 		NoApprovals:       true,
 	})

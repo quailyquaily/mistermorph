@@ -509,6 +509,7 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 			meta:      cloneMeta(req.Meta),
 			newEngine: prepared.newSteerEngine,
 			has:       prepared.steerTools,
+			notes:     append([]string(nil), req.AfterHistoryNotes...),
 		}
 		defer steer.close()
 		onPrefix = func(prefix agent.RunPrefix) { steer.bind(binder, prefix) }
@@ -902,10 +903,12 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	engineOpts = append(engineOpts, agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, userQuestionsFromContext(ctx))))
 	// steerOpts are the options of the run's steer engine: what decides the tools the run has
 	// (the same registry and engine tools, so a steer run can call what it may), with the steer
-	// run's own default-deny hook first. It takes none of the run's hooks on steps and stops,
-	// its callbacks, its insights or its context notes.
+	// run's own default-deny hook first. It takes none of the run's hooks on steps and stops, its
+	// callbacks or its insights. Of the run's context notes it takes the saved memories, found for
+	// the steered message, and the job references; not the reminder to save memories.
+	steerLogger := logger.With("steer_run", true)
 	steerOpts := []agent.Option{
-		agent.WithLogger(logger.With("steer_run", true)),
+		agent.WithLogger(steerLogger),
 		agent.WithLogOptions(rt.LogOptions),
 		agent.WithSubtaskRunner(boundSubtaskRunner{runtime: rt, route: mainRoute}),
 		agent.WithEngineToolsConfig(engineToolsConfig),
@@ -937,12 +940,14 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	if memoryStore != nil {
 		engineOpts = append(engineOpts, agent.WithRunContext(MemoriesRunContext(memoryStore, memoryAudience, logger)))
+		steerOpts = append(steerOpts, agent.WithRunContext(MemoriesRunContext(memoryStore, memoryAudience, steerLogger)))
 	}
 	if memoryStore != nil && !memoriesReadOnly {
 		engineOpts = append(engineOpts, agent.WithHook(memoryReminderHook(memoryStore, memoryAudience, logger)))
 	}
 	if note := JobReferencesRunContext(jobReferences); note != nil {
 		engineOpts = append(engineOpts, agent.WithRunContext(note))
+		steerOpts = append(steerOpts, agent.WithRunContext(note))
 	}
 	if pluginRun != nil {
 		engineOpts = append(engineOpts, pluginEngineOptions(pluginRun)...)

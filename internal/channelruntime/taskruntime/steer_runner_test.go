@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/audience"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/contextcheckpoint"
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
@@ -62,6 +63,10 @@ type steerHarness struct {
 	responder *runtimecontrol.SteerResponder
 	stateDir  string
 	tools     map[string]*steerStubTool
+	// memoryDB and journalDir are set for a run with memories (steerHarnessOptions.memories); a
+	// run with memories is the owner's, and with memoriesReadOnly one that may not save.
+	memoryDB, journalDir string
+	memoriesReadOnly     bool
 
 	mu           sync.Mutex
 	mainRequests []llm.Request
@@ -138,6 +143,10 @@ type steerHarnessOptions struct {
 	llmValues *llmutil.RuntimeValues
 	// contextWindow, when set, is the context window of the run's route.
 	contextWindow int64
+	// memories gives the run the real memory and journal tools and the saved memories, as the
+	// owner; memoriesReadOnly makes it a run that reads them only.
+	memories         bool
+	memoriesReadOnly bool
 }
 
 func newSteerHarnessWith(t *testing.T, opts steerHarnessOptions) *steerHarness {
@@ -152,6 +161,13 @@ func newSteerHarnessWith(t *testing.T, opts steerHarnessOptions) *steerHarness {
 		deferred := strings.HasPrefix(name, "deferred:")
 		name = strings.TrimPrefix(name, "deferred:")
 		h.tools[name] = &steerStubTool{name: name, deferred: deferred}
+	}
+	runtimeTools := toolsutil.RuntimeToolsRegisterConfig{ToolSearch: toolsutil.ToolSearchConfig{Enabled: toolSearch}}
+	if opts.memories {
+		root := t.TempDir()
+		h.memoryDB, h.journalDir, h.memoriesReadOnly = filepath.Join(root, "memory.db"), filepath.Join(root, "journal"), opts.memoriesReadOnly
+		paths.MemoryDBPath, paths.JournalDir = h.memoryDB, h.journalDir
+		runtimeTools.Memories.Enabled = true
 	}
 	route := llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-5.2", ContextWindowTokens: opts.contextWindow}}
 	var llmValues func() (llmutil.RuntimeValues, error)
@@ -174,7 +190,7 @@ func newSteerHarnessWith(t *testing.T, opts steerHarnessOptions) *steerHarness {
 			}
 			return reg
 		},
-		RuntimeToolsConfig: toolsutil.RuntimeToolsRegisterConfig{ToolSearch: toolsutil.ToolSearchConfig{Enabled: toolSearch}},
+		RuntimeToolsConfig: runtimeTools,
 		RuntimePaths:       paths,
 		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
 			spec := agent.DefaultPromptSpec()
@@ -242,6 +258,12 @@ func (h *steerHarness) run(req RunRequest) (RunResult, error) {
 	}
 	defer lease.Finish()
 	ctx := topiccontext.WithScope(lease.Context, topiccontext.Scope{Runtime: "telegram", ConversationKey: "tg:42"})
+	if h.memoryDB != "" {
+		ctx = audience.NewContext(ctx, audience.Owner())
+		if h.memoriesReadOnly {
+			ctx = WithMemoriesReadOnly(ctx)
+		}
+	}
 	req.SteerSource = lease.SteerQueue
 	if req.Scene == "" {
 		req.Scene = "telegram.loop"
@@ -359,11 +381,16 @@ func TestSteerRunSendsTheRunsCachedPrefix(t *testing.T) {
 		t.Fatalf("steer messages[1] = %q, want the checkpoint", steerReq.Messages[1].Content)
 	}
 
-	// After the marker: the task's state, the steer role, then the steered input.
+	// After the marker: the task's own notes, the task's state, the steer role, then the steered
+	// input.
 	tail := steerReq.Messages[steerMeta+1:]
-	if len(tail) != 3 {
-		t.Fatalf("steer messages after meta = %d, want state, role and the input: %+v", len(tail), tail)
+	if len(tail) != 4 {
+		t.Fatalf("steer messages after meta = %d, want the task's note, state, role and the input: %+v", len(tail), tail)
 	}
+	if tail[0].Role != "user" || tail[0].Content != "[[ Workspace ]] /srv/launch" || !reflect.DeepEqual(tail[0], mainReq.Messages[mainMeta+1]) {
+		t.Fatalf("steer messages[meta+1] = %+v, want the task's after-history note as the task has it", tail[0])
+	}
+	tail = tail[1:]
 	for _, want := range []string{"[[ Main Task State ]]", "Write the launch plan", "Step 1 of 2: reading the brief"} {
 		if !strings.Contains(tail[0].Content, want) {
 			t.Errorf("state note misses %q:\n%s", want, tail[0].Content)
@@ -378,8 +405,8 @@ func TestSteerRunSendsTheRunsCachedPrefix(t *testing.T) {
 		t.Fatalf("steer current message = %+v", tail[2])
 	}
 	for _, message := range steerReq.Messages {
-		if strings.Contains(message.Content, "[[ Workspace ]]") {
-			t.Fatal("the steer run carries the task's own after-history notes")
+		if strings.Contains(message.Content, "[[ Saved Memories ]]") {
+			t.Fatal("a steer run of a task without memories has a saved memories note")
 		}
 	}
 	// The reply's usage counts with the task.
@@ -394,8 +421,8 @@ func TestSteerRunSendsTheRunsCachedPrefix(t *testing.T) {
 func TestSteerRunToolConfinement(t *testing.T) {
 	registered := []string{
 		"read_file", "web_search", "url_fetch", "workspace_list", "topic_search", "topic_read", "job_list", "todo_list",
-		"contacts_list", "memory_save", "work_thread",
-		"bash", "powershell", "write_file", "workspace_use", "job_manage", "contacts_send", "channel_post",
+		"contacts_list", "memory_save", "memory_search", "journal_search", "journal_read", "work_thread",
+		"memory_forget", "bash", "powershell", "write_file", "workspace_use", "job_manage", "contacts_send", "channel_post",
 		"send_file", "send_photo", "send_voice", "message_react", "mcp_jira__delete_project",
 	}
 	cases := []struct {
@@ -416,7 +443,11 @@ func TestSteerRunToolConfinement(t *testing.T) {
 		{tool: "todo_list", allowed: true},
 		{tool: "contacts_list", allowed: true},
 		{tool: "memory_save", args: map[string]any{"content": "likes tea"}, allowed: true},
+		{tool: "memory_search", args: map[string]any{"query": "tea"}, allowed: true},
+		{tool: "journal_search", args: map[string]any{"query": "budget"}, allowed: true},
+		{tool: "journal_read", args: map[string]any{"seq": 3}, allowed: true},
 		{tool: "work_thread", args: map[string]any{"title": "Research", "task": "look into it"}, allowed: true},
+		{tool: "memory_forget", args: map[string]any{"id": "mem_1"}},
 		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": "POST"}},
 		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": "PUT"}},
 		{tool: "url_fetch", args: map[string]any{"url": "https://example.com", "method": "PATCH"}},
