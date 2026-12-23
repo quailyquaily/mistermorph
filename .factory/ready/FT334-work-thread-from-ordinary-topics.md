@@ -93,3 +93,12 @@ Tests: factory test (`gofmt` clean, `go vet ./...`, `go test ./...`) passes, re-
 Not checked: live end-to-end runs against real LLM providers and manual desktop/Android visual inspection were not run. The Console UI changed (topic-list mark for ordinary-origin threads, live card polling in any open topic) and was covered by the web test suite, not by eye.
 
 Written outside the worktree: `/tmp/tmp.dZNFcUTI6q` (the web test script's own output log).
+
+## factory · review · 2026-12-23 10:04
+head: d1549794f52803edac62ee7fbec64633a07272df
+verdict: pass
+notes:
+- [P3] docs/configuration.md:319: role configuration still mentions only Solo's `work_thread`; ordinary-topic threads can also take a role, so the configuration doc should match actual behaviour.
+- [P3] cmd/mistermorph/consolecmd/solo_test.go:714: new test verifies the summary is written to the ordinary origin topic but does not verify the next model request actually includes the summary; current history-loading code supports it, coverage gap only.
+
+Conflict with `master` resolved before review: merged `origin/master` (92b976ee1, docs restructure) into the branch and pushed d1549794f. Conflicts in docs/agents.md → docs/arch/agents.md, docs/tools.md and docs/console.md resolved keeping master's new structure and FT334's ordinary-topic text. Tests after merge: factory test (gofmt clean, go vet, go test ./...) passes (re-run by manager); `nsh check` passes; `web/console-nsh/scripts/test.sh` passes (260 files, 0 failed). No installs. Not checked: live LLM end-to-end, desktop/mobile visual inspection, end-to-end next-request inclusion of the summary (see P3 above).
