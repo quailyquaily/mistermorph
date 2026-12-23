@@ -486,6 +486,9 @@ interface Step {
   way?: "back" | "forward" | null;
 }
 
+/** The address currently held by the host's address bar (updated on boot, `writeHistory`, and `onHistoryPop`). */
+let addressLocation = "";
+
 function commit(next: Route, mode: "push" | "replace" | "none", step: Step) {
   const from = untracked(current);
   let motion: PageMotion;
@@ -499,7 +502,10 @@ function commit(next: Route, mode: "push" | "replace" | "none", step: Step) {
     openedFrom.set(step.tab ? null : nextTopicOrigin(untracked(openedFrom), from, next));
     current.set(next);
   });
-  if (mode !== "none") writeHistory(mode, next.fullPath);
+  if (mode !== "none") {
+    addressLocation = next.fullPath;
+    writeHistory(mode, next.fullPath);
+  }
   if (from !== null && next.meta.public !== true && next.path !== "/login") {
     noteUserActivity();
   }
@@ -671,6 +677,7 @@ function scheduleSessionExpiry() {
 
 /** Starts at the location the host opened, and follows back and forward. Call once, after boot. */
 export function startRouter() {
+  addressLocation = historyLocation(initialLocation());
   onAuthExpired(redirectToLogin);
   startSessionActivity();
   onKvChange((key) => {
@@ -695,14 +702,16 @@ export function startRouter() {
     if (isVisible()) scheduleSessionExpiry();
   });
   onHistoryPop((location) => {
+    const target = historyLocation(location);
     // A step between entries of the address shown is not a navigation: a browser tells the page
-    // of each one, also of those nsh makes for itself when a dialog closes (it keeps a history
-    // entry per dialog). Running the route again would load the page's values again, over what
-    // was just chosen in the dialog.
-    if (untracked(pending) === "" && untracked(current)?.fullPath === historyLocation(location)) return;
+    // of each one, also of those nsh makes for itself when a dialog or popover closes (it keeps a
+    // history entry per overlay, and steps back over it while a chosen navigation's guard is still
+    // in flight). Running the route again would reload the page or overtake what was just chosen.
+    if (target === addressLocation) return;
+    addressLocation = target;
     // The history moved already: note which way, whatever the leave guard says.
-    const way = motionHistory.stepTo(historyLocation(location));
-    const motion = motionHistory.pop(historyLocation(location));
+    const way = motionHistory.stepTo(target);
+    const motion = motionHistory.pop(target);
     const step: Step = { kind: "pop", motion, way };
     if (leaveGuard) {
       const guardFn = leaveGuard;
@@ -713,6 +722,7 @@ export function startRouter() {
         } else {
           const now = untracked(() => current());
           if (now) {
+            addressLocation = now.fullPath;
             motionHistory.push(now.fullPath, "none");
             writeHistory("push", now.fullPath);
           }

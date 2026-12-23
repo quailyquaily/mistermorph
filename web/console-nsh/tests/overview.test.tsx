@@ -396,3 +396,45 @@ test("the back button and address toggle sit at the phone bar's inset on a phone
   expect(Math.abs(desktopToggle.y - desktopPage.y - 12)).toBeLessThanOrEqual(0.5);
   expect(Math.abs(desktopPage.x + desktopPage.width - (desktopToggle.x + desktopToggle.width) - 20)).toBeLessThanOrEqual(0.5);
 });
+
+test("closing the desktop agent switcher popover in a browser does not cancel switching agent or opening overview", async () => {
+  const expires = new Date(Date.now() + 86_400_000).toISOString();
+  let slow = false;
+  const tab = tabHistory("/e/default/todo");
+  const { app } = await openConsole({
+    location: "/e/default/todo",
+    endpoints: [localEndpoint(), { ...REMOTE, agent_name: "Atlas" }],
+    api: {
+      "GET /auth/me": () => {
+        const delayed = slow;
+        slow = false;
+        return { delay: delayed ? 600 : 0, body: { account: "console", expires_at: expires } };
+      },
+      "GET /proxy:/tasks": { body: { items: [] } },
+    },
+    host: tab.host,
+  });
+  tab.attach(app);
+  await app.waitFor("id:agent-switcher-trigger");
+
+  // 1. Switch agent while nsh's closing popover pops its dialog history entry at the old URL
+  // before /auth/me (600ms) finishes.
+  await app.press("id:agent-switcher-trigger");
+  await app.waitFor("id:agent-switcher-option-ep_remote");
+  slow = true;
+  await app.press("id:agent-switcher-option-ep_remote");
+  expect(tab.here()).toBe("/e/default/todo");
+  await app.host.send("morph.pop", { location: "/e/default/todo" });
+  await app.waitUntil(() => tab.here() === "/e/ep_remote/todo");
+  await app.waitFor("id:agent-switcher-list", { state: "gone" });
+
+  // 2. Open Overview from the switcher under the same browser popover-close popstate race.
+  await app.press("id:agent-switcher-trigger");
+  await app.waitFor("id:agent-switcher-overview");
+  slow = true;
+  await app.press("id:agent-switcher-overview");
+  expect(tab.here()).toBe("/e/ep_remote/todo");
+  await app.host.send("morph.pop", { location: "/e/ep_remote/todo" });
+  await app.waitFor("id:overview-page");
+  expect(tab.here()).toBe("/overview");
+});
