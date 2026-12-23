@@ -155,10 +155,38 @@ func TestWorkThreadIsTheOwnersSoloRunsAlone(t *testing.T) {
 
 func TestWorkThreadDescriptionSaysItIsAnAvatar(t *testing.T) {
 	description := (&WorkThreadTool{}).Description()
-	for _, want := range []string{"is an avatar", `"in an avatar"`, "spawn"} {
+	for _, want := range []string{"is an avatar", `"in an avatar"`, "spawn", "where it came from", "task must still say everything it needs"} {
 		if !strings.Contains(description, want) {
 			t.Fatalf("work_thread description lacks %q: %s", want, description)
 		}
+	}
+}
+
+func TestWorkThreadPopulatesOriginTopicIDFromCallerTopicID(t *testing.T) {
+	f := newFixture(t)
+	if err := f.ws.RecordUse(f.topicWS, f.deps.now()); err != nil {
+		t.Fatal(err)
+	}
+	f.deps.CallerTopicID = "  _solo  "
+	tool, started := f.workThread("go")
+	if _, err := callThread(t, tool, ownerCtx(), map[string]any{"title": "New", "task": "do it", "workspace": f.topicWS}); err != nil {
+		t.Fatal(err)
+	}
+	if len(started.reqs) != 1 || started.reqs[0].OriginTopicID != "_solo" || started.reqs[0].OriginTaskID != runID {
+		t.Fatalf("new thread request = %+v", started.reqs)
+	}
+
+	topicID := f.topic("Existing")
+	if _, _, err := f.ws.Set(ConsoleScopePrefix+topicID, workspace.Attachment{WorkspaceDir: f.topicWS}); err != nil {
+		t.Fatal(err)
+	}
+	f.deps.CallerTopicID = "topic_origin_1"
+	tool, started = f.workThread("continue")
+	if _, err := callThread(t, tool, ownerCtx(), map[string]any{"task": "more work", "workspace": f.topicWS, "topic_id": topicID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(started.reqs) != 1 || started.reqs[0].OriginTopicID != "topic_origin_1" || started.reqs[0].OriginTaskID != runID {
+		t.Fatalf("continued thread request = %+v", started.reqs)
 	}
 }
 

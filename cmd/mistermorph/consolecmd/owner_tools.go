@@ -45,6 +45,7 @@ func (r *consoleLocalRuntime) ownerTools(generation *consoleLocalRuntimeGenerati
 func (r *consoleLocalRuntime) ownerToolDeps(generation *consoleLocalRuntimeGeneration, job consoleLocalTaskJob, sw *pathroots.WorkspaceSwitch) ownertools.Deps {
 	deps := r.knownWorkspaceDeps(generation)
 	deps.RunID = job.TaskID
+	deps.CallerTopicID = strings.TrimSpace(job.TopicID)
 	deps.TopicWorkspace = func(ctx context.Context, topicID string) (string, string, error) {
 		res, err := r.workspaceForTopic(ctx, topicID, deps.DefaultWorkspaceDir)
 		return res.WorkspaceDir, res.Source, err

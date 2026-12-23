@@ -576,12 +576,37 @@ func TestDirectCoderThreadReadsItsRolePromptInEveryTask(t *testing.T) {
 		t.Fatalf("thread topic = %+v, coder = %+v, avatar = %+v", topic, topic.Coder, topic.Avatar)
 	}
 	first := waitConsoleTaskTerminal(t, h.client, card.TaskID)
-	if got, want := codexGot(t, first), rolePrefix+"refactor-pkg"; got != want {
+	wantFirstTask := workThreadTaskWithOriginNote("refactor-pkg", daemonruntime.ConsoleSoloTopicID, card.OriginTaskID, true, false)
+	if got, want := codexGot(t, first), rolePrefix+wantFirstTask; got != want {
 		t.Fatalf("first task: the CLI was handed %q, want %q", got, want)
 	}
-	// What the topic keeps and shows is the task itself.
-	if first.Task != "refactor-pkg" {
-		t.Fatalf("first task is kept as %q", first.Task)
+	// What the topic keeps and shows has the task and origin note, without the role prompt or topic_read promise.
+	if first.Task != wantFirstTask {
+		t.Fatalf("first task is kept as %q, want %q", first.Task, wantFirstTask)
+	}
+	if strings.Contains(first.Task, "topic_read") || strings.Contains(first.Task, "tool_search") {
+		t.Fatalf("direct coder thread task promises topic_read/tool_search: %q", first.Task)
+	}
+	h.rt.soloSyncs.Wait()
+
+	// Continuing a direct coder thread via work_thread also carries only the origin IDs (no topic_read).
+	cont, err := h.rt.startSoloThread(context.Background(), ownertools.ThreadRequest{
+		TopicID:       card.TopicID,
+		Task:          "follow-up-refactor",
+		WorkspaceDir:  ws,
+		OriginTopicID: daemonruntime.ConsoleSoloTopicID,
+		OriginTaskID:  "solo_cont_coder_1",
+	})
+	if err != nil {
+		t.Fatalf("continue direct coder thread: %v", err)
+	}
+	contDone := waitConsoleTaskTerminal(t, h.client, cont.TaskID)
+	wantContTask := workThreadTaskWithOriginNote("follow-up-refactor", daemonruntime.ConsoleSoloTopicID, "solo_cont_coder_1", true, false)
+	if got, want := codexGot(t, contDone), rolePrefix+wantContTask; got != want {
+		t.Fatalf("continued task: the CLI was handed %q, want %q", got, want)
+	}
+	if contDone.Task != wantContTask || strings.Contains(contDone.Task, "topic_read") {
+		t.Fatalf("continued task = %q, want %q", contDone.Task, wantContTask)
 	}
 	h.rt.soloSyncs.Wait()
 
@@ -702,8 +727,9 @@ func TestDirectCoderTopicWithoutAChosenRolePromptIsUnchanged(t *testing.T) {
 		if !ok || topic.Coder == nil || !topic.Coder.RoleGiven || topic.Avatar == nil || topic.Avatar.Role != "quiet" {
 			t.Fatalf("thread coder = %+v, avatar = %+v", topic.Coder, topic.Avatar)
 		}
-		if got := codexGot(t, waitConsoleTaskTerminal(t, h.client, card.TaskID)); got != "quiet-work" {
-			t.Fatalf("the CLI was handed %q", got)
+		wantTask := workThreadTaskWithOriginNote("quiet-work", daemonruntime.ConsoleSoloTopicID, card.OriginTaskID, true, false)
+		if got := codexGot(t, waitConsoleTaskTerminal(t, h.client, card.TaskID)); got != wantTask {
+			t.Fatalf("the CLI was handed %q, want %q", got, wantTask)
 		}
 		h.rt.soloSyncs.Wait()
 	})

@@ -49,6 +49,8 @@ type Topics interface {
 type Deps struct {
 	// RunID is the run the tools are built for; a call from any other run (a subtask) is refused.
 	RunID string
+	// CallerTopicID is the topic of the run the tools are built for.
+	CallerTopicID string
 	// Topics is the Console's topic and task store.
 	Topics Topics
 	// Workspaces holds the topics' workspace attachments and the recent workspace uses.
