@@ -154,3 +154,6 @@ head: 3bd5d46cbed84565ebd8b40341082bd5d4b7c55f
 verdict: pass
 notes:
 - [P3] docs/chat.md:77: “Same context, no cache miss” promises an actual cache hit; the code and tests guarantee an identical request prefix, while a hit still depends on the provider. Align with docs/arch/prompt.md:145, which states local tests verify byte-identical prefixes, not live provider cache hits.
+
+## factory · 2026-12-23 21:25
+Shipped: merged into master as 46dbc9361c552234d9ac040b5415c386b1164bd9, tagged v0.3.212 and pushed (master and tag verified on origin). No linked issue/PR to close. Branch left on origin (ship has no clean action).

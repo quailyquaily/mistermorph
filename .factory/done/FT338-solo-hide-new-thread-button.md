@@ -30,3 +30,6 @@ verdict: pass
 notes:
 - [P3] web/console-nsh/pages/chat/chatController.ts:4559: `startNewSoloThread` (exported at :5825) now has no UI caller and is the only setter of `startedFromSoloDraft=true`; the `solo_thread_new` title branches at :1071 and :1387 are unreachable from the UI. Kept deliberately per plan (deleting it would pull `startedFromSoloDraft` cleanup outside this item's scope); ordinary new-topic flow still clears the flag at :4540. Not a defect for FT338.
 - [P3] web/console-nsh/tests/chat-coder-topics.test.tsx:181: the old Solo direct-coder end-to-end (press +, pick coder, send, thread appears) is removed with the button; ordinary-topic direct-coder coverage in the same file is unchanged and still passes.
+
+## factory · 2026-12-23 21:25
+Shipped: merged into master as f871d58bce1e67d6e6ee4114a83803d94aa7b948, tagged v0.3.212 and pushed (master and tag verified on origin). No linked issue/PR to close. Branch left on origin (ship has no clean action).

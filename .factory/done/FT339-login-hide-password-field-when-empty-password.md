@@ -31,3 +31,6 @@ head: 136887623cfa8f4ec300b4f2ae70bd5c3556ce1e
 verdict: pass
 notes:
 - [P2] web/console-nsh/pages/login/LoginPage.tsx:166: when switching from a no-password server to a password server, learnPassword() keeps the old hidden state while awaiting the new config; it recovers once the new config returns. Switching server should restore the default shown state so unknown means shown; existing tests do not cover this transition. Reviewer (Codex) ran: factory test command pass; `nsh check` pass; full `web/console-nsh/scripts/test.sh` pass (262 headless files, 17 Chrome files, 17 Node checks; login-focused 5 files / 42 tests pass). Not checked: no manual browser/mobile visual check, no real-server login (build round also had not visually inspected the UI). Installs: none. The coder's test script created and removed two /tmp symlinks (nsh.h3xdNc, nsh.acmUyf); nothing remains there from this review.
+
+## factory · 2026-12-23 21:25
+Shipped: merged into master as a0a5fe66bccb6af83ad57394ce59c51f5d3a90b9, tagged v0.3.212 and pushed (master and tag verified on origin). No linked issue/PR to close. Branch left on origin (ship has no clean action).
