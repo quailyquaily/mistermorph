@@ -178,7 +178,7 @@ test("new topic picker offers installed direct coding CLIs, binds the topic, and
   await app.waitFor("id:chat-topic-coder-session-empty");
 });
 
-test("Solo excludes direct coders on Solo itself, while Solo dashboard + starts a direct-coder work thread", async () => {
+test("Solo excludes direct coders on Solo itself, and its dashboard offers no new thread button", async () => {
   const rt = createCoderTestRuntime();
   const { app } = await openConsole({
     location: "/e/default/chat/_solo",
@@ -197,23 +197,9 @@ test("Solo excludes direct coders on Solo itself, while Solo dashboard + starts 
   expect(app.texts()).not.toContain("Claude Code");
   await app.keyboard.press("escape");
 
-  // Press + in Solo's Work threads section to create a direct-coder work thread.
-  await app.press("id:solo-threads-new");
-  await app.waitFor("text:New thread");
-  await app.press("label:LLM profile: Default");
-  await app.waitFor("text:Coding agents");
-  await app.press("text:Coding agents");
-  await app.waitFor("text:Claude Code");
-  await app.press("text:Claude Code");
-
-  await app.type("id:chat-composer-input", "Fix race condition");
-  await app.press("id:chat-composer-send");
-  await app.waitFor("Direct reply for: Fix race condition", { timeout: 8000 });
-
-  expect(rt.sentTasks.length).toBe(1);
-  expect(rt.sentTasks[0].coder).toBe("claude");
-  expect(rt.sentTasks[0].started_from).toBe("_solo");
-
-  await app.press("text:Other threads");
-  await app.waitFor("id:solo-thread-coder-topic-1-coder-logo.circle");
+  // Solo has no + of its own: a direct-coder thread is not started from its dashboard.
+  expect(app.count("id:solo-threads-new")).toBe(0);
+  expect(app.count("id:solo-threads-new-mobile")).toBe(0);
+  expect(app.count("label:New thread")).toBe(0);
+  expect(rt.sentTasks.length).toBe(0);
 });
