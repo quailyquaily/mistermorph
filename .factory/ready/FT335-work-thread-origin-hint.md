@@ -70,3 +70,12 @@ Installs: none.
 Tests: factory test (gofmt clean, go vet ./..., go test ./...) passes, re-run by the manager in the worktree. New tests cover the helper variants, OriginTopicID plumbing, and fake-provider integration for new/continued threads, tool_search off, deleted origin, ordinary topics and plain later messages.
 
 Not checked: live end-to-end runs against real LLM providers were not run. No web/console-nsh sources changed, so nsh check and scripts/test.sh were not run. The note is visible as a trailing paragraph of the thread's first/continued message by design; it was not eyeballed in the running Console.
+
+## factory · review · 2026-12-23 10:35
+head: 184cd45108121f8988d39b1161558d3c7d4a9d4f
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/consolecmd/solo.go:132: 当派发的任务显式包含 `$skill_install_preview`、`$plugin_install` 等安装工具引用时，`local_runtime.go:3292-3295` 会限制可用工具，移除 `topic_read`，但新增提示仍要求线程使用它。提示应与实际工具权限一致，可在此类任务中仅保留来源 ID，无需扩大工具权限。
+- [P3] internal/ownertools/threads.go:87: `work_thread` 的工具描述笼统地说线程可以读取来源对话，但直接 coder 线程没有该能力。建议限定为普通模型线程，避免调用方误判。完整任务说明的要求仍然保留。
+
+Reviewed `origin/master...HEAD` (184cd4510) against the request and latest plan by the coder (Codex); manager verified head, diff scope (no `never` paths), and the two notes against the code. Acceptance holds: fake-provider tests check the model-received first/continued task text (origin topic id, origin task id, topic_read pointer); continued threads get the note, later plain messages in the thread topic and non-work-thread runs do not; with `tools.tool_search.enabled` off topic_read is listed, so the conditional wording holds; gone/deleted origin gets no note; direct coder threads get ids only; empty task / empty origin task id handled; note is stored TaskInfo.Task text (shown, kept in history/compaction), system prompt unchanged, tools stay deferred. Docs updated. Factory test (`gofmt -l` clean, `go vet ./...`, `go test ./...`) passes. Installs: none. No files changed by the review.
