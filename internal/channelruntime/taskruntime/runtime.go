@@ -172,6 +172,7 @@ type RunRequest struct {
 	History                  []llm.Message
 	CurrentMessage           *llm.Message
 	Meta                     map[string]any
+	AfterHistoryNotes        []string
 	Registry                 *tools.Registry
 	ToolTriggers             map[string]bool
 	DisableRuntimeTools      bool
@@ -499,6 +500,7 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 		Scene:                    prepared.scene,
 		History:                  append([]llm.Message(nil), req.History...),
 		Meta:                     cloneMeta(req.Meta),
+		AfterHistoryNotes:        append([]string(nil), req.AfterHistoryNotes...),
 		CurrentMessage:           req.CurrentMessage,
 		ReasoningDetails:         req.ReasoningDetails,
 		OnStream:                 req.OnStream,

@@ -33,6 +33,37 @@ type acceptTaskOptions struct {
 	coderBypassApprovals *bool
 	startedFrom          string
 	replaceTaskID        string
+	taskID               string
+}
+
+func (r *consoleLocalRuntime) nextConsoleTaskID(now time.Time) string {
+	if r != nil && r.nextTaskIDFunc != nil {
+		if id := strings.TrimSpace(r.nextTaskIDFunc(now)); id != "" {
+			return id
+		}
+	}
+	seq := r.seq.Add(1)
+	return daemonruntime.BuildTaskID("console", now.UnixNano(), seq, rand.Uint64())
+}
+
+// resolveTaskAdmissionRoute resolves the concrete route, model, and effective LLM profile a task
+// will be admitted on for topicID using taskID as the weighted selection key. Shared by
+// acceptTaskWithOptions and work-thread inheritance so both always evaluate the exact same route.
+func (r *consoleLocalRuntime) resolveTaskAdmissionRoute(generation *consoleLocalRuntimeGeneration, task string, requestedModel string, requestedProfile string, topicID string, taskID string) (llmutil.ResolvedRoute, string, string, error) {
+	llmProfile := strings.TrimSpace(requestedProfile)
+	// A work thread's task that names no model profile runs on the thread's assigned profile,
+	// else its avatar's role's.
+	if llmProfile == "" {
+		llmProfile = r.threadModelProfile(generation, topicID)
+	}
+	admittedRoute, resolvedModel, err := resolveConsoleAdmittedRoute(generation, task, requestedModel, llmProfile, taskID, r.store.TopicIncognito(topicID))
+	if err != nil {
+		if llmProfile != "" {
+			return llmutil.ResolvedRoute{}, "", llmProfile, daemonruntime.BadRequest(strings.TrimSpace(err.Error()))
+		}
+		return llmutil.ResolvedRoute{}, "", llmProfile, err
+	}
+	return admittedRoute, resolvedModel, llmProfile, nil
 }
 
 func (r *consoleLocalRuntime) submitTaskViaBus(ctx context.Context, generation *consoleLocalRuntimeGeneration, task string, model string, llmProfile string, timeout time.Duration, topicID string, topicTitle string, workspaceDir string, fileReferences []daemonruntime.FileReference, trigger daemonruntime.TaskTrigger) (daemonruntime.SubmitTaskResponse, bool, error) {
@@ -126,8 +157,10 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 		return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, fmt.Errorf("console runtime generation is not initialized")
 	}
 	now := time.Now().UTC()
-	seq := r.seq.Add(1)
-	taskID := daemonruntime.BuildTaskID("console", now.UnixNano(), seq, rand.Uint64())
+	taskID := strings.TrimSpace(opts.taskID)
+	if taskID == "" {
+		taskID = r.nextConsoleTaskID(now)
+	}
 	topicID = strings.TrimSpace(topicID)
 	directCoderBackend := strings.ToLower(strings.TrimSpace(opts.coder))
 	if existingCoder := r.topicCoderOf(topicID); existingCoder != nil {
@@ -140,20 +173,13 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 		model = directCoderBackend
 		llmProfile = ""
 	} else {
-		// A work thread's task that names no model profile runs on the thread's assigned profile,
-		// else its avatar's role's.
-		if strings.TrimSpace(llmProfile) == "" {
-			llmProfile = r.threadModelProfile(generation, topicID)
-		}
-		admittedRoute, resolvedModel, err := resolveConsoleAdmittedRoute(generation, task, model, llmProfile, taskID, r.store.TopicIncognito(topicID))
+		admittedRoute, resolvedModel, resolvedProfile, err := r.resolveTaskAdmissionRoute(generation, task, model, llmProfile, topicID, taskID)
 		if err != nil {
-			if strings.TrimSpace(llmProfile) != "" {
-				return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, daemonruntime.BadRequest(strings.TrimSpace(err.Error()))
-			}
 			return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
 		}
 		resolvedRoute = &admittedRoute
 		model = resolvedModel
+		llmProfile = resolvedProfile
 	}
 	trigger = normalizeConsoleTrigger(&trigger, daemonruntime.TaskTrigger{})
 	if strings.TrimSpace(trigger.TraceID) == "" {

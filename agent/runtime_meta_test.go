@@ -206,6 +206,64 @@ func TestRunContextGoesAfterMetaAndBeforeCurrent(t *testing.T) {
 	}
 }
 
+func TestAfterHistoryNotesGoAfterMetaExcludeFromCacheMarkerAndSurviveCompaction(t *testing.T) {
+	client := newMockClient(llm.Result{Text: `{"type":"final","output":"ok"}`})
+	e := New(
+		client,
+		tools.NewRegistry(),
+		Config{},
+		DefaultPromptSpec(),
+		WithSystemPromptCacheControl(&llm.CacheControl{TTL: "short"}),
+		WithRunContext(func(_ context.Context, _ RunInput) []string {
+			return []string{"[[ Saved Memories ]]\nmem"}
+		}),
+	)
+	if _, _, err := e.Run(context.Background(), "task", RunOptions{
+		History:           []llm.Message{{Role: "user", Content: "old"}},
+		AfterHistoryNotes: []string{"## Workspace\n/repo", "  ", "## Your role: Builder\nBuild"},
+	}); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	msgs := client.allCalls()[0].Messages
+	// [0]=system, [1]=old (cache marked), [2]=meta, [3]=memories, [4]=workspace, [5]=role, [6]=task
+	if len(msgs) != 7 {
+		t.Fatalf("messages = %d, want 7: %#v", len(msgs), msgs)
+	}
+	if msgs[1].Content != "old" || len(msgs[1].Parts) != 1 || msgs[1].Parts[0].CacheControl == nil {
+		t.Fatalf("history tail should hold cache marker: %#v", msgs[1])
+	}
+	if !strings.Contains(msgs[2].Content, "mister_morph_meta") {
+		t.Fatalf("msgs[2] = %q, want meta", msgs[2].Content)
+	}
+	if msgs[3].Content != "[[ Saved Memories ]]\nmem" || msgs[4].Content != "## Workspace\n/repo" || msgs[5].Content != "## Your role: Builder\nBuild" || msgs[6].Content != "task" {
+		t.Fatalf("unexpected post-meta ordering: %#v", msgs[3:])
+	}
+	for i := 2; i < len(msgs); i++ {
+		for _, part := range msgs[i].Parts {
+			if part.CacheControl != nil {
+				t.Fatalf("post-meta message %d unexpectedly carries cache marker", i)
+			}
+		}
+	}
+
+	// Compaction keeps AfterHistoryNotes out of the summary and preserves them after meta.
+	compactClient := &contextCompactionTestClient{handler: func(_ int, req llm.Request) (llm.Result, error) {
+		if strings.Contains(req.Messages[1].Content, "## Workspace") || strings.Contains(req.Messages[1].Content, "Your role: Builder") {
+			t.Fatal("AfterHistoryNotes entered compaction checkpoint request")
+		}
+		return contextCompactionResult(), nil
+	}}
+	ce := newContextCompactionEngine(compactClient, contextCompactionTestConfig())
+	if _, _, err := ce.Run(context.Background(), "/ctx compact", RunOptions{
+		History:               []llm.Message{{Role: "user", Content: "old-1"}, {Role: "assistant", Content: "old-2"}},
+		HistoryBoundaries:     []string{"b1", "b2"},
+		AfterHistoryNotes:     []string{"## Workspace\n/repo", "## Your role: Builder\nBuild"},
+		ContextCompactionOnly: true,
+	}); err != nil {
+		t.Fatalf("ContextCompactionOnly Run() error = %v", err)
+	}
+}
+
 func TestRequestLayoutMarksContextMessages(t *testing.T) {
 	meta := 2
 	st := &engineLoopState{fixedMessageCount: 1, metaMessageIndex: &meta, contextMessageCount: 2, messages: []llm.Message{

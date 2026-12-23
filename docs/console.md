@@ -219,7 +219,7 @@ Solo is the owner's single continuous conversation with an agent, backed by the 
 
 ### Work Threads and Workspaces
 
-Owner chat runs in Solo and ordinary topics get `work_thread` alongside the tools in [Other topics and workspaces](#other-topics-and-workspaces). Solo always lists it. Ordinary topics find it through `tool_search` when enabled and list it directly otherwise. Work threads cannot start further threads.
+Owner chat runs in Solo and ordinary topics get `work_thread` alongside the tools in [Other topics and workspaces](#other-topics-and-workspaces). It is deferred in both Solo and ordinary topics—found through `tool_search` when enabled and listed directly when tool search is off—so Solo, ordinary topics, and work threads share the same initial visible tool set. Work threads cannot start further threads.
 
 - **Routing**: per message, the agent answers inline, recalls from memory/journal/topics (`topic_search`, `topic_read`), performs quick work in the current topic via `workspace_use`, or delegates multi-step/project work to a **work thread** via `work_thread`.
 - **Work threads**: ordinary topics titled for the delegated job, marked with the originating topic ID in `started_from` (`_solo` for Solo), badged in the topic list, and bound to a target workspace. Thread tasks run asynchronously through the standard task queue so the caller stays responsive. `work_thread` can also dispatch follow-up work to an existing thread or ordinary topic in its bound workspace. The caller cannot target its own topic.
@@ -258,7 +258,7 @@ Owner chat runs in Solo and ordinary topics get `work_thread` alongside the tool
 
 ### Context Isolation and Untrusted Replies
 
-- **Context**: full working history stays isolated inside each work thread. Solo retains only summaries and links, injecting recent threads (topic ID, workspace, state, summary) into every Solo run prompt regardless of history windowing or compaction.
+- **Context & inheritance**: a new model-backed work thread started from Solo or an ordinary (non-incognito) owner topic on the same resolved LLM route inherits the origin's context prefix once at creation (origin checkpoint, rendered origin history, and the calling turn's user message) so its first request shares the cached prefix with the calling run ([Prompt Inventory](arch/prompt.md#request-layout-and-prompt-caching)). The inherited prefix is kept separately as context rather than thread messages—the Console thread page, `topic_read`, and `topic_search` show only the thread's own messages—and stays prepended until thread compaction folds it. Threads on another model profile, direct coder threads, incognito origins, and continuations do not inherit context and receive a trailing origin note instead. Solo itself retains only summaries and links, injecting its Solo block (including recent threads) and other per-run notes after history so Solo's system prompt stays stable as threads start and finish.
 - **Untrusted thread output**: because thread replies may echo external untrusted content (web pages, files), both the Solo prompt's thread table and history summaries wrap thread text inside explicit data-only markers instructing the model never to interpret it as instructions.
 
 ---

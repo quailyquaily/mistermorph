@@ -30,7 +30,7 @@ Tools are grouped into three registration lifetimes:
   - `channel_post`: proactive public timeline/thread posting tool for owner or scheduled runs on channels that declare posting capability (such as the built-in `x` channel plugin).
   - [`memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read`](#memory-and-journal-tools): registered for top-level runs that have an audience when `memories.enabled` is on (default `true`). `memory_save` is always visible; the other four are deferred and discovered via `tool_search`. See [Memories](./memories.md#tools).
   - [`workspace_list`, `workspace_use`, `topic_search`, `topic_read`](#other-topics-and-workspaces-console): registered exclusively for the Console owner's own chat runs (never in TODO runs, Agent Link messages, channel runtimes, or subtasks). Deferred; discovered via `tool_search` when enabled.
-  - [`work_thread`](#work_thread-console): Always listed in Solo. In ordinary owner topics, use `tool_search` to find it when tool search is enabled. Work threads cannot start other threads.
+  - [`work_thread`](#work_thread-console): Deferred in both Solo and ordinary owner topics (found via `tool_search` when `tools.tool_search.enabled` is on; listed directly when tool search is off). Work threads cannot start other threads.
   - `skill_install_preview`, `skill_install`, `plugin_install_preview`, `plugin_install`: Console only. Naming one explicitly with `$` (as **Add skill** / **Add plugin** in Console Settings does) exposes it directly and restricts the run to only the install tools. When `tools.tool_search.enabled` is on (default `true`), all other Console tasks receive them as deferred tools discovered via `tool_search`. `skill_install` and `plugin_install` always require user approval.
 
 ### Registration pipeline
@@ -495,11 +495,11 @@ Behavior and constraints:
 
 ## `work_thread` (Console)
 
-The Console owner can start or continue background work in another topic and workspace. Solo always lists `work_thread`. Ordinary owner topics without `started_from` list it only when `tools.tool_search.enabled` is off. Otherwise, find it with `tool_search`. Work threads, TODO, Awareness, Agent Link, channel runtimes, other audiences, subtasks and codemode scripts cannot call it. See [Console](./console.md#solo).
+The Console owner can start or continue background work in another topic and workspace. Both Solo and ordinary owner topics without `started_from` register `work_thread` as a deferred tool—found with `tool_search` when `tools.tool_search.enabled` is on, and listed directly when tool search is off—so Solo, ordinary topics, and work threads share the same initial visible tool set. Work threads, TODO, Awareness, Agent Link, channel runtimes, other audiences, subtasks and codemode scripts cannot call it. See [Console](./console.md#solo).
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `task` | `string` | Yes | None | Complete, self-contained instructions for the thread (the thread does not inherit the originating conversation, though it is told where it came from and can read it with `topic_read` if needed). |
+| `task` | `string` | Yes | None | Clear instructions for what the thread should do and report back. A new model-backed thread on the same model profile inherits the originating conversation's context; threads on a different profile, direct coder threads, and continuations (`topic_id`) do not inherit context and receive a trailing origin note instead, so their `task` should be self-contained. |
 | `workspace` | `string` | Yes | None | Target workspace: an entry from `workspace_list`, a subdirectory inside one, or a path explicitly named by the user in the current message (absolute or `~/`). |
 | `title` | `string` | For new threads | None | Thread topic title (max `80` characters). |
 | `topic_id` | `string` | No | None | Existing thread or ordinary topic ID to continue in its own workspace. The caller's own topic, Solo, Awareness, TODO, and Agent Link topics are rejected. |
@@ -513,7 +513,9 @@ The Console owner can start or continue background work in another topic and wor
   - `topic_id`, `task_id`, `title`, `workspace`, `state` (`"running"`), `continued`, `note`
   - `works_as` (when a role is assigned—e.g. `"Builder"`, or `"Builder-2"` if another Builder is concurrently active)
   - `model_profile` (when running on a named profile)
-- Appends a short trailing origin note to the submitted task (for both new threads and `topic_id` continuations) naming the origin topic ID and origin task ID, and—for ordinary model-backed threads—pointing to `topic_read` (found with `tool_search` when it is not listed) if the instructions leave out needed context. Direct coder threads receive the origin IDs without a `topic_read` pointer; if the origin topic no longer exists, no note is appended. Later plain user messages sent directly in the thread topic receive no origin note.
+- **Context inheritance vs. origin note:**
+  - When a new model-backed thread (`topic_id` omitted, not direct coder) is started from Solo or an ordinary non-incognito topic and resolves to the same LLM route (`provider`, `model`, `endpoint`, and scene `"console.loop"`) as the calling run, the thread inherits the origin's context once at creation: the origin's checkpoint (if any), rendered origin history, and the calling turn's user message as one more history record. The inherited prefix is persisted separately in the thread's topic state (`work_thread_prefix.json`) rather than as thread messages—so `topic_read`, `topic_search`, and the Console UI show only the thread's own messages—and stays prepended on later runs until thread compaction folds it. Tools already discovered via `tool_search` in the calling run are not inherited. Inherited threads receive `task` with no trailing origin note.
+  - Otherwise—continuations (`topic_id`), direct coder threads, threads whose resolved route differs (named `model_profile` or role profile on another route), incognito origins, or prefix-capture fallback—no context is inherited, and the runtime appends a short trailing origin note naming the origin topic ID and origin task ID (plus a `topic_read` pointer for model-backed threads; direct coder threads receive the origin IDs only). Later plain user messages sent directly in the thread topic receive no origin note.
 - When the background task finishes, its summary is delivered to the calling topic.
 
 ### Roles, model profiles, and `coder` precedence

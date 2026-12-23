@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -48,6 +49,8 @@ type soloProvider struct {
 	models []string
 	// toolNames is the tool names offered in each recorded request, in the order of requests.
 	toolNames [][]string
+	// rawBodies holds the full HTTP request body JSON for each recorded main-loop request.
+	rawBodies []string
 	entered   chan struct{}
 	release   chan struct{}
 }
@@ -86,9 +89,14 @@ func (p *soloProvider) snapshot() []string {
 }
 
 func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
 	var req struct {
-		Model    string        `json:"model"`
-		Messages []llm.Message `json:"messages"`
+		Model    string            `json:"model"`
+		Messages []json.RawMessage `json:"messages"`
 		Tools    []struct {
 			Function struct {
 				Name string `json:"name"`
@@ -96,47 +104,60 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} `json:"tools"`
 		Stream bool `json:"stream"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.Unmarshal(bodyBytes, &req); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	raw, _ := json.Marshal(req.Messages)
+	msgs := make([]llm.Message, len(req.Messages))
+	for i, rawMsg := range req.Messages {
+		_ = json.Unmarshal(rawMsg, &msgs[i])
+	}
+	raw, _ := json.Marshal(msgs)
 	output := `{"title":"Solo","icon":"book-open"}`
-	if strings.Contains(string(raw), "console_task_id") && len(req.Messages) > 0 {
+	if strings.Contains(string(raw), "console_task_id") && len(msgs) > 0 {
 		offered := make([]string, 0, len(req.Tools))
+		hasWorkThread := false
 		for _, tool := range req.Tools {
 			if name := strings.TrimSpace(tool.Function.Name); name != "" {
 				offered = append(offered, name)
+				if name == ownertools.WorkThreadName {
+					hasWorkThread = true
+				}
 			}
 		}
 		p.mu.Lock()
 		p.requests = append(p.requests, string(raw))
 		p.models = append(p.models, req.Model)
 		p.toolNames = append(p.toolNames, offered)
+		p.rawBodies = append(p.rawBodies, string(bodyBytes))
 		role := p.threadRole
 		modelProfile := p.threadModelProfile
 		p.mu.Unlock()
-		last := req.Messages[len(req.Messages)-1]
+		last := msgs[len(msgs)-1]
 		userText := ""
-		for i := len(req.Messages) - 1; i >= 0; i-- {
-			if req.Messages[i].Role == "user" {
-				userText = req.Messages[i].Content
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if msgs[i].Role == "user" {
+				userText = msgs[i].Content
 				break
 			}
 		}
 		toolDone := last.Role == "tool"
 		toolResults := 0
-		for i := len(req.Messages) - 1; i >= 0 && req.Messages[i].Role != "user"; i-- {
-			if req.Messages[i].Role == "tool" {
+		workThreadCalled := false
+		for i := len(msgs) - 1; i >= 0 && msgs[i].Role != "user"; i-- {
+			if msgs[i].Role == "tool" {
 				toolResults++
+			}
+			if msgs[i].Role == "assistant" && strings.Contains(string(req.Messages[i]), `"name":"work_thread"`) {
+				workThreadCalled = true
 			}
 		}
 		switch {
-		case strings.Contains(userText, "ordinary-dispatch") && toolResults == 0:
-			// In an ordinary topic with tool_search enabled, work_thread is deferred.
+		case (strings.Contains(userText, "ordinary-dispatch") || strings.Contains(userText, "solo-dispatch")) && !workThreadCalled && !hasWorkThread && toolResults == 0:
+			// work_thread is deferred when tool_search is enabled (in both Solo and ordinary topics).
 			writeSoloToolCall(w, "tool_search", `{"query":"work_thread"}`)
 			return
-		case strings.Contains(userText, "ordinary-dispatch") && toolResults == 1:
+		case strings.Contains(userText, "ordinary-dispatch") && !workThreadCalled:
 			dir := soloWordAfter(userText, "ordinary-dispatch")
 			call := map[string]any{"title": "Build report", "task": p.dispatchedTask(), "workspace": dir}
 			if role != "" {
@@ -148,7 +169,7 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			args, _ := json.Marshal(call)
 			writeSoloToolCall(w, "work_thread", string(args))
 			return
-		case strings.Contains(userText, "solo-dispatch") && !toolDone:
+		case strings.Contains(userText, "solo-dispatch") && !workThreadCalled:
 			dir := strings.TrimSpace(userText[strings.Index(userText, "solo-dispatch")+len("solo-dispatch"):])
 			if cut := strings.IndexAny(dir, " \n\"\\"); cut >= 0 {
 				dir = dir[:cut]
@@ -193,6 +214,11 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case strings.Contains(userText, "thread-switch") && toolResults == 2:
 			writeSoloToolCall(w, "write_file", `{"path":"switched.txt","content":"made after the switch"}`)
 			return
+		case strings.Contains(userText, "thread-search-work-thread") && toolResults == 0:
+			writeSoloToolCall(w, "tool_search", `{"query":"work_thread"}`)
+			return
+		case strings.Contains(userText, "thread-search-work-thread"):
+			output = `{"type":"final","output":"searched work_thread","is_lightweight":false}`
 		case strings.Contains(userText, "thread-switch") && toolResults == 3:
 			writeSoloToolCall(w, "bash", `{"cmd":"pwd > switched-pwd.txt"}`)
 			return
@@ -222,6 +248,8 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			output = fmt.Sprintf(`{"type":"final","output":%q,"is_lightweight":false}`, "answer for "+marker)
 		}
+	} else if len(msgs) > 0 && strings.Contains(msgs[0].Content, "Create one context checkpoint") {
+		output = `{"summary":"Compacted origin and thread history.","user_intent":["finish the thread work"],"references":{"files":[],"directories":[],"urls":[]},"progress":{"completed":["reviewed origin"],"in_progress":[],"pending":[]},"intermediate_results":[]}`
 	}
 	if req.Stream {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -556,22 +584,25 @@ func TestSoloStartsWorkThreadThatRunsWhileSoloAnswers(t *testing.T) {
 	}
 
 	// The next Solo run is told about the thread and what it came to; the thread's own
-	// conversation stays in the thread.
+	// conversation stays in the thread (and the thread does not see messages sent to Solo
+	// after it was created).
 	next := h.chat(daemonruntime.ConsoleSoloTopicID, "solo-after what came of it")
 	h.client.wait(next.ID, daemonruntime.TaskDone)
-	var soloRequest, threadRequest string
+	var soloRequest string
 	for _, raw := range h.provider.snapshot() {
 		if strings.Contains(raw, "solo-after") {
 			soloRequest = raw
 		}
-		if threadRequest == "" && strings.Contains(raw, "thread-block build the report") && !strings.Contains(raw, "solo-dispatch") {
-			threadRequest = raw
-		}
 	}
+	threadReqs, _ := h.provider.requestsFor(rec.TaskID)
+	if len(threadReqs) == 0 {
+		t.Fatal("thread sent no model request")
+	}
+	threadRequest := threadReqs[0]
 	if !strings.Contains(soloRequest, "Recent work threads") || !strings.Contains(soloRequest, rec.TopicID) || !strings.Contains(soloRequest, "42 pages") {
 		t.Fatalf("Solo prompt lacks the thread: %s", soloRequest)
 	}
-	if threadRequest == "" || strings.Contains(threadRequest, "how are you") {
+	if !strings.Contains(threadRequest, "solo-dispatch") || strings.Contains(threadRequest, "how are you") {
 		t.Fatalf("thread request = %q", threadRequest)
 	}
 }
@@ -689,14 +720,12 @@ func TestOrdinaryTopicStartsWorkThreadViaToolSearch(t *testing.T) {
 		t.Fatalf("thread workspace = %+v, want %s", ws, project)
 	}
 
-	// The thread's own run does NOT get work_thread or the work_thread prompt sentence.
+	// The thread's own run shares the uniform owner-tools system prompt (for cache identity)
+	// while NOT registering or offering work_thread in its tool set.
 	threadReqs, _ := h.provider.requestsFor(rec.TaskID)
 	threadTools := h.provider.toolsFor(rec.TaskID)
 	if len(threadReqs) == 0 || len(threadTools) == 0 {
 		t.Fatalf("thread requests = %d, tools = %v", len(threadReqs), threadTools)
-	}
-	if strings.Contains(threadReqs[0], "start a work thread with work_thread") {
-		t.Fatalf("work thread prompt should not mention work_thread: %s", threadReqs[0])
 	}
 	for _, name := range threadTools[0] {
 		if name == ownertools.WorkThreadName {
@@ -1287,12 +1316,15 @@ func lastUserMessageContent(t *testing.T, msgs []llm.Message) string {
 }
 
 func TestWorkThreadOriginNoteInModelRequests(t *testing.T) {
-	t.Run("new thread, continuation, plain user message, and ordinary topic", func(t *testing.T) {
-		h := newSoloHarness(t)
+	t.Run("different-profile new thread, continuation, plain user message, and ordinary topic", func(t *testing.T) {
+		h := newSoloHarnessWith(t, configureThreadProfiles)
 		project := t.TempDir()
 		h.provider.setThreadTask("thread-work build the report")
+		h.provider.mu.Lock()
+		h.provider.threadModelProfile = "cheap"
+		h.provider.mu.Unlock()
 
-		// 1. New work thread started from Solo via work_thread.
+		// 1. New work thread on a different model_profile does not inherit and carries the origin note.
 		card := h.dispatch(t, project)
 		h.client.wait(card.TaskID, daemonruntime.TaskDone)
 		h.rt.soloSyncs.Wait()
@@ -1378,10 +1410,14 @@ func TestWorkThreadOriginNoteInModelRequests(t *testing.T) {
 
 	t.Run("tool_search disabled lists topic_read and note remains valid", func(t *testing.T) {
 		h := newSoloHarnessWith(t, func(reader *viper.Viper) {
+			configureThreadProfiles(reader)
 			reader.Set("tools.tool_search.enabled", false)
 		})
 		project := t.TempDir()
 		h.provider.setThreadTask("thread-work check with search off")
+		h.provider.mu.Lock()
+		h.provider.threadModelProfile = "cheap"
+		h.provider.mu.Unlock()
 
 		card := h.dispatch(t, project)
 		h.client.wait(card.TaskID, daemonruntime.TaskDone)
