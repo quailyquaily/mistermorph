@@ -13,11 +13,14 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	runtimecore "github.com/quailyquaily/mistermorph/internal/channelruntime/core"
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
+	"github.com/quailyquaily/mistermorph/internal/contextcheckpoint"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/solo"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
+	"github.com/quailyquaily/mistermorph/llm"
 )
 
 // Solo is the owner's one pinned conversation with the agent (daemonruntime.ConsoleSoloTopicID).
@@ -135,11 +138,80 @@ func workThreadTaskWithOriginNote(task, originTopicID, originTaskID string, orig
 	return strings.TrimRight(task, " \t\r\n") + "\n\n" + note
 }
 
-// startSoloThread is work_thread's starter: it records the thread's task in its topic (a new one
-// named for the work, or the existing one), records the thread's card in the origin topic (Solo
-// or an ordinary owner topic), then hands the task to the queue like any Console task. It does not
-// wait for the task.
-func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.ThreadRequest) (ownertools.ThreadStarted, error) {
+// workThreadOriginSnapshot captures the calling run's route, checkpoint, and rendered history
+// (plus the calling turn's user message as a history record) so a newly created work thread on
+// the same route can inherit a byte-identical cached prefix without reading live mutable state.
+type workThreadOriginSnapshot struct {
+	TopicID             string
+	TaskID              string
+	ConversationKey     string
+	Scene               string
+	Route               llmutil.ResolvedRoute
+	Model               string
+	Incognito           bool
+	HasOriginCheckpoint bool
+	OriginCheckpoint    agent.ContextCheckpoint
+	PrefixMessages      []llm.Message
+	PrefixBoundaries    []string
+}
+
+func sameWorkThreadRoute(originRoute llmutil.ResolvedRoute, originModel, originScene string, threadRoute llmutil.ResolvedRoute, threadModel, threadScene string) bool {
+	if strings.TrimSpace(originScene) != "console.loop" || strings.TrimSpace(threadScene) != "console.loop" {
+		return false
+	}
+	originProvider := strings.ToLower(strings.TrimSpace(originRoute.ClientConfig.Provider))
+	threadProvider := strings.ToLower(strings.TrimSpace(threadRoute.ClientConfig.Provider))
+	originModel = strings.TrimSpace(originModel)
+	threadModel = strings.TrimSpace(threadModel)
+	if originProvider == "" || originModel == "" {
+		return false
+	}
+	if originProvider != threadProvider || originModel != threadModel {
+		return false
+	}
+	if strings.TrimSpace(originRoute.ClientConfig.Endpoint) != strings.TrimSpace(threadRoute.ClientConfig.Endpoint) {
+		return false
+	}
+	return true
+}
+
+func persistInheritedWorkThreadPrefix(ctx context.Context, checkpointRoot, threadConversationKey string, origin *workThreadOriginSnapshot) error {
+	if origin == nil || len(origin.PrefixMessages) == 0 {
+		return fmt.Errorf("origin prefix is empty")
+	}
+	if origin.HasOriginCheckpoint {
+		if err := contextcheckpoint.SeedWorkThreadCheckpoint(ctx, checkpointRoot, threadConversationKey, origin.OriginCheckpoint); err != nil {
+			return fmt.Errorf("seed thread checkpoint: %w", err)
+		}
+	}
+	prefix := contextcheckpoint.WorkThreadPrefix{
+		Version:              1,
+		Messages:             append([]llm.Message(nil), origin.PrefixMessages...),
+		Boundaries:           append([]string(nil), origin.PrefixBoundaries...),
+		SeededCheckpoint:     origin.HasOriginCheckpoint,
+		SeededCoveredThrough: strings.TrimSpace(origin.OriginCheckpoint.CoveredThrough),
+		OriginTopicID:        strings.TrimSpace(origin.TopicID),
+		OriginTaskID:         strings.TrimSpace(origin.TaskID),
+		Provider:             strings.TrimSpace(origin.Route.ClientConfig.Provider),
+		Model:                strings.TrimSpace(origin.Model),
+	}
+	if err := contextcheckpoint.SaveWorkThreadPrefix(checkpointRoot, threadConversationKey, prefix); err != nil {
+		return fmt.Errorf("save thread prefix: %w", err)
+	}
+	return nil
+}
+
+// startSoloThread is work_thread's starter without an active calling run snapshot (direct/test callers).
+func (r *consoleLocalRuntime) startSoloThread(ctx context.Context, req ownertools.ThreadRequest) (ownertools.ThreadStarted, error) {
+	return r.startSoloThreadWithOrigin(ctx, req, nil)
+}
+
+// startSoloThreadWithOrigin is work_thread's starter: it records the thread's task in its topic
+// (a new one named for the work, or the existing one), seeds an inherited prefix when a new
+// model-backed thread matches the calling run's route (otherwise appending the FT335 origin note),
+// records the thread's card in the origin topic (Solo or an ordinary owner topic), then hands the
+// task to the queue like any Console task. It does not wait for the task.
+func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req ownertools.ThreadRequest, originSnap *workThreadOriginSnapshot) (ownertools.ThreadStarted, error) {
 	if r == nil || r.store == nil {
 		return ownertools.ThreadStarted{}, fmt.Errorf("console runtime is not initialized")
 	}
@@ -241,7 +313,27 @@ func (r *consoleLocalRuntime) startSoloThread(_ context.Context, req ownertools.
 			originExists = true
 		}
 	}
-	taskText := workThreadTaskWithOriginNote(req.Task, originTopicID, req.OriginTaskID, originExists, !isDirectCoder)
+	inherited := false
+	if !continued && !isDirectCoder && originSnap != nil && !originSnap.Incognito && !r.store.TopicIncognito(originTopicID) && len(originSnap.PrefixMessages) > 0 {
+		threadProfile := r.threadModelProfile(generation, topicID)
+		threadRoute, threadModel, routeErr := resolveConsoleAdmittedRoute(generation, req.Task, "", threadProfile, "", false)
+		if routeErr != nil {
+			r.currentLogger().Warn("console_work_thread_route_resolve_failed", "topic_id", topicID, "origin_topic_id", originTopicID, "error", routeErr.Error())
+		} else if sameWorkThreadRoute(originSnap.Route, originSnap.Model, originSnap.Scene, threadRoute, threadModel, "console.loop") {
+			threadConversationKey := buildConsoleConversationKey(topicID)
+			checkpointRoot := generation.paths.CheckpointRoot
+			if err := persistInheritedWorkThreadPrefix(ctx, checkpointRoot, threadConversationKey, originSnap); err != nil {
+				r.currentLogger().Warn("console_work_thread_prefix_save_failed", "topic_id", topicID, "origin_topic_id", originTopicID, "error", err.Error())
+				_ = contextcheckpoint.Reset(ctx, checkpointRoot, threadConversationKey)
+			} else {
+				inherited = true
+			}
+		}
+	}
+	taskText := req.Task
+	if !inherited {
+		taskText = workThreadTaskWithOriginNote(req.Task, originTopicID, req.OriginTaskID, originExists, !isDirectCoder)
+	}
 	trigger := daemonruntime.TaskTrigger{Source: "ui", Event: daemonruntime.SoloThreadTriggerEvent, Ref: consoleChatTriggerRef}
 	job, resp, err := r.acceptTask(generation, taskText, "", "", consoleDefaultTimeoutFromReader(generation.reader), topicID, "", req.WorkspaceDir, nil, trigger)
 	if err != nil {

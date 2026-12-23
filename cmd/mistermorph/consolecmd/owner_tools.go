@@ -99,17 +99,14 @@ func (r *consoleLocalRuntime) knownWorkspaceDeps(generation *consoleLocalRuntime
 }
 
 // ownerToolsPromptBlock tells an owner chat run when to reach past its own topic and workspace.
-// Ordinary topics that may start work threads (canStartWorkThread) are also told work_thread
-// exists and when to use it; Solo has its own Solo prompt block, and work threads cannot start
-// further threads.
-func ownerToolsPromptBlock(canStartWorkThread bool) agent.PromptBlock {
+// It is identical across Solo, ordinary owner topics, and work threads so they share one cached
+// system prompt prefix.
+func ownerToolsPromptBlock() agent.PromptBlock {
 	content := "## Other Topics and Workspaces\n\n" +
 		"This is the owner's own Console chat. When the user refers to another conversation or to earlier work you cannot see here, find it with topic_search and read it with topic_read. " +
-		"When the task needs another project folder, see the known ones with workspace_list and switch this task to one with workspace_use: your file and shell tools then work there for the rest of the task, and the topic's attached workspace does not change. "
-	if canStartWorkThread {
-		content += "When work has a goal of its own that needs a project folder or will take more than a short while (or the user asks for work \"in an avatar\"), start a work thread with work_thread: it runs in the background in its own topic and workspace while this topic stays free, and its card and summary arrive here. "
-	}
-	content += "Find these tools with tool_search when they are not listed."
+		"When the task needs another project folder, see the known ones with workspace_list and switch this task to one with workspace_use: your file and shell tools then work there for the rest of the task, and the topic's attached workspace does not change. " +
+		"When work has a goal of its own that needs a project folder or will take more than a short while (or the user asks for work \"in an avatar\"), start a work thread with work_thread (available in Solo and ordinary topics, not inside a work thread): it runs in the background in its own topic and workspace while this topic stays free, and its card and summary arrive here. " +
+		"Find these tools with tool_search when they are not listed."
 	return agent.PromptBlock{Content: content}
 }
 

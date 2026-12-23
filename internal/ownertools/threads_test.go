@@ -57,8 +57,8 @@ func TestWorkThreadStartsInAKnownOrNamedWorkspace(t *testing.T) {
 	named := mustMkdir(t, filepath.Join(f.root, "named"))
 
 	tool, started := f.workThread("please work in " + named + " today")
-	if tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) || !tools.IsCodeModeExcluded(tool) {
-		t.Fatal("work_thread must be listed, kept from subtasks and called directly")
+	if !tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) || !tools.IsCodeModeExcluded(tool) {
+		t.Fatal("work_thread must be deferred, kept from subtasks and called directly")
 	}
 	for _, dir := range []string{known, filepath.Join(known), named} {
 		out, err := callThread(t, tool, ownerCtx(), map[string]any{"title": "  Build   it ", "task": "do it", "workspace": dir})
@@ -190,10 +190,10 @@ func TestWorkThreadOrdinaryTopicOriginAndDeferred(t *testing.T) {
 	deps := f.deps
 	deps.CallerTopicID = origin
 	started := &startedThreads{}
-	tool := NewWorkThread(deps, started.start).WithDeferred(true)
+	tool := NewWorkThread(deps, started.start)
 
 	if !tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) || !tools.IsCodeModeExcluded(tool) {
-		t.Fatal("ordinary deferred work_thread must be deferred, kept from subtasks, and excluded from codemode")
+		t.Fatal("work_thread must be deferred, kept from subtasks, and excluded from codemode")
 	}
 	desc := tool.Description()
 	if strings.Contains(desc, "in Solo") || strings.Contains(desc, "while Solo") {
@@ -224,11 +224,18 @@ func TestWorkThreadOrdinaryTopicOriginAndDeferred(t *testing.T) {
 }
 
 func TestWorkThreadDescriptionSaysItIsAnAvatar(t *testing.T) {
-	description := (&WorkThreadTool{}).Description()
-	for _, want := range []string{"is an avatar", `"in an avatar"`, "spawn", "where it came from", "task must still say everything it needs"} {
+	tool := &WorkThreadTool{}
+	if !tools.IsDeferred(tool) {
+		t.Fatal("work_thread must be deferred by default")
+	}
+	description := tool.Description()
+	for _, want := range []string{"is an avatar", `"in an avatar"`, "spawn", "inherits this conversation", "where it came from", "task must still clearly state what to do"} {
 		if !strings.Contains(description, want) {
 			t.Fatalf("work_thread description lacks %q: %s", want, description)
 		}
+	}
+	if strings.Contains(description, "does not see this conversation") {
+		t.Fatalf("work_thread description still claims unconditional blindness: %s", description)
 	}
 }
 

@@ -543,13 +543,13 @@ func TestToolsRefuseOutsideTheOwnersRun(t *testing.T) {
 			}
 		}
 	}
-	// Built without a run (the schema catalog), they never run.
+	// Built without a run (the schema catalog), they never run. All owner tools (including
+	// work_thread) are deferred and excluded from subtasks.
 	for _, tool := range Catalog() {
 		if _, err := tool.Execute(ownerCtx(), map[string]any{}); err == nil {
 			t.Fatalf("catalog %s ran", tool.Name())
 		}
-		// work_thread is how Solo hands off work: always listed in Solo's runs.
-		if tool.Name() != WorkThreadName && !tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) {
+		if !tools.IsDeferred(tool) || !tools.IsSubtaskExcluded(tool) {
 			t.Fatalf("%s is not deferred and kept from subtasks", tool.Name())
 		}
 	}

@@ -62,8 +62,9 @@ type ThreadStarter func(ctx context.Context, req ThreadRequest) (ThreadStarted, 
 
 // NewWorkThread returns work_thread for one eligible owner chat run (Solo or an ordinary topic).
 // It starts work in a topic of its own, in a workspace the owner knows or named, and leaves the
-// calling topic free for the next message. By default it is listed (not deferred); ordinary topics
-// with tool_search enabled mark it deferred via WithDeferred(true).
+// calling topic free for the next message. It is always deferred (found via tool_search when tool
+// search is enabled, listed with the other tools when tool search is off), so Solo, ordinary
+// topics, and work threads share the same initial visible tool set.
 func NewWorkThread(deps Deps, start ThreadStarter) *WorkThreadTool {
 	d := deps
 	return &WorkThreadTool{deps: &d, start: start}
@@ -72,24 +73,11 @@ func NewWorkThread(deps Deps, start ThreadStarter) *WorkThreadTool {
 // WorkThreadTool is work_thread.
 type WorkThreadTool struct {
 	ownerTool
-	deps     *Deps
-	start    ThreadStarter
-	deferred bool
-}
-
-// WithDeferred sets whether work_thread is deferred (found via tool_search) for this run.
-func (t *WorkThreadTool) WithDeferred(deferred bool) *WorkThreadTool {
-	if t != nil {
-		t.deferred = deferred
-	}
-	return t
+	deps  *Deps
+	start ThreadStarter
 }
 
 func (t *WorkThreadTool) Name() string { return WorkThreadName }
-
-// Deferred reports whether work_thread is deferred (false in Solo and by default; true in ordinary
-// owner topics when tool_search is enabled).
-func (t *WorkThreadTool) Deferred() bool { return t != nil && t.deferred }
 
 // CodeModeExcluded: starting a thread is a decision the model makes directly, one call at a time.
 func (t *WorkThreadTool) CodeModeExcluded() bool { return true }
@@ -106,7 +94,7 @@ func (t *WorkThreadTool) Description() string {
 	if t.isSoloOrigin() {
 		return "Starts a work thread: an ordinary topic of the owner's, with its own workspace, where a task you describe runs in the background while Solo stays free for the next message. " +
 			"A work thread is an avatar, you yourself at work in a topic of your own: work the user asks for \"in an avatar\" goes here (a subagent, for a piece of this run's work, is spawn). " +
-			"Use it for work that needs a project folder or will take more than a short while. The thread is told where it came from and can read that conversation if needed, but task must still say everything it needs. " +
+			"Use it for work that needs a project folder or will take more than a short while. A new thread on the same model profile inherits this conversation's context; a thread on a different model profile, a direct coder thread, or a continued thread does not (it is told where it came from and can read that conversation with topic_read if needed). Either way, task must still clearly state what to do and report back. " +
 			"workspace is required: a workspace from workspace_list (or a folder inside one), or a folder the user named in this message; when it is not clear which one the work belongs to, ask the user instead of guessing. " +
 			"Pass topic_id (from an earlier work_thread or topic_search) to give an existing thread more work in its own workspace. " +
 			"Pass model_profile (from list_model_profiles) to run a new thread on a different model, cheaper or stronger than Solo's: it holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own. " +
@@ -115,7 +103,7 @@ func (t *WorkThreadTool) Description() string {
 	}
 	return "Starts a work thread: a separate topic of the owner's, with its own workspace, where a task you describe runs in the background while this topic stays free for the next message. " +
 		"A work thread is an avatar, you yourself at work in a topic of your own: work the user asks for \"in an avatar\" goes here (a subagent, for a piece of this run's work, is spawn). " +
-		"Use it for work with a goal of its own that needs a project folder or will take more than a short while. The thread is told where it came from and can read that conversation if needed, but task must still say everything it needs. " +
+		"Use it for work with a goal of its own that needs a project folder or will take more than a short while. A new thread on the same model profile inherits this conversation's context; a thread on a different model profile, a direct coder thread, or a continued thread does not (it is told where it came from and can read that conversation with topic_read if needed). Either way, task must still clearly state what to do and report back. " +
 		"workspace is required: a workspace from workspace_list (or a folder inside one), or a folder the user named in this message; when it is not clear which one the work belongs to, ask the user instead of guessing. " +
 		"Pass topic_id (from an earlier work_thread or topic_search) to give an existing thread more work in its own workspace (not this topic). " +
 		"Pass model_profile (from list_model_profiles) to run a new thread on a different model, cheaper or stronger than this topic's: it holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own. " +
@@ -130,7 +118,7 @@ func (t *WorkThreadTool) ParameterSchema() string {
 	}
 	properties := map[string]any{
 		"title":     prop("string", "The thread's title, a few words naming the work. Required for a new thread."),
-		"task":      prop("string", "What the thread should do, complete and self-contained: the goal, what to look at, what to report back."),
+		"task":      prop("string", "What the thread should do: the goal, what to look at, and what to report back. A new thread on the same model profile inherits this conversation, but task must still state the work clearly; threads on another profile, direct coder threads, and continued threads need self-contained instructions."),
 		"workspace": prop("string", "The thread's workspace folder: an absolute path or one starting with ~/."),
 		"topic_id":  prop("string", "An existing thread's topic ID, to give it more work instead of starting a new one."),
 		"coder": map[string]any{
