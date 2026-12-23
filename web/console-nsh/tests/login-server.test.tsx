@@ -347,13 +347,13 @@ test("leaving the login page during a scan stops the camera", async () => {
   // A console without a password: /login?stay keeps the page until something moves on.
   const { app, calls } = await openConsole({ platform: "android", loginProbe: true, location: "/login?stay=1" });
   const probe = loginProbe(app);
-  await app.waitFor("id:login-password");
+  await app.waitFor("id:login-submit");
   await openDialog(app);
   await startScan(app);
   await probe.say({ type: "ready" });
   expect((await probe.scans())[0].state).toBe("open");
   await app.host.send("morph.fixture.navigate", { to: "/overview" });
-  await app.waitFor("id:login-password", { state: "gone" });
+  await app.waitFor("id:login-submit", { state: "gone" });
   const [scan] = await probe.scans();
   expect(scan).toEqual({ state: "closed", told: ["stop"], attached: true });
   // What its page says after is nobody's.

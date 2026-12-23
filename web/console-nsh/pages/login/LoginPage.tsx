@@ -2,6 +2,12 @@
 // Without a password the console logs in by itself and this page only passes through, except after
 // the user logged out by hand: then it stays until Log in is pressed, which needs no password there.
 //
+// The password field is there unless the console says it has no password (`GET /auth/config`,
+// `password_required: false`, the same answer the automatic login goes by): then the page has no
+// field, no label and no line for it, only the server and Log in. While the console has not said
+// (not asked yet, or it could not be asked) the field is shown: a console that does need a password
+// must never be left without a place to type it.
+//
 // A login that fails says so where its cause is (lib/core/request-error.js `classifyLoginFailure`,
 // which goes by the error's type and never by its words): a password that is missing or was not
 // taken marks the password field, with one line under it; everything else (the server's name does
@@ -13,7 +19,7 @@
 //
 // The card's spacing is this page's alone, in points: 8 from a label to what it names, 12 from the
 // address to its error, 24 between the server and the password, 6 from the password field to its
-// line and 20 above the button. Nothing has a fixed height: an error pushes what follows down, the
+// line and 20 above the button (under the server when there is no password field). Nothing has a fixed height: an error pushes what follows down, the
 // page scrolls, and the error is scrolled to when it appears.
 import type { InputRef, ViewRef } from "nsh";
 import { effect, Image, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
@@ -31,6 +37,7 @@ import {
   authState,
   endpointState,
   ensureConsoleSession,
+  fetchConsoleAuthConfig,
   loadEndpoints,
   markSessionBaseline,
   translate as t,
@@ -113,6 +120,9 @@ export function LoginPage() {
   // The raw error under the server's message: folded away until asked for.
   const detailsOpen = signal(false);
   const showPassword = signal(false);
+  // Whether the console asks for a password: only its own word that it does not hides the field.
+  const passwordRequired = signal(true);
+  let passwordAsked = 0;
   let passwordInput: InputRef | undefined;
   let serverError: ViewRef | undefined;
   const hostOf = () => {
@@ -143,7 +153,38 @@ export function LoginPage() {
     return value !== undefined && !["0", "false"].includes(String(value).toLowerCase());
   };
 
-  const focusPassword = () => queueMicrotask(() => passwordInput?.focus());
+  const focusPassword = () =>
+    queueMicrotask(() => {
+      if (passwordRequired()) passwordInput?.focus();
+    });
+
+  /**
+   * Asks the console whether it has a password, for the field. Not answered, or answered with
+   * anything but a plain no: the field is shown. Only the last asking counts (the server may have
+   * been changed meanwhile).
+   */
+  async function learnPassword() {
+    const asked = ++passwordAsked;
+    let required = true;
+    try {
+      required = (await fetchConsoleAuthConfig())?.password_required !== false;
+    } catch {
+      // Unknown: shown.
+    }
+    if (asked !== passwordAsked) return;
+    passwordRequired.set(required);
+    if (!required) {
+      // Nothing typed earlier (for another server) is sent from a field that is not there.
+      password.set("");
+      showPassword.set(false);
+      if (passwordFault()) clearFault();
+    }
+  }
+  /** The console turned out to ask for a password after all: the field is back. */
+  function needPassword() {
+    passwordAsked++;
+    passwordRequired.set(true);
+  }
 
   function clearFault() {
     fault.set(null);
@@ -160,6 +201,7 @@ export function LoginPage() {
     const found = classifyLoginFailure(error, diagnosis);
     detailsOpen.set(false);
     if (found.field === "password") {
+      needPassword();
       fault.set({ field: "password", reason: found.reason as PasswordReason });
       focusPassword();
       return;
@@ -213,6 +255,8 @@ export function LoginPage() {
       }
     }
     if (!password().trim()) {
+      // Also where the field was not shown: the console did not log in without a password.
+      needPassword();
       fault.set({ field: "password", reason: "required" });
       focusPassword();
       return;
@@ -243,6 +287,7 @@ export function LoginPage() {
       return;
     }
     if (stay()) {
+      await learnPassword();
       focusPassword();
       return;
     }
@@ -256,7 +301,10 @@ export function LoginPage() {
     } finally {
       busy.set(false);
     }
-    if (!authState.token) focusPassword();
+    if (authState.token) return;
+    // The page stays (a console with a password, or after a logout by hand): with the field or not.
+    await learnPassword();
+    focusPassword();
   }
 
   // Vue: centred, 24/16 padding and 10vh under it; on phones (<=480) it sits 12vh from the top.
@@ -370,66 +418,69 @@ export function LoginPage() {
                   </View>
                 </If>
               </View>
-              <View class="mt-6" onLayout={probe ? (event) => probe("password", event.bounds) : undefined}>
-                <Text class={`mb-2 ${FIELD_LABEL}`}>{t("login_password_label")}</Text>
-                <TextField
-                  value={password()}
-                  onChange={(value) => {
-                    password.set(value);
-                    // Only the password's own line: what was said of the server stays.
-                    if (passwordFault()) clearFault();
-                  }}
-                  onSubmit={() => void submit()}
-                  // No placeholder: the label above already says Password, the card's title Console.
-                  accessibilityLabel={t("login_password_label")}
-                  masked={!showPassword()}
-                  disabled={busy()}
-                  invalid={Boolean(passwordFault())}
-                  testID="login-password"
-                  inputRef={(node) => (passwordInput = node)}
-                  onBoxLayout={probe ? (event) => probe("password.box", event.bounds) : undefined}
-                  trailing={
-                    // The eye sits inside the field's end as far from its edge as from its top and
-                    // bottom (a 32pt button in the 44pt box), so it is centred in its corner; the
-                    // typed text ends before it, and showing the password moves nothing.
+              {/* Only for a console that asks for one (see the top of the file). */}
+              <If when={passwordRequired()}>
+                <View class="mt-6" onLayout={probe ? (event) => probe("password", event.bounds) : undefined}>
+                  <Text class={`mb-2 ${FIELD_LABEL}`}>{t("login_password_label")}</Text>
+                  <TextField
+                    value={password()}
+                    onChange={(value) => {
+                      password.set(value);
+                      // Only the password's own line: what was said of the server stays.
+                      if (passwordFault()) clearFault();
+                    }}
+                    onSubmit={() => void submit()}
+                    // No placeholder: the label above already says Password, the card's title Console.
+                    accessibilityLabel={t("login_password_label")}
+                    masked={!showPassword()}
+                    disabled={busy()}
+                    invalid={Boolean(passwordFault())}
+                    testID="login-password"
+                    inputRef={(node) => (passwordInput = node)}
+                    onBoxLayout={probe ? (event) => probe("password.box", event.bounds) : undefined}
+                    trailing={
+                      // The eye sits inside the field's end as far from its edge as from its top and
+                      // bottom (a 32pt button in the 44pt box), so it is centred in its corner; the
+                      // typed text ends before it, and showing the password moves nothing.
+                      <View
+                        class="shrink-0 flex-row items-center pr-[5px]"
+                        onLayout={probe ? (event) => probe("password.end", event.bounds) : undefined}
+                      >
+                        <Button
+                          variant="plain"
+                          size="xs"
+                          iconOnly
+                          icon={showPassword() ? "PhEyeSlash" : "PhEye"}
+                          title={t(showPassword() ? "login_hide_password" : "login_show_password")}
+                          disabled={busy()}
+                          selected={showPassword()}
+                          // A 44pt target round the 32pt button.
+                          hitSlop={6}
+                          testID="login-password-reveal"
+                          onLayout={probe ? (event) => probe("password.reveal", event.bounds) : undefined}
+                          onPress={() => showPassword.update((v) => !v)}
+                        />
+                      </View>
+                    }
+                  />
+                  <If when={passwordFault()}>
+                    {/* One line, with a sign and in a heavier weight than a hint's. */}
                     <View
-                      class="shrink-0 flex-row items-center pr-[5px]"
-                      onLayout={probe ? (event) => probe("password.end", event.bounds) : undefined}
+                      role="alert"
+                      class="mt-1.5 flex-row items-start gap-1.5"
+                      testID="login-password-error"
+                      onLayout={probe ? (event) => probe("password.error", event.bounds) : undefined}
                     >
-                      <Button
-                        variant="plain"
-                        size="xs"
-                        iconOnly
-                        icon={showPassword() ? "PhEyeSlash" : "PhEye"}
-                        title={t(showPassword() ? "login_hide_password" : "login_show_password")}
-                        disabled={busy()}
-                        selected={showPassword()}
-                        // A 44pt target round the 32pt button.
-                        hitSlop={6}
-                        testID="login-password-reveal"
-                        onLayout={probe ? (event) => probe("password.reveal", event.bounds) : undefined}
-                        onPress={() => showPassword.update((v) => !v)}
-                      />
+                      <View class="shrink-0 items-center justify-center" style={{ height: 17.4 * textScale() }}>
+                        <Icon name="PhWarningCircle" size={14} color="danger" />
+                      </View>
+                      <Text class="min-w-0 flex-1 text-xs text-(--text-xs) font-medium leading-(--leading-17-4) text-danger">
+                        {t(PASSWORD_LINES[passwordFault()!.reason])}
+                      </Text>
                     </View>
-                  }
-                />
-                <If when={passwordFault()}>
-                  {/* One line, with a sign and in a heavier weight than a hint's. */}
-                  <View
-                    role="alert"
-                    class="mt-1.5 flex-row items-start gap-1.5"
-                    testID="login-password-error"
-                    onLayout={probe ? (event) => probe("password.error", event.bounds) : undefined}
-                  >
-                    <View class="shrink-0 items-center justify-center" style={{ height: 17.4 * textScale() }}>
-                      <Icon name="PhWarningCircle" size={14} color="danger" />
-                    </View>
-                    <Text class="min-w-0 flex-1 text-xs text-(--text-xs) font-medium leading-(--leading-17-4) text-danger">
-                      {t(PASSWORD_LINES[passwordFault()!.reason])}
-                    </Text>
-                  </View>
-                </If>
-              </View>
+                  </If>
+                </View>
+              </If>
               <View class="mt-5" onLayout={probe ? (event) => probe("submit", event.bounds) : undefined}>
                 <Button variant="primary" size="md" block label={t("login_button")} loading={busy()} testID="login-submit" onPress={() => void submit()} />
               </View>
@@ -464,7 +515,8 @@ export function LoginPage() {
             server.set(serverOf());
             // Another server (or the same one, looked at again): what was said of the last one is over.
             if (serverFault()) clearFault();
-            // A console without a password logs in by itself.
+            // A console without a password logs in by itself; one that stays is asked again whether
+            // it has a password.
             void start();
           }}
         />
