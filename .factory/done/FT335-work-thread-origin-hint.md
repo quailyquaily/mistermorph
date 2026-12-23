@@ -79,3 +79,6 @@ notes:
 - [P3] internal/ownertools/threads.go:87: `work_thread` 的工具描述笼统地说线程可以读取来源对话，但直接 coder 线程没有该能力。建议限定为普通模型线程，避免调用方误判。完整任务说明的要求仍然保留。
 
 Reviewed `origin/master...HEAD` (184cd4510) against the request and latest plan by the coder (Codex); manager verified head, diff scope (no `never` paths), and the two notes against the code. Acceptance holds: fake-provider tests check the model-received first/continued task text (origin topic id, origin task id, topic_read pointer); continued threads get the note, later plain messages in the thread topic and non-work-thread runs do not; with `tools.tool_search.enabled` off topic_read is listed, so the conditional wording holds; gone/deleted origin gets no note; direct coder threads get ids only; empty task / empty origin task id handled; note is stored TaskInfo.Task text (shown, kept in history/compaction), system prompt unchanged, tools stay deferred. Docs updated. Factory test (`gofmt -l` clean, `go vet ./...`, `go test ./...`) passes. Installs: none. No files changed by the review.
+
+## factory · 2026-12-23 14:55
+Merged into `master` at `0ec488c6` (shipped without a version tag per owner request). Linked issues/PRs: none. Remote branch `factory/FT335-work-thread-origin-hint` kept ( not enabled).

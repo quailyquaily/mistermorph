@@ -102,3 +102,6 @@ notes:
 - [P3] cmd/mistermorph/consolecmd/solo_test.go:714: new test verifies the summary is written to the ordinary origin topic but does not verify the next model request actually includes the summary; current history-loading code supports it, coverage gap only.
 
 Conflict with `master` resolved before review: merged `origin/master` (92b976ee1, docs restructure) into the branch and pushed d1549794f. Conflicts in docs/agents.md → docs/arch/agents.md, docs/tools.md and docs/console.md resolved keeping master's new structure and FT334's ordinary-topic text. Tests after merge: factory test (gofmt clean, go vet, go test ./...) passes (re-run by manager); `nsh check` passes; `web/console-nsh/scripts/test.sh` passes (260 files, 0 failed). No installs. Not checked: live LLM end-to-end, desktop/mobile visual inspection, end-to-end next-request inclusion of the summary (see P3 above).
+
+## factory · 2026-12-23 14:55
+Merged into `master` at `d31a681a` (shipped without a version tag per owner request). Linked issues/PRs: none. Remote branch `factory/FT334-work-thread-from-ordinary-topics` kept ( not enabled).

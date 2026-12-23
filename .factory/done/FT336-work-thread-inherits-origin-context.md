@@ -126,3 +126,6 @@ notes:
 - [P2] internal/channelruntime/taskruntime/runtime.go:879: with `spawn` off and at least two available model profiles, the origin registers `list_model_profiles` and adds its system prompt, the work thread gets neither. Same-route tool definitions and system message still differ.
 - [P2] cmd/mistermorph/consolecmd/local_runtime.go:3206: the origin snapshot is fixed before the engine runs. If the engine auto-compacts before calling `work_thread`, the thread still inherits pre-compaction history and the old checkpoint, not the prefix of the actual calling request.
 - [P2] cmd/mistermorph/consolecmd/local_runtime.go:3379: with a separate `decision` route configured, a source message with file references skips lightweight precheck while a plain thread task may pass it and get `PrecheckText`. `LightweightDecided` changes reply rules in the system prompt, so same-route system message and cache key differ.
+
+## factory · 2026-12-23 14:55
+Merged into `master` at `e527ae06` (shipped without a version tag per owner request). Linked issues/PRs: none. Remote branch `factory/FT336-work-thread-inherits-origin-context` kept ( not enabled).
