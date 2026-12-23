@@ -414,7 +414,7 @@ jobs:
 
   # The same app as an App Bundle for Google Play's internal testing track, in its own job so that a
   # Play failure never holds back the APK above. Without PLAY_SERVICE_ACCOUNT_JSON the bundle is
-  # built and nothing is uploaded (docs/android_release.md, Part 10).
+  # built and nothing is uploaded (docs/release/android_release.md, Part 10).
   android-play:
     name: Build Android App for Google Play
     if: startsWith(github.ref, 'refs/tags/')

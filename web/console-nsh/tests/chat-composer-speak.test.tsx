@@ -1,4 +1,4 @@
-// Voice mode's composer (docs/feat/feat_20261218_console_composer_voice_mode.md): an empty composer
+// Voice mode's composer (docs/console/voice-conversation.md): an empty composer
 // shows the speak bar in the field's place (components/chat/ComposerSpeakBar.tsx), on one row in
 // every state; a draft, a composition, an edit or the person asking to type shows the field. The
 // page's own focus goes to whichever shows and never brings the field back; only the keyboard

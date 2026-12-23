@@ -1,4 +1,4 @@
-// The pages' last answers (docs/feat/feat_20261120_console_local_cache.md): a page that was seen
+// The pages' last answers (lib/core/resource-cache.js): a page that was seen
 // before opens with what it showed, while it asks the runtime again; in the phone app also after
 // the app was closed, from its store on disk.
 import type { App } from "nsh/test";

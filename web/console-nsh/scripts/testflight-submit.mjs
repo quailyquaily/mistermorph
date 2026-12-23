@@ -10,7 +10,7 @@
 // TESTFLIGHT_GROUP (default "Beta") and WHAT_TO_TEST (default: a link to the release's notes).
 //
 // The sign-in details for the reviewer are not set here: App Store Connect keeps them per app
-// (TestFlight → Test Information), and each submission uses them (docs/ios_release.md, Part 9).
+// (TestFlight → Test Information), and each submission uses them (docs/release/ios_release.md, Part 9).
 //
 // A refused submission is a warning, not a failure: with a release or two a day, the previous
 // build is often still in review, and the next tag submits again.
@@ -148,7 +148,7 @@ export async function submit(api, options) {
   const groups = (await api("GET", `/v1/betaGroups?${query({ "filter[app]": appId, "filter[name]": group })}`)).data ?? [];
   const external = groups.find((item) => item.attributes?.name === group && item.attributes?.isInternalGroup !== true);
   if (!external) {
-    throw new Error(`no external TestFlight group named "${group}": create it under TestFlight → External Testing (docs/ios_release.md, Part 9)`);
+    throw new Error(`no external TestFlight group named "${group}": create it under TestFlight → External Testing (docs/release/ios_release.md, Part 9)`);
   }
 
   let submitted = true;

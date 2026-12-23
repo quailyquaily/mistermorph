@@ -1,13 +1,14 @@
 # Integration
 
-## Embedding to other projects
+## Embedding into Go and External Projects
 
-Two common integration options:
+MisterMorph supports three integration patterns:
 
-- As a Go library: see `demo/embed-go/`.
-- As a subprocess CLI: see `demo/embed-cli/`.
+- **Embeddable Go library (`integration` package):** `demo/embed-go/`
+- **CLI subprocess (`morph`):** `demo/embed-cli/`
+- **Custom Go backend serving a Console endpoint:** `demo/embed-console/`
 
-For Go-library embedding with built-in wiring, use `integration`:
+### Quick Start (Go Library)
 
 ```go
 cfg := integration.DefaultConfig()
@@ -29,6 +30,7 @@ cfg.Set("llm.api_key", os.Getenv("OPENAI_API_KEY"))
 
 rt, err := integration.NewChecked(cfg)
 if err != nil { /* ... */ }
+defer rt.Close()
 
 reg := rt.NewRegistry() // built-in tools wiring
 prepared, err := rt.NewRunEngineWithRegistry(ctx, task, reg)
@@ -40,41 +42,40 @@ _ = final
 _ = runCtx
 ```
 
-`NewChecked` validates the runtime configuration before returning a usable
-runtime. It does not make network requests or connect MCP servers. The legacy
-`New` constructor remains available for compatibility; callers using it should
-check `rt.Err()` before creating registries, engines, or bots.
+### Runtime Lifecycle and Resource Rules
+
+- **Configuration validation (`NewChecked` vs. `New`):** `integration.NewChecked` validates configuration upfront without making network requests or connecting MCP servers. The legacy `integration.New` constructor remains available; check `rt.Err()` before creating registries, engines, or bots.
+- **Per-run cleanup (`PreparedRun.Cleanup`):** `PreparedRun` owns the LLM client, image client, inspector, and MCP connections created for that run. Always `defer prepared.Cleanup()` (idempotent across repeated calls).
+- **Bot & job MCP lifecycles:** Telegram and Slack bot runners connect MCP servers using the context passed to `Run` and close them when `Run` returns. When jobs are enabled, the job loop (see [Jobs](#jobs)) opens its own MCP connections and closes them on shutdown. Calling `BotRunner.Close` cancels an active run.
+- **Logger isolation:** `integration` uses its configured logger without mutating the host process's global `slog.Default()`.
+- **Default workspace (`workspace_dir`):** Set `workspace_dir` to an existing directory when runs need a default project root. `NewChecked` validates the path, and `RunTask`, `NewRunEngine`, and `NewRegistry` share it. Leaving it empty preserves the `file_cache_dir` fallback.
 
 ## Capability matrix
 
-| Capability | `NewRunEngine` / `RunTask` | `NewTelegramBot` | `NewSlackBot` |
-| --- | --- | --- | --- |
-| Configured built-in tools | Yes | Yes | Yes |
-| Per-task references to enabled tools such as `$bash` | Yes | Yes | Yes |
-| Configured `image_generate` and `image_edit` tools | Yes | Yes | Yes |
-| MCP tools from `mcp.servers` | Yes | Yes | Yes |
-| Skills, Guard, prompt blocks, and LLM routes | Yes | Yes | Yes |
-| Elevated commands (`elevated` on `bash`/`powershell`; off by default, see [Elevated commands](#elevated-commands)) | Yes | Yes (the dialog shows on the bot's machine) | Yes (the dialog shows on the bot's machine) |
-| Create and edit jobs (`job_manage`) | Yes | Yes | Yes |
-| Run jobs: on schedule, by poke, by message trigger (see [Jobs](#jobs)) | Only while `RunJobs` or a bot runs | Yes, while `Run` runs | Yes, while `Run` runs |
+| Capability | `NewRunEngine` / `RunTask` | Channel bots (`NewTelegramBot`, `NewSlackBot`, `NewDiscordBot`, `NewMixinBot`, `NewWeChatBot`, `NewWhatsAppBot`) |
+| --- | --- | --- |
+| Configured built-in tools | Yes | Yes |
+| Per-task references to enabled tools (e.g. `$bash`) | Yes | Yes |
+| Configured `image_generate` and `image_edit` tools | Yes | Yes |
+| MCP tools from `mcp.servers` | Yes | Yes |
+| Skills, Guard, prompt blocks, and LLM routes | Yes | Yes |
+| Elevated commands (`elevated` on `bash`/`powershell`; off by default, see [Elevated commands](#elevated-commands)) | Yes | Yes (unless `approver` routes to chat, the OS dialog appears on the bot's host) |
+| Create and edit jobs (`job_manage`) | Yes | Yes |
+| Execute jobs: scheduled, poke, and message triggers (see [Jobs](#jobs)) | While `RunJobs` or a bot runs | Yes, while `Run` is active |
 
-The Integration package does not currently expose LINE or Lark bot constructors. Use the CLI for those channel runtimes.
-
-`PreparedRun` owns the LLM, image, inspector, and MCP resources created while preparing that run. Always call `PreparedRun.Cleanup`; repeated calls are safe. Telegram and Slack runners connect MCP servers with the context passed to `Run` and close those connections when `Run` exits. With jobs on, the job loop (see [Jobs](#jobs)) connects the MCP servers once more for its runs and closes them when it stops. `BotRunner.Close` cancels an active run.
-
-Integration uses its configured logger without changing the host process's default `slog` logger.
-
-Set `workspace_dir` to an existing project directory when direct integration runs need a default workspace. `NewChecked` validates it, and `RunTask`, `NewRunEngine`, and registries returned by `NewRegistry` use the same directory. An empty value preserves the existing file-cache fallback.
+> `integration` does not currently export LINE, Lark, Bluesky, or X bot constructors; run those channels through the `morph` CLI.
 
 ## Jobs
 
-Jobs that `job_manage` creates are kept in the state folder (`agent.db` beside `cron.yaml`), as the CLI keeps them. A runtime runs them in one job loop: the awareness loop of the CLI commands, which runs due jobs, the heartbeat, and the jobs started by hand, by `POST /poke/{job_id}` and by message triggers. No `mistermorph` process is needed.
+Jobs created via `job_manage` are stored in `<file_state_dir>/agent.db` (identical to the CLI). An embedded `integration.Runtime` executes scheduled jobs, heartbeats, manual runs, `POST /poke/{job_id}` triggers, and chat message triggers inside a single **awareness/job loop**—no separate `morph` daemon is required.
 
-The loop runs only while the runtime has an owner. Each of these is one:
+### Loop ownership
 
-- a channel bot's `Run` (`NewTelegramBot`, `NewSlackBot`, `NewDiscordBot`, `NewMixinBot`, `NewWeChatBot`, `NewWhatsAppBot`), for as long as it runs;
-- `ServeRuntimeAPI`, for as long as it serves;
-- `RunJobs(ctx)`, until `ctx` ends: call it when the program runs no bot and no runtime API, or whenever its jobs must run regardless of them.
+Each `Runtime` runs at most **one** job loop at a time, reference-counted across active owners:
+
+- Any channel bot's `Run` (`NewTelegramBot`, `NewSlackBot`, `NewDiscordBot`, `NewMixinBot`, `NewWeChatBot`, `NewWhatsAppBot`) while active
+- `ServeRuntimeAPI` while serving
+- `rt.RunJobs(ctx)` until `ctx` is canceled (use this when running neither a bot nor `ServeRuntimeAPI`, or to keep jobs alive independently)
 
 ```go
 go func() {
@@ -84,181 +85,131 @@ go func() {
 }()
 ```
 
-A runtime has one loop however many owners it has, so two bots do not run a job twice. The first owner starts it; when the last one returns, the loop stops, waits for the runs it started and only then lets that owner return. The next owner starts a new loop. Keep at least one owner running for as long as jobs should run. As in the CLI, a recurring job's occurrence that falls while no loop runs is skipped; a one-time job whose time has passed runs when the next loop starts.
+The first owner starts the loop; running multiple bots on the same `Runtime` never double-runs jobs. When the last owner exits, the loop stops accepting new runs, waits for in-flight job runs to finish, and only then returns. While no loop is running, missed recurring occurrences are skipped, whereas overdue one-time jobs fire when the next loop starts.
 
-With the loop running:
+### Runtime behavior and multi-process locking
 
-- Telegram and Slack bots start the jobs whose message triggers watch one of their chats. Discord, WeChat and WhatsApp bots take no message triggers, and Mixin takes no triggers at all, but each still keeps the loop running.
-- The runtime API and the bots' daemon APIs (`<channel>.serve_listen`) start a job with a poke trigger on `POST /poke/{job_id}`, and wake the agent on `POST /poke`.
-- Runs are recorded under the `integration` task target (`<tasks dir>/integration`), each job in its own topic (`_cron_<job id>`): `ServeRuntimeAPI` lists them, and jobs that use another job read its output from there.
-- The heartbeat follows `heartbeat.enabled` and `heartbeat.interval`, as in the CLI; its alerts go to the log only.
-- If the loop fails (for example, no model resolves for its route), every owner stops and returns the error, as a CLI command stops when its awareness loop fails.
-
-Jobs are off, and no loop or trigger starts, when `tools.job_manage.enabled` is false, when `BuiltinToolNames` leaves out `job_manage`, or when `cron.enabled` is false. `RunJobs` then returns nil at once.
-
-Another process running jobs on the same state folder (a `mistermorph` command, another embedded runtime) shares the scheduler lock of the job list: one of them schedules at a time, so a scheduled run starts only once.
+- **Channel triggers:** Telegram and Slack bots fire `message` triggers watching their chats. Discord, WeChat, and WhatsApp bots do not fire message triggers (and Mixin supports no triggers), though all of them keep the job loop alive while running.
+- **HTTP poke triggers:** `ServeRuntimeAPI` and per-bot daemon listeners (`<channel>.serve_listen`) trigger jobs via `POST /poke/{job_id}` and wake awareness via `POST /poke`.
+- **Task storage:** Job runs record under the `integration` task target (`<tasks dir>/integration`), each in its own topic (`_cron_<job id>`), visible via `ServeRuntimeAPI` and readable by downstream dependent jobs.
+- **Heartbeat & fatal errors:** Heartbeat runs follow `heartbeat.enabled` and `heartbeat.interval` (logging alerts only). If the loop encounters a fatal startup/configuration error (such as an unresolvable route model), all active owners stop and return that error.
+- **Disabling jobs:** No loop or trigger starts—and `RunJobs` returns `nil` immediately—when `tools.job_manage.enabled` is `false`, `BuiltinToolNames` omits `job_manage`, or `cron.enabled` is `false`.
+- **Cross-process lock:** Multiple processes sharing the same state folder (e.g. a `morph` CLI daemon and an embedded runtime) coordinate through the job scheduler lock in `agent.db` so each scheduled run fires only once.
 
 ## Tool search and codemode for embedder tools
 
-`RunTask`, `RunTaskWithOptions`, `NewRunEngine` and the bots honor `tools.tool_search` and `tools.codemode` like the CLI does; both are on by default. `BuiltinToolNames` does not select them: turn them off with `cfg.Set("tools.tool_search.enabled", false)` or `cfg.Set("tools.codemode.enabled", false)`.
-
-Tools in the registry you pass can opt in to two optional interfaces from the `tools` package. A tool that wraps another must forward them.
+`RunTask`, `RunTaskWithOptions`, `NewRunEngine`, and channel bots enable `tools.tool_search` and `tools.codemode` by default, independent of `BuiltinToolNames`. Disable either explicitly via:
 
 ```go
-// Deferred: tool_search keeps the tool out of requests until the model finds it, like MCP tools.
-// Use it when you bring many tools, for example from an MCP client you run yourself.
+cfg.Set("tools.tool_search.enabled", false)
+cfg.Set("tools.codemode.enabled", false)
+```
+
+Custom `tools.Tool` implementations registered in your `tools.Registry` can implement two optional interfaces (wrapper tools must forward both):
+
+```go
+// Deferred hides the tool from model requests until discovered via tool_search (like MCP tools).
+// Useful when registering large tool catalogs (e.g. from a self-managed MCP client).
 func (t *myTool) Deferred() bool { return true }
 
-// CodeModeExcluded: codemode scripts cannot call the tool, so the model calls it directly.
-// Use it for a tool that asks the user before it acts.
+// CodeModeExcluded blocks codemode scripts from invoking the tool, forcing direct model tool calls.
+// Recommended for tools that prompt the user for confirmation before acting.
 func (t *myTool) CodeModeExcluded() bool { return true }
 ```
 
-With a `TopicID`, `RunTaskWithOptions` treats the topic as one conversation: the tools a turn finds through `tool_search` are saved under the context checkpoint root and stay visible on the topic's later turns. Other topics start from the default tool list.
+When `TopicID` is set on `RunTaskWithOptions`, tools discovered through `tool_search` persist under that topic's context checkpoint root across subsequent turns, while other topics start from the default visible tool set.
 
 ## Elevated commands
 
-The `bash` tool (Linux, macOS) and the `powershell` tool (Windows) can run a command as root or
-administrator after the user approves it in a system dialog that shows the command. The model asks
-for it with `elevated: true`; it never writes `sudo` itself. How it works and why it is safe:
-[Elevated commands](tools.md#elevated-commands) and
-`docs/feat/feat_20261024_elevated_commands.md`.
+`bash` (Linux, macOS) and `powershell` (Windows) can run commands as root/administrator after per-command user approval in a local OS dialog showing the command (`elevated: true`; the model never invokes `sudo` directly). See [Elevated commands](tools.md#elevated-commands) for the security model.
 
-Embedded programs have it off by default. To turn it on:
+Elevation is **off by default** in embedded programs. Enable it as follows:
 
 ```go
 func main() {
-	// First thing in main: before flags, logging, or anything that writes to stdout.
+	// Must run first in main: before flag parsing, logging, or any stdout writes.
 	integration.RunAskpassIfRequested()
 
 	cfg := integration.DefaultConfig()
 	cfg.Set("tools.bash.elevation.enabled", true)       // Linux, macOS
 	cfg.Set("tools.powershell.elevation.enabled", true) // Windows
-	rt := integration.New(cfg)
+	rt, err := integration.NewChecked(cfg)
+	if err != nil { /* ... */ }
+	defer rt.Close()
 	// ...
 }
 ```
 
-### Why the call in `main`
+### Why `RunAskpassIfRequested` must run first in `main`
 
-On Linux and macOS an elevated command runs under `sudo -k -A`. sudo reads the password from an
-askpass program, and the program it starts is the running executable: yours. When your program is
-started that way (`MISTERMORPH_ASKPASS=1`), `RunAskpassIfRequested` gets the password from the
-agent that started the command (which asked the user in a dialog), writes it to stdout for sudo,
-and exits with `os.Exit`. In any other start it returns at
-once. So:
+On Linux and macOS, elevated commands run via `sudo -k -A`, which re-executes the **current binary** with `MISTERMORPH_ASKPASS=1` as its askpass helper. When `MISTERMORPH_ASKPASS=1` is present, `integration.RunAskpassIfRequested()` retrieves the user-approved password from the parent agent socket, writes it to `stdout` for `sudo`, and terminates immediately via `os.Exit` (otherwise it is an instant no-op):
 
-- Call it before anything writes to stdout: in askpass mode stdout carries the password to sudo.
-- Call it before setting anything up: in askpass mode it exits without running deferred functions.
-- Until it has run, elevated commands are unavailable on Linux and macOS, even with
-  `tools.bash.elevation.enabled` set: `bash` does not offer `elevated`, and a call that uses it gets
-  "this program does not show the approval dialog". Without the check, sudo would start a second
-  copy of your program instead of a dialog.
+- Call it **before writing anything to `stdout`**, because `stdout` feeds the password directly to `sudo`.
+- Call it **before initializing resources**, because `os.Exit` skips `defer` cleanup.
+- Until `RunAskpassIfRequested()` has been called, `bash` withholds `elevated` on Linux/macOS even when `tools.bash.elevation.enabled` is `true` (returning `"this program does not show the approval dialog"` rather than accidentally spawning a second full instance of your application under `sudo`).
 
-Windows elevates through UAC, which does not use an askpass program, so it needs only the setting.
-A program that brings its own askpass program does not need the call either (next section).
+Windows elevates via UAC (no askpass helper), and Linux/macOS apps supplying a custom askpass binary (below) also do not need `RunAskpassIfRequested()`.
 
 ### Your own askpass program
 
-If your program already has a password dialog of its own, for example one ssh and git use too, set
-`tools.bash.elevation.askpass` to an askpass program that shows it. sudo then runs that program
-instead of yours, and mistermorph's helper and dialogs are not used: `RunAskpassIfRequested`, a
-desktop session and `tools.bash.elevation.dialog` are not needed. Only `sudo` and the program have to
-exist. A bare name is looked up on `PATH`.
+If your application already ships a graphical password helper (for example, shared with `ssh` or `git`), point `tools.bash.elevation.askpass` to its path or `PATH` binary name. `sudo` then invokes your helper directly instead of MisterMorph's built-in dialog—eliminating the need for `RunAskpassIfRequested()`, a desktop session check, or `tools.bash.elevation.dialog`:
 
 ```go
 cfg.Set("tools.bash.elevation.enabled", true)
 cfg.Set("tools.bash.elevation.askpass", "/usr/lib/inua/inua-askpass")
 ```
 
-The program is a standard askpass program, plus two variables and two lines for mistermorph. These
-are stable, and exported as constants so your code need not copy them:
+Your helper follows the standard `sudo` askpass contract plus two environment variables and two `stderr` status markers (exported as stable Go constants in `integration`):
 
-| | What it is |
+| Interface | Contract |
 | --- | --- |
-| argument 1 | sudo's prompt (mistermorph passes an empty one: `-p ""`) |
-| stdout, exit 0 | the password, when the user approves |
-| exit non-zero | the user did not approve; sudo does not run the command |
-| `MISTERMORPH_ELEVATE_COMMAND` (`integration.ElevateCommandEnv`) | the command to show the user |
-| `MISTERMORPH_ELEVATE_DEADLINE` (`integration.ElevateDeadlineEnv`) | when to give up, in Unix seconds |
-| `mistermorph: administrator approval was declined` (`integration.ElevateDeclinedMarker`) | the line to write to stderr when the user cancels |
-| `mistermorph: administrator approval timed out` (`integration.ElevateTimedOutMarker`) | the line to write to stderr when nobody answered by the deadline |
+| `argv[1]` | `sudo` prompt string (MisterMorph passes `-p ""`). |
+| `stdout` + exit `0` | Approved password written to `stdout`. |
+| Non-zero exit | Approval denied or timed out; `sudo` aborts execution. |
+| `MISTERMORPH_ELEVATE_COMMAND` (`integration.ElevateCommandEnv`) | Exact shell command to display to the user. |
+| `MISTERMORPH_ELEVATE_DEADLINE` (`integration.ElevateDeadlineEnv`) | Approval deadline as Unix epoch seconds. |
+| `mistermorph: administrator approval was declined` (`integration.ElevateDeclinedMarker`) | Write to `stderr` on user cancel so the model knows not to retry unprompted. |
+| `mistermorph: administrator approval timed out` (`integration.ElevateTimedOutMarker`) | Write to `stderr` on deadline expiry so the model distinguishes timeout from command failure. |
 
-The program also gets the desktop session's variables (`DISPLAY`, `WAYLAND_DISPLAY`,
-`DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR` and others), through sudo.
+Desktop session variables (`DISPLAY`, `WAYLAND_DISPLAY`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`, etc.) are forwarded through `sudo`. Without either `stderr` marker, a non-zero exit is reported as a generic `sudo` failure.
 
-The two lines tell the model that the user declined, or did not answer, rather than that the command
-failed: told it was declined, the model does not try again unless the user asks. Without either
-line, a non-zero exit reads as the command failing with sudo's own error.
+### Host requirements and configuration keys
 
-### What the machine needs
+Because system approval dialogs render on the host running your Go process, an interactive user must be present (keep elevation disabled on headless servers; note that Telegram/Slack bots display the dialog on the bot's host machine unless chat-based approval is configured):
 
-The dialog appears on the machine your program runs on, so someone has to be at it.
-
-| OS | Needs |
+| OS | Requirements |
 | --- | --- |
-| Linux | `sudo`, a desktop session (`DISPLAY` or `WAYLAND_DISPLAY` in your program's environment), and a graphical pinentry, `zenity` or `kdialog`; or `sudo` and your own askpass program |
-| macOS | `sudo` and `osascript` (both standard), or `sudo` and your own askpass program |
-| Windows | an interactive session (not a service) |
+| Linux | `sudo` + desktop session (`DISPLAY` or `WAYLAND_DISPLAY`) + graphical `pinentry`, `zenity`, or `kdialog` — **or** `sudo` + custom `askpass` binary |
+| macOS | `sudo` + `osascript` (built in) — **or** `sudo` + custom `askpass` binary |
+| Windows | Interactive user session (not a Windows service) |
 
-Where these are missing, `elevated` is not offered and the tool says why. A Telegram or Slack bot can
-use elevated commands too, but the dialog shows on the bot's machine, not in the chat; nobody
-answering means it times out. Keep it off for headless services.
-
-### Settings
-
-| Key | Default | |
+| Config key | Default (Embedded) | Notes |
 | --- | --- | --- |
-| `tools.bash.elevation.enabled` | `false` (`true` in the CLI) | Linux, macOS |
-| `tools.bash.elevation.approval_timeout` | `2m` | how long the dialog waits, on top of the command's timeout |
-| `tools.bash.elevation.dialog` | automatic | a pinentry, `zenity` or `kdialog` binary; automatic is the system's pinentry, then pinentry-gnome3/qt/gtk, `zenity`, `kdialog` |
-| `tools.bash.elevation.askpass` | none | your own askpass program, used instead of mistermorph's helper and `dialog` (see [Your own askpass program](#your-own-askpass-program)) |
-| `tools.powershell.elevation.enabled` | `false` (`true` in the CLI) | Windows |
-| `tools.powershell.elevation.approval_timeout` | `2m` | |
+| `tools.bash.elevation.enabled` | `false` (`true` in CLI) | Enables elevation on Linux and macOS. |
+| `tools.bash.elevation.approval_timeout` | `2m` | Dialog wait budget added on top of command execution timeout. |
+| `tools.bash.elevation.dialog` | automatic | Binary override; auto-detects system `pinentry`, `pinentry-gnome3`/`qt`/`gtk`, `zenity`, then `kdialog`. |
+| `tools.bash.elevation.askpass` | none | Custom askpass executable (see [Your own askpass program](#your-own-askpass-program)). |
+| `tools.powershell.elevation.enabled` | `false` (`true` in CLI) | Enables UAC elevation on Windows. |
+| `tools.powershell.elevation.approval_timeout` | `2m` | UAC wait budget on Windows. |
 
-When the user declines, or nobody answers in time, the command does not run and the tool returns an
-error saying so; the model is told not to retry unless the user asks. Each elevated command is
-logged as `elevated_command_started` and `elevated_command_finished`, with the command and the
-outcome, through the process's default `slog` logger (`slog.Default()`), as other built-in tools
-log; set it in your program to collect them. The password never passes through your program's agent process, the model
-or the logs: it goes from the dialog (or your askpass program) to sudo.
+Declined or timed-out prompts prevent command execution and instruct the model not to retry unless asked. Built-in shell tools emit `elevated_command_started` and `elevated_command_finished` events (command and outcome) to `slog.Default()`; passwords never pass through the agent process, LLM context, or logs.
 
 ## Prompt blocks
 
-`integration.Config.AddPromptBlock(...)` appends static prompt content into the system prompt's `Additional Policies` section.
-
-Use it when you want integration-level customization without dropping down to `agent.New(...)`:
-
-- project-wide safety or style rules
-- tenant- or deployment-specific policies
-- static instructions that should apply to one-shot runs and channel runtimes
-
-The same configured blocks are applied to:
-
-- `rt.NewRunEngine(...)`
-- `rt.NewRunEngineWithRegistry(...)`
-- `rt.RunTask(...)`
-- `rt.NewTelegramBot(...)`
-- `rt.NewSlackBot(...)`
-
-If you need per-task dynamic prompt shaping or full prompt replacement, use the lower-level `agent` APIs instead.
+`integration.Config.AddPromptBlock(...)` appends static policy text under the system prompt's `Additional Policies` heading across `NewRunEngine`, `NewRunEngineWithRegistry`, `RunTask`, `NewTelegramBot`, and `NewSlackBot`. Use it for project-wide style rules, safety guardrails, or tenant policies without dropping down to `agent.New(...)` (which remains available when you need per-task dynamic prompt construction or full prompt replacement).
 
 ## Route Policies
 
-`integration.Config.Set(...)` can also configure the same route policies used by first-party runtimes.
-
-Use `llm.routes.<purpose>` to choose one of:
-
-- a fixed profile, for example `plan_create: reasoning`
-- a weighted candidate list for per-run traffic split
-- a route-local `fallback_profiles` chain
-
-Example:
+`integration.Config.Set(...)` accepts the same `llm.profiles` and `llm.routes.<purpose>` policies as first-party CLI runtimes (fixed profile name, weighted per-run `candidates`, and route-local `fallback_profiles`):
 
 ```go
 cfg := integration.DefaultConfig()
 cfg.Set("llm.profiles", map[string]any{
-	"cheap": map[string]any{"model": "gpt-4.1-mini"},
+	"cheap": map[string]any{
+		"provider": "openai",
+		"model":    "gpt-5-mini",
+		"api_key":  os.Getenv("OPENAI_API_KEY"),
+	},
 	"reasoning": map[string]any{
 		"provider": "xai",
 		"model":    "grok-4.1-fast-reasoning",
@@ -278,13 +229,12 @@ cfg.Set("llm.routes", map[string]any{
 })
 ```
 
-When a route uses `candidates`, one primary profile is selected once for the current run and reused for that run's LLM calls. If the selected primary fails with a fallback-eligible error, the route's `fallback_profiles` are tried in order.
+- **Weighted `candidates`:** Picks one primary profile once per run and reuses it across all LLM calls in that run; on fallback-eligible errors, `fallback_profiles` are tried in order.
+- **`/think <task>`:** Uses `llm.routes.think` (or the default profile when unset) and temporarily sets `reasoning_effort: "xhigh"` for that run.
 
-`/think <task>` resolves `llm.routes.think` when present, otherwise it uses the default profile. The run then temporarily sets `reasoning_effort` to `xhigh`.
+## Closed questions on the decision route (`rt.Evaluate`)
 
-## Closed questions on the decision route
-
-`rt.Evaluate` asks the model to choose rather than write: a yes/no answer, one of a fixed set of options, or a score. It uses `llm.routes.decision` (the route Mister Morph uses for its group reply check, so the `typesafe` provider and decision-only profiles (`abilities: [decision]`, which call OpenAI Decisions on OpenAI) work there), with the route's `candidates` and `fallback_profiles`. Without that route it uses the default profile. It does not build a system prompt or run the agent loop, so it is much faster than `RunTaskWithOptions` for a choice from a known list.
+`rt.Evaluate` answers structured closed questions (yes/no, fixed option choice, or numeric score) without building a system prompt or spinning up the agent loop—making it significantly faster than `RunTaskWithOptions` for classification or routing:
 
 ```go
 res, err := rt.Evaluate(ctx, llm.EvaluateRequest{
@@ -299,29 +249,22 @@ res, err := rt.Evaluate(ctx, llm.EvaluateRequest{
 	},
 }, integration.EvaluateOptions{})
 if errors.Is(err, llm.ErrEvaluateUnsupported) {
-	// This profile can't evaluate; ask with RunTaskWithOptions instead.
+	// Profile does not support Evaluate; fall back to RunTaskWithOptions.
 }
-move := res.Answers["move"].Selected // "a", "b" or "c"
+move := res.Answers["move"].Selected // "a", "b", or "c"
 ```
 
-`EvaluateOptions.Profile` asks a named profile instead of the route. An empty `Model` in the request uses the route's model. Usage is recorded in the LLM usage journal like other calls.
+- Resolves `llm.routes.decision` (honoring `candidates`, `fallback_profiles`, `typesafe` profiles, and decision-only `abilities: [decision]` profiles that use native OpenAI Decisions on OpenAI), or falls back to the default profile.
+- Set `EvaluateOptions.Profile` to target a specific named profile directly; leave `Request.Model` empty to use the selected profile's model. Token usage is recorded in `usage.db` like standard calls.
 
 ## Runtime LLM Profile Selection
 
-`integration.Runtime` also exposes runtime-level helpers for reading and overriding the current `main_loop` LLM profile selection:
+Each `integration.Runtime` maintains an instance-scoped `main_loop` profile selector (isolated per `Runtime` when a host creates multiple instances):
 
-- `rt.GetLLMProfileSelection()`
-- `rt.ListLLMProfiles()`
-- `rt.SetLLMProfile(profileName)`
-- `rt.ResetLLMProfile()`
-
-These methods are scoped to one `integration.Runtime` instance, not process-global state.
-
-- If your host creates one runtime, the behavior feels global inside that host.
-- If your host creates multiple runtimes, each runtime keeps its own selection state.
-- `ResetLLMProfile()` clears the manual override and returns to the configured `llm.routes.main_loop` policy.
-
-Example:
+- `rt.GetLLMProfileSelection()` — returns the active selection strategy (`manual` override, fixed `auto` profile with `Current` populated, or weighted `auto` where `RouteType` is `"candidates"`, `Candidates` lists weights, and `Current` may be empty).
+- `rt.ListLLMProfiles()` — lists available profiles.
+- `rt.SetLLMProfile(profileName)` — forces `main_loop` to a specific profile (`manual` mode); other semantic routes (`plan_create`, `decision`, etc.) keep using their configured policies.
+- `rt.ResetLLMProfile()` — clears the manual override and restores `llm.routes.main_loop`.
 
 ```go
 selection, err := rt.GetLLMProfileSelection()
@@ -336,11 +279,3 @@ if len(profiles) > 0 {
 
 rt.ResetLLMProfile()
 ```
-
-`GetLLMProfileSelection()` returns a structured view of the current strategy, not always a single active profile.
-
-- In `manual` mode, `Current` describes the forced main profile.
-- In `auto` mode with `llm.routes.main_loop: some_profile`, `Current` describes that resolved profile.
-- In `auto` mode with `llm.routes.main_loop.candidates`, `RouteType` is `candidates`, `Candidates` lists the weighted profiles, and `Current` may be empty because the configured strategy is not a single fixed profile.
-
-This override only changes `main_loop`. Other purposes such as `plan_create` still follow config unless you explicitly change their routes.

@@ -9,7 +9,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/namesets"
 )
 
-// TopicAvatar is who works in a topic: the avatar of the agent there (docs/agents.md). Its name
+// TopicAvatar is who works in a topic: the avatar of the agent there (docs/arch/agents.md). Its name
 // comes from a name set (internal/namesets), the one the avatars take (avatars.name_set), and is
 // recorded as the set and the name's index in it: the Console puts it into words in its own language.
 // A rare name ("Frost Fox", built from two parts as a rare item's in Diablo II is) records its two

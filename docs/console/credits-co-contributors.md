@@ -1,6 +1,6 @@
 # Credits: co-contributors
 
-Credits (Settings › Credits, and `mistermorph credits`) names three groups: the code's
+Credits (Settings › Credits, and `morph credits`) names three groups: the code's
 contributors, the open source projects the product ships with, and **co-contributors**: people
 whose requests were accepted and built. A co-contributor did not necessarily write any code: the
 group's name and its place apart from Contributors say so in the Console, and the CLI adds a line.
@@ -13,10 +13,10 @@ group's name and its place apart from Contributors say so in the Console, and th
   with the number of their accepted requests. Its order is the reader's choice, kept on the device:
   most requests (the default), name, or when a person's first request was accepted, oldest or
   newest first. People who tie are in name order.
-- **A person** (`/settings/credits/co-contributors/<id>`): on wide windows a panel at the right of
-  the wall, as Contacts' panel; on phones a level of the page with Back to the wall. It lists the
-  person's requests, newest first: each is its sentence and a link to the commit that first built
-  it. A request whose first commit is not verified yet has no link.
+- **A person** (`/settings/credits/co-contributors/<id>`): on wide windows, a detail panel to the
+  right of the wall (like the Contacts panel); on phones, a sub-page with Back to the wall. It lists
+  the person's requests, newest first: each shows its summary sentence and a link to the commit that
+  first built it. A request whose first commit is not verified yet has no link.
 
 An address that names no one opens the wall; another page name under Credits opens Credits.
 

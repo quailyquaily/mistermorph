@@ -1,6 +1,6 @@
 // Package whatsapp runs Morph as a WhatsApp agent over the WhatsApp Agent Platform v1: a private
 // chat with the agent's creator, polled over HTTP. See
-// docs/feat/feat_20261001_wechat_whatsapp_channels_research.md.
+// docs/channels/whatsapp.md.
 package whatsapp
 
 import (

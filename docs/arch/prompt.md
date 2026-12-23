@@ -1,0 +1,151 @@
+# Prompt Inventory
+
+This document tracks where prompts are defined, how they are composed at runtime, how requests are laid out for prompt caching, and how `mister_morph_meta` is injected.
+
+## Main System Prompt Composition
+
+### 1. Base spec and rendering
+
+- `DefaultPromptSpec()` constructs the base `PromptSpec`.
+- `BuildSystemPrompt(...)` renders the final system prompt string.
+- `PromptBlock` contains only `Content` (there is no `Title` field); write section headers directly inside block templates (for example, `[[ Telegram Policies ]]`).
+
+### 2. Skill metadata
+
+- `PromptSpecWithSkills(...)` discovers and loads skill frontmatter and populates `spec.Skills`.
+- Skills render into the system prompt under `## Available Skills`.
+
+### 3. Persona identity
+
+- `ApplyPersonaIdentity(...)` reads the identity row from `<file_state_dir>/agent.db` on each run and populates `spec.Identity`:
+  - Identity fields (`name`, `name_alts`, `creature`, `vibe`, `emoji`, and extra keys) render as the `[identity.yaml]` block.
+  - The Markdown `soul` column of the same row renders as `[soul.md]` (omitted when empty).
+  - Legacy `persona/identity.yaml` and `persona/soul.md` files are imported once (a soul with frontmatter `status: draft` imports as empty) and renamed to `*.imported`.
+- The system prompt instructs the model to look up contacts via `contacts_list`.
+- Heartbeat tasks are assembled from enabled `heartbeat_workflows` rows, rendered in order as `## <title>` followed by each workflow's instructions (when none are enabled, no heartbeat task runs).
+- `persona/profile_image.webp` is a UI-only asset and is never injected into prompts.
+
+### 4. Runtime prompt blocks
+
+Runtime block appenders in `internal/promptprofile/`:
+
+- `AppendPlanCreateGuidanceBlock(...)`
+- `AppendTodoWorkflowBlock(...)`
+- `AppendTelegramRuntimeBlocks(...)`
+- `AppendSlackRuntimeBlocks(...)`
+- `AppendLineRuntimeBlocks(...)`
+- `AppendLarkRuntimeBlocks(...)`
+- `AppendDiscordRuntimeBlocks(...)`
+- `AppendMixinRuntimeBlocks(...)`
+- `AppendConsoleRuntimeBlocks(...)`
+- Account and social channel blocks (`block_wechat.md`, `block_whatsapp.md`, `block_bluesky.md`, `block_x.md`, `block_social_post.md`)
+
+These appenders run across the main task execution flows: awareness tasks (`internal/channelruntime/awareness`), `runTelegramTask(...)`, `runSlackTask(...)`, `taskruntime` (`runOneTask(...)`), and CLI `morph run` (`runcmd.New(...)`).
+
+### 5. Tool search and Code Mode
+
+- With `tools.tool_search.enabled`, the system prompt lists only visible tools and appends a `[[ Tool Search ]]` block; hidden MCP tools do not appear in prompt text. Each LLM request's `Tools` slice carries the active visible set, expanding as `tool_search` discovers deferred tools.
+- With `tools.codemode.enabled` (default `true`), the system prompt appends a `[[ Code Mode ]]` block describing the script API without repeating tool schemas. See [`codemode`](../tools.md#codemode).
+
+## Group Trigger and Addressing
+
+### Decision behavior
+
+- `Decide(...)` (`internal/grouptrigger/`) is the shared group-trigger entry point.
+- When `ExplicitMatched=true`, the message is accepted immediately without calling the addressing LLM.
+- Otherwise, in `smart` and `talkative` modes, it evaluates the message via an addressing LLM call.
+
+### Channel addressing hooks
+
+- **Telegram**: `groupTriggerDecision(...)` -> `addressingDecisionViaLLM(...)` using templates rendered by `renderTelegramAddressingPrompts(...)`; lightweight reactions can call `message_react`.
+- **Slack**: `decideSlackGroupTrigger(...)` -> `slackAddressingDecisionViaLLM(...)` (prompt assembled inline); lightweight reactions can call `message_react`.
+
+### Lightweight rules in the main loop
+
+When a `decision`-route pre-check has already chosen a text reply (`RunRequest.LightweightDecided`), `PromptSpec.LightweightDecided` is set on the run:
+
+- The base system prompt omits the `reaction` / `is_lightweight` final fields and lightweight-acknowledgment rules.
+- Channel blocks (`block_telegram.md`, `block_slack.md`, `block_discord.md`, `block_lark.md`, `block_console.md`) omit their reaction-only rules.
+- The output parser ignores any `is_lightweight` claim unless the run has already executed a reaction.
+
+## Template Index
+
+- Main system prompt templates: `agent/prompts/`
+- Runtime block templates: `internal/promptprofile/prompts/`
+- Telegram addressing templates: `internal/channelruntime/telegram/prompts/` (legacy `cmd/mistermorph/telegramcmd/prompts/*` paths are obsolete)
+
+## Sub-Prompts (Independent `llm.Request` Calls)
+
+LLM calls executed outside the main tool-using step loop:
+
+- Plan generation: `Execute(...)` (`tools/builtin/plan_create.go`)
+- Telegram addressing classification: `addressingDecisionViaLLM(...)`
+- Slack addressing classification: `slackAddressingDecisionViaLLM(...)`
+- Lightweight reply pre-check: `grouptrigger.DecideLightweight(...)` on the `decision` route, asking only "text or which emoji" for messages addressed to the agent (runs only when the `decision` route uses a separate profile from the main loop)
+- TODO reference resolution and semantic deletion matching: `ResolveAddContent(...)` / `job_manage`
+
+## Request Layout and Prompt Caching
+
+Below is a main-loop request in the order providers assemble the prompt. `tools` is a separate request field, placed ahead of the system prompt by providers so it sits at the start of the cached prefix. `[*]` marks explicit cache breakpoints added on a request copy (never mutated back into stored history) when `llm.cache_ttl` is enabled.
+
+```text
+   message, in prompt order                         role       changes when             cache scope
+ +------------------------------------------------+
+ | tools     tool definitions, by name            | (tools)    tool set changes         shared prefix:
+ | system    final system prompt              [*] | system     persona, skills, blocks  reused across
+ | - - - - - - - - - - - - - - - - - - - - - - -  |
+ | checkpoint (if any)                            | user       a compaction             runs of one
+ | (earlier conversation)  see note               | user       anthropic/bedrock only   conversation
+ | history 1  {sent_at, sender, text}             | user       window slides
+ | history 2  {type: final, output}               | assistant
+ | ...                                            |
+ | history N  (last message before meta)      [*] | user|asst  a message arrives
+ +------------------------------------------------+
+ | {mister_morph_meta: {run_id, now_utc, ..}}     | user       every run                new every run
+ | current_message, or the raw task               | user       every run
+ +------------------------------------------------+
+ | assistant tool call(s)                         | assistant  each step                appended during
+ | tool result(s)                                 | tool       each step                the run
+ | steer / format-retry messages                  | user       as needed
+ +------------------------------------------------+
+   -> the model produces the next assistant turn
+```
+
+- **At most two explicit markers**: one at the end of the system prompt, and one on the last text part before `mister_morph_meta` (the last history message, or the checkpoint if history is empty). Nothing from `mister_morph_meta` onward is marked because `run_id` and clock fields change on every run. Tool definitions need no marker of their own because the system marker covers everything ahead of it.
+- **History roles and shapes**: each history record is rendered independently with its own compaction boundary and is never rewritten, so arriving messages only append. Inbound records use `user` in `PromptMessageItem` JSON shape (`sent_at`, `sender`, `text`, ...); the agent's own outbound replies use `assistant` in response shape (`{"type": "final", "output": ...}`) so models do not mimic the inbound envelope on their next turn.
+- **Leading assistant turn**: without a checkpoint, a sliding channel history window can begin with an `assistant` reply. For `anthropic` and `bedrock` (which require a leading `user` turn), `providers/uniai` inserts a fixed `(earlier conversation)` user message ahead of it; other providers receive history unchanged.
+- **Provider marker adaptation** (`providers/uniai`):
+  - `anthropic`: preserves both markers.
+  - `bedrock`: strips the system marker; keeps the history marker only for Claude model ARNs (other ARNs reject cache markers).
+  - `openai` / `openai_resp`: preserves both markers on GPT-5.6 variants, GPT-6 Astra/Sol/Luna, and GPT-6.1 Sol (Chat Completions and Responses; relies on uniai v0.1.63 for [uniai #19](https://github.com/quailyquaily/uniai/issues/19) and v0.1.69 for GPT-6.1 Sol in [uniai #20](https://github.com/quailyquaily/uniai/issues/20)). Strips markers on other OpenAI models, where automatic prefix caching still applies—including across tool exchanges within a run.
+  - Other providers: strips unsupported markers so requests remain valid.
+- **Prefix invalidation**: sliding the history window, replacing a checkpoint, changing dynamic system blocks, or discovering tools shortens the shared prefix. Local HTTP serialization tests verify marker placement, not live provider cache hits.
+
+### Compaction across `mister_morph_meta`
+
+During compaction, the selected history and tool-exchange span collapses into a `checkpoint` while `mister_morph_meta` is excluded from the summary and kept in place for future compactions:
+
+```text
+ before:  system | history ... | meta | current | tool exchanges ... | recent tail
+                 '---------------------- selected span -----------'
+                                  meta is kept out of the summary
+
+ after:   system | checkpoint [*] | meta | recent tail
+```
+
+## `mister_morph_meta`
+
+### Purpose and injection
+
+`mister_morph_meta` carries per-run runtime metadata rather than user instructions:
+
+- Generated once per run in `Run(...)`, enriched with runtime clock fields via `WithRuntimeClockMeta(...)`, and placed immediately after history (before the current message or raw task).
+- Wrapped by `buildInjectedMetaMessage(...)` as `{"mister_morph_meta": <Meta>}`, with oversized payloads truncated to a fallback envelope.
+- Preserved in place across context compactions and tool-approval snapshots (older snapshots retain their original layout).
+
+### Common meta producers
+
+- CLI and channel awareness tasks: `BuildAwarenessMeta(...)`
+- Scheduled cron jobs: `BuildCronMeta(...)`
+- Heartbeat (`__heartbeat__` in the cron loop): heartbeat awareness meta via `BuildAwarenessMeta(...)`
+- Channel task runtimes: `runTelegramTask(...)`, `runSlackTask(...)`, and channel `run*Task` wrappers

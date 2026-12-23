@@ -12,7 +12,7 @@ the task finished.
 
 ## Reproduction
 
-- **Real Console in Chrome.** `mistermorph console serve` with the built web Console and a mock
+- **Real Console in Chrome.** `morph console` with the built web Console and a mock
   OpenAI-compatible endpoint that streams a long final reply in 60-byte chunks (one every 0.4 s),
   driven by Playwright (headless Chrome, 1280×800 with a mouse, and 390×844 with touch): open a
   topic with finished turns, send a message, scroll up (wheel, or a touch drag), then sample the

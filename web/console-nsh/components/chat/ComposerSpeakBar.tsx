@@ -1,5 +1,5 @@
 // The speak bar: what an empty composer shows in the field's place in Voice mode (Settings ›
-// General's Composer mode; docs/feat/feat_20261218_console_composer_voice_mode.md). A tap records, a
+// General's Composer mode; docs/console/voice-conversation.md). A tap records, a
 // second tap transcribes, and the words land in the draft, where the field takes the bar's place:
 // nothing is sent from here. Presentation only: ChatComposer decides when it shows, which presses
 // count (none for half a second after it came or was focused by itself) and what they do (the

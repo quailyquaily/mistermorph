@@ -26,19 +26,19 @@ in each language and in each theme, on a desktop window and on a phone.
   language) and a filter (by component name or file path, and by a colour token's name or value).
   No description, no labels, no count and no note of the last action: those two are in the head's
   test ids alone (`uig-head.<shown>-of-<all>`, `uig-action.<count>.<action>`), for the tests.
-- The colour scheme, a section of its own (`Colors` in the index, `?group=colors`; `All` shows
-  the components): every token of `theme.json`
-  that both palettes have, in sections by what it is for (surfaces, text, primary and accent,
-  status, lines and states, charts; `pages/ui-components/colors.ts`). Each is a swatch drawn in the
-  token as the app draws it now, with its name and its value in the theme shown. A key that
-  only nsh's own components read (shadcn's names: `background`, `border`, `destructive`, the
-  `*-foreground` that equal `foreground`) also names the Console's token of the same colour, which
-  the Console's code uses instead. Then the tints: a row per colour (blue, primary, info, ok, warn,
-  danger) with its fills and borders at each step a share may take, each step with what it is for
-  (`pages/ui-components/colorRules.js`; `scripts/color-steps.test.mjs` holds the sources to both
-  rules). The filter shows a colour's row by its name. The
-  theme control is the Console's own setting (`themeState.setTheme`), as the language control
-  is: the choice is kept on the device.
+- The colour scheme, in its own section (`Colors` in the index, `?group=colors`; `All` shows
+  components only):
+  - **Theme tokens**: every token in `theme.json` shared by both palettes, grouped by role (surfaces,
+    text, primary and accent, status, lines and states, charts; `pages/ui-components/colors.ts`).
+    Each swatch renders with the live token, its name, and its current theme value. Keys read only by
+    nsh's built-in components (shadcn names: `background`, `border`, `destructive`, and the
+    `*-foreground` aliases equal to `foreground`) also note the equivalent Console token used in app
+    code.
+  - **Tint steps**: one row per semantic hue (`blue`, `primary`, `info`, `ok`, `warn`, `danger`)
+    showing allowed fill and border opacities and each step's intended use
+    (`pages/ui-components/colorRules.js`; enforced across sources by `scripts/color-steps.test.mjs`).
+  - Filtering matches colour rows by name, and the theme dropdown calls `themeState.setTheme` (just
+    like the language dropdown), persisting the choice on the device.
 - A section index: a sidebar beside the page on a window wider than 900pt (a row per section with
   its count, drawn as the Settings page's index is), and a row of chips in the head that scrolls
   sideways on narrower ones. `All` shows every section; a row or a chip shows one. When nothing matches, the page says so and offers one button that

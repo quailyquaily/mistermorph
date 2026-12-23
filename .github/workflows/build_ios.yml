@@ -13,7 +13,7 @@ name: Build iOS App
 #
 # The key has the App Manager role, which TestFlight groups and Beta App Review need; it can also
 # change the App Store listing, so it is not the release's Developer key (APPLE_API_KEY_*, for
-# notarization) but a second one that only this workflow reads (docs/ios_release.md, Part 5).
+# notarization) but a second one that only this workflow reads (docs/release/ios_release.md, Part 5).
 
 on:
   workflow_dispatch:

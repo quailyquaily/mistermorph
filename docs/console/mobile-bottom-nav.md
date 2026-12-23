@@ -67,14 +67,16 @@ tests drive).
 
 ## Under Solo: one panel that sinks and grows (FT210)
 
-Solo's conversation keeps the navigation but wants its room. The navigation's **one panel** goes down
-until its slots are out of the window, and while it goes it grows upward from them: wider, with the
-sunk panel's corners, its new top staying at the foot of the window with a handle. That top is 24pt
-over the bottom inset (`MOBILE_NAV_PEEK_HEIGHT`), the same at every font size: the handle and the room
-a press on it needs. It had the composer's "can make mistakes" line too, and was 40pt; that line is
-gone, there and under every composer (FT293). There is no second surface and no crossfade: the
-outline, the fill, the hairline, the glass and the shadow are the same view's all the way
-(`GlassCapsule` in `MobileBottomNav.tsx`), the slots sit at its foot, the handle in what it grew.
+Solo's conversation keeps the navigation accessible while reclaiming vertical space. Instead of
+crossfading to a second surface, the navigation's **single panel** (`GlassCapsule` in
+`MobileBottomNav.tsx`) translates downward until its destination slots clear the bottom edge while
+growing upward into a wider handle strip—preserving one continuous outline, fill, hairline, glass
+backdrop, and shadow throughout:
+
+- The resting peek strip sits **24pt** above the bottom safe-area inset (`MOBILE_NAV_PEEK_HEIGHT`),
+  constant across font sizes, holding the drag/press handle. (Before FT293 removed the composer's
+  "can make mistakes" disclaimer across all composers, this peek strip was 40pt.)
+- Destination slots stay anchored at the panel's foot, and the handle fades into the grown top area.
 
 ### Order
 

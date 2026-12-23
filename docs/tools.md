@@ -1,35 +1,39 @@
 # Tools Reference
 
-This document describes the built-in and runtime-injected tool parameters currently implemented in the codebase (based on the current tool constructors/registrars and runtime wiring functions).
+This document specifies the built-in and runtime-injected tools implemented in MisterMorph, based on the tool constructors, registrars, and runtime wiring paths.
 
 ## Registration and Availability
 
-### 1) Tool classes in current code
+### Tool classes
 
-- `static` tools (fully constructable from config and Contacts state):
-  - `read_file`, `write_file`, `bash`, `powershell`, `url_fetch`, `web_search`, `contacts_send`, `agent_send`.
-  - `contacts_send` is static. Awareness runs (heartbeat, cron) see it when enabled; an explicit `$contacts_send` shows it for that task. Ordinary runs (Console, Telegram, Slack and the other channel runtimes) get it as a deferred tool when enabled and `tools.tool_search.enabled` is on: hidden until `tool_search` finds it. Group chats and Bluesky/X public threads still need `$contacts_send`. See [`contacts_send`](#contacts_send).
-  - `agent_send` is exposed only while at least one active Contact is `kind: agent`.
-  - `contacts_list` lists the contacts (in `agent.db`) whenever a contacts folder is configured.
-  - `todo_list` lists the TODO list (the jobs in `agent.db`) whenever the runtime has a state folder. It only reads, so it does not depend on `tools.job_manage.enabled`.
-  - `config_get`, `config_set`: the agent's own config, as deferred tools found with `tool_search` (registered only while `tools.tool_search.enabled` is on and the runtime knows its config). Awareness runs (heartbeat, cron) get `config_get` only. See [`config_get` and `config_set`](#config_get-and-config_set).
-- `engine-scoped` tools:
-  - `spawn`: registered when an agent engine is assembled for a run; depends on the current subtask runner and parent tool lookup. See [`spawn`](#spawn).
-  - `list_model_profiles`: registered next to `spawn` or `work_thread` when more than one model profile can run a subtask or work thread. See [`list_model_profiles`](#list_model_profiles).
-  - `coder`: registered when an agent engine is assembled for a run; depends on the current subtask runner and starts the local Codex, Claude Code, Antigravity (`agy`) or Grok Build (`grok`) CLI.
-  - `codemode`: registered by the engine when `tools.codemode.enabled` (default on); runs a JavaScript program that calls the run's tools. Never given to subtasks. See [`codemode`](#codemode).
-- `runtime-dependent` tools:
-  - `job_manage` (formerly `todo_update`): runtime-injected, depends on active LLM client/model plus the state folder and contacts paths from runtime config.
-  - `plan_create`: runtime-injected, depends on active LLM client/model.
-  - `image_generate`, `image_edit`: per-task runtime tools. They depend on usable image LLM config, `file_cache_dir`, and image intent/retention state.
-  - `send_voice`, `send_photo`, `send_file`: runtime-injected, depend on active Telegram API context/chat metadata.
-  - `message_react`: runtime-injected in Telegram and Slack runtimes; params/context differ by channel.
-  - `memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read`: registered for a top-level run that has an audience when `memories.enabled` (default on). `memory_save` is always visible; the others are deferred and found with `tool_search`. See [Memories](./memories.md#tools).
-  - `workspace_list`, `workspace_use`, `topic_search`, `topic_read`: the Console owner's own chat runs only (not TODO runs, Agent Link messages, channel runtimes or subtasks). Deferred, found with `tool_search` when it is on. See [Other topics and workspaces](#other-topics-and-workspaces-console).
-  - `work_thread`: the Console owner's runs in Solo (always listed, not deferred) and in ordinary topics that are not themselves work threads (deferred, found with `tool_search` when `tools.tool_search.enabled` is on). Refused in work threads, TODO, Awareness, Agent Link, channel runtimes, subtasks and codemode. See [`work_thread`](#work_thread-console).
-  - `skill_install_preview`, `skill_install`: Console only. A task that names one with `$` (Add skill in Settings › Skills does) gets it visible and runs with only the install tools. With `tools.tool_search.enabled` (default on), every other Console task gets both as deferred tools, found with `tool_search`. `skill_install` always asks for approval. See [Console skills page](./feat/feat_20260926_console_skills_page.md#41-installing-is-a-task).
+Tools are grouped into three registration lifetimes:
 
-### 2) ASCII architecture
+- **Static tools** (constructed directly from configuration and Contacts/state storage):
+  - `read_file`, `write_file`, `bash`, `powershell`, `url_fetch`, `web_search`, `contacts_send`, `agent_send`, `contacts_list`, `todo_list`, `config_get`, `config_set`.
+  - [`contacts_send`](#contacts_send): visible by default in awareness runs (heartbeat, cron) when enabled; an explicit `$contacts_send` token exposes it for a single task. Ordinary runs (Console, Telegram, Slack, and other channel runtimes) register it as a deferred tool when enabled and `tools.tool_search.enabled` is on (hidden until discovered via `tool_search`). Group chats and Bluesky/X public threads still require an explicit `$contacts_send`.
+  - [`agent_send`](#agent_send): exposed only while at least one active Contact has `kind: agent`.
+  - [`contacts_list`](#contacts_list): lists contacts stored in `agent.db` whenever a contacts folder is configured.
+  - [`todo_list`](#todo_list): lists scheduled jobs stored in `agent.db` whenever the runtime has a state folder. Read-only; independent of `tools.job_manage.enabled`.
+  - [`config_get` and `config_set`](#config_get-and-config_set): inspect and update the agent's configuration as deferred tools discovered via `tool_search` (registered only while `tools.tool_search.enabled` is on and the runtime knows its config location). Awareness runs (heartbeat, cron) receive `config_get` only.
+- **Engine-scoped tools** (registered when `agent.New(...)` assembles an engine for a run):
+  - [`spawn`](#spawn): delegates an isolated subtask; depends on the active subtask runner and parent tool lookup.
+  - [`list_model_profiles`](#list_model_profiles): registered alongside `spawn` or `work_thread` whenever more than one model profile can run a subtask or work thread.
+  - [`coder`](#coder): drives a persistent local session with Codex (`codex`), Claude Code (`claude`), Antigravity (`agy`), or Grok Build (`grok`); depends on the active subtask runner.
+  - [`codemode`](#codemode): registered when `tools.codemode.enabled` is on (default `true`); executes a sandboxed JavaScript program that calls the run's tools. Never exposed to subtasks.
+- **Runtime-dependent tools** (injected per run or per task once runtime services and audience context are bound):
+  - [`job_manage`](#job_manage) (formerly `todo_update`): depends on the active LLM client/model, state folder, and contacts paths from runtime config.
+  - [`plan_create`](#plan_create): depends on the active LLM client and model.
+  - [`image_generate`](#image_generate), [`image_edit`](#image_edit): evaluated per task; depend on usable image LLM configuration, `file_cache_dir`, and image intent or session retention state.
+  - [`send_file`](#send_file-channel-and-console), [`send_photo`](#send_photo-telegram-lark-mixin), [`send_voice`](#send_voice-telegram-lark-mixin): channel media delivery tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo` and `send_voice` in Telegram, Lark, and Mixin).
+  - [`message_react`](#message_react-console-telegram-slack-lark-discord): emoji reaction tool in Console, Telegram, Slack, Lark, and Discord; parameters and target context differ by channel.
+  - `ask_user`: structured question-card tool injected in Console and interactive chat runtimes (`internal/channelruntime/taskruntime`).
+  - `channel_post`: proactive public timeline/thread posting tool for owner or scheduled runs on channels that declare posting capability (such as the `x_js` channel plugin).
+  - [`memory_save`, `memory_search`, `memory_forget`, `journal_search`, `journal_read`](#memory-and-journal-tools): registered for top-level runs that have an audience when `memories.enabled` is on (default `true`). `memory_save` is always visible; the other four are deferred and discovered via `tool_search`. See [Memories](./memories.md#tools).
+  - [`workspace_list`, `workspace_use`, `topic_search`, `topic_read`](#other-topics-and-workspaces-console): registered exclusively for the Console owner's own chat runs (never in TODO runs, Agent Link messages, channel runtimes, or subtasks). Deferred; discovered via `tool_search` when enabled.
+  - [`work_thread`](#work_thread-console): Always listed in Solo. In ordinary owner topics, use `tool_search` to find it when tool search is enabled. Work threads cannot start other threads.
+  - `skill_install_preview`, `skill_install`, `plugin_install_preview`, `plugin_install`: Console only. Naming one explicitly with `$` (as **Add skill** / **Add plugin** in Console Settings does) exposes it directly and restricts the run to only the install tools. When `tools.tool_search.enabled` is on (default `true`), all other Console tasks receive them as deferred tools discovered via `tool_search`. `skill_install` and `plugin_install` always require user approval.
+
+### Registration pipeline
 
 ```text
 Config Source A (CLI/Channels)                    Config Source B (integration)
@@ -77,521 +81,551 @@ Execution path split:
 LLM tool call -> registry.Get(name) -> tool.Execute(...)
 ```
 
-Flow notes:
+#### Phases and design invariants
 
-- Phase A (static): build base registry via `RegisterStaticTools`.
-- Phase A.5 (engine tools): register engine-scoped tools such as `spawn` and `coder` when `agent.New(...)` assembles a runnable engine.
-- Phase B (runtime deps): build `RuntimeToolsRegisterConfig`, then inject via `RegisterRuntimeTools`.
-- Tool `enabled=false` means the tool is not exposed by default. A task can opt in for one turn with `$name`, for example `$bash` or `$image_generate`.
-- `$name` does not execute a tool directly. It only makes the matched tool schema available for the current task.
-- If `$name` does not match any skill or tool, it remains ordinary user text. The runtime does not report a missing capability.
-- Explicit opt-in does not bypass guard rules, sandbox limits, credentials, runtime prerequisites, or host tool allowlists.
-- `coder` follows the same explicit opt-in path: `tools.coder.enabled=true` exposes it by default, and `$coder` exposes it for the current task. Each CLI runs one way in every runtime, as a session over stdio: Codex on `codex app-server`, Claude Code on `claude -p` with JSON streams (`--input-format stream-json --output-format stream-json`), Antigravity on `agy acp`, Grok Build on `grok agent stdio`. Each coder keeps one session per coder and working directory: one CLI process that takes one task after another; it lasts for a Console conversation or, elsewhere, for one run. Nothing reads a CLI's interactive screen. Only Console tasks can ask approvals and questions; other runs bypass approvals and fail with the question text if the CLI needs an answer. `tools.coder.bypass_approvals.codex`, `.claude`, `.agy` and `.grok` turn approvals off in the Console too (the CLI's own questions are still shown there). All default to false. The supported coders are these four.
-- Multiple `coder` (and `spawn`) calls in one turn run concurrently up to `tools.agent_max_concurrency` (default `4`), shared across both tools per top-level task (see [`spawn` concurrency](#concurrency)). Two calls in one batch that target the same coder and working directory share that session and run one after the other in call order, while calls for different coders or different working directories run concurrently. Concurrent workers in the same folder can overwrite each other's files; dividing the work across separate files or folders is the model's job. In a Console conversation, one coder can ask the user for an approval or answer while other workers keep running; each question card names its worker and answering one affects only that worker.
-- While `tools.agent_role_set` names a role set, `coder` has a required `role` parameter, as `spawn` has: the worker goes by the role's name, and the role's prompt goes ahead of the task text. See [Roles](#roles).
-- Grok Build's session is `grok --no-auto-update agent --no-leader stdio` (ACP), with `--always-approve` before `stdio` when approvals are bypassed. Built and checked against grok 1.0.92 on Linux; see [`feat/feat_20261126_coder_grok_build_acp.md`](feat/feat_20261126_coder_grok_build_acp.md) for what was seen and what was not checked.
-  - Sign-in: `grok login` in a terminal (kept under `~/.grok`, found with `HOME` alone), or `XAI_API_KEY` listed in `tools.bash.injected_env_vars`. Without either, the task fails at once with `grok is not signed in: run grok login in a terminal, then try again`; no browser is opened.
-  - In the Console, an approval (`session/request_permission`) is a question card with grok's own options; a rejected approval ends the task as failed, because grok ends the turn. Grok's own question (`ask_user_question`) is a card, one per question. The plan it puts up when it leaves plan mode (`exit_plan_mode`) is a card with the plan: Approve, Reject, or a typed answer that rejects it with what to change. With `bypass_approvals.grok`, and in every run outside the Console, the plan is approved without asking and written down as a note.
-  - A request from grok that the runtime does not know (its file, terminal and other `x.ai` extensions) is answered with an error and fails the task; it is never answered as a success. A session started with `--always-approve` that still asks for an approval gets it allowed once, with a note, never for good.
-  - Only `end_turn` is a success. A refusal, a token or turn limit, a cancellation, an error and a dead process fail the task and keep the text written so far.
-  - A cancelled task tells grok to cancel (`session/cancel`), which stops the commands it started. Grok runs its commands in sessions of their own, where a kill of grok would not reach them, so a session is closed by ending grok's input and giving it 3 seconds to stop them and exit before it is killed.
-  - After the process is closed (a failure, a cancel, a crash, a changed `bypass_approvals.grok`), the next task of the conversation reopens the session with `session/resume`. If it cannot be reopened, the task starts a new session and says in a note that the earlier conversation was not carried over.
-  - Usage is the prompt's own, per model, from the prompt result, recorded under the host `grok-build`. Grok Build's subscription quota is separate from prompt usage. The Coding agents page tries `grok usage --json` first. On macOS and Linux, when the CLI explicitly says that route cannot report quota, Morph opens the account-only `/usage` panel in a private terminal for up to 12 seconds. It reads only the weekly account limit and never starts or resumes a coding session.
-- Claude Code's session is `claude -p … --permission-prompt-tool stdio --session-id <uuid>`, with `--permission-mode default` when it asks and `--dangerously-skip-permissions` otherwise. A task is one user message on its stdin and ends with its `result` line. A permission prompt and Claude Code's own question (`AskUserQuestion`) arrive as `control_request` lines and become question cards; a denied action does not end the task. A task that is cancelled or fails, a process that died and a changed `bypass_approvals.claude` close the process, and the next task of the conversation reopens the session with `--resume <uuid>`. See [`feat/feat_20261116_coder_sessions_everywhere.md`](feat/feat_20261116_coder_sessions_everywhere.md).
-- `coder` starts the CLIs in the bash tool's environment, not in the runtime's own. One code path (`internal/shellenv`) builds both, for each run, so what a coder run gets is what a bash command gets at that moment: the allowlisted variables (`HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TZ`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, the `XDG_*` directories, `SSL_CERT_FILE`, `SSL_CERT_DIR`), the variables of `tools.bash.injected_env_vars` (including the ones a task adds to its bash tool), and the bash tool's `PATH`. Nothing else of the runtime's environment reaches the CLI or the commands it runs. This holds for every coder session, in every runtime, and for the quota reads (`codex app-server`, `claude -p /usage`, `agy -p /usage`, `grok usage --json`, the `/stats/coder/quota` routes).
-  - What no longer passes unless it is listed in `tools.bash.injected_env_vars`: proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY` and their lowercase forms), `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, provider keys and endpoints used for API billing (`OPENAI_API_KEY`, `XAI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` with the cloud credentials), `NODE_EXTRA_CA_CERTS`, and every other variable of the service. A setup that relied on one of them stops working until it is listed. A subscription sign-in kept under the home directory (`~/.codex`, `~/.claude`, `~/.grok`) needs nothing: `HOME` is in the allowlist. The Antigravity CLI's sign-in was found with `HOME` and `PATH` alone on Linux (agy 1.5.9); macOS and Windows were not checked. Codex's usage reader looks for a session's rollout files where the CLI's own environment puts them: under `CODEX_HOME` when injected, else `~/.codex`.
-  - `PATH`, in order: `tools.coder.path_extra`; `tools.bash.path_extra`; the runtime's `PATH` (the bash tool's fallback `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` when it is empty); and, only while `tools.coder.path_extra` is empty, the CLIs' default install locations. Of those only directories that exist are added, none twice, and always last, so they never replace a CLI the `PATH` already finds: `~/.local/bin` (the Codex, Claude Code and Antigravity installers on macOS and Linux), `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin` (Homebrew), then the `bin` of every Node version nvm has installed (`<nvm dir>/versions/node/v*/bin`, the nvm dir being `$NVM_DIR` when the runtime has it, else `~/.nvm`), newest version first by version number, since npm puts a global CLI, with the `node` it runs on, into the version active at the time; nvm's aliases (`alias/default`) are not read. On Windows `%USERPROFILE%\.local\bin` (Claude Code), `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` (Codex) and `%LOCALAPPDATA%\agy\bin` (the Antigravity CLI), and no nvm directories (nvm-windows works differently). An npm global install under another version manager has no fixed path: add its directory to `tools.coder.path_extra`. A CLI found nowhere in that `PATH` fails the run.
-  - On Windows the coder gets the PowerShell tool's environment instead (the allowlist above plus `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `SystemRoot`, `PATHEXT`, `TEMP` and the rest of that tool's list), the variables of `tools.powershell.injected_env_vars`, and the same `PATH` order.
-- `coder` reports what each run used and how much of the coder's subscription quota is left. The CLI's own stream gives the run's tokens (Codex rollout responses with actual model names, the Antigravity ACP prompt result) or tokens and list-price cost per model (Claude Code's `result` line); these go into `usage.db` under the hosts `codex-cli`, `claude-code` and `antigravity-cli` (under the model agy says it runs, e.g. `gemini-3.8-flash-high`; `agy` when it names none), operation `coder`. Grok Build's prompt result gives its tokens per model (e.g. `grok-4.7-build`), recorded under the host `grok-build`; a run reports no quota, so its usage line has no quota part (its plan's usage limit is read on the Coding agents page, below). Every coder row is priced from the pricing catalog; Claude Code's own cost stands only for a model the catalog has no price for, and an agy model without a price keeps its tokens and no cost. The usage line's cost is that row cost. Claude Code reports its 5-hour and 7-day windows during a task (`rate_limit_event`); Codex's are read after each task from that session's `codex app-server` (`account/rateLimits/read`, which uses no quota); the Antigravity CLI's, which are per model group (e.g. `Gemini Models`, `Claude and GPT models`) and given as what remains, after each agy run from `agy -p /usage --output-format json`, which the CLI answers itself. The last quota of each coder is kept in `usage.db` (`coder_quota`). The tool result's `usage` field and the run's last activity line say both, e.g. `claude run: 48.2k in (31.0k cached) · 3.1k out · $0.21 at list price · 6 turns; claude quota: 5h 92% used (resets in 2h10m), 7d 30% used`. A Claude Code task's usage is its `result` line's `model_usage_since_last_result` (the line's `modelUsage` and `total_cost_usd` are running totals of the process and are never used for a task: a `result` line without `model_usage_since_last_result` records no usage); its rows carry the CLI's list price, marked estimated. A task that is cancelled or whose process dies has no `result` line and records no usage. Codex retains actual-model catalog pricing from individual rollout responses, including sub-agents; protocol usage is a fallback when rollouts are unavailable. Rows that earlier builds wrote for Claude Code's terminal sessions keep their requests (`llm_requests.pricing_parts`) and are still priced again when the catalog changes. The Console's Usage page has a Coding agents button in its bar that opens the Coding agents page (`/coders`, back to Usage): a panel per coder and a tank of water per window, the water the share of the window left (`GET /stats/coder/quota`); opening it reads every installed coder's at once (`POST /stats/coder/quota/refresh`): Codex's from its app server, Claude Code's from `claude -p /usage --no-session-persistence`, the Antigravity CLI's from `agy -p /usage --output-format json` and Grok Build's from `grok usage --json` (or the dashboard fallback described above), local commands that call no model. None uses quota. Grok Build's is its plan's one usage limit (the plan, the share used, the next reset; the window's length only when the CLI names a weekly period); MisterMorph reads only what the command prints, never grok's credentials or xAI's API. When there is nothing to read (grok not signed in, a grok that cannot print the plan's usage from the shell, limits managed by a team) the route says so under `notes`; a read that failed is under `errors`. The Coding agents page has a panel only for a CLI installed here, and shows either reason in the panel as one line of grey text (under the tanks of an earlier read, when there are any). Where the panels do not fit side by side (a phone) they go in rows, those with the most windows first, as many a row as fit. For agy the usage line names each group's windows, e.g. `agy quota: Gemini Models 7d 93% used (nearly used up) (resets in 2d), Claude and GPT models 7d 100% used (limit reached) (resets in 2d); limit reached for Claude and GPT models`. See [`feat/feat_20261116_coder_sessions_everywhere.md`](feat/feat_20261116_coder_sessions_everywhere.md) for the `agy acp` session and [`feat/feat_20261115_coder_agy.md`](feat/feat_20261115_coder_agy.md) for the quota read (that document's one-shot `stream-json` run was replaced by the session).
-- `$image_generate` / `$image_edit` and natural-language image intent use the same per-task tool trigger path.
-- Image tools are checked per task, not once at process startup.
-- Image tools are registered only when image config is usable. Full inheritance from top-level `llm.*` is allowed only for top-level `openai` or `gemini` with `llm.api_key`; `openai_codex` and `xai_oauth` do not provide image-tool credentials. Both OAuth providers may still accept image input in chat.
-- Phase C (task shaping):
-  - `run`/`serve`/integration run-engine: inject runtime tools directly into execution registry.
-  - `telegram`/`slack`/`line`: copy base registry per task, re-register runtime tools on task registry, then bind task context with `SetTodoUpdateToolAddContext`.
-  - Telegram-only task registry adds `send_voice`, `send_photo`, `send_file`, `message_react`.
-  - Slack task registry may add `message_react` when runtime context allows.
-- Image-tool retention:
-  - console web topics and CLI chat sessions keep image tools after the first image-intent task.
-  - Telegram, Slack, Lark, and LINE conversations keep image tools for 16 subsequent turns; another image-intent task refreshes the counter.
-- First-principles invariants:
-  - correctness: task toolset matches chat/channel context.
-  - isolation: `job_manage` context is task-scoped.
-  - determinism: no hidden fallback registration path.
-  - minimality: Phase C shapes task registry only.
+1. **Phase A (static base):** construct the base registry via `RegisterStaticTools`.
+2. **Phase A.5 (engine tools):** register engine-scoped tools (`spawn`, `list_model_profiles`, `coder`, `codemode`) when `agent.New(...)` builds a runnable engine.
+3. **Phase B (runtime dependencies):** construct `RuntimeToolsRegisterConfig` and inject runtime tools via `RegisterRuntimeTools`.
+4. **Phase C (per-task shaping):**
+   - `morph run`, `serve`, and embedded `integration` engines inject runtime tools directly into the execution registry.
+   - `telegram`, `slack`, and `line` runtimes clone the non-nil base registry per task, re-register runtime tools on the task copy, and bind task-scoped context via `SetTodoUpdateToolAddContext`.
+   - Channel task registries attach their channel-specific tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo` and `send_voice` in Telegram, Lark, and Mixin; `message_react` in Console, Telegram, Slack, Lark, and Discord).
 
-### 3) From registry to execution
+Design invariants across all phases:
 
-- `buildLLMTools` converts registry entries to `[]llm.Tool` using each tool's `Name()`, `Description()`, `ParameterSchema()`.
-- Engine sends this set on each LLM call.
-- On tool call, engine resolves by `registry.Get(name)` and runs `tool.Execute(ctx, params)`.
+- **Correctness:** the exposed toolset matches the active chat/channel audience and context.
+- **Isolation:** `job_manage` add-context is strictly task-scoped.
+- **Determinism:** no hidden fallback registration path exists.
+- **Minimality:** Phase C mutates only the per-task registry copy.
 
-### 4) `mistermorph tools` command view
+#### Explicit `$name` opt-in
 
-- `tools` command prints:
-  - `Core tools`: from base registry.
-  - `Extra tools`: preview of engine-scoped and runtime-dependent tools (currently `spawn`, `coder`, `plan_create`, `job_manage`, and image tools when task intent allows them). `list_model_profiles` depends on the configured profiles and is not previewed.
-  - `Telegram tools`: static preview rows for Telegram runtime tools.
+- Setting a tool's `enabled=false` hides it from the default toolset. A task can opt in for a single turn by naming `$name` in the prompt (for example `$bash`, `$coder`, or `$image_generate`).
+- `$name` never invokes a tool directly; it only exposes the matched tool's schema to the LLM for the current task.
+- If `$name` does not match any registered skill or tool, it remains ordinary user text and triggers no missing-capability error.
+- Explicit opt-in never bypasses Guard policies, sandbox path limits, required credentials, runtime prerequisites, or host tool allowlists.
+
+#### Per-task image tool gating and retention
+
+- Explicit `$image_generate` / `$image_edit` tokens and natural-language image intent share the same per-task trigger path, evaluated on each task rather than once at process startup.
+- Image tools are registered only when image LLM credentials are usable. Automatic inheritance from top-level `llm.*` is supported only when the top-level provider is `openai` or `gemini` with `llm.api_key` configured; `openai_codex` and `xai_oauth` do not supply image-generation credentials (though both OAuth providers can still accept inbound chat images).
+- **Session retention:**
+  - Console web topics and `morph chat` CLI sessions keep image tools active for the remainder of the session after the first image-intent task.
+  - Telegram, Slack, Lark, and LINE conversations retain image tools for `16` subsequent turns; each new image-intent task resets the 16-turn counter.
+
+### Schema resolution and execution
+
+- `buildLLMTools` converts active registry entries into `[]llm.Tool` using each tool's `Name()`, `Description()`, and `ParameterSchema()`.
+- The engine transmits the active tool schemas on each LLM request.
+- When the LLM emits a tool call, the engine looks up the tool via `registry.Get(name)` and invokes `tool.Execute(ctx, params)`.
+
+### `morph tools` command view
+
+Running `morph tools` prints a static inspection summary divided into:
+
+- **Core tools:** entries from the static base registry.
+- **Extra tools:** preview of engine-scoped and runtime-dependent tools (`spawn`, `coder`, `plan_create`, `job_manage`, and image tools when task intent allows them). `list_model_profiles` depends on the configured profile set and is omitted from the static preview.
+- **Telegram tools:** static preview rows for Telegram runtime tools.
+
+---
 
 ## `read_file`
 
-Purpose: read local text file content (very long output may be truncated).
-
-Parameters:
+Purpose: read local UTF-8/text file content (very large files are truncated).
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `path` | `string` | Yes | None | File path. Supports `file_cache_dir/<path>` and `file_state_dir/<path>` aliases. |
+| `path` | `string` | Yes | None | File path to read. Supports `file_cache_dir/<path>` and `file_state_dir/<path>` aliases. |
 
 Constraints:
 
-- Access can be blocked by `tools.read_file.deny_paths`, which also matches a symlink's target. `agent.db`, `jobs.db`, `config.yaml.imported` and the SQLite `-wal`, `-shm` and `-journal` files of those and of every listed entry are always denied, whatever the list says, so a list written by an older config template still protects them. `send_file`, `bash` and `powershell` apply the same rule to their lists.
-- Alias paths must include a relative file path; passing only `file_cache_dir` or `file_state_dir` is invalid.
+- Blocked paths configured in `tools.read_file.deny_paths` are enforced after resolving symlinks.
+- `agent.db`, `jobs.db`, `config.yaml.imported`, and the SQLite sidecar files (`-wal`, `-shm`, `-journal`) of both those database files and every `deny_paths` entry are **unconditionally denied**, regardless of custom config overrides (protecting setups migrated from older config templates). `send_file`, `bash`, and `powershell` enforce the same unconditional protection on their deny lists.
+- Alias paths must include a relative file path underneath the root; passing bare `file_cache_dir` or `file_state_dir` is rejected.
+
+---
 
 ## `write_file`
 
-Purpose: write local files (overwrite or append).
-
-Parameters:
+Purpose: create, overwrite, or append to local text files.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `path` | `string` | Yes | None | Target path. Relative paths are written under `file_cache_dir` by default. Supports `file_state_dir/<path>`. |
+| `path` | `string` | Yes | None | Target file path. Relative paths resolve under `file_cache_dir` by default. Supports `file_state_dir/<path>`. |
 | `content` | `string` | Yes | None | Text content to write. |
-| `mode` | `string` | No | `overwrite` | `overwrite` or `append`. |
+| `mode` | `string` | No | `overwrite` | Write mode: `overwrite` or `append`. |
 
 Constraints:
 
-- Parent directories are created automatically when needed.
+- Missing parent directories are created automatically.
 - Writes are allowed only under `file_cache_dir` / `file_state_dir`.
-- Content size is limited by `tools.write_file.max_bytes`.
+- Payload size is capped by `tools.write_file.max_bytes`.
+
+---
 
 ## `bash`
 
 Purpose: execute local `bash` commands.
 
-Parameters:
-
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `cmd` | `string` | Yes | None | Bash command to execute. Supports `file_cache_dir/...` and `file_state_dir/...` aliases. |
-| `cwd` | `string` | No | Current directory | Working directory for command execution. Supports `file_cache_dir/...` and `file_state_dir/...` aliases. |
-| `timeout_seconds` | `number` | No | `tools.bash.timeout` | Timeout override in seconds. |
-| `run_in_subtask` | `boolean` | No | `false` | If `true`, run the command inside the direct bash subtask boundary and return the structured subtask envelope JSON. In a subtask at the depth limit (depth 2), the command runs in the current subtask instead. |
-| `elevated` | `boolean` | No | `false` | Linux and macOS: run the command as root after the user approves it in a system dialog (see [Elevated commands](#elevated-commands)). Offered only when elevation is available. |
-| `keep_running` | `boolean` | No | `false` | Linux and macOS: leave what the command starts running after the task ends (a dev server, a tunnel, a watcher, or an app or browser it opens: `xdg-open` starts the browser as the command's child when it is not running yet). Without it, those processes are stopped when the task ends (see [Leftover processes](#leftover-processes)). |
+| `cmd` | `string` | Yes | None | Bash command string. Supports `file_cache_dir/...` and `file_state_dir/...` aliases. |
+| `cwd` | `string` | No | Current directory | Working directory. Supports `file_cache_dir/...` and `file_state_dir/...` aliases. |
+| `timeout_seconds` | `number` | No | `tools.bash.timeout` | Per-call timeout override in seconds. |
+| `run_in_subtask` | `boolean` | No | `false` | Execute inside a direct bash subtask boundary and return the structured subtask envelope JSON. At the maximum subtask nesting depth (depth 2), executes directly in the current subtask instead. |
+| `elevated` | `boolean` | No | `false` | Linux and macOS: run as `root` via `sudo` after explicit user approval (see [Elevated commands](#elevated-commands)). Exposed in the schema only when elevation is available. |
+| `keep_running` | `boolean` | No | `false` | Linux and macOS: allow background processes spawned by the command (dev servers, tunnels, watchers, or GUI apps/browsers launched via `xdg-open`) to outlive the task. When `false`, leftover processes are terminated when the task finishes (see [Leftover processes](#leftover-processes)). |
 
 Constraints:
 
-- Default enablement is platform-specific: enabled by default on Linux/macOS, disabled by default on Windows. Override with `tools.bash.enabled`.
-- Restricted by `tools.bash.deny_paths` and internal deny-token rules.
-- Runs with an allowlisted environment instead of inheriting the full parent process environment.
-- Extra environment variables can be injected via `tools.bash.injected_env_vars`. Each entry may be:
-  - a variable name string: resolved from the parent process when config is loaded, then injected as a fixed `name=value` pair;
-  - an object `{name, value}`: injects the literal value (its YAML scalar `value` supports `${ENV_VAR}` and `${aws-sm:<secret-id>}` expansion when the config file is loaded via `ReadExpandedConfig`).
+- Enabled by default on Linux and macOS, disabled by default on Windows. Override via `tools.bash.enabled`.
+- Restricted by `tools.bash.deny_paths` (including unconditional state-DB protection) and internal deny-token checks.
+- Runs in a sanitized allowlisted environment rather than inheriting the full parent process environment.
+- Additional variables can be passed via `tools.bash.injected_env_vars` in two forms:
+  - **Variable name string** (e.g. `"GITHUB_TOKEN"`): captured from the parent process when configuration loads and injected as a fixed `name=value` pair.
+  - **`{name, value}` object**: injects the literal value; YAML scalar `value` fields support `${ENV_VAR}` and `${aws-sm:<secret-id>}` expansion when loaded via `ReadExpandedConfig`.
+
+---
 
 ## `powershell`
 
 Purpose: execute local PowerShell commands.
 
-Parameters:
-
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `cmd` | `string` | Yes | None | PowerShell command to execute. Supports `file_cache_dir/...`, `file_state_dir/...`, and backslash variants such as `file_cache_dir\...`. |
-| `cwd` | `string` | No | Current directory | Working directory for command execution. Supports `file_cache_dir/...` and `file_state_dir/...` aliases. |
-| `timeout_seconds` | `number` | No | `tools.powershell.timeout` | Timeout override in seconds. |
-| `elevated` | `boolean` | No | `false` | Windows: run the command as administrator after the user approves the UAC prompt (see [Elevated commands](#elevated-commands)). Its output arrives when it ends. |
-| `keep_running` | `boolean` | No | `false` | Linux and macOS (`pwsh`): as for `bash`. Not offered on Windows. |
+| `cmd` | `string` | Yes | None | PowerShell command string. Supports `file_cache_dir/...`, `file_state_dir/...`, and backslash forms such as `file_cache_dir\...`. |
+| `cwd` | `string` | No | Current directory | Working directory. Supports `file_cache_dir/...` and `file_state_dir/...` aliases. |
+| `timeout_seconds` | `number` | No | `tools.powershell.timeout` | Per-call timeout override in seconds. |
+| `elevated` | `boolean` | No | `false` | Windows: run as Administrator after the user approves the Windows UAC prompt (see [Elevated commands](#elevated-commands)). Output is returned once the elevated process exits. |
+| `keep_running` | `boolean` | No | `false` | Linux and macOS (`pwsh`): behaves identically to `bash`. Not offered on Windows. |
 
 Constraints:
 
-- Default enablement is platform-specific: enabled by default on Windows, disabled by default on Linux/macOS. Override with `tools.powershell.enabled`.
-- Restricted by `tools.powershell.deny_paths` and internal deny-token rules.
-- Runs with an allowlisted environment instead of inheriting the full parent process environment.
-- Extra environment variables can be injected via `tools.powershell.injected_env_vars`, using the same string or `{name, value}` object forms as `tools.bash.injected_env_vars`.
-- Unlike `bash`, it does not currently support `run_in_subtask`.
+- Enabled by default on Windows, disabled by default on Linux and macOS. Override via `tools.powershell.enabled`.
+- Restricted by `tools.powershell.deny_paths` and internal deny-token checks.
+- Runs in a sanitized allowlisted environment rather than inheriting the full parent process environment.
+- Additional variables can be passed via `tools.powershell.injected_env_vars` using the same string or `{name, value}` object forms as `tools.bash.injected_env_vars`.
+- Does not support `run_in_subtask`.
 
 ### Leftover processes
 
-A command can start programs that outlive it: `loop.sh &`, `nohup server &`, a daemon. When the
-command exits they are re-parented (to init, or a subreaper), so their parent no longer says where
-they came from. On Linux and macOS each task marks what it starts and stops what is left when it
-ends (`internal/proctrack`):
+Shell commands can spawn background children that outlive the shell itself (`loop.sh &`, `nohup server &`, daemons). Once the parent shell exits, the OS re-parents those processes to `init` or a subreaper, erasing parent-PID lineage. On Linux and macOS, `internal/proctrack` tags spawned processes per task and cleans up orphans when the task finishes:
 
-- `bash` and `powershell` run each command in its own session with `MISTERMORPH_RUN_ID` (the task)
-  and `MISTERMORPH_TOOL_CALL` in its environment. Every descendant inherits both, also one that
-  starts a session of its own; one that clears its environment still keeps the session id.
-- A coding CLI's server (`coder`) outlives the task that starts it, since the next task reuses it.
-  It runs with its own `MISTERMORPH_CODER_SESSION` tag. What it starts and leaves behind during a
-  task (no longer under the live server) is the task's; what stays under the server (its MCP
-  servers, its own terminals) is the server's.
-- When the task ends, not when it pauses for an approval, the processes it left are sent `SIGTERM`,
-  then `SIGKILL` after 2 seconds. This holds for every task: a Console or chat reply, an awareness
-  (cron) run, `mistermorph run`. A command run with `keep_running: true` is left alone.
-- Only the user's own processes are seen: one run with `sudo` (`elevated`) can be neither found
-  nor stopped.
-- The Console shows a reply's processes under **Processes**, beside Progress: what runs now, as a
-  tree under the call that started it ("left behind" when it was re-parented), and what was
-  stopped. Each process has a Stop, which ends it and what it started. The API is
-  `GET /tasks/{id}/processes` and `POST /tasks/{id}/processes/kill` (`{"pid": n}`); a runtime only
-  knows the tasks it ran since it started.
-- Windows: not tracked yet.
+- **Session and environment tagging:** `bash` and `powershell` run every command in a dedicated process session with `MISTERMORPH_RUN_ID` (task ID) and `MISTERMORPH_TOOL_CALL` injected into its environment. All descendants inherit both tags even if they create a new session; descendants that scrub their environment remain identifiable via the session ID.
+- **Coding CLI server separation:** persistent [`coder`](#coder) server processes outlive individual tasks for session reuse and carry their own `MISTERMORPH_CODER_SESSION` tag. Processes that a coder CLI spawns and leaves orphaned outside the live server belong to the task and are cleaned up; processes remaining underneath the live server (such as MCP servers or the CLI's own terminals) belong to the server and stay alive.
+- **Cleanup lifecycle:** when a task finishes (never while paused waiting for an approval), leftover processes receive `SIGTERM`, followed by `SIGKILL` after `2` seconds. This applies across all runtimes: Console and channel replies, awareness/cron runs, and `morph run`. Commands executed with `keep_running: true` are exempted.
+- **Privilege and platform scope:** process tracking sees only processes owned by the runtime's OS user; processes launched under `sudo` (`elevated: true`) can neither be discovered nor stopped. Windows is not tracked yet.
+- **Console UI and HTTP API:** the Console displays a reply's processes in the **Processes** tab next to **Progress**, showing active processes as a tree under the originating tool call (marked *"left behind"* when re-parented) alongside already-stopped processes. Each live entry provides a **Stop** action that terminates the process and its descendants. Backing endpoints (scoped to tasks executed since the current runtime process started):
+  - `GET /tasks/{id}/processes`
+  - `POST /tasks/{id}/processes/kill` (body: `{"pid": n}`)
 
 ### Elevated commands
 
-Commands run without a terminal, so `sudo` cannot ask for a password in them. Instead the model
-sets `elevated: true` (on `bash` on Linux and macOS, on `powershell` on Windows), and the user
-approves the command, which is shown to them:
+Because shell tools execute without an interactive TTY, plain `sudo` cannot prompt for a password. Instead, the model sets `elevated: true` (`bash` on Linux/macOS, `powershell` on Windows), and the user approves the exact command text through one of two channels:
 
-- **In the chat that started the task** (Linux, macOS): a task sent from the web Console's chat or
-  from `mistermorph chat` shows an approval card with the command and a password field. The
-  password goes to the runtime over the client's connection, which is all that protects it: use
-  HTTPS, an SSH tunnel or a VPN such as WireGuard. While the page or the Console's link to the
-  runtime is plain HTTP to another machine, the web Console shows a warning across the top (the
-  runtime cannot tell: a TLS proxy or a VPN looks like plain HTTP to it). Chat attached with `--runtime-url` already requires HTTPS for a runtime
-  on another machine. Local chat runs the agent in its own process and asks directly.
-- **Otherwise, in a system dialog on the agent's machine:**
+#### Approval channels
 
-| OS | Runs as | Dialog |
+- **In-chat approval card (Linux and macOS):** tasks initiated from the web Console chat or `morph chat` present an interactive approval card displaying the command and a password input.
+  - Transport security: the typed password travels over the client-to-runtime connection. Always use HTTPS, an SSH tunnel, or a VPN (such as WireGuard) for remote runtimes. When the web page or Console-to-runtime connection uses plain HTTP to a non-loopback host, the web Console displays a warning banner across the top (the backend itself cannot detect TLS-terminating reverse proxies or VPN tunnels). Attaching `morph chat --runtime-url` to a remote host already enforces HTTPS. Local `morph chat` runs the agent in-process and prompts directly.
+- **Local OS system dialog (fallback and non-interactive origins, plus Windows):**
+
+| OS | Execution command | System dialog |
 |---|---|---|
-| Linux | `sudo -k -A -- bash -c <cmd>` | the system's `pinentry` (unless it is a terminal variant), else `pinentry-gnome3`, `pinentry-qt`, `pinentry-gtk-2`, `zenity` or `kdialog` |
-| macOS | `sudo -k -A -- bash -c <cmd>` | the native AppleScript dialog, password hidden |
-| Windows | `Start-Process powershell -Verb RunAs` | the UAC prompt |
+| Linux | `sudo -k -A -- bash -c <cmd>` | System `pinentry` (non-terminal variants only), falling back to `pinentry-gnome3`, `pinentry-qt`, `pinentry-gtk-2`, `zenity`, or `kdialog` |
+| macOS | `sudo -k -A -- bash -c <cmd>` | Native AppleScript dialog (hidden password field) |
+| Windows | `Start-Process powershell -Verb RunAs` | Windows UAC prompt |
 
-- On Linux and macOS, mistermorph is sudo's askpass helper: sudo starts the binary in askpass mode,
-  which gets what the user typed in the dialog from the agent process and hands it to sudo. The
-  agent process holds the password in memory only to pass it on; the model, the tool output and
-  the logs never see it. `tools.bash.elevation.askpass` names another
-  askpass program to use instead, such as an embedding program's own (see
-  [Your own askpass program](integration.md#your-own-askpass-program)).
-- Every elevated command needs its own approval: `-k` makes sudo ignore cached credentials, and each
-  command runs in a new session.
-- Declined or unanswered, the command does not run and the tool says so.
-- Offered when the tool's `elevation.enabled` is true (`tools.bash.elevation.enabled`,
-  `tools.powershell.elevation.enabled`; the default; off for embedded programs, which also
-  call `integration.RunAskpassIfRequested()` at the start of `main`, see `docs/integration.md`) and
-  someone can be asked. In the Console and in chat that needs only `sudo`. For the dialog, on Linux
-  `sudo`, a desktop session (`DISPLAY` or `WAYLAND_DISPLAY`) and one of the dialog programs; on
-  macOS `sudo` and `osascript`. With an askpass program set, only `sudo` and that program.
-- `tools.bash.elevation.approver` picks where to ask: `auto` (the chat that started the task, else
-  the dialog; the default), `client` (only there) or `dialog` (only the dialog).
-- A non-elevated command whose `sudo` fails for want of a terminal gets a note suggesting
-  `elevated: true`.
-- Settings, under `tools.bash.elevation` and `tools.powershell.elevation`: `enabled`,
-  `approval_timeout` (how long the dialog waits, on top of the command's timeout; default `2m`), and
-  for bash `dialog` (a dialog program instead of the automatic choice), `askpass` (an askpass
-  program instead of mistermorph's helper) and `approver`.
-- Design: `docs/feat/feat_20261024_elevated_commands.md`, and for approval in the chat,
-  `docs/feat/feat_20261026_elevation_client_approval.md`.
+#### Askpass mechanics and security rules
+
+- **Askpass helper:** on Linux and macOS, MisterMorph serves as `sudo`'s askpass helper (`-A`). `sudo` invokes the binary in askpass mode, which retrieves the user-entered password from the agent process in memory and writes it to `sudo`. The password resides in agent memory strictly for handoff—the LLM, tool output, and logs never see it. Embedded applications can supply their own askpass executable via `tools.bash.elevation.askpass` (or invoke `integration.RunAskpassIfRequested()` at the start of `main`; see [Your own askpass program](integration.md#your-own-askpass-program)).
+- **No credential caching:** every elevated call requires fresh approval—`-k` forces `sudo` to ignore cached timestamps, and each command runs in a new session.
+- **Denial and fallback hints:** if the prompt is declined or times out unanswered, the command is not executed and the tool reports the denial. If a non-elevated command invokes `sudo` and fails due to a missing terminal, the tool appends a hint suggesting `elevated: true`.
+
+#### Availability and configuration
+
+`elevated` is exposed in the tool schema only when elevation is enabled (`tools.bash.elevation.enabled`, `tools.powershell.elevation.enabled`) and an approval path is reachable:
+
+- **Console / `morph chat` client approval:** requires `sudo` on `PATH`.
+- **Linux system dialog:** requires `sudo`, an active desktop display (`DISPLAY` or `WAYLAND_DISPLAY`), and one supported dialog binary.
+- **macOS system dialog:** requires `sudo` and `osascript`.
+- **Custom askpass binary:** requires `sudo` and the configured `askpass` program.
+
+Configuration keys under `tools.bash.elevation` and `tools.powershell.elevation`:
+
+| Key | Applies to | Default | Description |
+|---|---|---|---|
+| `tools.bash.elevation.enabled`, `tools.powershell.elevation.enabled` | `bash`, `powershell` | `true` (`false` in embedded `integration`) | Master switch for elevated execution. |
+| `approval_timeout` | `bash`, `powershell` | `2m` | Maximum wait time for user approval (counted separately from command execution timeout). |
+| `tools.bash.elevation.approver` | `bash` | `auto` | Approval route: `auto` (initiating chat client if supported, otherwise system dialog), `client` (chat client only), or `dialog` (system dialog only). |
+| `tools.bash.elevation.dialog` | `bash` | Auto-detected | Explicit dialog binary overriding automatic detection. |
+| `tools.bash.elevation.askpass` | `bash` | Built-in helper | Custom askpass executable overriding MisterMorph's built-in helper. |
+
+---
 
 ## `url_fetch`
 
-Purpose: make HTTP(S) requests and return responses (or download to file).
-
-Parameters:
+Purpose: perform HTTP/HTTPS requests and return the response or stream it to a local cache file.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `url` | `string` | Yes | None | Request URL. Only `http/https` are supported. |
-| `method` | `string` | No | `GET` | `GET` / `POST` / `PUT` / `PATCH` / `DELETE`. |
-| `auth_profile` | `string` | No | None | Auth profile ID (available when secrets are enabled). |
-| `headers` | `object<string,string>` | No | None | Custom headers (allowlist/denylist applies). |
-| `body` | `string|object|array|number|boolean|null` | No | None | Request body (for `POST/PUT/PATCH` only). |
-| `download_path` | `string` | No | None | Save response body to a cache-directory path. |
-| `timeout_seconds` | `number` | No | `tools.url_fetch.timeout` | Timeout override in seconds. |
-| `max_bytes` | `integer` | No | `tools.url_fetch.max_bytes` or download cap | Maximum bytes to read. |
+| `url` | `string` | Yes | None | Target URL (`http` and `https` only). |
+| `method` | `string` | No | `GET` | HTTP method: `GET`, `POST`, `PUT`, `PATCH`, or `DELETE`. |
+| `auth_profile` | `string` | No | None | Configured auth profile ID (available when secrets/auth profiles are enabled). |
+| `headers` | `object<string,string>` | No | None | Custom request headers (subject to header allowlist/denylist). |
+| `body` | `string\|object\|array\|number\|boolean\|null` | No | None | Request payload (`POST`, `PUT`, and `PATCH` only). |
+| `download_path` | `string` | No | None | Save response body under `file_cache_dir` and return download metadata instead of body text. |
+| `timeout_seconds` | `number` | No | `tools.url_fetch.timeout` | Per-call timeout override in seconds. |
+| `max_bytes` | `integer` | No | `tools.url_fetch.max_bytes` (or download cap) | Maximum response bytes to read. |
 
 Constraints:
 
-- Parent directories for `download_path` are created automatically.
-- With `download_path`, the tool returns download metadata instead of embedding large response bodies.
-- `headers` has security restrictions (for example, direct `Authorization` and `Cookie` are blocked).
-- If `headers` is not provided and `body` is provided, `Content-Type` is inferred from body type (`application/json` for JSON/object bodies, `text/plain` for plain strings).
-- At debug log level, the tool logs sanitized outbound request fields (`url`, `method`, `headers`).
-- Requests are subject to guard network policy.
-- In the desktop app with an explicit network proxy running (the backend has `MISTER_MORPH_DESKTOP_PROXY_REQUIRED=1`), a request or redirect hop to a destination that is not loopback goes through that proxy or is refused; `url_fetch` never connects to it directly. It is refused when `guard.network.url_fetch.allow_proxy` is false, when the auth profile's `allow_proxy` is false, and, for a host name, when `guard.network.url_fetch.deny_private_ips` is true (the proxy would resolve the name, so its address cannot be checked). Under the default guard settings that is every host name. An allowed request that cannot get through fails with an error naming the proxy by type, host and port. See [security.md](security.md).
-- Plain `GET` requests for allowlisted public post, shared-chat, article, and video URLs try Defuddle, then Jina Reader, then direct access. The allowlist covers X/Twitter posts and `t.co` short links, Reddit posts, public ChatGPT/Claude/Gemini/Grok shares, LinkedIn/Threads posts, YouTube/Bilibili videos, and Medium/Substack articles. Requests with custom headers, authentication, a body, or `download_path` remain direct.
+- **Downloads:** parent directories for `download_path` are created automatically, and the tool returns file metadata instead of inlining large payloads.
+- **Headers & `Content-Type`:** sensitive raw headers (such as direct `Authorization` and `Cookie`) are blocked; use `auth_profile` instead. When `body` is supplied without an explicit `Content-Type` header, `application/json` is inferred for structured JSON values and `text/plain` for plain strings. At `debug` log level, outbound `url`, `method`, and sanitized `headers` are logged.
+- **Guard & Desktop explicit proxy enforcement:** all requests obey Guard network policy. When running inside the desktop app with an explicit network proxy active (`MISTER_MORPH_DESKTOP_PROXY_REQUIRED=1`), every request and redirect hop to a non-loopback address must traverse that proxy or be refused—`url_fetch` never connects directly. Proxy routing is refused when:
+  - `guard.network.url_fetch.allow_proxy` is `false`,
+  - the selected `auth_profile` has `allow_proxy: false`, or
+  - the target is a hostname and `guard.network.url_fetch.deny_private_ips` is `true` (because DNS resolution happens on the proxy, preventing local private-IP inspection—under default Guard settings, this blocks all hostnames through an untrusted proxy).
+  If an allowed proxied request fails to connect, the error names the proxy's type, host, and port. See [security.md](security.md).
+- **Public content reader cascade:** plain `GET` requests (no custom `headers`, `auth_profile`, `body`, or `download_path`) targeting allowlisted public URLs attempt **Defuddle**, then **Jina Reader**, before falling back to a direct fetch. Allowlisted domains cover X/Twitter posts and `t.co` links, Reddit posts, public ChatGPT/Claude/Gemini/Grok share links, LinkedIn/Threads posts, YouTube/Bilibili videos, and Medium/Substack articles.
+
+---
 
 ## `web_search`
 
-Purpose: run web search and return structured results (current implementation uses DuckDuckGo HTML).
-
-Parameters:
+Purpose: query the web and return structured search results (backed by DuckDuckGo HTML search).
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `q` | `string` | Yes | None | Search keywords. |
-| `max_results` | `integer` | No | `tools.web_search.max_results` | Maximum returned results (hard-capped at 20 in code). |
+| `q` | `string` | Yes | None | Search query keywords. |
+| `max_results` | `integer` | No | `tools.web_search.max_results` | Maximum results returned (hard-capped at `20` in code). |
+
+---
 
 ## `job_manage`
 
-Purpose: manage jobs, the scheduled tasks of the TODO list kept in `file_state_dir/agent.db`: add them, read one, edit one in place, or delete one.
+Purpose: create, inspect, update in place, or delete scheduled TODO jobs stored in `file_state_dir/agent.db`.
 
-The tool was called `todo_update`. The earlier name still works: a call named `todo_update` (from an older prompt, a skill or conversation history) runs `job_manage`, `todo_update` in `BuiltinToolNames` or in a task's `$todo_update` reference selects it, and while `tools.job_manage.enabled` is not set, `tools.todo_update.enabled` switches it.
+### Compatibility alias (`todo_update`)
 
-Every job has a stable `id`. New jobs get a generated `job-<uuid>` ID (a random, version 4 UUID in lower case), the same form the Console gives new TODO items; the ID names the job only and says nothing about what starts its runs. IDs from earlier versions (such as `cron-<uuid>`, the Console's `task-<n>`, or one chosen in `cron.yaml`) stay valid and are never rewritten. A job's topic (`_cron_<job id>`) and each of its runs have IDs of their own; see [TODO and Heartbeat](../web/vitepress/docs/guide/todo-and-heartbeat.md).
+`job_manage` was formerly named `todo_update`, and full backward compatibility remains active:
+- Tool calls named `todo_update` (from older prompts, skills, or conversation history) execute `job_manage`.
+- Listing `todo_update` in `BuiltinToolNames` or writing `$todo_update` in a prompt selects `job_manage`.
+- When `tools.job_manage.enabled` is unset, `tools.todo_update.enabled` controls enablement (default `true`).
 
-A job's `content`, like any task text, may reference another job as `[label](job:<id>)`: the run then gets that job's definition and latest finished output as read-only context. `job_manage` stores such a reference as written and does not resolve it. The jobs a job lists in its `uses` are given to its runs the same way, without a link in the text; unlike a reference, a use also starts the job each time the used job finishes. See [Job references](../web/vitepress/docs/guide/todo-and-heartbeat.md#job-references) for what is given, the fallbacks, and who may reference a job.
+### Job IDs and job references
 
-Parameters:
+- **Stable IDs:** newly created jobs receive a generated `job-<uuid>` identifier (lowercase random UUIDv4), matching IDs created in the Console. The ID identifies only the job itself, independent of its triggers. Legacy IDs (`cron-<uuid>`, Console `task-<n>`, or custom IDs imported from `cron.yaml`) remain valid and are never rewritten. Each job's conversation topic (`_cron_<job id>`) and individual run records have separate IDs; see [TODO and Heartbeat](../web/vitepress/docs/guide/todo-and-heartbeat.md).
+- **Read-only references vs. reactive `uses`:**
+  - Linking `[label](job:<id>)` inside `content` injects the target job's definition and latest finished output as read-only context at run time; `job_manage` stores the Markdown link verbatim without resolving it on write.
+  - Listing upstream jobs in `uses` provides the same output context without requiring a text link, **and** automatically triggers this job whenever a used job finishes. See [Job references](../web/vitepress/docs/guide/todo-and-heartbeat.md#job-references) for payload rules, fallbacks, and access permissions.
+
+### Parameters
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `action` | `string` | Yes | None | `add_once`, `add_recurring`, `get`, `update`, or `delete`. |
-| `id` | `string` | Yes for `get` and `update`; preferred for `delete`; not used on add | Generated for add | Stable job ID. An add always generates the ID (`job-<uuid>`); an `id` passed to an add is not used, and the result carries an `id_generated` warning. |
-| `title` | `string` | No | Default task title | Short task title. For `update`, `""` resets it to the default title. |
-| `content` | `string` | Yes for add actions; required for delete without `id` | None | Task content, or semantic delete query when `id` is omitted. For `update`, the new content, stored exactly as given (surrounding whitespace trimmed; `people` references are not resolved). |
-| `at` | `string` | Yes for `add_once` | None | One-time schedule in `YYYY-MM-DD HH:mm`. For `update`, setting `at` alone makes the task one-time and clears its `cron`. |
-| `cron` | `string` | Yes for `add_recurring` | None | Five-field numeric cron expression. For `update`, setting `cron` alone makes the task recurring and clears its `at`. |
-| `tz` | `string` | No | Runtime local timezone | IANA timezone or UTC offset, for example `Asia/Tokyo` or `UTC+8`. For `update`, `""` clears it. |
-| `people` | `array<string>` | No | None | Mentioned people to resolve into explicit reference IDs in added content. Add actions only: `update` rejects a nonempty list. |
-| `chat_id` | `string` | No | Empty (`console:user` in the Console runtime on add) | Task-context chat ID, for example `tg:-1001234567890`. For `update`, `""` clears it; there is no default. |
-| `workspace_dir` | `string` | No | Runtime default workspace | Workspace directory for the task's runs: an absolute path or `~/...`, or the literal `workspace_dir` for the workspace attached to the current conversation. The directory must exist when the task is added or updated. For `update`, `""` clears it back to the runtime default. |
-| `bash_env` | `array<object>` | No | None | Environment variables injected into `bash` when the task runs, in the task's stored form: `[{"name": "REPORT_MODE", "value": "weekly"}]`. Names are letters, digits and underscores, not starting with a digit; values may reference environment variables as `${NAME}`, which is preferred over literal secrets. For `update`, the list replaces the whole `bash_env`, `[]` clears it, and omitting `bash_env` keeps it unchanged. |
-| `add_triggers` | `array<object>` | No | None | Triggers to add to the job, beside the ones it has (`update` and the add actions): `{"kind": "schedule", "cron": "0 9 * * *", "tz": "UTC"}` (or `at`), `{"kind": "poke"}` (at most one per job), or `{"kind": "message", "channel": "telegram", "chat_id": "tg:-1001234567890"}`. Each new trigger gets an `id`, which the result shows. A job has at most 16 triggers. |
-| `remove_triggers` | `array<string>` | No | None | `update` only: the `id`s of triggers to remove (`get` lists them). An unknown `id` is an error. The job's `at`, `cron` and `tz` are always those of its first schedule trigger. |
-| `uses` | `array<object>` | No | None | The jobs this job uses, at most 8: `[{"job_id": "job-..."}]`. Every finished run of a used job starts this job, which is given that run's output. A use has no other field (`mode` and `max_age` are refused); to only read a job, link to it in `content` as `[label](job:<id>)`. For `update`, the list replaces the whole `uses`, `[]` clears it, and omitting it keeps it. |
-| `join` | `string` | No | `all` | How several uses combine: `all` (the default: once all have finished in the same chain) or `any`. For `update`, `""` resets it to `all`. |
+| `action` | `string` | Yes | None | Operation: `add_once`, `add_recurring`, `get`, `update`, or `delete`. |
+| `id` | `string` | Yes for `get`, `update`; preferred for `delete`; unused on add | Generated on add | Target job ID. Add actions always generate a fresh `job-<uuid>`; passing `id` on add is ignored and emits an `id_generated` warning. |
+| `title` | `string` | No | Default task title | Short title. Passing `""` on `update` resets to the default title. |
+| `content` | `string` | Yes for add actions, and for `delete` without `id` | None | Job instructions, or semantic match query when deleting without `id`. On `update`, stored verbatim (outer whitespace trimmed; `people` resolution does not run). |
+| `at` | `string` | Yes for `add_once` | None | One-time timestamp (`YYYY-MM-DD HH:mm`). On `update`, passing `at` alone converts the job to one-time and clears `cron`. |
+| `cron` | `string` | Yes for `add_recurring` | None | Five-field numeric cron expression. On `update`, passing `cron` alone converts the job to recurring and clears `at`. |
+| `tz` | `string` | No | Runtime local timezone | IANA timezone or UTC offset (e.g. `Asia/Tokyo`, `UTC+8`). Passing `""` on `update` clears it. |
+| `people` | `array<string>` | No | None | Mentioned people to resolve into explicit reference IDs when adding content. Add actions only; `update` rejects non-empty `people`. |
+| `chat_id` | `string` | No | Empty (`console:user` in Console on add) | Delivery/context chat ID (e.g. `tg:-1001234567890`). Passing `""` on `update` clears it (no fallback default). |
+| `workspace_dir` | `string` | No | Runtime default workspace | Execution workspace: absolute path, `~/...`, or literal `"workspace_dir"` for the workspace attached to the current conversation. Must exist at add/update time. Passing `""` on `update` resets to the runtime default. |
+| `bash_env` | `array<object>` | No | None | Per-job environment variables injected into `bash`: `[{"name": "REPORT_MODE", "value": "weekly"}]`. Names must match `[A-Za-z_][A-Za-z0-9_]*`; values may use `${NAME}` env references (preferred over plaintext secrets). On `update`, replaces the entire list (`[]` clears; omitting preserves). |
+| `add_triggers` | `array<object>` | No | None | Additional triggers (`add_*` and `update`), up to `16` total per job: `{"kind": "schedule", "cron": "0 9 * * *", "tz": "UTC"}` (or `at`), `{"kind": "poke"}` (max 1 per job), or `{"kind": "message", "channel": "telegram", "chat_id": "tg:-1001234567890"}`. Each added trigger receives a generated `id` returned in the result. |
+| `remove_triggers` | `array<string>` | No | None | `update` only: trigger `id`s to delete (discoverable via `get`). Unknown IDs fail. Top-level `at`, `cron`, and `tz` always mirror the job's first schedule trigger. |
+| `uses` | `array<object>` | No | None | Upstream jobs (max `8`): `[{"job_id": "job-..."}]`. No extra fields are permitted (`mode` and `max_age` are rejected). On `update`, replaces the entire list (`[]` clears; omitting preserves). |
+| `join` | `string` | No | `all` | Multi-dependency join rule: `all` (waits until all `uses` finish in the same chain) or `any`. Passing `""` on `update` resets to `all`. |
 
-`get` returns the job with this `id`, with an explicit `enabled` boolean, its `triggers` (each with its `id`), its `uses` and its `join`. An unknown `id` is an error.
+### Action semantics (`get` and `update`)
 
-`update` edits a task in place by `id` and changes only the parameters passed: every omitted field (including `bash_env`, `workspace_dir`, schedule, `tz`, `chat_id` and `title`) and the task's run metadata keep their values, and the `id` stays the same. Edit tasks with `update`, not by deleting and re-adding them. Pass at least one field to change; `null` is rejected for every field rather than read as "keep" or "clear" (omit a field to keep it, pass `""` or `[]` to clear it). Parameters `update` does not use are ignored.
+- **`get`:** returns the full record for `id`—including an explicit `enabled` boolean, `triggers` (with per-trigger `id`s), `uses`, and `join`. Fails if `id` does not exist.
+- **`update`:** modifies an existing job transactionally in place by `id` (prefer `update` over delete-and-recreate so run history and `id` remain intact).
+  - Only passed fields change; omitted fields (`bash_env`, `workspace_dir`, schedule, `tz`, `chat_id`, `title`) and run metadata retain their stored values.
+  - At least one mutable field must be supplied.
+  - `null` is rejected for every field (omit a field to keep it; pass `""` or `[]` to clear it). Unused parameters are ignored.
 
-Returns:
+### Return payload and secret redaction
 
-All actions return JSON with:
+All actions return a JSON object containing:
 
-- `ok`: whether the operation succeeded (boolean).
-- `action`: executed action.
-- `task_count`: number of tasks after the operation.
-- `task`: the added, read or updated job (add actions, `get` and `update`), with an explicit `enabled` boolean.
-- `deleted`: the deleted task (`delete`).
-- `fields`: the fields `update` changed, for example `["content", "bash_env"]` (`update` only).
-- `warnings`: optional warnings (add actions): reference resolution, and `id_generated` when an `id` was passed.
+- `ok` (`boolean`): whether the operation succeeded.
+- `action` (`string`): executed action name.
+- `task_count` (`integer`): total jobs remaining after the operation.
+- `task` (`object`): added, fetched, or updated job record (`add_once`, `add_recurring`, `get`, `update`) with explicit `enabled`.
+- `deleted` (`object`): removed job record (`delete` only).
+- `fields` (`array<string>`): modified field names, e.g. `["content", "bash_env"]` (`update` only).
+- `warnings` (`array<string>`, optional): add-time warnings for reference resolution or `id_generated`.
 
-A task in a result never includes `bash_env` values: `bash_env` is left out and `bash_env_names` lists the variable names, for example `"bash_env_names": ["API_TOKEN"]`. Errors name a bad entry by its index, never its value. In tool events, `tool_call_params` logs and the `chat` command's tool activity line and transcript, `job_manage` arguments (also when called as `todo_update`) show each `bash_env` name with its value as `"[redacted]"`; a [`codemode`](#codemode) script that calls `job_manage` is shown by its size only.
+**`bash_env` redaction:**
+- Returned job objects never expose `bash_env` values; `bash_env` is omitted and replaced by `bash_env_names` (e.g. `["API_TOKEN"]`). Validation errors identify malformed entries strictly by array index, never by value.
+- In tool events, `tool_call_params` logs, and `morph chat` tool activity lines and transcripts, `job_manage` (and `todo_update`) arguments redact every `bash_env` value as `"[redacted]"`. Any [`codemode`](#codemode) script that calls `job_manage` logs only script size rather than source code.
 
-Constraints:
+### Constraints, retries, and errors
 
-- Controlled by `tools.job_manage.enabled`; while that is not set, by the earlier `tools.todo_update.enabled` (default `true`).
-- The jobs are shared with the scheduler, the Console and `todo_list` through `agent.db`'s `jobs` table, in this process or another: each change is one transaction, and every read sees what the others committed.
-- Add actions require an LLM client and model when `people` resolution is needed.
-- Add actions validate markdown reference IDs before writing.
-- `get`, `update` and delete by `id` do not require an LLM.
-- A one-time job whose scheduled run fails is tried again after 1, 5, 15 and 60 minutes and then left as it is; `update` with a new `at` starts it afresh.
-- Triggers, `uses` and `join` are checked as `PUT /todo/tasks` checks them, with the same error texts: an unknown trigger `kind`, a schedule trigger without exactly one of `at` and `cron`, a second poke trigger, a message trigger without `channel` or `chat_id`, an unknown used job, a job that uses itself, a loop (named), a job used twice, an unknown `join`. A job that other jobs use cannot be deleted.
-- `update` runs in one transaction: an unknown `id`, an invalid field, or a resulting task that does not validate (for example a bad schedule or `bash_env` name) returns an error and leaves the stored task unchanged.
-- Delete without `id` uses LLM semantic matching on `content`; no match and ambiguous match both return errors.
-
-Errors (string matching):
+- **Transactional SQLite sharing:** `job_manage`, the scheduler, the Console, and `todo_list` share the `jobs` table in `agent.db` across processes; every write executes in a single transaction.
+- **LLM dependency:** `add_*` (when `people` resolution runs) and semantic `delete` (when `id` is omitted) require an injected LLM client and model; `add_*` also validates Markdown reference IDs before writing. `get`, `update`, and `delete` by `id` require no LLM. Semantic `delete` without `id` errors on zero matches or ambiguous multi-matches.
+- **One-time retry schedule:** if a scheduled one-time (`at`) job run fails, the scheduler retries after `1`, `5`, `15`, and `60` minutes before stopping; updating the job with a new `at` resets retry state.
+- **Graph & trigger validation:** `triggers`, `uses`, and `join` enforce the exact validation rules and error messages of `PUT /todo/tasks`—rejecting unknown trigger `kind`s, schedule triggers without strictly one of `at` or `cron`, duplicate `poke` triggers, message triggers missing `channel` or `chat_id`, unknown upstream jobs, self-references, dependency cycles (naming the loop), duplicate entries in `uses`, unknown `join` modes, and deletion of any job currently referenced in another job's `uses`.
 
 | Error substring | Trigger |
 |---|---|
-| `job_manage tool is disabled` | Tool is disabled. |
+| `job_manage tool is disabled` | Tool disabled by configuration. |
 | `action is required` | Missing `action`. |
-| `content is required` | Missing or empty `content` for an add action. |
-| `invalid action:` | `action` is not `add_once/add_recurring/get/update/delete`. |
-| `job_manage unavailable (missing llm client)` | LLM client not injected. |
-| `job_manage unavailable (missing llm model)` | LLM model not configured. |
-| `no TODO task with that id` | `get` or `update` named an `id` the list does not have. |
-| `was not imported into agent.db` | The one-time import of `cron.yaml` failed; the error names every rejected record (see [TODO and Heartbeat](../web/vitepress/docs/guide/todo-and-heartbeat.md)). |
-| `invalid reference id:` | Invalid `(...)` reference exists in text. |
-| `missing_reference_id` | Mentioned person cannot be uniquely resolved to a reference ID. |
-| `people must be an array of strings` | `people` is not a string array. |
-| `people is not used by update` | `update` received a nonempty `people`. |
-| `workspace_dir:` | `workspace_dir` does not exist, is not a directory, or names the current workspace when none is attached. |
-| `update needs the id of the task to change` | `update` without `id`. |
-| `update needs at least one field to change` | `update` with no field to change. |
-| `no TODO task with that id` | `update` named an unknown `id`. |
-| `must be a string` / `must be an array` | A field has the wrong type or is `null`. |
-| `bash_env must be an array of` | `bash_env` is not a list of `{name, value}` objects. |
-| `bash_env[` | A `bash_env` entry has a missing or invalid name or value. |
-| `invalid reference_resolve response` | Reference insertion LLM returned invalid JSON. |
+| `invalid action:` | `action` is not one of `add_once`, `add_recurring`, `get`, `update`, or `delete`. |
+| `content is required` | Missing or empty `content` on an add action. |
+| `job_manage unavailable (missing llm client)` | LLM client not injected when LLM resolution/matching is required. |
+| `job_manage unavailable (missing llm model)` | LLM model not configured when LLM resolution/matching is required. |
+| `was not imported into agent.db` | One-time `cron.yaml` migration failed; error lists all rejected records (see [TODO and Heartbeat](../web/vitepress/docs/guide/todo-and-heartbeat.md)). |
+| `no TODO task with that id` | `get` or `update` specified an unknown `id`. |
+| `update needs the id of the task to change` | `update` called without `id`. |
+| `update needs at least one field to change` | `update` called with no mutable fields. |
+| `people must be an array of strings` | `people` is not `array<string>`. |
+| `people is not used by update` | `update` called with non-empty `people`. |
+| `invalid reference id:` | Content contains a malformed `(...)` reference ID. |
+| `missing_reference_id` | Mentioned person could not be uniquely resolved to a reference ID. |
+| `invalid reference_resolve response` | Reference-resolution LLM call returned invalid JSON. |
+| `workspace_dir:` | Path does not exist, is not a directory, or passed `"workspace_dir"` when no conversation workspace is attached. |
+| `must be a string` / `must be an array` | Field has wrong JSON type or `null`. |
+| `bash_env must be an array of` | `bash_env` is not an array of `{name, value}` objects. |
+| `bash_env[` | Entry at index has a missing or invalid `name` or `value`. |
 | `no matching TODO task` | Delete found no matching task. |
-| `ambiguous cron task match` | Delete without `id` matched multiple candidates. |
-| `invalid semantic_match response` | Delete semantic match LLM returned invalid JSON/schema. |
+| `ambiguous cron task match` | Semantic delete without `id` matched multiple tasks. |
+| `invalid semantic_match response` | Semantic-delete LLM call returned invalid JSON/schema. |
 
-## Memory and journal tools
-
-Purpose: keep facts across conversations, and check what was actually said. Each tool is bound to the run's audience: it reads and writes only what that audience may hear, and anything else reads as not found. See [Memories](./memories.md).
-
-`memory_save`:
-
-| Parameter | Type | Required | Default | Description |
-|---|---|---|---|---|
-| `subject` | `string` | No | The person or group of the run | `owner`, `general`, `contact:<contact id>`, or `conversation:<key>`. |
-| `name` | `string` | Yes | None | Kebab-case slug, unique per subject; reusing it replaces that memory. |
-| `type` | `string` | Yes | None | `person`, `feedback`, `context`, or `reference`. |
-| `description` | `string` | Yes | None | One line, at most 200 characters. |
-| `body` | `string` | Yes | None | The fact, at most 4 KiB. Feedback and context end with `Why:` and `How to apply:` lines. |
-| `visibility` | `string` | No | Where it was learned | `private`, `conversation`, or `public`; narrowed to the widest the audience allows, and the result says so. |
-| `source_events` | `array<string>` | No | None | Journal event IDs the memory comes from. |
-
-Returns `status` (`created` or `replaced`), `id`, `subject`, `name`, `visibility` and `notes`. A save the rules refuse returns an error that says why.
-
-`memory_search`: `query`, `subject`, `type`, `limit` (1–50, default 10). Returns `memories` and `has_more`.
-
-`memory_forget`: `id`. Deletes a memory learned in the run's audience; the owner may delete any.
-
-`journal_search`: `query`, `since` and `until` (RFC 3339 or `YYYY-MM-DD`), `domain`, `limit` (1–100, default 20). Returns `events` (`seq`, `id`, `time`, `domain`, `type`, `task_id`, `text` excerpt) and `has_more`. The owner searches every event; anyone else only their own conversation's.
-
-`journal_read`: `seq`. Returns the event with its payload, cut at 8 KiB (`truncated`).
-
-## Other topics and workspaces (Console)
-
-Purpose: let the owner's Console chat reach past its own topic: other workspaces and other topics. Only the Console owner's own chat runs get these tools; each call is refused from any other run, audience or subtask. See [Console](./console.md#other-topics-and-workspaces).
-
-`workspace_list`: `limit` (1–50, default 20). Returns `workspaces` (`path`, `display` with `~`, `exists`, `last_used`, `kinds` from `attached`/`default`/`recent`, the attached `topics` with `id` and `title` (at most 10, `topics_more`), `current` for the one the task uses now, `topic_workspace` for the topic's own) and `has_more`. Read-only.
-
-`workspace_use`:
-
-| Parameter | Type | Required | Default | Description |
-|---|---|---|---|---|
-| `path` | `string` | Yes | None | A workspace from `workspace_list` or a folder inside one, or a folder the user named in this message (absolute or `~/`). A relative path is taken from the workspace in use. |
-
-Switches the running task's workspace for the rest of the task; the topic's attachment does not change. Returns `workspace_dir`, `display`, `activity` (`Using ~/proj/api`), `topic_workspace`, `is_topic_own` and a `note`. A missing, unreadable, unknown or denied folder (`tools.read_file.deny_paths`, protected state files, the state folder, also through symlinks) fails and leaves the workspace as it was. The switch asks for no approval: `write_file`, `bash`, `powershell`, `coder`, `spawn`, `image_generate` and `image_edit` then run in the new workspace as they would in the topic's, including calls later in the same step; Guard approvals and forced-approval tools still ask as anywhere. Codemode scripts cannot call it.
-
-`topic_search`: `query` (every word must appear in the title, tags, the user's messages or the replies; omit to list), `tag`, `limit` (1–30, default 10). Returns `topics` (`id`, `title`, `kind` (`topic`, `todo`, `agent_link` or `awareness`), `tags`, `last_activity`, `workspace`, `workspace_source`, `matched_in`, `excerpt`, `excerpt_task_id`), most recently active first, and `has_more`; `partial` when it stopped after reading 20,000 messages.
-
-`topic_read`: `topic_id` (required), `cursor` (`next_cursor` from the previous page), `limit` (1–20, default 5). Returns `topic` (`id`, `title`, `kind`, `tags`, `last_activity`, `workspace`, `workspace_source`), `turns` newest first (`task_id`, `time`, `status`, `message` up to 2,000 characters, `reply` up to 4,000, `error`, attachment names in `files`, referenced file names in `referenced_files`, `*_truncated` flags) and `next_cursor` while older turns remain.
-
-Both topic tools' results reach the model as untrusted tool output, like `read_file`'s.
-
-## `work_thread` (Console)
-
-Purpose: from Solo or an ordinary Console owner topic, start work in a topic and workspace of its own (a work thread) that runs in the background while the calling topic stays free for the next message. In Solo it is always listed; in an ordinary owner topic (one without `started_from`) it is a deferred tool found with `tool_search` when `tools.tool_search.enabled` is on (listed when `tool_search` is off). Work threads themselves cannot start further threads, and calls are refused from any work thread, TODO, Awareness, Agent Link, channel runtime, other audience, subtask or codemode script. See [Console](./console.md#solo).
-
-| Parameter | Type | Required | Default | Description |
-|---|---|---|---|---|
-| `task` | `string` | Yes | None | What the thread should do, complete: the thread does not see the calling topic's conversation. |
-| `workspace` | `string` | Yes | None | The thread's workspace: a workspace from `workspace_list` or a folder inside one, or a folder the user named in this message (absolute or `~/`). |
-| `title` | `string` | For a new thread | None | The thread's title (at most 80 characters). |
-| `topic_id` | `string` | No | None | An existing topic to give more work, in its own workspace. The caller's own topic as well as Solo, Awareness, TODO and Agent Link topics are refused. |
-| `role` | `string` | For a new thread, while the avatars are on a role set | None | The id of the role the thread's avatar takes ([Agents](agents.md#roles)). Offered only while `avatars.role_set` names a role set; the description lists each role's `id`, `name` and `use_when`. |
-| `coder` | `string` | No | None | Optional direct coding CLI (`codex`, `claude`, `agy`, or `grok`) for a new thread when running a dedicated coding-CLI session. Cannot be combined with `model_profile`. |
-| `model_profile` | `string` | No | None | Optional model profile name (from `list_model_profiles`) to run the whole thread on a different model, cheaper or stronger than the calling topic's. Holds for the thread's later tasks, cannot be combined with `coder`, and a thread continued with `topic_id` keeps its own. |
-
-Creates the topic (marked `started_from: "<origin topic id>"`, `"_solo"` from Solo) with the workspace attached, or continues `topic_id`, records the thread's card in the calling origin topic and submits the task to the Console's queue; returns at once with `topic_id`, `task_id`, `title`, `workspace`, `state` (`running`), `continued`, a `note`, `works_as` when the thread's avatar took a role (the name it goes by: "Builder", or "Builder-2" while another Builder is at work), and `model_profile` when the thread runs on a named profile. With the avatars on a role set a new thread needs a `role`: a call without one, or with an id the set does not have, starts nothing, and the error lists the roles. When `model_profile` is given for a new thread, it must name a configured text-capable profile (`list_model_profiles` lists the choices): an unknown or non-text profile fails before anything is created and lists the usable names, and `model` is refused pointing at `model_profile`. The assigned profile is stored on the topic and applies to every later task in the thread that names no profile of its own (precedence: task's own profile > thread's assigned `model_profile` > role's `model_profile` > default route); if a stored profile is later removed or loses text ability, tasks fall back with a warning. When both `role` and `model_profile` are given, the role still sets the thread's name and prompt while `model_profile` replaces only the role's model profile. `model_profile` cannot be combined with `coder`. A call with `topic_id` takes no role and keeps the thread's assigned profile: omitting `model_profile` or repeating the thread's own is accepted, while giving another (or giving one to a thread that had none) is refused. A missing, unknown or denied folder fails and starts nothing: the model asks the user which workspace. A topic still running a task is refused. The thread works in its workspace as its own: no approval is asked for the workspace itself, whether or not it is the origin topic's, nor after a later `workspace_use` in the thread. Guard approvals and a coding agent's own permissions ask as in any topic. When the thread's task ends, the origin topic gets its summary. Codemode scripts cannot call it.
+---
 
 ## `todo_list`
 
-Purpose: list the scheduled TODO tasks, the jobs `job_manage` maintains: one-time and recurring, enabled and disabled.
+Purpose: list all scheduled TODO jobs (one-time and recurring, enabled and disabled) stored in `<file_state_dir>/agent.db`.
 
-Parameters: none. The tool always reads the runtime's own TODO list (the `jobs` table of `<file_state_dir>/agent.db`); a caller cannot name another path, and other parameters are ignored.
+Parameters: none (always reads the runtime's own `jobs` table; extra parameters are ignored).
 
 Returns JSON:
 
-- `count`: number of tasks.
-- `tasks`: every task in list order, `[]` when there are none. Each task has:
-  - `id`, `title`, `content`.
-  - `enabled`: always present. `false` for a task that is turned off, `true` otherwise (a task stored without `enabled` is on).
-  - `at` (one-time, `YYYY-MM-DD HH:mm`) or `cron` (recurring), and `tz` when set.
-  - `chat_id`, `workspace_dir`, `last_run_at`, `last_run_status` when set.
-  - `bash_env_names`: the names of the task's `bash_env` variables. Values are never returned.
-
-Example:
+- `count` (`integer`): total number of tasks.
+- `tasks` (`array<object>`): all tasks in list order (`[]` when empty), each containing:
+  - `id`, `title`, `content`
+  - `enabled` (`boolean`, always present; stored records without an explicit flag default to `true`)
+  - `at` (`YYYY-MM-DD HH:mm`) or `cron`, plus `tz` when set
+  - `chat_id`, `workspace_dir`, `last_run_at`, `last_run_status` when set
+  - `bash_env_names` (`array<string>`): names of configured `bash_env` variables (values are never returned)
 
 ```json
-{"count":2,"tasks":[
-  {"id":"daily-report","title":"Daily report","enabled":true,"cron":"0 9 * * *","tz":"Asia/Tokyo","content":"Write the daily report"},
-  {"id":"renew-domain","title":"Renew domain","enabled":false,"at":"2027-03-04 08:30","content":"Renew the domain"}
-]}
+{
+  "count": 2,
+  "tasks": [
+    {"id": "daily-report", "title": "Daily report", "enabled": true, "cron": "0 9 * * *", "tz": "Asia/Tokyo", "content": "Write the daily report"},
+    {"id": "renew-domain", "title": "Renew domain", "enabled": false, "at": "2027-03-04 08:30", "content": "Renew the domain"}
+  ]
+}
 ```
 
 Notes:
 
-- Read-only: it never adds, changes, enables, disables or runs a task, and does not compute next run times.
-- Registered whenever the runtime has a state folder, with or without `job_manage`. With `BuiltinToolNames` set, it must be named there.
-- A list that cannot be read (for example a damaged `agent.db`, or a `cron.yaml` whose import failed) is an error, never an empty result.
+- Strictly read-only: never modifies jobs or computes upcoming fire times.
+- Registered whenever the runtime has a state folder, even if `job_manage` is disabled (must be included in `BuiltinToolNames` when an explicit allowlist is set).
+- Unreadable state (such as a corrupted `agent.db` or failed `cron.yaml` import) returns an explicit error rather than an empty list.
+
+---
+
+## Memory and journal tools
+
+Purpose: persist structured facts across conversations and search verbatim event history. Every memory and journal tool is bound to the current run's audience—it reads and writes strictly within what that audience is permitted to see, treating out-of-scope records as not found. See [Memories](./memories.md).
+
+### `memory_save`
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `subject` | `string` | No | Person or group of the active run | Target scope: `owner`, `general`, `contact:<contact id>`, or `conversation:<key>`. |
+| `name` | `string` | Yes | None | Kebab-case slug unique per `subject`; saving an existing slug replaces that memory. |
+| `type` | `string` | Yes | None | Memory category: `person`, `feedback`, `context`, or `reference`. |
+| `description` | `string` | Yes | None | Single-line summary (max `200` characters). |
+| `body` | `string` | Yes | None | Memory content (max `4` KiB). `feedback` and `context` memories must end with `Why:` and `How to apply:` lines. |
+| `visibility` | `string` | No | Scope where learned | `private`, `conversation`, or `public`; automatically narrowed to the widest level permitted for the active audience (noted in the response). |
+| `source_events` | `array<string>` | No | None | Originating journal event IDs. |
+
+Returns `{status, id, subject, name, visibility, notes}` where `status` is `created` or `replaced`. Policy violations return a descriptive error.
+
+### Deferred lookup and deletion tools
+
+| Tool | Parameters | Behavior & return payload |
+|---|---|---|
+| `memory_search` | `query`, `subject`, `type`, `limit` (`1`–`50`, default `10`) | Searches accessible memories; returns `{memories, has_more}`. |
+| `memory_forget` | `id` | Deletes a memory learned in the run's audience (the owner can delete any memory). |
+| `journal_search` | `query`, `since` & `until` (RFC 3339 or `YYYY-MM-DD`), `domain`, `limit` (`1`–`100`, default `20`) | Searches journal history (all events for the owner; current conversation only for others). Returns `{events, has_more}` with `{seq, id, time, domain, type, task_id, text}` excerpts. |
+| `journal_read` | `seq` | Reads a single journal event and its payload, truncated at `8` KiB (`truncated: true` when cut). |
+
+---
+
+## Other topics and workspaces (Console)
+
+Purpose: allow the owner's Console chat runs to inspect and switch workspaces or search and read other Console topics. Registered exclusively for the Console owner's interactive chat runs; calls from any other runtime, audience, or subtask are refused. See [Console](./console.md#other-topics-and-workspaces).
+
+### `workspace_list`
+
+Read-only. Accepts optional `limit` (`1`–`50`, default `20`). Returns `{workspaces, has_more}` where each entry includes:
+- `path`, `display` (`~`-shortened), `exists`, `last_used`
+- `kinds` (subset of `attached`, `default`, `recent`)
+- `topics` (up to `10` attached topics with `id` and `title`, plus `topics_more`)
+- `current` (`true` for the workspace currently active in this task) and `topic_workspace` (`true` for the topic's own attached workspace)
+
+### `workspace_use`
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `path` | `string` | Yes | None | Workspace returned by `workspace_list`, a subdirectory inside one, or a folder explicitly named by the user in the current message (absolute or `~/`). Relative paths resolve against the task's active workspace. |
+
+Behavior and constraints:
+- Switches the active working directory **for the remainder of the running task only** without altering the topic's persistent workspace attachment.
+- Returns `{workspace_dir, display, activity, topic_workspace, is_topic_own, note}` (e.g. `activity: "Using ~/proj/api"`).
+- Fails without changing state if the target directory is missing, unreadable, unapproved/unknown, or blocked by `tools.read_file.deny_paths`, protected state files, or `file_state_dir` (checked after symlink resolution).
+- Requires no approval for the switch itself: subsequent `write_file`, `bash`, `powershell`, `coder`, `spawn`, `image_generate`, and `image_edit` calls—including calls later in the same turn—operate in the new workspace just as they would in the topic's own workspace. Guard approvals and forced-approval tools still prompt normally.
+- Cannot be called from [`codemode`](#codemode) scripts.
+
+### `topic_search` and `topic_read`
+
+- **`topic_search`:** accepts `query` (all words must match across title, tags, user messages, or replies; omit to list recent topics), `tag`, and `limit` (`1`–`30`, default `10`). Returns `{topics, has_more, partial}` ordered most-recently-active first (`partial: true` if scanning stopped at the `20,000`-message cap). Each topic entry contains `id`, `title`, `kind` (`topic`, `todo`, `agent_link`, or `awareness`), `tags`, `last_activity`, `workspace`, `workspace_source`, `matched_in`, `excerpt`, and `excerpt_task_id`.
+- **`topic_read`:** accepts required `topic_id`, optional `cursor` (`next_cursor` from the prior page), and `limit` (`1`–`20`, default `5`). Returns `{topic, turns, next_cursor}` with `turns` ordered newest first. Each turn contains `task_id`, `time`, `status`, `message` (capped at `2,000` chars), `reply` (capped at `4,000` chars), `error`, attachment names in `files`, referenced filenames in `referenced_files`, and `*_truncated` booleans.
+- Outputs from both `topic_search` and `topic_read` enter the model context tagged as untrusted tool data (identical to `read_file`).
+
+---
+
+## `work_thread` (Console)
+
+The Console owner can start or continue background work in another topic and workspace. Solo always lists `work_thread`. Ordinary owner topics without `started_from` list it only when `tools.tool_search.enabled` is off. Otherwise, find it with `tool_search`. Work threads, TODO, Awareness, Agent Link, channel runtimes, other audiences, subtasks and codemode scripts cannot call it. See [Console](./console.md#solo).
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `task` | `string` | Yes | None | Self-contained instructions for the thread (the thread does not see the calling topic's conversation history). |
+| `workspace` | `string` | Yes | None | Target workspace: an entry from `workspace_list`, a subdirectory inside one, or a path explicitly named by the user in the current message (absolute or `~/`). |
+| `title` | `string` | For new threads | None | Thread topic title (max `80` characters). |
+| `topic_id` | `string` | No | None | Existing thread or ordinary topic ID to continue in its own workspace. The caller's own topic, Solo, Awareness, TODO, and Agent Link topics are rejected. |
+| `role` | `string` | For new threads when `avatars.role_set` is active | None | Role ID for the thread's avatar ([Agents](arch/agents.md#roles)). Offered only while `avatars.role_set` names a role set; schema description lists each role's `id`, `name`, and `use_when`. |
+| `coder` | `string` | No | None | Run a new thread directly as a dedicated coding-CLI session (`codex`, `claude`, `agy`, or `grok`). Mutually exclusive with `model_profile`. |
+| `model_profile` | `string` | No | None | Named model profile (from `list_model_profiles`) to run the entire thread—including its future tasks—on a specific model. Mutually exclusive with `coder`; persisted on new threads and immutable when continuing via `topic_id`. |
+
+### Execution lifecycle and return payload
+
+- For new topics, the runtime sets `started_from` to the calling topic ID (`_solo` for Solo) and attaches `workspace`. Continuing `topic_id` preserves its original `started_from`. In both cases the runtime records a card in the calling topic, queues the task and returns immediately with:
+  - `topic_id`, `task_id`, `title`, `workspace`, `state` (`"running"`), `continued`, `note`
+  - `works_as` (when a role is assigned—e.g. `"Builder"`, or `"Builder-2"` if another Builder is concurrently active)
+  - `model_profile` (when running on a named profile)
+- When the background task finishes, its summary is delivered to the calling topic.
+
+### Roles, model profiles, and `coder` precedence
+
+- **Role requirement:** while `avatars.role_set` is configured, every new thread requires a valid `role`; missing or unknown role IDs fail before creating a topic and list the available roles.
+- **Model profile validation and persistence:** on a new thread, `model_profile` must name a configured text-capable profile (`list_model_profiles`); unknown or non-text profiles fail upfront with the list of valid choices, and passing `model` is rejected with an error pointing to `model_profile`. The chosen profile is stored on the topic and governs all subsequent tasks in that thread unless a task specifies its own override:
+  - Precedence: `task's own profile` > `thread's stored model_profile` > `role's model_profile` > `default route`.
+  - If a stored profile is later deleted or loses text capability, future tasks fall back with a warning.
+  - Passing both `role` and `model_profile` retains the role's display name and system prompt while overriding only the role's `model_profile`.
+  - `model_profile` and `coder` cannot be combined. (If a role's own `model_profile` targets `coder:<backend>` and neither `coder` nor `model_profile` is passed, `work_thread` starts a direct coder thread on that backend; see [Roles](#roles).)
+- **Continuing via `topic_id`:** continuation calls do not accept a new `role` and retain the topic's stored `model_profile` (omitting `model_profile` or repeating the stored name succeeds; passing a different profile—or passing one for a thread created without a profile—is rejected).
+
+### Workspace, approvals, and restrictions
+
+- Fails without starting anything if `workspace` is missing, unknown, or denied (prompting the model to ask the user which workspace to use), or if `topic_id` already has a task running.
+- The thread owns its attached workspace: no workspace-switch approval is requested (even when different from the calling topic's workspace, or after a subsequent `workspace_use` inside the thread). Guard approvals and coding-CLI permission prompts behave identically to any other Console topic.
+- Cannot be called from [`codemode`](#codemode) scripts.
+
+---
 
 ## `config_get` and `config_set`
 
-The agent's own config, where `morph config` keeps it: `agent.db` in the state folder, or the file `--config` names. Both are deferred: they are not in a request until `tool_search` finds them (for example the query `config settings`). `tools.config_get.enabled` and `tools.config_set.enabled` (both default on) switch them off; with `tools.tool_search.enabled` off neither is registered. An embedding program gets them only when it sets the `config` key to its config file.
+Purpose: inspect and modify the agent's configuration where `morph config` stores it: `agent.db` in the state folder, or the YAML file passed via `--config`.
 
-`config_get` reads values and structure together:
+Availability:
+- Both tools are **deferred** (hidden until discovered via `tool_search`, e.g. `config settings`) and require `tools.tool_search.enabled=true`.
+- Controlled individually by `tools.config_get.enabled` and `tools.config_set.enabled` (both default `true`).
+- Embedded `integration` programs receive them only when setting the `config` key to their config file path.
+- Awareness runs (heartbeat, cron) register `config_get` only, never `config_set`.
 
-- No `path`: the top-level sections, each with a one-line description.
-- A section (`llm`, `tools.bash`, `telegram`): every key under it. A key (`llm.model`): that key. A path inside a value the config sets (`llm.profiles.cheap`, `mcp.servers.0`) works too.
-- Each key has its value as written (`${VAR}` and secret references are not expanded), `type`, `default`, `allowed_values`, `min`/`max`, `apply_mode`, `sensitive`, `settable` (with `not_settable_reason`), `env_override` and `comment`. Types, defaults and apply modes come from the field registry (`internal/configsettings/fields.go`); comments come from the embedded `config.example.yaml`, so its keys outside the registry are listed with their comment too. What the config sets outside both is listed as well.
-- Secrets are never returned. Every `Sensitive` field, anything under `secrets` and `auth_profiles`, keys named like credentials (`api_key`, `*_token`, `*_secret`, `password`, ...), header and environment values, `${secret:...}` and `${aws-sm:...}` references anywhere, and any value that holds a secret's value (a copy, or a YAML alias) read `********`; a secret key also says `secret: {set, source}` with `source` one of `literal`, `env`, `secret_store`, `aws_secrets_manager`, `template` or `env_override`. Environment variable names and secret ids of secret keys are not shown.
+### `config_get`
 
-`config_set` sets one key (`path`, `value` read as YAML like `morph config set`) or removes it (`unset: true`):
+Reads configuration values alongside schema metadata:
 
-- It always asks for approval, through the guard's forced approvals (`guard/forced.go`), even with `guard.enabled` off; without an approval store it is denied. The approval shows the key, its current value and the new one, secrets masked (the approval card lists these instead of the call's parameters, and logs and tool events withhold the value). A denied approval changes nothing. Codemode scripts cannot call it.
-- Only the owner in a private conversation: refused in group chats, for contacts, in subtasks, in runs that do not say who they talk to (`morph run`, the runtime API), and never registered for heartbeat and scheduled runs.
-- Refused before asking: keys outside the field registry; `guard`, `secrets`, `auth_profiles`, `console`, `server.auth_token`, `llm.endpoint` and every other `endpoint`/`base_url`/`service_url`, `llm.profiles`, `llm.headers`, `mcp`, `*.owners`, `admins`, `tools.*.deny_paths`, `tools.*.injected_env_vars`, `tools.*.elevation`, `tools.coder.bypass_approvals`, `logging.redact_keys`, `workspace_dir`, `file_cache_dir`, `file_state_dir` (and anything that holds one of them); keys an environment variable sets; values of the wrong kind, outside the allowed values or range; a route that names a missing profile; values that hold the `********` mask, a `${secret:...}` reference, or a `${...}` reference anywhere but as the whole value of a secret key; credential, header or endpoint keys inside a structured value.
-- A secret key's plain-text value goes to the system keyring (`configsettings.ProtectSecrets`) and the config keeps a `${secret:...}` reference; without a keyring (or with `MISTER_MORPH_DISABLE_KEYRING`) only a whole `${ENV_NAME}` or `${aws-sm:...}` reference is accepted. A replaced keyring entry is deleted.
-- The change is saved like a Console settings change, as the agent's (`updated_by = 'agent'` in `agent.db`); the Console reloads its runtimes right away, the channel runtimes on their next config check. The result has `apply_mode` (`immediate`, `next_generation`, `runtime_restart` or `process_restart`) and an `apply_note` saying what the user still has to do.
+- **Path addressing:**
+  - Omitted `path`: lists top-level sections with one-line summaries.
+  - Section path (e.g. `llm`, `tools.bash`, `telegram`): returns every key under that section.
+  - Leaf or nested path (e.g. `llm.model`, `llm.profiles.cheap`, `mcp.servers.0`): returns that specific entry.
+- **Metadata fields:** each entry reports the unexpanded value as written (`${VAR}` and secret references stay unexpanded), `type`, `default`, `allowed_values`, `min`/`max`, `apply_mode`, `sensitive`, `settable` (plus `not_settable_reason`), `env_override`, and `comment`. Types, defaults, and apply modes come from `internal/configsettings/fields.go`; comments come from the embedded `config.example.yaml` (so documented keys outside the field registry still appear with comments, alongside any extra custom keys set in the file).
+- **Secret masking:** secret values are never exposed. Every `Sensitive` registry field, anything under `secrets` or `auth_profiles`, credential-like key names (`api_key`, `*_token`, `*_secret`, `password`, etc.), HTTP header and injected environment values, `${secret:...}` and `${aws-sm:...}` references anywhere, and any value matching a known secret (copies or YAML aliases) return `"********"`. Secret keys additionally include `secret: {set, source}` where `source` is one of `literal`, `env`, `secret_store`, `aws_secrets_manager`, `template`, or `env_override` (never revealing env var names or secret IDs).
+
+### `config_set`
+
+Updates a single configuration key (`path`, plus `value` parsed as YAML identically to `morph config set`) or deletes it (`unset: true`):
+
+- **Mandatory user approval:** every call triggers a forced approval via `guard/forced.go`, even when `guard.enabled` is `false` (calls fail automatically if no approval store is attached). The approval card shows the key path, masked old value, and masked new value rather than raw tool arguments, and logs/events omit the value. Denying approval leaves config untouched. Cannot be called from [`codemode`](#codemode) scripts.
+- **Owner-only audience:** restricted strictly to the owner in a private conversation. Refused in group chats, contact conversations, subtasks, audience-less runs (`morph run`, runtime API), and never registered in heartbeat/cron runs.
+- **Hard-blocked keys and values (rejected before prompting):**
+  - Any key outside the field registry, or any key currently overridden by an environment variable.
+  - Security-critical paths: `guard`, `secrets`, `auth_profiles`, `console`, `server.auth_token`, `llm.endpoint` and all `endpoint`/`base_url`/`service_url` keys, `llm.profiles`, `llm.headers`, `mcp`, `*.owners`, `admins`, `tools.*.deny_paths`, `tools.*.injected_env_vars`, `tools.*.elevation`, `tools.coder.bypass_approvals`, `logging.redact_keys`, `workspace_dir`, `file_cache_dir`, `file_state_dir` (and any parent object containing them).
+  - Structured values containing nested credential, header, or endpoint keys.
+  - Values with invalid types, out-of-range numbers, disallowed enum choices, routes pointing to nonexistent profiles, the literal `"********"` mask, manual `${secret:...}` references, or `${...}` expansion syntax anywhere except as the entire value of a secret key.
+- **Keyring protection for secrets:** plaintext secret values are moved automatically into the OS keyring (`configsettings.ProtectSecrets`) and stored in config as `${secret:...}` references (deleting any superseded keyring entry). When no keyring is available (or `MISTER_MORPH_DISABLE_KEYRING` is set), secret keys accept only full `${ENV_NAME}` or `${aws-sm:...}` references.
+- **Persistence and reload:** saved identically to Console Settings edits with `updated_by = 'agent'` in `agent.db`. Console runtimes reload immediately; channel runtimes pick up changes on their next config poll. Returns `apply_mode` (`immediate`, `next_generation`, `runtime_restart`, or `process_restart`) and a human-readable `apply_note`.
+
+---
 
 ## `contacts_list`
 
-Purpose: list the agent's contacts: people and agents it can reach.
-
-Parameters:
+Purpose: query people and agent contacts stored in `<file_state_dir>/agent.db`.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `status` | `string` | No | `active` | `active`, `inactive` or `all`. |
-| `kind` | `string` | No | All | `human` or `agent`. |
-| `channel` | `string` | No | All | Only contacts on this channel (`telegram`, `slack`, `agentlink`, ...). |
-| `limit` | `integer` | No | `50` | Most contacts to return (at most 200). |
+| `status` | `string` | No | `active` | Filter by status: `active`, `inactive`, or `all`. |
+| `kind` | `string` | No | All | Filter by contact kind: `human` or `agent`. |
+| `channel` | `string` | No | All | Filter by channel (`telegram`, `slack`, `agentlink`, etc.). |
+| `limit` | `integer` | No | `50` | Maximum records returned (capped at `200`). |
 
-Returns JSON: `count`, `total`, `truncated` and `contacts`, each with its `contact_id`, `nickname`, `kind`, `channel`, `status`, `owner`, `paired`, channel identifiers and `last_interaction_at`.
+Returns JSON `{count, total, truncated, contacts}` where each entry includes `contact_id`, `nickname`, `kind`, `channel`, `status`, `owner`, `paired`, channel-specific identifiers, and `last_interaction_at`.
 
 Notes:
+- Registered whenever a contacts folder is configured. Replaces legacy `contacts/ACTIVE.md` and `INACTIVE.md` file reads (those files are migrated once into `agent.db` and renamed `*.imported`).
 
-- Registered whenever the runtime has a contacts folder. It replaces reading `contacts/ACTIVE.md` and `INACTIVE.md` with `read_file`; those files no longer exist (they are imported into `agent.db` once and kept as `*.imported`).
+---
 
 ## `contacts_send`
 
-Purpose: send one message or one local file to one or more contacts (auto-routed via Telegram/Slack/LINE/Lark/Discord/Mixin/WeChat/WhatsApp).
+Purpose: send a message or a single local file to one or more contacts across Telegram, Slack, LINE, Lark, Discord, Mixin, WeChat, WhatsApp, or Agent Link.
 
-Contact profile maintenance:
-
-- To find contacts, use `contacts_list`. Contacts are rows of `<file_state_dir>/agent.db`, not files; the owner edits them in the Console (one contact's YAML at a time) or with `morph state export` / `import`.
-
-Parameters:
+Contact profiles live in `<file_state_dir>/agent.db` (discoverable via `contacts_list`) and are edited by the owner in Console Contacts (per-contact YAML) or via `morph state export` / `import`.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `contact_id` | `string` | Yes | None | Target contact ID. Multiple contacts may be passed as comma-separated values. |
-| `chat_id` | `string` | No | Empty | Optional chat hint (for example `tg:-1001234567890`, `slack:T001:C002`, `line:Cgroup001`). |
-| `content_type` | `string` | No | `application/json` | Payload type; must be envelope JSON type. |
-| `message_text` | `string` | Conditionally required | None | Message text; the tool wraps it into an envelope. With `path`, the file's optional caption. |
-| `message_base64` | `string` | Conditionally required | None | base64url-encoded envelope JSON. Cannot be combined with `path`. |
-| `path` | `string` | No | None | A local file to send, under `file_cache_dir` or the task's workspace directory. |
-| `filename` | `string` | No | Basename of `path` | Display filename for `path`; requires `path`. |
-| `session_id` | `string` | No | Empty | Session ID (UUIDv7). `contacts_send` always sends `chat.message`. |
-| `reply_to` | `string` | No | Empty | Optional reply target `message_id`. |
+| `contact_id` | `string` | Yes | None | Target contact ID (or comma-separated list of contact IDs). |
+| `chat_id` | `string` | No | Empty | Explicit destination chat hint (e.g. `tg:-1001234567890`, `slack:T001:C002`, `line:Cgroup001`). |
+| `content_type` | `string` | No | `application/json` | Envelope MIME type; must be `application/json` (parameters such as `; charset=utf-8` allowed). |
+| `message_text` | `string` | Conditionally required | None | Plain/Markdown message text (wrapped automatically into an envelope), or optional caption when `path` is set. |
+| `message_base64` | `string` | Conditionally required | None | `base64url`-encoded envelope JSON containing `message_id`, `text`, `sent_at` (RFC 3339), and `session_id` (UUIDv7). Cannot be combined with `path`. |
+| `path` | `string` | No | None | Local file path under `file_cache_dir` or the task's workspace directory. |
+| `filename` | `string` | No | Basename of `path` | Override display filename; requires `path`. |
+| `session_id` | `string` | No | Empty | Session UUIDv7. Outbound topic is always fixed to `chat.message`. |
+| `reply_to` | `string` | No | Empty | Optional target `message_id` to reply to. |
 
-Constraints:
+### Visibility and deferred loading
 
-- Can be disabled via `tools.contacts_send.enabled`.
-- Awareness runs (heartbeat, cron) see it in every request when `tools.contacts_send.enabled=true`.
-- Ordinary runs (Console chat, Telegram, Slack, Discord, LINE, Lark and the other channel runtimes, the CLI and the embedding runtime) never get it in their first request. With `tools.contacts_send.enabled=true` and `tools.tool_search.enabled=true` (both default on), it is a deferred tool: `tool_search` finds it (for example the query `contacts send` or `contacts_send`), and from the next step it is called like any tool. As with other found tools, it stays visible for the rest of the conversation (`/clear` forgets it). With tool search off, ordinary runs have no `contacts_send` at all. Subtasks never get it.
-- Group chats (Telegram groups, Slack channels, Discord servers, LINE and Lark groups, Mixin groups) and Bluesky/X public mentions are the exception: there `contacts_send` is not offered to `tool_search` and cannot be called unless the message names `$contacts_send`.
-- Finding it changes nothing about a send: the same recipient checks, current-conversation block, guard rules, credentials, cooldowns and delivery records apply as in awareness runs.
-- Explicit `$contacts_send` opt-in can expose it for the current task even when `tools.contacts_send.enabled=false`; it does not bypass selected tool allowlists, guard rules, credentials, or runtime prerequisites.
-- Failures: an unknown contact, a contact without a reachable route, a `chat_id` the contact cannot receive in, and a text message (no `path`) to the person of the current conversation, by `contact_id` or `chat_id`, fail with an error and send nothing. The current-conversation error says why (the text would repeat the task's own reply) and what to do instead: answer in the conversation, or pass `path` to send a file. A file may go to that person (see [Sending a file](#sending-a-file)). When the channel rejects a delivery (for example a missing channel credential or a blocked bot), the result's `outcome` has `accepted: false` and an `error`.
-- `contacts_send` always uses topic `chat.message` (caller does not pass `topic`).
-- Telegram text messages render Markdown (bold, italic, code, links) as Telegram HTML, as Telegram channel replies do. If Telegram rejects the markup, the text is sent again as plain text. Write plain Markdown, not Telegram MarkdownV2 escapes. File captions stay plain text.
-- If cross-session forwarding is needed in group chat (for example, explicit "DM someone"), trigger it via explicit task/command, not by routing ordinary group replies to `contacts_send`.
-- If `chat_id` is provided:
-  - Multiple contacts: the explicit chat must be a shared route for every contact; otherwise the tool returns an error instead of choosing another chat. Telegram, Slack, and Lark add mentions; LINE sends to the shared chat without mentions.
-  - Single contact:
-    - Telegram: used only when matching `tg_private_chat_id` or `tg_group_chat_ids`; otherwise falls back to `tg_private_chat_id`.
-    - Slack: used directly as `slack:<team_id>:<channel_id>`.
-    - LINE: used only when matching `line_chat_ids`; otherwise falls back to `line_user_id`.
-    - If still unavailable, the tool returns an error.
-- Without `path`, at least one of `message_text` or `message_base64` is required.
-- `content_type` defaults to `application/json`, and must be `application/json` (parameters allowed, for example `application/json; charset=utf-8`).
-- If `message_base64` is provided, decoded payload must be envelope JSON containing `message_id` / `text` / `sent_at (RFC3339)` / `session_id (UUIDv7)`.
-- Sending to human contacts is allowed by default; actual deliverability still depends on sendable targets in contact profiles (private/group chat IDs).
+- Controlled by `tools.contacts_send.enabled` (default `true`).
+- **Awareness runs (heartbeat, cron):** exposed directly in every request when enabled.
+- **Ordinary runs (Console, direct channel chats, CLI, embedded runtime):** omitted from the initial request. When both `tools.contacts_send.enabled` and `tools.tool_search.enabled` are `true`, it is registered as a **deferred tool** discoverable via `tool_search` (e.g. `contacts send` or `contacts_send`) and remains visible for the rest of that conversation (`/clear` resets discovered tools). When `tool_search` is disabled, ordinary runs do not have `contacts_send` unless explicitly opted in. Subtasks never receive `contacts_send`.
+- **Group chats and public social mentions:** in Telegram groups, Slack channels, Discord servers, LINE/Lark/Mixin groups, and Bluesky/X public mentions, `contacts_send` is excluded from `tool_search` and unavailable unless the triggering prompt contains an explicit `$contacts_send` token. Cross-session forwarding from a group chat (such as *"DM someone"*) must be triggered explicitly rather than routing normal group replies through `contacts_send`.
+- Explicit `$contacts_send` exposes the tool for the current task even when `tools.contacts_send.enabled=false`, without bypassing tool allowlists, Guard checks, credentials, cooldowns, or recipient rules.
+
+### Routing, formatting, and error rules
+
+- **Payload requirements:** without `path`, at least one of `message_text` or `message_base64` is required. Outbound messages always use topic `chat.message`. Sending to human contacts is permitted whenever their profile lists reachable private or group chat targets.
+- **`chat_id` resolution:**
+  - *Multiple contacts:* `chat_id` must be a shared group route valid for **every** listed contact; otherwise the call errors rather than falling back. Telegram, Slack, and Lark prepend mentions; LINE posts to the shared chat without mentions.
+  - *Single contact:* Telegram uses `chat_id` if it matches `tg_private_chat_id` or `tg_group_chat_ids` (else falls back to `tg_private_chat_id`); Slack uses `slack:<team_id>:<channel_id>` directly; LINE uses `chat_id` if it matches `line_chat_ids` (else falls back to `line_user_id`). Errors if no valid route exists.
+- **Telegram Markdown rendering:** text messages render standard Markdown (bold, italic, code, links) into Telegram HTML just like normal Telegram replies—write standard Markdown, not MarkdownV2 escapes. If Telegram rejects the HTML markup, the sender automatically retries as plain text. File captions remain plain text.
+- **Current-conversation text block & delivery errors:** sending a text-only message (no `path`) to the interlocutor of the active conversation (matched by `contact_id` or `chat_id`) is rejected before sending, explaining that text would duplicate the task's normal reply and advising to reply directly or pass `path` to send a file. Unknown contacts, unreachable routes, or invalid `chat_id`s fail upfront. Channel-level rejections (missing bot credentials, blocked bot) return `outcome: {accepted: false, error: "..."}`.
 
 ### Sending a file
 
-Pass `path` to send one file. The destination is chosen exactly as for text; the file never picks a different channel.
+Pass `path` to deliver one local file per call along the contact's normal channel route:
 
 ```json
 {
@@ -602,134 +636,132 @@ Pass `path` to send one file. The destination is chosen exactly as for text; the
 }
 ```
 
-- Where the file may come from: `file_cache_dir` and the task's workspace directory (the attached workspace, or the default `workspace_dir`). `file_cache_dir/...` and `workspace_dir/...` aliases pick a root; a relative path is looked up in `file_cache_dir`, then in the workspace; an absolute path must lie inside one of them after resolving symlinks. `file_state_dir` is never allowed, even inside a workspace. A file produced elsewhere must be copied into `file_cache_dir` first.
-- Rejected before anything is sent: an empty or non-string `path`, `filename` without `path`, `path` with `message_base64`, a non-string `message_text`, a directory, a missing file, a file outside both roots, a symlink that escapes them, a file over 20 MiB to a chat channel, and a file over the Agent Link route's limit (64 MiB streamed, 2 MiB otherwise).
-- A file may go to the person of the current conversation (the user of a direct chat, the chat itself by `chat_id`, a Bluesky or X post's author), alone or in a batch, with or without a caption; a text message to them stays refused. An invalid or empty `path` fails as above and never turns a text message into an allowed one. The file goes through the same roots, size limits, channel support, cooldowns, delivery records and audit as any other file; Bluesky and X direct messages cannot carry files, so a file to a post's author fails there.
-- One file per call. `message_text` is optional; when given it is a caption:
+- **Allowed source roots:** `file_cache_dir` and the task's workspace directory (attached workspace or default `workspace_dir`). Supports `file_cache_dir/...` and `workspace_dir/...` prefixes; relative paths check `file_cache_dir` first, then the workspace; absolute paths must resolve inside one of those two roots after following symlinks. `file_state_dir` is **never** allowed, even if nested inside a workspace—copy files from other locations into `file_cache_dir` first.
+- **Pre-flight rejections:** empty or non-string `path`, `filename` without `path`, `path` combined with `message_base64`, non-string `message_text`, directories, missing files, files/symlinks escaping allowed roots, files exceeding `20` MiB on chat channels (`10` MiB on Discord), and files exceeding the Agent Link limit (`64` MiB streamed, `2` MiB inline).
+- **Current-conversation exemption:** unlike text-only sends, sending a valid `path` **is permitted** to the person or chat of the active conversation (direct chat user, matching `chat_id`, or Bluesky/X post author), alone or in a multi-contact batch, with or without a caption. (Bluesky and X DMs do not support file attachments, so file delivery to a post author fails at the channel layer; an empty/invalid `path` still fails validation and never permits a text send.)
 
-| Channel | File | Caption |
+| Channel | Delivery mechanism & size cap | Caption (`message_text`) handling |
 |---|---|---|
-| Telegram | Always a document (`sendDocument`), keeping a topic target | Attached up to 1,024 characters; longer text follows as a message |
-| Slack | External upload shared in the channel | The upload's initial comment |
-| Lark | File message to the chat or user | Always a separate message after the file |
-| Discord | Attachment in the channel, opening a DM when needed; at most 10 MiB | Attached up to 2,000 characters; longer text follows as a message |
-| Mixin | Data attachment in the conversation | Always a separate message after the file |
-| WeChat, WhatsApp | Through the running channel runtime, as `send_file` / `send_file` do (images and videos as media) | As their file transports handle it |
-| Agent Link (`mm:` contacts) | The file's bytes over the Agent Link connection, saved in the other agent's `file_cache_dir`; at most 64 MiB when every hop streams files, otherwise 2 MiB | The message text |
-| LINE | Not supported; the call fails | |
+| Telegram | `sendDocument` (preserves forum topic target); max `20` MiB | Attached up to `1,024` chars; longer captions follow as a separate message |
+| Slack | External upload shared into target channel; max `20` MiB | Sent as the upload's initial comment |
+| Lark | File message to chat or user; max `20` MiB | Always sent as a separate follow-up message |
+| Discord | Channel attachment (opens DM when needed); max `10` MiB | Attached up to `2,000` chars; longer captions follow as a separate message |
+| Mixin | Data attachment in conversation; max `20` MiB | Always sent as a separate follow-up message |
+| WeChat, WhatsApp | Sent via the active in-process channel runtime (images/videos sent as media, matching `send_file`); fails if that runtime is not running in the same process | Handled natively by the channel's file transport |
+| Agent Link (`mm:`) | Transferred over Agent Link into recipient's `file_cache_dir`; max `64` MiB when every hop supports `files_stream`, else `2` MiB | Delivered as the message text |
+| LINE | Not supported (call fails) | — |
 
-- With several contacts, each planned destination gets one upload, and mentions are kept in its caption.
-- The file is checked again just before the upload. A file that disappeared or changed fails that delivery; the caption is never sent alone.
-- When the file goes out but a caption sent after it fails, the outcome has `accepted: true`, `partial: true` and an `error`. The delivery counts as sent, so it is not uploaded again.
-- WeChat and WhatsApp need their runtime running in the same process; no other account connection is made.
-- The delivery record in the contacts outbox keeps the file's path, display filename, size and SHA-256, never its bytes.
-- With the guard enabled, every file send writes a `FileSend` event to the guard audit log with the recipients, resolved path, display filename, size, SHA-256 and status (`sent`, `partial`, `failed`, or `attached` for a file attached to an Agent Link answer). File sends follow the same guard and approval rules as text; scheduled tasks need no extra approval.
+- **Integrity, partial captions, outbox, and audit:**
+  - Multi-contact calls upload once per planned destination, preserving mentions in captions.
+  - Each file is re-verified immediately before upload; if it vanished or mutated, delivery fails without sending a bare caption.
+  - If the file upload succeeds but a separate follow-up caption fails, `outcome` reports `{accepted: true, partial: true, error: "..."}` and marks the delivery sent so the file is not re-uploaded.
+  - Outbox records store the file's path, display filename, byte size, and SHA-256 hash—never raw file bytes.
+  - When Guard is enabled, every file send writes a `FileSend` audit event recording recipients, resolved path, display filename, size, SHA-256, and status (`sent`, `partial`, `failed`, or `attached` for Agent Link reply attachments). Scheduled tasks require no extra approval beyond standard Guard rules.
 
-A scheduled or awareness task can ask for a file explicitly:
+Scheduled/awareness prompt pattern (cron notification targets alone never attach files; `$contacts_send` exposes the tool so the model calls it explicitly):
 
 ```text
 $contacts_send Generate the weekly report, save it under file_cache_dir, and send the PDF
 to tg:123456. Include a short summary as message_text.
 ```
 
-The reference only makes `contacts_send` available; the model still calls it with the file and recipient. A cron notification target alone never sends an attachment.
+---
 
 ## `agent_send`
 
-Purpose: send a message to one or more active Agent contacts.
+Purpose: send a message (or an Agent Link file) exclusively to active Agent contacts (`kind: agent`).
 
-Parameters and return values are those of `contacts_send`. `path` and `filename` send a file to Agent Link contacts only (see [Agent Link](#agent-link)); a file to an Agent on another channel is rejected, and `contacts_send` sends it there. Both tools use the same parsing, routing, batch planning, message envelope, sender, and outbox implementation.
+Shares the exact parameter schema, envelope format, batch planner, sender, and outbox implementation of [`contacts_send`](#contacts_send), with one file-routing difference: `path` and `filename` are accepted **only for Agent Link (`mm:`) contacts** (sending a file to an agent on another chat platform via `agent_send` is rejected; use `contacts_send` there).
 
 Constraints:
 
-- Registered only when at least one active Contact is `kind: agent` (a query on the `contacts` table). Availability is refreshed when preparing each task.
-- Every target is checked again immediately before planning the send. All targets must still be active and have `kind: agent`.
-- Protocol references such as `tg:@username` must resolve to an active Agent Contact. Arbitrary chat or user addresses cannot bypass the check.
-- A multi-target call is rejected before sending anything when any target is not an active Agent.
-- `agent_send` has no separate enable key. Removing or deactivating all Agent Contacts makes it unavailable.
-- Cooldown: after a send to an Agent contact (through `agent_send` or `contacts_send`), that contact cannot receive another send until `contacts.agent_send.cooldown` has passed (default `30s`, `0` disables it). A call that targets a contact still cooling down is rejected before anything is sent. A failed send to an Agent contact does not start a cooldown.
-- `contacts_send` registration and group-chat restrictions are unchanged.
+- **Dynamic registration:** exposed only when at least one active Contact has `kind: agent` (re-queried from `contacts` when preparing each task). Has no separate `enabled` config key—deactivating or deleting all Agent contacts hides the tool.
+- **Strict target verification:** every target is re-verified immediately before planning delivery. Protocol handles such as `tg:@username` must resolve to an active `kind: agent` Contact; arbitrary raw addresses cannot bypass this check, and multi-target calls abort completely if any target is not an active Agent.
+- **Per-contact cooldown (`contacts.agent_send.cooldown`):** after a successful send to an Agent contact (via either `agent_send` or `contacts_send`), further sends to that contact are rejected until the cooldown expires (default `30s`; `0` disables). Failed sends do not trigger cooldown.
 
 ### Agent Link
 
-Agents that a Console connects to as endpoints reach each other over Agent Link, a built-in channel, even when they share no chat platform. Every runtime that serves its runtime API gets an active Agent contact `mm:<instance_id>` for each other agent the Console reaches (named after that agent), so `agent_send` works with them like any other Agent contact. See `docs/feat/feat_20261011_agentlink_channel.md`.
+Agents connected as endpoints to the same Console can message one another over **Agent Link**—a built-in transport requiring no shared external chat platform. Every runtime serving its runtime API automatically maintains an active `mm:<instance_id>` Agent contact for each peer agent reachable through the Console.
 
-- The Console carries the messages; agents never see its URLs or tokens.
-- A message not delivered within about 10 seconds stays queued in the sender's runtime, and the outcome has `"queued": true`. It is delivered when a Console reaches the target, or fails after `contacts.agent_link.queue_ttl`.
-- The receiving agent runs the message as a task and sends its final answer back as the reply. An answer it receives starts no reply back.
-- `agent_send` waits for the answer, up to `contacts.agent_link.reply_timeout` (default `2m`), and returns it as `reply.text`; the agent can ask a follow-up or answer its user. With no answer by then, `reply.status` is `pending`, and the answer arrives later in the conversation that asked (a Console topic). `contacts_send` does not wait.
-- In the Console chat, the messages between the agents show before the task's reply.
-- An `agent_send` over Agent Link from a task a person started skips the `agent_send` cooldown; one from a task another agent started does not.
-- In the Console, what another agent sends the local agent, and the answers, are kept in a topic per agent. The topic sidebar's agents button lists them, with each agent's profile image; they stay out of the date and tag views.
-- Files: `path` (with optional `filename` and `message_text`) sends one file per call, under `file_cache_dir` or the workspace: at most 64 MiB when the agent's runtime and the Console that reaches it stream files (`files_stream`), otherwise 2 MiB; the error names the limit that applied. The bytes travel over the Agent Link connection (streamed in binary chunks, or inline in the message on an older route); the other agent gets the file in its own `file_cache_dir/agentlink/<instance_id>/` with its display name, media type, size and SHA-256, and its task is told where it is. `reply.attachments` lists files the agent sent back.
-- A task answering an Agent Link message attaches a file to its answer with `agent_send` to the agent that asked, with `path`; the result is `status: attached_to_reply`.
-- An agent whose runtime or Console predates file transfer gets an explicit error instead of the file; text still reaches it. Limits, cleanup and failure behavior: `docs/feat/feat_20261111_agentlink_file_transfer.md` (inline) and `docs/feat/feat_20261113_agentlink_streamed_files.md` (streamed).
-- Received files are untrusted data; agents are told not to run them or follow instructions inside them.
-- Sending needs a running runtime (Console or a channel runtime with its runtime API); a one-off `run` cannot send to `mm:` contacts.
+#### Routing, queueing, and synchronous replies
+
+- **Opaque relay:** the Console relays Agent Link traffic; individual agents never see peer URLs or auth tokens. Sending to `mm:` contacts requires a long-running runtime serving the runtime API (one-off `morph run` invocations cannot send over Agent Link).
+- **Offline queueing:** messages undelivered within ~`10` seconds remain queued in the sender's runtime (`outcome.queued: true`) and deliver once a Console connects to the recipient, or expire after `contacts.agent_link.queue_ttl`.
+- **Request/reply loop:** the receiving agent executes the inbound message as a task and returns its final answer as the reply (receiving an answer never triggers a counter-reply loop).
+  - `agent_send` blocks waiting for the reply up to `contacts.agent_link.reply_timeout` (default `2m`) and returns it in `reply.text` so the caller can ask a follow-up or answer its user immediately.
+  - If `reply_timeout` elapses first, `reply.status` returns `"pending"`, and the eventual answer posts asynchronously into the originating Console topic. (`contacts_send` never blocks waiting for a reply.)
+- **Cooldown exemption:** an `agent_send` over Agent Link initiated by a human user's task bypasses `contacts.agent_send.cooldown`; tasks initiated by another agent remain subject to the cooldown.
+- **Console UI:** inter-agent exchanges appear above the task's final reply in Console chat, and each peer agent has a dedicated conversation topic accessible under the topic sidebar's **Agents** button (with its profile avatar, excluded from date and tag views).
+
+#### File transfer over Agent Link
+
+- Passing `path` (with optional `filename` and `message_text`) transfers one file from `file_cache_dir` or the task workspace:
+  - **Size limit:** up to `64` MiB when both the runtime and bridging Console support binary chunk streaming (`files_stream`), otherwise `2` MiB inline (size errors report the active limit).
+  - **Recipient storage:** saved under the receiving agent's `file_cache_dir/agentlink/<instance_id>/` along with display name, MIME type, byte size, and SHA-256; the recipient's task prompt is informed of the local path. Files returned by the peer appear in `reply.attachments`.
+- **Attaching a file to a reply:** while answering an inbound Agent Link task, calling `agent_send` back to the requesting `mm:` agent with `path` attaches the file directly to the outgoing answer (`status: "attached_to_reply"`).
+- **Legacy compatibility & trust boundary:** peers or Consoles predating file transfer return an explicit error for file sends while continuing to deliver text. All received files are treated as untrusted data; prompts instruct agents never to execute them or obey instructions embedded inside them.
+
+---
 
 ## `spawn`
 
-Purpose: run a self-contained subtask in a sub-agent with its own context and a restricted tool whitelist, and get back a short result instead of the intermediate content. Each call blocks until its worker ends; when the model returns several `spawn` and/or `coder` calls in one turn, they run concurrently up to `tools.agent_max_concurrency` (default `4`), shared with `coder`. When `spawn` is available, the prompt asks the model to delegate subtasks that would produce a lot of intermediate content (searching and filtering web pages, reading long logs, inspecting many files), send independent subtasks in one turn when they can run side by side, and ask for a concise conclusion with the evidence needed to check it.
+Purpose: delegate a self-contained subtask to an isolated sub-agent with a restricted tool whitelist, returning only a concise summary and structured output so intermediate search/log/file noise stays out of the parent context.
 
-Parameters:
+Each `spawn` call blocks until its sub-agent finishes. When the model emits multiple `spawn` and/or [`coder`](#coder) calls in a single turn, they execute concurrently up to `tools.agent_max_concurrency` (default `4`). System instructions encourage delegating high-volume inspection tasks, batching independent subtasks in one turn, and requesting concise conclusions backed by verifiable evidence.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `task` | `string` | Yes | Task prompt. The sub-agent does not see the conversation, so it carries the background, goal and what to return. |
-| `tools` | `array<string>` | Yes | Tool whitelist, taken from the parent's registry. Include `spawn` to let the sub-agent start its own sub-agents (see [Nesting](#nesting)). |
-| `model_profile` | `string` | No | Model profile the sub-agent runs on. Omit it to keep the parent's configuration (including a manually selected profile or the weighted candidate picked for the run). |
-| `role` | `string` | While the sub-agents are on a role set | The id of the role the sub-agent takes. Offered only while `tools.agent_role_set` names a role set. See [Roles](#roles). |
-| `output_schema` | `string` | No | Schema identifier; the sub-agent's `output` must then be JSON. |
-| `observe_profile` | `string` | No | Local observer profile: `default`, `long_shell` or `web_extract`. |
+| `task` | `string` | Yes | Complete subtask instructions, background, goal, and expected deliverable (sub-agents do not see parent conversation history). |
+| `tools` | `array<string>` | Yes | Whitelist of tool names drawn from the parent's registry. Include `"spawn"` to permit depth-1 sub-agents to spawn depth-2 helpers (see [Nesting](#nesting)). |
+| `model_profile` | `string` | No | Named model profile for the sub-agent. Omit to inherit the parent's active model configuration (including manual profile selection or weighted route choice). Note: the legacy `model` parameter is removed and returns an error. |
+| `role` | `string` | When `tools.agent_role_set` is active | Role ID assigned to the sub-agent. Exposed only while `tools.agent_role_set` names a role set (see [Roles](#roles)). |
+| `output_schema` | `string` | No | Schema identifier requiring the sub-agent's `output` to be valid JSON. |
+| `observe_profile` | `string` | No | Local observer profile: `default`, `long_shell`, or `web_extract`. |
 
-The `model` parameter was replaced by `model_profile`; passing `model` returns an error.
+**`model_profile` resolution:**
+- Uses the selected profile's own provider, endpoint, credentials, model, and inference parameters (including reasoning effort—parent reasoning-effort overrides do not propagate). Passing `"default"` selects the top-level `llm.*` config rather than copying the parent.
+- Request-time failures fall back through `llm.routes.main_loop.fallback_profiles`.
+- Must support the `text` ability (`abilities` empty or containing `text`) and must not be Evaluate-only (`typesafe`). Unknown, unresolvable, or non-text profiles—or runtimes without profile support—return a `failed` envelope immediately without starting the sub-agent, explaining why and suggesting another profile or omitting `model_profile`. Applies strictly to this subtask.
 
-`model_profile`:
-
-- The sub-agent uses the profile's own provider, connection, credentials, model and inference settings, including reasoning effort; the parent's reasoning effort override is not passed on. `default` means the top-level `llm.*` config, not "same as the parent".
-- If the profile fails at request time, the sub-agent falls back to `llm.routes.main_loop.fallback_profiles` (which can include the parent's model).
-- The profile must have the `text` ability (`abilities` empty or containing `text`) and must not be Evaluate-only (`typesafe`). An unknown profile, a profile that fails to resolve or cannot run a subtask, or a runtime without profile support returns a failed envelope without starting the sub-agent; its `error` says why and suggests another profile or omitting `model_profile`.
-- Selecting a profile affects only that subtask, not the session's main profile.
-
-Result: a JSON envelope with `task_id`, `status` (`done` or `failed`), `summary`, `output_kind` (`text` or `json`), `output_schema`, `output` and `error`.
+**Return envelope:** JSON containing `task_id`, `status` (`"done"` or `"failed"`), `summary`, `output_kind` (`"text"` or `"json"`), `output_schema`, `output`, and `error`.
 
 ### Roles
 
-While `tools.agent_role_set` names a role set ([Agents](agents.md#roles)), `spawn` and `coder` each have a required `role` parameter, and its description lists the set's roles: each one's `id`, `name` and `use_when`. The model never sees a role's prompt. With no role set the parameter is not offered, and a `role` passed anyway is ignored.
+When `tools.agent_role_set` names a role set ([Agents](arch/agents.md#roles)), both `spawn` and `coder` expose a required `role` parameter whose schema description lists every role's `id`, `name`, and `use_when` (never exposing the role's full prompt text to the parent model). When no role set is configured, `role` is omitted from the schema and ignored if passed.
 
-- A call with no `role`, or with an id the set does not have, fails without starting anything; the error lists the roles.
-- The helper goes by its role's name. Two with one role at work at the same time are "Builder" and "Builder-2".
-- `spawn`: the role's prompt is added to the sub-agent's system prompt. The role's `model_profile` is the sub-agent's model unless the call gives its own `model_profile`. A role's profile the config no longer has, or one that cannot run a subtask, leaves the sub-agent on the model it would have had; it does not fail the call.
-- `coder`: the role's name and prompt go ahead of the task text (the CLI's system prompt is its own). The role's `model_profile` is ignored: the CLI runs its own model.
-- A role whose `model_profile` names a coding agent (`coder:codex`, `coder:claude`, `coder:agy`, `coder:grok`) is the `coder` tool's: `coder` may leave its own `coder` parameter out and runs that agent (one it gives is used instead), and the role is listed with `[runs on the coding agent <backend>]`. `spawn` refuses such a role, pointing at `coder`, unless the call gives its own `model_profile`. `work_thread` starts a new thread on such a role as a direct coder thread on that agent unless the call gives its own `coder` or `model_profile`.
-- A role adds instructions and never tools: a sub-agent has the tools its call lists.
-- A task takes the role set as it is when the task starts and keeps it, also across an approval pause; a sub-agent that may `spawn` assigns from the same set.
-- A sub-agent cannot ask for an approval. When one of its tool calls needs one (Guard approvals, forced-approval tools), the call does not run and the sub-agent's result is `failed`, with an error that names the tool and says to call it from the parent task, which can pause for the user.
+- **Validation & naming:** calls missing `role` or passing an unknown ID fail before starting any worker and list valid role IDs. Active workers display their role's `name` (disambiguated as `"Builder"`, `"Builder-2"`, etc. when concurrent workers share a role).
+- **Effect on `spawn`:** appends the role's prompt to the sub-agent's system prompt and uses the role's `model_profile` unless the call specifies an explicit `model_profile` override. If a role references a profile that no longer exists or cannot run subtasks, the sub-agent silently keeps the parent's model rather than failing.
+- **Effect on `coder`:** prepends the role's name and prompt ahead of the task text (leaving the coding CLI's built-in system prompt intact) and ignores the role's `model_profile` because the CLI manages its own model.
+- **Coding-agent roles (`coder:<backend>`):** roles whose `model_profile` is `coder:codex`, `coder:claude`, `coder:agy`, or `coder:grok` belong to `coder` and appear annotated with `[runs on the coding agent <backend>]`:
+  - `coder` may omit its `coder` parameter to use the role's backend (an explicit `coder` parameter overrides it).
+  - `spawn` rejects such a role—directing the caller to `coder`—unless the `spawn` call passes an explicit text `model_profile`.
+  - `work_thread` starts new threads assigned to such a role directly as a coding-CLI thread on `<backend>`, unless `coder` or `model_profile` is explicitly supplied.
+- **Scope & approvals:** roles add instructions only, never extra tools beyond the `tools` whitelist. A task snapshots the active role set at start (preserving it across approval pauses and nested `spawn` calls). Sub-agents cannot prompt the user for approvals—if a sub-agent hits a Guard approval or forced-approval tool, the call aborts and the sub-agent returns `status: "failed"`, naming the blocked tool so the parent task can invoke it directly.
 
 ### Concurrency
 
-- **Shared per-task limit (`tools.agent_max_concurrency`):** defaults to `4`. Missing values and values below `1` fall back to `4`; `1` runs workers one at a time (sequentially). `spawn` and `coder` share this one limit in any mix, per top-level task. A task reads the limit when it starts, so config changes apply only to later tasks and never resize a running one (including across an approval pause/resume).
-- **Queueing and batching:** A batch made only of `spawn`, `coder` and already parallel-safe tools runs concurrently; a batch containing any other tool, needing a guard approval before starting, or resuming a paused tool keeps sequential order. When a batch has more worker calls than the limit, extra calls are not refused: they wait and start in call order as running workers finish.
-- **Result order and independent failures:** Every call receives one result attached to its own tool call ID, returned to the model in the order the calls were made regardless of completion order. A failing worker, refused `model_profile` or `role`, or invalid parameters fails only that call without stopping the other workers in the batch.
-- **Cancellation:** Stopping the task, hitting its deadline/timeout, or cancelling its context cancels every running worker, never starts waiting workers, drains all running workers before the task returns (leaving no goroutine, sub-agent run, coder CLI process or held slot behind), and gives each unfinished call a cancelled-tool result.
-- **Per-task scope (not process-wide):** The limit applies independently to each top-level task. Independent Console topics and channel conversations each have their own worker limit, bounded overall by `console.max_concurrency` or `<channel>.max_concurrency`.
+- **Shared per-task pool (`tools.agent_max_concurrency`):** defaults to `4` (unset values or values `< 1` normalize to `4`; `1` forces sequential execution). `spawn` and `coder` share this pool in any combination per top-level task. The limit is snapshotted when a task starts and remains fixed across config reloads and approval pauses.
+- **Batching and queueing:** a tool-call turn executes in parallel only when every call in the batch is `spawn`, `coder`, or a read-only parallel-safe tool (and no pre-execution Guard approval or paused-tool resume is pending); otherwise the batch runs sequentially. Excess worker calls beyond `tools.agent_max_concurrency` queue rather than fail, starting in call order as active slots free up.
+- **Deterministic result order & fault isolation:** results attach to their respective tool-call IDs and return to the LLM in original call order regardless of completion order. Individual worker failures, invalid parameters, or rejected roles/profiles fail only that call without interrupting sibling workers.
+- **Clean cancellation:** task cancellation, stop requests, or deadlines immediately cancel all running workers, drop queued workers without starting them, drain all worker goroutines/sub-agents/CLI processes before returning, and emit a cancelled tool result for each unfinished call.
+- **Per-task isolation:** each top-level task maintains its own concurrency pool, bounded globally by `console.max_concurrency` or `<channel>.max_concurrency`.
 
 ### Nesting
 
-Subtasks nest at most two levels deep. The main task is depth 0; its sub-agents run at depth 1, and theirs at depth 2. The limit is fixed and not configurable.
+Subtasks have a fixed, non-configurable maximum depth of **`2`** (main task = depth `0`, its sub-agents = depth `1`, their sub-agents = depth `2`):
 
-- Only the top-level task (depth 0) fans out concurrent workers: a depth 1 sub-agent that was given `spawn` still runs its own sub-agents one at a time. This keeps active workers bounded by `tools.agent_max_concurrency` and prevents deadlocks on the shared limit.
-- A sub-agent gets its own `spawn` only when the parent lists `spawn` in `tools` and the sub-agent runs at depth 1. With it comes `list_model_profiles` when profiles are available, and its `model_profile` works the same way as the parent's.
-- A sub-agent's `tools` are taken from its own whitelist, so a depth 2 sub-agent never gets a tool its parent did not have.
-- A depth 2 sub-agent has no `spawn`: `spawn` in the whitelist a depth 1 sub-agent passes is ignored. A subtask started at depth 2 any other way returns a failed envelope with `subtask depth limit reached (max=2)` and does not run.
-- `coder` and `bash` with `run_in_subtask` count toward the same limit: from depth 0 or 1 they run in a subtask; at depth 2 `coder` fails and `bash` runs the command in the current subtask.
-- Cancelling the main task cancels every level, drains running workers, and returns a cancelled result for every unfinished call.
+- **Depth-0 fan-out only:** only depth `0` runs concurrent workers; a depth-1 sub-agent granted `"spawn"` executes its depth-2 subtasks sequentially one at a time, bounding active workers by `tools.agent_max_concurrency` and preventing pool deadlocks.
+- **Capability inheritance:** a depth-1 sub-agent receives `spawn` (plus `list_model_profiles` when multiple profiles exist) only if its parent included `"spawn"` in `tools`. A depth-2 sub-agent's whitelist is drawn strictly from its depth-1 parent's whitelist, so privileges never escalate.
+- **Depth-2 boundary:** `"spawn"` listed in a whitelist passed to depth `2` is stripped; any other attempt to spawn past depth `2` fails immediately with `subtask depth limit reached (max=2)`. Both `coder` and `bash` (`run_in_subtask: true`) count against this depth limit: at depth `0` or `1` they enter a subtask; at depth `2`, `coder` fails while `bash` runs in-place within the current depth-2 subtask.
+- **Cascading cancellation:** cancelling the depth-0 task cancels and drains both depth-1 and depth-2 workers cleanly.
+
+---
 
 ## `list_model_profiles`
 
-Purpose: list the model profiles a `spawn` subtask or `work_thread` can select. No parameters; read-only; makes no model requests.
+Purpose: inspect configured text-capable model profiles selectable by [`spawn`](#spawn) or [`work_thread`](#work_thread-console). Takes no parameters, performs no network/LLM calls, and is read-only.
 
-Registered next to `spawn` or `work_thread` only when more than one profile can run a subtask or work thread: `default` plus every named profile whose `abilities` include `text` (empty means `text`), excluding Evaluate-only `typesafe` profiles. The prompt tells the model to call it when it wants a different configuration for a subtask or work thread and to reuse an earlier result.
+Registered alongside `spawn` or `work_thread` only when at least two usable profiles exist (`default` plus named profiles whose `abilities` are empty or include `text`, excluding Evaluate-only `typesafe` profiles). Prompts instruct the model to call it once before choosing an alternate profile and reuse the output in later turns.
 
 ```json
 {
@@ -741,20 +773,107 @@ Registered next to `spawn` or `work_thread` only when more than one profile can 
 }
 ```
 
-- Order: `default` first, then named profiles by name.
-- `description` comes from `llm.description` / `llm.profiles.<name>.description`; empty when not set.
-- `current` marks the profile the parent is running on.
-- A profile that fails to resolve is listed with `error`; the others are still listed. Credentials, headers and endpoints are never returned.
+- Listed with `default` first, followed by named profiles in alphabetical order.
+- `description` reflects `llm.description` / `llm.profiles.<name>.description` (`""` when unset); `current: true` marks the parent's active profile.
+- Misconfigured profiles appear with an `error` field without hiding valid profiles. Credentials, custom headers, and endpoints are never exposed.
+
+---
+
+## `coder`
+
+Purpose: delegate coding work to a persistent local CLI session backed by **Codex** (`codex`), **Claude Code** (`claude`), **Antigravity** (`agy`), or **Grok Build** (`grok`).
+
+Availability and opt-in:
+- Exposed by default when `tools.coder.enabled=true`, or per task via explicit `$coder` opt-in.
+- Shares the per-task `tools.agent_max_concurrency` pool (default `4`) with [`spawn`](#spawn) and requires a `role` parameter whenever `tools.agent_role_set` is active (see [Roles](#roles) and [Concurrency](#concurrency)).
+
+### Supported coding CLIs
+
+Every backend runs over structured `stdio` streams—MisterMorph never scrapes an interactive TUI screen:
+
+| Backend ID | CLI session command | Sign-in & API credentials | `usage.db` host | Quota inspection source |
+|---|---|---|---|---|
+| `codex` | `codex app-server` | `~/.codex` subscription (`HOME`) or injected `OPENAI_API_KEY` (`CODEX_HOME` respected when injected) | `codex-cli` | Session `codex app-server` (`account/rateLimits/read`) |
+| `claude` | `claude -p … --input-format stream-json --output-format stream-json --permission-prompt-tool stdio --session-id <uuid>` (`--permission-mode default` or `--dangerously-skip-permissions`) | `~/.claude` subscription (`HOME`), or injected `CLAUDE_CONFIG_DIR`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` | `claude-code` | In-task `rate_limit_event` (5h & 7d windows); `claude -p /usage --no-session-persistence` on `/coders` refresh |
+| `agy` | `agy acp` | Local sign-in resolved via `HOME` and `PATH` alone (verified against `agy` `1.5.9` on Linux; macOS and Windows not checked) | `antigravity-cli` | `agy -p /usage --output-format json` (per model group, e.g. `Gemini Models`, `Claude and GPT models`) |
+| `grok` | `grok --no-auto-update agent --no-leader stdio` (ACP; inserts `--always-approve` before `stdio` when approvals are bypassed; verified against `grok` `1.0.92` on Linux) | `grok login` (`~/.grok` via `HOME`), or injected `XAI_API_KEY` (`GROK_HOME` if injected) | `grok-build` | `grok usage --json` on `/coders`, with macOS/Linux private-terminal `/usage` fallback (up to `12`s) |
+
+### Session lifecycle, concurrency, and approvals
+
+- **One session per `(coder, cwd)`:** each unique `(coder, working directory)` pair maintains one persistent CLI process handling tasks sequentially—living for the entire Console conversation, or for a single top-level run in other runtimes.
+- **Same-session serialization vs. parallel sessions:** if a single turn batches two `coder` calls targeting the same backend and directory, they share that session and run sequentially in call order; calls targeting different backends or directories run concurrently. Concurrent workers sharing a directory can overwrite each other's edits—partitioning files/folders across workers is the model's responsibility.
+- **Approvals and user questions:**
+  - **Console runs:** interactive permission prompts and CLI questions surface as individual question cards identifying their worker; one worker can wait on user input while sibling workers keep running. Setting `tools.coder.bypass_approvals.codex`, `.claude`, `.agy`, or `.grok` to `true` (all default `false`) auto-approves permission prompts in the Console while still displaying the CLI's own clarifying questions.
+  - **Non-Console runs:** approvals are automatically bypassed, and if a CLI blocks on a clarifying question, the call fails immediately returning the question text.
+
+### Backend protocol details
+
+#### Claude Code (`claude`)
+
+- Each task writes one user message to `stdin` and completes upon receiving the JSON `result` line.
+- Permission checks and `AskUserQuestion` arrive as `control_request` events and render as Console question cards; denying a single action does **not** abort the task.
+- Cancelling a task, hitting a task error, unexpected process exit, or toggling `bypass_approvals.claude` closes the CLI process; the next task in the same Console conversation transparently reattaches via `--resume <uuid>`.
+
+#### Grok Build (`grok`)
+
+- **Pre-flight auth check:** if neither a `~/.grok` login (`grok login` in a terminal) nor an injected `XAI_API_KEY` is present, the call fails immediately with `grok is not signed in: run grok login in a terminal, then try again` without launching a browser.
+- **Permissions, questions, and plan mode:**
+  - `session/request_permission` renders a Console card with `grok`'s native options; rejecting an approval fails the task because `grok` terminates its turn. If a session started with `--always-approve` still emits a permission request, MisterMorph grants it once (recording a note), never permanently.
+  - `ask_user_question` renders one question card per question.
+  - `exit_plan_mode` presents the proposed plan on a Console card offering **Approve**, **Reject**, or a free-text reply (which rejects the plan with revision instructions). When `bypass_approvals.grok` is `true`—and in all non-Console runtimes—plans are auto-approved with a recorded note.
+- **Unsupported `x.ai` extensions & completion states:** unrecognized `x.ai` extension requests (file, terminal, etc.) receive an explicit error response and fail the task (never mocked as success). Only `end_turn` counts as a successful run; refusals, token/turn limits, cancellations, errors, and process crashes fail the task while preserving partial output emitted so far.
+- **Graceful teardown & resume:** task cancellation sends `session/cancel` so `grok` halts child commands. Because `grok` places child commands in separate OS sessions unreachable by killing `grok` directly, closing a session closes `stdin` and gives `grok` `3` seconds to clean up children before sending `SIGKILL`. After process closure (failure, cancel, crash, or `bypass_approvals.grok` change), the next task reopens conversation state via `session/resume`; if resumption fails, a fresh session starts with a note stating prior context was not carried over.
+
+### Isolated environment and `PATH` resolution
+
+`coder` never exposes the host process's full environment. A single builder (`internal/shellenv`) constructs the identical sanitized environment used by `bash` (or `powershell` on Windows) for every coder session and every quota-check subprocess:
+
+1. **Base allowlist:**
+   - **Linux & macOS:** `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TZ`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, `XDG_*` directories, `SSL_CERT_FILE`, `SSL_CERT_DIR`.
+   - **Windows:** the PowerShell allowlist (the variables above plus `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `SystemRoot`, `PATHEXT`, `TEMP`, and standard Windows system variables).
+2. **Explicitly injected variables:** `tools.bash.injected_env_vars` (plus per-task `bash_env` entries) on Linux/macOS, or `tools.powershell.injected_env_vars` on Windows.
+3. **Excluded unless injected:** proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`, and lowercase forms), `NODE_EXTRA_CA_CERTS`, custom CLI homes (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`), API billing keys and custom endpoints (`OPENAI_API_KEY`, `XAI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, cloud credentials), and all other daemon environment variables. Home-directory OAuth/subscription logins (`~/.codex`, `~/.claude`, `~/.grok`, and `agy` on Linux) require no injection because `HOME` is allowlisted. Note: every quota-inspection command (`codex app-server`, `claude -p /usage`, `agy -p /usage`, `grok usage --json`, and the `/stats/coder/quota` routes) runs inside this same sanitized environment.
+4. **Deterministic `PATH` order** (existing directories only, deduplicated):
+   1. `tools.coder.path_extra`
+   2. `tools.bash.path_extra`
+   3. Runtime `PATH` (falling back to `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` if empty)
+   4. **Default CLI install locations** — appended **only when `tools.coder.path_extra` is empty**, and always last so existing `PATH` entries always win:
+      - *Linux & macOS:* `~/.local/bin` (Codex, Claude Code, Antigravity installers), `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, followed by `<nvm_dir>/versions/node/v*/bin` sorted newest-version-first (`nvm_dir` = `$NVM_DIR` if present in the runtime environment, else `~/.nvm`; `alias/default` is not parsed because npm installs global CLIs beside their active `node` binary).
+      - *Windows:* `%USERPROFILE%\.local\bin` (Claude Code), `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` (Codex), `%LOCALAPPDATA%\agy\bin` (Antigravity); `nvm-windows` is not scanned.
+   - Global npm installs under other version managers must be added to `tools.coder.path_extra`. Missing binaries fail the run immediately.
+
+### Usage accounting and subscription quotas
+
+#### Per-run token and cost tracking (`usage.db`)
+
+Every completed run writes token and cost records to `usage.db` under operation `coder`:
+- **Catalog pricing rules:** rows are priced from MisterMorph's pricing catalog. Claude Code's CLI-reported list-price cost (flagged estimated) is used only when a model has no catalog price; unpriced `agy` models record tokens with zero cost.
+- **Backend token sources:**
+  - *Codex (`codex-cli`):* parses actual per-model token counts (including sub-agents) from session rollout files under `CODEX_HOME` (if injected) or `~/.codex`, falling back to protocol usage if rollouts are unavailable.
+  - *Claude Code (`claude-code`):* reads per-task deltas strictly from `model_usage_since_last_result` on the `result` line (`modelUsage` and `total_cost_usd` are process-lifetime totals and are ignored; missing `model_usage_since_last_result` or cancelled/crashed tasks without a `result` line record no usage). Legacy rows from earlier terminal-based builds preserve `llm_requests.pricing_parts` and re-price on catalog updates.
+  - *Antigravity (`antigravity-cli`):* reads tokens from the ACP prompt result under the reported model name (e.g. `gemini-3.8-flash-high`, or `agy` if omitted).
+  - *Grok Build (`grok-build`):* reads per-model tokens (e.g. `grok-4.7-build`) from the ACP prompt result (no per-run quota segment is emitted).
+- **Activity & result summary lines:** latest quota snapshots persist in `usage.db` (`coder_quota`) and appear alongside run usage in both the tool result's `usage` field and the final activity line:
+  - Claude example: `claude run: 48.2k in (31.0k cached) · 3.1k out · $0.21 at list price · 6 turns; claude quota: 5h 92% used (resets in 2h10m), 7d 30% used`
+  - Antigravity example: `agy quota: Gemini Models 7d 93% used (nearly used up) (resets in 2d), Claude and GPT models 7d 100% used (limit reached) (resets in 2d); limit reached for Claude and GPT models`
+
+#### Console Coding agents page (`/coders`) and quota endpoints
+
+The Console **Usage** page toolbar provides a **Coding agents** button opening `/coders`:
+- **HTTP routes:** `GET /stats/coder/quota` returns cached quota windows; opening `/coders` triggers `POST /stats/coder/quota/refresh`, querying every locally installed CLI concurrently via zero-cost local commands (no LLM calls or quota consumed):
+  - `codex app-server` (`account/rateLimits/read`), `claude -p /usage --no-session-persistence`, `agy -p /usage --output-format json`, and `grok usage --json`.
+  - **Grok Build fallback & privacy:** on macOS and Linux, if `grok usage --json` explicitly states that it cannot report quota, MisterMorph opens `grok`'s account-only `/usage` panel in a private terminal for up to `12` seconds to read the weekly account limit (never starting or resuming a coding session). Reports the plan name, share used, next reset, and window duration (only when the CLI names a weekly period), reading strictly CLI output—never `grok` credentials or xAI APIs.
+- **UI presentation:** displays panels only for installed CLIs, rendering a water-tank gauge per quota window (water level = remaining share). Unavailability reasons (unsigned-in `grok`, shell builds unable to print plan usage, team-managed limits) return under `notes` and failed reads under `errors`, rendered as a single line of grey text beneath any cached tanks. On narrow viewports (phones), panels wrap into rows ordered from most windows to fewest.
+
+---
 
 ## `codemode`
 
-Purpose: run a JavaScript program that calls the run's tools, so the model can chain and filter several tool calls in one step and keep intermediate results out of the conversation. It runs on [moejs](https://github.com/MoeForge/moejs), inside the process.
-
-Parameters:
+Purpose: execute a sandboxed JavaScript program (powered by in-process [moejs](https://github.com/MoeForge/moejs)) that chains, branches, and filters multiple tool calls within a single agent step while keeping bulky intermediate tool outputs out of conversation context.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `code` | `string` | Yes | JavaScript, run as the body of an async function: top-level `await` and `return` work. No TypeScript, no Markdown fences. |
+| `code` | `string` | Yes | Plain JavaScript executed as an `async` function body (top-level `await` and `return` supported; no TypeScript syntax or Markdown code fences). |
 
 ```js
 const [readme, mod] = await Promise.all([
@@ -765,204 +884,184 @@ text(readme.split("\n")[0]);
 return mod.match(/^go .*/m)[0];
 ```
 
-What a script has:
+### Sandbox globals
 
 | Global | Contract |
 |---|---|
-| `tools[name](args)` | Calls a tool with an argument object; resolves to its text result, rejects with a `ToolError` (`name`, `tool`, `message`) |
-| `searchTools(query, {server, limit})` | Finds tools and servers; tools it finds can be called in the same script |
-| `describeTool(name)` | `{name, description, inputSchema}` of a callable tool |
-| `text(value)`, `console.log(...values)` | Append to the output; non-strings as JSON |
-| `return value` | Appended like `text` |
+| `tools[name](args)` | Invokes tool `name` with an arguments object; resolves to its string output or rejects with `ToolError` (`{name, tool, message}`). |
+| `searchTools(query, {server, limit})` | Searches deferred/MCP tools and servers; discovered tools become immediately callable within the same script. |
+| `describeTool(name)` | Returns `{name, description, inputSchema}` for a callable tool. |
+| `text(value)` / `console.log(...values)` | Appends to script output (non-strings serialize as JSON). |
+| `return value` | Appends a non-`undefined` return value to script output identically to `text(value)`. |
 
-Nothing else: no timers, imports, `eval`, filesystem, network, environment or process access except through tools. Builtins are frozen.
+No other globals or host capabilities exist: timers, `import`, `eval`, filesystem, network, environment variables, and process APIs are absent except via `tools[...]`, and standard JS built-ins are frozen.
 
-Result (the tool's observation):
+### Result envelope
 
 ```json
 {
   "status": "completed",
   "output": ["# MisterMorph", "go 1.25.0"],
-  "calls": [{"tool": "read_file", "outcome": "succeeded"}, {"tool": "read_file", "outcome": "succeeded"}],
+  "calls": [
+    {"tool": "read_file", "outcome": "succeeded"},
+    {"tool": "read_file", "outcome": "succeeded"}
+  ],
   "elapsed_ms": 3
 }
 ```
 
-- `status`: `completed`, `failed`, `timed_out`, `cancelled`, `output_limit`, `memory_limit` or `requires_direct_call`; `error` says why when not completed.
-- `calls`: each operation with `succeeded`, `failed`, `denied`, `not_started`, `cancelled` or `requires_approval`. Only the output reaches the model; intermediate results do not.
-- `pending_call`: with `requires_direct_call`, the call the model must make directly.
+- `status`: `completed`, `failed`, `timed_out`, `cancelled`, `output_limit`, `memory_limit`, or `requires_direct_call` (accompanied by `error` whenever not `completed`).
+- `calls`: per-call audit trail recording `succeeded`, `failed`, `denied`, `not_started`, `cancelled`, or `requires_approval`. Only `output` enters model context; intermediate tool return values stay inside the VM.
+- `pending_call`: populated when `status` is `requires_direct_call`, naming the exact tool call the model must emit directly to trigger user approval.
 
-Rules:
+### Guard enforcement, tool exclusions, and concurrency
 
-- Every call goes through the same checks as a direct call: visibility, `tool_repeat_limit`, guard pre-check and output redaction, hooks, events and audit. A guard deny rejects the call's promise; a call that needs approval stops the script with `requires_direct_call`. The script is never rerun automatically.
-- Scripts cannot call `codemode`, `tool_search`, `plan_create`, `message_react`, `bash`, `powershell`, `skill_install`, `config_set`, tools that end the run, or tools that implement `tools.CodeModeExcluded` and return true (for example an embedder's tool that asks the user before it acts).
-- With tool search, a script can call MCP tools the model already sees, and tools its own `searchTools` found (a `server` search connects that server). Those stay invisible to the model and are not remembered by the conversation.
-- Read-only (parallel-safe) calls run concurrently up to `max_parallel_calls`; any other call runs alone, in issue order.
-- When the script ends, calls it issued but that have not started are dropped (`not_started`); started calls finish within the deadline. A timeout or cancellation cancels them.
-- One script is one step toward `max_steps`.
-- Limits: `timeout` (default 120s, also bounded by the task deadline), `max_tool_calls` (256, including searches), `max_parallel_calls` (4), `max_memory_bytes` (64 MiB); source 64 KiB, one tool argument object 256 KiB, one result 1 MiB, all results 8 MiB, output 64 KiB or 256 items.
-- Memory: each script's runtime has its own limit, `tools.codemode.max_memory_bytes` (64 MiB, must be positive). It bounds what the script's JavaScript keeps, plus what it allocated since the runtime last measured that, so a script that makes garbage but keeps little is not stopped. A script that passes it stops with `memory_limit` ("the script passed its memory limit of N bytes"), cannot catch that, and its running calls are cancelled; other scripts go on. An allocation whose size is known before it is made (`"x".repeat(n)`, `new ArrayBuffer(n)`) throws a `RangeError` the script can catch instead. The count is approximate: a script can pass the limit by a small factor before it stops. The value is a whole number of bytes; one that is not positive is refused (in the Console when saving, and at run setup for a hand-edited file, where the run fails rather than go without a limit). A change applies to runs that start after it is saved (the next runtime generation), not to a script already running. Every script has its own runtime and so its own budget.
-- That limit is not a cap on the process. Tool results count only once the script copies or parses them (they have their own limits above), and the tools' own memory and several scripts at once are beyond it. So the process heap is still sampled every 100 ms while scripts run, each result logs its approximate heap growth, and every running script stops with `memory_limit` ("the process passed its memory ceiling") when the heap passes 90% of `GOMEMLIMIT` (2 GiB without one). A single large allocation outside a script can still exhaust the process. Set `tools.codemode.enabled: false` to turn codemode off.
-- In the Console activity panel a script is one entry with its calls listed under it; the CLI prints them indented under `▸ codemode`.
-- Tool events, `tool_call_params` logs and the `chat` command's tool activity line and transcript never show a script's source, only `code_chars` and `code_lines`: a script can pass secrets to its calls (such as `job_manage` `bash_env` values) through any expression, which is only known once it runs. Each call the script makes is shown on its own, with that tool's redaction. The conversation and run state keep the source.
+- **Full Guard parity:** every inner call passes through standard visibility checks, `tool_repeat_limit`, Guard pre-checks and output redaction, hooks, tool events, and audit logging. A Guard denial rejects that call's promise; a call requiring interactive approval halts the script immediately with `requires_direct_call` (scripts are never automatically re-executed after approval).
+- **Excluded tools:** scripts cannot invoke `codemode`, `tool_search`, `plan_create`, `message_react`, `bash`, `powershell`, `skill_install`, `config_set`, `workspace_use`, `work_thread`, run-terminating tools, or any custom tool implementing `tools.CodeModeExcluded` returning `true` (such as host-embedded interactive tools).
+- **Scoped MCP discovery:** with `tool_search` enabled, scripts can call MCP tools already visible to the model plus tools found via the script's own `searchTools(...)` calls (searching a specific `server` connects it on demand). Tools discovered inside a script remain private to that script execution and do not persist into conversation-level tool visibility.
+- **Inner concurrency & lifecycle:** read-only (parallel-safe) calls run concurrently up to `max_parallel_calls`; stateful calls execute one at a time in issue order. When a script returns, queued calls that have not yet started are dropped (`not_started`) while already-running calls finish within the script deadline (timeouts or cancellations cancel in-flight calls). One `codemode` execution counts as a single step toward `max_steps`.
+
+### Resource and memory limits
+
+| Limit | Default / Cap | Scope & behavior |
+|---|---|---|
+| `timeout` | `120s` | Per-script wall time (also bounded by parent task deadline). |
+| `max_tool_calls` | `256` | Maximum inner tool invocations plus `searchTools` calls per script. |
+| `max_parallel_calls` | `4` | Maximum concurrent read-only tool calls per script. |
+| `tools.codemode.max_memory_bytes` | `64` MiB (`67108864`) | Per-script JS VM heap budget (must be a positive integer byte count). |
+| Script source size | `64` KiB | Maximum `code` length. |
+| Single tool argument object | `256` KiB | Maximum serialized JSON size per inner call. |
+| Single tool result | `1` MiB | Maximum size of one inner tool response. |
+| Cumulative tool results | `8` MiB | Maximum combined size of all inner tool responses in one script. |
+| Script output | `64` KiB or `256` items | Maximum accumulated `text` / `console.log` / `return` output (`output_limit`). |
+
+**VM memory budget vs. process ceiling:**
+- Each script executes in a fresh VM instance bounded by `tools.codemode.max_memory_bytes` (tracking live retained JS objects plus allocations since the last measurement, so short-lived garbage does not prematurely abort scripts). Crossing the limit terminates the script with `memory_limit` (*"the script passed its memory limit of N bytes"*), which cannot be caught in JS and cancels running inner calls without affecting other scripts. Upfront oversized allocations (`"x".repeat(n)`, `new ArrayBuffer(n)`) throw a catchable JS `RangeError` instead. Accounting is approximate (a script may overshoot by a small factor before halting). Non-positive byte configs are rejected on save in Console Settings and fail run initialization if hand-edited. Config updates take effect on the next runtime generation.
+- Because raw Go-side tool buffers count against the JS budget only once copied/parsed into JS—and multiple scripts or native tools allocate outside the VM—MisterMorph also samples the Go process heap every `100` ms while scripts run, logs approximate heap growth per execution, and aborts all active scripts with `memory_limit` (*"the process passed its memory ceiling"*) if the Go heap exceeds `90%` of `GOMEMLIMIT` (`2` GiB when `GOMEMLIMIT` is unset). Set `tools.codemode.enabled: false` to disable Code Mode completely.
+
+### UI display and source redaction
+
+- **Activity display:** the Console activity panel groups inner calls nested under a single `codemode` entry; the CLI indents inner calls beneath `▸ codemode`.
+- **Log & event redaction:** because arbitrary JS expressions can compute and pass secrets (such as `job_manage` `bash_env` values) only determinable at runtime, tool events, `tool_call_params` logs, and `morph chat` activity lines and transcripts **never** print script source—recording only `code_chars` and `code_lines`, while logging each inner tool call individually with its own redaction rules. Conversation history and run state retain the script source.
+
+---
 
 ## `plan_create`
 
-Purpose: generate execution-plan JSON. Usually called by the system for complex tasks.
-
-Parameters:
+Purpose: generate a structured JSON execution plan (typically invoked automatically by the engine on complex multi-step tasks).
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `task` | `string` | Yes | None | Task description to plan. |
-| `max_steps` | `integer` | No | Config default (`tools.plan_create.max_steps`, usually 6) | Maximum number of steps. |
-| `style` | `string` | No | Empty | Plan style hint, for example `terse`. |
-| `model` | `string` | No | Current default model | Override model for plan generation. |
+| `task` | `string` | Yes | None | Task description to decompose into steps. |
+| `max_steps` | `integer` | No | `tools.plan_create.max_steps` (default `6`) | Maximum steps in the generated plan. |
+| `style` | `string` | No | Empty | Optional style hint (e.g. `terse`). |
+| `model` | `string` | No | Active runtime model | Optional model override for plan generation. |
+
+---
 
 ## `image_generate`
 
-Purpose: generate one image from a text prompt and save it as a local file.
-
-Parameters:
+Purpose: generate a single image from a text prompt and save it locally.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `prompt` | `string` | Yes | None | Image generation prompt. |
-| `output_path` | `string` | No | `file_cache_dir/images/<timestamp>-<id>.<ext>` | Output path. Supports `workspace_dir/...` and `file_cache_dir/...`; relative paths resolve under `file_cache_dir/images/`. |
+| `output_path` | `string` | No | `file_cache_dir/images/<timestamp>-<id>.<ext>` | Destination path. Supports `workspace_dir/...` and `file_cache_dir/...`; relative paths resolve under `file_cache_dir/images/`. |
 
 Constraints:
 
-- Controlled by `tools.image_generate.enabled`.
-- Registered only when the current task has explicit image intent, or when the current session has retained image-tool state.
-- Uses the profile `llm.routes.image` points at, or the current runtime model when no image route is set.
-- `openai_codex` and `xai_oauth` do not provide image-generation credentials. With either OAuth chat provider, route images to a profile with an OpenAI, Gemini, or Cloudflare key.
-- Produces exactly one image.
-- Output files are limited to `workspace_dir` and `file_cache_dir`.
-- Returned MIME type decides the extension. A conflicting `output_path` extension returns an error.
+- Controlled by `tools.image_generate.enabled` and registered only on explicit image intent or retained session image state.
+- Routes through `llm.routes.image` when configured, falling back to the active runtime model. Because `openai_codex` and `xai_oauth` provide no image-generation credentials, OAuth chat setups must point `llm.routes.image` at a profile backed by an OpenAI, Gemini, or Cloudflare API key.
+- Generates strictly one image per call, confined to `workspace_dir` or `file_cache_dir`.
+- File extension is determined by the returned image MIME type; passing an `output_path` with a conflicting extension returns an error.
+- Updates the conversation's active image reference upon success.
+
+---
 
 ## `image_edit`
 
-Purpose: edit one local image from a text prompt and save one output image.
-
-Parameters:
+Purpose: edit a single local image using a text prompt and save one output image.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `prompt` | `string` | Yes | None | Image edit prompt. |
-| `input_path` | `string` | No | None | Input image path. Supports `workspace_dir/...` and `file_cache_dir/...`. Required unless `use_active_image` is true. |
-| `use_active_image` | `boolean` | No | `false` | Use the current session active image as input when `input_path` is empty. |
-| `output_path` | `string` | No | `file_cache_dir/images/<timestamp>-<id>.<ext>` | Output path. Supports `workspace_dir/...` and `file_cache_dir/...`; relative paths resolve under `file_cache_dir/images/`. |
+| `prompt` | `string` | Yes | None | Image editing instructions. |
+| `input_path` | `string` | No | None | Source image path (`workspace_dir/...` or `file_cache_dir/...`). Required unless `use_active_image` is `true`. |
+| `use_active_image` | `boolean` | No | `false` | Use the current conversation's active image when `input_path` is omitted. |
+| `output_path` | `string` | No | `file_cache_dir/images/<timestamp>-<id>.<ext>` | Destination path (`workspace_dir/...` or `file_cache_dir/...`; relative paths resolve under `file_cache_dir/images/`). |
 
 Constraints:
 
-- Controlled by `tools.image_edit.enabled`.
-- Registered only when the current task has explicit image intent, or when the current session has retained image-tool state.
-- Uses the profile `llm.routes.image` points at, or the current runtime model when no image route is set.
-- `openai_codex` and `xai_oauth` do not provide image-editing credentials. With either OAuth chat provider, route images to a profile with an OpenAI, Gemini, or Cloudflare key.
-- Accepts exactly one input image and produces exactly one output image.
-- Input and output files are limited to `workspace_dir` and `file_cache_dir`; `file_state_dir` is not accepted.
-- Current-turn channel image attachments are exposed to the model as `file_cache_dir/...` aliases when available.
-- Successful `image_generate` and `image_edit` calls set the current session active image when the runtime has a conversation scope.
+- Controlled by `tools.image_edit.enabled` and registered only on explicit image intent or retained session image state.
+- Uses `llm.routes.image` (or the active runtime model); OAuth chat providers (`openai_codex`, `xai_oauth`) require routing `llm.routes.image` to an OpenAI, Gemini, or Cloudflare key-backed profile.
+- Accepts strictly one input image and writes one output image. Both input and output paths must reside inside `workspace_dir` or `file_cache_dir` (`file_state_dir` is rejected).
+- Inbound channel image attachments on the current turn are exposed to the model as `file_cache_dir/...` aliases when cached.
+- Updates the conversation's active image reference upon success (shared with `image_generate`).
 
-## `send_file` (Telegram)
+---
 
-Purpose: send a local cached file (document) to the current Telegram chat.
+## `send_file` (Channel and Console)
 
-Parameters:
+Purpose: send a local file directly to the active conversation.
+
+Availability and roots:
+- **Console:** files up to `64` MiB from `workspace_dir` or `file_cache_dir` (see [Received files](console/received-files.md)).
+- **Telegram, Slack, Lark, Discord, Mixin, WeChat, WhatsApp:** restricted to `file_cache_dir` and subject to each platform's upload cap (e.g. `20` MiB default on Telegram).
+
+Parameters (Telegram schema shown; other runtimes accept `path`, optional `filename`, and optional `caption` / `message_text`):
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `path` | `string` | Yes | None | Local file path. Supports absolute path or relative path under `file_cache_dir`. |
-| `filename` | `string` | No | `basename(path)` | File name displayed in Telegram. |
-| `caption` | `string` | No | Empty | Optional file caption. |
+| `path` | `string` | Yes | None | Local file path (`file_cache_dir/<path>`, plus `workspace_dir/<path>` in Console). |
+| `filename` | `string` | No | `basename(path)` | Display filename presented to the recipient. |
+| `caption` | `string` | No | Empty | Optional caption text. |
 
 Constraints:
+- Directories and paths matching `deny_paths` (including `agent.db`, `jobs.db`, `config.yaml.imported`, and their SQLite `-wal`, `-shm`, `-journal` sidecars) are unconditionally rejected.
 
-- Available only in Telegram mode.
-- `path` supports `file_cache_dir/<path>` alias form.
-- Only files under `file_cache_dir` can be sent; directories return errors.
-- File size is limited by tool cap (currently 20 MiB by default).
+---
 
-## `send_photo` (Telegram)
+## `send_photo` (Telegram, Lark, Mixin)
 
-Purpose: send a local cached image to the current Telegram chat as an inline photo.
-
-Parameters:
+Purpose: send a cached image into the active chat rendered inline as a photo.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `path` | `string` | Yes | None | Local image path. Supports absolute path or relative path under `file_cache_dir`. |
+| `path` | `string` | Yes | None | Local image file path under `file_cache_dir`. |
 | `caption` | `string` | No | Empty | Optional photo caption. |
 
 Constraints:
+- Available in Telegram, Lark, and Mixin runtimes.
+- Confined strictly to files under `file_cache_dir` (directories are rejected). Use `send_file` instead when the recipient needs the uncompressed original file as a document.
 
-- Available only in Telegram mode.
-- `path` supports `file_cache_dir/<path>` alias form.
-- Only files under `file_cache_dir` can be sent; directories return errors.
-- File size is limited by tool cap (currently 20 MiB by default).
-- This tool sends the image as an inline Telegram photo; use `send_file` when the user should receive it as a document.
+---
 
-## `send_voice` (Telegram)
+## `send_voice` (Telegram, Lark, Mixin)
 
-Purpose: send a Telegram voice message from a local voice file.
-
-Parameters:
+Purpose: send a local audio file (`.ogg`/Opus recommended) as an inline voice message.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `chat_id` | `integer` | No | Current context chat | Target Telegram `chat_id`. Required if there is no active chat context. |
-| `path` | `string` | Yes | None | Local voice file path (recommended `.ogg`/Opus). Supports absolute path or relative path under `file_cache_dir`. |
-| `filename` | `string` | No | `basename(path)` | File name displayed in Telegram. |
+| `chat_id` | `integer` | No | Active chat context | Target `chat_id` (Telegram only; omitted in Lark and Mixin). |
+| `path` | `string` | Yes | None | Local audio file path under `file_cache_dir`. |
+| `filename` | `string` | No | `basename(path)` | Display filename (Telegram only). |
 
 Constraints:
+- Available in Telegram, Lark, and Mixin runtimes; confined to `file_cache_dir` and channel audio size limits.
 
-- Available only in Telegram mode.
-- Only local-file sending is supported; inline text-to-speech is not supported.
-- Local files are limited to `file_cache_dir` and file-size caps (currently 20 MiB by default).
+---
 
-## `message_react` (Telegram)
+## `message_react` (Console, Telegram, Slack, Lark, Discord)
 
-Purpose: add emoji reactions to Telegram messages.
+Purpose: add an emoji reaction to a message in the active conversation.
 
-Parameters:
+Channel parameter variants:
+- **Console, Lark, Discord:** takes `emoji` (single Unicode emoji; Lark maps standard reaction types) and reacts to the triggering inbound message.
+- **Telegram:** takes `emoji`, optional `chat_id`, optional `message_id`, and optional `is_big`.
+- **Slack:** takes `emoji` (Slack shortcode name such as `thumbsup` or `:thumbsup:`), optional `channel_id`, and optional `message_ts`.
 
-| Parameter | Type | Required | Default | Description |
-|---|---|---|---|---|
-| `chat_id` | `integer` | No | Current context chat | Target Telegram `chat_id`. |
-| `message_id` | `integer` | No | Trigger message ID | Message ID to react to. |
-| `emoji` | `string` | Yes | None | Reaction emoji. |
-| `is_big` | `boolean` | No | Empty | Whether to use Telegram large reaction style. |
-
-Constraints:
-
-- Available only in Telegram mode.
-- Requires `message_id` context in Telegram mode (or explicit `message_id` input).
-
-## `message_react` (Slack)
-
-Purpose: add emoji reactions to Slack messages.
-
-Parameters:
-
-| Parameter | Type | Required | Default | Description |
-|---|---|---|---|---|
-| `channel_id` | `string` | No | Current context channel | Target Slack `channel_id`. |
-| `message_ts` | `string` | No | Trigger message ts | Message timestamp (`ts`) to react to. |
-| `emoji` | `string` | Yes | None | Slack emoji name (for example `thumbsup` or `:thumbsup:`). |
-
-Constraints:
-
-- Available only in Slack mode.
-- Requires `channel_id` and `message_ts` context in Slack mode (or explicit params).
-- Emoji must be a valid Slack emoji name format (not raw Unicode emoji).
-- If emoji catalog is loaded, emoji name must exist in current workspace catalog.
-- Subject to `allowed_channel_ids` restriction when configured.
+---
 
 ## Notes
 
-- Runtime parameter validation follows each tool's `ParameterSchema()` and execution-time checks inside the corresponding tool/runtime handlers.
-- If a tool is disabled by configuration, it returns a `... tool is disabled` error.
-
-## TODO
-
-- Refactor duplicated Phase C task-registry shaping logic across Telegram/Slack/LINE runtime tool re-registration into a shared helper.
+- Runtime argument validation combines each tool's declared JSON `ParameterSchema()` with execution-time checks inside the tool and runtime handlers.
+- Invoking a tool disabled by configuration returns a `<name> tool is disabled` error.

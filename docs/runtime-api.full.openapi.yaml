@@ -5090,7 +5090,7 @@ components:
           type: string
         avatar:
           type: object
-          description: Who works in the topic, the agent's avatar there (docs/agents.md). The runtime draws
+          description: Who works in the topic, the agent's avatar there (docs/arch/agents.md). The runtime draws
             it when the topic comes into being, from the set the avatars take (avatars.name_set), with a
             name no other topic's avatar has while one is left; a topic recorded before avatars gets a
             rare name its id gives. The Console puts the name into words in its own language (the rare
@@ -6572,7 +6572,7 @@ components:
               description: avatars.role_set, the id of the role set (role_sets) new topics' avatars take roles from, in place of name_set. Empty for the name set, and for a stored id that names no set.
         role_sets:
           type: array
-          description: Every role set a kind of helper can be put on (docs/agents.md, Roles); the templates, builtin while the owner has not changed them, and the owner's own.
+          description: Every role set a kind of helper can be put on (docs/arch/agents.md, Roles); the templates, builtin while the owner has not changed them, and the owner's own.
           items:
             $ref: '#/components/schemas/RolesetsSet'
         mcp:

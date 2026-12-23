@@ -1,4 +1,4 @@
-// Who works in a topic: the agent's avatar there (docs/agents.md). The runtime draws each topic's
+// Who works in a topic: the agent's avatar there (docs/arch/agents.md). The runtime draws each topic's
 // avatar when the topic comes into being (internal/taskdomain/topic_avatar.go): a name from the set
 // the avatars take (avatars.name_set: the rare names unless the owner picks another; never the
 // subagents' set), recorded as the set and the name's index in it, and a profile image index, one of

@@ -1,7 +1,7 @@
 // Package socialpost answers public mentions on a social network (Bluesky, X): a post that mentions
 // the account, or replies to it, starts a task, and the task's final answer is posted as a reply
 // in the thread. Nothing else is ever posted: no commands, approvals, plan progress or errors,
-// since everything in a thread is public. See docs/feat/feat_20261011_x_bluesky_channels.md.
+// since everything in a thread is public. See docs/channels/bluesky.md and docs/channels/x.md.
 package socialpost
 
 import (

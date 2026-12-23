@@ -12,8 +12,7 @@ import (
 // TestInsight_RefreshFailureFallsBackToLogin guards the rule that only a refused refresh token
 // (expired, invalid, 401) is answered with a createSession login. A passing fault on the refresh
 // call (503 here; a 429 or a dropped connection take the same path) fails the call and is retried
-// as a refresh: logins have a far lower rate limit than other calls
-// (docs/feat/feat_20261011_x_bluesky_channels.md section 3.2).
+// as a refresh: logins have a far lower rate limit than other calls.
 func TestInsight_RefreshFailureFallsBackToLogin(t *testing.T) {
 	var mu sync.Mutex
 	logins, refreshes := 0, 0

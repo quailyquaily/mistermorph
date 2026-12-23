@@ -1,6 +1,6 @@
 // Package discordapi is the small Discord client the Discord channel needs: the REST calls it makes
 // and the Gateway connection it listens on. It is not a general Discord SDK; every method maps to a
-// call in docs/feat/feat_20260930_discord_channel.md.
+// call the runtime uses (docs/channels/discord.md).
 package discordapi
 
 import (

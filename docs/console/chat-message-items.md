@@ -94,7 +94,7 @@ From top to bottom, an `agent` row renders the following slots whenever their da
 
 #### [2] Worker Roster (`ChatWorkerRoster.tsx`)
 - **Data**: `item.activity.workers` (normalized by `lib/core/chat-workers.js` and `worker-identity.js`).
-- **Renders**: horizontal wrap of compact chips for every spawned subagent (`spawn`) and direct coding CLI (`coder`: Claude Code, Codex, Cursor, Gemini CLI, Grok Build, Antigravity, etc.), showing each worker's avatar/logo, assigned display name, role/kind, and live status (`running`, `done`, `failed`, `canceled`).
+- **Renders**: horizontal wrap of compact chips for every spawned subagent (`spawn`) and direct coding CLI (`coder`: Codex, Claude Code, Antigravity, Grok Build), showing each worker's avatar/logo, assigned display name, role/kind, and live status (`running`, `done`, `failed`, `canceled`).
 - **Interaction**: pressing a chip opens `kind: "worker"` in `ActivityDetailPanel` (Workbench), showing the worker's terminal output and—for running `spawn` subagents—`WorkerMessageComposer` at the foot to steer that subagent directly (`POST /tasks` with `steer_target_child_id`; see [Messages to running subagents](../console.md#messages-to-running-subagents)).
 
 #### [3] Step Messages (`insightMessages` + `planStepMessages`)

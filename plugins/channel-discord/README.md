@@ -11,5 +11,5 @@ JavaScript channel plugin implementing Discord Gateway v10 + REST API v10 on `mo
 ## Quick Run
 
 ```bash
-DISCORD_JS_BOT_TOKEN="..." mistermorph plugins channel ./plugins/channel-discord
+DISCORD_JS_BOT_TOKEN="..." morph plugins channel ./plugins/channel-discord
 ```

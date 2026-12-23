@@ -1,5 +1,5 @@
 // The last answer of each cached request, kept so a page that was seen before opens with its data
-// while the request runs again (docs/feat/feat_20261120_console_local_cache.md).
+// while the request runs again.
 //
 // Two layers behind one API: a map in memory (every platform) and a store on disk, when the host
 // has one (the phone apps: lib/cacheFiles.ts). A read answers from memory, then from the store;

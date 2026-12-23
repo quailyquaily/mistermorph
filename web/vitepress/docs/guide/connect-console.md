@@ -5,7 +5,7 @@ description: Serve the runtime API from a program built on integration, and add 
 
 # Connect a Console to Your Program
 
-A Console can manage more than the agent it runs itself: it connects to other runtimes as **endpoints**, the way it connects to a `mistermorph telegram` process. A Go program built on the `integration` package becomes one of those endpoints when it serves the runtime API.
+A Console can manage more than the agent it runs itself: it connects to other runtimes as **endpoints**, the way it connects to a `morph telegram` process. A Go program built on the `integration` package becomes one of those endpoints when it serves the runtime API.
 
 Once connected, the Console can:
 
@@ -43,6 +43,7 @@ func main() {
   if err != nil {
     panic(err)
   }
+  defer rt.Close()
 
   // Your own tools, available to the Console's chats.
   reg := rt.NewRegistry()

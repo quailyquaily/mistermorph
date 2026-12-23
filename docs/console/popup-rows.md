@@ -26,8 +26,8 @@ one Enter runs. It is a transient cursor, not a state of the data.
    chosen one `selected`. A checked menu row (the language menu) is a `menuitemcheckbox` on the
    desktops.
 
-`PickerList` (components/shared/PickerList.tsx) takes these from one prop: a list given a `value`
-is a picker, a list without one is a menu of actions. `PopoverPicker` passes the role on.
+`PickerList` (`components/shared/PickerList.tsx`) derives both behaviors from one prop: a list given a `value`
+is a picker, and a list without one is a menu of actions. `PopoverPicker` forwards the role.
 
 Tests read no fills, so the highlighted row is named: `<part>-highlighted-<value>` round a
 `PickerList` row, `setup-picker-highlighted` in the setup picker. `DropdownMenu` takes a `testID`

@@ -20,7 +20,7 @@ import (
 )
 
 // fakeClaude stands in for `claude -p` with JSON streams. Its lines are the ones Claude Code
-// 2.1.325 wrote in a real run (docs/feat/feat_20261116_coder_sessions_everywhere.md): a user line
+// 2.1.325 wrote in a real run: a user line
 // per task on stdin, a result line per task, permission prompts and its own question as
 // control_request lines, the task's usage in model_usage_since_last_result beside the process's
 // running totals, and the quota in a rate_limit_event.

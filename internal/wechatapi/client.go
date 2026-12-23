@@ -1,7 +1,7 @@
 // Package wechatapi is the small client for WeChat's iLink Bot protocol that the WeChat channel
 // needs: QR login, long-polled updates, text replies and typing. It follows the client behaviour of
 // Tencent's openclaw-weixin plugin (docs/protocol_zh_CN.md at 24de5c9); see
-// docs/feat/feat_20261001_wechat_whatsapp_channels_research.md.
+// docs/channels/wechat.md.
 package wechatapi
 
 import (

@@ -1,76 +1,88 @@
 ---
 title: Quickstart (CLI)
-description: Get a runnable CLI setup in a few minutes.
+description: Install morph, initialize local state, and start chatting or running tasks in minutes.
 ---
 
 # Quickstart (CLI)
 
-## 1. Install
+## 1. Install `morph`
+
+Install the latest release binary (`/usr/local/bin/morph`):
 
 ```bash
-curl -fsSL -o /tmp/install.sh https://raw.githubusercontent.com/quailyquaily/mistermorph/refs/heads/master/scripts/install-release.sh
-sudo bash /tmp/install.sh
+curl -fsSL -o /tmp/install-mistermorph.sh https://raw.githubusercontent.com/quailyquaily/mistermorph/refs/heads/master/scripts/install-release.sh
+sudo bash /tmp/install-mistermorph.sh
 ```
 
-## 2. Initialize
+Or build from source:
 
 ```bash
-mistermorph install
+git clone https://github.com/quailyquaily/mistermorph.git
+cd mistermorph
+go build -o "$(go env GOPATH)/bin/morph" ./cmd/mistermorph
 ```
 
-Mister Morph initializes the required files. By default it keeps state under `~/.morph/`, cache under `~/.cache/morph`, and uses `~/.morph/config.yaml` as the config file.
+## 2. Initialize Local State
 
-During initialization, Mister Morph asks for the minimum required configuration, including the LLM setup, agent name, and persona.
+```bash
+morph install
+```
 
-### 2.1 Optional: configure with environment variables
+`morph install` runs the interactive setup wizard (LLM provider/model, API key, agent name, and persona) and stores configuration and state in `~/.morph/agent.db` (with disposable cache under `~/.cache/morph`).
 
-In environments that need stronger security, Mister Morph supports placing sensitive values in environment variables and referencing them from the config file.
+By default, local credentials entered during setup or in Console Settings are stored in the OS keyring (macOS Keychain, Windows Credential Manager, or Linux Secret Service) and referenced in config as `${secret:<opaque-id>}`.
 
-For example, you can put the LLM API key in an environment variable:
+### Optional: Environment Variable Credentials
+
+For headless servers or CI, export credentials via `MISTER_MORPH_*` environment variables:
 
 ```bash
 export MISTER_MORPH_LLM_API_KEY="YOUR_API_KEY"
 ```
 
-Then reference it in the config file:
-
-```yaml
-llm:
-  api_key: "${MISTER_MORPH_LLM_API_KEY}"
-```
-
-## 3. Run your first task
+Or inspect and edit stored config values with `morph config`:
 
 ```bash
-mistermorph run --task "Hello"
+morph config where
+morph config get llm.model
+morph config set llm.model gpt-5.4
 ```
 
-It may output:
+## 3. Start an Interactive Chat
 
-```json
-{
-  "reasoning": "Greet the user briefly.",
-  "output": "Hello 👀",
-  "reaction": "👀"
-}
-```
-
-## 4. Start an interactive chat
+Running `morph` (or `morph chat`) opens an interactive terminal conversation:
 
 ```bash
-mistermorph chat --workspace .
+morph
 ```
 
-`mistermorph chat` also attaches the current working directory by default. Use `--no-workspace` when you want a chat session without a project tree.
+- Attaches the current working directory as the workspace by default (pass `--no-workspace` for an unattached chat, or `--workspace <dir>` for another folder).
+- Shares topics, workspace attachments, and history with Web Console through `~/.morph/`. Use `/topics` inside chat to browse or resume existing conversations, and `/agents` to inspect sub-agent runs.
 
-For the difference between `workspace_dir`, `file_cache_dir`, and `file_state_dir`, see [Filesystem Roots](/guide/filesystem-roots).
-
-## 5. Debug switches
+## 4. Start the Web Console
 
 ```bash
-mistermorph run --inspect-prompt --inspect-request --task "Hello"
+morph console
 ```
 
-This creates a `dump` directory in the current working directory with detailed prompt and request data.
+Opens the local Web Console server (default `127.0.0.1:9080`) for browser chat, Solo work threads, scheduled jobs, skills, plugins, and channel management.
 
-For the full configuration surface, see [Config Patterns](/guide/config-patterns) and `assets/config/config.example.yaml`.
+## 5. Run a One-Shot Task
+
+```bash
+morph run "Summarize this directory"
+```
+
+(`morph run --task "..."` is also supported; use `--` before task text that begins with `-`.)
+
+For filesystem boundaries between `workspace_dir`, `file_cache_dir`, and `file_state_dir`, see [Filesystem Roots](/guide/filesystem-roots).
+
+## 6. Inspect Prompts and Requests
+
+```bash
+morph run --inspect-prompt --inspect-request "Hello"
+```
+
+Writes rendered system prompt and provider request dumps into `./dump/` for debugging.
+
+For routing, multi-profile patterns, and full field reference, see [Config Patterns](/guide/config-patterns) and [Config Fields](/guide/config-reference).

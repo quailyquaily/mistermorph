@@ -1,118 +1,83 @@
-# Terminal chat
+# Terminal Chat
 
-Run `morph chat` (or `morph`) to create and continue topics shared with Web Console.
-The agent runs in the chat process. Chat does not start Console, open a Web
-listener, or require `server.auth_token`. Start `morph console` separately when
-you want the Web UI. Both commands must use the same `file_state_dir` and task
-storage configuration, with `console` in `tasks.persistence_targets` (the default).
+Run `morph chat` (or `morph`) to start or continue interactive conversations shared with the Web Console.
 
-Chat opens a new conversation directly. The first message creates the shared
-topic; Web Console then shows the same topic and history. Use `/topics` to open
-the topic picker, `/topic new` to start another conversation, or
-`morph chat --topic <id>` to continue an existing one directly.
-Exiting chat cancels its active local task and saves the outcome. It does not
-stop a separately running Console.
+By default, the agent executes directly inside the `morph chat` process: it does not launch the Console server, bind an HTTP listener, or require `server.auth_token`. Start `morph console` separately whenever you want the browser UI. Both processes share topics automatically as long as they use the same `file_state_dir` and task storage configuration with `console` in `tasks.persistence_targets` (enabled by default).
 
-Sending the first message continues the chat without inserting a topic heading.
-The Running spinner and elapsed time appear while sending or executing a task.
-They disappear when the task finishes
-and are not added to the conversation transcript. The status below the input
-shows the model, workspace, and known context usage while running and after
-completion. Narrow windows keep this status ahead of keyboard hints.
+## Topics and session lifecycle
 
-Chat uses one terminal UI for both Console and local execution: the same input
-box, keyboard controls, completion menus, paste handling, and input history.
-Type `/` to browse commands or `$` to browse skills. With a Console connection,
-skill candidates come from that runtime. Use Up/Down to select, Tab to complete,
-and Esc to close the menu. Enter runs a selected command; for a skill, it inserts
-the reference without sending. Use Ctrl+J or Shift+Enter for a newline, Enter to
-send, and `/status` for connection and workspace details.
+- **Starting and switching topics**: `morph chat` opens in a fresh conversation draft. Sending your first message creates the shared topic (without inserting a synthetic topic heading) so it immediately appears in the Web Console. Use `/topics` to open the topic picker, `/topic new` to start a new conversation, or `morph chat --topic <id>` to resume an existing topic directly.
+- **Live status indicator**: While sending or executing a turn, a `Running` spinner and elapsed timer appear; both clear upon completion without entering the transcript. The status line beneath the composer displays the active model, workspace, and context window usage (prioritized ahead of keyboard hints in narrow terminals).
+- **Exiting and concurrency**: Exiting local `morph chat` cancels any active local turn and saves its outcome without affecting a separately running Console. Both Web Console and terminal chat can read shared history while a turn is running, retrieve updates, and wait until a busy topic becomes idle before starting the next turn.
 
-While a local task runs, Esc, Ctrl+C, or `/stop` stops it. Finish or stop the
-current turn before switching topics, clearing context, or changing workspace.
-Pending approvals use the same approval panel: press y/n or use `/approve`
-and `/deny`. Resolve a local task's approval in the terminal that owns it.
-Web and chat can read shared history while a task runs; another executor must
-wait for that topic to become idle before starting a turn.
+## Controls and slash commands
 
-`/clear` clears the topic's model context but keeps its shared chat history
-(`/reset`, its former name, still works).
-`/init` creates AGENTS.md in the topic's workspace, or displays the existing file;
-`/update` regenerates it. These commands use the local workspace.
-Submitted input history is saved locally, including multiline input, for recall
-with the arrow keys. It is separate from shared conversation history.
+Terminal chat uses the same UI for both local and remote Console execution—sharing input editing, completion menus, multiline paste handling, and local input history (including multiline entries recalled via Up/Down arrows, stored separately from shared conversation history).
 
-Use `--runtime-url <full-base-url>` to connect to another Console. This override
-requires that Console to expose its runtime API with `server.auth_token` and
-requires `MISTERMORPH_RUNTIME_TOKEN` on the client. See [shared topics](console.md#shared-topics-in-the-terminal)
-for workspace, history, and connection details.
+### Keyboard shortcuts
 
-Local flags such as `--model` and `--workspace` work with ordinary `morph chat`.
-`--standalone` remains a hidden compatibility alias for this same behavior.
-Only an explicit `--runtime-url` delegates execution to Console. In that case,
-paths and skills belong to the remote runtime; exiting the client leaves its
-tasks running, and local execution overrides are rejected.
+| Key | Action |
+| --- | --- |
+| `Enter` | Send message (or execute selected `/` command; on `$` skill menu, inserts reference without sending). |
+| `Ctrl+J` / `Shift+Enter` | Insert a newline in the composer. |
+| `/` or `$` | Open slash-command or skill completion menu (`Up`/`Down` to select, `Tab` to complete, `Esc` to close). |
+| `Esc` / `Ctrl+C` | Cancel the active turn (in main chat view). |
+| `y` / `n` | Approve or deny a pending tool approval card (resolve local task approvals in the terminal that owns the task). |
+| `Ctrl+G` | Toggle the subagent inspector from chat (including while an approval prompt is open), preserving your input draft. |
+
+### Slash commands
+
+| Command | Behavior |
+| --- | --- |
+| `/topics`, `/topic new` | Browse existing shared topics or start a new conversation. |
+| `/status` | Display runtime connection, model, and workspace details. |
+| `/stop` | Stop the active turn (finish or stop the current turn before switching topics, clearing context, or changing workspace). |
+| `/approve`, `/deny` | Approve or reject a pending tool call. |
+| `/clear` (`/reset`) | Clear the topic's model context while preserving shared chat history. |
+| `/init`, `/update` | Create `AGENTS.md` in the local workspace (or display it if present); `/update` regenerates it. |
+| `/agents [<id>]` | Open the subagent picker or inspect a specific child run (`/agent` and `/subagents` are aliases). |
+| `/steer <id> <message>` | Send a steering message to a running subagent. |
+
+## Connecting to a remote Console
+
+Pass `--runtime-url <full-base-url>` to delegate execution to a running Console instance instead of executing locally:
+
+- Requires the target Console to expose its runtime API with `server.auth_token` set, and requires `MISTERMORPH_RUNTIME_TOKEN` in the client environment. See [Shared topics in the terminal](console.md#shared-topics-in-the-terminal) for workspace, history, and connection details.
+- Skill completions, workspace paths, and task execution belong to the remote Console; exiting the terminal client leaves remote tasks running, and local execution flags are rejected.
+- Without `--runtime-url`, local overrides such as `--model` and `--workspace` apply directly (`--standalone` remains a hidden compatibility alias for default local execution).
 
 ## Inspect subagents
 
-Use `/agents` to open the agent picker. `/agent` and `/subagents` are aliases.
-Press Up or Down to select a child, then Enter to view its execution record.
-Use `/agents <id>` to open a child directly; full IDs and unique ID prefixes
-are accepted.
+Run `/agents` (or `/agent`, `/subagents`, or press `Ctrl+G`) to open the subagent picker, use `Up`/`Down` and `Enter` to select a child run, or run `/agents <id>` (accepting a full ID or unique prefix) to jump straight to its execution trace.
 
-The view shows the task, model, current step, elapsed time, inherited deadline,
-model requests, tool calls and their returned output, retries, and final result
-or error. It updates while the child runs. A child past its deadline that has
-not returned is marked **Timed out · waiting for exit**.
+The live inspector displays the child's task prompt, model, current step, elapsed time, inherited deadline, model requests, tool calls and outputs, retries, and final result or error. A child past its deadline that has not yet exited shows **Timed out · waiting for exit**.
 
-- Up/Down and Page Up/Page Down scroll the record.
-- Home goes to the first retained entry; End follows new entries.
-- Esc returns to the picker, then to the main conversation.
-- Ctrl+G opens the picker from chat, including during an approval, and returns
-  to chat from either inspection view. The input draft is preserved.
-- Ctrl+C in the inspection view returns to chat. To stop the task, return to
-  chat and use `/stop`.
+- `Up`/`Down` and `Page Up`/`Page Down` scroll the trace; `Home` jumps to the earliest retained entry and `End` follows live output.
+- `Esc` steps back to the picker and then to chat; `Ctrl+G` or `Ctrl+C` returns directly to chat (`Ctrl+C` inside the inspector does **not** cancel the task—return to chat and run `/stop`).
+- Inspection is strictly read-only: parent and child tasks keep running in the background, and main-thread output accumulated while inspecting renders when you return to chat.
 
-Inspection is read-only and does not send instructions to either agent. The
-parent task continues while the view is open. Main-thread output received
-during inspection appears when you return to chat.
+### Trace retention and limits
+
+Subagent inspection works in both local execution and remote Console sessions (which stream live execution records; the Console must run a current build to serve traces and restored commands). Reopening a topic restores retained tool outputs, plans, file diffs, and child records (older tasks restore saved plans and tool activities, though details never persisted at the time cannot be reconstructed).
+
+| Limit | Cap |
+| --- | --- |
+| Retained child records in inspector | Up to **32** records (running children are always retained even at capacity). |
+| Entries per child record | Up to **128** entries and **256 KiB** total text. |
+| Single text field size | Up to **16 KiB**. |
+| Shared history trace per task | Up to **512** trace entries and **256 KiB** total. |
+| File diff snapshot limit | Each file version must fit within **64 KiB**. |
+
+Truncated fields and omitted entries are explicitly marked in the UI.
 
 ## Message a running subagent
 
-Use `/steer <child-id> <message>` in chat to send one running subagent a
-message while the task runs. The ID is the one `/agents` shows (a full ID, a
-unique prefix, or a worker ID such as `worker-2`); a running child's record shows
-the command with its ID. Any running child of the task can be named, nested
-ones included.
+Use `/steer <child-id> <message>` while a turn is active to redirect any running child subagent (including nested subagents). `<child-id>` accepts any full ID, unique prefix, or worker label (such as `worker-2`) shown in `/agents`.
 
-- The child takes the message at its next step. It never interrupts a model
-  request or a running tool. The child reads it as a message from you, not
-  from the agent that started it.
-- The child's record in `/agents` shows the message as queued, then applied at
-  the step it took it in, or as not applied when the child returned first.
-- The child's result tells the parent that you redirected it, so the parent
-  does not treat the changed result as a fault. The next turns' history holds
-  the message, after your request for that turn.
-- A child that has already finished is not sent the message. The reply says so,
-  and the text is not lost: send it without `/steer` to message the main agent.
-- A `coder` child (an external CLI) cannot take messages; `/steer` says so.
-- `/steer` without a running task, without an ID, or without a message is
-  refused with what to do instead. It is never sent to the main agent.
-
-Plain text typed while a task runs still goes to the main agent, as before.
-`/steer` works with local execution and with a Console, which must run a version
-with subagent messages.
-
-The inspector is available with both Console and local execution. Both store a
-bounded trace with each completed or pending task. Remote Console also streams
-execution records. Reopening a topic restores its retained tool output, plans, file
-changes, and child records. Older tasks restore their saved plans and tool
-activities; details that were never stored cannot be recovered. Console must run the updated version
-to provide these records and the restored commands.
-
-The inspector keeps up to 32 records, retaining running children even when that
-limit is reached. Each record keeps at most 128 entries and 256 KiB of entry text;
-individual text fields are limited to 16 KiB. Shared history retains up to 512 trace
-entries and 256 KiB per task; file diffs require each file version to fit within
-64 KiB. Truncated output and omitted entries are marked. Persisted local records
-are restored when reopening the topic.
+- **Step-boundary delivery**: The child receives your message at its next step without interrupting an in-flight model call or tool execution, framed as direct user guidance rather than instructions from its parent agent.
+- **Trace and parent visibility**: The child's `/agents` trace marks the message `queued`, then `applied` on the step that consumes it (or `not applied` if the child finishes first). The child's return payload notifies the parent agent that you redirected it so the changed outcome is not treated as an error, and subsequent turns retain the steering message in conversation history after your original prompt.
+- **Non-steerable targets**:
+  - If the child has already finished, `/steer` reports that it exited and preserves your text so you can resend it without `/steer` to the main agent.
+  - External coding CLI children (`coder`) cannot receive live steering messages and report so immediately.
+  - Calling `/steer` with no active task, missing `<child-id>`, or empty `<message>` returns usage guidance and never leaks the command to the main agent.
+- Plain text entered without `/steer` while a task runs continues to address the main agent. Remote `--runtime-url` sessions require a Console version that supports subagent steering.

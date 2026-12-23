@@ -1,4 +1,4 @@
-// The Jobs list, written as a notebook page (docs/feat/feat_20261210_jobs_list_rework.html):
+// The Jobs list, written as a notebook page:
 // Heartbeat first, then the jobs in groups by status: Running (running or waiting for their turn),
 // Failed (switched on, the last run failed), On, and Off, which is folded until it is opened or a
 // search is typed. Inside a group the jobs are in name order. Each is a line on a hairline: its

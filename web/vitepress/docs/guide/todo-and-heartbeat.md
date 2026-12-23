@@ -1,6 +1,6 @@
 ---
 title: TODO and Heartbeat
-description: How scheduled jobs (the TODO list in agent.db) and HEARTBEAT.md let the agent track work outside the current chat.
+description: How scheduled jobs (the TODO list) and Heartbeat workflows in agent.db let the agent run work outside the current chat.
 ---
 
 # TODO and Heartbeat
@@ -43,7 +43,7 @@ A task can point at a job and get, as read-only context, what that job is set to
 Compare today's numbers with [Morning report](job:job-0b7e5d1c-2f7a-4c2e-9a51-1d2f3e4a5b6c).
 ```
 
-The ID is what the reference means. The label is free text for the reader: renaming the job, or writing another label, changes nothing, and a label that names a different job is not looked at. References work in a TODO's content, in a heartbeat workflow, in a message typed to the agent in the Console or in `mistermorph chat` / `mistermorph run`, in the body of a poke (`POST /poke` and `POST /poke/{job_id}`), and in the chat message that starts a job through a message trigger. In the Console's TODO and Heartbeat editors, the toolbar's **Reference a job** button lists the saved jobs (title, schedule and ID) and inserts the reference at the caret; a reference typed by hand works the same.
+The ID is what the reference means. The label is free text for the reader: renaming the job, or writing another label, changes nothing, and a label that names a different job is not looked at. References work in a TODO's content, in a heartbeat workflow, in a message typed to the agent in the Console or in `morph chat` / `morph run`, in the body of a poke (`POST /poke` and `POST /poke/{job_id}`), and in the chat message that starts a job through a message trigger. In the Console's TODO and Heartbeat editors, the toolbar's **Reference a job** button lists the saved jobs (title, schedule and ID) and inserts the reference at the caret; a reference typed by hand works the same.
 
 **What the run receives.** The references of a task are read once, when the task starts (for a TODO: each time one of its runs starts), before anything is asked of a model. For every referenced job the run gets:
 
@@ -185,29 +185,20 @@ bash_env:
 
 Task-level `bash_env` overrides same-named entries from global `tools.bash.injected_env_vars` for that run.
 
-Exactly one of `at` and `cron` must be set. Use `at` for a one-time TODO; use `cron` for a recurring TODO.
+For a `schedule` trigger, set either `at` (one-time) or `cron` (recurring). A job that uses only `poke`, `message`, `uses` (job chaining), or manual runs can omit both `at` and `cron`.
 
 ## Heartbeat
 
 Heartbeat runs through the cron service. It is registered as the built-in `__heartbeat__` cron task when `cron.enabled`, `heartbeat.enabled`, and `heartbeat.interval > 0` are all set.
 
+Heartbeat instructions live in `<file_state_dir>/agent.db` (`heartbeat_workflows` table), edited in Console under **Jobs › Heartbeat** (each card has a title, an enable toggle, and Markdown instructions). On upgrade from an older workspace, an existing `HEARTBEAT.md` file is imported once into `agent.db` and renamed `HEARTBEAT.md.imported` (`morph state export` / `import` also exports and imports `HEARTBEAT.md`).
+
 Each heartbeat tick works like this:
 
-1. The agent reads `HEARTBEAT.md`.
-2. If `HEARTBEAT.md` is not empty, its content becomes the heartbeat task.
-3. The agent handles that task.
+1. The runtime reads all enabled `heartbeat_workflows` rows in order (rendered as `## <title>` followed by the workflow's instructions).
+2. If at least one workflow is enabled, the combined Markdown becomes the heartbeat awareness task.
+3. With no enabled workflows, no agent task is started.
 
-If `HEARTBEAT.md` is empty, no agent task is started.
+If `cron.enabled` is false, Heartbeat does not run. Heartbeat does not read user TODOs; user TODOs are triggered independently by the scheduler reading the `jobs` table in `agent.db`.
 
-If `cron.enabled` is false, Heartbeat does not run. Heartbeat does not read user TODOs; user TODOs are triggered by the same cron service reading the job list in `agent.db`.
-
-### HEARTBEAT.md
-
-`HEARTBEAT.md` is the standing instruction for each heartbeat. It describes what the agent should check on every heartbeat.
-
-Good uses:
-
-- Look for due follow-ups.
-- Inspect routine files.
-
-For the tools that list and update TODOs, see [`todo_list`](/guide/built-in-tools#todo_list) and [`job_manage`](/guide/built-in-tools#job_manage). For state directory placement, see [Filesystem Roots](/guide/filesystem-roots).
+For the tools that list and update TODOs, see [`todo_list`](/guide/built-in-tools#todo-list) and [`job_manage`](/guide/built-in-tools#job-manage). For state directory placement, see [Filesystem Roots](/guide/filesystem-roots).

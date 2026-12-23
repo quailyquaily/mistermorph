@@ -1,13 +1,13 @@
 ---
 title: Config Fields
-description: Complete field map for config.yaml.
+description: Complete configuration field map (stored in agent.db by default, or in a --config YAML file).
 ---
 
 # Config Fields
 
-Source of truth: `assets/config/config.example.yaml`.
+Source of truth: [`assets/config/config.example.yaml`](https://github.com/quailyquaily/mistermorph/blob/master/assets/config/config.example.yaml).
 
-All keys can be overridden by env vars (`MISTER_MORPH_...`). See [Environment Variables](/guide/env-vars-reference).
+Without `--config`, configuration is stored in `<file_state_dir>/agent.db` and edited via Console Settings or `morph config`. All keys can also be overridden by env vars (`MISTER_MORPH_...`). See [Environment Variables](/guide/env-vars-reference).
 
 ## Web Settings
 
@@ -16,12 +16,17 @@ Console Settings covers every supported public field on this page. It submits on
 ## Global
 
 - `user_agent`: outbound HTTP user-agent for tools.
+- `auto_update.enabled`: enable update checks for desktop/CLI/Console.
+- `auto_update.channel`: update release channel (`community`, etc.).
 
 ## LLM
 
 - `llm.inference_provider` (human-facing provider; derives protocol provider and API Base)
 - `llm.provider` (protocol provider; usually derived, kept for older configs and advanced overrides)
 - `llm.model`
+- `llm.description` (optional note on what the default profile is good for, surfaced by `list_model_profiles`)
+- `llm.abilities` (`text`, `decision`, `image`, `transcription`, `speech`; empty means `text`)
+- `llm.context_window_tokens` (optional override when a custom/local model is absent from the built-in catalog)
 - `llm.supports_image_parts` (optional `true|false`; overrides model-name detection of image input for the default profile)
 - `llm.endpoint` (API Base; required only for `*_compatible` inference providers)
 - `llm.api_key`
@@ -47,15 +52,19 @@ Console Settings covers every supported public field on this page. It submits on
 - `llm.image.options.openai`
 - `llm.image.options.gemini`
 - `llm.image.options.cloudflare`
-- `llm.profiles.<profile>.*` (named profile overrides, including `inference_provider`)
+- `llm.transcription.request_timeout`
+- `llm.speech.request_timeout`
+- `llm.speech.voice`
+- `llm.speech.instructions`
+- `llm.profiles.<profile>.*` (independent named profile definitions — blank fields do **not** inherit from top-level `llm.*`; supports `inference_provider`, `description`, `abilities`, `context_window_tokens`, etc.)
 - `llm.profiles.<profile>.supports_image_parts`
 - `llm.profiles.<profile>.headers.<name>` (optional profile-scoped headers)
-- `llm.routes.<purpose>` (`main_loop|addressing|awareness|heartbeat|think|plan_create|image`)
+- `llm.routes.<purpose>` (`main_loop|decision|awareness|think|plan_create|privacy|image|transcription|speech`; legacy aliases `addressing` and `heartbeat` remain accepted)
 - `llm.routes.<purpose>.profile`
 - `llm.routes.<purpose>.candidates[].profile`
 - `llm.routes.<purpose>.candidates[].weight`
 - `llm.routes.<purpose>.fallback_profiles[]`
-- `llm.routes.image` (the profile used by `image_generate` and `image_edit`; one profile only, no candidates or fallbacks)
+- `llm.routes.image` / `llm.routes.transcription` / `llm.routes.speech` (single profile only; no candidates or fallbacks)
 
 ## Logging
 
@@ -126,9 +135,22 @@ Shell defaults are platform-specific:
 - `tools.coder.bypass_approvals.claude`
 - `tools.coder.bypass_approvals.agy`
 - `tools.coder.bypass_approvals.grok`
+- `tools.coder.grok_quota_share.pool`
+- `tools.coder.grok_quota_share.source`
+- `tools.agent_name_set` (`scientists|musicians|artists|rare`)
+- `tools.agent_role_set` (role set ID or `plugin:<name>`)
+- `tools.agent_max_concurrency` (default `4`)
 - `tools.contacts_send.enabled`
 - `tools.job_manage.enabled`
 - `tools.todo_update.enabled` (the earlier switch of `job_manage`; it applies while `tools.job_manage.enabled` is not set)
+- `tools.tool_search.enabled`
+- `tools.config_get.enabled`
+- `tools.config_set.enabled`
+- `tools.codemode.enabled`
+- `tools.codemode.timeout`
+- `tools.codemode.max_tool_calls`
+- `tools.codemode.max_parallel_calls`
+- `tools.codemode.max_memory_bytes`
 - `tools.plan_create.enabled`
 - `tools.plan_create.max_steps`
 - `tools.image_generate.enabled`
@@ -145,17 +167,27 @@ Shell defaults are platform-specific:
 - `tools.bash.timeout`
 - `tools.bash.max_output_bytes`
 - `tools.bash.deny_paths` (`agent.db`, `jobs.db`, `config.yaml.imported` and the SQLite `-wal`, `-shm` and `-journal` files of those and of every listed entry are always denied, even by a list that leaves them out)
+- `tools.bash.path_extra`
 - `tools.bash.injected_env_vars` (string name or `{name, value}` object; string names are resolved from the parent environment at config load time)
+- `tools.bash.elevation.enabled`
+- `tools.bash.elevation.approval_timeout`
+- `tools.bash.elevation.dialog`
+- `tools.bash.elevation.askpass`
+- `tools.bash.elevation.approver` (`auto|client|dialog`)
 - `tools.powershell.enabled`
 - `tools.powershell.timeout`
 - `tools.powershell.max_output_bytes`
 - `tools.powershell.deny_paths` (`agent.db`, `jobs.db`, `config.yaml.imported` and the SQLite `-wal`, `-shm` and `-journal` files of those and of every listed entry are always denied, even by a list that leaves them out)
 - `tools.powershell.injected_env_vars` (same format as `tools.bash.injected_env_vars`)
+- `tools.powershell.elevation.enabled`
+- `tools.powershell.elevation.approval_timeout`
 
 ## MCP
 
 - `mcp.servers[].name`
 - `mcp.servers[].enable`
+- `mcp.servers[].on_demand`
+- `mcp.servers[].description`
 - `mcp.servers[].type` (`stdio|http`)
 - `mcp.servers[].command`
 - `mcp.servers[].args`
@@ -164,25 +196,43 @@ Shell defaults are platform-specific:
 - `mcp.servers[].headers`
 - `mcp.servers[].allowed_tools`
 
-## Bus, Contacts, Tasks, Skills
+## Bus, Contacts, Avatars, Tasks, Memories, Stats, Skills, Plugins
 
 - `bus.max_inflight`
+- `admins` (platform identities allowed to initiate Agent pairing in private chat)
 - `contacts.dir_name`
 - `contacts.proactive.failure_cooldown`
+- `contacts.agent_send.cooldown`
+- `contacts.agent_link.enabled`
+- `contacts.agent_link.max_hops`
+- `contacts.agent_link.queue_ttl`
+- `contacts.agent_link.inactive_after`
+- `contacts.agent_link.reply_timeout`
+- `avatars.name_set`
+- `avatars.role_set`
 - `tasks.dir_name`
 - `tasks.persistence_targets`
 - `memories.enabled`
+- `stats.llm_usage.retention_days`
 - `skills.dir_name`
 - `skills.enabled`
 - `skills.load`
+- `skills.store.index_url`
+- `plugins.enabled`
 
 `tasks.persistence_targets` only controls which runtime task projections are saved and restored across process restarts. Accepted task and topic changes from every runtime are still written to the unified journal.
 
-## Server and Console
+## Server, Relay, and Console
 
 - `server.auth_token`
 - `server.listen`
 - `server.max_queue`
+- `server.relay.enabled`
+- `server.relay.url`
+- `server.relay.token`
+- `server.relay.endpoint_id`
+- `relay.listen`
+- `relay.token`
 - `console.listen`
 - `console.base_path`
 - `console.static_dir`
@@ -207,6 +257,7 @@ Shell defaults are platform-specific:
 - `telegram.bot_token`
 - `telegram.allowed_chat_ids`
 - `telegram.group_trigger_mode`
+- `telegram.record_untriggered`
 - `telegram.addressing_confidence_threshold`
 - `telegram.addressing_interject_threshold`
 - `telegram.poll_timeout`
@@ -222,6 +273,7 @@ Shell defaults are platform-specific:
 - `slack.allowed_team_ids`
 - `slack.allowed_channel_ids`
 - `slack.group_trigger_mode`
+- `slack.record_untriggered`
 - `slack.addressing_confidence_threshold`
 - `slack.addressing_interject_threshold`
 - `slack.task_timeout`
@@ -237,6 +289,7 @@ Shell defaults are platform-specific:
 - `line.webhook_path`
 - `line.allowed_group_ids`
 - `line.group_trigger_mode`
+- `line.record_untriggered`
 - `line.addressing_confidence_threshold`
 - `line.addressing_interject_threshold`
 - `line.task_timeout`
@@ -250,6 +303,7 @@ Shell defaults are platform-specific:
 - `lark.app_secret`
 - `lark.allowed_chat_ids`
 - `lark.group_trigger_mode`
+- `lark.record_untriggered`
 - `lark.addressing_confidence_threshold`
 - `lark.addressing_interject_threshold`
 - `lark.task_timeout`
@@ -287,6 +341,12 @@ Shell defaults are platform-specific:
 - `wechat.task_timeout`
 - `wechat.max_concurrency`
 - `wechat.serve_listen`
+
+## WeCom
+
+- `wecom.bot_id`
+- `wecom.bot_secret`
+- `wecom.confirmed_chat`
 
 ## WhatsApp
 
@@ -336,22 +396,27 @@ Shell defaults are platform-specific:
 - `x.max_concurrency`
 - `x.serve_listen`
 
-## Heartbeat
+## Cron & Heartbeat
 
+- `cron.enabled`
+- `cron.max_concurrency`
 - `heartbeat.enabled`
 - `heartbeat.interval`
 
 Heartbeat is scheduled by the cron service. Set `cron.enabled: true`; otherwise Heartbeat does not run.
 
-## Loop Limits and File Storage
+## Compaction, Loop Limits, and File Storage
 
-For how runtime-provided `workspace_dir` relates to `file_cache_dir` and `file_state_dir`, see [Filesystem Roots](/guide/filesystem-roots).
+For how `workspace_dir` relates to `file_cache_dir` and `file_state_dir`, see [Filesystem Roots](/guide/filesystem-roots).
 
+- `context_compaction.enabled`
+- `context_compaction.trigger_ratio`
 - `max_steps`
 - `parse_retries`
 - `max_token_budget`
 - `tool_repeat_limit`
 - `timeout`
+- `workspace_dir`
 - `file_state_dir`
 - `file_cache_dir`
 - `file_cache.max_age`

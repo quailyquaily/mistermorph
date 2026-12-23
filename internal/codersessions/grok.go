@@ -13,7 +13,7 @@ import (
 )
 
 // Grok Build (xAI's `grok`) as an ACP agent: `grok agent stdio`. What is written here about the
-// CLI was seen on grok 1.0.92 (docs/feat/feat_20261126_coder_grok_build_acp.md has the findings):
+// CLI was seen on grok 1.0.92:
 //
 //   - A cached sign-in (`grok login`) needs no `authenticate`; without one, `session/new` answers
 //     error -32000. With XAI_API_KEY set, `authenticate` with `xai.api_key` signs in, though

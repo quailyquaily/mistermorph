@@ -323,7 +323,7 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.bash.injected_env_vars", []string{})
 
 	// A bash command may run as root after the user approves it in a system dialog
-	// (docs/feat/feat_20261024_elevated_commands.md); Linux and macOS.
+	// (docs/tools.md); Linux and macOS.
 	v.SetDefault("tools.bash.elevation.enabled", true)
 	v.SetDefault("tools.bash.elevation.approval_timeout", 2*time.Minute)
 	v.SetDefault("tools.bash.elevation.dialog", "")

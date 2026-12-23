@@ -1,5 +1,5 @@
 // Package wechat runs Morph as a WeChat bot over Tencent's iLink protocol: private chats only,
-// polled over HTTP. See docs/feat/feat_20261001_wechat_whatsapp_channels_research.md.
+// polled over HTTP. See docs/channels/wechat.md.
 package wechat
 
 import (

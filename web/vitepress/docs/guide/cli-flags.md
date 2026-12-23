@@ -1,226 +1,153 @@
 ---
 title: CLI Flags
-description: Supported command-line flags for mistermorph commands.
+description: Supported subcommands and command-line flags for the morph CLI.
 ---
 
 # CLI Flags
 
-This page lists the user-facing CLI flags from the current `mistermorph --help` and subcommand `--help` output.
+This page lists user-facing commands and flags from `morph --help` and `<subcommand> --help`.
 
-Omitted from the main list:
-
-- Cobra built-ins such as `completion` and `help`
-- `version`, which currently has no command-specific flags
+Running bare `morph` with no subcommand starts interactive terminal chat (equivalent to `morph chat` and accepting all `chat` flags).
 
 ## Global Flags
 
-These flags are inherited by most commands:
+Inherited by most subcommands:
 
-- `--config`: Config file path.
-- `--log-add-source`: Include source `file:line` in logs.
-- `--log-format`: Logging format, `text|json`.
-- `--log-include-skill-contents`: Include loaded `SKILL.md` contents in logs.
-- `--log-include-thoughts`: Include model thoughts in logs.
-- `--log-include-tool-params`: Include tool params in logs.
+- `--state-dir`: State directory path (default `~/.morph`; resolved before reading `agent.db`).
+- `--config`: Optional config file path (when omitted, config is stored in `<state-dir>/agent.db`).
 - `--log-level`: Logging level, `debug|info|warn|error`.
-- `--log-max-json-bytes`: Max bytes of JSON params to log.
-- `--log-max-skill-content-chars`: Max `SKILL.md` characters to log.
-- `--log-max-string-value-chars`: Max characters per logged string value.
+- `--log-format`: Logging format, `text|json`.
+- `--log-add-source`: Include source `file:line` in logs.
+- `--log-include-thoughts`: Include model reasoning/thoughts in logs.
+- `--log-include-tool-params`: Include tool call params in logs.
+- `--log-include-skill-contents`: Include loaded `SKILL.md` contents in logs.
 - `--log-max-thought-chars`: Max characters of thought to log.
-- `--log-redact-key`: Extra param keys to redact in logs. Repeatable.
+- `--log-max-json-bytes`: Max bytes of JSON params to log.
+- `--log-max-string-value-chars`: Max characters per logged string value.
+- `--log-max-skill-content-chars`: Max `SKILL.md` characters to log.
+- `--log-redact-key`: Extra parameter keys to redact in logs (repeatable).
 
-## `benchmark`
+## `chat` (and bare `morph`)
 
-This command accepts an optional `profile-name` positional argument. Without one, it benchmarks the default route plus every named LLM profile.
-
-- `--json`: Output benchmark results as JSON.
-- `--timeout`: Overall timeout for the selected benchmarks. `0` disables the timeout.
-
-## `run`
-
-- `--api-key`: API key.
-- `--endpoint`: Base URL for provider.
-- `--heartbeat`: Run a single heartbeat check and ignore `--task` and stdin.
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--interactive`: Allow Ctrl-C pause and interactive context injection.
-- `--llm-request-timeout`: Per-LLM HTTP request timeout.
-- `--max-steps`: Max tool-call steps.
-- `--max-token-budget`: Max cumulative token budget.
-- `--model`: Model name.
-- `--parse-retries`: Max JSON parse retries.
-- `--provider`: Provider name.
-- `--skill`: Skill name or id to load. Repeatable.
-- `--skills-dir`: Skills root directory. Repeatable.
-- `--skills-enabled`: Enable configured skills loading.
-- `--task`: Task to run. If empty, reads from stdin.
-- `--timeout`: Overall timeout.
-- `--tool-repeat-limit`: Force final output when the same successful tool call repeats too many times.
-
-## `chat`
-
-- `--api-key`: API key override.
-- `--endpoint`: Provider base URL override.
-- `--llm-request-timeout`: Per-LLM HTTP request timeout.
-- `--max-steps`: Max tool-call steps.
-- `--max-token-budget`: Max cumulative token budget.
-- `--model`: Model override.
+- `--runtime-url`: Connect to an explicit Console `/runtime` URL instead of running locally (reads `MISTERMORPH_RUNTIME_TOKEN`).
+- `--topic`: Open an existing topic ID on startup.
+- `--workspace`: Attach a workspace directory for this chat session.
 - `--no-workspace`: Start chat without a workspace attachment.
-- `--parse-retries`: Max JSON parse retries.
 - `--profile`: Named LLM profile override.
 - `--provider`: Provider override.
-- `--skill`: Skill name or id to load. Repeatable.
-- `--skills-dir`: Skills root directory. Repeatable.
+- `--endpoint`: Provider base URL override.
+- `--model`: Model override.
+- `--api-key`: API key override.
+- `--llm-request-timeout`: Per-LLM HTTP request timeout.
+- `--skill`: Skill name or ID to load (repeatable).
+- `--skills-dir`: Skills root directory (repeatable).
 - `--skills-enabled`: Enable configured skills loading.
-- `--timeout`: Overall timeout.
+- `--max-steps`: Max tool-call steps.
+- `--parse-retries`: Max JSON parse retries.
+- `--max-token-budget`: Max cumulative token budget.
 - `--tool-repeat-limit`: Force final when the same successful tool call repeats this many times.
+- `--timeout`: Overall task timeout.
 - `--verbose`: Show info-level logs during chat.
-- `--workspace`: Attach a workspace directory for this chat session.
 
-## `console serve`
+## `run [task...]`
 
-- `--console-base-path`: Console base path.
-- `--console-listen`: Console server listen address.
-- `--console-session-ttl`: Session TTL for console bearer token.
-- `--console-static-dir`: SPA static directory.
+Accepts positional task text (`morph run "Hello"`) or `--task` (or stdin when neither is given).
+
+- `--task`: Task to run (mutually exclusive with positional task arguments).
+- `--workspace`: Attach a workspace directory for this run.
+- `--no-workspace`: Run without a workspace directory.
+- `--heartbeat`: Run a single heartbeat check and ignore task/stdin.
+- `--interactive`: Allow `Ctrl+C` pause and interactive context injection.
+- `--provider`, `--endpoint`, `--model`, `--api-key`, `--llm-request-timeout`
+- `--skill` (repeatable), `--skills-dir` (repeatable), `--skills-enabled`
+- `--max-steps`, `--parse-retries`, `--max-token-budget`, `--tool-repeat-limit`, `--timeout`
 - `--inspect-prompt`: Dump prompt messages into `./dump`.
 - `--inspect-request`: Dump LLM request/response payloads into `./dump`.
 
-## `telegram`
+## `console` (`console serve`, `console stop`)
 
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--telegram-addressing-confidence-threshold`: Minimum addressing confidence to accept.
-- `--telegram-addressing-interject-threshold`: Minimum interject score to accept.
-- `--telegram-allowed-chat-id`: Allowed chat ids. Repeatable.
-- `--telegram-bot-token`: Telegram bot token.
-- `--telegram-group-trigger-mode`: Group trigger mode, `strict|smart|talkative`.
-- `--telegram-max-concurrency`: Max number of chats processed concurrently.
-- `--telegram-poll-timeout`: Long polling timeout for `getUpdates`.
-- `--telegram-task-timeout`: Per-message agent timeout.
+Running `morph console` starts the server directly (same flags as `morph console serve`). `morph console stop` stops a local Console process.
 
-## `slack`
+- `--console-listen`: Console server listen address (default `127.0.0.1:9080`).
+- `--console-base-path`: Console base URL path (default `/`).
+- `--console-session-ttl`: Inactivity TTL for Console sign-in sessions (default `168h`).
+- `--console-static-dir`: Override embedded SPA static directory.
+- `--profile-startup`: Log startup phase timings.
+- `--inspect-prompt`, `--inspect-request`
 
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--slack-addressing-confidence-threshold`: Minimum addressing confidence to accept.
-- `--slack-addressing-interject-threshold`: Minimum interject score to accept.
-- `--slack-allowed-channel-id`: Allowed Slack channel ids. Repeatable.
-- `--slack-allowed-team-id`: Allowed Slack team ids. Repeatable.
-- `--slack-app-token`: Slack app token for Socket Mode.
-- `--slack-bot-token`: Slack bot token.
-- `--slack-group-trigger-mode`: Group trigger mode, `strict|smart|talkative`.
-- `--slack-max-concurrency`: Max number of Slack conversations processed concurrently.
-- `--slack-task-timeout`: Per-message agent timeout.
+## `config`
 
-## `line`
+Inspect and modify configuration in `<state-dir>/agent.db` (or the `--config` file):
 
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--line-addressing-confidence-threshold`: Minimum addressing confidence to accept.
-- `--line-addressing-interject-threshold`: Minimum interject score to accept.
-- `--line-allowed-group-id`: Allowed LINE group ids. Repeatable.
-- `--line-base-url`: LINE API base URL.
-- `--line-channel-access-token`: LINE channel access token.
-- `--line-channel-secret`: LINE channel secret for webhook signature verification.
-- `--line-group-trigger-mode`: Group trigger mode, `strict|smart|talkative`.
-- `--line-max-concurrency`: Max number of LINE conversations processed concurrently.
-- `--line-task-timeout`: Per-message agent timeout.
-- `--line-webhook-listen`: Listen address for the LINE webhook server.
-- `--line-webhook-path`: HTTP path for the LINE webhook callback.
+- `morph config where`: Print active config store location.
+- `morph config get <path>`: Read a config key or section.
+- `morph config set <path> [value]` (`--unset` to delete): Update a key (YAML value parsing).
+- `morph config export <file>`: Export full config as ordered YAML.
+- `morph config import <file>`: Atomically replace stored config from YAML.
+- `morph config edit`: Edit config in `$EDITOR` and re-import.
 
-## `lark`
+## `state`
 
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--lark-addressing-confidence-threshold`: Minimum addressing confidence to accept.
-- `--lark-addressing-interject-threshold`: Minimum interject score to accept.
-- `--lark-allowed-chat-id`: Allowed Lark chat ids. Repeatable.
-- `--lark-app-id`: Lark app id.
-- `--lark-app-secret`: Lark app secret.
-- `--lark-base-url`: Lark Open API base URL.
-- `--lark-group-trigger-mode`: Group trigger mode, `strict|smart|talkative`.
-- `--lark-max-concurrency`: Max number of Lark conversations processed concurrently.
-- `--lark-task-timeout`: Per-message agent timeout.
+Backup, compact, and transfer SQLite state (`agent.db`, `memory.db`, `usage.db`, `journal/journal.db`):
 
-## `mixin`
+- `morph state snapshot <dir>` (`--skip usage`): Create a live-consistent backup via SQLite `VACUUM INTO`.
+- `morph state compact`: Reclaim space across state databases (`--untriggered-retention`, `--cold-snapshot-days`, `--bus-retention-days`, `--vacuum-min-free-ratio`, `--force-vacuum`).
+- `morph state export <dir>` / `morph state import <dir>`: Export/import config, persona, contacts, heartbeat, and jobs as editable files.
 
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--mixin-keystore-file`: Mixin Messenger Ed25519 keystore file.
-- `--mixin-allowed-conversation-id`: Allowed Mixin conversation UUID. Repeatable.
-- `--mixin-task-timeout`: Per-message agent timeout.
-- `--mixin-max-concurrency`: Max number of Mixin conversations processed concurrently.
+## `plugins`
 
-## `discord`
+Manage Claude Code and `.morph-plugin` extensions:
 
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--discord-bot-token`: Discord bot token.
-- `--discord-allowed-guild-id`: Allowed Discord server id. Repeatable.
-- `--discord-allowed-channel-id`: Allowed Discord channel id; a thread is allowed when its parent is. Repeatable.
-- `--discord-allowed-user-id`: Allowed Discord user id for DMs. Repeatable.
-- `--discord-group-trigger-mode`: Server trigger mode, `strict|smart|talkative` (default `strict`).
-- `--discord-addressing-confidence-threshold`: Minimum addressing confidence.
-- `--discord-addressing-interject-threshold`: Minimum interject score.
-- `--discord-task-timeout`: Per-message agent timeout.
-- `--discord-max-concurrency`: Max number of Discord conversations processed concurrently.
+- `morph plugins list`
+- `morph plugins install <folder|.zip|URL>` (`-y/--yes`, `--replace`)
+- `morph plugins update <name>`
+- `morph plugins remove <name>` (alias: `uninstall`)
+- `morph plugins enable <name>` / `disable <name>`
+- `morph plugins config <name> [set k=v...]` (`--unset`)
+- `morph plugins validate [folder]` (`--json`)
+- `morph plugins jobs [plugin]` (`--json`) / `jobs add <plugin> <job>` (`--chat-id`, `--tz`, `--cron`, `--workspace`, `--disabled`)
+- `morph plugins channel <plugin-name|channel-id|folder>` (`--set`, `--group-trigger-mode`, `--task-timeout`, `--max-concurrency`, `--serve-listen`, `--record-untriggered`, `--inspect-prompt`, `--inspect-request`)
+- `morph plugins field <name>` / `notify [text]` (helpers for hook scripts)
 
-## `wechat`
+## `skills`
 
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--wechat-bot-token`: WeChat bot token (normally written by `wechat login`).
-- `--wechat-task-timeout`: Per-message agent timeout.
-- `--wechat-max-concurrency`: Max number of WeChat conversations processed concurrently.
+- `morph skills list` (`--skills-dir`, repeatable)
+- `morph skills install [remote-skill-md-url]` (`--clean`, `--dest`, `--dry-run`, `--max-bytes`, `--skip-existing`, `--timeout`, `-y/--yes`)
 
-`wechat login`: Connects a WeChat bot by QR code and saves its token in the system keyring. `wechat logout`: Disconnects the WeChat bot and deletes its token.
+## `auth`
 
-## `whatsapp`
+Manage subscription OAuth sign-ins:
 
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--whatsapp-api-token`: The agent's API key.
-- `--whatsapp-task-timeout`: Per-message agent timeout.
-- `--whatsapp-max-concurrency`: Max number of WhatsApp conversations processed concurrently.
+- `morph auth codex login` (`--set-default`), `status`, `logout`
+- `morph auth xai login` (`--set-default`), `status`, `logout`
 
-## `bluesky`
+## `relay serve`
 
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--bluesky-identifier`: Handle or DID of the agent's account.
-- `--bluesky-app-password`: App password with direct-message access.
-- `--bluesky-task-timeout`: Per-message agent timeout.
-- `--bluesky-max-concurrency`: Max number of Bluesky conversations processed concurrently.
+Run the Remote Control tunnel relay server:
 
-## `x`
+- `--listen`: Relay listen address (default `127.0.0.1:9090`).
+- `--token`: Shared relay authentication token (prefer `MISTER_MORPH_RELAY_TOKEN`).
 
-- `--inspect-prompt`: Dump prompt messages into `./dump`.
-- `--inspect-request`: Dump LLM request/response payloads into `./dump`.
-- `--x-refresh-token`: A refresh token to use instead of the saved login.
-- `--x-task-timeout`: Per-message agent timeout.
-- `--x-max-concurrency`: Max number of X conversations processed concurrently.
+## Channel Commands
 
-`x login`: Opens X's authorization page for the app in `x.client_id`, waits for the callback (`--redirect-url`, default `http://127.0.0.1:8765/x/callback`), and saves the login in `file_state_dir/auth/x.json`. `x logout`: Forgets it.
+All channel commands support `--inspect-prompt` and `--inspect-request`:
 
-## `install`
+- **`telegram`**: `--telegram-bot-token`, `--telegram-allowed-chat-id` (repeatable), `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`.
+- **`slack`**: `--slack-bot-token`, `--slack-app-token`, `--slack-allowed-team-id` (repeatable), `--slack-allowed-channel-id` (repeatable), `--slack-group-trigger-mode`, `--slack-addressing-confidence-threshold`, `--slack-addressing-interject-threshold`, `--slack-task-timeout`, `--slack-max-concurrency`.
+- **`line`**: `--line-channel-access-token`, `--line-channel-secret`, `--line-base-url`, `--line-webhook-listen`, `--line-webhook-path`, `--line-allowed-group-id` (repeatable), `--line-group-trigger-mode`, `--line-addressing-confidence-threshold`, `--line-addressing-interject-threshold`, `--line-task-timeout`, `--line-max-concurrency`.
+- **`lark`**: `--lark-app-id`, `--lark-app-secret`, `--lark-base-url`, `--lark-allowed-chat-id` (repeatable), `--lark-group-trigger-mode`, `--lark-addressing-confidence-threshold`, `--lark-addressing-interject-threshold`, `--lark-task-timeout`, `--lark-max-concurrency`.
+- **`mixin`**: `--mixin-keystore-file`, `--mixin-allowed-conversation-id` (repeatable), `--mixin-task-timeout`, `--mixin-max-concurrency`.
+- **`discord`**: `--discord-bot-token`, `--discord-allowed-guild-id` (repeatable), `--discord-allowed-channel-id` (repeatable), `--discord-allowed-user-id` (repeatable), `--discord-group-trigger-mode`, `--discord-addressing-confidence-threshold`, `--discord-addressing-interject-threshold`, `--discord-task-timeout`, `--discord-max-concurrency`.
+- **`wechat`**: `--wechat-bot-token`, `--wechat-task-timeout`, `--wechat-max-concurrency`; subcommands `wechat login` and `wechat logout`.
+- **`whatsapp`**: `--whatsapp-api-token`, `--whatsapp-task-timeout`, `--whatsapp-max-concurrency`.
+- **`bluesky`**: `--bluesky-identifier`, `--bluesky-app-password`, `--bluesky-task-timeout`, `--bluesky-max-concurrency`.
+- **`x`**: `--x-refresh-token`, `--x-task-timeout`, `--x-max-concurrency`; subcommands `x login` (`--redirect-url`) and `x logout`.
 
-- `-y, --yes`: Skip confirmation prompts.
+## Utility Commands
 
-## `skills list`
-
-- `--skills-dir`: Skills root directory. Repeatable.
-
-## `skills install`
-
-- `--clean`: Remove existing skill dir before copying.
-- `--dest`: Destination directory.
-- `--dry-run`: Print operations without writing files.
-- `--max-bytes`: Max bytes to download for a remote `SKILL.md`.
-- `--skip-existing`: Skip files that already exist in destination.
-- `--timeout`: Timeout for downloading a remote `SKILL.md`.
-- `-y, --yes`: Skip confirmation prompts.
-
-## `tools`
-
-This command currently has no command-specific flags.
+- `morph install [dir]` (`-y/--yes`): Initialize state and run first-time setup wizard.
+- `morph benchmark [profile-name]` (`--json`, `--timeout`): Benchmark configured LLM profiles.
+- `morph doctor`: Check channel credentials and local runtime health.
+- `morph tools`: Print registered core and extra tools.
+- `morph credits`: Print contributors, co-contributors, and open-source licenses.
+- `morph version`: Print build version.

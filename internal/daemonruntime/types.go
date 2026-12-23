@@ -132,7 +132,7 @@ type AnswerQuestionRequest struct {
 }
 
 // AnswerElevationRequest answers approval ElevationID of task TaskID: a decline, or the sudo
-// password (docs/feat/feat_20261026_elevation_client_approval.md). The password is protected by
+// password (docs/tools.md). The password is protected by
 // the connection alone: HTTPS, loopback, an SSH tunnel or a VPN.
 type AnswerElevationRequest struct {
 	TaskID      string `json:"-"`

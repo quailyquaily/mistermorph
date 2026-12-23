@@ -14,8 +14,8 @@ Example parameters:
 `file_cache_dir`. `path` must be relative to that directory. Parent-directory
 escapes, absolute paths, and symlinks escaping the directory are rejected.
 Files must be readable, regular, non-empty, and no larger than 64 MiB. That is
-the budget of files the agent sends; it is not the upload limit (files a user
-attaches take up to 128 MiB each, see `docs/runtime-api.md`). Files that `read_file` may not read may not be sent
+the budget for files the agent sends; user uploads allow up to 128 MiB per file
+(see [Runtime API](../runtime-api.md)). Files that `read_file` may not read may not be sent
 either: `send_file` refuses paths matching `tools.read_file.deny_paths` (by
 default `config.yaml`). The tool resolves the path one component at a time,
 as the operating system does, so a link's relative target applies to the folder

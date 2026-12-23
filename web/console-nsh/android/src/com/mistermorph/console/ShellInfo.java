@@ -12,7 +12,7 @@ import java.util.Map;
  * <p>And its distribution channel: `store` is "play" for the dedicated Google Play build
  * ({@link BuildDistribution#STORE}, `scripts/build-android.sh --store play` / `--format aab`)—or
  * if Google Play itself installed the package—so the Play build unconditionally disables in-app APK
- * update checks and downloads (docs/android_release.md, Part 1), while the standalone APK build
+ * update checks and downloads (docs/release/android_release.md, Part 1), while the standalone APK build
  * keeps them.
  */
 final class ShellInfo {

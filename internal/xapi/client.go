@@ -1,6 +1,6 @@
 // Package xapi is the small X API v2 client the X channel needs: OAuth 2.0 user tokens, mentions,
 // post lookup and replies, and direct messages. X bills each call (pay-per-use), so the client
-// counts what it reads and writes. See docs/feat/feat_20261011_x_bluesky_channels.md.
+// counts what it reads and writes. See docs/channels/x.md.
 package xapi
 
 import (

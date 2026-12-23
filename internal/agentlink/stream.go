@@ -21,7 +21,7 @@ import (
 // attempt that ended (a sender that reconnected, a lease that ran out) is dropped, so it can neither
 // set where the next attempt starts nor fail it. A sender keeps at most streamWindow unacknowledged chunks per connection, and
 // a relay drops a transfer whose sender passes the window. See
-// docs/feat/feat_20261113_agentlink_streamed_files.md.
+// docs/tools.md.
 const (
 	// CapabilityFilesStream is advertised by a runtime that takes streamed attachments, and kept in
 	// the roster by a Console relay that carries them. A runtime advertises it only with

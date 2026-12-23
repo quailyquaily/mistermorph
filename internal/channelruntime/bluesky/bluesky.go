@@ -1,6 +1,6 @@
 // Package bluesky runs Morph as a Bluesky account: direct messages through the shared accountdm
 // engine, and public mentions through socialpost. See
-// docs/feat/feat_20261011_x_bluesky_channels.md.
+// docs/channels/bluesky.md.
 package bluesky
 
 import (

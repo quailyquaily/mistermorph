@@ -1,43 +1,42 @@
 # Mister Morph
 
-面向本地或多渠道 Agent 的桌面 App、CLI，以及可复用的 Go 运行时。
+面向 AI Agent 的桌面 App、CLI，以及可复用的 Go 运行时。
 
 其他语言：[English](../../README.md) | [日本語](../ja-JP/README.md)
 
-如果你只是想先体验 Mister Morph，最简单的入口已经是桌面 App。它会自带 Console UI、自动启动本地后端，并在首次启动时引导完成配置。
+想先体验 Mister Morph，推荐从 [下载页面](https://mistermorph.com/downloads/) 获取桌面 App。它自带 Console UI、自动启动本地后端，并在首次启动时引导完成配置。
 
 ## 为什么选择 Mister Morph
 
-- 🖥️ App 优先的上手路径：桌面 App 去掉了过去那种多终端启动流程，但 CLI 仍然保留，适合脚本和自动化。
-- 🧩 可复用的 Go 核心：既可以把 Mister Morph 当桌面 App、CLI、Console 后端来运行，也可以嵌入到其他 Go 项目里。
-- 🤝 Connection：基于 [Aqua](https://mistermorph.com/aqua)，多个 agent 可以彼此对话，一起规划和协作。
-- 🛠️ 实用的扩展模型：内置工具、`SKILL.md` 技能系统，以及 Go 嵌入层，覆盖本地使用、自动化和集成。
-- 🔒 从设计上考虑安全：auth profiles、出站策略、审批与脱敏都属于运行时模型的一部分。
+- 🖥️ App 优先的上手路径：用桌面 App 快速开始；需要服务器或脚本自动化时使用 CLI。
+- 🧩 可复用的 Go 核心：既可以作为桌面 App、CLI、Console 后端运行，也可以嵌入到你的 Go 项目中。
+- 🤝 多智能体连接：[Aqua](https://mistermorph.com/aqua) 与 Agent Link 让多个 Agent 彼此对话、共同规划与协作。
+- 🛠️ 实用的扩展模型：内置工具、`SKILL.md` 技能、插件（Hooks、Canvas、JS 渠道插件）与 Go 嵌入层，覆盖本地使用与自动化集成。
+- 🔒 内建安全机制：Auth Profiles、出站策略、命令提权审批与敏感信息脱敏开箱即用。
 
 ## 快速开始
 
 ### 桌面 App（推荐）
 
-1. 从 [GitHub Releases](https://github.com/quailyquaily/mistermorph/releases) 页面下载对应平台的安装包：
+1. 从 [下载页面](https://mistermorph.com/downloads/) 获取对应平台的安装包（全部版本与更新日志见 [mistermorph.com/releases](https://mistermorph.com/releases/)；[GitHub Releases](https://github.com/quailyquaily/mistermorph/releases) 保留最近 10 个版本）：
    - macOS: `MrMorph-darwin-arm64.dmg`
    - Linux: `MrMorph-linux-amd64.AppImage` 或 `MrMorph-linux-amd64.deb`
    - Windows: `MrMorph-windows-amd64.zip`
-2. 启动 App。
-3. 在 App 内完成首次配置。
-4. 直接使用 Console UI，无需再手动运行 `morph console serve`。
+2. 打开 App。
+3. 完成首次引导并开始使用 Agent。
 
 构建、打包与平台说明见：[../app.md](../app.md)
 
 ### CLI
 
-先安装 CLI：
+安装 CLI：
 
 ```bash
 curl -fsSL -o /tmp/install-mistermorph.sh https://raw.githubusercontent.com/quailyquaily/mistermorph/refs/heads/master/scripts/install-release.sh
 sudo bash /tmp/install-mistermorph.sh
 ```
 
-或者从源码构建：
+或从源码构建：
 
 ```bash
 git clone https://github.com/quailyquaily/mistermorph.git
@@ -45,33 +44,38 @@ cd mistermorph
 go build -o "$(go env GOPATH)/bin/morph" ./cmd/mistermorph
 ```
 
-初始化工作目录、设置 API Key，并运行一个任务：
+初始化状态目录、设置 API Key 并运行一次任务：
 
 ```bash
 morph install
 export MISTER_MORPH_LLM_API_KEY="YOUR_API_KEY"
-morph run --task "Hello!"
+morph run "Hello!"
 ```
 
-如果当前还没有 `config.yaml`，`morph install` 会启动初始化向导并写入所需的工作区文件。
+`morph install` 会启动初始化向导，并将配置、Persona 与初始状态写入 `~/.morph/agent.db`。
+
+直接运行 `morph`（等同于 `morph chat`）即可进入终端交互对话。Agent 在本地运行，并通过同一个状态目录与 Web Console 共享会话主题和历史记录，无需先启动 Console 或配置访问令牌。使用 `/topics` 可切换已有会话，需要浏览器界面时运行 `morph console`（兼容旧版 `morph console serve` 与 `morph run --task "Hello!"`）。终端聊天详情见 [../chat.md](../chat.md)，或运行 `morph --help` 查看命令与参数。
 
 CLI 模式与配置说明见：[../modes.md](../modes.md)、[../configuration.md](../configuration.md)
 
 ## Mister Morph 包含什么
 
-- 桌面 App：适合本地使用，带首次配置流程与内置 Console UI。
-- CLI：适合单次任务、脚本调用、自动化与服务模式。
-- 本地 Console 服务：提供浏览器中的设置、运行态管理与监控界面。
-- 渠道运行时：Telegram、Slack、LINE、Lark。
-- 可嵌入的 Go 集成层：方便在其他项目中复用 Mister Morph。
-- 内置工具与基于 `SKILL.md` 的技能系统。
-- 面向真实运行环境的安全控制：auth profiles、出站策略、审批与脱敏。
+- 桌面 App（macOS、Linux、Windows）与移动端 Console 客户端（Android、iOS）。
+- 支持终端对话、单次任务、脚本自动化与服务模式的 CLI。
+- 提供设置、运行态管理、定时任务与监控界面的本地 Console 服务。
+- 内置 Telegram、Slack、LINE、Lark、Mixin、Discord、WeChat、WeCom、WhatsApp、Bluesky、X 渠道运行时，并支持 JavaScript 渠道插件。
+- 可嵌入其他 Go 项目的集成层（`integration/`）。
+- 内置工具、`SKILL.md` 技能系统、MCP 客户端与 Claude Code / `.morph-plugin` 插件系统。
+- Auth Profiles、出站策略、提权审批与日志脱敏等安全控制。
 
 ## 文档导航
 
+在线文档站点：[docs.mistermorph.com](https://docs.mistermorph.com)
+
 入门：
 
-- [桌面 App](../app.md)
+- [桌面与移动 App](../app.md)
+- [终端对话](../chat.md)
 - [运行模式](../modes.md)
 - [配置](../configuration.md)
 - [故障排查](../troubleshoots.md)
@@ -79,25 +83,29 @@ CLI 模式与配置说明见：[../modes.md](../modes.md)、[../configuration.md
 参考：
 
 - [Console](../console.md)
+- [Runtime API](../runtime-api.md)
 - [Aqua 通讯](../aqua.md)
 - [Tools](../tools.md)
+- [Memories](../memories.md)
 - [Skills](../skills.md)
+- [Plugins](../plugins.md)
 - [Security](../security.md)
 - [Integration](../integration.md)
-- [Architecture](../arch.md)
+- [Architecture](../arch/arch.md)
 
 渠道接入：
 
-- [Telegram](../telegram.md)
-- [Slack](../slack.md)
-- [LINE](../line.md)
-- [Lark](../lark.md)
-- [Mixin Messenger](../mixin.md)
-- [Discord](../discord.md)
-- [WeChat](../wechat.md)
-- [WhatsApp](../whatsapp.md)
-- [Bluesky](../bluesky.md)
-- [X](../x.md)
+- [Telegram](../channels/telegram.md)
+- [Slack](../channels/slack.md)
+- [LINE](../channels/line.md)
+- [Lark](../channels/lark.md)
+- [Mixin Messenger](../channels/mixin.md)
+- [Discord](../channels/discord.md)
+- [WeChat](../channels/wechat.md)
+- [WeCom](../channels/wecom.md)
+- [WhatsApp](../channels/whatsapp.md)
+- [Bluesky](../channels/bluesky.md)
+- [X](../channels/x.md)
 
 完整文档索引：[../README.md](../README.md)
 
@@ -111,9 +119,9 @@ CLI 模式与配置说明见：[../modes.md](../modes.md)、[../configuration.md
 go test ./...
 ```
 
-Console 位于 `web/console-nsh/`，是基于 nsh（0.10.1）的 TSX 应用，Web、桌面和 Android 版本共用同一份源码。本地构建细节见：[../console.md](../console.md) 与 [../app.md](../app.md)。
+上述脚本会构建基于 nsh（0.10.1）的 Console（`web/console-nsh/`）以及需要 Rust 工具链的桌面壳（`desktop/nsh/`）。本地构建细节见：[../console.md](../console.md) 与 [../app.md](../app.md)。
 
 ## 配置模板
 
-规范配置模板在 [../../assets/config/config.example.yaml](../../assets/config/config.example.yaml)。
+规范配置模板位于 [../../assets/config/config.example.yaml](../../assets/config/config.example.yaml)。
 环境变量统一使用 `MISTER_MORPH_` 前缀。完整配置说明与常用 flags 见 [../configuration.md](../configuration.md)。
