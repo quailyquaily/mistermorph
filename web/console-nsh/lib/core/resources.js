@@ -1,4 +1,4 @@
-import { cacheClear, cacheDrop, cachePeek, cacheRead, cacheWrite } from "./resource-cache.js";
+import { cacheClear, cacheDrop, cacheEpoch, cachePeek, cacheRead, cacheWrite } from "./resource-cache.js";
 
 const resourceCache = new Map();
 const resourceInflight = new Map();
@@ -93,6 +93,11 @@ function writeResource(key, value, options = {}) {
   cacheWrite(normalizedKey, next, options);
 }
 
+/** Changes when every last answer was forgotten (a logout, another account or server). */
+function resourceEpoch() {
+  return cacheEpoch();
+}
+
 function invalidateResource(keyOrPrefix = "") {
   const value = normalizeResourceKey(keyOrPrefix);
   if (!value) {
@@ -119,6 +124,7 @@ export {
   loadResource,
   peekResource,
   readResource,
+  resourceEpoch,
   resourceKey,
   writeResource,
 };
