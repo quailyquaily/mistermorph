@@ -22,7 +22,9 @@ func (rt *Runtime) ContextCoveredThrough(conversationKey string) string {
 
 // AppendTurnHistory adds a finished turn's items to a conversation's stored history
 // and frees the items its context checkpoint already covers. coveredThrough comes
-// from ContextCoveredThrough, read after the run.
+// from ContextCoveredThrough, read after the run. The covered items go first, so the
+// stored-history ceiling is judged on what is left: judged before, it could drop the
+// item a fresh checkpoint covers through, and the checkpoint would expire with it.
 func AppendTurnHistory(stored []chathistory.ChatHistoryItem, coveredThrough string, items ...chathistory.ChatHistoryItem) []chathistory.ChatHistoryItem {
-	return chathistory.PruneCovered(chathistory.AppendStored(stored, items...), coveredThrough)
+	return chathistory.AppendStored(chathistory.PruneCovered(append(stored, items...), coveredThrough))
 }
