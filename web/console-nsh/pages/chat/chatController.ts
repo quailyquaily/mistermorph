@@ -41,6 +41,7 @@ import {
   keepLiveTaskState,
   liveHistoryRows,
   liveHistorySnapshot,
+  liveHistoryTasksGone,
   mergeLiveHistoryItems,
   withoutLiveHistoryTasks,
   mergeRefreshedHistoryItems,
@@ -568,6 +569,11 @@ export function createChatController() {
   // The rows a send put on screen, and which send it was: a history answer asked for before that
   // send does not have its task, and the rows stay after it (loadHistory).
   const sentRows = new Map<string, number>();
+  // The tasks the runtime took from this page, and how many messages had been sent with each: a
+  // task list asked for before that cannot have the task, and says nothing about it (the live
+  // snapshot keeps it, forgetLiveTasksNotIn). Kept by task, not by row as sentRows is: the rows
+  // may be off screen by the time such a list answers. Until the task ends.
+  const sentTasks = new Map<string, number>();
   const err = signal("");
   const workspaceDir = signal("");
   // The home directory of the host the workspaces are on (`home_dir`, from that runtime), and the
@@ -3028,17 +3034,27 @@ export function createChatController() {
 
   const liveHistoryKey = (endpointRef: string, path: string) => resourceKey("chat", "live-history", endpointRef, path);
 
-  // The snapshot's key for a history scope (currentHistoryScope): the endpoint and the path of the
-  // conversation's newest page, as the kept history's key has them. None for a topic not created yet.
-  function liveHistoryKeyOfScope(scope: string) {
+  // The conversation a history scope (currentHistoryScope) names: its agent, and its topic where
+  // the console has topics. None for a topic not created yet.
+  function conversationOfScope(scope: string): { endpointRef: string; topicID: string } | null {
     const at = scope.indexOf("\u0000");
     const endpointRef = (at < 0 ? scope : scope.slice(0, at)).trim();
-    if (!endpointRef) return "";
-    if (at < 0) return liveHistoryKey(endpointRef, `/tasks?limit=${CHAT_HISTORY_LIMIT}`);
+    if (!endpointRef) return null;
+    if (at < 0) return { endpointRef, topicID: "" };
     const topicID = scope.slice(at + 1);
-    if (!topicID || topicID.startsWith("\u0001")) return "";
-    return liveHistoryKey(endpointRef, `/tasks?limit=${CHAT_HISTORY_LIMIT}&topic_id=${encodeURIComponent(topicID)}`);
+    if (!topicID || topicID.startsWith("\u0001")) return null;
+    return { endpointRef, topicID };
   }
+
+  // The snapshot's key for a conversation: the endpoint and the path of its newest page, as the
+  // kept history's key has them.
+  function liveHistoryKeyOfConversation(conversation: { endpointRef: string; topicID: string } | null) {
+    if (!conversation) return "";
+    const path = `/tasks?limit=${CHAT_HISTORY_LIMIT}`;
+    return liveHistoryKey(conversation.endpointRef, conversation.topicID ? `${path}&topic_id=${encodeURIComponent(conversation.topicID)}` : path);
+  }
+
+  const liveHistoryKeyOfScope = (scope: string) => liveHistoryKeyOfConversation(conversationOfScope(scope));
 
   function liveHistoryKeyOfTopic(endpointRef: string, topicID: string) {
     if (!untracked(consoleTopicsEnabled)) return liveHistoryKeyOfScope(endpointRef);
@@ -3057,18 +3073,21 @@ export function createChatController() {
     else if (peekResource(key) !== undefined) invalidateResource(key);
   }
 
-  // Keeps the rows on screen as the snapshot of `scope`, the conversation they belong to (the
-  // caller knows it does: a write under another conversation's key would show its runs there).
+  // Keeps, as the snapshot of the conversation `scope` names, the rows on screen that are its own:
+  // each row says which agent and topic it is of, and a row of another conversation is never kept
+  // under this one's key, whichever scope the caller passes (the list may hold two conversations'
+  // rows for a moment: a message sent while a conversation still loads over the one before it).
   function saveLiveHistory(scope: string) {
     clearTimeout(liveHistoryTimer);
     liveHistoryTimer = undefined;
-    const key = liveHistoryKeyOfScope(scope);
+    const conversation = conversationOfScope(scope);
+    const key = liveHistoryKeyOfConversation(conversation);
     if (!key || resourceEpoch() !== liveHistoryEpoch) return;
-    const rows = liveHistoryRows(untracked(chatHistoryItems)) as HistoryItem[];
+    const rows = liveHistoryRows(untracked(chatHistoryItems), conversation) as HistoryItem[];
     const kept = liveHistoryKept;
     if (kept && kept.key === key && kept.rows.length === rows.length && rows.every((row, i) => row === kept.rows[i]) && (rows.length > 0) === (peekResource(key) !== undefined)) return;
     liveHistoryKept = { key, rows };
-    writeLiveHistory(key, liveHistorySnapshot(rows) as HistoryItem[]);
+    writeLiveHistory(key, liveHistorySnapshot(rows, conversation) as HistoryItem[]);
   }
 
   // The rows on screen are the selected conversation's: not while another one loads under them.
@@ -3089,6 +3108,7 @@ export function createChatController() {
 
   // A task ended, or is gone: no snapshot shows it under way again.
   function forgetLiveTasks(key: string, taskIDs: string[]) {
+    for (const taskID of taskIDs) sentTasks.delete(taskID);
     if (!key || taskIDs.length === 0) return;
     const kept = peekLiveHistory(key);
     if (kept.length === 0) return;
@@ -3539,7 +3559,7 @@ export function createChatController() {
 
   // A steered message's reply shows in replyHistoryID, below the message; the steered task's own
   // reply moves below it. When this device has no bubble for the task yet, one is added there.
-  function placeSteeredAgentAfterReply(replyHistoryID: string, targetTaskID: string) {
+  function placeSteeredAgentAfterReply(replyHistoryID: string, targetTaskID: string, conversation: { endpointRef: string; topicID: string }) {
     const targetID = String(targetTaskID || "").trim();
     const items = untracked(chatHistoryItems);
     const target = items.find((item) => item.id !== replyHistoryID && String(item?.role || "") === "agent" && String(item?.taskId || "").trim() === targetID);
@@ -3552,6 +3572,9 @@ export function createChatController() {
         status: "running",
         timeText: "",
         pendingSeed: seed,
+        // The run the message went into is of the conversation the message is of.
+        endpointRef: conversation.endpointRef,
+        topicID: conversation.topicID,
       });
       patchHistoryItem(historyID, { taskId: targetID, status: "running", rawJSON: "" });
       return { historyID, needsTracking: true };
@@ -3703,6 +3726,7 @@ export function createChatController() {
         closeTaskStream(taskID);
         // No snapshot shows it under way again: its own conversation's (the page may show
         // another one by now), and the one on screen.
+        sentTasks.delete(key);
         forgetLiveTasks(liveHistoryKeyOfTopic(endpointRef, normalizeTopicID(detail?.topic_id)), [key]);
         saveShownLiveHistory();
         void refreshTopicActivity();
@@ -3969,13 +3993,15 @@ export function createChatController() {
     writeResource(key, { ...data, items }, { group: "history" });
   }
 
-  // The runs the runtime's answer shows ended leave the conversation's snapshot, on screen or not.
-  function forgetEndedLiveTasks(liveKey: string, data: any) {
+  // The runtime's answer for a conversation's newest page (`data`, asked for when `asked`
+  // messages had been sent) says which of its runs are under way: the ones it shows ended, and
+  // the ones it no longer has at all (an empty list included), leave the conversation's snapshot,
+  // on screen or not. A task sent since the answer was asked for is not in it yet, and stays.
+  function forgetLiveTasksNotIn(liveKey: string, data: any, asked: number) {
     if (!Array.isArray(data?.items)) return;
-    const ended = data.items
-      .filter((task: any) => isTerminalStatus(normalizeTaskStatus(task?.status)))
-      .map((task: any) => String(task?.id || "").trim());
-    forgetLiveTasks(liveKey, ended);
+    const kept = peekLiveHistory(liveKey);
+    if (kept.length === 0) return;
+    forgetLiveTasks(liveKey, liveHistoryTasksGone(kept, data.items, (taskID: string) => (sentTasks.get(taskID) ?? 0) > asked));
   }
 
   function followRunningTasks(endpointRef: string, onlyNew: boolean) {
@@ -4043,9 +4069,16 @@ export function createChatController() {
         const live = peekLiveHistory(liveKey);
         const listed = taskListHistoryItems(tasks, t, { agentName: untracked(activeAgentName), endpointRef, locale: currentLocale() });
         const loaded = keepHistoryItemIDs(current, keepLiveTaskState(current, lastTime ? mergeLiveHistoryItems(listed, live) : listed, live));
-        // A message sent since: the answer does not have it, and it stays on screen after it.
+        // A message sent since: the answer does not have it, and it stays on screen after it. So
+        // do this conversation's rows of a task sent since, back on screen from its snapshot (the
+        // conversation was left and opened again while the answer was on its way).
         const have = new Set(loaded.map((item) => item.id));
-        const next = [...loaded, ...current.filter((item) => (sentRows.get(item.id) ?? 0) > asked && !have.has(item.id))];
+        const sentSince = new Set(
+          (liveHistoryRows(current, conversationOfScope(scope)) as HistoryItem[])
+            .filter((item) => (sentTasks.get(String(item?.taskId || "").trim()) ?? 0) > asked)
+            .map((item) => item.id),
+        );
+        const next = [...loaded, ...current.filter((item) => ((sentRows.get(item.id) ?? 0) > asked || sentSince.has(item.id)) && !have.has(item.id))];
         const shown = new Set(next.map((item) => item.id));
         for (const id of [...sentRows.keys()]) if (!shown.has(id)) sentRows.delete(id);
         batch(() => {
@@ -4084,10 +4117,11 @@ export function createChatController() {
         }
       }
       const data = await requestHistory(key, endpointRef, path);
+      const asked = historyAskedAt.get(key) ?? historySends;
       keepHistoryAnswer(key, data);
-      forgetEndedLiveTasks(liveKey, data);
+      forgetLiveTasksNotIn(liveKey, data, asked);
       if (!viewActive || version !== historyLoadVersion) return true;
-      show(data, historyAskedAt.get(key) ?? historySends);
+      show(data, asked);
       // The runtime's answer is the conversation now: the snapshot is the runs it still has under
       // way (and a message sent since), none when there is none.
       liveHistoryEpoch = resourceEpoch();
@@ -4142,7 +4176,8 @@ export function createChatController() {
     try {
       data = await requestHistory(key, endpointRef, path);
       keepHistoryAnswer(key, data);
-      forgetEndedLiveTasks(liveHistoryKey(endpointRef, path), data);
+      // (Before anything below returns: an answer with no task at all says so too.)
+      forgetLiveTasksNotIn(liveHistoryKey(endpointRef, path), data, historyAskedAt.get(key) ?? historySends);
     } catch {
       // The tasks being followed keep their own polling; the next refresh tries again.
       return;
@@ -4836,6 +4871,7 @@ export function createChatController() {
       releaseClaim();
     };
     historySends += 1;
+    const sendCount = historySends;
 
     const userHistoryID = pushHistoryItem({
       role: "user",
@@ -4855,6 +4891,8 @@ export function createChatController() {
       timeText: "",
       pendingSeed,
       presentation: isContextCompactCommand(task) ? "context-compact" : "",
+      endpointRef,
+      topicID: requestBody.topic_id,
     });
     sentRows.set(userHistoryID, historySends);
     sentRows.set(agentHistoryID, historySends);
@@ -4871,6 +4909,7 @@ export function createChatController() {
       if (usesTopics && !submittedTopicID) throw new Error(t("chat_missing_topic_id"));
       accepted = true;
       acceptedTopicID = submittedTopicID;
+      sentTasks.set(taskID, sendCount);
       if (!direct) {
         clearChatDraft(submittedScope.endpointRef, submittedScope.topicID);
         clearComposerFileDraft(submittedScope);
@@ -4887,9 +4926,19 @@ export function createChatController() {
       let targetNeedsTracking = false;
       const existing = untracked(chatHistoryItems).find((item) => item.id === agentHistoryID) || null;
       // A steered message's own task holds the reply to it, written while the steered task runs.
-      patchHistoryItem(agentHistoryID, { taskId: taskID, status, steeredInto: steerTargetTaskID, pendingSeed: historyPendingSeed(existing, pendingSeed), rawJSON: "" });
+      // The reply names its conversation as the message does: the snapshot of a conversation keeps
+      // the rows that say they are its own (liveHistoryRows).
+      patchHistoryItem(agentHistoryID, {
+        taskId: taskID,
+        status,
+        steeredInto: steerTargetTaskID,
+        pendingSeed: historyPendingSeed(existing, pendingSeed),
+        rawJSON: "",
+        endpointRef,
+        topicID: submittedTopicID,
+      });
       if (steerTargetTaskID) {
-        const placement = placeSteeredAgentAfterReply(agentHistoryID, steerTargetTaskID);
+        const placement = placeSteeredAgentAfterReply(agentHistoryID, steerTargetTaskID, { endpointRef, topicID: submittedTopicID });
         targetHistoryID = placement.historyID;
         targetNeedsTracking = placement.needsTracking;
         if (targetNeedsTracking) void startTaskStream(steerTargetTaskID, targetHistoryID, endpointRef);
@@ -4903,6 +4952,10 @@ export function createChatController() {
         const topicID = submittedTopicID;
         const soloCreatedFirstTime =
           isSoloTopicID(topicID) && !untracked(topics).some((item) => normalizeTopicID(item?.id) === topicID);
+        // The page may show this topic from here on without having loaded it (a new topic, or one
+        // selected a moment ago): the conversation whose rows are still on screen is kept under
+        // its own key first, without this exchange (its rows name this topic).
+        saveLiveHistory(untracked(historyItemsScope));
         batch(() => {
           if (!targetTopicID) canvas.adoptDraft(topicID);
           if (startsIncognito) {
@@ -4917,6 +4970,8 @@ export function createChatController() {
           // The thread on screen is this topic's: its first exchange.
           historyItemsScope.set(historyScope());
         });
+        // This topic's snapshot is this exchange (and its other runs under way): the rows of the
+        // conversation before it, if any are still on screen, are not this topic's.
         saveShownLiveHistory();
         if (soloCreatedFirstTime) {
           const soloPlugins = untracked(() => canvas.plugins()).map((item) => item.name);
@@ -5220,7 +5275,10 @@ export function createChatController() {
         taskId: taskID,
         timeText: "",
         pendingSeed,
+        endpointRef,
+        topicID: edit.topicID,
       });
+      sentTasks.set(taskID, historySends);
       scrollHistoryToBottom({ smooth: true });
       // The snapshot is the edit and its reply: no run the edit replaced comes back from it.
       saveShownLiveHistory();

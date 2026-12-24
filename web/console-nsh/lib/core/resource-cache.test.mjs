@@ -228,6 +228,41 @@ test("the eager entries are in memory after the start, the others are read when 
   assert.deepEqual((await cacheRead("history")).value, ["h"]);
 });
 
+test("a removal the store failed is asked for again by the key's next write kept from the store", async () => {
+  const store = fakeStore({ a: stored("old", "live-history") });
+  const remove = store.remove;
+  let failures = 1;
+  store.remove = async (prefix) => {
+    if (failures > 0) {
+      failures -= 1;
+      store.log.push(`remove ${prefix} (failed)`);
+      throw new Error("disk");
+    }
+    return remove(prefix);
+  };
+  setCacheStore(store);
+  cacheWrite("a", 1, { group: "live-history", persist: false });
+  await cacheFlush();
+  // The store still has the older entry.
+  assert.deepEqual(store.log, ["remove a (failed)"]);
+  assert.equal(store.files.has("a"), true);
+
+  // The next write asks again, and then no more.
+  cacheWrite("a", 2, { group: "live-history", persist: false });
+  cacheWrite("a", 3, { group: "live-history", persist: false });
+  await cacheFlush();
+  assert.deepEqual(store.log, ["remove a (failed)", "remove a"]);
+  assert.equal(store.files.has("a"), false);
+  cacheWrite("a", 4, { group: "live-history", persist: false });
+  await cacheFlush();
+  assert.deepEqual(store.log, ["remove a (failed)", "remove a"]);
+
+  // Put out of memory by newer entries, the key reads as a miss: the older entry is not read back.
+  for (let i = 0; i < 20; i += 1) cacheWrite(`other:${i}`, i, { group: "live-history", persist: false });
+  assert.equal(cachePeek("a"), undefined);
+  assert.equal(await cacheRead("a"), undefined);
+});
+
 test("a store that fails is a miss, not an error", async () => {
   setCacheStore({
     get: async () => {

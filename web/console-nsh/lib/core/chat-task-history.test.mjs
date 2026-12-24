@@ -607,6 +607,10 @@ test("taskListHistoryItems shows a steered message's reply before the steered ta
 
 /* ---------- the live snapshot (FT342) ---------- */
 
+// The conversation the rows below are of, and each row saying so.
+const TRIP = { endpointRef: "ep1", topicID: "trip" };
+const inTrip = (row) => ({ ...row, ...TRIP });
+
 const liveRows = () => [
   { id: "t1:user", role: "user", text: "Where to go?", taskId: "", status: "" },
   { id: "t1:agent", role: "agent", taskId: "t1", status: "done", text: "Try Lisbon." },
@@ -627,16 +631,16 @@ const liveRows = () => [
   { id: "sent-3", role: "user", text: "Not yet sent", taskId: "", status: "" },
   { id: "sent-4", role: "agent", taskId: "", status: "queued", awaiting: true, text: "Thinking" },
   { id: "empty", role: "system", text: "Nothing here", taskId: "", status: "" },
-];
+].map(inTrip);
 
 test("the live snapshot holds the runs under way: their message and reply, as plain data", async () => {
   const { liveHistoryRows, liveHistorySnapshot } = await import("./chat-task-history.js");
   const rows = liveRows();
-  assert.deepEqual(liveHistoryRows(rows).map((item) => item.id), ["sent-1", "sent-2"]);
+  assert.deepEqual(liveHistoryRows(rows, TRIP).map((item) => item.id), ["sent-1", "sent-2"]);
   // The rows themselves, so the same rows are known to be the same snapshot.
-  assert.equal(liveHistoryRows(rows)[1], rows[3]);
+  assert.equal(liveHistoryRows(rows, TRIP)[1], rows[3]);
 
-  const snapshot = liveHistorySnapshot(rows);
+  const snapshot = liveHistorySnapshot(rows, TRIP);
   assert.deepEqual(snapshot.map((item) => item.id), ["sent-1", "sent-2"]);
   // No browser File, no host object, no function; and a copy, not the row.
   assert.deepEqual(snapshot[0].files, [{ name: "map.png", sourceFile: null, bytes: null }]);
@@ -652,8 +656,8 @@ test("the live snapshot holds the runs under way: their message and reply, as pl
   assert.doesNotThrow(() => JSON.stringify(snapshot));
 
   // A message the runtime has not taken yet (no task id) is not kept; nor is a finished run.
-  assert.deepEqual(liveHistorySnapshot(rows.slice(0, 2).concat(rows.slice(4))), []);
-  assert.deepEqual(liveHistorySnapshot(undefined), []);
+  assert.deepEqual(liveHistorySnapshot(rows.slice(0, 2).concat(rows.slice(4)), TRIP), []);
+  assert.deepEqual(liveHistorySnapshot(undefined, TRIP), []);
 });
 
 test("the live snapshot keeps the messages steered into a run under way, with their replies", async () => {
@@ -663,8 +667,8 @@ test("the live snapshot keeps the messages steered into a run under way, with th
     { id: "steer:user", role: "user", text: "Shorter", taskId: "", status: "", steerTargetTaskID: "run" },
     { id: "steer:agent", role: "agent", taskId: "steer", status: "done", steeredInto: "run", text: "Will do." },
     { id: "run:agent", role: "agent", taskId: "run", status: "running", text: "Writing" },
-  ];
-  const snapshot = liveHistorySnapshot(rows);
+  ].map(inTrip);
+  const snapshot = liveHistorySnapshot(rows, TRIP);
   assert.deepEqual(snapshot.map((item) => item.id), ["run:user", "steer:user", "steer:agent", "run:agent"]);
   // The run ended: what was only beside it goes with it.
   assert.deepEqual(withoutLiveHistoryTasks(snapshot, ["run"]), []);
@@ -675,7 +679,7 @@ test("the live snapshot keeps the messages steered into a run under way, with th
 
 test("the first frame is the finished runs, then the snapshot; a finished run is never replaced by it", async () => {
   const { liveHistorySnapshot, mergeLiveHistoryItems } = await import("./chat-task-history.js");
-  const snapshot = liveHistorySnapshot(liveRows());
+  const snapshot = liveHistorySnapshot(liveRows(), TRIP);
   const finished = [
     { id: "t1:user", role: "user", text: "Where to go?", taskId: "", status: "" },
     { id: "t1:agent", role: "agent", taskId: "t1", status: "done", text: "Try Lisbon." },
@@ -709,6 +713,128 @@ test("the first frame puts a steered message's reply and its run's answer in the
     { id: "steer:agent", role: "agent", taskId: "steer", status: "running", steeredInto: "run", text: "Thinking" },
   ];
   assert.deepEqual(mergeLiveHistoryItems([], snapshot).map((item) => item.id), ["run:user", "steer:user", "steer:agent", "run:agent"]);
+});
+
+test("the first frame keeps the conversation's order when a steered message's task ended before the run it went into", async () => {
+  const { mergeLiveHistoryItems } = await import("./chat-task-history.js");
+  // The kept history holds finished runs only: the steered message's task, not its target.
+  const history = [
+    { id: "old:user", role: "user", text: "Earlier", taskId: "", status: "" },
+    { id: "old:agent", role: "agent", taskId: "old", status: "done", text: "Done." },
+    { id: "steer:user", role: "user", text: "Shorter", taskId: "", status: "", steerTargetTaskID: "run" },
+    { id: "steer:agent", role: "agent", taskId: "steer", status: "done", steeredInto: "run", text: "Will do." },
+  ];
+  const order = ["old:user", "old:agent", "run:user", "steer:user", "steer:agent", "run:agent"];
+  // The snapshot as the page kept it: the steered exchange inside the run.
+  const snapshot = [
+    { id: "run:user", role: "user", text: "Write it", taskId: "", status: "" },
+    { id: "steer:user", role: "user", text: "Shorter", taskId: "", status: "", steerTargetTaskID: "run" },
+    { id: "steer:agent", role: "agent", taskId: "steer", status: "running", steeredInto: "run", text: "Thinking" },
+    { id: "run:agent", role: "agent", taskId: "run", status: "running", text: "Writing" },
+  ];
+  const merged = mergeLiveHistoryItems(history, snapshot);
+  assert.deepEqual(merged.map((item) => item.id), order);
+  // The finished steered reply is the history's.
+  assert.equal(merged[4].text, "Will do.");
+  // The snapshot after the steered task left it (it ended): the run's message still goes before
+  // the message steered into it.
+  assert.deepEqual(mergeLiveHistoryItems(history, [snapshot[0], snapshot[3]]).map((item) => item.id), order);
+
+  // Two runs under way around a finished one keep their sides of it.
+  const around = mergeLiveHistoryItems(
+    [
+      { id: "b:user", role: "user", text: "B", taskId: "", status: "" },
+      { id: "b:agent", role: "agent", taskId: "b", status: "done", text: "B done" },
+    ],
+    [
+      { id: "a:user", role: "user", text: "A", taskId: "", status: "" },
+      { id: "a:agent", role: "agent", taskId: "a", status: "running", text: "A runs" },
+      { id: "b:user", role: "user", text: "B", taskId: "", status: "" },
+      { id: "b:agent", role: "agent", taskId: "b", status: "running", text: "B runs" },
+      { id: "c:user", role: "user", text: "C", taskId: "", status: "" },
+      { id: "c:agent", role: "agent", taskId: "c", status: "running", text: "C runs" },
+    ],
+  );
+  assert.deepEqual(around.map((item) => item.id), ["a:user", "a:agent", "b:user", "b:agent", "c:user", "c:agent"]);
+  assert.equal(around[3].text, "B done");
+});
+
+test("a snapshot is one conversation's rows: a list that holds two conversations' rows is never kept whole", async () => {
+  const { liveHistoryRows, liveHistorySnapshot } = await import("./chat-task-history.js");
+  const row = (id, role, taskId, endpointRef, topicID, more = {}) => ({ id, role, taskId, endpointRef, topicID, status: role === "agent" ? "running" : "", text: id, ...more });
+  // Topic A's run is still on screen when a message is sent to topic B.
+  const screen = [
+    row("a:user", "user", "", "ep1", "topic-a"),
+    row("a:agent", "agent", "a", "ep1", "topic-a"),
+    row("sent-1", "user", "b", "ep1", "topic-b"),
+    row("sent-2", "agent", "b", "ep1", "topic-b"),
+    // A row that names no topic is of no topic; one of another agent's topic of the same name is not this one's.
+    row("x:user", "user", "", "ep1", ""),
+    row("x:agent", "agent", "x", "ep1", ""),
+    row("y:user", "user", "", "ep2", "topic-b"),
+    row("y:agent", "agent", "y", "ep2", "topic-b"),
+  ];
+  const ids = (conversation) => liveHistorySnapshot(screen, conversation).map((item) => item.id);
+  assert.deepEqual(ids({ endpointRef: "ep1", topicID: "topic-b" }), ["sent-1", "sent-2"]);
+  assert.deepEqual(ids({ endpointRef: "ep1", topicID: "topic-a" }), ["a:user", "a:agent"]);
+  assert.deepEqual(ids({ endpointRef: "ep2", topicID: "topic-b" }), ["y:user", "y:agent"]);
+  assert.deepEqual(ids({ endpointRef: "ep1", topicID: "topic-c" }), []);
+  // The legacy name of the awareness topic is the same topic.
+  assert.deepEqual(
+    liveHistoryRows([row("h:user", "user", "", "ep1", "_heartbeat"), row("h:agent", "agent", "h", "ep1", "_heartbeat")], { endpointRef: "ep1", topicID: "_awareness" }).length,
+    2,
+  );
+
+  // A console without topics: the agent's one conversation, whatever topic its tasks name; another
+  // agent's rows are not its own, nor are rows that name no agent.
+  assert.deepEqual(ids({ endpointRef: "ep1", topicID: "" }), ["a:user", "a:agent", "sent-1", "sent-2", "x:user", "x:agent"]);
+  assert.deepEqual(ids({ endpointRef: "ep2", topicID: "" }), ["y:user", "y:agent"]);
+  assert.deepEqual(liveHistorySnapshot([row("n:user", "user", "", "", ""), row("n:agent", "agent", "n", "", "")], { endpointRef: "ep1", topicID: "" }), []);
+  // No conversation named: nothing is kept.
+  assert.deepEqual(liveHistorySnapshot(screen), []);
+  assert.deepEqual(liveHistorySnapshot(screen, { endpointRef: "", topicID: "topic-a" }), []);
+
+  // A message steered into a run is of the run's conversation, and is kept with it.
+  const steered = [
+    row("run:user", "user", "", "ep1", "topic-a"),
+    row("steer:user", "user", "", "ep1", "topic-a", { steerTargetTaskID: "run" }),
+    row("steer:agent", "agent", "steer", "ep1", "topic-a", { status: "done", steeredInto: "run" }),
+    row("run:agent", "agent", "run", "ep1", "topic-a"),
+    row("sent-1", "user", "b", "ep1", "topic-b"),
+    row("sent-2", "agent", "b", "ep1", "topic-b"),
+  ];
+  assert.deepEqual(liveHistorySnapshot(steered, { endpointRef: "ep1", topicID: "topic-a" }).map((item) => item.id), ["run:user", "steer:user", "steer:agent", "run:agent"]);
+});
+
+test("the rows the runtime lists name their conversation: the agent they were asked of, the topic of their task", async () => {
+  const { liveHistoryRows, taskListHistoryItems } = await import("./chat-task-history.js");
+  const items = taskListHistoryItems([{ id: "run", task: "Write it", status: "running", topic_id: "topic-a", created_at: "2026-11-11T09:00:00Z" }], (key) => key, { endpointRef: "ep1" });
+  assert.deepEqual(items.map((item) => [item.id, item.endpointRef, item.topicID]), [["run:user", "ep1", "topic-a"], ["run:agent", "ep1", "topic-a"]]);
+  assert.equal(liveHistoryRows(items, { endpointRef: "ep1", topicID: "topic-a" }).length, 2);
+  assert.equal(liveHistoryRows(items, { endpointRef: "ep1", topicID: "topic-b" }).length, 0);
+});
+
+test("the runtime's answer takes out of the snapshot the tasks it shows ended and the ones it no longer has, not one sent since", async () => {
+  const { liveHistoryTasksGone, withoutLiveHistoryTasks } = await import("./chat-task-history.js");
+  const snapshot = [
+    { id: "a:user", role: "user", taskId: "", status: "", text: "A" },
+    { id: "a:agent", role: "agent", taskId: "a", status: "running", text: "A runs" },
+    { id: "b:user", role: "user", taskId: "", status: "", text: "B" },
+    { id: "b:agent", role: "agent", taskId: "b", status: "running", text: "B runs" },
+    { id: "sent-1", role: "user", taskId: "c", status: "", text: "C" },
+    { id: "sent-2", role: "agent", taskId: "c", status: "queued", text: "C waits" },
+  ];
+  const sentSince = (taskID) => taskID === "c";
+  // `a` still runs, `b` ended, `c` is not listed.
+  const answer = [{ id: "a", status: "running" }, { id: "b", status: "done" }];
+  assert.deepEqual(liveHistoryTasksGone(snapshot, answer), ["b", "c"]);
+  assert.deepEqual(liveHistoryTasksGone(snapshot, answer, sentSince), ["b"]);
+  // An answer with no task at all: none of them is under way any more.
+  assert.deepEqual(liveHistoryTasksGone(snapshot, []), ["a", "b", "c"]);
+  assert.deepEqual(liveHistoryTasksGone(snapshot, [], sentSince), ["a", "b"]);
+  assert.deepEqual(withoutLiveHistoryTasks(snapshot, liveHistoryTasksGone(snapshot, [], sentSince)).map((item) => item.id), ["sent-1", "sent-2"]);
+  assert.deepEqual(withoutLiveHistoryTasks(snapshot, liveHistoryTasksGone(snapshot, [])), []);
+  assert.deepEqual(liveHistoryTasksGone([], answer), []);
 });
 
 test("a reload takes from the snapshot what the rows on screen do not have", async () => {

@@ -627,6 +627,7 @@ function taskHistoryItems(task, t, options = {}) {
       // The task a steered message went into: this reply is part of that task's run.
       steeredInto: String(task?.steer_target_task_id || "").trim(),
       attachments: Array.isArray(task?.attachments) ? task.attachments : [],
+      endpointRef: String(options.endpointRef || "").trim(),
       topicID: normalizeTopicID(task?.topic_id),
       text: taskAgentText(task, t, {
         agentName: options.agentName,
@@ -803,11 +804,24 @@ function plainDataCopy(value, depth = 0) {
   return out;
 }
 
-// The rows of the runs still under way, in the order shown: each such task's message and reply,
-// and the messages steered into it with their replies. A row whose task the runtime has not
-// confirmed yet (no task id) is not one of them.
-function liveHistoryRows(items) {
-  const list = Array.isArray(items) ? items : [];
+// Whether a row is of `conversation`, `{ endpointRef, topicID }` (no topicID where the console has
+// no topics: the agent's one conversation). By what the row itself says, never by what is on
+// screen: a row that does not name its agent, or its topic where there are topics, is of none.
+function inConversation(item, conversation) {
+  const endpointRef = String(conversation?.endpointRef || "").trim();
+  if (!endpointRef || String(item?.endpointRef || "").trim() !== endpointRef) return false;
+  const topicID = normalizeTopicID(conversation?.topicID);
+  return topicID === "" || normalizeTopicID(item?.topicID) === topicID;
+}
+
+function steerTargetOf(item) {
+  return String((item?.role === "user" ? item?.steerTargetTaskID : item?.steeredInto) || "").trim();
+}
+
+// The rows of the runs still under way among `list`, in its order: each such task's message and
+// reply, and the messages steered into it with their replies. A row whose task the runtime has
+// not confirmed yet (no task id) is not one of them.
+function runningRows(list) {
   const running = new Set();
   for (const item of list) {
     const taskID = String(item?.taskId || "").trim();
@@ -818,14 +832,23 @@ function liveHistoryRows(items) {
     const taskID = historyItemTaskID(item);
     if (!taskID) return false;
     if (running.has(taskID)) return true;
-    const target = String((item.role === "user" ? item.steerTargetTaskID : item.steeredInto) || "").trim();
+    const target = steerTargetOf(item);
     return target !== "" && running.has(target);
   });
 }
 
+// The rows of `conversation`'s runs still under way, in the order shown. The list on screen may
+// hold another conversation's rows beside them (a message sent while a conversation was still
+// loading over the one before it): those are not this conversation's, whatever the page says it
+// shows now.
+function liveHistoryRows(items, conversation) {
+  const list = Array.isArray(items) ? items : [];
+  return runningRows(list.filter((item) => inConversation(item, conversation)));
+}
+
 // What is kept of them: plain data copies, with nothing a request was still waiting on.
-function liveHistorySnapshot(items) {
-  return liveHistoryRows(items).map((item) => {
+function liveHistorySnapshot(items, conversation) {
+  return liveHistoryRows(items, conversation).map((item) => {
     const copy = plainDataCopy(item);
     if (copy.role === "agent") {
       copy.approvalBusy = false;
@@ -835,20 +858,62 @@ function liveHistorySnapshot(items) {
   });
 }
 
-// The first frame of a conversation opened again: its finished runs as they were last time, then
-// the snapshot's rows. A task the history already has is the history's (a finished run is never
-// replaced by what it looked like while it ran).
+// The first frame of a conversation opened again: its finished runs as they were last time, with
+// the snapshot's rows where the conversation had them. A task the history already has is the
+// history's (a finished run is never replaced by what it looked like while it ran).
+//
+// The history holds finished runs only, and a run may finish before an older one does (a message
+// steered into a run under way is its own task, and ends first): a snapshot row goes before the
+// history's row of the next snapshot row the history has, and a run's message before the first
+// message steered into it; the rows after all of those go to the end.
 function mergeLiveHistoryItems(historyItems, snapshotItems) {
   const history = Array.isArray(historyItems) ? historyItems : [];
   const snapshot = Array.isArray(snapshotItems) ? snapshotItems : [];
   if (snapshot.length === 0) return history;
-  const have = new Set(history.map(historyItemTaskID).filter(Boolean));
-  const live = snapshot.filter((item) => {
-    const taskID = historyItemTaskID(item);
-    return taskID !== "" && !have.has(taskID);
+  const rowAt = new Map();
+  const taskAt = new Map();
+  const steeredAt = new Map();
+  history.forEach((item, index) => {
+    const key = historyItemTaskKey(item);
+    if (!key) return;
+    const taskID = key.slice(0, key.indexOf("\0"));
+    if (!rowAt.has(key)) rowAt.set(key, index);
+    if (!taskAt.has(taskID)) taskAt.set(taskID, index);
+    const target = steerTargetOf(item);
+    if (target && !steeredAt.has(target)) steeredAt.set(target, index);
   });
-  if (live.length === 0) return history;
-  return placeSteeredAgentsAfterUsers([...history, ...live]);
+  // Rows to put before a history row, by its index; `tail` after them all.
+  const before = new Map();
+  const tail = [];
+  let anchor = -1;
+  let count = 0;
+  for (let i = snapshot.length - 1; i >= 0; i -= 1) {
+    const item = snapshot[i];
+    const key = historyItemTaskKey(item);
+    if (!key) continue;
+    const taskID = key.slice(0, key.indexOf("\0"));
+    if (taskAt.has(taskID)) {
+      anchor = rowAt.has(key) ? rowAt.get(key) : taskAt.get(taskID);
+      continue;
+    }
+    let at = anchor;
+    const steered = item.role === "user" ? steeredAt.get(taskID) : undefined;
+    if (steered !== undefined && (at < 0 || steered < at)) at = steered;
+    count += 1;
+    if (at < 0) {
+      tail.unshift(item);
+      continue;
+    }
+    if (!before.has(at)) before.set(at, []);
+    before.get(at).unshift(item);
+  }
+  if (count === 0) return history;
+  const merged = [];
+  history.forEach((item, index) => {
+    if (before.has(index)) merged.push(...before.get(index));
+    merged.push(item);
+  });
+  return placeSteeredAgentsAfterUsers([...merged, ...tail]);
 }
 
 // The snapshot without the rows of `taskIDs` (tasks that ended, or are gone), and without the rows
@@ -858,7 +923,26 @@ function withoutLiveHistoryTasks(snapshotItems, taskIDs) {
   const gone = new Set([...(taskIDs || [])].map((id) => String(id || "").trim()).filter(Boolean));
   if (gone.size === 0 || snapshot.length === 0) return snapshot;
   const left = snapshot.filter((item) => !gone.has(historyItemTaskID(item)));
-  return left.length === snapshot.length ? snapshot : liveHistoryRows(left);
+  return left.length === snapshot.length ? snapshot : runningRows(left);
+}
+
+// The snapshot's tasks the runtime's answer for the conversation's newest page no longer has under
+// way: the ones it lists as ended, and the ones it does not list at all (cleared, or lost with a
+// runtime started again). `tasks` is that answer's task list, an empty one included; `sentSince`
+// says whether a task was sent after the answer was asked for (the answer cannot have it yet, and
+// it stays).
+function liveHistoryTasksGone(snapshotItems, tasks, sentSince = (_taskID) => false) {
+  const running = new Set();
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    const taskID = String(task?.id || "").trim();
+    if (taskID && !isTerminalStatus(normalizeTaskStatus(task?.status))) running.add(taskID);
+  }
+  const gone = new Set();
+  for (const item of Array.isArray(snapshotItems) ? snapshotItems : []) {
+    const taskID = historyItemTaskID(item);
+    if (taskID && !running.has(taskID) && !sentSince(taskID)) gone.add(taskID);
+  }
+  return [...gone];
 }
 
 // The task and role a history item shows: a message sent from this page carries its task in taskId
@@ -945,6 +1029,7 @@ export {
   keepLiveTaskState,
   liveHistoryRows,
   liveHistorySnapshot,
+  liveHistoryTasksGone,
   mergeLiveHistoryItems,
   mergeRefreshedHistoryItems,
   normalizeActivity,

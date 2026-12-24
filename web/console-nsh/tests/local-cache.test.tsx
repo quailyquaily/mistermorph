@@ -556,6 +556,154 @@ test("a session the console rejects takes the runs under way with it", async () 
   expect(world.history.last().awaiting).toBe(false);
 });
 
+/* ---------- a snapshot is one conversation's rows, and follows what the runtime has ---------- */
+
+const QUESTION_A = "Question for topic one";
+const QUESTION_B = "Question for topic two";
+
+/**
+ * A runtime with three topics. Topic 1 has a run under way (`ta`); a message sent to topic 2
+ * starts `tb` there. A topic's task list answers what `lists[topic]` says when it is asked,
+ * after `delays[topic]` ms (a stub's delay: the test's steps do not wait for it).
+ */
+function topicsWorld() {
+  const lists: Record<string, any[]> = { "topic-1": [runningTask("ta", QUESTION_A, "topic-1")], "topic-2": [], "topic-3": [] };
+  const delays: Record<string, number> = {};
+  const askedAt: Record<string, number> = {};
+  const state = { insights: [INSIGHT] as string[], sent: [] as any[] };
+  const api: Record<string, ApiHandler> = {
+    "GET /proxy:/topics": () => ({ body: { items: [topic("topic-1", "Trip plans"), topic("topic-2", "Recipes"), topic("topic-3", "Books")] } }),
+    "GET /proxy:/tasks": (request: ApiRequest) => {
+      const id = /topic_id=([^&]*)/.exec(request.uri || "")?.[1] ?? "";
+      askedAt[id] = Date.now();
+      return { delay: delays[id] ?? 0, body: { items: [...(lists[id] ?? [])] } };
+    },
+    "POST /proxy:/tasks": (request: ApiRequest) => {
+      state.sent.push(request.json);
+      return { body: { id: "tb", status: "queued", topic_id: "topic-2" } };
+    },
+    "GET /proxy:/tasks/ta": () => ({ body: { ...runningTask("ta", QUESTION_A, "topic-1"), result: { insights: state.insights } } }),
+    "GET /proxy:/tasks/tb": () => ({ body: runningTask("tb", QUESTION_B, "topic-2") }),
+  };
+  return { api, lists, delays, askedAt, state };
+}
+
+test("a message sent to a topic that has not loaded yet: its snapshot holds its own rows only, and the topic before it keeps its run", async () => {
+  const world = topicsWorld();
+  const { app } = await openConsole({ location: "/e/default/chat/topic-1", api: world.api });
+  await app.waitFor(`text:${QUESTION_A}`);
+  await app.waitFor(`text:${INSIGHT}`, { timeout: 8000 });
+  // From here on the task's own answer has no insight: one on screen later is the snapshot's.
+  world.state.insights = [];
+
+  // Topic 2, whose conversation takes long to come: a message is sent there before it does.
+  const DELAY = 4000;
+  world.delays["topic-2"] = DELAY;
+  await app.press("id:chat-topic-topic-2");
+  const asked = world.askedAt["topic-2"];
+  await app.type("id:chat-composer-input", QUESTION_B);
+  await app.press("id:chat-composer-send");
+  await app.waitFor(`text:${QUESTION_B}`);
+  await app.waitUntil(() => world.state.sent.length === 1);
+  expect(world.state.sent[0].topic_id).toBe("topic-2");
+
+  // Away, and back while the runtime still has not answered: the first frame is topic 2's own
+  // exchange, without the run of the topic that was on screen before it.
+  await app.press("id:chat-topic-topic-3");
+  await gone(app, `text:${QUESTION_B}`);
+  expect(app.shows(`text:${QUESTION_A}`)).toBe(false);
+  await app.press("id:chat-topic-topic-2");
+  await app.waitFor(`text:${QUESTION_B}`);
+  expect(app.shows(`text:${QUESTION_A}`)).toBe(false);
+  expect(app.shows(`text:${INSIGHT}`)).toBe(false);
+  expect(app.count(`text:${QUESTION_B}`)).toBe(1);
+  expect(world.askedAt["topic-2"]).toBe(asked);
+  expect(Date.now() - asked).toBeLessThan(DELAY);
+
+  // Away again while that answer lands. It was asked for before the message was sent, and has no
+  // task: the message sent since stays in the snapshot.
+  await app.press("id:chat-topic-topic-3");
+  await gone(app, `text:${QUESTION_B}`);
+  await app.wait(Math.max(0, asked + DELAY + 600 - Date.now()));
+  world.lists["topic-2"] = [runningTask("tb", QUESTION_B, "topic-2")];
+  await app.press("id:chat-topic-topic-2");
+  await app.waitFor(`text:${QUESTION_B}`);
+  expect(world.askedAt["topic-2"]).toBeGreaterThan(asked);
+  expect(Date.now() - world.askedAt["topic-2"]).toBeLessThan(DELAY);
+  expect(app.shows(`text:${QUESTION_A}`)).toBe(false);
+  expect(app.count(`text:${QUESTION_B}`)).toBe(1);
+
+  // Topic 1 has its run as it was left, and nothing of topic 2's.
+  world.delays["topic-1"] = DELAY;
+  await app.press("id:chat-topic-topic-1");
+  await app.waitFor(`text:${QUESTION_A}`);
+  expect(Date.now() - world.askedAt["topic-1"]).toBeLessThan(DELAY);
+  expect(app.shows(`text:${INSIGHT}`)).toBe(true);
+  expect(app.shows("id:chat-awaiting")).toBe(true);
+  expect(app.shows(`text:${QUESTION_B}`)).toBe(false);
+  expect(app.count(`text:${QUESTION_A}`)).toBe(1);
+});
+
+test("a run the runtime no longer lists leaves the snapshot, also when its conversation is off screen by the time the answer comes", async () => {
+  const world = topicsWorld();
+  const { app } = await openConsole({ location: "/e/default/chat/topic-1", api: world.api });
+  await app.waitFor(`text:${INSIGHT}`, { timeout: 8000 });
+  await app.press("id:chat-topic-topic-3");
+  await gone(app, `text:${QUESTION_A}`);
+
+  // The runtime lost the run (it lists no task for the topic), and answers slowly. The topic
+  // opened: the run as it was left, for the moment; left again before the answer comes.
+  const DELAY = 1500;
+  world.lists["topic-1"] = [];
+  world.delays["topic-1"] = DELAY;
+  await app.press("id:chat-topic-topic-1");
+  await app.waitFor(`text:${QUESTION_A}`);
+  const asked = world.askedAt["topic-1"];
+  expect(Date.now() - asked).toBeLessThan(DELAY);
+  await app.press("id:chat-topic-topic-3");
+  await gone(app, `text:${QUESTION_A}`);
+  await app.wait(Math.max(0, asked + DELAY + 600 - Date.now()));
+
+  // The answer came while the topic was away: the run is not shown under way again.
+  await app.press("id:chat-topic-topic-1");
+  await app.wait(300);
+  expect(world.askedAt["topic-1"]).toBeGreaterThan(asked);
+  expect(Date.now() - world.askedAt["topic-1"]).toBeLessThan(DELAY);
+  expect(app.shows(`text:${QUESTION_A}`)).toBe(false);
+  expect(app.shows(`text:${INSIGHT}`)).toBe(false);
+  expect(app.shows("id:chat-awaiting")).toBe(false);
+});
+
+test("a refresh answered with no task at all takes the conversation's runs out of its snapshot", async () => {
+  const world = topicsWorld();
+  const { app } = await openConsole({ location: "/e/default/chat/topic-1", api: world.api });
+  await app.waitFor(`text:${INSIGHT}`, { timeout: 8000 });
+
+  // The window comes back to the front: the conversation is asked for again, in place. The
+  // runtime answers slowly, with no task; the topic is left before it does.
+  const DELAY = 1500;
+  world.lists["topic-1"] = [];
+  world.delays["topic-1"] = DELAY;
+  const before = world.askedAt["topic-1"];
+  await app.host.send("morph.visibility", { visible: false, focused: false });
+  await app.host.send("morph.visibility", { visible: true, focused: true });
+  await app.waitUntil(() => world.askedAt["topic-1"] > before);
+  const asked = world.askedAt["topic-1"];
+  expect(app.shows(`text:${QUESTION_A}`)).toBe(true);
+  await app.press("id:chat-topic-topic-3");
+  await gone(app, `text:${QUESTION_A}`);
+  expect(Date.now() - asked).toBeLessThan(DELAY);
+  await app.wait(Math.max(0, asked + DELAY + 600 - Date.now()));
+
+  // Opened again: nothing of the run in the first frame.
+  await app.press("id:chat-topic-topic-1");
+  await app.wait(300);
+  expect(world.askedAt["topic-1"]).toBeGreaterThan(asked);
+  expect(Date.now() - world.askedAt["topic-1"]).toBeLessThan(DELAY);
+  expect(app.shows(`text:${QUESTION_A}`)).toBe(false);
+  expect(app.shows(`text:${INSIGHT}`)).toBe(false);
+});
+
 /* ---------- a topic named by the address: its conversation loads beside the topic list ---------- */
 
 test("an address that changes to another topic asks for its conversation at once, not after the topic list; a topic that is not there falls back", async () => {

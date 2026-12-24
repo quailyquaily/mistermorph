@@ -27,7 +27,8 @@ const pending = new Map();
 /**
  * The keys written with `persist: false` whose removal from the store was already asked for, and
  * which were not stored since: written again (a stream writes many times a second), there is
- * nothing in the store to take out, and no removal is queued.
+ * nothing in the store to take out, and no removal is queued. A removal the store failed leaves
+ * the set (cacheFlush), so the next write asks for it again.
  */
 const memoryOnly = new Set();
 let store = null;
@@ -217,6 +218,9 @@ function cacheFlush() {
         else await target.set(key, write.text, { eager: write.eager });
       } catch (error) {
         console.warn("cache: write", key, error?.message || error);
+        // The store may still hold what was to go: the key's next write asks again (a key kept in
+        // memory only is otherwise known as taken out, and its writes ask for nothing).
+        if (write === null && target === store) memoryOnly.delete(key);
       }
     }
   });
