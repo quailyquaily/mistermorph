@@ -301,7 +301,8 @@ func (s *slackRuntimeState) runJob(workerCtx context.Context, conversationKey st
 		}
 	}
 
-	coveredThrough := runtimeBundle.TaskRuntime.ContextCoveredThrough(job.ConversationKey)
+	// The checkpoint is the thread's, like the history it is cut by.
+	coveredThrough := runtimeBundle.TaskRuntime.ContextCoveredThrough(slackContextCheckpointKeyForJob(job))
 	s.mu.Lock()
 	latestVersion := s.runner.CurrentVersion(conversationKey)
 	contextCompactionOnly := chatcommands.IsContextCompactCommand(job.Text)

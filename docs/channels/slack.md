@@ -215,6 +215,7 @@ Runtime conversation history is thread-aware for both group-addressing classific
 
 - When `thread_ts` is present, history context is isolated to that thread.
 - When `thread_ts` is empty, history remains channel-scoped.
+- A context compaction checkpoint has the same scope as the history it summarizes: each thread keeps its own, and channel messages keep the channel's. Compacting one thread (automatically or with `/ctx compact`) leaves other threads and the channel as they are.
 - Limitation: thread history covers only messages observed since the runtime started; earlier thread messages are not backfilled from the Slack Web API on first hit.
 
 ## 11. Heartbeat Delivery
