@@ -1,3 +1,7 @@
+---
+branch: factory/FT345-work-thread-model-profile-inherits-origin-topic-profile
+round: 1
+---
 # Work thread model_profile resolution inherits the current origin turn/topic profile before falling back to the global default
 
 ## lyric · 2026-12-24 16:13
@@ -47,3 +51,26 @@ Add tests in `cmd/mistermorph/consolecmd/thread_model_profile_test.go` and `cmd/
 - Parent turn in Solo and in an ordinary topic submitted with `LLMProfile: "alt"` (while global default is `"default"`) calls `work_thread` without `model_profile`: new thread runs Turn 1 on `"alt"`, inherits `work_thread_prefix` (`inherited == true`), records `ModelProfile: "alt"` on the topic and thread card, and runs Turn 2 (submitted with empty `LLMProfile`) on `"alt"`.
 - Precedence checks: explicit `work_thread(model_profile="explicit")` overrides parent `LLMProfile: "alt"`; `work_thread(role="researcher")` where `researcher` binds `model_profile: "role_prof"` overrides parent `LLMProfile: "alt"`; `work_thread(role="plain_role")` where `plain_role` has empty `model_profile` inherits parent `LLMProfile: "alt"`.
 - Direct `POST /tasks` submission with `StartedFrom` and `LLMProfile: "alt"` persists `ModelProfile: "alt"` on the created thread topic so Turn 2 keeps `"alt"`.
+
+## factory · plan · 2026-12-24 16:46
+
+**Behaviour.** A new model-backed work thread resolves its profile once, when its topic is created: (1) the call's `model_profile`, validated, an error when unusable; (2) its role's profile when the config can run it as a text profile; (3) the profile the calling run was submitted with, else the origin topic's stored `model_profile`; (4) the default `main_loop` route. Steps 1 and 3 store the profile on the thread's topic; step 2 stores nothing, so the thread keeps following its role. An inherited profile, or a role profile, that the config can no longer run is skipped with a warning and the next step applies; `work_thread` does not fail for it. Continuing a thread (`topic_id`) and direct coder threads are unchanged.
+
+**Design.** The calling run's profile travels on `workThreadOriginSnapshot.LLMProfile`. The snapshot is now made for every Solo or work-thread-eligible run, and carries a context prefix only when the run's context can be inherited (not incognito, checkpoint readable), so the profile reaches the thread either way while the prefix guard is as before. The stored topic profile is the single source for the thread's later tasks (`threadAssignedModelProfile`), and for turn 1's admission route, so the route check that decides context inheritance sees the inherited profile. `acceptTaskWithOptions` resolves the profile of a `started_from` submission before the route is admitted, and stores it on the topic it creates.
+
+**Scope.** `cmd/mistermorph/consolecmd` (`solo.go`, `roles.go`, `local_runtime.go`, `local_runtime_bus.go`), the `work_thread` description (`internal/ownertools/threads.go`), `docs/tools.md`, `web/vitepress/docs/guide/built-in-tools.md`. Left out: inheriting tools found with `tool_search` (FT344).
+
+**Decisions.** An incognito calling run hands over its profile too (never its context). When the calling run's profile is unusable, the origin topic's stored profile is not tried in its place: one candidate, then the default route. A `POST /tasks` thread stores the submitted `llm_profile` as given, as the route admission accepted it.
+
+**Checking.** Tests for Solo and ordinary-topic origins, the precedence of the four steps, an unavailable role profile, an unusable inherited profile, and the `POST /tasks` path.
+
+## factory · 2026-12-24 16:46
+
+Built on `factory/FT345-work-thread-model-profile-inherits-origin-topic-profile` (41a427fb), in the owner's checkout at the owner's request, and moved from `backlog/` to `review/` on the owner's word.
+
+- `startSoloThreadWithOrigin` picks the new thread's stored profile in the four-step order; `inheritedThreadModelProfile` validates the calling run's or the origin topic's profile and warns (`console_thread_inherited_model_profile_unavailable`) when it cannot be used.
+- `usableRoleModelProfile` is the one check of a role's profile, used before the topic exists and by `threadRoleModelProfile` after.
+- `acceptTaskWithOptions` stores the profile of a `started_from` submission with `CreateThreadTopicWithModelProfile`.
+- New tests: `TestWorkThreadInheritsCallingRunProfileAndPrefix` (Solo, ordinary topic), `TestWorkThreadModelProfilePrecedenceOverCallingRunProfile`, `TestWorkThreadUnavailableRoleProfileFallsToCallingRunProfile`, `TestStartSoloThreadSkipsUnusableInheritedProfile`, `TestBusStartedThreadKeepsSubmittedProfile`. With the inheritance switched off by hand, the first three fail.
+
+Installs: none. Test: `gofmt -l`, `go vet` on the changed packages and `go test ./...` pass. Not checked: the origin topic's stored-profile fallback has no test of its own, since no origin topic can hold a stored profile today (only work threads are given one, and they cannot start threads); a `work_thread` call from a steer run is covered by the shared snapshot, not by a test of its own. No UI changed.
