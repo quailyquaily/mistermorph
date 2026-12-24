@@ -65,6 +65,11 @@ import { effect, host, lifecycle, locale, Picker, signal, Storage, untracked } f
 
 /** The saved address of the console server, `https://host[:port][/base]`. */
 export const SERVER_KEY = "mistermorph_console_server_v1";
+/**
+ * The remote server last connected to. Unlike SERVER_KEY it stays when the app goes back to its
+ * local core or chooses where to connect again, so the address field starts from it.
+ */
+export const LAST_SERVER_KEY = "mistermorph_console_last_server_v1";
 /** Where the app was, reopened on the next launch (as the desktop app does). */
 const LOCATION_KEY = "mistermorph_console_mobile_location_v1";
 

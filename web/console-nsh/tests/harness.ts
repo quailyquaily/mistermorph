@@ -128,6 +128,8 @@ export interface ConsoleOptions {
 
 /** Where the phone app keeps the console server's address and its last location (lib/mobileHost.ts). */
 export const MOBILE_SERVER_KEY = "mistermorph_console_server_v1";
+/** The remote server last connected to (lib/mobileHost.ts LAST_SERVER_KEY). */
+export const LAST_SERVER_KEY = "mistermorph_console_last_server_v1";
 export const MOBILE_LOCATION_KEY = "mistermorph_console_mobile_location_v1";
 
 const DAY = 24 * 60 * 60 * 1000;

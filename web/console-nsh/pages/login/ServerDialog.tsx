@@ -12,7 +12,7 @@ import { effect, signal, Text, untracked, View } from "nsh";
 import { Button, Modal, Tabs } from "../../components/ui";
 import { authState, configureApiBase, translate as t } from "../../lib/core/context.js";
 import { forgetSession } from "../../lib/logout";
-import { awaitingConnectionChoice, isMobile, serverAddress, useLocalServer } from "../../lib/platform";
+import { awaitingConnectionChoice, isMobile, lastServerAddress, serverAddress, useLocalServer } from "../../lib/platform";
 import { ServerAddressFields, ServerScanner, useServerEntry } from "./serverEntry";
 
 /** The desktop app's two places: its own local core, or a remote server. */
@@ -30,14 +30,15 @@ export function ServerDialog(props: { open: boolean; onClose: () => void; onSave
   const e = useServerEntry();
   const { err, busy, scanning } = e;
 
-  // Each opening starts from the saved address; closing ends a scan (and with it the camera).
+  // Each opening starts from the saved address, or on the local core from the remote server last
+  // connected to; closing ends a scan (and with it the camera).
   effect(() => {
     const open = props.open;
     untracked(() => {
       e.stopScan();
       if (!open) return;
       place.set(startPlace());
-      e.reset(serverAddress());
+      e.reset(lastServerAddress());
     });
   });
 

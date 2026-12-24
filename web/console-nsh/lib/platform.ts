@@ -190,6 +190,24 @@ export const serverAddress = () => {
 };
 
 /**
+ * The address a server address field starts from: the saved server, else the remote server last
+ * connected to, which is kept when the app goes back to its local core or chooses again.
+ */
+export const lastServerAddress = () => {
+  const current = serverAddress();
+  if (current || !(isMobile() || isDesktop())) return current;
+  return mobileHost.parseServer(config.kv[mobileHost.LAST_SERVER_KEY] || "")?.address ?? "";
+};
+
+/** Forgets the saved server, keeping its address as the one last connected to. */
+function forgetServer() {
+  const current = mobileHost.parseServer(config.kv[mobileHost.SERVER_KEY] || "")?.address;
+  // An address saved before the last one was kept apart.
+  if (current) localStore.setItem(mobileHost.LAST_SERVER_KEY, current);
+  localStore.removeItem(mobileHost.SERVER_KEY);
+}
+
+/**
  * Whether the user may choose the console server on the login page: the phone app (it has no server
  * of its own), and the desktop app whose host can open on a remote server (`remoteServer`), which
  * then chooses between its local core and a remote server.
@@ -225,7 +243,7 @@ export const canReopenConnectionChoice = () => isDesktop() && hasFeature("remote
  */
 export function reopenConnectionChoice() {
   cacheClear();
-  localStore.removeItem(mobileHost.SERVER_KEY);
+  forgetServer();
   config = { ...config, origin: hostServer.origin, basePath: hostServer.basePath, secureContext: hostServer.secureContext };
   choosingAgain.set(true);
   touchServer();
@@ -247,6 +265,7 @@ export function setServer(raw: string): string | null {
   cacheClear();
   config = { ...config, ...serverConfig(server) };
   localStore.setItem(mobileHost.SERVER_KEY, server.address);
+  localStore.setItem(mobileHost.LAST_SERVER_KEY, server.address);
   choosingAgain.set(false);
   touchServer();
   return server.address;
@@ -260,7 +279,7 @@ export function setServer(raw: string): string | null {
  */
 export async function useLocalServer(): Promise<"here" | "starting"> {
   cacheClear();
-  localStore.removeItem(mobileHost.SERVER_KEY);
+  forgetServer();
   choosingAgain.set(false);
   if (hostServer.origin) {
     config = { ...config, origin: hostServer.origin, basePath: hostServer.basePath, secureContext: hostServer.secureContext };
