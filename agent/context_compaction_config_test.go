@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -139,6 +140,16 @@ func TestContextCompactionReleaseTargetScalesWithCappedTrigger(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			st := &engineLoopState{
+				// A transcript with something to fold: the decision turns down a compaction
+				// that has nothing to work on.
+				messages: []llm.Message{
+					{Role: "system", Content: "system"},
+					{Role: "user", Content: "old question"},
+					{Role: "assistant", Content: "old answer"},
+					{Role: "user", Content: "current"},
+				},
+				fixedMessageCount:      1,
+				lastMainMessageCount:   4,
 				contextCompaction:      resolveContextCompactionConfig(NewContextCompactionConfig(true, 0.8).WithMaxTriggerTokens(tt.maxTrigger), false),
 				contextWindowTokens:    tt.window,
 				lastMainInputTokens:    tt.lastInput,

@@ -263,7 +263,7 @@ func (e *Engine) contextCompactionDecision(st *engineLoopState) contextCompactio
 			decision.ShouldCompact = true
 			decision.Reason = "input_threshold"
 		}
-		return decision
+		return skipLowGainCompaction(st, decision, trigger)
 	}
 
 	// Before the first main request of a turn, and after a compaction, there is no measured input
@@ -278,7 +278,80 @@ func (e *Engine) contextCompactionDecision(st *engineLoopState) contextCompactio
 		decision.ShouldCompact = true
 		decision.Reason = "input_threshold"
 	}
+	return skipLowGainCompaction(st, decision, trigger)
+}
+
+// skipLowGainCompaction turns down a compaction at the trigger that would fold too little.
+// When what cannot be compacted (tools, system prompt, the checkpoint, the current message) is
+// itself near or over the trigger, the input stays over it after a compaction, and without this
+// every request would start with another one: a model call that folds the last turn into the
+// checkpoint and gives the provider a new prefix to cache. A run with a checkpoint compacts
+// again once enough has been added since it. A compaction for any other reason (input over the
+// limit, a context length error, the user's own) is not turned down, and since the decision
+// itself says no, a context length error after it still gets its compaction.
+func skipLowGainCompaction(st *engineLoopState, decision contextCompactionDecision, trigger int) contextCompactionDecision {
+	if !decision.ShouldCompact || decision.Reason != "input_threshold" {
+		return decision
+	}
+	gain := compactableTokensSinceCheckpoint(st)
+	minGain := minPreventiveCompactionGain(trigger)
+	// Only a run that already has a checkpoint can compact over and over: its first compaction
+	// goes ahead with whatever there is to fold. With nothing to fold (a first turn whose
+	// fixed part is over the trigger) there is no compaction to try at all.
+	if gain > 0 && (!st.hasCheckpoint || gain >= minGain) {
+		return decision
+	}
+	if st.log != nil {
+		st.log.Debug("context_compaction_skipped_low_gain",
+			"new_compactable_tokens", gain,
+			"min_gain_tokens", minGain,
+			"trigger_tokens", trigger,
+			"estimated_input_tokens", decision.EstimatedInput,
+			"has_measured_input", st.hasLastMainInputTokens,
+		)
+	}
+	decision.ShouldCompact = false
+	decision.Reason = ""
 	return decision
+}
+
+// minPreventiveCompactionGain is the least a compaction at the trigger must be able to fold, in
+// estimated tokens: the size a checkpoint is expected to take, and for a small trigger an eighth
+// of it, so a model with a small window still compacts at its trigger, not at its limit.
+func minPreventiveCompactionGain(trigger int) int {
+	return max(1, min(checkpointRetainedTokens, trigger/8))
+}
+
+// compactableTokensSinceCheckpoint estimates what a compaction now could fold that no
+// checkpoint holds yet: the compactable prefix of the transcript, less the checkpoint message
+// (it would only be rewritten) and less the runtime messages a compaction keeps.
+func compactableTokensSinceCheckpoint(st *engineLoopState) int {
+	blocks := buildTranscriptBlocks(st.messages, transcriptBlockOptions{
+		FixedMessageCount:           st.fixedMessageCount,
+		MetaMessageIndex:            st.metaMessageIndex,
+		ContextMessageCount:         st.contextMessageCount,
+		PendingToolCallIDs:          pendingToolCallIDs(st.pendingTool),
+		ProtectedMessageIndexes:     st.protectedMessageIndexes,
+		PreparedImageMessageIndexes: imageMessageIndexes(st.messages),
+	})
+	if len(blocks) < 2 {
+		return 0
+	}
+	total := 0
+	previousEnd := blocks[0].Start
+	// As selectTranscriptPrefix walks them: the last block is never folded.
+	for i := 0; i < len(blocks)-1; i++ {
+		block := blocks[i]
+		if !block.Compactable || block.Start != previousEnd || block.End <= block.Start {
+			break
+		}
+		previousEnd = block.End
+		if block.Meta || (st.hasCheckpoint && block.Start == st.fixedMessageCount) {
+			continue
+		}
+		total += block.EstimatedTokens
+	}
+	return total
 }
 
 func (e *Engine) manualContextCompactionDecision(st *engineLoopState) contextCompactionDecision {

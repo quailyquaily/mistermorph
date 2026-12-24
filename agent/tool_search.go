@@ -454,13 +454,83 @@ func (t *toolSearchTool) Execute(ctx context.Context, params map[string]any) (st
 		}
 		out.Tools = append(out.Tools, toolSearchToolResult{Name: name, Description: shorten(m.tool.Description()), Server: search.serverOf(name), AlreadyVisible: already})
 	}
+	callable := ""
+	if out.Note == "" {
+		callable = t.callableToolNamed(search, query)
+	}
 	search.mu.Unlock()
+	if out.Note == "" {
+		out.Note = toolSearchMissNote(query, callable, matches)
+	}
 
 	data, err := json.Marshal(out)
 	if err != nil {
 		return "", err
 	}
 	return string(data), nil
+}
+
+// callableToolNamed is the name of the tool the run can call now whose name is query, whatever
+// the case: a tool that was never hidden, or one already made visible. The caller holds
+// search.mu.
+func (t *toolSearchTool) callableToolNamed(search *runToolSearch, query string) string {
+	want := normalizedToolName(query)
+	if want == "" {
+		return ""
+	}
+	for _, tool := range t.engine.registry.All() {
+		name := tool.Name()
+		if normalizedToolName(name) != want {
+			continue
+		}
+		if !search.opts.Hidden(tool) || search.visible[name] {
+			return name
+		}
+	}
+	return ""
+}
+
+// toolSearchMissNote says so when a search did not find what it asked for, so the model does
+// not take a list of loosely related tools, or an empty one, as a reason to search again:
+// callable is the run's own tool of the query's name, if it has one, and matches are the
+// results being returned. It does not say a tool is missing while a server that is not
+// connected is among the results.
+func toolSearchMissNote(query string, callable string, matches []toolSearchMatch) string {
+	if len(matches) == 0 {
+		if callable != "" {
+			return fmt.Sprintf("Tool %q is already in your tool list; call it directly.", callable)
+		}
+		return fmt.Sprintf("No tool or server matches %q in this run. Searching for it again will not find it.", query)
+	}
+	if !looksLikeToolName(query) {
+		return ""
+	}
+	unconnected := false
+	for _, m := range matches {
+		// The exact name of a tool or a server, or a name the query starts.
+		if m.class <= 1 {
+			return ""
+		}
+		if !m.isTool && !m.server.Connected {
+			unconnected = true
+		}
+	}
+	if callable != "" {
+		return fmt.Sprintf("Tool %q is already in your tool list; call it directly. The results are other tools that share a word with it.", callable)
+	}
+	if unconnected {
+		// The tools of a server that is not connected are not known here: one of them may
+		// have this name.
+		return fmt.Sprintf("No loaded tool is named %q. A server in the results is not connected yet and may have it: search again with that server's name as \"server\".", query)
+	}
+	return fmt.Sprintf("No tool named %q is available in this run; the results only share a word with it. Searching for it again will not find it.", query)
+}
+
+// looksLikeToolName reports whether query reads as one tool name, such as contacts_send or
+// mcp_github__get_issue, not as words describing a need.
+func looksLikeToolName(query string) bool {
+	query = strings.TrimSpace(query)
+	return query != "" && strings.Contains(query, "_") && !strings.ContainsAny(query, " \t\n")
 }
 
 // matchServers are the catalog's servers that match query.

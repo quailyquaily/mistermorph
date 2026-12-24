@@ -410,3 +410,55 @@ func TestRunFoundToolsReportsWhatTheRunsRequestsCarry(t *testing.T) {
 		}
 	})
 }
+
+// A search that does not find what it asked for says so, so the model does not take loosely
+// related results, or none, as a reason to search again.
+func TestToolSearchSaysWhenTheToolIsNotThere(t *testing.T) {
+	queries := []struct {
+		query    string
+		wantNote string
+	}{
+		// "work" is a word of the "live" server's description: a result, but not the tool.
+		{query: "work_thread", wantNote: `No tool named "work_thread" is available in this run`},
+		{query: "zzz_nothing", wantNote: `No tool or server matches "zzz_nothing" in this run`},
+		// A tool the run already has, asked for in another case.
+		{query: "READ_FILE", wantNote: `Tool "read_file" is already in your tool list`},
+		// The "jira" server is not connected, so its tools are not known: one may have this name.
+		{query: "mcp_jira__search_tickets", wantNote: `not connected yet and may have it`},
+		{query: "search_tickets", wantNote: `not connected yet and may have it`},
+		// Found by its name, or described in words: nothing to add.
+		{query: "mcp_live__get_issue"},
+		{query: "get issue"},
+	}
+	reg, catalog, _ := searchFixture()
+	var responses []llm.Result
+	for i, q := range queries {
+		responses = append(responses, llm.Result{ToolCalls: []llm.ToolCall{
+			{ID: fmt.Sprintf("q%d", i), Name: "tool_search", Arguments: map[string]any{"query": q.query}},
+		}})
+	}
+	responses = append(responses, finalResponse("done"))
+	client := newMockClient(responses...)
+	engine := New(client, reg, Config{MaxSteps: 10}, DefaultPromptSpec(), WithToolSearch(ToolSearchOptions{Catalog: catalog, Hidden: isMCP}))
+	if _, _, err := engine.Run(context.Background(), "find tools", RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for i, q := range queries {
+		observation := lastToolObservation(client.calls[i+1], fmt.Sprintf("q%d", i))
+		var out struct {
+			Note string `json:"note"`
+		}
+		if err := json.Unmarshal([]byte(observation), &out); err != nil {
+			t.Fatalf("query %q: result is not JSON: %q", q.query, observation)
+		}
+		if q.wantNote == "" {
+			if out.Note != "" {
+				t.Fatalf("query %q: note = %q, want none", q.query, out.Note)
+			}
+			continue
+		}
+		if !strings.Contains(out.Note, q.wantNote) {
+			t.Fatalf("query %q: note = %q, want it to contain %q", q.query, out.Note, q.wantNote)
+		}
+	}
+}

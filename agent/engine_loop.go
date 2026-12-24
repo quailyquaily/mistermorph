@@ -67,6 +67,10 @@ type engineLoopState struct {
 	// Run-local tool tracking caches. They are rebuilt from successful historical
 	// steps when a run starts/resumes, and never persisted in resume state.
 	toolRunCounts map[string]int
+	// toolLoop finds a run that keeps making the same tool call (tool_loop_guard.go);
+	// toolLoopStop is the call that ended the run's tool use, as the user is told of it.
+	toolLoop     *toolLoopGuard
+	toolLoopStop string
 
 	metaMessageIndex *int
 	// onPrefix is given the run's cached prefix as its first step's request sends it; see
@@ -186,7 +190,10 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 			return nil, st.agentCtx, fmt.Errorf("context cancelled at step %d: %w", step, err)
 		}
 		if st.pendingTool == nil {
-			e.applyQueuedSteer(ctx, st, step, SteerCheckpointStep, "")
+			if e.applyQueuedSteer(ctx, st, step, SteerCheckpointStep, "") {
+				// The user gave the run something new: a call it repeats now may be what they asked for.
+				st.toolLoop.reset()
+			}
 			e.remindOfInsights(ctx, st, step)
 		}
 
@@ -369,6 +376,7 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 			// The answer waits for the steer replies being written: an input they leave for
 			// this run goes into another step; one they handled in full ends with the answer.
 			if e.applyQueuedSteer(ctx, st, step+1, SteerCheckpointFinal, result.Text) {
+				st.toolLoop.reset()
 				continue
 			}
 			fp := resp.FinalPayload()
@@ -477,7 +485,16 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 				approved bool
 				// inputUpdatedBy lists the plugins whose PreToolUse hooks updated tc.Params, in order.
 				inputUpdatedBy []string
+				// signature identifies the call as the model made it, for the loop guard.
+				signature string
 			}
+
+			if st.toolLoop == nil {
+				st.toolLoop = newToolLoopGuard()
+			}
+			// A signature is counted as skipped once per response, however many copies of the
+			// call the response holds, so the model always gets to read why before the run stops.
+			batchSkipCounted := make(map[string]bool, len(toolCalls))
 
 			items := make([]toolExecItem, len(toolCalls))
 			approvalIndex := -1
@@ -487,12 +504,14 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 			for i := range toolCalls {
 				tc := toolCalls[i]
 				toolNameKey := normalizedToolName(tc.Name)
+				signature := canonicalToolCallSignature(tc.Name, tc.Params)
 				items[i] = toolExecItem{
 					index:       i,
 					tc:          tc,
 					toolNameKey: toolNameKey,
 					terminates:  isBashTerminationCall(tc),
 					stepStart:   time.Now(),
+					signature:   signature,
 				}
 
 				approvalIdentity := ""
@@ -500,8 +519,23 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 					approvalIdentity = st.pendingTool.ApprovalIdentity
 				}
 				wasApproved := approvalIdentity != "" && approvalIdentity == st.approvedActionIdentity
+				if wasApproved {
+					// The user approved this call: it and what follows are theirs to ask for again.
+					st.toolLoop.reset()
+				}
+				// Copies of one call in a single response all run: the counts they are judged by
+				// are those of the steps before, and each copy that needs approval is asked for.
+				loopBlock, loopRuns := st.toolLoop.check(signature, toolNameKey)
 
 				switch {
+				case loopBlock != toolLoopNotBlocked && !wasApproved:
+					blockedRepeats := st.toolLoop.skippedCount(signature)
+					if !batchSkipCounted[signature] {
+						blockedRepeats++
+					}
+					items[i].observation = toolLoopObservation(tc.Name, loopBlock, loopRuns, blockedRepeats)
+					items[i].err = fmt.Errorf("blocked: identical tool call repeated")
+					items[i].skip = true
 				case e.config.ToolRepeatLimit > 0 && toolNameKey != "" && st.toolRunCounts[toolNameKey] >= e.config.ToolRepeatLimit:
 					items[i].observation = toolRepeatLimitObservation(tc.Name, e.config.ToolRepeatLimit)
 					items[i].err = fmt.Errorf("tool repeat limit reached")
@@ -587,6 +621,12 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 						if toolNameKey != "" {
 							st.toolRunCounts[toolNameKey] = st.toolRunCounts[toolNameKey] + 1
 						}
+					}
+				}
+				if items[i].skip && signature != "" && !batchSkipCounted[signature] {
+					batchSkipCounted[signature] = true
+					if st.toolLoop.noteSkipped(signature) >= blockedRepeatsBeforeForceConclusion && st.toolLoopStop == "" {
+						st.toolLoopStop = toolLoopCallSummary(tc.Name, tc.Params, e.logOpts)
 					}
 				}
 				if approvalIndex != -1 {
@@ -1042,6 +1082,12 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 					}
 				}
 
+				// In call order, so the guard's state does not depend on which call of a
+				// concurrent batch returned first.
+				if item.executed {
+					st.toolLoop.noteExecuted(item.signature, item.observation)
+				}
+
 				if strings.TrimSpace(tc.ID) != "" {
 					st.messages = append(st.messages, llm.Message{
 						Role:       "tool",
@@ -1086,6 +1132,11 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 		default:
 			log.Error("unexpected_response_type", "step", step, "type", resp.Type)
 			return nil, st.agentCtx, ErrParseFailure
+		}
+		if st.toolLoopStop != "" {
+			log.Warn("tool_loop_stopped", "step", step, "call", st.toolLoopStop)
+			conclusionReason = forceConclusionToolLoop
+			break
 		}
 	}
 

@@ -52,6 +52,7 @@ const (
 	forceConclusionTokenBudget  forceConclusionReason = "token_budget"
 	forceConclusionParseRetries forceConclusionReason = "parse_retries_exhausted"
 	forceConclusionTaskDeadline forceConclusionReason = "task_deadline_exceeded"
+	forceConclusionToolLoop     forceConclusionReason = "identical_tool_call_loop"
 )
 
 func (e *Engine) forceConclusion(ctx context.Context, st *engineLoopState, reason forceConclusionReason, log *slog.Logger) (*Final, *Context, error) {
@@ -105,6 +106,8 @@ func (e *Engine) forceConclusion(ctx context.Context, st *engineLoopState, reaso
 		prompt = "You have exceeded the token budget."
 	case forceConclusionParseRetries:
 		prompt = "Your responses could not be parsed and the response-format retry limit has been exhausted."
+	case forceConclusionToolLoop:
+		prompt = fmt.Sprintf("You kept making the same tool call (%s) although it was no longer run, so tool use was stopped. Tell the user which call kept returning the same result or which tool or capability was unavailable, mention any background work that is still running, and summarize what has been completed so far.", st.toolLoopStop)
 	case forceConclusionTaskDeadline:
 		prompt = "The parent task deadline has expired. Do not run any more tools. Summarize the available results, explicitly identify unfinished or failed work, and do not claim that all work completed. Provide your partial final output NOW as a JSON final response."
 	}

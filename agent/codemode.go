@@ -180,6 +180,27 @@ type codeModeHost struct {
 	mu       sync.Mutex
 	calls    map[int]*codeModeOp
 	selected map[string]tools.Tool
+	// repeats counts, per signature, the calls and searches this script made with the same
+	// arguments.
+	repeats map[string]int
+}
+
+// repeated counts one more call with signature and reports whether the script has now made
+// it more than allowed times.
+func (h *codeModeHost) repeated(signature string, allowed int) (int, bool) {
+	if signature == "" {
+		return 0, false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.repeats == nil {
+		h.repeats = map[string]int{}
+	}
+	if h.repeats[signature] >= allowed {
+		return h.repeats[signature], true
+	}
+	h.repeats[signature]++
+	return h.repeats[signature], false
 }
 
 type codeModeOp struct {
@@ -237,6 +258,10 @@ func (h *codeModeHost) eligible(name string) (tools.Tool, string) {
 func (h *codeModeHost) Check(ctx context.Context, op codemode.Op) codemode.Decision {
 	switch op.Kind {
 	case codemode.OpSearch:
+		signature := canonicalToolCallSignature(toolSearchToolName, map[string]any{"query": op.Query, "server": op.Server, "limit": op.Limit})
+		if runs, over := h.repeated(signature, toolSearchRunsBeforeBlock); over {
+			return codemode.Decision{Kind: codemode.Reject, Message: toolLoopObservation(toolSearchToolName, toolLoopSearchRepeated, runs, 1)}
+		}
 		return codemode.Decision{Kind: codemode.Allow}
 	case codemode.OpDescribe:
 		if _, reason := h.eligible(op.Tool); reason != "" {
@@ -251,6 +276,9 @@ func (h *codeModeHost) Check(ctx context.Context, op codemode.Op) codemode.Decis
 	key := normalizedToolName(op.Tool)
 	if limit := h.e.config.ToolRepeatLimit; limit > 0 && key != "" && h.st.toolRunCounts[key] >= limit {
 		return codemode.Decision{Kind: codemode.Reject, Message: toolRepeatLimitObservation(op.Tool, limit)}
+	}
+	if runs, over := h.repeated(canonicalToolCallSignature(op.Tool, op.Args), sameSignatureRunsBeforeBlock); over {
+		return codemode.Decision{Kind: codemode.Reject, Message: toolLoopObservation(op.Tool, toolLoopSameArguments, runs, 1)}
 	}
 	call := ToolCall{
 		ID:       fmt.Sprintf("%s.%d", h.parentID, op.Index),

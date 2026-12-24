@@ -339,3 +339,40 @@ func TestCodeModeMemoryLimit(t *testing.T) {
 		t.Fatalf("next observation = %+v", next)
 	}
 }
+
+// A script's own loop is bounded the same way: one search per set of arguments, and a call
+// with the same arguments only so many times.
+func TestCodeModeRefusesRepeatedIdenticalCalls(t *testing.T) {
+	f := newCodeTestFixture()
+	client := newMockClient(
+		codeCall(`const out = []; await searchTools("read"); try { await searchTools("read") } catch (e) { out.push(e.message) } let ran = 0; for (let i = 0; i < 25; i++) { try { await tools.read_file({path: "a.txt"}); ran++ } catch (e) { out.push(e.message); break } } out.push(ran); out.push(await tools.read_file({path: "b.txt"})); return out`),
+		finalResponse("done"),
+	)
+	engine := New(client, f.reg, Config{MaxSteps: 4}, DefaultPromptSpec(), WithCodeMode(CodeModeOptions{MaxToolCalls: 100}))
+	if _, _, err := engine.Run(context.Background(), "x", RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	out := codeObservation(t, client.calls[1])
+	if out.Status != "completed" || len(out.Output) != 1 {
+		t.Fatalf("observation = %+v", out)
+	}
+	var got []any
+	if err := json.Unmarshal([]byte(out.Output[0]), &got); err != nil {
+		t.Fatalf("output %q: %v", out.Output[0], err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("output = %v, want the search refusal, the call refusal, the run count and the last result", got)
+	}
+	if s, _ := got[0].(string); !strings.Contains(s, "ERR_IDENTICAL_TOOL_CALL_LOOP") || !strings.Contains(s, "tool_search") {
+		t.Fatalf("second identical search = %q, want it refused", s)
+	}
+	if s, _ := got[1].(string); !strings.Contains(s, "ERR_IDENTICAL_TOOL_CALL_LOOP") {
+		t.Fatalf("repeated call = %q, want it refused", s)
+	}
+	if n, _ := got[2].(float64); int(n) != sameSignatureRunsBeforeBlock {
+		t.Fatalf("identical calls that ran = %v, want %d", got[2], sameSignatureRunsBeforeBlock)
+	}
+	if s, _ := got[3].(string); s != "content of b.txt" {
+		t.Fatalf("a call with other arguments = %q, want it to run", s)
+	}
+}
