@@ -100,4 +100,4 @@ memories:
   enabled: false
 ```
 
-Disabling memories removes memory tools, `[[ Saved Memories ]]` prompt injection, and journal search from runs while leaving existing data in `memory.db` untouched.
+Disabling memories removes the memory tools (`memory_save`, `memory_search`, `memory_forget`) and the `[[ Saved Memories ]]` prompt injection from runs while leaving existing data in `memory.db` untouched. `journal_search` and `journal_read` stay: the journal is the record of what was said, not a memory, so a setup that keeps its memories elsewhere (for example in a [plugin's MCP server](./plugins.md#mcp-servers)) can still look history up.

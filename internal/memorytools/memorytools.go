@@ -51,10 +51,16 @@ func New(deps Deps) []tools.Tool {
 	if !deps.ReadOnly {
 		out = append(out, &forgetTool{deps: deps})
 	}
-	if strings.TrimSpace(deps.JournalDir) != "" {
-		out = append(out, &journalSearchTool{deps: deps}, &journalReadTool{deps: deps})
+	return append(out, Journal(deps)...)
+}
+
+// Journal returns the journal tools alone, for a run whose memories are off: the journal is the
+// record of what was said, which the run may still look up. They use no memory store.
+func Journal(deps Deps) []tools.Tool {
+	if strings.TrimSpace(deps.JournalDir) == "" {
+		return nil
 	}
-	return out
+	return []tools.Tool{&journalSearchTool{deps: deps}, &journalReadTool{deps: deps}}
 }
 
 // Catalog is every memory tool, built without dependencies, for listing their schemas.

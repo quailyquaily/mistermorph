@@ -51,7 +51,10 @@ func TestPrepareRunRegistersMemoryToolsForAnAudience(t *testing.T) {
 		{"read-only", WithMemoriesReadOnly(audience.NewContext(context.Background(), audience.Owner())), enabled, false,
 			[]string{memorytools.SearchName, memorytools.JournalSearchName}, []string{memorytools.SaveName, memorytools.ForgetName}},
 		{"no audience", context.Background(), enabled, false, nil, []string{memorytools.SaveName, memorytools.SearchName}},
-		{"disabled", audience.NewContext(context.Background(), audience.Owner()), disabled, false, nil, []string{memorytools.SaveName}},
+		// With memories off the journal stays searchable: it is the record, not a memory.
+		{"disabled", audience.NewContext(context.Background(), audience.Owner()), disabled, false,
+			[]string{memorytools.JournalSearchName, memorytools.JournalReadName}, []string{memorytools.SaveName, memorytools.SearchName, memorytools.ForgetName}},
+		{"disabled, no audience", context.Background(), disabled, false, nil, []string{memorytools.JournalSearchName}},
 		{"subtask", audience.NewContext(context.Background(), audience.Owner()), enabled, true, nil, []string{memorytools.SaveName}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
