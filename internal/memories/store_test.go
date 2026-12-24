@@ -356,3 +356,59 @@ func TestReminderCount(t *testing.T) {
 		t.Fatalf("CountTurn() after a save = %d, want 1: a save resets the count", n)
 	}
 }
+
+func TestStoreHandlesShareOnePool(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "memory.db")
+	first, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	// The same file, spelled another way.
+	second, err := Open(ctx, filepath.Join(filepath.Dir(path), ".", "memory.db"))
+	if err != nil {
+		t.Fatalf("second Open() error = %v", err)
+	}
+	if first.db != second.db {
+		t.Fatal("two handles on one memory.db hold different pools")
+	}
+	mustSave(t, first, aliceDM, draft("contact:tg:@alice", "timezone", TypePerson, ""))
+
+	// Closing one handle, twice, leaves the other working: the second Close must not give back a
+	// reference the handle no longer holds.
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("second Close() error = %v", err)
+	}
+	if err := second.db.Ping(); err != nil {
+		t.Fatalf("the pool closed under an open handle: %v", err)
+	}
+	mustSave(t, second, aliceDM, draft("contact:tg:@alice", "city", TypePerson, ""))
+	if found, _, err := second.Search(ctx, aliceDM, SearchOptions{}); err != nil || len(found) != 2 {
+		t.Fatalf("Search() on the other handle after Close = %d memories, %v; want 2", len(found), err)
+	}
+
+	// The last release closes the pool.
+	pool := second.db
+	if err := second.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if err := pool.Ping(); err == nil {
+		t.Fatal("the pool is still open after its last handle closed")
+	}
+
+	third, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open() after the pool closed: %v", err)
+	}
+	defer func() { _ = third.Close() }()
+	if third.db == pool {
+		t.Fatal("Open() returned the closed pool")
+	}
+	mustSave(t, third, aliceDM, draft("contact:tg:@alice", "language", TypePerson, ""))
+	if found, _, err := third.Search(ctx, aliceDM, SearchOptions{}); err != nil || len(found) != 3 {
+		t.Fatalf("Search() after reopening = %d memories, %v; want 3", len(found), err)
+	}
+}

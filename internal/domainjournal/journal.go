@@ -55,15 +55,45 @@ type Event struct {
 
 type JournalOptions struct {
 	Dir string
-	// SyncEachWrite makes every append reach the disk before Append returns.
+	// SyncEachWrite makes every append reach the disk before Append returns. Every journal is
+	// opened that way now, since all handles on a directory share one pool (see sharedJournals);
+	// the field is kept so callers say what they depend on.
 	SyncEachWrite bool
 }
 
+// Journal is one holder's handle on the journal in a directory. Every handle on the same
+// directory in this process shares one connection pool (see sharedJournals); Close releases this
+// handle only.
 type Journal struct {
-	dir    string
-	db     *sql.DB
-	mu     sync.Mutex
-	closed bool
+	dir string
+	db  *sql.DB
+	// release gives this handle's reference on the shared pool back. It runs once.
+	release func()
+	mu      sync.Mutex
+	closed  bool
+}
+
+// sharedJournals keeps one connection pool per journal.db in the process. Tasks, topics, channel
+// runtimes, memory tools and HTTP routes each open the journal of the same state directory; with a
+// pool each, a long-running process held many pools on one file, and holders that never closed
+// theirs leaked one per restart of a runtime. A pool closes when its last handle is released.
+//
+// Invariant: the shared pool is always opened Durable (synchronous=FULL), whatever the first
+// opener asked for. A pool has one set of pragmas, and handles that asked for SyncEachWrite share
+// it with handles that did not: opening it NORMAL for the first caller would silently take
+// durability away from every later one.
+var sharedJournals = sqlitedb.NewShared()
+
+// acquire returns the shared pool of the journal in dir and the function that releases it.
+func acquire(dir string) (*sql.DB, func(), error) {
+	path := filepath.Join(dir, DBFilename)
+	db, release, err := sharedJournals.Acquire(path, func() (*sql.DB, error) {
+		return sqlitedb.OpenWithOptions(context.Background(), path, migrations(dir), sqlitedb.Options{Durable: true})
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("open journal: %w", err)
+	}
+	return db, release, nil
 }
 
 // Cursor is a position in the journal: replay from it starts after the event it names. Seq is the
@@ -93,19 +123,19 @@ type IndexRecord struct {
 	Ref RecordRef `json:"ref"`
 }
 
+// New returns a handle on the journal in opts.Dir, creating the database when missing. Handles on
+// the same directory share one connection pool; Close each handle once done with it.
 func New(opts JournalOptions) (*Journal, error) {
 	dir := strings.TrimSpace(opts.Dir)
 	if dir == "" {
 		return nil, fmt.Errorf("journal dir is required")
 	}
 	cleanDir := filepath.Clean(dir)
-	db, err := sqlitedb.OpenWithOptions(context.Background(), filepath.Join(cleanDir, DBFilename), migrations(cleanDir), sqlitedb.Options{
-		Durable: opts.SyncEachWrite,
-	})
+	db, release, err := acquire(cleanDir)
 	if err != nil {
-		return nil, fmt.Errorf("open journal: %w", err)
+		return nil, err
 	}
-	return &Journal{dir: cleanDir, db: db}, nil
+	return &Journal{dir: cleanDir, db: db, release: release}, nil
 }
 
 // openDir opens the journal in dir for a one-off read. A directory that does not exist holds no
@@ -143,7 +173,7 @@ func (j *Journal) handle() (*sql.DB, error) {
 
 // readHandle is the database for a read, and the function that releases it. A closed journal can
 // still be read, as the JSONL journal could: callers close their writer and keep their projection
-// readable. The read then opens the database for itself.
+// readable. The read then takes its own reference on the shared pool, for as long as it runs.
 func (j *Journal) readHandle() (*sql.DB, func(), error) {
 	if j == nil {
 		return nil, nil, fmt.Errorf("journal is nil")
@@ -155,11 +185,7 @@ func (j *Journal) readHandle() (*sql.DB, func(), error) {
 	if !closed {
 		return db, func() {}, nil
 	}
-	reopened, err := sqlitedb.Open(context.Background(), filepath.Join(j.dir, DBFilename), migrations(j.dir))
-	if err != nil {
-		return nil, nil, fmt.Errorf("open journal: %w", err)
-	}
-	return reopened, func() { _ = reopened.Close() }, nil
+	return acquire(j.dir)
 }
 
 func (j *Journal) Append(event Event) (Cursor, error) {
@@ -341,6 +367,8 @@ func ReadIndexDir(dir string, kind string, key string, limit int) ([]IndexRecord
 	return j.ReadIndex(kind, key, limit)
 }
 
+// Close releases this handle: it refuses appends from now on, and the shared pool closes when no
+// other handle on the directory is left. Closing twice is harmless.
 func (j *Journal) Close() error {
 	if j == nil {
 		return nil
@@ -351,7 +379,10 @@ func (j *Journal) Close() error {
 		return nil
 	}
 	j.closed = true
-	return j.db.Close()
+	if j.release != nil {
+		j.release()
+	}
+	return nil
 }
 
 func ValidateEvent(event Event) error {

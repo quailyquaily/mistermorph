@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -79,25 +80,45 @@ func migrations() []sqlitedb.Migration {
 	}
 }
 
-// Store is the memories in memory.db.
+// Store is one holder's handle on the memories in memory.db. Every handle on the same file in this
+// process shares one connection pool (see sharedStores); Close releases this handle only.
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
+	// release gives this handle's reference on the shared pool back.
+	release   func()
+	closeOnce sync.Once
 }
 
+// sharedStores keeps one connection pool per memory.db in the process. Runs and HTTP requests each
+// open the store of the same state directory and close it when done; with a pool each, a busy
+// process held many pools on one file. A pool closes when its last handle is released.
+var sharedStores = sqlitedb.NewShared()
+
+// Open returns a handle on the memories at path, creating the database when missing. Handles on
+// the same file share one connection pool; Close each handle once done with it.
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sqlitedb.Open(ctx, path, migrations())
+	db, release, err := sharedStores.Acquire(path, func() (*sql.DB, error) {
+		return sqlitedb.Open(ctx, path, migrations())
+	})
 	if err != nil {
 		return nil, fmt.Errorf("open memories: %w", err)
 	}
-	return &Store{db: db, now: time.Now}, nil
+	return &Store{db: db, now: time.Now, release: release}, nil
 }
 
+// Close releases this handle; the shared pool closes when no other handle on the file is left.
+// Closing twice is harmless. A closed handle must not be used: its pool may be gone.
 func (s *Store) Close() error {
-	if s == nil || s.db == nil {
+	if s == nil {
 		return nil
 	}
-	return s.db.Close()
+	s.closeOnce.Do(func() {
+		if s.release != nil {
+			s.release()
+		}
+	})
+	return nil
 }
 
 // SaveResult is what a save did.

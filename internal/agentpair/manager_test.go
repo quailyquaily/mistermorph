@@ -2,6 +2,7 @@ package agentpair
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -390,4 +391,26 @@ func journalEventTypes(t *testing.T, dir string) []string {
 		t.Fatalf("ReplayDir() error = %v", err)
 	}
 	return out
+}
+
+func TestManagerCloseReleasesItsJournal(t *testing.T) {
+	manager, _, journalDir := newTestManager(t, telegramPeer(1001, "agent_a", "Agent A"), []string{"tg:11"}, time.Now, func(context.Context, Peer, string) error { return nil })
+	other, err := domainjournal.New(domainjournal.JournalOptions{Dir: journalDir})
+	if err != nil {
+		t.Fatalf("domainjournal.New() error = %v", err)
+	}
+	defer func() { _ = other.Close() }()
+	event := domainjournal.Event{ID: "evt_probe", Time: "2026-12-24T01:02:03Z", Domain: "probe", Type: "probe", SchemaVersion: 1, Payload: json.RawMessage(`{}`)}
+	for i := 0; i < 2; i++ {
+		if err := manager.Close(); err != nil {
+			t.Fatalf("Close() #%d error = %v", i+1, err)
+		}
+	}
+	if _, err := manager.journal.Append(event); err == nil {
+		t.Fatal("the manager's journal handle still appends after Close")
+	}
+	// Another holder of the same journal directory is not disturbed.
+	if _, err := other.Append(event); err != nil {
+		t.Fatalf("Append() on another holder after the manager closed: %v", err)
+	}
 }

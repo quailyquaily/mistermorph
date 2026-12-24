@@ -413,6 +413,17 @@ func (m *Manager) runExpiry(ctx context.Context) {
 	}
 }
 
+// Close releases the contacts journal handle the manager opened in New. The manager always opens
+// its own handle, so it always owns it; the journal's connection pool is shared per directory (see
+// domainjournal) and closes only when no other holder is left. Pairing events are no longer
+// recorded after Close, so stop the manager's context first. Closing twice is harmless.
+func (m *Manager) Close() error {
+	if m == nil || m.journal == nil {
+		return nil
+	}
+	return m.journal.Close()
+}
+
 func (m *Manager) appendJournal(eventType string, intent localIntent, peerID, reason string, now time.Time) error {
 	fields := map[string]any{
 		"pair_id":        intent.PairID,
