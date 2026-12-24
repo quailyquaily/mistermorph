@@ -40,3 +40,6 @@ head: 1c4d8f3ba340013015649e1c6ade90c40b342360
 verdict: pass
 notes:
 - Docker images not built in review; golang:1.26.10-alpine tag verified active on Docker Hub. Nested demo modules not separately tested (root test command only, per factory.toml).
+
+## factory · 2026-12-24 10:03
+Shipped in the scheduled ship run: merged into `master` at `8ff6d912` (merge commit "Merge FT341: Bump Go toolchain to 1.26.10 (fix eMudhra intermediate CA trust store)"), released as `v0.3.213` together with FT340. Tests on merged base: factory test command pass under Go 1.26.10 (gofmt clean, vet clean, `go test ./...` green). No linked issue or PR to close. Branch deletion is not enabled in `ship` actions, so `factory/FT341-bump-go-to-1.26.10` was not deleted. Moved to `done/`.
