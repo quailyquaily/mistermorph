@@ -298,7 +298,7 @@ When `memories.enabled` is `true`, runs with an audience (the owner, a direct-me
 ### Logging, Limits, Paths, and Skills
 
 - **Logging:** `logging.level`, `logging.format`, `logging.include_thoughts`, `logging.include_tool_params`.
-- **Execution limits:** `max_steps` (default `1024`), `parse_retries` (default `16`), `max_token_budget` (default `0`, unlimited), `tool_repeat_limit` (default `256`), `timeout` (default `60m`).
+- **Execution limits:** `max_steps` (default `1024`), `parse_retries` (default `16`), `max_token_budget` (default `0`, unlimited), `tool_repeat_limit` (default `256`), `timeout` (default `60m`). Apart from these, a run that keeps making one tool call with the same arguments is stopped early: after `4` runs in a row with the same result (`19` runs whatever the result; `tool_search` after `1`) the call is no longer run and the model is told why (`ERR_IDENTICAL_TOOL_CALL_LOOP`), and after `3` such refused repeats in a row (also of a call to an unknown tool, or one a hook or Guard refuses) tool use ends and the model gives its answer, naming the call. Making a different call in between resets the count, so editing and rerunning a test is not affected; cycles of up to three distinct calls are counted, longer ones are not.
 - **Local paths:**
   - `workspace_dir` — default project directory when a Console topic or channel conversation has no attached workspace (empty = no global default; removing a topic attachment restores `workspace_dir`).
   - `file_state_dir` — durable MisterMorph state directory.
