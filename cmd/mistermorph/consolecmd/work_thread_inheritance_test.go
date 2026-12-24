@@ -996,3 +996,71 @@ func TestWorkThreadInheritanceWeightedMainLoopCandidates(t *testing.T) {
 		})
 	}
 }
+
+// A run submitted on a profile other than the default (the composer's choice for that turn) hands
+// it to the thread it starts without a model_profile: the thread is on the run's route, so it
+// inherits the run's context, and keeps the profile for its later tasks.
+func TestWorkThreadInheritsCallingRunProfileAndPrefix(t *testing.T) {
+	for _, origin := range []string{"Solo", "ordinary topic"} {
+		t.Run(origin, func(t *testing.T) {
+			h := newSoloHarnessWith(t, configureThreadProfiles)
+			project := t.TempDir()
+			h.provider.setThreadTask("thread-work audit logs")
+			originTopicID := daemonruntime.ConsoleSoloTopicID
+			if origin != "Solo" {
+				originTopicID = h.ownerTopic(t, project)
+			}
+
+			prior := h.chatWithProfile(originTopicID, "alt-origin-marker-345", "cheap")
+			h.client.wait(prior.ID, daemonruntime.TaskDone)
+
+			dispatchID, card := h.dispatchOn(t, originTopicID, project, "cheap")
+			h.client.wait(card.TaskID, daemonruntime.TaskDone)
+			h.rt.soloSyncs.Wait()
+
+			if card.ModelProfile != "cheap" {
+				t.Fatalf("card.ModelProfile = %q, want cheap", card.ModelProfile)
+			}
+			topic, ok := h.rt.store.GetTopic(card.TopicID)
+			if !ok || topic.ModelProfile != "cheap" {
+				t.Fatalf("thread topic = %+v, want ModelProfile=cheap", topic)
+			}
+			_, originModels := h.provider.requestsFor(dispatchID)
+			if len(originModels) == 0 || originModels[0] != "cheap-model" {
+				t.Fatalf("calling run models = %v, want cheap-model", originModels)
+			}
+			originReqs, _ := h.provider.requestsFor(dispatchID)
+			if !strings.Contains(originReqs[len(originReqs)-1], `\"model_profile\":\"cheap\"`) {
+				t.Fatalf("work_thread result did not report model_profile: %s", originReqs[len(originReqs)-1])
+			}
+
+			// Turn 1: on the run's profile, with the run's context and no origin note.
+			reqs, models := h.provider.requestsFor(card.TaskID)
+			if len(reqs) == 0 || models[0] != "cheap-model" {
+				t.Fatalf("thread requests=%d models=%v, want cheap-model", len(reqs), models)
+			}
+			var first daemonruntime.TaskInfo
+			h.client.ok("GET", "/tasks/"+card.TaskID, nil, &first)
+			if first.LLMProfile != "cheap" || first.Model != "cheap-model" {
+				t.Fatalf("first task = profile %q model %q, want cheap/cheap-model", first.LLMProfile, first.Model)
+			}
+			if first.Task != "thread-work audit logs" {
+				t.Fatalf("first task text = %q, want the task without an origin note", first.Task)
+			}
+			if !strings.Contains(reqs[0], "alt-origin-marker-345") {
+				t.Fatalf("thread did not inherit the origin's history:\n%s", reqs[0])
+			}
+			if _, found, err := contextcheckpoint.LoadWorkThreadPrefix(h.rt.currentGeneration().paths.CheckpointRoot, buildConsoleConversationKey(card.TopicID)); err != nil || !found {
+				t.Fatalf("work thread prefix: found=%v err=%v, want it stored", found, err)
+			}
+
+			// Turn 2, submitted without a profile, stays on the thread's.
+			followUp := h.chat(card.TopicID, "follow up without profile")
+			h.client.wait(followUp.ID, daemonruntime.TaskDone)
+			_, models = h.provider.requestsFor(followUp.ID)
+			if len(models) != 1 || models[0] != "cheap-model" {
+				t.Fatalf("follow-up models = %v, want [cheap-model]", models)
+			}
+		})
+	}
+}

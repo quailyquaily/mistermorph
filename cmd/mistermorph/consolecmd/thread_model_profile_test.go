@@ -469,3 +469,202 @@ func TestStartSoloThreadRefusesUnusableModelProfile(t *testing.T) {
 		})
 	}
 }
+
+// dispatchOn sends topicID (Solo or an ordinary topic of the owner's) a message, submitted with
+// profile, that starts a thread in dir, and returns the message's task ID and the thread's card.
+func (h soloHarness) dispatchOn(t *testing.T, topicID, dir, profile string) (string, daemonruntime.SoloThread) {
+	t.Helper()
+	keyword := "ordinary-dispatch"
+	if daemonruntime.IsSoloTopicID(topicID) {
+		keyword = "solo-dispatch"
+	}
+	sent := h.chatWithProfile(topicID, keyword+" "+dir+" please do the work", profile)
+	h.client.wait(sent.ID, daemonruntime.TaskDone)
+	for _, task := range h.topicTasks(topicID) {
+		if rec, ok := solo.ThreadOf(task); ok && rec.Kind == daemonruntime.SoloRecordCard && rec.OriginTaskID == sent.ID {
+			return sent.ID, rec
+		}
+	}
+	t.Fatalf("no thread card for the dispatch %s", sent.ID)
+	return "", daemonruntime.SoloThread{}
+}
+
+// A new thread's profile, in order: the call's model_profile, its role's, the calling run's, the
+// default route. Only the call's and the calling run's are stored with the thread's topic.
+func TestWorkThreadModelProfilePrecedenceOverCallingRunProfile(t *testing.T) {
+	cases := []struct {
+		name         string
+		role         string
+		modelProfile string
+		runProfile   string
+		wantModel    string
+		wantStored   string
+		wantCard     string
+	}{
+		{name: "explicit model_profile wins over the run's", role: "lead", modelProfile: "deep", runProfile: "cheap", wantModel: "deep-model", wantStored: "deep", wantCard: "deep"},
+		{name: "role's profile wins over the run's and is not stored", role: "builder", runProfile: "cheap", wantModel: "fast-model", wantStored: "", wantCard: "fast"},
+		{name: "role without a profile takes the run's", role: "lead", runProfile: "cheap", wantModel: "cheap-model", wantStored: "cheap", wantCard: "cheap"},
+		{name: "no profile anywhere runs on the default route", role: "lead", wantModel: "test-model", wantStored: "", wantCard: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := roleHarness(t, configureThreadProfiles)
+			h.provider.setThreadTask("thread-work build it")
+			h.provider.mu.Lock()
+			h.provider.threadRole = tc.role
+			h.provider.threadModelProfile = tc.modelProfile
+			h.provider.mu.Unlock()
+
+			dispatchID, card := h.dispatchOn(t, daemonruntime.ConsoleSoloTopicID, t.TempDir(), tc.runProfile)
+			if card.ModelProfile != tc.wantCard {
+				t.Fatalf("card.ModelProfile = %q, want %q", card.ModelProfile, tc.wantCard)
+			}
+			topic, ok := h.rt.store.GetTopic(card.TopicID)
+			if !ok || topic.ModelProfile != tc.wantStored {
+				t.Fatalf("topic.ModelProfile = %q, want %q", topic.ModelProfile, tc.wantStored)
+			}
+			h.client.wait(card.TaskID, daemonruntime.TaskDone)
+			_, models := h.provider.requestsFor(card.TaskID)
+			if len(models) == 0 || models[0] != tc.wantModel {
+				t.Fatalf("thread models = %v, want %s first", models, tc.wantModel)
+			}
+			if tc.runProfile != "" {
+				_, originModels := h.provider.requestsFor(dispatchID)
+				if len(originModels) == 0 || originModels[0] != tc.runProfile+"-model" {
+					t.Fatalf("calling run models = %v, want %s-model", originModels, tc.runProfile)
+				}
+			}
+			// A later message in the thread that names no profile stays on the thread's.
+			followUp := h.chat(card.TopicID, "follow up without profile")
+			h.client.wait(followUp.ID, daemonruntime.TaskDone)
+			_, models = h.provider.requestsFor(followUp.ID)
+			if len(models) != 1 || models[0] != tc.wantModel {
+				t.Fatalf("follow-up models = %v, want [%s]", models, tc.wantModel)
+			}
+			h.rt.soloSyncs.Wait()
+		})
+	}
+}
+
+// A role whose profile the config no longer has does not hold the thread: it takes the calling
+// run's profile, and the role's is reported.
+func TestWorkThreadUnavailableRoleProfileFallsToCallingRunProfile(t *testing.T) {
+	h := roleHarness(t, func(reader *viper.Viper) {
+		endpoint := reader.GetString("llm.endpoint")
+		apiKey := reader.GetString("llm.api_key")
+		// The role "builder" names "fast", which this config leaves out.
+		reader.Set("llm.profiles", map[string]any{
+			"cheap": map[string]any{"model": "cheap-model", "endpoint": endpoint, "api_key": apiKey},
+		})
+	})
+	warns := &captureWarnHandler{}
+	h.rt.currentGeneration().logger = slog.New(warns)
+	h.provider.setThreadTask("thread-work build it")
+	h.provider.mu.Lock()
+	h.provider.threadRole = "builder"
+	h.provider.mu.Unlock()
+
+	_, card := h.dispatchOn(t, daemonruntime.ConsoleSoloTopicID, t.TempDir(), "cheap")
+	topic, ok := h.rt.store.GetTopic(card.TopicID)
+	if !ok || topic.ModelProfile != "cheap" || card.ModelProfile != "cheap" {
+		t.Fatalf("topic.ModelProfile = %q card.ModelProfile = %q, want cheap", topic.ModelProfile, card.ModelProfile)
+	}
+	h.client.wait(card.TaskID, daemonruntime.TaskDone)
+	_, models := h.provider.requestsFor(card.TaskID)
+	if len(models) == 0 || models[0] != "cheap-model" {
+		t.Fatalf("thread models = %v, want cheap-model first", models)
+	}
+	if !warns.has("console_thread_role_model_profile_unavailable") {
+		t.Fatal("missing warning console_thread_role_model_profile_unavailable")
+	}
+	h.rt.soloSyncs.Wait()
+}
+
+// A calling run's profile that cannot run a text agent is not inherited: the thread starts on the
+// default route, with a warning, and work_thread does not fail.
+func TestStartSoloThreadSkipsUnusableInheritedProfile(t *testing.T) {
+	h := newSoloHarnessWith(t, configureThreadProfiles)
+	warns := &captureWarnHandler{}
+	h.rt.currentGeneration().logger = slog.New(warns)
+	for _, profile := range []string{"painter", "gone"} {
+		started, err := h.rt.startSoloThreadWithOrigin(context.Background(), ownertools.ThreadRequest{
+			Title:        "Report " + profile,
+			Task:         "thread-work write the report",
+			WorkspaceDir: t.TempDir(),
+		}, &workThreadOriginSnapshot{TopicID: daemonruntime.ConsoleSoloTopicID, LLMProfile: profile})
+		if err != nil {
+			t.Fatalf("start with unusable inherited profile %q: %v", profile, err)
+		}
+		if started.ModelProfile != "" {
+			t.Fatalf("started.ModelProfile = %q, want empty", started.ModelProfile)
+		}
+		topic, ok := h.rt.store.GetTopic(started.TopicID)
+		if !ok || topic.ModelProfile != "" {
+			t.Fatalf("topic.ModelProfile = %q, want empty", topic.ModelProfile)
+		}
+		h.client.wait(started.TaskID, daemonruntime.TaskDone)
+		_, models := h.provider.requestsFor(started.TaskID)
+		if len(models) == 0 || models[0] != "test-model" {
+			t.Fatalf("thread models = %v, want test-model first", models)
+		}
+	}
+	if !warns.has("console_thread_inherited_model_profile_unavailable") {
+		t.Fatal("missing warning console_thread_inherited_model_profile_unavailable")
+	}
+	h.rt.soloSyncs.Wait()
+}
+
+// A thread started with POST /tasks (started_from) on a profile keeps it for its later tasks.
+func TestBusStartedThreadKeepsSubmittedProfile(t *testing.T) {
+	h := newSoloHarnessWith(t, configureThreadProfiles)
+	origin, err := h.rt.store.CreateNamedTopic("Design")
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := func(profile string) daemonruntime.SubmitTaskResponse {
+		var created daemonruntime.SubmitTaskResponse
+		h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+			Task:        "hello from bus thread",
+			StartedFrom: origin.ID,
+			LLMProfile:  profile,
+			Trigger:     &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+		}, &created)
+		h.client.wait(created.ID, daemonruntime.TaskDone)
+		return created
+	}
+
+	created := submit("cheap")
+	topic, ok := h.rt.store.GetTopic(created.TopicID)
+	if !ok || topic.StartedFrom != origin.ID || topic.ModelProfile != "cheap" {
+		t.Fatalf("thread topic = %+v, want StartedFrom=%s ModelProfile=cheap", topic, origin.ID)
+	}
+	card, ok := h.rt.store.Get(daemonruntime.SoloThreadCardID(created.ID))
+	if !ok {
+		t.Fatal("missing thread card")
+	}
+	if rec, ok := solo.ThreadOf(*card); !ok || rec.ModelProfile != "cheap" {
+		t.Fatalf("card = %+v, want ModelProfile=cheap", rec)
+	}
+	_, models := h.provider.requestsFor(created.ID)
+	if len(models) == 0 || models[0] != "cheap-model" {
+		t.Fatalf("first task models = %v, want cheap-model", models)
+	}
+	followUp := h.chat(created.TopicID, "follow up without profile")
+	h.client.wait(followUp.ID, daemonruntime.TaskDone)
+	_, models = h.provider.requestsFor(followUp.ID)
+	if len(models) != 1 || models[0] != "cheap-model" {
+		t.Fatalf("follow-up models = %v, want [cheap-model]", models)
+	}
+
+	// Submitted without a profile, the thread has none and runs on the default route.
+	plain := submit("")
+	topic, ok = h.rt.store.GetTopic(plain.TopicID)
+	if !ok || topic.ModelProfile != "" {
+		t.Fatalf("plain thread topic.ModelProfile = %q, want empty", topic.ModelProfile)
+	}
+	_, models = h.provider.requestsFor(plain.ID)
+	if len(models) == 0 || models[0] != "test-model" {
+		t.Fatalf("plain first task models = %v, want test-model", models)
+	}
+	h.rt.soloSyncs.Wait()
+}

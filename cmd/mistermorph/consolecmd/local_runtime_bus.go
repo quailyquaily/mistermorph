@@ -173,6 +173,13 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 		model = directCoderBackend
 		llmProfile = ""
 	} else {
+		// A new work thread submitted without a profile takes its origin topic's, when that
+		// topic has one the config can still run.
+		if topicID == "" && strings.TrimSpace(llmProfile) == "" {
+			if origin := strings.TrimSpace(opts.startedFrom); origin != "" {
+				llmProfile = r.inheritedThreadModelProfile(generation, origin, "")
+			}
+		}
 		admittedRoute, resolvedModel, resolvedProfile, err := r.resolveTaskAdmissionRoute(generation, task, model, llmProfile, topicID, taskID)
 		if err != nil {
 			return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
@@ -238,7 +245,8 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 			if daemonruntime.IsSoloTopicID(startedFrom) {
 				r.ensureSoloTopic()
 			}
-			created, err := r.store.CreateThreadTopicWithRole(topicTitle, startedFrom, "")
+			// The profile the thread starts on is stored with it, so its later tasks keep it.
+			created, err := r.store.CreateThreadTopicWithModelProfile(topicTitle, startedFrom, "", llmProfile)
 			if err != nil {
 				return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
 			}

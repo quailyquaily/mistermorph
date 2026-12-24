@@ -168,19 +168,84 @@ func (r *consoleLocalRuntime) threadRoleModelProfile(generation *consoleLocalRun
 	if !ok {
 		return ""
 	}
-	profile := strings.TrimSpace(role.ModelProfile)
-	if profile == "" || generation.commonDeps.ResolveLLMRouteWithProfile == nil {
-		return ""
+	profile, unavailable := usableRoleModelProfile(generation, role)
+	if unavailable != "" {
+		if logger := generation.logger; logger != nil {
+			logger.Warn("console_thread_role_model_profile_unavailable", "topic_id", topicID, "role", role.ID, "model_profile", unavailable)
+		}
+	}
+	return profile
+}
+
+// usableRoleModelProfile is the model profile role runs a work thread on: the one it names, when
+// the config has it and it can do text. unavailable is the profile the role names when the config
+// cannot run it; a role that names none, or names a coding agent, has neither.
+func usableRoleModelProfile(generation *consoleLocalRuntimeGeneration, role rolesets.Role) (profile, unavailable string) {
+	profile = strings.TrimSpace(role.ModelProfile)
+	if profile == "" || generation == nil || generation.commonDeps.ResolveLLMRouteWithProfile == nil {
+		return "", ""
 	}
 	// A role on a coding agent names no model profile (work_thread starts its threads as direct
 	// coder threads): the value is never resolved as one.
 	if _, isCoder := agent.RoleProfileCoder(profile); isCoder {
-		return ""
+		return "", ""
 	}
 	route, err := generation.commonDeps.ResolveLLMRouteWithProfile(llmutil.RoutePurposeMainLoop, profile)
 	if err != nil || !llmutil.HasAbility(route.Values.Abilities, llmutil.AbilityText) {
-		if logger := generation.logger; logger != nil {
-			logger.Warn("console_thread_role_model_profile_unavailable", "topic_id", topicID, "role", role.ID, "model_profile", profile)
+		return "", profile
+	}
+	return profile, ""
+}
+
+// newThreadRoleModelProfile is usableRoleModelProfile for the role a new work thread is asked to
+// take (an ID in the avatars' role set), before the thread's topic exists.
+func newThreadRoleModelProfile(generation *consoleLocalRuntimeGeneration, roleID string) (role rolesets.Role, profile, unavailable string) {
+	roleID = strings.TrimSpace(roleID)
+	if roleID == "" || generation == nil || generation.reader == nil {
+		return rolesets.Role{}, "", ""
+	}
+	set := rolesets.PickFrom(generation.reader, rolesets.AvatarConfigKey).Set()
+	if set == nil {
+		return rolesets.Role{}, "", ""
+	}
+	role, ok := set.Role(roleID)
+	if !ok {
+		return rolesets.Role{}, "", ""
+	}
+	profile, unavailable = usableRoleModelProfile(generation, role)
+	return role, profile, unavailable
+}
+
+// originTopicModelProfile is the model profile stored with a work thread's origin topic, empty
+// when it has none.
+func (r *consoleLocalRuntime) originTopicModelProfile(originTopicID string) string {
+	originTopicID = strings.TrimSpace(originTopicID)
+	if r == nil || r.store == nil || originTopicID == "" {
+		return ""
+	}
+	topic, ok := r.store.GetTopic(originTopicID)
+	if !ok || topic == nil || topic.DeletedAt != nil || topic.Coder != nil {
+		return ""
+	}
+	return strings.TrimSpace(topic.ModelProfile)
+}
+
+// inheritedThreadModelProfile is the model profile a new model-backed work thread takes from where
+// it was started, when neither the call nor the thread's role names a usable one: the profile the
+// calling run was submitted with (runProfile; the composer's choice for that turn), else the one
+// stored with the origin topic. A profile the config can no longer run as a text agent is not
+// inherited: it is logged, and the thread runs on the default route.
+func (r *consoleLocalRuntime) inheritedThreadModelProfile(generation *consoleLocalRuntimeGeneration, originTopicID, runProfile string) string {
+	profile := strings.TrimSpace(runProfile)
+	if profile == "" {
+		profile = r.originTopicModelProfile(originTopicID)
+	}
+	if profile == "" {
+		return ""
+	}
+	if err := validateThreadModelProfile(generation, profile); err != nil {
+		if generation != nil && generation.logger != nil {
+			generation.logger.Warn("console_thread_inherited_model_profile_unavailable", "origin_topic_id", strings.TrimSpace(originTopicID), "model_profile", profile, "error", err.Error())
 		}
 		return ""
 	}

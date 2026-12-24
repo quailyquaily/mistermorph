@@ -3214,7 +3214,20 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		historyBoundaries = append(append([]string(nil), checkpointHistory.PrefixBoundaries...), historyBoundaries...)
 	}
 	var originSnap *workThreadOriginSnapshot
-	if (soloRun || ordinaryWorkThreadRun) && !incognito {
+	if soloRun || ordinaryWorkThreadRun {
+		// The run's profile goes to a thread it starts whether or not its context does.
+		originSnap = &workThreadOriginSnapshot{
+			TopicID:         strings.TrimSpace(job.TopicID),
+			TaskID:          strings.TrimSpace(job.TaskID),
+			ConversationKey: conversationKey,
+			Scene:           "console.loop",
+			Route:           selectedRoute,
+			Model:           model,
+			LLMProfile:      strings.TrimSpace(job.LLMProfile),
+			Incognito:       incognito,
+		}
+	}
+	if originSnap != nil && !incognito {
 		originCheckpoint, hasOriginCheckpoint, cpErr := checkpointHistory.Store.Load(ctx)
 		if cpErr != nil {
 			if generation.logger != nil {
@@ -3229,19 +3242,10 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 				prefixMsgs = append(prefixMsgs, callingMsgs[0])
 				prefixBounds = append(prefixBounds, chathistory.BoundaryForItem(callingItem))
 			}
-			originSnap = &workThreadOriginSnapshot{
-				TopicID:             strings.TrimSpace(job.TopicID),
-				TaskID:              strings.TrimSpace(job.TaskID),
-				ConversationKey:     conversationKey,
-				Scene:               "console.loop",
-				Route:               selectedRoute,
-				Model:               model,
-				Incognito:           incognito,
-				HasOriginCheckpoint: hasOriginCheckpoint,
-				OriginCheckpoint:    originCheckpoint,
-				PrefixMessages:      prefixMsgs,
-				PrefixBoundaries:    prefixBounds,
-			}
+			originSnap.HasOriginCheckpoint = hasOriginCheckpoint
+			originSnap.OriginCheckpoint = originCheckpoint
+			originSnap.PrefixMessages = prefixMsgs
+			originSnap.PrefixBoundaries = prefixBounds
 		}
 	}
 	traceID := strings.TrimSpace(job.Trigger.TraceID)
