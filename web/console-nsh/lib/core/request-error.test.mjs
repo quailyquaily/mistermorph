@@ -41,6 +41,10 @@ test("only a password that is not taken belongs to the password field", () => {
   // Too many attempts is the server refusing logins, not this password rejected.
   assert.deepEqual([at(429).field, at(429).reason, at(429).status], ["server", "unknown", 429]);
   for (const status of [500, 502, 503, 504, 599]) assert.deepEqual([at(status).field, at(status).reason, at(status).status], ["server", "server_error", status]);
+  // A server that cannot read its saved password says so by a code, whatever its words.
+  const locked = classifyLoginFailure(httpFailure(503, { error: "said", code: "config_unavailable" }));
+  assert.deepEqual([locked.field, locked.reason, locked.status], ["server", "config_unavailable", 503]);
+  assert.equal(classifyLoginFailure(httpFailure(401, { error: "said", code: "config_unavailable" })).field, "password");
   // Not a status a login gives: not recognised, so the server's.
   for (const status of [400, 403, 404, 405, 418, 429]) assert.deepEqual([at(status).field, at(status).reason], ["server", "unknown"]);
 });

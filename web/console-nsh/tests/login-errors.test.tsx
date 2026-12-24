@@ -145,8 +145,18 @@ test("a server that answers with an error is the server's too: a 5xx by its stat
     { status: 502, error: "invalid password", title: "The server ran into a problem", hint: "It answered with an error (502). Try again in a moment.", raw: "HTTP 502: invalid password" },
     { status: 500, error: "", title: "The server ran into a problem", hint: "It answered with an error (500). Try again in a moment.", raw: "HTTP 500" },
     { status: 404, error: "not found", title: "Couldn't log in", hint: "Check the server address, then try again.", raw: "HTTP 404: not found" },
+    // A server that cannot read its saved password names that by a code: it has its own words.
+    {
+      status: 503,
+      error: "the saved console password cannot be read",
+      code: "config_unavailable",
+      title: "The server cannot read its saved password",
+      hint: "Its saved settings are unavailable right now, so it takes no logins. Try again once the server is repaired and restarted.",
+      raw: "HTTP 503: the saved console password cannot be read",
+    },
   ]) {
-    const { app } = await openLogin({ api: { "POST /auth/login": { status: item.status, body: item.error ? { error: item.error } : {} } } });
+    const body = { ...(item.error ? { error: item.error } : {}), ...("code" in item ? { code: item.code } : {}) };
+    const { app } = await openLogin({ api: { "POST /auth/login": { status: item.status, body } } });
     await logIn(app);
     await app.waitFor("id:login-server-error");
     expect({ status: item.status, title: serverSays(app, item.title), hint: serverSays(app, item.hint) }).toEqual({ status: item.status, title: true, hint: true });

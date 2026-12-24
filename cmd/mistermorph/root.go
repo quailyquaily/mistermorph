@@ -317,6 +317,11 @@ func loadRootConfig(cmd *cobra.Command) error {
 				viper.Set("config", cfgFile)
 				return validateWorkspaceDir()
 			}
+			if !explicit {
+				// The console starts on defaults when its config does not load (repair mode): it still
+				// has to know the config is in agent.db, to tell what is broken and what login it had.
+				viper.Set("config", cfgFile)
+			}
 			return &rootConfigError{Path: cfgFile, Err: err}
 		}
 		viper.Set("config", cfgFile)

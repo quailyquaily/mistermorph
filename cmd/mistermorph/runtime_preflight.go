@@ -46,10 +46,16 @@ func runRootPreflight(cmd *cobra.Command, _ []string) error {
 	err := loadRootConfig(cmd)
 	cfgSpan.End(startupprofile.KV("ok", err == nil))
 	if err != nil {
-		if !isConsoleRepairCommand(cmd) {
+		switch {
+		case isConsoleRepairCommand(cmd):
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warn: console repair mode: %v; using defaults-only config until repaired\n", err)
+		case isConfigCommand(cmd):
+			// morph config reads and writes the saved config as written: it is how a config that does
+			// not load is repaired.
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warn: %v\n", err)
+		default:
 			return err
 		}
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warn: console repair mode: %v; using defaults-only config until repaired\n", err)
 	}
 	if !shouldRunRuntimeFilePreflight(cmd) {
 		return nil
@@ -67,6 +73,16 @@ func shouldCheckOSSecretStore(cmd *cobra.Command) bool {
 	default:
 		return false
 	}
+}
+
+// isConfigCommand reports whether cmd is morph config or one of its subcommands.
+func isConfigCommand(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if c.CommandPath() == "morph config" {
+			return true
+		}
+	}
+	return false
 }
 
 func isConsoleRepairCommand(cmd *cobra.Command) bool {
