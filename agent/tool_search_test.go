@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -303,4 +304,109 @@ func TestToolSearchPromptNamesServersNotTools(t *testing.T) {
 	if strings.Contains(prompt, "mcp_") {
 		t.Fatalf("prompt names tools:\n%s", prompt)
 	}
+}
+
+// foundProbeTool records what RunFoundTools reports to a tool the run executes.
+type foundProbeTool struct {
+	seen *[]string
+}
+
+func (foundProbeTool) Name() string            { return "probe" }
+func (foundProbeTool) Description() string     { return "Records the run's found tools." }
+func (foundProbeTool) ParameterSchema() string { return `{"type":"object"}` }
+func (p foundProbeTool) Execute(ctx context.Context, _ map[string]any) (string, error) {
+	found, ok := RunFoundTools(ctx)
+	*p.seen = append(*p.seen, fmt.Sprintf("%v %v", found, ok))
+	return "ok", nil
+}
+
+func TestRunFoundToolsReportsWhatTheRunsRequestsCarry(t *testing.T) {
+	visible := []string{"mcp_live__list_repos"}
+	t.Run("a run's own finds and uses, from the step after the search", func(t *testing.T) {
+		reg, catalog, _ := searchFixture()
+		var seen []string
+		_ = reg.Register(foundProbeTool{seen: &seen})
+		client := newMockClient(
+			// Step 0: the search and the probe in one response; the found tool is not visible yet.
+			llm.Result{ToolCalls: []llm.ToolCall{
+				{ID: "s", Name: "tool_search", Arguments: map[string]any{"query": "get issue"}},
+				{ID: "p", Name: "probe", Arguments: map[string]any{}},
+			}},
+			// Step 1: the request carries the found tool.
+			toolCall("probe", map[string]any{}),
+			// Step 2: a tool the conversation found before is used, beside the probe.
+			llm.Result{ToolCalls: []llm.ToolCall{
+				{ID: "l", Name: "mcp_live__list_repos", Arguments: map[string]any{}},
+				{ID: "p", Name: "probe", Arguments: map[string]any{}},
+			}},
+			finalResponse("done"),
+		)
+		engine := New(client, reg, Config{MaxSteps: 6}, DefaultPromptSpec(), WithToolSearch(ToolSearchOptions{Catalog: catalog, Hidden: isMCP, Visible: visible}))
+		_, runCtx, err := engine.Run(context.Background(), "find the issue", RunOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"[] true", "[mcp_live__get_issue] true", "[mcp_live__list_repos mcp_live__get_issue] true"}
+		if fmt.Sprint(seen) != fmt.Sprint(want) {
+			t.Fatalf("RunFoundTools = %q, want %q", seen, want)
+		}
+		// It is what the conversation keeps when the run ends.
+		if fmt.Sprint(runCtx.FoundTools) != "[mcp_live__list_repos mcp_live__get_issue]" {
+			t.Fatalf("found tools = %v", runCtx.FoundTools)
+		}
+	})
+
+	t.Run("a run on another run's prefix reports none of its own", func(t *testing.T) {
+		reg, catalog, _ := searchFixture()
+		var seen []string
+		_ = reg.Register(foundProbeTool{seen: &seen})
+		option := WithToolSearch(ToolSearchOptions{Catalog: catalog, Hidden: isMCP, Visible: visible})
+		var prefix *RunPrefix
+		main := New(newMockClient(finalResponse("main done")), reg, Config{MaxSteps: 2}, DefaultPromptSpec(), option)
+		if _, _, err := main.Run(context.Background(), "main task", RunOptions{OnPrefix: func(p RunPrefix) { prefix = &p }}); err != nil {
+			t.Fatal(err)
+		}
+		if prefix == nil {
+			t.Fatal("the run handed out no prefix")
+		}
+		sideClient := newMockClient(
+			toolCall("tool_search", map[string]any{"query": "get issue"}),
+			llm.Result{ToolCalls: []llm.ToolCall{
+				{ID: "g", Name: "mcp_live__get_issue", Arguments: map[string]any{}},
+				{ID: "p", Name: "probe", Arguments: map[string]any{}},
+			}},
+			finalResponse("side done"),
+		)
+		side := New(sideClient, reg, Config{MaxSteps: 4}, DefaultPromptSpec(), option)
+		_, sideCtx, err := side.RunSidecar(context.Background(), "side question", RunOptions{Prefix: prefix, CurrentMessage: &llm.Message{Role: "user", Content: "side question"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := requestToolNames(sideClient.allCalls()[1]); !strings.Contains(got, "mcp_live__get_issue") {
+			t.Fatalf("the prefix run's second request tools = %s, want its own find", got)
+		}
+		if fmt.Sprint(seen) != "[[] true]" {
+			t.Fatalf("RunFoundTools on a prefix run = %q, want none", seen)
+		}
+		// The run's own record of what it found is unchanged.
+		if len(sideCtx.FoundTools) != 1 || sideCtx.FoundTools[0] != "mcp_live__get_issue" {
+			t.Fatalf("prefix run found tools = %v", sideCtx.FoundTools)
+		}
+	})
+
+	t.Run("without tool search", func(t *testing.T) {
+		reg, _, _ := searchFixture()
+		var seen []string
+		_ = reg.Register(foundProbeTool{seen: &seen})
+		engine := New(newMockClient(toolCall("probe", map[string]any{}), finalResponse("done")), reg, Config{MaxSteps: 3}, DefaultPromptSpec())
+		if _, _, err := engine.Run(context.Background(), "x", RunOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(seen) != "[[] false]" {
+			t.Fatalf("RunFoundTools without tool search = %q", seen)
+		}
+		if found, ok := RunFoundTools(context.Background()); ok || found != nil {
+			t.Fatalf("RunFoundTools outside a run = %v, %v", found, ok)
+		}
+	})
 }

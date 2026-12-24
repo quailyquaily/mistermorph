@@ -451,6 +451,9 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		visibleNames = e.toolSearch.Visible
 	}
 	search := e.startToolSearch(ctx, visibleNames, nil)
+	if search != nil {
+		search.borrowed = opts.Prefix != nil
+	}
 	promptRegistry := e.visibleRegistry(search)
 	var systemPrompt string
 	if opts.Prefix != nil {

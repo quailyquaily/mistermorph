@@ -30,6 +30,7 @@ import (
 
 // soloProvider is a fake model for Solo. The run's newest message picks what it does:
 //   - "solo-dispatch <dir>": call work_thread for "thread-block" work in <dir>, then answer;
+//   - "found-dispatch <dir>": find topic_read, then call work_thread in the next step, then answer;
 //   - "solo-recall <topic id>": find topic_read, read that topic, then answer from it;
 //   - "thread-block": wait until released, then answer "Report ready: 42 pages";
 //   - "thread-work": write out.txt, run a command that writes pwd.txt, then answer;
@@ -45,6 +46,8 @@ type soloProvider struct {
 	threadRole string
 	// threadModelProfile is the model_profile "solo-dispatch" gives its thread; none when empty.
 	threadModelProfile string
+	// threadTopicID is the existing thread "solo-dispatch" gives more work, in place of a new one.
+	threadTopicID string
 	// models is the model each recorded request asked for, in the order of requests.
 	models []string
 	// toolNames is the tool names offered in each recorded request, in the order of requests.
@@ -136,6 +139,7 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.rawBodies = append(p.rawBodies, string(bodyBytes))
 		role := p.threadRole
 		modelProfile := p.threadModelProfile
+		threadTopicID := p.threadTopicID
 		p.mu.Unlock()
 		last := msgs[len(msgs)-1]
 		userText := ""
@@ -168,6 +172,16 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case isSteer && strings.Contains(userText, "steer-thread"):
 			output = `{"type":"final","output":"[MAIN_TASK:CONTINUE] I started a thread for the design doc.","is_lightweight":false}`
+		case isSteer && strings.Contains(userText, "steer-found-thread") && toolResults == 0:
+			// The steer run finds a tool of its own before it starts the thread.
+			writeSoloToolCall(w, "tool_search", `{"query":"topic_read"}`)
+			return
+		case isSteer && strings.Contains(userText, "steer-found-thread") && !workThreadCalled:
+			args, _ := json.Marshal(map[string]any{"title": "Design doc", "task": p.dispatchedTask(), "workspace": soloWordAfter(userText, "steer-found-thread")})
+			writeSoloToolCall(w, "work_thread", string(args))
+			return
+		case isSteer && strings.Contains(userText, "steer-found-thread"):
+			output = `{"type":"final","output":"[MAIN_TASK:CONTINUE] I started a thread for the design doc.","is_lightweight":false}`
 		case isSteer && strings.Contains(userText, "steer-bash") && toolResults == 0:
 			writeSoloToolCall(w, "bash", `{"cmd":"touch steer-ran.txt"}`)
 			return
@@ -188,6 +202,16 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			output = `{"type":"final","output":"Plan written.","is_lightweight":false}`
+		case strings.Contains(userText, "found-dispatch") && toolResults == 0:
+			// The run finds a deferred tool in one step and starts the thread in the next.
+			writeSoloToolCall(w, "tool_search", `{"query":"topic_read"}`)
+			return
+		case strings.Contains(userText, "found-dispatch") && !workThreadCalled:
+			args, _ := json.Marshal(map[string]any{"title": "Build report", "task": p.dispatchedTask(), "workspace": soloWordAfter(userText, "found-dispatch")})
+			writeSoloToolCall(w, "work_thread", string(args))
+			return
+		case strings.Contains(userText, "found-dispatch"):
+			output = `{"type":"final","output":"I started a thread for the report.","is_lightweight":false}`
 		case (strings.Contains(userText, "ordinary-dispatch") || strings.Contains(userText, "solo-dispatch")) && !workThreadCalled && !hasWorkThread && toolResults == 0:
 			// work_thread is deferred when tool_search is enabled (in both Solo and ordinary topics).
 			writeSoloToolCall(w, "tool_search", `{"query":"work_thread"}`)
@@ -215,6 +239,9 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if modelProfile != "" {
 				call["model_profile"] = modelProfile
+			}
+			if threadTopicID != "" {
+				call = map[string]any{"topic_id": threadTopicID, "task": p.dispatchedTask()}
 			}
 			args, _ := json.Marshal(call)
 			writeSoloToolCall(w, "work_thread", string(args))

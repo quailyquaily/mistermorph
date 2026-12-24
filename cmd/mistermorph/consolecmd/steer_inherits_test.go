@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
+	"github.com/quailyquaily/mistermorph/internal/contextcheckpoint"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/solo"
 )
 
@@ -240,5 +243,61 @@ func TestConsoleSteerInsideWorkThreadRefusesWorkThread(t *testing.T) {
 	assertSteerSharesPrefix(t, mainBodies[0], steerBodies[0], steered)
 	if !strings.Contains(steerBodies[1], "work_thread cannot run inside a steer reply (a work thread cannot start another work thread)") {
 		t.Fatalf("steer refusal missing work-thread reason:\n%s", steerBodies[1])
+	}
+}
+
+// A steer run runs on the task's cached prefix, whose tools are the ones the task started with. A
+// thread it starts takes the conversation's found tools, and not what the steer run found itself.
+func TestConsoleSteerRunWorkThreadInheritsTheTasksFoundTools(t *testing.T) {
+	h := newSoloHarness(t)
+	origin, err := h.rt.store.CreateNamedTopic("Architecture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := t.TempDir()
+	h.provider.setThreadTask("thread-work draft the design doc")
+
+	earlier := h.chat(origin.ID, "ordinary-context we chose postgres")
+	h.client.wait(earlier.ID, daemonruntime.TaskDone)
+	// The conversation found workspace_use before.
+	if err := contextcheckpoint.SaveFoundTools(h.rt.runtimePaths.CheckpointRoot, buildConsoleConversationKey(origin.ID), []string{ownertools.WorkspaceUseName}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	main := h.chat(origin.ID, "main-hold write the migration plan")
+	waitForHold(t, h)
+	steer := h.chat(origin.ID, "steer-found-thread "+project+" also draft a design doc")
+	if steer.SteerTargetTaskID != main.ID {
+		t.Fatalf("steer response = %+v, want it steered into %s", steer, main.ID)
+	}
+	h.client.wait(steer.ID, daemonruntime.TaskDone)
+	card := threadCardFrom(t, h.topicTasks(origin.ID), main.ID)
+	close(h.provider.holdRelease)
+	h.client.wait(main.ID, daemonruntime.TaskDone)
+	h.client.wait(card.TaskID, daemonruntime.TaskDone)
+	h.rt.soloSyncs.Wait()
+
+	mainBodies, steerBodies := steerWireBodies(h, main.ID)
+	if len(mainBodies) != 1 || len(steerBodies) != 3 {
+		t.Fatalf("model requests: task=%d steer=%d, want 1 and 3 (search, work_thread, reply)", len(mainBodies), len(steerBodies))
+	}
+	if !wireToolsContain(t, mainBodies[0], ownertools.WorkspaceUseName) || wireToolsContain(t, mainBodies[0], ownertools.TopicReadName) {
+		t.Fatalf("task tools = %v, want workspace_use and no topic_read", h.provider.toolsFor(main.ID)[0])
+	}
+	// The steer run called work_thread with its own find listed.
+	if !wireToolsContain(t, steerBodies[1], ownertools.TopicReadName) {
+		t.Fatal("the steer run's second request does not list the tool it found")
+	}
+
+	threadBodies := h.provider.rawBodiesFor(card.TaskID)
+	if len(threadBodies) == 0 {
+		t.Fatal("the thread asked its model nothing")
+	}
+	assertByteIdenticalPrefix(t, mainBodies[0], threadBodies[0], "main-hold write the migration plan", "thread-work draft the design doc")
+	if got := h.foundToolsOf(t, card.TopicID); !slices.Equal(got, []string{ownertools.WorkspaceUseName}) {
+		t.Fatalf("thread found tools = %v, want the conversation's workspace_use only", got)
+	}
+	if got := h.foundToolsOf(t, origin.ID); !slices.Equal(got, []string{ownertools.WorkspaceUseName}) {
+		t.Fatalf("origin found tools = %v, want them as they were", got)
 	}
 }

@@ -694,51 +694,246 @@ func TestWorkThreadCompactionFoldsInheritedPrefixEndToEnd(t *testing.T) {
 	}
 }
 
-// Checking (7): work_thread is directly listed with one byte-identical schema across Solo, ordinary
-// topics, and work threads (refused at execution time inside a work thread), while tools discovered
-// via tool_search in the calling run (such as topic_read) do NOT leak into the new thread.
-func TestWorkThreadDirectVisibilityRefusalAndNoFoundToolsInheritance(t *testing.T) {
-	t.Run("work_thread directly listed everywhere for cache identity, discovered tools not inherited", func(t *testing.T) {
-		h := newSoloHarness(t)
-		project := t.TempDir()
+// threadCardFrom is the card of the thread a task started, among its topic's tasks.
+func threadCardFrom(t *testing.T, tasks []daemonruntime.TaskInfo, originTaskID string) daemonruntime.SoloThread {
+	t.Helper()
+	for _, task := range tasks {
+		if rec, ok := solo.ThreadOf(task); ok && rec.Kind == daemonruntime.SoloRecordCard && rec.OriginTaskID == originTaskID {
+			return rec
+		}
+	}
+	t.Fatalf("no thread card for the task %s", originTaskID)
+	return daemonruntime.SoloThread{}
+}
 
-		// First discover topic_read in Solo so Solo's found_tools.json contains topic_read.
+// foundToolsOf is a topic's found_tools.json.
+func (h soloHarness) foundToolsOf(t *testing.T, topicID string) []string {
+	t.Helper()
+	found, err := contextcheckpoint.LoadFoundTools(h.rt.runtimePaths.CheckpointRoot, buildConsoleConversationKey(topicID))
+	if err != nil {
+		t.Fatalf("found tools of %s: %v", topicID, err)
+	}
+	return found
+}
+
+// assertSameWireTools checks that two requests carry the same tools and cache key, byte for byte.
+func assertSameWireTools(t *testing.T, wantBody, gotBody string) {
+	t.Helper()
+	want, got := decodeWireRequest(t, wantBody), decodeWireRequest(t, gotBody)
+	if !bytes.Equal(canonicalJSON(t, want.Tools), canonicalJSON(t, got.Tools)) {
+		t.Fatalf("tools differ:\nwant=%s\ngot =%s", want.Tools, got.Tools)
+	}
+	if want.PromptCacheKey == "" || want.PromptCacheKey != got.PromptCacheKey {
+		t.Fatalf("prompt_cache_key: want=%q got=%q", want.PromptCacheKey, got.PromptCacheKey)
+	}
+}
+
+func wireToolsContain(t *testing.T, body, name string) bool {
+	t.Helper()
+	return strings.Contains(string(decodeWireRequest(t, body).Tools), `"name":"`+name+`"`)
+}
+
+// Checking (7): work_thread is directly listed with one byte-identical schema across Solo, ordinary
+// topics, and work threads (refused at execution time inside a work thread), and a new thread that
+// inherits its origin's prefix starts with the tools the calling run found with tool_search, so
+// its tools (the head of the cached prefix) match the calling run's.
+func TestWorkThreadDirectVisibilityAndFoundToolsInheritance(t *testing.T) {
+	// The origin found topic_read in an earlier turn: the turn that starts the thread lists it from
+	// its first request, and so do the thread's first turn and its later ones.
+	persisted := func(t *testing.T, h soloHarness, originID, dispatchWord string, tasks func() []daemonruntime.TaskInfo) {
+		project := t.TempDir()
 		other, err := h.rt.store.CreateNamedTopic("Reference")
 		if err != nil {
 			t.Fatal(err)
 		}
 		refTurn := h.chat(other.ID, "ref detail")
 		h.client.wait(refTurn.ID, daemonruntime.TaskDone)
-		recall := h.chat(daemonruntime.ConsoleSoloTopicID, "solo-recall "+other.ID+" check ref")
+		recall := h.chat(originID, "solo-recall "+other.ID+" check ref")
 		h.client.wait(recall.ID, daemonruntime.TaskDone)
+		// The search finds topic_read among other tools; the conversation keeps them all.
+		originFound := h.foundToolsOf(t, originID)
+		if !slices.Contains(originFound, ownertools.TopicReadName) {
+			t.Fatalf("origin found tools = %v, want topic_read among them", originFound)
+		}
 
-		// Now dispatch a work thread from Solo.
-		h.provider.setThreadTask("thread-work check direct visibility")
+		h.provider.setThreadTask("thread-work check found tools")
+		calling := dispatchWord + " " + project + " please do the work"
+		dispatch := h.chat(originID, calling)
+		h.client.wait(dispatch.ID, daemonruntime.TaskDone)
+		card := threadCardFrom(t, tasks(), dispatch.ID)
+		h.client.wait(card.TaskID, daemonruntime.TaskDone)
+		h.rt.soloSyncs.Wait()
+
+		// The origin's first turn already listed work_thread directly, before any search.
+		recallTools := h.provider.toolsFor(recall.ID)
+		if len(recallTools) == 0 || !slices.Contains(recallTools[0], ownertools.WorkThreadName) || slices.Contains(recallTools[0], ownertools.TopicReadName) {
+			t.Fatalf("origin first turn tools = %v, want work_thread and no topic_read yet", recallTools)
+		}
+		originBodies := h.provider.rawBodiesFor(dispatch.ID)
+		threadBodies := h.provider.rawBodiesFor(card.TaskID)
+		if len(originBodies) == 0 || len(threadBodies) == 0 {
+			t.Fatalf("missing wire bodies: origin=%d thread=%d", len(originBodies), len(threadBodies))
+		}
+		if !wireToolsContain(t, originBodies[0], ownertools.TopicReadName) || !wireToolsContain(t, originBodies[0], ownertools.WorkThreadName) {
+			t.Fatalf("the calling turn does not list topic_read and work_thread: %v", h.provider.toolsFor(dispatch.ID)[0])
+		}
+		assertByteIdenticalPrefix(t, originBodies[0], threadBodies[0], calling, "thread-work check found tools")
+		if got := h.foundToolsOf(t, card.TopicID); !slices.Equal(got, originFound) {
+			t.Fatalf("thread found tools = %v, want the origin's %v", got, originFound)
+		}
+
+		// The thread's next turn keeps them.
+		next := h.chat(card.TopicID, "one more question")
+		h.client.wait(next.ID, daemonruntime.TaskDone)
+		nextBodies := h.provider.rawBodiesFor(next.ID)
+		if len(nextBodies) == 0 {
+			t.Fatal("the thread's second turn asked its model nothing")
+		}
+		assertSameWireTools(t, threadBodies[0], nextBodies[0])
+		if got := h.foundToolsOf(t, card.TopicID); !slices.Equal(got, originFound) {
+			t.Fatalf("thread found tools after its second turn = %v, want %v", got, originFound)
+		}
+	}
+	t.Run("Solo origin with tools found in an earlier turn", func(t *testing.T) {
+		h := newSoloHarness(t)
+		persisted(t, h, daemonruntime.ConsoleSoloTopicID, "solo-dispatch", h.soloTasks)
+	})
+	t.Run("ordinary origin with tools found in an earlier turn", func(t *testing.T) {
+		h := newSoloHarness(t)
+		origin, err := h.rt.store.CreateNamedTopic("Architecture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		persisted(t, h, origin.ID, "ordinary-dispatch", func() []daemonruntime.TaskInfo { return h.topicTasks(origin.ID) })
+	})
+
+	// The calling run finds topic_read in its first step and starts the thread in its second: the
+	// thread's tools are those of the second request, which the conversation has not saved yet.
+	sameTurn := func(t *testing.T, h soloHarness, originID string, earlier []string, tasks func() []daemonruntime.TaskInfo) {
+		project := t.TempDir()
+		prior := h.chat(originID, "context we chose postgres")
+		h.client.wait(prior.ID, daemonruntime.TaskDone)
+		if len(earlier) > 0 {
+			if err := contextcheckpoint.SaveFoundTools(h.rt.runtimePaths.CheckpointRoot, buildConsoleConversationKey(originID), earlier, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.provider.setThreadTask("thread-work check same-turn tools")
+		calling := "found-dispatch " + project + " please do the work"
+		dispatch := h.chat(originID, calling)
+		h.client.wait(dispatch.ID, daemonruntime.TaskDone)
+		card := threadCardFrom(t, tasks(), dispatch.ID)
+		h.client.wait(card.TaskID, daemonruntime.TaskDone)
+		h.rt.soloSyncs.Wait()
+
+		originBodies := h.provider.rawBodiesFor(dispatch.ID)
+		threadBodies := h.provider.rawBodiesFor(card.TaskID)
+		if len(originBodies) != 3 || len(threadBodies) == 0 {
+			t.Fatalf("wire bodies: origin=%d (want search, work_thread, answer) thread=%d", len(originBodies), len(threadBodies))
+		}
+		if wireToolsContain(t, originBodies[0], ownertools.TopicReadName) || !wireToolsContain(t, originBodies[1], ownertools.TopicReadName) {
+			t.Fatalf("calling run tools = %v, want topic_read from its second request", h.provider.toolsFor(dispatch.ID))
+		}
+		for _, name := range earlier {
+			if !wireToolsContain(t, originBodies[0], name) {
+				t.Fatalf("calling run's first request does not list %s: %v", name, h.provider.toolsFor(dispatch.ID)[0])
+			}
+		}
+		// The thread matches the request that called work_thread, not the run's first.
+		assertByteIdenticalPrefix(t, originBodies[1], threadBodies[0], calling, "thread-work check same-turn tools")
+		if first := decodeWireRequest(t, originBodies[0]); bytes.Equal(canonicalJSON(t, first.Tools), canonicalJSON(t, decodeWireRequest(t, threadBodies[0]).Tools)) {
+			t.Fatal("the thread's tools match the calling run's first request, before its search")
+		}
+		// The thread starts with what the origin keeps once its turn ends: what the run found (the
+		// search finds topic_read among other tools), then what the conversation had.
+		threadFound := h.foundToolsOf(t, card.TopicID)
+		if !slices.Contains(threadFound, ownertools.TopicReadName) || len(threadFound) <= len(earlier) || !slices.Equal(threadFound[len(threadFound)-len(earlier):], earlier) {
+			t.Fatalf("thread found tools = %v, want topic_read among the run's finds, then %v", threadFound, earlier)
+		}
+		if got := h.foundToolsOf(t, originID); !slices.Equal(got, threadFound) {
+			t.Fatalf("origin found tools after its turn = %v, thread's = %v, want the same", got, threadFound)
+		}
+	}
+	t.Run("Solo origin finds a tool in the calling turn", func(t *testing.T) {
+		h := newSoloHarness(t)
+		sameTurn(t, h, daemonruntime.ConsoleSoloTopicID, nil, h.soloTasks)
+	})
+	t.Run("ordinary origin finds a tool in the calling turn, beside earlier ones", func(t *testing.T) {
+		h := newSoloHarness(t)
+		origin, err := h.rt.store.CreateNamedTopic("Architecture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sameTurn(t, h, origin.ID, []string{ownertools.WorkspaceUseName}, func() []daemonruntime.TaskInfo { return h.topicTasks(origin.ID) })
+	})
+
+	t.Run("a thread on another route starts without the origin's found tools", func(t *testing.T) {
+		h := newSoloHarnessWith(t, configureThreadProfiles)
+		project := t.TempDir()
+		if err := contextcheckpoint.SaveFoundTools(h.rt.runtimePaths.CheckpointRoot, buildConsoleConversationKey(daemonruntime.ConsoleSoloTopicID), []string{ownertools.TopicReadName}, nil); err != nil {
+			t.Fatal(err)
+		}
+		h.provider.setThreadTask("thread-work audit logs")
+		h.provider.mu.Lock()
+		h.provider.threadModelProfile = "cheap"
+		h.provider.mu.Unlock()
+
 		card := h.dispatch(t, project)
 		h.client.wait(card.TaskID, daemonruntime.TaskDone)
 		h.rt.soloSyncs.Wait()
 
-		// Solo's first turn (recall) ALREADY listed work_thread directly on turn 1.
-		recallTools := h.provider.toolsFor(recall.ID)
-		if len(recallTools) == 0 || !slices.Contains(recallTools[0], ownertools.WorkThreadName) {
-			t.Fatalf("Solo missed direct work_thread on first turn: %v", recallTools)
-		}
-		// Solo's dispatch turn HAD topic_read from Solo's found_tools.json...
 		dispatchTools := h.provider.toolsFor(card.OriginTaskID)
 		if len(dispatchTools) == 0 || !slices.Contains(dispatchTools[0], ownertools.TopicReadName) {
-			t.Fatalf("Solo dispatch turn did not retain topic_read in found_tools: %v", dispatchTools)
+			t.Fatalf("calling turn tools = %v, want topic_read", dispatchTools)
 		}
-		// ...while the new work thread does NOT inherit Solo's discovered topic_read, and keeps the
-		// shared direct work_thread schema.
+		_, models := h.provider.requestsFor(card.TaskID)
 		threadTools := h.provider.toolsFor(card.TaskID)
-		if len(threadTools) == 0 {
-			t.Fatalf("thread recorded no tool batches")
+		if len(threadTools) == 0 || len(models) == 0 || models[0] != "cheap-model" {
+			t.Fatalf("thread requests = %d, models = %v, want cheap-model", len(threadTools), models)
 		}
-		if slices.Contains(threadTools[0], ownertools.TopicReadName) {
-			t.Fatalf("work thread inherited Solo's discovered tool topic_read: %v", threadTools[0])
+		if slices.Contains(threadTools[0], ownertools.TopicReadName) || !slices.Contains(threadTools[0], ownertools.WorkThreadName) {
+			t.Fatalf("thread on another route tools = %v, want work_thread and no topic_read", threadTools[0])
 		}
-		if !slices.Contains(threadTools[0], ownertools.WorkThreadName) {
-			t.Fatalf("work thread missed shared work_thread schema: %v", threadTools[0])
+		if got := h.foundToolsOf(t, card.TopicID); len(got) != 0 {
+			t.Fatalf("thread on another route found tools = %v, want none", got)
+		}
+	})
+
+	t.Run("an existing thread given more work keeps its own found tools", func(t *testing.T) {
+		h := newSoloHarness(t)
+		existing, err := h.rt.store.CreateNamedTopic("Existing thread target")
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := h.rt.runtimePaths.CheckpointRoot
+		if err := contextcheckpoint.SaveFoundTools(root, buildConsoleConversationKey(daemonruntime.ConsoleSoloTopicID), []string{ownertools.TopicReadName}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := contextcheckpoint.SaveFoundTools(root, buildConsoleConversationKey(existing.ID), []string{ownertools.WorkspaceUseName}, nil); err != nil {
+			t.Fatal(err)
+		}
+		h.provider.setThreadTask("continue the earlier work")
+		h.provider.mu.Lock()
+		h.provider.threadTopicID = existing.ID
+		h.provider.mu.Unlock()
+
+		card := h.dispatch(t, t.TempDir())
+		if !card.Continued || card.TopicID != existing.ID {
+			t.Fatalf("card = %+v, want the existing thread continued", card)
+		}
+		h.client.wait(card.TaskID, daemonruntime.TaskDone)
+		h.rt.soloSyncs.Wait()
+
+		dispatchTools := h.provider.toolsFor(card.OriginTaskID)
+		if len(dispatchTools) == 0 || !slices.Contains(dispatchTools[0], ownertools.TopicReadName) {
+			t.Fatalf("calling turn tools = %v, want topic_read", dispatchTools)
+		}
+		threadTools := h.provider.toolsFor(card.TaskID)
+		if len(threadTools) == 0 || slices.Contains(threadTools[0], ownertools.TopicReadName) || !slices.Contains(threadTools[0], ownertools.WorkspaceUseName) {
+			t.Fatalf("continued thread tools = %v, want its own workspace_use and no topic_read", threadTools)
+		}
+		if got := h.foundToolsOf(t, existing.ID); !slices.Equal(got, []string{ownertools.WorkspaceUseName}) {
+			t.Fatalf("continued thread found tools = %v, want its own", got)
 		}
 	})
 
