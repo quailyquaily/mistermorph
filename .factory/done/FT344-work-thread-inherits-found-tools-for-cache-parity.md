@@ -59,3 +59,6 @@ notes:
 - [P3] cmd/mistermorph/consolecmd/work_thread_inheritance_test.go:723: Tools comparison goes through canonicalJSON, which normalises object field order/whitespace, so it proves tool order, field content and cache-key equality but not strict raw-byte identity; compare json.RawMessage directly for a strict byte-for-byte assertion. Same normalisation at the prefix comparison near line 120.
 - Tests: full factory test command passes on the reviewed head (gofmt clean, go vet ./..., go test ./...; 178 packages ok, no failures reproduced on base).
 - Not checked: real-provider cache-hit rate; fault injection for seeding/admission/unreadable-origin paths (code-read: Reset clears found_tools, deleteTopic calls Reset); MaxFoundTools overflow at thread-integration level (existing TestFoundToolsKeepMostRecentAndClearOnReset covers store-level dedupe/cap/Reset); the two P2 cache edges above were not dynamically reproduced. Installs: none.
+
+## factory · 2026-12-24 18:38
+Shipped on the owner's word: merged into `master` as 723e5123. No tag, as the owner asked; the owner tests locally first. Item tests pass. Linked issues/PRs: none. Branch not deleted.

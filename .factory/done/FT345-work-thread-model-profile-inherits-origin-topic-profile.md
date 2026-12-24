@@ -82,3 +82,6 @@ notes:
 - [P2] cmd/mistermorph/consolecmd/roles.go:194: a role profile pointing at an Evaluate-only TypeSafe model with no declared abilities is treated as a usable text profile, blocking Tier 3 inheritance, then chat client creation fails; the usable-profile check must also reject EvaluateOnly routes. Pre-existing validation gap on base that this branch's new Tier 2 check reuses.
 - [P3] docs/tools.md:531: docs describe inheriting the calling run's model profile together with its context; incognito runs and unreadable checkpoints inherit the profile only, not the context.
 Test: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass (reviewer run; manager verified gofmt and `git diff --check`, worktree clean, head unchanged). Installs: none. Not checked: origin-topic stored-profile fallback, steer and incognito end-to-end profile inheritance (static review only, as in the build report).
+
+## factory · 2026-12-24 18:38
+Shipped on the owner's word: merged into `master` as 918f545c. No tag, as the owner asked; the owner tests locally first. Item tests pass. Linked issues/PRs: none. Branch not deleted.

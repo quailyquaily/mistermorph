@@ -139,3 +139,6 @@ notes:
 tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed; `nsh check` passed; `web/console-nsh/scripts/test.sh` passed, 262 files, 0 failed; `node --test lib/core/config-field-groups.test.mjs` passed, 4 tests; `git diff --check origin/master...HEAD` passed; all protected paths unchanged; working tree clean.
 installs: none
 not_checked: Live Slack workspace, interactive chat TUI, visual Settings inspection, end-to-end Step 0 compaction followed by work-thread creation, and long-topic paging performance. The cross-client tool-record finding is based on code inspection.
+
+## factory · 2026-12-24 18:38
+Shipped on the owner's word: merged into `master` as 0c665bc5. No tag, as the owner asked; the owner tests locally first. Conflict with FT344 in `cmd/mistermorph/consolecmd/solo.go` resolved in the merge commit: both sides kept, the new thread takes its found tools from the origin as refreshed after a compaction. `gofmt`, `go vet ./...` and `go test ./...` pass on the merged `master`; the Console suite was not rerun on the merge (no Console source differs from the reviewed head). Linked issues/PRs: none. Branch not deleted.
