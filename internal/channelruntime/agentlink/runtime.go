@@ -33,7 +33,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/textutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
-	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/quailyquaily/mistermorph/tools/builtin"
 )
@@ -400,11 +399,13 @@ func runTask(ctx context.Context, rt *taskruntime.Runtime, logger *slog.Logger, 
 	if err != nil {
 		return taskruntime.RunResult{}, err
 	}
-	checkpoint, err := rt.PrepareContextHistory(ctx, j.ConversationKey, history, inboundHistoryItem(j))
+	inbound := inboundHistoryItem(j)
+	checkpoint, err := rt.PrepareContextHistory(ctx, j.ConversationKey, history, inbound)
 	if err != nil {
 		return taskruntime.RunResult{}, err
 	}
-	current := llm.Message{Role: "user", Content: chathistory.RenderCurrentMessage(inboundHistoryItem(j))}
+	model := strings.TrimSpace(route.ClientConfig.Model)
+	current := buildCurrentMessage(inbound, j.Message.Attachments, model, route.Values.SupportsImageParts)
 	meta := taskruntime.ApplyObservationMeta(map[string]any{
 		"trigger":              mode,
 		"agentlink_from":       j.Message.From,
@@ -413,7 +414,7 @@ func runTask(ctx context.Context, rt *taskruntime.Runtime, logger *slog.Logger, 
 	}, taskruntime.ObservationMetaIDs{TaskID: j.TaskID, TraceID: j.TaskID, TopicID: j.Message.From, OriginEventID: j.Message.MessageID})
 	return rt.Run(ctx, taskruntime.RunRequest{
 		Task:           task,
-		Model:          strings.TrimSpace(route.ClientConfig.Model),
+		Model:          model,
 		Route:          &route,
 		Scene:          mode + ".loop",
 		History:        chathistory.RenderHistoryMessages(checkpoint.History),
