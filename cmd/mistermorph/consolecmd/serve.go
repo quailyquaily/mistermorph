@@ -128,6 +128,7 @@ type server struct {
 	password                    *passwordVerifier
 	sessions                    *sessionStore
 	streamTickets               *sessionStore
+	trustChallenges             *trustChallenges
 	artifactPreviews            *artifactPreviewStore
 	limiter                     *loginLimiter
 	xaiLogins                   *xaiLoginStore
@@ -471,6 +472,7 @@ func newServerWithContext(ctx context.Context, cfg serveConfig) (*server, error)
 		password:         password,
 		sessions:         sessions,
 		streamTickets:    newSessionStore(""),
+		trustChallenges:  newTrustChallenges(),
 		artifactPreviews: newArtifactPreviewStore(),
 		limiter:          newLoginLimiter(),
 		xaiLogins:        newXAILoginStore(),
@@ -644,6 +646,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc(apiPrefix+"/auth/renew", s.handleAuthRenew)
 	mux.HandleFunc(apiPrefix+"/auth/devices", s.withAuth(s.handleAuthDevices))
 	mux.HandleFunc(apiPrefix+"/auth/devices/revoke", s.withAuth(s.handleAuthDevicesRevoke))
+	mux.HandleFunc(apiPrefix+"/auth/devices/trust", s.withAuth(s.handleAuthDevicesTrust))
+	mux.HandleFunc(apiPrefix+"/auth/trust/challenge", s.handleAuthTrustChallenge)
+	mux.HandleFunc(apiPrefix+"/auth/trust/login", s.handleAuthTrustLogin)
 	s.registerConsoleOwnedSettingsRoutes(mux, apiPrefix, s.withAuth)
 	mux.HandleFunc(apiPrefix+"/settings/wecom", s.withAuth(s.handleWeCom))
 	mux.HandleFunc(apiPrefix+"/secrets/info", s.withAuth(s.handleSecretsInfo))
@@ -1069,6 +1074,10 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, _ := bearerToken(r)
+	// A device that logs out is no longer trusted: its owner meant to leave.
+	if id := s.sessions.DeviceOf(token); id != "" {
+		_, _ = s.sessions.UntrustDevice(id)
+	}
 	s.sessions.Delete(token)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

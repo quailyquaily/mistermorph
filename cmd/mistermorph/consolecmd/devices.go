@@ -53,7 +53,10 @@ type deviceRecord struct {
 	LastIP     string
 	CreatedAt  time.Time
 	LastSeenAt time.Time
-	ExpiresAt  time.Time
+	// ExpiresAt is when its last session runs out; zero for a trusted device that is logged out.
+	ExpiresAt time.Time
+	// TrustExpiresAt is when its trust ends; zero for a device that is not trusted.
+	TrustExpiresAt time.Time
 }
 
 var errDevicesUnavailable = errors.New("devices are kept only with a state folder")
@@ -127,15 +130,17 @@ func deviceForLoginTx(ctx context.Context, tx *sql.Tx, dev sessionDevice, now ti
 	return id, err
 }
 
-// forgetIdleDevices deletes the devices no session belongs to.
+// forgetIdleDevices deletes the devices no session belongs to, but for those that are trusted: they
+// log in again without one.
 func forgetIdleDevices(ctx context.Context, q interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}) error {
-	_, err := q.ExecContext(ctx, `DELETE FROM console_devices WHERE id NOT IN (SELECT device_id FROM console_sessions)`)
+}, now time.Time) error {
+	_, err := q.ExecContext(ctx, `DELETE FROM console_devices WHERE id NOT IN (SELECT device_id FROM console_sessions) AND (trust_key = '' OR trust_expires_at <= ?)`,
+		agentdb.FormatTime(now))
 	return err
 }
 
-// Devices lists the devices with a live session, the one last seen first.
+// Devices lists the devices with a live session and those that are trusted, the one last seen first.
 func (s *sessionStore) Devices() ([]deviceRecord, error) {
 	if s == nil || s.db == nil {
 		return nil, errDevicesUnavailable
@@ -143,12 +148,15 @@ func (s *sessionStore) Devices() ([]deviceRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx := context.Background()
+	now := agentdb.FormatTime(s.nowUTC())
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT d.id, d.name, d.platform, d.user_agent, d.last_ip, d.created_at, d.last_seen_at, MAX(s.expires_at)
-		FROM console_devices d JOIN console_sessions s ON s.device_id = d.id
-		WHERE s.expires_at > ?
+		SELECT d.id, d.name, d.platform, d.user_agent, d.last_ip, d.created_at, d.last_seen_at,
+			COALESCE(MAX(CASE WHEN s.expires_at > ? THEN s.expires_at END), ''),
+			CASE WHEN d.trust_key <> '' AND d.trust_expires_at > ? THEN d.trust_expires_at ELSE '' END
+		FROM console_devices d LEFT JOIN console_sessions s ON s.device_id = d.id
 		GROUP BY d.id
-		ORDER BY d.last_seen_at DESC, d.created_at DESC, d.id`, agentdb.FormatTime(s.nowUTC()))
+		HAVING MAX(CASE WHEN s.expires_at > ? THEN 1 ELSE 0 END) = 1 OR (d.trust_key <> '' AND d.trust_expires_at > ?)
+		ORDER BY d.last_seen_at DESC, d.created_at DESC, d.id`, now, now, now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -156,13 +164,18 @@ func (s *sessionStore) Devices() ([]deviceRecord, error) {
 	var out []deviceRecord
 	for rows.Next() {
 		var rec deviceRecord
-		var created, seen, expires string
-		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Platform, &rec.UserAgent, &rec.LastIP, &created, &seen, &expires); err != nil {
+		var created, seen, expires, trustExpires string
+		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Platform, &rec.UserAgent, &rec.LastIP, &created, &seen, &expires, &trustExpires); err != nil {
 			return nil, err
 		}
 		rec.CreatedAt, _ = agentdb.ParseTime(created)
 		rec.LastSeenAt, _ = agentdb.ParseTime(seen)
-		rec.ExpiresAt, _ = agentdb.ParseTime(expires)
+		if expires != "" {
+			rec.ExpiresAt, _ = agentdb.ParseTime(expires)
+		}
+		if trustExpires != "" {
+			rec.TrustExpiresAt, _ = agentdb.ParseTime(trustExpires)
+		}
 		out = append(out, rec)
 	}
 	return out, rows.Err()
@@ -370,6 +383,10 @@ func deviceJSON(rec deviceRecord, currentID string) map[string]any {
 		"last_seen_at": stamp(rec.LastSeenAt),
 		"expires_at":   stamp(rec.ExpiresAt),
 		"current":      rec.ID != "" && rec.ID == currentID,
+		// logged_in is false for a trusted device whose sessions have ended.
+		"logged_in":        !rec.ExpiresAt.IsZero(),
+		"trusted":          !rec.TrustExpiresAt.IsZero(),
+		"trust_expires_at": stamp(rec.TrustExpiresAt),
 	}
 }
 

@@ -238,7 +238,7 @@ func (s *sessionStore) CreateFor(ttl time.Duration, dev sessionDevice) (string, 
 			hash, agentdb.FormatTime(now), agentdb.FormatTime(expiresAt), deviceID); err != nil {
 			return "", time.Time{}, err
 		}
-		if err := forgetIdleDevices(ctx, tx); err != nil {
+		if err := forgetIdleDevices(ctx, tx, now); err != nil {
 			return "", time.Time{}, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -266,7 +266,7 @@ func (s *sessionStore) Validate(token string) (time.Time, bool) {
 		if s.lastPrune.IsZero() || now.Sub(s.lastPrune) >= sessionPruneInterval {
 			if _, err := s.db.ExecContext(ctx, `DELETE FROM console_sessions WHERE expires_at <= ?`, agentdb.FormatTime(now)); err == nil {
 				s.lastPrune = now
-				_ = forgetIdleDevices(ctx, s.db)
+				_ = forgetIdleDevices(ctx, s.db, now)
 			}
 		}
 		var raw string
@@ -374,7 +374,7 @@ func (s *sessionStore) Delete(token string) {
 	if s.db != nil {
 		ctx := context.Background()
 		_, _ = s.db.ExecContext(ctx, `DELETE FROM console_sessions WHERE token_hash = ?`, hash)
-		_ = forgetIdleDevices(ctx, s.db)
+		_ = forgetIdleDevices(ctx, s.db, s.nowUTC())
 		return
 	}
 	delete(s.sessions, hash)

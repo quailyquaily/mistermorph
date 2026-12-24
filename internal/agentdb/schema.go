@@ -30,6 +30,7 @@ func migrations() []sqlitedb.Migration {
 		{Name: "give jobs a direct coder", SQL: jobCoderSQL},
 		{Name: "give roles their tools", SQL: roleToolsSQL},
 		{Name: "create Console devices and give sessions their device", SQL: consoleDevicesSQL},
+		{Name: "give Console devices their trust", SQL: consoleDeviceTrustSQL},
 	}
 }
 
@@ -56,6 +57,15 @@ UPDATE console_sessions SET device_id = lower(hex(randomblob(12)));
 INSERT INTO console_devices (id, created_at, last_seen_at)
 	SELECT device_id, created_at, created_at FROM console_sessions;
 CREATE INDEX console_sessions_by_device ON console_sessions (device_id);
+`
+
+// consoleDeviceTrustSQL: a device the owner trusts logs in again with a key it holds, without the
+// password. trust_key is its public key (base64 of the DER SubjectPublicKeyInfo), "" for a device
+// that is not trusted; the trust ends at trust_expires_at.
+const consoleDeviceTrustSQL = `
+ALTER TABLE console_devices ADD COLUMN trust_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE console_devices ADD COLUMN trusted_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE console_devices ADD COLUMN trust_expires_at TEXT NOT NULL DEFAULT '';
 `
 
 // smallStateSQL: Console sessions, Agent Link peers, topic state (§4 to §6 of the design).
