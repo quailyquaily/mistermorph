@@ -58,14 +58,8 @@ func OpenWithOptions(ctx context.Context, path string, migrations []Migration, o
 	if err := fsstore.EnsureDir(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	// SQLite creates the file with the process umask and gives the -wal and -shm files the same
-	// mode as the database, so creating it first is enough to keep all three private.
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("create sqlite database: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return nil, fmt.Errorf("create sqlite database: %w", err)
+	if err := createPrivate(path); err != nil {
+		return nil, err
 	}
 
 	db, err := sql.Open("sqlite", dsn(path, opts))
@@ -77,6 +71,34 @@ func OpenWithOptions(ctx context.Context, path string, migrations []Migration, o
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return db, nil
+}
+
+// createPrivate creates the database file when it is missing. SQLite creates the file with the
+// process umask and gives the -wal and -shm files the same mode as the database, so creating it
+// first with the owner-only mode is enough to keep all three private.
+//
+// A file that exists is left alone, and must be: on unix, closing any descriptor of a file
+// releases every POSIX lock the process holds on it, whichever descriptor took them. Opening and
+// closing a database this process already has open would silently drop the SHARED lock its
+// connections hold, and SQLite, which tracks its locks per process, would never take it again.
+// Another process could then get the file to itself while this one still writes to it. The close
+// in the create case is safe: a file that did not exist a moment ago has no connection of this
+// process on it, so there is no lock to drop. Two openers racing to create it both end with the
+// same empty file.
+func createPrivate(path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("stat sqlite database: %w", err)
+	}
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("create sqlite database: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("create sqlite database: %w", err)
+	}
+	return nil
 }
 
 // migrateRetryingBusy runs migrate, trying again while it fails with SQLITE_BUSY, for up to
