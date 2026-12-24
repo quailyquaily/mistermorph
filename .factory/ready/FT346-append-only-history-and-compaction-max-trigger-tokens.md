@@ -129,3 +129,13 @@ Fix round 2 built on `factory/FT346-append-only-history-and-compaction-max-trigg
 Installs: none. Test: `gofmt -l .` empty, `go vet ./...` pass, `go test ./...` pass (verified by the manager in a throwaway HOME). No Console sources changed, so `nsh check` / Console suite not run this round.
 
 Not checked: no live Slack workspace run (runtime test with stub LLM only); the chat change is tested at helper level, not through the TUI loop; the settings field still not visually checked in the Console UI; very-long-topic paging performance still not measured.
+
+## factory · review · 2026-12-24 17:47
+head: cac053fb93b42f02f770ee78d8e1175efa6815a0
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/chatcmd/local_topics.go:205: Console includes tool records in history (`local_runtime_history.go:49`), while `morph chat` excludes them (`local_topics.go:170`). If Console compaction ends on a tool record, opening the shared topic in chat can delete a valid checkpoint. Expiry must distinguish a boundary omitted by the client from one removed by history trimming.
+- [P3] internal/channelruntime/slack/runtime_task.go:524: `slackContextCheckpointKeyForJob` only renames `slackHistoryScopeKeyForJob`, contrary to the repository's no-thin-wrapper rule. Both checkpoint call sites can use the existing history scope helper directly.
+tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed; `nsh check` passed; `web/console-nsh/scripts/test.sh` passed, 262 files, 0 failed; `node --test lib/core/config-field-groups.test.mjs` passed, 4 tests; `git diff --check origin/master...HEAD` passed; all protected paths unchanged; working tree clean.
+installs: none
+not_checked: Live Slack workspace, interactive chat TUI, visual Settings inspection, end-to-end Step 0 compaction followed by work-thread creation, and long-topic paging performance. The cross-client tool-record finding is based on code inspection.
