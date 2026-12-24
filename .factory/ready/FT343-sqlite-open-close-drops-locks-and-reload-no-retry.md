@@ -121,3 +121,12 @@ Not checked: live-nest `/proc/<pid>/locks` / deleted-WAL inspection (for review 
 Written outside the worktree and TMPDIR: none from this run's coder beyond shared caches; `/tmp` entries seen during the runs were recorded in the build dir's `outside` list (`/tmp/TestJournalCompactWriteLockDoesNotScaleWithPayloadSize515645772`, `/tmp/go-build3309118120`).
 
 Recovery note: the previous build run for this item stopped mid-work (defect 1 committed, defect 2a uncommitted, lock left stale). This run took over the stale lock after it aged past 10 minutes, kept the worktree, finished the item with Claude Code, and verified and pushed it. The coder process was stopped by the manager after it had committed and the full suite passed but before it exited cleanly; no commits were lost.
+
+## factory · review · 2026-12-24 12:38
+head: 1bcbb2f67a2e2d0d8d7a6d3d3df4fac80542ef56
+verdict: pass
+notes:
+- [P2] internal/sqlitedb/sqlitedb.go:94: two creators racing when the file is missing can still have the second open and close the file the first just created, releasing the process locks; the first creation should not open an existing file either (e.g. O_EXCL, handling EEXIST).
+- [P2] cmd/mistermorph/consolecmd/serve.go:802: if a YAML load failure disables a channel runtime with side effects, restoring the previous file hits the already-applied fingerprint and clears retry state, leaving the side-effected runtime disabled; a reload that failed with side effects should also reload when the config returns to the applied one.
+- [P2] cmd/mistermorph/consolecmd/local_runtime.go:995: on Console exit only the snapshot is flushed, the new store Close() is not called; channel runtimes' FileTaskStore and agentpair.Manager also lack a release call, so repeated restarts accumulate references and the shared pool can stay open after the last user exits.
+- [P3] internal/memories/store.go:112: while another handle still holds the shared pool, a closed Store can still read and write; the no-use-after-close rule is left to callers and the test only covers failure after the last handle closes.
