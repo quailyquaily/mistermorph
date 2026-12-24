@@ -142,6 +142,9 @@ func workThreadTaskWithOriginNote(task, originTopicID, originTaskID string, orig
 // workThreadOriginSnapshot captures the calling run's route, checkpoint, and rendered history
 // (plus the calling turn's user message as a history record) so a newly created work thread on
 // the same route can inherit a byte-identical cached prefix without reading live mutable state.
+// LLMProfile is the model profile the calling run was submitted with, which a new thread that
+// names none (and whose role names none) runs on. A run whose context cannot be inherited (an
+// incognito one, or one whose checkpoint could not be read) has a snapshot without a prefix.
 type workThreadOriginSnapshot struct {
 	TopicID             string
 	TaskID              string
@@ -149,6 +152,7 @@ type workThreadOriginSnapshot struct {
 	Scene               string
 	Route               llmutil.ResolvedRoute
 	Model               string
+	LLMProfile          string
 	Incognito           bool
 	HasOriginCheckpoint bool
 	OriginCheckpoint    agent.ContextCheckpoint
@@ -330,12 +334,26 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		avatar = topic.Avatar
 		isDirectCoder = true
 	} else {
+		// The thread's profile, stored with its topic for every task in it: the call's own, else
+		// (unless the thread's role names a usable one, which then holds without being stored) the
+		// calling run's or the origin topic's. Without any, the thread runs on the default route.
+		assignedProfile := reqModelProfile
 		if reqModelProfile != "" {
 			if err := validateThreadModelProfile(generation, reqModelProfile); err != nil {
 				return ownertools.ThreadStarted{}, err
 			}
+		} else if role, roleProfile, unavailable := newThreadRoleModelProfile(generation, req.Role); roleProfile == "" {
+			runProfile := ""
+			if originSnap != nil {
+				runProfile = originSnap.LLMProfile
+			}
+			assignedProfile = r.inheritedThreadModelProfile(generation, originTopicID, runProfile)
+			// With an inherited profile stored, the thread's tasks no longer look at its role's.
+			if unavailable != "" && assignedProfile != "" {
+				r.currentLogger().Warn("console_thread_role_model_profile_unavailable", "origin_topic_id", originTopicID, "role", role.ID, "model_profile", unavailable)
+			}
 		}
-		topic, err := r.store.CreateThreadTopicWithModelProfile(title, originTopicID, req.Role, reqModelProfile)
+		topic, err := r.store.CreateThreadTopicWithModelProfile(title, originTopicID, req.Role, assignedProfile)
 		if err != nil {
 			return ownertools.ThreadStarted{}, err
 		}

@@ -507,7 +507,7 @@ The Console owner can start or continue background work in another topic (and op
 | `topic_id` | `string` | No | None | Existing thread or ordinary topic ID to continue in its own workspace. The caller's own topic, Solo, Awareness, TODO, and Agent Link topics are rejected. |
 | `role` | `string` | For new threads when `avatars.role_set` is active | None | Role ID for the thread's avatar ([Agents](arch/agents.md#roles)). Offered only while `avatars.role_set` names a role set; schema description lists each role's `id`, `name`, and `use_when`. |
 | `coder` | `string` | No | None | Run a new thread directly as a dedicated coding-CLI session (`codex`, `claude`, `agy`, or `grok`). Mutually exclusive with `model_profile`. |
-| `model_profile` | `string` | No | None | Named model profile (from `list_model_profiles`) to run the entire thread—including its future tasks—on a specific model. Mutually exclusive with `coder`; persisted on new threads and immutable when continuing via `topic_id`. |
+| `model_profile` | `string` | No | None | Named model profile (from `list_model_profiles`) to run the entire thread—including its future tasks—on a specific model. Mutually exclusive with `coder`; persisted on new threads and immutable when continuing via `topic_id`. Omitted, a new thread runs on its role's profile, else on the calling run's (see [precedence](#roles-model-profiles-and-coder-precedence)). |
 
 ### Execution lifecycle and return payload
 
@@ -517,7 +517,7 @@ The Console owner can start or continue background work in another topic (and op
   - `model_profile` (when running on a named profile)
 - **Context inheritance vs. origin note:**
   - When a new model-backed thread (`topic_id` omitted, not direct coder) is started from Solo or an ordinary non-incognito topic and resolves to the same LLM route (`provider`, `model`, `endpoint`, and scene `"console.loop"`) as the calling run, the thread inherits the origin's context once at creation: the origin's checkpoint (if any), rendered origin history, and the calling turn's user message as one more history record. The inherited prefix is persisted separately in the thread's topic state (`work_thread_prefix.json`) rather than as thread messages—so `topic_read`, `topic_search`, and the Console UI show only the thread's own messages—and stays prepended on later runs until thread compaction folds it. Tools already discovered via `tool_search` in the calling run are not inherited. Inherited threads receive `task` with no trailing origin note.
-  - Otherwise—continuations (`topic_id`), direct coder threads, threads whose resolved route differs (named `model_profile` or role profile on another route), incognito origins, or prefix-capture fallback—no context is inherited, and the runtime appends a short trailing origin note naming the origin topic ID and origin task ID (plus a `topic_read` pointer for model-backed threads; direct coder threads receive the origin IDs only). Later plain user messages sent directly in the thread topic receive no origin note.
+  - Otherwise—continuations (`topic_id`), direct coder threads, threads whose resolved route differs (a `model_profile` or role profile on another route than the calling run's), incognito origins, or prefix-capture fallback—no context is inherited, and the runtime appends a short trailing origin note naming the origin topic ID and origin task ID (plus a `topic_read` pointer for model-backed threads; direct coder threads receive the origin IDs only). Later plain user messages sent directly in the thread topic receive no origin note.
 - When the background task finishes, its summary is delivered to the calling topic.
 
 ### Roles, model profiles, and `coder` precedence
@@ -525,6 +525,12 @@ The Console owner can start or continue background work in another topic (and op
 - **Role requirement:** while `avatars.role_set` is configured, every new thread requires a valid `role`; missing or unknown role IDs fail before creating a topic and list the available roles.
 - **Model profile validation and persistence:** on a new thread, `model_profile` must name a configured text-capable profile (`list_model_profiles`); unknown or non-text profiles fail upfront with the list of valid choices, and passing `model` is rejected with an error pointing to `model_profile`. The chosen profile is stored on the topic and governs all subsequent tasks in that thread unless a task specifies its own override:
   - Precedence: `task's own profile` > `thread's stored model_profile` > `role's model_profile` > `default route`.
+- **Profile of a new model-backed thread:** resolved once, when the thread is created, in this order:
+  1. the call's `model_profile` (stored on the topic);
+  2. the `role`'s `model_profile`, when the config can run it as a text profile (not stored: the thread follows the role);
+  3. the calling run's profile—the one its message was submitted with, such as the Console composer's choice for that turn—else the origin topic's stored `model_profile` (stored on the topic, so the thread's later tasks keep it; a thread on the calling run's profile is on its route and inherits its context);
+  4. the default `main_loop` route (nothing stored).
+  A role profile or an inherited profile the config can no longer run as a text profile is skipped with a warning, and the next step applies. A thread created with `POST /tasks` and `started_from` stores the `llm_profile` it was submitted with the same way, else its origin topic's stored profile.
   - If a stored profile is later deleted or loses text capability, future tasks fall back with a warning.
   - Passing both `role` and `model_profile` retains the role's display name and system prompt while overriding only the role's `model_profile`.
   - `model_profile` and `coder` cannot be combined. (If a role's own `model_profile` targets `coder:<backend>` and neither `coder` nor `model_profile` is passed, `work_thread` starts a direct coder thread on that backend; see [Roles](#roles).)
