@@ -49,6 +49,11 @@ type Preview struct {
 	Capabilities []string      `json:"capabilities,omitempty"`
 	// Hooks are the shell commands the plugin runs by itself, outside the guard.
 	Hooks []HookView `json:"hooks"`
+	// MCPServers are the MCP servers the plugin starts or calls while it is switched on, outside
+	// the guard: a stdio server is a program run with the user's rights, like a hook.
+	// MCPProblems names the servers left out.
+	MCPServers  []MCPServer `json:"mcp_servers,omitempty"`
+	MCPProblems []string    `json:"mcp_problems,omitempty"`
 	// Env is what the plugin adds to the environment of its hooks and of the shell tools.
 	Env map[string]string `json:"env,omitempty"`
 	// Canvas is the page the plugin brings to the Console.
@@ -333,6 +338,8 @@ func PreviewOf(p *Plugin) Preview {
 		Skills:         []SkillView{},
 		Capabilities:   append([]string(nil), p.Capabilities...),
 		Hooks:          []HookView{},
+		MCPServers:     p.MCPServers,
+		MCPProblems:    p.MCPProblems,
 		Env:            p.Env,
 		Canvas:         p.Canvas,
 		Config:         p.Config,

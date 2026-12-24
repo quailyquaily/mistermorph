@@ -149,6 +149,15 @@ export function ChatPluginInstallPreview(props: { preview: any; note?: string })
               )}
             </Each>
           </If>
+          {/* Its MCP servers are started, or called, while the plugin is on: listed with the hooks' commands. */}
+          <Each of={p().mcpServers ?? []} key={(server: any) => server.name}>
+            {(server: () => any) => (
+              <View class="gap-1">
+                <Text class="font-mono text-xs text-(--text-xs) text-subtle">{`MCP (${server().name})`}</Text>
+                <Code text={server().command} />
+              </View>
+            )}
+          </Each>
           {/* A button of the plugin's page runs these: commands like the hooks', listed with them. */}
           <Each of={p().canvasCommands} key={(action: any) => action.name}>
             {(action: () => any) => (

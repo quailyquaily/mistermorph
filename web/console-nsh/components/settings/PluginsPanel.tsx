@@ -40,6 +40,8 @@ export interface PluginItem {
   capabilities?: string[];
   skills: { name: string; description?: string }[];
   hooks: string[];
+  /** Its MCP servers: an installed plugin lists names, a preview the servers themselves. */
+  mcp_servers?: (string | { name?: string })[];
   skipped?: string[];
   /** The roles its agent files make, and the scheduled jobs it offers (none added by installing). */
   roles?: string[];
@@ -477,12 +479,14 @@ export function PluginsPanel(props: PluginsPanelProps) {
   // An installed plugin lists names; a preview lists the agent files and the job offers themselves.
   const openedRoles = () => [...(opened()?.roles ?? []), ...(opened()?.agents ?? []).map((agent) => agent?.name || agent?.id || "")].filter(Boolean);
   const openedJobs = () => (opened()?.jobs ?? []).map((job) => (typeof job === "string" ? job : job?.title || job?.name || "")).filter(Boolean);
+  const openedMCP = () => (opened()?.mcp_servers ?? []).map((server) => (typeof server === "string" ? server : server?.name || "")).filter(Boolean);
   const hasSpecs = () =>
     Boolean(
       openedCapabilities().length ||
         opened()?.skills.length ||
         opened()?.canvas ||
         opened()?.hooks.length ||
+        openedMCP().length ||
         openedRoles().length ||
         openedJobs().length ||
         opened()?.skipped?.length ||
@@ -782,6 +786,14 @@ export function PluginsPanel(props: PluginsPanelProps) {
               <SpecRow label={t("settings_plugins_hooks")} testID="plugins-hooks">
                 <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
                   {(opened()?.hooks ?? []).join(", ")}
+                </Text>
+              </SpecRow>
+            </If>
+
+            <If when={openedMCP().length}>
+              <SpecRow label="MCP" testID="plugins-mcp">
+                <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                  {openedMCP().join(", ")}
                 </Text>
               </SpecRow>
             </If>

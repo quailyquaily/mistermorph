@@ -243,12 +243,16 @@ func (h *Host) buildStdioTransport(cfg *ServerConfig, abort context.Context) mcp
 	if abort != nil {
 		cmd = exec.CommandContext(abort, cfg.Command, cfg.Args...)
 	}
-	if len(cfg.Env) > 0 {
+	if len(cfg.Env) > 0 || cfg.BaseEnv != nil {
 		cmd.Env = os.Environ()
+		if cfg.BaseEnv != nil {
+			cmd.Env = append([]string(nil), cfg.BaseEnv...)
+		}
 		for k, v := range cfg.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 	}
+	cmd.Dir = cfg.Dir
 	return &mcp.CommandTransport{Command: cmd}
 }
 
@@ -313,6 +317,23 @@ func (h *Host) Tools() []tools.Tool {
 		return nil
 	}
 	return h.tools
+}
+
+// Ping asks every connected server for an answer and returns the first failure: a stdio server
+// that exited, or an http one that is gone, fails it.
+func (h *Host) Ping(ctx context.Context) error {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	sessions := append([]*mcp.ClientSession(nil), h.sessions...)
+	h.mu.Unlock()
+	for _, session := range sessions {
+		if err := session.Ping(ctx, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close gracefully closes all MCP sessions.

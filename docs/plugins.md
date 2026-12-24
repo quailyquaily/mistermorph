@@ -52,7 +52,7 @@ A repository, archive, or folder with no manifest, no skills, and no hooks is re
 
 ### Preview, approval, and store behavior
 
-- **Mandatory install preview**: `install` fetches the plugin into staging, reads its manifest (`.morph-plugin/plugin.json`, falling back to `.claude-plugin/plugin.json`), and prints its name, version, description, source, skills, every hook shell command, and environment variables. For non-Git sources (`.zip`, HTTP manifest, uploaded archive), the preview pins a deterministic `sha256:<hex>` digest over the staged files so approval installs those exact bytes. Installation proceeds only when you answer `y` (`--yes` skips the prompt; without an interactive terminal, `install` refuses unless `--yes` is given).
+- **Mandatory install preview**: `install` fetches the plugin into staging, reads its manifest (`.morph-plugin/plugin.json`, falling back to `.claude-plugin/plugin.json`), and prints its name, version, description, source, skills, every hook shell command, every MCP server's command or URL, and environment variables. For non-Git sources (`.zip`, HTTP manifest, uploaded archive), the preview pins a deterministic `sha256:<hex>` digest over the staged files so approval installs those exact bytes. Installation proceeds only when you answer `y` (`--yes` skips the prompt; without an interactive terminal, `install` refuses unless `--yes` is given).
 - **In-place replacement**: Installing a plugin whose name is already installed offers to replace it in place while preserving its data directory (`file_state_dir/plugins/.data/<name>`), even when switching between a local folder, archive, HTTP manifest, and Git URL. Pass `--yes` or `--replace` to skip the prompt. Built-in plugins cannot be replaced.
 - **Registry and live reload**: Installed plugins are recorded in `file_state_dir/plugins/plugins.json`. A running agent reloads this registry automatically when it changes—active conversations pick up newly installed or updated plugins on their next message—and re-reads linked local folders whenever their manifest, hooks file, or skills change.
 - **Concurrent mutation lock**: All registry updates (`install`, `update`, `enable`, `disable`, `remove` across CLI, Console, and chat tools) acquire an adjacent lock file so concurrent changes are serialized safely. Network fetches during `update` run outside the lock.
@@ -162,7 +162,7 @@ When `tools.tool_search.enabled` is active, normal conversations can also discov
 
 | Component | Location | Behavior in Mister Morph |
 | --- | --- | --- |
-| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | Optional (defaults to folder name). Both support `name`, `version`, `description`, `skills`, `hooks`, `agents`. Native `.morph-plugin/plugin.json` adds `files`, `capabilities`, `env`, `config`, `canvas`, `jobs`, and `channel`. |
+| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | Optional (defaults to folder name). Both support `name`, `version`, `description`, `skills`, `hooks`, `agents`, `mcpServers`. Native `.morph-plugin/plugin.json` adds `files`, `capabilities`, `env`, `config`, `canvas`, `jobs`, and `channel`. |
 | Configuration | `config` in `.morph-plugin/plugin.json` | User settings in **Settings › Plugins** and `morph plugins config`. See [Plugin configuration](#plugin-configuration). |
 | Skills | `skills/<skill>/SKILL.md`, plus manifest `skills` paths | Registered alongside user skills as `<plugin>:<skill>`. |
 | Hooks | `hooks/hooks.json`, or manifest `hooks` | Command hooks for lifecycle events. See [Hooks](#hooks). |
@@ -170,7 +170,8 @@ When `tools.tool_search.enabled` is active, normal conversations can also discov
 | Agents | `agents/<name>.md`, plus manifest `agents` paths | Exposed as role set `plugin:<name>`. See [Roles from agent files](#roles-from-agent-files). |
 | Jobs | `jobs` in `.morph-plugin/plugin.json` | Opt-in scheduled job templates. See [Jobs a plugin offers](#jobs-a-plugin-offers). |
 | Channel | `channel` in `.morph-plugin/plugin.json` | Embedded JavaScript (`moejs`) messaging adapter. See [JavaScript channel plugins](#javascript-channel-plugins). |
-| Unsupported | Commands, MCP servers, monitors, LSP servers, output styles | Ignored at runtime; listed as unused in `morph plugins list` and install previews. |
+| MCP servers | `.mcp.json`, or manifest `mcpServers` | Connected while the plugin is enabled; their tools reach the model as `mcp_<server>__<tool>`. See [MCP servers](#mcp-servers). |
+| Unsupported | Commands, monitors, LSP servers, output styles | Ignored at runtime; listed as unused in `morph plugins list` and install previews. |
 
 ### A manifest for morph
 
@@ -271,6 +272,41 @@ Common field attributes: `key` (required, `[a-z][a-z0-9_]{0,63}`), `type` (requi
 | Scheduled jobs & `/poke` | `cron` or `poke` | Enabled plugin skills and tool `env` | `SessionStart` (`source: "cron"` or `"poke"`; un-matchered bootstrap hooks run once per job topic or poke session, while `"matcher": "startup"` hooks are skipped), `PreToolUse`, `PostToolUse` / `PostToolUseFailure`, and `Stop`. `UserPromptSubmit` is skipped because prompts are not human chat turns. |
 | Heartbeat | `heartbeat` | Enabled plugin skills, `MISTERMORPH_STATE_DIR`, and plugin `env` | **None** (zero hook subprocesses). |
 | Sub-agents (`spawn`) | inherited from parent | No plugin skills | No `SessionStart`, `UserPromptSubmit`, or `Stop`. Sub-agent tool calls **do** pass through the parent run's `PreToolUse`, `PostToolUse`, and `PostToolUseFailure` hooks with the parent's `session_id` (so hook policies cannot be bypassed by delegating to a sub-agent), adding `agent_id` and—when assigned a role—`agent_type`. External CLIs started via the `coder` tool run as separate programs and do not trigger hooks here. |
+
+### MCP servers
+
+A plugin can bring MCP servers, which work like the ones under `mcp.servers` in the [agent configuration](./configuration.md). They are read from `.mcp.json` at the plugin root (Claude Code's file) and from `mcpServers` in the manifest, which is either the servers by name or the path of a JSON file that holds them. In a native `.morph-plugin/plugin.json`, `mcpServers` replaces `.mcp.json`, as `hooks` replaces `hooks/hooks.json`. A folder with a `.mcp.json` and no manifest, skill or hook is not taken for a plugin: many repositories keep that file for their own use.
+
+```json
+{
+  "name": "notes",
+  "config": [{ "key": "api_key", "type": "secret", "required": true }],
+  "mcpServers": {
+    "notes": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["notes-mcp-server"],
+      "env": { "NOTES_API_KEY": "${config:api_key}" }
+    },
+    "notes-cloud": {
+      "type": "http",
+      "url": "https://mcp.example.com/v1",
+      "headers": { "Authorization": "Bearer ${config:api_key}" },
+      "on_demand": true,
+      "description": "Shared team notes."
+    }
+  }
+}
+```
+
+- **Transports**: `stdio` (a `command` with `args` and `env`) and `http` (a `url` with `headers`). With no `type`, a server with a `command` is `stdio` and one with only a `url` is `http`. `sse` servers are left out.
+- **Tools**: A server's tools reach the model as `mcp_<server>__<tool>`, like those of a server under `mcp.servers` in the agent configuration, and are hidden behind `tool_search` in the same way when `tools.tool_search.enabled` is on. `allowed_tools`, `on_demand` and `description` mean what they mean there; a task reaches an on-demand server with `$mcp_<server>` or through `tool_search`.
+- **Names**: The server's name is its key. A server of `mcp.servers` keeps a name a plugin's server also has, and of two plugins the first by name keeps it; the other server is not connected, and the agent log says so.
+- **Values filled in**: `${MORPH_PLUGIN_ROOT}`, `${MORPH_PLUGIN_DATA}` (and the `CLAUDE_PLUGIN_*` names for them) and `${config:<key>}`, the value of one of the plugin's [settings](#plugin-configuration), in `command`, `args`, `env`, `url` and `headers`. A secret given this way reaches only the server: it is not in the environment of the model's shell commands. A server that names a `required` setting with no value is not started. Other `${VAR}` forms are passed as they are written; the runtime's own environment is not read.
+- **Lifetime**: A server is connected by the first run after its plugin is enabled, and shared by every run until the plugin is disabled, removed or set up differently; it is then stopped within a few seconds. A server that does not connect (30 seconds at most) costs the plugin's tools, not the run, and is tried again a minute later. One that has stopped answering is connected again at the next run.
+- **What a stdio server runs with**: The user's rights, like a hook, and outside the guard. Its environment is the one a hook of the plugin gets (the shell tools' variables, the plugin's `env` and `MORPH_PLUGIN_CONFIG_*` settings), not the agent's own; it starts in the user's home folder. The install preview and the approval card list each server's command or URL beside the hook commands.
+
+**Keeping people apart.** A memory server typically takes the user ID as a tool argument, which the model could set to anything. A `PreToolUse` hook of the same plugin, with a matcher such as `mcp_notes__.*`, can overwrite that argument from the hook's [`audience`](#hook-events-and-json-payloads) with [`updatedInput`](#pretooluse-updatedinput-and-differences-from-claude-code). The model cannot change `audience`, and a hook that returns unusable output refuses the call. A plugin with such a server and no such hook lets a group conversation read what was saved in a private one.
 
 ### Roles from agent files
 
@@ -422,6 +458,7 @@ morph plugins validate ./my-plugin --json
 - **Problems** (exit code `1`—items an install would fail on or skip silently):
   - Unreadable or invalid manifest, `files` list, or hooks file.
   - Invalid `canvas`, `config`, or `jobs` block, or a job template the job store would reject.
+  - An MCP server that is left out (bad name, unsupported transport, no command or URL), or one that names a `${config:<key>}` setting `config` does not declare.
   - Skipped agent files, or a `SKILL.md` with invalid YAML frontmatter (which would otherwise load without a description—quote values containing `: `).
   - A hook `matcher` that is not a valid regular expression (whose commands would never fire).
   - A hook command referencing a path under `${MORPH_PLUGIN_ROOT}` that does not exist.

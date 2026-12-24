@@ -5,7 +5,8 @@
 // <file_state_dir>/plugins; the Runtime gives a run their skills, the context their SessionStart
 // and UserPromptSubmit hooks add, and their tool and stop hooks. Its agents (agents/<name>.md)
 // are a role set the owner can put the helpers on, and the jobs a native manifest lists are
-// offered, never added by themselves. Commands, MCP servers and monitors of a plugin are not read.
+// offered, never added by themselves. Its MCP servers (mcp.go) give the model their tools while the
+// plugin is switched on. Commands and monitors of a plugin are not read.
 package plugins
 
 import (
@@ -118,8 +119,12 @@ type Plugin struct {
 	JobsProblem string
 	// Channel is the JS channel adapter a native manifest defines (channel.go); ChannelProblem says
 	// why a malformed `channel` block was skipped.
-	Channel         *ChannelSpec
-	ChannelProblem  string
+	Channel        *ChannelSpec
+	ChannelProblem string
+	// MCPServers are the MCP servers the plugin brings (mcp.go); MCPProblems names the ones left
+	// out and why.
+	MCPServers      []MCPServer
+	MCPProblems     []string
 	configHookEnv   map[string]string
 	configSharedEnv map[string]string
 
@@ -164,6 +169,8 @@ type manifest struct {
 	Hooks       json.RawMessage `json:"hooks"`
 	// Agents is a path or a list of paths: agent files, or folders of them, besides agents/.
 	Agents json.RawMessage `json:"agents"`
+	// MCPServers is the servers by name, or the path of a file that has them.
+	MCPServers json.RawMessage `json:"mcpServers"`
 	// Jobs is read from a native manifest only.
 	Jobs json.RawMessage `json:"jobs"`
 	// Channel is read from a native manifest only.
@@ -496,6 +503,7 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		}
 	}
 	p.readAgents(m)
+	p.readMCP(m, root)
 
 	skillDirs := opts.SkillDirs
 	if len(skillDirs) == 0 {
@@ -580,7 +588,6 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 	for rel, what := range map[string]string{
 		"monitors/monitors.json": "monitors",
 		"commands":               "commands",
-		".mcp.json":              "MCP servers",
 	} {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
 			p.Skipped = append(p.Skipped, what)

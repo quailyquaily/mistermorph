@@ -248,8 +248,16 @@ function pluginInstallApproval(approval) {
       matcher: String(hook.matcher || "").trim(),
       command: String(hook.command || "").trim(),
     })),
+    // The MCP servers it starts or calls while it is on: a program and its arguments, or an address.
+    mcpServers: (Array.isArray(preview.mcp_servers) ? preview.mcp_servers : [])
+      .filter(isPlainObject)
+      .map((server) => ({
+        name: String(server.name || "").trim(),
+        command: String(server.url || "").trim() || [server.command, ...(Array.isArray(server.args) ? server.args : [])].map((part) => String(part ?? "")).join(" ").trim(),
+      }))
+      .filter((server) => server.name && server.command),
     env: Object.entries(isPlainObject(preview.env) ? preview.env : {}).map(([name, value]) => ({ name, value: String(value ?? "") })),
-    skipped: textList(preview.skipped),
+    skipped: [...textList(preview.skipped), ...textList(preview.mcp_problems)],
     // Capabilities the plugin requests at its root (falling back to legacy canvas.capabilities).
     capabilities: Array.from(
       new Set([

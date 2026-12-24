@@ -29,6 +29,11 @@ type Runtime struct {
 	linkedStamp string
 	plugins     []*Plugin
 	sessions    map[string]*sessionState
+
+	// mcp are the plugins' MCP servers the runtime holds, by lower-cased name (mcp.go).
+	mcpMu       sync.Mutex
+	mcp         map[string]*mcpLive
+	mcpSweeping bool
 }
 
 type sessionState struct {

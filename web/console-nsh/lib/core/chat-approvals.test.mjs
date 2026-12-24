@@ -148,6 +148,7 @@ test("pluginInstallApproval reads the preview and refuses what the tool would re
     skills: [{ name: "adeck:route" }],
     hooks: [{ event: "Stop", command: "run stop" }],
     env: { A: "1" },
+    mcp_servers: [{ name: "notes", type: "stdio", command: "uvx", args: ["notes-mcp"] }, { name: "remote", type: "http", url: "https://mcp.example.com" }, { name: "empty" }],
     canvas: { entry: "canvas/index.html", title: "Deck", actions: [{ name: "pin", command: "run pin" }, { name: "ask" }], media: [{ origin: "https://cdn.example.com" }, { config: "service" }, {}, "x"] },
   };
   const toolParams = { preview_id: "pp_1", name: "adeck", source: preview.source.url, commit: preview.source.commit };
@@ -159,6 +160,7 @@ test("pluginInstallApproval reads the preview and refuses what the tool would re
   assert.equal(card.commit, "0123456789ab");
   assert.deepEqual(card.hooks, [{ event: "Stop", matcher: "", command: "run stop" }]);
   assert.deepEqual(card.env, [{ name: "A", value: "1" }]);
+  assert.deepEqual(card.mcpServers, [{ name: "notes", command: "uvx notes-mcp" }, { name: "remote", command: "https://mcp.example.com" }]);
   assert.equal(card.canvas, "canvas/index.html");
   assert.deepEqual(card.canvasCommands, [{ name: "pin", command: "run pin" }]);
   assert.deepEqual(card.canvasMedia, [{ origin: "https://cdn.example.com", config: "" }, { origin: "", config: "service" }]);

@@ -590,6 +590,9 @@ func isMissingRequiredValue(field ConfigField, val any, present bool) bool {
 	return false
 }
 
+// configEnvName is the variable a hook reads the setting key from.
+func configEnvName(key string) string { return "MORPH_PLUGIN_CONFIG_" + strings.ToUpper(key) }
+
 // populatePluginConfigEnv resolves p's stored configuration (including secret references) into
 // hook/canvas command environment variables and explicit shared tool environment variables.
 func (s *Store) populatePluginConfigEnv(p *Plugin) {
@@ -636,7 +639,7 @@ func (s *Store) populatePluginConfigEnv(p *Plugin) {
 		if p.configHookEnv == nil {
 			p.configHookEnv = map[string]string{}
 		}
-		p.configHookEnv["MORPH_PLUGIN_CONFIG_"+strings.ToUpper(field.Key)] = envVal
+		p.configHookEnv[configEnvName(field.Key)] = envVal
 		if field.Env != "" {
 			p.configHookEnv[field.Env] = envVal
 			if p.configSharedEnv == nil {

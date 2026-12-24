@@ -24,6 +24,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
+	"github.com/quailyquaily/mistermorph/internal/mcphost"
 	"github.com/quailyquaily/mistermorph/internal/memories"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/promptprofile"
@@ -814,6 +815,11 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		}
 		// $mcp_<name> servers are connected for this run only, before the prompt and tool schemas
 		// are built, and closed with the run. Resume prepares the run again and reconnects them.
+		// The enabled plugins' MCP servers are kept connected across runs; their tools join this
+		// run's registry here, and their on-demand servers are loaded like the configured ones.
+		mcpServers := rt.commonDeps.MCPServers
+		pluginMCPServers := AttachPluginMCP(ctx, rt.commonDeps.RuntimePaths, mcpServers, reg, logger)
+		mcpServers = append(append([]mcphost.ServerStatus(nil), mcpServers...), pluginMCPServers...)
 		registeredBefore := toolNameSet(reg)
 		if rt.commonDeps.LoadReferencedMCP != nil {
 			closeMCP, mcpErr := rt.commonDeps.LoadReferencedMCP(ctx, referenceText, reg)
@@ -822,6 +828,12 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 			}
 			closeTaskMCP = closeMCP
 		}
+		closePluginMCP, pluginMCPErr := LoadReferencedPluginMCP(ctx, referenceText, pluginMCPServers, reg, logger)
+		if pluginMCPErr != nil {
+			return preparedRuntimeRun{}, pluginMCPErr
+		}
+		closeConfiguredMCP := closeTaskMCP
+		closeTaskMCP = func() error { return errors.Join(closePluginMCP(), closeConfiguredMCP()) }
 		// With tool search, MCP tools stay hidden until found, except the referenced servers'
 		// tools and the tools this conversation found before.
 		if runtimeToolsConfig.ToolSearch.Enabled {
@@ -834,7 +846,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 				}
 			}
 			visible := append(append(newToolNames(reg, registeredBefore), foundTools...), explicitVisible...)
-			option, closeSearch, searchErr := ToolSearchOption(reg, rt.commonDeps.MCPServers, runtimeToolsConfig.ToolSearch, visible, logger)
+			option, closeSearch, searchErr := ToolSearchOption(reg, mcpServers, runtimeToolsConfig.ToolSearch, visible, logger)
 			if searchErr != nil {
 				return preparedRuntimeRun{}, searchErr
 			}

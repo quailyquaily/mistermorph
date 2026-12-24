@@ -21,6 +21,13 @@ type ServerConfig struct {
 	URL          string            `json:"url,omitempty" yaml:"url,omitempty"`                     // http only
 	Headers      map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`             // http only: custom HTTP headers (auth etc.)
 	AllowedTools []string          `json:"allowed_tools,omitempty" yaml:"allowed_tools,omitempty"` // whitelist; empty = all
+
+	// BaseEnv, when not nil, is the environment a stdio server starts from in place of the
+	// runtime's own; Env is added to it either way. A server that does not come from the owner's
+	// configuration (a plugin's) is started with it, so it does not get the runtime's variables.
+	BaseEnv []string `json:"-" yaml:"-"`
+	// Dir is the folder a stdio server is started in; empty for the runtime's.
+	Dir string `json:"-" yaml:"-"`
 }
 
 var serverNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)

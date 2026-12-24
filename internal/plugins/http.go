@@ -99,6 +99,9 @@ type View struct {
 	Hooks []string `json:"hooks"`
 	// Skipped names what the plugin has that is not read.
 	Skipped []string `json:"skipped,omitempty"`
+	// MCPServers are the plugin's MCP servers, by name; MCPProblems names the ones left out.
+	MCPServers  []string `json:"mcp_servers,omitempty"`
+	MCPProblems []string `json:"mcp_problems,omitempty"`
 	// Roles are the names of the roles the plugin's agent files make, and RoleSet the id of the
 	// role set they are; Jobs are the titles of the scheduled jobs it offers (none is added by
 	// installing).
@@ -129,6 +132,10 @@ func (h *HTTPHandler) view(r Record) View {
 		return v
 	}
 	v.Version, v.Description, v.Skipped = p.Version, p.Description, p.Skipped
+	for _, server := range p.MCPServers {
+		v.MCPServers = append(v.MCPServers, server.Name)
+	}
+	v.MCPProblems = p.MCPProblems
 	for _, agent := range p.Agents {
 		v.Roles = append(v.Roles, agent.Name)
 	}

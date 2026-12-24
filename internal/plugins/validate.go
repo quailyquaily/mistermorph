@@ -55,6 +55,14 @@ func Validate(root string) Report {
 	if p.ChannelProblem != "" {
 		problem("channel: %s", p.ChannelProblem)
 	}
+	for _, text := range p.MCPProblems {
+		problem("%s", text)
+	}
+	for _, server := range p.MCPServers {
+		for _, key := range p.mcpUndeclaredSettings(server) {
+			problem("MCP server %q names the setting %q, which config does not declare", server.Name, key)
+		}
+	}
 	for _, text := range p.AgentProblems {
 		problem("agents: %s", text)
 	}
