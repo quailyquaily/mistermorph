@@ -116,6 +116,9 @@ type runToolSearch struct {
 	handoff []tools.Tool
 	found   []string
 	touched []string
+	// borrowed marks a run on another run's prefix (RunOptions.Prefix): its requests start from
+	// that run's tools, and what it finds stays its own.
+	borrowed bool
 }
 
 type toolSearchContextKey struct{}
@@ -128,6 +131,25 @@ func withRunToolSearch(ctx context.Context, search *runToolSearch) context.Conte
 func runToolSearchFrom(ctx context.Context) *runToolSearch {
 	search, _ := ctx.Value(toolSearchContextKey{}).(*runToolSearch)
 	return search
+}
+
+// RunFoundTools reports, to a tool the run is executing, the hidden tools the run's requests
+// carry because the run found or used them so far, most recent first. They are what the
+// conversation would keep if the run ended now; a tool found in the step being executed is not
+// among them, since it is visible only from the next step. A run on another run's prefix
+// (RunOptions.Prefix, a steer run) reports none: the prefix it runs on has that run's tools, not
+// its own finds. ok is false when the run has no tool search.
+func RunFoundTools(ctx context.Context) (found []string, ok bool) {
+	search := runToolSearchFrom(ctx)
+	if search == nil {
+		return nil, false
+	}
+	search.mu.Lock()
+	defer search.mu.Unlock()
+	if search.borrowed {
+		return nil, true
+	}
+	return search.conversationTools(), true
 }
 
 // startToolSearch builds a run's visible set: every tool that is not hidden, plus the hidden

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -175,9 +176,45 @@ func sameWorkThreadRoute(originRoute llmutil.ResolvedRoute, originModel, originS
 	return true
 }
 
-func persistInheritedWorkThreadPrefix(ctx context.Context, checkpointRoot, threadConversationKey string, origin *workThreadOriginSnapshot) error {
+// inheritedWorkThreadFoundTools are the tool_search tools the calling run's requests carry when it
+// calls work_thread, as SaveFoundTools takes them: what the run found or used so far (recent),
+// and what its conversation had found before (earlier). A new thread on the same route starts
+// with them, so its tools match the calling run's cached prefix. A steer run reports no finds of
+// its own (it runs on the task's prefix), so its thread takes the conversation's; a run without
+// tool search gives none.
+func inheritedWorkThreadFoundTools(ctx context.Context, checkpointRoot string, origin *workThreadOriginSnapshot, logger *slog.Logger) (recent, earlier []string) {
+	if origin == nil {
+		return nil, nil
+	}
+	recent, ok := agent.RunFoundTools(ctx)
+	if !ok {
+		return nil, nil
+	}
+	// The calling run's own finds are saved only when it ends, so the file still holds what the
+	// run loaded when it was prepared.
+	earlier, err := contextcheckpoint.LoadFoundTools(checkpointRoot, origin.ConversationKey)
+	if err != nil {
+		// The calling run could not read them either, and runs without them.
+		if logger != nil {
+			logger.Warn("console_work_thread_origin_found_tools_unreadable", "origin_topic_id", origin.TopicID, "error", err.Error())
+		}
+		earlier = nil
+	}
+	return recent, earlier
+}
+
+// persistInheritedWorkThreadPrefix seeds a new thread's conversation from the calling run: its
+// checkpoint and prefix, and the found tools its requests carry (recentFound ahead of
+// earlierFound, as SaveFoundTools keeps them). After an error the caller resets the thread's
+// conversation, which clears whatever was seeded.
+func persistInheritedWorkThreadPrefix(ctx context.Context, checkpointRoot, threadConversationKey string, origin *workThreadOriginSnapshot, recentFound, earlierFound []string) error {
 	if origin == nil || len(origin.PrefixMessages) == 0 {
 		return fmt.Errorf("origin prefix is empty")
+	}
+	if len(recentFound)+len(earlierFound) > 0 {
+		if err := contextcheckpoint.SaveFoundTools(checkpointRoot, threadConversationKey, recentFound, earlierFound); err != nil {
+			return fmt.Errorf("seed thread found tools: %w", err)
+		}
 	}
 	if origin.HasOriginCheckpoint {
 		if err := contextcheckpoint.SeedWorkThreadCheckpoint(ctx, checkpointRoot, threadConversationKey, origin.OriginCheckpoint); err != nil {
@@ -332,7 +369,8 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 			if sameWorkThreadRoute(originSnap.Route, originSnap.Model, originSnap.Scene, threadRoute, threadModel, "console.loop") {
 				threadConversationKey := buildConsoleConversationKey(topicID)
 				checkpointRoot := generation.paths.CheckpointRoot
-				if err := persistInheritedWorkThreadPrefix(ctx, checkpointRoot, threadConversationKey, originSnap); err != nil {
+				recentFound, earlierFound := inheritedWorkThreadFoundTools(ctx, checkpointRoot, originSnap, r.currentLogger())
+				if err := persistInheritedWorkThreadPrefix(ctx, checkpointRoot, threadConversationKey, originSnap, recentFound, earlierFound); err != nil {
 					r.currentLogger().Warn("console_work_thread_prefix_save_failed", "topic_id", topicID, "origin_topic_id", originTopicID, "error", err.Error())
 					_ = contextcheckpoint.Reset(ctx, checkpointRoot, threadConversationKey)
 				} else {
