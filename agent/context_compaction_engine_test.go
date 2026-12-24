@@ -765,3 +765,71 @@ func TestOnlyCheckpointRequestsOverrideTimeoutAndRetries(t *testing.T) {
 		}
 	}
 }
+
+// A conversation of one-step turns has no measured input when a turn starts: its first request
+// compacts once the estimate reaches the trigger, not only past the end of the window.
+func TestRunCompactsBeforeFirstMainCallAtTrigger(t *testing.T) {
+	var history []llm.Message
+	for i := 0; i < 12; i++ {
+		history = append(history,
+			llm.Message{Role: "user", Content: "old question " + strings.Repeat("lorem ipsum ", 60)},
+			llm.Message{Role: "assistant", Content: "old answer " + strings.Repeat("dolor sit ", 60)},
+		)
+	}
+	estimate := estimateMainRequestTokens(history, nil)
+	for _, tt := range []struct {
+		name       string
+		window     int64
+		maxTrigger int
+		wantReason string
+	}{
+		// A window this small reserves 4096 tokens for output; the rest is the input limit.
+		{name: "estimate between the trigger and the input limit", window: int64(estimate*12/10 + 4096), wantReason: "input_threshold"},
+		{name: "estimate at the capped trigger of a large window", window: 1_000_000, maxTrigger: estimate / 2, wantReason: "input_threshold"},
+		{name: "estimate over the input limit", window: int64(estimate/2 + 4096), wantReason: "estimated_input_over_limit"},
+		{name: "estimate below the trigger", window: 1_000_000},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &contextCompactionTestClient{handler: func(_ int, req llm.Request) (llm.Result, error) {
+				if strings.HasSuffix(req.Scene, "context_compact") {
+					return contextCompactionResult(), nil
+				}
+				return finalResponse("done"), nil
+			}}
+			cfg := contextCompactionTestConfig()
+			cfg.ContextCompaction.MaxTriggerTokens = tt.maxTrigger
+			sink := &recordingEventSink{}
+			if _, _, err := newContextCompactionEngine(client, cfg).Run(WithEventSinkContext(context.Background(), sink), "current", RunOptions{
+				Model:                  "test-model",
+				Scene:                  "chat.loop",
+				History:                history,
+				ContextWindowTokens:    tt.window,
+				ContextCheckpointStore: newRunLocalCheckpointStore(),
+			}); err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			calls := client.allCalls()
+			if tt.wantReason == "" {
+				if len(calls) != 1 || strings.HasSuffix(calls[0].Scene, "context_compact") {
+					t.Fatalf("calls = %d (first scene %q), want the main request alone", len(calls), calls[0].Scene)
+				}
+				return
+			}
+			if len(calls) != 2 || !strings.HasSuffix(calls[0].Scene, "context_compact") {
+				t.Fatalf("calls = %d (first scene %q), want a compaction before the main request", len(calls), calls[0].Scene)
+			}
+			reason := ""
+			for _, event := range sink.all() {
+				if event.Kind == EventKindContextCompactionStart {
+					reason = event.Reason
+				}
+			}
+			if reason != tt.wantReason {
+				t.Fatalf("compaction reason = %q, want %q", reason, tt.wantReason)
+			}
+			if !requestContains(calls, 1, `"kind":"context_checkpoint"`) {
+				t.Fatalf("first main request has no checkpoint: %#v", calls[1].Messages)
+			}
+		})
+	}
+}

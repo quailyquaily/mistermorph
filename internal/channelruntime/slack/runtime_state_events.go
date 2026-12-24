@@ -377,8 +377,7 @@ func (s *slackRuntimeState) appendIgnoredInboundHistory(event slackInboundEvent)
 		return
 	}
 	s.mu.Lock()
-	currentHistory := s.history[historyScopeKey]
-	currentHistory = append(currentHistory, newSlackInboundHistoryItem(slackJob{
+	s.history[historyScopeKey] = chathistory.AppendStored(s.history[historyScopeKey], newSlackInboundHistoryItem(slackJob{
 		ConversationKey: conversationKey,
 		TeamID:          event.TeamID,
 		ChannelID:       event.ChannelID,
@@ -394,7 +393,6 @@ func (s *slackRuntimeState) appendIgnoredInboundHistory(event slackInboundEvent)
 		MentionUsers:    append([]string(nil), event.MentionUsers...),
 		ImagePaths:      busruntime.ImagePathsFromAttachments(event.ImageAttachments),
 	}))
-	s.history[historyScopeKey] = trimChatHistoryItems(currentHistory, s.historyCap)
 	s.mu.Unlock()
 }
 
@@ -644,7 +642,7 @@ func (s *slackRuntimeState) handleSocketEnvelope(ctx context.Context, envelope s
 	lightweightDecided := false
 	if isGroup && !contextCompactionOnly {
 		s.mu.Lock()
-		historySnapshot := append([]chathistory.ChatHistoryItem(nil), s.history[historyScopeKey]...)
+		historySnapshot := append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(s.history[historyScopeKey], s.recentHistoryLimit)...)
 		s.mu.Unlock()
 		decisionCtx := llmstats.WithRunID(ctx, slackTaskID(event.TeamID, event.ChannelID, event.MessageTS))
 		var addressingReactionTool *slacktools.ReactTool

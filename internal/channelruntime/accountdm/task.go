@@ -44,7 +44,8 @@ func platformName(channel busruntime.Channel) string {
 
 const (
 	stickySkillsCap = 16
-	historyLimit    = 8
+	// recentHistoryLimit is how many of the last history items the lightweight precheck reads.
+	recentHistoryLimit = 8
 )
 
 type dmJob struct {
@@ -276,13 +277,6 @@ func turnHistory(j dmJob, result taskResult, output string, now time.Time) []cha
 		items = append(items, outboundHistoryItem(j, output, now))
 	}
 	return items
-}
-
-func trimHistory(items []chathistory.ChatHistoryItem) []chathistory.ChatHistoryItem {
-	if len(items) > historyLimit {
-		items = items[len(items)-historyLimit:]
-	}
-	return append([]chathistory.ChatHistoryItem(nil), items...)
 }
 
 func capSkills(items []string) []string {

@@ -58,5 +58,10 @@ test("counts, sizes, ratios and limits keep their own inputs", () => {
   assert.equal(byPath.get("tools.codemode.max_memory_bytes").type, "int");
   assert.match(byPath.get("tools.codemode.max_memory_bytes").note, /64 MiB.*Approximate.*not a cap on process memory.*tool results/);
   assert.equal(byPath.get("context_compaction.trigger_ratio").editor, "percent");
+  const maxTrigger = byPath.get("context_compaction.max_trigger_tokens");
+  assert.equal(maxTrigger.type, "int");
+  assert.equal(maxTrigger.editor, "limit");
+  assert.equal(maxTrigger.defaultLimit, "180000");
+  assert.equal(maxTrigger.dependsOn, "context_compaction.enabled");
   assert.equal(byPath.get("secrets.aws_secrets_manager.region").duration, undefined);
 });

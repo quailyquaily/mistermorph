@@ -91,7 +91,7 @@ type slackRuntimeState struct {
 	taskTimeout                   time.Duration
 	groupTriggerMode              string
 	fileCacheDir                  string
-	historyCap                    int
+	recentHistoryLimit            int
 	addressingConfidenceThreshold float64
 	addressingInterjectThreshold  float64
 	mu                            sync.Mutex
@@ -168,7 +168,7 @@ func newSlackRuntimeState(config slackRuntimeStateConfig) (*slackRuntimeState, e
 		taskTimeout:                   config.options.TaskTimeout,
 		groupTriggerMode:              groupTriggerMode,
 		fileCacheDir:                  strings.TrimSpace(config.options.FileCacheDir),
-		historyCap:                    slackHistoryCapForMode(groupTriggerMode),
+		recentHistoryLimit:            slackRecentHistoryLimit(groupTriggerMode),
 		addressingConfidenceThreshold: config.options.AddressingConfidenceThreshold,
 		addressingInterjectThreshold:  config.options.AddressingInterjectThreshold,
 		history:                       make(map[string][]chathistory.ChatHistoryItem),

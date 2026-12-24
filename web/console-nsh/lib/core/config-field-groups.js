@@ -100,6 +100,15 @@ export const LLM_CONTEXT_CONFIG_GROUPS = [{
       dependsOn: "context_compaction.enabled",
       note: "Share of the context window used before older turns are compacted.",
     },
+    {
+      path: "context_compaction.max_trigger_tokens",
+      label: "Compact at most at",
+      type: "int",
+      editor: "limit",
+      defaultLimit: "180000",
+      dependsOn: "context_compaction.enabled",
+      note: "Input tokens at which older turns are compacted at the latest, however large the model's context window.",
+    },
   ],
 }];
 

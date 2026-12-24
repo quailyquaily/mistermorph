@@ -89,7 +89,7 @@ func runSlackTask(
 		mainRoute = llmutil.ResolvedRouteWithReasoningEffort(mainRoute, reasoningEffort)
 	}
 	mainModel := strings.TrimSpace(mainRoute.ClientConfig.Model)
-	checkpointHistory, err := rt.PrepareContextHistory(ctx, job.ConversationKey, history, newSlackInboundHistoryItem(job))
+	checkpointHistory, err := rt.PrepareContextHistory(ctx, slackContextCheckpointKeyForJob(job), history, newSlackInboundHistoryItem(job))
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -446,20 +446,15 @@ func slackSenderFromJob(job slackJob, isBot bool, botUserID string) chathistory.
 	}
 }
 
-func slackHistoryCapForMode(mode string) int {
+// slackRecentHistoryLimit is how many of the last history items the group addressing check
+// and the lightweight precheck read.
+func slackRecentHistoryLimit(mode string) int {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "talkative":
 		return 16
 	default:
 		return 8
 	}
-}
-
-func trimChatHistoryItems(items []chathistory.ChatHistoryItem, limit int) []chathistory.ChatHistoryItem {
-	if limit <= 0 || len(items) <= limit {
-		return append([]chathistory.ChatHistoryItem(nil), items...)
-	}
-	return append([]chathistory.ChatHistoryItem(nil), items[len(items)-limit:]...)
 }
 
 func capUniqueStrings(items []string, limit int) []string {
@@ -519,6 +514,15 @@ func slackHistoryScopeKeyForJob(job slackJob) string {
 		}
 	}
 	return strings.TrimSpace(job.ConversationKey)
+}
+
+// slackContextCheckpointKeyForJob keys a job's context checkpoint by the scope of the
+// history it summarises: a thread has its own history, so it has its own checkpoint,
+// and a channel message keeps the channel's. Read under another key, a checkpoint
+// would be judged against a history that never holds the item it covers through, and
+// be expired by the next run of another thread.
+func slackContextCheckpointKeyForJob(job slackJob) string {
+	return slackHistoryScopeKeyForJob(job)
 }
 
 func publishSlackBusOutbound(ctx context.Context, inprocBus *busruntime.Inproc, teamID, channelID, text, threadTS, correlationID string) (string, error) {

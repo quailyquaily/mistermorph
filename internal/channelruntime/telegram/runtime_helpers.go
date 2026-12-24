@@ -264,23 +264,18 @@ func firstNonEmptyString(values ...string) string {
 }
 
 const (
-	telegramHistoryCapTalkative = 16
-	telegramHistoryCapDefault   = 8
-	telegramStickySkillsCap     = 3
+	telegramRecentHistoryTalkative = 16
+	telegramRecentHistoryDefault   = 8
+	telegramStickySkillsCap        = 3
 )
 
-func telegramHistoryCapForMode(mode string) int {
+// telegramRecentHistoryLimit is how many of the last history items the group addressing
+// check and the lightweight precheck read.
+func telegramRecentHistoryLimit(mode string) int {
 	if strings.EqualFold(strings.TrimSpace(mode), "talkative") {
-		return telegramHistoryCapTalkative
+		return telegramRecentHistoryTalkative
 	}
-	return telegramHistoryCapDefault
-}
-
-func trimChatHistoryItems(items []chathistory.ChatHistoryItem, max int) []chathistory.ChatHistoryItem {
-	if max <= 0 || len(items) <= max {
-		return items
-	}
-	return items[len(items)-max:]
+	return telegramRecentHistoryDefault
 }
 
 var telegramAtMentionPattern = regexp.MustCompile(`@[A-Za-z0-9_]{3,64}`)

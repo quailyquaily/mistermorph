@@ -236,6 +236,7 @@ func runLoop(ctx context.Context, d Dependencies, opts Options) error {
 			logger.Error("task_state_write_error", "task_id", j.TaskID, "status", daemonruntime.TaskDone, "error", err.Error())
 			return
 		}
+		coveredThrough := bundle.TaskRuntime.ContextCoveredThrough(j.ConversationKey)
 		stateMu.Lock()
 		if runner.CurrentVersion(conversationKey) != currentVersion {
 			history[conversationKey] = nil
@@ -244,7 +245,7 @@ func runLoop(ctx context.Context, d Dependencies, opts Options) error {
 			if len(result.LoadedSkills) > 0 {
 				stickySkills[conversationKey] = capSkills(result.LoadedSkills)
 			}
-			history[conversationKey] = trimHistory(append(history[conversationKey], turnHistory(j, result, output, time.Now().UTC())...))
+			history[conversationKey] = taskruntime.AppendTurnHistory(history[conversationKey], coveredThrough, turnHistory(j, result, output, time.Now().UTC())...)
 		}
 		stateMu.Unlock()
 	}, runtimecore.ConversationRunnerOptions[string, dmJob]{
@@ -397,7 +398,7 @@ func runLoop(ctx context.Context, d Dependencies, opts Options) error {
 		if !compactOnly && runtimecore.LightweightPrecheckApplies(text, len(imagePaths) > 0) {
 			if lease, captureErr := generations.Capture(); captureErr == nil {
 				stateMu.Lock()
-				historySnapshot := append([]chathistory.ChatHistoryItem(nil), history[conversationKey]...)
+				historySnapshot := append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(history[conversationKey], recentHistoryLimit)...)
 				stateMu.Unlock()
 				result, emoji := runtimecore.RunLightweightPrecheck(handlerCtx, lease.Bundle(), runtimecore.LightweightPrecheckRequest{
 					Scene:          name + ".lightweight_decision",
@@ -418,7 +419,7 @@ func runLoop(ctx context.Context, d Dependencies, opts Options) error {
 					}
 					now := time.Now().UTC()
 					stateMu.Lock()
-					history[conversationKey] = trimHistory(append(history[conversationKey], inboundHistoryItem(j), outboundHistoryItem(j, emoji, now)))
+					history[conversationKey] = chathistory.AppendStored(history[conversationKey], inboundHistoryItem(j), outboundHistoryItem(j, emoji, now))
 					stateMu.Unlock()
 					return nil
 				case runtimecore.PrecheckText:

@@ -301,6 +301,8 @@ func (s *slackRuntimeState) runJob(workerCtx context.Context, conversationKey st
 		}
 	}
 
+	// The checkpoint is the thread's, like the history it is cut by.
+	coveredThrough := runtimeBundle.TaskRuntime.ContextCoveredThrough(slackContextCheckpointKeyForJob(job))
 	s.mu.Lock()
 	latestVersion := s.runner.CurrentVersion(conversationKey)
 	contextCompactionOnly := chatcommands.IsContextCompactCommand(job.Text)
@@ -312,29 +314,28 @@ func (s *slackRuntimeState) runJob(workerCtx context.Context, conversationKey st
 		s.stickySkillsByConv[historyScopeKey] = capUniqueStrings(loadedSkills, slackStickySkillsCap)
 	}
 	if !contextCompactionOnly {
-		currentHistory := s.history[historyScopeKey]
 		inboundHistory := newSlackInboundHistoryItem(job)
 		if outText != "" {
 			inboundHistory.Images = imagehistory.WithDescription(inboundHistory.Images, outText, "agent_final")
 		}
-		currentHistory = append(currentHistory, inboundHistory)
+		turn := []chathistory.ChatHistoryItem{inboundHistory}
 		if reaction != nil {
 			note := "[reacted]"
 			if emoji := strings.TrimSpace(reaction.Emoji); emoji != "" {
 				note = "[reacted: :" + emoji + ":]"
 			}
-			currentHistory = append(currentHistory, newSlackOutboundReactionHistoryItem(job, note, reaction.Emoji, time.Now().UTC(), s.botUserID))
+			turn = append(turn, newSlackOutboundReactionHistoryItem(job, note, reaction.Emoji, time.Now().UTC(), s.botUserID))
 		}
 		// Insights were sent while the task ran, before the reply.
 		if agentCtx != nil {
 			for _, text := range agentCtx.Insights {
-				currentHistory = append(currentHistory, newSlackOutboundAgentHistoryItem(job, text, time.Now().UTC(), s.botUserID))
+				turn = append(turn, newSlackOutboundAgentHistoryItem(job, text, time.Now().UTC(), s.botUserID))
 			}
 		}
 		if outText != "" {
-			currentHistory = append(currentHistory, newSlackOutboundAgentHistoryItem(job, outText, time.Now().UTC(), s.botUserID))
+			turn = append(turn, newSlackOutboundAgentHistoryItem(job, outText, time.Now().UTC(), s.botUserID))
 		}
-		s.history[historyScopeKey] = trimChatHistoryItems(currentHistory, s.historyCap)
+		s.history[historyScopeKey] = taskruntime.AppendTurnHistory(s.history[historyScopeKey], coveredThrough, turn...)
 	}
 	s.mu.Unlock()
 }

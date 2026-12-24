@@ -376,6 +376,7 @@ For how `workspace_dir` relates to `file_cache_dir` and `file_state_dir`, see [F
 
 - `context_compaction.enabled`
 - `context_compaction.trigger_ratio`
+- `context_compaction.max_trigger_tokens`: compacts at this many input tokens at the latest (default `180000`), so a model with a very large window does not carry `trigger_ratio` of it; `0` uses `trigger_ratio` alone
 - `max_steps`
 - `parse_retries`
 - `max_token_budget`

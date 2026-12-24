@@ -415,6 +415,7 @@ func runLineLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 					)
 				}
 			}
+			coveredThrough := runtimeBundle.TaskRuntime.ContextCoveredThrough(job.ConversationKey)
 			mu.Lock()
 			latestVersion := runner.CurrentVersion(conversationKey)
 			contextCompactionOnly := chatcommands.IsContextCompactCommand(job.Text)
@@ -426,22 +427,21 @@ func runLineLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 				stickySkillsByConv[conversationKey] = capUniqueStrings(loadedSkills, lineStickySkillsCap)
 			}
 			if !contextCompactionOnly {
-				cur := history[conversationKey]
 				inboundHistory := newLineInboundHistoryItem(job)
 				if outText != "" {
 					inboundHistory.Images = imagehistory.WithDescription(inboundHistory.Images, outText, "agent_final")
 				}
-				cur = append(cur, inboundHistory)
+				turn := []chathistory.ChatHistoryItem{inboundHistory}
 				// Insights were sent while the task ran, before the reply.
 				if agentCtx != nil {
 					for _, text := range agentCtx.Insights {
-						cur = append(cur, newLineOutboundAgentHistoryItem(job, text, time.Now().UTC()))
+						turn = append(turn, newLineOutboundAgentHistoryItem(job, text, time.Now().UTC()))
 					}
 				}
 				if outText != "" {
-					cur = append(cur, newLineOutboundAgentHistoryItem(job, outText, time.Now().UTC()))
+					turn = append(turn, newLineOutboundAgentHistoryItem(job, outText, time.Now().UTC()))
 				}
-				history[conversationKey] = trimChatHistoryItems(cur, lineHistoryCapForMode(groupTriggerMode))
+				history[conversationKey] = taskruntime.AppendTurnHistory(history[conversationKey], coveredThrough, turn...)
 			}
 			mu.Unlock()
 		},
@@ -492,13 +492,12 @@ func runLineLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		appendLightweightHistory := func() {
 			job := lineJobFromInbound(inbound)
 			mu.Lock()
-			cur := append(history[msg.ConversationKey], newLineInboundHistoryItem(job), newLineOutboundAgentHistoryItem(job, sentEmoji, time.Now().UTC()))
-			history[msg.ConversationKey] = trimChatHistoryItems(cur, lineHistoryCapForMode(groupTriggerMode))
+			history[msg.ConversationKey] = chathistory.AppendStored(history[msg.ConversationKey], newLineInboundHistoryItem(job), newLineOutboundAgentHistoryItem(job, sentEmoji, time.Now().UTC()))
 			mu.Unlock()
 		}
 		if !contextCompactionOnly && strings.EqualFold(strings.TrimSpace(inbound.ChatType), "group") {
 			mu.Lock()
-			historySnapshot := append([]chathistory.ChatHistoryItem(nil), history[msg.ConversationKey]...)
+			historySnapshot := append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(history[msg.ConversationKey], lineRecentHistoryLimit(groupTriggerMode))...)
 			mu.Unlock()
 			decisionCtx := llmstats.WithMetadata(context.Background(), lineTaskID(inbound.ChatID, inbound.MessageID), inbound.EventID)
 			addressingLease, captureErr := runtimeGenerations.Capture()
@@ -557,9 +556,7 @@ func runLineLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 				)
 				if strings.EqualFold(groupTriggerMode, "talkative") {
 					mu.Lock()
-					cur := history[msg.ConversationKey]
-					cur = append(cur, newLineInboundHistoryItem(lineJobFromInbound(inbound)))
-					history[msg.ConversationKey] = trimChatHistoryItems(cur, lineHistoryCapForMode(groupTriggerMode))
+					history[msg.ConversationKey] = chathistory.AppendStored(history[msg.ConversationKey], newLineInboundHistoryItem(lineJobFromInbound(inbound)))
 					mu.Unlock()
 				}
 				if untriggeredRecorder != nil {
@@ -612,7 +609,7 @@ func runLineLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		}
 		if !lightweightDecided && !contextCompactionOnly && runtimecore.LightweightPrecheckApplies(text, inbound.ImagePending || len(inbound.ImageAttachments) > 0) {
 			mu.Lock()
-			historySnapshot := append([]chathistory.ChatHistoryItem(nil), history[msg.ConversationKey]...)
+			historySnapshot := append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(history[msg.ConversationKey], lineRecentHistoryLimit(groupTriggerMode))...)
 			mu.Unlock()
 			if lease, captureErr := runtimeGenerations.Capture(); captureErr == nil {
 				result, _ := runtimecore.RunLightweightPrecheck(llmstats.WithMetadata(ctx, lineTaskID(inbound.ChatID, inbound.MessageID), inbound.EventID), lease.Bundle(), runtimecore.LightweightPrecheckRequest{

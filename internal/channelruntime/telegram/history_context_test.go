@@ -79,21 +79,11 @@ func TestNewTelegramInboundHistoryItem_MarksAgentSender(t *testing.T) {
 	}
 }
 
-func TestTrimChatHistoryItems_ModeCaps(t *testing.T) {
-	items := make([]chathistory.ChatHistoryItem, 0, 20)
-	for i := 0; i < 20; i++ {
-		items = append(items, chathistory.ChatHistoryItem{Text: "m"})
+func TestTelegramRecentHistoryLimit(t *testing.T) {
+	if got := telegramRecentHistoryLimit("talkative"); got != 16 {
+		t.Fatalf("talkative limit = %d, want 16", got)
 	}
-
-	talkativeCap := telegramHistoryCapForMode("talkative")
-	trimmedTalkative := trimChatHistoryItems(items, talkativeCap)
-	if len(trimmedTalkative) != 16 {
-		t.Fatalf("talkative cap len = %d, want 16", len(trimmedTalkative))
-	}
-
-	smartCap := telegramHistoryCapForMode("smart")
-	trimmedSmart := trimChatHistoryItems(items, smartCap)
-	if len(trimmedSmart) != 8 {
-		t.Fatalf("smart cap len = %d, want 8", len(trimmedSmart))
+	if got := telegramRecentHistoryLimit("smart"); got != 8 {
+		t.Fatalf("smart limit = %d, want 8", got)
 	}
 }

@@ -333,7 +333,7 @@ var sectionDescriptions = map[string]string{
 	"parse_retries":      "How often an unparsable model reply is retried.",
 	"max_token_budget":   "Token budget of one task (0: none).",
 	"tool_repeat_limit":  "Most successful calls of one tool in a task.",
-	"context_compaction": "When the conversation is compacted to fit the model's context window.",
+	"context_compaction": "When the conversation is compacted: at a share of the model's context window (trigger_ratio), and at most at max_trigger_tokens input tokens (0: no cap).",
 	"timeout":            "Longest time one task may run.",
 	"workspace_dir":      "Default workspace folder of file tools and commands.",
 	"file_state_dir":     "The state folder (agent.db and other state).",

@@ -169,14 +169,15 @@ func TestRecordUntriggeredConfigIsPerChannel(t *testing.T) {
 
 func TestTelegramConfigFromReaderReadsContextCompaction(t *testing.T) {
 	cfg := TelegramConfigFromReader(stubConfigReader{
-		"context_compaction.enabled":       false,
-		"context_compaction.trigger_ratio": 0.75,
+		"context_compaction.enabled":            false,
+		"context_compaction.trigger_ratio":      0.75,
+		"context_compaction.max_trigger_tokens": 150000,
 	})
 	resolved := cfg.AgentLimits.ContextCompaction
 	if resolved.Enabled == nil || *resolved.Enabled {
 		t.Fatalf("enabled = %#v, want explicit false", resolved.Enabled)
 	}
-	if resolved.TriggerRatio != 0.75 {
+	if resolved.TriggerRatio != 0.75 || resolved.MaxTriggerTokens != 150000 {
 		t.Fatalf("context compaction = %+v", resolved)
 	}
 }

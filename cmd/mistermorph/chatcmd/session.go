@@ -534,7 +534,7 @@ func buildChatSession(cmd *cobra.Command, deps Dependencies) (*chatSession, erro
 			ContextCompaction: agent.NewContextCompactionConfig(
 				viper.GetBool("context_compaction.enabled"),
 				viper.GetFloat64("context_compaction.trigger_ratio"),
-			),
+			).WithMaxTriggerTokens(viper.GetInt("context_compaction.max_trigger_tokens")),
 		},
 		EngineToolsConfig: &engineToolsConfig,
 	})

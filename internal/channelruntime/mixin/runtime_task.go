@@ -309,13 +309,8 @@ func mixinJobFromInbound(inbound mixinbus.InboundMessage) mixinJob {
 	}
 }
 
-func trimMixinHistory(items []chathistory.ChatHistoryItem) []chathistory.ChatHistoryItem {
-	const limit = 8
-	if len(items) > limit {
-		items = items[len(items)-limit:]
-	}
-	return append([]chathistory.ChatHistoryItem(nil), items...)
-}
+// mixinRecentHistoryLimit is how many of the last history items the lightweight precheck reads.
+const mixinRecentHistoryLimit = 8
 
 func capMixinSkills(items []string) []string {
 	out := make([]string, 0, len(items))

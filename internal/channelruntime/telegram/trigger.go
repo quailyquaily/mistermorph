@@ -201,7 +201,7 @@ func (s *telegramRuntimeState) runLightweightPrecheck(msg *telegramMessage, text
 		}
 	}()
 	s.stateMu.Lock()
-	history := append([]chathistory.ChatHistoryItem(nil), s.history[conversationKey]...)
+	history := append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(s.history[conversationKey], s.recentHistoryLimit)...)
 	s.stateMu.Unlock()
 	currentMessage := map[string]any{"text": strings.TrimSpace(text)}
 	sender := map[string]any{"chat_id": msg.Chat.ID, "chat_type": strings.TrimSpace(msg.Chat.Type)}

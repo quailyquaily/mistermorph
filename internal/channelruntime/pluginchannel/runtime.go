@@ -46,7 +46,8 @@ import (
 )
 
 const (
-	historyLimit       = 12
+	// recentHistoryLimit is how many of the last history items the group addressing check reads.
+	recentHistoryLimit = 12
 	stickySkillsCap    = 16
 	llmMaxImages       = 4
 	llmImageMaxBytes   = int64(5 << 20)
@@ -482,6 +483,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		}
 		_ = runtimecore.MarkTaskDone(daemonStore, j.TaskID, output)
 
+		coveredThrough := bundle.TaskRuntime.ContextCoveredThrough(j.ConversationKey)
 		stateMu.Lock()
 		if runner.CurrentVersion(conversationKey) == currentVersion && !chatcommands.IsContextCompactCommand(j.Text) {
 			if len(result.LoadedSkills) > 0 {
@@ -492,11 +494,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 				}
 			}
 			now := time.Now().UTC()
-			items := append(history[conversationKey], buildInboundHistoryItem(j), buildOutboundHistoryItem(j, output, now))
-			if len(items) > historyLimit {
-				items = items[len(items)-historyLimit:]
-			}
-			history[conversationKey] = items
+			history[conversationKey] = taskruntime.AppendTurnHistory(history[conversationKey], coveredThrough, buildInboundHistoryItem(j), buildOutboundHistoryItem(j, output, now))
 		}
 		stateMu.Unlock()
 	}, runtimecore.ConversationRunnerOptions[string, pluginJob]{
@@ -562,7 +560,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 						func() []chathistory.ChatHistoryItem {
 							stateMu.Lock()
 							defer stateMu.Unlock()
-							return append([]chathistory.ChatHistoryItem(nil), history[conversationKey]...)
+							return append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(history[conversationKey], recentHistoryLimit)...)
 						},
 						func(emoji string) error {
 							if hasAddReaction && spec.HasCapability(plugins.ChannelCapReactions) {
@@ -578,7 +576,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 					if reacted || !accepted {
 						if opts.RecordUntriggered && text != "" {
 							stateMu.Lock()
-							items := append(history[conversationKey], chathistory.ChatHistoryItem{
+							history[conversationKey] = chathistory.AppendStored(history[conversationKey], chathistory.ChatHistoryItem{
 								Channel:   channelID,
 								Kind:      chathistory.KindInboundUser,
 								ChatID:    conversationKey,
@@ -588,10 +586,6 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 								Sender:    chathistory.ChatHistorySender{UserID: ev.SenderID, Nickname: firstNonEmpty(ev.SenderName, ev.SenderID)},
 								Text:      text,
 							})
-							if len(items) > historyLimit {
-								items = items[len(items)-historyLimit:]
-							}
-							history[conversationKey] = items
 							stateMu.Unlock()
 						}
 						return nil

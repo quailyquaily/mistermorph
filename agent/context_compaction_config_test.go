@@ -82,3 +82,78 @@ func TestCheckpointRetainedEstimate(t *testing.T) {
 		}
 	}
 }
+
+func TestContextCompactionMaxTriggerTokensCapsTheTrigger(t *testing.T) {
+	capped := func(maxTrigger int) ContextCompactionConfig {
+		return NewContextCompactionConfig(true, 0.8).WithMaxTriggerTokens(maxTrigger)
+	}
+	// A 1M window reserves 32768 for output; 80% of the 967232 left is 773785.
+	for _, tt := range []struct {
+		name       string
+		window     int64
+		maxTrigger int
+		want       int64
+	}{
+		{name: "large window is capped", window: 1_000_000, maxTrigger: 180_000, want: 180_000},
+		{name: "zero is no cap", window: 1_000_000, maxTrigger: 0, want: 773_785},
+		{name: "cap above the ratio's trigger changes nothing", window: 128_000, maxTrigger: 180_000, want: 92_160},
+		{name: "cap at the ratio's trigger changes nothing", window: 128_000, maxTrigger: 92_160, want: 92_160},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ContextCompactionTriggerTokens(tt.window, "", capped(tt.maxTrigger)); got != tt.want {
+				t.Fatalf("trigger = %d, want %d", got, tt.want)
+			}
+			resolved := resolveContextCompactionConfig(capped(tt.maxTrigger), false)
+			inputLimit, trigger, _ := contextInputLimits(tt.window, resolved, 0)
+			if int64(trigger) != tt.want || trigger > inputLimit {
+				t.Fatalf("contextInputLimits trigger = %d (input limit %d), want %d", trigger, inputLimit, tt.want)
+			}
+		})
+	}
+	if err := capped(-1).Validate(); err == nil || !strings.Contains(err.Error(), "max trigger tokens") {
+		t.Fatalf("Validate() error = %v, want max trigger tokens error", err)
+	}
+	if err := capped(0).Validate(); err != nil {
+		t.Fatalf("Validate() with no cap: %v", err)
+	}
+}
+
+// With the trigger capped far below a large window, a compaction still folds a real share of the
+// context: its target is scaled from the cap, not from the window.
+func TestContextCompactionReleaseTargetScalesWithCappedTrigger(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		window      int64
+		maxTrigger  int
+		lastInput   int
+		wantCompact bool
+		wantTarget  int
+	}{
+		// 180000 / 0.80 = 225000; 60% of it is 135000; 181000 - 135000 + 4096 retained.
+		{name: "capped 1M window", window: 1_000_000, maxTrigger: 180_000, lastInput: 181_000, wantCompact: true, wantTarget: 50_096},
+		{name: "below the cap", window: 1_000_000, maxTrigger: 180_000, lastInput: 179_999},
+		// No cap: 60% of the 967232 input limit is 580339.
+		{name: "uncapped 1M window", window: 1_000_000, lastInput: 780_000, wantCompact: true, wantTarget: 780_000 - 580_339 + 4096},
+		// 128K window: input limit 115200, 60% is 69120; the cap is above the ratio's trigger.
+		{name: "cap above the ratio's trigger", window: 128_000, maxTrigger: 180_000, lastInput: 100_000, wantCompact: true, wantTarget: 100_000 - 69_120 + 4096},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st := &engineLoopState{
+				contextCompaction:      resolveContextCompactionConfig(NewContextCompactionConfig(true, 0.8).WithMaxTriggerTokens(tt.maxTrigger), false),
+				contextWindowTokens:    tt.window,
+				lastMainInputTokens:    tt.lastInput,
+				hasLastMainInputTokens: true,
+			}
+			decision := (&Engine{}).contextCompactionDecision(st)
+			if decision.ShouldCompact != tt.wantCompact {
+				t.Fatalf("ShouldCompact = %v, want %v (%+v)", decision.ShouldCompact, tt.wantCompact, decision)
+			}
+			if !tt.wantCompact {
+				return
+			}
+			if got := contextCompactionReleaseTarget(decision, st, nil); got != tt.wantTarget {
+				t.Fatalf("release target = %d, want %d (%+v)", got, tt.wantTarget, decision)
+			}
+		})
+	}
+}

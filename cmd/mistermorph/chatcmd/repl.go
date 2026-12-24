@@ -702,7 +702,13 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 					failTurn(checkpointErr)
 					continue
 				}
-				if found {
+				if found && sess.sharedTopics != nil {
+					history, historyBoundaries, checkpointErr = sess.topicHistoryAfterCheckpoint(ctx, checkpointStore, checkpoint, history, historyBoundaries)
+					if checkpointErr != nil {
+						failTurn(checkpointErr)
+						continue
+					}
+				} else if found {
 					history, historyBoundaries = contextcheckpoint.FilterMessageHistory(history, historyBoundaries, checkpoint.CoveredThrough)
 				}
 				stopCtx, stopCancel := context.WithCancelCause(ctx)

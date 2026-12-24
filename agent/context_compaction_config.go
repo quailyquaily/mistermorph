@@ -19,6 +19,10 @@ const (
 type ContextCompactionConfig struct {
 	Enabled      *bool
 	TriggerRatio float64
+	// MaxTriggerTokens caps the input size at which a run compacts, for models whose window is so
+	// large that TriggerRatio of it is far more context than a conversation should carry. Zero is
+	// no cap: the ratio alone decides.
+	MaxTriggerTokens int
 }
 
 func NewContextCompactionConfig(enabled bool, triggerRatio float64) ContextCompactionConfig {
@@ -28,17 +32,28 @@ func NewContextCompactionConfig(enabled bool, triggerRatio float64) ContextCompa
 	}
 }
 
+// WithMaxTriggerTokens is config with its trigger capped at maxTriggerTokens input tokens
+// (context_compaction.max_trigger_tokens); zero is no cap.
+func (config ContextCompactionConfig) WithMaxTriggerTokens(maxTriggerTokens int) ContextCompactionConfig {
+	config.MaxTriggerTokens = maxTriggerTokens
+	return config
+}
+
 func (config ContextCompactionConfig) Validate() error {
 	usesDefaultTriggerRatio := config.TriggerRatio == 0 && config.Enabled == nil
 	if !usesDefaultTriggerRatio && (config.TriggerRatio <= 0 || config.TriggerRatio >= 1) {
 		return fmt.Errorf("context compaction trigger ratio must be greater than 0 and less than 1")
 	}
+	if config.MaxTriggerTokens < 0 {
+		return fmt.Errorf("context compaction max trigger tokens must not be negative")
+	}
 	return nil
 }
 
 type resolvedContextCompactionConfig struct {
-	Enabled      bool
-	TriggerRatio float64
+	Enabled          bool
+	TriggerRatio     float64
+	MaxTriggerTokens int
 }
 
 func resolveContextCompactionConfig(config ContextCompactionConfig, disabledForRun bool) resolvedContextCompactionConfig {
@@ -51,8 +66,9 @@ func resolveContextCompactionConfig(config ContextCompactionConfig, disabledForR
 		ratio = defaultContextCompactionTriggerRatio
 	}
 	return resolvedContextCompactionConfig{
-		Enabled:      enabled && !disabledForRun,
-		TriggerRatio: ratio,
+		Enabled:          enabled && !disabledForRun,
+		TriggerRatio:     ratio,
+		MaxTriggerTokens: max(config.MaxTriggerTokens, 0),
 	}
 }
 
@@ -70,17 +86,35 @@ func contextInputLimits(contextWindowTokens int64, config resolvedContextCompact
 	}
 	inputLimit = window - outputReserve
 	trigger = int(float64(inputLimit) * config.TriggerRatio)
+	if config.MaxTriggerTokens > 0 && config.MaxTriggerTokens < trigger {
+		trigger = config.MaxTriggerTokens
+	}
 	if trigger < 1 {
 		trigger = 1
 	}
 	return inputLimit, trigger, outputReserve
 }
 
+// contextCompactionTargetLimit is the input limit a compaction's release target is scaled from:
+// inputLimit, or, when MaxTriggerTokens caps the trigger below the ratio's, the limit that cap
+// would be the ratio of. Scaled from the whole window, the target of a capped trigger would be
+// above the trigger itself, and each compaction would fold a single block.
+func contextCompactionTargetLimit(inputLimit int, trigger int, config resolvedContextCompactionConfig) int {
+	if inputLimit <= 0 || config.TriggerRatio <= 0 || config.MaxTriggerTokens <= 0 {
+		return inputLimit
+	}
+	if trigger >= int(float64(inputLimit)*config.TriggerRatio) {
+		return inputLimit
+	}
+	return min(inputLimit, int(float64(trigger)/config.TriggerRatio))
+}
+
 // ContextCompactionTriggerTokens is the input size, in tokens, at which a streamed run of model
 // compacts its context: the configured ratio of the window less the output the run reserves, which
-// is its default max output tokens or, for a model without one, the default output reserve. A run
-// that sets its own max output tokens reserves that instead, so its trigger differs. It returns 0
-// when compaction is off or the window is unknown.
+// is its default max output tokens or, for a model without one, the default output reserve, and no
+// more than the configured cap (MaxTriggerTokens). A run that sets its own max output tokens
+// reserves that instead, so its trigger differs. It returns 0 when compaction is off or the window
+// is unknown.
 func ContextCompactionTriggerTokens(contextWindowTokens int64, model string, config ContextCompactionConfig) int64 {
 	resolved := resolveContextCompactionConfig(config, false)
 	if !resolved.Enabled {
