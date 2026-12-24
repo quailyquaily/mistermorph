@@ -18,7 +18,7 @@ const (
 	DefaultMaxTokenBudget     = 0
 	// DefaultContextCompactionMaxTriggerTokens is the input size, in tokens, a conversation is
 	// compacted at on a model whose window would let it grow far past it.
-	DefaultContextCompactionMaxTriggerTokens = 180000
+	DefaultContextCompactionMaxTriggerTokens = 320000
 	DefaultToolRepeatLimit                   = agent.DefaultToolRepeatLimit
 	DefaultAgentMaxConcurrency               = agent.DefaultAgentMaxConcurrency
 	DefaultTaskTimeout                       = time.Hour

@@ -44,9 +44,10 @@ const api = (topics: unknown[] | ApiHandler = TOPICS): Record<string, ApiHandler
   "GET /proxy:/tasks": tasks,
 });
 
-/** Solo's page has its mode menu on a phone (in its bar), and none on a wide window. */
+/** Solo's page has its mode menu once: in the phone's bar, or in the island at a wide window's top left corner. */
 function expectSoloMenu(app: App, phone: boolean) {
-  expect(app.count("id:chat-mode-menu-trigger")).toBe(phone ? 1 : 0);
+  expect(app.count("id:chat-mode-menu-trigger")).toBe(1);
+  expect(app.count("id:chat-mode-island")).toBe(phone ? 0 : 1);
 }
 
 /** The list has these topics' rows, each once, and neither another of the tests' topics' nor Solo's. */
@@ -288,7 +289,7 @@ test("another agent without Solo lists its own topics with no mode menu, and the
     await app.waitFor("id:chat-topic-row-remote-1", { state: "gone" });
     if (mode === "solo") {
       await app.waitFor("text:Solo answers here.");
-      // A wide window in Solo mode: no menu, the mode is changed in Settings.
+      // A wide window in Solo mode: the menu is the island at the page's top left corner.
       expectSoloMenu(app, false);
       await chooseChatMode(app, "topics");
     }

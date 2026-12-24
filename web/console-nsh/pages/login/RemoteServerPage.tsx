@@ -2,7 +2,8 @@
 // the app connects to, before logging in there. The desktop app comes here from its connection
 // choice (ConnectionChoicePage.tsx) for a remote server; the phone app, which has no server of its
 // own, opens here while none is saved (the login page sends it). Setup's first step comes back here
-// with the address it was on (`?server=`), to enter another.
+// with the address it was on (`?server=`), to enter another. Otherwise the field starts from the
+// server last connected to (lib/platform.ts `lastServerAddress`), so it need not be typed again.
 //
 // The choice page's frame, quiet: a title, one line of what goes in, the address field (the QR scan
 // inside its end on the phone), then Next, which checks the address, saves it and goes on to the login page. Nothing is saved
@@ -17,7 +18,7 @@
 import { effect, Scroll, Text, untracked, View, windowSize } from "nsh";
 import { BackButton, Button } from "../../components/ui";
 import { translate as t } from "../../lib/core/context.js";
-import { awaitingConnectionChoice, isDesktop, isMobile, serverAddress } from "../../lib/platform";
+import { awaitingConnectionChoice, isDesktop, isMobile, lastServerAddress } from "../../lib/platform";
 import { currentRoute, navigate } from "../../lib/router";
 import { ServerAddressFields, ServerScanner, useServerEntry } from "./serverEntry";
 
@@ -48,7 +49,7 @@ export function RemoteServerPage(props: { preview?: "desktop" | "phone" }) {
         void navigate("/", { replace: true });
         return;
       }
-      e.reset(String(currentRoute().query.server || "") || (preview ? "" : serverAddress()));
+      e.reset(String(currentRoute().query.server || "") || (preview ? "" : lastServerAddress()));
     }),
   );
 

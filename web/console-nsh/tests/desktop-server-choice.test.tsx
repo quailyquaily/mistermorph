@@ -7,7 +7,7 @@
 // on a remote server (no `remoteServer`) shows its own address and no choice, as before.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
-import { type ApiRequest, MOBILE_SERVER_KEY, openConsole, ORIGIN } from "./harness";
+import { type ApiRequest, LAST_SERVER_KEY, MOBILE_SERVER_KEY, openConsole, ORIGIN } from "./harness";
 
 const FEATURES = ["pickFile", "saveFile", "restart", "remoteServer"];
 const REMOTE = "http://192.168.1.20:9080";
@@ -98,6 +98,17 @@ test("switched to a remote server in this run, back to the running local core at
   await app.waitFor("id:login-server >> text:This computer");
   await app.waitFor("id:insecure-banner", { state: "gone" });
   expect(app.host.calls().some((call) => call.name === "morph.desktop.useLocal")).toBe(false);
+  // The remote server is no longer the saved one, but its address is kept: the field starts from it.
+  expect(saved(app)[MOBILE_SERVER_KEY]).toBe("");
+  expect(saved(app)[LAST_SERVER_KEY]).toBe(REMOTE);
+  await app.press("role:button[Change server]");
+  await app.waitFor("id:login-server-place-remote");
+  await app.press("id:login-server-place-remote");
+  await app.waitFor("id:login-server-input");
+  expect(app.value("id:login-server-input")).toBe(REMOTE);
+  await app.press("id:login-server-place-local");
+  await app.press("id:login-server-save");
+  await app.waitFor("id:login-server-dialog", { state: "gone" });
   const before = calls.length;
   await app.type("id:login-password", "secret");
   await app.press("role:button[Log in]");

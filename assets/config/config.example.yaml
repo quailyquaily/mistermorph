@@ -1112,7 +1112,7 @@ context_compaction:
   # Compact at this many input tokens at the latest, whatever the model's window: on a 1M-token
   # model, trigger_ratio alone would let a long conversation grow to ~800K tokens before its
   # older turns are folded. 0 disables the cap and uses trigger_ratio alone.
-  max_trigger_tokens: 180000
+  max_trigger_tokens: 320000
 # Overall task execution timeout. On expiry, the root agent stops tool work
 # and summarizes partial results (no tools), using the selected LLM profile's
 # request_timeout for each request, including retries and fallback attempts.

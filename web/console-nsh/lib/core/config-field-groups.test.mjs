@@ -61,7 +61,7 @@ test("counts, sizes, ratios and limits keep their own inputs", () => {
   const maxTrigger = byPath.get("context_compaction.max_trigger_tokens");
   assert.equal(maxTrigger.type, "int");
   assert.equal(maxTrigger.editor, "limit");
-  assert.equal(maxTrigger.defaultLimit, "180000");
+  assert.equal(maxTrigger.defaultLimit, "320000");
   assert.equal(maxTrigger.dependsOn, "context_compaction.enabled");
   assert.equal(byPath.get("secrets.aws_secrets_manager.region").duration, undefined);
 });

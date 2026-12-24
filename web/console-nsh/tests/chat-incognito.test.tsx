@@ -105,6 +105,10 @@ test("the incognito button starts an incognito topic, and leaves it again", asyn
   await app.waitFor("id:chat-incognito-note");
   // The mark of the mode is a bar across the window's top, on any theme.
   expect(app.shows("id:chat-incognito-bar")).toBe(true);
+  // The unencrypted-connection bar (the test page is on plain HTTP) is under it: its top corners
+  // are rounded into the incognito bar's ink, so that bar keeps its arcs with both showing.
+  expect(app.count("id:insecure-banner-ground.ink")).toBe(1);
+  expect(app.layout("id:insecure-banner")!.y).toBe(app.layout("id:chat-incognito-bar")!.height);
   // Off again, and on: the button is a toggle while the topic is not started.
   await app.press("id:chat-incognito-toggle");
   await app.waitFor("id:chat-incognito-note", { state: "gone" });

@@ -10,7 +10,7 @@
 // and src/host.rs, with their own tests.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
-import { type ApiRequest, MOBILE_SERVER_KEY, openConsole, ORIGIN } from "./harness";
+import { type ApiRequest, LAST_SERVER_KEY, MOBILE_SERVER_KEY, openConsole, ORIGIN } from "./harness";
 import { APPEARANCE_DONE, setupWorld, without } from "./setupStub";
 
 const FEATURES = ["pickFile", "saveFile", "restart", "remoteServer"];
@@ -171,6 +171,19 @@ test("a remote server: Next opens the Remote server page without the local core,
   expect(app.enabled("id:connection-choice-next")).toBe(false);
   expect(saved(app)[MOBILE_SERVER_KEY] || "").toBe("");
   expect(localAsked(app)).toBe(0);
+});
+
+test("the Remote server page starts from the server last connected to, and saves an address that answers as the last one", async () => {
+  const { app } = await openFresh({ password: true, kv: { [LAST_SERVER_KEY]: REMOTE } });
+  await chooseRemote(app);
+  // Not the saved server: only what the field starts from.
+  expect(app.value("id:remote-server-input")).toBe(REMOTE);
+  expect(app.enabled("id:remote-server-next")).toBe(true);
+  expect(saved(app)[MOBILE_SERVER_KEY] || "").toBe("");
+  await app.press("id:remote-server-next");
+  await app.waitFor("id:login-password");
+  expect(saved(app)[MOBILE_SERVER_KEY]).toBe(REMOTE);
+  expect(saved(app)[LAST_SERVER_KEY]).toBe(REMOTE);
 });
 
 test("a remote server that is no address or does not answer says so; back at the choice the local core still works", async () => {

@@ -123,7 +123,9 @@ Files are under `web/console-nsh/`.
 - **Back**, on the desktop, goes to the connection choice: the outlined round button in the page's
   top left corner. The phone app has no Back: there is nowhere to go back to.
 - `?server=<address>` fills the field (Setup's Previous). Without it the field starts from the saved
-  address.
+  address, or from the server last connected to: that address is kept when the app goes back to
+  its local core or chooses where to connect again, and the login page's server dialog starts from
+  it too. It is only what the field starts from; nothing connects until Next.
 - Only the phone app, and the desktop app while it chooses where to connect, open it. Anywhere else
   the address opens the app as `/` does.
 

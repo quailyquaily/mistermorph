@@ -20,7 +20,7 @@ import { isMobile, mobileBottomNavVisible, systemInsets } from "../lib/shell";
 import { notePress } from "./motion/pressOrigin";
 import { AgentFavicon } from "./frame/AgentFavicon";
 import { INCOGNITO_CORNER, IncognitoBar, incognitoBarShown } from "./frame/IncognitoBar";
-import { InsecureBanner } from "./frame/InsecureBanner";
+import { INSECURE_BAR_FILL, InsecureBanner, insecureBannerShown } from "./frame/InsecureBanner";
 import { VoiceMode } from "./frame/VoiceMode";
 import { MobileBottomNavHost } from "./frame/MobileBottomNav";
 import { Sidebar } from "./frame/Sidebar";
@@ -41,7 +41,8 @@ export function Shell(props: { shellless: boolean; standalone: boolean; children
   return (
     // Plain paper: no grid behind the pages (design/ui-refresh.html, "no background patterns").
     <View
-      class={`flex-1 ${incognitoBarShown() ? "bg-foreground" : "bg-paper"}`}
+      // Behind the frame's rounded top corners: the fill of the bar right above it.
+      class={`flex-1 ${insecureBannerShown() ? INSECURE_BAR_FILL : incognitoBarShown() ? "bg-foreground" : "bg-paper"}`}
       onTouchStartCapture={(event) => {
         notePress(event.pageX, event.pageY);
         noteUserActivity();
@@ -52,11 +53,11 @@ export function Shell(props: { shellless: boolean; standalone: boolean; children
       <If when={!props.shellless && hasFavicon()}>
         <AgentFavicon />
       </If>
-      {/* An incognito conversation's bar across the top; the frame under it keeps its paper, with
-          its two top corners rounded into the bar. */}
+      {/* An incognito conversation's bar and the unencrypted-connection bar across the top; the
+          frame under them keeps its paper, with its two top corners rounded into the bar above it. */}
       <IncognitoBar />
       <InsecureBanner />
-      <View class={`relative flex-1 flex-row ${incognitoBarShown() ? `overflow-hidden bg-paper ${INCOGNITO_CORNER}` : ""}`}>
+      <View class={`relative flex-1 flex-row ${incognitoBarShown() || insecureBannerShown() ? `overflow-hidden bg-paper ${INCOGNITO_CORNER}` : ""}`}>
         <If when={withSidebar()}>
           <Sidebar />
         </If>
