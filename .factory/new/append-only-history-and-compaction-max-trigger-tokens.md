@@ -1,0 +1,78 @@
+# Switch all runtimes to append-only main-loop history and add context_compaction.max_trigger_tokens
+
+## lyric · 2026-12-24 16:32
+
+Today, every MisterMorph runtime already wires `PrepareContextHistory`, per-item `RenderHistoryMessages`, and `agent.Engine` auto-compaction (`agent/context_compaction_engine.go`). However, almost every runtime still truncates conversation history with a small pre-compaction **slide-by-1** window before `PrepareContextHistory` runs:
+
+- **Console** (Solo, ordinary topics, work threads — `cmd/mistermorph/consolecmd/local_runtime_history.go`): `consoleHistoryRestoreTaskLimit = 6` tasks;
+- **Telegram / Slack / Lark / LINE** (`internal/channelruntime/{telegram,slack,lark,line}/`): `trimChatHistoryItems` of `8` items (default) or `16` items (talkative);
+- **Mixin** (`internal/channelruntime/mixin/`): `trimMixinHistory`;
+- **AccountDM** (WeChat / WhatsApp — `internal/channelruntime/accountdm/`): `historyLimit = 8` items;
+- **PluginChannel** (Discord / X / embedded JS channels — `internal/channelruntime/pluginchannel/`): `historyLimit = 12` items;
+- **AgentLink** (`internal/channelruntime/agentlink/`): `historyLimit = 8` items;
+- **CLI `morph chat` local topics** (`cmd/mistermorph/chatcmd/local_topics.go`): `BuildTaskHistory(..., 200)` (slides by 1 after 200 tasks).
+
+This slide-by-1 truncation causes three severe problems across all runtimes:
+
+1. **100% history KV-cache invalidation on every turn once the small cap is reached:** From turn 5–7 onward, dropping 1 item from the front shifts `Messages[1]` on every single turn, busting the entire conversation-history KV cache on every turn and retaining cache hits only on `Tools + System`.
+2. **Premature context loss & unintended checkpoint deletion:** Conversations lose earlier turns at ~10K–15K tokens (far below the compaction threshold), and within 4–6 turns after a compaction, the `checkpoint.CoveredThrough` boundary slides out of the small window, causing `checkpointOutlived` (`internal/contextcheckpoint/history.go`) to delete the valid checkpoint summary.
+3. **Unbounded growth on 1M-window models once history is append-only:** With 400K–1M context-window models (e.g. `muse-ember-1.1`, `gpt-6.2-sol`, Claude 1M, Gemini 1M), pure `trigger_ratio: 0.80` waits until ~800,000 tokens before compacting, crossing 200K tiered-pricing cliffs and degrading latency/attention in long-lived chats like Solo or IM DMs.
+
+Adopt the standard append-only + sawtooth-compaction methodology (as used in Claude Code / Codex CLI / OpenCode) across **all** MisterMorph runtimes, and add `context_compaction.max_trigger_tokens`.
+
+---
+
+### 1. Add `context_compaction.max_trigger_tokens` (sawtooth cap for large-window models)
+
+Add an integer config option `context_compaction.max_trigger_tokens` (default `180000`; `0` means unlimited / no token cap, using `trigger_ratio` alone):
+
+- **Effective trigger formula (`agent/context_compaction_config.go`):**
+  - Compute `ratioTrigger = int(float64(inputLimit) * resolved.TriggerRatio)` as today.
+  - When `resolved.MaxTriggerTokens > 0 && resolved.MaxTriggerTokens < ratioTrigger`, cap `trigger = resolved.MaxTriggerTokens` (still clamped `>= 1` and `<= inputLimit`).
+  - `ContextCompactionTriggerTokens(contextWindowTokens, model, config)` must return this capped trigger so Console's Context Inspector (`CompactionTriggerTokens`) reports the true threshold.
+  - Validation: `MaxTriggerTokens < 0` is invalid.
+- **Sawtooth release target (`contextCompactionReleaseTarget` in `agent/context_compaction_engine.go`):**
+  - Today `desiredInput = int(float64(decision.InputLimit) * contextCompactionTargetRatio)` (`0.60 * InputLimit`). On a 1M-window model (`InputLimit ~ 968K`) with `trigger = 180000`, `0.60 * InputLimit = 580K > 180K`, which would yield `target <= 0` and compact only 1 block per turn!
+  - Fix `desiredInput` so it scales with the **effective** cap: `effectiveLimit := min(decision.InputLimit, int(float64(trigger)/resolved.TriggerRatio))` and `desiredInput = int(float64(effectiveLimit) * contextCompactionTargetRatio)` (e.g. at `trigger = 180000` and `trigger_ratio = 0.80`, `desiredInput = 135000`, folding ~45K+ tokens plus `checkpointRetainedEstimate` in one sawtooth drop).
+- **Cross-turn Step 0 compaction check (`contextCompactionDecision` in `agent/context_compaction_engine.go`):**
+  - Today, on Step 0 of a new turn (`!st.hasLastMainInputTokens`), `contextCompactionDecision` only triggers when `decision.EstimatedInput > decision.InputLimit` (100% of physical window) rather than `>= trigger`. Consequently, multi-turn chats made of 1-step turns never compacted at `trigger` (`80%` or `max_trigger_tokens`).
+  - Fix Step 0 so `decision.EstimatedInput >= trigger` triggers compaction before the first main request of the turn (using reason `"estimated_input_over_limit"` when `> decision.InputLimit` and `"input_threshold"` otherwise).
+  - In Console (`cmd/mistermorph/consolecmd/local_runtime.go` / `solo.go`), if the calling turn auto-compacted on Step 0 before invoking `work_thread`, ensure `startSoloThreadWithOrigin` refreshes `originSnap` against the origin store's latest checkpoint (`FilterMessageHistory` through the updated `CoveredThrough`) so a newly spawned work thread inherits the post-compaction checkpoint + filtered prefix that the parent turn actually sent.
+- **Config, defaults, catalog, and Console Settings UI wiring:**
+  - `internal/configdefaults/defaults.go`: `v.SetDefault("context_compaction.max_trigger_tokens", 180000)`.
+  - `assets/config/config.example.yaml`: document `max_trigger_tokens: 180000` under `context_compaction:` (`0` disables the token cap and uses `trigger_ratio` alone).
+  - `internal/configsettings/fields.go`: register `{Path: "context_compaction.max_trigger_tokens", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &zero}`.
+  - `internal/configtools/catalog.go`: document `context_compaction.max_trigger_tokens`.
+  - Wire `max_trigger_tokens` into every `ContextCompactionConfig` construction site (`cmd/mistermorph/consolecmd/local_runtime.go`, `cmd/mistermorph/chatcmd/session.go`, `cmd/mistermorph/runcmd/run.go`, `internal/channelopts/options.go`, `integration/`, etc.).
+  - Console Settings UI (`web/console-nsh/lib/core/config-field-groups.js`, `config-field-groups.test.mjs`, and locale strings if keyed): add `context_compaction.max_trigger_tokens` to `LLM_CONTEXT_CONFIG_GROUPS` using `type: "int", editor: "limit", defaultLimit: "180000", dependsOn: "context_compaction.enabled"` (matching `max_token_budget`'s existing `editor: "limit"` control).
+
+---
+
+### 2. Pure Append-Only main-loop history across all runtimes (no slide-by-1 truncation)
+
+Keep `Messages[1]` pinned across turns in every runtime until `context_compaction` folds older turns (or `/clear` resets the conversation):
+
+- **Decouple auxiliary lightweight/addressing history from main-loop history:**
+  - Decision-route / addressing / lightweight-precheck calls (`loadConsoleTopicHistory` in Console, `runtimecore.RunLightweightPrecheck`, and group addressing evaluators in `telegram`, `slack`, `lark`, `line`, `mixin`, `accountdm`, `pluginchannel`) must **continue passing only the recent tail** (e.g. last 6 tasks in Console; last 8 default / 16 talkative items in channels, sliced at the precheck/addressing call site without mutating stored conversation history) so small decision models stay fast and cheap.
+- **Console (`cmd/mistermorph/consolecmd/local_runtime_history.go`) & CLI `morph chat` (`cmd/mistermorph/chatcmd/local_topics.go`):**
+  - Remove the `6`-task cap on `loadConsoleRunHistory` (keeping `6` only for `loadConsoleTopicHistory`).
+  - Restore all conversation tasks since the latest `/clear` (scanning enough tasks from the topic store, e.g. up to `1000` or paging back to `/clear` / `checkpoint.CoveredThrough`, so `checkpointOutlived` continues to work as designed when `POST /tasks/{id}/replace` edits and drops a turn covered by a checkpoint in `local_runtime_edit.go`).
+  - Fallback safety ceiling when `context_compaction.enabled` is `false` and a topic exceeds the high scan cap (e.g. > `600` tasks): advance the start offset in **aligned chunks** (e.g. multiples of `100` tasks from the oldest retained boundary, never sliding by `1` task per turn) so `Messages[1]` remains stable for 100 consecutive turns even with compaction disabled.
+- **In-memory channel runtimes (`telegram`, `slack`, `lark`, `line`, `mixin`, `accountdm`, `pluginchannel`, `agentlink`, `socialpost`):**
+  - Replace the `8` / `12` / `16` slide-by-1 `trim*` calls on `history[conversationKey]` with a shared append-only history helper in `internal/chathistory`:
+    1. **Normal append:** append new `ChatHistoryItem` entries monotonically without per-turn front-trimming.
+    2. **Post-compaction memory reclamation without breaking `checkpointOutlived`:** when `PrepareContextHistory` / a completed run has a persisted `checkpoint` with non-empty `CoveredThrough` present at index `k > 0` of `history[conversationKey]`, prune `history[conversationKey]` to `history[k:]` — **retaining the single `CoveredThrough` anchor item at index `0`** and freeing everything strictly before it! Because `FilterAfterBoundary` already excludes `CoveredThrough` itself from prompt messages, keeping `history[0] == CoveredThrough` costs 0 prompt tokens, bounds in-memory slice growth across arbitrarily many compactions, and keeps `checkpointOutlived` returning `false` for active checkpoints!
+    3. **High chunked safety ceiling (for `context_compaction.enabled: false` or unaddressed group chatter):** enforce a high safety ceiling (e.g. `maxItems = 600`, chunk stride `100`) that drops `100` items at once only when `len(items) > maxItems`, never sliding by `1` item per message.
+
+---
+
+### 3. Tests & Docs
+
+- Unit tests in `agent/` for:
+  - `context_compaction.max_trigger_tokens` capping `ContextCompactionTriggerTokens` and `contextInputLimits` on large-window models (e.g. 1M window with `max_trigger_tokens: 180000` triggers at `180000`; `max_trigger_tokens: 0` triggers at `0.80 * inputLimit`; 128K window with `max_trigger_tokens: 180000` triggers at `0.80 * inputLimit`).
+  - `contextCompactionReleaseTarget` folding a substantial prefix when `max_trigger_tokens` caps a 1M window (no 1-block-per-turn thrashing).
+  - Step 0 (`!st.hasLastMainInputTokens`) triggering compaction when multi-turn 1-step history crosses `trigger`.
+- Unit tests in `internal/chathistory`, `cmd/mistermorph/consolecmd`, and channel runtimes verifying:
+  - Turns 7, 8, 9+ in Console and channel runtimes keep `Messages[1]` byte-identical (append-only, no slide-by-1 shift), while `LightweightPrecheck` / addressing still receives only the bounded tail slice.
+  - Post-compaction in-memory pruning reclaims items strictly before `CoveredThrough`, keeps the `CoveredThrough` anchor so the checkpoint does not expire on subsequent turns, and Console message edit (`local_runtime_edit_test.go`) still drops checkpoints whose covered turn was replaced.
+  - `config.example.yaml`, defaults tests, and `web/console-nsh` config field group tests pass.
