@@ -1,3 +1,7 @@
+---
+branch: factory/FT343-sqlite-open-close-drops-locks-and-reload-no-retry
+round: 1
+---
 # SQLite: opening the same db twice drops the process locks, WAL forks, and a failed config reload never retries
 
 ## lyric · 2026-12-24 10:45
@@ -79,3 +83,41 @@ Acceptance for defect 3:
 - `gofmt -l`, `go vet ./...`, `go test ./...` (repo test command from `.factory/factory.toml`).
 - New tests named above for defects 1–3.
 - Manual check worth doing in review: on a running nest, `ls -l /proc/<pid>/fd | grep journal` shows no `(deleted)` WAL after an external read-only open, and `/proc/<pid>/locks` shows a lock on the journal db (before the fix it shows locks for the `Shared`-backed dbs but none for the journal).
+
+## factory · plan · 2026-12-24 12:30
+Behaviour:
+- Defect 1: opening an existing sqlite database through `sqlitedb.OpenWithOptions` never opens/closes its file outside SQLite, so the process's POSIX locks survive a second open. A missing file is still created owner-only (0600).
+- Defect 2a: repeated `domainjournal.New` on one directory and repeated `memories.Open` on one path return handles sharing one `*sql.DB` pool per process. Closing one holder releases only its reference; the pool closes with the last holder. A closed journal still refuses appends and still reads. The shared journal pool is always `synchronous=FULL`, whatever the first opener asked for.
+- Defect 2b: no bash guarding change in this item (see report). The shipped guarantee is defect 1's lock.
+- Defect 3: a failed console config reload keeps its fingerprint unapplied and is retried with bounded backoff (first retry one poll interval later, doubling, capped at 30s; a newer config or a reported save retries at once). Eventual success is logged with `failed_attempts`. The poller still waits for a running reload before exiting.
+
+Design:
+- `sqlitedb`: stat first; create-private only when missing. The create-case close is safe because no connection of this process exists on a just-created file; the exists case must not touch the file (POSIX close drops all of the process's locks on it).
+- `domainjournal` and `memories`: package-level `sqlitedb.Shared` registries; `New`/`Open` Acquire, `Close` releases once (idempotent). Journal reads after Close take their own reference for the read. Durable is pinned FULL in the journal pool.
+- Ownership: `FileTaskStore`, `ConsoleFileStore`, `agentpair.Manager` get `Close()` closing only a journal the store/manager opened itself, never an injected one. `ConsoleFileStore.ApplyConfig` closes the handle it replaces.
+- Poller: apply the fingerprint only after a successful reload; backoff state resets on success or on a different fingerprint.
+
+Scope: sqlitedb create path + lock regression test; shared journal/memory pools + Close wiring + tests; console poller retry + tests. Out: protected_paths bash guarding, journal fork recovery tooling, ModelSupportsImageParts, segmentation/retention.
+
+Decisions: backoff base = poll interval, doubling, cap 30s; defect 2b handled by stating the guarantee, not by denying journal/memory basenames in bash; stores close only self-owned journals.
+
+Checking: `gofmt -l` empty, `go vet ./...`, `go test ./...`; new tests for lock survival (fails on old code), pool identity/refcount/FULL pinning, store Close ownership, poller fail-once-then-succeed and bounded retries. Not checked by hand: live nest `/proc/<pid>/locks` and deleted-WAL inspection (for review on a running nest).
+
+## factory · 2026-12-24 12:30
+Built on `factory/FT343-sqlite-open-close-drops-locks-and-reload-no-retry` (3 commits from `origin/master` a2bd1f444):
+
+- `1d7b292cb` fix(sqlitedb): opening a database that exists no longer opens and closes its file — `createPrivate` stats first and touches an existing file not at all; regression test in `internal/sqlitedb/lock_unix_test.go` asks from a child process for SQLite's EXCLUSIVE byte range before/after a second open and after the second pool closes, and fails on the old code (`"locked" after the second open`).
+- `7566cf27c` fix(journal,memories): one connection pool per journal.db and memory.db in a process — shared registries in `domainjournal` (always Durable/FULL) and `memories`; `Close` is a refcount release; `FileTaskStore`/`ConsoleFileStore`/`agentpair.Manager` gain `Close()` for self-owned journals only; `ConsoleFileStore.ApplyConfig` closes the replaced handle. Tests assert pool identity, close-one-holder-doesn't-break-another, reopen-after-last-release, and FULL pinning (`TestJournalDurableSetting` updated to the new invariant). `contacts_test.go` now closes via the store's `Close` instead of `s.db.Close()`, keeping its closed-store assertion.
+- `1bcbb2f67` fix(console): a config reload that failed is retried, with backoff — fingerprint applies only after success; retry after one poll interval, doubling to a 30s cap; a changed config or `noteConfigSaved` retries at once; success logged with `failed_attempts`; cancel-during-reload semantics preserved. Tests cover fail-once-then-succeed without the file changing again and bounded retries under permanent failure.
+
+Decisions: backoff cap 30s; defect 2b not built — `protected_paths.go` unchanged, because denying journal.db/memory.db basenames to agent bash would break legitimate workflows and is a policy change beyond this item. Audit: `internal/sqlitedb/snapshot.go` uses O_EXCL create on a destination that must not exist, which is not the open-existing-file bug; other OpenFile sites are not sqlite-path creates. External-WAL guarantee that holds: after defect 1, the daemon holding a live write transaction blocks an external EXCLUSIVE acquisition; locks are no longer dropped by in-process opens, so a single stray external open cannot checkpoint/unlink under a locked writer. No claim is made against an external writer that ignores locks.
+
+Installs: none.
+
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` — pass (exit 0), run by the coder and re-run by the manager in the worktree. Console sources did not change, so no `nsh check` was needed.
+
+Not checked: live-nest `/proc/<pid>/locks` / deleted-WAL inspection (for review on a running nest); repairing this nest's already-forked journal is operational and out of scope.
+
+Written outside the worktree and TMPDIR: none from this run's coder beyond shared caches; `/tmp` entries seen during the runs were recorded in the build dir's `outside` list (`/tmp/TestJournalCompactWriteLockDoesNotScaleWithPayloadSize515645772`, `/tmp/go-build3309118120`).
+
+Recovery note: the previous build run for this item stopped mid-work (defect 1 committed, defect 2a uncommitted, lock left stale). This run took over the stale lock after it aged past 10 minutes, kept the worktree, finished the item with Claude Code, and verified and pushed it. The coder process was stopped by the manager after it had committed and the full suite passed but before it exited cleanly; no commits were lost.
