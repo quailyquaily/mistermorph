@@ -120,6 +120,7 @@ func runLarkLightweightPrecheck(
 	inbound larkbus.InboundMessage,
 	conversationKey string,
 	history map[string][]chathistory.ChatHistoryItem,
+	recentLimit int,
 	mu *sync.Mutex,
 	personaDir string,
 	logger *slog.Logger,
@@ -130,7 +131,7 @@ func runLarkLightweightPrecheck(
 	}
 	defer lease.Release()
 	mu.Lock()
-	historySnapshot := append([]chathistory.ChatHistoryItem(nil), history[conversationKey]...)
+	historySnapshot := append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(history[conversationKey], recentLimit)...)
 	mu.Unlock()
 	reactTool := larktools.NewReactTool(newLarkToolAPI(api), inbound.MessageID)
 	result, _ := runtimecore.RunLightweightPrecheck(llmstats.WithMetadata(ctx, larkTaskID(inbound.ChatID, inbound.MessageID), inbound.EventID), lease.Bundle(), runtimecore.LightweightPrecheckRequest{

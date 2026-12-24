@@ -491,7 +491,7 @@ func consoleAgentLimitsFromReader(r interface {
 		ContextCompaction: agent.NewContextCompactionConfig(
 			r.GetBool("context_compaction.enabled"),
 			r.GetFloat64("context_compaction.trigger_ratio"),
-		),
+		).WithMaxTriggerTokens(r.GetInt("context_compaction.max_trigger_tokens")),
 	}
 }
 
@@ -1310,7 +1310,7 @@ func topicCompactionTriggerTokens(contextWindowTokens int64, model string, reade
 	return agent.ContextCompactionTriggerTokens(contextWindowTokens, model, agent.NewContextCompactionConfig(
 		reader.GetBool("context_compaction.enabled"),
 		reader.GetFloat64("context_compaction.trigger_ratio"),
-	))
+	).WithMaxTriggerTokens(reader.GetInt("context_compaction.max_trigger_tokens")))
 }
 
 func (r *consoleLocalRuntime) setWorkspaceForTopic(_ context.Context, topicID string, workspaceDir string) (daemonruntime.WorkspaceResolution, error) {

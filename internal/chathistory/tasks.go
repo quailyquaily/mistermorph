@@ -10,6 +10,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/consoleuser"
+	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 )
 
@@ -23,17 +24,86 @@ func BuildTaskHistoryWithToolRecords(tasks []taskdomain.TaskInfo, job taskdomain
 	return buildTaskHistory(tasks, job, limit, true)
 }
 
+// Limits of a conversation's main-loop history, which is append-only: turns are never dropped one
+// at a time from its front, since that would move the first history message on every turn, and
+// with it everything the provider has cached of the conversation. Older turns leave the prompt
+// when context compaction folds them into a checkpoint. A conversation that outgrows
+// TaskHistoryMaxTasks anyway (compaction off, say) loses its oldest turns TaskHistoryChunk at a
+// time, so the history's start still holds for that many turns.
+const (
+	TaskHistoryMaxTasks = 600
+	TaskHistoryChunk    = 100
+	// taskHistoryPageSize is how many tasks TasksSinceClear asks for at a time.
+	taskHistoryPageSize = 200
+)
+
+// BuildRunTaskHistory is the history a run's main loop starts from: every turn of the conversation
+// before job, back to its latest /clear, with each finished turn's tool record when toolRecords is
+// set. tasks is the conversation's tasks, newest first, back to that /clear (TasksSinceClear).
+// Past TaskHistoryMaxTasks turns the oldest are left out, TaskHistoryChunk at a time.
+func BuildRunTaskHistory(tasks []taskdomain.TaskInfo, job taskdomain.TaskInfo, toolRecords bool) []ChatHistoryItem {
+	prior := priorTasks(tasks, job, 0)
+	return taskHistoryItems(prior[ChunkedOverflow(len(prior), TaskHistoryMaxTasks, TaskHistoryChunk):], toolRecords)
+}
+
+// ChunkedOverflow is how many of count items, kept oldest first, to drop from the front so that at
+// most max remain, dropping only in multiples of chunk: 0 up to max, then chunk until count
+// passes max+chunk, and so on. The first item kept stays the same for chunk appends in a row.
+func ChunkedOverflow(count, max, chunk int) int {
+	if max <= 0 || chunk <= 0 || count <= max {
+		return 0
+	}
+	return (count - max + chunk - 1) / chunk * chunk
+}
+
+// TasksSinceClear is a conversation's tasks, newest first, back to its latest finished /clear (or
+// its start), for BuildRunTaskHistory. page returns up to limit of the conversation's tasks,
+// newest first, after the task at cursor ("" for the newest), as a task store's List does.
+func TasksSinceClear(page func(cursor string, limit int) []taskdomain.TaskInfo) []taskdomain.TaskInfo {
+	var out []taskdomain.TaskInfo
+	cursor := ""
+	for {
+		tasks := page(cursor, taskHistoryPageSize)
+		for _, task := range tasks {
+			out = append(out, task)
+			if taskClearsHistory(task) {
+				return out
+			}
+		}
+		if len(tasks) < taskHistoryPageSize {
+			return out
+		}
+		last := tasks[len(tasks)-1]
+		next := pagination.EncodeKeysetCursor(last.CreatedAt, last.ID)
+		if next == "" || next == cursor {
+			return out
+		}
+		cursor = next
+	}
+}
+
+func taskClearsHistory(task taskdomain.TaskInfo) bool {
+	command, _ := chatcommands.ParseCommand(task.Task)
+	return chatcommands.IsClearCommand(command) && task.Status == taskdomain.TaskDone
+}
+
 func buildTaskHistory(tasks []taskdomain.TaskInfo, job taskdomain.TaskInfo, limit int, toolRecords bool) []ChatHistoryItem {
 	if limit <= 0 || len(tasks) == 0 {
 		return nil
 	}
-	prior := make([]taskdomain.TaskInfo, 0, limit)
+	return taskHistoryItems(priorTasks(tasks, job, limit), toolRecords)
+}
+
+// priorTasks is the tasks (given newest first) whose turns come before job in its conversation,
+// oldest first: those since the latest finished /clear that said anything, and at most the limit
+// newest of them (all with limit 0).
+func priorTasks(tasks []taskdomain.TaskInfo, job taskdomain.TaskInfo, limit int) []taskdomain.TaskInfo {
+	var prior []taskdomain.TaskInfo
 	for _, task := range tasks {
 		if !taskPrecedes(task, job) {
 			continue
 		}
-		command, _ := chatcommands.ParseCommand(task.Task)
-		if chatcommands.IsClearCommand(command) && task.Status == taskdomain.TaskDone {
+		if taskClearsHistory(task) {
 			break
 		}
 		if chatcommands.IsContextCompactCommand(task.Task) {
@@ -45,12 +115,20 @@ func buildTaskHistory(tasks []taskdomain.TaskInfo, job taskdomain.TaskInfo, limi
 			continue
 		}
 		prior = append(prior, task)
-		if len(prior) == limit {
+		if limit > 0 && len(prior) == limit {
 			break
 		}
 	}
 	for left, right := 0, len(prior)-1; left < right; left, right = left+1, right-1 {
 		prior[left], prior[right] = prior[right], prior[left]
+	}
+	return prior
+}
+
+// taskHistoryItems is the history items of tasks' turns, given oldest first.
+func taskHistoryItems(prior []taskdomain.TaskInfo, toolRecords bool) []ChatHistoryItem {
+	if len(prior) == 0 {
+		return nil
 	}
 	history := make([]ChatHistoryItem, 0, len(prior)*2)
 	for _, task := range prior {

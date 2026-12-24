@@ -1,11 +1,13 @@
 package chathistory
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 )
 
@@ -180,5 +182,124 @@ func TestBuildTaskHistoryStartsAfterClear(t *testing.T) {
 				t.Errorf("%s %s: history keeps the older message = %v, want %v; the newer = %v", command, status, keepsOld, want, keepsNew)
 			}
 		}
+	}
+}
+
+func historyTestTasks(count int, start time.Time) []taskdomain.TaskInfo {
+	// Newest first, as a task store lists them.
+	tasks := make([]taskdomain.TaskInfo, 0, count)
+	for i := count; i >= 1; i-- {
+		created := start.Add(time.Duration(i) * time.Minute)
+		finished := created.Add(time.Second)
+		tasks = append(tasks, taskdomain.TaskInfo{
+			ID: fmt.Sprintf("t%04d", i), TopicID: "topic", Task: fmt.Sprintf("question %d", i), Status: taskdomain.TaskDone,
+			CreatedAt: created, FinishedAt: &finished,
+			Result: map[string]any{"final": map[string]any{"output": fmt.Sprintf("answer %d", i)}},
+		})
+	}
+	return tasks
+}
+
+func TestChunkedOverflow(t *testing.T) {
+	for _, tt := range []struct{ count, want int }{
+		{0, 0}, {599, 0}, {600, 0}, {601, 100}, {700, 100}, {701, 200}, {1234, 700},
+	} {
+		if got := ChunkedOverflow(tt.count, 600, 100); got != tt.want {
+			t.Errorf("ChunkedOverflow(%d, 600, 100) = %d, want %d", tt.count, got, tt.want)
+		}
+	}
+	if got := ChunkedOverflow(1000, 0, 100); got != 0 {
+		t.Errorf("no max = %d, want 0", got)
+	}
+}
+
+// A run's history keeps every turn since the latest /clear: its first item does not move as turns
+// are added, where the short history of the requests beside a run slides.
+func TestBuildRunTaskHistoryIsAppendOnly(t *testing.T) {
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	all := historyTestTasks(12, start)
+	first := ""
+	for turn := 2; turn <= 12; turn++ {
+		// The tasks before the turn's own, newest first.
+		prior := all[len(all)-turn+1:]
+		job := taskdomain.TaskInfo{ID: fmt.Sprintf("t%04d", turn), CreatedAt: start.Add(time.Duration(turn) * time.Minute)}
+		run := BuildRunTaskHistory(prior, job, false)
+		if len(run) != 2*(turn-1) {
+			t.Fatalf("turn %d: run history has %d items, want %d", turn, len(run), 2*(turn-1))
+		}
+		if first == "" {
+			first = BoundaryForItem(run[0])
+		}
+		if got := BoundaryForItem(run[0]); got != first || run[0].Text != "question 1" {
+			t.Fatalf("turn %d: run history starts at %q (%s), want the first turn", turn, run[0].Text, got)
+		}
+		tail := BuildTaskHistory(prior, job, 6)
+		if want := 2 * min(turn-1, 6); len(tail) != want {
+			t.Fatalf("turn %d: bounded history has %d items, want %d", turn, len(tail), want)
+		}
+	}
+}
+
+func TestBuildRunTaskHistoryStopsAtClearAndDropsOldTurnsInChunks(t *testing.T) {
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	job := func(n int) taskdomain.TaskInfo {
+		return taskdomain.TaskInfo{ID: "current", CreatedAt: start.Add(time.Duration(n+1) * time.Minute)}
+	}
+
+	tasks := historyTestTasks(10, start)
+	// The fourth task is a finished /clear: the history starts after it.
+	tasks[len(tasks)-4].Task = "/clear"
+	run := BuildRunTaskHistory(tasks, job(10), false)
+	if len(run) != 12 || run[0].Text != "question 5" {
+		t.Fatalf("history after /clear = %d items starting %q, want 12 starting at question 5", len(run), run[0].Text)
+	}
+
+	// Up to the ceiling nothing is dropped; past it the oldest turns go a chunk at a time, so the
+	// start holds for a chunk of turns.
+	for _, tt := range []struct {
+		count     int
+		wantFirst string
+	}{
+		{TaskHistoryMaxTasks, "question 1"},
+		{TaskHistoryMaxTasks + 1, "question 101"},
+		{TaskHistoryMaxTasks + TaskHistoryChunk, "question 101"},
+		{TaskHistoryMaxTasks + TaskHistoryChunk + 1, "question 201"},
+	} {
+		run := BuildRunTaskHistory(historyTestTasks(tt.count, start), job(tt.count), false)
+		if len(run) == 0 || run[0].Text != tt.wantFirst {
+			t.Fatalf("%d turns: history starts at %q, want %q", tt.count, run[0].Text, tt.wantFirst)
+		}
+		if turns := len(run) / 2; turns > TaskHistoryMaxTasks {
+			t.Fatalf("%d turns: history keeps %d, more than %d", tt.count, turns, TaskHistoryMaxTasks)
+		}
+	}
+}
+
+func TestTasksSinceClearPagesBackToTheClear(t *testing.T) {
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	all := historyTestTasks(450, start)
+	calls := 0
+	page := func(cursor string, limit int) []taskdomain.TaskInfo {
+		calls++
+		from := 0
+		if cursor != "" {
+			at, ok := pagination.ParseKeysetCursor(cursor)
+			if !ok {
+				t.Fatalf("bad cursor %q", cursor)
+			}
+			for from < len(all) && !pagination.FollowsKeysetCursor(all[from].CreatedAt, all[from].ID, at) {
+				from++
+			}
+		}
+		return all[from:min(from+limit, len(all))]
+	}
+	if got := TasksSinceClear(page); len(got) != 450 || calls != 3 {
+		t.Fatalf("tasks = %d in %d pages, want all 450 in 3", len(got), calls)
+	}
+	// A finished /clear ends the paging: the 300th newest task.
+	all[299].Task = "/clear"
+	calls = 0
+	if got := TasksSinceClear(page); len(got) != 300 || calls != 2 || got[len(got)-1].Task != "/clear" {
+		t.Fatalf("tasks = %d in %d pages, want 300 (through the /clear) in 2", len(got), calls)
 	}
 }

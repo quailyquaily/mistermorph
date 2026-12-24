@@ -79,7 +79,7 @@ func loadRuntimeSnapshotFromReader(v *viper.Viper) runtimeSnapshot {
 			ContextCompaction: agent.NewContextCompactionConfig(
 				v.GetBool("context_compaction.enabled"),
 				v.GetFloat64("context_compaction.trigger_ratio"),
-			),
+			).WithMaxTriggerTokens(v.GetInt("context_compaction.max_trigger_tokens")),
 		},
 		SkillsConfig:   cloneSkillsConfig(skillsutil.SkillsConfigFromReader(v)),
 		StaticRegistry: staticRegistry,

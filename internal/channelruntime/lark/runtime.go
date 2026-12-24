@@ -358,6 +358,7 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 					)
 				}
 			}
+			coveredThrough := runtimeBundle.TaskRuntime.ContextCoveredThrough(job.ConversationKey)
 			mu.Lock()
 			latestVersion := runner.CurrentVersion(conversationKey)
 			contextCompactionOnly := chatcommands.IsContextCompactCommand(job.Text)
@@ -369,22 +370,21 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 				stickySkillsByConv[conversationKey] = capUniqueStrings(loadedSkills, larkStickySkillsCap)
 			}
 			if !contextCompactionOnly {
-				cur := history[conversationKey]
 				inboundHistory := newLarkInboundHistoryItem(job)
 				if outText != "" {
 					inboundHistory.Images = imagehistory.WithDescription(inboundHistory.Images, outText, "agent_final")
 				}
-				cur = append(cur, inboundHistory)
+				turn := []chathistory.ChatHistoryItem{inboundHistory}
 				// Insights were sent while the task ran, before the reply.
 				if agentCtx != nil {
 					for _, text := range agentCtx.Insights {
-						cur = append(cur, newLarkOutboundAgentHistoryItem(job, text, time.Now().UTC()))
+						turn = append(turn, newLarkOutboundAgentHistoryItem(job, text, time.Now().UTC()))
 					}
 				}
 				if outText != "" {
-					cur = append(cur, newLarkOutboundAgentHistoryItem(job, outText, time.Now().UTC()))
+					turn = append(turn, newLarkOutboundAgentHistoryItem(job, outText, time.Now().UTC()))
 				}
-				history[conversationKey] = trimChatHistoryItems(cur, larkHistoryCapForMode(groupTriggerMode))
+				history[conversationKey] = taskruntime.AppendTurnHistory(history[conversationKey], coveredThrough, turn...)
 			}
 			mu.Unlock()
 		},
@@ -426,13 +426,12 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		appendLightweightHistory := func(emojiType string) {
 			job := larkJobFromInbound(inbound)
 			mu.Lock()
-			cur := append(history[msg.ConversationKey], newLarkInboundHistoryItem(job), newLarkOutboundAgentHistoryItem(job, "[reacted: "+emojiType+"]", time.Now().UTC()))
-			history[msg.ConversationKey] = trimChatHistoryItems(cur, larkHistoryCapForMode(groupTriggerMode))
+			history[msg.ConversationKey] = chathistory.AppendStored(history[msg.ConversationKey], newLarkInboundHistoryItem(job), newLarkOutboundAgentHistoryItem(job, "[reacted: "+emojiType+"]", time.Now().UTC()))
 			mu.Unlock()
 		}
 		if !contextCompactionOnly && strings.EqualFold(strings.TrimSpace(inbound.ChatType), "group") {
 			mu.Lock()
-			historySnapshot := append([]chathistory.ChatHistoryItem(nil), history[msg.ConversationKey]...)
+			historySnapshot := append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(history[msg.ConversationKey], larkRecentHistoryLimit(groupTriggerMode))...)
 			mu.Unlock()
 			decisionCtx := llmstats.WithMetadata(context.Background(), larkTaskID(inbound.ChatID, inbound.MessageID), inbound.EventID)
 			addressingLease, captureErr := runtimeGenerations.Capture()
@@ -489,9 +488,7 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 				)
 				if strings.EqualFold(groupTriggerMode, "talkative") {
 					mu.Lock()
-					cur := history[msg.ConversationKey]
-					cur = append(cur, newLarkInboundHistoryItem(larkJobFromInbound(inbound)))
-					history[msg.ConversationKey] = trimChatHistoryItems(cur, larkHistoryCapForMode(groupTriggerMode))
+					history[msg.ConversationKey] = chathistory.AppendStored(history[msg.ConversationKey], newLarkInboundHistoryItem(larkJobFromInbound(inbound)))
 					mu.Unlock()
 				}
 				if untriggeredRecorder != nil {
@@ -547,7 +544,7 @@ func runLarkLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		}
 		if !lightweightDecided && !contextCompactionOnly && strings.TrimSpace(inbound.MessageID) != "" &&
 			runtimecore.LightweightPrecheckApplies(text, len(inbound.ImageKeys) > 0 || len(inbound.ImageAttachments) > 0) {
-			result, emojiType := runLarkLightweightPrecheck(ctx, runtimeGenerations, api, inbound, msg.ConversationKey, history, &mu, d.RuntimePaths.PersonaDir, logger)
+			result, emojiType := runLarkLightweightPrecheck(ctx, runtimeGenerations, api, inbound, msg.ConversationKey, history, larkRecentHistoryLimit(groupTriggerMode), &mu, d.RuntimePaths.PersonaDir, logger)
 			switch result {
 			case runtimecore.PrecheckHandled:
 				appendLightweightHistory(emojiType)

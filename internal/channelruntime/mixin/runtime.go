@@ -288,6 +288,7 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			logger.Error("mixin_task_state_write_error", "task_id", job.TaskID, "status", daemonruntime.TaskDone, "error", err.Error())
 			return
 		}
+		coveredThrough := bundle.TaskRuntime.ContextCoveredThrough(job.ConversationKey)
 		stateMu.Lock()
 		latestVersion := runner.CurrentVersion(conversationKey)
 		compactOnly := chatcommands.IsContextCompactCommand(job.Text)
@@ -298,7 +299,7 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			if len(loadedSkills) > 0 {
 				stickySkills[conversationKey] = capMixinSkills(loadedSkills)
 			}
-			items := append(history[conversationKey], newMixinInboundHistoryItem(job))
+			items := []chathistory.ChatHistoryItem{newMixinInboundHistoryItem(job)}
 			// Insights were sent while the task ran, before the reply.
 			if agentCtx != nil {
 				for _, text := range agentCtx.Insights {
@@ -308,7 +309,7 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 			if output != "" {
 				items = append(items, newMixinOutboundHistoryItem(job, output, time.Now().UTC()))
 			}
-			history[conversationKey] = trimMixinHistory(items)
+			history[conversationKey] = taskruntime.AppendTurnHistory(history[conversationKey], coveredThrough, items...)
 		}
 		stateMu.Unlock()
 	}, runtimecore.ConversationRunnerOptions[string, mixinJob]{
@@ -484,7 +485,7 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		if !chatcommands.IsContextCompactCommand(text) && runtimecore.LightweightPrecheckApplies(text, len(inbound.ImageAttachments) > 0) {
 			if lease, captureErr := generations.Capture(); captureErr == nil {
 				stateMu.Lock()
-				historySnapshot := append([]chathistory.ChatHistoryItem(nil), history[conversationKey]...)
+				historySnapshot := append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(history[conversationKey], mixinRecentHistoryLimit)...)
 				stateMu.Unlock()
 				result, emoji := runtimecore.RunLightweightPrecheck(llmstats.WithRunID(handlerCtx, mixinTaskID(inbound.ConversationID, inbound.MessageID)), lease.Bundle(), runtimecore.LightweightPrecheckRequest{
 					Scene:          "mixin.lightweight_decision",
@@ -502,7 +503,7 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 				case runtimecore.PrecheckHandled:
 					job := mixinJobFromInbound(inbound)
 					stateMu.Lock()
-					history[conversationKey] = trimMixinHistory(append(history[conversationKey], newMixinInboundHistoryItem(job), newMixinOutboundHistoryItem(job, emoji, time.Now().UTC())))
+					history[conversationKey] = chathistory.AppendStored(history[conversationKey], newMixinInboundHistoryItem(job), newMixinOutboundHistoryItem(job, emoji, time.Now().UTC()))
 					stateMu.Unlock()
 					return nil
 				case runtimecore.PrecheckText:

@@ -10,35 +10,38 @@ import (
 )
 
 const (
-	DefaultHeartbeatInterval      = 30 * time.Minute
-	DefaultCronMaxConcurrency     = 8
-	DefaultLLMRequestTimeout      = 90 * time.Second
-	DefaultMaxSteps               = agent.DefaultMaxSteps
-	DefaultParseRetries           = agent.DefaultParseRetries
-	DefaultMaxTokenBudget         = 0
-	DefaultToolRepeatLimit        = agent.DefaultToolRepeatLimit
-	DefaultAgentMaxConcurrency    = agent.DefaultAgentMaxConcurrency
-	DefaultTaskTimeout            = time.Hour
-	DefaultFileCacheDir           = "~/.cache/morph"
-	DefaultFileCacheMaxAge        = 7 * 24 * time.Hour
-	DefaultFileCacheMaxFiles      = 1000
-	DefaultFileCacheMaxTotalBytes = int64(512 * 1024 * 1024)
-	DefaultChannelMaxConcurrency  = 8
-	DefaultBusMaxInFlight         = 1024
-	DefaultServerMaxQueue         = 100
-	DefaultGroupTriggerMode       = "talkative"
-	DefaultAddressingThreshold    = 0.6
-	DefaultTelegramPollTimeout    = 30 * time.Second
-	DefaultSlackBaseURL           = "https://slack.com/api"
-	DefaultLineBaseURL            = "https://api.line.me"
-	DefaultLineWebhookListen      = "127.0.0.1:18080"
-	DefaultLineWebhookPath        = "/line/webhook"
-	DefaultLarkBaseURL            = "https://open.feishu.cn/open-apis"
-	DefaultAgentSendCooldown      = 30 * time.Second
-	DefaultAgentLinkMaxHops       = 6
-	DefaultAgentLinkQueueTTL      = 24 * time.Hour
-	DefaultAgentLinkInactiveAfter = 24 * time.Hour
-	DefaultAgentLinkReplyTimeout  = 2 * time.Minute
+	DefaultHeartbeatInterval  = 30 * time.Minute
+	DefaultCronMaxConcurrency = 8
+	DefaultLLMRequestTimeout  = 90 * time.Second
+	DefaultMaxSteps           = agent.DefaultMaxSteps
+	DefaultParseRetries       = agent.DefaultParseRetries
+	DefaultMaxTokenBudget     = 0
+	// DefaultContextCompactionMaxTriggerTokens is the input size, in tokens, a conversation is
+	// compacted at on a model whose window would let it grow far past it.
+	DefaultContextCompactionMaxTriggerTokens = 180000
+	DefaultToolRepeatLimit                   = agent.DefaultToolRepeatLimit
+	DefaultAgentMaxConcurrency               = agent.DefaultAgentMaxConcurrency
+	DefaultTaskTimeout                       = time.Hour
+	DefaultFileCacheDir                      = "~/.cache/morph"
+	DefaultFileCacheMaxAge                   = 7 * 24 * time.Hour
+	DefaultFileCacheMaxFiles                 = 1000
+	DefaultFileCacheMaxTotalBytes            = int64(512 * 1024 * 1024)
+	DefaultChannelMaxConcurrency             = 8
+	DefaultBusMaxInFlight                    = 1024
+	DefaultServerMaxQueue                    = 100
+	DefaultGroupTriggerMode                  = "talkative"
+	DefaultAddressingThreshold               = 0.6
+	DefaultTelegramPollTimeout               = 30 * time.Second
+	DefaultSlackBaseURL                      = "https://slack.com/api"
+	DefaultLineBaseURL                       = "https://api.line.me"
+	DefaultLineWebhookListen                 = "127.0.0.1:18080"
+	DefaultLineWebhookPath                   = "/line/webhook"
+	DefaultLarkBaseURL                       = "https://open.feishu.cn/open-apis"
+	DefaultAgentSendCooldown                 = 30 * time.Second
+	DefaultAgentLinkMaxHops                  = 6
+	DefaultAgentLinkQueueTTL                 = 24 * time.Hour
+	DefaultAgentLinkInactiveAfter            = 24 * time.Hour
+	DefaultAgentLinkReplyTimeout             = 2 * time.Minute
 )
 
 // Apply sets all shared defaults used by CLI and desktop console mode.
@@ -71,6 +74,7 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tool_repeat_limit", DefaultToolRepeatLimit)
 	v.SetDefault("context_compaction.enabled", true)
 	v.SetDefault("context_compaction.trigger_ratio", 0.80)
+	v.SetDefault("context_compaction.max_trigger_tokens", DefaultContextCompactionMaxTriggerTokens)
 	v.SetDefault("timeout", DefaultTaskTimeout)
 	v.SetDefault("tools.plan_create.enabled", false)
 	v.SetDefault("tools.plan_create.max_steps", 6)

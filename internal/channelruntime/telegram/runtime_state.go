@@ -94,7 +94,7 @@ type telegramRuntimeState struct {
 	allowedChatIDs        map[int64]bool
 	botUser               string
 	botID                 int64
-	historyCap            int
+	recentHistoryLimit    int
 	groupTriggerMode      string
 
 	stateMu            sync.Mutex
@@ -172,7 +172,7 @@ func newTelegramRuntimeState(config telegramRuntimeStateConfig) (*telegramRuntim
 		allowedChatIDs:        allowedChatIDs,
 		botUser:               strings.TrimSpace(config.botUser),
 		botID:                 config.botID,
-		historyCap:            telegramHistoryCapForMode(groupTriggerMode),
+		recentHistoryLimit:    telegramRecentHistoryLimit(groupTriggerMode),
 		groupTriggerMode:      groupTriggerMode,
 		history:               make(map[string][]chathistory.ChatHistoryItem),
 		stickySkillsByChat:    make(map[string][]string),

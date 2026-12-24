@@ -125,7 +125,7 @@ func (s *slackRuntimeState) runLightweightPrecheck(ctx context.Context, inbound 
 		}
 	}()
 	s.mu.Lock()
-	history := append([]chathistory.ChatHistoryItem(nil), s.history[historyScopeKey]...)
+	history := append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(s.history[historyScopeKey], s.recentHistoryLimit)...)
 	s.mu.Unlock()
 	job := slackJob{
 		TeamID:       inbound.TeamID,
@@ -181,13 +181,11 @@ func (s *slackRuntimeState) runLightweightPrecheck(ctx context.Context, inbound 
 	}
 	now := time.Now().UTC()
 	s.mu.Lock()
-	current := append(s.history[historyScopeKey], newSlackInboundHistoryItem(job))
+	answer := newSlackOutboundAgentHistoryItem(job, emoji, now, s.botUserID)
 	if nativeReaction {
-		current = append(current, newSlackOutboundReactionHistoryItem(job, "[reacted: :"+emoji+":]", emoji, now, s.botUserID))
-	} else {
-		current = append(current, newSlackOutboundAgentHistoryItem(job, emoji, now, s.botUserID))
+		answer = newSlackOutboundReactionHistoryItem(job, "[reacted: :"+emoji+":]", emoji, now, s.botUserID)
 	}
-	s.history[historyScopeKey] = trimChatHistoryItems(current, s.historyCap)
+	s.history[historyScopeKey] = chathistory.AppendStored(s.history[historyScopeKey], newSlackInboundHistoryItem(job), answer)
 	s.mu.Unlock()
 	return result
 }

@@ -53,7 +53,7 @@ func agentLimitsFromReader(r ConfigReader) agent.Limits {
 		ContextCompaction: agent.NewContextCompactionConfig(
 			r.GetBool("context_compaction.enabled"),
 			r.GetFloat64("context_compaction.trigger_ratio"),
-		),
+		).WithMaxTriggerTokens(r.GetInt("context_compaction.max_trigger_tokens")),
 	}
 }
 

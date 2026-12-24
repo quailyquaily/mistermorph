@@ -244,7 +244,7 @@ func bootstrapTelegramRuntimeState(ctx context.Context, d Dependencies, opts Run
 		"group_trigger_mode", state.groupTriggerMode,
 		"addressing_confidence_threshold", opts.AddressingConfidenceThreshold,
 		"addressing_interject_threshold", opts.AddressingInterjectThreshold,
-		"telegram_history_cap", state.historyCap,
+		"telegram_history_cap", state.recentHistoryLimit,
 	)
 	return state, nil
 }
@@ -489,6 +489,7 @@ func (s *telegramRuntimeState) runJob(workerCtx context.Context, conversationKey
 		}
 	}
 
+	coveredThrough := runtimeBundle.TaskRuntime.ContextCoveredThrough(job.ConversationKey)
 	s.stateMu.Lock()
 	latestVersion := s.runner.CurrentVersion(conversationKey)
 	contextCompactionOnly := chatcommands.IsContextCompactCommand(job.Text)
@@ -500,33 +501,32 @@ func (s *telegramRuntimeState) runJob(workerCtx context.Context, conversationKey
 		s.stickySkillsByChat[conversationKey] = capUniqueStrings(loadedSkills, telegramStickySkillsCap)
 	}
 	if !contextCompactionOnly {
-		current := s.history[conversationKey]
 		inboundHistory := newTelegramInboundHistoryItem(job)
 		if publishText {
 			inboundHistory.Images = imagehistory.WithDescription(inboundHistory.Images, outText, "agent_final")
 		}
-		current = append(current, inboundHistory)
+		turn := []chathistory.ChatHistoryItem{inboundHistory}
 		if reaction != nil {
 			note := "[reacted]"
 			if emoji := strings.TrimSpace(reaction.Emoji); emoji != "" {
 				note = "[reacted: " + emoji + "]"
 			}
-			current = append(current, newTelegramOutboundReactionHistoryItem(chatID, job.ChatType, note, reaction.Emoji, time.Now().UTC(), s.botUser))
+			turn = append(turn, newTelegramOutboundReactionHistoryItem(chatID, job.ChatType, note, reaction.Emoji, time.Now().UTC(), s.botUser))
 		}
 		// The messages sent while the task ran (insights, then plan step notes) come before the
 		// reply, as in the chat.
 		if agentCtx != nil {
 			for _, text := range agentCtx.Insights {
-				current = append(current, newTelegramOutboundAgentHistoryItem(chatID, job.ChatType, text, time.Now().UTC(), s.botUser))
+				turn = append(turn, newTelegramOutboundAgentHistoryItem(chatID, job.ChatType, text, time.Now().UTC(), s.botUser))
 			}
 		}
 		for _, note := range telegramPlanStepNotes(final, agentCtx) {
-			current = append(current, newTelegramOutboundAgentHistoryItem(chatID, job.ChatType, note, time.Now().UTC(), s.botUser))
+			turn = append(turn, newTelegramOutboundAgentHistoryItem(chatID, job.ChatType, note, time.Now().UTC(), s.botUser))
 		}
 		if publishText {
-			current = append(current, newTelegramOutboundAgentHistoryItem(chatID, job.ChatType, outText, time.Now().UTC(), s.botUser))
+			turn = append(turn, newTelegramOutboundAgentHistoryItem(chatID, job.ChatType, outText, time.Now().UTC(), s.botUser))
 		}
-		s.history[conversationKey] = trimChatHistoryItems(current, s.historyCap)
+		s.history[conversationKey] = taskruntime.AppendTurnHistory(s.history[conversationKey], coveredThrough, turn...)
 	}
 	s.stateMu.Unlock()
 }
@@ -943,8 +943,7 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 			}
 		}
 		s.stateMu.Lock()
-		current := s.history[conversationKey]
-		current = append(current, newTelegramInboundHistoryItem(telegramJob{
+		s.history[conversationKey] = chathistory.AppendStored(s.history[conversationKey], newTelegramInboundHistoryItem(telegramJob{
 			ChatID:          chatID,
 			MessageThreadID: messageThreadID,
 			MessageID:       message.MessageID,
@@ -958,7 +957,6 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 			FromIsAgent:     fromIsAgent,
 			Text:            ignoredText,
 		}))
-		s.history[conversationKey] = trimChatHistoryItems(current, s.historyCap)
 		s.stateMu.Unlock()
 	}
 	recordUntriggered := func() {
@@ -1144,7 +1142,7 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 				return
 			}
 			s.stateMu.Lock()
-			historySnapshot := append([]chathistory.ChatHistoryItem(nil), s.history[conversationKey]...)
+			historySnapshot := append([]chathistory.ChatHistoryItem(nil), chathistory.Tail(s.history[conversationKey], s.recentHistoryLimit)...)
 			s.stateMu.Unlock()
 			var addressingReactionTool *telegramtools.ReactTool
 			var reactionTool tools.Tool
@@ -1318,8 +1316,7 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 		case runtimecore.PrecheckHandled:
 			appendIgnoredInboundHistory(rawText)
 			s.stateMu.Lock()
-			current := append(s.history[conversationKey], newTelegramOutboundReactionHistoryItem(chatID, chatType, "[reacted: "+emoji+"]", emoji, time.Now().UTC(), s.botUser))
-			s.history[conversationKey] = trimChatHistoryItems(current, s.historyCap)
+			s.history[conversationKey] = chathistory.AppendStored(s.history[conversationKey], newTelegramOutboundReactionHistoryItem(chatID, chatType, "[reacted: "+emoji+"]", emoji, time.Now().UTC(), s.botUser))
 			s.stateMu.Unlock()
 			return
 		case runtimecore.PrecheckText:

@@ -42,7 +42,8 @@ func TestRun_PrefixIsTheFirstRequestAsSentAfterCompaction(t *testing.T) {
 		wantHanded  int
 	}{
 		{name: "compacted before the first request", window: 3000, wantHanded: 1},
-		{name: "compacted because the first request was too long", window: 12000, refuseFirst: true, wantHanded: 2},
+		// A window the estimate stays under the trigger of: only the refusal compacts.
+		{name: "compacted because the first request was too long", window: 20000, refuseFirst: true, wantHanded: 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

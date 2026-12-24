@@ -270,20 +270,15 @@ func lineSenderFromJob(job lineJob, isBot bool) chathistory.ChatHistorySender {
 	}
 }
 
-func lineHistoryCapForMode(mode string) int {
+// lineRecentHistoryLimit is how many of the last history items the group addressing check
+// and the lightweight precheck read.
+func lineRecentHistoryLimit(mode string) int {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "talkative":
 		return 16
 	default:
 		return 8
 	}
-}
-
-func trimChatHistoryItems(items []chathistory.ChatHistoryItem, limit int) []chathistory.ChatHistoryItem {
-	if limit <= 0 || len(items) <= limit {
-		return append([]chathistory.ChatHistoryItem(nil), items...)
-	}
-	return append([]chathistory.ChatHistoryItem(nil), items[len(items)-limit:]...)
 }
 
 func capUniqueStrings(items []string, limit int) []string {

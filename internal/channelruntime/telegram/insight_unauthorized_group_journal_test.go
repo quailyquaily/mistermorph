@@ -39,7 +39,7 @@ func TestInsight_UnauthorizedGroupMessageIsJournaled(t *testing.T) {
 		botUser:             "morphbot",
 		botID:               999,
 		groupTriggerMode:    "talkative",
-		historyCap:          16,
+		recentHistoryLimit:  16,
 		history:             make(map[string][]chathistory.ChatHistoryItem),
 		knownMentions:       make(map[int64]map[string]string),
 		sharedRuntime:       runtimecore.ChannelRuntimeBundle{TaskRuntime: &taskruntime.Runtime{}},

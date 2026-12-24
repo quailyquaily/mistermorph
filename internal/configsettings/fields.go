@@ -60,6 +60,7 @@ func AgentFields() []Field {
 		{Path: "timeout", Kind: KindDuration, ApplyMode: ApplyNextGeneration},
 		{Path: "context_compaction.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "context_compaction.trigger_ratio", Kind: KindFloat, ApplyMode: ApplyNextGeneration, Min: &zero, Max: &one},
+		{Path: "context_compaction.max_trigger_tokens", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &zero},
 		{Path: "tools.read_file.max_bytes", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &zero},
 		{Path: "tools.read_file.deny_paths", Kind: KindStringList, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.write_file.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},

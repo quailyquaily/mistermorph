@@ -446,20 +446,15 @@ func slackSenderFromJob(job slackJob, isBot bool, botUserID string) chathistory.
 	}
 }
 
-func slackHistoryCapForMode(mode string) int {
+// slackRecentHistoryLimit is how many of the last history items the group addressing check
+// and the lightweight precheck read.
+func slackRecentHistoryLimit(mode string) int {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "talkative":
 		return 16
 	default:
 		return 8
 	}
-}
-
-func trimChatHistoryItems(items []chathistory.ChatHistoryItem, limit int) []chathistory.ChatHistoryItem {
-	if limit <= 0 || len(items) <= limit {
-		return append([]chathistory.ChatHistoryItem(nil), items...)
-	}
-	return append([]chathistory.ChatHistoryItem(nil), items[len(items)-limit:]...)
 }
 
 func capUniqueStrings(items []string, limit int) []string {

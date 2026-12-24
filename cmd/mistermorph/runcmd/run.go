@@ -389,7 +389,7 @@ func New(deps Dependencies) *cobra.Command {
 					ContextCompaction: agent.NewContextCompactionConfig(
 						viper.GetBool("context_compaction.enabled"),
 						viper.GetFloat64("context_compaction.trigger_ratio"),
-					),
+					).WithMaxTriggerTokens(viper.GetInt("context_compaction.max_trigger_tokens")),
 				},
 				engineToolsConfig: agent.EngineToolsConfig{
 					SpawnEnabled: viper.GetBool("tools.spawn.enabled"),

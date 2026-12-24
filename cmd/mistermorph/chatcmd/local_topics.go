@@ -158,11 +158,15 @@ func (s *chatSession) startLocalTask(id, input string) (daemonruntime.TaskInfo, 
 }
 
 func (s *chatSession) localTopicHistory(current daemonruntime.TaskInfo) ([]llm.Message, []string, string, error) {
-	tasks := s.sharedTopics.List(daemonruntime.TaskListOptions{TopicID: current.TopicID, Limit: 200})
+	// The whole conversation since its latest /clear: turns leave the prompt when context
+	// compaction folds them, not one at a time as newer ones arrive.
+	tasks := chathistory.TasksSinceClear(func(cursor string, limit int) []daemonruntime.TaskInfo {
+		return s.sharedTopics.List(daemonruntime.TaskListOptions{TopicID: current.TopicID, Limit: limit, Cursor: cursor})
+	})
 	if err := s.sharedTopics.ProjectionError(); err != nil {
 		return nil, nil, "", err
 	}
-	history := chathistory.BuildTaskHistory(tasks, current, 200)
+	history := chathistory.BuildRunTaskHistory(tasks, current, false)
 	messages := make([]llm.Message, 0, len(history))
 	boundaries := make([]string, 0, len(history))
 	for _, item := range history {

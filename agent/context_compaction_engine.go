@@ -45,7 +45,10 @@ type contextCompactionDecision struct {
 	Reason            string
 	EstimatedInput    int
 	InputLimit        int
-	OutputReserve     int
+	// TargetLimit is the input limit the release target is scaled from
+	// (contextCompactionTargetLimit); zero stands for InputLimit.
+	TargetLimit   int
+	OutputReserve int
 }
 
 type messagesToCompactPayload struct {
@@ -249,6 +252,7 @@ func (e *Engine) contextCompactionDecision(st *engineLoopState) contextCompactio
 	if decision.InputLimit <= 0 {
 		return decision
 	}
+	decision.TargetLimit = contextCompactionTargetLimit(decision.InputLimit, trigger, st.contextCompaction)
 
 	if st.hasLastMainInputTokens {
 		decision.EstimatedInput = st.lastMainInputTokens
@@ -262,10 +266,17 @@ func (e *Engine) contextCompactionDecision(st *engineLoopState) contextCompactio
 		return decision
 	}
 
+	// Before the first main request of a turn, and after a compaction, there is no measured input
+	// to go by: the estimate decides. A conversation of one-step turns never has a measured input
+	// when the decision is made, so it too compacts at the trigger, not only at the window's end.
 	decision.EstimatedInput = estimateMainRequestTokens(st.messages, st.tools)
-	if decision.EstimatedInput > decision.InputLimit {
+	switch {
+	case decision.EstimatedInput > decision.InputLimit:
 		decision.ShouldCompact = true
 		decision.Reason = "estimated_input_over_limit"
+	case decision.EstimatedInput >= trigger:
+		decision.ShouldCompact = true
+		decision.Reason = "input_threshold"
 	}
 	return decision
 }
@@ -537,9 +548,13 @@ func contextCompactionReleaseTarget(decision contextCompactionDecision, st *engi
 	if estimatedInput <= 0 {
 		estimatedInput = estimateMainRequestTokens(st.messages, st.tools)
 	}
+	targetLimit := decision.TargetLimit
+	if targetLimit <= 0 {
+		targetLimit = decision.InputLimit
+	}
 	desiredInput := 0
-	if decision.InputLimit > 0 {
-		desiredInput = int(float64(decision.InputLimit) * contextCompactionTargetRatio)
+	if targetLimit > 0 {
+		desiredInput = int(float64(targetLimit) * contextCompactionTargetRatio)
 	}
 	target := estimatedInput - desiredInput + checkpointRetainedEstimate(decision.OutputReserve)
 	if target > 0 {
