@@ -146,7 +146,11 @@ type server struct {
 	relayTunnel                 *relaytunnel.Supervisor
 	agentSettingsConnectionTest func(context.Context, llmSettingsPayload, agentSettingsConnectionTestOptions) (agentSettingsTestResult, error)
 	reloadRuntimeConfigFunc     func() error
-	runtimeConfigPollerWG       sync.WaitGroup
+	// runtimeConfigPollInterval and runtimeConfigRetryMaxBackoff replace the config poller's
+	// consoleConfigPollInterval and consoleConfigReloadMaxBackoff when set; tests shorten them.
+	runtimeConfigPollInterval    time.Duration
+	runtimeConfigRetryMaxBackoff time.Duration
+	runtimeConfigPollerWG        sync.WaitGroup
 	// configSaved wakes the config poller now, after the agent saved a config change.
 	configSaved chan struct{}
 	// userName reads the saved name of the Console's human (console.user_name).
@@ -708,10 +712,19 @@ func (s *server) startRuntimeConfigPoller(ctx context.Context) {
 	if s == nil || strings.TrimSpace(s.cfg.configPath) == "" {
 		return
 	}
-	lastFingerprint, err := fingerprintConfigPath(s.cfg.configPath)
+	interval := s.runtimeConfigPollInterval
+	if interval <= 0 {
+		interval = consoleConfigPollInterval
+	}
+	maxBackoff := s.runtimeConfigRetryMaxBackoff
+	if maxBackoff <= 0 {
+		maxBackoff = consoleConfigReloadMaxBackoff
+	}
+	applied, err := fingerprintConfigPath(s.cfg.configPath)
 	if err != nil {
 		s.logger().Warn("console_runtime_config_poll_stat_failed", "error", err.Error())
 	}
+	retry := newConfigReloadRetry(applied, interval, maxBackoff)
 	reloadRuntimeConfig := s.reloadRuntimeConfig
 	if s.reloadRuntimeConfigFunc != nil {
 		reloadRuntimeConfig = s.reloadRuntimeConfigFunc
@@ -719,31 +732,107 @@ func (s *server) startRuntimeConfigPoller(ctx context.Context) {
 	s.runtimeConfigPollerWG.Add(1)
 	go func() {
 		defer s.runtimeConfigPollerWG.Done()
-		ticker := time.NewTicker(consoleConfigPollInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
+			woken := false
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 			case <-s.configSaved:
+				woken = true
 			}
-			nextFingerprint, err := fingerprintConfigPath(s.cfg.configPath)
+			observed, err := fingerprintConfigPath(s.cfg.configPath)
 			if err != nil {
 				s.logger().Warn("console_runtime_config_poll_stat_failed", "error", err.Error())
 				continue
 			}
-			if nextFingerprint == lastFingerprint {
+			if !retry.due(observed, time.Now(), woken) {
 				continue
 			}
-			lastFingerprint = nextFingerprint
+			// The reload runs to its end even when ctx is cancelled meanwhile: the poller's
+			// WaitGroup is how shutdown waits for it.
 			if err := reloadRuntimeConfig(); err != nil {
-				s.logger().Warn("console_runtime_reload_failed", "error", err.Error())
+				retryIn := retry.failed(observed, time.Now())
+				s.logger().Warn("console_runtime_reload_failed",
+					"error", err.Error(),
+					"failed_attempts", retry.failures,
+					"retry_in", retryIn.String(),
+				)
 				continue
 			}
-			s.logger().Info("console_runtime_reloaded", "config_path", strings.TrimSpace(s.cfg.configPath))
+			attrs := []any{"config_path", strings.TrimSpace(s.cfg.configPath)}
+			if failedAttempts := retry.succeeded(observed); failedAttempts > 0 {
+				attrs = append(attrs, "failed_attempts", failedAttempts)
+			}
+			s.logger().Info("console_runtime_reloaded", attrs...)
 		}
 	}()
+}
+
+// configReloadRetry decides when the config poller reloads. The fingerprint of a config counts as
+// applied only once its reload succeeded, so a reload that failed is tried again without the
+// config having to change once more. Retries of the same config back off: the first comes one
+// poll interval after the failure, and the wait doubles with each further failure up to
+// maxBackoff, so a config that cannot be applied does not have the runtime rebuilt every second.
+// A config that changed again, and a save the agent reported (noteConfigSaved), are tried at once.
+type configReloadRetry struct {
+	base       time.Duration
+	maxBackoff time.Duration
+	// applied is the fingerprint of the config the runtime runs with.
+	applied consoleConfigFingerprint
+	// pending is the fingerprint whose reload failed last, failures how many times in a row, and
+	// nextAttempt when the poller tries it again.
+	pending     consoleConfigFingerprint
+	failures    int
+	nextAttempt time.Time
+}
+
+func newConfigReloadRetry(applied consoleConfigFingerprint, base, maxBackoff time.Duration) *configReloadRetry {
+	if maxBackoff < base {
+		maxBackoff = base
+	}
+	return &configReloadRetry{base: base, maxBackoff: maxBackoff, applied: applied}
+}
+
+// due reports whether to reload now, with observed the config's fingerprint at this poll. woken
+// says the poll was asked for by a save rather than by the ticker.
+func (r *configReloadRetry) due(observed consoleConfigFingerprint, now time.Time, woken bool) bool {
+	if observed == r.applied {
+		// Back at the config the runtime runs with: nothing is left to apply.
+		r.pending, r.failures = "", 0
+		return false
+	}
+	if r.failures == 0 || observed != r.pending {
+		r.pending, r.failures = observed, 0
+		return true
+	}
+	return woken || !now.Before(r.nextAttempt)
+}
+
+// failed records a failed reload of observed and returns the wait before its next attempt.
+func (r *configReloadRetry) failed(observed consoleConfigFingerprint, now time.Time) time.Duration {
+	if observed != r.pending {
+		r.pending, r.failures = observed, 0
+	}
+	r.failures++
+	wait := r.base
+	for i := 1; i < r.failures && wait < r.maxBackoff; i++ {
+		wait *= 2
+	}
+	if wait > r.maxBackoff {
+		wait = r.maxBackoff
+	}
+	r.nextAttempt = now.Add(wait)
+	return wait
+}
+
+// succeeded records that observed is applied and returns how many attempts failed before it.
+func (r *configReloadRetry) succeeded(observed consoleConfigFingerprint) int {
+	failures := r.failures
+	r.applied, r.pending, r.failures = observed, "", 0
+	return failures
 }
 
 // noteConfigSaved has the config poller reload the config now, as it would on its next tick: the

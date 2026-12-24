@@ -20,6 +20,9 @@ import (
 const (
 	consoleRuntimeEnvPrefix   = "MISTER_MORPH"
 	consoleConfigPollInterval = time.Second
+	// consoleConfigReloadMaxBackoff is the longest wait between retries of a config reload that
+	// keeps failing.
+	consoleConfigReloadMaxBackoff = 30 * time.Second
 )
 
 type consoleRuntimeOverrides map[string]any
