@@ -197,7 +197,13 @@ func (s *sessionStore) Close() error {
 	return s.db.Close()
 }
 
+// Create makes a session of a device of its own, without a name.
 func (s *sessionStore) Create(ttl time.Duration) (string, time.Time, error) {
+	return s.CreateFor(ttl, sessionDevice{})
+}
+
+// CreateFor makes a session of the device dev says it is.
+func (s *sessionStore) CreateFor(ttl time.Duration, dev sessionDevice) (string, time.Time, error) {
 	if s == nil {
 		return "", time.Time{}, fmt.Errorf("nil session store")
 	}
@@ -224,8 +230,15 @@ func (s *sessionStore) Create(ttl time.Duration) (string, time.Time, error) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM console_sessions WHERE expires_at <= ?`, agentdb.FormatTime(now)); err != nil {
 			return "", time.Time{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO console_sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)`,
-			hash, agentdb.FormatTime(now), agentdb.FormatTime(expiresAt)); err != nil {
+		deviceID, err := deviceForLoginTx(ctx, tx, dev.normalized(), now)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO console_sessions (token_hash, created_at, expires_at, device_id) VALUES (?, ?, ?, ?)`,
+			hash, agentdb.FormatTime(now), agentdb.FormatTime(expiresAt), deviceID); err != nil {
+			return "", time.Time{}, err
+		}
+		if err := forgetIdleDevices(ctx, tx); err != nil {
 			return "", time.Time{}, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -253,6 +266,7 @@ func (s *sessionStore) Validate(token string) (time.Time, bool) {
 		if s.lastPrune.IsZero() || now.Sub(s.lastPrune) >= sessionPruneInterval {
 			if _, err := s.db.ExecContext(ctx, `DELETE FROM console_sessions WHERE expires_at <= ?`, agentdb.FormatTime(now)); err == nil {
 				s.lastPrune = now
+				_ = forgetIdleDevices(ctx, s.db)
 			}
 		}
 		var raw string
@@ -319,6 +333,9 @@ func (s *sessionStore) Renew(token string, ttl time.Duration) (time.Time, bool, 
 			return currentExpiresAt, false, true
 		}
 		if rows, rowsErr := res.RowsAffected(); rowsErr == nil && rows > 0 {
+			// The device was in use just now. Stamped with the expiry, so as rarely as it is written.
+			_, _ = s.db.ExecContext(ctx, `UPDATE console_devices SET last_seen_at = ? WHERE id = (SELECT device_id FROM console_sessions WHERE token_hash = ?)`,
+				agentdb.FormatTime(now), hash)
 			return candidate, true, true
 		}
 		// Another writer deleted or extended the row; return the true persisted state.
@@ -355,7 +372,9 @@ func (s *sessionStore) Delete(token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db != nil {
-		_, _ = s.db.ExecContext(context.Background(), `DELETE FROM console_sessions WHERE token_hash = ?`, hash)
+		ctx := context.Background()
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM console_sessions WHERE token_hash = ?`, hash)
+		_ = forgetIdleDevices(ctx, s.db)
 		return
 	}
 	delete(s.sessions, hash)

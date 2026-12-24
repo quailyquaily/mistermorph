@@ -441,6 +441,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "new_password and clear_password cannot be combined")
 		return
 	}
+	newPasswordHash := ""
 	if req.NewPassword != nil {
 		if *req.NewPassword == "" {
 			writeError(w, http.StatusBadRequest, "new_password cannot be empty")
@@ -454,6 +455,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		if configUpdate.Changes == nil {
 			configUpdate.Changes = map[string]json.RawMessage{}
 		}
+		newPasswordHash = string(hash)
 		configUpdate.Changes["console.password_hash"], _ = json.Marshal(string(hash))
 		configUpdate.Reset = append(configUpdate.Reset, "console.password")
 	} else if req.ClearPassword {
@@ -552,6 +554,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		return
 	}
 	committed = true
+	s.endSessionsForPasswordChange(r, newPasswordHash, req.ClearPassword)
 	_ = s.noteConfigSaved(r.Context())
 	s.syncRelayTunnelFromSavedConfig()
 	s.syncSecretKeyLedger(snapshot.Data, serialized)
@@ -1377,4 +1380,26 @@ func currentConsoleSettingsEnvManaged() consoleSettingsEnvManagedPayload {
 		out.Bluesky = map[string]agentsettings.EnvManagedField{"app_password": field}
 	}
 	return out
+}
+
+// endSessionsForPasswordChange is called once a new console password is saved: every device but the
+// one that changed it is logged out, at once and not at the restart the new password waits for. The
+// password the remaining session is good under is recorded, so that restart keeps it.
+func (s *server) endSessionsForPasswordChange(r *http.Request, newPasswordHash string, cleared bool) {
+	if s == nil || s.sessions == nil || (newPasswordHash == "" && !cleared) {
+		return
+	}
+	if newPasswordHash != "" {
+		token, _ := bearerToken(r)
+		if current := s.sessions.DeviceOf(token); current != "" {
+			if ended, err := s.sessions.RevokeAllExcept(current); err != nil {
+				s.logger().Warn("console_sessions_end_failed", "reason", "password_change", "error", err)
+			} else if ended > 0 {
+				s.logger().Info("console_sessions_ended_by_password_change", "devices", ended)
+			}
+		}
+	}
+	if err := s.sessions.SetPasswordMark(consolePasswordMark("", newPasswordHash)); err != nil {
+		s.logger().Warn("console_password_mark_failed", "error", err)
+	}
 }

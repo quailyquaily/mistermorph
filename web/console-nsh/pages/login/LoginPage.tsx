@@ -47,7 +47,7 @@ import { rootEntryEndpoint } from "../../lib/core/endpoints.js";
 import { classifyLoginFailure, connectionDiagnosis, isTailscaleAddress } from "../../lib/core/request-error.js";
 import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupEntryStage, setupStagePath } from "../../lib/core/setup.js";
 import { textScale } from "../../lib/stores/fontSizeStore.js";
-import { awaitingConnectionChoice, canChooseServer, diagnoseConnection, hasFeature, isMobile, origin, serverAddress } from "../../lib/platform";
+import { awaitingConnectionChoice, canChooseServer, deviceIdentity, diagnoseConnection, hasFeature, isMobile, origin, serverAddress } from "../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../lib/router";
 import { ServerDialog } from "./ServerDialog";
 import { REMOTE_SERVER_PATH } from "./RemoteServerPage";
@@ -265,7 +265,7 @@ export function LoginPage() {
     busy.set(true);
     clearFault();
     try {
-      const body = await apiFetch("/auth/login", { method: "POST", body: { password: password() }, noAuth: true });
+      const body = await apiFetch("/auth/login", { method: "POST", body: { password: password(), device: deviceIdentity() }, noAuth: true });
       authState.token = body.access_token || "";
       authState.expiresAt = body.expires_at || "";
       authState.account = "console";

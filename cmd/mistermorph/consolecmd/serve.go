@@ -454,6 +454,15 @@ func newServerWithContext(ctx context.Context, cfg serveConfig) (*server, error)
 
 	sessSpan := startupprofile.StartContext(ctx, "console.session_store")
 	sessions := newSessionStore(cfg.stateDir)
+	// Sessions made under another password than the console starts with end here, however the
+	// password was changed. A console that cannot read its password keeps what it has.
+	if !cfg.authLocked() {
+		if ended, err := sessions.SyncPasswordMark(consolePasswordMark(cfg.password, cfg.passwordHash)); err != nil {
+			slog.Default().Warn("console_password_mark_failed", "error", err)
+		} else if ended > 0 {
+			slog.Default().Info("console_sessions_ended_by_password_change", "devices", ended)
+		}
+	}
 	sessSpan.End()
 
 	srv := &server{
@@ -633,6 +642,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc(apiPrefix+"/auth/logout", s.withAuth(s.handleLogout))
 	mux.HandleFunc(apiPrefix+"/auth/me", s.withAuth(s.handleAuthMe))
 	mux.HandleFunc(apiPrefix+"/auth/renew", s.handleAuthRenew)
+	mux.HandleFunc(apiPrefix+"/auth/devices", s.withAuth(s.handleAuthDevices))
+	mux.HandleFunc(apiPrefix+"/auth/devices/revoke", s.withAuth(s.handleAuthDevicesRevoke))
 	s.registerConsoleOwnedSettingsRoutes(mux, apiPrefix, s.withAuth)
 	mux.HandleFunc(apiPrefix+"/settings/wecom", s.withAuth(s.handleWeCom))
 	mux.HandleFunc(apiPrefix+"/secrets/info", s.withAuth(s.handleSecretsInfo))
@@ -957,13 +968,23 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// loginRequest is the body of POST /auth/login. Device is what the client says of itself, for the
+// list of devices; none of it is trusted for anything else.
+type loginRequest struct {
+	Password string          `json:"password"`
+	Device   loginDeviceSaid `json:"device"`
+}
+
 func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	var req loginRequest
 	if s != nil && s.cfg.authDisabled() {
-		token, expiresAt, err := s.sessions.Create(s.cfg.sessionTTL)
+		// No password to read: a body that names the device is taken, any other is let be.
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req)
+		token, expiresAt, err := s.sessions.CreateFor(s.cfg.sessionTTL, loginDevice(r, req.Device))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to create session")
 			return
@@ -993,9 +1014,6 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req struct {
-		Password string `json:"password"`
-	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
@@ -1018,7 +1036,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.limiter.RecordSuccess(ip, key, now)
-	token, expiresAt, err := s.sessions.Create(s.cfg.sessionTTL)
+	token, expiresAt, err := s.sessions.CreateFor(s.cfg.sessionTTL, loginDevice(r, req.Device))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create session")
 		return

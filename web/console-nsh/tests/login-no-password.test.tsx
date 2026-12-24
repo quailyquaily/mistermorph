@@ -47,8 +47,10 @@ test("a console without a password shows no password field, and Log in alone log
   await app.press("id:login-submit");
   await app.waitFor("id:nav-chat");
   expect(logins(calls)).toHaveLength(1);
-  // No password was made up for it.
-  expect(logins(calls)[0].json).toEqual({});
+  // No password was made up for it: the login says only what device this is.
+  expect(Object.keys(logins(calls)[0].json)).toEqual(["device"]);
+  expect(logins(calls)[0].json.device).toMatchObject({ name: "", platform: "web" });
+  expect(logins(calls)[0].json.device.id).toMatch(/^[0-9a-f]{32}$/);
 });
 
 test("after a logout by hand a console without a password shows no password field either", async () => {

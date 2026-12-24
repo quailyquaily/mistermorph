@@ -4,7 +4,7 @@ import { authState, authValid, endpointState } from "../stores";
 import { CONSOLE_LOCAL_ENDPOINT_REF } from "./endpoints";
 import { loadResource, resourceKey } from "./resources";
 import { cacheClear } from "./resource-cache.js";
-import { basePath as hostBasePath, isVisible, onUserActivity, origin as hostOrigin } from "../platform";
+import { basePath as hostBasePath, deviceIdentity, isVisible, onUserActivity, origin as hostOrigin } from "../platform";
 import { ApiError, httpFailure, networkFailure } from "./request-error.js";
 import { createSessionActivityTracker } from "./session-activity.js";
 
@@ -219,7 +219,7 @@ async function ensureConsoleSession({ manual = false } = {}) {
   }
   const body = await apiFetch("/auth/login", {
     method: "POST",
-    body: {},
+    body: { device: deviceIdentity() },
     noAuth: true,
   });
   authState.token = typeof body.access_token === "string" ? body.access_token : "";
