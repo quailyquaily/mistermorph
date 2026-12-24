@@ -1,0 +1,361 @@
+package com.mistermorph.console;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.io.FileInputStream;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * The files other apps shared to this one, kept in the app's private storage until the app took
+ * them (`morph.share.*`): the part that needs no Android. {@link ShareReceiveActivity} copies what
+ * a share names in here while Android still lets it read them; the app lists what waits
+ * ({@link #pending}), uploads each file from here and lets it go ({@link #release}).
+ *
+ * <p>One directory per share, named by the share's id; in it one numbered directory per file, in
+ * the order the files were shared, holding its bytes as {@code data} and what is known of it as
+ * {@code name}, {@code type} and {@code size} (and {@code error} for one that could not be kept).
+ * A share counts once its {@code ready} file is there: one cut short while it was copied never
+ * shows, and is removed. Nothing a sharing app says names a path here: a file's name is only
+ * text, kept for the upload.
+ */
+final class SharedFiles {
+    /** The agent's limit for one upload (upload_limits.go, lib/core/upload-limits): 128 MiB. */
+    static final long MAX_FILE_BYTES = 128L * 1024 * 1024;
+    /** More files than this in one share are refused, each by name. */
+    static final int MAX_FILES = 32;
+    /** A share nobody took is removed after this long. */
+    static final long KEEP_MS = 3L * 24 * 60 * 60 * 1000;
+    /** A share still without its `ready` after this long was cut short. */
+    static final long STAGING_MS = 30L * 60 * 1000;
+    private static final int NAME_MAX = 120;
+
+    /** Why a file of a share is not here: the app words them. */
+    static final String TOO_LARGE = "too_large";
+    static final String UNREADABLE = "unreadable";
+    static final String TOO_MANY = "too_many";
+    static final String NO_SPACE = "no_space";
+
+    private static final Pattern SHARE_ID = Pattern.compile("[0-9a-f]{8,40}");
+    private static final Pattern FILE_ID = Pattern.compile("([0-9a-f]{8,40})/([0-9]{1,3})");
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** The time, so a test can move it. */
+    interface Clock {
+        long now();
+    }
+
+    private final File root;
+    private final Clock clock;
+
+    SharedFiles(File root, Clock clock) {
+        this.root = root;
+        this.clock = clock;
+    }
+
+    /** A share being received: its files are added in order, then it is committed. */
+    final class Incoming {
+        final String id;
+        private final File dir;
+        private int count;
+
+        private Incoming(String id, File dir) {
+            this.id = id;
+            this.dir = dir;
+        }
+
+        /**
+         * Keeps one file: its bytes from {@code in} (closed here), at most {@link #MAX_FILE_BYTES}
+         * of them whatever size was told. One that is too large, cannot be read or does not fit on
+         * the device is kept by name with why, without bytes.
+         */
+        void add(InputStream in, String name, String type, long toldSize) {
+            File entry = next(name, type);
+            if (entry == null) {
+                close(in);
+                return;
+            }
+            if (count > MAX_FILES) {
+                close(in);
+                refuse(entry, TOO_MANY, toldSize);
+                return;
+            }
+            if (in == null) {
+                refuse(entry, UNREADABLE, toldSize);
+                return;
+            }
+            File data = new File(entry, "data");
+            long copied = 0;
+            String error = null;
+            try (InputStream source = in; OutputStream out = new FileOutputStream(data)) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = source.read(buffer)) >= 0) {
+                    copied += read;
+                    if (copied > MAX_FILE_BYTES) {
+                        error = TOO_LARGE;
+                        break;
+                    }
+                    out.write(buffer, 0, read);
+                }
+            } catch (IOException | RuntimeException failed) {
+                // A provider that takes its grant back, or a full disk.
+                error = data.getParentFile().getUsableSpace() < 64 * 1024 ? NO_SPACE : UNREADABLE;
+            }
+            if (error != null) {
+                data.delete();
+                refuse(entry, error, Math.max(toldSize, copied));
+                return;
+            }
+            write(new File(entry, "size"), String.valueOf(copied));
+        }
+
+        /** Keeps a file by name with why it is not here. */
+        void reject(String name, String type, String reason, long toldSize) {
+            File entry = next(name, type);
+            if (entry != null) refuse(entry, count > MAX_FILES ? TOO_MANY : reason, toldSize);
+        }
+
+        private File next(String name, String type) {
+            count++;
+            File entry = new File(dir, String.valueOf(count));
+            if (!entry.mkdirs()) return null;
+            write(new File(entry, "name"), cleanName(name));
+            write(new File(entry, "type"), cleanType(type));
+            return entry;
+        }
+
+        private void refuse(File entry, String reason, long toldSize) {
+            write(new File(entry, "error"), reason);
+            write(new File(entry, "size"), String.valueOf(Math.max(0, toldSize)));
+        }
+
+        /** The share is whole: the app may take it. One without a file is kept too, as an empty one. */
+        void commit() {
+            write(new File(dir, "ready"), String.valueOf(clock.now()));
+        }
+
+        /** Nothing of it is kept. */
+        void discard() {
+            delete(dir);
+        }
+    }
+
+    /** A new share; null when the storage cannot be written. */
+    Incoming begin() {
+        byte[] random = new byte[8];
+        RANDOM.nextBytes(random);
+        // Ids sort by when the share came.
+        StringBuilder id = new StringBuilder(String.format("%012x", clock.now()));
+        for (byte b : random) id.append(String.format("%02x", b & 0xff));
+        File dir = new File(root, id.toString());
+        return dir.mkdirs() ? new Incoming(id.toString(), dir) : null;
+    }
+
+    /**
+     * The shares that wait, oldest first: `{ id, files: [{ id, name, type, size, error? }] }`.
+     * Removes what is too old to wait and what was cut short.
+     */
+    List<Map<String, Object>> pending() {
+        List<Map<String, Object>> shares = new ArrayList<>();
+        File[] dirs = root.listFiles();
+        if (dirs == null) return shares;
+        Arrays.sort(dirs);
+        long now = clock.now();
+        for (File dir : dirs) {
+            if (!dir.isDirectory() || !SHARE_ID.matcher(dir.getName()).matches()) {
+                delete(dir);
+                continue;
+            }
+            long came = came(dir.getName());
+            if (!new File(dir, "ready").isFile()) {
+                if (now - came > STAGING_MS || came > now) delete(dir);
+                continue;
+            }
+            if (now - came > KEEP_MS) {
+                delete(dir);
+                continue;
+            }
+            List<Map<String, Object>> files = new ArrayList<>();
+            for (int index = 1; index <= MAX_FILES * 4; index++) {
+                File entry = new File(dir, String.valueOf(index));
+                if (!entry.isDirectory()) {
+                    // Released ones leave gaps; past the last one there is nothing.
+                    if (index > highest(dir)) break;
+                    continue;
+                }
+                Map<String, Object> file = new LinkedHashMap<>();
+                file.put("id", dir.getName() + "/" + index);
+                file.put("name", read(new File(entry, "name"), "file"));
+                file.put("type", read(new File(entry, "type"), "application/octet-stream"));
+                file.put("size", size(read(new File(entry, "size"), "0")));
+                String error = read(new File(entry, "error"), "");
+                if (!error.isEmpty()) file.put("error", error);
+                files.add(file);
+            }
+            Map<String, Object> share = new LinkedHashMap<>();
+            share.put("id", dir.getName());
+            share.put("files", files);
+            shares.add(share);
+        }
+        return shares;
+    }
+
+    /** Whether a share waits. */
+    boolean hasPending() {
+        return !pending().isEmpty();
+    }
+
+    /** A kept file's bytes by its id, or null: no such file, or one kept by name only. */
+    File data(String fileID) {
+        File entry = entry(fileID);
+        if (entry == null) return null;
+        File data = new File(entry, "data");
+        return data.isFile() ? data : null;
+    }
+
+    /** The name and type a kept file is uploaded under. */
+    String name(String fileID) {
+        File entry = entry(fileID);
+        return entry == null ? "file" : read(new File(entry, "name"), "file");
+    }
+
+    String type(String fileID) {
+        File entry = entry(fileID);
+        return entry == null ? "application/octet-stream" : read(new File(entry, "type"), "application/octet-stream");
+    }
+
+    /** Why a file is kept by name only, or "". */
+    String error(String fileID) {
+        File entry = entry(fileID);
+        return entry == null ? UNREADABLE : read(new File(entry, "error"), "");
+    }
+
+    /** Lets a file go (its id), or a whole share (the share's id). A share without files goes too. */
+    void release(String id) {
+        String text = id == null ? "" : id;
+        if (SHARE_ID.matcher(text).matches()) {
+            delete(new File(root, text));
+            return;
+        }
+        File entry = entry(text);
+        if (entry == null) return;
+        File dir = entry.getParentFile();
+        delete(entry);
+        if (highest(dir) == 0) delete(dir);
+    }
+
+    private File entry(String fileID) {
+        java.util.regex.Matcher match = FILE_ID.matcher(fileID == null ? "" : fileID);
+        if (!match.matches()) return null;
+        File entry = new File(new File(root, match.group(1)), String.valueOf(Integer.parseInt(match.group(2))));
+        return entry.isDirectory() ? entry : null;
+    }
+
+    private static int highest(File dir) {
+        int highest = 0;
+        String[] names = dir.list();
+        if (names == null) return 0;
+        for (String name : names) {
+            if (name.matches("[0-9]{1,3}")) highest = Math.max(highest, Integer.parseInt(name));
+        }
+        return highest;
+    }
+
+    private static long size(String text) {
+        try {
+            return Math.max(0, Long.parseLong(text));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static long came(String shareID) {
+        try {
+            return Long.parseLong(shareID.substring(0, 12), 16);
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * A shared file's name as text for the upload: the last part of what was told, without control
+     * characters or separators, not hidden, of a bounded length with its extension kept.
+     */
+    static String cleanName(String told) {
+        String name = told == null ? "" : told;
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (slash >= 0) name = name.substring(slash + 1);
+        StringBuilder kept = new StringBuilder();
+        for (int i = 0; i < name.length(); ) {
+            int point = name.codePointAt(i);
+            i += Character.charCount(point);
+            if (Character.isISOControl(point) || point == '"' || point == ':' || point == '*' || point == '?' || point == '<' || point == '>' || point == '|') continue;
+            kept.appendCodePoint(point);
+        }
+        name = kept.toString().trim();
+        while (name.startsWith(".")) name = name.substring(1).trim();
+        if (name.isEmpty()) return "file";
+        if (name.length() > NAME_MAX) {
+            int dot = name.lastIndexOf('.');
+            String extension = dot > 0 && name.length() - dot <= 12 ? name.substring(dot) : "";
+            name = name.substring(0, name.offsetByCodePoints(0, name.codePointCount(0, NAME_MAX - extension.length()))).trim() + extension;
+        }
+        return name;
+    }
+
+    /** A MIME type as a header's value, else the type of any bytes. */
+    static String cleanType(String told) {
+        String type = told == null ? "" : told.trim().toLowerCase(java.util.Locale.ROOT);
+        return type.matches("[a-z0-9][a-z0-9!#$&^_.+-]{0,60}/[a-z0-9][a-z0-9!#$&^_.+-]{0,80}") && !type.contains("*") ? type : "application/octet-stream";
+    }
+
+    private static void write(File file, String text) {
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            // Read back as its default.
+        }
+    }
+
+    private static String read(File file, String fallback) {
+        try {
+            if (!file.isFile() || file.length() > 4096) return fallback;
+            byte[] bytes = new byte[(int) file.length()];
+            int filled = 0;
+            try (InputStream in = new FileInputStream(file)) {
+                int read;
+                while (filled < bytes.length && (read = in.read(bytes, filled, bytes.length - filled)) > 0) filled += read;
+            }
+            String text = new String(bytes, 0, filled, StandardCharsets.UTF_8).trim();
+            return text.isEmpty() ? fallback : text;
+        } catch (IOException | RuntimeException e) {
+            return fallback;
+        }
+    }
+
+    private static void close(InputStream in) {
+        if (in == null) return;
+        try {
+            in.close();
+        } catch (IOException ignored) {
+            // Nothing was read from it.
+        }
+    }
+
+    static void delete(File file) {
+        if (file == null) return;
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) delete(child);
+        file.delete();
+    }
+}

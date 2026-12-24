@@ -79,6 +79,7 @@ import { nextStreamPrefix, STREAM_TICK_MS } from "../../lib/core/stream-smoother
 import { buildTreeRows, hasOwnTreePath, setTreeExpanded, setTreeItems } from "../../lib/core/workspace-tree.js";
 import { TOPIC_PAGE_LIMIT, topicIcon, useTopicMetadata } from "../../lib/core/topic-metadata.js";
 import { chatModeState, composerModeState } from "../../lib/stores/index.js";
+import { discardShare, incomingShare, shareMeantFor, takeIncomingShare } from "../../lib/incomingShares";
 import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID, soloSourcesOf, soloThreadOf, soloThreadOfSource, topicIsWorkThread, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { cronSidebarGroups, cronTopicModels, cronTopicModelText, cronTopicsOf, isCronTopicID, topicJobID, topicSidebarViewFor } from "../../lib/core/chat-cron-topics.js";
 import {
@@ -129,9 +130,17 @@ import {
   releaseFile,
   resolveDroppedFiles,
   resolvePastedPaths,
+  type IncomingShare,
   type PickedFile,
   type PickSource,
 } from "../../lib/platform";
+
+/** Why a file another app shared is not on the device (lib/platform.ts `PickedFile.refused`), in words. */
+const SHARE_REFUSALS: Record<string, string> = {
+  unreadable: "chat_share_file_unreadable",
+  too_many: "chat_share_too_many",
+  no_space: "chat_share_no_space",
+};
 import { createComposerDrop, fileDropAvailable, localDirectoryUsable } from "../../components/chat/fileDrop";
 import { createComposerPaste, filePasteAvailable, pasteIntentAvailable, type PastedContent } from "../../components/chat/filePaste";
 import type { PasteInsertion } from "../../components/chat/heldPaste";
@@ -496,6 +505,8 @@ export function createChatController() {
   const historyNextCursor = signal("");
   const topics = signal<any[]>([]);
   const topicsLoading = signal(false);
+  // The page's first load for its agent ended: its topics, and so whether it has Solo, are known.
+  const chatLoaded = signal(false);
   const topicsNextCursor = signal("");
   // The older pages of the topic list, a press at a time (./olderTopics.ts). A page that fails says
   // so in the list's own control, which then tries it again: not in the notices.
@@ -2229,14 +2240,21 @@ export function createChatController() {
       // Over the agent's budget for a file: refused here, with no upload, and no retry (the same
       // bytes would be refused again).
       const tooLarge = sizeBytes > UPLOAD_MAX_FILE_BYTES;
+      // A file another app shared that the device could not keep: it is here by name, to say why.
+      const refused = isPickedFile(file) ? String(file.refused || "") : "";
+      const refusal = tooLarge || refused === "too_large"
+        ? t("chat_composer_upload_file_too_large", { limit: formatLimit(UPLOAD_MAX_FILE_BYTES) })
+        : refused
+          ? t(SHARE_REFUSALS[refused] || "chat_share_file_unreadable")
+          : "";
       return {
         id: retryItem?.id || `composer-file-${Date.now()}-${++composerFileSequence}`,
         name,
-        status: tooLarge ? "failed" : "uploading",
+        status: refusal ? "failed" : "uploading",
         dirName: "",
         path: "",
-        error: tooLarge ? t("chat_composer_upload_file_too_large", { limit: formatLimit(UPLOAD_MAX_FILE_BYTES) }) : "",
-        retryable: !tooLarge,
+        error: refusal,
+        retryable: !refusal,
         sourceFile: file,
         sizeBytes,
         // The chosen, not yet sent workspace this upload goes into (removePendingWorkspace).
@@ -2326,6 +2344,82 @@ export function createChatController() {
     }
     if (same) composer?.focus({ preserveSelection: true });
   }
+
+  /* ---------- files other apps shared (lib/incomingShares.ts) ---------- */
+
+  // A share whose destination the user is asked about first: it came while the app talked to
+  // another server (`server`), or Solo is this device's mode and this agent has none (`solo`).
+  const shareQuestion = signal<{ share: IncomingShare; reason: "server" | "solo"; server: string } | null>(null);
+  let receivingShare = false;
+
+  /**
+   * Takes the share that waits and puts its files in a composer: Solo's own conversation in Solo
+   * mode, whatever is open (a work thread too), else a new topic. The chat mode decides, never the
+   * conversation on screen. The files upload as picked ones do and nothing is sent: the user
+   * reviews, may write, and presses Send. A new-topic draft that waits keeps its text and files.
+   */
+  async function receiveShare(confirmed?: IncomingShare) {
+    if (receivingShare || !viewActive) return;
+    const waiting = confirmed ?? untracked(incomingShare);
+    if (!waiting || (!confirmed && untracked(shareQuestion))) return;
+    // No agent to send to: the share waits.
+    if (!String(untracked(submitEndpointRef) || "").trim()) return;
+    receivingShare = true;
+    try {
+      const share = confirmed ?? takeIncomingShare();
+      if (!share) return;
+      if (share.files.length === 0) {
+        // Text or a link alone: no topic, no message.
+        discardShare(share);
+        err.set(t("chat_share_files_only"));
+        return;
+      }
+      if (!confirmed) {
+        const meantFor = shareMeantFor(share);
+        const soloMissing = chatModeState.mode === "solo" && untracked(consoleTopicsEnabled) && !untracked(soloMode);
+        if (meantFor || soloMissing) {
+          shareQuestion.set({ share, reason: meantFor ? "server" : "solo", server: meantFor });
+          return;
+        }
+      }
+      if (untracked(messageEdit)) cancelMessageEdit();
+      if (untracked(soloMode)) {
+        if (!untracked(soloConversationShown)) selectTopic(SOLO_TOPIC_ID, { replace: true });
+      } else if (!untracked(creatingTopic) || untracked(startedFromSoloDraft) || untracked(incognitoDraft)) {
+        startNewTopic();
+      } else {
+        syncMobileTopicView({ preferChat: true });
+      }
+      // The destination's own draft comes back first: a file-only share gets words only where none wait.
+      await Promise.resolve();
+      if (!viewActive) return;
+      if (!String(untracked(taskInput) || "").trim()) setTaskInput(t("chat_share_default_message"));
+      await uploadComposerFileList(share.files);
+    } finally {
+      receivingShare = false;
+    }
+  }
+
+  function answerShareQuestion(attach: boolean) {
+    const asked = untracked(shareQuestion);
+    if (!asked) return;
+    shareQuestion.set(null);
+    if (attach) void receiveShare(asked.share);
+    else discardShare(asked.share);
+  }
+  const shareQuestionText = () => {
+    const asked = shareQuestion();
+    if (!asked) return "";
+    return asked.reason === "server" ? t("chat_share_other_server", { server: asked.server }) : t("chat_share_no_solo");
+  };
+
+  // Once the page's topics are loaded (Solo is known then), and again for each share that comes.
+  effect(() => {
+    const share = incomingShare();
+    const ready = chatLoaded() && !topicsLoading() && !sending();
+    if (!share || !ready) return;
+    untracked(() => void receiveShare());
+  });
 
   /** The workspace chosen for the next message, as the composer writes it (the host's home as `~`). */
   const pendingWorkspaceDisplay = () => workspacePathDisplay(pendingWorkspaceDir(), workspaceHomeDir()).text;
@@ -5629,7 +5723,11 @@ export function createChatController() {
         resetTopicState();
       }
       const topicID = routeTopicID();
-      void refreshChatData({ preferredTopicID: topicID, preserveSelection: Boolean(topicID) }).finally(focusComposerOnDesktop);
+      chatLoaded.set(false);
+      void refreshChatData({ preferredTopicID: topicID, preserveSelection: Boolean(topicID) }).finally(() => {
+        if (key === loadedEndpointKey) chatLoaded.set(true);
+        focusComposerOnDesktop();
+      });
       void loadComposerLLMProfiles();
       void loadAvailableCoders();
     });
@@ -5895,6 +5993,9 @@ export function createChatController() {
     mobileBarCoder,
     mobileShowBack,
     soloMode,
+    shareQuestion,
+    shareQuestionText,
+    answerShareQuestion,
     soloTopic,
     soloConversationShown,
     conversationSlot,
