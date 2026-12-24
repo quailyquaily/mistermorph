@@ -384,7 +384,7 @@ All Console host endpoints below are mounted under `<console.base_path>/api` (de
 
 | Method & Path | Description |
 | --- | --- |
-| `GET /auth/config` | Returns authentication requirements (`password_required`). |
+| `GET /auth/config` | Returns authentication requirements (`password_required`, and `config_unavailable: true` while the saved password cannot be read: the Console then takes no login, `POST /auth/login` answers `503` with `code: "config_unavailable"`). |
 | `POST /auth/login` | Authenticates and issues a Console session bearer token. |
 | `POST /auth/logout` | Revokes the current session token. |
 | `GET /auth/me` | Returns fixed `account`, `expires_at`, saved `user_name` (or `""`), and `display_name`. |

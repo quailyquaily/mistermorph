@@ -69,6 +69,8 @@ function connectionDiagnosis(answer) {
  *                     "rejected" (401);
  *   field "server"    everything else. "dns", "timeout", "refused" and "tls" as a host diagnosed
  *                     them, "unreachable" for a connection that failed some way no host told,
+ *                     "config_unavailable" for a server that cannot read its saved password
+ *                     (the code it names; it takes no logins until it is repaired),
  *                     "server_error" for a 5xx, and "unknown" for what is not recognised: any
  *                     other status (a 429 too: the server takes no logins for a while, which
  *                     says nothing of this password), or an error that is no ApiError at all.
@@ -86,6 +88,9 @@ function classifyLoginFailure(error, diagnosis = null) {
     const detail = error.message === `HTTP ${error.status}` ? error.message : `HTTP ${error.status}: ${error.message}`;
     if (error.status === 401) {
       return { field: "password", reason: "rejected", status: 401, detail };
+    }
+    if (error.code === "config_unavailable") {
+      return { field: "server", reason: "config_unavailable", status: error.status, detail };
     }
     return { field: "server", reason: error.status >= 500 ? "server_error" : "unknown", status: error.status, detail };
   }

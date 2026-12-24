@@ -58,7 +58,7 @@ const FIELD_LABEL = "font-mono text-(--text-11) font-medium uppercase leading-(-
 /** Why a login failed at the password: none typed, or not taken (401). Nothing else marks the field. */
 type PasswordReason = "required" | "rejected";
 /** Why a login failed at the server (lib/core/request-error.js). */
-type ServerReason = "dns" | "timeout" | "refused" | "tls" | "unreachable" | "server_error" | "unknown";
+type ServerReason = "dns" | "timeout" | "refused" | "tls" | "unreachable" | "config_unavailable" | "server_error" | "unknown";
 /** A failed login: the field its cause is at, why, and for the server the raw error (the details). */
 export type LoginFault =
   | { field: "password"; reason: PasswordReason }
@@ -75,6 +75,7 @@ const SERVER_WORDS: Record<ServerReason, { title: string; hint: string }> = {
   refused: { title: "login_error_refused_title", hint: "login_error_refused_hint" },
   tls: { title: "login_error_tls_title", hint: "login_error_tls_hint" },
   unreachable: { title: "login_error_unreachable_title", hint: "login_error_unreachable_hint" },
+  config_unavailable: { title: "login_error_config_title", hint: "login_error_config_hint" },
   server_error: { title: "login_error_server_title", hint: "login_error_server_hint" },
   unknown: { title: "login_error_unknown_title", hint: "login_error_unknown_hint" },
 };

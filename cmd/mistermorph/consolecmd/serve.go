@@ -46,15 +46,18 @@ import (
 )
 
 type serveConfig struct {
-	listen           string
-	basePath         string
-	staticDir        string
-	staticFS         fs.FS
-	inspectPrompt    bool
-	inspectRequest   bool
-	sessionTTL       time.Duration
-	password         string
-	passwordHash     string
+	listen         string
+	basePath       string
+	staticDir      string
+	staticFS       fs.FS
+	inspectPrompt  bool
+	inspectRequest bool
+	sessionTTL     time.Duration
+	password       string
+	passwordHash   string
+	// authUnavailable says why the saved password cannot be read (see resolveConsoleAuthPolicy): the
+	// console is locked, not open.
+	authUnavailable  string
 	version          string
 	endpoints        []runtimeEndpointConfig
 	endpointWarnings []string
@@ -199,6 +202,9 @@ func newServeCmd(version ...string) *cobra.Command {
 			}
 			// Without a password the console needs no login; that is only worth a warning when others
 			// can reach it.
+			if cfg.authLocked() {
+				_, _ = fmt.Fprintf(os.Stderr, "warn: console login is locked: %s. Existing sessions keep working; repair the config (morph config) and restart.\n", cfg.authUnavailable)
+			}
 			if cfg.authDisabled() && !listenIsLoopback(cfg.listen) {
 				_, _ = fmt.Fprintf(os.Stderr, "warn: console listens on %s without a password; anyone who can reach it can use it. Set console.password.\n", cfg.listen)
 			}
@@ -258,6 +264,11 @@ func loadServeConfig(cmd *cobra.Command, version ...string) (serveConfig, error)
 	if err != nil {
 		return serveConfig{}, err
 	}
+	authCtx := context.Background()
+	if cmd != nil && cmd.Context() != nil {
+		authCtx = cmd.Context()
+	}
+	auth := resolveConsoleAuthPolicy(authCtx, configPath, viper.GetString("console.password"), viper.GetString("console.password_hash"), nil)
 	var rawEndpoints []runtimeEndpointConfigRaw
 	if err := viper.UnmarshalKey("console.endpoints", &rawEndpoints); err != nil {
 		return serveConfig{}, fmt.Errorf("invalid console.endpoints: %w", err)
@@ -271,8 +282,9 @@ func loadServeConfig(cmd *cobra.Command, version ...string) (serveConfig, error)
 		inspectPrompt:    inspectPrompt,
 		inspectRequest:   inspectRequest,
 		sessionTTL:       sessionTTL,
-		password:         viper.GetString("console.password"),
-		passwordHash:     viper.GetString("console.password_hash"),
+		password:         auth.password,
+		passwordHash:     auth.passwordHash,
+		authUnavailable:  auth.unavailable,
 		version:          strings.TrimSpace(buildVersion),
 		endpoints:        endpoints,
 		endpointWarnings: endpointWarnings,
@@ -283,8 +295,15 @@ func loadServeConfig(cmd *cobra.Command, version ...string) (serveConfig, error)
 }
 
 // authDisabled reports whether the console runs without login: no password is set, or it is blank.
+// A console whose saved password cannot be read is not one of these.
 func (c serveConfig) authDisabled() bool {
-	return !consolePasswordConfigured(c.password, c.passwordHash)
+	return !c.authLocked() && !consolePasswordConfigured(c.password, c.passwordHash)
+}
+
+// authLocked reports whether the saved password cannot be read: no password logs in until the
+// config is repaired and the console restarted.
+func (c serveConfig) authLocked() bool {
+	return strings.TrimSpace(c.authUnavailable) != ""
 }
 
 func (c serveConfig) staticAssetsEnabled() bool {
@@ -380,7 +399,7 @@ func newServer(cfg serveConfig) (*server, error) {
 func newServerWithContext(ctx context.Context, cfg serveConfig) (*server, error) {
 	pwdSpan := startupprofile.StartContext(ctx, "console.password_verifier")
 	password, passwordErr := newPasswordVerifier(cfg.password, cfg.passwordHash)
-	if cfg.authDisabled() {
+	if cfg.authDisabled() || cfg.authLocked() {
 		password = nil
 		passwordErr = nil
 	}
@@ -957,6 +976,13 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if s != nil && s.cfg.authLocked() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": "the saved console password cannot be read; repair the config and restart the console",
+			"code":  authConfigUnavailableCode,
+		})
+		return
+	}
 
 	now := time.Now().UTC()
 	ip := clientIP(r.RemoteAddr)
@@ -1010,9 +1036,13 @@ func (s *server) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"password_required": !s.cfg.authDisabled(),
-	})
+	}
+	if s.cfg.authLocked() {
+		out["config_unavailable"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
