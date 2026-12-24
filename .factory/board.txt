@@ -1,36 +1,37 @@
 mistermorph - factory board
 ===========================
-2 at your gates | 0 with the agent | 313 done | 59 sent back
-Drawn Dec 21, 22:15 | https://github.com/quailyquaily/mistermorph
+2 at your gates | 1 with the agent | 329 done | 64 sent back
+Drawn Dec 24, 17:09 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (1)                                 never built
-    FT325    2d  Upgrade moejs and add a per-script memory limit
-                 ! Check the file: a section heading not in the form ## name ·
-                   YYYY-MM-DD HH:MM
-
-NEW (0)                                     avg stay 2h
+BACKLOG (0)                                 never built
     Nothing here
 
-REVIEW (0)                                  avg stay 34m
+NEW (1)                                     avg stay 2h
+    FT346    1m  Switch all runtimes to append-only main-loop history and add
+                 context_compaction.max_trigger_tokens
+
+REVIEW (0)                                  avg stay 33m
     Nothing here
 
 READY (2) [!]                               avg stay 5h
-  * FT328    2h  Built-in relay server and outbound runtime tunnel in Remote
-                 Control (round 2)
+  * FT345   15m  Work thread model_profile resolution inherits the current
+                 origin turn/topic profile before falling back to the global
+                 default
                  > Check, then ship
-  * FT329    1m  Embedded JavaScript channel plugins with Discord, X, and
-                 Console Channels UI (round 2)
+  * FT344   10m  Work threads inherit the origin conversation's discovered
+                 tool_search tools to preserve Token-0 prompt cache hits
                  > Check, then ship
 
-DONE (313)
-    FT327   12h  Sidebar: its edge meets the window and the list's line in arcs,
-                 not right angles (round 2)
-    FT326   23h  Let `work_thread` start a thread on a model profile the agent
-                 names
-    FT324    1d  Run `spawn` sub-agents and `coder` workers concurrently, up to
-                 a configurable limit (default 4)
-    FT321    2d  Console login: renew sessions during continued use
-    ... 309 more in .factory/done/
+DONE (329)
+    FT343    4h  SQLite: opening the same db twice drops the process locks, WAL
+                 forks, and a failed config reload never retries
+    FT342    6h  Console chat: preserve running tasks across view switches with
+                 an in-memory live snapshot (round 2)
+    FT340    7h  Channel page: hide disabled plugin entries and remove the
+                 add-plugin button
+    FT337   19h  Steer replies inherit the active run's cached prefix, run safe
+                 tools, and settle before the main run drains them (round 3)
+    ... 325 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
