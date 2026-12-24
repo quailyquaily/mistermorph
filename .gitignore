@@ -4,6 +4,7 @@ mistermorph
 config.yaml
 /config.mock.yaml
 /benchmark/
+/reports/
 
 .ai
 .cursor/
