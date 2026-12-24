@@ -1,3 +1,7 @@
+---
+branch: factory/FT346-append-only-history-and-compaction-max-trigger-tokens
+round: 1
+---
 # Switch all runtimes to append-only main-loop history and add context_compaction.max_trigger_tokens
 
 ## lyric · 2026-12-24 16:32
@@ -76,3 +80,29 @@ Keep `Messages[1]` pinned across turns in every runtime until `context_compactio
   - Turns 7, 8, 9+ in Console and channel runtimes keep `Messages[1]` byte-identical (append-only, no slide-by-1 shift), while `LightweightPrecheck` / addressing still receives only the bounded tail slice.
   - Post-compaction in-memory pruning reclaims items strictly before `CoveredThrough`, keeps the `CoveredThrough` anchor so the checkpoint does not expire on subsequent turns, and Console message edit (`local_runtime_edit_test.go`) still drops checkpoints whose covered turn was replaced.
   - `config.example.yaml`, defaults tests, and `web/console-nsh` config field group tests pass.
+
+## factory · plan · 2026-12-24 16:59
+
+**Behaviour.** The main loop's history is the whole conversation since its latest `/clear` in the Console (Solo, topics, work threads), `morph chat` topics and the channel runtimes; no turn leaves it because a newer one arrived. Older turns leave when compaction folds them. Compaction triggers at `trigger_ratio` of the usable input window and at `context_compaction.max_trigger_tokens` at the latest (default `180000`; `0`: no cap), also before a turn's first request, on its estimated size. A conversation over the ceiling loses its oldest part in chunks: 600 turns in steps of 100 (Console, `morph chat`), 600 items in steps of 100 (channels). After a compaction a channel's in-memory history is cut back to the item the checkpoint covers through, which stays first. The lightweight decision, group addressing and precheck calls keep reading the recent tail only.
+
+**Design.** `agent`: `ContextCompactionConfig.MaxTriggerTokens` caps the trigger in `contextInputLimits`; the decision carries a `TargetLimit` (the limit the capped trigger is the ratio of), which the release target is scaled from. `internal/chathistory`: `BuildRunTaskHistory` + `TasksSinceClear` (pages the task store back to the `/clear`) for task-store conversations; `AppendStored`, `PruneCovered`, `Tail` for in-memory ones; `ChunkedOverflow` is the one ceiling rule for both. The stored history is the single source; tails are sliced at the call site without changing it. `startSoloThreadWithOrigin` reads the origin's checkpoint when a thread is started and hands over the checkpoint and prefix as the calling run sends them then (a copy; the run's snapshot is shared and unchanged).
+
+**Scope.** `agent/`, `internal/chathistory`, `internal/contextcheckpoint` (a reader), `internal/channelruntime/{telegram,slack,lark,line,mixin,accountdm,pluginchannel,agentlink,taskruntime}`, `cmd/mistermorph/{consolecmd,chatcmd,runcmd}`, `integration`, config defaults, settings fields, catalog, `config.example.yaml`, the Console settings group, docs. `socialpost` keeps no stored history and is unchanged.
+
+**Decisions.** The Console and `morph chat` page the whole topic back to its `/clear` rather than a fixed scan cap, so the chunked ceiling is counted from the conversation's start and stays aligned. A zero-value `ContextCompactionConfig` (embedders that build it themselves) has no cap; the default comes from the config defaults. Channels prune after a completed run that appends history. If more than 600 items pile up after a checkpoint's anchor, the ceiling drops the anchor and the checkpoint expires, as with any history that moved past it. A thread started after a compaction that covers the calling message itself inherits nothing and gets the origin note.
+
+**Checking.** Unit tests in `agent`, `internal/chathistory`; wire-level test in the Console that history messages stay byte-identical across ten turns; end-to-end history tests in telegram and agentlink; the origin refresh as a pure function.
+
+## factory · 2026-12-24 16:59
+
+Built on `factory/FT346-append-only-history-and-compaction-max-trigger-tokens` (50152d81), in the owner's checkout at the owner's request, and moved from `backlog/` to `review/` on the owner's word. The channel-runtime part was written by a second agent and read before the commit.
+
+- `agent`: capped trigger, `TargetLimit`, and compaction at the trigger before a turn's first request (`input_threshold`, or `estimated_input_over_limit` past the window). `TestRun_PrefixIsTheFirstRequestAsSentAfterCompaction` now uses a wider window for its refusal case, since the old one is compacted before the request.
+- Console and `morph chat`: `loadConsoleRunHistory` and `localTopicHistory` use `TasksSinceClear` + `BuildRunTaskHistory`; `loadConsoleTopicHistory` keeps its 6 turns.
+- Channels: `trimChatHistoryItems`, `trimMixinHistory`, `trimHistory` are gone; runs append with `taskruntime.AppendTurnHistory`, other appends with `chathistory.AppendStored`; addressing and precheck read `chathistory.Tail` (8 / 16 talkative; 12 for plugin channels).
+- `context_compaction.max_trigger_tokens` in defaults, settings fields, catalog, `config.example.yaml`, every `ContextCompactionConfig` construction site, and the Console's context settings group.
+- Docs: `docs/arch/prompt.md`, `web/vitepress/docs/guide/config-reference.md`, `prompt-architecture.md`.
+
+Installs: none. Test: `gofmt -l .` empty, `go vet ./...` and `go test ./...` pass. Console: `nsh check` clean, `web/console-nsh/scripts/test.sh` 262 files, 0 failed (4 passed on their second run), `config-field-groups.test.mjs` passes.
+
+Not checked: the new settings field was not looked at in the Console UI. The origin refresh after a step-0 compaction is tested as a pure function, not through a run that compacts and then calls `work_thread`. Slack, Lark, LINE, Mixin, AccountDM and plugin channels have no end-to-end history test of their own (their suites pass); the call-site tail there is covered by the `Tail` unit test, since group addressing cuts its input to 3 items downstream anyway. Paging a very long topic back to its `/clear` on every turn was not measured.
