@@ -1,6 +1,6 @@
 ---
 branch: factory/FT346-append-only-history-and-compaction-max-trigger-tokens
-round: 1
+round: 2
 ---
 # Switch all runtimes to append-only main-loop history and add context_compaction.max_trigger_tokens
 
@@ -118,3 +118,14 @@ notes:
 tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed; `nsh check` passed (0 type errors); `web/console-nsh/scripts/test.sh` 262 files, 0 failed; `config-field-groups.test.mjs` 4 passed; `git diff --check origin/master...HEAD` passed.
 installs: none kept (a partial rustup 1.100.1 download in a throwaway HOME was aborted; the existing toolchain was used). Paths written outside the worktree/TMPDIR: none remaining (`/tmp/ft346-a0C7e1/` link removed by the coder).
 not_checked: Settings field not visually checked in the Console UI; no real two-thread Slack compaction reproduction (the P1 above is by code inspection); no end-to-end Step-0-compaction-then-work_thread run; very-long-topic paging performance not measured; Slack/Lark/LINE/Mixin/AccountDM/pluginchannel lack their own full history-compaction end-to-end coverage.
+
+## factory · 2026-12-24 17:32
+Fix round 2 built on `factory/FT346-append-only-history-and-compaction-max-trigger-tokens` (cac053fb9), fixing the P1 and both P2 notes from the 2026-12-24 17:09 review. The 16:59 plan held; no replan.
+
+- P1 Slack: new `slackContextCheckpointKeyForJob` (the history scope key) is used for `PrepareContextHistory` and `ContextCoveredThrough`; the engine's checkpoint store comes from that prepare call, so read, write, expiry and pruning share the thread scope. Non-thread and synthesized quote-reply jobs still resolve to the channel key. Audit of telegram, lark, line, mixin, accountdm, pluginchannel, agentlink and socialpost found each uses one key for history, checkpoint and reset - no same-pattern bug. Found tools, workspace and run scope stay channel-scoped in Slack (not tied to history/checkpoint). Regression test `TestSlackThreadsKeepTheirOwnContextCheckpoint`: threads A and B plus channel messages, real compaction in A, A pruned to its anchor, B/channel keep running, A's checkpoint survives and its summary is live on return; fails on the pre-fix Slack sources.
+- P2 (notes): `AppendTurnHistory` now prunes covered items first and judges the 600/100 ceiling on what remains, so a fresh anchor is not dropped by the ceiling (`TestAppendTurnHistory`). `morph chat` shared-topics path now expires a checkpoint whose covered-through boundary is no longer in the rebuilt topic history, revision-checked (`TestTopicHistoryAfterCheckpoint`); anchor present = unchanged behaviour. Decisions: the in-memory chat path and work threads with an inherited prefix keep their checkpoint (a missing anchor is normal there).
+- Docs: one line in `docs/channels/slack.md`.
+
+Installs: none. Test: `gofmt -l .` empty, `go vet ./...` pass, `go test ./...` pass (verified by the manager in a throwaway HOME). No Console sources changed, so `nsh check` / Console suite not run this round.
+
+Not checked: no live Slack workspace run (runtime test with stub LLM only); the chat change is tested at helper level, not through the TUI loop; the settings field still not visually checked in the Console UI; very-long-topic paging performance still not measured.
