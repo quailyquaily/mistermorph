@@ -82,10 +82,13 @@ type ConsoleFileStore struct {
 	persist              bool
 	skipRecovery         bool
 	journal              *domainjournal.Journal
-	projectionCursor     domainjournal.Cursor
-	savedSnapshotCursor  domainjournal.Cursor
-	hasSavedSnapshot     bool
-	projectionErr        error
+	// ownsJournal is set when the store opened the journal itself, from a directory. A journal
+	// handed in through the options belongs to whoever opened it, and the store never closes it.
+	ownsJournal         bool
+	projectionCursor    domainjournal.Cursor
+	savedSnapshotCursor domainjournal.Cursor
+	hasSavedSnapshot    bool
+	projectionErr       error
 
 	items             map[string]TaskInfo
 	topics            map[string]TopicInfo
@@ -141,6 +144,7 @@ func NewConsoleFileStore(opts ConsoleFileStoreOptions) (*ConsoleFileStore, error
 			return nil, err
 		}
 		s.journal = journal
+		s.ownsJournal = true
 	}
 	if s.persist && s.journal == nil {
 		return nil, fmt.Errorf("journal dir is required")
@@ -149,9 +153,33 @@ func NewConsoleFileStore(opts ConsoleFileStoreOptions) (*ConsoleFileStore, error
 		s.journalDir = journalDir
 	}
 	if err := s.load(opts.Context); err != nil {
+		s.closeOwnedJournal()
 		return nil, err
 	}
 	return s, nil
+}
+
+// Close releases the journal handle the store opened for itself; a journal handed in through
+// ConsoleFileStoreOptions.Journal stays open for its owner. The journal's connection pool is
+// shared per directory (see domainjournal), so this closes the pool only when no other holder is
+// left. The store still reads after Close; a write that needs the journal fails. Closing twice is
+// harmless.
+func (s *ConsoleFileStore) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeOwnedJournal()
+	return nil
+}
+
+// closeOwnedJournal closes the journal when the store opened it. The handle stays in place: a
+// closed journal still reads.
+func (s *ConsoleFileStore) closeOwnedJournal() {
+	if s.ownsJournal && s.journal != nil {
+		_ = s.journal.Close()
+	}
 }
 
 func (s *ConsoleFileStore) ApplyConfig(opts ConsoleFileStoreOptions) error {
@@ -165,13 +193,24 @@ func (s *ConsoleFileStore) ApplyConfig(opts ConsoleFileStoreOptions) error {
 	nextRootDir := filepath.Clean(rootDir)
 	nextJournal := opts.Journal
 	nextJournalDir := cleanOptionalPath(opts.JournalDir)
+	ownsNext := false
 	if nextJournal == nil && nextJournalDir != "" {
 		var err error
 		nextJournal, err = taskdomain.NewJournal(nextJournalDir)
 		if err != nil {
 			return err
 		}
+		ownsNext = true
 	}
+	// The store holds one journal handle of its own at a time: the one it opened here replaces the
+	// one it opened before, which is closed once the new one is in place, and is closed itself
+	// when the config is not applied.
+	applied := false
+	defer func() {
+		if !applied && ownsNext {
+			_ = nextJournal.Close()
+		}
+	}()
 	if opts.Persist && nextJournal == nil {
 		return fmt.Errorf("journal dir is required")
 	}
@@ -181,6 +220,14 @@ func (s *ConsoleFileStore) ApplyConfig(opts ConsoleFileStoreOptions) error {
 		return err
 	}
 	defer unlock()
+	adopt := func() {
+		if s.journal != nextJournal {
+			s.closeOwnedJournal()
+		}
+		s.journal = nextJournal
+		s.ownsJournal = ownsNext
+		applied = true
+	}
 
 	sameJournal := sameConsoleJournalStorage(s.journal, s.journalDir, nextJournal, nextJournalDir)
 
@@ -188,7 +235,7 @@ func (s *ConsoleFileStore) ApplyConfig(opts ConsoleFileStoreOptions) error {
 		s.rootDir = nextRootDir
 		s.journalDir = nextJournalDir
 		s.persist = false
-		s.journal = nextJournal
+		adopt()
 		if !sameJournal {
 			s.projectionCursor = domainjournal.Cursor{}
 		}
@@ -209,7 +256,7 @@ func (s *ConsoleFileStore) ApplyConfig(opts ConsoleFileStoreOptions) error {
 	s.rootDir = nextRootDir
 	s.journalDir = nextJournalDir
 	s.persist = true
-	s.journal = nextJournal
+	adopt()
 	s.projectionCursor = nextCursor
 	s.projectionErr = projectionErr
 	return nil

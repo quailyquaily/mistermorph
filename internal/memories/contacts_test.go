@@ -77,7 +77,8 @@ func TestMoveContactProfilesKeepsFieldsWhenSavingFails(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
 	store, _ := writeLegacyContacts(t)
-	_ = s.db.Close()
+	// The only handle on this file: closing it closes the pool.
+	_ = s.Close()
 	if _, err := s.MoveContactProfiles(ctx, store); err == nil {
 		t.Fatal("MoveContactProfiles() on a closed store error = nil")
 	}

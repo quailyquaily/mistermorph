@@ -31,11 +31,14 @@ type FileTaskStoreOptions struct {
 type FileTaskStore struct {
 	mu sync.RWMutex
 
-	rootDir          string
-	target           string
-	persist          bool
-	maxItems         int
-	journal          *domainjournal.Journal
+	rootDir  string
+	target   string
+	persist  bool
+	maxItems int
+	journal  *domainjournal.Journal
+	// ownsJournal is set when the store opened the journal itself, from a directory. A journal
+	// handed in through the options belongs to whoever opened it, and Close leaves it alone.
+	ownsJournal      bool
 	projectionCursor domainjournal.Cursor
 	projectionErr    error
 
@@ -113,12 +116,31 @@ func NewFileTaskStore(opts FileTaskStoreOptions) (*FileTaskStore, error) {
 				return nil, err
 			}
 			s.journal = journal
+			s.ownsJournal = true
 		}
 	}
 	if err := s.load(); err != nil {
+		_ = s.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// Close releases the journal handle the store opened for itself; a journal handed in through
+// FileTaskStoreOptions.Journal stays open for its owner. The journal's connection pool is shared
+// per directory (see domainjournal), so this closes the pool only when no other holder is left.
+// The store still reads after Close; a write that needs the journal fails. Closing twice is
+// harmless.
+func (s *FileTaskStore) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ownsJournal || s.journal == nil {
+		return nil
+	}
+	return s.journal.Close()
 }
 
 func (s *FileTaskStore) Upsert(info TaskInfo) error {

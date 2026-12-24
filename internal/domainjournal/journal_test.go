@@ -290,20 +290,116 @@ func TestJournalCompressesPayload(t *testing.T) {
 	}
 }
 
+// Every handle on a journal directory shares one pool, and a pool has one synchronous setting, so
+// it is always FULL: a pool opened NORMAL for a first caller that did not ask for SyncEachWrite
+// would take durability away from a later caller that did.
 func TestJournalDurableSetting(t *testing.T) {
-	for _, tc := range []struct {
-		sync bool
-		want int
-	}{{false, 1}, {true, 2}} {
-		j, err := New(JournalOptions{Dir: t.TempDir(), SyncEachWrite: tc.sync})
+	synchronous := func(t *testing.T, j *Journal) int {
+		t.Helper()
+		var got int
+		if err := j.db.QueryRow(`PRAGMA synchronous`).Scan(&got); err != nil {
+			t.Fatalf("read synchronous: %v", err)
+		}
+		return got
+	}
+	for _, sync := range []bool{false, true} {
+		j, err := New(JournalOptions{Dir: t.TempDir(), SyncEachWrite: sync})
 		if err != nil {
 			t.Fatalf("New() error = %v", err)
 		}
-		var got int
-		if err := j.db.QueryRow(`PRAGMA synchronous`).Scan(&got); err != nil || got != tc.want {
-			t.Fatalf("SyncEachWrite=%v synchronous = %d, %v; want %d", tc.sync, got, err, tc.want)
+		if got := synchronous(t, j); got != 2 {
+			t.Fatalf("SyncEachWrite=%v synchronous = %d, want 2 (FULL)", sync, got)
 		}
 		_ = j.Close()
+	}
+
+	t.Run("a later SyncEachWrite holder of a pool opened without it", func(t *testing.T) {
+		dir := t.TempDir()
+		first, err := New(JournalOptions{Dir: dir})
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		defer func() { _ = first.Close() }()
+		durable, err := New(JournalOptions{Dir: dir, SyncEachWrite: true})
+		if err != nil {
+			t.Fatalf("New() error = %v", err)
+		}
+		defer func() { _ = durable.Close() }()
+		if got := synchronous(t, durable); got != 2 {
+			t.Fatalf("synchronous = %d, want 2 (FULL)", got)
+		}
+	})
+}
+
+func TestJournalHandlesShareOnePool(t *testing.T) {
+	dir := t.TempDir()
+	first, err := New(JournalOptions{Dir: dir})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	// The same directory, spelled another way.
+	second, err := New(JournalOptions{Dir: dir + string(filepath.Separator) + ".", SyncEachWrite: true})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if first.db != second.db {
+		t.Fatalf("two handles on one journal directory hold different pools")
+	}
+	if _, err := first.Append(baseEvent("evt_1", "task", "task.created")); err != nil {
+		t.Fatalf("Append() error = %v", err)
+	}
+
+	// Closing one handle, twice, leaves the other working: the second Close must not give back a
+	// reference the handle no longer holds.
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("second Close() error = %v", err)
+	}
+	if _, err := first.Append(baseEvent("evt_refused", "task", "task.created")); err == nil {
+		t.Fatalf("Append() on a closed handle succeeded")
+	}
+	if _, err := second.Append(baseEvent("evt_2", "task", "task.created")); err != nil {
+		t.Fatalf("Append() on the other handle after Close: %v", err)
+	}
+	if got, want := replayIDs(t, second, Cursor{}), "evt_1@1,evt_2@2"; got != want {
+		t.Fatalf("replay = %q, want %q", got, want)
+	}
+	// A closed handle still reads, through the pool the open handle holds.
+	if got, want := replayIDs(t, first, Cursor{}), "evt_1@1,evt_2@2"; got != want {
+		t.Fatalf("replay on the closed handle = %q, want %q", got, want)
+	}
+	if err := second.db.Ping(); err != nil {
+		t.Fatalf("the pool closed under an open handle: %v", err)
+	}
+
+	// The last release closes the pool.
+	pool := second.db
+	if err := second.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if err := pool.Ping(); err == nil {
+		t.Fatalf("the pool is still open after its last handle closed")
+	}
+	// A closed handle reads with a reference of its own, and gives it back.
+	if got, want := replayIDs(t, first, Cursor{}), "evt_1@1,evt_2@2"; got != want {
+		t.Fatalf("replay with no open handle = %q, want %q", got, want)
+	}
+
+	third, err := New(JournalOptions{Dir: dir})
+	if err != nil {
+		t.Fatalf("New() after the pool closed: %v", err)
+	}
+	defer func() { _ = third.Close() }()
+	if third.db == pool {
+		t.Fatalf("New() returned the closed pool")
+	}
+	if _, err := third.Append(baseEvent("evt_3", "task", "task.created")); err != nil {
+		t.Fatalf("Append() error = %v", err)
+	}
+	if got, want := replayIDs(t, third, Cursor{}), "evt_1@1,evt_2@2,evt_3@3"; got != want {
+		t.Fatalf("replay = %q, want %q", got, want)
 	}
 }
 
