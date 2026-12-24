@@ -49,3 +49,13 @@ What changed: agent.RunFoundTools(ctx) reports the calling run's found/used hidd
 Decisions: see plan; installs: none.
 Tests: factory test (gofmt clean, go vet ./..., go test ./...) passes — 178 packages ok, re-run by manager on the commit; targeted console WorkThread/Steer tests and agent ToolSearch/RunFoundTools tests pass.
 Not checked: seeding-failure/admission-failure rollback has no test (code read only: Reset clears found_tools, deleteTopic calls Reset); MaxFoundTools overflow and unreadable-origin-file paths untested; no real-provider run, so actual cache-hit rate unmeasured. UI unchanged.
+
+## factory · review · 2026-12-24 16:59
+head: 9d0a9e81e538ae74b5937eb5db2140111fe7d191
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/consolecmd/solo.go:190: when the parent has already found all hidden tools and no other searchable MCP service remains, ToolSearchOption returns nil, RunFoundTools reports ok=false, and inheritance skips the persisted found_tools.json; the new thread still has hidden tools so it re-enables tool_search and its first request Tools differ from the parent's. Same-route inheritance must keep the calling request's actual tool set (see internal/channelruntime/taskruntime/tool_catalog.go:56 and :125). Cache-benefit limit on this edge, not a regression on the normal path.
+- [P2] docs/arch/prompt.md:118: with plan_create enabled, a parent discovering plan_create via tool_search then calling work_thread passes the same Tools to the thread, but the thread rebuilds its system prompt from the inherited visible tools (agent/prompts/system.md:78 .HasPlanCreate branch) while the parent only rebuilt st.tools mid-run, so derivedPromptCacheKey (which hashes the system prompt) can still differ. Document this cache limit; plan_create is off by default.
+- [P3] cmd/mistermorph/consolecmd/work_thread_inheritance_test.go:723: Tools comparison goes through canonicalJSON, which normalises object field order/whitespace, so it proves tool order, field content and cache-key equality but not strict raw-byte identity; compare json.RawMessage directly for a strict byte-for-byte assertion. Same normalisation at the prefix comparison near line 120.
+- Tests: full factory test command passes on the reviewed head (gofmt clean, go vet ./..., go test ./...; 178 packages ok, no failures reproduced on base).
+- Not checked: real-provider cache-hit rate; fault injection for seeding/admission/unreadable-origin paths (code-read: Reset clears found_tools, deleteTopic calls Reset); MaxFoundTools overflow at thread-integration level (existing TestFoundToolsKeepMostRecentAndClearOnReset covers store-level dedupe/cap/Reset); the two P2 cache edges above were not dynamically reproduced. Installs: none.
