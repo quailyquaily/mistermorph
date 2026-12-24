@@ -3,6 +3,7 @@ package chatcmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -178,6 +179,36 @@ func (s *chatSession) localTopicHistory(current daemonruntime.TaskInfo) ([]llm.M
 		boundaries = append(boundaries, chathistory.BoundaryForItem(item))
 	}
 	return messages, boundaries, chathistory.BoundaryForItem(chathistory.TaskInbound(current)), nil
+}
+
+// topicHistoryAfterCheckpoint leaves out of a topic's history, as localTopicHistory built it,
+// what the conversation's checkpoint covers. A checkpoint whose covered-through turn is no longer
+// in that history has outlived it (the oldest turns leave a very long history): it is expired, as
+// the Console does, instead of being sent ahead of every turn that is left. A work thread's
+// checkpoint may cover through the context it inherited, which is not in its own history, so a
+// conversation with an inherited prefix keeps its checkpoint.
+func (s *chatSession) topicHistoryAfterCheckpoint(ctx context.Context, store agent.ContextCheckpointStore, checkpoint agent.ContextCheckpoint, history []llm.Message, boundaries []string) ([]llm.Message, []string, error) {
+	coveredThrough := strings.TrimSpace(checkpoint.CoveredThrough)
+	outlived := coveredThrough != ""
+	for _, boundary := range boundaries {
+		if strings.TrimSpace(boundary) == coveredThrough {
+			outlived = false
+			break
+		}
+	}
+	if outlived {
+		_, inherited, err := contextcheckpoint.LoadWorkThreadPrefix(s.contextCheckpointRoot(), s.conversationKey())
+		if err != nil {
+			return nil, nil, fmt.Errorf("load work thread prefix: %w", err)
+		}
+		if !inherited {
+			if err := store.Delete(ctx, checkpoint.Revision); err != nil && !errors.Is(err, agent.ErrContextCheckpointRevisionConflict) {
+				return nil, nil, fmt.Errorf("expire context checkpoint: %w", err)
+			}
+		}
+	}
+	filtered, filteredBoundaries := contextcheckpoint.FilterMessageHistory(history, boundaries, coveredThrough)
+	return filtered, filteredBoundaries, nil
 }
 
 func (s *chatSession) recordLocalResult(result chatTurnResult) error {
