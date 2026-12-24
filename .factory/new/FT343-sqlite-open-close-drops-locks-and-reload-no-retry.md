@@ -20,7 +20,7 @@ if err == nil {
 }
 ```
 
-POSIX/fcntl semantics: closing **any** fd a process holds on a file releases **all** of that process's fcntl locks on that file. The journal is opened repeatedly inside the process (at least 8 open points; `journal_search` opens a fresh connection per call), so each `OpenWithOptions` silently drops every SQLite lock this process holds on that db. The daemon then believes it holds SHARED/RESERVED locks that the kernel does not have.
+POSIX/fcntl semantics: closing **any** fd a process holds on a file releases **all** of that process's fcntl locks on that file. The journal is opened repeatedly inside the process (see defect 2a for the exact count: 2 `sql.Open` sites under 20+ indirect callers; `journal_search` opens a fresh connection per call), so each `OpenWithOptions` silently drops every SQLite lock this process holds on that db. The daemon then believes it holds SHARED/RESERVED locks that the kernel does not have.
 
 Verified against `/proc/<pid>/locks` and fd tables on the live nest; code path verified in source. This alone does not fork data — it needs a second writer (defect 2) — but it removes the lock that would have prevented one.
 
@@ -36,13 +36,27 @@ With the locks gone (defect 1), an external process opened the journal db read/w
 
 This is two problems:
 
-a) **In-process connection proliferation.** The journal path is opened at ~8 sites (daemon startup, `pollConfigFile` reload, `journal_search`, memory, tasks, …) instead of one shared `*sql.DB` per db path. Fix: a per-path registry/cache in `internal/sqlitedb` (or the owning package) so the same path returns the same `*sql.DB` for the life of the process, with explicit close only at shutdown. `journal_search` must reuse it, not open per call. Watch out: some callers may intentionally want a short-lived read connection (e.g. snapshot/restore, `state` CLI commands in a separate process) — those are fine, they are different processes.
+a) **In-process connection proliferation — a reuse layer exists, the journal never migrated to it.** `internal/sqlitedb/shared.go:33` (`sqlitedb.Shared`, since 2026-11-09) is already a per-path singleton registry with reference counting, and it works: on the live nest, `/proc/<pid>/locks` shows POSIX READ locks held for `agent.db` and `usage.db`, which go through `Shared`. The journal db and `memory.db` do **not** use it — every caller constructs its own connection pool. The earlier "~8 open sites" figure was imprecise; the verified breakdown is three separate layers:
+
+- Actual `sql.Open` calls for the journal path: only **2** — `domainjournal/journal.go:102` (`New`) and `:158` (`readHandle`).
+- Direct non-test callers of `domainjournal.New`: **7** (Console startup, each channel / managed-runtime instance, `agentpair`, `untriggered_journal`, `journal_search` per call, HTTP journal search per request).
+- Indirect callers above those: **20+**. The number of live pools in a process is decided by the outermost caller, not by `sql.Open` count.
+- Three of the holders never close anything: `ConsoleFileStore`, `FileTaskStore`, and `agentpair.Manager` have no `Close`, so their pools live until process exit and every managed-runtime restart adds another one. An injection seam already exists (`ConsoleFileStoreOptions.Journal`) but production callers mostly pass a path and let the constructor open its own pool.
+
+Verdict on intent: mixed. Mostly historical accident — the journal was JSONL segment files where each subsystem owning its handle was reasonable, and the SQLite migration never brought it onto `Shared` the way `agent.db` was. Deliberate independent opens exist too and must stay: `statecompact`, read-only direct connections, and per-test temporary databases.
+
+Fix direction — converge on the existing registry, do not build a new one:
+
+- Give `domainjournal` a package-level `Shared` (wrapping `sqlitedb.Shared`): `New` and `readHandle` go through `Acquire`/`release`; `Journal.Close` becomes refcount release instead of pool close. Give `memory.db` the same treatment.
+- Wire `Close` through `ConsoleFileStore`, `FileTaskStore`, and `agentpair.Manager` (or document why process-lifetime pools there are intended, with the refcount making restarts not leak).
+- Production callers should pass the shared `Journal` via the existing injection seam where one exists, instead of a path.
+- One trap when merging pools: the journal's writers/readers currently set `synchronous` differently (FULL vs NORMAL). A single shared pool has one pragma set — it must be FULL, otherwise a writer acquiring the NORMAL-configured pool silently loses the durability guarantee. Pin this in code and test.
 
 b) **The agent `bash` tool can write state dbs.** `protected_paths.go` blocks some paths but not journal writes via `python3 -c sqlite3.connect(...)`. This is a policy hole, not the core bug, and it is how the fork was actually triggered. Minimum fix: the tooling/guard should force agent-initiated sqlite access to state dbs to `mode=ro`. If guarding `bash` broadly is out of scope, say so explicitly in the build report and fix (a) so a single stray external open cannot fork the daemon's WAL — that robustness is the real requirement.
 
 Acceptance for defect 2:
 
-- One `*sql.DB` per db path per process; repeated opens return the same handle (test asserts identity or a single underlying connection count).
+- One `*sql.DB` per db path per process for the journal and for `memory.db` (the other state dbs already get this via `sqlitedb.Shared`): repeated `domainjournal.New` / `readHandle` calls return the same underlying pool until the last `release`; test asserts identity / refcount behaviour, and that `Close` on one holder does not close the pool under another holder.
 - An external connection that checkpoints/unlinks the WAL while the daemon holds the db open must not produce `SQLITE_IOERR_SHORT_READ` for the daemon afterwards: either the daemon's locks (defect 1 fixed) prevent the exclusive checkpoint, or new connections recover by re-reading the shm. At minimum, after defect 1 is fixed, the daemon holding a live write transaction blocks the external EXCLUSIVE lock, and the test in defect 1 covers it. State clearly which guarantee holds and test that one.
 
 ### Defect 3: a failed config reload is never retried
@@ -64,4 +78,4 @@ Acceptance for defect 3:
 
 - `gofmt -l`, `go vet ./...`, `go test ./...` (repo test command from `.factory/factory.toml`).
 - New tests named above for defects 1–3.
-- Manual check worth doing in review: on a running nest, `ls -l /proc/<pid>/fd | grep journal` shows no `(deleted)` WAL after an external read-only open, and `/proc/<pid>/locks` shows a lock on the journal db.
+- Manual check worth doing in review: on a running nest, `ls -l /proc/<pid>/fd | grep journal` shows no `(deleted)` WAL after an external read-only open, and `/proc/<pid>/locks` shows a lock on the journal db (before the fix it shows locks for the `Shared`-backed dbs but none for the journal).
