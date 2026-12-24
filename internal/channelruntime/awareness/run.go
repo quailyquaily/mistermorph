@@ -819,7 +819,7 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	}
 	// Heartbeat and cron tasks may load $mcp_<name> servers too, for this run only.
 	mcpServers := d.MCPServers
-	pluginMCPServers := taskruntime.AttachPluginMCP(runCtx, d.RuntimePaths, mcpServers, reg, opts.Logger)
+	pluginMCPServers := taskruntime.AttachPluginMCP(runCtx, d.RuntimePaths, mcpServers, reg, opts.Logger).Servers
 	mcpServers = append(append([]mcphost.ServerStatus(nil), mcpServers...), pluginMCPServers...)
 	registeredBefore := make(map[string]bool)
 	for _, tool := range reg.All() {

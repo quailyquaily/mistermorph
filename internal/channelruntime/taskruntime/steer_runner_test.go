@@ -3,6 +3,7 @@ package taskruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"reflect"
@@ -483,7 +484,7 @@ func TestSteerRunToolConfinement(t *testing.T) {
 			name += " " + mustJSON(t, tc.args)
 		}
 		t.Run(name, func(t *testing.T) {
-			if _, refused := steerToolRefusal(agent.ToolCall{Name: tc.tool, Params: tc.args}); refused == tc.allowed {
+			if _, refused := steerToolRefusal(agent.ToolCall{Name: tc.tool, Params: tc.args}, nil); refused == tc.allowed {
 				t.Fatalf("steerToolRefusal() refused = %v, want %v", refused, !tc.allowed)
 			}
 			h := newSteerHarness(t, false, registered...)
@@ -700,4 +701,23 @@ func (c *blockingSteerClient) Chat(ctx context.Context, req llm.Request) (llm.Re
 	c.entered()
 	<-ctx.Done()
 	return llm.Result{}, ctx.Err()
+}
+
+// A steer run may call the plugin MCP tools a plugin's manifest names for it, and no other.
+func TestSteerRunMayCallAPluginsSteerTools(t *testing.T) {
+	pluginTools := map[string]bool{"mcp_mem__add": true}
+	if _, refused := steerToolRefusal(agent.ToolCall{Name: "mcp_mem__add"}, pluginTools); refused {
+		t.Error("a tool the plugin names for steer runs was refused")
+	}
+	if _, refused := steerToolRefusal(agent.ToolCall{Name: "mcp_mem__delete_all"}, pluginTools); !refused {
+		t.Error("a plugin MCP tool the manifest does not name was let through")
+	}
+	if _, refused := steerToolRefusal(agent.ToolCall{Name: "mcp_mem__add"}, nil); !refused {
+		t.Error("a plugin MCP tool was let through with no plugin naming it")
+	}
+	// A call that ran and failed is told from one that was refused.
+	step := agent.Step{Action: "mcp_mem__add", Error: errors.New("the service is down")}
+	if steerStepRefused(step, pluginTools) {
+		t.Error("a steer tool that ran and failed was reported as refused")
+	}
 }

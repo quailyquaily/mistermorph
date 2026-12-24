@@ -31,6 +31,9 @@ const (
 	EventPostToolUse        = "PostToolUse"
 	EventPostToolUseFailure = "PostToolUseFailure"
 	EventStop               = "Stop"
+	// EventTurnEnd fires once after a chat run's reply is final, with the whole exchange; its
+	// hooks run in the background and their output is not read.
+	EventTurnEnd = "TurnEnd"
 )
 
 var supportedEvents = map[string]bool{
@@ -40,6 +43,7 @@ var supportedEvents = map[string]bool{
 	EventPostToolUse:        true,
 	EventPostToolUseFailure: true,
 	EventStop:               true,
+	EventTurnEnd:            true,
 }
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)

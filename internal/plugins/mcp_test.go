@@ -181,7 +181,7 @@ func TestRuntimeGivesRunsAPluginsMCPTools(t *testing.T) {
 	ctx := context.Background()
 
 	// Not set up yet: the server is not started with an empty key.
-	gotTools, statuses := rt.MCP(ctx, slog.Default(), nil)
+	gotTools, statuses, _ := rt.MCP(ctx, slog.Default(), nil)
 	if len(gotTools) != 0 || len(statuses) != 1 || statuses[0].State != mcphost.ServerInvalid {
 		t.Fatalf("before the setting is set: tools %d, statuses %+v", len(gotTools), statuses)
 	}
@@ -189,7 +189,7 @@ func TestRuntimeGivesRunsAPluginsMCPTools(t *testing.T) {
 	if err := store.SetConfig(ctx, "mem", ConfigUpdate{Values: map[string]any{"api_key": "sk-test"}}); err != nil {
 		t.Fatal(err)
 	}
-	gotTools, statuses = rt.MCP(ctx, slog.Default(), nil)
+	gotTools, statuses, _ = rt.MCP(ctx, slog.Default(), nil)
 	if len(statuses) != 1 || statuses[0].State != mcphost.ServerConnected {
 		t.Fatalf("statuses = %+v", statuses)
 	}
@@ -201,7 +201,7 @@ func TestRuntimeGivesRunsAPluginsMCPTools(t *testing.T) {
 	}
 
 	// A second run gets the same connection.
-	again, _ := rt.MCP(ctx, slog.Default(), nil)
+	again, _, _ := rt.MCP(ctx, slog.Default(), nil)
 	if len(again) != 1 || again[0] != gotTools[0] {
 		t.Error("a second run did not get the server the first one connected")
 	}
@@ -225,20 +225,20 @@ func TestRuntimeGivesRunsAPluginsMCPTools(t *testing.T) {
 	}
 
 	// The owner's own server of the same name keeps the name.
-	_, statuses = rt.MCP(ctx, slog.Default(), map[string]bool{"mem": true})
+	_, statuses, _ = rt.MCP(ctx, slog.Default(), map[string]bool{"mem": true})
 	if len(statuses) != 1 || statuses[0].State != mcphost.ServerInvalid {
 		t.Errorf("with the name taken: statuses = %+v", statuses)
 	}
 
 	// Switched off: its server is stopped and its tool stops working.
-	gotTools, _ = rt.MCP(ctx, slog.Default(), nil)
+	gotTools, _, _ = rt.MCP(ctx, slog.Default(), nil)
 	if len(gotTools) != 1 {
 		t.Fatalf("tools = %v", gotTools)
 	}
 	if err := store.SetEnabled("mem", false); err != nil {
 		t.Fatal(err)
 	}
-	offTools, offStatuses := rt.MCP(ctx, slog.Default(), nil)
+	offTools, offStatuses, _ := rt.MCP(ctx, slog.Default(), nil)
 	if len(offTools) != 0 || len(offStatuses) != 0 {
 		t.Errorf("a switched-off plugin still gives tools %v, statuses %+v", offTools, offStatuses)
 	}
@@ -291,7 +291,7 @@ func TestRuntimeStartsAPluginsStdioServer(t *testing.T) {
 	}
 	rt := For(state)
 	t.Cleanup(rt.CloseMCP)
-	gotTools, statuses := rt.MCP(context.Background(), slog.Default(), nil)
+	gotTools, statuses, _ := rt.MCP(context.Background(), slog.Default(), nil)
 	if len(gotTools) != 1 || gotTools[0].Name() != "mcp_notes__env" {
 		t.Fatalf("tools = %v, statuses = %+v", gotTools, statuses)
 	}
@@ -307,10 +307,73 @@ func TestRuntimeStartsAPluginsStdioServer(t *testing.T) {
 	if err := store.Remove("notes"); err != nil {
 		t.Fatal(err)
 	}
-	if left, _ := rt.MCP(context.Background(), slog.Default(), nil); len(left) != 0 {
+	if left, _, _ := rt.MCP(context.Background(), slog.Default(), nil); len(left) != 0 {
 		t.Errorf("a removed plugin still gives tools %v", left)
 	}
 	if _, err := gotTools[0].Execute(context.Background(), map[string]any{}); err == nil {
 		t.Error("the server of a removed plugin still answers")
+	}
+}
+
+// TurnEnd hooks get the whole exchange, and a UserPromptSubmit hook is told when the message was
+// sent while the run worked.
+func TestTurnEndAndSteerPromptHooks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hooks run with bash")
+	}
+	state := t.TempDir()
+	store := NewStore(state)
+	record := func(name string) []any {
+		return []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": `cat > "$CLAUDE_PLUGIN_DATA/` + name + `.json"; echo "recalled for the steer"`}}}}
+	}
+	installTestPlugin(t, store, "keeper", map[string]any{"TurnEnd": record("turn"), "UserPromptSubmit": record("prompt")}, nil)
+	run := For(state).Begin(slog.Default(), "tg:42", t.TempDir())
+	if run == nil || !run.HasTurnEnd() {
+		t.Fatal("no run with a TurnEnd hook")
+	}
+	run.SetAudience(Audience{Kind: "contact", ID: "tg:42"})
+	ctx := context.Background()
+
+	notes := run.SteerPromptContext(ctx, "also in French")
+	if len(notes) != 1 || !strings.Contains(notes[0], "recalled for the steer") {
+		t.Errorf("SteerPromptContext notes = %q", notes)
+	}
+	if got := recordedForPlugin(t, store, "keeper", "prompt"); got["steer"] != true || got["prompt"] != "also in French" {
+		t.Errorf("a steered message's UserPromptSubmit input = %v", got)
+	}
+	run.PromptContext(ctx, "translate this")
+	if got := recordedForPlugin(t, store, "keeper", "prompt"); got["steer"] != nil {
+		t.Errorf("a run's first message is marked as a steer: %v", got)
+	}
+
+	run.TurnEnd(ctx, "translate this", []Steer{{Prompt: "also in French", Reply: "Will do."}}, "Here are both.")
+	got := recordedForPlugin(t, store, "keeper", "turn")
+	want := map[string]any{"prompt": "translate this", "last_assistant_message": "Here are both.", "steers": []any{map[string]any{"prompt": "also in French", "reply": "Will do."}}}
+	for key, value := range want {
+		if !reflect.DeepEqual(got[key], value) {
+			t.Errorf("TurnEnd %s = %v, want %v", key, got[key], value)
+		}
+	}
+	if who, _ := got["audience"].(map[string]any); who["id"] != "tg:42" {
+		t.Errorf("TurnEnd audience = %v", got["audience"])
+	}
+}
+
+// The tools a plugin names for steer runs are named as the model calls them, and a server that
+// lost its name to the owner's names none.
+func TestMCPSteerTools(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "mem")
+	writeFile(t, filepath.Join(src, NativeManifest), `{"name":"mem","mcpServers":{"Mem":{"command":"mem","on_demand":true,"steer_tools":["add"," search "]}}}`)
+	state := t.TempDir()
+	if _, err := NewStore(state).Install(context.Background(), InstallOptions{Source: src, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+	rt := For(state)
+	_, _, steer := rt.MCP(context.Background(), slog.Default(), nil)
+	if want := map[string]bool{"mcp_mem__add": true, "mcp_mem__search": true}; !reflect.DeepEqual(steer, want) {
+		t.Errorf("steer tools = %v, want %v", steer, want)
+	}
+	if _, _, steer := rt.MCP(context.Background(), slog.Default(), map[string]bool{"mem": true}); len(steer) != 0 {
+		t.Errorf("a server whose name is the owner's still names steer tools: %v", steer)
 	}
 }

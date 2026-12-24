@@ -17,6 +17,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/memorytools"
 	"github.com/quailyquaily/mistermorph/internal/outputfmt"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -58,8 +59,12 @@ var steerAllowedTools = map[string]bool{
 }
 
 // steerToolRefusal says why a steer run may not make the call; "" for a call it may make.
-func steerToolRefusal(tc agent.ToolCall) (why string, refused bool) {
+func steerToolRefusal(tc agent.ToolCall, pluginTools map[string]bool) (why string, refused bool) {
 	name := strings.ToLower(strings.TrimSpace(tc.Name))
+	// A plugin's MCP tool that its manifest names for steer runs (steer_tools).
+	if pluginTools[name] {
+		return "", false
+	}
 	if !steerAllowedTools[name] {
 		return "", true
 	}
@@ -104,9 +109,9 @@ type steerRunStateKey struct{}
 // any other hook and before the guard, so a refused call reaches neither a plugin nor a tool; and
 // again after every hook (Confine), on the input the call will really run with, so a plugin's
 // updatedInput cannot turn a call that was let through into one a steer run may not make.
-func steerToolHooks(workThread bool) agent.ToolHooks {
+func steerToolHooks(workThread bool, pluginTools map[string]bool) agent.ToolHooks {
 	check := func(ctx context.Context, tc agent.ToolCall) string {
-		why, refused := steerToolRefusal(tc)
+		why, refused := steerToolRefusal(tc, pluginTools)
 		if !refused && !workThread && strings.EqualFold(strings.TrimSpace(tc.Name), ownertools.WorkThreadName) {
 			why, refused = "a work thread cannot start another work thread", true
 		}
@@ -144,6 +149,10 @@ type steerRunner struct {
 	// notes are the run's own notes after mister_morph_meta (RunRequest.AfterHistoryNotes: the
 	// topic's workspace, role and the like). A steer run reads them ahead of its own.
 	notes []string
+	// plugins are the run's plugins, nil without any: their UserPromptSubmit hooks hear a steered
+	// message too. allowed are the plugin MCP tools a steer run may call.
+	pluginRun *plugins.Run
+	allowed   map[string]bool
 
 	engineOnce sync.Once
 	engine     *agent.Engine
@@ -152,6 +161,8 @@ type steerRunner struct {
 	prefix *agent.RunPrefix
 	unbind func()
 	closed bool
+	// steers are the messages replied to so far, for the plugins' TurnEnd hooks.
+	steers []plugins.Steer
 	nextID int
 	cancel map[int]context.CancelFunc
 	runs   sync.WaitGroup
@@ -188,6 +199,16 @@ func (s *steerRunner) close() {
 		unbind()
 	}
 	s.runs.Wait()
+}
+
+// replied are the messages the runner replied to, in the order the replies came.
+func (s *steerRunner) replied() []plugins.Steer {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]plugins.Steer(nil), s.steers...)
 }
 
 func (s *steerRunner) RunSteer(ctx context.Context, req runtimecontrol.SteerReplyRequest) (runtimecontrol.SteerRunResult, error) {
@@ -241,6 +262,9 @@ func (s *steerRunner) RunSteer(ctx context.Context, req runtimecontrol.SteerRepl
 	}
 	meta["steer_reply"] = true
 	notes := append(append([]string(nil), s.notes...), runtimecontrol.SteerRunNotes(req, s.has)...)
+	if s.pluginRun != nil {
+		notes = append(notes, s.pluginRun.SteerPromptContext(runCtx, input)...)
+	}
 	final, agentCtx, err := s.engine.RunSidecar(runCtx, input, agent.RunOptions{
 		Prefix:            &prefix,
 		Meta:              meta,
@@ -248,7 +272,7 @@ func (s *steerRunner) RunSteer(ctx context.Context, req runtimecontrol.SteerRepl
 		CurrentMessage:    &llm.Message{Role: "user", Content: input},
 		NoApprovals:       true,
 	})
-	result := runtimecontrol.SteerRunResult{Tools: steerToolUses(agentCtx), Blocked: state.blocked.Load()}
+	result := runtimecontrol.SteerRunResult{Tools: steerToolUses(agentCtx, s.allowed), Blocked: state.blocked.Load()}
 	for _, use := range result.Tools {
 		result.Blocked = result.Blocked || use.Blocked
 	}
@@ -261,6 +285,9 @@ func (s *steerRunner) RunSteer(ctx context.Context, req runtimecontrol.SteerRepl
 		return result, err
 	}
 	result.Text = outputfmt.FormatFinalOutput(final)
+	s.mu.Lock()
+	s.steers = append(s.steers, plugins.Steer{Prompt: input, Reply: result.Text})
+	s.mu.Unlock()
 	if s.logger != nil {
 		s.logger.Info("steer_run_done", "task_id", req.TaskID, "tools", len(result.Tools), "blocked", result.Blocked)
 	}
@@ -268,7 +295,7 @@ func (s *steerRunner) RunSteer(ctx context.Context, req runtimecontrol.SteerRepl
 }
 
 // steerToolUses are the tool calls of a steer run, as the running task is told of them.
-func steerToolUses(runCtx *agent.Context) []runtimecontrol.SteerToolUse {
+func steerToolUses(runCtx *agent.Context, pluginTools map[string]bool) []runtimecontrol.SteerToolUse {
 	if runCtx == nil {
 		return nil
 	}
@@ -286,7 +313,7 @@ func steerToolUses(runCtx *agent.Context) []runtimecontrol.SteerToolUse {
 			if observation != "" {
 				use.Outcome = "done: " + observation
 			}
-		case steerStepRefused(step):
+		case steerStepRefused(step, pluginTools):
 			use.Blocked = true
 		default:
 			use.Outcome = "failed"
@@ -301,8 +328,8 @@ func steerToolUses(runCtx *agent.Context) []runtimecontrol.SteerToolUse {
 
 // steerStepRefused tells a call that was not let through (the steer hook, a plugin hook, the
 // guard, an approval nobody can give, or work_thread inside a work thread) from one that ran and failed.
-func steerStepRefused(step agent.Step) bool {
-	if _, refused := steerToolRefusal(agent.ToolCall{Name: step.Action, Params: step.ActionInput}); refused {
+func steerStepRefused(step agent.Step, pluginTools map[string]bool) bool {
+	if _, refused := steerToolRefusal(agent.ToolCall{Name: step.Action, Params: step.ActionInput}, pluginTools); refused {
 		return true
 	}
 	if strings.Contains(step.Observation, "cannot run inside a steer reply") {

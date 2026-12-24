@@ -64,7 +64,7 @@ func describe(store *plugins.Store, record plugins.Record) string {
 	}
 	var events []string
 	for _, event := range []string{plugins.EventSessionStart, plugins.EventUserPromptSubmit, plugins.EventPreToolUse,
-		plugins.EventPostToolUse, plugins.EventPostToolUseFailure, plugins.EventStop} {
+		plugins.EventPostToolUse, plugins.EventPostToolUseFailure, plugins.EventStop, plugins.EventTurnEnd} {
 		if len(plugin.Hooks[event]) > 0 {
 			events = append(events, event)
 		}

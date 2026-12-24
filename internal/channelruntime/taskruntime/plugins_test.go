@@ -2,12 +2,14 @@ package taskruntime
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/audience"
@@ -40,7 +42,8 @@ func TestRunUsesInstalledPlugins(t *testing.T) {
 	write(filepath.Join(source, "hooks", "hooks.json"), `{"hooks":{
 		"SessionStart":[{"hooks":[{"type":"command","command":"echo 'You have Demo.'"}]}],
 		"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo \"one unread comment for $(grep -o '\"speaker\":\"[^\"]*\"')\""}]}],
-		"Stop":[{"hooks":[{"type":"command","command":"grep -q '\"stop_hook_active\":true' || echo '{\"decision\":\"block\",\"reason\":\"check the page first\"}'"}]}]
+		"Stop":[{"hooks":[{"type":"command","command":"grep -q '\"stop_hook_active\":true' || echo '{\"decision\":\"block\",\"reason\":\"check the page first\"}'"}]}],
+		"TurnEnd":[{"hooks":[{"type":"command","command":"cat > \"$CLAUDE_PLUGIN_DATA/turn.tmp\" && mv \"$CLAUDE_PLUGIN_DATA/turn.tmp\" \"$CLAUDE_PLUGIN_DATA/turn.json\""}]}]
 	}}`)
 	stateDir := t.TempDir()
 	if _, err := plugins.NewStore(stateDir).Install(context.Background(), plugins.InstallOptions{Source: source}); err != nil {
@@ -50,7 +53,8 @@ func TestRunUsesInstalledPlugins(t *testing.T) {
 	route := llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-5.2"}}
 	run := func(paths runtimepaths.Paths) *scriptedClient {
 		t.Helper()
-		client := &scriptedClient{}
+		// The Stop hook sends the first answer back, so the second is the one the person gets.
+		client := &scriptedClient{results: []llm.Result{{Text: `{"type":"final","output":"a first draft"}`}}}
 		rt, err := Bootstrap(depsutil.CommonDependencies{
 			Logger:          func() (*slog.Logger, error) { return slog.Default(), nil },
 			LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
@@ -97,6 +101,30 @@ func TestRunUsesInstalledPlugins(t *testing.T) {
 	}
 	if second := all(on.requests[1]); !strings.Contains(second, "check the page first") {
 		t.Errorf("the stop hook's reason did not reach the model")
+	}
+
+	// TurnEnd hears the exchange once, in the background, with the reply that was final.
+	turnFile := filepath.Join(plugins.NewStore(stateDir).DataDir("demo"), "turn.json")
+	var turn map[string]any
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if data, err := os.ReadFile(turnFile); err == nil {
+			if err := json.Unmarshal(data, &turn); err != nil {
+				t.Fatalf("TurnEnd input: %v: %s", err, data)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the TurnEnd hook did not run")
+		}
+	}
+	if turn["hook_event_name"] != "TurnEnd" || turn["prompt"] != "make a page" || turn["last_assistant_message"] != "done" {
+		t.Errorf("TurnEnd input = %v", turn)
+	}
+	if who, _ := turn["audience"].(map[string]any); who["speaker"] != "tg:42" {
+		t.Errorf("TurnEnd audience = %v", turn["audience"])
+	}
+	if err := os.Remove(turnFile); err != nil {
+		t.Fatal(err)
 	}
 
 	off := run(runtimepaths.Paths{CheckpointRoot: stateDir, StateDir: stateDir})

@@ -27,6 +27,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/mcphost"
 	"github.com/quailyquaily/mistermorph/internal/memories"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/promptprofile"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
@@ -401,6 +402,11 @@ func (rt *Runtime) OwnBootstrapClient(client llm.Client) llm.Client {
 }
 
 type preparedRuntimeRun struct {
+	// pluginRun is the run's plugins, nil without any; pluginSteerTools the plugin MCP tools its
+	// steer runs may call.
+	pluginRun        *plugins.Run
+	pluginSteerTools map[string]bool
+
 	task                string
 	model               string
 	route               llmutil.ResolvedRoute
@@ -503,6 +509,7 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 	// Messages steered into this run are replied to by steer runs on its cached prefix, from its
 	// first request until it returns. The runner closes before the run's clients do.
 	var onPrefix func(agent.RunPrefix)
+	var steerRuns *steerRunner
 	if binder, ok := req.SteerSource.(steerRunnerBinder); ok && prepared.newSteerEngine != nil && agent.SubtaskDepthFromContext(ctx) == 0 {
 		steer := &steerRunner{
 			logger:    prepared.logger,
@@ -511,8 +518,11 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 			newEngine: prepared.newSteerEngine,
 			has:       prepared.steerTools,
 			notes:     append([]string(nil), req.AfterHistoryNotes...),
+			pluginRun: prepared.pluginRun,
+			allowed:   prepared.pluginSteerTools,
 		}
 		defer steer.close()
+		steerRuns = steer
 		onPrefix = func(prefix agent.RunPrefix) { steer.bind(binder, prefix) }
 	}
 	final, runCtx, err := prepared.engine.Run(ctx, prepared.task, agent.RunOptions{
@@ -536,6 +546,9 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 	})
 	rt.saveFoundTools(prepared, runCtx)
 	prepared.countMemoryTurn(final, err)
+	if !contextCompactionOnly {
+		prepared.turnEnd(ctx, steerRuns, final, err)
+	}
 	if err != nil {
 		return RunResult{Final: final, Context: runCtx, LoadedSkills: prepared.loadedSkills}, err
 	}
@@ -567,6 +580,7 @@ func (rt *Runtime) Resume(ctx context.Context, approvalRequestID string, req Run
 	})
 	rt.saveFoundTools(prepared, runCtx)
 	prepared.countMemoryTurn(final, err)
+	prepared.turnEnd(ctx, nil, final, err)
 	if err != nil {
 		return RunResult{Final: final, Context: runCtx, LoadedSkills: prepared.loadedSkills}, err
 	}
@@ -709,6 +723,8 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	var toolTriggers map[string]bool
 	var explicitVisible []string
+	// pluginSteerTools are the plugin MCP tools a steer run of this run may call.
+	var pluginSteerTools map[string]bool
 	runtimeToolsConfig := rt.commonDeps.RuntimeToolsConfig
 	if req.RuntimeToolsConfig != nil {
 		runtimeToolsConfig = *req.RuntimeToolsConfig
@@ -818,7 +834,9 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		// The enabled plugins' MCP servers are kept connected across runs; their tools join this
 		// run's registry here, and their on-demand servers are loaded like the configured ones.
 		mcpServers := rt.commonDeps.MCPServers
-		pluginMCPServers := AttachPluginMCP(ctx, rt.commonDeps.RuntimePaths, mcpServers, reg, logger)
+		pluginMCP := AttachPluginMCP(ctx, rt.commonDeps.RuntimePaths, mcpServers, reg, logger)
+		pluginMCPServers := pluginMCP.Servers
+		pluginSteerTools = pluginMCP.SteerTools
 		mcpServers = append(append([]mcphost.ServerStatus(nil), mcpServers...), pluginMCPServers...)
 		registeredBefore := toolNameSet(reg)
 		if rt.commonDeps.LoadReferencedMCP != nil {
@@ -924,7 +942,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		agent.WithLogOptions(rt.LogOptions),
 		agent.WithSubtaskRunner(boundSubtaskRunner{runtime: rt, route: mainRoute}),
 		agent.WithEngineToolsConfig(engineToolsConfig),
-		agent.WithToolHooks(steerToolHooks(hasWorkThreadTool(reg))),
+		agent.WithToolHooks(steerToolHooks(hasWorkThreadTool(reg), pluginSteerTools)),
 		// Kept for the same engine tools as the run's; a steer run may call none of them.
 		agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, userQuestionsFromContext(ctx))),
 	}
@@ -1030,6 +1048,8 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		audience:            memoryAudience,
 		memoriesReadOnly:    memoriesReadOnly,
 		newSteerEngine:      newSteerEngine,
+		pluginRun:           pluginRun,
+		pluginSteerTools:    pluginSteerTools,
 		steerTools:          steerRunToolsOf(reg, toolSearchOption != nil, modelProfiles, memoriesReadOnly),
 	}, nil
 }

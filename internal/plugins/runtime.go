@@ -347,9 +347,19 @@ func renderPluginsPromptBlock(plugins []*Plugin, notes []string, includeHookNote
 // PromptContext runs the UserPromptSubmit hooks for the task a run starts with and returns the
 // notes they add. A hook that blocks the prompt cannot stop the run here: its reason is a note.
 func (r *Run) PromptContext(ctx context.Context, prompt string) []string {
+	return r.promptContext(ctx, map[string]any{"prompt": prompt})
+}
+
+// SteerPromptContext is PromptContext for a message sent while the run works: the hooks' input
+// says so with "steer": true, and the notes go to the short run that replies to that message.
+func (r *Run) SteerPromptContext(ctx context.Context, prompt string) []string {
+	return r.promptContext(ctx, map[string]any{"prompt": prompt, "steer": true})
+}
+
+func (r *Run) promptContext(ctx context.Context, payload map[string]any) []string {
 	var notes []string
 	for _, p := range r.plugins {
-		out := p.run(ctx, r.log, EventUserPromptSubmit, r.session, nil, map[string]any{"prompt": prompt})
+		out := p.run(ctx, r.log, EventUserPromptSubmit, r.session, nil, payload)
 		for _, text := range out.Context {
 			notes = append(notes, fmt.Sprintf("[[ Plugin %s ]]\n%s", p.Name, text))
 		}
@@ -594,6 +604,53 @@ func (r *Run) AfterToolInput(ctx context.Context, name, id string, params map[st
 		}
 	}
 	return strings.Join(notes, "\n\n")
+}
+
+// maxTurnEndText bounds each text of a TurnEnd hook's input: enough for any reply a person reads,
+// and a bound on what a hook is handed on standard input.
+const maxTurnEndText = 200000
+
+// Steer is a message sent while a run worked, and the reply it got.
+type Steer struct {
+	Prompt string
+	Reply  string
+}
+
+// TurnEnd runs the TurnEnd hooks after a run's reply is final: every Stop round is over, so
+// lastMessage is what the person got. prompt is the message the run answered and steers the
+// messages sent while it worked. Nothing the hooks print is read. Call it in the background, under
+// a context that outlives the run.
+func (r *Run) TurnEnd(ctx context.Context, prompt string, steers []Steer, lastMessage string) {
+	if r == nil {
+		return
+	}
+	sent := make([]map[string]any, 0, len(steers))
+	for _, steer := range steers {
+		sent = append(sent, map[string]any{"prompt": clip(steer.Prompt, maxTurnEndText), "reply": clip(steer.Reply, maxTurnEndText)})
+	}
+	payload := map[string]any{
+		"prompt":                 clip(prompt, maxTurnEndText),
+		"steers":                 sent,
+		"last_assistant_message": clip(lastMessage, maxTurnEndText),
+	}
+	for _, p := range r.plugins {
+		if len(p.Hooks[EventTurnEnd]) > 0 {
+			p.run(ctx, r.log, EventTurnEnd, r.session, nil, payload)
+		}
+	}
+}
+
+// HasTurnEnd reports whether any plugin of the run listens to TurnEnd.
+func (r *Run) HasTurnEnd() bool {
+	if r == nil {
+		return false
+	}
+	for _, p := range r.plugins {
+		if len(p.Hooks[EventTurnEnd]) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Stop runs the Stop hooks as a run is about to end with lastMessage. A non-empty result asks
