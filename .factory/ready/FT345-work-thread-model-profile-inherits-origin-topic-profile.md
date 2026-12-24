@@ -74,3 +74,11 @@ Built on `factory/FT345-work-thread-model-profile-inherits-origin-topic-profile`
 - New tests: `TestWorkThreadInheritsCallingRunProfileAndPrefix` (Solo, ordinary topic), `TestWorkThreadModelProfilePrecedenceOverCallingRunProfile`, `TestWorkThreadUnavailableRoleProfileFallsToCallingRunProfile`, `TestStartSoloThreadSkipsUnusableInheritedProfile`, `TestBusStartedThreadKeepsSubmittedProfile`. With the inheritance switched off by hand, the first three fail.
 
 Installs: none. Test: `gofmt -l`, `go vet` on the changed packages and `go test ./...` pass. Not checked: the origin topic's stored-profile fallback has no test of its own, since no origin topic can hold a stored profile today (only work threads are given one, and they cannot start threads); a `work_thread` call from a steer run is covered by the shared snapshot, not by a test of its own. No UI changed.
+
+## factory · review · 2026-12-24 16:53
+head: 41a427fbc9761e7ffe5429a58bc231819c529411
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/consolecmd/roles.go:194: a role profile pointing at an Evaluate-only TypeSafe model with no declared abilities is treated as a usable text profile, blocking Tier 3 inheritance, then chat client creation fails; the usable-profile check must also reject EvaluateOnly routes. Pre-existing validation gap on base that this branch's new Tier 2 check reuses.
+- [P3] docs/tools.md:531: docs describe inheriting the calling run's model profile together with its context; incognito runs and unreadable checkpoints inherit the profile only, not the context.
+Test: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass (reviewer run; manager verified gofmt and `git diff --check`, worktree clean, head unchanged). Installs: none. Not checked: origin-topic stored-profile fallback, steer and incognito end-to-end profile inheritance (static review only, as in the build report).
