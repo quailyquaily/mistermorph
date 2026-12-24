@@ -5,10 +5,8 @@ import type { JSX } from "nsh";
 import { batch, cleanup, computed, effect, Image, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { endpointApiFetch } from "../../../lib/core/context.js";
-import { endpointRoutePath } from "../../../lib/core/endpoint-routes.js";
 import { buildConfigUpdate, createConfigDraft } from "../../../lib/core/config-fields.js";
 import { CHANNEL_TRIGGER_CONFIG_GROUPS } from "../../../lib/core/config-field-groups.js";
-import { navigate } from "../../../lib/router";
 import { Button, DropdownMenu, Icon, Kicker, MenuIconTrigger, SelectField, SidePane, SidePaneClose, TextField } from "../../../components/ui";
 import { SCROLLBAR } from "../../../components/motion";
 import {
@@ -222,15 +220,6 @@ export function ChannelsSection(props: { s: SettingsStore }) {
           </View>
         )}
       </Each>
-      <View class="flex-row items-center pt-1">
-        <Button
-          variant="outlined"
-          size="xs"
-          label={t("settings_plugins_add")}
-          testID="settings-channels-add-plugin"
-          onPress={() => navigate(endpointRoutePath(s.settingsEndpointRef(), "/settings/plugins"))}
-        />
-      </View>
     </View>
   );
 }
@@ -846,19 +835,6 @@ function ChannelPaneBody(props: { s: SettingsStore; wecomConfig: WeComConfigStat
       <If when={pluginItem()}>
         {(plugin) => (
           <View class="gap-4" testID={`settings-channel-plugin-${plugin().channel?.id || plugin().name}`}>
-            <If when={plugin().enabled === false}>
-              <View class="border-b border-line-soft pb-2">
-                <SettingToggleRow
-                  first
-                  title={plugin().name}
-                  note={t("settings_plugins_title")}
-                  checked={plugin().enabled !== false}
-                  disabled={s.pluginChannelWorking() || s.consoleLoading() || s.consoleSaving()}
-                  onChange={(checked) => void s.setPluginChannelEnabled(plugin().name, checked)}
-                  testID="settings-channel-plugin-enable"
-                />
-              </View>
-            </If>
             <If when={(plugin().config_fields?.length || 0) > 0}>
               <PluginConfigSection
                 pluginName={plugin().name}
