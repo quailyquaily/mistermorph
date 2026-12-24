@@ -833,3 +833,187 @@ func TestRunCompactsBeforeFirstMainCallAtTrigger(t *testing.T) {
 		})
 	}
 }
+
+// When what cannot be compacted is itself over the trigger, the input stays over it after a
+// compaction. The run must not compact again before every request: only once enough has been
+// added since the checkpoint.
+func TestRunDoesNotCompactAgainForLittleGain(t *testing.T) {
+	var history []llm.Message
+	for i := 0; i < 12; i++ {
+		history = append(history,
+			llm.Message{Role: "user", Content: "old question " + strings.Repeat("lorem ipsum ", 60)},
+			llm.Message{Role: "assistant", Content: "old answer " + strings.Repeat("dolor sit ", 60)},
+		)
+	}
+	const maxTrigger = 2000
+	minGain := minPreventiveCompactionGain(maxTrigger)
+	for _, tt := range []struct {
+		name            string
+		toolResult      string
+		wantCompactions int
+	}{
+		// Each step adds a few tokens: after the compaction before the first request, two
+		// requests go out without one, and the fourth is compacted for once the steps since the
+		// checkpoint add up to the minimum gain. Without the guard there are four.
+		{name: "small tool results", toolResult: "file contents", wantCompactions: 2},
+		// Each step adds far more than the minimum gain, so every request is compacted for
+		// but the second: the newest tool result is never folded, and it is all there is then.
+		{name: "large tool results", toolResult: strings.Repeat("x", 3*minGain*20), wantCompactions: 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mainCalls := 0
+			client := &contextCompactionTestClient{handler: func(_ int, req llm.Request) (llm.Result, error) {
+				if strings.HasSuffix(req.Scene, "context_compact") {
+					return contextCompactionResult(), nil
+				}
+				mainCalls++
+				if mainCalls > 3 {
+					return finalResponse("done"), nil
+				}
+				// The provider reports an input over the trigger every time.
+				return llm.Result{
+					ToolCalls: []llm.ToolCall{{ID: fmt.Sprintf("call_%d", mainCalls), Name: "read_file", Arguments: map[string]any{"path": fmt.Sprint(mainCalls)}}},
+					Usage:     llm.Usage{InputTokens: 5000, OutputTokens: 10, TotalTokens: 5010},
+				}, nil
+			}}
+			cfg := contextCompactionTestConfig()
+			cfg.MaxSteps = 10
+			cfg.ContextCompaction.MaxTriggerTokens = maxTrigger
+			registry := tools.NewRegistry()
+			registry.Register(&mockTool{name: "read_file", result: tt.toolResult})
+			engine := New(client, registry, cfg, DefaultPromptSpec(), WithPromptBuilder(func(*tools.Registry, string) string {
+				return "system"
+			}))
+			final, _, err := engine.Run(context.Background(), "current", RunOptions{
+				Model:                  "test-model",
+				Scene:                  "chat.loop",
+				History:                history,
+				ContextWindowTokens:    1_000_000,
+				ContextCheckpointStore: newRunLocalCheckpointStore(),
+			})
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if final == nil || final.Output != "done" {
+				t.Fatalf("final = %#v", final)
+			}
+			compactions := 0
+			for _, call := range client.allCalls() {
+				if strings.HasSuffix(call.Scene, "context_compact") {
+					compactions++
+				}
+			}
+			if compactions != tt.wantCompactions {
+				t.Fatalf("compactions = %d, want %d", compactions, tt.wantCompactions)
+			}
+		})
+	}
+}
+
+func TestMinPreventiveCompactionGain(t *testing.T) {
+	for _, tt := range []struct{ trigger, want int }{
+		{trigger: 180_000, want: checkpointRetainedTokens},
+		{trigger: 32_768, want: checkpointRetainedTokens},
+		{trigger: 15_000, want: 1875},
+		{trigger: 6_400, want: 800},
+		{trigger: 4, want: 1},
+	} {
+		if got := minPreventiveCompactionGain(tt.trigger); got != tt.want {
+			t.Fatalf("minPreventiveCompactionGain(%d) = %d, want %d", tt.trigger, got, tt.want)
+		}
+	}
+}
+
+// A compaction turned down for little gain is not an attempt: when the provider then refuses
+// the request as too long, the run still compacts and sends it again.
+func TestRunCompactsOnContextLengthErrorAfterALowGainSkip(t *testing.T) {
+	var history []llm.Message
+	for i := 0; i < 12; i++ {
+		history = append(history,
+			llm.Message{Role: "user", Content: "old question " + strings.Repeat("lorem ipsum ", 60)},
+			llm.Message{Role: "assistant", Content: "old answer " + strings.Repeat("dolor sit ", 60)},
+		)
+	}
+	mainCalls := 0
+	var scenes []string
+	client := &contextCompactionTestClient{handler: func(_ int, req llm.Request) (llm.Result, error) {
+		scenes = append(scenes, req.Scene)
+		if strings.HasSuffix(req.Scene, "context_compact") {
+			return contextCompactionResult(), nil
+		}
+		mainCalls++
+		switch mainCalls {
+		case 1:
+			return llm.Result{
+				ToolCalls: []llm.ToolCall{{ID: "call_1", Name: "read_file", Arguments: map[string]any{"path": "a"}}},
+				Usage:     llm.Usage{InputTokens: 5000, OutputTokens: 10, TotalTokens: 5010},
+			}, nil
+		case 2:
+			// The request the guard let go without a compaction.
+			return llm.Result{}, llm.MarkContextLengthError(errors.New("too long"))
+		default:
+			return finalResponse("done"), nil
+		}
+	}}
+	cfg := contextCompactionTestConfig()
+	cfg.ContextCompaction.MaxTriggerTokens = 2000
+	sink := &recordingEventSink{}
+	final, _, err := newContextCompactionEngine(client, cfg).Run(WithEventSinkContext(context.Background(), sink), "current", RunOptions{
+		Model:                  "test-model",
+		Scene:                  "chat.loop",
+		History:                history,
+		ContextWindowTokens:    1_000_000,
+		ContextCheckpointStore: newRunLocalCheckpointStore(),
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if final == nil || final.Output != "done" {
+		t.Fatalf("final = %#v", final)
+	}
+	want := []string{"chat.context_compact", "chat.loop", "chat.loop", "chat.context_compact", "chat.loop"}
+	if strings.Join(scenes, ",") != strings.Join(want, ",") {
+		t.Fatalf("requests = %v, want %v", scenes, want)
+	}
+	var reasons []string
+	for _, event := range sink.all() {
+		if event.Kind == EventKindContextCompactionStart {
+			reasons = append(reasons, event.Reason)
+		}
+	}
+	if strings.Join(reasons, ",") != "input_threshold,context_length_error" {
+		t.Fatalf("compaction reasons = %v, want the trigger's, then the context length error's", reasons)
+	}
+}
+
+// A first turn whose tools, system prompt and message are already over the trigger has nothing
+// to fold: the request goes out without a compaction being tried, and none is reported failed.
+func TestRunDoesNotTryACompactionWithNothingToFold(t *testing.T) {
+	client := &contextCompactionTestClient{handler: func(_ int, req llm.Request) (llm.Result, error) {
+		return finalResponse("done"), nil
+	}}
+	cfg := contextCompactionTestConfig()
+	cfg.ContextCompaction.MaxTriggerTokens = 1
+	sink := &recordingEventSink{}
+	final, _, err := newContextCompactionEngine(client, cfg).Run(WithEventSinkContext(context.Background(), sink), "current "+strings.Repeat("lorem ipsum ", 200), RunOptions{
+		Model:                  "test-model",
+		Scene:                  "chat.loop",
+		ContextWindowTokens:    1_000_000,
+		ContextCheckpointStore: newRunLocalCheckpointStore(),
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if final == nil || final.Output != "done" {
+		t.Fatalf("final = %#v", final)
+	}
+	calls := client.allCalls()
+	if len(calls) != 1 || calls[0].Scene != "chat.loop" {
+		t.Fatalf("requests = %d (first scene %q), want the main request alone", len(calls), calls[0].Scene)
+	}
+	for _, event := range sink.all() {
+		if event.Kind == EventKindContextCompactionStart || event.Kind == EventKindContextCompactionFailed {
+			t.Fatalf("a compaction was reported (%s) although there was nothing to fold", event.Kind)
+		}
+	}
+}
