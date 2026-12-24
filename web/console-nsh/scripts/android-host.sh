@@ -131,6 +131,7 @@ EOF
     "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.ShellInfoTest
     "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.HardwareKeyboardTest
     "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.ConnectionProbeTest
+    "${java_home_bin}java" -cp "$work/classes" com.mistermorph.console.DeviceTrustTest
     "${java_home_bin}java" -cp "$work/classes" com.longbridge.nsh.PasteReadsTest
     ;;
   *)

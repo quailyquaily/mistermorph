@@ -29,8 +29,44 @@ func migrations() []sqlitedb.Migration {
 		{Name: "let the route table hold every route purpose", SQL: openRoutePurposesSQL},
 		{Name: "give jobs a direct coder", SQL: jobCoderSQL},
 		{Name: "give roles their tools", SQL: roleToolsSQL},
+		{Name: "create Console devices and give sessions their device", SQL: consoleDevicesSQL},
+		{Name: "give Console devices their trust", SQL: consoleDeviceTrustSQL},
 	}
 }
+
+// consoleDevicesSQL: the devices that are logged in to the Console. A session belongs to one device;
+// a session from before this step gets a device of its own, without a name.
+//
+// client_key is the SHA-256 of the id a client keeps for itself, so its next login is the same
+// device; it is "" for a client that names none, whose every login is a device of its own.
+const consoleDevicesSQL = `
+CREATE TABLE console_devices (
+	id           TEXT PRIMARY KEY,
+	client_key   TEXT NOT NULL DEFAULT '',
+	name         TEXT NOT NULL DEFAULT '',
+	platform     TEXT NOT NULL DEFAULT '',
+	user_agent   TEXT NOT NULL DEFAULT '',
+	last_ip      TEXT NOT NULL DEFAULT '',
+	created_at   TEXT NOT NULL,
+	last_seen_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX console_devices_by_client_key ON console_devices (client_key) WHERE client_key <> '';
+
+ALTER TABLE console_sessions ADD COLUMN device_id TEXT NOT NULL DEFAULT '';
+UPDATE console_sessions SET device_id = lower(hex(randomblob(12)));
+INSERT INTO console_devices (id, created_at, last_seen_at)
+	SELECT device_id, created_at, created_at FROM console_sessions;
+CREATE INDEX console_sessions_by_device ON console_sessions (device_id);
+`
+
+// consoleDeviceTrustSQL: a device the owner trusts logs in again with a key it holds, without the
+// password. trust_key is its public key (base64 of the DER SubjectPublicKeyInfo), "" for a device
+// that is not trusted; the trust ends at trust_expires_at.
+const consoleDeviceTrustSQL = `
+ALTER TABLE console_devices ADD COLUMN trust_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE console_devices ADD COLUMN trusted_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE console_devices ADD COLUMN trust_expires_at TEXT NOT NULL DEFAULT '';
+`
 
 // smallStateSQL: Console sessions, Agent Link peers, topic state (§4 to §6 of the design).
 const smallStateSQL = `

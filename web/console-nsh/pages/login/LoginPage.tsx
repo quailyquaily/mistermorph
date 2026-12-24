@@ -28,7 +28,7 @@ import { effect, Image, reduceMotion, Scroll, signal, Text, untracked, View, win
 import loginLogo from "../../assets/images/app_logo_128.svg";
 import { LanguageSelector } from "../../components/LanguageSelector";
 import { NetworkProxyEntry } from "../../components/settings/NetworkProxySetting";
-import { Button, Icon, TextField } from "../../components/ui";
+import { Button, Icon, TextField, Toggle } from "../../components/ui";
 import { ObserveSection } from "../../components/observe/parts";
 import {
   ApiError,
@@ -45,9 +45,10 @@ import {
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { rootEntryEndpoint } from "../../lib/core/endpoints.js";
 import { classifyLoginFailure, connectionDiagnosis, isTailscaleAddress } from "../../lib/core/request-error.js";
+import { trustAvailable, trustedHere, trustedLogin, trustThisDevice } from "../../lib/deviceTrust";
 import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupEntryStage, setupStagePath } from "../../lib/core/setup.js";
 import { textScale } from "../../lib/stores/fontSizeStore.js";
-import { awaitingConnectionChoice, canChooseServer, diagnoseConnection, hasFeature, isMobile, origin, serverAddress } from "../../lib/platform";
+import { awaitingConnectionChoice, canChooseServer, deviceIdentity, diagnoseConnection, hasFeature, isMobile, origin, serverAddress } from "../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../lib/router";
 import { ServerDialog } from "./ServerDialog";
 import { REMOTE_SERVER_PATH } from "./RemoteServerPage";
@@ -124,6 +125,10 @@ export function LoginPage() {
   // Whether the console asks for a password: only its own word that it does not hides the field.
   const passwordRequired = signal(true);
   let passwordAsked = 0;
+  // The phone app, on a phone that can hold the key: the login may make this a trusted device,
+  // which then logs in with its screen lock (lib/deviceTrust.ts). Off unless the user turns it on.
+  const trustOffered = signal(false);
+  const trustWanted = signal(false);
   let passwordInput: InputRef | undefined;
   let serverError: ViewRef | undefined;
   const hostOf = () => {
@@ -265,12 +270,15 @@ export function LoginPage() {
     busy.set(true);
     clearFault();
     try {
-      const body = await apiFetch("/auth/login", { method: "POST", body: { password: password() }, noAuth: true });
+      const body = await apiFetch("/auth/login", { method: "POST", body: { password: password(), device: deviceIdentity() }, noAuth: true });
       authState.token = body.access_token || "";
       authState.expiresAt = body.expires_at || "";
       authState.account = "console";
       authState.save();
       markSessionBaseline(authState.token);
+      // Asked for with this login: with its password, before the page leaves. The login stands
+      // whether or not the phone could be trusted.
+      if (trustOffered() && trustWanted()) await trustThisDevice(password());
       await finishLogin();
     } catch (e) {
       await failed(e);
@@ -303,9 +311,33 @@ export function LoginPage() {
       busy.set(false);
     }
     if (authState.token) return;
+    // A phone its console trusts logs in with its screen lock; the password field waits behind it.
+    if (trustedHere() && !authState.loggedOut() && (await logInTrusted())) return;
     // The page stays (a console with a password, or after a logout by hand): with the field or not.
     await learnPassword();
+    trustOffered.set(passwordRequired() && !trustedHere() && (await trustAvailable()));
     focusPassword();
+  }
+
+  /** Logs in with this phone's key; false leaves the page to the password. */
+  async function logInTrusted(): Promise<boolean> {
+    busy.set(true);
+    try {
+      const done = await trustedLogin({ title: t("login_trust_prompt_title"), subtitle: server() });
+      if (done.result !== "ok") return false;
+      authState.token = done.session.access_token;
+      authState.expiresAt = done.session.expires_at;
+      authState.account = "console";
+      authState.save();
+      markSessionBaseline(authState.token);
+      await finishLogin();
+      return true;
+    } catch (e) {
+      console.warn("trusted login failed", (e as Error)?.message);
+      return false;
+    } finally {
+      busy.set(false);
+    }
   }
 
   // Vue: centred, 24/16 padding and 10vh under it; on phones (<=480) it sits 12vh from the top.
@@ -480,6 +512,19 @@ export function LoginPage() {
                       </Text>
                     </View>
                   </If>
+                </View>
+              </If>
+              {/* Only where this phone can be trusted and is not yet. */}
+              <If when={passwordRequired() && trustOffered()}>
+                <View class="mt-4">
+                  <Toggle
+                    checked={trustWanted()}
+                    onChange={(checked) => trustWanted.set(checked)}
+                    label={t("login_trust_label")}
+                    hint={t("login_trust_hint")}
+                    disabled={busy()}
+                    testID="login-trust"
+                  />
                 </View>
               </If>
               <View class="mt-5" onLayout={probe ? (event) => probe("submit", event.bounds) : undefined}>

@@ -382,12 +382,25 @@ All Console host endpoints below are mounted under `<console.base_path>/api` (de
 
 ### Authentication and Session Endpoints
 
+A login belongs to a device. A client that sends the same `device.id` at each login stays one device (the Console app does); a login that names none is a device of its own. A device is forgotten once it has no session left. **Settings → Remote Control → Devices** lists them and logs them out.
+
+A **trusted device** logs in again without the password: it holds a key the Console has the public half of, and signs a challenge with it. Trusting a device asks for the password. The trust lasts 90 days, and ends sooner when the device is logged out from the list, logs out itself, or the password changes. A Console without a password trusts no device, and one that cannot read its saved password takes no trusted login either.
+
+The Android app offers **Trust this device** on its login page, on Android 11 or later with a screen lock. The phone's key is made in the Android Keystore and never leaves it, and every login with it asks for the screen lock (a fingerprint, a face, or the PIN, pattern or password) in the system's own prompt. That rule belongs to the key itself, so the app cannot log in unasked. When the prompt is dismissed, or the Console no longer trusts the phone, the password field is there as before. Removing the screen lock destroys the key. The web Console, the desktop app and the iOS app do not offer it.
+
+A new Console password ends every session made under the old one: at once for every device but the one that changed it in Settings, and at the next start however else it was changed (`morph config`, the config file, the environment).
+
 | Method & Path | Description |
 | --- | --- |
 | `GET /auth/config` | Returns authentication requirements (`password_required`, and `config_unavailable: true` while the saved password cannot be read: the Console then takes no login, `POST /auth/login` answers `503` with `code: "config_unavailable"`). |
-| `POST /auth/login` | Authenticates and issues a Console session bearer token. |
+| `POST /auth/login` | Authenticates and issues a Console session bearer token. The body may carry `device: {id, name, platform}`, what the client says of itself for the list of devices: `id` is an id the client made once and keeps (16 to 128 characters), `platform` is `web`, `desktop`, `android` or `ios`. |
 | `POST /auth/logout` | Revokes the current session token. |
 | `GET /auth/me` | Returns fixed `account`, `expires_at`, saved `user_name` (or `""`), and `display_name`. |
+| `GET /auth/devices` | Lists the devices that are logged in: `{managed, items}`, each item with `id`, `name`, `platform`, `browser`, `system`, `last_ip`, `created_at`, `last_seen_at`, `expires_at` and `current` (the caller's own). `managed` is `false` on a Console without a password, which has none to manage. |
+| `POST /auth/devices/revoke` | Logs a device out: `{"id": "..."}` ends that device's sessions, `{"others": true}` those of every device but the caller's. |
+| `POST /auth/devices/trust` | Makes the caller's own device a trusted one: `{"password", "public_key"}` (the Console password again, and the device's ECDSA P-256 public key as base64 of its DER SubjectPublicKeyInfo); answers `server_id` and `trust_expires_at`. `{"trusted": false, "id"}` ends a device's trust (the caller's own without `id`). |
+| `POST /auth/trust/challenge` | No session needed. `{"device_id"}` → `{challenge, server_id, expires_in}`: a challenge for that device to sign, good once and for two minutes. |
+| `POST /auth/trust/login` | No session needed. `{"device": {id, ...}, "challenge", "signature"}` logs a trusted device in: `signature` is base64 of its ASN.1 ECDSA signature (SHA-256) of the four lines `mistermorph-console-device-trust-v1`, `server_id`, the device's `id`, and the challenge, joined by line feeds. A refusal is `401` with `code: "trust_rejected"`. |
 | `POST /auth/renew` | Extends a live session by `console.session_ttl` (keeping the same bearer token) and returns `{"ok", "authenticated", "expires_at"}`. `agent.db` writes are monotonic and throttled (`min(10m, ttl/5)`, floor `1s`); expired, invalid, or logged-out tokens fail with `401` and are never revived. |
 | `/auth/codex/*`, `/auth/xai/*` | Provider OAuth sign-in and account management routes. |
 

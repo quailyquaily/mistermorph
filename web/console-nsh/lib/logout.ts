@@ -2,6 +2,7 @@
 // gallery's header): the console ends the session, and this device forgets it and what it was
 // shown, then shows the login page in place of the page it left. Only the session and the router:
 // a page that offers it does not load another page's state to do so.
+import { forgetTrustHere } from "./deviceTrust";
 import { signal } from "nsh";
 import { apiFetch, authState, beginSessionLogout, endSessionLogout, markSessionBaseline } from "./core/context.js";
 import { invalidateResource } from "./core/resources.js";
@@ -32,6 +33,8 @@ export function forgetSession() {
 export async function logOut(): Promise<void> {
   beginSessionLogout();
   try {
+    // A phone that logs out is no longer a trusted one (the console ends its trust at the logout).
+    await forgetTrustHere();
     await apiFetch("/auth/logout", { method: "POST" });
   } catch (error) {
     console.warn("logout:", (error as Error)?.message || error);
