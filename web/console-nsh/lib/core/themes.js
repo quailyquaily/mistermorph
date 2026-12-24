@@ -94,6 +94,9 @@ function palette(p) {
     "warn-hover": p.warnHover,
     "warn-press": p.warnPress,
     "warn-line": a(p.warnPress, dark ? "d9" : "b3"),
+    // The unencrypted-connection bar's fill and ink: a light orange, the same in every theme of a scheme.
+    "warn-soft": dark ? "#4a3312" : "#fff1e0",
+    "warn-soft-foreground": dark ? "#d9b98a" : "#8f6b40",
     "solid-sheen": dark ? "#ffffff2e" : "#ffffff38",
     "solid-shadow": dark ? "#00000066" : a(p.shadow, "26"),
     "solid-shadow-hover": dark ? "#0000009e" : a(p.shadow, "3d"),
