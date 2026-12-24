@@ -130,3 +130,6 @@ notes:
 - [P2] cmd/mistermorph/consolecmd/serve.go:802: if a YAML load failure disables a channel runtime with side effects, restoring the previous file hits the already-applied fingerprint and clears retry state, leaving the side-effected runtime disabled; a reload that failed with side effects should also reload when the config returns to the applied one.
 - [P2] cmd/mistermorph/consolecmd/local_runtime.go:995: on Console exit only the snapshot is flushed, the new store Close() is not called; channel runtimes' FileTaskStore and agentpair.Manager also lack a release call, so repeated restarts accumulate references and the shared pool can stay open after the last user exits.
 - [P3] internal/memories/store.go:112: while another handle still holds the shared pool, a closed Store can still read and write; the no-use-after-close rule is left to callers and the test only covers failure after the last handle closes.
+
+## factory · 2026-12-24 12:46
+Merged into master at dce861a026957b43219ff3a9465a49614559bb2e (no tag created per owner request). Linked issues/PRs: none. Branch factory/FT343-sqlite-open-close-drops-locks-and-reload-no-retry kept on origin.
