@@ -684,6 +684,17 @@ prompt=$("$MISTERMORPH_BIN" plugins field prompt)
 
 Every hook `stdin` payload includes `session_id` (stable UUID for the conversation), `cwd`, `hook_event_name`, `permission_mode`, and `transcript_path: ""` (no transcript file is written).
 
+Interactive `chat` runs also include `audience`, the [memory audience](./memories.md#who-hears-what) the runtime resolved from where the message arrived. The model cannot set or change it. A plugin that stores or recalls anything per person (for example one that connects an external memory service) should key its data by it:
+
+| Field | Value |
+| --- | --- |
+| `audience.kind` | `"owner"` (Console, TUI, or a direct message from the owner), `"contact"` (a direct message from anyone else), or `"conversation"` (a group, channel, or thread). |
+| `audience.id` | The contact ID for `contact`, the conversation key for `conversation`; absent for `owner`. |
+| `audience.speaker` | In a `conversation`, the contact ID of the sender, when the runtime could resolve one. |
+| `audience.speaker_is_owner` | Present with `speaker`: `true` when that sender is a contact marked as the owner. |
+
+`cron` and `poke` runs have no audience and omit the field. What is learned under one audience should not be shown to another: in particular, a `conversation` run should get nothing a plugin stored for `owner` or for a `contact`.
+
 | Event | When it fires & matcher | Event-specific `stdin` fields | Effect of hook output |
 | --- | --- | --- | --- |
 | `SessionStart` | First run of a conversation (or scheduled job topic / `/poke` session) since agent start or plugin reload. Matcher: `startup` (`chat`), `cron` (`cron`), `poke` (`poke`), or empty (matches all). | `source`: `"startup"`, `"cron"`, or `"poke"` | Appends context to the system prompt for all runs in that session. |

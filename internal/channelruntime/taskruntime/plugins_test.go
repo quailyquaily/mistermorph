@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/audience"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
@@ -38,7 +39,7 @@ func TestRunUsesInstalledPlugins(t *testing.T) {
 	write(filepath.Join(source, "skills", "greet", "SKILL.md"), "---\nname: greet\ndescription: Says hello.\n---\nHello.\n")
 	write(filepath.Join(source, "hooks", "hooks.json"), `{"hooks":{
 		"SessionStart":[{"hooks":[{"type":"command","command":"echo 'You have Demo.'"}]}],
-		"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo 'one unread comment'"}]}],
+		"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo \"one unread comment for $(grep -o '\"speaker\":\"[^\"]*\"')\""}]}],
 		"Stop":[{"hooks":[{"type":"command","command":"grep -q '\"stop_hook_active\":true' || echo '{\"decision\":\"block\",\"reason\":\"check the page first\"}'"}]}]
 	}}`)
 	stateDir := t.TempDir()
@@ -65,6 +66,9 @@ func TestRunUsesInstalledPlugins(t *testing.T) {
 			t.Fatalf("Bootstrap() error = %v", err)
 		}
 		ctx := topiccontext.WithScope(context.Background(), topiccontext.Scope{Runtime: "console", ConversationKey: "console:t1"})
+		who := audience.Conversation("tg:-100")
+		who.Speaker = "tg:42"
+		ctx = audience.NewContext(ctx, who)
 		if _, err := rt.Run(ctx, RunRequest{Task: "make a page"}); err != nil {
 			t.Fatalf("Run() error = %v", err)
 		}
@@ -88,7 +92,7 @@ func TestRunUsesInstalledPlugins(t *testing.T) {
 			t.Errorf("system prompt lacks %q", want)
 		}
 	}
-	if first := all(on.requests[0]); !strings.Contains(first, "one unread comment") {
+	if first := all(on.requests[0]); !strings.Contains(first, `one unread comment for "speaker":"tg:42"`) {
 		t.Errorf("the UserPromptSubmit note did not reach the model:\n%s", first)
 	}
 	if second := all(on.requests[1]); !strings.Contains(second, "check the page first") {

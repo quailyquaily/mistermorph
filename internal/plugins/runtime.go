@@ -171,6 +171,18 @@ func (rt *Runtime) BeginWithSource(log *slog.Logger, key, projectDir, runSource 
 	}
 }
 
+// SetAudience says who the run answers; its hooks get it as the "audience" object of their input.
+// Call it before the run's first hook.
+func (r *Run) SetAudience(a Audience) {
+	if r == nil {
+		return
+	}
+	a.Kind = strings.TrimSpace(a.Kind)
+	a.ID = strings.TrimSpace(a.ID)
+	a.Speaker = strings.TrimSpace(a.Speaker)
+	r.session.Audience = a
+}
+
 // Enabled are the installed plugins that are switched on, as they read now. The plugins are the
 // runtime's own: read them, do not change them.
 func (rt *Runtime) Enabled(log *slog.Logger) []*Plugin {

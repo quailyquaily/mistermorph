@@ -89,6 +89,39 @@ type Session struct {
 	ProjectDir string
 	// RunSource is the kind of run ("chat", "cron", "poke", ...); empty defaults to RunSourceChat.
 	RunSource string
+	// Audience is who the run answers; zero when the runtime resolved none (scheduled runs).
+	Audience Audience
+}
+
+// Audience is who a run answers, as the runtime resolved it from where the message came. Hooks get
+// it as the "audience" object of their input, so a plugin can keep what it stores or recalls
+// apart per person and per group.
+type Audience struct {
+	// Kind is "owner", "contact" or "conversation" (a group, channel or thread).
+	Kind string
+	// ID is the contact's ID or the conversation's key; empty for the owner.
+	ID string
+	// Speaker is the contact ID of who sent the message in a conversation, when known.
+	Speaker string
+	// SpeakerIsOwner is true when that speaker is a contact marked as the owner.
+	SpeakerIsOwner bool
+}
+
+// addAudience puts the session's audience in a hook's input; a run without one gets no field.
+func addAudience(input map[string]any, session Session) {
+	a := session.Audience
+	if a.Kind == "" {
+		return
+	}
+	out := map[string]any{"kind": a.Kind}
+	if a.ID != "" {
+		out["id"] = a.ID
+	}
+	if a.Speaker != "" {
+		out["speaker"] = a.Speaker
+		out["speaker_is_owner"] = a.SpeakerIsOwner
+	}
+	input["audience"] = out
 }
 
 func normalizeRunSource(source string) string {
@@ -159,6 +192,7 @@ func (p *Plugin) run(ctx context.Context, log *slog.Logger, event string, sessio
 		"permission_mode": "default",
 		"hook_event_name": event,
 	}
+	addAudience(input, session)
 	for k, v := range payload {
 		input[k] = v
 	}
@@ -221,6 +255,7 @@ func (p *Plugin) runPreTool(
 			if toolUseID != "" {
 				input["tool_use_id"] = toolUseID
 			}
+			addAudience(input, session)
 			addSubagent(ctx, input)
 			stdin, err := json.Marshal(input)
 			if err != nil {

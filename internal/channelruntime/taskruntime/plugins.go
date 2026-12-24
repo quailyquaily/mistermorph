@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/audience"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
@@ -31,7 +32,19 @@ func (rt *Runtime) beginPlugins(ctx context.Context, logger *slog.Logger, req Ru
 	if projectDir == "" {
 		projectDir = rt.commonDeps.DefaultWorkspaceDir
 	}
-	return plugins.For(stateDir).Begin(logger, key, projectDir)
+	run := plugins.For(stateDir).Begin(logger, key, projectDir)
+	run.SetAudience(pluginAudience(audience.FromContext(ctx)))
+	return run
+}
+
+// pluginAudience is the run's audience as plugin hooks are told it.
+func pluginAudience(who audience.Audience) plugins.Audience {
+	return plugins.Audience{
+		Kind:           string(who.Kind),
+		ID:             who.ID,
+		Speaker:        who.Speaker,
+		SpeakerIsOwner: who.SpeakerIsOwner,
+	}
 }
 
 // pluginEngineOptions connect a run to its plugins' hooks.

@@ -179,6 +179,52 @@ func TestInstallRefusesAFolderWithoutAPlugin(t *testing.T) {
 	}
 }
 
+// Hooks are told who the run answers; a run without an audience gets no "audience" field.
+func TestHooksGetTheAudience(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hooks run with bash")
+	}
+	root := fixture(t)
+	state := t.TempDir()
+	store := NewStore(state)
+	if _, err := store.Install(context.Background(), InstallOptions{Source: root}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		who  Audience
+		want any
+	}{
+		{name: "none", want: nil},
+		{name: "owner", who: Audience{Kind: "owner"}, want: map[string]any{"kind": "owner"}},
+		{name: "contact", who: Audience{Kind: "contact", ID: "tg:42"}, want: map[string]any{"kind": "contact", "id": "tg:42"}},
+		{
+			name: "conversation",
+			who:  Audience{Kind: "conversation", ID: "tg:-100", Speaker: " tg:42 ", SpeakerIsOwner: true},
+			want: map[string]any{"kind": "conversation", "id": "tg:-100", "speaker": "tg:42", "speaker_is_owner": true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := For(state).Begin(slog.Default(), "tg:"+tc.name, t.TempDir())
+			if run == nil {
+				t.Fatal("no run")
+			}
+			run.SetAudience(tc.who)
+			run.PromptBlock(ctx)
+			run.PromptContext(ctx, "hello")
+			if res := run.BeforeToolInput(ctx, "bash", "call-1", map[string]any{"cmd": "ls"}, ToolInputMapper{}); res.Refusal != "" {
+				t.Fatalf("BeforeToolInput refused: %s", res.Refusal)
+			}
+			for _, event := range []string{"start", "prompt", "pre"} {
+				if got := recorded(t, store, event)["audience"]; !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("%s audience = %v, want %v", event, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestRunHooks(t *testing.T) {
 	root := fixture(t)
 	state := t.TempDir()
