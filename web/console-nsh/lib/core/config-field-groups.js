@@ -85,32 +85,31 @@ export const LLM_SYSTEM_CONFIG_GROUPS = [
       { path: "timeout", label: "Run timeout", type: "string", duration: true, editor: "duration" },
     ],
   },
+  {
+    id: "context",
+    title: "Context compaction",
+    fields: [
+      { path: "context_compaction.enabled", label: "Compact older turns", type: "bool" },
+      {
+        path: "context_compaction.trigger_ratio",
+        label: "Compact at",
+        type: "float",
+        editor: "percent",
+        dependsOn: "context_compaction.enabled",
+        note: "Share of the context window used before older turns are compacted.",
+      },
+      {
+        path: "context_compaction.max_trigger_tokens",
+        label: "Compact at most at",
+        type: "int",
+        editor: "limit",
+        defaultLimit: "320000",
+        dependsOn: "context_compaction.enabled",
+        note: "Input tokens at which older turns are compacted at the latest, however large the model's context window.",
+      },
+    ],
+  },
 ];
-
-export const LLM_CONTEXT_CONFIG_GROUPS = [{
-  id: "context",
-  title: "Context compaction",
-  fields: [
-    { path: "context_compaction.enabled", label: "Context compaction", type: "bool" },
-    {
-      path: "context_compaction.trigger_ratio",
-      label: "Compact at",
-      type: "float",
-      editor: "percent",
-      dependsOn: "context_compaction.enabled",
-      note: "Share of the context window used before older turns are compacted.",
-    },
-    {
-      path: "context_compaction.max_trigger_tokens",
-      label: "Compact at most at",
-      type: "int",
-      editor: "limit",
-      defaultLimit: "180000",
-      dependsOn: "context_compaction.enabled",
-      note: "Input tokens at which older turns are compacted at the latest, however large the model's context window.",
-    },
-  ],
-}];
 
 // A shell tool's administrator-rights settings (tools.<tool>.elevation): bash elevates through sudo
 // on Linux and macOS, asks in the chat that started the task or in a dialog, and names its dialog;

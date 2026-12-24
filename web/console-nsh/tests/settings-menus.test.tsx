@@ -39,7 +39,7 @@ function consoleSettings() {
   };
 }
 
-const MODELS_MENU = ["Advanced settings", "Context compaction", "Benchmark", "Duplicate profile"];
+const MODELS_MENU = ["Advanced settings", "Benchmark", "Duplicate profile"];
 
 function menuLabels(app: { texts(): string[] }) {
   return MODELS_MENU.filter((label) => app.texts().includes(label));
@@ -75,7 +75,11 @@ test("Models: the top-right menu opens, and its Advanced settings save the defau
   await app.waitFor("id:settings-advanced", { state: "gone" });
   // The menu opens again after the save.
   await app.press("id:settings-llm-menu");
-  await app.waitFor("role:menuitem[Context compaction]");
+  await app.waitFor("role:menuitem[Advanced settings]");
+  // Context compaction is on the page itself, after the execution limits: no dialog holds it.
+  const texts = app.texts();
+  expect(texts.indexOf("CONTEXT COMPACTION")).toBeGreaterThan(texts.indexOf("EXECUTION LIMITS"));
+  expect(texts).toContain("Compact at most at");
 });
 
 test("Models: a second press on the trigger closes the menu without choosing", async () => {
@@ -100,11 +104,11 @@ test("Models: on an Android phone the menu opens as a sheet and its items work",
   });
   await app.waitFor("id:settings-llm-menu");
   await app.press("id:settings-llm-menu");
-  await app.waitFor("role:menuitem[Context compaction]");
+  await app.waitFor("role:menuitem[Advanced settings]");
   expect(menuLabels(app)).toEqual(MODELS_MENU);
-  await app.press("role:menuitem[Context compaction]");
+  await app.press("role:menuitem[Advanced settings]");
   await app.waitFor("id:settings-advanced");
-  expect(app.texts()).toContain("Context compaction · Advanced settings");
+  expect(app.texts()).toContain("Default model · Advanced settings");
 });
 
 test("Channels: a channel pane's top-right menu opens its advanced settings", async () => {

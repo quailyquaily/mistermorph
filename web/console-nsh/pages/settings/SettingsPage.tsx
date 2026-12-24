@@ -323,7 +323,6 @@ export function SettingsPage() {
 
   function openSearchDialog(dialog: string) {
     if (dialog === "llm-advanced") s.openDefaultLLMAdvancedSettings();
-    else if (dialog === "llm-context") s.openContextAdvancedSettings();
     else if (dialog.startsWith("tool:")) s.openToolAdvancedSettings(TOOL_ITEMS.find((item) => item.id === dialog.slice(5)));
     else if (dialog.startsWith("channel:")) s.openChannelAdvancedSettings(dialog.slice(8));
   }

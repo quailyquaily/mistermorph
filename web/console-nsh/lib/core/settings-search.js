@@ -4,7 +4,6 @@ import {
   CHANNEL_TRIGGER_CONFIG_GROUPS,
   CONSOLE_DEPLOYMENT_CONFIG_GROUPS,
   DEFAULT_MODEL_ADVANCED_CONFIG_GROUPS,
-  LLM_CONTEXT_CONFIG_GROUPS,
   LLM_SYSTEM_CONFIG_GROUPS,
   REMOTE_CONTROL_CONFIG_GROUPS,
   SECURITY_CONFIG_GROUPS,
@@ -140,7 +139,6 @@ export function buildSettingsSearchIndex(t, { sections = [], channels = [], tool
       section: "agent",
       dialog: "llm-advanced",
     }));
-    entries.push(...fieldEntries(LLM_CONTEXT_CONFIG_GROUPS, where, { section: "agent", dialog: "llm-context" }));
   }
   if (has("tools")) {
     const where = [sectionTitles.get("tools")];

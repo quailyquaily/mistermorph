@@ -54,7 +54,6 @@ import { openReentrantDialog } from "../../lib/core/reentrant-dialog.js";
 import {
   CHANNEL_CONFIG_GROUPS,
   DEFAULT_MODEL_ADVANCED_CONFIG_GROUPS,
-  LLM_CONTEXT_CONFIG_GROUPS,
   SECURITY_CONFIG_GROUPS,
   TOOL_ADVANCED_CONFIG_GROUPS,
 } from "../../lib/core/config-field-groups.js";
@@ -2467,9 +2466,6 @@ export function createSettingsStore() {
   function openDefaultLLMAdvancedSettings() {
     openConfigAdvancedSettings(t("settings_agent_default_profile_label"), "agent", DEFAULT_MODEL_ADVANCED_CONFIG_GROUPS as any[]);
   }
-  function openContextAdvancedSettings() {
-    openConfigAdvancedSettings("Context compaction", "agent", LLM_CONTEXT_CONFIG_GROUPS as any[]);
-  }
   function openToolAdvancedSettings(item: ToolItem | undefined) {
     const groups = item ? (TOOL_ADVANCED_CONFIG_GROUPS as Record<string, any[]>)[item.id] : null;
     if (!groups || !item) return;
@@ -2528,7 +2524,6 @@ export function createSettingsStore() {
       disabled: agentLoading() || agentSaving(),
       onSelect: () => openDefaultLLMAdvancedSettings(),
     },
-    { id: "context", label: "Context compaction", disabled: agentLoading() || agentSaving(), onSelect: () => openContextAdvancedSettings() },
     { id: "benchmark", label: t("setup_llm_test_button"), disabled: testConnectionDisabled(), onSelect: () => void openTestConnection() },
     { id: "duplicate", label: t("settings_agent_profile_duplicate"), disabled: duplicateProfileDisabled(), onSelect: () => duplicateProfile() },
   ]);
@@ -4111,7 +4106,6 @@ export function createSettingsStore() {
     advancedSettingsSaveDisabled,
     openConfigAdvancedSettings,
     openDefaultLLMAdvancedSettings,
-    openContextAdvancedSettings,
     openToolAdvancedSettings,
     openChannelAdvancedSettings,
     closeAdvancedSettings,

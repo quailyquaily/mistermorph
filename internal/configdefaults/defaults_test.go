@@ -72,8 +72,8 @@ func TestApplySetsContextCompactionDefaults(t *testing.T) {
 	if got := v.GetFloat64("context_compaction.trigger_ratio"); got != 0.80 {
 		t.Fatalf("trigger ratio = %v, want 0.80", got)
 	}
-	if got := v.GetInt("context_compaction.max_trigger_tokens"); got != 180000 {
-		t.Fatalf("max trigger tokens = %v, want 180000", got)
+	if got := v.GetInt("context_compaction.max_trigger_tokens"); got != 320000 {
+		t.Fatalf("max trigger tokens = %v, want 320000", got)
 	}
 }
 
