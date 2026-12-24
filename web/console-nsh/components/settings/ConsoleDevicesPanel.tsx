@@ -21,6 +21,8 @@ export interface ConsoleDevice {
   last_ip: string;
   last_seen_at: string;
   current: boolean;
+  /** It logs in without the password, by a key it holds (lib/deviceTrust.ts). */
+  trusted: boolean;
 }
 
 const PLATFORM_KEYS: Record<string, string> = {
@@ -41,7 +43,12 @@ export function deviceTitle(device: ConsoleDevice): string {
 /** The line under it: its kind (unless that is its title), when it was last used, and from where. */
 export function deviceDetail(device: ConsoleDevice): string {
   const kind = PLATFORM_KEYS[device.platform] ? t(PLATFORM_KEYS[device.platform]) : "";
-  return [kind === deviceTitle(device) ? "" : kind, device.last_seen_at ? t("devices_last_used", { time: formatTime(device.last_seen_at) }) : "", device.last_ip]
+  return [
+    kind === deviceTitle(device) ? "" : kind,
+    device.trusted ? t("devices_trusted") : "",
+    device.last_seen_at ? t("devices_last_used", { time: formatTime(device.last_seen_at) }) : "",
+    device.last_ip,
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -57,6 +64,7 @@ function normalizeDevice(item: any): ConsoleDevice {
     last_ip: text(item?.last_ip),
     last_seen_at: text(item?.last_seen_at),
     current: item?.current === true,
+    trusted: item?.trusted === true,
   };
 }
 

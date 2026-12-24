@@ -45,6 +45,14 @@ test("each device is named by what is known of it, this one is marked, and anoth
   expect(app.shows("id:console-device-d-old")).toBe(true);
 });
 
+test("a trusted device says so, and only it", async () => {
+  const { api } = devicesApi([THIS, { ...PHONE, trusted: true }]);
+  const { app } = await openConsole({ location: "/e/default/settings/console", api });
+  await app.waitFor("id:console-device-d-phone");
+  expect(app.texts().filter((text) => text.includes("Trusted"))).toHaveLength(1);
+  expect(app.texts().some((text) => text.startsWith("Android app · Trusted · "))).toBe(true);
+});
+
 test("one action logs out every other device, and is not offered when this is the only one", async () => {
   const { api, revoked } = devicesApi([THIS, PHONE, OLD]);
   const { app } = await openConsole({ location: "/e/default/settings/console", api });

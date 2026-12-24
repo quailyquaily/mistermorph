@@ -243,6 +243,15 @@ func TestTrustEndsWithTheDeviceThePasswordAndTheLogout(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+laptop)
 			c.srv.endSessionsForPasswordChange(req, "$2a$10$newhash", false)
 		},
+		"a new password, set from the phone itself": func(c *trustTestConsole, phone, _ string) {
+			req := httptest.NewRequest(http.MethodPut, "/api/console/settings", nil)
+			req.Header.Set("Authorization", "Bearer "+phone)
+			c.srv.endSessionsForPasswordChange(req, "$2a$10$newhash", false)
+			// It stays logged in.
+			if code, _ := c.do(http.MethodGet, "/api/auth/me", "", phone); code != http.StatusOK {
+				c.t.Fatalf("the phone that set the password = %d, want 200", code)
+			}
+		},
 		"a new password, found at a start": func(c *trustTestConsole, _, _ string) {
 			if _, err := c.sessions.SyncPasswordMark("first"); err != nil {
 				c.t.Fatal(err)

@@ -176,6 +176,31 @@ public final class MorphApplication extends Application implements Application.A
                 reply.resolve(null);
             }
         });
+        // A trusted device's key (DeviceTrust.java): whether this phone can hold one, making it,
+        // signing a console's challenge with it behind the screen lock, and deleting it.
+        view.handle("morph.trust.support", (data, reply) -> reply.resolve(DeviceTrust.support(AndroidDeviceTrust.available(activity))));
+        view.handle("morph.trust.enroll", (data, reply) -> {
+            String server = data instanceof Map ? MultipartUpload.text(((Map<?, ?>) data).get("server")) : "";
+            try {
+                // Making a key takes a moment: not on the UI thread.
+                probes.execute(() -> reply.resolve(AndroidDeviceTrust.enroll(activity, server)));
+            } catch (java.util.concurrent.RejectedExecutionException closing) {
+                reply.resolve(DeviceTrust.refused(DeviceTrust.FAILED));
+            }
+        });
+        view.handle("morph.trust.sign", (data, reply) -> {
+            Map<?, ?> asked = data instanceof Map ? (Map<?, ?>) data : java.util.Collections.emptyMap();
+            String server = MultipartUpload.text(asked.get("server"));
+            String message = MultipartUpload.text(asked.get("message"));
+            String title = MultipartUpload.text(asked.get("title"));
+            String subtitle = MultipartUpload.text(asked.get("subtitle"));
+            // The system's prompt is shown from the UI thread.
+            activity.runOnUiThread(() -> AndroidDeviceTrust.sign(activity, server, message, title, subtitle, reply::resolve));
+        });
+        view.handle("morph.trust.forget", (data, reply) -> {
+            AndroidDeviceTrust.forget(data instanceof Map ? MultipartUpload.text(((Map<?, ?>) data).get("server")) : "");
+            reply.resolve(DeviceTrust.support(true));
+        });
         Attached result = new Attached(voice, audio, executor, view, saves, keyboard, pastes, probes);
         attached.put(activity, result);
         return result;

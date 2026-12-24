@@ -1392,6 +1392,11 @@ func (s *server) endSessionsForPasswordChange(r *http.Request, newPasswordHash s
 	if newPasswordHash != "" {
 		token, _ := bearerToken(r)
 		if current := s.sessions.DeviceOf(token); current != "" {
+			// The device that set the password stays logged in, and is trusted no longer: every
+			// trust was given under the old password.
+			if _, err := s.sessions.UntrustDevice(current); err != nil {
+				s.logger().Warn("console_sessions_end_failed", "reason", "password_change", "error", err)
+			}
 			if ended, err := s.sessions.RevokeAllExcept(current); err != nil {
 				s.logger().Warn("console_sessions_end_failed", "reason", "password_change", "error", err)
 			} else if ended > 0 {

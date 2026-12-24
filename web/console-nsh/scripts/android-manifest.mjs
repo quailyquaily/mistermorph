@@ -67,6 +67,11 @@ export function patchManifest(xml) {
   if (!out.includes("android.permission.POST_NOTIFICATIONS")) {
     out = out.replace(/<application\b/, '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application');
   }
+  if (!out.includes("android.permission.USE_BIOMETRIC")) {
+    // A normal permission, granted at install: the system's screen-lock prompt, which a trusted
+    // device's key asks for at each login (AndroidDeviceTrust.java).
+    out = out.replace(/<application\b/, '<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n    <application');
+  }
   if (!out.includes("android.permission.ACCESS_NETWORK_STATE")) {
     // A normal permission, granted at install: nothing asks for it.
     out = out.replace(/<application\b/, '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <application');
