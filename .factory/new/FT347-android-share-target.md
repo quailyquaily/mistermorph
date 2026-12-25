@@ -42,3 +42,16 @@ Not checked:
 - iOS: nothing was built.
 
 Installs: none.
+
+## factory · review · 2026-12-25 09:46
+head: 2bfbaef46de1cfffe6ca98c68dfecbe01795e8f8
+verdict: fix
+fix:
+- [P1] web/console-nsh/pages/chat/chatController.ts:2320: an uploaded share file loses its `sourceFile` because `mobileHost.ts:310` sets an empty `preview`, so `localImageSource()` is empty and `setComposerFileDraft()` releases the native file as soon as the upload finishes; if the app restarts before Send, the attachment cannot be restored. Invariant: a share file stays recoverable until it is sent, removed/discarded by the user, or expires after three days — upload success must not release it.
+- [P1] web/console-nsh/pages/chat/chatController.ts:2362: a second waiting share can be stranded in the queue; `takeIncomingShare()` offers it while `receivingShare` is true, `receiveShare` returns at once, and finishing the first share only clears a plain variable, so the reactive effect never re-runs to take the second share (same when waiting behind Attach/Discard). Invariant: every distinct share is eventually taken after the previous one finishes, with no extra user message or page switch, while each share is still attached only once per app run.
+notes:
+- [P2] web/console-nsh/android/src/com/mistermorph/console/SharedFiles.java:189: `pending()` enumerates at most 128 entries (`MAX_FILES * 4`) while receiving keeps recording further files; with 129 files the 129th records `too_many` but is not returned, and after removing the first 128 an empty, unremovable share remains. Every file past 32 must be visible with its refusal reason and removable, with no stranded record.
+- [P2] web/console-nsh/pages/chat/chatController.ts:5727: a failed first topic load still sets `chatLoaded=true` in `finally`; with no cache and a transient network failure a Solo user can be told wrongly that the agent has no Solo. Judge Solo missing only after topics actually loaded.
+- [P2] web/console-nsh/android/src/com/mistermorph/console/ShareReceiveActivity.java:100: a lone HTTP/HTTPS link carried in `ClipData` is treated as a file and marked unreadable at line 114, entering the attachment flow. A link/text-only share must be declined with a notice and create no topic or attachments.
+- [P3] internal/cron/jobs_import_test.go:523: `TestUpgradeFromAnAgentDBBeforeTheJobsTableKeepsItsState` fails on this head and on `origin/master` alike (`table console_devices already exists`); a baseline failure, not caused by this branch.
+- [P3] web/console-nsh/tests/phone-page-bar.test.tsx:136: failed in the parallel run (`expected 1 to be 0`) and passed on the script's single-file rerun; no causal link to this diff found.
