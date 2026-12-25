@@ -1,6 +1,6 @@
 ---
 branch: feat/plugin-mcp-servers
-round: 1
+round: 2
 ---
 # Plugins: a plugin can keep the agent's memories, MCP servers and hooks that call them, and a written-down manifest and interfaces
 
@@ -69,3 +69,16 @@ notes:
 - [P2] internal/plugins/mcp.go:405: a plugin server whose name collides with a user-configured server still joins reference resolution as `ServerInvalid`; an explicit `$mcp_<name>` use can fail the task on the plugin side even when the user's own server loaded. On a name conflict the user's configuration must keep precedence.
 - [P3] AGENTS.md:70: the docs claim a test fails when the `host` declarations differ from the implementation, but `internal/pluginjs` has no test file and no test reading `morph-plugin-host.d.ts` was found; the strict type-check passes, which does not prove the declarations match the runtime fields.
 - Tests (isolated HOME): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass (179 packages with tests, 21 without); `nsh check` pass; `web/console-nsh/scripts/test.sh` pass (263 files); `tsc --strict` over the declarations and starters pass. No branch-caused test failure. The built section's limits stand: no live memory service was tried, `mcp_tool` ran against a stand-in only, and the Console UI was not looked at running; `never` paths are unchanged.
+
+## factory · 2026-12-25 13:40
+Fix round 2 built on `feat/plugin-mcp-servers`: `fdd7a909c` (P1 1+2), `fc4511bc6` (P1 3+4 and the P2 note), and `bea1e08c7` merging `origin/master` (`f4892f916`, no conflicts).
+
+- P1 1 (audience collision): graphiti, zep and nowledge-mem now encode the namespace+scope injectively (any character outside the service's kept set, and `_` itself, becomes `_` + two hex digits per UTF-8 byte), so distinct audiences keep distinct identities. mem0 already used the scope verbatim. Existing stored identities change (`tg:42` was `tg_42`, now `tg_3A42`), so memories stored under the old names would not be found. Test `TestMemoryPluginsKeepAudiencesApart` covers `group-chat:研发` vs `group-chat:销售` and `group-a:b` vs `group-a_b` against stand-ins.
+- P1 2 (manager signature): the signature now includes the memory spec stamp (entry + sorted audiences), so narrowing `memory.audiences` takes effect on the next run. Test `TestActiveFollowsTheManifestsAudiences`.
+- P1 3 (turnEnd): `turnEnd` now uses `outputfmt.FormatFinalOutput` — the reply as the person received it — instead of only accepting a string output; pending-approval finals and empty formatted replies do not end a turn. Test `TestTurnEndTellsOfTheReplyAsSent` (text, list and object outputs; pending/blank/nil/failed reach neither hook nor ingest).
+- P1 4 (MCP sweep): `mcpEnsureSweepLocked` now starts the sweep from `callPluginMCP` as well as from `MCP()`, so a server first connected by a `mcp_tool` hook still stops when its plugin is disabled/removed. Test `TestHookConnectedMCPServerStopsWithItsPlugin`. P2 also fixed: a plugin server whose name the owner's configuration has no longer joins resolution, so `$mcp_<name>` keeps the owner's server.
+
+Test result: gofmt and `go vet ./...` clean; `go test ./...` passes except `internal/cron` `TestUpgradeFromAnAgentDBBeforeTheJobsTableKeepsItsState` ("migration 17 … table console_devices already exists"), which fails identically on plain `origin/master` (verified in a detached worktree) — a master failure from the device-sessions merge, not this branch. The manager re-ran the three touched packages (`internal/plugins`, `internal/pluginmemory`, `internal/channelruntime/taskruntime`): all pass. No Console sources changed, so `nsh check` and `web/console-nsh/scripts/test.sh` were not run this round (master's Console changes arrived via the merge).
+
+Not checked: no memory plugin ran against its live service, so whether Zep/Graphiti accept the encoded ids (and any length limit) is unverified; `mcp_tool` still only ran against stand-ins.
+
