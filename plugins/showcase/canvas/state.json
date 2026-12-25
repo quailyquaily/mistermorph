@@ -1,0 +1,47 @@
+{
+  "updated_at": "2026-01-01T00:00:00Z",
+  "badge_label": "SHOWCASE",
+  "armed_mode": "none",
+  "inspector_report": "Click “Ask Inspector (Chat Task)” beside an open chat to have the agent inspect your workspace and write its finding back here.",
+  "last_notify": "",
+  "last_workspace": null,
+  "sessions": [],
+  "config_view": {
+    "badge_label": "SHOWCASE",
+    "inject_context": true,
+    "verbosity": "compact",
+    "max_events": 30,
+    "scratch_dir": "~/showcase-scratch",
+    "media_origin": "",
+    "secret_configured": false
+  },
+  "totals": {
+    "sessions": 0,
+    "prompts": 0,
+    "tool_calls": 0,
+    "rewrites": 0,
+    "blocks": 0,
+    "stops": 0,
+    "actions": 0
+  },
+  "notes": [
+    {
+      "ts": "2026-01-01T00:00:00Z",
+      "category": "canvas",
+      "title": "Seed state loaded from canvas/state.json before any hook has written <MORPH_PLUGIN_DATA>/state.json."
+    }
+  ],
+  "events": [
+    {
+      "ts": "2026-01-01T00:00:00Z",
+      "kind": "Seed",
+      "session": "canvas/state.json",
+      "detail": "Send a chat message or click Sync State / Add Note to create live <MORPH_PLUGIN_DATA>/state.json."
+    }
+  ],
+  "channel": {
+    "status": "idle (enable Run in Console on Settings › Channels or run: morph plugins channel showcase)",
+    "account": "showcase",
+    "outbox": []
+  }
+}

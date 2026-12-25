@@ -1,0 +1,70 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" session-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" prompt-submit",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" pre-tool",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" post-tool",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" post-tool-failure",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

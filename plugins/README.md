@@ -4,23 +4,21 @@ Installable plugins for Mister Morph, kept here so they can be installed directl
 
 | Plugin | What it does | Surface |
 | --- | --- | --- |
+| [`showcase`](showcase) | Developer playground and reference plugin demonstrating every plugin capability in one folder (`$showcase:tour`, all 6 hooks, all 7 config types, helper roles, offered cron jobs, interactive Canvas + voice/workspace/media/notify, and a zero-token `moejs` loopback channel). | All surfaces |
 | [`achievements`](achievements) | Unlocks 64 paper-medal badges for what happens in your conversations, with a Console canvas page and `announce` config switch. | Hooks (`UserPromptSubmit`, `PostToolUse`) + Canvas |
-| [`fact-check`](fact-check) | Sends an answer back once when it states figures the agent never looked up. | Hooks (`UserPromptSubmit`, `PostToolUse`, `Stop`) |
-| [`daily-mood`](daily-mood) | Gives the agent a slightly different mood each day. | Hook (`SessionStart`) |
-| [`take-care`](take-care) | Lets the agent know when it is very late or you have been at it for hours. | Hook (`UserPromptSubmit`) |
 
 > The Discord (`channel-discord`) and X (`channel-x`) JavaScript channel plugins ship built-in under [`internal/plugins/builtin/`](../internal/plugins/builtin) and appear automatically in Console **Settings › Channels** and `morph plugins list`.
 
 Install one:
 
 ```bash
-morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
+morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/showcase
 ```
 
 or, from a checkout of this repository (the folder is linked in place, so edits apply immediately):
 
 ```bash
-morph plugins install ./plugins/fact-check
+morph plugins install ./plugins/showcase
 ```
 
 Either way the plugin is shown first, with every command its hooks run, and installed when you confirm.

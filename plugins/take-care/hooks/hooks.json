@@ -1,7 +1,0 @@
-{
-  "hooks": {
-    "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/take-care.sh\"", "timeout": 5 }] }
-    ]
-  }
-}

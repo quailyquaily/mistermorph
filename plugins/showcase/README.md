@@ -1,0 +1,36 @@
+# `showcase` — All-in-One Plugin Capability Playground
+
+`showcase` is a zero-token reference plugin and interactive Developer Playground that demonstrates **every** Mister Morph native plugin capability in one inspectable folder.
+
+## Quick Start
+
+```bash
+# 1. Validate the plugin folder without installing
+morph plugins validate ./plugins/showcase
+
+# 2. Install from a local checkout (linked in place; edits apply immediately)
+morph plugins install ./plugins/showcase
+
+# Or install directly from GitHub
+morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/showcase
+```
+
+Once installed, open **Console › Settings › Plugins › showcase › Open**, toggle **Plugin Showcase** from the chat composer `+ › Plugins` menu, or send `$showcase:tour` in a Console chat.
+
+## Capability Map (Where to Look)
+
+| Capability | Files in `plugins/showcase` | How to See It in Action |
+| --- | --- | --- |
+| **Native Manifest & `files` list** | [`.morph-plugin/plugin.json`](.morph-plugin/plugin.json) | `morph plugins validate ./plugins/showcase` verifies every path in `files` (enabling git-free HTTP directory installs). |
+| **Config Schema (all 7 types) & `secref` Secrets** | [`.morph-plugin/plugin.json`](.morph-plugin/plugin.json) (`config`) | Edit `string`, `text`, `number`, `boolean`, `select`, `path`, and `secret` in **Settings › Plugins › showcase** or `morph plugins config showcase`. Secrets stay in OS keyring / `secref` and only expose `{configured: true}` to UI/state. |
+| **Custom `env` Injection** | [`.morph-plugin/plugin.json`](.morph-plugin/plugin.json) (`env`, `config[].env`) | `SHOWCASE_PLUGIN_ROOT`, `SHOWCASE_DATA_DIR`, `SHOWCASE_BADGE_LABEL`, `SHOWCASE_VERBOSITY`, and `SHOWCASE_API_SECRET` are injected into hooks, Canvas commands, and `bash`. |
+| **Skill & `canvas` Reply Block** | [`skills/tour/SKILL.md`](skills/tour/SKILL.md) | Invoke `$showcase:tour` in chat; its ` ```canvas ` block opens the Canvas sidebar automatically. |
+| **All 6 Lifecycle Hooks** | [`hooks/hooks.json`](hooks/hooks.json), [`hooks/showcase.sh`](hooks/showcase.sh) | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, and `Stop` stream live telemetry into `<MORPH_PLUGIN_DATA>/state.json`. |
+| **`PreToolUse` `updatedInput` & Blocking** | [`hooks/showcase.sh`](hooks/showcase.sh) (`pre-tool`) | Opt-in only (never disrupts normal work): run `echo hi #showcase-rewrite` (or arm **Rewrite Once** in Canvas) to see `updatedInput` rewrite arguments; run `echo hi #showcase-block` to test `exit 2` refusal. |
+| **`Stop` Continuation (`exit 2`)** | [`hooks/showcase.sh`](hooks/showcase.sh) (`stop`) | Include `#showcase-stop` in a prompt (or arm **Stop Once** in Canvas) to send a reply back once (`stop_hook_active` guarded). |
+| **Async Wakeup (`morph plugins notify`)** | [`hooks/showcase.sh`](hooks/showcase.sh) (`action-notify`, `bg-notify`) | Click **Fire Async Notify** in Canvas (or run with `keep_running: true` in Console chat) to inject a delayed follow-up turn. |
+| **Helper Roles (`plugin:showcase`)** | [`agents/inspector.md`](agents/inspector.md), [`agents/scribe.md`](agents/scribe.md) | Appears on **Console › Persona** as role set `plugin:showcase`; shows both Claude Code tool-name mapping (`Read, Bash`) and native YAML tool lists. |
+| **Offered Scheduled Jobs (`jobs`)** | [`.morph-plugin/plugin.json`](.morph-plugin/plugin.json), [`jobs/daily-pulse.md`](jobs/daily-pulse.md) | `morph plugins jobs showcase` lists both file-backed (`daily-pulse`) and inline (`channel-digest`, disabled by default) cron templates. |
+| **Console Canvas + JSON Schema Actions** | [`canvas/index.html`](canvas/index.html), [`canvas/state.json`](canvas/state.json) | Demonstrates sync `command` actions (`confirm: false` and `confirm: true` dialog), task-backed LLM action (`ask_inspector` + `canvas.instructions`), `ui_state` persistence, and `watch` / `open_session`. |
+| **Host Capabilities (`voice`, `workspace`) & `canvas.media`** | [`canvas/index.html`](canvas/index.html), [`.morph-plugin/plugin.json`](.morph-plugin/plugin.json) | Live workspace & Git remote/branch inspector, push-to-talk + listen-only mic level & pitch meter + `voice_speak` TTS, and CSP `media-src` whitelist (static + `{"config": "media_origin"}`). |
+| **Embedded `moejs` JS Channel** | [`channel/channel.js`](channel/channel.js), [`channel/format.js`](channel/format.js), [`channel/icon.svg`](channel/icon.svg) | Zero-token loopback adapter on **Settings › Channels** (`morph plugins channel showcase`). Supports relative ES module imports, `host.storage`, `contacts_send` (`showcase:demo`), and `channel_post` (`showcase:timeline`). |

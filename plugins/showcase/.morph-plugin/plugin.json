@@ -1,0 +1,233 @@
+{
+  "name": "showcase",
+  "version": "1.0.0",
+  "description": "Developer playground & reference plugin demonstrating every Mister Morph plugin capability: skills, all 6 lifecycle hooks (including PreToolUse updatedInput and Stop continuation), all 7 config types + secrets, helper roles, offered cron jobs, an interactive Console Canvas (actions, state.json, voice, workspace, media, session watching, async notify), and an embedded moejs loopback channel.",
+  "files": [
+    "README.md",
+    "agents/inspector.md",
+    "agents/scribe.md",
+    "canvas/index.html",
+    "canvas/state.json",
+    "channel/channel.js",
+    "channel/format.js",
+    "channel/icon.svg",
+    "hooks/hooks.json",
+    "hooks/showcase.sh",
+    "jobs/daily-pulse.md",
+    "skills/tour/SKILL.md"
+  ],
+  "capabilities": ["voice", "workspace"],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "agents": ["./agents/"],
+  "env": {
+    "SHOWCASE_PLUGIN_ROOT": "${MORPH_PLUGIN_ROOT}",
+    "SHOWCASE_DATA_DIR": "${MORPH_PLUGIN_DATA}"
+  },
+  "config": [
+    {
+      "key": "badge_label",
+      "type": "string",
+      "label": "Context Tag",
+      "description": "Short tag shown in injected prompt notes and the Canvas header.",
+      "default": "SHOWCASE",
+      "placeholder": "SHOWCASE",
+      "required": true,
+      "env": "SHOWCASE_BADGE_LABEL"
+    },
+    {
+      "key": "session_banner",
+      "type": "text",
+      "label": "SessionStart Note",
+      "description": "Multi-line context appended to the system prompt on SessionStart when prompt injection is enabled.",
+      "default": "Showcase plugin active. Use $showcase:tour for a guided walkthrough of every plugin surface.",
+      "placeholder": "Optional extra instructions injected at SessionStart"
+    },
+    {
+      "key": "max_events",
+      "type": "number",
+      "label": "Event Log Limit",
+      "description": "Maximum number of recent hook/action events retained in state.json (5–100).",
+      "default": 30,
+      "min": 5,
+      "max": 100,
+      "integer": true
+    },
+    {
+      "key": "inject_context",
+      "type": "boolean",
+      "label": "Inject Session & Prompt Notes",
+      "description": "When enabled, SessionStart and UserPromptSubmit emit concise context notes so you can see hook injection in prompt inspection.",
+      "default": true
+    },
+    {
+      "key": "verbosity",
+      "type": "select",
+      "label": "Hook Detail Level",
+      "description": "Controls how much metadata hooks append to tool results and state logs.",
+      "default": "compact",
+      "env": "SHOWCASE_VERBOSITY",
+      "options": [
+        { "value": "compact", "label": "Compact (summary only)" },
+        { "value": "detailed", "label": "Detailed (append PostToolUse notes)" }
+      ]
+    },
+    {
+      "key": "scratch_dir",
+      "type": "path",
+      "label": "Scratch Directory",
+      "description": "Demonstrates the Console folder picker (`path` config type, ~ expanded at runtime).",
+      "default": "~/showcase-scratch",
+      "placeholder": "~/showcase-scratch"
+    },
+    {
+      "key": "media_origin",
+      "type": "string",
+      "label": "Custom Canvas Media Origin",
+      "description": "Optional https://host (or http://localhost:port) origin added dynamically to Canvas CSP media-src via canvas.media.",
+      "placeholder": "https://interactive-examples.mdn.mozilla.net"
+    },
+    {
+      "key": "api_secret",
+      "type": "secret",
+      "label": "Demo Secret Key",
+      "description": "Stored via OS keyring / secref (`secret` config type). Never sent to Canvas or GET /settings/plugins; exported only to hooks, channel.js, and bash as SHOWCASE_API_SECRET.",
+      "placeholder": "Paste any test token to verify secret redaction & presence",
+      "env": "SHOWCASE_API_SECRET"
+    }
+  ],
+  "jobs": [
+    {
+      "name": "daily-pulse",
+      "title": "Daily Workspace Pulse",
+      "description": "File-backed cron job template (`jobs/daily-pulse.md`) summarizing recent plugin events and workspace status every morning.",
+      "cron": "0 9 * * *",
+      "tz": "UTC",
+      "file": "jobs/daily-pulse.md",
+      "enabled": true
+    },
+    {
+      "name": "channel-digest",
+      "title": "Loopback Timeline Digest",
+      "description": "Inline cron job template added disabled by default so the owner can customize its schedule first.",
+      "cron": "*/30 * * * *",
+      "content": "Summarize recent Showcase plugin events from \"$SHOWCASE_DATA_DIR/state.json\" in two sentences. If the `showcase` channel is running, publish a short status line with `channel_post`.",
+      "enabled": false
+    }
+  ],
+  "canvas": {
+    "entry": "canvas/index.html",
+    "title": "Plugin Showcase",
+    "start_expanded": false,
+    "media": [
+      "https://interactive-examples.mdn.mozilla.net",
+      { "config": "media_origin" }
+    ],
+    "instructions": "When handling `ask_inspector` with `{focus, note}`: inspect the current workspace or Showcase plugin state relevant to `focus` (and `note` if non-empty), then persist your two-sentence finding into Canvas state by running `bash \"$MORPH_PLUGIN_ROOT/hooks/showcase.sh\" set-report \"<your concise finding>\"`, and reply in one short sentence.",
+    "actions": [
+      {
+        "name": "sync_state",
+        "confirm": false,
+        "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" action-sync",
+        "timeout": 10
+      },
+      {
+        "name": "record_note",
+        "confirm": false,
+        "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" action-note",
+        "timeout": 10,
+        "schema": {
+          "type": "object",
+          "required": ["title"],
+          "properties": {
+            "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "category": { "type": "string", "enum": ["idea", "hook", "canvas", "channel"] }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "arm_demo",
+        "confirm": false,
+        "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" action-arm",
+        "timeout": 10,
+        "schema": {
+          "type": "object",
+          "required": ["mode"],
+          "properties": {
+            "mode": { "type": "string", "enum": ["rewrite_once", "block_once", "stop_once", "clear"] }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "fire_notify",
+        "confirm": false,
+        "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" action-notify",
+        "timeout": 10,
+        "schema": {
+          "type": "object",
+          "required": ["message"],
+          "properties": {
+            "message": { "type": "string", "minLength": 1, "maxLength": 240 },
+            "delay_seconds": { "type": "integer", "minimum": 1, "maximum": 30 },
+            "session": { "type": "string", "maxLength": 160 }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "clear_events",
+        "confirm": true,
+        "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" action-clear",
+        "timeout": 10,
+        "schema": {
+          "type": "object",
+          "required": ["reason"],
+          "properties": {
+            "reason": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "keep_notes": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "ask_inspector",
+        "confirm": false,
+        "schema": {
+          "type": "object",
+          "required": ["focus"],
+          "properties": {
+            "focus": { "type": "string", "enum": ["workspace", "hooks", "config", "channel"] },
+            "note": { "type": "string", "maxLength": 240 }
+          },
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "channel": {
+    "id": "showcase",
+    "title": "Showcase Loopback",
+    "entry": "channel/channel.js",
+    "icon": "channel/icon.svg",
+    "contact_prefixes": ["showcase:", "showcase_user:"],
+    "max_text_length": 2000,
+    "max_file_bytes": 5242880,
+    "stream_min_interval_ms": 400,
+    "group_trigger_default": "smart",
+    "capabilities": [
+      "dm",
+      "group",
+      "files",
+      "typing",
+      "edit",
+      "delete",
+      "stream",
+      "reactions",
+      "approvals",
+      "mentions",
+      "posts"
+    ]
+  }
+}

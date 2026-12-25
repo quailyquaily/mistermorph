@@ -1,7 +1,0 @@
-{
-  "hooks": {
-    "SessionStart": [
-      { "matcher": "startup", "hooks": [{ "type": "command", "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/mood.sh\"", "timeout": 5 }] }
-    ]
-  }
-}

@@ -144,8 +144,8 @@ func TestParseSource(t *testing.T) {
 		"~/my-plugins/demo":                 {Local: homePlugin},
 		fileURI:                             {Local: folder},
 		"https://github.com/Innei/artideck": {URL: "https://github.com/Innei/artideck.git"},
-		"https://github.com/Innei/artideck/tree/dev?x=1#a":                           {URL: "https://github.com/Innei/artideck.git"},
-		"https://github.com/quailyquaily/mistermorph/tree/master/plugins/take-care/": {URL: "https://github.com/quailyquaily/mistermorph.git", Subdir: "plugins/take-care"},
+		"https://github.com/Innei/artideck/tree/dev?x=1#a":                          {URL: "https://github.com/Innei/artideck.git"},
+		"https://github.com/quailyquaily/mistermorph/tree/master/plugins/showcase/": {URL: "https://github.com/quailyquaily/mistermorph.git", Subdir: "plugins/showcase"},
 		"github.com/a/b.git":         {URL: "https://github.com/a/b.git"},
 		"https://gitlab.com/a/b.git": {URL: "https://gitlab.com/a/b.git"},
 		"git@github.com:a/b.git":     {URL: "git@github.com:a/b.git"},
@@ -1249,9 +1249,7 @@ func TestRepositoryPlugins(t *testing.T) {
 	root := filepath.Join("..", "..")
 	for name, events := range map[string][]string{
 		"achievements": {EventUserPromptSubmit, EventPostToolUse},
-		"fact-check":   {EventUserPromptSubmit, EventPostToolUse, EventStop},
-		"daily-mood":   {EventSessionStart},
-		"take-care":    {EventUserPromptSubmit},
+		"showcase":     {EventSessionStart, EventUserPromptSubmit, EventPreToolUse, EventPostToolUse, EventPostToolUseFailure, EventStop},
 	} {
 		record := Record{Source: root, Subdir: "plugins/" + name}
 		if err := nameRecord(root, &record); err != nil || record.Name != name {
@@ -1507,73 +1505,4 @@ func TestSamplePluginsOptOutOfNonChatRuns(t *testing.T) {
 			}
 		}
 	})
-
-	t.Run("fact-check exits 0 with no mutation on cron even when stop has figures", func(t *testing.T) {
-		factCheckScript, err := filepath.Abs(filepath.Join("..", "..", "plugins", "fact-check", "hooks", "fact-check.sh"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Minimal fake MISTERMORPH_BIN that extracts fields so chat mode would block with exit 2.
-		fakeBin := filepath.Join(t.TempDir(), "fake-morph")
-		writeFile(t, fakeBin, `#!/usr/bin/env bash
-if [ "$1" = "plugins" ] && [ "$2" = "field" ]; then
-  case "$3" in
-    stop_hook_active) echo "false" ;;
-    last_assistant_message) echo "Revenue rose 25% in 2025 to $500 million." ;;
-    prompt) echo "Summarize the numbers." ;;
-  esac
-fi
-`)
-		cronData := filepath.Join(t.TempDir(), "fc-cron")
-		for _, action := range []string{"start", "looked", "stop"} {
-			cmd := exec.Command("bash", factCheckScript, action)
-			cmd.Stdin = strings.NewReader(`{"stop_hook_active":false,"last_assistant_message":"Revenue rose 25% in 2025 to $500 million."}`)
-			cmd.Env = append(os.Environ(),
-				"MORPH_PLUGIN_DATA="+cronData,
-				"MISTERMORPH_BIN="+fakeBin,
-				"MISTERMORPH_SESSION_ID=console:_cron_job1",
-				EnvRunSource+"="+RunSourceCron,
-			)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("fact-check.sh %s under cron error = %v, out = %q", action, err, string(out))
-			}
-			if len(out) != 0 {
-				t.Fatalf("fact-check.sh %s under cron output = %q, want empty", action, string(out))
-			}
-			if _, statErr := os.Stat(cronData); !os.IsNotExist(statErr) {
-				t.Fatalf("fact-check.sh %s under cron mutated data dir %s (stat err = %v)", action, cronData, statErr)
-			}
-		}
-
-		// Sanity-check that chat mode still blocks the same unverified stop payload with exit 2.
-		chatData := filepath.Join(t.TempDir(), "fc-chat")
-		chatStop := exec.Command("bash", factCheckScript, "stop")
-		chatStop.Stdin = strings.NewReader(`{"stop_hook_active":false,"last_assistant_message":"Revenue rose 25% in 2025 to $500 million."}`)
-		chatStop.Env = append(os.Environ(),
-			"MORPH_PLUGIN_DATA="+chatData,
-			"MISTERMORPH_BIN="+fakeBin,
-			"MISTERMORPH_SESSION_ID=console:chat1",
-			EnvRunSource+"="+RunSourceChat,
-		)
-		out, err := chatStop.CombinedOutput()
-		var exitErr *exec.ExitError
-		if err == nil || !strings.Contains(string(out), "[Fact check plugin]") {
-			t.Fatalf("expected chat stop to block, err = %v, out = %q", err, string(out))
-		}
-		if !errorAsExit(err, &exitErr) || exitErr.ExitCode() != 2 {
-			t.Fatalf("expected chat stop exit code 2, got %v", err)
-		}
-	})
-}
-
-func errorAsExit(err error, target **exec.ExitError) bool {
-	if err == nil {
-		return false
-	}
-	e, ok := err.(*exec.ExitError)
-	if ok {
-		*target = e
-	}
-	return ok
 }

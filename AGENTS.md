@@ -10,7 +10,7 @@
 - `tools/` and `tools/builtin/`: tool registry, built-ins (`bash`, `powershell`, `read_file`, `write_file`, `url_fetch`, `web_search`, `contacts_*`, `agent_send`, `job_list`, `job_manage`, `plan_create`, `image_*`, `channel_post`), and channel-specific tools (`tools/{telegram,slack,lark,mixin,accountdm}/`).
 - `skills/`: skill discovery, selection, and installation logic for `SKILL.md`.
 - `internal/plugins/`: Claude Code-format and `.morph-plugin` plugins (skills, command hooks, agent files as a role set, offered jobs, Console Canvas pages, and embedded `moejs` JavaScript channel plugins); `docs/plugins.md` documents the contract.
-- `plugins/`: installable plugins (`achievements`, `fact-check`, `daily-mood`, `take-care`); `internal/plugins/builtin/` holds compiled-in plugins (`channel-discord`, `channel-x`).
+- `plugins/`: installable plugins (`showcase`, `achievements`); `internal/plugins/builtin/` holds compiled-in plugins (`channel-discord`, `channel-x`).
 - `internal/codersessions/` and `internal/coderusage/`: persistent stdio/ACP sessions and quota/usage readers for external coding CLIs (`codex`, `claude`, `agy`, `grok`).
 - `demo/`: embedding examples (`demo/embed-go/`, `demo/embed-cli/`, `demo/embed-console/`).
 - `docs/`: repository documentation (`docs/channels/`, `docs/console/`, `docs/arch/`, `docs/release/`), plus `web/vitepress/` for the public docs site (`docs.mistermorph.com`).

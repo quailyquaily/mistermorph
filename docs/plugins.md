@@ -17,7 +17,7 @@ morph plugins install https://example.com/my-plugin.zip   # remote .zip archive
 morph plugins install https://example.com/my-plugin/      # HTTP(S) manifest directory URL
 morph plugins install ./my-plugin.zip                     # local .zip archive
 morph plugins install ./my-plugin                         # local folder (linked in place)
-morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
+morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/showcase
 morph plugins list
 morph plugins update <name>
 morph plugins disable <name>                   # keep installed, stop loading
@@ -79,10 +79,8 @@ morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/pl
 
 | Plugin | Description |
 | --- | --- |
+| `showcase` | Developer playground and reference template demonstrating every native plugin capability in one folder: `$showcase:tour` skill, all 6 lifecycle hooks (including opt-in `PreToolUse` `updatedInput` and `Stop` continuation), all 7 `config` field types + `secref` secret redaction, `plugin:showcase` helper roles (`inspector`, `scribe`), offered cron jobs (`daily-pulse`, `channel-digest`), an interactive Console Canvas (`voice`, `workspace`, `canvas.media`, sync/confirm/task actions, session watching, `morph plugins notify`), and an embedded zero-token `moejs` loopback channel (`showcase`). |
 | `achievements` | Tracks conversation milestones and unlocks 64 badges (first message, late-night session, seven-day streak, etc.). One unearned badge is secret—hidden even from the agent. Disable its `announce` setting in **Settings › Plugins** to collect badges silently, or ask the agent to list your achievements. Includes a read-only [Console page](#a-page-in-the-console) displaying draggable, rotatable paper medals (outlines for unearned ones; declares no actions). Counters live as plain text files in `file_state_dir/plugins/.data/achievements`. |
-| `fact-check` | When a tool-free reply states two or more figures (years, percentages, amounts) not provided by the user, sends the reply back once so the agent verifies them or flags uncertainty. |
-| `daily-mood` | Adds a daily mood on top of the agent's persona—consistent across all conversations for the day, rotating daily. |
-| `take-care` | Notifies the agent between 01:00 and 05:00 local machine time, or after three hours of continuous conversation without a pause, so it can suggest a break (at most once per night and once per stretch). |
 
 ### In the Console
 

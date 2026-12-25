@@ -44,7 +44,7 @@ Hook scripts can inspect JSON event fields on stdin with `"$MISTERMORPH_BIN" plu
 A plugin kept in a folder of a repository is named by the link to that folder on GitHub:
 
 ```bash
-morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/fact-check
+morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/plugins/showcase
 ```
 
 ### In the Console
