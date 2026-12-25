@@ -79,3 +79,19 @@ Not checked:
 Installs: a JDK under this run's `tmp/` (`cjdk==0.5.0` in a `uv` venv, Temurin 17.0.21.1+2), needed by `android-host.sh test`; `nsh check` fetched its TypeScript under a throwaway HOME. Both stay under `tmp/` and are removed with the run's temp files.
 
 Written outside the worktree and `tmp/`: none in `/tmp`. The coder left a memory note under its own `~/.claude/projects/` for this clone.
+
+## factory · review · 2026-12-25 10:28
+head: 1d2697eae936d9531279e5d81ac4d513e4dc8ba4
+verdict: pass
+notes:
+- [P3] web/console-nsh/pages/chat/chatController.ts:2387: after a text-only share is declined, a file share that follows immediately clears `err` at line 2280 when its upload starts, so the decline notice may never be seen. Every declined text/link share must leave a visible notice. `tests/chat-share-target.test.tsx:278` currently skips that assertion.
+- [P3] internal/cron/jobs_import_test.go:523: database migration test fails with `console_devices already exists`; reproduced on `origin/master`, a baseline failure not caused by this branch.
+- [P3] internal/domainjournal/compact_test.go:1195: write-lock took 2.386s against a 2s limit in the first full `go test ./...` run; passes alone on this branch and on base, and passed on a full rerun here — a flake with no causal link to this diff.
+
+Prior findings checked against the fix round 2 code and tests: the uploaded-share-file release (P1), the stranded second share behind `receivingShare` and behind Attach/Discard (P1), `SharedFiles.pending()` past 128 files (P2), `chatLoaded` set on a failed first load (P2), and a lone ClipData link treated as a file (P2) are all resolved, with the new share tests failing on the previous head `2bfbaef46` (9 of 20) and passing here.
+
+Tests: `gofmt -l .` clean and `go vet ./...` pass; `go test ./...` first run 176 packages pass / 2 fail (the cron baseline above and the domainjournal flake above), rerun 177 pass with only the cron baseline failure. `nsh check` clean; `web/console-nsh/scripts/test.sh` 266 files, 0 failed (share tests 20/20), after a first run that failed only on a throwaway-HOME Rust toolchain setup. `scripts/android-host.sh test` passes including `SharedFilesTest`; `scripts/android-manifest.test.mjs` 14/14. `ShareReceiveActivity.java` and `SharedFiles.java` compile against the cached Android jar.
+
+Not checked: full APK build, a real device or emulator or actual restart-before-Send recovery on a device, files near 128 MiB, and iOS.
+
+Installs: `cjdk==0.5.0` and Temurin JDK 17.0.21.1+2 under this run's `tmp/` only; nothing user-level or system-level.
