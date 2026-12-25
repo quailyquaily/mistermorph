@@ -1,11 +1,13 @@
-// Files other apps shared to the phone app through the system's share sheet. The native part keeps
-// them (android/src/.../ShareReceiveActivity.java) and knows nothing of where they go: once the
-// app runs and a session is there, the chat page takes the share and puts its files in a composer,
-// a new topic's in Topics mode and Solo's in Solo mode (pages/chat/chatController.ts
-// `receiveShare`). Nothing is sent before the user presses Send.
+// What other apps shared to the phone app through the system's share sheet: files, a link or text
+// alone, or files with a caption. The native part keeps it (android/src/.../ShareReceiveActivity.java)
+// and knows nothing of where it goes: once the app runs and a session is there, the chat page
+// takes the share and puts its files and its words in a composer, a new topic's in Topics mode and
+// Solo's in Solo mode (pages/chat/chatController.ts `receiveShare`). Nothing is sent before the
+// user presses Send, and a shared link is text: nothing fetches it.
 //
 // A share waits in the native part until its files are let go (sent, removed) or the share is
-// discarded, also while the app is closed, with no server, or logged out. It is offered to the
+// discarded, also while the app is closed, with no server, or logged out; one of words alone is
+// let go once they are in the composer (chatController `attachShare`). It is offered to the
 // chat page once per run of the app: the app starting, coming back, or being told twice of the
 // same share puts its files in a composer once.
 import { effect, signal, untracked } from "nsh";
@@ -50,6 +52,19 @@ function rememberOrigins(waiting: IncomingShare[]) {
 export function shareMeantFor(share: IncomingShare): string {
   const origin = origins()[share.id] || "";
   return origin && origin !== serverAddress() ? origin : "";
+}
+
+/**
+ * The words a share puts in the composer, "" when it has none: its text as it came, under its
+ * subject or title on a line of its own when the text does not already say it (a shared page is
+ * its title, then its address); the subject alone when there is no text. The subject is compared
+ * and written without its outer white space; the text is never rewritten.
+ */
+export function shareText(share: IncomingShare): string {
+  const text = typeof share.text === "string" && share.text.trim() ? share.text : "";
+  const subject = typeof share.subject === "string" ? share.subject.trim() : "";
+  if (!text) return subject;
+  return subject && !text.includes(subject) ? `${subject}\n${text}` : text;
 }
 
 /** Asks the native part what waits, and offers the oldest share not yet given to the chat page. */

@@ -113,7 +113,8 @@ export function patchManifest(xml) {
   }
   if (!out.includes(SHARE_ACTIVITY)) {
     // What other apps' Share starts: exported, so the system's share sheet lists the app for
-    // files of any type, one or several. It keeps the files and brings nsh's activity back; it
+    // files of any type, one or several, and for text and links (`*/*` takes `text/plain` too).
+    // It keeps the files and the text and brings nsh's activity back; it
     // shows nothing, in a task of its own that leaves no entry in Recents.
     const filter = (action) =>
       `        <intent-filter>\n            <action android:name="${action}" />\n` +
