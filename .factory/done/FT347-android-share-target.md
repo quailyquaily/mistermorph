@@ -95,3 +95,6 @@ Tests: `gofmt -l .` clean and `go vet ./...` pass; `go test ./...` first run 176
 Not checked: full APK build, a real device or emulator or actual restart-before-Send recovery on a device, files near 128 MiB, and iOS.
 
 Installs: `cjdk==0.5.0` and Temurin JDK 17.0.21.1+2 under this run's `tmp/` only; nothing user-level or system-level.
+
+## factory · 2026-12-25 15:56
+Shipped on the owner's word: merged into local `master` as bb0866cc. No tag or push of `master`, as the owner asked; the owner tests locally first. `nsh check`, `tests/chat-share-target.test.tsx` (20/20) and `scripts/android-manifest.test.mjs` (14/14) pass on the merge. Linked issues/PRs: none. Branch not deleted.
