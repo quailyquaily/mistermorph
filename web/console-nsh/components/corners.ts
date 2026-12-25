@@ -75,13 +75,20 @@ export function cornersClass(radius: number): string {
 }
 
 /**
+ * A continuous corner's reach along each edge, in radii, as the web draws it (nsh.js
+ * `CONTINUOUS_REACH`, Core Animation's): `cornerReach`, `fittingRadius`, and the loading beam's path
+ * (components/motion/BorderBeam.tsx).
+ */
+export const CONTINUOUS_REACH = 1.528;
+
+/**
  * How far along each edge a continuous corner of `radius` reaches before the edge runs straight:
  * about 1.53 times the radius (nsh's web and Apple backends both draw Core Animation's curve). What
  * must keep off a corner (a popover's tail) keeps this far from it. A box shorter or narrower than
  * twice this has no room for the curve and is drawn with circular corners of the radius.
  */
 export function cornerReach(radius: number): number {
-  return Math.ceil(radius * 1.528);
+  return Math.ceil(radius * CONTINUOUS_REACH);
 }
 
 /**
@@ -90,5 +97,5 @@ export function cornerReach(radius: number): number {
  * fall back to circular corners on the web.
  */
 export function fittingRadius(radius: number, side: number): number {
-  return Math.min(radius, Math.floor(side / 2 / 1.528));
+  return Math.min(radius, Math.floor(side / 2 / CONTINUOUS_REACH));
 }

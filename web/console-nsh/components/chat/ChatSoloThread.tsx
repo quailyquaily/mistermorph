@@ -294,7 +294,7 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
         <SoloSummaryBody>{props.children}</SoloSummaryBody>
       </If>
       <If when={running()}>
-        <BorderBeam length={96} radius={RADIUS.card} testID="chat-solo-thread-beam" />
+        <BorderBeam length={96} radius={RADIUS.card} continuous testID="chat-solo-thread-beam" />
       </If>
     </View>
   );
