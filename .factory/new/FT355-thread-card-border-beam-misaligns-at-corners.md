@@ -6,6 +6,8 @@ Owner, in their words: 「还发现一个 ui bug，thread 卡片的 border beam 
 
 Code facts below were read at `origin/master@9c47643b4` (2026-12-25 23:41 +0900). Line numbers are of that commit; check them again on the branch's base. Local branch at filing time: `factory_board@af1b10b52` (fast-forwarded to `origin/factory_board` before writing; working tree clean apart from an untracked `.factory/done.html` left by a board render).
 
+> Correction note (2026-12-26): the affected scope below was narrowed after re-verifying against `origin/master` code. The composer frame and the radius-19 composer buttons are **not** affected (see "Why" and Acceptance); the scope is the thread card plus the non-pill `Button` state.
+
 ### What happens
 
 On a running Solo thread card the animated border beam travels the card's border correctly along the straight edges, but at the four corners it visibly leaves the border: the beam's turn cuts inside (or rides outside) the card's own corner curve, so the two lines separate around each bend and meet again on the straight. The mismatch is at every corner, on every platform that draws continuous corners.
@@ -18,7 +20,11 @@ The card border and the beam are not drawn with the same corner geometry:
 - Its beam (`ChatSoloThread.tsx:232`, `<BorderBeam length={96} radius={RADIUS.card} …/>`, RADIUS.card = 12) is drawn by `web/console-nsh/components/motion/BorderBeam.tsx` on a `Canvas` with `Path2D.roundRect(0.5, 0.5, w, h, r)` — a plain **circular quarter-arc** path. The perimeter used for dash spacing is likewise the circular formula `2(w+h) − 8r + 2πr`.
 - The canvas is correctly outset by the border width (comment at `BorderBeam.tsx:41-42`, "the beam lies on the border's outer edge"), so the beam and border coincide on the straights — which is why only the turns misalign.
 
-Same defect class, same component, other callers: every `BorderBeam`/`BusyBeam` drawn on a `*-corners`-squircle box is affected — the composer frame (`ChatComposer.tsx:1629`, `COMPOSER_RADIUS`), the composer buttons' `BusyBeam` (radius 19), and the `ui.tsx` button loading beams on control-corner (8pt) boxes. The thread card is merely where the owner saw it. A fix only for the card leaves the others wrong.
+Same defect class, same component, one other caller: the non-pill `Button` loading beam in `ui.tsx:822-823` — pill uses `rounded-full` (a circle, so the beam coincides), but non-pill uses `CONTROL_CORNERS` (8pt squircle, beam radius 8), so the geometry mismatches there too (12pt card / 8pt control).
+
+Explicitly **not** affected, verified 2026-12-26: the composer frame uses `COMPOSER_RADIUS_CLASS = "rounded-[27px]"` (`composerField.ts:120`, no `corner-squircle`), so its border is already a circular arc and the beam coincides; the radius-19 composer `BusyBeam` buttons sit on `rounded-full` circular buttons and likewise coincide. Do not widen the fix to chase them.
+
+The thread card is merely where the owner saw it. A fix only for the card leaves the non-pill button wrong.
 
 ### Reproduce
 
@@ -26,8 +32,8 @@ Open Solo with a running thread card (beam shown only while `state === "running"
 
 ### Fix direction (build decides the exact geometry; these are constraints, verify against the current code)
 
-1. The beam path must be the **same continuous curve** the box's border is drawn with, for the radius in force — not a quarter circle. If nsh's `Path2D`/`Canvas` cannot express the continuous (Core Animation / `corner-shape`) curve, draw the corner with the curve's actual segments (cubic approximate is fine if it stays on the border within stroke tolerance at 12pt and 19pt radii) and use its real arc length for the perimeter/dash math. Keep the existing outset-by-border-width placement and the `radius` prop API; callers should not need changes.
-2. Fix it in `BorderBeam` itself so composer, buttons and the card all inherit it — do not special-case the thread card.
+1. The beam path must be the **same continuous curve** the box's border is drawn with, for the radius in force — not a quarter circle. If nsh's `Path2D`/`Canvas` cannot express the continuous (Core Animation / `corner-shape`) curve, draw the corner with the curve's actual segments (cubic approximate is fine if it stays on the border within stroke tolerance at 12pt (card) and 8pt (control) radii) and use its real arc length for the perimeter/dash math. Keep the existing outset-by-border-width placement and the `radius` prop API; callers should not need changes.
+2. Fix it in `BorderBeam` itself so the thread card and the non-pill `Button` beam both inherit it — do not special-case the thread card.
 3. Reduced-motion rest position, the track (hairline) path and the halo passes must stay on the same corrected path.
 4. On renderers where the card itself is circular (GPUI desktop, web without `corner-shape`), the corrected path must still coincide with that circular corner — i.e. do not "fix" web by breaking GPUI. If the platform cannot be detected from JS, prefer a geometry that coincides with both within tolerance, and say so in the report.
 5. Reuse `components/corners.ts` as the single source for radii/curve facts (`RADIUS`, the 1.53×R reach note); if the continuous curve's control geometry is spelled out anywhere there or in `docs/console/corners.md`, follow it rather than inventing a new approximation.
@@ -35,7 +41,7 @@ Open Solo with a running thread card (beam shown only while `state === "running"
 ### Acceptance
 
 - A running thread card at radius-card (12pt): beam and border coincide through all four corners, straights and turns, in a screenshot at 1× and 2× (beam parked mid-corner, not only at rest/at the top-left).
-- Same check on the composer frame and on one loading `BusyBeam` button (control radius 8pt): no separation at the corners.
+- Same check on one non-pill loading `BusyBeam` button (control radius 8pt, `CONTROL_CORNERS`): no separation at the corners. The composer frame (`rounded-[27px]`, no squircle) and the radius-19 `rounded-full` composer buttons are out of scope — they already coincide and need no check beyond not regressing.
 - `tests/chat-solo-thread.test.tsx` and `tests/button-loading.test.tsx` pass; add a test that pins the beam corner geometry (path type/perimeter/radius relation) so a future `roundRect` regression fails loudly. Existing tests assert the beam's presence/state, not its path.
 - No change to beam speed, length semantics (`length` in points along the border), colours/tones, or the reduced-motion behaviour.
 
