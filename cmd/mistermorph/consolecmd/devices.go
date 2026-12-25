@@ -397,7 +397,7 @@ func (s *server) handleAuthDevices(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if s.cfg.authDisabled() {
+	if s.authState().disabled() {
 		writeJSON(w, http.StatusOK, map[string]any{"managed": false, "items": []any{}})
 		return
 	}
@@ -426,7 +426,7 @@ func (s *server) handleAuthDevicesRevoke(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if s.cfg.authDisabled() {
+	if s.authState().disabled() {
 		writeError(w, http.StatusConflict, "a console without a password has no devices to log out")
 		return
 	}

@@ -65,7 +65,7 @@ func (s *server) handleSecretsInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"store":             secref.OSStoreName(),
 		"reveal":            strings.TrimSpace(s.cfg.configPath) != "",
-		"password_required": !s.cfg.authDisabled(),
+		"password_required": !s.authState().disabled(),
 	})
 }
 
@@ -89,7 +89,7 @@ func (s *server) handleSecretReveal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := clientIP(r.RemoteAddr)
-	if !s.cfg.authDisabled() {
+	if !s.authState().disabled() {
 		// The password again, under the login's lockout. A wrong one is 403, not 401: the session
 		// itself is fine.
 		now := time.Now().UTC()
@@ -99,7 +99,7 @@ func (s *server) handleSecretReveal(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusTooManyRequests, "too many failed attempts")
 			return
 		}
-		if s.password == nil || !s.password.Verify(req.Password) {
+		if !s.authState().verifier.Verify(req.Password) {
 			s.limiter.RecordFailure(ip, key, now)
 			time.Sleep(s.limiter.FailureDelay())
 			writeError(w, http.StatusForbidden, "incorrect password")

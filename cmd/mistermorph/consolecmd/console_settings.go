@@ -555,6 +555,12 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	committed = true
 	s.endSessionsForPasswordChange(r, newPasswordHash, req.ClearPassword)
+	if newPasswordHash != "" || req.ClearPassword {
+		// The login goes by the saved password from here on, not from the next restart.
+		if err := s.syncAuthFromSavedConfig(context.WithoutCancel(r.Context()), configPath, nil); err != nil {
+			s.logger().Warn("console_auth_sync_failed", "error", err)
+		}
+	}
 	_ = s.noteConfigSaved(r.Context())
 	s.syncRelayTunnelFromSavedConfig()
 	s.syncSecretKeyLedger(snapshot.Data, serialized)

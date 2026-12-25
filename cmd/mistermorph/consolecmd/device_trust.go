@@ -227,12 +227,12 @@ func (c *trustChallenges) Take(challenge, clientID string) bool {
 // device (anyone is in), and one that cannot read its password trusts nobody.
 func (s *server) trustUnavailable(w http.ResponseWriter) bool {
 	switch {
-	case s.cfg.authLocked():
+	case s.authState().locked():
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error": "the saved console password cannot be read; repair the config and restart the console",
 			"code":  authConfigUnavailableCode,
 		})
-	case s.cfg.authDisabled():
+	case s.authState().disabled():
 		writeError(w, http.StatusConflict, "a console without a password trusts no device")
 	case s.sessions == nil || s.sessions.db == nil:
 		writeError(w, http.StatusConflict, errDevicesUnavailable.Error())
@@ -289,7 +289,7 @@ func (s *server) handleAuthDevicesTrust(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusTooManyRequests, "too many failed attempts")
 		return
 	}
-	if !s.password.Verify(req.Password) {
+	if !s.authState().verifier.Verify(req.Password) {
 		s.limiter.RecordFailure(ip, key, now)
 		time.Sleep(s.limiter.FailureDelay())
 		// Not 401: the session is good, the password given with it is not.
