@@ -25,17 +25,17 @@ const STEPS: { stage: string; read: string; controls: string[]; input?: string; 
     loaded: (app) => app.value("id:setup-model") === "saved-model",
   },
   {
-    stage: "persona",
-    read: "GET persona",
-    controls: ["setup-persona-name", "setup-persona-emoji", "setup-persona-creature", "setup-persona-vibe", "setup-persona-random", "image-upload-preview"],
-    input: "setup-persona-name",
-    loaded: (app) => app.value("id:setup-persona-name") === "Nova",
+    stage: "voice",
+    read: "GET agent",
+    controls: ["setup-voice-stt-toggle", "setup-voice-tts-toggle"],
+    loaded: (app) => app.enabled("id:setup-voice-stt-toggle"),
   },
   {
-    stage: "soul",
+    stage: "persona",
     read: "GET persona",
-    controls: ["setup-soul-cat", "setup-soul-custom"],
-    loaded: (app) => app.shows("id:setup-soul-edit"),
+    controls: ["setup-soul-row", "setup-persona-name", "setup-persona-emoji", "setup-persona-creature", "setup-persona-vibe", "setup-persona-random", "image-upload-preview"],
+    input: "setup-persona-name",
+    loaded: (app) => app.value("id:setup-persona-name") === "Nova",
   },
 ];
 
@@ -112,7 +112,7 @@ test("the persona waits for its picture too: an earlier answer does not open the
   const { app } = await openConsole({ location: "/e/default/setup/persona", api, kv: APPEARANCE_DONE });
   await app.waitFor("id:setup-stage-persona");
   await app.wait(300);
-  expect(locked(app, STEPS[2].controls)).toEqual([]);
+  expect(locked(app, STEPS[3].controls)).toEqual([]);
   await app.waitUntil(() => app.value("id:setup-persona-name") === "Nova" && app.enabled("id:setup-submit"));
 });
 
@@ -136,7 +136,7 @@ test("the agents' list is one of the reads: late it keeps the form locked", asyn
   await app.host.send("morph.pop", { location: "/e/default/setup/persona" });
   await app.waitFor("id:setup-stage-persona");
   await app.wait(200);
-  expect(locked(app, STEPS[2].controls)).toEqual([]);
+  expect(locked(app, STEPS[3].controls)).toEqual([]);
   await app.waitUntil(() => app.value("id:setup-persona-name") === "Nova" && app.enabled("id:setup-submit"));
 });
 
@@ -144,6 +144,8 @@ test("a read that answers after its step was left does not touch the step shown"
   const { api, world } = setupWorld({ late: { "GET persona": LATE } });
   const { app } = await openConsole({ location: "/e/default/setup/persona", api, kv: APPEARANCE_DONE });
   await app.waitFor("id:setup-stage-persona");
+  await app.press("id:setup-previous");
+  await app.waitFor("id:setup-stage-voice");
   await app.press("id:setup-previous");
   await app.waitFor("id:setup-stage-llm");
   await app.waitUntil(() => app.value("id:setup-model") === "saved-model" && app.enabled("id:setup-submit"));
@@ -154,8 +156,8 @@ test("a read that answers after its step was left does not touch the step shown"
   expect(app.enabled("id:setup-submit")).toBe(true);
   // And a failure of it says nothing here.
   world.fail["GET persona"] = { status: 500, error: "late failure" };
-  await app.host.send("morph.pop", { location: "/e/default/setup/soul" });
-  await app.waitFor("id:setup-stage-soul");
+  await app.host.send("morph.pop", { location: "/e/default/setup/persona" });
+  await app.waitFor("id:setup-stage-persona");
   await app.host.send("morph.pop", { location: "/e/default/setup/user" });
   await app.waitFor("id:setup-stage-user");
   await app.wait(LATE + 300);

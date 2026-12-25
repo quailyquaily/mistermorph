@@ -63,7 +63,9 @@ import {
   isSetupOverviewEditRoute,
   isSetupReentryRoute,
   isSetupResumeRoute,
+  isSetupVoiceDone,
   markSetupAppearanceDone,
+  markSetupVoiceDone,
   resolveConsoleSetupStage,
   SETUP_RESUME_QUERY,
   setupEditQuery,
@@ -104,7 +106,6 @@ import {
   emptyLLMForm,
   isLLMConfigured,
   isPersonaConfigured,
-  isSoulConfigured,
   LLM_FORM_FIELDS,
   llmCredentialField,
   llmFormFrom,
@@ -115,19 +116,43 @@ import {
   type LLMFormField,
   type SecretFields,
 } from "./setup-configured";
+import {
+  buildVoiceSavePlan,
+  buildVoiceTestPlan,
+  canProviderSpeak,
+  canProviderTranscribe,
+  defaultSTTModel,
+  defaultTTSModel,
+  emptyVoiceDraft,
+  isVoiceConfiguredInPayload,
+  isVoiceDraftComplete,
+  normalizeVoiceProvider,
+  parseVoiceDraftFromPayload,
+  serializeVoiceSnapshot,
+  SPEECH_VOICE_OPTIONS,
+  sttPresetModelItems,
+  sttProviderOptions,
+  ttsPresetModelItems,
+  ttsProviderOptions,
+  type VoiceChannelDraft,
+  type VoiceDraft,
+  type VoiceSource,
+} from "./setup-voice";
 
 export type { LLMFormField } from "./setup-configured";
+export type { VoiceChannelDraft, VoiceDraft, VoiceSource } from "./setup-voice";
 
 export const t = translate as (key: string, vars?: Record<string, unknown>) => string;
 
-export type SetupStage = "user" | "appearance" | "llm" | "persona" | "soul" | "done";
+export type SetupStage = "user" | "appearance" | "llm" | "voice" | "persona" | "done";
 
 /**
  * The steps in order. "user" (how to address the Console's user) is first on a Console whose
  * server keeps that name; a server from before it starts at the next one. "appearance" (the theme
  * and the font size, this device's own) comes before the agent's steps, so that they are read in it.
+ * "voice" (optional speech-to-text and text-to-speech) follows "llm"; "persona" includes the soul picker.
  */
-const STEPS: SetupStage[] = ["appearance", "llm", "persona", "soul"];
+const STEPS: SetupStage[] = ["appearance", "llm", "voice", "persona"];
 export function setupSteps(withUser: boolean): SetupStage[] {
   return withUser ? ["user", ...STEPS] : STEPS;
 }
@@ -147,12 +172,12 @@ export const STAGE_META: Record<SetupStage, StageMeta> = {
     tone: "appearance",
   },
   llm: { titleKey: "setup_llm_title", introKey: "setup_llm_intro", tone: "llm" },
+  voice: { titleKey: "setup_voice_title", introKey: "setup_voice_intro", tone: "voice" },
   persona: {
     titleKey: "setup_persona_title",
     introKey: "setup_persona_intro",
     tone: "persona",
   },
-  soul: { titleKey: "setup_soul_title", introKey: "setup_soul_intro", tone: "soul" },
   done: { titleKey: "setup_done_title", introKey: "setup_done_intro", tone: "done", kickerKey: "setup_stage_done" },
 };
 
@@ -216,7 +241,8 @@ function normalizePayload(data: any) {
 }
 
 export function normalizeStage(value: unknown): SetupStage {
-  return value === "user" || value === "appearance" || value === "persona" || value === "soul" || value === "done" ? value : "llm";
+  if (value === "soul") return "persona";
+  return value === "user" || value === "appearance" || value === "voice" || value === "persona" || value === "done" ? value : "llm";
 }
 
 export function resolveDoneGreetingKey(date = new Date()) {
@@ -232,6 +258,8 @@ export interface SoulCard {
   icon: string;
   title: string;
   note: string;
+  blank?: boolean;
+  existing?: boolean;
   faceSrc?: unknown;
   spriteSrc?: unknown;
   spriteFrames?: number;
@@ -325,11 +353,13 @@ export function useSetup() {
   const personaForm = signal<PersonaForm>({ name: "", creature: "", vibe: "", emoji: "" });
   // The name field of the first page: what is typed, saved only by Next (or Save).
   const userNameDraft = signal("");
-  const soulSelectionContent = signal("");
-  const soulEditorDraft = signal(buildCustomSoulDocument());
   const soulPresetId = signal("");
-  const soulSelectionKind = signal<"" | "preset" | "custom">("");
-  const soulEditMode = signal(false);
+  const soulChoiceKind = signal<"preset" | "blank" | "existing">("blank");
+  const soulDialogOpen = signal(false);
+  const voiceDraft = signal<VoiceDraft>(emptyVoiceDraft());
+  const loadedVoiceSnapshot = signal(serializeVoiceSnapshot(emptyVoiceDraft()));
+  const voiceModelPickerTarget = signal<"" | "stt" | "tts">("");
+  const voiceModelPickerOpen = signal(false);
   const modelPickerOpen = signal(false);
   const modelPickerLoading = signal(false);
   const modelPickerError = signal("");
@@ -339,6 +369,7 @@ export function useSetup() {
   const testConnectionLoading = signal(false);
   const testConnectionError = signal("");
   const testConnectionBenchmarks = signal<ConnectionBenchmark[]>([]);
+  const testConnectionBenchmarkIds = signal<string[]>([]);
   const testConnectionMeta = signal({ provider: "", apiBase: "", model: "" });
   const codexAuthLoading = signal(false);
   const codexAuthBusy = signal(false);
@@ -363,9 +394,6 @@ export function useSetup() {
   };
   const setUserName = (value: string) => {
     if (!untracked(locked)) userNameDraft.set(value);
-  };
-  const setSoulDraft = (value: string) => {
-    if (!untracked(locked)) soulEditorDraft.set(value);
   };
 
   const xai = useXAIAuthFlow({
@@ -544,16 +572,129 @@ export function useSetup() {
   const testConnectionDisabled = () =>
     llmSaveDisabled() || testConnectionLoading() || (showCloudflareAccountField() && !hasLLMFieldValue("cloudflare_api_token"));
   const personaSaveDisabled = () => locked() || String(personaForm().name || "").trim() === "";
-  /** What saving the soul would keep: the document being edited, else the chosen one. "" is none. */
-  const soulChoice = () => normalizeSoulDocument(soulEditMode() ? soulEditorDraft() : soulSelectionContent());
-  // The saved soul, shown as it is: going on keeps it, and writes nothing.
-  const soulKeepsSaved = () => !inRepairMode() && !soulEditMode() && soulSelectionKind() === "custom" && soulDocumentExists();
-  const soulSaveDisabled = () =>
-    locked() ||
-    soulChoice() === "" ||
-    (!soulEditMode() && !soulKeepsSaved() && String(soulPresetId() || "").trim() === "");
 
-  /* ---------- the soul ---------- */
+  /* ---------- voice (optional step 4) ---------- */
+
+  const voiceCanReuseSTT = () => canProviderTranscribe(providerChoice());
+  const voiceCanReuseTTS = () => canProviderSpeak(providerChoice());
+  const voiceDefaultProviderLabel = () => {
+    const p = normalizeVoiceProvider(providerChoice());
+    return providerItems().find((item) => normalizeVoiceProvider(item.value) === p)?.title || providerChoice() || "LLM";
+  };
+  const voiceSTTProviderItems = computed(() => sttProviderOptions());
+  const voiceTTSProviderItems = computed(() => ttsProviderOptions());
+  const voiceSpeechVoices = () =>
+    SPEECH_VOICE_OPTIONS.map((value) => ({
+      value,
+      label: value === "" ? t("setup_voice_voice_default") : value.charAt(0).toUpperCase() + value.slice(1),
+    }));
+  const voiceAnyEnabled = () => voiceDraft().stt.enabled || voiceDraft().tts.enabled;
+  const voiceSaveDisabled = () => locked() || !isVoiceDraftComplete(voiceDraft(), llmView());
+  const voiceTestDisabled = () => voiceSaveDisabled() || !voiceAnyEnabled() || testConnectionLoading();
+  const voiceModelPickerItems = computed<SetupPickerItem[]>(() => {
+    const target = voiceModelPickerTarget();
+    if (target === "tts") return ttsPresetModelItems();
+    const stt = voiceDraft().stt;
+    const provider = stt.source === "reuse" ? providerChoice() : stt.provider;
+    return sttPresetModelItems(provider);
+  });
+
+  function updateVoiceChannel(kind: "stt" | "tts", updater: (current: VoiceChannelDraft) => VoiceChannelDraft) {
+    if (untracked(locked)) return;
+    voiceDraft.update((draft) => ({ ...draft, [kind]: updater(draft[kind]) }));
+  }
+
+  function setVoiceSTTEnabled(enabled: boolean) {
+    const canReuse = untracked(voiceCanReuseSTT);
+    updateVoiceChannel("stt", (c) => ({
+      ...c,
+      enabled,
+      source: enabled && !canReuse ? "custom" : c.source,
+    }));
+  }
+
+  function setVoiceSTTSource(source: VoiceSource) {
+    const defProvider = untracked(providerChoice);
+    updateVoiceChannel("stt", (c) => {
+      const targetProvider = source === "reuse" ? defProvider : c.provider;
+      return {
+        ...c,
+        source,
+        model: defaultSTTModel(targetProvider),
+      };
+    });
+  }
+
+  function setVoiceSTTProvider(provider: string) {
+    const normalized = normalizeVoiceProvider(provider) || "openai";
+    updateVoiceChannel("stt", (c) => ({
+      ...c,
+      provider: normalized,
+      endpoint: normalized === "openai_compatible" ? c.endpoint : "",
+      model: defaultSTTModel(normalized),
+    }));
+  }
+
+  function setVoiceSTTField(
+    field: "endpoint" | "model" | "apiKey" | "cloudflareAccountId" | "cloudflareApiToken",
+    value: string,
+  ) {
+    updateVoiceChannel("stt", (c) => ({ ...c, [field]: value }));
+  }
+
+  function setVoiceTTSEnabled(enabled: boolean) {
+    const canReuse = untracked(voiceCanReuseTTS);
+    updateVoiceChannel("tts", (c) => ({
+      ...c,
+      enabled,
+      source: enabled && !canReuse ? "custom" : c.source,
+    }));
+  }
+
+  function setVoiceTTSSource(source: VoiceSource) {
+    updateVoiceChannel("tts", (c) => ({
+      ...c,
+      source,
+      model: c.model || defaultTTSModel(),
+    }));
+  }
+
+  function setVoiceTTSProvider(provider: string) {
+    const normalized = normalizeVoiceProvider(provider) || "openai";
+    updateVoiceChannel("tts", (c) => ({
+      ...c,
+      provider: normalized,
+      endpoint: normalized === "openai_compatible" ? c.endpoint : "",
+      model: c.model || defaultTTSModel(),
+    }));
+  }
+
+  function setVoiceTTSField(field: "endpoint" | "model" | "apiKey", value: string) {
+    updateVoiceChannel("tts", (c) => ({ ...c, [field]: value }));
+  }
+
+  function setVoiceTTSVoice(value: string) {
+    if (untracked(locked)) return;
+    voiceDraft.update((draft) => ({ ...draft, ttsVoice: value }));
+  }
+
+  function openVoiceModelPicker(target: "stt" | "tts") {
+    if (untracked(locked)) return;
+    batch(() => {
+      voiceModelPickerTarget.set(target);
+      voiceModelPickerOpen.set(true);
+    });
+  }
+
+  function applyVoiceModelOption(item: SetupPickerItem) {
+    const target = untracked(voiceModelPickerTarget);
+    const model = String(item?.value || "").trim();
+    if (!model) return;
+    if (target === "stt") setVoiceSTTField("model", model);
+    else if (target === "tts") setVoiceTTSField("model", model);
+  }
+
+  /* ---------- the soul (merged into persona) ---------- */
 
   const soulPresetCards = computed<SoulCard[]>(() =>
     (SOUL_PRESETS as (SoulCard & { titleKey: string; noteKey: string })[]).map((item, index) => ({
@@ -564,25 +705,72 @@ export function useSetup() {
       note: t(item.noteKey),
     })),
   );
-  const hasSoulSelection = () => soulSelectionKind() === "preset" || soulSelectionKind() === "custom";
-  const isCustomSoulSelected = () => soulSelectionKind() === "custom";
-  const soulDocumentExists = () => loadedSoulRaw() !== null;
-  const customSoulCardIcon = () => (soulDocumentExists() ? "PhCpu" : "PhPlus");
-  const selectedSoulCard = (): SoulCard | null => {
-    if (soulSelectionKind() === "preset") return soulPresetCards().find((item) => item.id === soulPresetId()) || null;
-    if (isCustomSoulSelected()) {
-      return {
-        id: "custom",
-        icon: soulDocumentExists() ? "PhCpu" : "PhPlus",
-        title: soulDocumentExists() ? t("setup_soul_existing_title") : t("setup_soul_custom_title"),
-        note: "",
-      };
-    }
-    return null;
+
+  function matchSoulPresetId(raw: string | null): string {
+    const normalized = normalizeSoulDocument(raw);
+    if (!normalized) return "";
+    const hit = (SOUL_PRESETS as { id: string; content: string }[]).find(
+      (item) => normalizeSoulDocument(item.content) === normalized,
+    );
+    return hit ? hit.id : "";
+  }
+
+  const loadedSoulHasCustom = () => {
+    const raw = normalizeSoulDocument(loadedSoulRaw());
+    return raw !== "" && matchSoulPresetId(raw) === "";
   };
-  const soulUsesCustomContent = () => soulDocumentExists();
+
+  const blankSoulCard = (): SoulCard => ({
+    id: "blank",
+    blank: true,
+    icon: "PhFile",
+    title: t("setup_soul_blank_title"),
+    note: t("setup_soul_blank_note"),
+  });
+
+  const existingSoulCard = (): SoulCard => ({
+    id: "existing",
+    existing: true,
+    icon: "PhCpu",
+    title: t("setup_soul_keep_existing_title"),
+    note: t("setup_soul_keep_existing_note"),
+  });
+
+  const soulOtherCards = computed<SoulCard[]>(() =>
+    loadedSoulHasCustom() ? [blankSoulCard(), existingSoulCard()] : [blankSoulCard()],
+  );
+
+  const selectedSoulCard = (): SoulCard => {
+    if (soulChoiceKind() === "preset") {
+      const card = soulPresetCards().find((item) => item.id === soulPresetId());
+      if (card) return card;
+    }
+    if (soulChoiceKind() === "existing" && loadedSoulHasCustom()) {
+      return existingSoulCard();
+    }
+    return blankSoulCard();
+  };
+
+  /** Normalized soul content to persist (`""` for blank). */
+  const soulChoice = (): string => {
+    if (soulChoiceKind() === "preset") {
+      return normalizeSoulDocument(findSoulPreset(soulPresetId())?.content || "");
+    }
+    if (soulChoiceKind() === "existing") {
+      return normalizeSoulDocument(loadedSoulRaw());
+    }
+    return "";
+  };
 
   /* ---------- done ---------- */
+
+  const voiceDoneSummary = () => {
+    const d = voiceDraft();
+    const parts: string[] = [];
+    if (d.stt.enabled) parts.push(t("setup_voice_stt_title"));
+    if (d.tts.enabled) parts.push(t("setup_voice_tts_title"));
+    return parts.length > 0 ? parts.join(" · ") : t("setup_done_voice_off");
+  };
 
   const doneStatusItems = () => [
     // The user's own name is shown as it is saved; the agent's parts say that they are ready.
@@ -612,18 +800,18 @@ export function useSetup() {
       action: t("setup_action_edit_llm"),
     },
     {
+      stage: "voice" as SetupStage,
+      icon: "PhMicrophone",
+      key: t("setup_voice_label"),
+      value: voiceDoneSummary(),
+      action: t("setup_action_edit_voice"),
+    },
+    {
       stage: "persona" as SetupStage,
       icon: "PhUsers",
       key: t("setup_done_identity_label"),
       value: t("setup_done_status_ready"),
       action: t("setup_action_edit_persona"),
-    },
-    {
-      stage: "soul" as SetupStage,
-      icon: "PhCube",
-      key: t("setup_soul_editor_label"),
-      value: t("setup_done_status_ready"),
-      action: t("setup_action_edit_soul"),
     },
   ];
 
@@ -640,25 +828,37 @@ export function useSetup() {
   /* ---------- loading ---------- */
 
   function applyPersonaRecord(record: any) {
-    loadedPersonaRecord.set(record);
     const parsed = record?.profile || {};
-    personaForm.set({
-      name: String(parsed.name || ""),
-      creature: String(parsed.creature || ""),
-      vibe: String(parsed.vibe || ""),
-      emoji: String(parsed.emoji || ""),
+    const rawSoul = record?.soulExists ? normalizeSoulDocument(record.soul) : null;
+    const matchedPreset = matchSoulPresetId(rawSoul);
+    batch(() => {
+      loadedPersonaRecord.set(record);
+      personaForm.set({
+        name: String(parsed.name || ""),
+        creature: String(parsed.creature || ""),
+        vibe: String(parsed.vibe || ""),
+        emoji: String(parsed.emoji || ""),
+      });
+      loadedSoulRaw.set(rawSoul);
+      if (matchedPreset) {
+        soulChoiceKind.set("preset");
+        soulPresetId.set(matchedPreset);
+      } else if (rawSoul && rawSoul !== "") {
+        soulChoiceKind.set("existing");
+        soulPresetId.set("");
+      } else {
+        soulChoiceKind.set("blank");
+        soulPresetId.set("");
+      }
+      soulDialogOpen.set(false);
     });
   }
 
-  function applySoulContent(raw: string | null) {
-    const next = normalizeSoulDocument(raw);
+  function applyVoicePayload(data: any) {
+    const parsed = parseVoiceDraftFromPayload(data, untracked(llmView));
     batch(() => {
-      loadedSoulRaw.set(raw === null ? null : next);
-      soulSelectionContent.set(next);
-      soulEditorDraft.set(raw === null ? buildCustomSoulDocument() : next);
-      soulPresetId.set("");
-      soulSelectionKind.set(raw === null ? "" : "custom");
-      soulEditMode.set(false);
+      voiceDraft.set(parsed);
+      loadedVoiceSnapshot.set(serializeVoiceSnapshot(parsed));
     });
   }
 
@@ -757,17 +957,27 @@ export function useSetup() {
     } else if (stage === "llm") {
       const payload = await endpointApiFetch(routeEndpointRef(), "/settings/agent");
       if (current()) applyLLMPayload(payload);
+    } else if (stage === "voice") {
+      const payload = await endpointApiFetch(routeEndpointRef(), "/settings/agent");
+      if (current()) {
+        applyLLMPayload(payload);
+        applyVoicePayload(payload);
+      }
     } else if (stage === "persona") {
       const [record] = await Promise.all([loadSetupPersonaRecord(), loadPersonaProfileImage(current)]);
       if (current()) applyPersonaRecord(record);
-    } else if (stage === "soul") {
-      const record = await loadSetupPersonaRecord();
-      if (!current()) return;
-      loadedPersonaRecord.set(record);
-      applySoulContent(record.soulExists ? record.soul : null);
     } else if (stage === "done") {
-      const record = await loadSetupPersonaRecord();
-      if (current()) applyPersonaRecord(record);
+      const [record, agentPayload] = await Promise.all([
+        loadSetupPersonaRecord(),
+        endpointApiFetch(routeEndpointRef(), "/settings/agent").catch(() => null),
+      ]);
+      if (current()) {
+        applyPersonaRecord(record);
+        if (agentPayload) {
+          applyLLMPayload(agentPayload);
+          applyVoicePayload(agentPayload);
+        }
+      }
     }
   }
 
@@ -845,13 +1055,17 @@ export function useSetup() {
    * Whether `stage` is set up already, from its servers' values as they are now; nothing is shown or
    * written for it. Rejects when they cannot be read: that is neither set up nor not.
    */
-  async function isStageConfigured(stage: SetupStage, persona: () => Promise<any>): Promise<boolean> {
+  async function isStageConfigured(
+    stage: SetupStage,
+    persona: () => Promise<any>,
+    agentSettings: () => Promise<any>,
+  ): Promise<boolean> {
     const endpointRef = routeEndpointRef();
     if (stage === "user") return (await loadConsoleUserName()) !== "";
     if (stage === "appearance") return isSetupAppearanceDone();
+    if (stage === "voice") return isSetupVoiceDone() || isVoiceConfiguredInPayload(await agentSettings());
     if (stage === "persona") return isPersonaConfigured(await persona());
-    if (stage === "soul") return isSoulConfigured(await persona());
-    return isLLMConfigured(await endpointApiFetch(endpointRef, "/settings/agent"), async (path) => {
+    return isLLMConfigured(await agentSettings(), async (path) => {
       try {
         return await endpointApiFetch(endpointRef, path);
       } catch (error) {
@@ -864,11 +1078,14 @@ export function useSetup() {
 
   /** The first step after this one that still needs something, else the last page. */
   async function nextUnconfiguredStage(): Promise<SetupStage> {
+    const endpointRef = routeEndpointRef();
     let record: Promise<any> | null = null;
+    let settings: Promise<any> | null = null;
     const persona = () => (record ??= loadSetupPersonaRecord());
+    const agentSettings = () => (settings ??= endpointApiFetch(endpointRef, "/settings/agent"));
     const order = untracked(steps);
     for (const stage of order.slice(order.indexOf(untracked(routeStage)) + 1)) {
-      if (!(await isStageConfigured(stage, persona))) return stage;
+      if (!(await isStageConfigured(stage, persona, agentSettings))) return stage;
     }
     return "done";
   }
@@ -1086,7 +1303,57 @@ export function useSetup() {
     );
   }
 
-  function personaUnchanged() {
+  async function saveVoice() {
+    if (untracked(voiceSaveDisabled)) return;
+    markSetupVoiceDone();
+    await commitStep(
+      "voice",
+      () => serializeVoiceSnapshot(untracked(voiceDraft)) === untracked(loadedVoiceSnapshot),
+      async (held) => {
+        const plan = buildVoiceSavePlan(untracked(voiceDraft), untracked(llmView));
+        const ref = routeEndpointRef();
+        let rev = untracked(configRevision);
+        let lastPayload: any = null;
+        const steps = plan.profileSteps;
+        if (steps.length === 0) {
+          lastPayload = await endpointApiFetch(ref, "/settings/agent", {
+            method: "PUT",
+            body: { config_revision: rev, config_changes: plan.configChanges },
+          });
+        } else {
+          for (let i = 0; i < steps.length; i += 1) {
+            const step = steps[i];
+            const isLast = i === steps.length - 1;
+            const llmBody = step.deleteProfile ? { delete_profile: step.deleteProfile } : { profile: step.profile };
+            const includeConfigChanges = isLast && !step.deleteProfile;
+            lastPayload = await endpointApiFetch(ref, "/settings/agent", {
+              method: "PUT",
+              body: {
+                config_revision: rev,
+                llm: llmBody,
+                ...(includeConfigChanges ? { config_changes: plan.configChanges } : {}),
+              },
+            });
+            if (typeof lastPayload?.config_revision === "string" && lastPayload.config_revision.trim() !== "") {
+              rev = lastPayload.config_revision.trim();
+            }
+            if (isLast && !includeConfigChanges) {
+              lastPayload = await endpointApiFetch(ref, "/settings/agent", {
+                method: "PUT",
+                body: { config_revision: rev, config_changes: plan.configChanges },
+              });
+            }
+          }
+        }
+        if (held() && lastPayload) {
+          applyLLMPayload(lastPayload);
+          applyVoicePayload(lastPayload);
+        }
+      },
+    );
+  }
+
+  function identityFieldsUnchanged() {
     const record = loadedPersonaRecord();
     if (record?.exists !== true) return false;
     const saved = record.profile || {};
@@ -1096,11 +1363,33 @@ export function useSetup() {
     );
   }
 
+  function soulFieldUnchanged() {
+    return normalizeSoulDocument(soulChoice()) === normalizeSoulDocument(loadedSoulRaw());
+  }
+
+  function personaUnchanged() {
+    return identityFieldsUnchanged() && soulFieldUnchanged();
+  }
+
   async function savePersona() {
     if (untracked(personaSaveDisabled)) return;
+    const wasFailedPersonaWrite = failedWrite === "persona";
     await commitStep("persona", personaUnchanged, async (held) => {
-      const record = await saveSetupPersonaRecord({ profile: untracked(personaForm) });
-      if (held()) loadedPersonaRecord.set(record);
+      const prevRecord = untracked(loadedPersonaRecord);
+      const repair = untracked(repairKey);
+      const writeProfile =
+        wasFailedPersonaWrite ||
+        (repair !== "soul" && (repair === "identity" || prevRecord?.exists !== true || !untracked(identityFieldsUnchanged)));
+      const writeSoul =
+        wasFailedPersonaWrite ||
+        repair === "soul" ||
+        !untracked(soulFieldUnchanged) ||
+        (prevRecord?.exists !== true && untracked(soulChoice) !== "");
+      const change: { profile?: PersonaForm; soul?: string } = {};
+      if (writeProfile) change.profile = untracked(personaForm);
+      if (writeSoul) change.soul = untracked(soulChoice);
+      const record = await saveSetupPersonaRecord(change);
+      if (held()) applyPersonaRecord(record);
       dispatchPersonaIdentityUpdated();
       invalidateConsoleSetupReadiness();
     });
@@ -1151,24 +1440,22 @@ export function useSetup() {
     focusPersonaNameField();
   }
 
-  async function saveSoul() {
-    if (untracked(soulSaveDisabled)) return;
-    const content = untracked(soulChoice);
-    await commitStep(
-      "soul",
-      () => content === loadedSoulRaw(),
-      async (held) => {
-        const record = await saveSetupPersonaRecord({ soul: content });
-        // Only what the server took is the saved soul: a failed write keeps the draft as a draft.
-        if (held()) {
-          batch(() => {
-            loadedPersonaRecord.set(record);
-            applySoulContent(content);
-          });
-        }
-        invalidateConsoleSetupReadiness();
-      },
-    );
+  function pickSoulChoice(id: string) {
+    if (untracked(locked)) return;
+    batch(() => {
+      if (id === "blank") {
+        soulChoiceKind.set("blank");
+        soulPresetId.set("");
+      } else if (id === "existing" && untracked(loadedSoulHasCustom)) {
+        soulChoiceKind.set("existing");
+        soulPresetId.set("");
+      } else {
+        const preset = findSoulPreset(id);
+        soulChoiceKind.set("preset");
+        soulPresetId.set(preset.id);
+      }
+      soulDialogOpen.set(false);
+    });
   }
 
   /** Next, pressed again after what comes after this step could not be read. */
@@ -1177,8 +1464,8 @@ export function useSetup() {
     if (stage === "user") void saveUser();
     else if (stage === "appearance") void continueFromAppearance();
     else if (stage === "llm") void saveLLM();
+    else if (stage === "voice") void saveVoice();
     else if (stage === "persona") void savePersona();
-    else if (stage === "soul") void saveSoul();
   }
 
   /* ---------- the provider and the pickers ---------- */
@@ -1292,6 +1579,7 @@ export function useSetup() {
     batch(() => {
       testConnectionError.set("");
       testConnectionBenchmarks.set([]);
+      testConnectionBenchmarkIds.set([]);
       testConnectionMeta.set({
         provider: targetProviderChoice,
         apiBase: String(targetEndpoint || "").trim(),
@@ -1306,6 +1594,60 @@ export function useSetup() {
     primeConnectionTestState();
     await openReentrantDialog(testConnectionOpen);
     await runConnectionTest();
+  }
+
+  async function openVoiceTestConnection() {
+    if (untracked(voiceTestDisabled)) return;
+    const plan = buildVoiceTestPlan(untracked(voiceDraft), untracked(llmView));
+    if (plan.length === 0) return;
+    batch(() => {
+      testConnectionError.set("");
+      testConnectionBenchmarks.set([]);
+      testConnectionBenchmarkIds.set(plan.map((item) => item.benchmarkId));
+      testConnectionMeta.set({
+        provider: Array.from(new Set(plan.map((item) => item.provider).filter(Boolean))).join(" · "),
+        apiBase: Array.from(new Set(plan.map((item) => item.apiBase).filter(Boolean))).join(" · "),
+        model: plan.map((item) => item.model).filter(Boolean).join(" · "),
+      });
+    });
+    await openReentrantDialog(testConnectionOpen);
+    testConnectionLoading.set(true);
+    try {
+      const answers = await Promise.all(
+        plan.map((item) =>
+          endpointApiFetch(routeEndpointRef(), "/settings/agent/test", {
+            method: "POST",
+            body: item.body,
+          }),
+        ),
+      );
+      const merged: ConnectionBenchmark[] = [];
+      const providers: string[] = [];
+      const bases: string[] = [];
+      const models: string[] = [];
+      for (const payload of answers) {
+        const p = String(payload?.provider || "").trim();
+        const b = String(payload?.api_base || "").trim();
+        const m = String(payload?.model || "").trim();
+        if (p && !providers.includes(p)) providers.push(p);
+        if (b && !bases.includes(b)) bases.push(b);
+        if (m && !models.includes(m)) models.push(m);
+        const items = Array.isArray(payload?.benchmarks) ? payload.benchmarks : [];
+        merged.push(...normalizeBenchmarkResults(items));
+      }
+      batch(() => {
+        testConnectionMeta.update((meta) => ({
+          provider: providers.join(" · ") || meta.provider,
+          apiBase: bases.join(" · ") || meta.apiBase,
+          model: models.join(" · ") || meta.model,
+        }));
+        testConnectionBenchmarks.set(merged);
+      });
+    } catch (error) {
+      testConnectionError.set(errorMessage(error, "msg_load_failed"));
+    } finally {
+      testConnectionLoading.set(false);
+    }
   }
 
   async function runConnectionTest() {
@@ -1483,48 +1825,15 @@ export function useSetup() {
     }
   }
 
-  /* ---------- the soul's choices ---------- */
+  /* ---------- the soul's dialog ---------- */
 
-  function applySoulPreset(id: string) {
+  function openSoulDialog() {
     if (untracked(locked)) return;
-    const preset = findSoulPreset(id);
-    batch(() => {
-      soulSelectionKind.set("preset");
-      soulPresetId.set(preset.id);
-      soulSelectionContent.set(preset.content);
-    });
+    soulDialogOpen.set(true);
   }
 
-  function selectCustomSoul() {
-    if (untracked(locked)) return;
-    const customSource = untracked(soulUsesCustomContent)
-      ? untracked(loadedSoulRaw)
-      : untracked(isCustomSoulSelected)
-        ? untracked(soulSelectionContent)
-        : buildCustomSoulDocument();
-    batch(() => {
-      soulSelectionKind.set("custom");
-      soulPresetId.set("");
-      soulSelectionContent.set(normalizeSoulDocument(customSource));
-    });
-  }
-
-  function openSoulEditor() {
-    if (untracked(locked)) return;
-    const source = untracked(hasSoulSelection) ? untracked(soulSelectionContent) : buildCustomSoulDocument();
-    batch(() => {
-      soulSelectionContent.set(source);
-      soulEditorDraft.set(source);
-      soulEditMode.set(true);
-    });
-  }
-
-  function cancelSoulEditor() {
-    if (untracked(locked)) return;
-    batch(() => {
-      soulEditorDraft.set(untracked(soulSelectionContent));
-      soulEditMode.set(false);
-    });
+  function closeSoulDialog() {
+    soulDialogOpen.set(false);
   }
 
   /** Opens a step from the last page's list, to come back to it. */
@@ -1592,7 +1901,7 @@ export function useSetup() {
   });
 
   effect(() => {
-    const visible = showCodexOAuthFields();
+    const visible = routeStage() === "llm" && showCodexOAuthFields();
     untracked(() => {
       if (visible) {
         void loadCodexAuthStatus();
@@ -1604,7 +1913,7 @@ export function useSetup() {
   });
 
   effect(() => {
-    const visible = showXAIOAuthFields();
+    const visible = routeStage() === "llm" && showXAIOAuthFields();
     untracked(() => {
       if (visible) void xai.loadXAIAuthStatus();
       else xai.resetXAIAuthFlow();
@@ -1625,10 +1934,13 @@ export function useSetup() {
     personaForm,
     userNameDraft,
     setUserName,
-    soulEditorDraft,
-    setSoulDraft,
     soulPresetId,
-    soulEditMode,
+    soulChoiceKind,
+    soulDialogOpen,
+    voiceDraft,
+    voiceModelPickerOpen,
+    voiceModelPickerTarget,
+    voiceModelPickerItems,
     personaProfileImageURL,
     personaProfileImageBusy,
     llmSecretFields,
@@ -1642,6 +1954,7 @@ export function useSetup() {
     testConnectionLoading,
     testConnectionError,
     testConnectionBenchmarks,
+    testConnectionBenchmarkIds,
     testConnectionMeta,
     codexAuthLoading,
     codexAuthBusy,
@@ -1702,11 +2015,18 @@ export function useSetup() {
     personaSaveDisabled,
     userSaveDisabled,
     userNameError,
-    soulSaveDisabled,
+    voiceCanReuseSTT,
+    voiceCanReuseTTS,
+    voiceDefaultProviderLabel,
+    voiceSTTProviderItems,
+    voiceTTSProviderItems,
+    voiceSpeechVoices,
+    voiceAnyEnabled,
+    voiceSaveDisabled,
+    voiceTestDisabled,
     soulPresetCards,
+    soulOtherCards,
     selectedSoulCard,
-    isCustomSoulSelected,
-    customSoulCardIcon,
     doneStatusItems,
     // actions
     setLLMField,
@@ -1724,21 +2044,32 @@ export function useSetup() {
     openModelPicker,
     applyModelOption,
     openTestConnection,
+    openVoiceTestConnection,
     runConnectionTest,
     openCodexAuthDialog,
     logoutCodexAuth,
     saveLLM,
+    saveVoice,
+    setVoiceSTTEnabled,
+    setVoiceSTTSource,
+    setVoiceSTTProvider,
+    setVoiceSTTField,
+    setVoiceTTSEnabled,
+    setVoiceTTSSource,
+    setVoiceTTSProvider,
+    setVoiceTTSField,
+    setVoiceTTSVoice,
+    openVoiceModelPicker,
+    applyVoiceModelOption,
     savePersona,
     savePersonaProfileImage,
     deletePersonaProfileImage,
     reloadPersonaProfileImage,
     profileImageLocked,
     fillRandomPersona,
-    saveSoul,
-    applySoulPreset,
-    selectCustomSoul,
-    openSoulEditor,
-    cancelSoulEditor,
+    pickSoulChoice,
+    openSoulDialog,
+    closeSoulDialog,
     goPrevious,
     editStage,
     enterChat,

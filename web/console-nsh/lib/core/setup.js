@@ -12,7 +12,7 @@ const SETUP_STAGE_SESSION_PREFIX = "mistermorph_console_setup_stage_v1:";
 const SETUP_REPAIR_STAGE_BY_KEY = {
   config: "llm",
   identity: "persona",
-  soul: "soul",
+  soul: "persona",
 };
 let setupStageSessionPrimed = false;
 
@@ -69,11 +69,11 @@ function setupStagePath(stage, endpointRef = CONSOLE_LOCAL_ENDPOINT_REF) {
   if (stage === "appearance") {
     return endpointRoutePath(endpointRef, "/setup/appearance");
   }
-  if (stage === "persona") {
-    return endpointRoutePath(endpointRef, "/setup/persona");
+  if (stage === "voice") {
+    return endpointRoutePath(endpointRef, "/setup/voice");
   }
-  if (stage === "soul") {
-    return endpointRoutePath(endpointRef, "/setup/soul");
+  if (stage === "persona" || stage === "soul") {
+    return endpointRoutePath(endpointRef, "/setup/persona");
   }
   if (stage === "done") {
     return endpointRoutePath(endpointRef, "/setup/done");
@@ -382,10 +382,6 @@ async function resolveConsoleSetupStageUncached(items, endpointRef) {
   if (hasIdentity !== true) {
     return { stage: "persona", setup };
   }
-  const hasSoul = await consoleSoulExists(targetEndpointRef, personaRecord);
-  if (hasSoul !== true) {
-    return { stage: "soul", setup };
-  }
   await ensureConsoleDeferredSetupFiles(targetEndpointRef);
   return { stage: "ready", setup };
 }
@@ -407,6 +403,7 @@ function withConsoleUserStage(state) {
 // sent back for it. A Setup with nothing of the agent set up starts there, once on each device, so
 // that the rest of it is read in the size chosen. Under the "mistermorph" prefix (host.js).
 const SETUP_APPEARANCE_STORAGE_KEY = "mistermorph.setupAppearance";
+const SETUP_VOICE_STORAGE_KEY = "mistermorph.setupVoice";
 
 /** Continuing from the appearance step: this device is not shown it again on its own. */
 function markSetupAppearanceDone() {
@@ -416,6 +413,16 @@ function markSetupAppearanceDone() {
 /** Whether the appearance step was continued from on this device. The default theme and size do not say so. */
 function isSetupAppearanceDone() {
   return localStore.getItem(SETUP_APPEARANCE_STORAGE_KEY) === "1";
+}
+
+/** Continuing from or skipping the optional voice step: this device is not shown it again on its own. */
+function markSetupVoiceDone() {
+  localStore.setItem(SETUP_VOICE_STORAGE_KEY, "1");
+}
+
+/** Whether the optional voice step was continued from or skipped on this device. */
+function isSetupVoiceDone() {
+  return localStore.getItem(SETUP_VOICE_STORAGE_KEY) === "1";
 }
 
 /** `stage`, or the appearance step before it where a Setup is to start there. */
@@ -485,7 +492,9 @@ export {
   isSetupReentryRoute,
   isSetupResumeRoute,
   isSetupStageBeforeUserName,
+  isSetupVoiceDone,
   markSetupAppearanceDone,
+  markSetupVoiceDone,
   resolveConsoleSetupStage,
   setupEditQuery,
   setupEntryStage,

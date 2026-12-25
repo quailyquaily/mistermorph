@@ -88,7 +88,7 @@ function freshConsole(extra: Record<string, any> = {}, options: { legacy?: boole
   return { state, api };
 }
 
-test("a fresh console walks through the model, the persona and the soul, then opens chat", async () => {
+test("a fresh console walks through the model, optional voice, and persona with soul dialog, then opens chat", async () => {
   const { state, api } = freshConsole();
   const { app, calls } = await openConsole({ location: "/", api });
   // Nothing can chat yet: setup starts at the appearance, then the model.
@@ -104,6 +104,12 @@ test("a fresh console walks through the model, the persona and the soul, then op
   await app.waitUntil(() => app.enabled("id:setup-submit"));
   await app.press("id:setup-submit");
 
+  // Step 3 (without user name): optional voice input & output, skipped by default with no write.
+  await app.waitFor("id:setup-stage-voice");
+  expect(lastLocation(app).startsWith("/e/default/setup/voice")).toBe(true);
+  await app.waitFor("id:setup-submit >> text:Skip");
+  await app.press("id:setup-submit");
+
   await app.waitFor("id:setup-stage-persona");
   expect(state.savedLLM?.config_revision).toBe("rev-1");
   expect(state.savedLLM?.llm?.model).toBe("gpt-test");
@@ -111,39 +117,154 @@ test("a fresh console walks through the model, the persona and the soul, then op
   expect(state.savedLLM?.llm?.api_key).toBe("sk-test");
   expect(lastLocation(app).startsWith("/e/default/setup/persona")).toBe(true);
 
-  // The name is required; the dice fill in a random persona.
+  // The name is required; the dice fill in a random persona; the soul row opens a picker dialog (default Blank).
   expect(app.enabled("id:setup-submit")).toBe(false);
+  await app.waitFor("id:setup-soul >> text:Blank");
+  await app.press("id:setup-soul-row");
+  await app.waitFor("id:setup-soul-dialog");
+  await app.press("id:setup-soul-cat");
+  await app.waitFor("id:setup-soul-dialog", { state: "gone" });
+  await app.waitFor("id:setup-soul >> text:Cat");
+
   await app.press("id:setup-persona-random");
   await app.waitUntil(() => (app.value("id:setup-persona-name") || "") !== "");
   await app.clear("id:setup-persona-name");
   await app.type("id:setup-persona-name", "Nova");
   await app.press("id:setup-submit");
 
-  await app.waitFor("id:setup-stage-soul");
-  expect(state.identity?.name).toBe("Nova");
-  // The persona is saved as fields, not as identity.yaml.
-  expect(calls.some((call) => call.uri?.startsWith("/persona/files/"))).toBe(false);
-  // A preset must be chosen before Next can be pressed.
-  expect(app.enabled("id:setup-submit")).toBe(false);
-  await app.press("id:setup-soul-cat");
-  await app.waitFor("id:setup-soul-spotlight");
-  await app.press("id:setup-submit");
-
   await app.waitFor("id:setup-stage-done");
+  expect(state.identity?.name).toBe("Nova");
+  // The persona and soul are saved together as fields, not as identity.yaml.
+  expect(calls.some((call) => call.uri?.startsWith("/persona/files/"))).toBe(false);
   expect(state.soul.length).toBeGreaterThan(10);
-  expect(Object.keys(state.identityPuts.at(-1) || {})).toEqual(["soul"]);
   await app.waitFor("text:/Nova/");
   await app.press("id:setup-enter-chat");
   await app.waitUntil(() => lastLocation(app).startsWith("/e/default/chat"));
   expect(calls.some((call) => call.method === "PUT" && call.path === "/settings/agent")).toBe(true);
 });
 
-test("a console with a model but no identity starts at the persona, and Previous goes back", async () => {
+test("voice step configures speech-to-text and text-to-speech profiles using ui Tabs, or reuses main provider credentials", async () => {
+  const puts: any[] = [];
+  const { api } = freshConsole({
+    "GET /settings/agent": {
+      body: {
+        config_source: "config",
+        config_revision: "rev-1",
+        config_values: {},
+        llm: { inference_provider: "openai", model: "gpt-5.4" },
+        secret_fields: { llm: { api_key: { configured: true, editable: true, source: "os" } } },
+        tools: {},
+      },
+    },
+    "PUT /settings/agent": (request: ApiRequest) => {
+      puts.push(request.json);
+      return {
+        body: {
+          config_source: "config",
+          config_revision: `rev-${puts.length + 1}`,
+          config_values: request.json?.config_changes || {},
+          llm: { inference_provider: "openai", model: "gpt-5.4" },
+          secret_fields: { llm: { api_key: { configured: true, editable: true, source: "os" } } },
+          tools: {},
+        },
+      };
+    },
+  });
+  const { app } = await openConsole({ location: "/e/default/setup/voice", api });
+  await app.waitFor("id:setup-stage-voice");
+  await app.waitFor("id:setup-submit >> text:Skip");
+
+  // Enable Voice Input (reusing OpenAI credentials via Tabs by default) and Voice Output
+  await app.press("id:setup-voice-stt-toggle");
+  await app.waitFor("id:setup-voice-stt-source");
+  await app.waitFor("id:setup-submit >> text:Next");
+  expect(app.value("id:setup-voice-stt-model")).toBe("gpt-4o-mini-transcribe");
+
+  // Switch STT source tab to Separate provider, then back to Reuse OpenAI
+  await app.press("id:setup-voice-stt-source >> role:tab[Separate provider]");
+  await app.waitFor("id:setup-voice-stt-api-key-input");
+  expect(app.enabled("id:setup-submit")).toBe(false);
+  await app.press("id:setup-voice-stt-source >> role:tab[Reuse OpenAI]");
+  await app.waitUntil(() => app.enabled("id:setup-submit"));
+
+  await app.press("id:setup-voice-tts-toggle");
+  await app.waitFor("id:setup-voice-tts-source");
+  expect(app.value("id:setup-voice-tts-model")).toBe("gpt-realtime-2.1-mini");
+
+  await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-persona");
+  expect(puts).toHaveLength(2);
+  expect(puts[0].llm.profile).toMatchObject({
+    name: "ears",
+    copy_secret_from: "default",
+    abilities: ["transcription"],
+    inference_provider: "openai",
+    model: "gpt-4o-mini-transcribe",
+  });
+  expect(puts[1].llm.profile).toMatchObject({
+    name: "voice",
+    copy_secret_from: "default",
+    abilities: ["speech"],
+    inference_provider: "openai",
+    model: "gpt-realtime-2.1-mini",
+  });
+  expect(puts[1].config_changes).toMatchObject({
+    "llm.routes.transcription": { profile: "ears" },
+    "llm.routes.speech": { profile: "voice" },
+  });
+});
+
+test("voice step Test button runs transcription and speech benchmarks via /settings/agent/test", async () => {
+  const testBodies: any[] = [];
+  const { api } = freshConsole({
+    "GET /settings/agent": {
+      body: {
+        config_source: "config",
+        config_revision: "rev-1",
+        config_values: {},
+        llm: { inference_provider: "openai", model: "gpt-5.4" },
+        secret_fields: { llm: { api_key: { configured: true, editable: true, source: "os" } } },
+        tools: {},
+      },
+    },
+    "POST /settings/agent/test": (request: ApiRequest) => {
+      testBodies.push(request.json);
+      const ability = request.json?.llm?.abilities?.[0] || "transcription";
+      return {
+        body: {
+          provider: "openai",
+          api_base: "https://api.openai.com/v1",
+          model: request.json?.llm?.model || "gpt-test",
+          benchmarks: [{ id: ability, ok: true, duration_ms: 420, detail: "OK", raw_response: "OK" }],
+        },
+      };
+    },
+  });
+  const { app } = await openConsole({ location: "/e/default/setup/voice", api });
+  await app.waitFor("id:setup-stage-voice");
+  expect(app.enabled("id:setup-voice-test")).toBe(false);
+
+  await app.press("id:setup-voice-stt-toggle");
+  await app.press("id:setup-voice-tts-toggle");
+  await app.waitUntil(() => app.enabled("id:setup-voice-test"));
+  await app.press("id:setup-voice-test");
+
+  await app.waitFor("id:connection-test-dialog");
+  await app.waitFor("id:connection-test-transcription");
+  await app.waitFor("id:connection-test-speech");
+  expect(testBodies).toHaveLength(2);
+  expect(testBodies[0].llm.abilities).toEqual(["transcription"]);
+  expect(testBodies[1].llm.abilities).toEqual(["speech"]);
+});
+
+test("a console with a model but no identity starts at the persona, and Previous goes back to voice then llm", async () => {
   const { state, api } = freshConsole();
   state.configured = true;
   const { app } = await openConsole({ location: "/e/default/setup", api });
   await app.waitFor("id:setup-stage-persona");
   expect(lastLocation(app).startsWith("/e/default/setup/persona")).toBe(true);
+  await app.press("id:setup-previous");
+  await app.waitFor("id:setup-stage-voice");
   await app.press("id:setup-previous");
   await app.waitFor("id:setup-stage-llm");
 });
@@ -253,14 +374,14 @@ test("on a runtime from before agent.db, setup saves identity.yaml and soul.md",
   state.configured = true;
   const { app, calls } = await openConsole({ location: "/e/default/setup", api });
   await app.waitFor("id:setup-stage-persona");
+  await app.press("id:setup-soul-row");
+  await app.waitFor("id:setup-soul-dialog");
+  await app.press("id:setup-soul-cat");
+  await app.waitFor("id:setup-soul-dialog", { state: "gone" });
   await app.type("id:setup-persona-name", "Nova");
   await app.press("id:setup-submit");
-  await app.waitFor("id:setup-stage-soul");
-  expect(state.identityYAML).toContain("name: Nova");
-  await app.press("id:setup-soul-cat");
-  await app.waitFor("id:setup-soul-spotlight");
-  await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-done");
+  expect(state.identityYAML).toContain("name: Nova");
   expect(state.soul.length).toBeGreaterThan(10);
   expect(calls.some((call) => call.method === "PUT" && call.uri === "/persona/identity")).toBe(false);
 });

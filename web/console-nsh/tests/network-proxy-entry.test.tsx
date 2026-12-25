@@ -160,8 +160,8 @@ function setupApi(configured: boolean, persona = false) {
 
 const SETUP_STEPS: { stage: string; location: string; api: Record<string, any> }[] = [
   { stage: "llm", location: "/e/default/setup/llm", api: setupApi(false) },
+  { stage: "voice", location: "/e/default/setup/voice", api: setupApi(true) },
   { stage: "persona", location: "/e/default/setup/persona", api: setupApi(true) },
-  { stage: "soul", location: "/e/default/setup/soul", api: setupApi(true) },
   { stage: "done", location: "/e/default/setup/done", api: setupApi(true, true) },
   // Opened again from Settings.
   { stage: "llm", location: "/e/default/setup/llm?reentry=settings", api: setupApi(true, true) },

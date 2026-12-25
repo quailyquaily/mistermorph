@@ -5,14 +5,17 @@ import { LOCAL_REF, localEndpoint } from "./harness";
 
 const DAY = 24 * 60 * 60 * 1000;
 export const REMOTE_REF = "ep_remote";
-export const APPEARANCE_DONE = { "mistermorph.setupAppearance": "1" };
+export const APPEARANCE_DONE = { "mistermorph.setupAppearance": "1", "mistermorph.setupVoice": "1" };
 
 export interface AgentWorld {
   /** What GET /settings/agent answers beside the revision. */
   source: "config" | "defaults" | "runtime";
   llm: Record<string, unknown>;
+  profiles: Record<string, any>[];
+  configValues: Record<string, unknown>;
   envManaged: Record<string, unknown>;
   secrets: Record<string, unknown>;
+  profileSecrets: Record<string, Record<string, unknown>>;
   readOnly: string;
   identity: { name: string; creature: string; vibe: string; emoji: string };
   personaExists: boolean;
@@ -37,8 +40,11 @@ export function agentWorld(overrides: Partial<AgentWorld> = {}): AgentWorld {
   return {
     source: "config",
     llm: { inference_provider: "openai_compatible", provider: "openai", endpoint: "https://api.example.com/v1", model: "saved-model" },
+    profiles: [],
+    configValues: {},
     envManaged: {},
     secrets: { api_key: { configured: true, editable: true, source: "os" } },
+    profileSecrets: {},
     readOnly: "",
     identity: { name: "Nova", creature: "fox", vibe: "calm", emoji: "" },
     personaExists: true,
@@ -85,10 +91,11 @@ export function setupWorld(initial: Partial<World> & { local?: AgentWorld; remot
     return {
       config_source: agent.source,
       config_revision: `rev-${agent.revision}`,
-      llm: agent.llm,
+      config_values: agent.configValues,
+      llm: { ...agent.llm, ...(agent.profiles.length ? { profiles: agent.profiles } : {}) },
       tools: { bash: { enabled: false } },
       env_managed: { llm: agent.envManaged },
-      secret_fields: { llm: agent.secrets },
+      secret_fields: { llm: agent.secrets, llm_profiles: agent.profileSecrets },
       ...(agent.readOnly ? { read_only: true, read_only_reason: agent.readOnly } : {}),
     };
   };
@@ -98,9 +105,27 @@ export function setupWorld(initial: Partial<World> & { local?: AgentWorld; remot
   };
   const saveSettings = (request: ApiRequest) => {
     const agent = agentOf(request);
-    const { api_key: key, ...llm } = request.json?.llm || {};
+    const { api_key: key, profile, delete_profile: delProfile, ...llm } = request.json?.llm || {};
     if (key) agent.secrets = { ...agent.secrets, api_key: { configured: true, editable: true } };
-    agent.llm = { ...agent.llm, ...llm };
+    if (delProfile) {
+      agent.profiles = agent.profiles.filter((item) => item.name !== delProfile);
+      delete agent.profileSecrets[delProfile];
+    }
+    if (profile && typeof profile === "object") {
+      const { original_name: orig, copy_secret_from: copyFrom, api_key: pKey, cloudflare_api_token: pCf, ...pRest } = profile;
+      const targetName = String(pRest.name || orig || "").trim();
+      agent.profiles = [...agent.profiles.filter((item) => item.name !== orig && item.name !== targetName), { ...pRest, name: targetName }];
+      if (pKey || copyFrom === "default") {
+        agent.profileSecrets[targetName] = { ...(agent.profileSecrets[targetName] || {}), api_key: { configured: true, editable: true } };
+      }
+      if (pCf || (copyFrom === "default" && agent.secrets.cloudflare_api_token)) {
+        agent.profileSecrets[targetName] = { ...(agent.profileSecrets[targetName] || {}), cloudflare_api_token: { configured: true, editable: true } };
+      }
+    }
+    if (Object.keys(llm).length > 0) agent.llm = { ...agent.llm, ...llm };
+    if (request.json?.config_changes && typeof request.json.config_changes === "object") {
+      agent.configValues = { ...agent.configValues, ...request.json.config_changes };
+    }
     agent.source = "config";
     agent.revision += 1;
     return settings(request);

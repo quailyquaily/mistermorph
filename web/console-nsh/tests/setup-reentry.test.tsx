@@ -143,14 +143,16 @@ test("continuing through every step unchanged writes nothing and ends in the con
   await app.waitUntil(() => app.value("id:setup-model") === "saved-model");
   await app.press("id:setup-submit");
 
+  await app.waitFor("id:setup-stage-voice");
+  expect(lastLocation(app)).toBe("/e/default/setup/voice?reentry=settings");
+  await app.waitFor("id:setup-submit >> text:Skip");
+  await app.press("id:setup-submit");
+
+  // The saved persona and custom soul show as chosen, and Next goes on with them: no preset replaces it.
   await app.waitFor("id:setup-stage-persona");
   expect(lastLocation(app)).toBe("/e/default/setup/persona?reentry=settings");
   await app.waitUntil(() => app.value("id:setup-persona-name") === "Nova");
-  await app.press("id:setup-submit");
-
-  // The saved soul shows as the chosen one, and Next goes on with it: no preset replaces it.
-  await app.waitFor("id:setup-stage-soul");
-  await app.waitFor("id:setup-soul-spotlight");
+  await app.waitFor("id:setup-soul >> text:Keep current soul.md");
   await app.waitFor("id:setup-submit >> text:Next");
   await app.press("id:setup-submit");
 
@@ -176,8 +178,8 @@ test("a reload stays in the reopened step; without the mark a set-up agent's set
   expect(lastLocation(midway.app)).toBe("/e/default/setup/persona?reentry=settings");
   // Previous goes back a step and stays in the reopened setup.
   await midway.app.press("id:setup-previous");
-  await midway.app.waitFor("id:setup-stage-llm");
-  expect(lastLocation(midway.app)).toBe("/e/default/setup/llm?reentry=settings");
+  await midway.app.waitFor("id:setup-stage-voice");
+  expect(lastLocation(midway.app)).toBe("/e/default/setup/voice?reentry=settings");
   expect(writes(midway.calls)).toEqual([]);
 
   // The bare address with the mark starts at the first step.
@@ -202,7 +204,7 @@ test("one changed field saves that step only: the key stays out, and leaving lat
   await app.clear("id:setup-model");
   await app.type("id:setup-model", "new-model");
   await app.press("id:setup-submit");
-  await app.waitFor("id:setup-stage-persona");
+  await app.waitFor("id:setup-stage-voice");
 
   expect(local.llmPuts).toHaveLength(1);
   const sent = local.llmPuts[0];
@@ -217,6 +219,9 @@ test("one changed field saves that step only: the key stays out, and leaving lat
   expect(sent.tools.bash).toEqual({ enabled: false });
   // No plaintext key came with the settings, and none went to the address.
   expect(JSON.stringify(calls.map((call) => call.url))).not.toContain("sk-");
+
+  await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-persona");
 
   // An edit that is not continued from is not saved; the model saved above stays.
   await app.waitUntil(() => app.value("id:setup-persona-name") === "Nova");
@@ -249,13 +254,16 @@ test("with two agents, the reopened setup reads and saves the one Settings was o
   await app.clear("id:setup-model");
   await app.type("id:setup-model", "remote-next");
   await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-voice");
+  expect(lastLocation(app)).toBe(`/e/${REMOTE_REF}/setup/voice?reentry=device`);
+  await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-persona");
   expect(lastLocation(app)).toBe(`/e/${REMOTE_REF}/setup/persona?reentry=device`);
   await app.waitUntil(() => app.value("id:setup-persona-name") === "Rhea");
   await app.clear("id:setup-persona-name");
   await app.type("id:setup-persona-name", "Rhea II");
   await app.press("id:setup-submit");
-  await app.waitFor("id:setup-stage-soul");
+  await app.waitFor("id:setup-stage-done");
 
   expect(remote!.llm.model).toBe("remote-next");
   expect(remote!.identity.name).toBe("Rhea II");
@@ -297,19 +305,15 @@ test("a step whose saved values did not load cannot be saved until a retry reads
   expect(state.llmPuts).toEqual([]);
 });
 
-test("a persona that did not load cannot be saved over, nor a soul", async () => {
+test("a persona that did not load cannot be saved over, including its soul trigger", async () => {
   const { local, api } = readyConsole({
     extra: { "GET /proxy:/persona/identity": { status: 500, body: { error: "agent.db is locked" } } },
   });
   const persona = await openConsole({ location: "/e/default/setup/persona?reentry=settings", api });
   await persona.app.waitFor("id:setup-error >> text:agent.db is locked");
-  for (const id of ["setup-persona-name", "setup-persona-vibe", "setup-persona-random", "setup-submit"]) {
+  for (const id of ["setup-soul-row", "setup-persona-name", "setup-persona-vibe", "setup-persona-random", "setup-submit"]) {
     expect([id, persona.app.enabled(`id:${id}`)]).toEqual([id, false]);
   }
-
-  const soul = await openConsole({ location: "/e/default/setup/soul?reentry=settings", api });
-  await soul.app.waitFor("id:setup-error >> text:agent.db is locked");
-  for (const id of ["setup-soul-cat", "setup-soul-custom", "setup-submit"]) expect([id, soul.app.enabled(`id:${id}`)]).toEqual([id, false]);
   expect(local.identityPuts).toEqual([]);
 });
 
@@ -341,7 +345,7 @@ test("a failed save says why, stays on the step, and can be tried again", async 
   failing = false;
   await app.waitUntil(() => app.enabled("id:setup-submit"));
   await app.press("id:setup-submit");
-  await app.waitFor("id:setup-stage-persona");
+  await app.waitFor("id:setup-stage-voice");
   expect(state.llm.model).toBe("new-model");
 });
 
@@ -541,13 +545,13 @@ for (const userName of ["Lyra", null]) {
     const { app } = await openConsole({ location: "/e/default/settings/general", api, kv: APPEARANCE_DONE });
     await app.waitUntil(() => app.shows("id:settings-setup-open") && app.enabled("id:settings-setup-open"));
     await app.press("id:settings-setup-open");
-    const order = [...(userName === null ? [] : ["user"]), "appearance", "llm", "persona", "soul"];
+    const order = [...(userName === null ? [] : ["user"]), "appearance", "llm", "voice", "persona"];
     for (const [at, stage] of order.entries()) {
       await app.waitFor(`id:setup-stage-${stage}`);
       expect(lastLocation(app)).toBe(`/e/default/setup/${stage}?reentry=device`);
       await app.waitUntil(() => app.enabled("id:setup-submit"));
       expect(app.shows("id:setup-previous")).toBe(at > 0);
-      await app.waitFor("id:setup-submit >> text:Next");
+      await app.waitFor(`id:setup-submit >> text:${stage === "voice" ? "Skip" : "Next"}`);
       await app.press("id:setup-submit");
     }
     await app.waitFor("id:setup-stage-done");
@@ -566,8 +570,10 @@ test("a walk reloaded midway goes on step by step, and Previous goes back step b
   const { app } = await openConsole({ location: "/e/default/setup/llm?reentry=device", api, kv: APPEARANCE_DONE });
   await app.waitUntil(() => app.value("id:setup-model") === "saved-model" && app.enabled("id:setup-submit"));
   await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-voice");
+  await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-persona");
-  for (const stage of ["llm", "appearance", "user"]) {
+  for (const stage of ["voice", "llm", "appearance", "user"]) {
     await app.press("id:setup-previous");
     await app.waitFor(`id:setup-stage-${stage}`);
     expect(lastLocation(app)).toBe(`/e/default/setup/${stage}?reentry=device`);
@@ -589,6 +595,8 @@ test("a walk does not read ahead: a step that cannot be read stops only itself, 
   delete world.fail["PUT agent"];
   await app.waitUntil(() => app.enabled("id:setup-submit"));
   await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-voice");
+  await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-persona");
   await app.waitFor("id:setup-error >> text:agent.db is locked");
   expect(app.enabled("id:setup-submit")).toBe(false);
@@ -603,7 +611,7 @@ test("the earlier entry's links still walk step by step and go back to Models; a
   const legacy = await openConsole({ location: "/e/default/setup/llm?reentry=settings", api, kv: APPEARANCE_DONE });
   await legacy.app.waitUntil(() => legacy.app.shows("id:setup-submit") && legacy.app.enabled("id:setup-submit"));
   await legacy.app.press("id:setup-submit");
-  await legacy.app.waitFor("id:setup-stage-persona");
+  await legacy.app.waitFor("id:setup-stage-voice");
   await legacy.app.press("id:setup-back-to-settings");
   await legacy.app.waitFor("id:settings-agent");
   expect(lastLocation(legacy.app)).toBe("/e/default/settings/agent");

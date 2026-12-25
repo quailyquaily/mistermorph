@@ -1,13 +1,12 @@
 // First-run setup (the Vue console's SetupView): its steps on one sheet, each its own route
-// (/e/<ref>/setup/user, /appearance, /llm, /persona, /soul, then /done): how to address the user,
-// the theme and the font size, the model and its credentials, the agent's name and look, and its
-// soul (a preset, or a document of one's own). Troubleshooting sends single steps here with
-// ?repair=<key>; those go back to it when saved. The last page opens single steps with
+// (/e/<ref>/setup/user, /appearance, /llm, /voice, /persona, then /done): how to address the user,
+// the theme and the font size, the model and its credentials, optional voice input & output, and
+// the agent's persona (its name, look, and soul preset or blank). Troubleshooting sends single steps
+// here with ?repair=<key>; those go back to it when saved. The last page opens single steps with
 // ?edit=overview; those go back to that page. setup-state.ts holds the logic.
-import { setupProviderAPIBasePlaceholder } from "../../lib/core/setup-contract.js";
+import { SETUP_PROVIDER_CLOUDFLARE, SETUP_PROVIDER_OPENAI_COMPATIBLE, setupProviderAPIBasePlaceholder } from "../../lib/core/setup-contract.js";
 import type { ImageAsset, InputRef, JSX } from "nsh";
 import { Image, Scroll, Text, token, View, windowSize } from "nsh";
-import { elev1, elev2 } from "../../components/elevation";
 import { Button as BaseButton } from "nsh/base";
 import { ChatModeSetting } from "../../components/settings/ChatModeSetting";
 import { FontSizeControl } from "../../components/settings/FontSize";
@@ -20,10 +19,10 @@ import { MissingModelDialog } from "../../components/settings/providerModelFill"
 import { SecretInput } from "../../components/settings/SecretInput";
 import { SetupConnectionTestDialog } from "../../components/settings/SetupConnectionTestDialog";
 import { SetupPickerDialog } from "../../components/settings/SetupPickerDialog";
-import { MarkdownEditor } from "../../components/shared/MarkdownEditor";
 import { withAlpha } from "../../components/motion/color";
 import { boundsFrame, type LayoutBounds, type PartLayoutListener } from "../../components/shared/partProbe";
-import { BackButton, Button, Icon, TextField, Tip, TipButton, type IconName } from "../../components/ui";
+import { BackButton, Button, Icon, Modal, SelectField, Tabs, TextField, Tip, TipButton, Toggle, type IconName } from "../../components/ui";
+import { NARROW_PHONE } from "../../lib/layout";
 import { PhoneBar, phoneBarRoom, underPageBar } from "../../components/frame/phoneBar";
 import { isMobile } from "../../lib/shell";
 import { textEnlarged, textScale } from "../../lib/stores/index.js";
@@ -35,19 +34,19 @@ import {
 } from "../../lib/core/persona-profile.js";
 import { DEFAULT_PROFILE_IMAGE_MARKUP } from "./default-profile-image";
 import { InlineNotice } from "./InlineNotice";
-import { t, useSetup, type LLMFormField, type SetupStage, type SetupState, type SoulCard } from "./setup-state";
+import { t, useSetup, type LLMFormField, type SetupStage, type SetupState, type SoulCard, type VoiceSource } from "./setup-state";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../../components/corners";
 import { NetworkProxyEntry } from "../../components/settings/NetworkProxySetting";
 
-type Token = "warn" | "warn-dark" | "ok" | "ink";
+type Token = "warn" | "warn-dark" | "ok" | "ink" | "blue";
 
 /** Each step's accent, as the Vue sheet tinted it. */
 const STAGE_ACCENT: Record<SetupStage, Token> = {
   user: "ok",
   appearance: "ink",
   llm: "warn",
+  voice: "blue",
   persona: "ok",
-  soul: "warn-dark",
   done: "ink",
 };
 
@@ -313,18 +312,23 @@ function LLMStage(props: { s: SetupState }) {
 
       <StageError s={s} />
 
-      <View class="flex-row">
-        <Button
-          variant="outlined"
-          size="md"
-          label={t("setup_llm_test_button")}
-          disabled={s.testConnectionDisabled()}
-          onPress={() => void s.openTestConnection()}
-          class="min-w-37"
-          testID="setup-test-connection"
-        />
-      </View>
-      <StageActions s={s} disabled={s.llmSaveDisabled()} onPress={() => void s.saveLLM()} />
+      <StageActions
+        s={s}
+        disabled={s.llmSaveDisabled()}
+        onPress={() => void s.saveLLM()}
+        extraAction={
+          <Button
+            variant="outlined"
+            size="md"
+            pill
+            label="Test"
+            disabled={s.testConnectionDisabled()}
+            onPress={() => void s.openTestConnection()}
+            class={textEnlarged() ? "" : "min-w-22"}
+            testID="setup-test-connection"
+          />
+        }
+      />
     </View>
   );
 }
@@ -381,22 +385,26 @@ export function StageActions(props: {
   s: Pick<SetupState, "showPrevious" | "inOverviewEdit" | "loading" | "saving" | "goPrevious">;
   disabled: boolean;
   onPress: () => void;
+  submitLabel?: string;
+  submitVariant?: "primary" | "outlined";
+  extraAction?: JSX.Element;
   /** For tests: where the row's buttons lie in it. */
   onPartLayout?: PartLayoutListener;
 }) {
   const s = props.s;
   const report = (name: string) => (event: LayoutBounds) => props.onPartLayout?.(name, boundsFrame(event));
   return (
-    <View class="mt-1.5 flex-row items-center gap-3" onLayout={report("row")} testID="setup-actions">
+    <View class="mt-1.5 flex-row items-center gap-2.5" onLayout={report("row")} testID="setup-actions">
       <If when={s.showPrevious()}>
         <Button variant="outlined" size="md" pill label="Previous" disabled={s.saving()} onPress={s.goPrevious} onLayout={report("previous")} testID="setup-previous" />
       </If>
       <View class="min-w-0 flex-1" />
+      {props.extraAction}
       <Button
-        variant="primary"
+        variant={s.inOverviewEdit() ? "primary" : (props.submitVariant ?? "primary")}
         size="md"
         pill
-        label={s.inOverviewEdit() ? "Save" : "Next"}
+        label={s.inOverviewEdit() ? "Save" : (props.submitLabel ?? "Next")}
         loading={s.loading() || s.saving()}
         disabled={props.disabled}
         onPress={props.onPress}
@@ -465,7 +473,442 @@ function AppearanceStage(props: { s: SetupState }) {
   );
 }
 
-/* ---------- the persona ---------- */
+/* ---------- voice (optional step 4) ---------- */
+
+function VoiceCardShell(props: {
+  icon: IconName;
+  title: string;
+  note: string;
+  enabled: boolean;
+  disabled?: boolean;
+  onToggle: (enabled: boolean) => void;
+  toggleTestID: string;
+  testID: string;
+  children?: JSX.Element;
+}) {
+  return (
+    <View
+      class={`${CARD_CORNERS} border ${props.enabled ? "border-line" : "border-line-faint"} bg-card overflow-hidden`}
+      testID={props.testID}
+    >
+      <View class="flex-row items-center justify-between gap-3.5 px-4 py-3.5">
+        <View class="min-w-0 flex-1 flex-row items-start gap-3">
+          <View
+            class={`mt-0.5 size-8.5 shrink-0 items-center justify-center ${CONTROL_CORNERS} border ${
+              props.enabled ? "border-blue-lighter bg-selection" : "border-line-soft bg-paper"
+            }`}
+          >
+            <Icon name={props.icon} size={17} color={props.enabled ? "blue" : "subtle"} />
+          </View>
+          <View class="min-w-0 flex-1 gap-0.5">
+            <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{props.title}</Text>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">{props.note}</Text>
+          </View>
+        </View>
+        <Toggle
+          hideLabel
+          label={props.title}
+          checked={props.enabled}
+          disabled={props.disabled}
+          onChange={props.onToggle}
+          testID={props.toggleTestID}
+        />
+      </View>
+      <If when={props.enabled}>
+        <View class="gap-3 border-t border-line-faint bg-paper/35 px-4 py-3.5">{props.children}</View>
+      </If>
+    </View>
+  );
+}
+
+function VoiceStage(props: { s: SetupState }) {
+  const s = props.s;
+  const busy = () => s.locked();
+  const stt = () => s.voiceDraft().stt;
+  const tts = () => s.voiceDraft().tts;
+  const sttReusing = () => s.voiceCanReuseSTT() && stt().source === "reuse";
+  const ttsReusing = () => s.voiceCanReuseTTS() && tts().source === "reuse";
+  const sttSourceTabs = () => [
+    { id: "reuse", label: t("setup_voice_source_reuse", { provider: s.voiceDefaultProviderLabel() }) },
+    { id: "custom", label: t("setup_voice_source_custom") },
+  ];
+
+  return (
+    <View class="gap-3 p-2" testID="setup-form-voice">
+      {/* 1. Voice Input (Speech-to-Text / Transcription) */}
+      <VoiceCardShell
+        icon="PhMicrophone"
+        title={t("setup_voice_stt_title")}
+        note={t("setup_voice_stt_note")}
+        enabled={stt().enabled}
+        disabled={busy()}
+        onToggle={s.setVoiceSTTEnabled}
+        toggleTestID="setup-voice-stt-toggle"
+        testID="setup-voice-stt"
+      >
+        <If when={s.voiceCanReuseSTT()}>
+          <Tabs
+            narrow
+            items={sttSourceTabs()}
+            value={stt().source}
+            onChange={(id) => !busy() && s.setVoiceSTTSource(id as VoiceSource)}
+            testID="setup-voice-stt-source"
+          />
+        </If>
+
+        <If
+          when={sttReusing()}
+          else={
+            <View class="gap-2.5">
+              <Field label={t("settings_agent_provider_label")}>
+                <InferenceProviderPicker
+                  value={stt().provider}
+                  items={s.voiceSTTProviderItems()}
+                  placeholder={t("settings_agent_provider_placeholder")}
+                  disabled={busy()}
+                  onChange={(item) => s.setVoiceSTTProvider(item?.value || "openai")}
+                  testID="setup-voice-stt-provider"
+                />
+              </Field>
+              <If when={stt().provider === SETUP_PROVIDER_OPENAI_COMPATIBLE}>
+                <Field label={t("settings_agent_endpoint_label")}>
+                  <TextField
+                    value={stt().endpoint}
+                    onChange={(v) => s.setVoiceSTTField("endpoint", v)}
+                    placeholder={setupProviderAPIBasePlaceholder(stt().provider) || t("settings_agent_endpoint_placeholder")}
+                    disabled={busy()}
+                    testID="setup-voice-stt-endpoint"
+                  />
+                </Field>
+              </If>
+              <If
+                when={stt().provider === SETUP_PROVIDER_CLOUDFLARE}
+                else={
+                  <Field label={t("settings_agent_api_key_label")}>
+                    <SecretInput
+                      value={stt().apiKey}
+                      onChange={(v) => s.setVoiceSTTField("apiKey", v)}
+                      status={stt().secretFields?.api_key ?? null}
+                      placeholder={t("settings_agent_api_key_placeholder")}
+                      disabled={busy()}
+                      testID="setup-voice-stt-api-key"
+                    />
+                  </Field>
+                }
+              >
+                <FieldPair>
+                  <Field label={t("settings_agent_cloudflare_account_id_label")} class="flex-1">
+                    <TextField
+                      value={stt().cloudflareAccountId}
+                      onChange={(v) => s.setVoiceSTTField("cloudflareAccountId", v)}
+                      placeholder={t("settings_agent_cloudflare_account_id_placeholder")}
+                      disabled={busy()}
+                      testID="setup-voice-stt-cf-account"
+                    />
+                  </Field>
+                  <Field label={t("settings_agent_cloudflare_api_token_label")} class="flex-1">
+                    <SecretInput
+                      value={stt().cloudflareApiToken}
+                      onChange={(v) => s.setVoiceSTTField("cloudflareApiToken", v)}
+                      status={stt().secretFields?.cloudflare_api_token ?? null}
+                      placeholder={t("settings_agent_cloudflare_api_token_placeholder")}
+                      disabled={busy()}
+                      testID="setup-voice-stt-cf-token"
+                    />
+                  </Field>
+                </FieldPair>
+              </If>
+            </View>
+          }
+        >
+          <Text class="text-xs text-(--text-xs) text-muted-foreground">
+            {t("setup_voice_reuse_hint", { provider: s.voiceDefaultProviderLabel() })}
+          </Text>
+        </If>
+
+        <Field label={t("setup_voice_model_label")}>
+          <FieldControl
+            action={
+              <Button
+                variant="outlined"
+                size="md"
+                iconOnly
+                icon="PhMagnifyingGlass"
+                title={t("setup_llm_model_picker_title")}
+                disabled={busy()}
+                onPress={() => s.openVoiceModelPicker("stt")}
+                testID="setup-voice-stt-model-picker"
+              />
+            }
+          >
+            <TextField
+              value={stt().model}
+              onChange={(v) => s.setVoiceSTTField("model", v)}
+              placeholder="gpt-4o-mini-transcribe"
+              disabled={busy()}
+              testID="setup-voice-stt-model"
+            />
+          </FieldControl>
+        </Field>
+      </VoiceCardShell>
+
+      {/* 2. Voice Output (Text-to-Speech / Realtime Speech) */}
+      <VoiceCardShell
+        icon="PhWaveform"
+        title={t("setup_voice_tts_title")}
+        note={t("setup_voice_tts_note")}
+        enabled={tts().enabled}
+        disabled={busy()}
+        onToggle={s.setVoiceTTSEnabled}
+        toggleTestID="setup-voice-tts-toggle"
+        testID="setup-voice-tts"
+      >
+        <If when={s.voiceCanReuseTTS()}>
+          <Tabs
+            narrow
+            items={sttSourceTabs()}
+            value={tts().source}
+            onChange={(id) => !busy() && s.setVoiceTTSSource(id as VoiceSource)}
+            testID="setup-voice-tts-source"
+          />
+        </If>
+
+        <If
+          when={ttsReusing()}
+          else={
+            <View class="gap-2.5">
+              <Field label={t("settings_agent_provider_label")}>
+                <InferenceProviderPicker
+                  value={tts().provider}
+                  items={s.voiceTTSProviderItems()}
+                  placeholder={t("settings_agent_provider_placeholder")}
+                  disabled={busy()}
+                  onChange={(item) => s.setVoiceTTSProvider(item?.value || "openai")}
+                  testID="setup-voice-tts-provider"
+                />
+              </Field>
+              <If when={tts().provider === SETUP_PROVIDER_OPENAI_COMPATIBLE}>
+                <Field label={t("settings_agent_endpoint_label")}>
+                  <TextField
+                    value={tts().endpoint}
+                    onChange={(v) => s.setVoiceTTSField("endpoint", v)}
+                    placeholder={setupProviderAPIBasePlaceholder(tts().provider) || t("settings_agent_endpoint_placeholder")}
+                    disabled={busy()}
+                    testID="setup-voice-tts-endpoint"
+                  />
+                </Field>
+              </If>
+              <Field label={t("settings_agent_api_key_label")}>
+                <SecretInput
+                  value={tts().apiKey}
+                  onChange={(v) => s.setVoiceTTSField("apiKey", v)}
+                  status={tts().secretFields?.api_key ?? null}
+                  placeholder={t("settings_agent_api_key_placeholder")}
+                  disabled={busy()}
+                  testID="setup-voice-tts-api-key"
+                />
+              </Field>
+            </View>
+          }
+        >
+          <Text class="text-xs text-(--text-xs) text-muted-foreground">
+            {t("setup_voice_reuse_hint", { provider: s.voiceDefaultProviderLabel() })}
+          </Text>
+        </If>
+
+        <FieldPair>
+          <Field label={t("setup_voice_model_label")} class="flex-1">
+            <FieldControl
+              action={
+                <Button
+                  variant="outlined"
+                  size="md"
+                  iconOnly
+                  icon="PhMagnifyingGlass"
+                  title={t("setup_llm_model_picker_title")}
+                  disabled={busy()}
+                  onPress={() => s.openVoiceModelPicker("tts")}
+                  testID="setup-voice-tts-model-picker"
+                />
+              }
+            >
+              <TextField
+                value={tts().model}
+                onChange={(v) => s.setVoiceTTSField("model", v)}
+                placeholder="gpt-realtime-2.1-mini"
+                disabled={busy()}
+                testID="setup-voice-tts-model"
+              />
+            </FieldControl>
+          </Field>
+          <Field label={t("setup_voice_voice_label")} class="flex-1">
+            <SelectField
+              items={s.voiceSpeechVoices()}
+              value={s.voiceDraft().ttsVoice}
+              onChange={(v) => s.setVoiceTTSVoice(v)}
+              disabled={busy()}
+              testID="setup-voice-tts-voice"
+            />
+          </Field>
+        </FieldPair>
+      </VoiceCardShell>
+
+      <StageError s={s} />
+
+      <StageActions
+        s={s}
+        disabled={s.voiceSaveDisabled()}
+        submitLabel={s.voiceAnyEnabled() ? "Next" : "Skip"}
+        submitVariant={s.voiceAnyEnabled() ? "primary" : "outlined"}
+        onPress={() => void s.saveVoice()}
+        extraAction={
+          <Button
+            variant="outlined"
+            size="md"
+            pill
+            label="Test"
+            disabled={s.voiceTestDisabled()}
+            onPress={() => void s.openVoiceTestConnection()}
+            class={textEnlarged() ? "" : "min-w-22"}
+            testID="setup-voice-test"
+          />
+        }
+      />
+    </View>
+  );
+}
+
+/* ---------- the persona & soul ---------- */
+
+function SoulMark(props: { card: SoulCard; size?: number }) {
+  const side = () => props.size ?? 24;
+  return (
+    <View
+      accessibilityElementsHidden
+      class={`shrink-0 items-center justify-center overflow-hidden ${CONTROL_CORNERS} border ${
+        props.card.blank || props.card.existing ? "border-dashed border-line" : "border-line-soft"
+      } bg-paper`}
+      style={{ width: side(), height: side() }}
+    >
+      <If
+        when={props.card.faceSrc}
+        else={<Icon name={(props.card.icon || "PhFile") as IconName} size={Math.round(side() * 0.56)} color="subtle" />}
+      >
+        <Image class="overflow-hidden" src={props.card.faceSrc as ImageAsset} style={{ width: side(), height: side() }} />
+      </If>
+    </View>
+  );
+}
+
+function soulGridColumns() {
+  if (isMobile()) return windowSize().width < NARROW_PHONE * textScale() && textScale() > 1 ? "grid-cols-1" : "grid-cols-1";
+  return "grid-cols-2";
+}
+
+function SoulPickerCard(props: { card: SoulCard; selected: boolean; disabled?: boolean; onPick: () => void }) {
+  return (
+    <View class="min-w-0">
+      <BaseButton
+        selected={props.selected}
+        disabled={props.disabled}
+        onPress={props.onPick}
+        accessibilityLabel={props.card.title}
+        testID={`setup-soul-${props.card.id}`}
+        class={`min-h-14 flex-1 flex-row items-center gap-3 ${CARD_CORNERS} border px-3 py-2.5 hover:bg-hover active:bg-selection disabled:opacity-50 ${
+          props.selected ? "border-blue bg-selection" : "border-line-faint bg-card"
+        }`}
+      >
+        <SoulMark card={props.card} size={34} />
+        <View class="min-w-0 flex-1 gap-0.5">
+          <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{props.card.title}</Text>
+          <If when={props.card.note}>
+            <Text class="text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground">{props.card.note}</Text>
+          </If>
+        </View>
+        <If when={props.selected}>
+          <View class="size-5 shrink-0 items-center justify-center rounded-full bg-primary" testID="setup-soul-current">
+            <Icon name="PhCheck" size={12} color="primary-foreground" />
+          </View>
+        </If>
+      </BaseButton>
+    </View>
+  );
+}
+
+/** Compact 44pt field row & dialog for choosing a preset Soul or starting blank. */
+function SoulSettingField(props: { s: SetupState }) {
+  const s = props.s;
+  const current = () => s.selectedSoulCard();
+  const isCardSelected = (card: SoulCard) => {
+    if (card.blank) return s.soulChoiceKind() === "blank";
+    if (card.existing) return s.soulChoiceKind() === "existing";
+    return s.soulChoiceKind() === "preset" && s.soulPresetId() === card.id;
+  };
+  return (
+    <View testID="setup-soul">
+      <BaseButton
+        disabled={s.locked()}
+        onPress={s.openSoulDialog}
+        accessibilityLabel={`${t("setup_soul_field_label")}, ${current().title}`}
+        testID="setup-soul-row"
+        class={`min-h-11 flex-row items-center gap-2.5 ${CONTROL_CORNERS} border border-input bg-field px-2.5 hover:border-ring disabled:opacity-50`}
+      >
+        <SoulMark card={current()} size={24} />
+        <Text class="shrink-0 text-sm text-(--text-sm) font-medium text-foreground" testID="setup-soul-name">
+          {current().title}
+        </Text>
+        <If when={current().note}>
+          <Text class="min-w-0 flex-1 text-xs text-(--text-xs) text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {current().note}
+          </Text>
+        </If>
+        <If when={!current().note}>
+          <View class="flex-1" />
+        </If>
+        <Icon name="PhCaretDown" size={12} color="muted-foreground" />
+      </BaseButton>
+
+      <Modal open={s.soulDialogOpen()} onClose={s.closeSoulDialog} title={t("setup_soul_dialog_title")} size="md" testID="setup-soul-dialog">
+        <View class="gap-4">
+          <View class="gap-2" testID="setup-soul-presets-group">
+            <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">
+              {`${t("setup_soul_group_presets")} · ${s.soulPresetCards().length}`}
+            </Text>
+            <View class={`grid gap-2.5 ${soulGridColumns()}`}>
+              <Each of={s.soulPresetCards()} key={(card) => card.id}>
+                {(card) => (
+                  <SoulPickerCard
+                    card={card()}
+                    selected={isCardSelected(card())}
+                    disabled={s.locked()}
+                    onPick={() => s.pickSoulChoice(card().id)}
+                  />
+                )}
+              </Each>
+            </View>
+          </View>
+          <View class="gap-2" testID="setup-soul-other-group">
+            <Text class="font-mono text-xs text-(--text-xs) uppercase text-muted-foreground">
+              {`${t("setup_soul_group_other")} · ${s.soulOtherCards().length}`}
+            </Text>
+            <View class={`grid gap-2.5 ${soulGridColumns()}`}>
+              <Each of={s.soulOtherCards()} key={(card) => card.id}>
+                {(card) => (
+                  <SoulPickerCard
+                    card={card()}
+                    selected={isCardSelected(card())}
+                    disabled={s.locked()}
+                    onPick={() => s.pickSoulChoice(card().id)}
+                  />
+                )}
+              </Each>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
 
 function PersonaStage(props: { s: SetupState }) {
   const s = props.s;
@@ -555,187 +998,13 @@ function PersonaStage(props: { s: SetupState }) {
           inputClass="min-h-24"
         />
       </Field>
+      <Field label={t("setup_soul_field_label")}>
+        <SoulSettingField s={s} />
+      </Field>
 
       <StageError s={s} />
 
       <StageActions s={s} disabled={s.personaSaveDisabled()} onPress={() => void s.savePersona()} />
-    </View>
-  );
-}
-
-/* ---------- the soul ---------- */
-
-/** A preset's sprite sheet, walking: one frame of its first row at a time, scaled up. */
-/** The cards' paper: the theme's brightest surface (white in the light theme), let through at `alpha`. */
-const paper = (alpha: number) => withAlpha(String(token("dialog")), alpha);
-// Vue .setup-soul-card-custom: a wash of the cards' paper over 1px rules on a 13px pitch.
-const ruledPaper = () => {
-  const rule = withAlpha(String(token("foreground")), 0.05);
-  return (
-    `linear-gradient(180deg, ${paper(0.86)}, ${paper(0.9)}), ` +
-    `repeating-linear-gradient(180deg, transparent, transparent 12px, ${rule} 12px, ${rule} 13px)`
-  );
-};
-
-function SoulSprite(props: { card: SoulCard; tick: number }) {
-  const frameWidth = () => Number(props.card.spriteFrameWidth) || 16;
-  const frameHeight = () => Number(props.card.spriteFrameHeight) || 16;
-  const scale = () => Number(props.card.spriteScale) || 5;
-  const frame = () => props.tick % Math.max(Number(props.card.spriteFrames) || 1, 1);
-  const sheet = () => props.card.spriteSrc as ImageAsset;
-  return (
-    <View
-      accessibilityElementsHidden
-      class="overflow-hidden"
-      style={{ width: frameWidth() * scale(), height: frameHeight() * scale() }}
-    >
-      <Image class="overflow-hidden"
-        src={sheet()}
-        style={{
-          width: (sheet()?.size?.width || frameWidth()) * scale(),
-          height: (sheet()?.size?.height || frameHeight()) * scale(),
-          transform: [{ translateX: -frame() * frameWidth() * scale() }],
-        }}
-      />
-    </View>
-  );
-}
-
-function SoulStage(props: { s: SetupState }) {
-  const s = props.s;
-  const accent = STAGE_ACCENT.soul;
-  const cards = () => s.soulPresetCards();
-  // Enlarged, the cards lie beside each other, wide enough for their names, in as many rows as they need.
-  const spread = textEnlarged;
-  const stackStyle = (active: boolean, order: number) => ({
-    width: spread() ? Math.min(118 * textScale(), windowSize().width - 100) : Math.max(82, Math.min(118, windowSize().width * 0.17)),
-    minHeight: spread() ? 120 : 168,
-    marginLeft: order === 0 || spread() ? 0 : -22,
-    zIndex: active ? 40 : 10 + order,
-    transform: spread()
-      ? [{ translateY: 0 }, { scale: 1 }]
-      : active
-        ? [{ translateY: -12 }, { scale: 1.02 }]
-        : [{ translateY: 18 }, { scale: 0.94 }],
-    // Vue .setup-soul-card (the paper at 78%, a soft drop) and .is-active (the accent's 8% tint, a
-    // deeper drop in its colour).
-    backgroundColor: active ? `color-mix(in srgb, ${token(accent)} 8%, ${paper(0.96)})` : paper(0.78),
-    boxShadow: active ? elev2() : elev1(),
-    transitionProperty: "transform, colors",
-    transitionDuration: 180,
-  });
-  // Vue .setup-soul-card:hover: whiter (the active card keeps its tint).
-  const hoverStyle = (active: boolean) => (active ? undefined : { backgroundColor: paper(0.94) });
-  return (
-    <View class="gap-2.5 p-2" testID="setup-form-soul">
-      <If
-        when={!s.soulEditMode()}
-        else={
-          <View class="gap-2.5" testID="setup-soul-editor">
-            <View class="flex-row items-center justify-between gap-3">
-              <FieldLabel>{t("setup_soul_editor_label")}</FieldLabel>
-              <Button variant="plain" label={t("action_cancel")} disabled={s.locked()} onPress={s.cancelSoulEditor} testID="setup-soul-editor-cancel" />
-            </View>
-            <MarkdownEditor
-              value={s.soulEditorDraft()}
-              onChange={s.setSoulDraft}
-              disabled={s.locked()}
-              height={360}
-              hint={t("setup_soul_editor_hint")}
-              accessibilityLabel={t("setup_soul_editor_label")}
-              testID="setup-soul-markdown"
-            />
-          </View>
-        }
-      >
-        <View class="gap-3">
-          <If when={s.selectedSoulCard()}>
-            {(card) => (
-              <View class="items-center gap-2.25 px-3 pb-2 pt-0.5" testID="setup-soul-spotlight">
-                <If
-                  when={card().spriteSrc}
-                  else={
-                    <View class={`size-9.5 items-center justify-center ${CONTROL_CORNERS} border border-line bg-card`}>
-                      <Icon name={card().icon as IconName} size={18} color={accent} />
-                    </View>
-                  }
-                >
-                  <SoulSprite card={card()} tick={s.spriteTick()} />
-                </If>
-                <Text class="text-center text-base text-(--text-base) font-semibold text-foreground">{card().title}</Text>
-                <If when={card().note}>
-                  <Text class="max-w-72 text-center text-xs text-(--text-xs) text-muted-foreground">{card().note}</Text>
-                </If>
-                <If when={s.isCustomSoulSelected()}>
-                  <Button
-                    variant="outlined"
-                    size="xs"
-                    label={t("setup_action_edit_soul")}
-                    disabled={s.locked()}
-                    onPress={s.openSoulEditor}
-                    class="self-center"
-                    testID="setup-soul-edit"
-                  />
-                </If>
-              </View>
-            )}
-          </If>
-          <View class={`min-h-52 flex-row items-start justify-center ${spread() ? "flex-wrap gap-2" : "px-2.5"} pb-1.5 pt-3.5`} testID="setup-soul-cards">
-            <Each of={cards()} key={(card) => card.id}>
-              {(card) => (
-                <BaseButton
-                  selected={s.soulPresetId() === card().id}
-                  disabled={s.locked()}
-                  onPress={() => s.applySoulPreset(card().id)}
-                  accessibilityLabel={card().title}
-                  testID={`setup-soul-${card().id}`}
-                  class={`items-center justify-center gap-2 disabled:opacity-50 ${CARD_CORNERS} border px-2.5 py-3 ${
-                    s.soulPresetId() === card().id ? `border-${accent}` : "border-line-soft"
-                  }`}
-                  style={stackStyle(s.soulPresetId() === card().id, card().stackIndex ?? 0)}
-                  hoverStyle={hoverStyle(s.soulPresetId() === card().id)}
-                >
-                  <View class={`size-8.5 items-center justify-center overflow-hidden ${CONTROL_CORNERS} border border-line bg-card`}>
-                    <If when={card().faceSrc} else={<Icon name={card().icon as IconName} size={18} color={accent} />}>
-                      <Image class="overflow-hidden" src={card().faceSrc as ImageAsset} accessibilityElementsHidden style={{ width: 38, height: 38 }} />
-                    </If>
-                  </View>
-                  <Text class="text-center text-sm text-(--text-sm) font-semibold text-foreground">{card().title}</Text>
-                </BaseButton>
-              )}
-            </Each>
-            <BaseButton
-              selected={s.isCustomSoulSelected()}
-              disabled={s.locked()}
-              onPress={s.selectCustomSoul}
-              accessibilityLabel={t("setup_soul_custom_title")}
-              testID="setup-soul-custom"
-              class={`items-center justify-center gap-2 disabled:opacity-50 ${CARD_CORNERS} border px-2.5 py-3 ${
-                s.isCustomSoulSelected() ? `border-${accent}` : "border-line-soft"
-              }`}
-              style={{
-                ...stackStyle(s.isCustomSoulSelected(), cards().length),
-                // A blank sheet of ruled paper until it is chosen (Vue .setup-soul-card-custom, whose
-                // background replaces the card's own).
-                ...(s.isCustomSoulSelected() ? {} : { backgroundColor: "transparent", backgroundImage: ruledPaper() }),
-              }}
-              hoverStyle={s.isCustomSoulSelected() ? undefined : { backgroundColor: paper(0.94), backgroundImage: "none" }}
-            >
-              <View class={`size-8.5 items-center justify-center ${CONTROL_CORNERS} border border-dashed border-line bg-card`}>
-                <Icon name={s.customSoulCardIcon() as IconName} size={18} color={accent} />
-              </View>
-              <View class="w-full items-center gap-1.75 pt-1" accessibilityElementsHidden>
-                <View class="h-1.75 w-[62%] rounded-full bg-line-faint" />
-                <View class="h-1.75 w-[82%] rounded-full bg-line-faint" />
-              </View>
-            </BaseButton>
-          </View>
-        </View>
-      </If>
-
-      <StageError s={s} />
-
-      <StageActions s={s} disabled={s.soulSaveDisabled()} onPress={() => void s.saveSoul()} />
     </View>
   );
 }
@@ -866,10 +1135,10 @@ export function SetupPage() {
                 <AppearanceStage s={s} />
               ) : stage() === "llm" ? (
                 <LLMStage s={s} />
+              ) : stage() === "voice" ? (
+                <VoiceStage s={s} />
               ) : stage() === "persona" ? (
                 <PersonaStage s={s} />
-              ) : stage() === "soul" ? (
-                <SoulStage s={s} />
               ) : (
                 <DoneStage s={s} />
               )
@@ -908,12 +1177,30 @@ export function SetupPage() {
         minListHeight={280}
         onSelect={(item) => s.applyModelOption(item)}
       />
+      <SetupPickerDialog
+        open={s.voiceModelPickerOpen()}
+        onOpenChange={(open) => s.voiceModelPickerOpen.set(open)}
+        items={s.voiceModelPickerItems()}
+        loading={false}
+        error=""
+        title={t("setup_llm_model_picker_title")}
+        filterPlaceholder={t("setup_llm_model_picker_filter_placeholder")}
+        emptyText={t("setup_llm_model_picker_empty")}
+        showValue={false}
+        selectedValue={
+          s.voiceModelPickerTarget() === "tts" ? s.voiceDraft().tts.model : s.voiceDraft().stt.model
+        }
+        allowCustom
+        customLabel={t("setup_llm_model_picker_custom")}
+        onSelect={(item) => s.applyVoiceModelOption(item)}
+      />
       <SetupConnectionTestDialog
         open={s.testConnectionOpen()}
         onOpenChange={(open) => s.testConnectionOpen.set(open)}
         loading={s.testConnectionLoading()}
         error={s.testConnectionError()}
         benchmarks={s.testConnectionBenchmarks()}
+        benchmarkIds={s.testConnectionBenchmarkIds()}
         provider={s.testConnectionMeta().provider}
         apiBase={s.testConnectionMeta().apiBase}
         model={s.testConnectionMeta().model}

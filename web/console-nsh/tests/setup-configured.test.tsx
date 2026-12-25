@@ -27,19 +27,22 @@ test("with everything set up, Next goes straight to the last page, and writes no
   expect(lastLocation(app)).toBe("/e/default/setup/done");
   expect(world.writes).toEqual([]);
   // Every step can still be opened from there.
-  for (const stage of ["user", "appearance", "llm", "persona", "soul"]) expect(app.shows(`id:setup-done-edit-${stage}`)).toBe(true);
+  for (const stage of ["user", "appearance", "llm", "voice", "persona"]) expect(app.shows(`id:setup-done-edit-${stage}`)).toBe(true);
 });
 
-test("Next stops at the appearance while this device has not been through it, whatever is chosen", async () => {
+test("Next stops at the appearance and optional voice while this device has not been through them", async () => {
   const { app } = await nameStep({}, { done: false, kv: { "mistermorph.fontSize": "4" } });
   await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-appearance");
   expect(app.host.calls().some((call) => call.name === "morph.kv.set" && (call.data as any)?.key === "mistermorph.setupAppearance")).toBe(false);
-  // Gone on from, it counts, and the rest is set up.
+  await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-voice");
+  expect(app.host.calls().some((call) => call.name === "morph.kv.set" && (call.data as any)?.key === "mistermorph.setupAppearance")).toBe(true);
+  // Skipped once, voice is marked too, and the rest is set up.
   await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-done");
-  expect(app.host.calls().some((call) => call.name === "morph.kv.set" && (call.data as any)?.key === "mistermorph.setupAppearance")).toBe(true);
-  expect(setupStages(app)).toEqual(["user", "appearance", "done"]);
+  expect(app.host.calls().some((call) => call.name === "morph.kv.set" && (call.data as any)?.key === "mistermorph.setupVoice")).toBe(true);
+  expect(setupStages(app)).toEqual(["user", "appearance", "voice", "done"]);
 });
 
 test("nothing set up: every step in order", async () => {
@@ -53,18 +56,18 @@ test("nothing set up: every step in order", async () => {
   await app.type("id:setup-model", "m");
   await app.waitUntil(() => app.enabled("id:setup-submit"));
   await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-voice");
+  await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-persona");
   await app.waitUntil(() => app.enabled("id:setup-persona-random"));
+  await app.press("id:setup-soul-row");
+  await app.waitFor("id:setup-soul-dialog");
+  await app.press("id:setup-soul-cat");
   await app.type("id:setup-persona-name", "Nova");
   await app.press("id:setup-submit");
-  await app.waitFor("id:setup-stage-soul");
-  await app.waitUntil(() => app.enabled("id:setup-soul-cat"));
-  expect(app.enabled("id:setup-submit")).toBe(false);
-  await app.press("id:setup-soul-cat");
-  await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-done");
-  expect(setupStages(app)).toEqual(["user", "appearance", "llm", "persona", "soul", "done"]);
-  expect(world.writes.map((write) => write.what)).toEqual(["PUT agent", "PUT persona", "PUT persona"]);
+  expect(setupStages(app)).toEqual(["user", "appearance", "llm", "voice", "persona", "done"]);
+  expect(world.writes.map((write) => write.what)).toEqual(["PUT agent", "PUT persona"]);
 });
 
 const ENV = (value: string) => ({ env_name: "MISTER_MORPH_X", value, raw_value: value });
@@ -107,14 +110,13 @@ for (const [label, agent, rest, where] of MODELS) {
   });
 }
 
-const PERSONAS: [string, Partial<AgentWorld>, "persona" | "soul"][] = [
+const PERSONAS: [string, Partial<AgentWorld>, "persona" | "done"][] = [
   ["no persona", { personaExists: false, identity: { name: "", creature: "", vibe: "", emoji: "" } }, "persona"],
   ["a persona without a name", { identity: { name: "  ", creature: "fox", vibe: "", emoji: "" } }, "persona"],
-  ["no soul", { soul: "" }, "soul"],
-  ["a blank soul", { soul: "\n \n" }, "soul"],
+  ["a persona with blank soul", { soul: "" }, "done"],
 ];
 for (const [label, agent, where] of PERSONAS) {
-  test(`${label} is stopped at`, async () => {
+  test(`${label} resolves to ${where}`, async () => {
     const { app, world } = await nameStep({ local: agentWorld(agent) });
     await app.press("id:setup-submit");
     await app.waitFor(`id:setup-stage-${where}`);
@@ -123,39 +125,22 @@ for (const [label, agent, where] of PERSONAS) {
   });
 }
 
-test("a soul file that is there and empty, on a runtime from before agent.db, is stopped at", async () => {
-  const setup = setupWorld();
-  Object.assign(setup.api, {
-    "GET /proxy:/persona/identity": { status: 404, body: { error: "not found" } },
-    "GET /proxy:/persona/files/identity.yaml": { body: { content: "name: Nova\n" } },
-    "GET /proxy:/persona/files/soul.md": { body: { content: "\n" } },
-  });
-  const { app } = await openConsole({ location: "/e/default/setup/user", api: setup.api, kv: APPEARANCE_DONE });
-  await app.waitUntil(() => app.shows("id:setup-submit") && app.enabled("id:setup-submit"));
-  await app.press("id:setup-submit");
-  await app.waitFor("id:setup-stage-soul");
-  // Kept as it is, it is no soul either.
-  await app.waitFor("id:setup-soul-spotlight");
-  expect(app.enabled("id:setup-submit")).toBe(false);
-});
-
 test("a server without names starts its walk at the appearance, and goes past what is set up", async () => {
-  const setup = setupWorld({ userName: null, local: without("soul") });
-  const { app } = await openConsole({ location: "/e/default/setup/appearance", api: setup.api });
+  const setup = setupWorld({ userName: null, local: without("persona") });
+  const { app } = await openConsole({ location: "/e/default/setup/appearance", api: setup.api, kv: { "mistermorph.setupVoice": "1" } });
   await app.waitFor("id:setup-stage-appearance");
   expect(app.shows("id:setup-previous")).toBe(false);
   await app.press("id:setup-submit");
-  await app.waitFor("id:setup-stage-soul");
-  // Previous is the step before it, set up or not, and stays there.
-  await app.press("id:setup-previous");
   await app.waitFor("id:setup-stage-persona");
-  await app.waitUntil(() => app.value("id:setup-persona-name") === "Nova");
+  // Previous is the step before it (voice), set up or not, and stays there.
+  await app.press("id:setup-previous");
+  await app.waitFor("id:setup-stage-voice");
   await app.wait(300);
-  expect(app.shows("id:setup-stage-persona")).toBe(true);
+  expect(app.shows("id:setup-stage-voice")).toBe(true);
 });
 
 test("a step opened by its address stays open, set up as it is", async () => {
-  for (const stage of ["user", "appearance", "llm", "persona", "soul"]) {
+  for (const stage of ["user", "appearance", "llm", "voice", "persona"]) {
     const { api } = setupWorld();
     const { app } = await openConsole({ location: `/e/default/setup/${stage}`, api, kv: APPEARANCE_DONE });
     await app.waitFor(`id:setup-stage-${stage}`);
@@ -231,10 +216,12 @@ test("two agents: what is set up on the one says nothing of the other", async ()
 
 test("a repair is not gone past because its file is there: it saves and comes back", async () => {
   const setup = setupWorld();
-  const { app } = await openConsole({ location: "/e/default/setup/soul?repair=soul", api: setup.api, kv: APPEARANCE_DONE });
-  await app.waitFor("id:setup-stage-soul");
-  await app.waitUntil(() => app.enabled("id:setup-soul-cat"));
+  const { app } = await openConsole({ location: "/e/default/setup/persona?repair=soul", api: setup.api, kv: APPEARANCE_DONE });
+  await app.waitFor("id:setup-stage-persona");
+  await app.waitUntil(() => app.enabled("id:setup-soul-row"));
   expect(app.shows("id:setup-previous")).toBe(false);
+  await app.press("id:setup-soul-row");
+  await app.waitFor("id:setup-soul-dialog");
   await app.press("id:setup-soul-cat");
   await app.press("id:setup-submit");
   await app.waitFor("id:setup-stage-done");
@@ -242,13 +229,13 @@ test("a repair is not gone past because its file is there: it saves and comes ba
 });
 
 for (const locale of ["en", "zh", "ja"]) {
-  test(`Previous and Next are these words on every step (${locale})`, async () => {
+  test(`Previous and Next/Skip are these words on every step (${locale})`, async () => {
     const { api } = setupWorld();
-    const { app } = await openConsole({ location: "/e/default/setup/soul", api, kv: { ...APPEARANCE_DONE, "quail-language": locale } });
-    for (const stage of ["soul", "persona", "llm", "appearance"]) {
+    const { app } = await openConsole({ location: "/e/default/setup/persona", api, kv: { ...APPEARANCE_DONE, "quail-language": locale } });
+    for (const [stage, label] of [["persona", "Next"], ["voice", "Skip"], ["llm", "Next"], ["appearance", "Next"]] as const) {
       await app.waitFor(`id:setup-stage-${stage}`);
       await app.waitFor("id:setup-actions >> text:Previous");
-      await app.waitFor("id:setup-submit >> text:Next");
+      await app.waitFor(`id:setup-submit >> text:${label}`);
       await app.press("id:setup-previous");
     }
     await app.waitFor("id:setup-stage-user");

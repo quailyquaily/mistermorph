@@ -5,7 +5,7 @@ import type { App } from "nsh/test";
 import { openConsole } from "./harness";
 import { agentWorld, APPEARANCE_DONE, lastLocation, REMOTE_REF, setupWorld, type AgentWorld } from "./setupStub";
 
-const STAGES = ["user", "appearance", "llm", "persona", "soul"] as const;
+const STAGES = ["user", "appearance", "llm", "voice", "persona"] as const;
 
 /** Opens the last page and, from its list, the step. */
 async function edit(stage: (typeof STAGES)[number], initial: Parameters<typeof setupWorld>[0] = {}, base = "/e/default", query = "") {
@@ -18,19 +18,20 @@ async function edit(stage: (typeof STAGES)[number], initial: Parameters<typeof s
   return { ...setup, ...opened };
 }
 
-/** The step's last row has Save and nothing else. */
-async function saveOnly(app: App) {
+/** The step's last row has Save (and Test on model/voice steps), with no Previous or Next. */
+async function saveOnly(app: App, withTest = false) {
   await app.waitFor("id:setup-submit >> text:Save");
-  expect(app.count("id:setup-actions >> role:button")).toBe(1);
+  expect(app.count("id:setup-actions >> role:button")).toBe(withTest ? 2 : 1);
   expect(app.shows("id:setup-previous")).toBe(false);
-  for (const word of ["Previous", "Next", "Continue", "Finish"]) expect([word, app.texts().includes(word)]).toEqual([word, false]);
+  for (const word of ["Previous", "Next", "Skip", "Continue", "Finish"]) expect([word, app.texts().includes(word)]).toEqual([word, false]);
 }
 
 for (const stage of STAGES) {
+  const hasTest = stage === "llm" || stage === "voice";
   test(`${stage} edited from the last page: Save alone, back with nothing changed and nothing written`, async () => {
     const { app, world } = await edit(stage);
     expect(lastLocation(app)).toBe(`/e/default/setup/${stage}?edit=overview`);
-    await saveOnly(app);
+    await saveOnly(app, hasTest);
     await app.press("id:setup-submit");
     await app.waitFor("id:setup-stage-done");
     expect(lastLocation(app)).toBe("/e/default/setup/done");
@@ -42,7 +43,7 @@ for (const stage of STAGES) {
     const { app } = await openConsole({ location: `/e/default/setup/${stage}?edit=overview`, api, kv: APPEARANCE_DONE });
     await app.waitFor(`id:setup-stage-${stage}`);
     await app.waitUntil(() => app.enabled("id:setup-submit"));
-    await saveOnly(app);
+    await saveOnly(app, hasTest);
     if (stage === "user") expect(app.value("id:setup-user-name")).toBe("Lyra");
     if (stage === "llm") expect(app.value("id:setup-model")).toBe("saved-model");
     if (stage === "persona") expect(app.value("id:setup-persona-name")).toBe("Nova");
@@ -61,16 +62,18 @@ for (const locale of ["zh", "ja"]) {
   });
 }
 
-test("the fields' own controls stay: the test, the dice, the picture, the soul's editor", async () => {
+test("the fields' own controls stay: the test, the dice, the picture, the soul dialog", async () => {
   const llm = await edit("llm");
   expect(llm.app.enabled("id:setup-test-connection")).toBe(true);
   const persona = await edit("persona");
   expect(persona.app.enabled("id:setup-persona-random")).toBe(true);
   expect(persona.app.shows("id:setup-profile-image")).toBe(true);
-  const soul = await edit("soul");
-  await soul.app.press("id:setup-soul-edit");
-  await soul.app.waitFor("id:setup-soul-editor");
-  await saveOnly(soul.app);
+  expect(persona.app.enabled("id:setup-soul-row")).toBe(true);
+  await persona.app.press("id:setup-soul-row");
+  await persona.app.waitFor("id:setup-soul-dialog");
+  await persona.app.press("id:setup-soul-cat");
+  await persona.app.waitFor("id:setup-soul-dialog", { state: "gone" });
+  await saveOnly(persona.app);
 });
 
 test("a changed name is saved and shown on the last page", async () => {
@@ -162,18 +165,6 @@ const CHANGES: [string, string, (app: App) => Promise<void>, (app: App) => strin
     (local) => local.identity.name,
     "Vega",
   ],
-  [
-    "soul",
-    "PUT persona",
-    async (app) => {
-      await app.press("id:setup-soul-edit");
-      await app.waitFor("id:setup-soul-markdown");
-      await app.type("id:setup-soul-markdown", "# Draft\n");
-    },
-    (app) => (app.value("id:setup-soul-markdown") || "").trim(),
-    (local) => local.soul,
-    "# Draft\n# Soul\n\nMy own words.",
-  ],
 ];
 
 for (const [stage, what, change, draft, saved, value] of CHANGES) {
@@ -198,15 +189,17 @@ for (const [stage, what, change, draft, saved, value] of CHANGES) {
   });
 }
 
-test("a soul whose write failed is not taken for saved: not as a preset, nor by going back to the kept one", async () => {
-  const { app, world, local } = await edit("soul", { fail: { "PUT persona": { status: 500, error: "disk full" } } });
+test("a soul preset whose write failed is not taken for saved, and choosing Blank clears soul.md", async () => {
+  const { app, world, local } = await edit("persona", { fail: { "PUT persona": { status: 500, error: "disk full" } } });
+  await app.press("id:setup-soul-row");
+  await app.waitFor("id:setup-soul-dialog");
   await app.press("id:setup-soul-cat");
   await app.press("id:setup-submit");
   await app.waitFor("id:setup-error >> text:disk full");
-  // The preset is still the choice, and the saved soul is still what it was.
   await app.waitUntil(() => app.enabled("id:setup-submit"));
-  await app.press("id:setup-soul-custom");
-  await app.waitFor("id:setup-soul-edit");
+  await app.press("id:setup-soul-row");
+  await app.waitFor("id:setup-soul-dialog");
+  await app.press("id:setup-soul-existing");
   // What the server has after the failure is not known: keeping the old soul writes it again.
   world.fail = {};
   await app.press("id:setup-submit");
@@ -214,17 +207,17 @@ test("a soul whose write failed is not taken for saved: not as a preset, nor by 
   expect(world.writes).toHaveLength(2);
   expect(world.writes[1].body.soul).toBe("# Soul\n\nMy own words.\n");
   expect(local.soul).toBe("# Soul\n\nMy own words.");
-});
 
-test("a blank soul cannot be saved", async () => {
-  const { app, world } = await edit("soul");
-  await app.press("id:setup-soul-edit");
-  await app.waitFor("id:setup-soul-markdown");
-  await app.type("id:setup-soul-markdown", " ");
-  // The editor cannot be cleared at once here: the caret is after the space, the words before it go one by one.
-  for (let i = 0; i < 30; i += 1) await app.keyboard.press("delete");
-  await app.waitUntil(() => !app.enabled("id:setup-submit"));
-  expect(world.writes).toEqual([]);
+  // Selecting Blank saves an empty soul.
+  await app.press("id:setup-done-edit-persona");
+  await app.waitFor("id:setup-stage-persona");
+  await app.waitUntil(() => app.enabled("id:setup-soul-row"));
+  await app.press("id:setup-soul-row");
+  await app.waitFor("id:setup-soul-dialog");
+  await app.press("id:setup-soul-blank");
+  await app.press("id:setup-submit");
+  await app.waitFor("id:setup-stage-done");
+  expect(local.soul).toBe("");
 });
 
 test("invalid values stay: an empty name, a persona without one, a model without a model", async () => {
@@ -295,7 +288,7 @@ for (const [origin, section] of [["device", "general"], ["settings", "agent"]] a
   test(`inside Setup opened again (${origin}) an edit is Save alone, and keeps the way back to ${section}`, async () => {
     const { app, world } = await edit("llm", { fail: { "PUT agent": { status: 500, error: "disk full" } } }, "/e/default", `?reentry=${origin}`);
     expect(lastLocation(app)).toBe(`/e/default/setup/llm?reentry=${origin}&edit=overview`);
-    await saveOnly(app);
+    await saveOnly(app, true);
     await app.clear("id:setup-model");
     await app.type("id:setup-model", "next-model");
     await app.press("id:setup-submit");
