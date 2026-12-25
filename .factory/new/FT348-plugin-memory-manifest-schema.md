@@ -56,3 +56,16 @@ Not checked:
 - The Console changes (a plugin's title in the list, the detail pane and the install preview; a Memory row) were not looked at in a running Console.
 - The TypeScript declarations and starter modules type-checked once with `tsc --strict`; no test in the repository reruns that.
 - The fields of each request in `morph-plugin-channel.d.ts` were copied from the Go types by hand; the test covers the function names.
+
+## factory · review · 2026-12-25 13:08
+head: 7b39f19f3445
+verdict: fix
+fix:
+- [P1] plugins/graphiti/memory.js:10, plugins/zep/memory.js:10: both plugins replace unsupported characters in the scope with `_`, so different audiences share one service identity (e.g. `group-chat:研发` and `group-chat:销售` both become `group-chat___`, and plugin channels may use such group ids); search, write and delete then cross audiences. Distinct audiences must keep distinct storage identities so memories never cross audiences.
+- [P1] internal/pluginmemory/pluginmemory.go:297: for a locally linked plugin, editing only the manifest to narrow `memory.audiences` (e.g. to `owner`) is re-read, but the manager signature (store stamp, plugin name/root, entry stamp) does not change, so the running provider with the old audiences is reused and contact/group messages can still go to that service. An audience restriction change must take effect on the next run.
+- [P1] internal/channelruntime/taskruntime/plugins.go:106: `turnEnd` accepts only a string `final.Output`; when the model returns a valid array or object, the channel still formats and sends the reply but `TurnEnd` and memory `ingest` are skipped. Every successful chat turn that produces a reply must end once, with the reply the person received.
+- [P1] internal/plugins/mcp.go:470: when a plugin's first connection comes from a `mcp_tool` hook (e.g. its only server is on-demand), the connection is cached but the sweep started at line 407 never starts; disabling or removing the plugin afterwards leaves the stdio subprocess running until some later run. Every shared connection must follow the disable/remove/reconfigure lifecycle.
+notes:
+- [P2] internal/plugins/mcp.go:405: a plugin server whose name collides with a user-configured server still joins reference resolution as `ServerInvalid`; an explicit `$mcp_<name>` use can fail the task on the plugin side even when the user's own server loaded. On a name conflict the user's configuration must keep precedence.
+- [P3] AGENTS.md:70: the docs claim a test fails when the `host` declarations differ from the implementation, but `internal/pluginjs` has no test file and no test reading `morph-plugin-host.d.ts` was found; the strict type-check passes, which does not prove the declarations match the runtime fields.
+- Tests (isolated HOME): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass (179 packages with tests, 21 without); `nsh check` pass; `web/console-nsh/scripts/test.sh` pass (263 files); `tsc --strict` over the declarations and starters pass. No branch-caused test failure. The built section's limits stand: no live memory service was tried, `mcp_tool` ran against a stand-in only, and the Console UI was not looked at running; `never` paths are unchanged.
