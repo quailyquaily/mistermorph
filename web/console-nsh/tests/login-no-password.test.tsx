@@ -3,8 +3,9 @@
 // it has none (`GET /auth/config`, `password_required: false`, what the automatic login goes by
 // too: lib/core/context.js). Such a console logs in by itself, so its login page is only seen where
 // that is held back: after a logout by hand (logout-stays.test.tsx) and at /login?stay. A console
-// that could not be asked keeps the field: one that needs a password is never left without it.
-import type { App } from "nsh/test";
+// that could not be asked has the field: one that needs a password is never left without it. While
+// the console is being asked the field is away, so a console without a password never shows one.
+import type { App, StubResponse } from "nsh/test";
 import { expect, test } from "nsh/test";
 import { type ApiHandler, type ApiRequest, openConsole } from "./harness";
 
@@ -86,6 +87,50 @@ test("a console with a password shows the field, asks for it, and takes it", asy
   await app.type("id:login-password", "secret");
   await app.press("id:login-submit");
   await app.waitFor("id:nav-chat");
+});
+
+test("the password field is away while the console is being asked, whatever it then answers", async () => {
+  const answers: Record<string, { answer: StubResponse; field: number }> = {
+    "a password": { answer: { body: { password_required: true } }, field: 1 },
+    "no password": { answer: { body: { password_required: false } }, field: 0 },
+    "an error": { answer: { status: 503, body: { error: "starting" } }, field: 1 },
+    "no answer": { answer: { error: "connect ECONNREFUSED" }, field: 1 },
+  };
+  for (const [name, { answer, field }] of Object.entries(answers)) {
+    const { app, calls } = await openConsole({
+      location: "/login?stay=1",
+      password: field === 1,
+      api: { ...QUIET, "GET /auth/config": { ...answer, delay: 1500 } },
+    });
+    await app.waitFor("id:login-submit");
+    await app.waitUntil(() => asked(calls) > 0);
+    await app.wait(300);
+    // Asked, not answered yet: nothing of a password, and nothing said in its place.
+    expect({ name, ...passwordParts(app) }).toEqual({ name, ...NONE });
+    expect(app.shows("id:login-server")).toBe(true);
+    expect(app.shows("id:login-submit")).toBe(true);
+    if (field) await app.waitFor("id:login-password");
+    else await app.wait(1600);
+    expect({ name, ...passwordParts(app) }).toEqual(field ? { name, field: 1, box: 1, reveal: 1, error: 0, label: 1 } : { name, ...NONE });
+  }
+});
+
+test("a login refused while the console is still being asked brings the field, and the late answer does not take it away", async () => {
+  let askings = 0;
+  const { app, calls } = await openConsole({
+    location: "/login?stay=1",
+    password: true,
+    // The first asking (the page's) is slow and wrong; the login's own is answered at once.
+    api: { ...QUIET, "GET /auth/config": () => (++askings > 1 ? { body: { password_required: true } } : { body: { password_required: false }, delay: 1500 }) },
+  });
+  await app.waitFor("id:login-submit");
+  await app.waitUntil(() => asked(calls) > 0);
+  expect(passwordParts(app)).toEqual(NONE);
+  await app.press("id:login-submit");
+  await app.waitFor("id:login-password");
+  await app.waitFor("id:login-password-error");
+  await app.wait(1800);
+  expect(passwordParts(app)).toEqual({ field: 1, box: 1, reveal: 1, error: 1, label: 1 });
 });
 
 test("a console that cannot be asked keeps the password field", async () => {

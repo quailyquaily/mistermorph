@@ -2,11 +2,14 @@
 // Without a password the console logs in by itself and this page only passes through, except after
 // the user logged out by hand: then it stays until Log in is pressed, which needs no password there.
 //
-// The password field is there unless the console says it has no password (`GET /auth/config`,
-// `password_required: false`, the same answer the automatic login goes by): then the page has no
-// field, no label and no line for it, only the server and Log in. While the console has not said
-// (not asked yet, or it could not be asked) the field is shown: a console that does need a password
-// must never be left without a place to type it.
+// The password field is there only for a console that asks for a password. One that says it has
+// none (`GET /auth/config`, `password_required: false`, the same answer the automatic login goes
+// by) has no field, no label and no line for it, only the server and Log in, and nothing says so.
+// While the console is being asked (as the page opens, and again after the server is changed) the
+// field is not there either, so a console without a password never shows one first. It is shown
+// once the console answers anything but a plain no, when it could not be asked (it answered with an
+// error, or nothing answered), and when a login without a password was refused: a console that
+// does need a password is never left without a place to type it.
 //
 // A login that fails says so where its cause is (lib/core/request-error.js `classifyLoginFailure`,
 // which goes by the error's type and never by its words): a password that is missing or was not
@@ -122,8 +125,9 @@ export function LoginPage() {
   // The raw error under the server's message: folded away until asked for.
   const detailsOpen = signal(false);
   const showPassword = signal(false);
-  // Whether the console asks for a password: only its own word that it does not hides the field.
-  const passwordRequired = signal(true);
+  // Whether the password field is shown: not while the console is being asked whether it has a
+  // password, and not once it said it has none (see the top of the file).
+  const passwordRequired = signal(false);
   let passwordAsked = 0;
   // The phone app, on a phone that can hold the key: the login may make this a trusted device,
   // which then logs in with its screen lock (lib/deviceTrust.ts). Off unless the user turns it on.
@@ -165,12 +169,12 @@ export function LoginPage() {
     });
 
   /**
-   * Asks the console whether it has a password, for the field. Not answered, or answered with
-   * anything but a plain no: the field is shown. Only the last asking counts (the server may have
-   * been changed meanwhile).
+   * Asks the console whether it has a password, for the field, which is away until it answers.
+   * Not answered, or answered with anything but a plain no: the field is shown. Only the last
+   * asking counts (the server may have been changed meanwhile, or a login refused: needPassword).
    */
   async function learnPassword() {
-    const asked = ++passwordAsked;
+    const asked = awaitPassword();
     let required = true;
     try {
       required = (await fetchConsoleAuthConfig())?.password_required !== false;
@@ -186,7 +190,15 @@ export function LoginPage() {
       if (passwordFault()) clearFault();
     }
   }
-  /** The console turned out to ask for a password after all: the field is back. */
+  /**
+   * The console is about to be asked (again): the field is away until it answers, whatever the
+   * last console said. An answer still on its way to an earlier asking no longer counts.
+   */
+  function awaitPassword(): number {
+    passwordRequired.set(false);
+    return ++passwordAsked;
+  }
+  /** The console turned out to ask for a password after all: the field is back, and stays. */
   function needPassword() {
     passwordAsked++;
     passwordRequired.set(true);
@@ -244,6 +256,9 @@ export function LoginPage() {
       enterServer();
       return;
     }
+    // Nothing is sent from a field that is not there: what was typed for a console is not given
+    // to another one that has not said yet whether it has a password.
+    if (!passwordRequired()) password.set("");
     if (!password().trim()) {
       // A console without a password needs none: pressing Log in is enough, also after a logout.
       busy.set(true);
@@ -295,6 +310,8 @@ export function LoginPage() {
       enterServer();
       return;
     }
+    // Away from here on, also through the automatic login, which asks the console the same.
+    awaitPassword();
     if (stay()) {
       await learnPassword();
       focusPassword();
