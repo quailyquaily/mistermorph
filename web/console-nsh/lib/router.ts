@@ -25,6 +25,7 @@ import {
 } from "./core/setup.js";
 import { applyConsoleUserFromMe, clearConsoleUser } from "./core/console-user.js";
 import { CONSOLE_LOCAL_ENDPOINT_REF, isEndpointSelectable, rootEntryEndpoint } from "./core/endpoints.js";
+import { ApiError } from "./core/request-error.js";
 import {
   endpointPagePath,
   endpointRefFromRouteParam,
@@ -331,6 +332,37 @@ function pagePath(path: string) {
 }
 
 /**
+ * Whether a failed `/auth/me` says the server no longer takes the session: its 401 and nothing
+ * else. Decided on the error's type (lib/core/request-error.js), never on its words.
+ */
+function sessionRejected(error: unknown) {
+  return error instanceof ApiError && error.kind === "http" && error.status === 401;
+}
+
+/**
+ * Where a navigation goes when the server could not be asked about the session: to the page asked
+ * for, with what the app already holds. Nothing here is decided on an answer that did not come: no
+ * list of agents is emptied, and no Setup, Troubleshooting or overview is opened in the page's place.
+ */
+function openUnconfirmed(to: Route, requestedEndpointRef: string, settled: Array<() => void>): true | string {
+  const held = endpointState.items;
+  if (requestedEndpointRef) {
+    // The page is this agent's: it is the selected one, unless the list held says it cannot be.
+    const endpoint = held.find((item: { endpoint_ref?: string }) => item?.endpoint_ref === requestedEndpointRef);
+    if (held.length === 0 || isEndpointSelectable(endpoint)) {
+      settled.push(() => endpointState.setSelectedEndpointRef(requestedEndpointRef));
+    }
+    return true;
+  }
+  if (to.path === "/") {
+    // The root is no page of its own: it opens the agent's chat, here the agent last known.
+    const endpointRef = rootEntryEndpoint(held)?.endpoint_ref || String(endpointState.selectedRef || "").trim();
+    return withQuery(endpointRef ? endpointRoutePath(endpointRef, "/chat") : "/overview", to.query);
+  }
+  return true;
+}
+
+/**
  * What the Vue router's beforeEach decided: `true` to go on, or a location to go to instead.
  * `settled`: what the navigation sets in the state every page shares (the account, the selected
  * agent). The guard does not set that itself: `run` does, once it knows the navigation is still the
@@ -374,7 +406,13 @@ async function guard(to: Route, settled: Array<() => void>): Promise<true | stri
   };
   try {
     await readMe();
-  } catch {
+  } catch (error) {
+    if (!sessionRejected(error)) {
+      // The server did not say: no answer came (the network is away as the phone wakes, a timeout)
+      // or it answered something else than "not your session" (a 5xx). The session stays as it is,
+      // and the next navigation that reaches the server reads it again.
+      return openUnconfirmed(to, requestedEndpointRef, settled);
+    }
     authState.clear();
     clearConsoleUser();
     try {
