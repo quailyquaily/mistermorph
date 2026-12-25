@@ -35,6 +35,17 @@ const BUNDLE: &str = include_str!(concat!(env!("OUT_DIR"), "/app/bundle.js"));
 const SOURCE_MAP: &str = include_str!(concat!(env!("OUT_DIR"), "/app/bundle.js.map"));
 const CAPABILITIES: &str = include_str!(concat!(env!("OUT_DIR"), "/app/capabilities.json"));
 const NSH_APP_ID: &str = "com.mistermorph.console";
+#[cfg(any(target_os = "linux", test))]
+const WEBKIT_DISABLE_DMABUF_ENV: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+
+/// Default `WEBKIT_DISABLE_DMABUF_RENDERER` value for the Linux GTK shell when the caller did not
+/// set the variable explicitly. WebKitGTK 6.0's DMA-BUF backing store can fail GBM/EGL buffer
+/// presentation under GTK 4's Vulkan renderer and Wayland compositors (e.g. Hyprland), leaving
+/// `<WebView>` plugin canvases blank white without emitting an error signal.
+#[cfg(any(target_os = "linux", test))]
+fn linux_webkit_dmabuf_default(inherited: Option<&std::ffi::OsStr>) -> Option<&'static str> {
+    if inherited.is_none() { Some("1") } else { None }
+}
 
 mod embedded {
     include!(concat!(env!("OUT_DIR"), "/app/assets.rs"));
@@ -47,7 +58,13 @@ fn main() -> ExitCode {
     // Console) follows them; every backend environment is built from the snapshot.
     let launch = Arc::new(proxy::Launch::from_system());
     // SAFETY: nothing has started a thread that reads the environment yet.
-    unsafe { launch.apply_process_env() };
+    unsafe {
+        launch.apply_process_env();
+        #[cfg(target_os = "linux")]
+        if let Some(val) = linux_webkit_dmabuf_default(std::env::var_os(WEBKIT_DISABLE_DMABUF_ENV).as_deref()) {
+            std::env::set_var(WEBKIT_DISABLE_DMABUF_ENV, val);
+        }
+    }
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let started_at = Instant::now();
@@ -216,5 +233,21 @@ fn extract_assets(log: &desktop_log::DesktopLog) -> Option<PathBuf> {
             log.line(&format!("desktop_window cannot write the app's assets to {}: {err}", dir.display()));
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::{WEBKIT_DISABLE_DMABUF_ENV, linux_webkit_dmabuf_default};
+
+    #[test]
+    fn linux_webkit_disables_dmabuf_unless_caller_set_it() {
+        assert_eq!(WEBKIT_DISABLE_DMABUF_ENV, "WEBKIT_DISABLE_DMABUF_RENDERER");
+        assert_eq!(linux_webkit_dmabuf_default(None), Some("1"));
+        assert_eq!(linux_webkit_dmabuf_default(Some(OsStr::new("0"))), None);
+        assert_eq!(linux_webkit_dmabuf_default(Some(OsStr::new("1"))), None);
+        assert_eq!(linux_webkit_dmabuf_default(Some(OsStr::new(""))), None);
     }
 }

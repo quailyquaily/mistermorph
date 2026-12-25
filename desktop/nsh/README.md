@@ -361,7 +361,12 @@ beside it in a `gtk::Stack`. The published crate is used as it is: no patch, no 
   without it; where it is missing, the canvas says which package to install
   (`PluginCanvasView.tsx`). There is no companion window and no `morph-webview` program any more.
   Unlike on macOS and Windows, the canvas is not hidden beneath dialogs: GTK draws them over the
-  page, and a page nsh has hidden (made 0x0) gets no more frames from WebKitGTK.
+  page, and a page nsh has hidden (made 0x0) gets no more frames from WebKitGTK. At startup on
+  Linux the shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` unless `WEBKIT_DISABLE_DMABUF_RENDERER`
+  is already set in the environment (pass `WEBKIT_DISABLE_DMABUF_RENDERER=0` to opt in to
+  WebKitGTK's DMA-BUF renderer), avoiding blank white WebKitGTK surfaces under GTK 4's Vulkan
+  renderer and Wayland compositors; `Launch::from_system()` snapshots the inherited environment
+  first so the `morph` backend does not inherit that variable.
 - **GTK 4.14 or later** is needed to build and to run. The packages bundle no GTK: WebKitGTK is
   the system's and is built against the system's GTK, so the app must run on that one too.
 - **The window's place.** GTK 4 neither places a window nor says where it is (Wayland tells no

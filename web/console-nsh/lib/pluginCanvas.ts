@@ -52,6 +52,28 @@ export const CANVAS_CAPABILITY_WORKSPACE = "workspace";
 export const CANVAS_WORKSPACE_UNAVAILABLE = "workspace_unavailable";
 /** The host every canvas page's address is under: `.invalid` names no host, the page is the text it is given. */
 export const CANVAS_HOST = "plugin-canvas.invalid";
+/** WebView `onError` code emitted when the web content process crashes or is reclaimed. */
+export const CANVAS_WEBVIEW_TERMINATED = "ERR_NSH_WEBVIEW_TERMINATED";
+/** WebView `onError` code emitted when `allowNavigation` or capabilities block a navigation. */
+export const CANVAS_WEBVIEW_ACCESS_DENIED = "ERR_ACCESS_DENIED";
+
+export interface CanvasWebError {
+  message: string;
+  code?: string;
+  url?: string;
+}
+
+/**
+ * True when a WebView `onError` only reflects `allowNavigation` refusing an external link inside an
+ * already-loaded canvas page (for example an `<a href="https://github.com/…">` link), rather than a
+ * failure to load or keep the canvas page itself.
+ */
+export function isIgnoredCanvasWebError(event: CanvasWebError | null | undefined, baseUrl: string): boolean {
+  if (!event || event.code !== CANVAS_WEBVIEW_ACCESS_DENIED) return false;
+  const blocked = typeof event.url === "string" ? event.url.trim().toLowerCase() : "";
+  const base = String(baseUrl || "").trim().toLowerCase();
+  return Boolean(blocked && (!base || !blocked.startsWith(base)));
+}
 
 function hash32(text: string, seed: number) {
   let h = seed >>> 0;
@@ -411,6 +433,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   let watchedSessions: string[] = [];
   let lastSessionsJSON = "";
   let unsubscribeVoice: (() => void) | undefined;
+  let webErrorHandler: ((event: CanvasWebError) => void) | null = null;
 
   const send = (message: Record<string, unknown>) => {
     if (!closed) post?.(JSON.stringify(message));
@@ -673,9 +696,18 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       generation += 1;
       void loadContext(false);
     },
+    /** Registers the host view's `<WebView onError>` handler so test probes can drive it too. */
+    onWebError(next: ((event: CanvasWebError) => void) | null) {
+      webErrorHandler = next;
+    },
+    /** Forwards a `<WebView onError>` event to the registered host view handler. */
+    reportWebError(event: CanvasWebError) {
+      if (!closed) webErrorHandler?.(event);
+    },
     close() {
       closed = true;
       post = null;
+      webErrorHandler = null;
       watchedSessions = [];
       unsubscribeSessions?.();
       unsubscribeVoice?.();

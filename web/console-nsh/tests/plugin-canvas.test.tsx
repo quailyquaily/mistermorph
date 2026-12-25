@@ -8,11 +8,14 @@ import {
   CANVAS_SPEAK_MAX,
   CANVAS_UI_STATE_MAX,
   CANVAS_WATCH_SESSIONS_MAX,
+  CANVAS_WEBVIEW_ACCESS_DENIED,
+  CANVAS_WEBVIEW_TERMINATED,
   canvasActionArgs,
   canvasBase,
   canvasBlockPlugin,
   canvasBlockPlugins,
   canvasUIStateStore,
+  isIgnoredCanvasWebError,
   normalizeCanvas,
   canvasContextFailure,
   normalizeCanvasContext,
@@ -2247,5 +2250,135 @@ test("inline WebView inside Settings plugin canvas Modal stays visible until ano
   await app.press("text:Cancel");
   await app.waitFor("id:plugin-canvas-web");
   expect(app.shows("id:plugin-canvas-web")).toBe(true);
+});
+
+test("isIgnoredCanvasWebError ignores blocked external links inside a canvas without swallowing load or termination errors", () => {
+  const base = canvasBase("default", "board");
+  expect(
+    isIgnoredCanvasWebError(
+      {
+        code: CANVAS_WEBVIEW_ACCESS_DENIED,
+        url: "https://github.com/org/repo/pull/42",
+        message: "navigation to https://github.com/org/repo/pull/42 is not granted",
+      },
+      base,
+    ),
+  ).toBe(true);
+  expect(
+    isIgnoredCanvasWebError(
+      {
+        code: CANVAS_WEBVIEW_ACCESS_DENIED,
+        url: `${base}index.html`,
+        message: "navigation is not granted",
+      },
+      base,
+    ),
+  ).toBe(false);
+  expect(
+    isIgnoredCanvasWebError(
+      {
+        code: CANVAS_WEBVIEW_ACCESS_DENIED,
+        message: "html requires webview capability",
+      },
+      base,
+    ),
+  ).toBe(false);
+  expect(
+    isIgnoredCanvasWebError(
+      {
+        code: CANVAS_WEBVIEW_TERMINATED,
+        message: "WebView web content process terminated",
+      },
+      base,
+    ),
+  ).toBe(false);
+  expect(isIgnoredCanvasWebError({ message: "load failed" }, base)).toBe(false);
+});
+
+test("WebView process termination auto-reloads once, falls back to Retry on repeat crash, ignores blocked external links, and tab menu Reload canvas refreshes in place", async () => {
+  let reads = 0;
+  let savedPlugins: unknown[] = [];
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1800,
+    runtime: "desktop",
+    os: "linux",
+    reducedMotion: true,
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topics": loadedTopics({ "topic-1": ["board"] }),
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /settings/plugins": plugins(plugin("board", "Board")),
+      "GET /settings/plugins/canvas": () => {
+        reads += 1;
+        return { body: { ...CANVAS, state_revision: `s${reads}` } };
+      },
+      "PUT /proxy:/topics/topic-1/plugins": (request: any) => {
+        savedPlugins.push(request.json?.plugins);
+        return { body: { id: "topic-1", title: "topic-1", created_at: NOW, updated_at: NOW, plugins: request.json?.plugins } };
+      },
+    },
+  });
+
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitFor("id:plugin-canvas-web");
+  expect(reads).toBe(1);
+
+  // Clicking an external link inside the canvas emits ERR_ACCESS_DENIED for that external URL;
+  // the live canvas WebView must stay mounted without reloading or showing an error.
+  await app.host.send("morph.fixture.canvas.error", {
+    code: CANVAS_WEBVIEW_ACCESS_DENIED,
+    url: "https://github.com/org/repo",
+    message: "navigation to https://github.com/org/repo is not granted by webview allowNavigation",
+  });
+  await app.wait(60);
+  expect(reads).toBe(1);
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+  expect(app.shows("id:plugin-canvas-error")).toBe(false);
+
+  // First ERR_NSH_WEBVIEW_TERMINATED automatically reloads the canvas once in place.
+  await app.host.send("morph.fixture.canvas.error", {
+    code: CANVAS_WEBVIEW_TERMINATED,
+    message: "WebView web content process terminated",
+  });
+  await app.waitUntil(() => reads === 2);
+  await app.waitFor("id:plugin-canvas-web");
+  expect(app.shows("id:plugin-canvas-error")).toBe(false);
+
+  // An immediate second crash stops auto-reloading, unmounts the dead blank WebView, and reveals Retry.
+  await app.host.send("morph.fixture.canvas.error", {
+    code: CANVAS_WEBVIEW_TERMINATED,
+    message: "WebView web content process terminated",
+  });
+  await app.waitFor("id:plugin-canvas-error");
+  expect(app.shows("id:plugin-canvas-web")).toBe(false);
+  expect(app.shows("id:plugin-canvas-retry")).toBe(true);
+  expect(reads).toBe(2);
+
+  // Pressing Retry resets the budget and brings the WebView back.
+  await app.press("id:plugin-canvas-retry");
+  await app.waitFor("id:plugin-canvas-web");
+  expect(reads).toBe(3);
+  expect(app.shows("id:plugin-canvas-error")).toBe(false);
+
+  // A non-terminated WebView error also unmounts the WebView so the error + Retry view is visible.
+  await app.host.send("morph.fixture.canvas.error", {
+    message: "WebKit failed to render main frame",
+  });
+  await app.waitFor("id:plugin-canvas-error");
+  expect(app.shows("id:plugin-canvas-web")).toBe(false);
+  await app.press("id:plugin-canvas-retry");
+  await app.waitFor("id:plugin-canvas-web");
+  expect(reads).toBe(4);
+
+  // Right-clicking the canvas tab exposes "Reload canvas" without unloading the plugin from the topic.
+  await app.rightClick("id:chat-canvas-tab-board-selected");
+  await app.waitFor("text:Reload canvas");
+  await app.press("text:Reload canvas");
+  await app.waitUntil(() => reads === 5);
+  await app.waitFor("id:plugin-canvas-web");
+  expect(savedPlugins).toEqual([]);
 });
 

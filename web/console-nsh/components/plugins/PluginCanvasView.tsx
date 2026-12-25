@@ -18,8 +18,10 @@ import { isDesktop, localStore } from "../../lib/platform";
 import {
   CANVAS_CAPABILITY_WORKSPACE,
   CANVAS_HOST,
+  CANVAS_WEBVIEW_TERMINATED,
   canvasBase,
   canvasUIStateStore,
+  isIgnoredCanvasWebError,
   normalizeCanvas,
   normalizeCanvasContext,
   normalizeCanvasState,
@@ -32,10 +34,13 @@ import {
   type CanvasSession,
   type CanvasSessionHost,
   type CanvasVoiceHost,
+  type CanvasWebError,
 } from "../../lib/pluginCanvas";
 
 /** The most of one value the question shows; past it, the value is cut with "…". */
 const ARGS_SHOWN_MAX = 600;
+/** How long a recovered canvas page must stay up before its automatic crash-reload budget resets. */
+const CRASH_RETRY_RESET_MS = 3000;
 
 /** A value's text in the question: text as it is, a scalar as JSON writes it, a list of text or
  * numbers as its items, anything nested as JSON with two spaces of indent (`json`, its lines kept). */
@@ -93,6 +98,8 @@ export function PluginCanvasView(props: {
   sessions?: CanvasSessionHost;
   /** Optional host adapter for proxying button-driven voice turns when `"voice"` is declared. */
   voice?: CanvasVoiceHost;
+  /** Incrementing counter to force an in-place reload of the active canvas page. */
+  reloadSeq?: number;
   class?: string;
   style?: { height?: number };
 }) {
@@ -123,13 +130,53 @@ export function PluginCanvasView(props: {
   // draft to it is that action's doing, not a change under it.
   let promoted = "";
   let loadSeq = 0;
+  let crashRetries = 0;
+  let crashResetTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
   const path = (suffix: string, plugin: string) => `/settings/plugins/canvas${suffix}?name=${encodeURIComponent(plugin)}`;
 
+  function clearCrashReset() {
+    if (crashResetTimer) {
+      clearTimeout(crashResetTimer);
+      crashResetTimer = null;
+    }
+  }
+
+  function scheduleCrashReset() {
+    clearCrashReset();
+    crashResetTimer = setTimeout(() => {
+      crashResetTimer = null;
+      crashRetries = 0;
+    }, CRASH_RETRY_RESET_MS);
+  }
+
   function end() {
+    clearCrashReset();
     session?.close();
     session = null;
+  }
+
+  function retry() {
+    crashRetries = 0;
+    if (props.endpointRef && props.plugin) void load(props.endpointRef, props.plugin);
+  }
+
+  function handleWebError(event: CanvasWebError) {
+    if (disposed) return;
+    const endpointRef = untracked(() => props.endpointRef);
+    const plugin = untracked(() => props.plugin);
+    if (isIgnoredCanvasWebError(event, canvasBase(endpointRef, plugin))) return;
+    if (event?.code === CANVAS_WEBVIEW_TERMINATED && crashRetries < 1 && endpointRef && plugin) {
+      crashRetries += 1;
+      void load(endpointRef, plugin);
+      return;
+    }
+    loadSeq += 1;
+    end();
+    canvas.set(null);
+    loading.set(false);
+    err.set(event?.message || t("chat_canvas_load_failed"));
   }
 
   async function ask(action: CanvasAction, args: Record<string, unknown>) {
@@ -270,6 +317,7 @@ export function PluginCanvasView(props: {
         return;
       }
       session = startSession(endpointRef, plugin, next, beside);
+      session.onWebError(handleWebError);
       // Sync before mounting WebView so `session` already knows the latest topic before `ready`.
       syncAfterLoad(next, besideRev);
       canvas.set(next);
@@ -283,7 +331,9 @@ export function PluginCanvasView(props: {
   effect(() => {
     const endpointRef = props.endpointRef;
     const plugin = props.plugin;
+    void props.reloadSeq;
     untracked(() => {
+      crashRetries = 0;
       if (endpointRef && plugin) {
         void load(endpointRef, plugin);
         return;
@@ -333,7 +383,7 @@ export function PluginCanvasView(props: {
                 pill
                 align="center"
                 label={t("artifact_preview_action_retry")}
-                onPress={() => void load(props.endpointRef, props.plugin)}
+                onPress={retry}
                 testID="plugin-canvas-missing-webkit-retry"
               />
             </If>
@@ -347,7 +397,7 @@ export function PluginCanvasView(props: {
                 pill
                 align="center"
                 label={t("artifact_preview_action_retry")}
-                onPress={() => void load(props.endpointRef, props.plugin)}
+                onPress={retry}
                 testID="plugin-canvas-retry"
               />
             </If>
@@ -362,8 +412,12 @@ export function PluginCanvasView(props: {
             // The page's own address and nothing else: it cannot take the web view anywhere.
             allowNavigation={[`*.${CANVAS_HOST}`]}
             incognito
-            onMessage={(event) => session?.receive(event.data)}
-            onError={(event) => err.set(event.message || t("chat_canvas_load_failed"))}
+            onLoad={() => scheduleCrashReset()}
+            onMessage={(event) => {
+              scheduleCrashReset();
+              session?.receive(event.data);
+            }}
+            onError={(event) => handleWebError(event)}
             accessibilityLabel={shown().name}
             class={occluded() ? "hidden h-full w-full bg-card" : "h-full w-full bg-card"}
             testID="plugin-canvas-web"

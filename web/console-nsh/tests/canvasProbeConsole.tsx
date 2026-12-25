@@ -25,3 +25,9 @@ host.on("morph.fixture.canvas.say", (data) => {
   const active = sessions[sessions.length - 1];
   active?.receive(typeof message === "string" ? message : JSON.stringify(message));
 });
+
+host.on("morph.fixture.canvas.error", (data) => {
+  const { message = "", code, url } = (data || {}) as { message?: string; code?: string; url?: string };
+  const active = sessions[sessions.length - 1];
+  active?.reportWebError({ message, code, url });
+});

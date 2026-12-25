@@ -644,6 +644,7 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
     },
   };
   const framed = () => !props.phone && !c.desktopCanvasMaximized();
+  const reloadSeq = signal(0);
   return (
     <View class={props.class ?? ""} accessibilityLabel={t("chat_canvas_label")} testID="chat-canvas-panel">
       <WorkspacePanelTabs
@@ -684,7 +685,18 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         }
         title={c.canvas.title()}
         name="chat-canvas-tab"
-        menu={(id) => [{ id: "unload", label: t("chat_canvas_unload"), icon: "PhX", onSelect: () => c.canvas.unload(id) }]}
+        menu={(id) => [
+          {
+            id: "reload",
+            label: t("chat_canvas_reload"),
+            icon: "PhArrowClockwise",
+            onSelect: () => {
+              if (c.canvas.plugin() !== id) c.canvas.choose(id);
+              else reloadSeq.update((n) => n + 1);
+            },
+          },
+          { id: "unload", label: t("chat_canvas_unload"), icon: "PhX", onSelect: () => c.canvas.unload(id) },
+        ]}
       />
       {/* Beside the conversation a hairline frame sets the page apart; on phone or when expanded it runs flush. */}
       <PluginCanvasView
@@ -700,6 +712,7 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
         }}
         sessions={sessions}
         voice={c.canvasVoice}
+        reloadSeq={reloadSeq()}
         class={framed() ? `m-3 flex-1 overflow-hidden ${WEB_SAFE_CARD_CORNERS} border border-line-soft` : "flex-1 overflow-hidden"}
       />
     </View>
