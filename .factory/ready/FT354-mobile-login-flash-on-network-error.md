@@ -103,3 +103,9 @@ Installs: none listed by the coder (nothing unpinned installed; `nsh` was alread
 Tests: `nsh check` passes. `web/console-nsh/scripts/test.sh` on the new file plus `login`, `login-errors`, `login-server`, `login-no-password`, `login-trust`, `logout-stays`, `session-renewal`, `local-cache`, `insight_late_401_newer_session` and `insight_router_superseded_guard_endpoint`: 11 files, 0 failed. The coder also ran the full Console suite (all files, incl. Chrome) to completion with no failures reported before committing. Factory test command passes (`gofmt -l` clean, `go vet ./...`, `go test ./...` with `GOTOOLCHAIN=go1.27.5`; this machine's default `go` is 1.26.10 and cannot run the module, which needs go >= 1.27.5).
 
 Not checked: the real phone app on a real network blip (no device/emulator in this run; behaviour is covered headlessly on Android platform in the harness). No UI look changed.
+
+## factory · review · 2026-12-26 08:01
+head: 1af3fa7b64dbd00fc96d9109364786d3c842fc3c
+verdict: pass
+notes:
+- [P2] web/console-nsh/tests/router-auth-me-failure.test.tsx:186: the test waits for the main screen to appear before calling expectNoDetour, so it could miss a login page mounted briefly before that; the same pattern is at lines 196 and 319. The acceptance asks for coverage from launch to the target page appearing. The implementation itself passes code review, but the test cannot fully prove this.
