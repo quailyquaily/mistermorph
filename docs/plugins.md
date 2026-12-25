@@ -604,6 +604,8 @@ object-src 'none'; form-action 'none'
 
 All scripts and styles must be inline in the single HTML entry file, and images/fonts must use `data:` (or `blob:`) URLs. The page cannot `fetch`, open WebSockets, or load sibling files from the plugin directory or network.
 
+The Console lays the page out inside a container that already keeps clear of the status bar, display cutout, and home indicator, so the page needs no safe-area padding of its own. `viewport-fit=cover` is removed from the page's `<meta name="viewport">` (other viewport directives are kept), including from a viewport meta the page's script creates or changes; otherwise Android would hand the window's insets to the page through `env(safe-area-inset-*)` and the room would be taken twice.
+
 #### Audio and video from elsewhere
 
 As the sole network exception, `canvas.media` can whitelist up to **8** origins for HTML `<audio>` and `<video>` elements:

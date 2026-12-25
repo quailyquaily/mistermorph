@@ -336,7 +336,8 @@ func CanvasContentSecurityPolicy(media ...string) string {
 
 // canvasDocument puts the policy before everything the page's author wrote, so nothing in the page
 // (a comment, an early script) can come ahead of it. The page's own doctype, now second, is
-// ignored by the parser.
-func canvasDocument(html string, media ...string) string {
-	return `<!doctype html><meta http-equiv="Content-Security-Policy" content="` + CanvasContentSecurityPolicy(media...) + `">` + "\n" + html
+// ignored by the parser. The page comes without `viewport-fit=cover` (canvas_viewport.go); its
+// revision is of the file as the plugin wrote it.
+func canvasDocument(page string, media ...string) string {
+	return `<!doctype html><meta http-equiv="Content-Security-Policy" content="` + CanvasContentSecurityPolicy(media...) + `">` + "\n" + withoutViewportFitCover(page)
 }
