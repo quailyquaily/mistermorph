@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/agentdb"
+	"github.com/quailyquaily/mistermorph/internal/sqlitedb"
 )
 
 func TestNewJobIDIsJobUUIDv4(t *testing.T) {
@@ -493,23 +494,20 @@ func TestRepeatedRunsOfAJobHaveSeparateRunIDs(t *testing.T) {
 // other table and row when this version migrates it, and its list moves into jobs.
 func TestUpgradeFromAnAgentDBBeforeTheJobsTableKeepsItsState(t *testing.T) {
 	dir := t.TempDir()
-	legacyAgentDB(t, dir, true,
-		`('kept', 0, 'Kept', 0, '', '0 9 * * *', '', 'kept', '', '', '', '', '[]', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', NULL, '')`)
 	path := filepath.Join(dir, "agent.db")
-	raw := openRawAgentDB(t, path)
+	raw, err := sqlitedb.OpenWithOptions(context.Background(), path, agentdb.Migrations()[:5], sqlitedb.Options{Durable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, stmt := range []string{
+		`INSERT INTO cron_tasks (id, position, title, enabled, at, cron, tz, content, chat_id, mention,
+			llm_profile, workspace_dir, bash_env, created_at, updated_at, last_run_at, last_run_status)
+			VALUES ('kept', 0, 'Kept', 0, '', '0 9 * * *', '', 'kept', '', '', '', '', '[]', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', NULL, '')`,
+		`INSERT INTO meta (key, value) VALUES ('imported:cron', '{"at":"2026-11-09T00:00:00Z","rename":["cron.yaml"]}')`,
 		`INSERT INTO settings (path, kind, value, updated_at) VALUES ('llm.model', 'string', '"gpt-x"', '2026-01-01T00:00:00Z')`,
 		`INSERT INTO heartbeat_workflows (id, position, title, instructions, created_at, updated_at) VALUES ('hb', 0, 'HB', 'check', 'a', 'b')`,
 		`INSERT INTO topic_contexts (conversation_key, topic_id, updated_at) VALUES ('console:t1', 't1', 'now')`,
 		`INSERT INTO meta (key, value) VALUES ('import_rejects:persona', '{"count":1,"rejects":[]}')`,
-		// What a version before the jobs table left: no jobs table, schema 5.
-		`DROP TABLE jobs`,
-		`DROP TABLE job_runs`,
-		`DROP TABLE workspace_uses`,
-		`DROP TABLE llm_provider_models`,
-		`DROP TABLE roles`,
-		`DROP TABLE role_sets`,
-		`PRAGMA user_version = 5`,
 	} {
 		if _, err := raw.Exec(stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
@@ -524,8 +522,8 @@ func TestUpgradeFromAnAgentDBBeforeTheJobsTableKeepsItsState(t *testing.T) {
 	}
 	check := openRawAgentDB(t, path)
 	var version int
-	if err := check.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 16 {
-		t.Fatalf("user_version = %d, %v", version, err)
+	if err := check.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != len(agentdb.Migrations()) {
+		t.Fatalf("user_version = %d, %v; want %d", version, err, len(agentdb.Migrations()))
 	}
 	for query, want := range map[string]int{
 		`SELECT count(*) FROM settings WHERE path = 'llm.model' AND value = '"gpt-x"'`: 1,
