@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * The files other apps shared to this one, kept in the app's private storage until the app took
+ * What other apps shared to this one (files, and the text that came with them or alone), kept in the app's private storage until the app took
  * them (`morph.share.*`): the part that needs no Android. {@link ShareReceiveActivity} copies what
  * a share names in here while Android still lets it read them; the app lists what waits
  * ({@link #pending}), uploads each file from here and lets it go ({@link #release}).
@@ -24,6 +24,8 @@ import java.util.regex.Pattern;
  * <p>One directory per share, named by the share's id; in it one numbered directory per file, in
  * the order the files were shared, holding its bytes as {@code data} and what is known of it as
  * {@code name}, {@code type} and {@code size} (and {@code error} for one that could not be kept).
+ * The text of a share (a link, a caption, words alone) is its {@code text} file and its subject or
+ * title its {@code subject} file, both bounded here; a share without them has neither file.
  * A share counts once its {@code ready} file is there: one cut short while it was copied never
  * shows, and is removed. Nothing a sharing app says names a path here: a file's name is only
  * text, kept for the upload.
@@ -38,6 +40,14 @@ final class SharedFiles {
     /** A share still without its `ready` after this long was cut short. */
     static final long STAGING_MS = 30L * 60 * 1000;
     private static final int NAME_MAX = 120;
+    /**
+     * The most of a share's text that is kept, in UTF-8 bytes: 64 KiB. Longer text is cut there, at
+     * a whole character. This store owns the bound: whatever a sharing app sends, no more is
+     * written, and no more is read back.
+     */
+    static final int MAX_TEXT_BYTES = 64 * 1024;
+    /** The most of a share's subject or title that is kept, in UTF-8 bytes: a title, not a body. */
+    static final int MAX_SUBJECT_BYTES = 1024;
 
     /** Why a file of a share is not here: the app words them. */
     static final String TOO_LARGE = "too_large";
@@ -121,6 +131,17 @@ final class SharedFiles {
             write(new File(entry, "size"), String.valueOf(copied));
         }
 
+        /**
+         * Keeps the share's text (`EXTRA_TEXT`: a link, a caption, words) and its subject or title,
+         * each as it came but for its bound ({@link #MAX_TEXT_BYTES}, {@link #MAX_SUBJECT_BYTES}).
+         * One that is null or only white space is not kept: such a share is as one without it.
+         * The text is only ever text here: a link in it is never opened.
+         */
+        void setText(String text, String subject) {
+            keepText(new File(dir, "text"), text, MAX_TEXT_BYTES);
+            keepText(new File(dir, "subject"), subject, MAX_SUBJECT_BYTES);
+        }
+
         /** Keeps a file by name with why it is not here. */
         void reject(String name, String type, String reason, long toldSize) {
             File entry = next(name, type);
@@ -141,7 +162,7 @@ final class SharedFiles {
             write(new File(entry, "size"), String.valueOf(Math.max(0, toldSize)));
         }
 
-        /** The share is whole: the app may take it. One without a file is kept too, as an empty one. */
+        /** The share is whole: the app may take it. One without a file or text is kept too, as an empty one. */
         void commit() {
             write(new File(dir, "ready"), String.valueOf(clock.now()));
         }
@@ -164,7 +185,8 @@ final class SharedFiles {
     }
 
     /**
-     * The shares that wait, oldest first: `{ id, files: [{ id, name, type, size, error? }] }`.
+     * The shares that wait, oldest first: `{ id, files: [{ id, name, type, size, error? }], text?, subject? }`
+     * (`text` and `subject` only for a share that has them).
      * Removes what is too old to wait and what was cut short.
      */
     List<Map<String, Object>> pending() {
@@ -207,6 +229,10 @@ final class SharedFiles {
             Map<String, Object> share = new LinkedHashMap<>();
             share.put("id", dir.getName());
             share.put("files", files);
+            String text = readText(new File(dir, "text"), MAX_TEXT_BYTES);
+            if (!text.isEmpty()) share.put("text", text);
+            String subject = readText(new File(dir, "subject"), MAX_SUBJECT_BYTES);
+            if (!subject.isEmpty()) share.put("subject", subject);
             shares.add(share);
         }
         return shares;
@@ -242,7 +268,10 @@ final class SharedFiles {
         return entry == null ? UNREADABLE : read(new File(entry, "error"), "");
     }
 
-    /** Lets a file go (its id), or a whole share (the share's id). A share without files goes too. */
+    /**
+     * Lets a file go (its id), or a whole share (the share's id). A share without files goes too.
+     * A share's text goes with the share, or with the last of its files.
+     */
     void release(String id) {
         String text = id == null ? "" : id;
         if (SHARE_ID.matcher(text).matches()) {
@@ -326,6 +355,57 @@ final class SharedFiles {
             out.write(text.getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             // Read back as its default.
+        }
+    }
+
+    /**
+     * `text` cut to at most `max` UTF-8 bytes, at a whole character: never in the middle of one's
+     * bytes, so what is kept is valid UTF-8.
+     */
+    static byte[] bounded(String text, int max) {
+        byte[] bytes = (text == null ? "" : text).getBytes(StandardCharsets.UTF_8);
+        if (bytes.length <= max) return bytes;
+        int end = Math.max(0, max);
+        // The first byte left out is inside a character: that character goes whole.
+        while (end > 0 && (bytes[end] & 0xC0) == 0x80) end--;
+        return Arrays.copyOf(bytes, end);
+    }
+
+    /** The first of `candidates` that has more than white space, as it is; "" when none has. */
+    static String firstText(String... candidates) {
+        for (String candidate : candidates) {
+            if (candidate != null && !candidate.trim().isEmpty()) return candidate;
+        }
+        return "";
+    }
+
+    private static void keepText(File file, String text, int max) {
+        if (text == null || text.trim().isEmpty()) return;
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(bounded(text, max));
+        } catch (IOException | RuntimeException e) {
+            // Not kept: the share is as one without it.
+            file.delete();
+        }
+    }
+
+    /**
+     * A share's kept text as it was written, or "": none, or only white space. No more than `max`
+     * bytes are read whatever is in the file, and what is read is cut to whole characters again.
+     */
+    private static String readText(File file, int max) {
+        try {
+            if (!file.isFile()) return "";
+            byte[] bytes = new byte[(int) Math.min(file.length(), (long) max + 4)];
+            int filled = 0;
+            try (InputStream in = new FileInputStream(file)) {
+                int read;
+                while (filled < bytes.length && (read = in.read(bytes, filled, bytes.length - filled)) > 0) filled += read;
+            }
+            String text = new String(bounded(new String(bytes, 0, filled, StandardCharsets.UTF_8), max), StandardCharsets.UTF_8);
+            return text.trim().isEmpty() ? "" : text;
+        } catch (IOException | RuntimeException e) {
+            return "";
         }
     }
 
