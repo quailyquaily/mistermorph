@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
 )
@@ -46,7 +45,7 @@ func buildTranscriptionOptions(req llm.TranscriptionRequest, defaultProvider, de
 	if provider != "" {
 		opts = append(opts, uniaiapi.WithAudioProvider(provider))
 	}
-	extra := structs.NewJSONMap()
+	extra := uniaiapi.JSONMap{}
 	if language := strings.TrimSpace(req.Language); language != "" {
 		extra["language"] = language
 	}

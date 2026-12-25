@@ -60,14 +60,14 @@ func TestModelsLibraryRoute(t *testing.T) {
 		t.Fatalf("models = %d, latest_checked_at = %q", len(payload.Models), payload.LatestCheckedAt)
 	}
 	for _, model := range payload.Models {
-		if model.Provider == "openai" && model.Model == "gpt-6.2-astra" {
+		if model.Provider == "openai" && model.Model == "gpt-6.3-astra" {
 			if !model.Latest || model.Input != 8 || model.ContextWindowTokens != 1050000 || len(model.Tiers) != 2 || model.Tiers[1].Input != 16 {
-				t.Fatalf("gpt-6.2-astra = %+v", model)
+				t.Fatalf("gpt-6.3-astra = %+v", model)
 			}
 			return
 		}
 	}
-	t.Fatalf("gpt-6.2-astra is not in the library")
+	t.Fatalf("gpt-6.3-astra is not in the library")
 }
 
 // The page prices requests with the catalog the usage totals are priced with: the configured file's.

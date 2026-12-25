@@ -7,27 +7,28 @@
 # (uniai.DefaultPricingCatalog); llm/model_latest_catalog_test.go and
 # internal/modelslibrary check that each one is priced.
 version: 1
-checked_at: "2026-12-09"
+checked_at: "2026-12-25"
 providers:
   openai:
-    - gpt-6.2-astra
+    - gpt-6.3-astra
     - gpt-6.2-sol
     - gpt-6.1-terra
     - gpt-6-luna
   anthropic:
     - claude-fable-5-2
     - claude-mythos-5-2
-    - claude-opus-5-5
-    - claude-sonnet-5-5
+    - claude-opus-5-6
+    - claude-sonnet-5-6
     - claude-haiku-5-5
   gemini:
     - gemini-4-carbon
-    - gemini-4-argon
+    - gemini-4-neon
+    - gemini-helium
     - gemini-4-hydrogen
     - gemini-3.8-flash
     - gemini-3.5-flash-lite
   zai:
-    - GLM-5.3
+    - GLM-5.4
     - GLM-5.3-Flash
     - GLM-5.3-FlashX
   moonshot:
@@ -35,14 +36,18 @@ providers:
     - kimi-k3.1-pro-highspeed
     - kimi-k2.7-code
   minimax:
-    - MiniMax-M3
+    - MiniMax-M4
+    - MiniMax-M4-Highspeed
+    - MiniMax-M3.1-Flash
   xai:
     - grok-4.7
   deepseek:
     - deepseek-v4-pro
     - deepseek-flash
   mistral:
-    - mistral-large-2512
+    - mistral-large-4
+    - mistral-5-flash
+    - mistral-5-nano
     - mistral-medium-3-5
     - mistral-small-2603
     - devstral-2512
@@ -50,12 +55,15 @@ providers:
     - command-a-03-2025
   sakana:
     - fugu-ultra-20260615
+    - fugu-max-v2.0
     - sakana-namazu-v1.0
   groq:
+    - qwen/qwen3.8-27b
     - llama-3.3-70b-versatile
   meta:
     - muse-wonder-1.0
     - muse-spark-1.3
     - muse-ember-1.1
   qwen:
+    - qwen4-max
     - qwen4-35b-a3b

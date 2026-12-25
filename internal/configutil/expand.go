@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/go-viper/encoding/ini"
 	"github.com/quailyquaily/mistermorph/internal/configstore"
 
 	"github.com/quailyquaily/mistermorph/internal/secref"
@@ -280,7 +281,9 @@ func expandStructuredConfigScalarRefs(
 	resolver *secref.Resolver,
 	override func([]string) (string, bool),
 ) (secref.Result, error) {
-	parsed := viper.New()
+	codecs := viper.NewCodecRegistry()
+	_ = codecs.RegisterCodec("ini", ini.Codec{})
+	parsed := viper.NewWithOptions(viper.WithCodecRegistry(codecs))
 	parsed.SetConfigType(configType)
 	if err := parsed.ReadConfig(bytes.NewReader(raw)); err != nil {
 		return secref.Result{}, err

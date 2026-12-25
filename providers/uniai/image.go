@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
 )
@@ -99,11 +98,11 @@ func hasImageOptions(opts uniaiapi.ImageOptions) bool {
 	return len(opts.OpenAI) > 0 || len(opts.Gemini) > 0 || len(opts.Cloudflare) > 0
 }
 
-func cloneJSONMap(in map[string]any) structs.JSONMap {
+func cloneJSONMap(in map[string]any) uniaiapi.JSONMap {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make(structs.JSONMap, len(in))
+	out := make(uniaiapi.JSONMap, len(in))
 	for key, value := range in {
 		key = strings.TrimSpace(key)
 		if key == "" {

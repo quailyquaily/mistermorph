@@ -7,16 +7,20 @@ func TestIsLatestModel(t *testing.T) {
 		provider, model string
 		want            bool
 	}{
-		{"openai", "gpt-6.2-astra", true},
+		{"openai", "gpt-6.3-astra", true},
+		{"openai", "gpt-6.2-astra", false},
 		{"OpenAI", "GPT-6.2-Sol", true},
 		{"openai", "gpt-6.1-terra", true},
 		{"openai", "gpt-5.5-pro", false},
 		{"anthropic", "claude-fable-5-2", true},
+		{"anthropic", "claude-opus-5-6", true},
+		{"anthropic", "claude-opus-5-5", false},
 		{"anthropic", "claude-opus-4-8", false},
-		{"zai", "glm-5.3", true},
+		{"zai", "glm-5.4", true},
+		{"zai", "glm-5.3", false},
 		// A model is the latest of its own provider's line only.
-		{"anthropic", "gpt-6.2-astra", false},
-		{"", "gpt-6.2-astra", false},
+		{"anthropic", "gpt-6.3-astra", false},
+		{"", "gpt-6.3-astra", false},
 		{"openai", "", false},
 	}
 	for _, tt := range tests {

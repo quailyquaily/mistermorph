@@ -50,8 +50,8 @@ func (c *Client) buildChatOptions(req llm.Request, forceJSON bool) []uniaiapi.Ch
 	}
 
 	opts := []uniaiapi.ChatOption{uniaiapi.WithReplaceMessages(msgs...)}
-	openAIOptions := structs.JSONMap{}
-	azureOptions := structs.JSONMap{}
+	openAIOptions := uniaiapi.JSONMap{}
+	azureOptions := uniaiapi.JSONMap{}
 	if provider != "" {
 		opts = append(opts, uniaiapi.WithProvider(provider))
 	}
@@ -203,13 +203,19 @@ func supportsReasoningDetails(provider, model string) bool {
 	}
 }
 
-func mergeProviderOptions(raw any, dst structs.JSONMap) {
+func mergeProviderOptions(raw any, dst uniaiapi.JSONMap) {
 	if dst == nil {
 		return
 	}
 	switch values := raw.(type) {
 	case nil:
 		return
+	case uniaiapi.JSONMap:
+		for key, value := range values {
+			if strings.TrimSpace(key) != "" {
+				dst[key] = value
+			}
+		}
 	case structs.JSONMap:
 		for key, value := range values {
 			if strings.TrimSpace(key) != "" {

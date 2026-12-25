@@ -32,21 +32,21 @@ func TestBuildDefaultCatalog(t *testing.T) {
 		}
 	}
 
-	astra, ok := find(lib, "openai", "gpt-6.2-astra")
+	astra, ok := find(lib, "openai", "gpt-6.3-astra")
 	if !ok {
-		t.Fatalf("gpt-6.2-astra is not listed")
+		t.Fatalf("gpt-6.3-astra is not listed")
 	}
 	if astra.Input != 8 || astra.Output != 40 || astra.CachedInput == nil || *astra.CachedInput != 0.4 {
-		t.Fatalf("gpt-6.2-astra standard rates = %+v", astra.Rates)
+		t.Fatalf("gpt-6.3-astra standard rates = %+v", astra.Rates)
 	}
 	if len(astra.Tiers) != 2 || astra.Tiers[0].MaxInputTokens == nil || *astra.Tiers[0].MaxInputTokens != 272000 {
-		t.Fatalf("gpt-6.2-astra tiers = %+v", astra.Tiers)
+		t.Fatalf("gpt-6.3-astra tiers = %+v", astra.Tiers)
 	}
 	if astra.Tiers[1].MaxInputTokens != nil || astra.Tiers[1].Input != 16 || astra.Tiers[1].Output != 60 {
-		t.Fatalf("gpt-6.2-astra long-context tier = %+v", astra.Tiers[1])
+		t.Fatalf("gpt-6.3-astra long-context tier = %+v", astra.Tiers[1])
 	}
 	if astra.ContextWindowTokens != 1050000 || !astra.Latest {
-		t.Fatalf("gpt-6.2-astra window, latest = %d, %v", astra.ContextWindowTokens, astra.Latest)
+		t.Fatalf("gpt-6.3-astra window, latest = %d, %v", astra.ContextWindowTokens, astra.Latest)
 	}
 
 	fable, ok := find(lib, "anthropic", "claude-fable-5-2")

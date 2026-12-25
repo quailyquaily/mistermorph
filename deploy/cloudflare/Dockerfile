@@ -17,7 +17,7 @@ COPY assets/config/ ./assets/config/
 COPY web/console-nsh/ ./web/console-nsh/
 RUN web/console-nsh/scripts/build-web.sh /src/console-dist
 
-FROM golang:1.26.10-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 WORKDIR /src
 RUN apk add --no-cache ca-certificates git
 COPY go.mod go.sum ./

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
 )
@@ -168,7 +167,7 @@ func stripExplicitCacheControl(req llm.Request, stripSystemParts, stripOtherPart
 	return out
 }
 
-func applyPromptCacheOptions(provider, model, cacheTTL, cacheKeyPrefix string, req llm.Request, openAIOptions, azureOptions structs.JSONMap) {
+func applyPromptCacheOptions(provider, model, cacheTTL, cacheKeyPrefix string, req llm.Request, openAIOptions, azureOptions uniaiapi.JSONMap) {
 	if strings.EqualFold(strings.TrimSpace(req.InferenceProvider), "groq") {
 		return
 	}
@@ -176,7 +175,7 @@ func applyPromptCacheOptions(provider, model, cacheTTL, cacheKeyPrefix string, r
 		return
 	}
 	key := derivedPromptCacheKey(provider, model, cacheKeyPrefix, req)
-	var target structs.JSONMap
+	var target uniaiapi.JSONMap
 	normalizedProvider := strings.ToLower(strings.TrimSpace(provider))
 	switch normalizedProvider {
 	case "openai", "openai_resp", "openai_codex":
@@ -207,7 +206,13 @@ func openAIModelUsesPromptCacheOptions(model string) bool {
 		openAIModelMatchesFamily(model, "gpt-6-astra") ||
 		openAIModelMatchesFamily(model, "gpt-6-sol") ||
 		openAIModelMatchesFamily(model, "gpt-6-luna") ||
-		openAIModelMatchesFamily(model, "gpt-6-1-sol")
+		openAIModelMatchesFamily(model, "gpt-6-cyber") ||
+		openAIModelMatchesFamily(model, "gpt-6-1-sol") ||
+		openAIModelMatchesFamily(model, "gpt-6-1-terra") ||
+		openAIModelMatchesFamily(model, "gpt-6-2-astra") ||
+		openAIModelMatchesFamily(model, "gpt-6-2-sol") ||
+		openAIModelMatchesFamily(model, "gpt-6-2-cyber") ||
+		openAIModelMatchesFamily(model, "gpt-6-3-astra")
 }
 
 func openAIModelMatchesFamily(model, family string) bool {

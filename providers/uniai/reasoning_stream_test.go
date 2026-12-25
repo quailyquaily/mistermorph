@@ -141,6 +141,9 @@ func TestClientStreamsCompatibleReasoningForCustomModel(t *testing.T) {
 					fmt.Fprintln(w, `data: {"id":"test","object":"chat.completion.chunk","model":"deployment-alias","choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":"stop"}]}`)
 					fmt.Fprint(w, "\ndata: [DONE]\n\n")
 				}))
+				if provider == "azure" {
+					serverURL = strings.Replace(serverURL, "http://", "https://", 1)
+				}
 				client, err := New(Config{Provider: provider, Model: "deployment-alias", Endpoint: serverURL, APIKey: "test-key"})
 				if err != nil {
 					t.Fatalf("New(): %v", err)

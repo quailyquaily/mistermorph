@@ -2,6 +2,22 @@ version: 1
 models:
   # OpenAI
   - provider: openai
+    model: gpt-6.3-astra
+    aliases:
+      - openai/gpt-6.3-astra
+    context_window_tokens: 1050000
+    sources:
+      - url: https://developers.openai.com/api/docs/models/gpt-6.3-astra
+        checked_at: "2026-12-25"
+  - provider: openai
+    model: gpt-6.2-cyber
+    aliases:
+      - openai/gpt-6.2-cyber
+    context_window_tokens: 1050000
+    sources:
+      - url: https://developers.openai.com/api/docs/models/gpt-6.2-cyber
+        checked_at: "2026-12-25"
+  - provider: openai
     model: gpt-6.2-astra
     aliases:
       - openai/gpt-6.2-astra
@@ -50,6 +66,14 @@ models:
       - url: https://developers.openai.com/api/docs/models/gpt-6-luna
         checked_at: "2026-09-23"
   - provider: openai
+    model: gpt-6-cyber
+    aliases:
+      - openai/gpt-6-cyber
+    context_window_tokens: 1050000
+    sources:
+      - url: https://developers.openai.com/api/docs/models/gpt-6-cyber
+        checked_at: "2026-12-25"
+  - provider: openai
     model: gpt-6-astra
     aliases:
       - openai/gpt-6-astra
@@ -57,6 +81,14 @@ models:
     sources:
       - url: https://developers.openai.com/api/docs/models/gpt-6-astra
         checked_at: "2026-09-06"
+  - provider: openai
+    model: gpt-5.6-cyber
+    aliases:
+      - openai/gpt-5.6-cyber
+    context_window_tokens: 400000
+    sources:
+      - url: https://developers.openai.com/api/docs/models/gpt-5.6-cyber
+        checked_at: "2026-12-25"
   - provider: openai
     model: gpt-5.6-sol
     aliases:
@@ -167,15 +199,28 @@ models:
 
   # Sakana AI
   - provider: sakana
+    model: fugu-max-v2.0
+    aliases:
+      - fugu-max
+      - sakana/fugu-max-v2.0
+      - sakana/fugu-max
+    context_window_tokens: 1000000
+    sources:
+      - url: https://console.sakana.ai/get-started
+        checked_at: "2026-12-25"
+      - url: https://console.sakana.ai/models
+        checked_at: "2026-12-25"
+  - provider: sakana
     model: fugu-ultra-20260615
     aliases:
       - fugu-ultra
+      - fugu-ultra-v2.0
       - fugu-ultra-v1.0
       - fugu-ultra-v1.1
     context_window_tokens: 1000000
     sources:
       - url: https://console.sakana.ai/get-started
-        checked_at: "2026-09-06"
+        checked_at: "2026-12-25"
   - provider: sakana
     model: sakana-namazu-v1.0
     aliases:
@@ -186,6 +231,28 @@ models:
         checked_at: "2026-09-06"
 
   # Anthropic
+  - provider: anthropic
+    model: claude-opus-5-6
+    aliases:
+      - anthropic/claude-opus-5-6
+      - claude-opus-5.6
+      - anthropic/claude-opus-5.6
+    context_window_tokens: 1000000
+    max_output_tokens: 128000
+    sources:
+      - url: https://platform.claude.com/docs/en/models/opus-5-6/overview
+        checked_at: "2026-12-25"
+  - provider: anthropic
+    model: claude-sonnet-5-6
+    aliases:
+      - anthropic/claude-sonnet-5-6
+      - claude-sonnet-5.6
+      - anthropic/claude-sonnet-5.6
+    context_window_tokens: 1000000
+    max_output_tokens: 128000
+    sources:
+      - url: https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+        checked_at: "2026-12-25"
   - provider: anthropic
     model: claude-sonnet-5-5
     aliases:
@@ -414,6 +481,24 @@ models:
       - url: https://aistudio.google.com/docs/models/gemini-4-argon
         checked_at: "2026-11-15"
   - provider: gemini
+    model: gemini-4-neon
+    aliases:
+      - google/gemini-4-neon
+      - models/gemini-4-neon
+    context_window_tokens: 1048576
+    sources:
+      - url: https://aistudio.google.com/docs/models/gemini-4-neon
+        checked_at: "2026-12-25"
+  - provider: gemini
+    model: gemini-helium
+    aliases:
+      - google/gemini-helium
+      - models/gemini-helium
+    context_window_tokens: 1048576
+    sources:
+      - url: https://aistudio.google.com/docs/models/gemini-helium
+        checked_at: "2026-12-25"
+  - provider: gemini
     model: gemini-4-hydrogen
     aliases:
       - google/gemini-4-hydrogen
@@ -529,10 +614,43 @@ models:
 
   # Mistral
   - provider: mistral
+    model: mistral-5-flash
+    aliases:
+      - mistral/mistral-5-flash
+      - mistral-5-0-flash
+      - mistral/mistral-5-0-flash
+    context_window_tokens: 1000000
+    max_output_tokens: 256000
+    sources:
+      - url: https://docs.mistral.ai/models/mistral-5-flash
+        checked_at: "2026-12-25"
+  - provider: mistral
+    model: mistral-5-nano
+    aliases:
+      - mistral/mistral-5-nano
+      - mistral-5-0-nano
+      - mistral/mistral-5-0-nano
+    context_window_tokens: 1000000
+    max_output_tokens: 256000
+    sources:
+      - url: https://docs.mistral.ai/models/mistral-5-nano
+        checked_at: "2026-12-25"
+  - provider: mistral
+    model: mistral-large-4
+    aliases:
+      - mistral/mistral-large-4
+      - mistral-large-4-0
+      - mistral/mistral-large-4-0
+      - mistral-large
+      - mistral-large-latest
+    context_window_tokens: 1000000
+    sources:
+      - url: https://docs.mistral.ai/models/mistral-large-4-0
+        checked_at: "2026-12-25"
+  - provider: mistral
     model: mistral-large-2512
     aliases:
       - mistral/mistral-large-2512
-      - mistral-large-latest
     context_window_tokens: 256000
     sources:
       - url: https://docs.mistral.ai/models/model-cards/mistral-large-3-25-12
@@ -559,10 +677,21 @@ models:
     model: mistral-small-2603
     aliases:
       - mistral/mistral-small-2603
+      - mistral-small-4-0-26-03
+      - mistral-small-latest
     context_window_tokens: 256000
     sources:
       - url: https://docs.mistral.ai/models/model-cards/mistral-small-4-0-26-03
-        checked_at: "2026-05-24"
+        checked_at: "2026-12-25"
+  - provider: mistral
+    model: zai-glm-5-4
+    aliases:
+      - mistral/zai-glm-5-4
+    context_window_tokens: 1000000
+    max_output_tokens: 128000
+    sources:
+      - url: https://docs.mistral.ai/models/zai-glm-5-4
+        checked_at: "2026-12-25"
   - provider: mistral
     model: devstral-2512
     aliases:
@@ -601,6 +730,14 @@ models:
 
   # Z.AI
   - provider: zai
+    model: GLM-5.4
+    aliases:
+      - zai/glm-5.4
+    context_window_tokens: 1048576
+    sources:
+      - url: https://docs.z.ai/guides/llm/glm-5.4
+        checked_at: "2026-12-25"
+  - provider: zai
     model: GLM-5.3
     context_window_tokens: 1048576
     sources:
@@ -612,6 +749,22 @@ models:
     sources:
       - url: https://docs.z.ai/guides/vlm/glm-5.3-flash
         checked_at: "2026-09-06"
+  - provider: zai
+    model: GLM-5.3-FlashX
+    aliases:
+      - zai/glm-5.3-flashx
+    context_window_tokens: 1048576
+    sources:
+      - url: https://docs.z.ai/guides/vlm/glm-5.3-flash
+        checked_at: "2026-12-25"
+  - provider: zai
+    model: GLM-5.3-FlashX-Legal
+    aliases:
+      - zai/glm-5.3-flashx-legal
+    context_window_tokens: 1048576
+    sources:
+      - url: https://docs.z.ai/guides/vlm/glm-5.3-flash
+        checked_at: "2026-12-25"
   - provider: zai
     model: GLM-5
     context_window_tokens: 128000
@@ -713,6 +866,30 @@ models:
 
   # MiniMax
   - provider: minimax
+    model: MiniMax-M4
+    aliases:
+      - minimax/MiniMax-M4
+    context_window_tokens: 1000000
+    sources:
+      - url: https://platform.minimax.io/docs/guides/models-intro
+        checked_at: "2026-12-25"
+  - provider: minimax
+    model: MiniMax-M4-Highspeed
+    aliases:
+      - minimax/MiniMax-M4-Highspeed
+    context_window_tokens: 1000000
+    sources:
+      - url: https://platform.minimax.io/docs/guides/models-intro
+        checked_at: "2026-12-25"
+  - provider: minimax
+    model: MiniMax-M3.1-Flash
+    aliases:
+      - minimax/MiniMax-M3.1-Flash
+    context_window_tokens: 1000000
+    sources:
+      - url: https://platform.minimax.io/docs/guides/models-intro
+        checked_at: "2026-12-25"
+  - provider: minimax
     model: MiniMax-M3
     context_window_tokens: 1000000
     sources:
@@ -788,11 +965,12 @@ models:
     aliases:
       - deepseek/deepseek-flash
       - deepseek-v4.1-flash
+      - deepseek-v4.1-flash-1214
       - deepseek-v4.1-flash-1017
     context_window_tokens: 1000000
     sources:
       - url: https://api-docs.deepseek.com/quick_start/pricing
-        checked_at: "2026-12-05"
+        checked_at: "2026-12-25"
   - provider: deepseek
     model: deepseek-v4-pro
     context_window_tokens: 1000000
@@ -919,6 +1097,15 @@ models:
     sources:
       - url: https://console.groq.com/docs/models
         checked_at: "2026-05-24"
+  - provider: groq
+    model: qwen/qwen3.8-27b
+    aliases:
+      - qwen3.8-27b
+    context_window_tokens: 131072
+    max_output_tokens: 16384
+    sources:
+      - url: https://console.groq.com/docs/model/qwen/qwen3.8-27b
+        checked_at: "2026-12-25"
   - provider: groq
     model: llama-3.3-70b-versatile
     aliases:
@@ -1051,6 +1238,16 @@ models:
         checked_at: "2026-05-24"
   # Alibaba Qwen (Model Studio)
   - provider: qwen
+    model: qwen4-max
+    aliases:
+      - qwen/qwen4-max
+      - qwen4-max-preview
+      - qwen/qwen4-max-preview
+    context_window_tokens: 1000000
+    sources:
+      - url: https://www.alibabacloud.com/help/en/model-studio/qwen4-max
+        checked_at: "2026-12-25"
+  - provider: qwen
     model: qwen4-35b-a3b
     aliases:
       - qwen/qwen4-35b-a3b
@@ -1058,3 +1255,89 @@ models:
     sources:
       - url: https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b
         checked_at: "2026-12-09"
+
+  # Volcengine Ark (Doubao Seed)
+  - provider: ark
+    model: doubao-seed-evolving
+    context_window_tokens: 1048576
+    max_output_tokens: 262144
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-2-2-turbo-261215
+    context_window_tokens: 1048576
+    max_output_tokens: 262144
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-2-1-pro-260915
+    context_window_tokens: 1048576
+    max_output_tokens: 262144
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-2-1-lite-260915
+    context_window_tokens: 1048576
+    max_output_tokens: 262144
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-2-1-turbo-260628
+    context_window_tokens: 262144
+    max_output_tokens: 262144
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-2-1-pro-260628
+    context_window_tokens: 262144
+    max_output_tokens: 262144
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-2-0-pro-260215
+    context_window_tokens: 262144
+    max_output_tokens: 131072
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-2-0-lite-260428
+    context_window_tokens: 262144
+    max_output_tokens: 131072
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-2-0-mini-260428
+    context_window_tokens: 262144
+    max_output_tokens: 131072
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-character-260628
+    context_window_tokens: 131072
+    max_output_tokens: 32768
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-character-251128
+    context_window_tokens: 131072
+    max_output_tokens: 32768
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
+  - provider: ark
+    model: doubao-seed-translation-250915
+    context_window_tokens: 4096
+    max_output_tokens: 3072
+    sources:
+      - url: https://docs.volcengine.com/docs/82379/1330310
+        checked_at: "2026-12-25"
