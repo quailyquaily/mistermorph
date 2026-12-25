@@ -77,3 +77,11 @@ Installs: Go toolchain 1.27.5 into the Go module cache (GOTOOLCHAIN=auto; machin
 Tests: full required gate passes (`gofmt -l` clean, `go vet ./...`, `go test ./...`, 179 packages), `go test -race ./cmd/mistermorph/consolecmd/` passes, `nsh check` clean, full `web/console-nsh/scripts/test.sh` passes (267 files; 10 non-login files failed in the parallel pass and passed on the script's own rerun). New Go tests in `auth_live_sync_test.go` and new Console pending/server-switch tests in `login-no-password.test.tsx` / `login-server.test.tsx` (all fail against the old code).
 
 Not checked: the login page was not opened in a browser (headless nsh tests only); live sync not tried against a running `morph console` process (handler-level Go tests only).
+
+## factory · review · 2026-12-25 21:23
+head: b2bce985e83826479d7b784e0bb8903e50068295
+verdict: pass
+notes:
+- [P2] web/console-nsh/pages/login/LoginPage.tsx:578: after typing a password for server A and switching servers, `onSaved` re-runs `start()` but does not clear the typed password; when server B also requires a password the field reappears with A's password and a login would send it to B. Clearing the password field on server switch must hold. Pre-existing on base; the pending-period submit guard does not cover this settled case.
+- [P2] web/console-nsh/pages/login/LoginPage.tsx:325: automatic passwordless login that gets a 401 only logs a warning; if `GET /auth/config` then still returns `password_required: false`, the field stays hidden until a manual login attempt. Automatic and manual 401 handling must agree on bringing the field back. Pre-existing on base.
+- [P3] web/console-nsh/components/settings/ConsolePasswordPanel.tsx:51: the password setting still shows a `RestartTag` ("Restart required") although saving `new_password`/`clear_password` now applies to the running server at once, so the label misleads. The tag should go, or apply only to a generic `console.password` reset that still waits for restart.
