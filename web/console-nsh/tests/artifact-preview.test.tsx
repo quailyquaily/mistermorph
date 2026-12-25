@@ -15,6 +15,7 @@ import { resolveConsoleURL } from "../lib/core/context.js";
 const PHONE = { width: 390, height: 844, platform: "android" as const, locale: "en-US" };
 // Full screen is a dialog everywhere but on Android (below): the iPhone is the phone that has one.
 const IPHONE = { ...PHONE, platform: "ios" as const };
+const DESKTOP = { width: 1280, height: 800, locale: "en-US" };
 const PAGE_URL = "http://console.test/api/artifacts/preview/tk-1/hello-world-20261117-185430.html";
 
 const frames = (app: { texts(): string[] }) =>
@@ -78,6 +79,22 @@ test("full screen shows the page in a frame of the window's size, loading again 
   expect(full.h).toBeGreaterThan(600);
   expect(full.w).toBeGreaterThan(300);
 
+  // Phone dialog title bar aligns with maximized Canvas: 57pt tall, 38pt plain PhX in a 44pt pill, 16pt from right edge (button 19pt in).
+  const bar = app.layout("id:chat-artifact-fullscreen-bar")!;
+  const pill = app.layout("id:chat-artifact-fullscreen-close-pill")!;
+  const close = app.layout("id:chat-artifact-fullscreen-dialog-close")!;
+  const glyph = app.layout("id:chat-artifact-fullscreen-dialog-close-glyph.subtle")!;
+  expect(bar.height).toBe(57);
+  expect(Math.abs(pill.width - 44)).toBeLessThan(0.5);
+  expect(Math.abs(pill.height - 44)).toBeLessThan(0.5);
+  expect(Math.abs(close.width - 38)).toBeLessThan(0.5);
+  expect(Math.abs(close.height - 38)).toBeLessThan(0.5);
+  expect(Math.abs(glyph.width - 16)).toBeLessThan(0.5);
+  expect(Math.abs(glyph.height - 16)).toBeLessThan(0.5);
+  expect(Math.abs(bar.x + bar.width - (pill.x + pill.width) - 16)).toBeLessThan(0.5);
+  expect(Math.abs(bar.x + bar.width - (close.x + close.width) - 19)).toBeLessThan(0.5);
+  expect(Math.abs(close.y + close.height / 2 - (bar.y + 28))).toBeLessThanOrEqual(0.5);
+
   await app.press("id:chat-artifact-fullscreen-dialog-close");
   await app.waitFor("id:chat-artifact-web");
   // The dialog's web view goes with the dialog, once it has gone out.
@@ -85,6 +102,35 @@ test("full screen shows the page in a frame of the window's size, loading again 
   expect(app.texts()).toContain("page=loading");
   // The same ticket: nothing asked again.
   expect(app.texts()).toContain("tickets=1");
+});
+
+test("on desktop full screen aligns title bar height (57pt) and close button geometry with maximized Canvas", async () => {
+  const app = await openCard(DESKTOP);
+  await app.press("id:ticket-ok");
+  await app.press("id:page-load");
+  await app.press("label:Fullscreen preview");
+  await app.waitFor("id:chat-artifact-fullscreen-web");
+
+  const bar = app.layout("id:chat-artifact-fullscreen-bar")!;
+  const pill = app.layout("id:chat-artifact-fullscreen-close-pill")!;
+  const close = app.layout("id:chat-artifact-fullscreen-dialog-close")!;
+  const glyph = app.layout("id:chat-artifact-fullscreen-dialog-close-glyph.subtle")!;
+  expect(bar.height).toBe(57);
+  expect(Math.abs(pill.width - 44)).toBeLessThan(0.5);
+  expect(Math.abs(pill.height - 44)).toBeLessThan(0.5);
+  expect(Math.abs(pill.y - bar.y - 6)).toBeLessThan(0.5);
+  expect(Math.abs(close.width - 38)).toBeLessThan(0.5);
+  expect(Math.abs(close.height - 38)).toBeLessThan(0.5);
+  expect(Math.abs(glyph.width - 16)).toBeLessThan(0.5);
+  expect(Math.abs(glyph.height - 16)).toBeLessThan(0.5);
+  // Desktop Canvas right pill sits 12pt from the right edge (button 15pt in) on the 28pt centre line.
+  expect(Math.abs(bar.x + bar.width - (pill.x + pill.width) - 12)).toBeLessThan(0.5);
+  expect(Math.abs(bar.x + bar.width - (close.x + close.width) - 15)).toBeLessThan(0.5);
+  expect(Math.abs(close.y + close.height / 2 - (bar.y + 28))).toBeLessThan(0.5);
+
+  await app.press("id:chat-artifact-fullscreen-dialog-close");
+  await app.waitFor("id:chat-artifact-web");
+  await app.waitUntil(() => app.count("id:chat-artifact-fullscreen-web") === 0);
 });
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -133,6 +179,21 @@ test("on Android full screen keeps the one web view and its loaded page, in no d
   expect(box(app, "id:chat-artifact-fullscreen-cover")).toEqual({ x: 0, y: 0, w: 390, h: 844 });
   expect(app.layout("id:chat-artifact-fullscreen-web")).toMatchObject({ hidden: false, clipped: false });
   expect(app.shows("id:chat-artifact-fullscreen-bar >> text:hello-world-20261117-185430.html")).toBe(true);
+  // Android in-window cover title bar matches phone Canvas maximized: 57pt tall, 38pt plain PhX in 44pt pill, 16pt from right edge (button 19pt in).
+  const bar = app.layout("id:chat-artifact-fullscreen-bar")!;
+  const pill = app.layout("id:chat-artifact-fullscreen-close-pill")!;
+  const close = app.layout("id:chat-artifact-fullscreen-close")!;
+  const glyph = app.layout("id:chat-artifact-fullscreen-close-glyph.subtle")!;
+  expect(bar.height).toBe(57);
+  expect(Math.abs(pill.width - 44)).toBeLessThan(0.5);
+  expect(Math.abs(pill.height - 44)).toBeLessThan(0.5);
+  expect(Math.abs(close.width - 38)).toBeLessThan(0.5);
+  expect(Math.abs(close.height - 38)).toBeLessThan(0.5);
+  expect(Math.abs(glyph.width - 16)).toBeLessThan(0.5);
+  expect(Math.abs(glyph.height - 16)).toBeLessThan(0.5);
+  expect(Math.abs(bar.x + bar.width - (pill.x + pill.width) - 16)).toBeLessThan(0.5);
+  expect(Math.abs(bar.x + bar.width - (close.x + close.width) - 19)).toBeLessThan(0.5);
+  expect(Math.abs(close.y + close.height / 2 - (bar.y + 28))).toBeLessThanOrEqual(0.5);
   // The card under it keeps its height: the conversation does not move.
   expect(box(app, "id:chat-artifact")).toEqual(card);
 
@@ -329,7 +390,7 @@ test("on Android full screen covers the whole window from inside the conversatio
   expect(app.count("id:chat-artifact-fullscreen-dialog")).toBe(0);
   expect(app.layout("id:chat-artifact-fullscreen-cover")).toMatchObject({ x: 0, y: 0, width: 390, height: 844, hidden: false, clipped: false });
   const bar = app.layout("id:chat-artifact-fullscreen-bar")!;
-  expect(bar).toMatchObject({ x: 0, y: area.top, width: 390, clipped: false });
+  expect(bar).toMatchObject({ x: 0, y: area.top, width: 390, height: 57, clipped: false });
   expect(app.layout("id:chat-artifact-fullscreen-web")).toMatchObject({ x: 0, y: bar.y + bar.height, width: 390, height: 844 - area.bottom - bar.y - bar.height, hidden: false, clipped: false });
 
   await app.back();

@@ -11,15 +11,19 @@
 // load reports (onLoadStart, onLoad, onError) drive what the card says meanwhile: loading, or why
 // nothing shows, with a retry.
 //
-// Full screen is a dialog (ui.tsx Modal) whose own web view loads the page again, except on
+// Full screen is a dialog (ui.tsx DialogLayer) whose own web view loads the page again, except on
 // Android: there the app died each time (FT261: SIGTRAP on the RenderThread, in the system
 // WebView's Vulkan draw, soon after the dialog's window came up). The cause was not found, so on
 // Android nothing of what the dialog did is left: the card's one web view stays mounted and is
 // never in a second window. The view around the preview becomes `position: fixed`, which nsh lays
 // out and mounts in the window's root view, above the page (the native view is moved there, in the
 // same window, and neither destroyed nor loaded again); out of full screen it is the card's again.
+// Both paths share the 57pt title bar and plain ToolbarPill close button matching maximized Canvas.
 import { effect, Image, keyboardFrame, platform, safeArea, Text, untracked, View, WebView } from "nsh";
-import { Button, CircleButton, Modal, Spinner, Tip } from "../ui";
+import { Button, DialogLayer, Spinner, Tip } from "../ui";
+import { CHROME_BAR_HEIGHT } from "../frame/metrics";
+import { ToolbarPill, ToolbarPillButton } from "../shared/ToolbarPill";
+import { isMobile } from "../../lib/layout";
 import { dialogLayerInsets } from "../../lib/systemInsets";
 import { onSystemBack } from "../../lib/systemBack";
 import { consoleURL, createArtifactPreviewTicket, renewArtifactPreviewTicket } from "../../lib/core/context.js";
@@ -421,6 +425,35 @@ export function ArtifactPreviewCard(props: {
     </View>
   );
 
+  // Full-screen title bar shared by the DialogLayer path (web/desktop/iOS) and the Android
+  // in-window cover: aligned with maximized Canvas (57pt tall, 38pt plain PhX button inside a
+  // 44pt ToolbarPill, 12pt from the right edge on desktop and 16pt on phone).
+  const fullscreenBar = (closeTestID: string) => (
+    <View
+      class={`flex-row items-center gap-2 border-b border-line pl-4 ${isMobile() ? "pr-4" : "pr-3"}`}
+      style={{ height: CHROME_BAR_HEIGHT }}
+      testID="chat-artifact-fullscreen-bar"
+    >
+      <View class="min-w-0 flex-1 justify-center">
+        <Text
+          class="text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.32px] text-foreground line-clamp-1"
+          role="header"
+        >
+          {name() || label()}
+        </Text>
+      </View>
+      <ToolbarPill testID="chat-artifact-fullscreen-close-pill">
+        <ToolbarPillButton
+          icon="PhX"
+          plain={isMobile()}
+          label={fullscreenLabel()}
+          onPress={() => setFullscreen(false)}
+          testID={closeTestID}
+        />
+      </ToolbarPill>
+    </View>
+  );
+
   return (
     <View class={`gap-2 ${CARD_CORNERS} border border-line-faint bg-card p-3`} testID="chat-artifact">
       <View class="flex-row items-center gap-2">
@@ -475,20 +508,18 @@ export function ArtifactPreviewCard(props: {
             <If when={((state().expanded && state().entryURL) || state().loading) && !state().fullscreen}>
               <View class={`overflow-hidden ${WEB_SAFE_CARD_CORNERS} border border-line-faint`}>{frame(() => false)}</View>
             </If>
-            {/* Full screen: the page fills the dialog below its title bar, edge to edge (`flush`, no body
-                padding); the panel keeps its place inside the system's insets, and its close button. */}
-            <Modal
+            {/* Full screen: the page fills the dialog below its 57pt title bar, edge to edge; the
+                panel keeps its place inside the system's insets, with the canvas-aligned close button. */}
+            <DialogLayer
               open={state().fullscreen}
               onClose={() => setFullscreen(false)}
-              title={name() || label()}
-              size="full"
-              scroll={false}
-              flush
-              closeLabel={fullscreenLabel()}
+              label={name() || label()}
+              panelClass="w-full h-full"
               testID="chat-artifact-fullscreen-dialog"
             >
-              {frame(() => true)}
-            </Modal>
+              {fullscreenBar("chat-artifact-fullscreen-dialog-close")}
+              <View class="flex-1">{frame(() => true)}</View>
+            </DialogLayer>
           </>
         }
       >
@@ -504,24 +535,7 @@ export function ArtifactPreviewCard(props: {
               testID={covers() ? "chat-artifact-fullscreen-cover" : "chat-artifact-inline"}
             >
               <If when={covers()}>
-                <View class="min-h-11 flex-row items-stretch border-b border-line" testID="chat-artifact-fullscreen-bar">
-                  <View class="flex-1 justify-center py-2 pl-3 pr-2">
-                    <Text class="text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.32px] text-foreground line-clamp-1" role="header">
-                      {name() || label()}
-                    </Text>
-                  </View>
-                  <View class="flex-row items-center pr-1.5">
-                    <CircleButton
-                      title={fullscreenLabel()}
-                      icon="PhX"
-                      iconColor="danger"
-                      size="sm"
-                      variant="close"
-                      onPress={() => setFullscreen(false)}
-                      testID="chat-artifact-fullscreen-close"
-                    />
-                  </View>
-                </View>
+                {fullscreenBar("chat-artifact-fullscreen-close")}
               </If>
               {frame(covers)}
             </View>
