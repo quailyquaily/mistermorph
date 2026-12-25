@@ -728,8 +728,8 @@ export function ChatHistoryItem(props: {
   // A sent message (the Vue console's `.chat-history-user`): its time above the bubble at the
   // right, the bubble with its tail around its text and the files it carried, and copy.
   const messageBody = () => (
-    <View class={`gap-[7px] ${role() === "system" ? "items-center" : "items-end"}`}>
-      <View class={role() === "system" ? "w-full" : "relative mr-2"}>
+    <View class={`gap-[7px] ${role() === "system" ? "items-center" : "items-end pr-2"}`}>
+      <View class={role() === "system" ? "w-full" : "relative max-w-full"}>
         <Bubble system={role() === "system"} editing={editingThis()} probe={parts.probe(() => "bubble")}>
           {/* A message of files alone has no text block: no blank slab above them. */}
           <If when={textBlockVisible()}>
@@ -821,7 +821,7 @@ export function ChatHistoryItem(props: {
       </View>
       {/* Its time, then Edit and Copy, at the bubble's right edge (FT140). */}
       <If when={statusText() || copyAvailable() || editAvailable()}>
-        <View class="mr-2 flex-row items-center gap-1" testID="chat-message-actions" {...parts.probe(() => "actions")}>
+        <View class="flex-row items-center gap-1" testID="chat-message-actions" {...parts.probe(() => "actions")}>
           <If when={statusText()}>
             <View class="mr-1" {...parts.probe(() => "time")}>
               {statusMark(true)}
