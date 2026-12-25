@@ -78,3 +78,10 @@ Installs: none beyond the pinned set (Go toolchain 1.27.5 fetched into the throw
 Tests: `nsh check` clean; `scripts/test.sh` chat-solo-thread + button-loading + corners + new border-beam-path + web/chat-solo-thread in Chrome — all pass; full Console suite 268 files 0 failed; factory test (gofmt/vet/go test ./..., 179 packages) exit 0. Manager re-ran the four named test files under a throwaway HOME: 4 files, 0 failed.
 
 Not checked: no screenshot by eye (Chrome check was a numeric probe on a fixture box, not the real card/button); GTK/Android/iOS/GPUI not rendered (paths from nsh 0.10.1 sources, iOS curve is an approximation); Safari/Firefox not run. Paths written outside the worktree/TMPDIR: one coder memory note, and scripts/test.sh's own short /tmp Chrome link (removed by the script); three /tmp/tmp.* folders from coder/test runs were recorded in the run's `outside` list.
+
+## factory · review · 2026-12-26 08:58
+head: e97090296d4bf8e2f5d759203189262acea930ac
+verdict: pass
+notes:
+- [P3] web/console-nsh/tests/border-beam-path.test.tsx:208: the geometry test calls traceBeam directly, so a future rewrite of BorderBeam back to roundRect that bypasses traceBeam could pass this test while drawing the wrong path; the invariant is that the drawn path is the tested path. Current implementation satisfies it; test-coverage gap only.
+- Review ran the factory test (gofmt/vet/go test ./..., 179 packages), nsh check, and scripts/test.sh for border-beam-path, chat-solo-thread, button-loading and corners (32/32) plus Chrome web/chat-solo-thread (5/5): all pass, no branch-caused failures. Reviewer also checked R12 card and R8 button corners in Chrome at 1x and 2x with the animation phase fixed and saw no beam separation; reduced-motion rest stays at 12% of the perimeter, track/halo share the corrected path, and composer/pill/circle callers keep the circular path. Installs: none beyond the pinned set. Not checked by eye in this review either: GTK/Android/iOS/GPUI rendered only from source (Chrome simulated no-corner-shape), Safari/Firefox not run, full Console suite not rerun (builder ran it: 268 files pass).
