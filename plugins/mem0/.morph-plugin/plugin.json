@@ -1,0 +1,63 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "mem0",
+  "id": "com.mistermorph.mem0",
+  "title": "Mem0",
+  "version": "0.4.0",
+  "description": "Keeps the agent's memory in Mem0: memories that bear on a message are recalled before the agent answers, each exchange is sent to Mem0 to remember, and the agent can save, search and delete a memory on purpose. Kept apart per person and per group.",
+  "memory": {
+    "entry": "memory.js"
+  },
+  "config": [
+    {
+      "key": "api_key",
+      "type": "secret",
+      "label": "Mem0 API key",
+      "placeholder": "m0-...",
+      "description": "From app.mem0.ai. Without it the plugin does nothing.",
+      "required": true
+    },
+    {
+      "key": "recall",
+      "type": "boolean",
+      "label": "Recall memories before answering",
+      "default": true
+    },
+    {
+      "key": "capture",
+      "type": "boolean",
+      "label": "Send each exchange to Mem0",
+      "description": "Mem0 picks what is worth keeping from the message and the reply.",
+      "default": true
+    },
+    {
+      "key": "instructions",
+      "type": "text",
+      "label": "What to remember",
+      "description": "Tells Mem0 what to keep from an exchange. Clear it to use Mem0's own judgment.",
+      "default": "Keep what will matter in later conversations: corrections to how the assistant should work, approaches the person confirmed, who people are and how they relate, lasting preferences, ongoing goals, deadlines, and where things live. Do not keep summaries of finished tasks, passing task state, small talk, or anything that looks like a password, key or token."
+    },
+    {
+      "key": "top_k",
+      "type": "number",
+      "label": "Memories recalled per message",
+      "default": 5,
+      "min": 1,
+      "max": 20,
+      "integer": true
+    },
+    {
+      "key": "namespace",
+      "type": "string",
+      "label": "Namespace",
+      "description": "Put before every Mem0 user ID. Set it when several agents share one Mem0 project.",
+      "placeholder": "morph"
+    },
+    {
+      "key": "base_url",
+      "type": "string",
+      "label": "API address",
+      "default": "https://api.mem0.ai"
+    }
+  ]
+}

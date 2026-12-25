@@ -1,0 +1,84 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "notes",
+  "id": "com.example.notes",
+  "title": "Notes",
+  "version": "1.0.0",
+  "description": "Keeps notes for the people the agent talks with.",
+
+  "files": [
+    "skills/take-notes/SKILL.md",
+    "agents/researcher.md",
+    "hooks/on-message.sh",
+    "canvas/index.html",
+    "canvas/pin.sh",
+    "jobs/weekly-review.md",
+    "channel.js",
+    "icon.svg",
+    "memory.js"
+  ],
+  "capabilities": ["workspace"],
+
+  "hooks": {
+    "hooks": {
+      "UserPromptSubmit": [
+        { "hooks": [{ "type": "command", "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/on-message.sh\"", "timeout": 10 }] }
+      ],
+      "PostToolUse": [
+        { "matcher": "write_file", "hooks": [{ "type": "mcp_tool", "server": "notes", "tool": "index_file", "input": { "path": "${tool_input.path}" }, "timeout": 20, "async": true }] }
+      ]
+    }
+  },
+
+  "env": { "NOTES_HOME": "${MORPH_PLUGIN_DATA}/notes" },
+
+  "config": [
+    { "key": "api_key", "type": "secret", "label": "API key", "placeholder": "nt_...", "description": "From notes.example.com.", "required": true, "env": "NOTES_API_KEY" },
+    { "key": "server_url", "type": "string", "label": "Server address", "default": "https://notes.example.com" },
+    { "key": "style", "type": "select", "label": "Note style", "default": "short", "options": [{ "value": "short", "label": "Short" }, { "value": "full", "label": "Full" }] },
+    { "key": "top_k", "type": "number", "label": "Notes recalled per message", "default": 5, "min": 1, "max": 20, "integer": true },
+    { "key": "recall", "type": "boolean", "label": "Recall notes before answering", "default": true },
+    { "key": "export_dir", "type": "path", "label": "Export folder", "placeholder": "~/notes" },
+    { "key": "instructions", "type": "text", "label": "What to keep" }
+  ],
+
+  "mcp_servers": {
+    "notes": {
+      "type": "http",
+      "url": "${config:server_url}/mcp",
+      "headers": { "Authorization": "Bearer ${config:api_key}" },
+      "description": "Read and write the shared notebook.",
+      "on_demand": true,
+      "allowed_tools": ["list_notes", "read_note", "index_file"]
+    }
+  },
+
+  "memory": { "entry": "memory.js", "audiences": ["owner", "contact"] },
+
+  "jobs": [
+    { "name": "weekly-review", "title": "Weekly review", "description": "Sums up the week's notes.", "cron": "0 9 * * 1", "tz": "Asia/Tokyo", "file": "jobs/weekly-review.md", "enabled": false }
+  ],
+
+  "canvas": {
+    "entry": "canvas/index.html",
+    "start_expanded": false,
+    "media": ["https://cdn.example.com", { "config": "server_url" }],
+    "actions": [
+      { "name": "pin", "command": "bash \"${MORPH_PLUGIN_ROOT}/canvas/pin.sh\"", "timeout": 20, "confirm": false, "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } },
+      { "name": "summarize", "confirm": true }
+    ],
+    "instructions": "For summarize, write a short summary of the open note into state.json."
+  },
+
+  "channel": {
+    "id": "notes_chat",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["noteschat:"],
+    "max_text_length": 4000,
+    "max_file_bytes": 10485760,
+    "stream_min_interval_ms": 500,
+    "group_trigger_default": "strict",
+    "capabilities": ["dm", "group", "files", "edit", "stream"]
+  }
+}

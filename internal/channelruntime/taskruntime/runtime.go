@@ -24,8 +24,10 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
+	"github.com/quailyquaily/mistermorph/internal/mcphost"
 	"github.com/quailyquaily/mistermorph/internal/memories"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/promptprofile"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
@@ -400,6 +402,11 @@ func (rt *Runtime) OwnBootstrapClient(client llm.Client) llm.Client {
 }
 
 type preparedRuntimeRun struct {
+	// pluginRun is the run's plugins, nil without any; pluginMemory its memories when a plugin
+	// keeps them.
+	pluginRun    *plugins.Run
+	pluginMemory *pluginMemory
+
 	task                string
 	model               string
 	route               llmutil.ResolvedRoute
@@ -502,6 +509,7 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 	// Messages steered into this run are replied to by steer runs on its cached prefix, from its
 	// first request until it returns. The runner closes before the run's clients do.
 	var onPrefix func(agent.RunPrefix)
+	var steerRuns *steerRunner
 	if binder, ok := req.SteerSource.(steerRunnerBinder); ok && prepared.newSteerEngine != nil && agent.SubtaskDepthFromContext(ctx) == 0 {
 		steer := &steerRunner{
 			logger:    prepared.logger,
@@ -510,8 +518,10 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 			newEngine: prepared.newSteerEngine,
 			has:       prepared.steerTools,
 			notes:     append([]string(nil), req.AfterHistoryNotes...),
+			pluginRun: prepared.pluginRun,
 		}
 		defer steer.close()
+		steerRuns = steer
 		onPrefix = func(prefix agent.RunPrefix) { steer.bind(binder, prefix) }
 	}
 	final, runCtx, err := prepared.engine.Run(ctx, prepared.task, agent.RunOptions{
@@ -535,6 +545,9 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 	})
 	rt.saveFoundTools(prepared, runCtx)
 	prepared.countMemoryTurn(final, err)
+	if !contextCompactionOnly {
+		prepared.turnEnd(ctx, steerRuns, final, err)
+	}
 	if err != nil {
 		return RunResult{Final: final, Context: runCtx, LoadedSkills: prepared.loadedSkills}, err
 	}
@@ -566,6 +579,7 @@ func (rt *Runtime) Resume(ctx context.Context, approvalRequestID string, req Run
 	})
 	rt.saveFoundTools(prepared, runCtx)
 	prepared.countMemoryTurn(final, err)
+	prepared.turnEnd(ctx, nil, final, err)
 	if err != nil {
 		return RunResult{Final: final, Context: runCtx, LoadedSkills: prepared.loadedSkills}, err
 	}
@@ -708,6 +722,8 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	var toolTriggers map[string]bool
 	var explicitVisible []string
+	// pluginMem is the run's memories when a plugin keeps them, nil when the built-in ones do.
+	var pluginMem *pluginMemory
 	runtimeToolsConfig := rt.commonDeps.RuntimeToolsConfig
 	if req.RuntimeToolsConfig != nil {
 		runtimeToolsConfig = *req.RuntimeToolsConfig
@@ -798,11 +814,25 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		}
 		// Only the task's own run remembers; subtasks report to the agent that started them.
 		if agent.SubtaskDepthFromContext(ctx) == 0 {
-			store, memErr := AttachMemories(ctx, rt.commonDeps.RuntimePaths, runtimeToolsConfig.Memories, reg, audience.FromContext(ctx), memoriesReadOnlyFromContext(ctx))
+			// A plugin that keeps this audience's memories takes the place of the built-in ones: the
+			// run has the journal tools and the plugin's memory tools.
+			memoriesConfig := runtimeToolsConfig.Memories
+			memorySession := strings.TrimSpace(req.SessionID)
+			if scope, ok := topiccontext.ScopeFromContext(ctx); ok {
+				memorySession = scope.ConversationKey
+			}
+			pluginMem = PluginMemoryFor(ctx, rt.commonDeps.RuntimePaths, audience.FromContext(ctx), memorySession, memoriesReadOnlyFromContext(ctx), logger)
+			if pluginMem != nil {
+				memoriesConfig.Enabled = false
+			}
+			store, memErr := AttachMemories(ctx, rt.commonDeps.RuntimePaths, memoriesConfig, reg, audience.FromContext(ctx), memoriesReadOnlyFromContext(ctx))
 			if memErr != nil {
 				return preparedRuntimeRun{}, memErr
 			}
 			memoryStore = store
+			if memErr := pluginMem.attach(reg); memErr != nil {
+				return preparedRuntimeRun{}, memErr
+			}
 			// Expose channel_post to owner sessions (Console, built-in channels, plugin channels)
 			// and authorized proactive runs whenever a post-capable channel runtime is active.
 			// Execution remains fail-closed at the livesend boundary.
@@ -814,6 +844,12 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		}
 		// $mcp_<name> servers are connected for this run only, before the prompt and tool schemas
 		// are built, and closed with the run. Resume prepares the run again and reconnects them.
+		// The enabled plugins' MCP servers are kept connected across runs; their tools join this
+		// run's registry here, and their on-demand servers are loaded like the configured ones.
+		mcpServers := rt.commonDeps.MCPServers
+		pluginMCP := AttachPluginMCP(ctx, rt.commonDeps.RuntimePaths, mcpServers, reg, logger)
+		pluginMCPServers := pluginMCP.Servers
+		mcpServers = append(append([]mcphost.ServerStatus(nil), mcpServers...), pluginMCPServers...)
 		registeredBefore := toolNameSet(reg)
 		if rt.commonDeps.LoadReferencedMCP != nil {
 			closeMCP, mcpErr := rt.commonDeps.LoadReferencedMCP(ctx, referenceText, reg)
@@ -822,6 +858,12 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 			}
 			closeTaskMCP = closeMCP
 		}
+		closePluginMCP, pluginMCPErr := LoadReferencedPluginMCP(ctx, referenceText, pluginMCPServers, reg, logger)
+		if pluginMCPErr != nil {
+			return preparedRuntimeRun{}, pluginMCPErr
+		}
+		closeConfiguredMCP := closeTaskMCP
+		closeTaskMCP = func() error { return errors.Join(closePluginMCP(), closeConfiguredMCP()) }
 		// With tool search, MCP tools stay hidden until found, except the referenced servers'
 		// tools and the tools this conversation found before.
 		if runtimeToolsConfig.ToolSearch.Enabled {
@@ -834,7 +876,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 				}
 			}
 			visible := append(append(newToolNames(reg, registeredBefore), foundTools...), explicitVisible...)
-			option, closeSearch, searchErr := ToolSearchOption(reg, rt.commonDeps.MCPServers, runtimeToolsConfig.ToolSearch, visible, logger)
+			option, closeSearch, searchErr := ToolSearchOption(reg, mcpServers, runtimeToolsConfig.ToolSearch, visible, logger)
 			if searchErr != nil {
 				return preparedRuntimeRun{}, searchErr
 			}
@@ -859,6 +901,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	memoryAudience := audience.FromContext(ctx)
 	memoriesReadOnly := memoriesReadOnlyFromContext(ctx)
 	AppendMemoriesPrompt(memoryStore, &promptSpec, memoryAudience, memoriesReadOnly)
+	pluginMem.appendPrompt(&promptSpec)
 	promptprofile.AppendAskUserBlock(&promptSpec, reg)
 	if !req.DisableTodoWorkflow {
 		promptprofile.AppendTodoWorkflowBlock(&promptSpec, reg)
@@ -945,6 +988,10 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	if memoryStore != nil && !memoriesReadOnly {
 		engineOpts = append(engineOpts, agent.WithHook(memoryReminderHook(memoryStore, memoryAudience, logger)))
 	}
+	if recall := pluginMem.runContext(logger); recall != nil {
+		engineOpts = append(engineOpts, agent.WithRunContext(recall))
+		steerOpts = append(steerOpts, agent.WithRunContext(pluginMem.runContext(steerLogger)))
+	}
 	if note := JobReferencesRunContext(jobReferences); note != nil {
 		engineOpts = append(engineOpts, agent.WithRunContext(note))
 		steerOpts = append(steerOpts, agent.WithRunContext(note))
@@ -1018,6 +1065,8 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		audience:            memoryAudience,
 		memoriesReadOnly:    memoriesReadOnly,
 		newSteerEngine:      newSteerEngine,
+		pluginRun:           pluginRun,
+		pluginMemory:        pluginMem,
 		steerTools:          steerRunToolsOf(reg, toolSearchOption != nil, modelProfiles, memoriesReadOnly),
 	}, nil
 }

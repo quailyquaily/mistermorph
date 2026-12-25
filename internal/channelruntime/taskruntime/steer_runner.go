@@ -17,6 +17,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/memorytools"
 	"github.com/quailyquaily/mistermorph/internal/outputfmt"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -144,6 +145,9 @@ type steerRunner struct {
 	// notes are the run's own notes after mister_morph_meta (RunRequest.AfterHistoryNotes: the
 	// topic's workspace, role and the like). A steer run reads them ahead of its own.
 	notes []string
+	// plugins are the run's plugins, nil without any: their UserPromptSubmit hooks hear a steered
+	// message too.
+	pluginRun *plugins.Run
 
 	engineOnce sync.Once
 	engine     *agent.Engine
@@ -152,6 +156,8 @@ type steerRunner struct {
 	prefix *agent.RunPrefix
 	unbind func()
 	closed bool
+	// steers are the messages replied to so far, for the plugins' TurnEnd hooks.
+	steers []plugins.Steer
 	nextID int
 	cancel map[int]context.CancelFunc
 	runs   sync.WaitGroup
@@ -188,6 +194,16 @@ func (s *steerRunner) close() {
 		unbind()
 	}
 	s.runs.Wait()
+}
+
+// replied are the messages the runner replied to, in the order the replies came.
+func (s *steerRunner) replied() []plugins.Steer {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]plugins.Steer(nil), s.steers...)
 }
 
 func (s *steerRunner) RunSteer(ctx context.Context, req runtimecontrol.SteerReplyRequest) (runtimecontrol.SteerRunResult, error) {
@@ -241,6 +257,9 @@ func (s *steerRunner) RunSteer(ctx context.Context, req runtimecontrol.SteerRepl
 	}
 	meta["steer_reply"] = true
 	notes := append(append([]string(nil), s.notes...), runtimecontrol.SteerRunNotes(req, s.has)...)
+	if s.pluginRun != nil {
+		notes = append(notes, s.pluginRun.SteerPromptContext(runCtx, input)...)
+	}
 	final, agentCtx, err := s.engine.RunSidecar(runCtx, input, agent.RunOptions{
 		Prefix:            &prefix,
 		Meta:              meta,
@@ -261,6 +280,9 @@ func (s *steerRunner) RunSteer(ctx context.Context, req runtimecontrol.SteerRepl
 		return result, err
 	}
 	result.Text = outputfmt.FormatFinalOutput(final)
+	s.mu.Lock()
+	s.steers = append(s.steers, plugins.Steer{Prompt: input, Reply: result.Text})
+	s.mu.Unlock()
 	if s.logger != nil {
 		s.logger.Info("steer_run_done", "task_id", req.TaskID, "tools", len(result.Tools), "blocked", result.Blocked)
 	}

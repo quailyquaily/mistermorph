@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/audience"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
+	"github.com/quailyquaily/mistermorph/internal/outputfmt"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
@@ -31,7 +33,19 @@ func (rt *Runtime) beginPlugins(ctx context.Context, logger *slog.Logger, req Ru
 	if projectDir == "" {
 		projectDir = rt.commonDeps.DefaultWorkspaceDir
 	}
-	return plugins.For(stateDir).Begin(logger, key, projectDir)
+	run := plugins.For(stateDir).Begin(logger, key, projectDir)
+	run.SetAudience(pluginAudience(audience.FromContext(ctx)))
+	return run
+}
+
+// pluginAudience is the run's audience as plugin hooks are told it.
+func pluginAudience(who audience.Audience) plugins.Audience {
+	return plugins.Audience{
+		Kind:           string(who.Kind),
+		ID:             who.ID,
+		Speaker:        who.Speaker,
+		SpeakerIsOwner: who.SpeakerIsOwner,
+	}
 }
 
 // pluginEngineOptions connect a run to its plugins' hooks.
@@ -81,4 +95,31 @@ func pluginToolContext(ctx context.Context) context.Context {
 		sub.Type = worker.Role
 	}
 	return plugins.WithSubagent(ctx, sub)
+}
+
+// turnEnd tells the plugins' TurnEnd hooks of a finished turn: the message, what was sent while
+// the run worked, and the reply the person got, as the channel sends it (a list or an object the
+// model returned is formatted the same way). A run that failed, or stopped to ask for an approval,
+// has not ended its turn: Resume ends it. A run that leaves nothing to send ends no turn either:
+// there is no reply to tell of. The hooks run in the background and outlive the run's context.
+func (p preparedRuntimeRun) turnEnd(ctx context.Context, steer *steerRunner, final *agent.Final, err error) {
+	if (!p.pluginRun.HasTurnEnd() && p.pluginMemory == nil) || err != nil || final == nil {
+		return
+	}
+	switch final.Output.(type) {
+	case agent.PendingOutput, *agent.PendingOutput:
+		return
+	}
+	reply := outputfmt.FormatFinalOutput(final)
+	if reply == "" {
+		return
+	}
+	// The steer runs still at work are ended here, as they are when the run returns.
+	steer.close()
+	steers := steer.replied()
+	// The memory plugin is sent the exchange too, to pick what to keep.
+	p.pluginMemory.ingest(ctx, p.logger, p.task, steers, reply)
+	if run, task := p.pluginRun, p.task; run.HasTurnEnd() {
+		go run.TurnEnd(context.WithoutCancel(ctx), task, steers, reply)
+	}
 }

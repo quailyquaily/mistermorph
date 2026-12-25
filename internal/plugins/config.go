@@ -131,7 +131,6 @@ func parseManifestConfig(file string, raw json.RawMessage, staticEnv map[string]
 			Type        string          `json:"type"`
 			Label       string          `json:"label"`
 			Description string          `json:"description"`
-			Help        string          `json:"help"`
 			Placeholder string          `json:"placeholder"`
 			Default     json.RawMessage `json:"default"`
 			Required    bool            `json:"required"`
@@ -163,9 +162,6 @@ func parseManifestConfig(file string, raw json.RawMessage, staticEnv map[string]
 		}
 
 		desc := strings.TrimSpace(decoded.Description)
-		if desc == "" {
-			desc = strings.TrimSpace(decoded.Help)
-		}
 		field := ConfigField{
 			Key:         key,
 			Type:        kind,
@@ -590,6 +586,9 @@ func isMissingRequiredValue(field ConfigField, val any, present bool) bool {
 	return false
 }
 
+// configEnvName is the variable a hook reads the setting key from.
+func configEnvName(key string) string { return "MORPH_PLUGIN_CONFIG_" + strings.ToUpper(key) }
+
 // populatePluginConfigEnv resolves p's stored configuration (including secret references) into
 // hook/canvas command environment variables and explicit shared tool environment variables.
 func (s *Store) populatePluginConfigEnv(p *Plugin) {
@@ -636,7 +635,7 @@ func (s *Store) populatePluginConfigEnv(p *Plugin) {
 		if p.configHookEnv == nil {
 			p.configHookEnv = map[string]string{}
 		}
-		p.configHookEnv["MORPH_PLUGIN_CONFIG_"+strings.ToUpper(field.Key)] = envVal
+		p.configHookEnv[configEnvName(field.Key)] = envVal
 		if field.Env != "" {
 			p.configHookEnv[field.Env] = envVal
 			if p.configSharedEnv == nil {

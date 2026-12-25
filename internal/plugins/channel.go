@@ -150,14 +150,13 @@ func (c *ChannelSpec) HasCapability(cap string) bool {
 	return false
 }
 
-func parseManifestChannel(root, manifestFile string, raw json.RawMessage) (*ChannelSpec, []string, error) {
+// title is the plugin's title, which the channel is shown under; without one, its ID is.
+func parseManifestChannel(root, manifestFile string, raw json.RawMessage, title string) (*ChannelSpec, []string, error) {
 	var in struct {
 		ID                  string   `json:"id"`
-		Title               string   `json:"title"`
 		Entry               string   `json:"entry"`
 		Icon                string   `json:"icon"`
 		ContactPrefixes     []string `json:"contact_prefixes"`
-		ContactProtocols    []string `json:"contact_protocols"`
 		MaxTextLength       int      `json:"max_text_length"`
 		MaxFileBytes        int64    `json:"max_file_bytes"`
 		StreamMinIntervalMS int      `json:"stream_min_interval_ms"`
@@ -218,8 +217,7 @@ func parseManifestChannel(root, manifestFile string, raw json.RawMessage) (*Chan
 		usedFiles = append(usedFiles, iconAbs)
 	}
 
-	rawProtos := append([]string(nil), in.ContactProtocols...)
-	rawProtos = append(rawProtos, in.ContactPrefixes...)
+	rawProtos := append([]string(nil), in.ContactPrefixes...)
 	if len(rawProtos) == 0 {
 		rawProtos = []string{id}
 	}
@@ -273,8 +271,7 @@ func parseManifestChannel(root, manifestFile string, raw json.RawMessage) (*Chan
 		return nil, nil, fmt.Errorf("%s: channel.group_trigger_default %q must be strict, smart or talkative", manifestFile, in.GroupTriggerDefault)
 	}
 
-	title := strings.TrimSpace(in.Title)
-	if title == "" {
+	if title = strings.TrimSpace(title); title == "" {
 		title = id
 	}
 	return &ChannelSpec{

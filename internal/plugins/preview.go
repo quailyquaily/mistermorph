@@ -40,8 +40,12 @@ type PreviewSource struct {
 // Preview is a plugin fetched and read, not yet installed: what the person approves. Installing
 // it installs these very files.
 type Preview struct {
-	ID           string        `json:"preview_id,omitempty"`
-	Name         string        `json:"name"`
+	ID   string `json:"preview_id,omitempty"`
+	Name string `json:"name"`
+	// PluginID is the identifier the plugin's developer gave it, and Title the name it is shown
+	// under.
+	PluginID     string        `json:"id,omitempty"`
+	Title        string        `json:"title,omitempty"`
 	Version      string        `json:"version,omitempty"`
 	Description  string        `json:"description,omitempty"`
 	Source       PreviewSource `json:"source"`
@@ -49,6 +53,11 @@ type Preview struct {
 	Capabilities []string      `json:"capabilities,omitempty"`
 	// Hooks are the shell commands the plugin runs by itself, outside the guard.
 	Hooks []HookView `json:"hooks"`
+	// MCPServers are the MCP servers the plugin starts or calls while it is switched on, outside
+	// the guard: a stdio server is a program run with the user's rights, like a hook.
+	// MCPProblems names the servers left out.
+	MCPServers  []MCPServer `json:"mcp_servers,omitempty"`
+	MCPProblems []string    `json:"mcp_problems,omitempty"`
 	// Env is what the plugin adds to the environment of its hooks and of the shell tools.
 	Env map[string]string `json:"env,omitempty"`
 	// Canvas is the page the plugin brings to the Console.
@@ -67,6 +76,10 @@ type Preview struct {
 	JobsProblem    string       `json:"jobs_problem,omitempty"`
 	Channel        *ChannelSpec `json:"channel,omitempty"`
 	ChannelProblem string       `json:"channel_problem,omitempty"`
+	// Memory is the memory the plugin keeps in place of the built-in one; MemoryProblem says why
+	// a declaration was left out.
+	Memory        *MemorySpec `json:"memory,omitempty"`
+	MemoryProblem string      `json:"memory_problem,omitempty"`
 	// Installed is set when a plugin of this name is installed already: installing requires Replace.
 	Installed bool `json:"installed,omitempty"`
 	// Builtin is set when the installed plugin of this name comes inside the program and cannot be replaced.
@@ -328,11 +341,15 @@ func (s *Store) finishPreview(records []Record, now time.Time, id, staging, chec
 func PreviewOf(p *Plugin) Preview {
 	preview := Preview{
 		Name:           p.Name,
+		PluginID:       p.ID,
+		Title:          p.Title,
 		Version:        p.Version,
 		Description:    p.Description,
 		Skills:         []SkillView{},
 		Capabilities:   append([]string(nil), p.Capabilities...),
 		Hooks:          []HookView{},
+		MCPServers:     p.MCPServers,
+		MCPProblems:    p.MCPProblems,
 		Env:            p.Env,
 		Canvas:         p.Canvas,
 		Config:         p.Config,
@@ -345,6 +362,8 @@ func PreviewOf(p *Plugin) Preview {
 		JobsProblem:    p.JobsProblem,
 		Channel:        p.Channel,
 		ChannelProblem: p.ChannelProblem,
+		Memory:         p.Memory,
+		MemoryProblem:  p.MemoryProblem,
 	}
 	if len(p.Agents) > 0 {
 		preview.RoleSet = RoleSetID(p.Name)
@@ -360,7 +379,11 @@ func PreviewOf(p *Plugin) Preview {
 	for _, event := range events {
 		for _, group := range p.Hooks[event] {
 			for _, handler := range group.Handlers {
-				preview.Hooks = append(preview.Hooks, HookView{Event: event, Matcher: group.Matcher, Command: handler.Command, Async: handler.Async})
+				what := handler.Command
+				if handler.MCPTool != "" {
+					what = "MCP tool " + handler.MCPTool + " of the server " + handler.MCPServer
+				}
+				preview.Hooks = append(preview.Hooks, HookView{Event: event, Matcher: group.Matcher, Command: what, Async: handler.Async})
 			}
 		}
 	}

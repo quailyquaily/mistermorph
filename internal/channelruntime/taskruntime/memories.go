@@ -28,11 +28,24 @@ const (
 )
 
 // AttachMemories opens the memories of a run whose audience is who and registers the memory and
-// journal tools for that audience. It returns nil, and registers nothing, when memories are off or
-// the run has no audience, or when memory.db cannot be opened: memories are not worth failing a
-// task over. The caller closes the store when the run ends.
+// journal tools for that audience. With memories off it registers the journal tools alone and
+// returns nil: the journal is the record of what was said, not a memory, and stays searchable
+// whatever keeps the memories. It returns nil, and registers nothing, when the run has no audience,
+// or when memory.db cannot be opened: memories are not worth failing a task over. The caller
+// closes the store when the run ends.
 func AttachMemories(ctx context.Context, paths runtimepaths.Paths, cfg toolsutil.MemoriesConfig, reg *tools.Registry, who audience.Audience, readOnly bool) (*memories.Store, error) {
-	if !cfg.Enabled || who.IsZero() || reg == nil || strings.TrimSpace(paths.MemoryDBPath) == "" {
+	if who.IsZero() || reg == nil {
+		return nil, nil
+	}
+	if !cfg.Enabled {
+		for _, tool := range memorytools.Journal(memorytools.Deps{JournalDir: paths.JournalDir, Audience: who, ReadOnly: readOnly}) {
+			if err := reg.Replace(tool); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	}
+	if strings.TrimSpace(paths.MemoryDBPath) == "" {
 		return nil, nil
 	}
 	store, err := memories.Open(ctx, paths.MemoryDBPath)

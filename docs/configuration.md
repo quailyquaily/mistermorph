@@ -222,7 +222,7 @@ memories:
   enabled: true
 ```
 
-When `memories.enabled` is `true`, runs with an audience (the owner, a direct-message contact, or a group) receive memory tools, audience-scoped memories from `<file_state_dir>/memory.db`, and audience-scoped journal search. Set `enabled: false` to disable both. See [Memories](./memories.md).
+When `memories.enabled` is `true`, runs with an audience (the owner, a direct-message contact, or a group) receive memory tools, audience-scoped memories from `<file_state_dir>/memory.db`, and audience-scoped journal search. Set `enabled: false` to remove the memory tools and the saved-memories note; journal search stays. See [Memories](./memories.md).
 
 ## Common CLI Commands and Flags
 

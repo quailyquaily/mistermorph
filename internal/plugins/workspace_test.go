@@ -200,7 +200,7 @@ func TestCanvasWorkspaceContext(t *testing.T) {
 	store := NewStore(state)
 	for name, manifest := range map[string]string{
 		"board": `{"name":"board","capabilities":["workspace"],"canvas":{"entry":"canvas/index.html",` + actions + `}}`,
-		// As older manifests wrote it, under canvas.
+		// As older manifests wrote it, under canvas, where it is not read any more.
 		"legacy": `{"name":"legacy","canvas":{"entry":"canvas/index.html","capabilities":["workspace"],` + actions + `}}`,
 		"plain":  `{"name":"plain","canvas":{"entry":"canvas/index.html",` + actions + `}}`,
 	} {
@@ -242,8 +242,7 @@ func TestCanvasWorkspaceContext(t *testing.T) {
 		return string(x) == string(y)
 	}
 
-	for _, plugin := range []string{"board", "legacy"} {
-		// The capability at the manifest's root, or as older manifests wrote it, under canvas.
+	for _, plugin := range []string{"board"} {
 		code, body, _ := call(http.MethodGet, contextPath+"?name="+plugin+"&topic_id=bound", "")
 		got, _ := body["context"].(map[string]any)
 		if code != http.StatusOK || body["ok"] != true || !same(got["workspace"], wantBound) {
@@ -312,7 +311,7 @@ func TestCanvasWorkspaceContext(t *testing.T) {
 	}
 
 	// The person is shown the capability before installing.
-	preview, err := NewStore(t.TempDir()).Preview(context.Background(), InstallOptions{Source: manifestDir(t, store, "legacy"), FromPerson: true})
+	preview, err := NewStore(t.TempDir()).Preview(context.Background(), InstallOptions{Source: manifestDir(t, store, "board"), FromPerson: true})
 	if err != nil || len(preview.Capabilities) != 1 || preview.Capabilities[0] != CapabilityWorkspace {
 		t.Fatalf("preview = %+v, %v", preview.Capabilities, err)
 	}

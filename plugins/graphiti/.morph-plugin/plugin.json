@@ -1,0 +1,50 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "graphiti",
+  "id": "com.mistermorph.graphiti",
+  "title": "Graphiti",
+  "version": "0.2.0",
+  "description": "Keeps the agent's memory in a Graphiti knowledge graph you run yourself: facts that bear on a message are recalled before the agent answers, each exchange is added to the graph, and the agent can save, search and delete a fact on purpose. Kept apart per person and per group.",
+  "memory": {
+    "entry": "memory.js"
+  },
+  "config": [
+    {
+      "key": "url",
+      "type": "string",
+      "label": "Graphiti MCP server address",
+      "description": "The streamable HTTP address of the Graphiti MCP server you run. It has no sign-in: keep it on this machine or a network you trust.",
+      "default": "http://localhost:8000/mcp/",
+      "required": true
+    },
+    {
+      "key": "recall",
+      "type": "boolean",
+      "label": "Recall facts before answering",
+      "default": true
+    },
+    {
+      "key": "capture",
+      "type": "boolean",
+      "label": "Add each exchange to the graph",
+      "description": "Graphiti's own model picks the entities and facts out of the message and the reply.",
+      "default": true
+    },
+    {
+      "key": "top_k",
+      "type": "number",
+      "label": "Facts recalled per message",
+      "default": 5,
+      "min": 1,
+      "max": 20,
+      "integer": true
+    },
+    {
+      "key": "namespace",
+      "type": "string",
+      "label": "Namespace",
+      "description": "Put before every group ID. Set it when several agents share one graph.",
+      "placeholder": "morph"
+    }
+  ]
+}

@@ -1,0 +1,696 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "title": "Mister Morph plugin manifest",
+  "description": "The native manifest of a Mister Morph plugin, .morph-plugin/plugin.json. Every field is optional. When this file exists, .claude-plugin/plugin.json is not read. Fields the runtime does not know are ignored. docs/plugins.md explains each part at length.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The address of this schema, for editors. The runtime ignores it."
+    },
+    "name": {
+      "type": "string",
+      "description": "The plugin's name: what it is installed, listed and configured under, and the folder it is kept in. Without it the plugin is named after its folder.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+    },
+    "id": {
+      "type": "string",
+      "description": "An identifier for the plugin that its developer picks and keeps: a reversed domain name the developer owns, in lower case, such as com.example.notes. A second plugin with the id of an installed one is not installed, whatever its name. Optional.",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
+      "maxLength": 128
+    },
+    "title": {
+      "type": "string",
+      "description": "The name people are shown: for the plugin, for its page in the Console and for its channel. One line of at most 64 characters. Without it, name is shown.",
+      "maxLength": 64
+    },
+    "version": {
+      "type": "string",
+      "description": "The plugin's version, shown in lists and previews. Any text; it is not compared."
+    },
+    "description": {
+      "type": "string",
+      "description": "One or two sentences saying what the plugin does, shown in the Console, in install previews and to the model."
+    },
+    "files": {
+      "type": "array",
+      "description": "Every file of the plugin, as paths relative to its folder with / between parts. When given, each must exist as a regular file when the plugin loads. Required when the plugin is installed from a manifest served over HTTP(S), where it is the list of files to download.",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "description": "A relative path: no leading /, no \\, no . or .. parts, nothing under .git/.",
+        "minLength": 1,
+        "pattern": "^[^/\\\\]"
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "description": "What the plugin asks of the host beyond running its own files. Shown in the install preview and in Settings › Plugins.",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "voice",
+          "workspace"
+        ],
+        "description": "voice: the plugin's Console page may run voice turns (microphone, transcription, speech) through the host. workspace: the page and its action commands are told the workspace of the conversation they are open beside."
+      }
+    },
+    "hooks": {
+      "description": "The plugin's hooks: the path of a hooks file, or the hooks themselves. When set, hooks/hooks.json is not read.",
+      "oneOf": [
+        {
+          "type": "string",
+          "description": "A path relative to the plugin's folder."
+        },
+        {
+          "$ref": "#/$defs/hooksFile"
+        }
+      ]
+    },
+    "mcp_servers": {
+      "description": "The MCP servers the plugin brings, by name, or the path of a file that has them (as .mcp.json does). They are connected while the plugin is on; their tools reach the model as mcp_<server>__<tool>, and a hook of the plugin can call one. Claude Code's spelling, mcpServers, is read when this field is absent.",
+      "oneOf": [
+        {
+          "type": "string",
+          "description": "A path relative to the plugin's folder."
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/mcpServer"
+          }
+        }
+      ]
+    },
+    "env": {
+      "type": "object",
+      "description": "Environment variables given to the plugin's hooks, its Console page's action commands, its stdio MCP servers and the agent's shell tools. ${MORPH_PLUGIN_ROOT} and ${MORPH_PLUGIN_DATA} are filled in. PATH, HOME and the runtime's own variables cannot be set.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "config": {
+      "type": "array",
+      "maxItems": 32,
+      "description": "The settings the owner can edit in Settings › Plugins or with `morph plugins config`. Hooks get each as MORPH_PLUGIN_CONFIG_<KEY>, a JavaScript module as host.config.<key>, and an MCP server through ${config:<key>}.",
+      "items": {
+        "$ref": "#/$defs/configField"
+      }
+    },
+    "canvas": {
+      "$ref": "#/$defs/canvas"
+    },
+    "jobs": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Scheduled jobs the plugin offers. Installing the plugin adds none: the owner adds the ones they want.",
+      "items": {
+        "$ref": "#/$defs/job"
+      }
+    },
+    "channel": {
+      "$ref": "#/$defs/channel"
+    },
+    "memory": {
+      "$ref": "#/$defs/memory"
+    }
+  },
+  "$defs": {
+    "hooksFile": {
+      "type": "object",
+      "description": "Command hooks, in the format of a Claude Code hooks file.",
+      "required": [
+        "hooks"
+      ],
+      "properties": {
+        "hooks": {
+          "type": "object",
+          "description": "Hook groups by event. Events the runtime does not know are left out and listed as not used.",
+          "properties": {
+            "SessionStart": {
+              "description": "When a conversation's first run starts. What a hook prints is added to the system prompt.",
+              "$ref": "#/$defs/hookGroups"
+            },
+            "UserPromptSubmit": {
+              "description": "When a message arrives, also one sent while the agent works. What a hook prints is added as a note before the message.",
+              "$ref": "#/$defs/hookGroups"
+            },
+            "PreToolUse": {
+              "description": "Before a tool call. A hook can refuse the call or rewrite its input. The matcher is tried against the tool's name.",
+              "$ref": "#/$defs/hookGroups"
+            },
+            "PostToolUse": {
+              "description": "After a tool call that worked. The matcher is tried against the tool's name.",
+              "$ref": "#/$defs/hookGroups"
+            },
+            "PostToolUseFailure": {
+              "description": "After a tool call that failed. The matcher is tried against the tool's name.",
+              "$ref": "#/$defs/hookGroups"
+            },
+            "Stop": {
+              "description": "When the agent is about to give its reply. A hook can send it back to work.",
+              "$ref": "#/$defs/hookGroups"
+            },
+            "TurnEnd": {
+              "description": "Once, in the background, after a chat run's reply is final. The hook's output is ignored.",
+              "$ref": "#/$defs/hookGroups"
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/hookGroups"
+          }
+        }
+      }
+    },
+    "hookGroups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "hooks"
+        ],
+        "properties": {
+          "matcher": {
+            "type": "string",
+            "description": "Which calls the group is for: a regular expression over the whole tool name (or session source). Empty or * takes everything."
+          },
+          "hooks": {
+            "type": "array",
+            "description": "What to do, in order: shell commands, and calls of tools of the plugin's own MCP servers.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "command",
+                    "mcp_tool"
+                  ],
+                  "description": "command (the default) runs a shell command; mcp_tool calls a tool of one of the plugin's own MCP servers. Other types are left out."
+                },
+                "command": {
+                  "type": "string",
+                  "description": "For command: a shell command. It gets the event as JSON on standard input. ${MORPH_PLUGIN_ROOT} and ${MORPH_PLUGIN_DATA} are filled in.",
+                  "minLength": 1
+                },
+                "server": {
+                  "type": "string",
+                  "description": "For mcp_tool: the name of one of the plugin's MCP servers (mcp_servers). Claude Code's scoped form, plugin:<plugin>:<server>, is read too.",
+                  "minLength": 1
+                },
+                "tool": {
+                  "type": "string",
+                  "description": "For mcp_tool: the name of the tool to call on that server, as the server names it. A tool the server's allowed_tools leaves out cannot be called.",
+                  "minLength": 1
+                },
+                "input": {
+                  "type": "object",
+                  "description": "For mcp_tool: the tool's arguments. In a text value, ${path} is filled in from the event, for example ${prompt}, ${tool_input.file_path} or ${audience.kind}; a value that is one reference and nothing else keeps the event's own type. What the tool answers is read as a command's output is."
+                },
+                "timeout": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Seconds the command or the call may take."
+                },
+                "async": {
+                  "type": "boolean",
+                  "description": "Run in the background: the run does not wait for it and its output is ignored."
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "mcp_tool"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "server",
+                      "tool"
+                    ]
+                  },
+                  "else": {
+                    "required": [
+                      "command"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "mcpServer": {
+      "type": "object",
+      "description": "One MCP server. Give a command (stdio) or a url (streamable HTTP); sse servers are left out. In command, args, env, url and headers, ${MORPH_PLUGIN_ROOT}, ${MORPH_PLUGIN_DATA} and ${config:<key>} are filled in.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "stdio",
+            "http"
+          ],
+          "description": "The transport. Without it, a server with a command is stdio and one with only a url is http."
+        },
+        "command": {
+          "type": "string",
+          "description": "stdio: the program to start. It runs with the owner's rights and the environment a hook of the plugin gets."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "stdio: the program's arguments."
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "stdio: more environment variables for the program."
+        },
+        "url": {
+          "type": "string",
+          "description": "http: the server's address."
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "http: headers sent with every request, for example an Authorization header built from ${config:api_key}."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the server is for, shown to the model when it is found with tool_search or named with $mcp_<name>."
+        },
+        "on_demand": {
+          "type": "boolean",
+          "description": "Connect only for a task that names $mcp_<name> or finds the server with tool_search, not for every run."
+        },
+        "allowed_tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "When set, the only tools of the server that are used, by the server's own names."
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "command"
+          ]
+        },
+        {
+          "required": [
+            "url"
+          ]
+        }
+      ]
+    },
+    "configField": {
+      "type": "object",
+      "description": "One setting.",
+      "required": [
+        "key",
+        "type"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The setting's name.",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "string",
+            "text",
+            "number",
+            "boolean",
+            "select",
+            "path",
+            "secret"
+          ],
+          "description": "string: one line of text. text: several lines. number: a number (see min, max, integer). boolean: a switch. select: one of options. path: a folder on the agent's machine, with ~ expanded. secret: a credential, kept in the OS keyring when there is one and never shown again."
+        },
+        "label": {
+          "type": "string",
+          "description": "The name shown beside the field. Without it the key is shown."
+        },
+        "description": {
+          "type": "string",
+          "description": "A line of help under the field."
+        },
+        "placeholder": {
+          "type": "string",
+          "description": "Shown in the empty field."
+        },
+        "default": {
+          "description": "The value used until the owner sets one. It must fit the type and cannot be empty. Not allowed for a secret.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "required": {
+          "type": "boolean",
+          "description": "The plugin is flagged in the Console until the setting has a value, and an MCP server or memory module that needs it is not started."
+        },
+        "min": {
+          "type": "number",
+          "description": "number: the smallest value."
+        },
+        "max": {
+          "type": "number",
+          "description": "number: the largest value."
+        },
+        "integer": {
+          "type": "boolean",
+          "description": "number: whole numbers only."
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "description": "select: the choices.",
+          "items": {
+            "type": "object",
+            "required": [
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "type": "string",
+                "description": "What is stored."
+              },
+              "label": {
+                "type": "string",
+                "description": "What is shown."
+              }
+            }
+          }
+        },
+        "env": {
+          "type": "string",
+          "description": "An environment variable of the agent that gives the value when the owner has set none.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "select"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "options"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "secret"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "default": false
+            }
+          }
+        }
+      ]
+    },
+    "canvas": {
+      "type": "object",
+      "description": "A page of the plugin in the Console, shown beside the chat in a sandbox. When the block does not read, the rest of the plugin still loads, without a page.",
+      "required": [
+        "entry"
+      ],
+      "properties": {
+        "entry": {
+          "type": "string",
+          "description": "The page: an HTML file in the plugin's folder, at most 1 MB."
+        },
+        "start_expanded": {
+          "type": "boolean",
+          "description": "Open the page over the whole conversation column the first time, not in the side pane."
+        },
+        "media": {
+          "type": "array",
+          "maxItems": 8,
+          "description": "Other sites the page may play audio and video from.",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "The origin itself, scheme://host[:port] in lower case: https, or http on this machine."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "config"
+                ],
+                "properties": {
+                  "config": {
+                    "type": "string",
+                    "description": "The key of a string setting of the plugin whose value is the origin."
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 32,
+          "description": "What the page may ask the agent to do. A page that only shows things has none.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The action's name.",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "schema": {
+                "type": "object",
+                "description": "A JSON Schema the action's arguments must fit. Without it, any JSON object."
+              },
+              "confirm": {
+                "type": "boolean",
+                "default": true,
+                "description": "Ask the person before the action runs."
+              },
+              "command": {
+                "type": "string",
+                "description": "A shell command the action runs, without a model turn. Without it, the action is a task for the agent, guided by instructions."
+              },
+              "timeout": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 120,
+                "default": 30,
+                "description": "Seconds the command may run."
+              }
+            }
+          }
+        },
+        "instructions": {
+          "type": "string",
+          "description": "What the agent is told about handling the actions that have no command. At most 8 KB."
+        }
+      }
+    },
+    "job": {
+      "type": "object",
+      "description": "One scheduled job on offer. Give content or file.",
+      "required": [
+        "name",
+        "cron"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The job's name. A job the owner adds gets the ID plugin-<plugin>-<name>.",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Shown to the owner. Without it, the name."
+        },
+        "description": {
+          "type": "string",
+          "description": "Shown to the owner: what the job does."
+        },
+        "cron": {
+          "type": "string",
+          "description": "When it runs: five fields (minute hour day month weekday)."
+        },
+        "tz": {
+          "type": "string",
+          "description": "The IANA time zone of the schedule, for example Asia/Tokyo. Without it, the agent machine's."
+        },
+        "content": {
+          "type": "string",
+          "description": "The prompt the job runs."
+        },
+        "file": {
+          "type": "string",
+          "description": "A file in the plugin's folder that holds the prompt, at most 32 KB."
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: the job is added switched off, for the owner to set up first."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "content"
+          ]
+        },
+        {
+          "required": [
+            "file"
+          ]
+        }
+      ]
+    },
+    "channel": {
+      "type": "object",
+      "description": "A messaging channel the plugin adds: an ES module run in the embedded JavaScript runtime that receives messages and sends replies.",
+      "required": [
+        "id",
+        "entry"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The channel's ID. It cannot be a built-in channel's.",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "entry": {
+          "type": "string",
+          "description": "The module, a .js or .mjs file in the plugin's folder. It must export run(host).",
+          "pattern": "\\.m?js$"
+        },
+        "icon": {
+          "type": "string",
+          "description": "An .svg, .png or .webp icon in the plugin's folder, at most 64 KiB."
+        },
+        "contact_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The <protocol>: prefixes of the channel's contact and chat IDs, for example discord: and discord_user:."
+        },
+        "max_text_length": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The longest message the channel takes; longer replies are split."
+        },
+        "max_file_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The largest file the channel takes or gives."
+        },
+        "stream_min_interval_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The least time between two edits of a reply that is shown as it is written."
+        },
+        "group_trigger_default": {
+          "type": "string",
+          "enum": [
+            "strict",
+            "smart",
+            "talkative"
+          ],
+          "default": "strict",
+          "description": "When the agent answers in a group, until the owner chooses."
+        },
+        "capabilities": {
+          "type": "array",
+          "description": "What the channel can do. stream with edit shows a reply as it is written; posts with an exported createPost gives the owner the channel_post tool.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "dm",
+              "group",
+              "files",
+              "typing",
+              "edit",
+              "delete",
+              "stream",
+              "reactions",
+              "approvals",
+              "mentions",
+              "posts"
+            ]
+          }
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "description": "Says the plugin keeps the agent's memories, in place of the built-in ones. The module talks to the service that holds them; the runtime gives the model memory_search, memory_save and memory_forget, says whose memories each call is for, recalls before a run and sends the finished exchange. One plugin keeps the memories at a time: the first by name of those switched on.",
+      "required": [
+        "entry"
+      ],
+      "properties": {
+        "entry": {
+          "type": "string",
+          "description": "The module, a .js or .mjs file in the plugin's folder. It must export search(host, {scope, query, limit}) and may export add(host, {scope, text}), ingest(host, {scope, session, messages}) and forget(host, {scope, id}).",
+          "pattern": "\\.m?js$"
+        },
+        "audiences": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "The kinds of audience the plugin keeps memories for. Without it, all of them. A run for another kind keeps the built-in memories. A store that is one person's says [\"owner\"].",
+          "items": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "contact",
+              "conversation"
+            ],
+            "description": "owner: the owner's own conversations. contact: a conversation with one other person. conversation: a group."
+          }
+        }
+      }
+    }
+  }
+}

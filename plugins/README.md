@@ -6,6 +6,10 @@ Installable plugins for Mister Morph, kept here so they can be installed directl
 | --- | --- | --- |
 | [`showcase`](showcase) | Developer playground and reference plugin demonstrating every plugin capability in one folder (`$showcase:tour`, all 6 hooks, all 7 config types, helper roles, offered cron jobs, interactive Canvas + voice/workspace/media/notify, and a zero-token `moejs` loopback channel). | All surfaces |
 | [`achievements`](achievements) | Unlocks 64 paper-medal badges for what happens in your conversations, with a Console canvas page and `announce` config switch. | Hooks (`UserPromptSubmit`, `PostToolUse`) + Canvas |
+| [`mem0`](mem0) | Keeps the agent's memories in [Mem0](https://mem0.ai), apart per person and per group: recalls before each answer, sends each exchange after it, and backs the agent's memory tools. Needs a Mem0 API key. | Memory module + config |
+| [`graphiti`](graphiti) | Keeps the agent's memories in a [Graphiti](https://github.com/getzep/graphiti) knowledge graph you run yourself, apart per person and per group. Needs a running Graphiti MCP server. | Memory module + config |
+| [`zep`](zep) | Keeps the agent's memories in [Zep](https://www.getzep.com), apart per person and per group. Needs a Zep API key. | Memory module + config |
+| [`nowledge-mem`](nowledge-mem) | Keeps the owner's memories in their [Nowledge Mem](https://mem.nowledge.co); contacts and groups keep the built-in memories. Needs Mem running. | Memory module + config |
 
 > The Discord (`channel-discord`) and X (`channel-x`) JavaScript channel plugins ship built-in under [`internal/plugins/builtin/`](../internal/plugins/builtin) and appear automatically in Console **Settings › Channels** and `morph plugins list`.
 

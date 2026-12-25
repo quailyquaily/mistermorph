@@ -27,6 +27,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llminspect"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
+	"github.com/quailyquaily/mistermorph/internal/mcphost"
 	"github.com/quailyquaily/mistermorph/internal/memories"
 	"github.com/quailyquaily/mistermorph/internal/outputfmt"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
@@ -817,10 +818,22 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 		defer func() { _ = memoryStore.Close() }()
 	}
 	// Heartbeat and cron tasks may load $mcp_<name> servers too, for this run only.
+	mcpServers := d.MCPServers
+	pluginMCPServers := taskruntime.AttachPluginMCP(runCtx, d.RuntimePaths, mcpServers, reg, opts.Logger).Servers
+	mcpServers = append(append([]mcphost.ServerStatus(nil), mcpServers...), pluginMCPServers...)
 	registeredBefore := make(map[string]bool)
 	for _, tool := range reg.All() {
 		registeredBefore[tool.Name()] = true
 	}
+	closePluginMCP, pluginMCPErr := taskruntime.LoadReferencedPluginMCP(runCtx, task, pluginMCPServers, reg, opts.Logger)
+	if pluginMCPErr != nil {
+		return "", pluginMCPErr
+	}
+	defer func() {
+		if closeErr := closePluginMCP(); closeErr != nil && opts.Logger != nil {
+			opts.Logger.Warn("awareness_mcp_close_failed", "error", closeErr.Error())
+		}
+	}()
 	if d.LoadReferencedMCP != nil {
 		closeMCP, mcpErr := d.LoadReferencedMCP(runCtx, task, reg)
 		if mcpErr != nil {
@@ -839,7 +852,7 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 			referenced = append(referenced, tool.Name())
 		}
 	}
-	toolSearchOption, closeToolSearch, searchErr := taskruntime.ToolSearchOption(reg, d.MCPServers, d.RuntimeToolsConfig.ToolSearch, referenced, opts.Logger)
+	toolSearchOption, closeToolSearch, searchErr := taskruntime.ToolSearchOption(reg, mcpServers, d.RuntimeToolsConfig.ToolSearch, referenced, opts.Logger)
 	if searchErr != nil {
 		return "", searchErr
 	}

@@ -1,5 +1,8 @@
 {
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
   "name": "showcase",
+  "id": "com.mistermorph.showcase",
+  "title": "Plugin Showcase",
   "version": "1.0.0",
   "description": "Developer playground & reference plugin demonstrating every Mister Morph plugin capability: skills, all 6 lifecycle hooks (including PreToolUse updatedInput and Stop continuation), all 7 config types + secrets, helper roles, offered cron jobs, an interactive Console Canvas (actions, state.json, voice, workspace, media, session watching, async notify), and an embedded moejs loopback channel.",
   "files": [
@@ -17,9 +20,7 @@
     "skills/tour/SKILL.md"
   ],
   "capabilities": ["voice", "workspace"],
-  "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
-  "agents": ["./agents/"],
   "env": {
     "SHOWCASE_PLUGIN_ROOT": "${MORPH_PLUGIN_ROOT}",
     "SHOWCASE_DATA_DIR": "${MORPH_PLUGIN_DATA}"
@@ -117,7 +118,6 @@
   ],
   "canvas": {
     "entry": "canvas/index.html",
-    "title": "Plugin Showcase",
     "start_expanded": false,
     "media": [
       "https://interactive-examples.mdn.mozilla.net",
@@ -208,7 +208,6 @@
   },
   "channel": {
     "id": "showcase",
-    "title": "Showcase Loopback",
     "entry": "channel/channel.js",
     "icon": "channel/icon.svg",
     "contact_prefixes": ["showcase:", "showcase_user:"],

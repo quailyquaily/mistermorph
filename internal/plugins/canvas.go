@@ -134,16 +134,7 @@ func (p *Plugin) readCanvas(m manifest) {
 		p.CanvasProblem = "canvas.entry " + claim.Entry + " " + err.Error()
 		return
 	}
-	title := ""
-	if fields, ok := raw.(map[string]any); ok {
-		title, _ = fields["title"].(string)
-	}
-	title = strings.TrimSpace(title)
-	if title == "" || len(title) > 64 || strings.ContainsAny(title, "\r\n") {
-		title = p.Name
-	}
-	p.Capabilities = mergeCapabilities(p.Capabilities, claim.Capabilities)
-	p.Canvas = &Canvas{Entry: claim.Entry, Title: title, Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions, StartExpanded: claim.StartExpanded, Media: claim.Media}
+	p.Canvas = &Canvas{Entry: claim.Entry, Title: p.DisplayTitle(), Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions, StartExpanded: claim.StartExpanded, Media: claim.Media}
 }
 
 var errCanvasFileMissing = errors.New("is not there")

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "zep",
+  "id": "com.mistermorph.zep",
+  "title": "Zep",
+  "version": "0.2.0",
+  "description": "Keeps the agent's memory in Zep: facts that bear on a message are recalled before the agent answers, each exchange is sent to Zep to remember, and the agent can save, search and delete a fact on purpose. Kept apart per person and per group.",
+  "memory": {
+    "entry": "memory.js"
+  },
+  "config": [
+    {
+      "key": "api_key",
+      "type": "secret",
+      "label": "Zep API key",
+      "placeholder": "z_...",
+      "description": "A project API key from app.getzep.com. Without it the plugin does nothing.",
+      "required": true
+    },
+    {
+      "key": "recall",
+      "type": "boolean",
+      "label": "Recall facts before answering",
+      "default": true
+    },
+    {
+      "key": "capture",
+      "type": "boolean",
+      "label": "Send each exchange to Zep",
+      "description": "Zep picks the entities and facts out of the message and the reply.",
+      "default": true
+    },
+    {
+      "key": "top_k",
+      "type": "number",
+      "label": "Facts recalled per message",
+      "default": 5,
+      "min": 1,
+      "max": 20,
+      "integer": true
+    },
+    {
+      "key": "namespace",
+      "type": "string",
+      "label": "Namespace",
+      "description": "Put before every Zep user ID. Set it when several agents share one Zep project.",
+      "placeholder": "morph"
+    },
+    {
+      "key": "base_url",
+      "type": "string",
+      "label": "API address",
+      "default": "https://api.getzep.com/api/v4"
+    }
+  ]
+}

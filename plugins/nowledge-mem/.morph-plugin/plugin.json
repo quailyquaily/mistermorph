@@ -1,0 +1,52 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "nowledge-mem",
+  "id": "com.mistermorph.nowledge-mem",
+  "title": "Nowledge Mem",
+  "version": "0.2.0",
+  "description": "Connects the agent to your Nowledge Mem: in your own conversations, memories that bear on a message are recalled before the agent answers, each exchange is saved to Mem as a thread, and the agent can save, search and delete a memory on purpose. For the owner only: Mem is one person's memory.",
+  "memory": {
+    "entry": "memory.js",
+    "audiences": [
+      "owner"
+    ]
+  },
+  "config": [
+    {
+      "key": "recall",
+      "type": "boolean",
+      "label": "Recall memories before answering",
+      "default": true
+    },
+    {
+      "key": "capture",
+      "type": "boolean",
+      "label": "Save each conversation to Mem as a thread",
+      "description": "One thread per conversation, added to as it goes. Distill a thread into memories in Mem itself.",
+      "default": true
+    },
+    {
+      "key": "top_k",
+      "type": "number",
+      "label": "Memories recalled per message",
+      "default": 5,
+      "min": 1,
+      "max": 20,
+      "integer": true
+    },
+    {
+      "key": "api_url",
+      "type": "string",
+      "label": "Mem address",
+      "description": "Leave empty for the Mem on this machine. Set it, with the key below, for a Mem reached through Access Anywhere.",
+      "placeholder": "http://127.0.0.1:14242"
+    },
+    {
+      "key": "api_key",
+      "type": "secret",
+      "label": "Mem API key",
+      "placeholder": "nmem_...",
+      "description": "Only for a Mem on another machine."
+    }
+  ]
+}

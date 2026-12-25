@@ -1,4 +1,7 @@
-package pluginchannel
+// Package pluginjs runs a plugin's ES module in the embedded moejs (QuickJS) runtime and gives it
+// the host object its exported functions are called with: a channel plugin's channel.js, or a
+// memory plugin's module.
+package pluginjs
 
 import (
 	"bytes"
@@ -215,8 +218,17 @@ func (w *wsSession) close(code int, reason string) {
 	})
 }
 
-type jsHostOptions struct {
-	Plugin          *plugins.Plugin
+// Options start a Host. With the plugin's channel declaration alone, the module is its channel
+// entry and must export run(host). Entry names another module of the plugin to run in its place.
+type Options struct {
+	Plugin *plugins.Plugin
+	// Entry is the module to run, relative to the plugin's folder; empty: the channel's entry.
+	Entry string
+	// RequiredHook is a function the module must export; empty: "run" for a channel, none otherwise.
+	RequiredHook string
+	// StateFile is the file in the plugin's data folder that host.storage keeps; empty:
+	// "channel_state.json".
+	StateFile       string
 	Config          map[string]any
 	RedactSecrets   []string
 	FileCacheDir    string
@@ -228,10 +240,14 @@ type jsHostOptions struct {
 	OnStatus        func(StatusReport)
 }
 
-// jsHost runs a single-threaded moejs Runtime actor for a JS channel plugin.
-type jsHost struct {
-	opts       jsHostOptions
+// Host runs a single-threaded moejs Runtime actor for one module of a plugin.
+type Host struct {
+	opts Options
+	// spec is the plugin's channel declaration, nil for a module that is not a channel's: the
+	// channel's own host functions (media, delivery) then fail when called.
 	spec       *plugins.ChannelSpec
+	entry      string
+	required   string
 	logger     *slog.Logger
 	httpClient *http.Client
 	wsDialer   *websocket.Dialer
@@ -268,9 +284,25 @@ type resolvedHook struct {
 	hook  moejs.Hook
 }
 
-func startJSHost(parent context.Context, opts jsHostOptions) (*jsHost, error) {
-	if opts.Plugin == nil || opts.Plugin.Channel == nil {
-		return nil, errors.New("plugin has no channel specification")
+func Start(parent context.Context, opts Options) (*Host, error) {
+	if opts.Plugin == nil {
+		return nil, errors.New("no plugin")
+	}
+	entry, required, spec := strings.TrimSpace(opts.Entry), strings.TrimSpace(opts.RequiredHook), opts.Plugin.Channel
+	if entry == "" {
+		if spec == nil {
+			return nil, errors.New("plugin has no channel specification")
+		}
+		entry = spec.Entry
+		if required == "" {
+			required = "run"
+		}
+	} else {
+		spec = nil
+	}
+	stateFile := strings.TrimSpace(opts.StateFile)
+	if stateFile == "" {
+		stateFile = "channel_state.json"
 	}
 	logger := opts.Logger
 	if logger == nil {
@@ -286,21 +318,23 @@ func startJSHost(parent context.Context, opts jsHostOptions) (*jsHost, error) {
 	}
 	dataDir := strings.TrimSpace(opts.Plugin.DataDir)
 	if dataDir == "" {
-		dataDir = filepath.Join(os.TempDir(), "morph-plugin-data-"+opts.Plugin.Channel.ID)
+		dataDir = filepath.Join(os.TempDir(), "morph-plugin-data-"+opts.Plugin.Name)
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create plugin data dir: %w", err)
 	}
-	statePath := filepath.Join(dataDir, "channel_state.json")
+	statePath := filepath.Join(dataDir, stateFile)
 	initialStorage, err := loadStorageFile(statePath)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", statePath, err)
 	}
 
 	ctx, cancel := context.WithCancel(parent)
-	h := &jsHost{
+	h := &Host{
 		opts:         opts,
-		spec:         opts.Plugin.Channel,
+		spec:         spec,
+		entry:        entry,
+		required:     required,
 		logger:       logger,
 		httpClient:   httpClient,
 		wsDialer:     wsDialer,
@@ -325,7 +359,7 @@ func startJSHost(parent context.Context, opts jsHostOptions) (*jsHost, error) {
 	return h, nil
 }
 
-func (h *jsHost) Close() {
+func (h *Host) Close() {
 	h.cancel()
 	if h.rt != nil {
 		h.rt.Interrupt(context.Canceled)
@@ -334,7 +368,7 @@ func (h *jsHost) Close() {
 	<-h.done
 }
 
-func (h *jsHost) closeAllTimersAndSockets() {
+func (h *Host) closeAllTimersAndSockets() {
 	h.timersMu.Lock()
 	for id, t := range h.timers {
 		t.Stop()
@@ -354,7 +388,7 @@ func (h *jsHost) closeAllTimersAndSockets() {
 	}
 }
 
-func (h *jsHost) enqueue(fn func()) bool {
+func (h *Host) enqueue(fn func()) bool {
 	select {
 	case <-h.ctx.Done():
 		return false
@@ -368,7 +402,7 @@ func (h *jsHost) enqueue(fn func()) bool {
 	}
 }
 
-func (h *jsHost) loop() {
+func (h *Host) loop() {
 	defer close(h.done)
 	defer h.closeAllTimersAndSockets()
 
@@ -393,8 +427,8 @@ func (h *jsHost) loop() {
 	}
 }
 
-func (h *jsHost) initVM() error {
-	mod, err := compileAndLinkChannelModule(h.opts.Plugin.Root, h.spec.Entry)
+func (h *Host) initVM() error {
+	mod, err := compileAndLinkChannelModule(h.opts.Plugin.Root, h.entry)
 	if err != nil {
 		return err
 	}
@@ -411,13 +445,17 @@ func (h *jsHost) initVM() error {
 	if err != nil {
 		return err
 	}
-	channelBytes, err := json.Marshal(map[string]any{
-		"id":            h.spec.ID,
-		"title":         h.spec.Title,
-		"maxTextLength": h.spec.MaxTextLength,
-		"maxFileBytes":  h.spec.MaxFileBytes,
-		"capabilities":  h.spec.Capabilities,
-	})
+	channelMeta := map[string]any{}
+	if h.spec != nil {
+		channelMeta = map[string]any{
+			"id":            h.spec.ID,
+			"title":         h.spec.Title,
+			"maxTextLength": h.spec.MaxTextLength,
+			"maxFileBytes":  h.spec.MaxFileBytes,
+			"capabilities":  h.spec.Capabilities,
+		}
+	}
+	channelBytes, err := json.Marshal(channelMeta)
 	if err != nil {
 		return err
 	}
@@ -465,10 +503,10 @@ func (h *jsHost) initVM() error {
 	h.hostVal = hostVal
 
 	if err := rt.Load(mod); err != nil {
-		return fmt.Errorf("load %s: %w", h.spec.Entry, h.formatJSError(err))
+		return fmt.Errorf("load %s: %w", h.entry, h.formatJSError(err))
 	}
-	if !h.hasHookOnVM("run") {
-		return fmt.Errorf("%s must export a run(host) function", h.spec.Entry)
+	if h.required != "" && !h.hasHookOnVM(h.required) {
+		return fmt.Errorf("%s must export a %s(host) function", h.entry, h.required)
 	}
 	return nil
 }
@@ -519,7 +557,7 @@ func compileAndLinkChannelModule(root, entryRel string) (*moejs.Module, error) {
 	})
 }
 
-func (h *jsHost) lookupHookOnVM(name string) (moejs.Hook, bool) {
+func (h *Host) lookupHookOnVM(name string) (moejs.Hook, bool) {
 	if cached, ok := h.hookCache[name]; ok {
 		return cached.hook, cached.found
 	}
@@ -542,12 +580,12 @@ func (h *jsHost) lookupHookOnVM(name string) (moejs.Hook, bool) {
 	return moejs.Hook{}, false
 }
 
-func (h *jsHost) hasHookOnVM(name string) bool {
+func (h *Host) hasHookOnVM(name string) bool {
 	_, ok := h.lookupHookOnVM(name)
 	return ok
 }
 
-func (h *jsHost) HasHook(ctx context.Context, name string) bool {
+func (h *Host) HasHook(ctx context.Context, name string) bool {
 	ch := make(chan bool, 1)
 	if !h.enqueue(func() { ch <- h.hasHookOnVM(name) }) {
 		return false
@@ -563,7 +601,7 @@ func (h *jsHost) HasHook(ctx context.Context, name string) bool {
 }
 
 // CallHook invokes an exported hook(host, arg) on the JS VM and unmarshals its JSON result into out.
-func (h *jsHost) CallHook(ctx context.Context, name string, arg any, out any) error {
+func (h *Host) CallHook(ctx context.Context, name string, arg any, out any) error {
 	var argJSON []byte
 	if arg != nil {
 		var err error
@@ -576,7 +614,7 @@ func (h *jsHost) CallHook(ctx context.Context, name string, arg any, out any) er
 	ok := h.enqueue(func() {
 		hook, found := h.lookupHookOnVM(name)
 		if !found {
-			reply <- callOutcome{err: fmt.Errorf("channel plugin does not implement %s", name)}
+			reply <- callOutcome{err: fmt.Errorf("%s does not implement %s", h.entry, name)}
 			return
 		}
 		args := []moejs.Value{h.hostVal}
@@ -634,7 +672,7 @@ func (h *jsHost) CallHook(ctx context.Context, name string, arg any, out any) er
 	}
 }
 
-func (h *jsHost) drainPendingCalls() {
+func (h *Host) drainPendingCalls() {
 	for id, call := range h.pendingCalls {
 		state, val, _ := moejs.PromiseResult(call.promise)
 		switch state {
@@ -678,14 +716,14 @@ func buildSecretRedactor(secrets []string) *strings.Replacer {
 	return strings.NewReplacer(pairs...)
 }
 
-func (h *jsHost) redact(s string) string {
+func (h *Host) redact(s string) string {
 	if h == nil || h.redactor == nil || s == "" {
 		return s
 	}
 	return h.redactor.Replace(s)
 }
 
-func (h *jsHost) formatJSError(err error) error {
+func (h *Host) formatJSError(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -698,7 +736,7 @@ func (h *jsHost) formatJSError(err error) error {
 	return errors.New(h.redact(err.Error()))
 }
 
-func (h *jsHost) describeValueOnVM(v moejs.Value) string {
+func (h *Host) describeValueOnVM(v moejs.Value) string {
 	if msgVal, err := h.rt.Get(v, "stack"); err == nil {
 		if s, ok := h.valueToStringOnVM(msgVal); ok && strings.TrimSpace(s) != "" {
 			return h.redact(strings.TrimSpace(s))
@@ -716,7 +754,7 @@ func (h *jsHost) describeValueOnVM(v moejs.Value) string {
 	return h.redact(string(raw))
 }
 
-func (h *jsHost) valueToStringOnVM(v moejs.Value) (string, bool) {
+func (h *Host) valueToStringOnVM(v moejs.Value) (string, bool) {
 	var s string
 	if err := h.rt.Unmarshal(v, &s); err == nil {
 		return s, true
@@ -724,7 +762,7 @@ func (h *jsHost) valueToStringOnVM(v moejs.Value) (string, bool) {
 	return "", false
 }
 
-func (h *jsHost) stringArg(args []moejs.Value, idx int) (string, error) {
+func (h *Host) stringArg(args []moejs.Value, idx int) (string, error) {
 	var s string
 	if err := h.rt.Unmarshal(moejs.Arg(args, idx), &s); err != nil {
 		return "", err
@@ -732,7 +770,7 @@ func (h *jsHost) stringArg(args []moejs.Value, idx int) (string, error) {
 	return s, nil
 }
 
-func (h *jsHost) intArg(args []moejs.Value, idx int) (int, error) {
+func (h *Host) intArg(args []moejs.Value, idx int) (int, error) {
 	var n float64
 	if err := h.rt.Unmarshal(moejs.Arg(args, idx), &n); err != nil {
 		return 0, err
@@ -740,7 +778,7 @@ func (h *jsHost) intArg(args []moejs.Value, idx int) (int, error) {
 	return int(n), nil
 }
 
-func (h *jsHost) asyncJSONPromise(work func(ctx context.Context) (any, int, error)) moejs.Value {
+func (h *Host) asyncJSONPromise(work func(ctx context.Context) (any, int, error)) moejs.Value {
 	p, resolve, _ := h.rt.NewPromise()
 	go func() {
 		val, status, err := work(h.ctx)
@@ -764,7 +802,7 @@ func (h *jsHost) asyncJSONPromise(work func(ctx context.Context) (any, int, erro
 	return p
 }
 
-func (h *jsHost) nativeLog(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeLog(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	level, _ := h.stringArg(args, 0)
 	msg, _ := h.stringArg(args, 1)
 	msg = h.redact(msg)
@@ -779,7 +817,7 @@ func (h *jsHost) nativeLog(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 	return moejs.Undefined(), nil
 }
 
-func (h *jsHost) nativeSleep(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeSleep(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	id, _ := h.intArg(args, 0)
 	ms, _ := h.intArg(args, 1)
 	if ms < 0 {
@@ -802,7 +840,7 @@ func (h *jsHost) nativeSleep(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) 
 	return p, nil
 }
 
-func (h *jsHost) nativeCancelSleep(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeCancelSleep(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	id, _ := h.intArg(args, 0)
 	if id > 0 {
 		h.timersMu.Lock()
@@ -815,7 +853,7 @@ func (h *jsHost) nativeCancelSleep(_ *moejs.Realm, _ moejs.Value, args []moejs.V
 	return moejs.Undefined(), nil
 }
 
-func (h *jsHost) nativeFetch(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeFetch(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	raw, err := h.stringArg(args, 0)
 	if err != nil {
 		return moejs.Value{}, err
@@ -879,7 +917,7 @@ func (h *jsHost) nativeFetch(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) 
 	}), nil
 }
 
-func (h *jsHost) nativeDownloadToCache(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeDownloadToCache(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	raw, err := h.stringArg(args, 0)
 	if err != nil {
 		return moejs.Value{}, err
@@ -960,7 +998,7 @@ func (h *jsHost) nativeDownloadToCache(_ *moejs.Realm, _ moejs.Value, args []moe
 	}), nil
 }
 
-func (h *jsHost) nativeUploadMultipart(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeUploadMultipart(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	raw, err := h.stringArg(args, 0)
 	if err != nil {
 		return moejs.Value{}, err
@@ -1063,7 +1101,7 @@ func (h *jsHost) nativeUploadMultipart(_ *moejs.Realm, _ moejs.Value, args []moe
 	}), nil
 }
 
-func (h *jsHost) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	raw, err := h.stringArg(args, 0)
 	if err != nil {
 		return moejs.Value{}, err
@@ -1129,7 +1167,7 @@ func (h *jsHost) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Val
 	}), nil
 }
 
-func (h *jsHost) nativeWSSend(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeWSSend(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	idInt, err := h.intArg(args, 0)
 	if err != nil {
 		return moejs.Value{}, err
@@ -1154,7 +1192,7 @@ func (h *jsHost) nativeWSSend(_ *moejs.Realm, _ moejs.Value, args []moejs.Value)
 	}), nil
 }
 
-func (h *jsHost) nativeWSClose(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeWSClose(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	idInt, _ := h.intArg(args, 0)
 	code, _ := h.intArg(args, 1)
 	reason, _ := h.stringArg(args, 2)
@@ -1171,7 +1209,7 @@ func (h *jsHost) nativeWSClose(_ *moejs.Realm, _ moejs.Value, args []moejs.Value
 	}), nil
 }
 
-func (h *jsHost) nativeWSNext(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeWSNext(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	idInt, err := h.intArg(args, 0)
 	if err != nil {
 		return moejs.Value{}, err
@@ -1199,7 +1237,7 @@ func (h *jsHost) nativeWSNext(_ *moejs.Realm, _ moejs.Value, args []moejs.Value)
 	}), nil
 }
 
-func (h *jsHost) nativeStorageOp(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeStorageOp(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	op, _ := h.stringArg(args, 0)
 	key, _ := h.stringArg(args, 1)
 	valJSON, _ := h.stringArg(args, 2)
@@ -1252,7 +1290,7 @@ func (h *jsHost) nativeStorageOp(_ *moejs.Realm, _ moejs.Value, args []moejs.Val
 	}), nil
 }
 
-func (h *jsHost) nativeSHA256Base64URL(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeSHA256Base64URL(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	s, err := h.stringArg(args, 0)
 	if err != nil {
 		return moejs.Value{}, err
@@ -1261,7 +1299,7 @@ func (h *jsHost) nativeSHA256Base64URL(_ *moejs.Realm, _ moejs.Value, args []moe
 	return h.rt.FromGo(base64.RawURLEncoding.EncodeToString(sum[:]))
 }
 
-func (h *jsHost) nativeRandomHex(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeRandomHex(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	n, _ := h.intArg(args, 0)
 	if n <= 0 || n > 256 {
 		n = 16
@@ -1271,7 +1309,7 @@ func (h *jsHost) nativeRandomHex(_ *moejs.Realm, _ moejs.Value, args []moejs.Val
 	return h.rt.FromGo(hex.EncodeToString(buf))
 }
 
-func (h *jsHost) nativeSetStatus(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeSetStatus(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	raw, err := h.stringArg(args, 0)
 	if err != nil {
 		return moejs.Value{}, err
@@ -1283,7 +1321,7 @@ func (h *jsHost) nativeSetStatus(_ *moejs.Realm, _ moejs.Value, args []moejs.Val
 	return moejs.Undefined(), nil
 }
 
-func (h *jsHost) nativeDeliver(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeDeliver(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	raw, err := h.stringArg(args, 0)
 	if err != nil {
 		return moejs.Value{}, err
@@ -1303,7 +1341,7 @@ func (h *jsHost) nativeDeliver(_ *moejs.Realm, _ moejs.Value, args []moejs.Value
 	}), nil
 }
 
-func (h *jsHost) nativeDeliverApproval(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+func (h *Host) nativeDeliverApproval(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	raw, err := h.stringArg(args, 0)
 	if err != nil {
 		return moejs.Value{}, err

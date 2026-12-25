@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -19,10 +20,14 @@ func TestCanvasClaim(t *testing.T) {
 		claim    string // the manifest's "canvas"
 		entry    string // want
 		title    string
-		problem  string
+		// root is put at the manifest's root, before the claim.
+		root    string
+		problem string
 	}{
-		{name: "claimed", manifest: NativeManifest, claim: `{"entry":"./canvas/index.html","title":"Wall"}`, entry: "canvas/index.html", title: "Wall"},
-		{name: "with voice capability", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","title":"Call","capabilities":["voice"]}`, entry: "canvas/index.html", title: "Call"},
+		{name: "claimed", manifest: NativeManifest, root: `"title":"Wall",`, claim: `{"entry":"./canvas/index.html"}`, entry: "canvas/index.html", title: "Wall"},
+		// The page's own title and capabilities were read once; now the plugin's are.
+		{name: "a title of its own", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","title":"Call","capabilities":["camera"]}`, entry: "canvas/index.html", title: "demo"},
+		{name: "a title of two lines", manifest: NativeManifest, root: `"title":"Wall\nof fame",`, claim: `{"entry":"canvas/index.html"}`, entry: "canvas/index.html", title: "demo"},
 		{name: "no title", manifest: NativeManifest, claim: `{"entry":"canvas/index.html"}`, entry: "canvas/index.html", title: "demo"},
 		{name: "no claim", manifest: NativeManifest, claim: `null`},
 		{name: "not this runtime's manifest", manifest: claudeManifest, claim: `{"entry":"canvas/index.html"}`},
@@ -32,9 +37,6 @@ func TestCanvasClaim(t *testing.T) {
 		{name: "absolute", manifest: NativeManifest, claim: `{"entry":"/etc/x.html"}`, problem: "inside the plugin"},
 		{name: "not a page", manifest: NativeManifest, claim: `{"entry":"hooks/run.sh"}`, problem: ".html file"},
 		{name: "missing", manifest: NativeManifest, claim: `{"entry":"canvas/none.html"}`, problem: "is not there"},
-		{name: "capabilities not a list", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","capabilities":"voice"}`, problem: "capabilities must be a list"},
-		{name: "unknown capability", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","capabilities":["camera"]}`, problem: "unknown capability"},
-		{name: "duplicate capability", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","capabilities":["voice","voice"]}`, problem: "declared twice"},
 		{name: "start_expanded that is no switch", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","start_expanded":"yes"}`, problem: "canvas.start_expanded must be true or false"},
 		{name: "start_expanded that is a number", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","start_expanded":1}`, problem: "canvas.start_expanded must be true or false"},
 		{name: "a bad action", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":[{"name":"Bad Name"}]}`, problem: "actions[0]"},
@@ -54,7 +56,7 @@ func TestCanvasClaim(t *testing.T) {
 			dir := t.TempDir()
 			root := filepath.Join(dir, "demo")
 			writeFile(t, filepath.Join(dir, "secret.html"), "<p>secret</p>")
-			writeFile(t, filepath.Join(root, filepath.FromSlash(tc.manifest)), `{"name":"demo","canvas":`+tc.claim+`}`)
+			writeFile(t, filepath.Join(root, filepath.FromSlash(tc.manifest)), `{"name":"demo",`+tc.root+`"canvas":`+tc.claim+`}`)
 			writeFile(t, filepath.Join(root, "canvas", "index.html"), "<p>page</p>")
 			if err := os.Symlink(filepath.Join(dir, "secret.html"), filepath.Join(root, "canvas", "link.html")); err != nil {
 				t.Skip("no symlinks here")
@@ -151,7 +153,7 @@ func TestCanvasStartExpanded(t *testing.T) {
 
 func TestCanvasRoutes(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "demo")
-	writeFile(t, filepath.Join(source, filepath.FromSlash(NativeManifest)), `{"name":"demo","canvas":{"entry":"canvas/index.html","title":"Wall"}}`)
+	writeFile(t, filepath.Join(source, filepath.FromSlash(NativeManifest)), `{"name":"demo","title":"Wall","canvas":{"entry":"canvas/index.html"}}`)
 	writeFile(t, filepath.Join(source, "canvas", "index.html"), "<p>page</p>")
 	writeFile(t, filepath.Join(source, "canvas", "state.json"), `{"n":0}`)
 	plain := filepath.Join(t.TempDir(), "plain")
@@ -435,7 +437,7 @@ printf '{"n":1,"input":%s}' "$input" > "$MORPH_PLUGIN_DATA/state.json"
 
 func TestCanvasSizeLimitsAndCapabilities(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "rich")
-	writeFile(t, filepath.Join(source, filepath.FromSlash(NativeManifest)), `{"name":"rich","capabilities":["voice"],"canvas":{"entry":"canvas/index.html","title":"Call"}}`)
+	writeFile(t, filepath.Join(source, filepath.FromSlash(NativeManifest)), `{"name":"rich","title":"Call","capabilities":["voice"],"canvas":{"entry":"canvas/index.html"}}`)
 	// A 512 KB HTML entry (> 256 KB, <= 1 MB) loads cleanly.
 	bigPage := "<p>" + strings.Repeat("a", 512*1024) + "</p>"
 	writeFile(t, filepath.Join(source, "canvas", "index.html"), bigPage)
@@ -480,12 +482,13 @@ func TestCanvasSizeLimitsAndCapabilities(t *testing.T) {
 		}
 	}
 
-	// Legacy canvas.capabilities continues to merge into root plugin Capabilities.
+	// canvas.capabilities, where older manifests wrote them, is not read any more, and says so.
 	legacy := filepath.Join(t.TempDir(), "legacy-voice")
 	writeFile(t, filepath.Join(legacy, filepath.FromSlash(NativeManifest)), `{"name":"legacy-voice","canvas":{"entry":"canvas/index.html","capabilities":["voice"]}}`)
 	writeFile(t, filepath.Join(legacy, "canvas", "index.html"), "<p>Legacy</p>")
 	legacyLoaded, err := Load(legacy, LoadOptions{})
-	if err != nil || !legacyLoaded.HasCapability(CapabilityVoice) || !legacyLoaded.Canvas.HasCapability(CapabilityVoice) {
+	if err != nil || legacyLoaded.HasCapability(CapabilityVoice) || legacyLoaded.Canvas.HasCapability(CapabilityVoice) ||
+		!reflect.DeepEqual(legacyLoaded.Skipped, []string{"manifest field canvas.capabilities (use capabilities)"}) {
 		t.Fatalf("Load(legacy canvas.capabilities) = %+v, %v", legacyLoaded, err)
 	}
 

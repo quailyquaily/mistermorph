@@ -100,4 +100,6 @@ memories:
   enabled: false
 ```
 
-Disabling memories removes memory tools, `[[ Saved Memories ]]` prompt injection, and journal search from runs while leaving existing data in `memory.db` untouched.
+Disabling memories removes the memory tools (`memory_save`, `memory_search`, `memory_forget`) and the `[[ Saved Memories ]]` prompt injection from runs while leaving existing data in `memory.db` untouched. `journal_search` and `journal_read` stay: the journal is the record of what was said, not a memory, so a setup that keeps its memories elsewhere (for example in a [memory plugin](./plugins.md#a-plugin-that-keeps-the-memories)) can still look history up.
+
+A [memory plugin](./plugins.md#a-plugin-that-keeps-the-memories) that is switched on takes the place of the built-in memories in the runs it serves, whatever `memories.enabled` says: those runs have the plugin's `memory_save`, `memory_search` and `memory_forget`, and `memory.db` is neither read nor written. Nothing in it is deleted, and it is used again when the plugin is switched off.

@@ -1,10 +1,12 @@
 {
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
   "name": "channel-discord",
+  "id": "com.mistermorph.channel-discord",
+  "title": "Discord",
   "description": "Discord bot for direct messages, server channels, and threads.",
   "version": "0.1.0",
   "channel": {
     "id": "discord",
-    "title": "Discord",
     "entry": "channel.js",
     "icon": "icon.svg",
     "contact_prefixes": ["discord:", "discord_user:"],

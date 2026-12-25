@@ -64,7 +64,7 @@ func describe(store *plugins.Store, record plugins.Record) string {
 	}
 	var events []string
 	for _, event := range []string{plugins.EventSessionStart, plugins.EventUserPromptSubmit, plugins.EventPreToolUse,
-		plugins.EventPostToolUse, plugins.EventPostToolUseFailure, plugins.EventStop} {
+		plugins.EventPostToolUse, plugins.EventPostToolUseFailure, plugins.EventStop, plugins.EventTurnEnd} {
 		if len(plugin.Hooks[event]) > 0 {
 			events = append(events, event)
 		}
@@ -88,6 +88,16 @@ func describe(store *plugins.Store, record plugins.Record) string {
 	}
 	if plugin.Channel != nil {
 		detail += "  channel=" + plugin.Channel.ID
+	}
+	if plugin.Memory != nil {
+		detail += "  memory=" + plugin.Memory.Entry
+	}
+	if len(plugin.MCPServers) > 0 {
+		names := make([]string, 0, len(plugin.MCPServers))
+		for _, server := range plugin.MCPServers {
+			names = append(names, server.Name)
+		}
+		detail += "  mcp=" + strings.Join(names, ",")
 	}
 	if len(plugin.Skipped) > 0 {
 		detail += "  not used: " + strings.Join(plugin.Skipped, ", ")
@@ -202,10 +212,16 @@ func newInstallCmd() *cobra.Command {
 // from, its skills, and every command its hooks run.
 func printPreview(out io.Writer, p plugins.Preview) {
 	title := p.Name
+	if p.Title != "" && p.Title != p.Name {
+		title = p.Title + " (" + p.Name + ")"
+	}
 	if p.Version != "" {
 		title += " " + p.Version
 	}
 	fmt.Fprintln(out, title)
+	if p.PluginID != "" {
+		fmt.Fprintf(out, "  ID: %s\n", p.PluginID)
+	}
 	if p.Description != "" {
 		fmt.Fprintf(out, "  %s\n", p.Description)
 	}
@@ -251,6 +267,28 @@ func printPreview(out io.Writer, p plugins.Preview) {
 			}
 			fmt.Fprintf(out, "    %s\n      %s\n", when, hook.Command)
 		}
+	}
+	if len(p.MCPServers) > 0 {
+		fmt.Fprintf(out, "\n  MCP servers (%d): started or called while the plugin is on; their tools reach the model as mcp_<name>__<tool>\n", len(p.MCPServers))
+		for _, server := range p.MCPServers {
+			what := server.URL
+			if server.Type == "stdio" {
+				what = strings.Join(append([]string{server.Command}, server.Args...), " ") + "  (a program, run with your user's rights)"
+			}
+			if server.OnDemand {
+				what += "  (on demand)"
+			}
+			fmt.Fprintf(out, "    %s\n      %s\n", server.Name, what)
+			for _, name := range sortedKeys(server.Env) {
+				fmt.Fprintf(out, "      env %s=%s\n", name, server.Env[name])
+			}
+			for _, name := range sortedKeys(server.Headers) {
+				fmt.Fprintf(out, "      header %s: %s\n", name, server.Headers[name])
+			}
+		}
+	}
+	for _, problem := range p.MCPProblems {
+		fmt.Fprintf(out, "  %s\n", clifmt.Warn("Not used: "+problem))
 	}
 	if len(p.Env) > 0 {
 		names := make([]string, 0, len(p.Env))
@@ -328,7 +366,17 @@ func printPreview(out io.Writer, p plugins.Preview) {
 	if p.ChannelProblem != "" {
 		fmt.Fprintf(out, "\n  Its channel does not read: %s\n", p.ChannelProblem)
 	}
-	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && p.Channel == nil && p.Canvas == nil {
+	if p.Memory != nil {
+		whom := "everyone the agent answers"
+		if len(p.Memory.Audiences) > 0 {
+			whom = strings.Join(p.Memory.Audiences, ", ")
+		}
+		fmt.Fprintf(out, "\n  Keeps the agent's memories (entry=%s, for: %s): its script is told what is said in those conversations\n", p.Memory.Entry, whom)
+	}
+	if p.MemoryProblem != "" {
+		fmt.Fprintf(out, "\n  Its memory does not read: %s\n", p.MemoryProblem)
+	}
+	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && len(p.MCPServers) == 0 && p.Channel == nil && p.Memory == nil && p.Canvas == nil {
 		fmt.Fprintln(out, "\n  It has no skills, no hooks and no roles.")
 	}
 	if len(p.Skipped) > 0 {
@@ -685,4 +733,13 @@ func runNotify(cmd *cobra.Command, args []string) error {
 	receipt, _ := json.Marshal(map[string]string{"status": "queued", "id": submitted.ID})
 	fmt.Fprintln(cmd.OutOrStdout(), string(receipt))
 	return nil
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }

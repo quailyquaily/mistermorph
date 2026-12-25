@@ -20,6 +20,12 @@ test("plugin_install: the card lists the source, skills, environment and every h
     '"${MORPH_PLUGIN_ROOT}/hooks/run-hook.cmd" session-start',
     "Stop",
     '"${MORPH_PLUGIN_ROOT}/hooks/run-hook.cmd" stop',
+    // Its MCP server's program is listed with the hook commands.
+    "MCP (notes)",
+    "uvx notes-mcp-server",
+    // The module that keeps the agent's memories is listed too.
+    "Memories",
+    "memory/notes.js",
   ]) {
     expect(texts).toContain(want);
   }

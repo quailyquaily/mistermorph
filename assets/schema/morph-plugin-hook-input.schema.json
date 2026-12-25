@@ -1,0 +1,359 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin-hook-input.schema.json",
+  "title": "Mister Morph plugin hook input",
+  "description": "What a plugin's hook is given: a command hook reads it as JSON on standard input, and an mcp_tool hook's ${path} references are filled in from it. The fields under properties come with every event; each event adds its own, under $defs.",
+  "type": "object",
+  "required": [
+    "session_id",
+    "transcript_path",
+    "cwd",
+    "permission_mode",
+    "hook_event_name"
+  ],
+  "properties": {
+    "session_id": {
+      "type": "string",
+      "description": "A UUID that stays the same for the conversation."
+    },
+    "transcript_path": {
+      "type": "string",
+      "const": "",
+      "description": "Always empty: no transcript file is written."
+    },
+    "cwd": {
+      "type": "string",
+      "description": "The folder the hook runs in: the conversation's workspace, else the user's home folder."
+    },
+    "permission_mode": {
+      "type": "string",
+      "const": "default",
+      "description": "Always default."
+    },
+    "hook_event_name": {
+      "type": "string",
+      "enum": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "Stop",
+        "TurnEnd"
+      ],
+      "description": "The event."
+    },
+    "audience": {
+      "type": "object",
+      "description": "Who the run answers, as the runtime resolved it from where the message came. The model cannot set it. Absent on runs that answer no one (cron, poke).",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "owner",
+            "contact",
+            "conversation"
+          ],
+          "description": "owner: the Console, the terminal, or a direct message from the owner. contact: a direct message from anyone else. conversation: a group, channel or thread."
+        },
+        "id": {
+          "type": "string",
+          "description": "The contact ID for contact, the conversation key for conversation; absent for owner."
+        },
+        "speaker": {
+          "type": "string",
+          "description": "In a conversation, the contact ID of who sent the message, when known."
+        },
+        "speaker_is_owner": {
+          "type": "boolean",
+          "description": "Present with speaker: true when that contact is marked as the owner."
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "hook_event_name": {
+            "const": "SessionStart"
+          }
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/SessionStart"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "hook_event_name": {
+            "const": "UserPromptSubmit"
+          }
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/UserPromptSubmit"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "hook_event_name": {
+            "const": "PreToolUse"
+          }
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/PreToolUse"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "hook_event_name": {
+            "const": "PostToolUse"
+          }
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/PostToolUse"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "hook_event_name": {
+            "const": "PostToolUseFailure"
+          }
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/PostToolUseFailure"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "hook_event_name": {
+            "const": "Stop"
+          }
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/Stop"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "hook_event_name": {
+            "const": "TurnEnd"
+          }
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/TurnEnd"
+      }
+    }
+  ],
+  "$defs": {
+    "SessionStart": {
+      "type": "object",
+      "description": "The first run of a conversation since the agent started or its plugins changed.",
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "startup",
+            "cron",
+            "poke"
+          ],
+          "description": "What started the session: startup for a chat, cron for a scheduled job, poke for a /poke trigger."
+        }
+      }
+    },
+    "UserPromptSubmit": {
+      "type": "object",
+      "description": "A message from a person: one that starts a chat run, or one sent while a run works.",
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "description": "The message."
+        },
+        "steer": {
+          "type": "boolean",
+          "const": true,
+          "description": "Present, and true, for a message sent while a run works."
+        }
+      }
+    },
+    "PreToolUse": {
+      "type": "object",
+      "description": "Before a tool call.",
+      "required": [
+        "tool_name",
+        "tool_input"
+      ],
+      "properties": {
+        "tool_name": {
+          "type": "string",
+          "description": "The tool that is called, under Claude Code's name when it has one (Bash, Read, Write, WebFetch, WebSearch, Task), else its own (mcp_notes__add)."
+        },
+        "tool_input": {
+          "type": "object",
+          "description": "The tool's arguments, plus file_path whenever path is present, and command from cmd on the shell tools."
+        },
+        "tool_use_id": {
+          "type": "string",
+          "description": "The id of this call. Absent when the call has none."
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Present when a sub-agent makes the call: which one."
+        },
+        "agent_type": {
+          "type": "string",
+          "description": "Present with agent_id when the sub-agent has a role: the role's name."
+        }
+      }
+    },
+    "PostToolUse": {
+      "type": "object",
+      "description": "After a tool call that succeeded.",
+      "required": [
+        "tool_name",
+        "tool_input",
+        "tool_response"
+      ],
+      "properties": {
+        "tool_name": {
+          "type": "string",
+          "description": "The tool that is called, under Claude Code's name when it has one (Bash, Read, Write, WebFetch, WebSearch, Task), else its own (mcp_notes__add)."
+        },
+        "tool_input": {
+          "type": "object",
+          "description": "The tool's arguments, plus file_path whenever path is present, and command from cmd on the shell tools."
+        },
+        "tool_use_id": {
+          "type": "string",
+          "description": "The id of this call. Absent when the call has none."
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Present when a sub-agent makes the call: which one."
+        },
+        "agent_type": {
+          "type": "string",
+          "description": "Present with agent_id when the sub-agent has a role: the role's name."
+        },
+        "tool_response": {
+          "type": "string",
+          "description": "What the tool answered, cut at 20,000 characters."
+        }
+      }
+    },
+    "PostToolUseFailure": {
+      "type": "object",
+      "description": "After a tool call that failed.",
+      "required": [
+        "tool_name",
+        "tool_input",
+        "error"
+      ],
+      "properties": {
+        "tool_name": {
+          "type": "string",
+          "description": "The tool that is called, under Claude Code's name when it has one (Bash, Read, Write, WebFetch, WebSearch, Task), else its own (mcp_notes__add)."
+        },
+        "tool_input": {
+          "type": "object",
+          "description": "The tool's arguments, plus file_path whenever path is present, and command from cmd on the shell tools."
+        },
+        "tool_use_id": {
+          "type": "string",
+          "description": "The id of this call. Absent when the call has none."
+        },
+        "agent_id": {
+          "type": "string",
+          "description": "Present when a sub-agent makes the call: which one."
+        },
+        "agent_type": {
+          "type": "string",
+          "description": "Present with agent_id when the sub-agent has a role: the role's name."
+        },
+        "error": {
+          "type": "string",
+          "description": "Why the call failed."
+        }
+      }
+    },
+    "Stop": {
+      "type": "object",
+      "description": "A run is about to end with its reply.",
+      "required": [
+        "stop_hook_active",
+        "last_assistant_message"
+      ],
+      "properties": {
+        "stop_hook_active": {
+          "type": "boolean",
+          "description": "True when the run already went on once because a Stop hook blocked."
+        },
+        "last_assistant_message": {
+          "type": "string",
+          "description": "The reply the run is about to end with, cut at 20,000 characters."
+        }
+      }
+    },
+    "TurnEnd": {
+      "type": "object",
+      "description": "After a chat run's reply is final, in the background.",
+      "required": [
+        "prompt",
+        "steers",
+        "last_assistant_message"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "description": "The message the run answered."
+        },
+        "steers": {
+          "type": "array",
+          "description": "The messages sent while the run worked that got a reply, in order.",
+          "items": {
+            "type": "object",
+            "required": [
+              "prompt",
+              "reply"
+            ],
+            "properties": {
+              "prompt": {
+                "type": "string",
+                "description": "The message."
+              },
+              "reply": {
+                "type": "string",
+                "description": "The reply it got."
+              }
+            }
+          }
+        },
+        "last_assistant_message": {
+          "type": "string",
+          "description": "The reply the person got."
+        }
+      }
+    }
+  }
+}

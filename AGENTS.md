@@ -9,8 +9,9 @@
 - `providers/`: LLM backends (`providers/uniai/`, `providers/codex/`, `providers/xaioauth/`).
 - `tools/` and `tools/builtin/`: tool registry, built-ins (`bash`, `powershell`, `read_file`, `write_file`, `url_fetch`, `web_search`, `contacts_*`, `agent_send`, `job_list`, `job_manage`, `plan_create`, `image_*`, `channel_post`), and channel-specific tools (`tools/{telegram,slack,lark,mixin,accountdm}/`).
 - `skills/`: skill discovery, selection, and installation logic for `SKILL.md`.
-- `internal/plugins/`: Claude Code-format and `.morph-plugin` plugins (skills, command hooks, agent files as a role set, offered jobs, Console Canvas pages, and embedded `moejs` JavaScript channel plugins); `docs/plugins.md` documents the contract.
-- `plugins/`: installable plugins (`showcase`, `achievements`); `internal/plugins/builtin/` holds compiled-in plugins (`channel-discord`, `channel-x`).
+- `internal/plugins/`: Claude Code-format and `.morph-plugin` plugins (skills, hooks that run commands or call MCP tools, MCP servers, agent files as a role set, offered jobs, Console Canvas pages, embedded `moejs` JavaScript channel plugins, and memory modules); `docs/plugins.md` documents the contract.
+- `internal/pluginjs/` and `internal/pluginmemory/`: the `moejs` host a plugin's JavaScript module runs in, and the runtime of a plugin that keeps the agent's memories (its `memory` module: `search`, `add`, `ingest`, `forget`).
+- `plugins/`: installable plugins (`showcase`, `achievements`, `mem0`, `graphiti`, `zep`, `nowledge-mem`); `internal/plugins/builtin/` holds compiled-in plugins (`channel-discord`, `channel-x`).
 - `internal/codersessions/` and `internal/coderusage/`: persistent stdio/ACP sessions and quota/usage readers for external coding CLIs (`codex`, `claude`, `agy`, `grok`).
 - `demo/`: embedding examples (`demo/embed-go/`, `demo/embed-cli/`, `demo/embed-console/`).
 - `docs/`: repository documentation (`docs/channels/`, `docs/console/`, `docs/arch/`, `docs/release/`), plus `web/vitepress/` for the public docs site (`docs.mistermorph.com`).
@@ -65,6 +66,8 @@ The Console is a TSX app on nsh (`0.10.1`). The web Console, the desktop app (`d
 
 - Prefer `MISTER_MORPH_LLM_API_KEY` (or system keyring `${secret:...}` / `${aws-sm:...}` references) over committing plaintext secrets; treat logs as sensitive when enabling debug/thought output.
 - When adding/changing config keys, update `assets/config/config.example.yaml` (the canonical template used for docs and defaults verification).
+- When adding/changing a field of the plugin manifest (`.morph-plugin/plugin.json`), update its JSON Schema, `assets/schema/morph-plugin.schema.json`, with a description, and the full example beside it, `morph-plugin.example.json`; `internal/plugins/schema_test.go` fails when the two differ.
+- The other plugin contracts are written down in `assets/schema/` too; update the file with the code, and the tests beside the code fail when the two differ: a memory module's functions (`morph-plugin-memory.d.ts`, `internal/pluginmemory`), a channel module's (`morph-plugin-channel.d.ts`, `internal/channelruntime/pluginchannel`), the `host` object both get (`morph-plugin-host.d.ts`, `internal/pluginjs`), and a hook's input and output (`morph-plugin-hook-input.schema.json`, `morph-plugin-hook-output.schema.json`, `internal/plugins`). Each module interface has a module to start from beside it (`*.example.js`).
 
 ## Model Catalogs
 
