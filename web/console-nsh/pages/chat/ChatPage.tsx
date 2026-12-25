@@ -726,21 +726,7 @@ export function ChatPage() {
   const soloIsland = (view: ChatController) => view.soloConversationShown() && view.mobileTopicSplitEnabled();
   const mobileIsland = (view: ChatController, bar: ReturnType<typeof barOf>) =>
     soloIsland(view) ? (
-      <ChatModeMenu
-        testID="chat-mode-menu"
-        trigger={
-          <PhoneBarIsland
-            role="button"
-            accessibilityLabel={t("chat_mode_label")}
-            title={bar.title()}
-            identity="_solo"
-            large
-            hug
-            trailing={<Icon name="PhCaretDown" size={BAR_ICON_SIZE} color="subtle" />}
-            testID="chat-mode-menu-trigger"
-          />
-        }
-      />
+      <ChatModeMenu glass testID="chat-mode-menu" />
     ) : bar.avatar() ? (
       <PhoneBarIsland
         title={bar.title()}
@@ -994,27 +980,13 @@ export function ChatPage() {
               the right) then the workspace panel. One pill, always at the page's top right corner,
               over whichever column is there (the conversation, the dashboard, the panel's tab row):
               it does not move as they come and go. */}
-          {/* Solo's own conversation on a wide window: its name in an island at the page's top left
-              corner, the mode menu's trigger, as in the phone's bar (`mobileIsland`). It is over
-              the conversation, opposite the toolbar pill and as tall. Beside one of Solo's threads
-              the dashboard is at the left, with Solo's row as the way back, and there is none. */}
+          {/* Solo's own conversation on a wide window: its name in a pill at the page's top left
+              corner, the mode menu's trigger, matching the toolbar pill (`bg-card`, no shadow). It
+              is over the conversation, opposite the toolbar pill and as tall. Beside one of Solo's
+              threads the dashboard is at the left, with Solo's row as the way back, and there is none. */}
           <If when={soloWide() && c.soloConversationShown() && !c.desktopCanvasMaximized()}>
             <View class="absolute left-3 top-[6px] flex-row" testID="chat-mode-island">
-              <ChatModeMenu
-                testID="chat-mode-menu"
-                trigger={
-                  <PhoneBarIsland
-                    role="button"
-                    accessibilityLabel={t("chat_mode_label")}
-                    title={c.topicTitle(c.soloTopic())}
-                    identity="_solo"
-                    large
-                    hug
-                    trailing={<Icon name="PhCaretDown" size={BAR_ICON_SIZE} color="subtle" />}
-                    testID="chat-mode-menu-trigger"
-                  />
-                }
-              />
+              <ChatModeMenu testID="chat-mode-menu" />
             </View>
           </If>
           <If when={toolbarCount() > 0}>

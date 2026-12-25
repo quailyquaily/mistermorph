@@ -16,7 +16,7 @@ import { goBack } from "../../lib/platform";
 import { currentRoute, router } from "../../lib/router";
 import { onSystemBack } from "../../lib/systemBack";
 import { createPaneStack } from "../../components/motion/PaneStack";
-import { CARD_CORNERS } from "../../components/corners";
+import { CARD_CORNERS, CONTROL_CORNERS } from "../../components/corners";
 
 const RING_RADIUS = 40;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -355,7 +355,7 @@ export function ContextPage() {
               onPress={() => togglePart(group().kind)}
               accessibilityLabel={partLabel(group().kind)}
               testID={`context-part-${group().kind}`}
-              class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-hover selected:bg-selection"
+              class={`flex-row items-center gap-2 ${CONTROL_CORNERS} px-2 py-1.5 hover:bg-hover selected:bg-selection`}
             >
               <Swatch kind={group().kind} />
               <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{partLabel(group().kind)}</Text>
@@ -392,7 +392,7 @@ export function ContextPage() {
             onPress={() => selectItem(entry().key)}
             accessibilityLabel={entryLabel(entry())}
             testID={`context-item-${entry().key}`}
-            class="gap-1 rounded-(--radius) px-2 py-1.5 hover:bg-hover selected:bg-selection"
+            class={`gap-1 ${CONTROL_CORNERS} px-2 py-1.5 hover:bg-hover selected:bg-selection`}
           >
             <View class="flex-row items-center gap-2">
               <Text class="flex-1 text-sm text-(--text-sm) text-foreground line-clamp-1">{entryLabel(entry())}</Text>
@@ -464,7 +464,7 @@ export function ContextPage() {
         <Spinner class="items-center py-6" />
       </If>
       <If when={!(loading() && !grid()) && error()}>
-        <View role="alert" class="flex-row items-start gap-2 rounded-(--radius) border-l-2 border-danger bg-card px-3 py-2" testID="context-error">
+        <View role="alert" class={`flex-row items-start gap-2 ${CONTROL_CORNERS} border-l-2 border-danger bg-card px-3 py-2`} testID="context-error">
           <Icon name="PhWarningCircle" size={16} color="danger" />
           <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{error()}</Text>
         </View>

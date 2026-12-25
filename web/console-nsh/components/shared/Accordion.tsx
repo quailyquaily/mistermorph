@@ -9,6 +9,7 @@
 import type { JSX, ViewRef } from "nsh";
 import { reduceMotion, Text, untracked, View } from "nsh";
 import { Accordion as BaseAccordion, AccordionHeader, AccordionItem, AccordionPanel, AccordionTrigger } from "nsh/base";
+import { CONTROL_CORNERS } from "../corners";
 import { Icon } from "../ui";
 
 /** How far in a heading's title begins, in points: its `px-3`, the caret, and the `gap-2` after it. */
@@ -80,7 +81,7 @@ export function Accordion(props: {
                 }}
                 accessibilityLabel={name(section())}
                 testID={`${props.testID}-${section().id}`}
-                class={`group ${props.mobile ? "min-h-11" : "min-h-8"} flex-row items-center gap-2 rounded-(--radius) px-3 py-1.5 transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
+                class={`group ${props.mobile ? "min-h-11" : "min-h-8"} flex-row items-center gap-2 ${CONTROL_CORNERS} px-3 py-1.5 transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
               >
                 <View
                   class={`group-aria-expanded:rotate-90 ${reduceMotion() ? "" : "transition-transform duration-160"}`}

@@ -26,6 +26,7 @@ import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import { sagHalf, SagRule } from "../motion/Sag";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../frame/glassBar";
 import { PHONE_BAR_ISLAND, PhoneBar } from "../frame/phoneBar";
+import { ToolbarPill, ToolbarPillButton } from "../shared/ToolbarPill";
 import { MobileBarSpacer } from "../frame/mobileBar";
 import { headMetaClass, headRowClass, headRowHeight } from "../shared/headRow";
 import { CHROME_BAR_HEIGHT, listTitleSize } from "../frame/metrics";
@@ -63,7 +64,7 @@ export function InlineNotice(props: { type?: "error" | "warning" | "info"; text:
     <View
       testID={props.testID}
       role="alert"
-      class={`flex-row items-start gap-2 rounded-(--radius) border-l-2 bg-card px-3 py-2 ${
+      class={`flex-row items-start gap-2 ${CONTROL_CORNERS} border-l-2 bg-card px-3 py-2 ${
         tone() === "error" ? "border-danger" : tone() === "warning" ? "border-warn" : "border-blue"
       } ${props.class ?? ""}`}
     >
@@ -113,6 +114,7 @@ export function SearchField(props: {
       accessibilityLabel={props.placeholder}
       leadingIcon={props.icon === false ? undefined : "PhMagnifyingGlass"}
       size="xs"
+      pill
       inputClass={props.large ? "text-base text-(--text-base)" : undefined}
       testID={props.testID}
       class={props.class}
@@ -179,6 +181,7 @@ export function IndexSearch(props: {
         accessibilityLabel={props.placeholder}
         leadingIcon="PhMagnifyingGlass"
         size={metrics().size}
+        pill
         clearable
         onClear={() => props.onClear?.()}
         clearLabel={props.clearLabel}
@@ -203,17 +206,19 @@ export function WorkspaceTitle(props: { text: string; class?: string }) {
  * regular icon button's 16pt icon (BAR_ICON_SIZE), as the Topics and TODO heads' buttons are; its
  * title is its tooltip.
  */
-export function HeadButton(props: { icon: IconName; title: string; disabled?: boolean; onPress: () => void; testID?: string }) {
+export function HeadButton(props: { icon: IconName; title: string; disabled?: boolean; onPress: () => void; testID?: string; glass?: boolean }) {
+  const floating = () => props.glass ?? isMobile();
   return (
-    <CircleButton
-      icon={props.icon}
-      iconSize={BAR_ICON_SIZE}
-      title={props.title}
-      disabled={props.disabled}
-      onPress={() => props.onPress()}
-      class="disabled:opacity-50"
-      testID={props.testID}
-    />
+    <ToolbarPill glass={floating()}>
+      <ToolbarPillButton
+        icon={props.icon}
+        plain={floating()}
+        label={props.title}
+        disabled={props.disabled}
+        onPress={() => props.onPress()}
+        testID={props.testID}
+      />
+    </ToolbarPill>
   );
 }
 
@@ -348,19 +353,11 @@ export function IndexColumn(props: {
             exactly where the head does. The test id tells whether it shows. */}
         <If when={props.sag}>
           <View
-            class="absolute -bottom-[6px] left-0 right-0 h-[7px]"
-            style={{ pointerEvents: "none" }}
+            class="absolute bottom-0 left-0 right-0 h-px"
+            style={{ backgroundColor: scrolled() ? String(token("line-faint")) : "rgba(0, 0, 0, 0)", pointerEvents: "none" }}
             testID={`${props.testID ?? "index-column"}-rule-${scrolled() ? "shown" : "hidden"}`}
             {...parts.probe(() => "head-rule")}
-          >
-            <SagRule
-              center={sagCenter}
-              half={sagHalf(38)}
-              color={scrolled() ? String(token("line-faint")) : "rgba(0, 0, 0, 0)"}
-              line={INDEX_HEAD_RULE_LINE}
-              class="h-[7px]"
-            />
-          </View>
+          />
         </If>
         <If when={top}>
           <View class="px-4 pb-2 pt-3.5">{top}</View>
@@ -448,7 +445,7 @@ export function IndexRow(props: {
       onLayout={props.onLayout}
       selected={props.active === true}
       accessibilityLabel={props.accessibilityLabel ?? props.title}
-      class={`flex-row items-center gap-2.5 rounded-(--radius) border border-transparent ${pad()} ${hover()} ${
+      class={`flex-row items-center gap-2.5 ${CONTROL_CORNERS} border border-transparent ${pad()} ${hover()} ${
         props.active && !props.sliding ? "bg-selection" : ""
       }`}
       style={ROW_TRANSITION}
@@ -493,7 +490,7 @@ export function Blocks(props: { count?: number; height?: number; class?: string;
   const rows = () => Array.from({ length: Math.max(1, props.count ?? 3) }, (_, index) => index);
   return (
     <View class={`gap-2 ${props.class ?? ""}`} accessibilityLabel={props.label}>
-      <Each of={rows()}>{() => <View class="rounded-(--radius) bg-muted" style={{ height: props.height ?? 52 }} />}</Each>
+      <Each of={rows()}>{() => <View class={`${CONTROL_CORNERS} bg-muted`} style={{ height: props.height ?? 52 }} />}</Each>
     </View>
   );
 }
@@ -620,6 +617,7 @@ export function MobileBar(props: {
   backLabel: string;
   onBack?: () => void;
   actions?: JSX.Element;
+  phoneActions?: JSX.Element;
   /** The scroller under it runs on behind it (components/frame/phoneBar.tsx: `underPageBar()` on
    * that scroller, `PageBarRoom` at the start of its content). */
   glass?: boolean;
@@ -653,7 +651,7 @@ export function MobileBar(props: {
         </View>
       }
     >
-      <PhoneBar back={<View style={{ minWidth: PHONE_BAR_ISLAND, minHeight: PHONE_BAR_ISLAND }}>{back()}</View>} title={props.title} actions={props.actions} />
+      <PhoneBar back={<View style={{ minWidth: PHONE_BAR_ISLAND, minHeight: PHONE_BAR_ISLAND }}>{back()}</View>} title={props.title} actions={props.phoneActions ?? props.actions} />
     </If>
   );
 }

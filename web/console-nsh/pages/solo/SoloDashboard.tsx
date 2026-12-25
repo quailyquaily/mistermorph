@@ -37,7 +37,7 @@ function SectionHead(props: { title: string; seeAll: string; mobile: boolean; on
         accessibilityLabel={props.seeAll}
         tooltip={<Tip text={props.seeAll} />}
         testID={props.testID}
-        class={`${props.mobile ? "h-11 px-3" : "h-6 px-2.5"} items-center justify-center rounded-(--radius) transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
+        class={`${props.mobile ? "h-11 px-3" : "h-6 px-2.5"} items-center justify-center rounded-full transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
       >
         <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-16) text-ink">{t("solo_see_all")}</Text>
       </TipButton>

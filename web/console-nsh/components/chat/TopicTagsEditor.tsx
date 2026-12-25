@@ -118,7 +118,7 @@ export function TopicTagsEditor(props: {
       >
         <Each of={props.tags} key={(tag) => tag}>
           {(tag, index) => (
-            <View class="flex-row items-center gap-0.5 rounded-(--radius) bg-selection pl-1.5">
+            <View class="flex-row items-center gap-0.5 rounded-full bg-selection pl-2 pr-0.5">
               <Text class="text-xs text-(--text-xs) text-foreground">{tag()}</Text>
               <Button
                 variant="plain"

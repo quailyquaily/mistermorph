@@ -25,12 +25,12 @@
 // runs the full width to the row's foot and is gone 24pt below it.
 import type { JSX } from "nsh";
 import { cleanup, createAnimatedValue, createMotion, effect, LayoutAnimation, signal, token, untracked, View } from "nsh";
-import { glassClass, glassEnabled, glassStyle } from "../../lib/glass";
+import { glassEnabled } from "../../lib/glass";
 import { isMobile } from "../../lib/layout";
 import { textPoints } from "../../lib/stores/index.js";
+import { capsuleClass, capsuleStyle } from "../capsuleLook";
 import { FadeText } from "../motion/FadeText";
 import { MOTION_EASE, MOTION_EXIT_EASE, MOTION_NORMAL, motionMs } from "../motion/tokens";
-import { elev2 } from "../elevation";
 import { BarRoom, barRoom } from "./glassBar";
 
 /** An island's height: the back circle's side, the pill's height, the middle island's. */
@@ -79,13 +79,10 @@ export function PageBarRoom(props: { gap?: number } = {}) {
 /**
  * An island's look: the bottom navigation's capsule (`card` at GLASS_TINT over GLASS_BLUR where
  * the window draws glass, else solid `card`), the `line-faint` hairline and the capsule's shadow.
+ * With `glass` false (a wide window's pill), solid `card` with no glass or shadow.
  */
-export function islandClass(): string {
-  return `rounded-full border border-line-faint ${glassClass("nav")}`;
-}
-export function islandStyle(): Record<string, unknown> {
-  return { ...glassStyle(), boxShadow: elev2() };
-}
+export const islandClass = (glass = true) => capsuleClass(glass);
+export const islandStyle = (glass = true) => capsuleStyle(glass);
 /** What an island's test id ends with while it is glass (as the capsule's does). */
 export const islandMark = () => (glassEnabled() ? ".glass" : "");
 
@@ -126,6 +123,8 @@ export function PhoneBarIsland(props: {
   trailing?: JSX.Element;
   large?: boolean;
   hug?: boolean;
+  /** `false`: a wide window's flat pill (`bg-card` with no glass or shadow, like `ToolbarPill`). */
+  glass?: boolean;
   role?: "button";
   accessibilityLabel?: string;
   testID?: string;
@@ -165,13 +164,14 @@ export function PhoneBarIsland(props: {
     });
   });
 
+  const glass = () => props.glass !== false;
   return (
     <View
       role={props.role}
       accessibilityLabel={props.accessibilityLabel}
-      class={`min-w-0 flex-row items-center ${props.hug ? "shrink" : "flex-1"} ${islandClass()} ${props.role ? "hover:bg-hover active:bg-press aria-expanded:bg-hover" : ""}`}
+      class={`min-w-0 flex-row items-center ${props.hug ? "shrink" : "flex-1"} ${islandClass(glass())} ${props.role ? "hover:bg-hover active:bg-press aria-expanded:bg-hover" : ""}`}
       style={{
-        ...islandStyle(),
+        ...islandStyle(glass()),
         minHeight: phoneBarIsland(),
         // The hairline is inside the island's 44pt, so the picture's inset is counted from its edge.
         paddingLeft: (props.image ? ISLAND_IMAGE_INSET : ISLAND_END) - 1,

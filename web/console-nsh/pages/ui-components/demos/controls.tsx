@@ -98,6 +98,11 @@ function ButtonDemo() {
           {(size) => <Button variant="outlined" size={size()} label={t("action_save")} onPress={() => act("Button size", size())} />}
         </Each>
       </V>
+      <V l="pill · primary / outlined / loading" row>
+        <Button pill variant="primary" label={t("action_save")} onPress={() => act("Button pill", "primary")} />
+        <Button pill variant="outlined" label={t("action_cancel")} onPress={() => act("Button pill", "outlined")} />
+        <Button pill variant="primary" size="sm" loading label={t("action_save")} />
+      </V>
       <V l="icon" row>
         <Each of={BUTTON_SIZES} key={(size) => size}>
           {(size) => <Button variant="outlined" size={size()} icon="PhGearSix" title={t("nav_settings")} onPress={() => act("Button icon", size())} />}
@@ -232,8 +237,8 @@ function TextFieldDemo() {
         <V l="masked" class="w-64">
           <TextField label={t("uig_fixture_secret")} value={secret.get()} onChange={secret.set} masked />
         </V>
-        <V l="leadingIcon · clearable" class="w-64">
-          <TextField value={search.get()} onChange={search.set} leadingIcon="PhMagnifyingGlass" clearable placeholder={t("uig_filter_placeholder")} onClear={() => act("TextField", "clear")} />
+        <V l="pill · leadingIcon · clearable" class="w-64">
+          <TextField pill value={search.get()} onChange={search.set} leadingIcon="PhMagnifyingGlass" clearable placeholder={t("uig_filter_placeholder")} onClear={() => act("TextField", "clear")} />
         </V>
         <V l="size sm / xs" class="w-64">
           <TextField size="sm" value={name.get()} onChange={name.set} />

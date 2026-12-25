@@ -58,7 +58,8 @@ const lastLocation = (app: App) => {
 test("Topics mode is the default: the list of topics, without a row for Solo", async () => {
   const { app } = await openConsole({ location: "/e/default/chat", api: runtime() });
   await app.waitFor("id:chat-topic-sidebar");
-  expect(app.shows("id:chat-topics-title >> text:Topics")).toBe(true);
+  expect(app.shows("id:chat-topics-title >> id:chat-mode-menu-icon.PhChats")).toBe(true);
+  expect(app.count("id:chat-mode-menu-trigger >> text:/./")).toBe(0);
   expect(app.shows("id:chat-topic-sidebar >> text:Trip plans")).toBe(true);
   expect(app.shows("id:chat-topic-sidebar >> text:Build report")).toBe(true);
   expect(app.count("id:chat-topic-row-_solo")).toBe(0);
@@ -70,6 +71,7 @@ test("Solo mode on a desktop: the island at the top left opens the mode menu, an
   await app.waitFor("text:Solo answers here.");
   await app.press("id:chat-mode-menu-trigger");
   await app.waitFor("id:chat-mode-menu-option-topics");
+  expect(app.shows("id:chat-mode-menu-tail")).toBe(true);
   await app.press("id:chat-mode-menu-option-topics");
   await app.waitFor("id:chat-topic-sidebar >> text:Trip plans");
   expect(kept(app).at(-1)).toBe("topics");
@@ -87,9 +89,10 @@ test("Solo mode on a desktop: the page opens on Solo, the navigation says Solo, 
   expect(app.count("id:chat-topic-sidebar")).toBe(0);
   // Solo's dashboard is not the topic list: no title, view toggle or New.
   expect(app.count("id:chat-topics-title")).toBe(0);
-  // The mode menu is Solo's name in an island at the page's top left corner, as in the phone's
+  // The mode menu is an icon capsule at the page's top left corner, as in the phone's
   // bar: opposite the toolbar pill, as tall, and clear of it.
-  expect(app.shows("id:chat-mode-menu-trigger >> text:Solo")).toBe(true);
+  expect(app.shows("id:chat-mode-menu-trigger >> id:chat-mode-menu-icon.PhUserCircle")).toBe(true);
+  expect(app.count("id:chat-mode-menu-trigger >> text:/./")).toBe(0);
   const island = app.layout("id:chat-mode-menu-trigger")!;
   const page = app.layout("id:chat-page")!;
   const pill = app.layout("id:chat-toolbar")!;

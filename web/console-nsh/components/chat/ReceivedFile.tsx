@@ -162,7 +162,7 @@ export function ReceivedFile(props: {
       src={state().previewURL}
       accessibilityLabel={props.file?.name}
       onError={() => props.files.failPreview(key(), props.errorLabel)}
-      class="overflow-hidden max-h-80 w-full rounded-(--radius)"
+      class={`overflow-hidden max-h-80 w-full ${CARD_CORNERS}`}
       style={{ height: 240, objectFit: "contain" }}
     />
   );

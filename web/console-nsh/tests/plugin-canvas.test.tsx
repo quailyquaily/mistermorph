@@ -2047,10 +2047,10 @@ test("at mobile width the canvas sheet has an aligned close button, renders flus
   const frame = app.layout("id:plugin-canvas-frame")!;
   const web = app.layout("id:plugin-canvas-web")!;
 
-  // Close button matches the 44pt HeadTabs circle height, shares the tab and title centre line,
-  // and mirrors the leading tab's 16pt left inset at the sheet's right edge.
-  expect(Math.abs(close.height - 44)).toBeLessThan(0.5);
-  expect(Math.abs(close.width - 44)).toBeLessThan(0.5);
+  // Close button and leading tab are both 38pt circles inside symmetric 44pt pills (16pt from each
+  // sheet edge, so each inner button is 19pt in), sharing the title's centre line.
+  expect(Math.abs(close.height - 38)).toBeLessThan(0.5);
+  expect(Math.abs(close.width - 38)).toBeLessThan(0.5);
   const closeCenterY = close.y + close.height / 2;
   const tabCenterY = tab.y + tab.height / 2;
   const titleCenterY = title.y + title.height / 2;
@@ -2059,8 +2059,8 @@ test("at mobile width the canvas sheet has an aligned close button, renders flus
 
   const tabLeftInset = tab.x - panel.x;
   const closeRightInset = panel.x + panel.width - (close.x + close.width);
-  expect(Math.abs(tabLeftInset - 16)).toBeLessThan(0.5);
-  expect(Math.abs(closeRightInset - 16)).toBeLessThan(0.5);
+  expect(Math.abs(tabLeftInset - 19)).toBeLessThan(0.5);
+  expect(Math.abs(closeRightInset - 19)).toBeLessThan(0.5);
   expect(Math.abs(closeRightInset - tabLeftInset)).toBeLessThan(0.5);
 
   // Canvas view runs flush edge-to-edge with no 12pt outer margin.

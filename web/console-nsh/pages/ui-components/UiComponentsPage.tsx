@@ -17,7 +17,7 @@ import { LANGUAGES } from "../../components/LanguageSelector";
 import { createSlidingSelection } from "../../components/motion/SlidingSelection";
 import { EdgeScroll } from "../../components/motion/ScrollEdges";
 import { Button, EmptyState, SelectField, TextField, TipButton } from "../../components/ui";
-import { CARD_CORNERS } from "../../components/corners";
+import { CARD_CORNERS, CONTROL_CORNERS } from "../../components/corners";
 import { currentRoute } from "../../lib/router";
 import { localeState, themeState } from "../../lib/stores/index.js";
 import { THEMES, themeOf } from "../../lib/core/themes.js";
@@ -139,7 +139,7 @@ function SectionRow(props: {
         onPress={props.onPress}
         accessibilityLabel={props.label}
         testID={`uig-index-${props.id}`}
-        class={`min-h-10 flex-row items-center gap-2.5 rounded-(--radius) border border-transparent py-2 pl-3.5 pr-[13px] transition-colors duration-180 ${
+        class={`min-h-10 flex-row items-center gap-2.5 ${CONTROL_CORNERS} border border-transparent py-2 pl-3.5 pr-[13px] transition-colors duration-180 ${
           props.active ? "hover:bg-blue/4" : "hover:bg-hover-soft"
         }`}
       >
@@ -317,7 +317,7 @@ export function UiComponentsPage() {
       <If when={sidebar()}>
         <Scroll class="border-r border-line-soft" style={{ width: SIDEBAR_WIDTH }} testID="uig-index">
           <View class="relative gap-0.5 p-3">
-            <selection.Highlight class="rounded-(--radius) bg-selection" />
+            <selection.Highlight class={`${CONTROL_CORNERS} bg-selection`} />
             <SectionRow id={ALL} label={t("uig_group_all")} count={shown().length} active={group() === ALL} onPress={() => pick(ALL)} onLayout={selection.track(ALL)} />
             <SectionRow id={COLORS} label={t("uig_group_colors")} count={shownColors().length} active={group() === COLORS} onPress={() => pick(COLORS)} onLayout={selection.track(COLORS)} />
             <Each of={GALLERY_GROUPS} key={(item) => item.id}>

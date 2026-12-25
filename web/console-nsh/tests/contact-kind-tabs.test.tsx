@@ -29,14 +29,14 @@ async function openTabs(width: number, platform: "linux" | "android" = "linux") 
   return { app, frames };
 }
 
-test("the tabs are drawn as the Topics head's toggles: a round 44pt button, a blue tint and a blue icon on the current one, a ring for the keyboard", () => {
+test("the tabs are drawn as a capsule pill's round buttons: 38pt circles in a 44pt pill, a blue tint and a blue icon on the current one, a ring for the keyboard", () => {
   const classes = CONTACT_KIND_TAB_CIRCLE_CLASS.split(/\s+/);
-  // Every class of the standard round button, its hover and press fills following the tab.
-  for (const cls of circleButtonClass().split(/\s+/)) {
+  // Every class of the pill's 38pt round button, its hover and press fills following the tab.
+  for (const cls of circleButtonClass({ size: "md" }).split(/\s+/)) {
     const mine = /^(hover|active):/.test(cls) ? `group-${cls}` : cls;
     expect([mine, classes.includes(mine)]).toEqual([mine, true]);
   }
-  for (const cls of ["size-11", "rounded-full", "items-center", "justify-center", "group-hover:bg-hover", "group-active:bg-press"]) {
+  for (const cls of ["size-[38px]", "rounded-full", "items-center", "justify-center", "group-hover:bg-hover", "group-active:bg-press"]) {
     expect([cls, classes.includes(cls)]).toEqual([cls, true]);
   }
   // The circle is filled only while its tab is selected, with the Topics toggle's tint.

@@ -8,6 +8,7 @@
 // or clipped: the extra goes below the line.
 
 import { glassFill } from "../../lib/glassPolicy";
+import { FIELD_FOCUS, FIELD_FOCUS_TRANSITION } from "../capsuleLook";
 import type { ComposerHold } from "./composerRows";
 
 /** The field's line: the conversation's normal text's (16pt in 27.2pt lines, ChatMarkdown.tsx). The
@@ -98,17 +99,18 @@ export function composerFrameBorder(mobile: boolean): "border-line" | "border-in
   return mobile ? "border-line" : "border-input";
 }
 
-/** The composer's frame. Only the border's colour differs between a phone and a desktop: its width
- *  and radius are the same, so switching never moves anything. The border is the same in every
- *  state: idle, focused, typing, sending, running (the beam rides it), after a send and with a kept
- *  draft. Focus shows as the shadow alone. A focus colour (it was `border-blue/45`) replaced the
- *  light border while the field had the focus, and the frame only got it back when it lost the
- *  focus. Only the shadow eases (`transition-shadow`), so the border never animates.
+/** The composer's focus ring: shares `FIELD_FOCUS` (`components/capsuleLook.ts`). */
+export const COMPOSER_FOCUS = FIELD_FOCUS;
+export const COMPOSER_TRANSITION = FIELD_FOCUS_TRANSITION;
+
+/** The composer's frame. Only the resting border's colour differs between a phone and a desktop:
+ *  its width and radius are the same, so switching never moves anything. Focus uses `COMPOSER_FOCUS`
+ *  (`focusWithinStyle`) in place of a drop shadow, matching the console's fields.
  *  `glass`: over a conversation, where the window draws glass (lib/glass.ts), the frame's fill is
  *  the glass tint and the conversation shows through it, blurred (the frame's style takes
  *  `glassStyle()`); else it is the field's own fill. */
 export function composerFrameClass(mobile: boolean, glass = false): string {
-  return `relative ${COMPOSER_RADIUS_CLASS} border ${composerFrameBorder(mobile)} ${glassFill("composer", glass)} transition-shadow duration-[260ms] focus-within:shadow-md`;
+  return `relative ${COMPOSER_RADIUS_CLASS} border ${composerFrameBorder(mobile)} ${glassFill("composer", glass)}`;
 }
 
 /** The frame's corner radius: half the one-row height, so one row is a pill; its round controls

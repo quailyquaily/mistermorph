@@ -11,7 +11,7 @@ import { Button, Icon, ProgressBar, Toggle } from "../ui";
 import { TodoCard } from "./TodoCard";
 import { TodoInput } from "./TodoFields";
 import type { HeartbeatWorkflow, TodoState } from "./todo-state";
-import { CARD_CORNERS } from "../corners";
+import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
 
@@ -114,7 +114,7 @@ export function TodoHeartbeatEditor(props: { state: TodoState }) {
         <ProgressBar indeterminate label={t("todo_heartbeat_loading")} />
       </If>
       <If when={state.heartbeatDisabled()}>
-        <View class="flex-row items-center gap-2 rounded-(--radius) border-l-2 border-warn bg-paper px-3 py-2" role="alert">
+        <View class={`flex-row items-center gap-2 ${CONTROL_CORNERS} border-l-2 border-warn bg-paper px-3 py-2`} role="alert">
           <Icon name="PhWarning" size={15} color="warn-dark" />
           <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{t("todo_heartbeat_disabled_hint")}</Text>
         </View>

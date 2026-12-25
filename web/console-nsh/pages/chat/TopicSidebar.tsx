@@ -13,7 +13,10 @@
 // that tag (./topicDrag.ts), the groups it can go to outlined meanwhile: with a mouse straight away,
 // on a touch screen once a finger has rested on it (a swipe stays the list's scroll).
 import { cleanup, computed, Scroll, signal, Text, token, untracked, View, type InputRef, type ScrollRef, type ViewRef } from "nsh";
-import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, FadeIcon, Icon, Spinner, StatusMark, Tip, TipButton } from "../../components/ui";
+import { BackButton, BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, FadeIcon, Icon, Spinner, StatusMark, Tip, TipButton } from "../../components/ui";
+import { CONTROL_CORNERS } from "../../components/corners";
+import { TOOLBAR_PILL_GAP, ToolbarPill } from "../../components/shared/ToolbarPill";
+import { touchSlop } from "../../lib/touchTarget";
 import { topicIconFill } from "../../lib/core/topic-metadata.js";
 import { ContactProfileImage } from "../../components/shared/ContactProfileImage";
 import { LogoMark } from "../../components/shared/LogoMark";
@@ -74,7 +77,8 @@ export function ViewToggle(props: {
       accessibilityLabel={props.label}
       testID={props.testID}
       tooltip={<Tip text={props.title} />}
-      class={`${circleButtonClass()} selected:${CIRCLE_BUTTON_ON_FILL}`}
+      hitSlop={touchSlop(CIRCLE_BUTTON_SIZES.md, CIRCLE_BUTTON_SIZES.md, TOOLBAR_PILL_GAP)}
+      class={`${circleButtonClass({ size: "md" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
     >
       {props.icon === "PhAlarm" ? (
         <AdjustingClock
@@ -130,7 +134,7 @@ export function StatusDot(props: {
 // middle of its hover fill, 7pt above and below (the static heading's 10 and 4 together, so the
 // list keeps its rhythm).
 const TOPIC_GROUP_TOGGLE_CLASS =
-  "mt-1.5 flex-row items-center gap-2.5 rounded-(--radius) py-[7px] pl-3.5 pr-3.5 transition-colors duration-[180ms] hover:bg-hover-soft";
+  `mt-1.5 flex-row items-center gap-2.5 ${CONTROL_CORNERS} py-[7px] pl-3.5 pr-3.5 transition-colors duration-[180ms] hover:bg-hover-soft`;
 
 /** A topic row's title type: 14pt on a 20pt line, 16 on 22 on mobile; Solo's rows take it too. */
 export const topicTitleClass = (mobile: boolean) =>
@@ -341,7 +345,7 @@ export function TopicSidebar(props: {
           placeSelection(event);
           placeDrop(event);
         }}
-        class={`mt-0.5 rounded-(--radius) ${drag.lifted(key) ? "bg-card shadow-md" : ""} ${c.topicTagSaving(topic()) ? "opacity-60" : ""}`}
+        class={`mt-0.5 ${CONTROL_CORNERS} ${drag.lifted(key) ? "bg-card shadow-md" : ""} ${c.topicTagSaving(topic()) ? "opacity-60" : ""}`}
         style={drag.liftStyle(key)}
         testID={`chat-topic-row-${topicID()}`}
       >
@@ -354,7 +358,7 @@ export function TopicSidebar(props: {
           accessibilityLabel={title()}
           testID={`chat-topic-${topicID()}`}
           tooltip={tipNode()}
-          class={`${rowHeight()} flex-row items-center gap-2.5 rounded-(--radius) border border-transparent py-2 ${rowPadding()} transition-colors duration-[180ms] hover:bg-hover-soft`}
+          class={`${rowHeight()} flex-row items-center gap-2.5 ${CONTROL_CORNERS} border border-transparent py-2 ${rowPadding()} transition-colors duration-[180ms] hover:bg-hover-soft`}
           style={{ paddingRight: topicRowPaddingRight(c.mobileMode()) }}
         >
           <If
@@ -467,7 +471,7 @@ export function TopicSidebar(props: {
         accessibilityState={{ busy: loading(), disabled: refreshing() }}
         android={{ accessibilityLiveRegion: "polite" }}
         tooltip={failed() ? <Tip text={c.topicsOlderError()} /> : undefined}
-        class={`${rowHeight()} mt-0.5 flex-row items-center gap-2.5 rounded-(--radius) border border-transparent py-2 ${rowPadding()} transition-colors duration-[180ms] focus-visible:bg-hover ${
+        class={`${rowHeight()} mt-0.5 flex-row items-center gap-2.5 ${CONTROL_CORNERS} border border-transparent py-2 ${rowPadding()} transition-colors duration-[180ms] focus-visible:bg-hover ${
           loading() || refreshing() ? "" : "hover:bg-hover-soft active:bg-hover"
         } ${refreshing() ? "opacity-60" : ""}`}
         style={{ paddingRight: topicRowPaddingRight(c.mobileMode()) }}
@@ -536,7 +540,7 @@ export function TopicSidebar(props: {
   const dropOutline = (row: () => Extract<TopicRow, { kind: "group" }>) => (
     <View
       accessibilityElementsHidden
-      class={`absolute left-0 right-0 top-[3px] rounded-(--radius) border ${DROP_OUTLINE[drag.zoneState(row().group.key)]}`}
+      class={`absolute left-0 right-0 top-[3px] ${CONTROL_CORNERS} border ${DROP_OUTLINE[drag.zoneState(row().group.key)]}`}
       style={{ height: Math.max(0, drag.zoneHeight(row().group.key) - 6), pointerEvents: "none" }}
       testID={
         drag.zoneState(row().group.key) === "none" ? `chat-topic-drop-zone-${row().group.key}` : `chat-topic-drop-${drag.zoneState(row().group.key)}-${row().group.key}`
@@ -588,78 +592,85 @@ export function TopicSidebar(props: {
           ref={(node: ViewRef) => {
             headRow = node;
           }}
-          class={`h-[57px] flex-row items-center ${c.mobileMode() ? "" : "pl-[25.6px]"}`}
+          class={`h-[57px] flex-row items-center ${c.mobileMode() ? "" : c.soloTopic() !== null ? "pl-3" : "pl-[25.6px]"}`}
           style={c.mobileMode() ? { paddingLeft: gutterX(), paddingRight: rightInset() } : { paddingRight: rightInset() }}
         >
-          <View class="mr-3 flex-1 flex-row items-center gap-1">
+          <View class="mr-2 min-w-0 flex-1 flex-row items-center gap-1">
             {/* A topic opened from one of Solo's overviews: the way back there. */}
             <If when={!c.mobileMode() && c.overviewOrigin() !== null}>
               <BackButton title={c.mobileBackTitle()} onPress={() => c.leaveConversation()} testID="chat-solo-back" />
             </If>
-            <View class="min-h-6 justify-center" onPress={() => c.clickTopicSidebarTitle()} testID="chat-topics-title">
-              <Text class="text-xl text-(--text-xl) leading-(--leading-24) tracking-[-0.03em] text-foreground" role="header">
-                {t("chat_topics_title")}
-              </Text>
-            </View>
-            {/* Solo or Topics, where the runtime has Solo. */}
-            <If when={c.soloTopic() !== null}>
-              <ChatModeMenu testID="chat-mode-menu" />
+            {/* Solo or Topics: the same 44pt capsule trigger as Solo mode's top-left pill; plain heading when Solo is unavailable. */}
+            <If
+              when={c.soloTopic() !== null}
+              else={
+                <View class="min-h-6 justify-center" onPress={() => c.clickTopicSidebarTitle()} testID="chat-topics-title">
+                  <Text class="text-xl text-(--text-xl) leading-(--leading-24) tracking-[-0.03em] text-foreground" role="header">
+                    {t("chat_topics_title")}
+                  </Text>
+                </View>
+              }
+            >
+              <View testID="chat-topics-title">
+                <ChatModeMenu testID="chat-mode-menu" />
+              </View>
             </If>
           </View>
-          <If when={c.agentTopics().length > 0 || view() === "agents"}>
+          <ToolbarPill testID="chat-topics-toolbar">
+            <If when={c.agentTopics().length > 0 || view() === "agents"}>
+              <ViewToggle
+                icon="PhRobot"
+                label={t("chat_topics_view_agents")}
+                title={view() === "agents" ? t("chat_topics_view_date") : t("chat_topics_view_agents")}
+                active={view() === "agents"}
+                onPress={() => toggle("agents")}
+                testID="chat-topics-view-agents"
+                onCenter={placeToggle("agents")}
+                onFrame={headButtonLayout("agents", () => false)}
+                onIconFrame={headIconLayout("agents", () => false)}
+              />
+            </If>
             <ViewToggle
-              icon="PhRobot"
-              label={t("chat_topics_view_agents")}
-              title={view() === "agents" ? t("chat_topics_view_date") : t("chat_topics_view_agents")}
-              active={view() === "agents"}
-              onPress={() => toggle("agents")}
-              testID="chat-topics-view-agents"
-              onCenter={placeToggle("agents")}
-              onFrame={headButtonLayout("agents", () => false)}
-              onIconFrame={headIconLayout("agents", () => false)}
+              icon="PhAlarm"
+              label={c.cronToggleLabel()}
+              title={c.cronToggleTitle()}
+              active={view() === "cron"}
+              running={c.cronRunning() > 0}
+              onPress={() => toggle("cron")}
+              testID="chat-topics-view-cron"
+              onCenter={placeToggle("cron")}
+              onFrame={headButtonLayout("cron", () => false)}
+              onIconFrame={headIconLayout("cron", () => false)}
             />
-          </If>
-          <ViewToggle
-            icon="PhAlarm"
-            label={c.cronToggleLabel()}
-            title={c.cronToggleTitle()}
-            active={view() === "cron"}
-            running={c.cronRunning() > 0}
-            onPress={() => toggle("cron")}
-            testID="chat-topics-view-cron"
-            onCenter={placeToggle("cron")}
-            onFrame={headButtonLayout("cron", () => false)}
-            onIconFrame={headIconLayout("cron", () => false)}
-          />
-          <ViewToggle
-            icon="PhTag"
-            label={t("chat_topics_view_tags")}
-            title={view() === "tags" ? t("chat_topics_view_date") : t("chat_topics_view_tags")}
-            active={view() === "tags"}
-            onPress={() => toggle("tags")}
-            testID="chat-topics-view-tags"
-            onCenter={placeToggle("tags")}
-            onFrame={headButtonLayout("tags", () => c.mobileTopicSplitEnabled())}
-            onIconFrame={headIconLayout("tags", () => c.mobileTopicSplitEnabled())}
-          />
-          <If when={!c.mobileTopicSplitEnabled()}>
-            <TipButton
-              onPress={() => c.startNewTopic()}
-              accessibilityLabel={t("chat_topic_new")}
-              tooltip={<Tip text={t("chat_topic_new")} shortcut={shortcutLabel("chat.newTopic")} />}
-              testID="chat-topic-new"
-              onLayout={headButtonLayout("new", () => true)}
-              class={circleButtonClass()}
-            >
-              <Icon name="PhPlus" size={BAR_ICON_SIZE} color="subtle" onLayout={headIconLayout("new", () => true)} />
-            </TipButton>
-          </If>
+            <ViewToggle
+              icon="PhTag"
+              label={t("chat_topics_view_tags")}
+              title={view() === "tags" ? t("chat_topics_view_date") : t("chat_topics_view_tags")}
+              active={view() === "tags"}
+              onPress={() => toggle("tags")}
+              testID="chat-topics-view-tags"
+              onCenter={placeToggle("tags")}
+              onFrame={headButtonLayout("tags", () => c.mobileTopicSplitEnabled())}
+              onIconFrame={headIconLayout("tags", () => c.mobileTopicSplitEnabled())}
+            />
+            <If when={!c.mobileTopicSplitEnabled()}>
+              <TipButton
+                onPress={() => c.startNewTopic()}
+                accessibilityLabel={t("chat_topic_new")}
+                tooltip={<Tip text={t("chat_topic_new")} shortcut={shortcutLabel("chat.newTopic")} />}
+                testID="chat-topic-new"
+                onLayout={headButtonLayout("new", () => true)}
+                hitSlop={touchSlop(CIRCLE_BUTTON_SIZES.md, CIRCLE_BUTTON_SIZES.md, TOOLBAR_PILL_GAP)}
+                class={circleButtonClass({ size: "md" })}
+              >
+                <Icon name="PhPlus" size={BAR_ICON_SIZE} color="subtle" onLayout={headIconLayout("new", () => true)} />
+              </TipButton>
+            </If>
+          </ToolbarPill>
         </View>
-        <SagRule
-          center={sagCenter}
-          half={sagHalf(38)}
-          color={edges.scrolled() ? String(token("line-faint")) : "rgba(0, 0, 0, 0)"}
-          class="absolute -bottom-[6px] left-0 right-0 h-[7px]"
+        <View
+          class="absolute bottom-0 left-0 right-0 h-px"
+          style={{ backgroundColor: edges.scrolled() ? String(token("line-faint")) : "rgba(0, 0, 0, 0)", pointerEvents: "none" }}
         />
       </View>
       <Scroll
@@ -724,7 +735,7 @@ export function TopicSidebar(props: {
           <View class={`grow ${c.mobileMode() ? "" : "px-4"}`} ref={drag.contentRef} onLayout={(event) => rowsInset.set(event.bounds.origin.y)}>
             {/* 8pt before the first row, as under Contacts' search. */}
             <View class="h-2" />
-            <selection.Highlight class="rounded-(--radius) bg-selection" testID="chat-topic-selection" />
+            <selection.Highlight class={`${CONTROL_CORNERS} bg-selection`} testID="chat-topic-selection" />
             <Each of={c.topicRows()} key={(row) => row.key}>
               {(row) => (
                 <If

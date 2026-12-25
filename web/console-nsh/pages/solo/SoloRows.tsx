@@ -7,6 +7,7 @@
 // stronger ink), and Solo has a row of its own in the head, the way back to its conversation (FT255).
 import type { JSX } from "nsh";
 import { cleanup, effect, signal, Text, untracked, View } from "nsh";
+import { CONTROL_CORNERS } from "../../components/corners";
 import { WorkerProfileImage } from "../../components/chat/ChatWorkerRoster";
 import { LogoMark } from "../../components/shared/LogoMark";
 import { coderMeta, coderMetaByTitleOrBackend, topicCoder, type CoderMeta } from "../../lib/coderTopics";
@@ -138,7 +139,7 @@ function Row(props: {
   testID: string;
 }) {
   cleanup(() => props.focus?.onBlur());
-  const box = () => `${props.mobile ? "min-h-12 px-3" : "min-h-11 px-3"} flex-row items-center gap-2.5 rounded-(--radius) border border-transparent py-1.5`;
+  const box = () => `${props.mobile ? "min-h-12 px-3" : "min-h-11 px-3"} flex-row items-center gap-2.5 ${CONTROL_CORNERS} border border-transparent py-1.5`;
   const note = () => [props.avatar?.name, props.note].filter(Boolean).join(" · ");
   const name = () => [props.title, note()].filter(Boolean).join(", ");
   const content = () => (
@@ -294,8 +295,8 @@ export function SoloSkeletonRow(props: { kind: "threads" | "jobs"; index: number
     >
       <View class="size-5 animate-pulse rounded-full bg-muted" />
       <View class="min-w-0 flex-1 gap-2">
-        <View class="h-3 w-[60%] animate-pulse rounded-(--radius) bg-muted" />
-        <View class="h-2.5 w-[40%] animate-pulse rounded-(--radius) bg-muted" />
+        <View class="h-3 w-[60%] animate-pulse rounded-full bg-muted" />
+        <View class="h-2.5 w-[40%] animate-pulse rounded-full bg-muted" />
       </View>
     </View>
   );
@@ -394,7 +395,7 @@ export function SoloOlderRow(props: { kind: SoloOlderKind; testID: string }) {
       accessibilityDescription={failed() ? soloOlderError() : undefined}
       // Busy, not disabled: the keyboard's focus stays on it.
       accessibilityState={{ busy: loading() }}
-      class="min-h-12 flex-row items-center gap-2.5 rounded-(--radius) px-3 py-2 transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover"
+      class={`min-h-12 flex-row items-center gap-2.5 ${CONTROL_CORNERS} px-3 py-2 transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
       testID={props.testID}
     >
       <View class="size-5 items-center justify-center overflow-hidden" accessibilityElementsHidden>

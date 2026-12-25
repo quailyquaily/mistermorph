@@ -5,6 +5,7 @@
 // coder's or subagent's output (ChatWorkerRoster.tsx) look alike.
 import type { JSX } from "nsh";
 import { View } from "nsh";
+import { CARD_CORNERS } from "../corners";
 
 export const TERMINAL_BG = "bg-[#1b1f3b]";
 /** Titles and plain lines. */
@@ -32,7 +33,7 @@ export function terminalNoteClass(error?: boolean) {
  */
 export function ChatTerminal(props: { children?: JSX.Element; flush?: boolean; testID?: string }) {
   return (
-    <View class={`gap-2 ${props.flush ? "px-4 pb-4 pt-1" : `rounded-(--radius) p-3 ${TERMINAL_BG}`}`} testID={props.testID ?? "chat-terminal"}>
+    <View class={`gap-2 ${props.flush ? "px-4 pb-4 pt-1" : `${CARD_CORNERS} p-3 ${TERMINAL_BG}`}`} testID={props.testID ?? "chat-terminal"}>
       {props.children}
     </View>
   );

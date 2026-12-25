@@ -241,23 +241,25 @@ test("each saved mode opens as it was left: the topics without Solo, or Solo, on
 });
 
 const WORDS = [
-  { lang: "en", topics: "Topics" },
-  { lang: "zh", topics: "话题" },
-  { lang: "ja", topics: "トピック" },
+  { lang: "en", solo: "Solo", topics: "Topics" },
+  { lang: "zh", solo: "Solo", topics: "话题" },
+  { lang: "ja", solo: "Solo", topics: "トピック" },
 ];
-for (const { lang, topics } of WORDS) {
+for (const { lang, solo, topics } of WORDS) {
   test(`${lang}: the mode menu's words, on a phone and a desktop`, async () => {
     for (const { width, height } of [SCREENS[0], SCREENS[2]]) {
       const { app } = await openConsole({ width, height, kv: { "quail-language": lang }, location: "/e/default/chat", api: api([SOLO]) });
-      await app.waitFor(`id:chat-topics-title >> text:${topics}`);
+      await app.waitFor("id:chat-topics-title >> id:chat-mode-menu-icon.PhChats");
+      if (width >= 500) expect(app.shows(`id:nav-chat >> text:${topics}`)).toBe(true);
       expectRows(app, []);
-      await chooseChatMode(app, "solo");
+      await chooseChatMode(app, "solo", solo);
       await app.waitFor("text:Solo answers here.");
       expectSoloMenu(app, width < 500);
       // The same word names the choice in the phone's menu and in Settings.
       await chooseChatMode(app, "topics", topics);
       if (width < 500) await app.press("id:chat-back");
-      await app.waitFor(`id:chat-topics-title >> text:${topics}`);
+      await app.waitFor("id:chat-topics-title >> id:chat-mode-menu-icon.PhChats");
+      if (width >= 500) expect(app.shows(`id:nav-chat >> text:${topics}`)).toBe(true);
     }
   });
 }

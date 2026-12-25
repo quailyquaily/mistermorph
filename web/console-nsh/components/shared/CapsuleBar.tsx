@@ -21,8 +21,9 @@ import { BAR_INSET, GlassCapsule, mobileNavExpandedHeight, MOBILE_NAV_HEIGHT, NA
 import { touchSlop } from "../../lib/touchTarget";
 import { motionMs } from "../motion/tokens";
 import type { IconName } from "../icons";
-import { BusyBeam, busyLook, type ButtonVariant, DISABLED_OPACITY, Icon, Tip, TipButton } from "../ui";
+import { BAR_ICON_SIZE, BusyBeam, busyLook, type ButtonVariant, CIRCLE_BUTTON_SIZES, DISABLED_OPACITY, Icon, Tip, TipButton } from "../ui";
 import { solidBox, solidStateStyles, type SolidTone } from "../solidLook";
+import { TOOLBAR_PILL_GAP, TOOLBAR_PILL_HEIGHT, TOOLBAR_PILL_PAD, toolbarPillClass, toolbarPillStyle } from "./ToolbarPill";
 
 type TokenName = Parameters<typeof token>[0];
 type LayoutEvent = { bounds: { origin: { x: number; y: number }; size: { width: number; height: number } } };
@@ -38,10 +39,10 @@ export interface CapsuleSize {
 }
 /** The navigation's slot: as tall as the capsule less its padding, as wide as a slot where there is room. */
 export const CAPSULE_NAV_SIZE: CapsuleSize = { width: NAV_SLOT_MAX, height: MOBILE_NAV_HEIGHT - BAR_INSET * 2, icon: 24 };
-/** A bar's: the capsule as tall as the default button and a bar's back arrow (44pt, its hairline included). */
-export const CAPSULE_COMPACT_HEIGHT = 44;
-export const CAPSULE_COMPACT_SIZE: CapsuleSize = { width: 44, height: 36, icon: 16 };
-export const CAPSULE_COMPACT_INSET = (CAPSULE_COMPACT_HEIGHT - CAPSULE_COMPACT_SIZE.height) / 2 - 0.5;
+/** A bar's (`ToolbarPill` metrics): 44pt capsule, 38pt circular buttons 2pt in and 2pt apart, 16pt icons. */
+export const CAPSULE_COMPACT_HEIGHT = TOOLBAR_PILL_HEIGHT;
+export const CAPSULE_COMPACT_SIZE: CapsuleSize = { width: CIRCLE_BUTTON_SIZES.md, height: CIRCLE_BUTTON_SIZES.md, icon: BAR_ICON_SIZE };
+export const CAPSULE_COMPACT_INSET = TOOLBAR_PILL_PAD;
 
 /* ---------- the navigation ---------- */
 
@@ -403,14 +404,14 @@ export function CapsuleButton(props: {
 /** The size of a toolbar's controls: the navigation's, or the compact one. */
 export const capsuleToolbarSize = (compact: boolean): CapsuleSize => (compact ? CAPSULE_COMPACT_SIZE : CAPSULE_NAV_SIZE);
 /** A toolbar's padding, and the room between its buttons. */
-export const capsuleToolbarInset = (compact: boolean) => (compact ? CAPSULE_COMPACT_INSET : BAR_INSET);
+export const capsuleToolbarInset = (compact: boolean) => (compact ? TOOLBAR_PILL_PAD : BAR_INSET);
+const capsuleToolbarGap = (compact: boolean) => (compact ? TOOLBAR_PILL_GAP : BAR_INSET);
 
 /**
- * A toolbar's capsule round its buttons, the capsule's padding between them as round them.
- * `floating`: over a page (its foot, a conversation's foot), the navigation's capsule: glass, with
- * its shadow. Else it is set into a bar or a page, with no shadow (a shadow says "floats").
- * `compact`: 44pt tall, for a bar or a desktop; else the navigation's own height. Give its
- * buttons `capsuleToolbarSize(compact)`.
+ * A toolbar's capsule round its buttons, sharing `ToolbarPill`'s capsule surface (`toolbarPillClass`
+ * / `toolbarPillStyle`). `floating`: over a page (its foot, a conversation's foot), glass with E2
+ * shadow. Else set flat into a bar (`bg-card`, `border-line-faint`, no shadow).
+ * `compact`: 44pt tall with 38pt circles (`ToolbarPill`'s exact geometry); else the navigation's height.
  */
 export function CapsuleToolbar(props: {
   label: string;
@@ -421,28 +422,21 @@ export function CapsuleToolbar(props: {
   onRowLayout?: (event: LayoutEvent) => void;
   children?: JSX.Element;
 }) {
-  const inset = () => capsuleToolbarInset(!!props.compact);
+  const floating = () => Boolean(props.floating);
+  const pad = () => capsuleToolbarInset(!!props.compact);
+  const gap = () => capsuleToolbarGap(!!props.compact);
   return (
-    <If
-      when={props.floating}
-      else={
-        <View
-          role="toolbar"
-          accessibilityLabel={props.label}
-          class="flex-row items-center rounded-full border-[0.5px] border-line bg-card"
-          style={{ padding: inset(), gap: inset() }}
-          testID={props.testID}
-          onLayout={props.onLayout}
-        >
-          {props.children}
-        </View>
-      }
+    <View
+      role="toolbar"
+      accessibilityLabel={props.label}
+      class={`max-w-full flex-row items-center ${toolbarPillClass(floating())}`}
+      style={{ padding: pad(), ...toolbarPillStyle(floating()) }}
+      testID={props.testID}
+      onLayout={props.onLayout}
     >
-      <GlassCapsule testID={props.testID} role="toolbar" accessibilityLabel={props.label} style={{ padding: inset() }} onLayout={props.onLayout}>
-        <View class="flex-row items-center" style={{ gap: inset(), height: capsuleToolbarSize(!!props.compact).height }} onLayout={props.onRowLayout}>
-          {props.children}
-        </View>
-      </GlassCapsule>
-    </If>
+      <View class="flex-row items-center" style={{ gap: gap(), height: capsuleToolbarSize(!!props.compact).height }} onLayout={props.onRowLayout}>
+        {props.children}
+      </View>
+    </View>
   );
 }

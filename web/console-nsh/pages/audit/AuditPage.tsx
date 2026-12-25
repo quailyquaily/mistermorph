@@ -26,6 +26,7 @@ import { loadResource, resourceKey } from "../../lib/core/resources.js";
 import { createArrivalTracker, createChangeTracker, createHighlightWindow } from "../../lib/core/arrivals.js";
 import { taskWaitingForAnswer } from "../../lib/core/chat-task-history.js";
 import { isVisible } from "../../lib/platform";
+import { CONTROL_CORNERS } from "../../components/corners";
 import { navigate } from "../../lib/router";
 import { useScrollMemory } from "../../lib/scrollMemory";
 import { isMobile, markMobileDetail } from "../../lib/shell";
@@ -590,7 +591,7 @@ export function AuditPage() {
         accessibilityLabel={props.title}
         tooltip={hint(props.hint)}
         testID={props.testID}
-        class={`min-h-10.5 flex-row items-center gap-2.5 rounded-(--radius) border border-transparent pb-[11px] pl-3.5 pr-[13px] pt-3 ${
+        class={`min-h-10.5 flex-row items-center gap-2.5 ${CONTROL_CORNERS} border border-transparent pb-[11px] pl-3.5 pr-[13px] pt-3 ${
           props.selected ? "hover:bg-hover-soft" : "hover:bg-hover-soft"
         }`}
         style={ROW_TRANSITION}
@@ -631,7 +632,7 @@ export function AuditPage() {
 
   function ErrorNotice(props: { text: string }) {
     return (
-      <View class="flex-row items-start gap-2 rounded-(--radius) border-l-2 border-danger bg-card px-3 py-2" role="alert">
+      <View class={`flex-row items-start gap-2 ${CONTROL_CORNERS} border-l-2 border-danger bg-card px-3 py-2`} role="alert">
         <Icon name="PhWarningCircle" size={16} color="danger" />
         <Text class="flex-1 text-sm text-(--text-sm) text-foreground">{props.text}</Text>
       </View>
@@ -1023,7 +1024,7 @@ export function AuditPage() {
                 </View>
               </If>
               <View class="relative gap-0.5">
-                <indexSelection.Highlight class="rounded-(--radius) bg-selection" />
+                <indexSelection.Highlight class={`${CONTROL_CORNERS} bg-selection`} />
                 <Each of={currentFiles()} key={(item) => item.key}>
                   {(item) => (
                     <IndexItem

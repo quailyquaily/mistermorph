@@ -20,6 +20,7 @@
 // point, read through `interpolate`) looked the same and froze the web page: some 7,000 nodes.
 import type { AnimatedNode, AnimatedValue, CanvasRenderingContext2D } from "nsh";
 import { Canvas, cleanup, createAnimatedValue, Easing, effect, reduceMotion, token, untracked, View } from "nsh";
+import { CONTROL_CORNERS } from "../corners";
 import { withAlpha } from "../motion/color";
 
 /** The surface's shape over one length (a share of the tank's width, 34pt at least): a long wave
@@ -307,7 +308,7 @@ export function QuotaTank(props: {
       role="group"
       accessibilityLabel={props.label}
       onPress={slosh}
-      class="relative overflow-hidden rounded-(--radius) border border-line bg-paper"
+      class={`relative overflow-hidden ${CONTROL_CORNERS} border border-line bg-paper`}
       style={{ height: props.height }}
       testID={props.testID}
     >

@@ -9,7 +9,8 @@
 import { effect, Image, List, Scroll, signal, Text, token, untracked, View } from "nsh";
 import { Sheet } from "nsh/base";
 import { BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CircleButton, DropdownMenu, holdEscape, Icon, type IconName, Kicker, type MenuEntry, OverlayLayerProvider, Tip, TipButton, Toggle, trackOverlayLayer } from "../../components/ui";
-import { WEB_SAFE_CARD_CORNERS } from "../../components/corners";
+import { CONTROL_CORNERS, WEB_SAFE_CARD_CORNERS } from "../../components/corners";
+import { ToolbarPill, ToolbarPillButton, ToolbarPillToggle } from "../../components/shared/ToolbarPill";
 import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
 import { TOPIC_ACTIVITY_PENDING, TOPIC_ACTIVITY_RUNNING, TOPIC_ACTIVITY_WAITING } from "../../lib/core/topic-activity.js";
 import type { CanvasSessionHost, CanvasSessionStatus } from "../../lib/pluginCanvas";
@@ -31,7 +32,7 @@ import { TOPIC_TAB_ID, WORKSPACE_TAB_ID } from "./chatController";
 
 function ErrorNote(props: { text: string }) {
   return (
-    <View role="alert" class="flex-row items-start gap-2 rounded-(--radius) border-l-2 border-danger bg-card px-3 py-2">
+    <View role="alert" class={`flex-row items-start gap-2 ${CONTROL_CORNERS} border-l-2 border-danger bg-card px-3 py-2`}>
       <Icon name="PhWarningCircle" size={14} color="danger" />
       <Text class="flex-1 text-xs text-(--text-xs) text-danger">{props.text}</Text>
     </View>
@@ -373,7 +374,7 @@ function WorkspaceTab(props: { c: ChatController }) {
                   onPress={() => void c.selectWorkspaceTreeNode(row())}
                   accessibilityLabel={row().entry?.name}
                   tooltip={<Tip text={row().entry?.path} />}
-                  class="mx-2 min-h-8 flex-row items-center gap-2 rounded-(--radius) pr-2 hover:bg-hover-soft selected:bg-selection"
+                  class={`mx-2 min-h-8 flex-row items-center gap-2 ${CONTROL_CORNERS} pr-2 hover:bg-hover-soft selected:bg-selection`}
                   style={{ paddingLeft: 8 + row().depth * 14 }}
                 >
                   <Image class="overflow-hidden" src={workspaceTreeIcon(row().entry, row().expanded)} accessibilityElementsHidden style={{ width: 16, height: 16 }} />
@@ -452,7 +453,7 @@ const PANEL_TABS_TOP = 6;
  * Where the first tab's 44pt circle starts: in a wide window 2pt in, its glyph on the panel's 16pt
  * gutter; on a phone on that gutter itself, its left edge in line with the text below.
  */
-const PANEL_TABS_LEFT = { wide: 2, phone: 16 };
+const PANEL_TABS_LEFT = { wide: 12, phone: 16 };
 
 /**
  * The panel's tab row: the shared head tabs (components/shared/HeadTabs.tsx) at their own size
@@ -655,31 +656,28 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
             <If
               when={props.phone}
               else={
-                <View class="pr-1.5">
-                  <CircleButton
-                    size="md"
-                    icon={c.canvasMaximized() ? "PhSidebarSimple" : "PhCornersOut"}
-                    iconSize={BAR_ICON_SIZE}
-                    iconColor={c.canvasMaximized() ? "blue" : "subtle"}
-                    selected={c.canvasMaximized()}
-                    class={`selected:${CIRCLE_BUTTON_ON_FILL}`}
-                    title={t(c.canvasMaximized() ? "chat_canvas_restore" : "chat_canvas_maximize")}
-                    onPress={() => c.toggleCanvasMaximized()}
-                    testID="chat-canvas-maximize"
-                  />
+                <View class="pr-2">
+                  <ToolbarPill>
+                    <ToolbarPillToggle
+                      icon={c.canvasMaximized() ? "PhSidebarSimple" : "PhCornersOut"}
+                      label={t(c.canvasMaximized() ? "chat_canvas_restore" : "chat_canvas_maximize")}
+                      selected={c.canvasMaximized()}
+                      onPress={() => c.toggleCanvasMaximized()}
+                      testID="chat-canvas-maximize"
+                    />
+                  </ToolbarPill>
                 </View>
               }
             >
-              <CircleButton
-                variant="plain"
-                size="lg"
-                icon="PhX"
-                iconSize={BAR_ICON_SIZE}
-                iconColor="subtle"
-                title={t("chat_canvas_close", { name: c.canvas.title() })}
-                onPress={() => c.shutCanvasSidebar()}
-                testID="chat-canvas-close"
-              />
+              <ToolbarPill>
+                <ToolbarPillButton
+                  icon="PhX"
+                  plain
+                  label={t("chat_canvas_close", { name: c.canvas.title() })}
+                  onPress={() => c.shutCanvasSidebar()}
+                  testID="chat-canvas-close"
+                />
+              </ToolbarPill>
             </If>
             {untracked(() => props.trailing)}
           </View>

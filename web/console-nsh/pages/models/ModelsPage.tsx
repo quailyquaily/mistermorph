@@ -488,7 +488,7 @@ export function ModelsBoard(props: { models: Model[]; gap?: number }) {
         onPress={() => picked.set(model().id)}
         accessibilityLabel={`${model().name}, ${formatCost(model().cost)}`}
         testID={`${pinned ? "models-pinned" : "models-row"}-${model().id}`}
-        class="flex-row items-center gap-3 rounded-(--radius) px-3 hover:bg-hover-soft selected:bg-selection"
+        class={`flex-row items-center gap-3 ${CONTROL_CORNERS} px-3 hover:bg-hover-soft selected:bg-selection`}
         style={{ minHeight: wide() ? ROW_HEIGHT : ROW_HEIGHT_NARROW }}
       >
         <Text class={`${MONO} w-6 text-(--text-11) text-muted-foreground`}>

@@ -7,25 +7,29 @@
 import type { JSX } from "nsh";
 import { View } from "nsh";
 import { touchSlop } from "../../lib/touchTarget";
-import { islandClass, islandStyle } from "../frame/phoneBar";
-import { BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, CIRCLE_BUTTON_SIZES, circleButtonClass, Icon, type IconName, Tip, TipButton } from "../ui";
+import { CAPSULE_GAP, CAPSULE_HEIGHT, CAPSULE_ITEM_SIZE, CAPSULE_PAD, capsuleClass, capsuleStyle, capsuleWidth } from "../capsuleLook";
+import { BAR_ICON_SIZE, CIRCLE_BUTTON_ON_FILL, circleButtonClass, Icon, type IconName, Tip, TipButton } from "../ui";
 
-/** The pill's box: its buttons 2pt in and 2pt apart. */
-export const TOOLBAR_PILL_PAD = 2;
-export const TOOLBAR_PILL_GAP = 2;
+/** The pill's box: its buttons 2pt in and 2pt apart (`components/capsuleLook.ts`). */
+export const TOOLBAR_PILL_PAD = CAPSULE_PAD;
+export const TOOLBAR_PILL_GAP = CAPSULE_GAP;
 /** The pill's height, hairline included. */
-export const TOOLBAR_PILL_HEIGHT = CIRCLE_BUTTON_SIZES.md + 2 * TOOLBAR_PILL_PAD + 2;
+export const TOOLBAR_PILL_HEIGHT = CAPSULE_HEIGHT;
 /** How wide the pill is with `count` toggles (its hairline included); 0 for none. */
-export const toolbarPillWidth = (count: number) =>
-  count <= 0 ? 0 : count * CIRCLE_BUTTON_SIZES.md + (count - 1) * TOOLBAR_PILL_GAP + 2 * TOOLBAR_PILL_PAD + 2;
+export const toolbarPillWidth = capsuleWidth;
+
+/** The shared capsule look of every toolbar pill, head tab pill and capsule toolbar. */
+export const toolbarPillClass = capsuleClass;
+export const toolbarPillStyle = capsuleStyle;
 
 /** The pill. `class` places it (the chat page: `absolute right-3 top-[6px]`). */
 /** `glass`: an island of the phone's floating page bar (components/frame/phoneBar.tsx): the capsule's glass and shadow in place of the card's fill. */
 export function ToolbarPill(props: { class?: string; testID?: string; glass?: boolean; children?: JSX.Element }) {
+  const glass = () => Boolean(props.glass);
   return (
     <View
-      class={`flex-row items-center ${props.glass ? islandClass() : "rounded-full border border-line-faint bg-card"} ${props.class ?? ""}`}
-      style={{ padding: TOOLBAR_PILL_PAD, gap: TOOLBAR_PILL_GAP, ...(props.glass ? islandStyle() : {}) }}
+      class={`flex-row items-center ${toolbarPillClass(glass())} ${props.class ?? ""}`}
+      style={{ padding: TOOLBAR_PILL_PAD, gap: TOOLBAR_PILL_GAP, ...toolbarPillStyle(glass()) }}
       testID={props.testID}
     >
       {props.children}
@@ -52,7 +56,7 @@ export function ToolbarPillToggle(props: {
       tooltip={props.plain ? undefined : <Tip text={props.label} />}
       onPress={() => props.onPress()}
       testID={props.testID}
-      hitSlop={touchSlop(CIRCLE_BUTTON_SIZES.md, CIRCLE_BUTTON_SIZES.md, TOOLBAR_PILL_GAP)}
+      hitSlop={touchSlop(CAPSULE_ITEM_SIZE, CAPSULE_ITEM_SIZE, TOOLBAR_PILL_GAP)}
       class={`${circleButtonClass({ size: "md" })} selected:${CIRCLE_BUTTON_ON_FILL}`}
     >
       <View style={props.mirrored ? { scale: [-1, 1] } : undefined}>
@@ -62,18 +66,27 @@ export function ToolbarPillToggle(props: {
   );
 }
 
-/** A plain button of the pill, for an action that is not a toggle (it opens a page): its icon, and its name (the accessible name and the tooltip). */
-export function ToolbarPillButton(props: { icon: IconName; label: string; onPress: () => void; testID?: string }) {
+/** A plain button of the pill, for an action that is not a toggle (it opens a page or picker): its icon, and its name (the accessible name and the tooltip). */
+export function ToolbarPillButton(props: {
+  icon: IconName;
+  label: string;
+  disabled?: boolean;
+  /** No tooltip (a phone's bar). */
+  plain?: boolean;
+  onPress: () => void;
+  testID?: string;
+}) {
   return (
     <TipButton
+      disabled={props.disabled}
       accessibilityLabel={props.label}
-      tooltip={<Tip text={props.label} />}
+      tooltip={props.plain ? undefined : <Tip text={props.label} />}
       onPress={() => props.onPress()}
       testID={props.testID}
-      hitSlop={touchSlop(CIRCLE_BUTTON_SIZES.md, CIRCLE_BUTTON_SIZES.md, TOOLBAR_PILL_GAP)}
-      class={circleButtonClass({ size: "md" })}
+      hitSlop={touchSlop(CAPSULE_ITEM_SIZE, CAPSULE_ITEM_SIZE, TOOLBAR_PILL_GAP)}
+      class={`${circleButtonClass({ size: "md" })} disabled:opacity-50`}
     >
-      <Icon name={props.icon} size={BAR_ICON_SIZE} color="subtle" />
+      <Icon name={props.icon} size={BAR_ICON_SIZE} color="subtle" testID={props.testID ? `${props.testID}-glyph.subtle` : undefined} />
     </TipButton>
   );
 }

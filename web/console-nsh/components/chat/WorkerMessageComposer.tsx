@@ -13,6 +13,7 @@
 import type { InputRef } from "nsh";
 import { batch, effect, Image, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
+import { FIELD_DARK_FOCUS, FIELD_FOCUS, FIELD_FOCUS_TRANSITION } from "../capsuleLook";
 import { Button, Icon, Tip, TipButton } from "../ui";
 import { ICONS } from "../icons";
 import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
@@ -176,7 +177,9 @@ export function WorkerMessageComposer(props: {
       </If>
       <View class="flex-row items-center gap-2">
         <View
-          class={`min-w-0 flex-1 rounded-(--radius) border ${props.dark ? "border-white/15 bg-white/6" : "border-input bg-field"}`}
+          class={`min-w-0 flex-1 rounded-full border ${props.dark ? "border-white/15 bg-white/6" : "border-input bg-field"}`}
+          style={FIELD_FOCUS_TRANSITION}
+          focusWithinStyle={props.dark ? FIELD_DARK_FOCUS : FIELD_FOCUS}
           {...probe.probe(() => "worker-message-field")}
         >
           <Input
@@ -190,7 +193,7 @@ export function WorkerMessageComposer(props: {
             accessibilityLabel={t("chat_worker_message_placeholder", { name: props.name })}
             autoCapitalize="sentences"
             testID="chat-worker-message-input"
-            class={`min-w-0 self-stretch px-3 py-2 text-sm text-(--text-sm) ${props.dark ? `${TERMINAL_FG} placeholder:text-[#d5e0ec80]` : "text-foreground placeholder:text-placeholder"} caret-blue`}
+            class={`min-w-0 self-stretch px-3.5 py-2 text-sm text-(--text-sm) ${props.dark ? `${TERMINAL_FG} placeholder:text-[#d5e0ec80]` : "text-foreground placeholder:text-placeholder"} caret-blue`}
           />
         </View>
         <View class="shrink-0" {...probe.probe(() => "worker-message-send")}>

@@ -433,7 +433,7 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
       tooltip={item.path ? <Tip text={item.path} /> : undefined}
       testID={`workspace-source-${item.id}`}
       onLayout={placeSelection.track(item.id)}
-      class={`min-h-10 justify-center rounded-(--radius) border border-transparent pb-2 pl-3.5 pr-[13px] pt-2 disabled:opacity-50 ${
+      class={`min-h-10 justify-center ${CONTROL_CORNERS} border border-transparent pb-2 pl-3.5 pr-[13px] pt-2 disabled:opacity-50 ${
         sourceID() === item.id ? "hover:bg-hover-soft" : "hover:bg-hover-soft"
       }`}
       // The hover fill comes in after 60ms and goes at once (calm hover).
@@ -468,7 +468,7 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
     >
       <View class="gap-4" style={{ height: pickerHeight() }}>
         <If when={error() || props.confirmError}>
-          <View class="rounded-(--radius) border-l-2 border-danger bg-paper px-3 py-2" role="alert" testID="workspace-dir-picker-error">
+          <View class={`${CONTROL_CORNERS} border-l-2 border-danger bg-paper px-3 py-2`} role="alert" testID="workspace-dir-picker-error">
             <Text class="text-sm text-(--text-sm) text-danger">{error() || props.confirmError}</Text>
           </View>
         </If>
@@ -482,7 +482,7 @@ export function WorkspaceDirPickerDialog(props: WorkspaceDirPickerDialogProps) {
                 <View class="w-55 gap-2">
                   <Kicker text={t("chat_workspace_dialog_places")} />
                   <View class="relative gap-0.5">
-                    <placeSelection.Highlight class="rounded-(--radius) bg-selection" />
+                    <placeSelection.Highlight class={`${CONTROL_CORNERS} bg-selection`} />
                     <SourceItem id={SOURCE_RECENT} title={t("chat_workspace_dialog_recent")} />
                     <SourceItem id={SOURCE_HOME} title={t("chat_workspace_dialog_home")} />
                     <SourceItem id={SOURCE_SYSTEM} title={t("chat_workspace_dialog_system")} />

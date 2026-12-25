@@ -11,7 +11,7 @@
 // checked in Chrome.
 import { expect, test } from "nsh/test";
 import { barRooms, openConsole, type ApiHandler, type ApiRequest } from "./harness";
-import { ISLAND_IMAGE, ISLAND_IMAGE_INSET, PHONE_BAR_GAP, PHONE_BAR_ISLAND, PHONE_BAR_PLAIN_FADE, PHONE_BAR_SIDE, PHONE_BAR_TOP } from "../components/frame/phoneBar";
+import { ISLAND_IMAGE, ISLAND_IMAGE_INSET, islandClass, islandStyle, PHONE_BAR_GAP, PHONE_BAR_ISLAND, PHONE_BAR_PLAIN_FADE, PHONE_BAR_SIDE, PHONE_BAR_TOP } from "../components/frame/phoneBar";
 import { toolbarPillWidth, TOOLBAR_PILL_HEIGHT } from "../components/shared/ToolbarPill";
 import { GLASS_BLUR, GLASS_TINT, glassFill } from "../lib/glassPolicy";
 
@@ -68,6 +68,10 @@ test("the row's numbers are the design's", () => {
   expect([GLASS_TINT, GLASS_BLUR]).toEqual([78, 20]);
   expect(glassFill("nav", true)).toBe("bg-card/78");
   expect(glassFill("nav", false)).toBe("bg-card");
+  // A wide window's flat pill (`glass={false}`, used for Solo's top-left mode pill and the toolbar pill):
+  // solid card, no glass and no drop shadow.
+  expect(islandClass(false)).toBe("rounded-full border border-line-faint bg-card");
+  expect(islandStyle(false)).toEqual({});
 });
 
 test("a topic an avatar works on: an island with its picture, its title and when the avatar was last active", async () => {
@@ -118,10 +122,11 @@ test("a topic without an avatar: its title plain and centred, between the back c
   expect(app.count("id:chat-bar >> id:phone-bar-fade.island-8")).toBe(0);
 });
 
-test("Solo: its name in an island that opens the mode menu, and the pill with its two toggles", async () => {
+test("Solo: its icon in an island that opens the mode menu, and the pill with its two toggles", async () => {
   const { app } = await openConsole({ ...PHONE, location: "/e/default/chat", kv: SOLO, api: runtime() });
   await app.waitFor("id:chat-mode-menu-trigger");
-  expect(app.shows("id:chat-mode-menu-trigger >> text:Solo")).toBe(true);
+  expect(app.shows("id:chat-mode-menu-trigger >> id:chat-mode-menu-icon.PhUserCircle")).toBe(true);
+  expect(app.count("id:chat-mode-menu-trigger >> text:/./")).toBe(0);
   // Solo is the page itself: no way back, and no empty slot before its island.
   expect(app.count("id:chat-back")).toBe(0);
   expect(app.count("id:chat-bar >> id:phone-bar-slot-start")).toBe(0);

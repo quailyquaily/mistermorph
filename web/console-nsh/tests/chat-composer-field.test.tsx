@@ -7,8 +7,10 @@
 // components/chat/composerField.ts and composerRows.ts; the frames from
 // tests/fixtures/composer-field-app.tsx, which lays the row out as ChatComposer does.
 import type { App } from "nsh/test";
+import { token } from "nsh";
 import { expect, open, test } from "nsh/test";
-import { COMPOSER_CONTROL_SIZE, COMPOSER_LINE_HEIGHT, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_TWO_ROW_FIELD, COMPOSER_VOICE_BAR_CLASS, composerFieldBox, composerFrameBorder, composerFrameClass, composerHeldBox, composerHeldShape, composerRowClass } from "../components/chat/composerField";
+import { COMPOSER_CONTROL_SIZE, COMPOSER_FOCUS, COMPOSER_LINE_HEIGHT, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_TWO_ROW_FIELD, COMPOSER_VOICE_BAR_CLASS, composerFieldBox, composerFrameBorder, composerFrameClass, composerHeldBox, composerHeldShape, composerRowClass } from "../components/chat/composerField";
+import { withAlpha } from "../components/motion/color";
 import { COMPOSER_INPUT_CLASS, COMPOSER_PLACEHOLDER_STYLE, composerPlaceholderShown, composerSlotClass } from "../components/chat/ComposerFieldSlot";
 
 type Frame = { x: number; y: number; w: number; h: number };
@@ -249,19 +251,17 @@ test("above the controls the field grows with its text up to 20 lines, unpadded"
   expect(composerRowClass(true)).not.toContain("min-h");
 });
 
-test("the composer's frame differs between a phone and a desktop only in its border's colour", () => {
+test("the composer's frame differs between a phone and a desktop only in its border's colour, with no drop shadow", () => {
   const phone = composerFrameClass(true);
   const desktop = composerFrameClass(false);
-  // The desktop's frame: its resting `input` border in every state, the shadow for focus.
-  expect(desktop).toBe("relative rounded-[27px] border border-input bg-field transition-shadow duration-[260ms] focus-within:shadow-md");
+  expect(desktop).toBe("relative rounded-[27px] border border-input bg-field");
   expect(phone.replace("border-line", "border-input")).toBe(desktop);
   for (const frame of [phone, desktop]) {
     const classes = frame.split(" ");
-    // One 1pt border, the same radius, and the focus look over the resting colour.
     expect(classes).toContain("border");
     expect(classes.filter((name) => /^border-\d/.test(name))).toEqual([]);
     expect(classes).toContain("rounded-[27px]");
-    expect(classes).toContain("focus-within:shadow-md");
+    expect(classes.some((name) => name.includes("shadow"))).toBe(false);
     expect(classes).toContain("bg-field");
   }
 });
@@ -287,15 +287,13 @@ test("the voice bar takes the composer frame's radius, and clips to it", () => {
 // a send (the keyboard lowered or not): the frame's class depends on the window's width alone, and
 // none of its parts changes the border in a state or eases its colour. Focus was
 // `focus-within:border-blue/45`, which took the light border away until the field lost the focus.
-test("the composer's frame keeps its light border in every state; focus shows as the shadow alone", () => {
+test("the composer's focus uses the fields' blue border and 3pt soft halo in place of a drop shadow", () => {
   for (const mobile of [true, false]) {
     const classes = composerFrameClass(mobile).split(" ");
     const border = composerFrameBorder(mobile);
     expect(classes.filter((name) => name.startsWith("border-"))).toEqual([border]);
-    // No state variant (focus-within, focus, hover, pressed, disabled...) touches the border.
-    expect(classes.filter((name) => name.includes(":") && /:border(-|$)/.test(name))).toEqual([]);
-    expect(classes.filter((name) => name.includes(":"))).toEqual(["focus-within:shadow-md"]);
-    // Only the shadow eases: a colour transition would animate the border (and the fill).
-    expect(classes.filter((name) => name === "transition" || name.startsWith("transition-"))).toEqual(["transition-shadow"]);
+    expect(classes.filter((name) => name.includes(":"))).toEqual([]);
   }
+  expect(COMPOSER_FOCUS.borderColor).toBe(String(token("blue")));
+  expect(COMPOSER_FOCUS.boxShadow).toBe(`0 0 0 3px ${withAlpha(String(token("blue")), 0.12)}`);
 });

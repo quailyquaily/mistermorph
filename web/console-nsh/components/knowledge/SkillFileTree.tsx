@@ -14,12 +14,13 @@ import {
   skillTreeRows,
 } from "../../lib/core/skill-files.js";
 import { SCROLLBAR } from "../motion";
+import { CONTROL_CORNERS } from "../corners";
 import { Icon } from "../ui";
 import { ROW_HOVER, ROW_TRANSITION, t, TurnCaret } from "./parts";
 
 // A row: caret 12 | icon 14 | mono name | size, padded 3/6, a hairline frame that shows on hover
 // (soft) and on the open file (Vue: .skill-file-tree-item).
-const ITEM = "flex-row items-center gap-1.5 rounded-(--radius) border border-transparent px-1.5 py-[3px]";
+const ITEM = `flex-row items-center gap-1.5 ${CONTROL_CORNERS} border border-transparent px-1.5 py-[3px]`;
 
 type Entry = { name: string; path: string; kind: "dir" | "file" | "symlink" | "other"; size: number };
 type TreeNode = { status: "loading" | "ready" | "error"; entries?: Entry[]; capped?: boolean; error?: string; message?: string };

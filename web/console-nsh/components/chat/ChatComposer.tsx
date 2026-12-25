@@ -47,7 +47,7 @@ import { isMobile } from "../../lib/shell";
 import { SystemBackScope } from "../../lib/systemBack";
 import { shortcutsEligible } from "../../lib/shortcutPolicy";
 import { textPoints } from "../../lib/stores/index.js";
-import { COMPOSER_LINE_HEIGHT, COMPOSER_QUOTE_BAR_CLASS, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_VOICE_BAR_CLASS, composerActionsClass, composerFieldBox, composerFrameClass, composerHeldBox, composerHeldShape, composerLeadClass, composerRowClass } from "./composerField";
+import { COMPOSER_FOCUS, COMPOSER_LINE_HEIGHT, COMPOSER_QUOTE_BAR_CLASS, COMPOSER_RADIUS, COMPOSER_RADIUS_CLASS, COMPOSER_TRANSITION, COMPOSER_VOICE_BAR_CLASS, composerActionsClass, composerFieldBox, composerFrameClass, composerHeldBox, composerHeldShape, composerLeadClass, composerRowClass } from "./composerField";
 import { editQuoteLine } from "../../lib/core/chat-message-edit.js";
 import { COMPOSER_INPUT_CLASS, ComposerFieldSlot, composerPlaceholderShown } from "./ComposerFieldSlot";
 import { ComposerMeasure, INITIAL_MEASURES } from "./ComposerMeasure";
@@ -1297,7 +1297,8 @@ export function ChatComposer(props: ChatComposerProps) {
     >
       <View
         class={composerFrameClass(isMobile(), glass())}
-        style={glass() ? glassStyle() : undefined}
+        style={{ ...COMPOSER_TRANSITION, ...(glass() ? glassStyle() : {}) }}
+        focusWithinStyle={COMPOSER_FOCUS}
         testID={glass() ? "chat-composer-frame.glass" : "chat-composer-frame"}
         onLayout={({ bounds }) => frameHeight.set(bounds.size.height)}
         onPress={() => {
@@ -1338,7 +1339,7 @@ export function ChatComposer(props: ChatComposerProps) {
                   selected={index() === activeIndex()}
                   onPress={() => applySuggestion(item())}
                   accessibilityLabel={item().title}
-                  class="flex-row items-baseline gap-2 rounded-(--radius) px-2 py-1 hover:bg-hover selected:bg-selection"
+                  class="flex-row items-baseline gap-2 rounded-(--radius-control) corner-squircle px-2 py-1 hover:bg-hover selected:bg-selection"
                 >
                   <Text class="font-mono text-sm text-(--text-sm) text-foreground">{item().title}</Text>
                   <If when={item().description}>

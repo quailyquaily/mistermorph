@@ -17,7 +17,7 @@ import { createPaneStack } from "../../components/motion/PaneStack";
 import { BackButton, confirm, Icon, type IconName, MessageDialog, Page, PageBar } from "../../components/ui";
 import { IndexColumn, IndexDivider, IndexSearch } from "../../components/knowledge/parts";
 import { createScrollEdges, createSlidingSelection, SCROLLBAR } from "../../components/motion";
-import { CARD_CORNERS } from "../../components/corners";
+import { CARD_CORNERS, CONTROL_CORNERS } from "../../components/corners";
 import { SettingsSaveRegistryContext } from "../../components/settings/ConfigSettingsPanel";
 import { SettingsCanBrowsePaths } from "../../components/settings/SettingFields";
 import { SecretPicker } from "../../components/settings/SecretInput";
@@ -140,7 +140,7 @@ function SectionItem(props: {
       accessibilityLabel={props.item.title}
       selected={props.selected}
       testID={`settings-section-${props.item.id}`}
-      class={`flex-row items-center gap-2.5 rounded-(--radius) border border-transparent transition-colors duration-180 ${
+      class={`flex-row items-center gap-2.5 ${CONTROL_CORNERS} border border-transparent transition-colors duration-180 ${
         props.mobile ? "min-h-11 px-3 py-2.5" : "min-h-10 py-2 pl-3.5 pr-[13px]"
       } ${
         props.selected ? "hover:bg-blue/4" : "hover:bg-hover-soft"
@@ -409,7 +409,7 @@ export function SettingsPage() {
         when={searching()}
         else={
           <View class="relative gap-0.5">
-            <selection.Highlight class="rounded-(--radius) bg-selection" />
+            <selection.Highlight class={`${CONTROL_CORNERS} bg-selection`} />
             <Each of={groupedSections(s.settingsSections())} key={(row) => row.id}>
               {(row) => {
                 // A row's kind never changes (the key says which), only its title on a language change.
@@ -440,7 +440,7 @@ export function SettingsPage() {
                 selected={activeResultID() === entry().id}
                 onPress={() => void goToSetting(entry())}
                 accessibilityLabel={entry().title}
-                class={`gap-1 rounded-(--radius) border border-transparent py-2 pl-3.5 pr-[13px] transition-colors duration-180 hover:bg-hover-soft ${
+                class={`gap-1 ${CONTROL_CORNERS} border border-transparent py-2 pl-3.5 pr-[13px] transition-colors duration-180 hover:bg-hover-soft ${
                   activeResultID() === entry().id ? "bg-selection" : ""
                 }`}
               >

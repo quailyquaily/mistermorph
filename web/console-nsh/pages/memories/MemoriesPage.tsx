@@ -622,7 +622,7 @@ export function MemoriesPage() {
             }
           >
             <If when={!(loading() && !loaded())} else={<Blocks count={4} height={52} class={isMobile() ? "px-4" : ""} />}>
-              <sliding.Highlight class="rounded-(--radius) bg-selection" />
+              <sliding.Highlight class={`${CONTROL_CORNERS} bg-selection`} />
               <Each of={indexEntries()} key={(entry) => entry.key}>
                 {(entry) => (
                   <If
@@ -693,6 +693,7 @@ export function MemoriesPage() {
                         accessibilityLabel={t("memories_journal_search")}
                         leadingIcon="PhMagnifyingGlass"
                         size="sm"
+                        pill={false}
                         testID="journal-search"
                         class="min-w-65 flex-[2]"
                       />

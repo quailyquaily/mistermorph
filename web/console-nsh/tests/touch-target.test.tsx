@@ -42,10 +42,10 @@ test("controls side by side never overlap: each takes half the gap at most", () 
   const toggle = touchSlopFor(CIRCLE_BUTTON_SIZES.md, CIRCLE_BUTTON_SIZES.md, TOOLBAR_PILL_GAP)!;
   expect(toggle.top + CIRCLE_BUTTON_SIZES.md + toggle.bottom).toBe(TOUCH_TARGET);
   expect(toggle.left + toggle.right).toBe(TOOLBAR_PILL_GAP);
-  // A compact capsule toolbar's buttons (44pt wide, 36pt tall): room above and below, none at the sides.
+  // A compact capsule toolbar's buttons (38pt circles, 2pt apart, matching ToolbarPill).
   const button = touchSlopFor(CAPSULE_COMPACT_SIZE.height, CAPSULE_COMPACT_SIZE.width, CAPSULE_COMPACT_INSET)!;
   expect(button.top + CAPSULE_COMPACT_SIZE.height + button.bottom).toBe(TOUCH_TARGET);
-  expect(button.left + button.right).toBe(0);
+  expect(button.left + button.right).toBe(CAPSULE_COMPACT_INSET);
   // The navigation's own size is large enough.
   expect(touchSlopFor(CAPSULE_NAV_SIZE.height, CAPSULE_NAV_SIZE.width)).toBe(undefined);
 });

@@ -3,6 +3,7 @@
 import { cleanup, createMotion, effect, signal, Text, untracked, View, token, windowSize } from "nsh";
 import { sidePaneRoom } from "../shared/sidePaneWidth";
 import { sidePaneOver } from "../shared/sidePaneOver";
+import { capsuleClass, capsuleStyle } from "../capsuleLook";
 import { elev1 } from "../elevation";
 import { Button, Icon } from "../ui";
 import { MOTION_EASE, MOTION_NORMAL, motionMs } from "../motion";
@@ -71,16 +72,16 @@ export function SettingsSaveBar(props: {
           role="region"
           accessibilityLabel={t("settings_save_bar_label")}
           testID="settings-save-bar"
-          class={`w-full max-w-160 flex-row items-center gap-3 ${CARD_CORNERS} border border-line bg-card px-3.5 py-2.5`}
-          style={{ ...motion.style, boxShadow: elev1() }}
+          class={`max-w-160 flex-row items-center gap-3 ${capsuleClass(true)} py-1 pl-4 pr-1`}
+          style={{ ...motion.style, ...capsuleStyle(true), minHeight: 46 }}
         >
-          <View class={`size-[7px] rounded-[1px] ${props.failed ? "bg-danger" : "bg-status-pending"}`} accessibilityElementsHidden />
-          <View class="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <View class={`size-[7px] shrink-0 rounded-full ${props.failed ? "bg-danger" : "bg-status-pending"}`} accessibilityElementsHidden />
+          <View class="min-w-0 shrink flex-row flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
             <If
               when={props.failed}
               else={
                 <>
-                  <Text class="text-sm text-(--text-sm) font-semibold text-subtle" testID="settings-save-bar-count">
+                  <Text class="text-sm text-(--text-sm) font-semibold text-foreground" testID="settings-save-bar-count">
                     {t("settings_save_bar_count", { count: props.items.length })}
                   </Text>
                   <Text class="min-w-0 shrink font-mono text-xs text-(--text-xs) text-muted-foreground" style={{ numberOfLines: 1 }} testID="settings-save-bar-items">
@@ -96,6 +97,8 @@ export function SettingsSaveBar(props: {
           </View>
           <Button
             variant="primary"
+            size="sm"
+            pill
             label={t("action_save")}
             loading={props.saving}
             disabled={props.busy || props.items.length === 0}

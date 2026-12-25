@@ -35,6 +35,7 @@ import { DISABLED_OPACITY, Icon, type IconName, StatusMark, Tip, TipButton } fro
 import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import type { TodoRun, TodoState, TodoTask } from "./todo-state";
 import { TodoViewRule, todoViewRuleColor, todoViewSagCenter, TodoViewTabs } from "./TodoViewTabs";
+import { CAPSULE_HEIGHT, FIELD_FOCUS, FIELD_FOCUS_TRANSITION } from "../capsuleLook";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
@@ -75,8 +76,8 @@ export const TODO_MARGIN = 28;
 export const TODO_ROW_HEIGHT = 44;
 /** The search field in a desktop's head, and its row of its own on a phone. */
 export const TODO_SEARCH_WIDTH = 260;
-export const TODO_SEARCH_HEIGHT = 34;
-export const TODO_SEARCH_PHONE_HEIGHT = 44;
+export const TODO_SEARCH_HEIGHT = CAPSULE_HEIGHT;
+export const TODO_SEARCH_PHONE_HEIGHT = CAPSULE_HEIGHT;
 /** A row's buttons: a 32pt circle with a 16pt glyph on a desktop, a 44pt target with an 18pt one on a phone. */
 export const todoRowButton = (mobile: boolean) => (mobile ? { side: 44, icon: 18 } : { side: 32, icon: 16 });
 /** The room of a desktop row's two buttons (each 32pt, 4pt before, between and after them), kept by Heartbeat's row, which has none. */
@@ -165,8 +166,8 @@ function IndexItem(props: {
   // A waiting item says so before its schedule (its orange mark alone is not a known sign); a running one has the ring.
   const when = () => (props.run && props.run.state !== TODO_RUN_RUNNING ? `${props.runLabel} · ${props.meta}` : props.meta);
   return (
-    <View class="relative flex-row rounded-(--radius) hover:bg-hover-soft" style={ROW_TRANSITION} hoverStyle={ROW_HOVER} testID={props.testID ? `${props.testID}-row` : undefined}>
-      <View class="absolute inset-0 rounded-(--radius)" style={{ backgroundColor: tint.color, pointerEvents: "none" }} />
+    <View class={`relative flex-row ${CONTROL_CORNERS} hover:bg-hover-soft`} style={ROW_TRANSITION} hoverStyle={ROW_HOVER} testID={props.testID ? `${props.testID}-row` : undefined}>
+      <View class={`absolute inset-0 ${CONTROL_CORNERS}`} style={{ backgroundColor: tint.color, pointerEvents: "none" }} />
       {/* The row's hairline, from the names' line to the column's end, under the buttons too. */}
       <View
         class="absolute bottom-0 right-0 top-0 border-b border-line-soft/60"
@@ -266,7 +267,7 @@ function FoldDivider(props: { label: string; count: number; open: boolean; mobil
         accessibilityLabel={`${props.label}, ${props.count}`}
         hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         testID={props.testID}
-        class="flex-row items-center gap-2 rounded-(--radius)"
+        class={`flex-row items-center gap-2 ${CONTROL_CORNERS}`}
       >
         <Text class={DIVIDER_TEXT}>{props.open ? props.label : `${props.label}  ${props.count}`}</Text>
         <View class="transition-transform duration-160" style={{ transform: [{ rotate: props.open ? "90deg" : "0deg" }] }} testID={`${props.testID}-${props.open ? "open" : "folded"}`}>
@@ -286,24 +287,14 @@ function JobSearch(props: { value: string; onChange: (value: string) => void; mo
   });
   return (
     <View
-      class={`flex-row items-center gap-2 ${CONTROL_CORNERS} border border-input bg-field ${props.mobile ? "px-3" : "shrink px-2.5"}`}
+      class={`flex-row items-center gap-2 rounded-full border border-input bg-field ${props.mobile ? "px-3.5" : "shrink px-3.5"}`}
       style={{
         minHeight: props.mobile ? TODO_SEARCH_PHONE_HEIGHT : TODO_SEARCH_HEIGHT,
         width: props.mobile ? undefined : TODO_SEARCH_WIDTH,
         minWidth: props.mobile ? undefined : 120,
-        transitionProperty: "colors, box-shadow",
-        transitionDuration: 200,
-        transitionTimingFunction: "ease-in-out",
+        ...FIELD_FOCUS_TRANSITION,
       }}
-      // The fields' focus look (ui.tsx TextField), read as it takes the focus so it follows the theme.
-      focusWithinStyle={{
-        get borderColor() {
-          return String(token("ring"));
-        },
-        get boxShadow() {
-          return `0 0 0 1px ${withAlpha(String(token("blue")), 0.16)}`;
-        },
-      }}
+      focusWithinStyle={FIELD_FOCUS}
       testID="todo-search-box"
     >
       <Icon name="PhMagnifyingGlass" size={16} color="muted-foreground" />
@@ -477,7 +468,7 @@ export function TodoIndex(props: {
           <If when={!props.mobile}>
             <View class="min-w-0 shrink">{search()}</View>
           </If>
-          <View class="flex-row items-center">
+          <View class="flex-row items-center gap-2">
             <If when={!props.mobile}>
               <HeadButton
                 icon="PhPlus"
@@ -523,7 +514,7 @@ export function TodoIndex(props: {
           <View style={{ ...column(), paddingTop: 8 }}>
             <If when={state.placeholderRows()}>
               <View class="gap-2 pt-2" accessibilityLabel={t("todo_heartbeat_loading")} style={{ paddingLeft: TODO_MARGIN }}>
-                <Each of={[0, 1, 2]}>{() => <View class="h-13 animate-pulse rounded-(--radius) bg-muted" />}</Each>
+                <Each of={[0, 1, 2]}>{() => <View class={`h-13 animate-pulse ${CONTROL_CORNERS} bg-muted`} />}</Each>
               </View>
             </If>
 

@@ -6,15 +6,15 @@
 // no screen reader, ever; the button over it is there only while it shows, so from the moment it
 // hides nothing of it is in the way, fade or not.
 import { signal, untracked, View } from "nsh";
+import { capsuleClass, capsuleStyle } from "../capsuleLook";
 import { MOTION_EASE_CSS, motionMs } from "../motion/tokens";
-import { elev1 } from "../elevation";
 import { Icon } from "../ui";
 import { chatGutter } from "./ChatHistoryList";
 
 /** The button's side: what takes the press. */
 export const JUMP_TARGET = 44;
-/** The round face's side, in the middle of it. */
-export const JUMP_FACE = 38;
+/** The floating glass island's side, in the middle of it. */
+export const JUMP_FACE = 40;
 const JUMP_INSET = (JUMP_TARGET - JUMP_FACE) / 2;
 /** How long the face fades, either way (no time with reduced motion). */
 export const JUMP_FADE_MS = 150;
@@ -39,8 +39,9 @@ export function JumpToLatest(props: {
           <View
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
-            class="absolute items-center justify-center rounded-full border border-line bg-popover"
+            class={`absolute items-center justify-center ${capsuleClass(true)}`}
             style={{
+              ...capsuleStyle(true),
               left: JUMP_INSET,
               top: JUMP_INSET,
               width: JUMP_FACE,
@@ -50,11 +51,10 @@ export function JumpToLatest(props: {
               transitionProperty: "opacity",
               transitionDuration: motionMs(JUMP_FADE_MS),
               transitionTimingFunction: MOTION_EASE_CSS,
-              boxShadow: elev1(),
             }}
             testID={`chat-jump-latest-face.${props.shown ? "shown" : "hidden"}`}
           >
-            <Icon name="PhCaretDown" size={16} color="foreground" />
+            <Icon name="PhCaretDown" size={16} color="subtle" />
           </View>
           <If when={props.shown}>
             <View

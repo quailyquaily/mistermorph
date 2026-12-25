@@ -5,23 +5,43 @@
 // Each mode is a card (components/shared/ModeCard.tsx): a small drawing of it (Solo: one conversation branching into threads;
 // Topics: a list of rows, one picked), its name and a line on what it is, and a tick at the end of the chosen one.
 // The chosen card is tinted, with a darker hairline and a soft halo round it. On the desktops the
-// cards are a menu's radio items in a popup with the dialogs' 18pt corners (the cards' 9pt nested
+// cards are radio items in a tailed popover with the dialogs' 18pt corners (the cards' 9pt nested
 // in them by its hairline and 8pt padding); on phones they are on the shared floating paper
 // (`PopupSheet`), whose rows have the same nested corners, and the mode changes once the paper has
 // gone, so it does not vanish with the trigger it came from.
-import type { CanvasRenderingContext2D, JSX } from "nsh";
-import { Canvas, signal, token, View } from "nsh";
-import { Button as BaseButton, Menu, MenuItem } from "nsh/base";
-import { MENU_POPUP_STYLE, MENU_STARTING, MenuIconTrigger, PopupSheet, popupSheets, trackPopup } from "../ui";
-import { cornersClass, DIALOG_CORNERS } from "../corners";
+import type { CanvasRenderingContext2D, JSX, ViewRef } from "nsh";
+import { Canvas, cleanup, effect, keymap, signal, token, untracked, View, windowSize } from "nsh";
+import { Button as BaseButton, Popover } from "nsh/base";
+import { CAPSULE_HEIGHT, capsuleClass, capsuleStyle } from "../capsuleLook";
+import { BAR_ICON_SIZE, holdEscape, Icon, MENU_POPUP_STYLE, PopupSheet, popupSheets, Tip, trackPopup, type IconName } from "../ui";
+import { cornersClass, DIALOG_CORNERS, RADIUS } from "../corners";
 import { MODE_ART_HEIGHT, MODE_ART_WIDTH, ModeCardBody, modeCardClass as cardClass, modeCardHalo as halo } from "../shared/ModeCard";
+import {
+  choosePickerPlacement,
+  PICKER_STARTING_ABOVE,
+  PICKER_STARTING_BELOW,
+  PickerTail,
+  popoverTailLeft,
+  POPUP_INSET_X,
+  POPUP_INSET_Y,
+  POPUP_MARGIN,
+  TAIL_HEIGHT,
+  TAIL_WIDTH,
+  type PickerSide,
+} from "../shared/PopoverPicker";
 import { withAlpha } from "../motion/color";
 import { translate } from "../../lib/core/context.js";
 import { chatModeState } from "../../lib/stores/index.js";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
 
-type ChatMode = "solo" | "topics";
+export type ChatMode = "solo" | "topics";
+
+/** The mode's icon (matching the navigation's item in lib/shell.ts). */
+export const chatModeIcon = (mode: ChatMode): IconName => (mode === "solo" ? "PhUserCircle" : "PhChats");
+
+/** Past the 9pt tail with 3pt of air, matching AgentSwitcher's popover gap. */
+const MODE_POPOVER_GAP = 12;
 
 const MODES: { id: ChatMode; label: () => string; note: () => string }[] = [
   { id: "solo", label: () => t("chat_topic_solo"), note: () => t("chat_mode_solo_note") },
@@ -171,16 +191,114 @@ export function ChatModeCards(props: {
   );
 }
 
-/** `trigger`: what opens it in place of the caret (the phone bar's Solo island, a plain view: see `nsh/base`'s Menu). */
-export function ChatModeMenu(props: { testID?: string; trigger?: JSX.Element }) {
+/** The icon-only 44pt capsule trigger: the current mode's outline icon (concentric with the left semicircle) and a rotating caret. */
+function ModeCapsuleTrigger(props: { open: () => boolean; glass: boolean; id: () => string }) {
+  const icon = () => chatModeIcon(currentChatMode().id);
+  return (
+    <View
+      class={`flex-row items-center ${capsuleClass(props.glass)} transition-colors duration-[180ms] hover:bg-hover active:bg-press ${
+        props.open() ? "bg-hover" : ""
+      }`}
+      style={{
+        ...capsuleStyle(props.glass),
+        height: CAPSULE_HEIGHT,
+        paddingLeft: 13,
+        paddingRight: 12,
+        gap: 6,
+      }}
+    >
+      <Icon name={icon()} size={BAR_ICON_SIZE} color="subtle" testID={`${props.id()}-icon.${icon()}`} />
+      <Icon
+        name="PhCaretDown"
+        size={13}
+        color="muted-foreground"
+        class={`transition duration-180 ${props.open() ? "rotate-180" : ""}`}
+        testID={`${props.id()}-caret`}
+      />
+    </View>
+  );
+}
+
+/** `glass`: floating glass look on the phone's bar (default `false`: flat `bg-card` pill matching `ToolbarPill`). */
+export function ChatModeMenu(props: { testID?: string; glass?: boolean; trigger?: JSX.Element }) {
   const id = () => props.testID ?? "chat-mode-menu";
   // Phones: the paper's state, and the mode picked on it, set once it has gone.
   const sheetOpen = signal(false);
   const menuOpen = signal(false);
+  const open = () => sheetOpen() || menuOpen();
   let picked: ChatMode | null = null;
-  trackPopup(() => sheetOpen() || menuOpen());
-  const trigger = () =>
-    props.trigger ?? <MenuIconTrigger icon="PhCaretDown" label={t("chat_mode_label")} testID={`${id()}-trigger`} />;
+  holdEscape(menuOpen);
+  trackPopup(open);
+
+  const active = signal<ChatMode>("topics");
+  effect(() => {
+    if (!menuOpen()) return;
+    untracked(() => active.set(currentChatMode().id));
+    const flip = () => active.set(untracked(active) === "solo" ? "topics" : "solo");
+    cleanup(
+      keymap.bind(
+        {
+          up: flip,
+          down: flip,
+          enter: () => {
+            chatModeState.setMode(untracked(active));
+            menuOpen.set(false);
+          },
+        },
+        { when: "always" },
+      ),
+    );
+  });
+
+  let anchor: ViewRef | undefined;
+  const anchorTop = signal<number | null>(null);
+  const anchorHeight = signal(0);
+  const anchorMiddle = signal(0);
+  const measure = () =>
+    void anchor?.measure().then((box) => {
+      if (!box) return;
+      anchorTop.set(box.pagePosition.y);
+      anchorHeight.set(box.bounds.size.height);
+      anchorMiddle.set(box.pagePosition.x + box.bounds.size.width / 2);
+    });
+  effect(() => {
+    void windowSize().width;
+    void windowSize().height;
+    untracked(measure);
+  });
+  effect(() => {
+    if (menuOpen()) untracked(measure);
+  });
+
+  const placement = () =>
+    choosePickerPlacement({
+      top: anchorTop(),
+      height: anchorHeight(),
+      windowHeight: windowSize().height,
+      preferred: "bottom",
+      gap: MODE_POPOVER_GAP,
+    });
+  const shownSide = signal<PickerSide>("bottom");
+  const popupLeft = signal<number | null>(null);
+  const popupWidth = signal(0);
+  const tailLeft = () =>
+    popoverTailLeft({
+      anchorMiddle: anchorMiddle(),
+      popupLeft: popupLeft(),
+      popupWidth: popupWidth(),
+      cornerRadius: RADIUS.dialog,
+    });
+
+  const anchorView = () => (
+    <View
+      ref={(node: ViewRef) => {
+        anchor = node;
+      }}
+    >
+      {props.trigger ?? <ModeCapsuleTrigger open={open} glass={Boolean(props.glass)} id={id} />}
+    </View>
+  );
+
   return (
     <>
       <PopupSheet
@@ -206,42 +324,86 @@ export function ChatModeMenu(props: { testID?: string; trigger?: JSX.Element }) 
           />
         )}
       </PopupSheet>
-      <Menu
-        trigger={trigger()}
-        placement="bottom"
-        align="start"
-        open={popupSheets() ? false : undefined}
-        onOpenChange={({ open }) => {
-          // Phones: the trigger asks to open, and the paper opens instead.
-          if (popupSheets()) {
-            if (open) sheetOpen.set(true);
-            return;
-          }
-          menuOpen.set(open);
-        }}
-        popupClass={`w-[368px] ${DIALOG_CORNERS} border border-line-faint bg-dialog transition duration-120`}
-        popupStyle={MENU_POPUP_STYLE}
-        popupStartingClass={MENU_STARTING}
-        popupEndingClass="opacity-0"
-      >
-        {MODES.map((mode, index) => (
-          <MenuItem
-            role="menuitemradio"
-            checked={chosen(mode.id)}
-            accessibilityLabel={mode.label()}
-            accessibilityDescription={mode.note()}
-            indicator={<View />}
-            indicatorClass="hidden"
-            onSelect={() => chatModeState.setMode(mode.id)}
-            testID={`${id()}-option-${mode.id}`}
-            // The popup lays its items out in a view that clips them: its 8pt padding and the gap
-            // between the cards are their margins, so the chosen one's halo is inside the clip.
-            class={`${cardClass(chosen(mode.id))} ${chosen(mode.id) ? "ring-3 ring-selection-strong" : "focus:bg-hover"} mx-2 ${index > 0 ? "mt-2.5 mb-2" : "mt-2"}`}
+      <If
+        when={!popupSheets()}
+        else={
+          <View
+            role="button"
+            accessibilityLabel={t("chat_mode_label")}
+            accessibilityState={{ expanded: sheetOpen() }}
+            testID={`${id()}-trigger`}
+            onPress={() => sheetOpen.set(!untracked(sheetOpen))}
           >
-            <ModeCardBody art={<ChatModeArt mode={mode.id} />} label={mode.label()} note={mode.note()} selected={chosen(mode.id)} />
-          </MenuItem>
-        ))}
-      </Menu>
+            {anchorView()}
+          </View>
+        }
+      >
+        <Popover
+          open={menuOpen()}
+          onOpenChange={({ open: next }) => menuOpen.set(next)}
+          placement={placement().side}
+          align="start"
+          offset={placement().offset}
+          margin={POPUP_MARGIN}
+          onPosition={({ placement: side, bounds }) => {
+            shownSide.set(side === "top" ? "top" : "bottom");
+            popupLeft.set(bounds.origin.x);
+            popupWidth.set(bounds.size.width);
+          }}
+          popupClass={`w-[368px] ${DIALOG_CORNERS} border border-line-faint bg-dialog py-2 transition duration-180`}
+          popupStyle={{
+            ...MENU_POPUP_STYLE,
+            maxWidth: windowSize().width - 2 * POPUP_MARGIN,
+            transformOrigin: `${popupLeft() === null ? "50%" : `${POPUP_INSET_X + tailLeft() + TAIL_WIDTH / 2}px`} ${placement().side === "top" ? "100%" : "0%"}`,
+          }}
+          popupStartingClass={placement().side === "top" ? PICKER_STARTING_ABOVE : PICKER_STARTING_BELOW}
+          popupEndingClass={placement().side === "top" ? PICKER_STARTING_ABOVE : PICKER_STARTING_BELOW}
+          trigger={
+            <View
+              role="button"
+              accessibilityLabel={t("chat_mode_label")}
+              accessibilityState={{ expanded: menuOpen() }}
+              tooltip={<Tip text={`${t("chat_mode_label")}: ${currentChatMode().label}`} />}
+              testID={`${id()}-trigger`}
+            >
+              {anchorView()}
+            </View>
+          }
+        >
+          <View class="relative" testID={`${id()}-popover`}>
+            <If when={popupLeft() !== null}>
+              <PickerTail
+                up={shownSide() === "bottom"}
+                style={{
+                  left: tailLeft(),
+                  ...(shownSide() === "top" ? { bottom: -(POPUP_INSET_Y + TAIL_HEIGHT) } : { top: -(POPUP_INSET_Y + TAIL_HEIGHT) }),
+                }}
+                testID={`${id()}-tail`}
+              />
+            </If>
+            <View role="menu" accessibilityLabel={t("chat_mode_label")} class="gap-2.5 px-2">
+              {MODES.map((mode) => (
+                <BaseButton
+                  role="menuitemradio"
+                  selected={chosen(mode.id)}
+                  accessibilityLabel={mode.label()}
+                  accessibilityDescription={mode.note()}
+                  onMouseEnter={() => active.set(mode.id)}
+                  onPress={() => {
+                    chatModeState.setMode(mode.id);
+                    menuOpen.set(false);
+                  }}
+                  testID={`${id()}-option-${mode.id}`}
+                  class={`${cardClass(chosen(mode.id))} ${!chosen(mode.id) && active() === mode.id ? "bg-hover-soft" : ""} active:bg-hover focus-visible:bg-hover`}
+                  style={halo(chosen(mode.id))}
+                >
+                  <ModeCardBody art={<ChatModeArt mode={mode.id} />} label={mode.label()} note={mode.note()} selected={chosen(mode.id)} />
+                </BaseButton>
+              ))}
+            </View>
+          </View>
+        </Popover>
+      </If>
     </>
   );
 }

@@ -5,29 +5,17 @@
 // inputs and pickers here with the same metrics: white 92 %, the input hairline, the controls'
 // continuous corners, the blue focus border with its faint halo.
 import type { JSX } from "nsh";
-import { Text, View, token } from "nsh";
-import { withAlpha } from "../motion/color";
+import { Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { FIELD_FOCUS, FIELD_FOCUS_TRANSITION } from "../capsuleLook";
 import { CONTROL_CORNERS } from "../corners";
 
 /** The field's frame; `focusWithinStyle` turns it blue while its input has the focus. */
 export const FIELD_FRAME = `min-h-11 flex-row items-center gap-2 ${CONTROL_CORNERS} border border-input bg-field pr-2`;
 /** The frame's left padding before a prepended name (the dropdown trigger's 0.8rem). */
 export const FIELD_PAD = "pl-[12.8px]";
-export const FIELD_FOCUS = {
-  // Read when a field takes the focus, so it follows the theme shown then.
-  get borderColor() {
-    return String(token("ring"));
-  },
-  get boxShadow() {
-    return `0 0 0 1px ${withAlpha(String(token("blue")), 0.16)}`;
-  },
-};
-export const FIELD_TRANSITION = {
-  transitionProperty: "colors, box-shadow",
-  transitionDuration: 200,
-  transitionTimingFunction: "ease-in-out",
-} as const;
+export { FIELD_FOCUS };
+export const FIELD_TRANSITION = FIELD_FOCUS_TRANSITION;
 
 /** The field's name inside it (`.todo-control-prepend`): text-1, 500 in a dropdown, 400 in an input. */
 export function Prepend(props: { children: string; medium?: boolean }) {

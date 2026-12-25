@@ -81,9 +81,9 @@ test("nested corners are the outer radius less the inset, never below 0", () => 
   expect(POPUP_RADIUS).toBe(18);
   expect(POPUP_ROW_RADIUS).toBe(9);
   expect(PAPER_ROW_RADIUS).toBe(9);
-  // A switch's thumb in its track's hairline and 2pt padding.
-  expect(SWITCH_TRACK_CORNERS).toBe(TRACK_CORNERS);
-  expect(SWITCH_THUMB_CORNERS).toBe("rounded-[3px] corner-squircle");
+  // A switch's track and thumb are concentric full capsules (`rounded-full`).
+  expect(SWITCH_TRACK_CORNERS).toBe("rounded-full");
+  expect(SWITCH_THUMB_CORNERS).toBe("rounded-full");
 });
 
 test("a radius too large for a small control is cut to one whose curve fits it", () => {

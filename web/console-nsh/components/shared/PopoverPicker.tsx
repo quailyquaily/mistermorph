@@ -88,36 +88,51 @@ export function choosePickerPlacement(options: {
 }
 
 /** The tail: its width along the popup's edge and how far it reaches out. */
-const TAIL_WIDTH = 24;
-const TAIL_HEIGHT = 9;
+export const TAIL_WIDTH = 24;
+export const TAIL_HEIGHT = 9;
 /** The popup's padding and border between its edge and its content: above and below (`py-2`
  *  and the border), and at the sides (the border only: the list reaches the popup's sides, and its
  *  parts keep their inset inside it, LIST_INSET). */
-const POPUP_INSET_Y = 8 + 1;
-const POPUP_INSET_X = 1;
+export const POPUP_INSET_Y = 8 + 1;
+export const POPUP_INSET_X = 1;
 /** How far a popup's rows, filter and label stand in from its sides, inside the list: the scroll
  *  view runs edge to edge, so its bar is at the popup's edge and no margin frames it. */
 const LIST_INSET = 8;
 /** The rows' corners: the popup's, nested by its border and the list's inset (12 - 9: 3pt). */
 const ROW_RADIUS = nestedRadius(RADIUS.popover, POPUP_INSET_X + LIST_INSET);
-/** How far along the popup's edge its continuous corner curves, which the tail keeps off. */
-const CORNER_REACH = cornerReach(RADIUS.popover);
 /** How far the tail's canvas reaches back over the popup: its border row and one inside it, so
  *  the fill covers the border under the tail wherever the edge falls on the pixels. */
 const TAIL_OVERLAP = 2;
 /** How the popup opens and closes: from a little short of its place toward the trigger, a touch
  *  smaller, transparent (MENU_STARTING's fade, with the scale its tail grows it from). */
-const PICKER_STARTING_BELOW = "opacity-0 -translate-y-1.5 scale-[0.96]";
-const PICKER_STARTING_ABOVE = "opacity-0 translate-y-1.5 scale-[0.96]";
+export const PICKER_STARTING_BELOW = "opacity-0 -translate-y-1.5 scale-[0.96]";
+export const PICKER_STARTING_ABOVE = "opacity-0 translate-y-1.5 scale-[0.96]";
 /** The margin the popover keeps from the window's edges. */
-const POPUP_MARGIN = 8;
+export const POPUP_MARGIN = 8;
+
+/** Where the tail stands along the popup's edge (in its content box): over the trigger's middle, kept off the rounded corners. */
+export function popoverTailLeft(options: {
+  anchorMiddle: number;
+  popupLeft: number | null;
+  popupWidth: number;
+  insetX?: number;
+  cornerRadius?: number;
+}): number {
+  const insetX = options.insetX ?? POPUP_INSET_X;
+  const reach = cornerReach(options.cornerRadius ?? RADIUS.popover);
+  const left = options.anchorMiddle - (options.popupLeft ?? 0) - insetX - TAIL_WIDTH / 2;
+  if (options.popupWidth <= 0) return left;
+  const least = reach - insetX;
+  const most = options.popupWidth - insetX - reach - TAIL_WIDTH;
+  return Math.max(least, Math.min(most, left));
+}
 
 /**
  * The tail, drawn pointing down (`up` flips it), on a canvas reaching back over the popup's edge
  * (TAIL_OVERLAP): two curves leave the border's row level on either side and meet in a rounded
  * tip; the fill covers the border under it, the outline carries it on.
  */
-function PickerTail(props: { up: boolean; style: Record<string, unknown>; testID?: string }) {
+export function PickerTail(props: { up: boolean; style: Record<string, unknown>; testID?: string }) {
   return (
     <Canvas
       accessibilityElementsHidden
@@ -263,14 +278,12 @@ export function PopoverPicker(props: {
 
   // Where the tail stands along the popup's edge (in its content box): over the trigger's middle,
   // kept off the rounded corners.
-  const tailLeft = () => {
-    const left = anchorMiddle() - (popupLeft() ?? 0) - POPUP_INSET_X - TAIL_WIDTH / 2;
-    const width = popupWidth();
-    if (width <= 0) return left;
-    const least = CORNER_REACH - POPUP_INSET_X;
-    const most = width - POPUP_INSET_X - CORNER_REACH - TAIL_WIDTH;
-    return Math.max(least, Math.min(most, left));
-  };
+  const tailLeft = () =>
+    popoverTailLeft({
+      anchorMiddle: anchorMiddle(),
+      popupLeft: popupLeft(),
+      popupWidth: popupWidth(),
+    });
 
   // The trigger is made once and told whether the list is open through a getter: read here, `open`
   // would make the trigger again each time the list opens or closes, and a new view has nothing to

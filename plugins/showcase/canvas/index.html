@@ -5,59 +5,121 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plugin Showcase</title>
 <style>
+  /* Mister Morph Console design tokens (web/console-nsh/theme.json & components/capsuleLook.ts) */
   :root {
-    --bg: #f6f7f9;
-    --card: #ffffff;
-    --subtle: #eef1f5;
-    --text: #141824;
-    --muted: #606878;
-    --line: #dfe3ec;
-    --accent: #0f62fe;
-    --accent-soft: #e6f0ff;
-    --ok: #137333;
-    --ok-soft: #e6f4ea;
-    --warn: #b06000;
-    --warn-soft: #fef7e0;
-    --err: #c5221f;
-    --err-soft: #fce8e6;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    color-scheme: light dark;
+    --paper: #f3f7fb;
+    --card: #fcfcff;
+    --field: rgba(255, 255, 255, 0.92);
+    --muted: #e4ebf3;
+    --secondary: #eaf0f6;
+    --foreground: #17182b;
+    --subtle: #2c435c;
+    --muted-foreground: #4d6683;
+    --placeholder: #778da6;
+    --primary: #39587b;
+    --primary-hover: #2d4866;
+    --primary-press: #263e59;
+    --primary-line: rgba(45, 72, 102, 0.70);
+    --primary-foreground: #ffffff;
+    --blue: #3f6793;
+    --focus-halo: rgba(63, 103, 147, 0.14);
+    --line: rgba(57, 88, 123, 0.24);
+    --line-soft: rgba(57, 88, 123, 0.14);
+    --line-faint: rgba(57, 88, 123, 0.12);
+    --input: rgba(57, 88, 123, 0.16);
+    --outline-bg: rgba(255, 255, 255, 0.64);
+    --outline-bg-hover: rgba(255, 255, 255, 0.82);
+    --outline-line-hover: rgba(57, 88, 123, 0.36);
+    --selection: rgba(57, 88, 123, 0.12);
+    --hover: rgba(57, 88, 123, 0.07);
+    --hover-soft: rgba(57, 88, 123, 0.05);
+    --solid-sheen: rgba(255, 255, 255, 0.22);
+    --solid-shadow: rgba(24, 46, 72, 0.15);
+    --solid-shadow-hover: rgba(24, 46, 72, 0.24);
+    --ok: #0f6b80;
+    --ok-soft: rgba(15, 107, 128, 0.10);
+    --ok-line: rgba(15, 107, 128, 0.24);
+    --warn: #a85e0e;
+    --warn-soft: #fff1e0;
+    --warn-line: rgba(168, 94, 14, 0.26);
+    --err: #b23b24;
+    --err-soft: rgba(178, 59, 36, 0.09);
+    --err-line: rgba(140, 45, 27, 0.28);
+    --radius-control: 8px;
+    --radius-card: 12px;
+    --radius-pill: 999px;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 256 256' fill='none'%3E%3Cpath d='M208 96l-80 80-80-80' stroke='%234d6683' stroke-width='20' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", Roboto, sans-serif;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0f1218;
-      --card: #171c26;
-      --subtle: #202736;
-      --text: #eef1f7;
-      --muted: #939db0;
-      --line: #283042;
-      --accent: #5899ff;
-      --accent-soft: #1a2d4d;
-      --ok: #5bb974;
-      --ok-soft: #173322;
-      --warn: #fbbc04;
-      --warn-soft: #362a10;
-      --err: #f28b82;
-      --err-soft: #3b1c1c;
+      --paper: #0f141c;
+      --card: #151c27;
+      --field: rgba(255, 255, 255, 0.05);
+      --muted: #1c2433;
+      --secondary: #151c27;
+      --foreground: #e6e9ef;
+      --subtle: #c9cfd9;
+      --muted-foreground: #9aa3b2;
+      --placeholder: #707b8d;
+      --primary: #cfa35a;
+      --primary-hover: #dab26c;
+      --primary-press: #b98f49;
+      --primary-line: rgba(185, 143, 73, 0.85);
+      --primary-foreground: #1a1408;
+      --blue: #cfa35a;
+      --focus-halo: rgba(207, 163, 90, 0.18);
+      --line: rgba(255, 255, 255, 0.16);
+      --line-soft: rgba(255, 255, 255, 0.08);
+      --line-faint: rgba(255, 255, 255, 0.06);
+      --input: rgba(255, 255, 255, 0.12);
+      --outline-bg: rgba(255, 255, 255, 0.05);
+      --outline-bg-hover: rgba(255, 255, 255, 0.09);
+      --outline-line-hover: rgba(255, 255, 255, 0.32);
+      --selection: rgba(207, 163, 90, 0.20);
+      --hover: rgba(255, 255, 255, 0.06);
+      --hover-soft: rgba(255, 255, 255, 0.04);
+      --solid-sheen: rgba(255, 255, 255, 0.18);
+      --solid-shadow: rgba(0, 0, 0, 0.40);
+      --solid-shadow-hover: rgba(0, 0, 0, 0.62);
+      --ok: #6fcf97;
+      --ok-soft: rgba(111, 207, 151, 0.12);
+      --ok-line: rgba(111, 207, 151, 0.26);
+      --warn: #f0c674;
+      --warn-soft: #4a3312;
+      --warn-line: rgba(240, 198, 116, 0.28);
+      --err: #f4a097;
+      --err-soft: rgba(244, 160, 151, 0.12);
+      --err-line: rgba(229, 139, 129, 0.28);
+      --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 256 256' fill='none'%3E%3Cpath d='M208 96l-80 80-80-80' stroke='%239aa3b2' stroke-width='20' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     }
   }
   * { box-sizing: border-box; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--line-soft); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--line); }
+
   html, body {
     margin: 0;
     padding: 0;
     height: 100%;
-    background: var(--bg);
-    color: var(--text);
-    font: 13px/1.45 var(--sans);
+    background: var(--paper);
+    color: var(--foreground);
+    font: 13px/1.5 var(--sans);
     -webkit-font-smoothing: antialiased;
   }
   .app {
     display: flex;
     flex-direction: column;
     min-height: 100%;
-    padding: 12px 14px 20px;
-    gap: 10px;
+    padding: 14px 16px 24px;
+    gap: 12px;
   }
+
+  /* Header strip: capsule status pills on the left, ToolbarPill-style capsule action on the right */
   .top {
     display: flex;
     flex-wrap: wrap;
@@ -74,219 +136,407 @@
   .pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
-    background: var(--subtle);
-    color: var(--muted);
-    border: 1px solid var(--line);
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--radius-pill);
+    font-size: 11.5px;
+    font-weight: 400;
+    background: var(--card);
+    color: var(--muted-foreground);
+    border: 1px solid var(--line-faint);
   }
-  .pill.accent { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
-  .pill.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
-  .pill.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
-  .pill.err { background: var(--err-soft); color: var(--err); border-color: transparent; }
+  #badge-label {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .pill.accent {
+    background: var(--selection);
+    color: var(--subtle);
+    border-color: var(--line-soft);
+  }
+  .pill.ok {
+    background: var(--ok-soft);
+    color: var(--ok);
+    border-color: var(--ok-line);
+  }
+  .pill.ok::before,
+  .pill.warn::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: none;
+  }
+  .pill.warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+    border-color: var(--warn-line);
+  }
+  .pill.err {
+    background: var(--err-soft);
+    color: var(--err);
+    border-color: var(--err-line);
+  }
 
+  /* Label-only Tabs: Morph's signature bottom hairline + subtle primary underline (no grey box) */
   .tabs {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
-    padding: 3px;
-    border-radius: 10px;
-    background: var(--subtle);
-    border: 1px solid var(--line);
+    align-items: center;
+    gap: 2px;
+    border-bottom: 1px solid var(--line-faint);
+    padding: 0 2px;
   }
   .tab {
-    flex: 1 1 auto;
+    position: relative;
     appearance: none;
     border: 0;
     background: transparent;
-    color: var(--muted);
-    font: 600 12px/1.2 var(--sans);
-    padding: 7px 10px;
-    border-radius: 7px;
+    color: var(--muted-foreground);
+    font: 400 13px/1.3 var(--sans);
+    padding: 8px 11px 10px;
+    border-radius: var(--radius-control) var(--radius-control) 0 0;
     cursor: pointer;
-    text-align: center;
+    transition: color 160ms ease, background-color 160ms ease;
+  }
+  .tab:hover {
+    color: var(--subtle);
+    background: var(--hover-soft);
+  }
+  .tab:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--focus-halo);
   }
   .tab[aria-selected="true"] {
-    background: var(--card);
-    color: var(--text);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    color: var(--foreground);
+    font-weight: 500;
+  }
+  .tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: -1px;
+    height: 2px;
+    border-radius: var(--radius-pill);
+    background: var(--primary);
   }
 
+  /* InlineNotice (components/knowledge/parts.tsx): card surface with 2px semantic left accent */
   .banner {
-    padding: 8px 10px;
-    border-radius: 8px;
-    font-size: 12px;
-    border: 1px solid var(--line);
+    padding: 9px 12px;
+    border-radius: var(--radius-control);
+    font-size: 12.5px;
+    line-height: 1.45;
+    border: 1px solid var(--line-faint);
+    border-left: 2px solid var(--blue);
     background: var(--card);
+    color: var(--foreground);
   }
-  .banner.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
-  .banner.err { background: var(--err-soft); color: var(--err); border-color: transparent; }
-  .banner.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+  .banner.ok { border-left-color: var(--ok); color: var(--ok); }
+  .banner.err { border-left-color: var(--err); color: var(--err); }
+  .banner.warn { border-left-color: var(--warn); color: var(--warn); }
   .banner[hidden], .pane[hidden] { display: none !important; }
 
-  .pane { display: flex; flex-direction: column; gap: 10px; }
+  /* Boxed AppSection cards: 12pt corners, faint slate hairline, calm medium headings */
+  .pane { display: flex; flex-direction: column; gap: 12px; }
   .card {
     background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 11px 12px;
+    border: 1px solid var(--line-faint);
+    border-radius: var(--radius-card);
+    padding: 14px 16px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
   .card-hdr {
     display: flex;
-    align-items: baseline;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
     gap: 8px;
   }
   .card h3 {
     margin: 0;
-    font-size: 13px;
-    font-weight: 650;
-    letter-spacing: -0.01em;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.35;
+    letter-spacing: -0.015em;
+    color: var(--foreground);
   }
   .hint {
     margin: 0;
-    font-size: 12px;
-    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--muted-foreground);
+  }
+  .hint b {
+    font-weight: 500;
+    color: var(--subtle);
   }
   .code {
     font-family: var(--mono);
     font-size: 11.5px;
-    background: var(--subtle);
-    padding: 1px 5px;
-    border-radius: 4px;
+    color: var(--subtle);
+    background: var(--hover);
+    border: 1px solid var(--line-faint);
+    padding: 1px 6px;
+    border-radius: 6px;
+  }
+  .card-hdr > .code {
+    border-radius: var(--radius-pill);
+    padding: 2px 9px;
+    font-size: 11px;
+    color: var(--muted-foreground);
+    background: var(--paper);
   }
   pre.block {
     margin: 0;
-    padding: 8px 10px;
-    border-radius: 7px;
-    background: var(--subtle);
-    border: 1px solid var(--line);
-    font: 11.5px/1.45 var(--mono);
+    padding: 10px 12px;
+    border-radius: var(--radius-control);
+    background: var(--paper);
+    border: 1px solid var(--line-faint);
+    color: var(--subtle);
+    font: 11.5px/1.55 var(--mono);
     overflow-x: auto;
     white-space: pre-wrap;
     word-break: break-word;
   }
 
+  /* Editorial stat tiles */
   .stats {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
+    gap: 8px;
   }
   .stat {
-    background: var(--subtle);
-    border-radius: 8px;
-    padding: 7px 8px;
+    background: var(--paper);
+    border: 1px solid var(--line-faint);
+    border-radius: 10px;
+    padding: 9px 8px;
     text-align: center;
   }
   .stat b {
     display: block;
-    font-size: 17px;
-    line-height: 1.15;
+    font-family: var(--mono);
+    font-size: 18px;
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--foreground);
     font-variant-numeric: tabular-nums;
   }
   .stat span {
-    font-size: 10.5px;
-    color: var(--muted);
+    display: block;
+    margin-top: 3px;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted-foreground);
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.10em;
   }
 
   .row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
   }
+
+  /* Fields & Selects: Morph translucent field fill + FIELD_FOCUS blue border & 3px soft halo */
   input[type="text"], select {
     appearance: none;
-    background: var(--subtle);
-    color: var(--text);
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    padding: 6px 9px;
-    font: 12.5px/1.3 var(--sans);
+    height: 36px;
+    background-color: var(--field);
+    color: var(--foreground);
+    border: 1px solid var(--input);
+    border-radius: var(--radius-control);
+    padding: 0 12px;
+    font: 13px/1.3 var(--sans);
     min-width: 0;
+    transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
   }
-  input[type="text"] { flex: 1 1 160px; }
-  button.btn {
-    appearance: none;
-    border: 1px solid var(--line);
-    background: var(--subtle);
-    color: var(--text);
-    border-radius: 7px;
-    padding: 6px 10px;
-    font: 600 12px/1.2 var(--sans);
+  input[type="text"]::placeholder {
+    color: var(--placeholder);
+  }
+  input[type="text"]:hover, select:hover {
+    border-color: var(--outline-line-hover);
+  }
+  input[type="text"]:focus, select:focus {
+    outline: none;
+    border-color: var(--blue);
+    box-shadow: 0 0 0 3px var(--focus-halo);
+  }
+  input[type="text"] { flex: 1 1 170px; }
+  select {
+    padding-right: 30px;
+    background-image: var(--chevron);
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 12px 12px;
     cursor: pointer;
   }
+
+  /* Capsule Buttons: Morph outlined pearl & solid sheen finishes, medium (500) weight */
+  button.btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    border: 1px solid var(--line);
+    background: var(--outline-bg);
+    color: var(--subtle);
+    border-radius: var(--radius-pill);
+    padding: 0 14px;
+    font: 500 12.5px/1 var(--sans);
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+  }
+  button.btn:hover:not(:disabled) {
+    background: var(--outline-bg-hover);
+    border-color: var(--outline-line-hover);
+    color: var(--foreground);
+  }
+  button.btn:active:not(:disabled) {
+    background: var(--hover);
+  }
+  button.btn:focus-visible {
+    outline: none;
+    border-color: var(--blue);
+    box-shadow: 0 0 0 3px var(--focus-halo);
+  }
   button.btn.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #ffffff;
+    background: var(--primary);
+    border-color: var(--primary-line);
+    color: var(--primary-foreground);
+    box-shadow: inset 0 1px 0 var(--solid-sheen), 0 1px 2px var(--solid-shadow);
+  }
+  button.btn.primary:hover:not(:disabled) {
+    background: var(--primary-hover);
+    border-color: var(--primary-line);
+    color: var(--primary-foreground);
+    box-shadow: inset 0 1px 0 var(--solid-sheen), 0 2px 4px var(--solid-shadow-hover);
+  }
+  button.btn.primary:active:not(:disabled) {
+    background: var(--primary-press);
   }
   button.btn.danger {
     background: var(--err-soft);
-    border-color: transparent;
+    border-color: var(--err-line);
     color: var(--err);
+  }
+  button.btn.danger:hover:not(:disabled) {
+    background: rgba(178, 59, 36, 0.15);
+    border-color: var(--err);
+    color: var(--err);
+  }
+  #btn-refresh {
+    background: var(--card);
+    border-color: var(--line-faint);
+  }
+  #btn-refresh:hover:not(:disabled) {
+    background: var(--hover);
+    border-color: var(--line-soft);
   }
   button.btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+    box-shadow: none;
   }
 
+  /* Stream & session lists */
   .list {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    max-height: 230px;
+    gap: 6px;
+    max-height: 240px;
     overflow-y: auto;
   }
   .item {
-    padding: 6px 8px;
-    border-radius: 7px;
-    background: var(--subtle);
-    font-size: 12px;
+    padding: 8px 11px;
+    border-radius: var(--radius-control);
+    background: var(--paper);
+    border: 1px solid var(--line-faint);
+    font-size: 12.5px;
+    color: var(--subtle);
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
+    transition: background-color 180ms ease;
+  }
+  .item:hover {
+    background: var(--hover-soft);
   }
   .item-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     font-size: 11px;
-    color: var(--muted);
+    color: var(--muted-foreground);
   }
-  .item-top strong { color: var(--text); font-family: var(--mono); }
+  .item-top strong {
+    color: var(--foreground);
+    font-family: var(--mono);
+    font-weight: 500;
+  }
 
+  /* Property list (ui-property-list / PropertyRow) */
   .kv {
+    margin: 0;
     display: grid;
-    grid-template-columns: 124px 1fr;
-    gap: 4px 10px;
-    font-size: 12px;
+    grid-template-columns: 140px minmax(0, 1fr);
+    font-size: 12.5px;
     align-items: baseline;
   }
-  .kv dt { color: var(--muted); font-weight: 500; }
-  .kv dd { margin: 0; font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+  .kv dt, .kv dd {
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line-faint);
+  }
+  .kv dt:last-of-type, .kv dd:last-of-type {
+    border-bottom: 0;
+    padding-bottom: 2px;
+  }
+  .kv dt {
+    color: var(--muted-foreground);
+    font-weight: 400;
+    padding-right: 10px;
+  }
+  .kv dd {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--foreground);
+    word-break: break-all;
+  }
 
+  /* Capsule level meter */
   .meter-track {
-    height: 10px;
-    border-radius: 999px;
-    background: var(--subtle);
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background: var(--muted);
     overflow: hidden;
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-faint);
   }
   .meter-bar {
     height: 100%;
     width: 0%;
-    background: var(--accent);
+    border-radius: var(--radius-pill);
+    background: var(--primary);
     transition: width 60ms linear;
+  }
+
+  audio {
+    width: 100%;
+    height: 36px;
+    border-radius: var(--radius-pill);
   }
 </style>
 </head>
@@ -301,7 +551,10 @@
       <span class="pill" id="armed-pill">Armed: none</span>
     </div>
     <div class="row">
-      <button class="btn" type="button" id="btn-refresh" title="Send {type:'refresh'} + sync_state">Sync</button>
+      <button class="btn" type="button" id="btn-refresh" title="Send {type:'refresh'} + sync_state">
+        <svg aria-hidden="true" width="13" height="13" viewBox="0 0 256 256" fill="none"><path d="M176 96h48V48" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/><path d="M65.8 65.8a88 88 0 0 1 124.4 0L224 96M80 160H32v48" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/><path d="M190.2 190.2a88 88 0 0 1-124.4 0L32 160" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Sync</span>
+      </button>
     </div>
   </div>
 
@@ -479,7 +732,7 @@
       <div class="row">
         <button class="btn" type="button" id="btn-play-chime">Synthesize &amp; Play Blob Chime</button>
       </div>
-      <audio id="blob-audio" controls style="width: 100%; height: 32px;"></audio>
+      <audio id="blob-audio" controls></audio>
     </div>
   </section>
 

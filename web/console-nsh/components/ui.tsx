@@ -23,7 +23,8 @@ import {
 } from "nsh/base";
 import { translate } from "../lib/core/context.js";
 import { dismissNotice, isNetworkErrorMessage, noticeState, pushNotice } from "../lib/core/notices.js";
-import { CARD_CORNERS, CONTINUOUS, CONTROL_CORNERS, cornersClass, fittingRadius, nestedRadius, POPOVER_CORNERS, RADIUS, TRACK_CORNERS, WEB_SAFE_CONTINUOUS } from "./corners";
+import { CAPSULE_DARK_CLASS, CAPSULE_GAP, CAPSULE_ITEM_SIZE, CAPSULE_PAD, capsuleClass, FIELD_FOCUS, FIELD_FOCUS_TRANSITION, SWITCH_THUMB_CLASS, SWITCH_THUMB_CORNERS, SWITCH_TRACK_CLASS, SWITCH_TRACK_CORNERS, switchThumbStyle } from "./capsuleLook";
+import { CARD_CORNERS, CONTINUOUS, CONTROL_CORNERS, cornersClass, fittingRadius, nestedRadius, POPOVER_CORNERS, RADIUS, WEB_SAFE_CONTINUOUS } from "./corners";
 import { drawFabMark, FAB_MARK, FAB_MARK_SIZE, type FabMarkCorner } from "./fabMark";
 import { FILLED_ICONS, ICONS, type IconName } from "./icons";
 import { PickerList, type PickerItem, type PickerProbe, type PickerTab } from "./shared/PickerList";
@@ -596,6 +597,8 @@ export interface ButtonProps {
   wrap?: boolean;
   /** On (a toggled tool, the open panel's button): ink on a soft blue fill, as the ui-kit's `toggle-on`. */
   selected?: boolean;
+  /** Full capsule corners (`rounded-full`). Automatic on icon-only buttons, modal/dialog actions and empty-state CTAs. */
+  pill?: boolean;
   /** How it sits across its parent's axis (default `start`; `block` stretches). `center` centres it in a column without a wrapper. */
   align?: "start" | "center" | "end" | "stretch" | "auto";
   class?: string;
@@ -782,11 +785,14 @@ export function busyLook(variant: ButtonVariant = "primary"): { box: string; tex
 /** A selected solid button: the toggles' soft blue under ink (`bg-selection`), with none of the solid fills. */
 const SELECTED_SOLID_BOX = "border-[0.5px] border-transparent";
 
+const PillButtonScope = context<boolean>(false);
+
 /** The console's button: one command, any input. */
 export function Button(props: ButtonProps) {
   // In a dialog's actions row it counts itself, and shares the row's width when it is one of two
   // on a sheet (DialogActions).
   const actions = DialogActionsRow();
+  const pillScope = PillButtonScope();
   if (actions) cleanup(actions.add());
   const variant = () => BUTTON_VARIANTS[props.variant ?? "primary"];
   // A selected solid button is a soft toggle, not a raised fill: no solid finish then.
@@ -810,6 +816,10 @@ export function Button(props: ButtonProps) {
   // Enlarged text (docs/console/font-size.md) that has no room wraps rather than being cut.
   const wraps = () => (!!props.wrap || textEnlarged()) && !glyphFace();
   const square = () => !!props.iconOnly || (!!props.icon && !!props.label);
+  const sizeKey = () => props.size ?? "md";
+  const isPill = () => (props.pill ?? ((glyphFace() && !props.block) || Boolean(actions) || pillScope)) && !wraps();
+  const corners = () => (isPill() ? "rounded-full" : size().corners);
+  const beamRadius = () => (isPill() ? BUTTON_HEIGHTS[sizeKey()] / 2 : size().radius);
   // The tooltip: a glyph's label (what it would have read), else the title.
   const tip = () => (glyphFace() && props.label ? props.label : props.title);
   return (
@@ -820,9 +830,9 @@ export function Button(props: ButtonProps) {
       accessibilityLabel={props.accessibilityLabel || props.label || props.title || props.icon || undefined}
       testID={props.testID}
       // Its target is 44pt tall (and wide, for a square one): lib/touchTarget.ts.
-      hitSlop={props.hitSlop ?? touchSlop(BUTTON_HEIGHTS[props.size ?? "md"], square() && !props.block ? BUTTON_HEIGHTS[props.size ?? "md"] : undefined)}
+      hitSlop={props.hitSlop ?? touchSlop(BUTTON_HEIGHTS[sizeKey()], square() && !props.block ? BUTTON_HEIGHTS[sizeKey()] : undefined)}
       tooltip={tip() ? <Tip text={tip()!} /> : undefined}
-      class={`group relative flex-row items-center justify-center ${props.loading ? "" : "overflow-hidden"} ${size().corners} border-transparent ${loadingFill() ?? (variant().solid && props.selected ? SELECTED_SOLID_BOX : variant().box)} ${variant().focus ?? ""} ${
+      class={`group relative flex-row items-center justify-center ${props.loading ? "" : "overflow-hidden"} ${corners()} border-transparent ${loadingFill() ?? (variant().solid && props.selected ? SELECTED_SOLID_BOX : variant().box)} ${variant().focus ?? ""} ${
         square() && !props.block ? `${size().square} px-0` : props.wrap && !glyphFace() ? wrapBox(size().box) : wraps() ? enlargedBox(size().box) : size().box
       } ${props.block ? "self-stretch" : ALIGN_SELF[props.align ?? "start"]} ${props.selected ? (variant().selectedBox ?? "bg-selection") : ""} ${props.disabled && !props.loading ? DISABLED_OPACITY : ""} ${actions?.equal() ? "flex-1 min-w-0" : ""} ${props.class ?? ""}`}
       onLayout={props.onLayout}
@@ -841,14 +851,14 @@ export function Button(props: ButtonProps) {
     >
       <View
         accessibilityElementsHidden
-        class={`absolute inset-0 ${size().corners} transition-colors duration-100 ease-out ${variant().press}`}
+        class={`absolute inset-0 ${corners()} transition-colors duration-100 ease-out ${variant().press}`}
         style={{ pointerEvents: "none" }}
       />
       <BusyBeam
         busy={!!props.loading}
         variant={props.variant}
         short={props.size === "xs" || props.size === "xxs"}
-        radius={size().radius}
+        radius={beamRadius()}
         testID={props.testID ? `${props.testID}-loading` : undefined}
       />
       <If when={props.icon}>
@@ -908,6 +918,8 @@ export interface TextFieldProps {
   keyboardType?: "default" | "email-address" | "numeric" | "url" | "number-pad" | "decimal-pad" | "phone-pad";
   /** md 44 (default), sm 38, xs 32 points tall, as the Vue console's AppInput sizes. */
   size?: "md" | "sm" | "xs";
+  /** Full capsule corners (`rounded-full`) for one-line search and filter inputs. */
+  pill?: boolean;
   /** An icon inside the field, before the text. */
   leadingIcon?: IconName;
   /** Something inside the field, after the text (a reveal button, a unit). */
@@ -940,15 +952,7 @@ const CLEAR_SIZES = { md: 32, sm: 28, xs: 24 } as const;
 const clearRadius = (size: keyof typeof CLEAR_SIZES) => nestedRadius(RADIUS.control, (FIELD_SIZES[size].height - CLEAR_SIZES[size]) / 2);
 /** A regular (md) field's height, for boxes that stand in for one (a stored secret, a locked field). */
 export const FIELD_HEIGHT = FIELD_SIZES.md.box;
-const FIELD_FOCUS = {
-  // Read when a field takes the focus, so it follows the theme shown then.
-  get borderColor() {
-    return String(token("ring"));
-  },
-  get boxShadow() {
-    return `0 0 0 1px ${withAlpha(String(token("blue")), 0.16)}`;
-  },
-};
+export { FIELD_FOCUS, FIELD_FOCUS_TRANSITION, SWITCH_THUMB_CLASS, SWITCH_THUMB_CORNERS, SWITCH_TRACK_CLASS, SWITCH_TRACK_CORNERS, switchThumbStyle };
 
 /**
  * Keeps a focused field in view while the software keyboard comes up, moves or goes down
@@ -989,19 +993,20 @@ export function TextField(props: TextFieldProps) {
   const reveal = revealWhileKeyboardMoves();
   // Drawn as wrong: by its own error line, or by the caller's word (`invalid`).
   const marked = () => Boolean(props.error || props.invalid);
+  const pill = () => (props.pill ?? props.leadingIcon === "PhMagnifyingGlass") && !props.multiline;
   return (
     <View class={`gap-1 ${props.class ?? ""}`} ref={reveal.ref}>
       <If when={props.label}>
         <Text class="text-xs text-(--text-xs) font-medium text-subtle">{props.label}</Text>
       </If>
       <View
-        class={`flex-row gap-2 ${CONTROL_CORNERS} border bg-field ${props.multiline ? "items-start" : `items-center ${size().box}`} ${
-          props.leadingIcon ? "pl-2.5" : ""
+        class={`flex-row gap-2 ${pill() ? "rounded-full" : CONTROL_CORNERS} border bg-field ${props.multiline ? "items-start" : `items-center ${size().box}`} ${
+          props.leadingIcon ? (pill() ? "pl-3.5" : "pl-2.5") : ""
         } ${marked() ? "border-danger" : "border-input"} ${props.disabled ? "bg-transparent opacity-50" : ""}`}
         focusWithinStyle={marked() ? undefined : FIELD_FOCUS}
         // For tests, which cannot read a border's colour: the box, named by whether it is marked.
         testID={props.testID ? `${props.testID}-fieldbox${marked() ? "-invalid" : ""}` : undefined}
-        style={{ transitionProperty: "colors, box-shadow", transitionDuration: 200, transitionTimingFunction: "ease-in-out" }}
+        style={FIELD_FOCUS_TRANSITION}
         onLayout={props.onBoxLayout}
       >
         <If when={props.leadingIcon}>
@@ -1034,7 +1039,7 @@ export function TextField(props: TextFieldProps) {
           autoCorrect={false}
           accessibilityLabel={props.accessibilityLabel || props.label || props.placeholder}
           testID={props.testID}
-          class={`min-w-0 flex-1 self-stretch ${props.multiline ? "p-3 leading-(--leading-18-2)" : `${props.leadingIcon ? "pl-0.5" : "pl-3"} pr-3 py-1.5`} ${
+          class={`min-w-0 flex-1 self-stretch ${props.multiline ? "p-3 leading-(--leading-18-2)" : `${props.leadingIcon ? "pl-0.5" : pill() ? "pl-3.5" : "pl-3"} ${pill() ? "pr-3.5" : "pr-3"} py-1.5`} ${
             size().text
           } text-foreground placeholder:text-placeholder caret-blue selection:bg-blue/22 ${props.mono ? "font-mono" : ""} ${
             props.inputClass ?? ""
@@ -1049,8 +1054,8 @@ export function TextField(props: TextFieldProps) {
             }}
             accessibilityLabel={props.clearLabel || "Clear"}
             testID={props.testID ? `${props.testID}-clear` : undefined}
-            class={`group mr-[5px] items-center justify-center ${CONTINUOUS} transition-colors duration-180 hover:bg-hover active:bg-press`}
-            style={{ width: CLEAR_SIZES[props.size ?? "md"], height: CLEAR_SIZES[props.size ?? "md"], borderRadius: clearRadius(props.size ?? "md") }}
+            class={`group mr-[5px] items-center justify-center ${pill() ? "rounded-full" : CONTINUOUS} transition-colors duration-180 hover:bg-hover active:bg-press`}
+            style={{ width: CLEAR_SIZES[props.size ?? "md"], height: CLEAR_SIZES[props.size ?? "md"], ...(pill() ? {} : { borderRadius: clearRadius(props.size ?? "md") }) }}
           >
             <Icon name="AppIconEditorDelete" size={16} color="subtle" />
           </BaseButton>
@@ -1062,22 +1067,6 @@ export function TextField(props: TextFieldProps) {
       </If>
     </View>
   );
-}
-
-/** A switch's track: 34 by 20pt, the tracks' continuous 6pt corners. */
-export const SWITCH_TRACK_CORNERS = TRACK_CORNERS;
-/** A switch's thumb (14pt, inset 3pt by the track's hairline and padding): the track's corners nested. */
-export const SWITCH_THUMB_CORNERS = cornersClass(nestedRadius(RADIUS.track, 3));
-
-/** A switch with its label (the Vue console's AppSwitch). */
-/** Every switch's look (Toggle and the bare tracks elsewhere): a hairline track that fills with ink
- * when on, and a card-coloured knob ringed in the text colour, so it shows on either palette. Give
- * the Switch `group` for the track's hover. */
-export const SWITCH_TRACK_CLASS = `h-5 w-[34px] ${SWITCH_TRACK_CORNERS} border border-line p-[2px] transition duration-180 group-hover:border-muted-foreground checked:border-ink checked:bg-ink`;
-export const SWITCH_THUMB_CLASS = `size-3.5 ${SWITCH_THUMB_CORNERS} bg-card ring-1 ring-foreground/20 shadow-xs checked:translate-x-3.5 checked:ring-ink/60`;
-/** The knob's spring across the track (none under reduced motion). */
-export function switchThumbStyle(): ViewStyle {
-  return { transitionProperty: "transform", transitionDuration: motionMs(260), transitionTimingFunction: "cubic-bezier(0.3, 1.35, 0.5, 1)" };
 }
 
 export function Toggle(props: {
@@ -1958,7 +1947,7 @@ export function EmptyState(props: { title: string; text?: string; icon?: IconNam
       <If when={props.text}>
         <Text class="text-center text-xs text-(--text-xs) text-muted-foreground">{props.text}</Text>
       </If>
-      {props.action}
+      <PillButtonScope.Provider value={true}>{props.action}</PillButtonScope.Provider>
     </View>
   );
 }
@@ -2266,10 +2255,11 @@ export function Tabs(props: {
   // The options' row, with room under it for the dip, which hangs 6pt below the options; the
   // negative margin of the view around it keeps the strip as tall as its options. Drawn by the plain
   // row and by the scroller alike (each its own copy: only one is there at a time).
+  const pill = () => Boolean(props.iconOnly);
   const Options = () => (
     <View
-      class="relative grow shrink-0 flex-row items-center pb-[6px]"
-      style={{ opacity: settling() ? 0 : 1 }}
+      class="relative grow shrink-0 flex-row items-center"
+      style={{ opacity: settling() ? 0 : 1, ...(pill() ? { gap: CAPSULE_GAP } : { paddingBottom: 6 }) }}
       onLayout={(event) => {
         edges.onContentLayout(event);
         const width = event.bounds.size.width;
@@ -2284,7 +2274,7 @@ export function Tabs(props: {
             accessibilityState={{ selected: props.value === item().id, disabled: Boolean(item().disabled) }}
             disabled={item().disabled}
             testID={item().testID}
-            tooltip={props.iconOnly && item().icon ? <Tip text={item().label} /> : undefined}
+            tooltip={pill() && item().icon ? <Tip text={item().label} /> : undefined}
             onPress={() => choose(item().id)}
             onPressDown={() => {
               armed = true;
@@ -2303,20 +2293,31 @@ export function Tabs(props: {
               itemFrames[item().id] = event.bounds;
               tellItem(item().id);
             }}
-            class={`group h-9 shrink-0 flex-row items-center justify-center ${CONTROL_CORNERS} ${props.dark ? "focus-visible:bg-white/10" : "focus-visible:bg-hover"} disabled:opacity-50`}
-            style={{ minWidth: shares()?.[item().id] ?? 0 }}
+            class={`group shrink-0 flex-row items-center justify-center transition-colors duration-180 ${
+              pill()
+                ? `rounded-full ${
+                    props.dark
+                      ? props.value === item().id
+                        ? "bg-white/14 focus-visible:ring-2 focus-visible:ring-white/40"
+                        : "hover:bg-white/8 active:bg-white/12 focus-visible:ring-2 focus-visible:ring-white/40"
+                      : `${props.value === item().id ? CIRCLE_BUTTON_ON_FILL : "hover:bg-hover active:bg-press"} focus-visible:ring-2 focus-visible:ring-blue`
+                  }`
+                : `h-9 ${CONTROL_CORNERS} ${props.dark ? "focus-visible:bg-white/10" : "focus-visible:bg-hover"}`
+            } disabled:opacity-50`}
+            style={pill() ? { width: CAPSULE_ITEM_SIZE, height: CAPSULE_ITEM_SIZE } : { minWidth: shares()?.[item().id] ?? 0 }}
           >
             {/* The option's own content, at its own width whatever share it is given. */}
             <View
-              class={`h-9 flex-row items-center justify-center gap-1.5 ${
-                props.iconOnly && item().icon ? "w-9" : narrow() ? "px-2" : "px-3"
+              class={`${pill() ? "" : "h-9"} flex-row items-center justify-center gap-1.5 ${
+                pill() && item().icon ? "" : narrow() ? "px-2" : "px-3"
               }`}
+              style={pill() ? { width: CAPSULE_ITEM_SIZE, height: CAPSULE_ITEM_SIZE } : undefined}
               onLayout={(event) => setNatural(item().id, event.bounds.size.width)}
             >
               <If when={item().icon}>
                 <If
                   when={props.dark}
-                  else={<Icon name={item().icon!} size={16} color={props.value === item().id ? "ink" : "muted-foreground"} />}
+                  else={<Icon name={item().icon!} size={16} color={props.value === item().id ? (pill() ? "blue" : "ink") : pill() ? "subtle" : "muted-foreground"} />}
                 >
                   <Image
                     src={ICONS[item().icon!]}
@@ -2326,7 +2327,7 @@ export function Tabs(props: {
                   />
                 </If>
               </If>
-              <If when={!(props.iconOnly && item().icon)}>
+              <If when={!(pill() && item().icon)}>
                 <Text
                   class={`${narrow() ? "text-xs text-(--text-xs) leading-(--leading-16-8)" : "text-sm text-(--text-sm) leading-(--leading-19-6)"} font-medium transition-colors duration-120 ${
                     props.dark
@@ -2342,7 +2343,7 @@ export function Tabs(props: {
                   {item().label}
                 </Text>
               </If>
-              <If when={item().count !== undefined && item().count !== ""}>
+              <If when={!pill() && item().count !== undefined && item().count !== ""}>
                 <Text class={`font-mono text-xs text-(--text-xs) ${props.dark ? "text-[#d5e0ecb2]" : "text-muted-foreground"}`}>
                   {String(item().count)}
                 </Text>
@@ -2351,12 +2352,14 @@ export function Tabs(props: {
           </View>
         )}
       </Each>
-      <SagRule
-        center={() => (current() ? current()!.x + current()!.w / 2 : null)}
-        half={sagHalf(Math.min(current()?.w ?? 38, 64))}
-        color={props.dark ? "rgba(232, 238, 245, 0.16)" : String(token("line-soft"))}
-        class="absolute bottom-0 left-0 right-0 h-[7px]"
-      />
+      <If when={!pill()}>
+        <SagRule
+          center={() => (current() ? current()!.x + current()!.w / 2 : null)}
+          half={sagHalf(Math.min(current()?.w ?? 38, 64))}
+          color={props.dark ? "rgba(232, 238, 245, 0.16)" : String(token("line-soft"))}
+          class="absolute bottom-0 left-0 right-0 h-[7px]"
+        />
+      </If>
     </View>
   );
   // The strip is a plain row while its options fit and a scroller only while they do not: on the web
@@ -2365,7 +2368,10 @@ export function Tabs(props: {
   // measured at their own widths either way, so the choice cannot feed back on itself.
   return (
     <View
-      class={`relative flex-row items-center self-start max-w-full ${props.equal ? "self-stretch" : ""} ${props.class ?? ""}`}
+      class={`relative flex-row items-center self-start max-w-full ${
+        pill() ? (props.dark ? CAPSULE_DARK_CLASS : capsuleClass(false)) : ""
+      } ${props.equal ? "self-stretch" : ""} ${props.class ?? ""}`}
+      style={pill() ? { padding: CAPSULE_PAD } : undefined}
       role="tablist"
       accessibilityLabel={props.accessibilityLabel}
       testID={props.testID}
@@ -2377,7 +2383,7 @@ export function Tabs(props: {
         when={scrolls()}
         else={
           <View
-            class="-mb-[6px] min-w-0 shrink grow flex-row overflow-hidden"
+            class={`${pill() ? "" : "-mb-[6px]"} min-w-0 shrink grow flex-row overflow-hidden`}
             ref={() => {
               scroller = undefined;
               offset = 0;
@@ -2398,7 +2404,7 @@ export function Tabs(props: {
           scrollbar={SCROLLBAR}
           keyboardShouldPersistTaps="handled"
           testID={props.testID ? `${props.testID}-scroll` : undefined}
-          class="-mb-[6px] min-w-0 shrink grow"
+          class={`${pill() ? "" : "-mb-[6px]"} min-w-0 shrink grow`}
           contentClass="grow"
           style={edges.style()}
           scrollEventThrottle={16}
@@ -2977,6 +2983,7 @@ export function MessageDialog(props: {
             <Button
               variant={action().variant ?? "outlined"}
               size="md"
+              pill
               block
               class="flex-1"
               label={action().label}
