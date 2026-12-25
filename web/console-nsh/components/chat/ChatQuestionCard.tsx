@@ -69,6 +69,7 @@ export function ChatQuestionCard(props: {
     const w = worker();
     return w ? workerProfileImageStyle(w) : "";
   };
+  const workerCoder = () => String(worker()?.coder ?? "").trim().toLowerCase();
   const choiceFocused = signal(false);
 
   // A closed question takes no answer: a send it had going ends.
@@ -117,8 +118,8 @@ export function ChatQuestionCard(props: {
     >
       <If when={workerName()}>
         <View class="flex-row items-center gap-1.5" testID="chat-question-worker">
-          <If when={workerStyle()}>
-            <WorkerProfileImage profileImageStyle={workerStyle()} size={16} />
+          <If when={workerStyle() || workerCoder()}>
+            <WorkerProfileImage profileImageStyle={workerStyle()} coder={workerCoder()} size={16} testID="chat-question-worker-avatar" />
           </If>
           <Text class="text-xs text-(--text-xs) font-medium text-muted-foreground">{workerName()}</Text>
         </View>

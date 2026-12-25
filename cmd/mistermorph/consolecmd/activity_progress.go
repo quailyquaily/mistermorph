@@ -9,6 +9,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
+	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/tools/builtin"
 )
 
@@ -53,6 +54,8 @@ type consoleActivityWorker struct {
 	// (agent.WorkerMetadata): Name is then the role's name.
 	RoleSet string `json:"role_set,omitempty"`
 	Role    string `json:"role,omitempty"`
+	// Coder is the coding CLI backend ("codex", "claude", "agy", "grok") for a coder worker.
+	Coder string `json:"coder,omitempty"`
 	// Kind is "coder" for a coder call, else "subagent".
 	Kind   string `json:"kind"`
 	Status string `json:"status,omitempty"`
@@ -724,6 +727,13 @@ func syncConsoleActivityWorkers(progress *consoleActivityProgress, eventWorker *
 			if task, ok := entry.Args["task"].(string); ok {
 				worker.Task = task
 			}
+			if worker.Coder == "" && strings.TrimSpace(entry.Name) == "coder" {
+				if rawCoder, ok := entry.Args["coder"].(string); ok {
+					if backend, valid := taskdomain.ValidTopicCoderBackend(rawCoder); valid {
+						worker.Coder = backend
+					}
+				}
+			}
 		}
 		if entry.Worker != nil {
 			if name := strings.TrimSpace(entry.Worker.Name); name != "" {
@@ -737,6 +747,9 @@ func syncConsoleActivityWorkers(progress *consoleActivityProgress, eventWorker *
 			}
 			if role := strings.TrimSpace(entry.Worker.Role); role != "" {
 				worker.RoleSet, worker.Role = strings.TrimSpace(entry.Worker.RoleSet), role
+			}
+			if backend, valid := taskdomain.ValidTopicCoderBackend(entry.Worker.Coder); valid {
+				worker.Coder = backend
 			}
 			if entry.Worker.ProfileImageIndex != nil {
 				worker.ProfileImageIndex = cloneConsoleIndex(entry.Worker.ProfileImageIndex)

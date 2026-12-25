@@ -297,3 +297,20 @@ test("only a running subagent takes messages; a running coder says why not", () 
   assert.equal(workerMessageMode({ kind: "coder", state: "failed" }), "closed");
   assert.equal(workerMessageMode(null), "closed");
 });
+
+test("rosterWorkers preserves a coder worker's backend, and falls back to the coder tool entry args for older records", () => {
+  const activity = normalizeActivity({
+    history: [
+      { id: "c-legacy", kind: "tool", name: "coder", args: { task: "fix tests", coder: "CODEX" } },
+    ],
+    workers: [
+      { id: "w-role", name: "Builder", role: "builder", role_set: "eng", kind: "coder", coder: "Claude", status: "running", activity_id: "c-role" },
+      { id: "w-legacy", name: "Curie", kind: "coder", status: "done", activity_id: "c-legacy" },
+      { id: "w-sub", name: "Newton", kind: "subagent", coder: "invalid", status: "done", activity_id: "s-1" },
+    ],
+  });
+  const [roleCoder, legacyCoder, subagent] = rosterWorkers(activity, "running", "en");
+  assert.equal(roleCoder.coder, "claude");
+  assert.equal(legacyCoder.coder, "codex");
+  assert.equal(subagent.coder, undefined);
+});

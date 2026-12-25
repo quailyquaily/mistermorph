@@ -252,7 +252,7 @@ export function ActivityDetailPanel(props: {
       >
         <If when={item() && (has() || showTabs())}>
           <If when={kind() === "worker" && worker()} else={<StatusMark state={markState()} testID={`chat-detail-mark-${markState()}`} />}>
-            <WorkerProfileImage profileImageStyle={worker()?.profileImageStyle ?? ""} />
+            <WorkerProfileImage profileImageStyle={worker()?.profileImageStyle ?? ""} coder={worker()?.coder} testID="chat-detail-worker-avatar" />
           </If>
         </If>
         <If

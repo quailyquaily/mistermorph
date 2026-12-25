@@ -147,10 +147,15 @@ function Row(props: {
       <View class="relative size-5 items-center justify-center" accessibilityElementsHidden>
         <View class="size-5 items-center justify-center overflow-hidden">
           <If when={props.avatar} else={props.icon}>
-            <WorkerProfileImage profileImageStyle={props.avatar?.style ?? ""} size={20} testID={`${props.testID}-avatar`} />
+            <WorkerProfileImage
+              profileImageStyle={props.avatar?.style ?? ""}
+              coder={props.coder?.backend}
+              size={20}
+              testID={`${props.testID}-avatar`}
+            />
           </If>
         </View>
-        <If when={props.coder}>
+        <If when={props.avatar ? null : props.coder}>
           {(meta) => (
             <View class="absolute -bottom-0.5 -right-1">
               <LogoMark src={meta().logo} shape="circle" size={12} testID={`${props.testID}-coder-logo`} />

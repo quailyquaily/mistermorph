@@ -30,6 +30,12 @@ test("a task's thread record", () => {
   const reread = soloThreadOf({ soloThread: { topic_id: "t1", task_id: "k1", modelProfile: "fast", state: "done" } });
   assert.equal(reread.state, "done");
   assert.equal(reread.modelProfile, "fast");
+  assert.equal(reread.coder, undefined);
+
+  const directCoder = soloThreadOf({ result: { solo_thread: { kind: "card", topic_id: "t2", task_id: "k2", coder: " Claude ", state: "running" } } });
+  assert.equal(directCoder.coder, "claude");
+  const profileCoder = soloThreadOf({ result: { solo_thread: { kind: "card", topic_id: "t3", task_id: "k3", model_profile: "coder:agy", state: "running" } } });
+  assert.equal(profileCoder.coder, "agy");
 });
 
 test("a reply's sources: known kinds, once each, in order", () => {

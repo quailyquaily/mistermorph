@@ -33,6 +33,7 @@ export interface SoloParticipant {
   /** The role the worker took and its set, when the subagents and coders are on a role set. */
   role?: string;
   roleSet?: string;
+  coder?: string;
   profileImageIndex?: number;
   kind: "subagent" | "coder";
   status: string;
@@ -72,7 +73,11 @@ function SoloParticipants(props: { roster: SoloRoster }) {
             accessibilityLabel={soloParticipantLabel(worker())}
             testID={`chat-solo-participant.${worker().kind}.${worker().state}`}
           >
-            <WorkerProfileImage profileImageStyle={worker().profileImageStyle} testID={`chat-solo-participant-profile-image.${worker().profileImageStyle}`} />
+            <WorkerProfileImage
+              profileImageStyle={worker().profileImageStyle}
+              coder={worker().coder}
+              testID={`chat-solo-participant-profile-image.${worker().profileImageStyle}`}
+            />
             <Text class="min-w-0 shrink text-xs text-(--text-xs) text-foreground line-clamp-1" testID="chat-solo-participant-name">
               {worker().displayName}
             </Text>
@@ -113,6 +118,8 @@ export interface SoloThreadView {
   workspace: string;
   /** The model profile the thread runs on when one applies; empty or omitted for the default route. */
   modelProfile?: string;
+  /** The direct coding CLI backend ("codex", "claude", "agy", "grok") when the thread runs via coding agent passthrough. */
+  coder?: string;
   state: "running" | "waiting" | "done" | "failed" | "canceled";
   summary: string;
   continued: boolean;
@@ -178,8 +185,13 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
         testID="chat-solo-thread-link"
       />
       <View class="flex-row items-center gap-2">
-        <If when={thread().avatar} else={<Icon name="PhArrowsSplit" size={15} color="muted-foreground" />}>
-          <WorkerProfileImage profileImageStyle={avatarProfileImageStyle(thread().avatar)} size={16} testID="chat-solo-thread-avatar" />
+        <If when={thread().avatar || thread().coder} else={<Icon name="PhArrowsSplit" size={15} color="muted-foreground" />}>
+          <WorkerProfileImage
+            profileImageStyle={avatarProfileImageStyle(thread().avatar)}
+            coder={thread().coder}
+            size={16}
+            testID="chat-solo-thread-avatar"
+          />
         </If>
         <Text class="min-w-0 shrink text-xs text-(--text-xs) text-muted-foreground line-clamp-1">{soloThreadKicker(thread())}</Text>
         <View class="flex-1" />

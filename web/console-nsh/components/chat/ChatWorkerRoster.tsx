@@ -15,6 +15,8 @@ export interface WorkerAsk {
   callsOmitted: number;
 }
 import { Tip, TipButton } from "../ui";
+import { LogoMark } from "../shared/LogoMark";
+import { coderMeta } from "../../lib/coderTopics";
 import { localeState } from "../../lib/core/context.js";
 import { rosterWorkers, workerProcessLabel } from "../../lib/core/chat-workers.js";
 import { ActivityCallTree, ParamRow } from "./ChatStatusCard";
@@ -36,16 +38,34 @@ function stateTone(state: string) {
   }
 }
 
-/** A worker's logo; `size` is its side in points (20 in the roster). */
-export function WorkerProfileImage(props: { profileImageStyle: string; size?: number; testID?: string }) {
+/** A worker's or avatar's logo; `size` is its side in points (20 in the roster). When `coder`
+ *  names a coding CLI backend, the coding agent's own brand mark stands in for the Morph colourway. */
+export function WorkerProfileImage(props: { profileImageStyle: string; coder?: string; size?: number; testID?: string }) {
+  const size = () => props.size ?? 20;
   return (
-    <Image
-      class="shrink-0 overflow-hidden"
-      src={workerProfileImageURL(props.profileImageStyle)}
-      accessibilityElementsHidden
-      style={{ width: props.size ?? 20, height: props.size ?? 20 }}
-      testID={props.testID}
-    />
+    <If
+      when={coderMeta(props.coder)}
+      else={
+        <Image
+          class="shrink-0 overflow-hidden"
+          src={workerProfileImageURL(props.profileImageStyle)}
+          accessibilityElementsHidden
+          style={{ width: size(), height: size() }}
+          testID={props.testID}
+        />
+      }
+    >
+      {(meta) => (
+        <View class="shrink-0" style={{ width: size(), height: size() }} accessibilityElementsHidden testID={props.testID}>
+          <LogoMark
+            src={meta().logo}
+            shape="circle"
+            size={size()}
+            testID={props.testID ? `${props.testID}-coder-${meta().backend}` : undefined}
+          />
+        </View>
+      )}
+    </If>
   );
 }
 
@@ -84,7 +104,7 @@ function WorkerChip(props: { worker: any; selected: boolean; focus: boolean; onP
       testID="chat-worker-chip"
       class="flex-row items-center gap-1.5 rounded-full border border-line-faint bg-card py-0.5 pl-0.5 pr-2 hover:bg-hover selected:border-blue selected:bg-selection"
     >
-      <WorkerProfileImage profileImageStyle={props.worker.profileImageStyle} />
+      <WorkerProfileImage profileImageStyle={props.worker.profileImageStyle} coder={props.worker.coder} testID="chat-worker-chip-avatar" />
       <Text class="text-xs text-(--text-xs) text-foreground">{props.worker.displayName}</Text>
       <WorkerStateDot state={props.worker.state} />
     </TipButton>

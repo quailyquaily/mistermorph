@@ -86,7 +86,14 @@ function SourceParticipants(props: { roster: SoloRoster }) {
   return (
     <View class="shrink-0 flex-row items-center gap-0.5" accessibilityElementsHidden testID="chat-solo-source-participants">
       <Each of={props.roster.shown} key={(worker) => worker.id}>
-        {(worker) => <WorkerProfileImage profileImageStyle={worker().profileImageStyle} size={14} testID={`chat-solo-source-participant.${worker().kind}.${worker().profileImageStyle}`} />}
+        {(worker) => (
+          <WorkerProfileImage
+            profileImageStyle={worker().profileImageStyle}
+            coder={worker().coder}
+            size={14}
+            testID={`chat-solo-source-participant.${worker().kind}.${worker().profileImageStyle}`}
+          />
+        )}
       </Each>
       <If when={props.roster.more > 0}>
         <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="chat-solo-source-participants-more">

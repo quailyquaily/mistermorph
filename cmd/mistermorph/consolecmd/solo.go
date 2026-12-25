@@ -341,6 +341,7 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 	continued := topicID != ""
 	createdTopic := false
 	var avatar *daemonruntime.TopicAvatar
+	var threadCoder string
 	isDirectCoder := reqCoder != ""
 	if continued {
 		if topicID == originTopicID {
@@ -367,7 +368,11 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		}
 		avatar = topic.Avatar
 		isDirectCoder = topic.Coder != nil
+		if topic.Coder != nil {
+			threadCoder = topic.Coder.Backend
+		}
 	} else if reqCoder != "" {
+		threadCoder = reqCoder
 		resolvedDir, _, dirErr := r.resolveDirectCoderWorkspaceDir(generation, "", req.WorkspaceDir)
 		if dirErr != nil {
 			return ownertools.ThreadStarted{}, dirErr
@@ -503,6 +508,7 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		OriginTaskID:  strings.TrimSpace(req.OriginTaskID),
 		OriginTopicID: originTopicID,
 		ModelProfile:  job.LLMProfile,
+		Coder:         threadCoder,
 		State:         daemonruntime.SoloThreadRunning,
 		StartedAt:     job.CreatedAt.UTC().Format(time.RFC3339),
 		Continued:     continued,
@@ -680,6 +686,7 @@ func soloParticipantsOfActivity(progress *consoleActivityProgress) ([]daemonrunt
 			NameIndex:         worker.NameIndex,
 			RoleSet:           worker.RoleSet,
 			Role:              worker.Role,
+			Coder:             worker.Coder,
 			ProfileImageIndex: worker.ProfileImageIndex,
 			Kind:              worker.Kind,
 			Status:            worker.Status,

@@ -336,3 +336,25 @@ func allocateToolWorker(ctx context.Context, key string, params map[string]any) 
 func RoleHelperName(name string, ordinal int) string {
 	return namesets.RoleHelperName(name, ordinal)
 }
+
+// resolveCoderWorkerBackend returns the coding CLI backend ("codex", "claude", "agy", "grok") a
+// `coder` tool call targets: the explicit `coder` parameter when given, else the worker role's
+// coding agent ("coder:<backend>"). Empty for non-coder tools or unrecognized backends.
+func resolveCoderWorkerBackend(ctx context.Context, toolName string, params map[string]any) string {
+	if strings.TrimSpace(toolName) != "coder" {
+		return ""
+	}
+	if raw, _ := params["coder"].(string); strings.TrimSpace(raw) != "" {
+		switch b := strings.ToLower(strings.TrimSpace(raw)); b {
+		case coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok:
+			return b
+		default:
+			return ""
+		}
+	}
+	role, err := workerRoleForCall(ctx, params)
+	if err != nil || role == nil {
+		return ""
+	}
+	return role.CoderBackend()
+}

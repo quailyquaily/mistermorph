@@ -732,7 +732,14 @@ export function ChatPage() {
         title={bar.title()}
         identity={bar.topicID()}
         note={bar.avatar()?.note}
-        image={<WorkerProfileImage profileImageStyle={bar.avatar()?.profileImageStyle ?? ""} size={ISLAND_IMAGE} testID={`chat-bar-avatar.${bar.avatar()?.profileImageStyle ?? ""}`} />}
+        image={
+          <WorkerProfileImage
+            profileImageStyle={bar.avatar()?.profileImageStyle ?? ""}
+            coder={bar.avatar()?.coder}
+            size={ISLAND_IMAGE}
+            testID={`chat-bar-avatar.${bar.avatar()?.profileImageStyle ?? ""}`}
+          />
+        }
         testID="chat-bar-island"
       />
     ) : bar.coder() ? (

@@ -452,4 +452,24 @@ func TestSoloThreadParticipantsThroughPauseEndAndRestart(t *testing.T) {
 			t.Fatalf("second task's card = %q", got)
 		}
 	})
+
+	t.Run("coder backend propagates to activity workers and solo participants", func(t *testing.T) {
+		var progress *consoleActivityProgress
+		workerMeta := &agent.WorkerMetadata{ID: "worker-1", Name: "Builder", RoleSet: "eng", Role: "builder", Coder: "claude", ProfileImageIndex: intPtr(1)}
+		progress, _ = updateConsoleActivityProgress(progress, agent.Event{
+			Kind:       agent.EventKindToolStart,
+			ActivityID: "coder-1",
+			ToolName:   "coder",
+			Status:     "running",
+			Worker:     workerMeta,
+			Args:       map[string]any{"task": "refactor auth", "role": "builder"},
+		})
+		if len(progress.Workers) != 1 || progress.Workers[0].Coder != "claude" {
+			t.Fatalf("activity workers = %+v, want coder=claude", progress.Workers)
+		}
+		participants, _ := soloParticipantsOfActivity(progress)
+		if len(participants) != 1 || participants[0].Coder != "claude" {
+			t.Fatalf("solo participants = %+v, want coder=claude", participants)
+		}
+	})
 }

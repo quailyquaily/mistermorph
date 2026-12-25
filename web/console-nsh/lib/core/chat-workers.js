@@ -2,7 +2,7 @@
 // what they printed. Built from the task's activity ("workers", kept by the runtime beside the
 // activity history), so it is the same live and after a reload.
 
-import { readWorkerIndices, workerProfileImageStyle, workerDisplayName } from "./worker-identity.js";
+import { normalizeWorkerCoder, readWorkerIndices, workerProfileImageStyle, workerDisplayName } from "./worker-identity.js";
 
 const TERMINAL_STATUSES = new Set(["done", "failed", "canceled"]);
 
@@ -193,16 +193,24 @@ export function workerProcessLabel(process) {
 }
 
 // rosterWorkers lists the workers to show for a task, in the order they started, each with its
-// name in lang and its logo style.
+// name in lang, its logo style and (for a coder worker) its coding agent backend.
 export function rosterWorkers(activity, taskStatus, lang) {
   const workers = Array.isArray(activity?.workers) ? activity.workers : [];
-  return workers.map((worker) => ({
-    ...worker,
-    displayName: workerDisplayName(worker, lang),
-    profileImageStyle: workerProfileImageStyle(worker),
-    state: workerState(worker, taskStatus),
-    sections: workerSections(worker),
-  }));
+  return workers.map((worker) => {
+    let coder = normalizeWorkerCoder(worker?.coder);
+    if (!coder && worker?.kind === "coder") {
+      const entry = findActivityEntry(activity, worker?.activityId);
+      coder = normalizeWorkerCoder(entry?.args?.coder);
+    }
+    return {
+      ...worker,
+      ...(coder ? { coder } : {}),
+      displayName: workerDisplayName(worker, lang),
+      profileImageStyle: workerProfileImageStyle(worker),
+      state: workerState(worker, taskStatus),
+      sections: workerSections(worker),
+    };
+  });
 }
 
 // workerMessageMode says whether the person can send a worker a message now: "open" for a running

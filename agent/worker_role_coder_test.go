@@ -243,3 +243,24 @@ func TestLocalRunnerRefusesACoderRole(t *testing.T) {
 		t.Fatalf("result = %+v, %v", result, err)
 	}
 }
+
+func TestResolveCoderWorkerBackend(t *testing.T) {
+	roleCtx := withWorkerScopeRoles(context.Background(), DefaultWorkerNameSet, coderRoleSet())
+	plainCtx := withWorkerScope(context.Background(), DefaultWorkerNameSet)
+
+	if got := resolveCoderWorkerBackend(roleCtx, "spawn", map[string]any{"role": "builder", "coder": "claude"}); got != "" {
+		t.Fatalf("spawn should never record coder backend, got %q", got)
+	}
+	if got := resolveCoderWorkerBackend(roleCtx, "coder", map[string]any{"role": "builder"}); got != "claude" {
+		t.Fatalf("role coder backend = %q, want claude", got)
+	}
+	if got := resolveCoderWorkerBackend(roleCtx, "coder", map[string]any{"role": "builder", "coder": " CODEX "}); got != "codex" {
+		t.Fatalf("explicit coder override = %q, want codex", got)
+	}
+	if got := resolveCoderWorkerBackend(roleCtx, "coder", map[string]any{"role": "builder", "coder": "cobol"}); got != "" {
+		t.Fatalf("invalid explicit coder = %q, want empty", got)
+	}
+	if got := resolveCoderWorkerBackend(plainCtx, "coder", map[string]any{"coder": "agy"}); got != "agy" {
+		t.Fatalf("plain name-set coder = %q, want agy", got)
+	}
+}

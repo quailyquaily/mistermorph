@@ -1035,7 +1035,9 @@ export function createChatController() {
   const replyAuthor = computed(() => {
     const topic = selectedTopic();
     const avatar = soloMode() && topic && !isSoloTopicID(normalizeTopicID(topic.id)) ? topicAvatar(topic) : null;
-    return avatar ? { name: avatarDisplayName(avatar, currentLocale()), profileImageStyle: avatarProfileImageStyle(avatar) } : null;
+    if (!avatar) return null;
+    const coder = topicCoder(topic)?.backend ?? "";
+    return { name: avatarDisplayName(avatar, currentLocale()), profileImageStyle: avatarProfileImageStyle(avatar), ...(coder ? { coder } : {}) };
   });
   // The phone bar's island (design/floating-page-bar.md): who works in the open topic, with what
   // it does now. A topic's own avatar, in either mode; Solo's own conversation, a new topic and a
@@ -1046,10 +1048,11 @@ export function createChatController() {
     const avatar = topic && id && !isSoloTopicID(id) ? topicAvatar(topic) : null;
     const name = avatar ? avatarDisplayName(avatar, currentLocale()) : "";
     if (!avatar || !name) return null;
+    const coder = topicCoder(topic)?.backend ?? "";
     const working = composerRunning() || attentionWorks(topicAttention(topicActivity().get(id)));
     const time = working ? "" : lastActiveLabel(topic);
     const note = working ? t("chat_bar_avatar_working", { name }) : time ? t("chat_bar_avatar_last_active", { name, time }) : name;
-    return { name, profileImageStyle: avatarProfileImageStyle(avatar), note };
+    return { name, profileImageStyle: avatarProfileImageStyle(avatar), ...(coder ? { coder } : {}), note };
   });
   const mobileBarCoder = computed(() => {
     if (mobileBarAvatar()) return null;
@@ -5662,6 +5665,7 @@ export function createChatController() {
     },
     replyAuthor: () => replyAuthor(),
     topicAvatarOf: (topicID) => topicAvatar(topics().find((topic) => normalizeTopicID(topic?.id) === normalizeTopicID(topicID))),
+    topicCoderOf: (topicID) => topicCoder(topics().find((topic) => normalizeTopicID(topic?.id) === normalizeTopicID(topicID)))?.backend ?? "",
   };
 
   /* ---------- lifetimes ---------- */

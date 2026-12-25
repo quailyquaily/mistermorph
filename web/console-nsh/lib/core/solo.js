@@ -6,7 +6,7 @@
 
 import { topicAvatar } from "./avatar-identity.js";
 import { workerState } from "./chat-workers.js";
-import { readWorkerIndices, workerProfileImageStyle, workerDisplayName } from "./worker-identity.js";
+import { normalizeWorkerCoder, readWorkerIndices, workerProfileImageStyle, workerDisplayName } from "./worker-identity.js";
 
 export const SOLO_TOPIC_ID = "_solo";
 
@@ -119,13 +119,19 @@ export function soloThreadOf(task) {
   const taskID = String(raw.task_id ?? raw.taskID ?? "").trim();
   if (!topicID || !taskID) return null;
   const state = THREAD_STATES.includes(raw.state) ? raw.state : "running";
+  const modelProfile = String(raw.model_profile ?? raw.modelProfile ?? "").trim();
+  const profileCoder = modelProfile.toLowerCase().startsWith("coder:")
+    ? normalizeWorkerCoder(modelProfile.slice("coder:".length))
+    : "";
+  const coder = normalizeWorkerCoder(raw.coder) || profileCoder;
   return {
     kind: raw.kind === "summary" ? "summary" : "card",
     topicID,
     taskID,
     title: String(raw.title || "").trim(),
     workspace: String(raw.workspace || "").trim(),
-    modelProfile: String(raw.model_profile ?? raw.modelProfile ?? "").trim(),
+    modelProfile,
+    ...(coder ? { coder } : {}),
     state,
     summary: String(raw.summary || "").trim(),
     finishedAt: String(raw.finished_at ?? raw.finishedAt ?? "").trim(),

@@ -123,6 +123,13 @@ export const WORKER_NAME_POOL_SIZE = WORKER_NAME_POOLS.en.length;
 // circle drawing in src/assets/worker-profile-images. The order is part of the recorded indices.
 export const WORKER_PROFILE_IMAGE_STYLES = Object.freeze(["aojashin", "night", "paper", "suimen", "rinko", "bunko", "denko"]);
 
+const CODER_BACKENDS = new Set(["codex", "claude", "agy", "grok"]);
+
+export function normalizeWorkerCoder(value) {
+  const backend = text(value).toLowerCase();
+  return CODER_BACKENDS.has(backend) ? backend : "";
+}
+
 function text(value) {
   return String(value ?? "").trim();
 }
@@ -270,5 +277,7 @@ export function readWorkerIndices(raw) {
   const profileImageIndex = index(raw?.profileImageIndex ?? raw?.profile_image_index);
   if (nameIndex !== null) out.nameIndex = nameIndex;
   if (profileImageIndex !== null) out.profileImageIndex = profileImageIndex;
+  const coder = normalizeWorkerCoder(raw?.coder);
+  if (coder) out.coder = coder;
   return out;
 }

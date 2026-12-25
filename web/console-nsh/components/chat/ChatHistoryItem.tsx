@@ -74,6 +74,7 @@ export type HistoryItem = Record<string, any> & { id: string; role: string; text
 export interface ReplyAuthor {
   name: string;
   profileImageStyle: string;
+  coder?: string;
 }
 
 /** What every row of the conversation shares: the page's state by item, and its handlers. */
@@ -124,6 +125,8 @@ export interface ChatRowContext {
   soloSourceParticipants?: (source: SoloSource) => SoloRoster | null;
   /** The avatar of a loaded topic, for a thread card recorded before cards kept their thread's; null for none. */
   topicAvatarOf?: (topicID: string) => TopicAvatar | null;
+  /** The direct coding CLI backend of a loaded topic, for a thread card recorded before cards kept `coder`; "" for none. */
+  topicCoderOf?: (topicID: string) => string;
 }
 
 function roleOf(item: HistoryItem | undefined) {
@@ -172,7 +175,7 @@ function Bubble(props: { system?: boolean; editing?: boolean; probe?: Record<str
 function ReplyAuthorLine(props: { author: ReplyAuthor }) {
   return (
     <View class="min-h-5 flex-row items-center gap-1.5 self-start" accessibilityLabel={props.author.name} testID="chat-reply-author">
-      <WorkerProfileImage profileImageStyle={props.author.profileImageStyle} size={16} testID="chat-reply-author-logo" />
+      <WorkerProfileImage profileImageStyle={props.author.profileImageStyle} coder={props.author.coder} size={16} testID="chat-reply-author-logo" />
       <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-16) text-muted-foreground">{props.author.name}</Text>
     </View>
   );
@@ -397,9 +400,11 @@ export function ChatHistoryItem(props: {
   // A card recorded before cards kept their thread's avatar takes it from the thread's topic.
   const soloThread = (): SoloThreadView | null => {
     const thread = isAgent() ? (item()?.soloThread as SoloThreadView | null) : null;
-    if (!thread || thread.avatar) return thread ?? null;
-    const avatar = ctx.topicAvatarOf?.(thread.topicID) ?? null;
-    return avatar ? { ...thread, avatar } : thread;
+    if (!thread) return null;
+    const avatar = thread.avatar ?? ctx.topicAvatarOf?.(thread.topicID) ?? null;
+    const coder = thread.coder || ctx.topicCoderOf?.(thread.topicID) || "";
+    if (avatar === (thread.avatar ?? null) && coder === (thread.coder ?? "")) return thread;
+    return { ...thread, ...(avatar ? { avatar } : {}), ...(coder ? { coder } : {}) };
   };
   const sources = (): SoloSource[] => (isAgent() && Array.isArray(item()?.sources) ? item().sources : []);
   const bubbleVisible = () => !approvalVisible() && !soloThread() && String(item()?.text || "") !== "";

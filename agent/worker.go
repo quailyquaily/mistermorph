@@ -31,6 +31,9 @@ type WorkerMetadata struct {
 	// They are a record: editing or deleting the set later changes nothing here.
 	RoleSet string `json:"role_set,omitempty"`
 	Role    string `json:"role,omitempty"`
+	// Coder is the coding CLI backend ("codex", "claude", "agy", "grok") when this worker runs via
+	// the coder tool; empty for native sub-agents.
+	Coder string `json:"coder,omitempty"`
 	// ProfileImageIndex picks one of the logo styles.
 	ProfileImageIndex *int            `json:"profile_image_index,omitempty"`
 	Processes         []WorkerProcess `json:"processes,omitempty"`

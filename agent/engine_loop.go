@@ -1471,6 +1471,11 @@ func (e *Engine) executeFoundToolWithMeta(ctx context.Context, st *engineLoopSta
 		worker, release := allocateToolWorker(toolCtx, workerCallKey(toolCtx, activityID), tc.Params)
 		defer release()
 		if worker != nil {
+			if coderBackend := resolveCoderWorkerBackend(toolCtx, tc.Name, tc.Params); coderBackend != "" {
+				worker.mu.Lock()
+				worker.metadata.Coder = coderBackend
+				worker.mu.Unlock()
+			}
 			toolCtx = context.WithValue(toolCtx, workerContextKey{}, worker)
 		}
 	}

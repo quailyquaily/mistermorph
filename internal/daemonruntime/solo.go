@@ -1,6 +1,10 @@
 package daemonruntime
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+)
 
 // Work thread records: what an origin conversation (Solo or an ordinary owner topic) shows of its
 // work threads, kept as finished tasks of that origin topic so they load, page and survive a
@@ -54,7 +58,10 @@ type SoloThread struct {
 	// ModelProfile is the model profile the thread's task runs on when one applies (assigned on
 	// the thread or taken from its role), and "" when the default route is used.
 	ModelProfile string `json:"model_profile,omitempty"`
-	State        string `json:"state"`
+	// Coder is the direct coding CLI backend ("codex", "claude", "agy", "grok") when the thread
+	// runs via coding agent passthrough; "" for outer-LLM threads.
+	Coder string `json:"coder,omitempty"`
+	State string `json:"state"`
 	// Summary is what the thread came to: the start of its reply, or why it failed.
 	Summary    string `json:"summary,omitempty"`
 	StartedAt  string `json:"started_at,omitempty"`
@@ -96,6 +103,8 @@ type SoloParticipant struct {
 	// of a name set's name: Name is then the role's name, shown as it is.
 	RoleSet string `json:"role_set,omitempty"`
 	Role    string `json:"role,omitempty"`
+	// Coder is the coding CLI backend ("codex", "claude", "agy", "grok") for a coder worker.
+	Coder string `json:"coder,omitempty"`
 	// Kind is SoloParticipantCoder for a coder call, else SoloParticipantSubagent.
 	Kind string `json:"kind"`
 	// Status is the worker's own last status ("running", "done", "failed", "canceled", ...).
@@ -174,7 +183,7 @@ func SoloParticipantsEqual(a, b []SoloParticipant) bool {
 	for i := range a {
 		x, y := a[i], b[i]
 		if x.ID != y.ID || x.Name != y.Name || x.NameSet != y.NameSet || x.Kind != y.Kind || x.Status != y.Status ||
-			x.RoleSet != y.RoleSet || x.Role != y.Role ||
+			x.RoleSet != y.RoleSet || x.Role != y.Role || x.Coder != y.Coder ||
 			index(x.NameIndex) != index(y.NameIndex) || index(x.ProfileImageIndex) != index(y.ProfileImageIndex) {
 			return false
 		}
@@ -194,6 +203,9 @@ func cleanSoloParticipant(item SoloParticipant) SoloParticipant {
 	}
 	if strings.TrimSpace(item.Kind) == SoloParticipantCoder {
 		out.Kind = SoloParticipantCoder
+	}
+	if backend, ok := taskdomain.ValidTopicCoderBackend(item.Coder); ok {
+		out.Coder = backend
 	}
 	if item.NameIndex != nil && *item.NameIndex >= 0 {
 		index := *item.NameIndex
@@ -226,6 +238,9 @@ func updateSoloParticipant(have, next SoloParticipant) SoloParticipant {
 	}
 	if next.Kind == SoloParticipantCoder {
 		have.Kind = next.Kind
+	}
+	if next.Coder != "" {
+		have.Coder = next.Coder
 	}
 	if next.Status != "" {
 		have.Status = next.Status
