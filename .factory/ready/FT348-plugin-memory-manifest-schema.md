@@ -82,3 +82,13 @@ Test result: gofmt and `go vet ./...` clean; `go test ./...` passes except `inte
 
 Not checked: no memory plugin ran against its live service, so whether Zep/Graphiti accept the encoded ids (and any length limit) is unverified; `mcp_tool` still only ran against stand-ins.
 
+
+## factory · review · 2026-12-25 13:46
+head: bea1e08c730fa0aebcfcbbe55e65090285a8e658
+verdict: pass
+notes:
+- [P2] internal/plugins/mcp.go:354: two plugins declaring the same MCP server name still leave the later one in resolution as `ServerInvalid`, so an explicit `$mcp_<name>` use can fail; per docs/plugins.md:336 the earlier plugin by name should own the name. The user's own configured server keeps precedence (the round-1 P2), verified at mcp.go:393.
+- [P3] AGENTS.md:70: still no test found checking `morph-plugin-host.d.ts` against the runtime implementation; the docs overstate the coverage.
+- Round-1 findings verified resolved: P1-1 audience encoding (graphiti/zep injective `_`+hex; `TestMemoryPluginsKeepAudiencesApart`), P1-2 audience stamp in the manager signature (`TestActiveFollowsTheManifestsAudiences`), P1-3 turnEnd via `outputfmt.FormatFinalOutput` (`TestTurnEndTellsOfTheReplyAsSent`), P1-4 `mcpEnsureSweepLocked` from `callPluginMCP` (`TestHookConnectedMCPServerStopsWithItsPlugin`). All directed tests run and pass.
+- Tests (isolated HOME): gofmt and `go vet ./...` pass; `go test ./...` passes except `internal/cron` `TestUpgradeFromAnAgentDBBeforeTheJobsTableKeepsItsState` (migration 17: table console_devices already exists), reproduced identically on `origin/master` — a base failure, not this branch — and `internal/domainjournal` `TestJournalCompactWriteLockDoesNotScaleWithPayloadSize`, a timing flake (2.154s vs 2s limit) that passes on rerun (44.9ms) with no branch changes to that package. No Console sources changed in round 2, so `nsh check` / `web/console-nsh/scripts/test.sh` were not run. `never` paths unchanged; worktree clean, no installs.
+- Still unverified (as in the built section): no live memory service was tried, so encoded-id acceptance/length limits are unchecked; `mcp_tool` ran against a stand-in only; the new encoding changes stored identities, so memories under old names would not be found (disclosed in the round-2 report).
