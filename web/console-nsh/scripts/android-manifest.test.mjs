@@ -87,6 +87,14 @@ test("adds the network-state permission the watcher's network-constrained job ne
   assert.equal(patchManifest(out).split("android.permission.ACCESS_NETWORK_STATE").length, 2);
 });
 
+test("adds the permission the screen-lock prompt of a trusted device needs", () => {
+  const out = patchManifest(NSH_MANIFEST);
+  assert.match(out, /<uses-permission android:name="android\.permission\.USE_BIOMETRIC" \/>/);
+  assert.ok(out.indexOf("USE_BIOMETRIC") < out.indexOf("<application"));
+  // Patching again adds it no second time.
+  assert.equal(patchManifest(out).split("android.permission.USE_BIOMETRIC").length, 2);
+});
+
 test("keeps a network-state permission the manifest declares already", () => {
   const declared = NSH_MANIFEST.replace(
     '<uses-permission android:name="android.permission.INTERNET" />',

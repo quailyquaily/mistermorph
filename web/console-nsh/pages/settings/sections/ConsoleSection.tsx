@@ -9,6 +9,7 @@ import { currentRoute, locationOf, navigate } from "../../../lib/router";
 import { isMobile } from "../../../lib/shell";
 import { Button, StatusMark } from "../../../components/ui";
 import { ConfigSettingsPanel, type ConfigGroup } from "../../../components/settings/ConfigSettingsPanel";
+import { ConsoleDevicesPanel } from "../../../components/settings/ConsoleDevicesPanel";
 import { ConsoleEndpointsPanel } from "../../../components/settings/ConsoleEndpointsPanel";
 import { ConsolePasswordPanel } from "../../../components/settings/ConsolePasswordPanel";
 import { t } from "../../../components/settings/DialogShell";
@@ -174,6 +175,7 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
           onSave={(values) => void s.saveConfigSettings("console", values)}
         />,
       )}
+      <ConsoleDevicesPanel />
     </View>
   );
 }

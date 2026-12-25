@@ -343,6 +343,63 @@ async function askKeyboard(): Promise<boolean> {
   return answered;
 }
 
+/* ---------- a trusted device's key (the native part) ---------- */
+
+/** The screen lock's prompt waits for the user: as long as they take, within reason. */
+const TRUST_SIGN_TIMEOUT_MS = 120000;
+const TRUST_CALL_TIMEOUT_MS = 15000;
+
+/** Why the native part did not sign (android/src/.../DeviceTrust.java). */
+export type TrustRefusal = "unavailable" | "cancelled" | "no_key" | "failed";
+
+/**
+ * Whether this phone can hold a trusted device's key (`morph.trust.support`,
+ * android/src/.../AndroidDeviceTrust.java): Android 11 or later with a screen lock. False where the
+ * native part does not answer (an APK without it, iOS).
+ */
+export async function trustSupported(): Promise<boolean> {
+  try {
+    const answer = (await host.call("morph.trust.support", {}, { timeout: TRUST_CALL_TIMEOUT_MS })) as { available?: boolean } | null;
+    return answer?.available === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Makes this phone's key for the console at `server` and answers its public half, or null. */
+export async function trustEnroll(server: string): Promise<string | null> {
+  try {
+    const answer = (await host.call("morph.trust.enroll", { server }, { timeout: TRUST_CALL_TIMEOUT_MS })) as { public_key?: string } | null;
+    return typeof answer?.public_key === "string" && answer.public_key ? answer.public_key : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Signs `message` with the key for `server`, after the system asked for the screen lock (`title`
+ * and `subtitle` are its prompt's words). Answers the signature, or why there is none.
+ */
+export async function trustSign(server: string, message: string, words: { title: string; subtitle: string }): Promise<{ signature: string } | { error: TrustRefusal }> {
+  try {
+    const answer = (await host.call("morph.trust.sign", { server, message, ...words }, { timeout: TRUST_SIGN_TIMEOUT_MS })) as { signature?: string; error?: string } | null;
+    if (typeof answer?.signature === "string" && answer.signature) return { signature: answer.signature };
+    const why = answer?.error;
+    return { error: why === "cancelled" || why === "no_key" || why === "unavailable" ? why : "failed" };
+  } catch {
+    return { error: "failed" };
+  }
+}
+
+/** Deletes this phone's key for the console at `server`. */
+export async function trustForget(server: string): Promise<void> {
+  try {
+    await host.call("morph.trust.forget", { server }, { timeout: TRUST_CALL_TIMEOUT_MS });
+  } catch {
+    // No native part: there was no key either.
+  }
+}
+
 /* ---------- why a connection failed (the native part) ---------- */
 
 /** How long the native part may take to say: its own attempt gives up before this. */

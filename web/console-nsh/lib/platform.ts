@@ -177,6 +177,14 @@ export const physicalKeyboard = (): PhysicalKeyboard => (MOBILE ? mobileHost.phy
  */
 export const diagnoseConnection = (url: string): Promise<unknown> => (MOBILE ? mobileHost.diagnoseConnection(url) : Promise.resolve(null));
 
+/* ---------- a trusted device's key (phone app; lib/deviceTrust.ts) ---------- */
+
+export const trustSupported = (): Promise<boolean> => (MOBILE ? mobileHost.trustSupported() : Promise.resolve(false));
+export const trustEnroll = (server: string): Promise<string | null> => (MOBILE ? mobileHost.trustEnroll(server) : Promise.resolve(null));
+export const trustSign = (server: string, message: string, words: { title: string; subtitle: string }) =>
+  MOBILE ? mobileHost.trustSign(server, message, words) : Promise.resolve({ error: "unavailable" as mobileHost.TrustRefusal });
+export const trustForget = (server: string): Promise<void> => (MOBILE ? mobileHost.trustForget(server) : Promise.resolve());
+
 /* ---------- the server (phone app) ---------- */
 
 /**
@@ -337,6 +345,33 @@ function store(area: "local" | "session", values: () => Record<string, string>) 
 export const localStore = store("local", () => config.kv);
 /** What `sessionStorage` was to the Vue console. */
 export const sessionStore = store("session", () => config.session);
+
+/* ---------- this client, as a device ---------- */
+
+const DEVICE_ID_KEY = "morph-console-device-id";
+
+/** What this client is, of the kinds the console tells apart in its list of devices. */
+export type DevicePlatform = "web" | "desktop" | "android" | "ios";
+
+/**
+ * What this client says of itself when it logs in, so the console lists it as one device however
+ * often it logs in (Settings, Devices). `id` is made once and kept with the saved values: it names
+ * this install and proves nothing, a login still needs the password.
+ */
+export function deviceIdentity(): { id: string; name: string; platform: DevicePlatform } {
+  let id = localStore.getItem(DEVICE_ID_KEY) || "";
+  if (!/^[0-9a-f]{32}$/.test(id)) {
+    const bytes = new Uint8Array(16);
+    const random = (globalThis as { crypto?: { getRandomValues?: (into: Uint8Array) => void } }).crypto;
+    if (typeof random?.getRandomValues === "function") random.getRandomValues(bytes);
+    else for (let at = 0; at < bytes.length; at++) bytes[at] = Math.floor(Math.random() * 256);
+    id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    localStore.setItem(DEVICE_ID_KEY, id);
+  }
+  const os = platform.os;
+  const kind: DevicePlatform = os === "android" || os === "ios" ? os : isDesktop() ? "desktop" : "web";
+  return { id, name: "", platform: kind };
+}
 
 /* ---------- the address bar and the window ---------- */
 
