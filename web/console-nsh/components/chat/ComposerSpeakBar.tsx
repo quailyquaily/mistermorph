@@ -131,7 +131,7 @@ export function ComposerSpeakBar(props: {
         <View accessibilityElementsHidden class="absolute size-px" style={{ pointerEvents: "none" }} testID="chat-composer-speak-focused" />
       </If>
       <If when={recording()}>
-        <Button variant="plain" size="xxs" iconOnly icon="PhX" title={props.labels.discard} onPress={() => props.onCancel()} class="shrink-0 rounded-full" testID="chat-composer-speak-discard" />
+        <Button variant="plain" size="xxs" pill iconOnly icon="PhX" title={props.labels.discard} onPress={() => props.onCancel()} class="shrink-0" testID="chat-composer-speak-discard" />
       </If>
     </View>
   );

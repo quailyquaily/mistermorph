@@ -217,7 +217,7 @@ export function SoloWorkspacesPage() {
                   }
                   testID="solo-workspaces-error"
                 />
-                <Button variant="outlined" size="sm" label={t("solo_workspaces_retry")} onPress={() => void known.load()} testID="solo-workspaces-retry" />
+                <Button variant="outlined" size="sm" pill label={t("solo_workspaces_retry")} onPress={() => void known.load()} testID="solo-workspaces-retry" />
               </View>
             </If>
             <If when={known.status() === "loading"}>
@@ -232,7 +232,7 @@ export function SoloWorkspacesPage() {
                   title={t("solo_workspaces_empty")}
                   text={t("solo_workspaces_empty_text")}
                   action={
-                    <Button variant="outlined" size="sm" align="center" label={t("solo_workspaces_add")} disabled={busy()} onPress={openPicker} testID="solo-workspaces-empty-add" />
+                    <Button variant="outlined" size="sm" pill align="center" label={t("solo_workspaces_add")} disabled={busy()} onPress={openPicker} testID="solo-workspaces-empty-add" />
                   }
                 />
               </View>

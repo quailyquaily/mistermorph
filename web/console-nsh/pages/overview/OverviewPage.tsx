@@ -994,6 +994,7 @@ export function OverviewPage() {
           <Button
             variant="plain"
             size="md"
+            pill
             iconOnly
             icon={showAddresses() ? "PhEye" : "PhEyeSlash"}
             title={t(showAddresses() ? "overview_hide_addresses" : "overview_show_addresses")}

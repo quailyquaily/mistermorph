@@ -20,7 +20,7 @@ import type { ScrollMemory } from "../../lib/scrollMemory";
 import { isMobile } from "../../lib/shell";
 import { onSystemBack } from "../../lib/systemBack";
 import { createScrollEdges, FadeText, MOTION_EASE_CSS, MOTION_NORMAL, motionMs, SCROLLBAR } from "../motion";
-import { BackButton, BAR_ICON_SIZE, CircleButton, Icon, SWITCH_THUMB_CLASS, SWITCH_TRACK_CLASS, switchThumbStyle, TextField, type IconName } from "../ui";
+import { BackButton, BAR_ICON_SIZE, CircleButton, filterFieldSize, Icon, SWITCH_THUMB_CLASS, SWITCH_TRACK_CLASS, switchThumbStyle, TextField, type IconName } from "../ui";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
 import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import { sagHalf, SagRule } from "../motion/Sag";
@@ -90,8 +90,9 @@ export function Note(props: { text: string; class?: string; testID?: string }) {
 }
 
 /**
- * The search field at the top of an index or a grid. Memories uses the plain 32pt field (AppInput,
- * 12pt text); Skills and the store add the magnifier. Topics, Contacts and Settings use `IndexSearch`.
+ * The search field at the top of an index or a grid (Memories, Skills, and the store): a capsule
+ * filter input with magnifier and clear button, 38pt on desktop (`sm`) and 44pt on mobile (`md`),
+ * matching `IndexSearch` and every page filter bar.
  */
 export function SearchField(props: {
   value: string;
@@ -100,7 +101,7 @@ export function SearchField(props: {
   onSubmit?: () => void;
   /** The magnifier before the text (default true). */
   icon?: boolean;
-  /** 16pt text (the store's) instead of 12pt. */
+  /** 16pt text (the store's) instead of 14pt. */
   large?: boolean;
   testID?: string;
   class?: string;
@@ -113,8 +114,9 @@ export function SearchField(props: {
       placeholder={props.placeholder}
       accessibilityLabel={props.placeholder}
       leadingIcon={props.icon === false ? undefined : "PhMagnifyingGlass"}
-      size="xs"
+      size={filterFieldSize(isMobile())}
       pill
+      clearable
       inputClass={props.large ? "text-base text-(--text-base)" : undefined}
       testID={props.testID}
       class={props.class}
@@ -129,7 +131,7 @@ export function indexSearchMetrics(mobile: boolean) {
   // it, then the list's own 8pt before its first row: 8pt of room in all, more of it above, so the
   // field stands off the head and stays close to the rows it filters.
   const gutter = mobile ? gutterX() : 16;
-  return { gutter, top: 6, bottom: 2, size: (mobile ? "md" : "sm") as "md" | "sm" };
+  return { gutter, top: 6, bottom: 2, size: filterFieldSize(mobile) };
 }
 
 /**

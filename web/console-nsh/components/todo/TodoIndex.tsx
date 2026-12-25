@@ -35,7 +35,7 @@ import { DISABLED_OPACITY, Icon, type IconName, StatusMark, Tip, TipButton } fro
 import { createPartProbe, type PartLayoutListener } from "../shared/partProbe";
 import type { TodoRun, TodoState, TodoTask } from "./todo-state";
 import { TodoViewRule, todoViewRuleColor, todoViewSagCenter, TodoViewTabs } from "./TodoViewTabs";
-import { CAPSULE_HEIGHT, FIELD_FOCUS, FIELD_FOCUS_TRANSITION } from "../capsuleLook";
+import { FIELD_FOCUS, FIELD_FOCUS_TRANSITION, FILTER_DESKTOP_HEIGHT, FILTER_MOBILE_HEIGHT } from "../capsuleLook";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
 
 const t = translate as (key: string, vars?: Record<string, unknown> | null) => string;
@@ -76,8 +76,8 @@ export const TODO_MARGIN = 28;
 export const TODO_ROW_HEIGHT = 44;
 /** The search field in a desktop's head, and its row of its own on a phone. */
 export const TODO_SEARCH_WIDTH = 260;
-export const TODO_SEARCH_HEIGHT = CAPSULE_HEIGHT;
-export const TODO_SEARCH_PHONE_HEIGHT = CAPSULE_HEIGHT;
+export const TODO_SEARCH_HEIGHT = FILTER_DESKTOP_HEIGHT;
+export const TODO_SEARCH_PHONE_HEIGHT = FILTER_MOBILE_HEIGHT;
 /** A row's buttons: a 32pt circle with a 16pt glyph on a desktop, a 44pt target with an 18pt one on a phone. */
 export const todoRowButton = (mobile: boolean) => (mobile ? { side: 44, icon: 18 } : { side: 32, icon: 16 });
 /** The room of a desktop row's two buttons (each 32pt, 4pt before, between and after them), kept by Heartbeat's row, which has none. */

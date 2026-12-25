@@ -1370,12 +1370,12 @@ export function ChatComposer(props: ChatComposerProps) {
                 <Button
                   variant="plain"
                   size="xxs"
+                  pill
                   iconOnly
                   icon="PhXCircle"
                   title={props.workspaceItem?.removeLabel}
                   disabled={props.disabled}
                   onPress={() => props.onRemoveWorkspace?.()}
-                  class="rounded-full"
                   testID="chat-composer-workspace-remove"
                 />
               </View>
@@ -1419,21 +1419,21 @@ export function ChatComposer(props: ChatComposerProps) {
                     <Button
                       variant="plain"
                       size="xxs"
+                      pill
                       label={fileLabels().retry}
                       disabled={props.disabled || props.attachDisabled}
                       onPress={() => props.onRetryFile?.(item())}
-                      class="rounded-full"
                     />
                   </If>
                   <Button
                     variant="plain"
                     size="xxs"
+                    pill
                     iconOnly
                     icon="PhXCircle"
                     title={`${fileLabels().remove}: ${item().name}`}
                     disabled={props.disabled}
                     onPress={() => props.onRemoveFile?.(item())}
-                    class="rounded-full"
                     testID="chat-composer-file-remove"
                   />
                 </View>
@@ -1493,6 +1493,7 @@ export function ChatComposer(props: ChatComposerProps) {
               <Button
                 variant="plain"
                 size="xxs"
+                pill
                 iconOnly
                 icon={props.voicePreviewEnabled ? "PhEye" : "PhEyeSlash"}
                 title={props.voicePreviewEnabled ? voiceLabels().previewOff : voiceLabels().previewOn}
@@ -1501,7 +1502,7 @@ export function ChatComposer(props: ChatComposerProps) {
               />
             </If>
             <If when={props.voiceState === "recording"}>
-              <Button variant="plain" size="xxs" iconOnly icon="PhX" title={voiceLabels().discard} onPress={() => props.onVoiceCancel?.()} />
+              <Button variant="plain" size="xxs" pill iconOnly icon="PhX" title={voiceLabels().discard} onPress={() => props.onVoiceCancel?.()} />
             </If>
           </View>
         </If>

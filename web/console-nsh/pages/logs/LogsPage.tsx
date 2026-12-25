@@ -20,7 +20,7 @@ import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { isMobile } from "../../lib/shell";
 import { onSystemBack, openParentPage } from "../../lib/systemBack";
 import type { IconName } from "../../components/icons";
-import { BackButton, Button, Icon, Page, ProgressBar, SelectField, Skeleton, TextField, Tip, TipButton } from "../../components/ui";
+import { BackButton, Button, filterFieldSize, Icon, Page, ProgressBar, SelectField, Skeleton, TextField, Tip, TipButton } from "../../components/ui";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../../components/corners";
 
@@ -353,6 +353,7 @@ export function LogsPage() {
   });
 
   const followLabel = () => t(following() ? "logs_pause_follow" : "logs_resume_follow");
+  const controlSize = () => filterFieldSize(compact());
 
   function FilterGroup() {
     return (
@@ -362,6 +363,7 @@ export function LogsPage() {
           value={level()}
           onChange={(value) => level.set(value)}
           placeholder={t("logs_level")}
+          size={controlSize()}
           class={compact() ? "flex-1" : "shrink grow basis-[100px]"}
           testID="logs-level"
         />
@@ -371,6 +373,7 @@ export function LogsPage() {
           onChange={(value) => event.set(value)}
           placeholder={t("logs_event")}
           searchable
+          size={controlSize()}
           class={compact() ? "w-full" : "shrink grow basis-[140px]"}
           testID="logs-event"
         />
@@ -379,6 +382,7 @@ export function LogsPage() {
           value={String(timeRange())}
           onChange={(value) => timeRange.set(Number(value) || 0)}
           placeholder={t("logs_time_range")}
+          size={controlSize()}
           class={compact() ? "flex-1" : "shrink grow basis-[110px]"}
           testID="logs-time"
         />
@@ -559,14 +563,15 @@ export function LogsPage() {
             placeholder={t("logs_search")}
             accessibilityLabel={t("logs_keyword")}
             leadingIcon="PhMagnifyingGlass"
-            size={compact() ? "md" : "sm"}
+            clearable
+            size={controlSize()}
             class={compact() ? "flex-1" : "shrink grow-2 basis-[180px]"}
             testID="logs-query"
           />
           <If when={compact()}>
             <Button
               variant="outlined"
-              size="sm"
+              size={controlSize()}
               icon="PhFunnelSimple"
               title={t("logs_filters")}
               selected={activeFilterCount() > 0}
@@ -585,7 +590,7 @@ export function LogsPage() {
               is the button's glyph, alone on it: its label is its name and its tooltip. */}
           <Button
             variant="outlined"
-            size="sm"
+            size={controlSize()}
             iconOnly
             title={followLabel()}
             selected={following()}
@@ -597,7 +602,7 @@ export function LogsPage() {
           </Button>
           <Button
             variant="outlined"
-            size="sm"
+            size={controlSize()}
             iconOnly
             icon="PhDownloadSimple"
             title={t("logs_export")}
@@ -633,7 +638,7 @@ export function LogsPage() {
         <If when={hasNewer()}>
           <View class={`flex-row items-center justify-between gap-3 ${CARD_CORNERS} border border-blue/45 bg-blue/4 py-1.5 pl-3.5 pr-1.5`}>
             <Text class="text-xs text-(--text-xs) text-subtle">{t("logs_new_available")}</Text>
-            <Button variant="outlined" label={t("logs_latest")} disabled={loading() || loadingOlder()} onPress={resumeFollowing} />
+            <Button variant="outlined" size="xs" pill label={t("logs_latest")} disabled={loading() || loadingOlder()} onPress={resumeFollowing} />
           </View>
         </If>
 
@@ -679,7 +684,7 @@ export function LogsPage() {
               </View>
               <Text class="mb-1.5 text-sm text-(--text-sm) text-muted-foreground">{filterActive() && entries().length ? t("logs_no_matches") : emptyText()}</Text>
               <If when={filterActive()}>
-                <Button variant="outlined" label={t("logs_clear_filters")} onPress={clearFilters} />
+                <Button variant="outlined" size="sm" pill label={t("logs_clear_filters")} onPress={clearFilters} />
               </If>
             </View>
           </If>

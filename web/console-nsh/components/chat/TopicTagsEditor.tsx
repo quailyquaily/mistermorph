@@ -123,6 +123,7 @@ export function TopicTagsEditor(props: {
               <Button
                 variant="plain"
                 size="xxs"
+                pill
                 iconOnly
                 icon="PhX"
                 title={t("chat_topic_tags_remove", { tag: tag() })}

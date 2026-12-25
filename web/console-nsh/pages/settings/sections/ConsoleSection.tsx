@@ -8,6 +8,7 @@ import { copyText } from "../../../lib/platform";
 import { currentRoute, locationOf, navigate } from "../../../lib/router";
 import { isMobile } from "../../../lib/shell";
 import { Button, StatusMark } from "../../../components/ui";
+import { CARD_CORNERS } from "../../../components/corners";
 import { ConfigSettingsPanel, type ConfigGroup } from "../../../components/settings/ConfigSettingsPanel";
 import { ConsoleDevicesPanel } from "../../../components/settings/ConsoleDevicesPanel";
 import { ConsoleEndpointsPanel } from "../../../components/settings/ConsoleEndpointsPanel";
@@ -105,7 +106,7 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
           </Text>
         </If>
         <If when={Boolean(s.consoleRelayStatus().endpoint_url)}>
-          <View class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-line-soft bg-paper px-2.5 py-2">
+          <View class={`flex-row items-center justify-between gap-3 ${CARD_CORNERS} border border-line-soft bg-paper px-3 py-2.5`}>
             <View class="min-w-0 flex-1 gap-0.5">
               <Text class="text-xs text-(--text-xs) text-muted-foreground">{t("remote_relay_endpoint_url")}</Text>
               <Text class="font-mono text-xs text-(--text-xs) text-foreground line-clamp-1" testID="console-relay-endpoint-url">
@@ -115,6 +116,7 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
             <Button
               variant="outlined"
               size="xs"
+              pill
               label={copied() ? t("settings_env_managed_copied") : t("action_copy")}
               onPress={() => void handleCopyRelayURL()}
               testID="console-relay-copy-url"

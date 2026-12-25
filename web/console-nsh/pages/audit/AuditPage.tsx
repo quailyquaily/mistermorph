@@ -50,7 +50,7 @@ import { AuditBadge, hint, ObserveSection, t } from "../../components/observe/pa
 import { createSlidingSelection, SCROLLBAR } from "../../components/motion";
 import { gutterX } from "../../components/frame/metrics";
 import type { Choice } from "../../components/ui";
-import { BAR_ICON_SIZE, Button, CircleButton, EmptyState, Icon, ProgressBar, SelectField, SidePane, SidePaneClose, Skeleton, TextField, TipButton } from "../../components/ui";
+import { BAR_ICON_SIZE, Button, CircleButton, EmptyState, filterFieldSize, Icon, ProgressBar, SelectField, SidePane, SidePaneClose, Skeleton, TextField, TipButton } from "../../components/ui";
 import { BarRoom, glassBarClass, glassBarStyle, underBar } from "../../components/frame/glassBar";
 import { MobileBarSpacer } from "../../components/frame/mobileBar";
 
@@ -1170,7 +1170,9 @@ export function AuditPage() {
                       onChange={(value) => filterText.set(value)}
                       placeholder={t("audit_filter_placeholder")}
                       accessibilityLabel={t("audit_filter_placeholder")}
-                      size="xs"
+                      leadingIcon="PhMagnifyingGlass"
+                      clearable
+                      size={filterFieldSize(isMobile())}
                       class={isMobile() ? "w-full" : "max-w-85 flex-1"}
                       testID="audit-filter"
                     />

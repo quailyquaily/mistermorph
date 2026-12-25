@@ -18,6 +18,11 @@ export const CAPSULE_ITEM_SIZE = 38;
 /** Total outer height of a compact capsule pill, 1pt hairline border included (`38 + 2*2 + 2 = 44`). */
 export const CAPSULE_HEIGHT = CAPSULE_ITEM_SIZE + 2 * CAPSULE_PAD + 2;
 
+/** Unified height for search and filter inputs: 38pt (`sm`) on desktop, 44pt (`md`, touch target) on mobile. */
+export const FILTER_DESKTOP_HEIGHT = CAPSULE_ITEM_SIZE;
+export const FILTER_MOBILE_HEIGHT = CAPSULE_HEIGHT;
+export const filterFieldSize = (mobile: boolean): "md" | "sm" => (mobile ? "md" : "sm");
+
 /** Outer width of a compact capsule pill holding `count` circular items; 0 for none. */
 export const capsuleWidth = (count: number): number =>
   count <= 0 ? 0 : count * CAPSULE_ITEM_SIZE + (count - 1) * CAPSULE_GAP + 2 * CAPSULE_PAD + 2;

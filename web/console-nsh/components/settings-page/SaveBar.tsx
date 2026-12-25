@@ -72,7 +72,7 @@ export function SettingsSaveBar(props: {
           role="region"
           accessibilityLabel={t("settings_save_bar_label")}
           testID="settings-save-bar"
-          class={`max-w-160 flex-row items-center gap-3 ${capsuleClass(true)} py-1 pl-4 pr-1`}
+          class={`max-w-160 flex-row items-center gap-3 ${capsuleClass(true)} py-[3px] pl-4 pr-[3px]`}
           style={{ ...motion.style, ...capsuleStyle(true), minHeight: 46 }}
         >
           <View class={`size-[7px] shrink-0 rounded-full ${props.failed ? "bg-danger" : "bg-status-pending"}`} accessibilityElementsHidden />
@@ -168,6 +168,7 @@ export function SettingsRestartBanner(props: {
                 <Button
                   variant="primary"
                   size="xs"
+                  pill
                   label={t("settings_restart_now")}
                   loading={props.busy}
                   onPress={() => props.onRestart(false)}
@@ -175,10 +176,11 @@ export function SettingsRestartBanner(props: {
                 />
               }
             >
-              <Button variant="plain" size="xs" label={t("action_cancel")} disabled={props.busy} onPress={props.onCancelForce} />
+              <Button variant="plain" size="xs" pill label={t("action_cancel")} disabled={props.busy} onPress={props.onCancelForce} />
               <Button
                 variant="primary"
                 size="xs"
+                pill
                 label={t("settings_restart_anyway")}
                 loading={props.busy}
                 onPress={() => props.onRestart(true)}

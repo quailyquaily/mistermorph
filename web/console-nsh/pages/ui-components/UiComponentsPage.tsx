@@ -16,7 +16,8 @@ import { computed, Scroll, signal, Text, token, untracked, View, windowSize } fr
 import { LANGUAGES } from "../../components/LanguageSelector";
 import { createSlidingSelection } from "../../components/motion/SlidingSelection";
 import { EdgeScroll } from "../../components/motion/ScrollEdges";
-import { Button, EmptyState, SelectField, TextField, TipButton } from "../../components/ui";
+import { Button, EmptyState, filterFieldSize, SelectField, TextField, TipButton } from "../../components/ui";
+import { isMobile } from "../../lib/shell";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../../components/corners";
 import { currentRoute } from "../../lib/router";
 import { localeState, themeState } from "../../lib/stores/index.js";
@@ -291,7 +292,7 @@ export function UiComponentsPage() {
         </View>
         <TextField
           class="max-w-96"
-          size="sm"
+          size={filterFieldSize(isMobile())}
           value={filter()}
           onChange={(value) => filter.set(value)}
           leadingIcon="PhMagnifyingGlass"

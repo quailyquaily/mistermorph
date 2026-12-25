@@ -27,7 +27,8 @@ import { activeChannelTab, channelTabs, itemsForChannelTab } from "../../lib/cor
 import { endpointState, runtimeApiFetchForEndpoint, translate } from "../../lib/core/context.js";
 import { textPoints } from "../../lib/stores/index.js";
 import { useContactsStore } from "../../lib/stores/contactsStore.js";
-import { Icon, Markdown, Modal, TextField, Tip, TipButton, type IconName } from "../ui";
+import { filterFieldSize, Icon, Markdown, Modal, TextField, Tip, TipButton, type IconName } from "../ui";
+import { isMobile } from "../../lib/shell";
 import { filtersTakeFocus } from "../../lib/layout";
 import { CONTROL_CORNERS, cornersClass, nestedRadius, RADIUS } from "../corners";
 
@@ -504,9 +505,11 @@ export function PickerButton(props: {
         {props.header}
         <TextField
           value={filter()}
+          clearable={Boolean(filter())}
           onChange={(value) => filter.set(value)}
           placeholder={props.placeholder}
           leadingIcon="PhMagnifyingGlass"
+          size={filterFieldSize(isMobile())}
           // Not on a phone: the keyboard comes up only once the filter is pressed.
           autoFocus={filtersTakeFocus()}
           testID={`${props.testID}-filter`}

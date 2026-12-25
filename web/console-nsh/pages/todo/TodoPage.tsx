@@ -53,6 +53,7 @@ function Placeholder(props: { state: TodoState; mobile?: boolean }) {
         <Button
           variant="primary"
           size="md"
+          pill
           icon="PhPlus"
           label={t("todo_action_add")}
           disabled={state.loading() || state.saving()}

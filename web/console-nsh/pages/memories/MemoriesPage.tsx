@@ -24,7 +24,7 @@ import {
   TurnCaret,
 } from "../../components/knowledge/parts";
 import { createSlidingSelection, EdgeScroll, MOTION_EASE_CSS, MOTION_NORMAL, motionMs } from "../../components/motion";
-import { Button, Icon, MessageDialog, Modal, Page, SelectField, TextField, type IconName } from "../../components/ui";
+import { Button, filterFieldSize, Icon, MessageDialog, Modal, Page, PillButtonScope, SelectField, TextField, type IconName } from "../../components/ui";
 import { CARD_CORNERS, CONTROL_CORNERS, cornersClass, nestedRadius, POPOVER_CORNERS, RADIUS } from "../../components/corners";
 import { currentLocale, endpointState, formatShortTime, runtimeApiFetch } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
@@ -616,7 +616,6 @@ export function MemoriesPage() {
                 value={query()}
                 onChange={(value) => query.set(value)}
                 placeholder={t("memories_search")}
-                icon={false}
                 testID="memories-search"
               />
             }
@@ -692,20 +691,21 @@ export function MemoriesPage() {
                         placeholder={t("memories_journal_search")}
                         accessibilityLabel={t("memories_journal_search")}
                         leadingIcon="PhMagnifyingGlass"
-                        size="sm"
+                        clearable
+                        size={filterFieldSize(isMobile())}
                         pill={false}
                         testID="journal-search"
                         class="min-w-65 flex-[2]"
                       />
                       <SinceField value={journalSince()} onChange={(value) => journalSince.set(value)} />
-                      <Button variant="outlined" label={t("memories_journal_go")} loading={journalLoading()} onPress={searchJournal} testID="journal-go" />
+                      <Button variant="outlined" size={filterFieldSize(isMobile())} label={t("memories_journal_go")} loading={journalLoading()} onPress={searchJournal} testID="journal-go" />
                     </View>
 
                     <If when={sourcesOf()}>
                       {(item) => (
                         <Banner label={t("memories_sources_title")} text={t("memories_sources_for", { value: item().description })}>
-                          <Button variant="outlined" label={t("memories_back_to_memory")} onPress={backToMemory} testID="journal-back-to-memory" />
-                          <Button variant="plain" label={t("memories_show_all")} onPress={clearSources} testID="journal-show-all" />
+                          <Button variant="outlined" size="xs" label={t("memories_back_to_memory")} onPress={backToMemory} testID="journal-back-to-memory" />
+                          <Button variant="plain" size="xs" label={t("memories_show_all")} onPress={clearSources} testID="journal-show-all" />
                         </Banner>
                       )}
                     </If>
@@ -797,7 +797,7 @@ export function MemoriesPage() {
                     <View class="items-center gap-2.5 px-4 py-10">
                       <Text class="text-center text-sm text-(--text-sm) leading-normal text-muted-foreground">{t("memories_no_match")}</Text>
                       <If when={filterActive()}>
-                        <Button variant="outlined" label={t("logs_clear_filters")} onPress={clearFilters} testID="memories-clear-filters" />
+                        <Button variant="outlined" size="sm" pill label={t("logs_clear_filters")} onPress={clearFilters} testID="memories-clear-filters" />
                       </If>
                     </View>
                   </If>
@@ -948,7 +948,7 @@ function Banner(props: { label: string; text: string; children?: JSX.Element }) 
         <Text class="opacity-45">]</Text>
       </Text>
       <Text class="min-w-65 flex-1 text-xs text-(--text-xs) leading-normal text-foreground">{props.text}</Text>
-      {props.children}
+      <PillButtonScope.Provider value={true}>{props.children}</PillButtonScope.Provider>
     </View>
   );
 }
@@ -1061,8 +1061,8 @@ function MemoryRow(props: {
                 props.item.told_by ? ` ${t("memories_public_confirm_told", { value: props.toldByName })}` : ""
               }`}
             >
-              <Button variant="outlined" label={t("action_cancel")} onPress={() => props.onCancelPublic()} testID="memory-public-cancel" />
-              <Button variant="primary" label={t("memories_make_public")} onPress={() => props.onVisibility("public")} testID="memory-public-confirm" />
+              <Button variant="outlined" size="xs" label={t("action_cancel")} onPress={() => props.onCancelPublic()} testID="memory-public-cancel" />
+              <Button variant="primary" size="xs" label={t("memories_make_public")} onPress={() => props.onVisibility("public")} testID="memory-public-confirm" />
             </Banner>
           </If>
 
@@ -1076,8 +1076,8 @@ function MemoryRow(props: {
               onPress={() => props.onSources()}
               testID={`memory-sources:${props.item.id}`}
             />
-            <Button variant="outlined" label={t("action_edit")} onPress={() => props.onEdit()} testID={`memory-edit:${props.item.id}`} />
-            <Button variant="ghost-danger" label={t("memories_forget")} onPress={() => props.onForget()} testID={`memory-forget:${props.item.id}`} />
+            <Button variant="outlined" size="sm" label={t("action_edit")} onPress={() => props.onEdit()} testID={`memory-edit:${props.item.id}`} />
+            <Button variant="ghost-danger" size="sm" label={t("memories_forget")} onPress={() => props.onForget()} testID={`memory-forget:${props.item.id}`} />
             <View selectable class="ml-auto">
               <Text class="font-mono text-(--text-11) text-muted-foreground">{`${props.item.subject}/${props.item.name ?? ""}`}</Text>
             </View>
@@ -1107,7 +1107,7 @@ function SinceField(props: { value: string; onChange: (value: string) => void })
       clearButton={<Icon name="PhX" size={12} color="muted-foreground" />}
       clearButtonAccessibilityLabel={t("audit_clear_filter")}
       trigger={
-        <View class={`h-9.5 min-w-36 flex-row items-center gap-2 ${CONTROL_CORNERS} border border-input bg-field px-2.5 hover:border-ring`}>
+        <View class={`${isMobile() ? "h-11" : "h-9.5"} min-w-36 flex-row items-center gap-2 ${CONTROL_CORNERS} border border-input bg-field px-2.5 hover:border-ring`}>
           <Icon name="PhCalendarBlank" size={14} color="muted-foreground" />
           <Text class={`text-sm text-(--text-sm) tabular-nums ${props.value ? "text-foreground" : "text-placeholder"}`}>
             {props.value || t("memories_journal_since")}

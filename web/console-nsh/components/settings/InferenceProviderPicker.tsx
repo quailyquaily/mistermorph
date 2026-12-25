@@ -7,7 +7,8 @@ import { batch, signal, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { translate } from "../../lib/core/context.js";
 import { inferenceProviderLogo } from "../../lib/core/inference-provider-logos.js";
-import { Icon, Modal, Tabs, TextField } from "../ui";
+import { filterFieldSize, Icon, Modal, Tabs, TextField } from "../ui";
+import { isMobile } from "../../lib/shell";
 import { LogoMark, type LogoShape } from "../shared/LogoMark";
 import { CARD_CORNERS, CONTROL_CORNERS } from "../corners";
 
@@ -164,6 +165,7 @@ export function InferenceProviderPicker(props: InferenceProviderPickerProps) {
           onChange={(value) => filter.set(value)}
           placeholder={t("settings_inference_provider_filter_placeholder")}
           leadingIcon="PhMagnifyingGlass"
+          size={filterFieldSize(isMobile())}
           testID="inference-provider-filter"
         />
         <If when={!isFiltering()}>

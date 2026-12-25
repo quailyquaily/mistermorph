@@ -330,6 +330,7 @@ export function PluginCanvasView(props: {
               <Button
                 variant="outlined"
                 size="sm"
+                pill
                 align="center"
                 label={t("artifact_preview_action_retry")}
                 onPress={() => void load(props.endpointRef, props.plugin)}
@@ -343,6 +344,7 @@ export function PluginCanvasView(props: {
               <Button
                 variant="outlined"
                 size="sm"
+                pill
                 align="center"
                 label={t("artifact_preview_action_retry")}
                 onPress={() => void load(props.endpointRef, props.plugin)}

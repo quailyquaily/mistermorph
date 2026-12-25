@@ -9,7 +9,8 @@
 import type { ListRef } from "nsh";
 import { batch, computed, effect, keymap, List, signal, Text, untracked, View } from "nsh";
 import { buildPickerRows, highlightParts } from "../../lib/core/setup-picker.js";
-import { Icon, TextField } from "../ui";
+import { filterFieldSize, Icon, TextField } from "../ui";
+import { isMobile } from "../../lib/shell";
 import { DialogShell, InlineNotice, t } from "./DialogShell";
 import { LoadingLine } from "../settings-page/parts";
 import { filtersTakeFocus } from "../../lib/layout";
@@ -216,6 +217,7 @@ export function SetupPickerDialogContent(props: SetupPickerDialogContentProps) {
         // Not on a phone: the keyboard comes up only once the filter is pressed.
         autoFocus={filtersTakeFocus()}
         leadingIcon="PhMagnifyingGlass"
+        size={filterFieldSize(isMobile())}
         testID="setup-picker-filter"
       />
       <View class="gap-3" style={{ minHeight: props.minListHeight ?? 0 }} testID="setup-picker-body">

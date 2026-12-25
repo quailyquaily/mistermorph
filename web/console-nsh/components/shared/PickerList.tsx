@@ -7,8 +7,10 @@
 import type { JSX } from "nsh";
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View, type ScrollRef } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
+import { FIELD_FOCUS, FIELD_FOCUS_TRANSITION, FILTER_DESKTOP_HEIGHT, FILTER_MOBILE_HEIGHT } from "../capsuleLook";
 import { CONTINUOUS, nestedRadius, RADIUS } from "../corners";
 import { filtersTakeFocus } from "../../lib/layout";
+import { isMobile } from "../../lib/shell";
 
 /**
  * The rows' corners on the phone's floating paper (its 18pt dialog corners nested by its hairline
@@ -253,8 +255,13 @@ export function PickerList(props: {
           accessibilityLabel={props.filterPlaceholder}
           autoFocus={props.filterAutoFocus ?? filtersTakeFocus()}
           testID={props.part("filter")}
-          style={{ marginHorizontal: (props.inset ?? 0) + 4 }}
-          class="mb-1 rounded-full border border-input px-3 py-1.5 text-sm text-(--text-sm) text-foreground placeholder:text-placeholder"
+          focusStyle={FIELD_FOCUS}
+          style={{
+            marginHorizontal: (props.inset ?? 0) + 4,
+            minHeight: isMobile() ? FILTER_MOBILE_HEIGHT : FILTER_DESKTOP_HEIGHT,
+            ...FIELD_FOCUS_TRANSITION,
+          }}
+          class="mb-1 rounded-full border border-input bg-field px-3.5 py-1.5 text-sm text-(--text-sm) text-foreground placeholder:text-placeholder caret-blue selection:bg-blue/22"
         />
       </If>
       <If when={!query().trim() && activeTabs().length > 0 && Boolean(props.renderTabs)}>

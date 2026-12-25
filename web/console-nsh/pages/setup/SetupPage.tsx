@@ -389,12 +389,13 @@ export function StageActions(props: {
   return (
     <View class="mt-1.5 flex-row items-center gap-3" onLayout={report("row")} testID="setup-actions">
       <If when={s.showPrevious()}>
-        <Button variant="outlined" size="md" label="Previous" disabled={s.saving()} onPress={s.goPrevious} onLayout={report("previous")} testID="setup-previous" />
+        <Button variant="outlined" size="md" pill label="Previous" disabled={s.saving()} onPress={s.goPrevious} onLayout={report("previous")} testID="setup-previous" />
       </If>
       <View class="min-w-0 flex-1" />
       <Button
         variant="primary"
         size="md"
+        pill
         label={s.inOverviewEdit() ? "Save" : "Next"}
         loading={s.loading() || s.saving()}
         disabled={props.disabled}
@@ -781,6 +782,7 @@ function DoneStage(props: { s: SetupState }) {
         <Button
           variant="primary"
           size="md"
+          pill
           label={t("setup_action_enter_chat")}
           onPress={() => void s.enterChat()}
           class="min-w-33 justify-center"
