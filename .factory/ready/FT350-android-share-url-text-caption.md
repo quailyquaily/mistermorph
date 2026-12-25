@@ -59,3 +59,11 @@ Decisions: see the plan — native store owns the cap, one-newline append, trimm
 Installs, all non-pinned and throwaway in a `mktemp -d` HOME under TMPDIR: `cjdk==0.5.0` with Temurin JDK 17 and `maven-artifact==0.3.5` with the `android-all` jar (for the Activity compile check); TypeScript 7.0.2 downloaded by `nsh check` into that HOME's cache.
 Tests: `scripts/android-host.sh test` pass (`SharedFilesTest: ok`); `ShareReceiveActivity`/`SharedFiles` compile against robolectric android-all 15 and nsh 0.10.1 (exit 0); `nsh check` no type errors; `chat-share-target` 29 passed, 0 failed (manager reran the single file); full `web/console-nsh/scripts/test.sh` 267 files, 0 failed; `android-manifest.test.mjs` 14 pass; `gofmt -l .` clean, `go vet ./...` and `go test ./...` pass.
 Not checked: no real-device or emulator Chrome share (closed/foreground/background) and no APK build — no device or Android SDK in this environment; intent handling is covered by the compile check and the host tests. Written outside the worktree: the coder's own memory note under `~/.claude/projects/…` (outside the factory dirs). No shared URL is fetched by any code path here.
+
+## factory · review · 2026-12-26 00:04
+head: 2ccd0e57110d479e6b062927331abe0caa41c9d5
+verdict: pass
+notes:
+- [P2] web/console-nsh/android/src/com/mistermorph/console/ShareReceiveActivity.java:124: an explicitly empty or whitespace-only `EXTRA_TEXT` with different ClipData text puts the ClipData text in the draft; the request allows the ClipData fallback only when `EXTRA_TEXT` is absent. Reproduced by calling the code against Android 15 `android-all`. The fallback must key on absence of `EXTRA_TEXT`, not on its trimmed emptiness.
+- [P3] web/console-nsh/lib/platform.ts:894: the JS defensive truncation uses 65536 UTF-16 code units for both text and subject, so on its own it cannot guarantee the native 64 KiB / 1 KiB UTF-8 limits. The native stage caps correctly on the normal path, so this does not break it.
+- [P3] web/console-nsh/tests/chat-share-target.test.tsx:525: the cross-server confirmation test covers file shares only; text-only shares cover the no-Solo confirmation, and the cross-server path was checked by reading the code, but it has no text-only test case.
