@@ -38,21 +38,22 @@ async function startScan(app: App) {
   await app.waitFor("id:login-server-camera");
 }
 
-test("the card names the server and a labeled button changes it; a typed address is checked, saved and shown", async () => {
+test("the card names the server and an outlined icon button in the Console head changes it; a typed address is checked, saved and shown", async () => {
   const { app, calls } = await openLogin();
-  // What the server is and what the button does are words, not an icon to guess at.
   await app.waitFor("id:login-server >> text:SERVER");
   await app.waitFor(`id:login-server >> text:${ORIGIN}`);
   await app.waitFor("role:button[Change server]");
-  // Nothing under the row describes the server: the label, the address and the button are the card.
+  // Icon-only button: accessible by its name, not drawn as body copy.
+  expect(app.texts().includes("Change server")).toBe(false);
+  // Nothing under the row describes the server: the label, the readout box and the head's button are the card.
   expect(app.texts().includes("The Morph console this app signs in to.")).toBe(false);
-  // The button ends the label's row, which is as tall as the label; 8pt under it the address has
-  // the card's whole width (tests/login-errors.test.tsx measures the rest).
-  const card = await loginProbe(app).frames(["server", "server.head", "server.change", "server.address"]);
-  expect(Math.round(card["server.head"].h)).toBeLessThan(Math.round(card["server.change"].h));
-  expect(Math.round(card["server.address"].y - card["server.head"].h)).toBe(8);
-  expect(Math.round(card["server.address"].w)).toBe(Math.round(card.server.w));
-  expect(Math.round(card.server.h)).toBe(Math.round(card["server.address"].y + card["server.address"].h));
+  // 8pt under the SERVER label, the readout box spans the card's whole width.
+  const card = await loginProbe(app).frames(["server", "server.head", "server.change", "server.box", "server.address"]);
+  expect(Math.round(card["server.change"].w)).toBe(32);
+  expect(Math.round(card["server.change"].h)).toBe(32);
+  expect(Math.round(card["server.box"].y - card["server.head"].h)).toBe(8);
+  expect(Math.round(card["server.box"].w)).toBe(Math.round(card.server.w));
+  expect(Math.round(card.server.h)).toBe(Math.round(card["server.box"].y + card["server.box"].h));
 
   await openDialog(app);
   expect(app.value("id:login-server-input")).toBe(ORIGIN);

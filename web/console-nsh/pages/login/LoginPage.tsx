@@ -17,15 +17,17 @@
 // it is. Logging in again clears what was said, a changed server clears what was said of the
 // server, and typing a password clears only the password's line.
 //
-// The card's spacing is this page's alone, in points: 8 from a label to what it names, 12 from the
-// address to its error, 24 between the server and the password, 6 from the password field to its
-// line and 20 above the button (under the server when there is no password field). Nothing has a fixed height: an error pushes what follows down, the
-// page scrolls, and the error is scrolled to when it appears.
+// The card's spacing is this page's alone, in points: 8 from a label to what it names, 24 between
+// the server box and the password, 6 from the password field to its line and 20 above the button
+// (under the server when there is no password field). Nothing has a fixed height: an error expands
+// the server box and pushes what follows down, the page scrolls, and the error is scrolled to when it appears.
 import type { InputRef, ViewRef } from "nsh";
 import { effect, Image, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 // The brand's 128px drawing (design/brand/icons/aojashin/icon-circle-128.svg): the logo here is
 // 48pt, 96 device pixels on most screens, where the app's 64px drawing looks coarse.
 import loginLogo from "../../assets/images/app_logo_128.svg";
+import { CONTINUOUS, CONTROL_CORNERS, cornersClass } from "../../components/corners";
 import { LanguageSelector } from "../../components/LanguageSelector";
 import { NetworkProxyEntry } from "../../components/settings/NetworkProxySetting";
 import { Button, Icon, TextField, Toggle } from "../../components/ui";
@@ -363,93 +365,125 @@ export function LoginPage() {
               Mister Morph
             </Text>
           </View>
-          {/* On the card's fill, as the settings panels are, not the page's paper. */}
-          <ObserveSection variant="boxed" class="bg-card" title={t("login_subtitle")} gap={0}>
+          {/* On the card's fill, as the settings panels are, not the page's paper. Where the server
+              can be chosen (the phone app and the desktop app), an outlined icon button at the end of
+              the Console head opens the server dialog. */}
+          <ObserveSection
+            variant="boxed"
+            class="bg-card"
+            title={t("login_subtitle")}
+            gap={0}
+            actions={
+              canChooseServer() ? (
+                <Button
+                  variant="outlined"
+                  size="xs"
+                  icon="PhPlugsConnected"
+                  label={t(server() || localCore() ? "login_server_change" : "login_server_set")}
+                  disabled={busy()}
+                  class="mr-1.5"
+                  testID="login-server-open"
+                  onLayout={probe ? (event) => probe("server.change", event.bounds) : undefined}
+                  onPress={() => serverOpen.set(true)}
+                />
+              ) : undefined
+            }
+          >
             {/* The section's own 16pt padding, no more: the labels start on the title's edge, and the
                 body has as much room under it as above. The spaces between the parts are set here,
                 one by one (see the top of the file), not by a gap. */}
             <View>
               {/* The console this password is for: its address in full (This computer for the desktop
-                  app's own local core), and where it can be chosen (the phone app, which has no
-                  console of its own, and the desktop app) the button that sets or changes it, at the
-                  end of the label's row. What a login failed of at the server is told under it. */}
+                  app's own local core) inside a full-width readout box; when a login fails at the
+                  server, the same box frames the status and the diagnostic together. */}
               <View testID="login-server" onLayout={probe ? (event) => probe("server", event.bounds) : undefined}>
-                <View class="flex-row items-center justify-between gap-3" onLayout={probe ? (event) => probe("server.head", event.bounds) : undefined}>
+                <View class="flex-row items-center" onLayout={probe ? (event) => probe("server.head", event.bounds) : undefined}>
                   <Text class={`min-w-0 shrink ${FIELD_LABEL}`}>{t("login_server_label")}</Text>
-                  <If when={canChooseServer()}>
-                    <Button
-                      variant="plain"
-                      size="xs"
-                      label={t(server() || localCore() ? "login_server_change" : "login_server_set")}
-                      disabled={busy()}
-                      // A 48pt target round the 32pt button, which stands 8pt out of the label's row
-                      // above and below, so the row is as tall as the label.
-                      hitSlop={8}
-                      class="-my-2 -mr-[12.8px] shrink-0"
-                      testID="login-server-open"
-                      onLayout={probe ? (event) => probe("server.change", event.bounds) : undefined}
-                      onPress={() => serverOpen.set(true)}
-                    />
+                </View>
+                <View
+                  class={`mt-2 overflow-hidden ${CONTROL_CORNERS} border ${
+                    serverFault() ? "border-danger/45 bg-card" : "border-line-soft bg-paper"
+                  }`}
+                  testID="login-server-box"
+                  onLayout={probe ? (event) => probe("server.box", event.bounds) : undefined}
+                >
+                  <View
+                    class={`min-h-9.5 flex-row items-center justify-between gap-2 px-3 py-2 ${
+                      serverFault() ? "border-b border-danger/35 bg-danger/6" : ""
+                    }`}
+                  >
+                    <Text
+                      class={`min-w-0 flex-1 text-xs text-(--text-xs) leading-(--leading-17-4) ${localCore() ? "" : "font-mono"} ${
+                        server() || localCore() ? "text-foreground" : "text-muted-foreground"
+                      }`}
+                      testID="login-server-address"
+                      onLayout={probe ? (event) => probe("server.address", event.bounds) : undefined}
+                    >
+                      {localCore() ? t("login_server_local") : server() || t("login_server_none")}
+                    </Text>
+                    <If when={(serverFault()?.status ?? 0) > 0}>
+                      <View class={`shrink-0 rounded-(--radius) ${CONTINUOUS} bg-danger/12 px-1.5 py-0.5`} testID="login-server-error-status">
+                        <Text class="font-mono text-(--text-10-5) font-semibold leading-(--leading-15) text-danger">
+                          {String(serverFault()?.status)}
+                        </Text>
+                      </View>
+                    </If>
+                  </View>
+                  <If when={serverFault()}>
+                    <View
+                      role="alert"
+                      class="flex-row items-start gap-2 px-3 py-2.5"
+                      testID="login-server-error"
+                      ref={(node: ViewRef) => (serverError = node)}
+                      onLayout={(event) => {
+                        probe?.("server.error", event.bounds);
+                        // Into view, under the keyboard's edge or the window's.
+                        serverError?.reveal({ vertical: "nearest", animated: !reduceMotion() });
+                      }}
+                    >
+                      {/* Centred on the title's first line: 18pt, more with enlarged text. */}
+                      <View class="shrink-0 items-center justify-center" style={{ height: 18 * textScale() }}>
+                        <Icon name="PhWarningCircle" size={15} color="danger" />
+                      </View>
+                      <View class="min-w-0 flex-1">
+                        <Text class="text-(--text-13) font-semibold leading-(--leading-18) text-foreground" testID="login-server-error-title">
+                          {words().title}
+                        </Text>
+                        <Text class="mt-0.5 text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground" testID="login-server-error-hint">
+                          {words().hint}
+                        </Text>
+                        <If when={serverFault()?.detail}>
+                          <View class="mt-1.5 flex-row">
+                            <BaseButton
+                              accessibilityLabel={t(detailsOpen() ? "login_error_details_hide" : "login_error_details_show")}
+                              hitSlop={8}
+                              class={`group -ml-1.5 min-h-6 flex-row items-center gap-1 ${cornersClass(5)} px-1.5 py-0.5 hover:bg-hover active:bg-press`}
+                              testID="login-server-error-details"
+                              onLayout={probe ? (event) => probe("server.details", event.bounds) : undefined}
+                              onPress={() => detailsOpen.update((open) => !open)}
+                            >
+                              <Icon name={detailsOpen() ? "PhCaretDown" : "PhCaretRight"} size={12} color="muted-foreground" />
+                              <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-16) text-subtle group-hover:text-foreground">
+                                {t(detailsOpen() ? "login_error_details_hide" : "login_error_details_show")}
+                              </Text>
+                            </BaseButton>
+                          </View>
+                          <If when={detailsOpen()}>
+                            <View
+                              selectable
+                              class={`mt-2 ${cornersClass(5)} border border-line-faint bg-paper px-2.5 py-2`}
+                              testID="login-server-error-raw"
+                            >
+                              <Text class="font-mono text-(--text-11-5) leading-(--leading-16-8) text-muted-foreground">
+                                {serverFault()?.detail}
+                              </Text>
+                            </View>
+                          </If>
+                        </If>
+                      </View>
+                    </View>
                   </If>
                 </View>
-                {/* The whole width of the card, so an address stays on one line; one too long for the
-                    card wraps and is shown whole. */}
-                <Text
-                  class={`mt-2 text-xs text-(--text-xs) leading-(--leading-17-4) ${localCore() ? "" : "font-mono"} ${server() || localCore() ? "text-foreground" : "text-muted-foreground"}`}
-                  testID="login-server-address"
-                  onLayout={probe ? (event) => probe("server.address", event.bounds) : undefined}
-                >
-                  {localCore() ? t("login_server_local") : server() || t("login_server_none")}
-                </Text>
-                <If when={serverFault()}>
-                  {/* A warning sign and a bold title, so it reads as an error without its colour. */}
-                  <View
-                    role="alert"
-                    class="mt-3 flex-row items-start gap-2"
-                    testID="login-server-error"
-                    ref={(node: ViewRef) => (serverError = node)}
-                    onLayout={(event) => {
-                      probe?.("server.error", event.bounds);
-                      // Into view, under the keyboard's edge or the window's.
-                      serverError?.reveal({ vertical: "nearest", animated: !reduceMotion() });
-                    }}
-                  >
-                    {/* Centred on the title's first line: 20pt, more with enlarged text. */}
-                    <View class="shrink-0 items-center justify-center" style={{ height: 20 * textScale() }}>
-                      <Icon name="PhWarning" size={18} color="danger" />
-                    </View>
-                    <View class="min-w-0 flex-1">
-                      <Text class="text-sm text-(--text-sm) font-bold leading-(--leading-20) text-danger" testID="login-server-error-title">
-                        {words().title}
-                      </Text>
-                      <Text class="text-sm text-(--text-sm) leading-(--leading-20) text-foreground" testID="login-server-error-hint">
-                        {words().hint}
-                      </Text>
-                      <If when={serverFault()?.detail}>
-                        <View class="flex-row">
-                          <Button
-                            variant="plain"
-                            size="xs"
-                            label={t(detailsOpen() ? "login_error_details_hide" : "login_error_details_show")}
-                            // A 48pt target round the 32pt button; its words start on the title's edge.
-                            hitSlop={8}
-                            class="mt-1 -ml-[12.8px]"
-                            testID="login-server-error-details"
-                            onLayout={probe ? (event) => probe("server.details", event.bounds) : undefined}
-                            onPress={() => detailsOpen.update((open) => !open)}
-                          />
-                        </View>
-                        <If when={detailsOpen()}>
-                          <View selectable class="mt-1" testID="login-server-error-raw">
-                            <Text class="font-mono text-xs text-(--text-xs) leading-(--leading-17-4) text-muted-foreground">
-                              {serverFault()?.detail}
-                            </Text>
-                          </View>
-                        </If>
-                      </If>
-                    </View>
-                  </View>
-                </If>
               </View>
               {/* Only for a console that asks for one (see the top of the file). */}
               <If when={passwordRequired()}>

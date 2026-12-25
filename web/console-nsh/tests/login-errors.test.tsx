@@ -281,9 +281,9 @@ test("the iPhone app, which has no native part to ask, says the server could not
   expect(app.value("id:login-password")).toBe("secret");
 });
 
-// The card's spacing, in points: 8 from a label to what it names, 12 from the address to its error,
-// 24 between the server and the password, 6 from the password field to its line, 20 above the
-// button. An error has no room kept for it: what follows moves down by what it takes.
+// The card's spacing, in points: 8 from a label to what it names, 24 between the server box and
+// the password, 6 from the password field to its line, 20 above the button. A server error expands
+// the server box downward, pushing what follows down by what it adds.
 test("the card keeps its spacing with and without an error, and an error pushes what follows down", async () => {
   let answer: "offline" | "wrong" = "offline";
   const { app } = await openLogin({
@@ -301,39 +301,43 @@ test("the card keeps its spacing with and without an error, and an error pushes 
     return label.y + label.height;
   };
 
-  // No error: the address, 24pt, the password's label, 8pt, its field, 20pt, the button.
-  await app.waitFor("id:login-server-address");
-  const before = { address: box("login-server-address"), field: box(passwordBox()), submit: box("login-submit") };
-  expect(Math.round(passwordLabelBottom() - app.layout("text:PASSWORD")!.height - before.address.bottom)).toBe(24);
+  // No error: the server readout box, 24pt, the password's label, 8pt, its field, 20pt, the button.
+  await app.waitFor("id:login-server-box");
+  const before = { serverBox: box("login-server-box"), address: box("login-server-address"), field: box(passwordBox()), submit: box("login-submit") };
+  expect(Math.round(passwordLabelBottom() - app.layout("text:PASSWORD")!.height - before.serverBox.bottom)).toBe(24);
   expect(Math.round(before.field.top - passwordLabelBottom())).toBe(8);
   expect(gap(passwordBox(), "login-submit")).toBe(20);
-  // The address has the card's width to itself, on one line.
+  // The address has the readout box's width, on one line.
   expect(Math.round(before.address.height)).toBeLessThanOrEqual(18);
-  // Change server ends the label's row, at the card's inner edge.
+  // Change server is a 32pt icon button at the end of the Console head row, aligned to the card's inner edge.
   const change = box("login-server-open");
+  const head = app.layout("role:header[CONSOLE]")!;
+  expect(Math.abs(change.top + change.height / 2 - (head.y + head.height / 2))).toBeLessThanOrEqual(1);
+  expect(change.left).toBeGreaterThan(head.x + head.width);
+  expect(Math.abs(change.right - before.serverBox.right)).toBeLessThanOrEqual(1);
   const label = app.layout("id:login-server >> text:SERVER")!;
-  expect(Math.abs(change.top + change.height / 2 - (label.y + label.height / 2))).toBeLessThanOrEqual(1);
-  expect(change.left).toBeGreaterThan(label.x + label.width);
-  expect(Math.round(before.address.top - (label.y + label.height))).toBe(8);
+  expect(Math.round(before.serverBox.top - (label.y + label.height))).toBe(8);
 
-  // A server error: 12pt under the address, then 24pt to the password's label.
+  // A server error: framed inside login-server-box below the address strip, still 24pt above PASSWORD.
   await logIn(app);
   await app.waitFor("id:login-server-error");
-  expect(gap("login-server-address", "login-server-error")).toBe(12);
-  const withServer = { error: box("login-server-error"), field: box(passwordBox()), submit: box("login-submit") };
-  expect(Math.round(passwordLabelBottom() - app.layout("text:PASSWORD")!.height - withServer.error.bottom)).toBe(24);
+  const withServer = { serverBox: box("login-server-box"), error: box("login-server-error"), field: box(passwordBox()), submit: box("login-submit") };
+  expect(withServer.error.top).toBeGreaterThanOrEqual(before.address.bottom);
+  expect(withServer.error.bottom).toBeLessThanOrEqual(withServer.serverBox.bottom + 0.5);
+  expect(Math.round(passwordLabelBottom() - app.layout("text:PASSWORD")!.height - withServer.serverBox.bottom)).toBe(24);
   expect(gap(passwordBox(), "login-submit")).toBe(20);
-  // Everything after it moved down by the error's height and its 12pt.
-  expect(Math.round(withServer.field.top - before.field.top)).toBe(Math.round(withServer.error.height + 12));
-  expect(Math.round(withServer.submit.top - before.submit.top)).toBe(Math.round(withServer.error.height + 12));
-  // The error's own parts: the sign, a title and a line on 20pt lines, and a 32pt button (48 with its room).
+  // Everything after login-server-box moved down in the card by the exact height added to the server box.
+  const added = withServer.serverBox.height - before.serverBox.height;
+  expect(added).toBeGreaterThan(40);
+  expect(Math.abs((withServer.field.top - withServer.serverBox.top) - (before.field.top - before.serverBox.top) - added)).toBeLessThanOrEqual(1);
+  expect(Math.abs((withServer.submit.top - withServer.serverBox.top) - (before.submit.top - before.serverBox.top) - added)).toBeLessThanOrEqual(1);
+  // The error's own parts: 15pt icon + 8pt gap before the 13pt/18pt title and 12pt/17.4pt hint, plus the compact details toggle.
   const title = box("login-server-error-title");
   const hint = box("login-server-error-hint");
-  expect(Math.round(title.height) % 20).toBe(0);
-  expect(Math.round(hint.height) % 20).toBe(0);
-  expect(Math.round(hint.top - title.bottom)).toBe(0);
-  expect(title.left).toBeGreaterThanOrEqual(withServer.error.left + 18 + 8 - 0.5);
-  expect(Math.round(box("login-server-error-details").height)).toBe(32);
+  expect(Math.round(title.height) % 18).toBe(0);
+  expect(hint.top).toBeGreaterThanOrEqual(title.bottom);
+  expect(title.left).toBeGreaterThanOrEqual(withServer.error.left + 12 + 15 + 8 - 0.5);
+  expect(Math.round(box("login-server-error-details").height)).toBeGreaterThanOrEqual(20);
   // Showing the details pushes the rest down again.
   await app.press("id:login-server-error-details");
   await app.waitFor("id:login-server-error-raw");
