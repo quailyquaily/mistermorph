@@ -13,16 +13,36 @@
 // with its profile image, name and state, and how many more there were. They are the task's workers, not
 // the agent that runs the thread, and they only show: the thread itself opens from the card.
 import type { JSX } from "nsh";
-import { Text, type token, View } from "nsh";
+import { platform, signal, Text, token, View } from "nsh";
 import { Icon, Tip } from "../ui";
 import type { IconName } from "../icons";
 import { CARD_CORNERS, RADIUS } from "../corners";
 import { BorderBeam } from "../motion/BorderBeam";
+import { withAlpha } from "../motion/color";
+import { platformDrawsMasks } from "../motion/glyphFade";
 import { avatarDisplayName, avatarProfileImageStyle } from "../../lib/core/avatar-identity.js";
 import { localeState } from "../../lib/core/context.js";
 import { soloParticipantRoster } from "../../lib/core/solo.js";
+import { textPoints } from "../../lib/stores/index.js";
+import { compactChatMarkdownClasses } from "./ChatMarkdown";
 import { WorkerProfileImage, WorkerStateDot, workerKindLabel, workerStateLabel } from "./ChatWorkerRoster";
 import { t } from "./i18n";
+
+/** Card title font size token, shared with the summary body so both render at the same text size. */
+export const SOLO_THREAD_TITLE_TEXT_CLASS = "text-sm text-(--text-sm)";
+
+/** Summary body line height at standard scale (1.5× the 14pt title size), matching `--leading-21`. */
+export const SOLO_THREAD_SUMMARY_LINE_HEIGHT = 21;
+export const SOLO_THREAD_SUMMARY_LINE_CLASS = "leading-(--leading-21)";
+
+/** Maximum lines of summary body shown on the card before clipping with a bottom fade. */
+export const SOLO_THREAD_SUMMARY_MAX_LINES = 6;
+
+/** Markdown part classes for a Solo thread summary card, derived directly from the title size token. */
+export const SOLO_THREAD_SUMMARY_MARKDOWN_CLASSES = compactChatMarkdownClasses(
+  SOLO_THREAD_TITLE_TEXT_CLASS,
+  SOLO_THREAD_SUMMARY_LINE_CLASS,
+);
 
 /** A subagent or coder of a thread's task, as its record lists it. */
 export interface SoloParticipant {
@@ -157,6 +177,49 @@ export function soloThreadKicker(thread: SoloThreadView) {
   return t(thread.continued ? `chat_solo_${kind}_continued` : `chat_solo_${kind}_started`, { name });
 }
 
+/**
+ * Summary body slot on an ended thread card: caps visible height to `SOLO_THREAD_SUMMARY_MAX_LINES`
+ * lines of `SOLO_THREAD_SUMMARY_LINE_HEIGHT` (scaled with the device font size setting) and fades
+ * the bottom edge only when the rendered content actually overflows, so short summaries stay sharp
+ * and multi-block Markdown never leaves a hard-chopped half line at the foot.
+ */
+function SoloSummaryBody(props: { children?: JSX.Element }) {
+  const contentHeight = signal(0);
+  const line = () => textPoints(SOLO_THREAD_SUMMARY_LINE_HEIGHT);
+  const maxHeight = () => Math.ceil(line() * SOLO_THREAD_SUMMARY_MAX_LINES);
+  const overflow = () => contentHeight() > maxHeight() + 0.5;
+  const fadeHeight = () => Math.round(line() * 1.5);
+  const maskImage = () => {
+    if (!overflow() || !platformDrawsMasks(platform.os)) return undefined;
+    const height = maxHeight();
+    const solid = Math.max(0, height - fadeHeight());
+    return `linear-gradient(to bottom, #000 0px, #000 ${solid}px, transparent ${height}px)`;
+  };
+  const fallbackFade = () => {
+    const card = String(token("card"));
+    return `linear-gradient(to bottom, ${withAlpha(card, 0)}, ${card})`;
+  };
+  return (
+    <View
+      class="relative overflow-hidden"
+      style={{ maxHeight: maxHeight(), ...(maskImage() ? { maskImage: maskImage() } : {}) }}
+      testID={overflow() ? "chat-solo-thread-summary-body.clamped" : "chat-solo-thread-summary-body"}
+    >
+      <View class="shrink-0" onLayout={(event) => contentHeight.set(event.bounds.size.height)}>
+        {props.children}
+      </View>
+      <If when={overflow() && !platformDrawsMasks(platform.os)}>
+        <View
+          accessibilityElementsHidden
+          class="absolute inset-x-0 bottom-0"
+          style={{ height: fadeHeight(), pointerEvents: "none", backgroundImage: fallbackFade() }}
+          testID="chat-solo-thread-summary-fade"
+        />
+      </If>
+    </View>
+  );
+}
+
 export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => void; children?: JSX.Element }) {
   const thread = () => props.thread;
   const stateLabel = () => t(`chat_solo_thread_state_${thread().state}`);
@@ -201,7 +264,7 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
           </View>
         </If>
       </View>
-      <Text class="text-sm text-(--text-sm) font-medium text-foreground" testID="chat-solo-thread-title">
+      <Text class={`${SOLO_THREAD_TITLE_TEXT_CLASS} font-medium text-foreground`} testID="chat-solo-thread-title">
         {title()}
       </Text>
       <If when={thread().workspace || thread().modelProfile}>
@@ -227,7 +290,9 @@ export function ChatSoloThread(props: { thread: SoloThreadView; onOpen: () => vo
       <If when={roster().shown.length > 0}>
         <SoloParticipants roster={roster()} />
       </If>
-      {props.children}
+      <If when={thread().kind === "summary" && thread().summary && props.children}>
+        <SoloSummaryBody>{props.children}</SoloSummaryBody>
+      </If>
       <If when={running()}>
         <BorderBeam length={96} radius={RADIUS.card} testID="chat-solo-thread-beam" />
       </If>

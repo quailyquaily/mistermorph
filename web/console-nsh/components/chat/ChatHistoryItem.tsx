@@ -50,7 +50,14 @@ import { ChatRichContent } from "./ChatRichContent";
 import { ChatPluginInstallPreview } from "./ChatPluginInstallPreview";
 import { ChatSkillInstallPreview } from "./ChatSkillInstallPreview";
 import { ChatSoloSources, type SoloSource } from "./ChatSoloSources";
-import { ChatSoloThread, type SoloRoster, type SoloThreadView, type TopicAvatar } from "./ChatSoloThread";
+import {
+  ChatSoloThread,
+  SOLO_THREAD_SUMMARY_MARKDOWN_CLASSES,
+  SOLO_THREAD_TITLE_TEXT_CLASS,
+  type SoloRoster,
+  type SoloThreadView,
+  type TopicAvatar,
+} from "./ChatSoloThread";
 import { ChatStatusCard } from "./ChatStatusCard";
 import { ChatStatusMark } from "./ChatStatusMark";
 import { ChatSystemMessage } from "./ChatSystemMessage";
@@ -590,6 +597,8 @@ export function ChatHistoryItem(props: {
                 endpointRef={ctx.endpointRef()}
                 fallbackTopicID={thread().topicID}
                 previews={ctx.previews}
+                markdownTextClass={SOLO_THREAD_TITLE_TEXT_CLASS}
+                markdownClasses={SOLO_THREAD_SUMMARY_MARKDOWN_CLASSES}
                 inPressable
               />
             </If>

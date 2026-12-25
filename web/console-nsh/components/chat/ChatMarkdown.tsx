@@ -132,10 +132,39 @@ export const CHAT_MARKDOWN_CLASSES = {
 
 const PARTS = markdownClasses(CHAT_MARKDOWN_CLASSES);
 
+/**
+ * Compact Markdown part classes at a caller-supplied text size and line height (for example, a
+ * Solo thread summary card aligned to its card title's size token).
+ */
+export function compactChatMarkdownClasses(textClass: string, lineClass: string): TextViewClasses {
+  const body = `${textClass} ${lineClass}`;
+  return markdownClasses({
+    ...CHAT_MARKDOWN_CLASSES,
+    root: `gap-1.5 ${lineClass}`,
+    paragraph: body,
+    heading1: `${body} font-semibold`,
+    heading2: `${body} font-semibold`,
+    heading3: `${body} font-semibold`,
+    heading4: `${body} font-semibold`,
+    heading5: `${body} font-semibold`,
+    heading6: `${body} font-semibold`,
+    code: "font-mono text-(--text-12-5) text-foreground no-underline bg-selection",
+    blockquote: "border-l-[3px] border-blue/45 bg-hover-soft py-1.5 pl-3 pr-3 text-foreground",
+    list: "gap-0.5",
+    listItem: body,
+    table: `max-w-full self-start ${body}`,
+    tableCell: `border-r-0 border-b-line/31 px-2.5 py-1.5 ${body} text-foreground`,
+  });
+}
+
 export function ChatMarkdown(props: {
   source: string;
   streaming?: boolean;
   class?: string;
+  /** Replaces the default `text-base text-(--text-base)` document text size when given. */
+  textClass?: string;
+  /** Replaces the default `CHAT_MARKDOWN_CLASSES` parts map when given (already merged via `markdownClasses`). */
+  classes?: TextViewClasses;
   testID?: string;
   copyLabel?: string;
   /** Whether its text can be selected (default). */
@@ -149,8 +178,8 @@ export function ChatMarkdown(props: {
       selectable={props.selectable !== false}
       renderCodeBlock={(block) => <CodeBlock block={block} copyLabel={props.copyLabel ?? "Copy"} selectable={props.selectable !== false} />}
       onLinkPress={(event) => openChatLink(event.url)}
-      class={`text-base text-(--text-base) text-foreground ${props.class ?? ""}`}
-      classes={PARTS}
+      class={`${props.textClass ?? "text-base text-(--text-base)"} text-foreground ${props.class ?? ""}`}
+      classes={props.classes ?? PARTS}
     />
   );
 }

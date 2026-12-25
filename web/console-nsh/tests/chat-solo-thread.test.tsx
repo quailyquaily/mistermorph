@@ -4,6 +4,8 @@
 // runs the border beam stands for the state mark, and every other state keeps its mark and words.
 // tests/web/chat-solo-thread.test.tsx presses the same card in Chrome, where presses are hit-tested.
 import { expect, open, test, type App } from "nsh/test";
+import { SOLO_THREAD_SUMMARY_LINE_HEIGHT, SOLO_THREAD_SUMMARY_MAX_LINES } from "../components/chat/ChatSoloThread";
+import { scalePoints } from "../lib/core/typography.js";
 
 const CARD = "id:chat-solo-thread.card";
 const SUMMARY = "id:chat-solo-thread.summary";
@@ -92,7 +94,11 @@ test("the summary's links and buttons act alone, and a disabled one opens nothin
   const summary = `${SUMMARY}.done`;
   expect(await pressed(app, `${summary} >> id:chat-code-copy`)).toBe("none");
   await app.waitFor("text:/tickets: 0$/");
-  // A live control of an artifact card, then the card's own text.
+  // The code block itself is the card's.
+  expect(await pressed(app, `${summary} >> id:chat-code-block`)).toBe("summary");
+  // Artifact cards inside a summary keep their own presses (disabled ones too).
+  await app.press("id:summary-artifacts");
+  await app.waitFor(`${summary} >> text:report.html`);
   expect(await pressed(app, `${summary} >> id:chat-artifact >> nth=0 >> label:Expand preview`)).toBe("none");
   await app.waitFor("text:/tickets: 1$/");
   expect(await pressed(app, `${summary} >> text:report.html`)).toBe("none");
@@ -101,8 +107,6 @@ test("the summary's links and buttons act alone, and a disabled one opens nothin
   await expect(app.press(`${summary} >> id:chat-artifact >> nth=1 >> label:Fullscreen preview`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   expect(app.shows("text:/^opened: none;/")).toBe(true);
   expect(await pressed(app, `${summary} >> text:report.bin`)).toBe("none");
-  // The code block itself is the card's.
-  expect(await pressed(app, `${summary} >> id:chat-code-block`)).toBe("summary");
 });
 
 for (const reducedMotion of [false, true]) {
@@ -178,4 +182,57 @@ test("a thread with a model profile shows it alongside its workspace, and pressi
   // Without it, omitted as before.
   await app.press("id:model-profile");
   await app.waitFor("id:chat-solo-thread-model-profile", { state: "gone" });
+});
+
+test("summary body matches card title font size, clips at 6 lines with fade when overflowing, and stays clickable", async () => {
+  const app = await openCards();
+  const summary = `${SUMMARY}.done`;
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  // Running card has no summary body wrapper.
+  expect(app.count(`${CARD}.running >> id:chat-solo-thread-summary-body`)).toBe(0);
+  expect(app.count(`${CARD}.running >> id:chat-solo-thread-summary-body.clamped`)).toBe(0);
+
+  // Short summary: matches title font size, fits without clamping.
+  await app.press("id:summary-short");
+  await app.waitFor(`${summary} >> id:chat-solo-thread-summary-body`);
+  const titleSelector = `${summary} >> id:chat-solo-thread-title >> text:Build report`;
+  const titleSize = round2(app.spanStyle(titleSelector).fontSize);
+  const bodySize = round2(app.spanStyle(`${summary} >> text:/Short summary first line/`).fontSize);
+  expect(titleSize).toBe(14);
+  expect(bodySize).toBe(titleSize);
+  const shortBox = app.layout(`${summary} >> id:chat-solo-thread-summary-body`);
+  const expectedMax = SOLO_THREAD_SUMMARY_LINE_HEIGHT * SOLO_THREAD_SUMMARY_MAX_LINES;
+  expect(shortBox?.height ?? 0).toBeGreaterThan(0);
+  expect(shortBox?.height ?? 0).toBeLessThan(expectedMax);
+  expect(app.count(`${summary} >> id:chat-solo-thread-summary-body.clamped`)).toBe(0);
+
+  // Long summary: clamped to 6 lines, overflow clipped, card still opens on press.
+  await app.press("id:summary-long");
+  const clamped = `${summary} >> id:chat-solo-thread-summary-body.clamped`;
+  await app.waitFor(clamped);
+  const headingSize = round2(app.spanStyle(`${summary} >> text:Summary heading`).fontSize);
+  const longBodySize = round2(app.spanStyle(`${summary} >> text:/Line one of the detailed/`).fontSize);
+  expect(headingSize).toBe(titleSize);
+  expect(longBodySize).toBe(titleSize);
+  expect(Math.round(app.layout(clamped)?.height ?? 0)).toBe(expectedMax);
+  expect(app.shows(`${summary} >> text:/Line nine at the very end/`)).toBe(false);
+  expect(await pressed(app, `${summary} >> text:/Line one of the detailed/`)).toBe("summary");
+
+  // Font size scaling: title, body, and 6-line clamp max-height scale together.
+  await app.press("id:font-level-4");
+  const expectedScaledSize = scalePoints(14, 4);
+  const expectedScaledMax = Math.ceil(scalePoints(SOLO_THREAD_SUMMARY_LINE_HEIGHT, 4) * SOLO_THREAD_SUMMARY_MAX_LINES);
+  await app.waitFor(clamped);
+  expect(round2(app.spanStyle(titleSelector).fontSize)).toBe(expectedScaledSize);
+  expect(round2(app.spanStyle(`${summary} >> text:/Line one of the detailed/`).fontSize)).toBe(expectedScaledSize);
+  expect(Math.round(app.layout(clamped)?.height ?? 0)).toBe(expectedScaledMax);
+});
+
+test("android fallback fade overlay renders when summary overflows", async () => {
+  const app = await openCards({ width: 390, height: 1800, platform: "android" });
+  const summary = `${SUMMARY}.done`;
+  await app.press("id:summary-long");
+  await app.waitFor(`${summary} >> id:chat-solo-thread-summary-body.clamped`);
+  expect(app.count(`${summary} >> id:chat-solo-thread-summary-fade`)).toBe(1);
+  expect(await pressed(app, `${summary} >> text:/Line one of the detailed/`)).toBe("summary");
 });

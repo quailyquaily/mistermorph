@@ -4,6 +4,7 @@
 // and Japanese.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
+import { SOLO_THREAD_SUMMARY_LINE_HEIGHT, SOLO_THREAD_SUMMARY_MAX_LINES } from "../components/chat/ChatSoloThread";
 import { chooseChatMode, openConsole, type ApiHandler, type ApiRequest } from "./harness";
 
 const T0 = new Date(Date.now() - 60_000).toISOString();
@@ -357,4 +358,43 @@ test("a work thread started from an ordinary topic carries the sidebar mark, and
   await app.waitFor("id:chat-solo-thread.card.done");
   await app.waitFor("id:chat-solo-thread.summary.done");
   await app.waitFor("text:/Parser fixed/");
+});
+
+test("in Solo history, a long done summary uses the card title font size, clamps to 6 lines, and opens the full thread", async () => {
+  const longSummary = [
+    "Paragraph one of the finished thread summary.",
+    "Paragraph two with verification notes.",
+    "Paragraph three with diff details.",
+    "Paragraph four with test metrics.",
+    "Paragraph five with release notes.",
+    "Paragraph six with follow-up items.",
+    "Paragraph seven past the six-line clamp.",
+    "Paragraph eight at the tail of the report.",
+  ].join("\n\n");
+  const api = runtime(() => "done");
+  api["GET /proxy:/tasks"] = (request: ApiRequest) => {
+    const uri = request.uri || "";
+    if (uri.includes("topic_id=_solo")) {
+      const items = soloTasks("done").map((item: any) =>
+        item.result?.solo_thread?.kind === "summary"
+          ? { ...item, result: { ...item.result, solo_thread: { ...item.result.solo_thread, summary: longSummary } } }
+          : item,
+      );
+      return { body: { items } };
+    }
+    return { body: { items: [done("tt1", "thread work", longSummary, "thread-1")] } };
+  };
+  const { app } = await openConsole({ location: "/e/default/chat/_solo", api });
+  const summary = "id:chat-solo-thread.summary.done";
+  const clamped = `${summary} >> id:chat-solo-thread-summary-body.clamped`;
+  await app.waitFor(clamped);
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const titleSize = round2(app.spanStyle(`${summary} >> id:chat-solo-thread-title >> text:Build report`).fontSize);
+  const bodySize = round2(app.spanStyle(`${summary} >> text:/Paragraph one of the finished/`).fontSize);
+  expect(bodySize).toBe(titleSize);
+  expect(Math.round(app.layout(clamped)?.height ?? 0)).toBe(SOLO_THREAD_SUMMARY_LINE_HEIGHT * SOLO_THREAD_SUMMARY_MAX_LINES);
+  expect(app.shows(`${summary} >> text:/Paragraph eight at the tail/`)).toBe(false);
+  // Clicking the summary card still opens the thread where the full reply is shown.
+  await app.press(`${summary} >> text:/Paragraph one of the finished/`);
+  await app.waitFor("text:/Paragraph eight at the tail/");
 });

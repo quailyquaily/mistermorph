@@ -3,6 +3,7 @@
 // canvas beside the conversation. Ported from web/console/src/components/ChatRichContent.js.
 import type { JSX } from "nsh";
 import { platform, View } from "nsh";
+import type { TextViewClasses } from "nsh/base";
 import { ArtifactPreviewCard, type ArtifactFields, type ArtifactPreviews } from "./ArtifactPreviewCard";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { Button } from "../ui";
@@ -101,6 +102,10 @@ export function ChatRichContent(props: {
   streaming?: boolean;
   previews: ArtifactPreviews;
   class?: string;
+  /** Overrides `ChatMarkdown`'s document text size token (e.g. a Solo summary matching its card title). */
+  markdownTextClass?: string;
+  /** Overrides `ChatMarkdown`'s part classes (already merged via `markdownClasses`). */
+  markdownClasses?: TextViewClasses;
   /** Shows a plugin's canvas beside the conversation; without it a canvas block stays as written. */
   onOpenCanvas?: (plugin: string) => void;
   /**
@@ -139,7 +144,7 @@ export function ChatRichContent(props: {
         : segment,
     );
   return (
-    <View class={`gap-3 ${props.class ?? ""}`}>
+    <View class={`${props.markdownClasses ? "gap-2" : "gap-3"} ${props.class ?? ""}`}>
       <Each of={segments()} key={(segment) => segment.key}>
         {(segment) => (
           <If
@@ -147,7 +152,15 @@ export function ChatRichContent(props: {
             else={
               <If
                 when={segment().kind === "canvas"}
-                else={<ChatMarkdown source={segment().source ?? ""} streaming={props.streaming} selectable={!(props.inPressable && TAPS_STAY_IN_TEXT)} />}
+                else={
+                  <ChatMarkdown
+                    source={segment().source ?? ""}
+                    streaming={props.streaming}
+                    textClass={props.markdownTextClass}
+                    classes={props.markdownClasses}
+                    selectable={!(props.inPressable && TAPS_STAY_IN_TEXT)}
+                  />
+                }
               >
                 <If when={props.inPressable} else={canvasButton(segment)}>
                   {ownPresses(() => canvasButton(segment))}
