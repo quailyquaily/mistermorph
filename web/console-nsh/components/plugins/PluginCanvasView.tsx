@@ -18,6 +18,7 @@ import { isDesktop, localStore } from "../../lib/platform";
 import {
   CANVAS_CAPABILITY_WORKSPACE,
   CANVAS_HOST,
+  canvasViewportGuardScript,
   CANVAS_WEBVIEW_TERMINATED,
   canvasBase,
   canvasUIStateStore,
@@ -411,6 +412,8 @@ export function PluginCanvasView(props: {
             baseUrl={canvasBase(props.endpointRef, props.plugin)}
             // The page's own address and nothing else: it cannot take the web view anywhere.
             allowNavigation={[`*.${CANVAS_HOST}`]}
+            // The room around the page is the container's: the page is not told of it again.
+            injectedJavaScriptBeforeContentLoaded={canvasViewportGuardScript}
             incognito
             onLoad={() => scheduleCrashReset()}
             onMessage={(event) => {

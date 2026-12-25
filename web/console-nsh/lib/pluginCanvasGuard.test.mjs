@@ -1,0 +1,123 @@
+// The canvas web view's guard (lib/pluginCanvasGuard.js) against a document made of fakes: which
+// metas it changes, when, and that it writes only what differs.
+//   node --test lib/pluginCanvasGuard.test.mjs
+import assert from "node:assert/strict";
+import test from "node:test";
+import vm from "node:vm";
+import { canvasViewportGuardScript } from "./pluginCanvasGuard.js";
+
+function meta(attributes, localName = "meta") {
+  return {
+    nodeType: 1,
+    localName,
+    attributes,
+    writes: 0,
+    getAttribute(name) {
+      return this.attributes[name] ?? null;
+    },
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+      this.writes++;
+    },
+  };
+}
+
+/** Runs the guard on a document with these metas; `heard` is what its observer was given to call. */
+function guarded(metas, { observer = true } = {}) {
+  const watch = {};
+  class MutationObserver {
+    constructor(heard) {
+      watch.heard = heard;
+    }
+    observe(target, options) {
+      watch.target = target;
+      watch.options = options;
+    }
+  }
+  // The document's start: no root element yet.
+  const document = { nodeType: 9, documentElement: null, querySelectorAll: (selector) => (selector === "meta" ? metas : []) };
+  vm.runInNewContext(canvasViewportGuardScript, observer ? { document, MutationObserver } : { document });
+  return { document, watch };
+}
+
+test("the metas the document already has lose viewport-fit=cover, and only the viewport's", () => {
+  const metas = [
+    meta({ name: "Viewport", content: "width=device-width, VIEWPORT-FIT = COVER" }),
+    meta({ name: "viewport", content: "width=device-width" }),
+    meta({ name: "theme-color", content: "viewport-fit=cover" }),
+    meta({ name: "viewport" }),
+    meta({ charset: "utf-8" }),
+  ];
+  const { document, watch } = guarded(metas);
+  assert.deepEqual(
+    metas.map((node) => [node.attributes.content, node.writes]),
+    [
+      ["width=device-width", 1],
+      ["width=device-width", 0],
+      ["viewport-fit=cover", 0],
+      [undefined, 0],
+      [undefined, 0],
+    ],
+  );
+  // The document itself is watched, for new nodes and for the two attributes that matter.
+  assert.equal(watch.target, document);
+  assert.deepEqual({ ...watch.options, attributeFilter: [...watch.options.attributeFilter] }, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["name", "content"],
+  });
+});
+
+test("a content is read as lib/pluginCanvas.ts reads it", () => {
+  const cases = [
+    ["width=device-width, initial-scale=1, viewport-fit=cover", "width=device-width, initial-scale=1"],
+    ["viewport-fit=cover, width=device-width", "width=device-width"],
+    ["width=device-width, viewport-fit=cover, initial-scale=1", "width=device-width, initial-scale=1"],
+    ["viewport-fit=cover", ""],
+    ["width=device-width,\n\tViewport-Fit\t=\ncover ,initial-scale=1", "width=device-width,\n\tinitial-scale=1"],
+    ["width=device-width viewport-fit=cover initial-scale=1", "width=device-width initial-scale=1"],
+    ["width=device-width; viewport-fit=cover; initial-scale=1", "width=device-width; initial-scale=1"],
+    ["viewport-fit=cover, width=1, viewport-fit=cover", "width=1"],
+    ["width=device-width, viewport-fit=contain", "width=device-width, viewport-fit=contain"],
+    ["width=device-width, my-viewport-fit=cover", "width=device-width, my-viewport-fit=cover"],
+    ["viewport-fit=covers", "viewport-fit=covers"],
+    ["viewport-fit, cover", "viewport-fit, cover"],
+    ["", ""],
+  ];
+  const metas = cases.map(([content]) => meta({ name: "viewport", content }));
+  guarded(metas);
+  assert.deepEqual(
+    metas.map((node) => [node.attributes.content, node.writes]),
+    cases.map(([content, want]) => [want, content === want ? 0 : 1]),
+  );
+});
+
+test("a meta the page's script adds or changes loses it too, and the guard's own write is not written again", () => {
+  const theme = meta({ name: "theme-color", content: "viewport-fit=cover" });
+  const { watch } = guarded([theme]);
+  // Added on its own, and inside what is added.
+  const added = meta({ name: "viewport", content: "viewport-fit=cover, initial-scale=1" });
+  const inside = meta({ name: "viewport", content: "viewport-fit=cover" });
+  const head = { ...meta({}, "head"), querySelectorAll: () => [inside] };
+  watch.heard([{ type: "childList", addedNodes: [added, { nodeType: 3 }, head] }]);
+  assert.deepEqual([added.attributes.content, added.writes, inside.attributes.content, inside.writes, head.writes], ["initial-scale=1", 1, "", 1, 0]);
+
+  // Changed afterwards; then the guard's own write is heard back.
+  added.attributes.content = "initial-scale=1,viewport-fit=cover";
+  watch.heard([{ type: "attributes", target: added }]);
+  watch.heard([{ type: "attributes", target: added }]);
+  assert.deepEqual([added.attributes.content, added.writes], ["initial-scale=1", 2]);
+
+  // A meta that becomes the viewport's by its name.
+  theme.attributes.name = "VIEWPORT";
+  watch.heard([{ type: "attributes", target: theme }]);
+  assert.deepEqual([theme.attributes.content, theme.writes], ["", 1]);
+});
+
+test("a document that cannot be watched is still swept, and nothing is thrown into the page", () => {
+  const metas = [meta({ name: "viewport", content: "viewport-fit=cover" })];
+  guarded(metas, { observer: false });
+  assert.equal(metas[0].attributes.content, "");
+  vm.runInNewContext(canvasViewportGuardScript, {});
+});

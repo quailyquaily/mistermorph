@@ -265,6 +265,204 @@ export async function readCanvasContext(read: () => Promise<CanvasContext>): Pro
   }
 }
 
+// A plugin's page is shown inside a container that already keeps clear of the status bar, the
+// cutout and the home indicator (the chat's sheet, a dialog, the app's frame). Android still hands
+// the window's insets to a web view that is nowhere near them, and a page that asks for
+// `viewport-fit=cover` then reads them in `env(safe-area-inset-*)`: the room is taken a second
+// time, inside the page. So a canvas never has that directive: the agent gives the page without it
+// (internal/plugins/canvas_viewport.go), `normalizeCanvas` takes it out of what an older agent
+// gives, and `canvasViewportGuardScript` (lib/pluginCanvasGuard.js) out of a viewport meta the
+// page's own script makes.
+
+function isViewportSeparator(c: string) {
+  return c === " " || c === "\t" || c === "\n" || c === "\r" || c === "=" || c === "," || c === ";";
+}
+
+/**
+ * A viewport meta's content without its `viewport-fit=cover` pairs, the rest as written. Read as
+ * the agent reads it (`stripViewportFitCover` in internal/plugins/canvas_viewport.go, which says
+ * how), and as the guard script does (lib/pluginCanvasGuard.js).
+ */
+export function stripViewportFitCover(content: string): string {
+  const n = content.length;
+  let out = "";
+  let kept = 0;
+  let i = 0;
+  let cut = false;
+  while (i < n) {
+    while (i < n && isViewportSeparator(content[i])) i++;
+    const keyFrom = i;
+    while (i < n && !isViewportSeparator(content[i])) i++;
+    const key = content.slice(keyFrom, i);
+    // To the key's `=`, never past a comma.
+    while (i < n && content[i] !== "=" && content[i] !== ",") i++;
+    while (i < n && isViewportSeparator(content[i]) && content[i] !== ",") i++;
+    const valueFrom = i;
+    while (i < n && !isViewportSeparator(content[i])) i++;
+    if (key.toLowerCase() !== "viewport-fit" || content.slice(valueFrom, i).toLowerCase() !== "cover") continue;
+    out += content.slice(kept, keyFrom);
+    while (i < n && isViewportSeparator(content[i]) && content[i] !== "=") i++;
+    kept = i;
+    cut = true;
+  }
+  if (!cut) return content;
+  return kept === n ? out.replace(/[ \t\n\r,;]+$/, "") : out + content.slice(kept);
+}
+
+export { canvasViewportGuardScript } from "./pluginCanvasGuard.js";
+
+function isTagSpace(c: string) {
+  return c === " " || c === "\t" || c === "\n" || c === "\f" || c === "\r";
+}
+
+function isTagLetter(c: string | undefined) {
+  return c !== undefined && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z"));
+}
+
+interface TagAttribute {
+  name: string;
+  /** Where the value is in the text, with its quotes when it has them; none for a bare name. */
+  from: number;
+  to: number;
+  quoted: boolean;
+}
+
+/** A tag's name and attributes as an HTML parser reads them, from its name at `at`; null when the text ends inside it. */
+function scanTag(html: string, at: number): { name: string; attributes: TagAttribute[]; end: number } | null {
+  const n = html.length;
+  let i = at;
+  while (i < n && !isTagSpace(html[i]) && html[i] !== "/" && html[i] !== ">") i++;
+  const name = html.slice(at, i).toLowerCase();
+  const attributes: TagAttribute[] = [];
+  for (;;) {
+    while (i < n && (isTagSpace(html[i]) || html[i] === "/")) i++;
+    if (i >= n) return null;
+    if (html[i] === ">") return { name, attributes, end: i + 1 };
+    const nameFrom = i;
+    // An equals sign where a name starts is part of the name.
+    i++;
+    while (i < n && !isTagSpace(html[i]) && html[i] !== "/" && html[i] !== ">" && html[i] !== "=") i++;
+    const attribute: TagAttribute = { name: html.slice(nameFrom, i).toLowerCase(), from: -1, to: -1, quoted: false };
+    attributes.push(attribute);
+    while (i < n && isTagSpace(html[i])) i++;
+    if (html[i] !== "=") continue;
+    i++;
+    while (i < n && isTagSpace(html[i])) i++;
+    if (i >= n) return null;
+    attribute.from = i;
+    if (html[i] === '"' || html[i] === "'") {
+      const close = html.indexOf(html[i], i + 1);
+      if (close < 0) return null;
+      i = close + 1;
+      attribute.quoted = true;
+    } else {
+      while (i < n && !isTagSpace(html[i]) && html[i] !== ">") i++;
+    }
+    attribute.to = i;
+  }
+}
+
+const REFERENCE_NAMES: Record<string, string> = {
+  amp: "&",
+  quot: '"',
+  apos: "'",
+  lt: "<",
+  gt: ">",
+  equals: "=",
+  comma: ",",
+  semi: ";",
+  hyphen: "-",
+  dash: "-",
+  Tab: "\t",
+  NewLine: "\n",
+};
+
+/** An attribute's value with its character references read: the numbered ones, and the named ones a viewport's content could be written with. */
+function readReferences(value: string): string {
+  return value.replace(/&(?:#[xX]([0-9a-fA-F]+)|#([0-9]+)|([A-Za-z]+));?/g, (whole, hex, decimal, name) => {
+    if (name) return REFERENCE_NAMES[name] ?? whole;
+    const code = hex ? parseInt(hex, 16) : parseInt(decimal, 10);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  });
+}
+
+/** What a parser reads as text up to its end tag; the tags inside are not tags. */
+const TEXT_ELEMENTS = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"]);
+
+/**
+ * A page without `viewport-fit=cover` in the content of any <meta name=viewport>. Only such a
+ * value's text changes. A comment and the text of a script, a style, a textarea or a title are
+ * passed over: a tag written there is not one.
+ */
+export function withoutViewportFitCover(html: string): string {
+  const n = html.length;
+  let out = "";
+  let kept = 0;
+  let i = 0;
+  while (i < n) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) break;
+    if (html.startsWith("<!--", lt)) {
+      const at = lt + 4;
+      if (html.startsWith(">", at)) i = at + 1;
+      else if (html.startsWith("->", at)) i = at + 2;
+      else {
+        const ends = /--!?>/g;
+        ends.lastIndex = at;
+        i = ends.exec(html) ? ends.lastIndex : n;
+      }
+      continue;
+    }
+    const next = html[lt + 1];
+    if (next === "!" || next === "?") {
+      // A doctype, or what a parser takes for a comment: to the next `>`.
+      const end = html.indexOf(">", lt);
+      if (end < 0) break;
+      i = end + 1;
+      continue;
+    }
+    const closing = next === "/";
+    if (!isTagLetter(html[lt + (closing ? 2 : 1)])) {
+      i = lt + 1;
+      continue;
+    }
+    const tag = scanTag(html, lt + (closing ? 2 : 1));
+    if (!tag) break;
+    i = tag.end;
+    if (closing) continue;
+    if (tag.name === "plaintext") break;
+    if (TEXT_ELEMENTS.has(tag.name)) {
+      const ends = new RegExp(`</${tag.name}(?=[ \\t\\n\\f\\r/>])`, "gi");
+      ends.lastIndex = i;
+      const end = ends.exec(html);
+      if (!end) break;
+      i = end.index;
+      continue;
+    }
+    if (tag.name !== "meta") continue;
+    // A repeated attribute counts once, the first time, as in a browser.
+    const named = tag.attributes.find((attribute) => attribute.name === "name");
+    const content = tag.attributes.find((attribute) => attribute.name === "content");
+    if (!named || named.from < 0 || !content || content.from < 0) continue;
+    const valueOf = (attribute: TagAttribute) =>
+      attribute.quoted ? html.slice(attribute.from + 1, attribute.to - 1) : html.slice(attribute.from, attribute.to);
+    if (readReferences(valueOf(named)).toLowerCase() !== "viewport") continue;
+    const written = valueOf(content);
+    const value = readReferences(written);
+    const stripped = stripViewportFitCover(value);
+    if (stripped === value) continue;
+    let replacement: string;
+    // Written with character references: the value they spell is stripped, and written whole again.
+    if (value !== written) replacement = `"${stripped.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`;
+    else if (content.quoted) replacement = html[content.from] + stripped + html[content.from];
+    // `content=` with nothing after it would take the next attribute as its value.
+    else replacement = stripped || '""';
+    out += html.slice(kept, content.from) + replacement;
+    kept = content.to;
+  }
+  return kept ? out + html.slice(kept) : html;
+}
+
 export function normalizeCanvas(data: any): Canvas {
   const actions: CanvasAction[] = [];
   for (const item of Array.isArray(data?.actions) ? data.actions : []) {
@@ -280,7 +478,7 @@ export function normalizeCanvas(data: any): Canvas {
     id: text(data?.id),
     name: text(data?.name) || text(data?.id),
     entry: text(data?.entry),
-    html: typeof data?.html === "string" ? data.html : "",
+    html: typeof data?.html === "string" ? withoutViewportFitCover(data.html) : "",
     capabilities,
     actions,
     ...normalizeCanvasState(data),
