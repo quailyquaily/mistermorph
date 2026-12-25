@@ -1,13 +1,26 @@
 // A Graphiti knowledge graph (https://github.com/getzep/graphiti) as the agent's memory, through
 // the tools of the Graphiti MCP server you run, called over its streamable HTTP address.
 //
-// Each scope the runtime names ("owner", "contact-<id>", "group-<key>") is a Graphiti group.
-// Every tool of the server names its group, and every call here names the scope's, so one
-// person's memories are never read or written for another.
+// Each scope the runtime names ("owner", "contact-<id>", "group-<key>") is a Graphiti group, after
+// the namespace setting. Every tool of the server names its group, and every call here names the
+// scope's, so one person's memories are never read or written for another. A group ID has letters,
+// digits, "-" and "_" only, and an audience's ID can have anything, so the name is written with
+// ident: each audience keeps a group of its own.
+
+// ident writes s in letters, digits and "-", one way only: any other character, and "_"
+// itself, becomes "_" and two hex digits for each of its UTF-8 bytes ("a:b" is "a_3Ab", "a_b" is
+// "a_5Fb"). Two different strings never give the same one; putting "_" in a character's place,
+// as was done before, gave "a:b" and "a_b" the same.
+function ident(s) {
+  return String(s).replace(/[^A-Za-z0-9-]/gu, (c) => {
+    const escaped = encodeURIComponent(c);
+    return (escaped === c ? "%" + c.charCodeAt(0).toString(16).toUpperCase() : escaped).replace(/%/g, "_");
+  });
+}
 
 function groupOf(host, scope) {
   const ns = String(host.config.namespace || "").trim();
-  return (ns ? ns + "-" + scope : scope).replace(/[^A-Za-z0-9_-]/g, "_");
+  return ident(ns ? ns + "-" + scope : scope);
 }
 
 let session = null;

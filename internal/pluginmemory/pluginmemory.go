@@ -22,12 +22,14 @@ package pluginmemory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -294,7 +296,9 @@ func (m *Manager) Active(ctx context.Context, log *slog.Logger) *Provider {
 		return nil
 	}
 	store := plugins.NewStore(m.stateDir)
-	signature := store.Stamp() + "|" + plugin.Name + "|" + plugin.Root + "|" + fileStamp(filepath.Join(plugin.Root, filepath.FromSlash(plugin.Memory.Entry)))
+	// What the manifest says of the memory is part of it: a linked plugin's manifest is read
+	// again for each run, and an audience it stops naming must stop being served by the next one.
+	signature := store.Stamp() + "|" + plugin.Name + "|" + plugin.Root + "|" + specStamp(plugin.Memory) + "|" + fileStamp(filepath.Join(plugin.Root, filepath.FromSlash(plugin.Memory.Entry)))
 	if m.provider != nil && m.signature == signature {
 		return m.provider
 	}
@@ -330,6 +334,14 @@ func (m *Manager) stopLocked() {
 		go m.provider.host.Close()
 	}
 	m.provider, m.signature = nil, ""
+}
+
+// specStamp is the manifest's memory as one string: the module and the audiences, in no order.
+func specStamp(spec *plugins.MemorySpec) string {
+	audiences := append([]string(nil), spec.Audiences...)
+	sort.Strings(audiences)
+	data, _ := json.Marshal(plugins.MemorySpec{Entry: spec.Entry, Audiences: audiences})
+	return string(data)
 }
 
 func fileStamp(path string) string {

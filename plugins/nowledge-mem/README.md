@@ -3,7 +3,7 @@
 Keeps the owner's memories in their [Nowledge Mem](https://mem.nowledge.co), through Mem's local HTTP API. It is a [memory plugin](../../docs/plugins.md#a-plugin-that-keeps-the-memories): one JavaScript module, `memory.js`, that the agent runs itself.
 
 - **Before each answer** the message is searched in Mem and what is found is given to the agent with it. This also happens for a message sent while the agent is working.
-- **After each answer** the exchange (the message, anything sent while the agent worked, and the final reply) is added to a thread in Mem, in the background: one thread per conversation, named `mistermorph-<conversation>`. Distill a thread into memories in Mem itself.
+- **After each answer** the exchange (the message, anything sent while the agent worked, and the final reply) is added to a thread in Mem, in the background: one thread per conversation, named `mistermorph-<conversation>` (a character other than a letter, a digit or `-` is written as `_` and its bytes in hex, so `console:t1` is `console_3At1`). Distill a thread into memories in Mem itself.
 - **On purpose**: the agent saves, searches and deletes with `memory_save`, `memory_search` and `memory_forget`.
 - **For the owner only**: Mem is one person's memory and keeps nobody's memories apart from anybody else's. The plugin serves your own conversations; for a contact or a group the agent keeps its built-in memories.
 

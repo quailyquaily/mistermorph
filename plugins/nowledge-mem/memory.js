@@ -23,6 +23,17 @@ async function call(host, method, path, body) {
   return res.text ? res.json() : null;
 }
 
+// ident writes s in letters, digits and "-", one way only: any other character, and "_"
+// itself, becomes "_" and two hex digits for each of its UTF-8 bytes ("a:b" is "a_3Ab", "a_b" is
+// "a_5Fb"). Two different strings never give the same one; putting "_" in a character's place,
+// as was done before, gave "a:b" and "a_b" the same.
+function ident(s) {
+  return String(s).replace(/[^A-Za-z0-9-]/gu, (c) => {
+    const escaped = encodeURIComponent(c);
+    return (escaped === c ? "%" + c.charCodeAt(0).toString(16).toUpperCase() : escaped).replace(/%/g, "_");
+  });
+}
+
 export async function search(host, req) {
   const data = await call(host, "GET", "/memories/search?mode=fast&limit=" + req.limit + "&q=" + encodeURIComponent(req.query));
   return ((data && data.memories) || [])
@@ -40,10 +51,11 @@ export async function add(host, req) {
   return { id: memory.id || (data && (data.memory_id || data.id)) || "" };
 }
 
-// One thread per conversation: added to when it is there, made with this exchange when not.
+// One thread per conversation: added to when it is there, made with this exchange when not. The
+// conversation's name is written with ident, so two conversations never share a thread.
 // Distilling a thread into memories is done in Mem.
 export async function ingest(host, req) {
-  const thread = "mistermorph-" + String(req.session || "none").replace(/[^A-Za-z0-9_-]/g, "_");
+  const thread = "mistermorph-" + ident(req.session || "none");
   try {
     await call(host, "POST", "/threads/" + encodeURIComponent(thread) + "/append", { messages: req.messages, deduplicate: true });
   } catch (err) {

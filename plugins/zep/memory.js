@@ -3,11 +3,23 @@
 // Each scope the runtime names ("owner", "contact-<id>", "group-<key>") is a Zep user, with a
 // graph of its own: searches, episodes and deletes all name that graph in their address, so one
 // person's memories are never read or written for another. A user is made the first time
-// something is kept for it.
+// something is kept for it. The user ID is the namespace setting and the scope, written with
+// ident in characters that are safe in an ID and an address: each audience keeps a user of its own.
+
+// ident writes s in letters, digits, "-", "." and "@", one way only: any other character, and "_"
+// itself, becomes "_" and two hex digits for each of its UTF-8 bytes ("a:b" is "a_3Ab", "a_b" is
+// "a_5Fb"). Two different strings never give the same one; putting "_" in a character's place,
+// as was done before, gave "a:b" and "a_b" the same.
+function ident(s) {
+  return String(s).replace(/[^A-Za-z0-9.@-]/gu, (c) => {
+    const escaped = encodeURIComponent(c);
+    return (escaped === c ? "%" + c.charCodeAt(0).toString(16).toUpperCase() : escaped).replace(/%/g, "_");
+  });
+}
 
 function userId(host, scope) {
   const ns = String(host.config.namespace || "").trim();
-  return (ns ? ns + "-" + scope : scope).replace(/[^A-Za-z0-9_.@-]/g, "_");
+  return ident(ns ? ns + "-" + scope : scope);
 }
 
 async function call(host, method, path, body) {

@@ -435,7 +435,7 @@ func TestZepPlugin(t *testing.T) {
 			t.Errorf("%s was called with Authorization %q", r.Path, r.Auth)
 		}
 	}
-	graph := "/api/v4/graphs/uuid-contact-tg_42"
+	graph := "/api/v4/graphs/uuid-contact-tg_3A42"
 	want := []string{
 		"POST /api/v4/users/lookup",
 		"POST /api/v4/users/lookup",
@@ -521,7 +521,7 @@ func TestGraphitiPlugin(t *testing.T) {
 	if len(calls) != 5 {
 		t.Fatalf("calls = %+v", calls)
 	}
-	group := "emma-group-tg_-100"
+	group := "emma-group-tg_3A-100"
 	if !reflect.DeepEqual(calls[0].Args, map[string]any{"query": "notes", "group_ids": []any{group}, "max_facts": float64(4)}) {
 		t.Errorf("search = %+v", calls[0])
 	}
@@ -594,14 +594,14 @@ func TestNowledgeMemPlugin(t *testing.T) {
 	want := []string{
 		"GET /memories/search?mode=fast&limit=2&q=release%20notes",
 		"POST /memories",
-		"POST /threads/mistermorph-console_t1/append", "POST /threads",
-		"POST /threads/mistermorph-console_t1/append",
+		"POST /threads/mistermorph-console_3At1/append", "POST /threads",
+		"POST /threads/mistermorph-console_3At1/append",
 		"DELETE /memories/n1",
 	}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("requests:\n%s\nwant:\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
 	}
-	if got[3].Body["thread_id"] != "mistermorph-console_t1" || got[3].Body["title"] != "where do notes go?" || len(got[3].Body["messages"].([]any)) != 2 {
+	if got[3].Body["thread_id"] != "mistermorph-console_3At1" || got[3].Body["title"] != "where do notes go?" || len(got[3].Body["messages"].([]any)) != 2 {
 		t.Errorf("thread = %v", got[3].Body)
 	}
 }
@@ -687,5 +687,194 @@ func TestMemoryExampleModule(t *testing.T) {
 	// A status that is no success fails the call with what the module says.
 	if err := p.Forget(ctx, scope, "gone"); err == nil || !strings.Contains(err.Error(), "the memory service answered 404") {
 		t.Errorf("forget of a memory that is not there: %v", err)
+	}
+}
+
+// Two audiences whose IDs differ only in characters a service's IDs cannot have keep identities
+// of their own there: what is kept for one is not found, and cannot be deleted, for another.
+func TestMemoryPluginsKeepAudiencesApart(t *testing.T) {
+	ctx := context.Background()
+	// Each pair was one identity when such characters were replaced with "_".
+	pairs := [][2]string{
+		{"group-chat:研发", "group-chat:销售"},
+		{"group-a:b", "group-a_b"},
+		{"contact-x:y z", "contact-x_y_z"},
+		{"group-c_3Ad", "group-c:d"},
+	}
+	check := func(t *testing.T, p *Provider, identities func() map[string]bool) {
+		t.Helper()
+		for _, pair := range pairs {
+			before := len(identities())
+			id, err := p.Add(ctx, pair[0], "likes tea")
+			if err != nil {
+				t.Fatalf("add for %s: %v", pair[0], err)
+			}
+			if found, err := p.Search(ctx, pair[0], "tea", 5); err != nil || len(found) != 1 || found[0].Text != "likes tea" {
+				t.Fatalf("%s does not find its own memory: %+v, %v", pair[0], found, err)
+			} else if id == "" {
+				id = found[0].ID
+			}
+			if found, err := p.Search(ctx, pair[1], "tea", 5); err != nil || len(found) != 0 {
+				t.Errorf("%s finds the memories of %s: %+v, %v", pair[1], pair[0], found, err)
+			}
+			if err := p.Forget(ctx, pair[1], id); err == nil {
+				t.Errorf("%s deleted a memory of %s", pair[1], pair[0])
+			}
+			if err := p.Ingest(ctx, pair[1], "s", exchange); err != nil {
+				t.Fatalf("ingest for %s: %v", pair[1], err)
+			}
+			if found, err := p.Search(ctx, pair[0], "tea", 5); err != nil || len(found) != 1 {
+				t.Errorf("%s finds what was kept for %s: %+v, %v", pair[0], pair[1], found, err)
+			}
+			if got := len(identities()); got != before+2 {
+				t.Errorf("%s and %s made %d identities, want 2: %v", pair[0], pair[1], got-before, identities())
+			}
+		}
+		for id := range identities() {
+			if strings.Trim(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.@-") != "" {
+				t.Errorf("the identity %q has a character the service does not take", id)
+			}
+		}
+	}
+
+	t.Run("graphiti", func(t *testing.T) {
+		type okOut struct {
+			Message string `json:"message,omitempty"`
+			Error   string `json:"error,omitempty"`
+		}
+		type factsOut struct {
+			Facts []map[string]any `json:"facts"`
+		}
+		var mu sync.Mutex
+		groups := map[string][]string{}
+		server := mcp.NewServer(&mcp.Implementation{Name: "graphiti", Version: "1.0"}, nil)
+		mcp.AddTool(server, &mcp.Tool{Name: "add_memory"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, okOut, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			group, _ := in["group_id"].(string)
+			body, _ := in["episode_body"].(string)
+			groups[group] = append(groups[group], body)
+			return nil, okOut{Message: "queued"}, nil
+		})
+		mcp.AddTool(server, &mcp.Tool{Name: "search_memory_facts"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, factsOut, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			out := factsOut{Facts: []map[string]any{}}
+			ids, _ := in["group_ids"].([]any)
+			for _, id := range ids {
+				group, _ := id.(string)
+				for i, body := range groups[group] {
+					out.Facts = append(out.Facts, map[string]any{"uuid": group + "/" + string(rune('0'+i)), "fact": body})
+				}
+			}
+			return nil, out, nil
+		})
+		mcp.AddTool(server, &mcp.Tool{Name: "delete_entity_edge"}, func(_ context.Context, _ *mcp.CallToolRequest, in map[string]any) (*mcp.CallToolResult, okOut, error) {
+			group, _ := in["group_id"].(string)
+			uuid, _ := in["uuid"].(string)
+			if !strings.HasPrefix(uuid, group+"/") {
+				return nil, okOut{Error: "Error deleting entity edge: not found in group"}, nil
+			}
+			return nil, okOut{Message: "deleted"}, nil
+		})
+		httpServer := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))
+		t.Cleanup(httpServer.Close)
+		p := active(t, "graphiti", plugins.ConfigUpdate{Values: map[string]any{"url": httpServer.URL, "namespace": "emma"}})
+		check(t, p, func() map[string]bool {
+			mu.Lock()
+			defer mu.Unlock()
+			out := map[string]bool{}
+			for group := range groups {
+				out[group] = true
+			}
+			return out
+		})
+	})
+
+	t.Run("zep", func(t *testing.T) {
+		var mu sync.Mutex
+		users := map[string]string{}
+		graphs := map[string][]string{}
+		server, _ := recorder(t, func(w http.ResponseWriter, r request) {
+			mu.Lock()
+			defer mu.Unlock()
+			id, _ := r.Body["user_id"].(string)
+			parts := strings.Split(strings.TrimPrefix(r.Path, "/graphs/"), "/")
+			switch {
+			case r.Path == "/users/lookup":
+				if users[id] == "" {
+					http.Error(w, `{}`, http.StatusNotFound)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]string{"uuid": users[id]})
+			case r.Path == "/users":
+				users[id] = "u" + string(rune('a'+len(users)))
+				_ = json.NewEncoder(w).Encode(map[string]string{"uuid": users[id]})
+			case strings.Contains(r.Path, "/search/edges"):
+				items := []map[string]any{}
+				for i, data := range graphs[parts[0]] {
+					items = append(items, map[string]any{"uuid": parts[0] + "." + string(rune('0'+i)), "fact": data})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+			case r.Method == http.MethodDelete:
+				if !strings.HasPrefix(parts[len(parts)-1], parts[0]+".") {
+					http.Error(w, `{}`, http.StatusNotFound)
+					return
+				}
+				_, _ = io.WriteString(w, `{}`)
+			default:
+				data, _ := r.Body["data"].(string)
+				graphs[parts[0]] = append(graphs[parts[0]], data)
+				_, _ = io.WriteString(w, `{}`)
+			}
+		})
+		p := active(t, "zep", plugins.ConfigUpdate{
+			Values:  map[string]any{"base_url": server.URL, "namespace": "emma"},
+			Secrets: map[string]string{"api_key": "z123"},
+		})
+		check(t, p, func() map[string]bool {
+			mu.Lock()
+			defer mu.Unlock()
+			out := map[string]bool{}
+			for id := range users {
+				out[id] = true
+			}
+			return out
+		})
+	})
+}
+
+// Narrowing a linked plugin's memory.audiences changes neither the index nor the module, and
+// still takes effect on the next run: the module that served everyone is not used again.
+func TestActiveFollowsTheManifestsAudiences(t *testing.T) {
+	ctx := context.Background()
+	state, src := t.TempDir(), t.TempDir()
+	manifest := func(memory string) {
+		writeFile(t, filepath.Join(src, plugins.NativeManifest), `{"name":"notes","memory":`+memory+`}`)
+	}
+	manifest(`{"entry":"memory.js","audiences":["owner","contact","conversation"]}`)
+	writeFile(t, filepath.Join(src, "memory.js"), `export function search(host, req) { return []; }`)
+	install(t, state, src)
+	manager := For(state)
+	t.Cleanup(manager.Close)
+	contact, group := plugins.Audience{Kind: "contact", ID: "tg:42"}, plugins.Audience{Kind: "conversation", ID: "tg:-100"}
+	first := manager.Active(ctx, slog.Default())
+	if first == nil || !first.Serves(contact) || !first.Serves(group) {
+		t.Fatalf("provider = %+v, want one that serves everyone", first)
+	}
+
+	// The same audiences in another order are the same memory: the module keeps running.
+	manifest(`{"entry":"memory.js","audiences":["conversation","owner","contact"]}`)
+	if again := manager.Active(ctx, slog.Default()); again != first {
+		t.Error("the module was started again for the same audiences in another order")
+	}
+
+	manifest(`{"entry":"memory.js","audiences":["owner"]}`)
+	narrowed := manager.Active(ctx, slog.Default())
+	if narrowed == nil || narrowed == first {
+		t.Fatalf("provider = %+v, want a new one for the narrowed audiences", narrowed)
+	}
+	if !narrowed.Serves(plugins.Audience{Kind: "owner"}) || narrowed.Serves(contact) || narrowed.Serves(group) {
+		t.Error("the plugin still serves an audience its manifest stopped naming")
 	}
 }

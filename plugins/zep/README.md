@@ -5,7 +5,7 @@ Keeps the agent's memories in [Zep](https://www.getzep.com), through its hosted 
 - **Before each answer** the message is searched in the facts of Zep's knowledge graph and what is found is given to the agent with it. Facts Zep marks as no longer true are left out. This also happens for a message sent while the agent is working.
 - **After each answer** the whole exchange (the message, anything sent while the agent worked, and the final reply) is sent to Zep, in the background. Zep picks the entities and facts out of it.
 - **On purpose**: the agent saves, searches and deletes with `memory_save`, `memory_search` and `memory_forget`. What it saves is added to the graph as a note; what it deletes is one fact.
-- **Apart per audience**: the owner, each contact and each group are each a Zep user (`owner`, `contact-<id>`, `group-<key>`) with a graph of their own. Every call names that graph in its address; the model cannot name another. A user is made in Zep the first time something is kept for it.
+- **Apart per audience**: the owner, each contact and each group are each a Zep user (`owner`, `contact-<id>`, `group-<key>`) with a graph of their own. Every call names that graph in its address; the model cannot name another. A user is made in Zep the first time something is kept for it. In a user ID, a character other than a letter, a digit, `-`, `.` or `@` is written as `_` and its bytes in hex (`contact-tg:42` is `contact-tg_3A42`), so two audiences never share a user.
 
 ## Set up
 
