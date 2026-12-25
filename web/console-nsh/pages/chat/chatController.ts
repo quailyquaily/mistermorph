@@ -505,7 +505,10 @@ export function createChatController() {
   const historyNextCursor = signal("");
   const topics = signal<any[]>([]);
   const topicsLoading = signal(false);
-  // The page's first load for its agent ended: its topics, and so whether it has Solo, are known.
+  // The agent's topics, and so whether it has Solo, are known: its topic list was loaded, by the
+  // page's first load or, when that failed, by whichever load brings the list after it (a retry or
+  // any other: loadTopics), or it has no topics at all. Not after a load that failed: what a share
+  // finds here decides where it goes (receiveShare).
   const chatLoaded = signal(false);
   const topicsNextCursor = signal("");
   // The older pages of the topic list, a press at a time (./olderTopics.ts). A page that fails says
@@ -2105,7 +2108,7 @@ export function createChatController() {
   }
 
   // Every change of a draft's attachments goes through here: a picked file the draft no longer
-  // holds (removed, sent, uploaded and not kept for its preview) goes back to the host, which frees
+  // holds (removed, sent, uploaded and not kept for its preview or as a shared file) goes back to the host, which frees
   // its bytes and revokes its preview URL; a pasted browser File needs nothing.
   function setComposerFileDraft(scope: any, items: ComposerFileItem[]) {
     const key = composerFileDraftKey(scope);
@@ -2207,6 +2210,9 @@ export function createChatController() {
     return uploadPickedFile(endpointRef, file, fields);
   }
 
+  /** A file another app shared: the host keeps it until it is released (lib/platform PickedFile.shared). */
+  const isSharedFile = (file: unknown): file is PickedFile => isPickedFile(file) && file.shared === true;
+
   // At most two of the composer's uploads run at once (components/chat/uploads.ts).
   const composerUploadGate = createUploadGate();
 
@@ -2299,7 +2305,10 @@ export function createChatController() {
           }
           if (dirName === "workspace_dir") workspaceChanged = true;
           // An image stays on the device for its preview until the draft lets it go
-          // (setComposerFileDraft releases it); any other file goes back to the host now.
+          // (setComposerFileDraft releases it), and so does a file another app shared, which the
+          // host deletes when it is released: uploaded is not sent, and until it is sent, removed
+          // or discarded the share must be there to attach again after a restart, or to upload
+          // again when the agent no longer has the upload. Any other file goes back to the host now.
           updateComposerFileDraft(uploadScope, (current) =>
             current.map((item) =>
               item.id === upload.id
@@ -2317,7 +2326,7 @@ export function createChatController() {
                       Number(uploaded?.size_bytes) > 0 ? Number(uploaded.size_bytes) : item.sizeBytes,
                       (key, values) => t(key, values),
                     ),
-                    sourceFile: localImageSource(item) ? item.sourceFile : undefined,
+                    sourceFile: localImageSource(item) || isSharedFile(item.sourceFile) ? item.sourceFile : undefined,
                   }
                 : item,
             ),
@@ -2350,23 +2359,27 @@ export function createChatController() {
   // A share whose destination the user is asked about first: it came while the app talked to
   // another server (`server`), or Solo is this device's mode and this agent has none (`solo`).
   const shareQuestion = signal<{ share: IncomingShare; reason: "server" | "solo"; server: string } | null>(null);
-  let receivingShare = false;
+  // A share is on its way into a composer. A signal, as the question above is read as one: the
+  // share that waits behind this one is taken when it ends (the effect below runs again), with
+  // nothing more from the user.
+  const receivingShare = signal(false);
 
   /**
    * Takes the share that waits and puts its files in a composer: Solo's own conversation in Solo
    * mode, whatever is open (a work thread too), else a new topic. The chat mode decides, never the
    * conversation on screen. The files upload as picked ones do and nothing is sent: the user
    * reviews, may write, and presses Send. A new-topic draft that waits keeps its text and files.
+   * One at a time, and none while another is asked about: the next one is taken after it.
    */
-  async function receiveShare(confirmed?: IncomingShare) {
-    if (receivingShare || !viewActive) return;
-    const waiting = confirmed ?? untracked(incomingShare);
-    if (!waiting || (!confirmed && untracked(shareQuestion))) return;
+  async function receiveShare() {
+    // Nothing is taken, and so nothing counts as given to the page, before all of these hold.
+    if (untracked(receivingShare) || untracked(shareQuestion) || !viewActive) return;
+    if (!untracked(incomingShare)) return;
     // No agent to send to: the share waits.
     if (!String(untracked(submitEndpointRef) || "").trim()) return;
-    receivingShare = true;
+    receivingShare.set(true);
     try {
-      const share = confirmed ?? takeIncomingShare();
+      const share = takeIncomingShare();
       if (!share) return;
       if (share.files.length === 0) {
         // Text or a link alone: no topic, no message.
@@ -2374,38 +2387,50 @@ export function createChatController() {
         err.set(t("chat_share_files_only"));
         return;
       }
-      if (!confirmed) {
-        const meantFor = shareMeantFor(share);
-        const soloMissing = chatModeState.mode === "solo" && untracked(consoleTopicsEnabled) && !untracked(soloMode);
-        if (meantFor || soloMissing) {
-          shareQuestion.set({ share, reason: meantFor ? "server" : "solo", server: meantFor });
-          return;
-        }
+      const meantFor = shareMeantFor(share);
+      const soloMissing = chatModeState.mode === "solo" && untracked(consoleTopicsEnabled) && !untracked(soloMode);
+      if (meantFor || soloMissing) {
+        shareQuestion.set({ share, reason: meantFor ? "server" : "solo", server: meantFor });
+        return;
       }
-      if (untracked(messageEdit)) cancelMessageEdit();
-      if (untracked(soloMode)) {
-        if (!untracked(soloConversationShown)) selectTopic(SOLO_TOPIC_ID, { replace: true });
-      } else if (!untracked(creatingTopic) || untracked(startedFromSoloDraft) || untracked(incognitoDraft)) {
-        startNewTopic();
-      } else {
-        syncMobileTopicView({ preferChat: true });
-      }
-      // The destination's own draft comes back first: a file-only share gets words only where none wait.
-      await Promise.resolve();
-      if (!viewActive) return;
-      if (!String(untracked(taskInput) || "").trim()) setTaskInput(t("chat_share_default_message"));
-      await uploadComposerFileList(share.files);
+      await attachShare(share);
     } finally {
-      receivingShare = false;
+      receivingShare.set(false);
     }
+  }
+
+  /** A taken share's files into the composer the chat mode names. `receivingShare` is held by the caller. */
+  async function attachShare(share: IncomingShare) {
+    if (untracked(messageEdit)) cancelMessageEdit();
+    if (untracked(soloMode)) {
+      if (!untracked(soloConversationShown)) selectTopic(SOLO_TOPIC_ID, { replace: true });
+    } else if (!untracked(creatingTopic) || untracked(startedFromSoloDraft) || untracked(incognitoDraft)) {
+      startNewTopic();
+    } else {
+      syncMobileTopicView({ preferChat: true });
+    }
+    // The destination's own draft comes back first: a file-only share gets words only where none wait.
+    await Promise.resolve();
+    if (!viewActive) return;
+    if (!String(untracked(taskInput) || "").trim()) setTaskInput(t("chat_share_default_message"));
+    await uploadComposerFileList(share.files);
   }
 
   function answerShareQuestion(attach: boolean) {
     const asked = untracked(shareQuestion);
-    if (!asked) return;
-    shareQuestion.set(null);
-    if (attach) void receiveShare(asked.share);
-    else discardShare(asked.share);
+    if (!asked || untracked(receivingShare)) return;
+    if (!attach) {
+      // The question gone, the effect below takes the share that waited behind it.
+      shareQuestion.set(null);
+      discardShare(asked.share);
+      return;
+    }
+    // Held before the question goes, in one step: the share behind it is not taken first.
+    batch(() => {
+      receivingShare.set(true);
+      shareQuestion.set(null);
+    });
+    void attachShare(asked.share).finally(() => receivingShare.set(false));
   }
   const shareQuestionText = () => {
     const asked = shareQuestion();
@@ -2413,11 +2438,13 @@ export function createChatController() {
     return asked.reason === "server" ? t("chat_share_other_server", { server: asked.server }) : t("chat_share_no_solo");
   };
 
-  // Once the page's topics are loaded (Solo is known then), and again for each share that comes.
+  // Once the page's topics are loaded (Solo is known then), and again for each share that comes:
+  // also the one that came while another was received or asked about, once that one is done.
   effect(() => {
     const share = incomingShare();
+    const busy = receivingShare() || shareQuestion() !== null;
     const ready = chatLoaded() && !topicsLoading() && !sending();
-    if (!share || !ready) return;
+    if (!share || !ready || busy) return;
     untracked(() => void receiveShare());
   });
 
@@ -3987,6 +4014,9 @@ export function createChatController() {
         topicsNextCursor.set(String(data?.next_cursor || "").trim());
         topicsLoadError.set("");
         topicsFromLastTime.set(false);
+        // The list the page's first load did not bring (it failed, or its answer was dropped) is
+        // here now, by a retry or any other load. The first load says so itself, when all of it ended.
+        if (firstLoadEndedKey !== null && firstLoadEndedKey === loadedEndpointKey) chatLoaded.set(true);
         // A fresh first page and its cursor: an older page that failed before is not the one now.
         if (!untracked(topicsLoadingOlder)) olderTopics.clearError();
       });
@@ -4339,7 +4369,13 @@ export function createChatController() {
     }
   }
 
-  async function refreshChatData(options: { preferredTopicID?: string; preserveSelection?: boolean; preserveDraft?: boolean } = {}) {
+  // The agents the page is on (its own and the one it sends to), as its first load took them, and
+  // those whose first load ended, with the topic list or without.
+  let loadedEndpointKey: string | null = null;
+  let firstLoadEndedKey: string | null = null;
+
+  /** True when the agent's topic list was loaded, or it has no topics to load; false when that failed or its answer was dropped. */
+  async function refreshChatData(options: { preferredTopicID?: string; preserveSelection?: boolean; preserveDraft?: boolean } = {}): Promise<boolean> {
     let topicsLoaded = true;
     const preferred = normalizeTopicID(options.preferredTopicID);
     if (untracked(consoleTopicsEnabled) && preferred && normalizeTopicID(untracked(selectedTopicID)) === preferred) {
@@ -4349,12 +4385,13 @@ export function createChatController() {
       topicsLoaded = await loadTopics(options);
       await early;
       if (normalizeTopicID(untracked(selectedTopicID)) !== preferred) await loadHistory({ keepError: !topicsLoaded });
-      return;
+      return topicsLoaded;
     }
     if (untracked(consoleTopicsEnabled)) topicsLoaded = await loadTopics(options);
     else resetTopicState();
     // The Vue page cleared a failed topic load's error here at once; it stays until the next load.
     await loadHistory({ keepError: !topicsLoaded });
+    return topicsLoaded;
   }
 
   /* ---------- a failed load, and its Refresh ---------- */
@@ -4395,6 +4432,7 @@ export function createChatController() {
         // As the first load: the selected topic stays (and opens), a new chat being written stays,
         // and with neither a phone goes to the topic list once it comes.
         const topicID = normalizeTopicID(untracked(selectedTopicID));
+        // When the first load failed and this one brings the list, the topics are known (loadTopics).
         await refreshChatData({ preferredTopicID: topicID, preserveSelection: Boolean(topicID), preserveDraft: true });
       } else {
         await loadHistory();
@@ -5697,7 +5735,6 @@ export function createChatController() {
   });
 
   // Loading starts once the agent is known, and starts again for another agent.
-  let loadedEndpointKey: string | null = null;
   effect(() => {
     const key = `${pageEndpointRef()}\u0000${submitEndpointRef()}`;
     untracked(() => {
@@ -5724,10 +5761,24 @@ export function createChatController() {
       }
       const topicID = routeTopicID();
       chatLoaded.set(false);
-      void refreshChatData({ preferredTopicID: topicID, preserveSelection: Boolean(topicID) }).finally(() => {
-        if (key === loadedEndpointKey) chatLoaded.set(true);
-        focusComposerOnDesktop();
-      });
+      void refreshChatData({ preferredTopicID: topicID, preserveSelection: Boolean(topicID) })
+        .then((topicsLoaded) => {
+          if (key !== loadedEndpointKey) return;
+          firstLoadEndedKey = key;
+          // Only what was loaded is known (an agent without topics has none to load). A load that
+          // failed leaves it unknown until the list is loaded: by a retry (retryChatLoad, which the
+          // page also tries by itself while the failure stays) or any other load, in loadTopics.
+          if (topicsLoaded) {
+            chatLoaded.set(true);
+            return;
+          }
+          // Neither loaded nor failed: the answer was dropped, the conversation having changed
+          // while it came. Nothing would ask again, so this does, for the conversation there is now.
+          if (untracked(consoleTopicsEnabled) && untracked(topicsLoadError) === "") {
+            void loadTopics({ preserveSelection: true, preserveDraft: true });
+          }
+        })
+        .finally(() => focusComposerOnDesktop());
       void loadComposerLLMProfiles();
       void loadAvailableCoders();
     });

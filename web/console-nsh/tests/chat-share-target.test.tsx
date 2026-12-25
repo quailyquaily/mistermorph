@@ -3,7 +3,9 @@
 // in Solo mode, whatever conversation is open; its files upload as picked ones do and nothing is
 // sent before Send. A share is attached once however often the app is told of it; files the device
 // could not keep say why; text alone makes no topic; a share meant for another server, or for a
-// Solo this agent does not have, asks first.
+// Solo this agent does not have, asks first. A share's files stay in the host until they are sent,
+// removed or discarded (an upload alone lets none go); the share that waits behind another is taken
+// once that one is in its composer or answered; Solo is judged missing only on a loaded topic list.
 import { expect, test } from "nsh/test";
 import { type ApiHandler, type ApiRequest, MOBILE_SERVER_KEY, openConsole } from "./harness";
 
@@ -17,6 +19,7 @@ const SOLO = { "mistermorph.chatMode": "solo" };
 const FEATURES = ["pickFile", "saveFile", "shareTarget"];
 const DEFAULT_WORDS = "Please review the attached files.";
 const file = (id: string, name: string, type = "application/pdf", size = 10, refused = "") => ({ id, name, type, size, preview: "", ...(refused ? { refused } : {}) });
+const SHARE_2 = { id: "share-2", files: [file("share-2/1", "report.pdf")] };
 const SHARE = { id: "share-1", files: [file("share-1/1", "report.pdf"), file("share-1/2", "notes.txt", "text/plain")] };
 
 interface Opened {
@@ -25,6 +28,8 @@ interface Opened {
   kv?: Record<string, string>;
   shares?: unknown[];
   fail?: Set<string>;
+  /** How many of the first loads of the topic list fail. */
+  topicsFail?: number;
 }
 
 async function open(options: Opened = {}) {
@@ -32,8 +37,17 @@ async function open(options: Opened = {}) {
   const tasks: any[] = [];
   const released: string[] = [];
   const uploads: any[] = [];
+  let topicsToFail = options.topicsFail ?? 0;
+  let topicLoads = 0;
   const api: Record<string, ApiHandler> = {
-    "GET /proxy:/topics": { body: { items: options.topics ?? TOPICS } },
+    "GET /proxy:/topics": () => {
+      topicLoads += 1;
+      if (topicsToFail > 0) {
+        topicsToFail -= 1;
+        return { status: 502, body: { error: "agent unreachable" } };
+      }
+      return { body: { items: options.topics ?? TOPICS } };
+    },
     "GET /proxy:/tasks": { body: { items: [] } },
     "GET /proxy:/todo/tasks": { body: { tasks: [] } },
     "GET /proxy:/tasks/task-1": { body: { id: "task-1", task: "x", status: "running", topic_id: "topic-new", created_at: T0 } },
@@ -69,7 +83,7 @@ async function open(options: Opened = {}) {
       },
     },
   });
-  return { ...opened, tasks, released, uploads, share: (next: unknown[]) => ((waiting = next), opened.app.host.send("morph.share.arrived", {})) };
+  return { ...opened, tasks, released, uploads, topicLoads: () => topicLoads, share: (next: unknown[]) => ((waiting = next), opened.app.host.send("morph.share.arrived", {})) };
 }
 
 const lastLocation = (app: Awaited<ReturnType<typeof openConsole>>["app"]) => {
@@ -93,6 +107,9 @@ test("in Topics mode a share goes to a new topic, whatever topic is open, and is
   ]);
   // Nothing was sent by the share itself.
   expect(tasks).toHaveLength(0);
+  // Uploaded is not sent: the host still keeps both, for a restart of the app before Send.
+  await app.wait(200);
+  expect(released).toEqual([]);
 
   await app.press("id:chat-composer-send");
   await app.waitUntil(() => tasks.length === 1);
@@ -102,7 +119,8 @@ test("in Topics mode a share goes to a new topic, whatever topic is open, and is
     { dir_name: "file_cache_dir", path: "shared/report.pdf" },
     { dir_name: "file_cache_dir", path: "shared/notes.txt" },
   ]);
-  // Each file went back to the host, which deletes it.
+  // Sent: each file went back to the host, which deletes it.
+  await app.waitUntil(() => released.length === 2);
   expect(released.sort()).toEqual(["share-1/1", "share-1/2"]);
 });
 
@@ -175,7 +193,11 @@ test("files the device could not keep say why, and hold Send until they are remo
   await app.press("role:button[Remove from task: movie.mov]");
   await app.press("role:button[Remove from task: gone.pdf]");
   await app.waitUntil(() => app.enabled("id:chat-composer-send"));
-  // The uploaded one went back to the host at once, the others when removed: nothing stays on the device.
+  // The removed ones went back to the host. The uploaded one stays there until it is sent or removed.
+  await app.wait(200);
+  expect(released.sort()).toEqual(["share-1/2", "share-1/3"]);
+  await app.press("role:button[Remove from task: report.pdf]");
+  await app.waitUntil(() => released.length === 3);
   expect(released.sort()).toEqual(["share-1/1", "share-1/2", "share-1/3"]);
 });
 
@@ -192,10 +214,85 @@ test("removing every shared file sends nothing and makes no topic", async () => 
   const { app, tasks, released } = await open();
   await app.waitFor("id:chat-composer-files");
   await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  expect(released).toEqual([]);
   await app.press("role:button[Remove from task: report.pdf]");
+  await app.waitUntil(() => released.length === 1);
+  expect(released).toEqual(["share-1/1"]);
   await app.press("role:button[Remove from task: notes.txt]");
   await app.waitUntil(() => released.length === 2);
   expect(tasks).toHaveLength(0);
+});
+
+test("a share that came while another was received is taken after it, with nothing more from the user", async () => {
+  const { app, uploads, tasks } = await open({ shares: [SHARE, SHARE_2] });
+  await app.waitFor("id:chat-composer-files");
+  // Both, one after the other, in the same new topic's composer.
+  await app.waitUntil(() => uploads.length === 3);
+  expect(uploads.map((upload) => upload.id)).toEqual(["share-1/1", "share-1/2", "share-2/1"]);
+  expect(app.count("role:button[Remove from task: report.pdf]")).toBe(2);
+  expect(lastLocation(app)).toBe("/e/default/chat");
+  expect(tasks).toHaveLength(0);
+  // Each once.
+  await app.wait(400);
+  expect(uploads).toHaveLength(3);
+});
+
+test("a share that came while another was asked about is taken once that one is attached", async () => {
+  const noSolo = TOPICS.filter((topic) => topic.id !== "_solo" && topic.id !== "thread-1");
+  const { app, uploads, released } = await open({ kv: SOLO, topics: noSolo, shares: [SHARE, SHARE_2] });
+  await app.waitFor("id:chat-share-question");
+  // The second one waits behind the question: nothing of either is uploaded.
+  await app.wait(400);
+  expect(uploads).toHaveLength(0);
+  await app.press("Attach");
+  await app.waitUntil(() => uploads.length === 2);
+  expect(uploads.map((upload) => upload.id)).toEqual(["share-1/1", "share-1/2"]);
+  // The second share is taken by itself: no message, no other page. It has the same question to
+  // ask (Solo is as missing for it), and goes on from its own answer.
+  await app.waitFor("id:chat-share-question");
+  expect(uploads).toHaveLength(2);
+  await app.press("Attach");
+  await app.waitUntil(() => uploads.length === 3);
+  expect(uploads[2].id).toBe("share-2/1");
+  expect(released).toEqual([]);
+});
+
+test("a share that came while another was asked about is taken once that one is discarded", async () => {
+  const noSolo = TOPICS.filter((topic) => topic.id !== "_solo" && topic.id !== "thread-1");
+  const { app, uploads, released } = await open({ kv: SOLO, topics: noSolo, shares: [SHARE, SHARE_2] });
+  await app.waitFor("id:chat-share-question");
+  await app.press("Discard");
+  await app.waitUntil(() => released.length === 1);
+  expect(released).toEqual(["share-1"]);
+  // The question again, for the second share.
+  await app.wait(300);
+  await app.waitFor("id:chat-share-question");
+  await app.press("Attach");
+  await app.waitUntil(() => uploads.length === 1);
+  expect(uploads[0].id).toBe("share-2/1");
+  expect(released).toEqual(["share-1"]);
+});
+
+test("a share behind text alone is taken after the text is declined", async () => {
+  const { app, uploads, released } = await open({ shares: [{ id: "share-9", files: [] }, SHARE_2] });
+  // (The notice of the declined text is not looked for: the next share's upload clears the notices.)
+  await app.waitUntil(() => uploads.length === 1);
+  expect(uploads[0].id).toBe("share-2/1");
+  expect(released).toEqual(["share-9"]);
+  expect(app.count("role:button[Remove from task: report.pdf]")).toBe(1);
+});
+
+test("a topic list that failed to load does not say the agent has no Solo: the share waits for the list", async () => {
+  const { app, uploads, topicLoads } = await open({ kv: SOLO, location: "/e/default/chat", topicsFail: 1 });
+  // The first load failed: whether there is a Solo is not known, and nothing is asked or attached.
+  await app.waitUntil(() => topicLoads() >= 1);
+  await app.wait(500);
+  expect(app.count("id:chat-share-question")).toBe(0);
+  expect(uploads).toHaveLength(0);
+  // The page tries again by itself; with the list there, the share goes to Solo.
+  await app.waitUntil(() => uploads.length === 2, { timeout: 15000 });
+  expect(app.count("id:chat-share-question")).toBe(0);
+  expect(uploads.map((upload) => upload.fields)).toEqual([{ topic_id: "_solo" }, { topic_id: "_solo" }]);
 });
 
 test("text or a link alone makes no topic: the app says it takes files", async () => {
@@ -295,6 +392,10 @@ test("the phone app uploads a shared file from the native part's store and lets 
   expect(app.texts().some((text) => text.startsWith("Not uploaded: larger than"))).toBe(true);
   await app.press("role:button[Remove from task: big.mov]");
   await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  // The removed one is deleted; the uploaded one stays in the native part's store until it is sent.
+  await app.waitUntil(() => native("morph.share.release").length === 1);
+  await app.wait(200);
+  expect(native("morph.share.release").map((call) => call.id)).toEqual(["0001a2b3c4d5e6f7/2"]);
   await app.press("id:chat-composer-send");
   await app.waitUntil(() => tasks.length === 1);
   expect(tasks[0].file_references).toEqual([{ dir_name: "file_cache_dir", path: "shared/report.pdf" }]);

@@ -292,7 +292,7 @@ async function probeShare(): Promise<boolean> {
 async function sharePending() {
   if (!nativeShare) return [];
   const answer = await host.call("morph.share.pending", {}, { timeout: 15000 });
-  const shares: { id: string; files: { id: string; name: string; size: number; type: string; preview: string; refused?: string }[] }[] = [];
+  const shares: { id: string; files: { id: string; name: string; size: number; type: string; preview: string; shared: boolean; refused?: string }[] }[] = [];
   for (const share of (Array.isArray(answer) ? answer : []) as any[]) {
     const id = String(share?.id || "");
     if (!id) continue;
@@ -307,7 +307,10 @@ async function sharePending() {
         name: String(file?.name || "file"),
         size: Number(file?.size) || 0,
         type: String(file?.type || "application/octet-stream"),
+        // The native part has no URL to show one by.
         preview: "",
+        // Kept in the native part's store until it is released (lib/platform PickedFile.shared).
+        shared: true,
         ...(refused ? { refused } : {}),
       });
     }

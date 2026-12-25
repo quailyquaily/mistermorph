@@ -695,6 +695,12 @@ export interface PickedFile {
    * `unreadable`, `too_many`, `no_space`). It has no bytes: it is never uploaded.
    */
   refused?: string;
+  /**
+   * A file another app shared (`pendingShares`). The host keeps it over a restart of the app, and
+   * until it is released: only a file that was sent, removed or discarded is given back, never one
+   * that was merely uploaded, so a share that was not sent yet can be attached again.
+   */
+  shared?: boolean;
 }
 
 export interface UploadTarget {
@@ -864,7 +870,8 @@ export function releaseFile(file: PickedFile) {
 /**
  * What another app shared to this one through the system's share sheet (`hasFeature("shareTarget")`:
  * the Android app's native part). The files are held by the host as picked files are: upload them
- * with `uploadFile`, give each back with `releaseFile`. One without files was text or a link alone.
+ * with `uploadFile`, give each back with `releaseFile` once it is sent, removed or discarded (not
+ * when it is uploaded: `PickedFile.shared`). One without files was text or a link alone.
  */
 export interface IncomingShare {
   id: string;
@@ -878,7 +885,12 @@ export interface IncomingShare {
 export async function pendingShares(): Promise<IncomingShare[]> {
   if (!hosted || !hasFeature("shareTarget")) return [];
   const shares = await hostChannel.call("morph.share.pending", {}, { timeout: 0 });
-  return Array.isArray(shares) ? (shares as IncomingShare[]) : [];
+  if (!Array.isArray(shares)) return [];
+  // Whatever the host says of them, a share's files are shared ones (PickedFile.shared).
+  return (shares as IncomingShare[]).map((share) => ({
+    ...share,
+    files: (Array.isArray(share?.files) ? share.files : []).map((file) => ({ ...file, shared: true })),
+  }));
 }
 
 /** Lets a whole share go: what is left of its files is deleted. */

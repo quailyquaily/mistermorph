@@ -79,7 +79,7 @@ public final class ShareReceiveActivity extends Activity {
         state.putBoolean(HANDLED, true);
     }
 
-    /** The files a share names, in its order, each once: `EXTRA_STREAM` and the clip's items. */
+    /** The files a share names, in its order, each once: `EXTRA_STREAM` and the clip's `content:` items. */
     @SuppressWarnings("deprecation")
     private static List<Uri> sharedUris(Intent intent) {
         Set<Uri> found = new LinkedHashSet<>();
@@ -98,7 +98,9 @@ public final class ShareReceiveActivity extends Activity {
             if (clip != null) {
                 for (int i = 0; i < clip.getItemCount(); i++) {
                     Uri uri = clip.getItemAt(i).getUri();
-                    if (uri != null) found.add(uri);
+                    // A clip also carries what is no file: a link that was shared as text has its
+                    // address here. Only what a provider serves is a file of the share.
+                    if (uri != null && ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) found.add(uri);
                 }
             }
         } catch (RuntimeException unreadable) {

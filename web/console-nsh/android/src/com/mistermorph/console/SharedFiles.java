@@ -45,8 +45,10 @@ final class SharedFiles {
     static final String TOO_MANY = "too_many";
     static final String NO_SPACE = "no_space";
 
+    /** A file's number in its share: as many as were shared, so never a fixed few digits. It fits an int. */
+    private static final String FILE_NUMBER = "[0-9]{1,9}";
     private static final Pattern SHARE_ID = Pattern.compile("[0-9a-f]{8,40}");
-    private static final Pattern FILE_ID = Pattern.compile("([0-9a-f]{8,40})/([0-9]{1,3})");
+    private static final Pattern FILE_ID = Pattern.compile("([0-9a-f]{8,40})/(" + FILE_NUMBER + ")");
     private static final SecureRandom RANDOM = new SecureRandom();
 
     /** The time, so a test can move it. */
@@ -186,13 +188,13 @@ final class SharedFiles {
                 continue;
             }
             List<Map<String, Object>> files = new ArrayList<>();
-            for (int index = 1; index <= MAX_FILES * 4; index++) {
+            // Every file that was recorded, also those past MAX_FILES: each is listed with why it
+            // is refused and can be let go, so no share is left that shows nothing. Released ones
+            // leave gaps.
+            int last = highest(dir);
+            for (int index = 1; index <= last; index++) {
                 File entry = new File(dir, String.valueOf(index));
-                if (!entry.isDirectory()) {
-                    // Released ones leave gaps; past the last one there is nothing.
-                    if (index > highest(dir)) break;
-                    continue;
-                }
+                if (!entry.isDirectory()) continue;
                 Map<String, Object> file = new LinkedHashMap<>();
                 file.put("id", dir.getName() + "/" + index);
                 file.put("name", read(new File(entry, "name"), "file"));
@@ -266,7 +268,7 @@ final class SharedFiles {
         String[] names = dir.list();
         if (names == null) return 0;
         for (String name : names) {
-            if (name.matches("[0-9]{1,3}")) highest = Math.max(highest, Integer.parseInt(name));
+            if (name.matches(FILE_NUMBER)) highest = Math.max(highest, Integer.parseInt(name));
         }
         return highest;
     }

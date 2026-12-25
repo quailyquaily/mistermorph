@@ -157,6 +157,32 @@ public final class SharedFilesTest {
         check(all.get(SharedFiles.MAX_FILES - 1).get("error") == null && SharedFiles.TOO_MANY.equals(all.get(SharedFiles.MAX_FILES).get("error")), "the ones past the limit are refused");
         store.release(many.id);
 
+        // Far more than that, and past three digits: every one is told and can be let go, and the
+        // share goes with its last. None is left that shows nothing.
+        for (int total : new int[] {140, 1005}) {
+            SharedFiles.Incoming crowd = store.begin();
+            for (int i = 0; i < total; i++) {
+                if (i % 2 == 0) crowd.add(bytes("x"), "c" + i + ".txt", "text/plain", 1);
+                else crowd.reject("c" + i + ".txt", "text/plain", SharedFiles.UNREADABLE, 1);
+            }
+            crowd.commit();
+            List<Map<String, Object>> crowded = files(store.pending().get(0));
+            check(crowded.size() == total, "all " + total + " are told: " + crowded.size());
+            for (int i = 0; i < total; i++) {
+                Map<String, Object> file = crowded.get(i);
+                check((crowd.id + "/" + (i + 1)).equals(file.get("id")) && ("c" + i + ".txt").equals(file.get("name")), "in order, by name: " + file);
+                Object expected = i >= SharedFiles.MAX_FILES ? SharedFiles.TOO_MANY : i % 2 == 0 ? null : SharedFiles.UNREADABLE;
+                check(expected == null ? file.get("error") == null : expected.equals(file.get("error")), "file " + (i + 1) + " of " + total + ": " + file);
+            }
+            check(SharedFiles.TOO_MANY.equals(store.error(crowd.id + "/" + total)) && store.data(crowd.id + "/" + total) == null, "the last one is refused, by its id");
+            // The first ones let go: the rest still shows, the last ones too.
+            for (int i = 0; i < 128; i++) store.release((String) crowded.get(i).get("id"));
+            List<Map<String, Object>> rest = files(store.pending().get(0));
+            check(rest.size() == total - 128 && (crowd.id + "/129").equals(rest.get(0).get("id")) && SharedFiles.TOO_MANY.equals(rest.get(0).get("error")), "what is past the first 128 still shows: " + rest.size());
+            for (Map<String, Object> file : rest) store.release((String) file.get("id"));
+            check(store.pending().isEmpty() && !new File(root, "shared/" + crowd.id).exists(), "the share goes with its last file, however many it had");
+        }
+
         // A share without a file (text alone) waits empty, for the app to say so.
         SharedFiles.Incoming empty = store.begin();
         empty.commit();
