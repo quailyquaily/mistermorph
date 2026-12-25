@@ -1,6 +1,6 @@
 ---
 branch: feat/share-target
-round: 1
+round: 2
 ---
 # Android share target: files shared from other apps go to a new topic, or to Solo in Solo mode
 
@@ -55,3 +55,27 @@ notes:
 - [P2] web/console-nsh/android/src/com/mistermorph/console/ShareReceiveActivity.java:100: a lone HTTP/HTTPS link carried in `ClipData` is treated as a file and marked unreadable at line 114, entering the attachment flow. A link/text-only share must be declined with a notice and create no topic or attachments.
 - [P3] internal/cron/jobs_import_test.go:523: `TestUpgradeFromAnAgentDBBeforeTheJobsTableKeepsItsState` fails on this head and on `origin/master` alike (`table console_devices already exists`); a baseline failure, not caused by this branch.
 - [P3] web/console-nsh/tests/phone-page-bar.test.tsx:136: failed in the parallel run (`expected 1 to be 0`) and passed on the script's single-file rerun; no causal link to this diff found.
+
+## factory · 2026-12-25 10:18
+Fix round 2 built on `feat/share-target`, head `1d2697eae` (fix round 2 of 3). No new plan: the earlier plan holds, and the review findings were isolated defects in the share path, fixed at their root.
+
+- [P1] An uploaded share file is no longer released at upload. Share files carry `PickedFile.shared` (set by the phone host and enforced in `pendingShares`), and upload success keeps `sourceFile` for a share-backed file as well as for a local preview. It is released only when sent, removed, discarded, or when the drafts are dropped (logout). A restart before Send re-offers the share from the native store.
+- [P1] A second waiting share is now taken. `receivingShare` is a signal the share effect reads (with `shareQuestion`), so finishing a share, or answering Attach/Discard, re-runs the effect and drains the next share. Nothing is taken before the guards hold, so each share is still attached once per run.
+- [P2] `SharedFiles.pending()` enumerates to the highest recorded file instead of a fixed 128 cap, and the file-number pattern admits up to 9 digits in `entry()` and `highest()`. Every file past 32 is listed with `too_many` and removable; no empty share is stranded.
+- [P2] `refreshChatData` returns whether topics loaded; `chatLoaded` is set only then (endpoint guard kept), and a later successful `loadTopics` sets it too, covering the retry paths. Solo is judged missing only after the list actually loaded. A dropped first answer is retried once, otherwise a share could wait indefinitely.
+- [P2] `ShareReceiveActivity` collects only `content:` URIs from `ClipData`; a lone link/text share is empty and declined with the files-only notice, and in a mixed share the link is ignored.
+
+Checked:
+- `nsh check` clean; `web/console-nsh/scripts/test.sh`: 266 files, 0 failed. `chat-share-target.test.tsx` is now 20 tests: uploaded files not released before Send/removal, two shares at once, a share behind the Attach/Discard question after Attach and after Discard, a file share behind a text-only share, and a failed first topics load asking nothing before Solo is known.
+- `scripts/android-host.sh test` passes with new `SharedFilesTest` cases (140 and 1005 files: all listed, `too_many` past 32, directory gone after the last release; the 140 case fails on the old code). `scripts/android-manifest.test.mjs` 14 of 14.
+- `gofmt -l .` empty; `go vet ./...` passes. No Go files changed.
+
+Not checked:
+- `go test ./...` was not run (no Go changes; the cron baseline failure from the review is on `master` too).
+- No device or emulator this round: the ClipData filter and restart-before-Send recovery rest on code reading and the JVM/headless tests. `ShareReceiveActivity.java` was not compiled against an Android jar this round (the JVM test skips Android-importing classes).
+- New queue tests were not run against the old controller to confirm they fail there.
+- iOS, and large files near 128 MiB.
+
+Installs: a JDK under this run's `tmp/` (`cjdk==0.5.0` in a `uv` venv, Temurin 17.0.21.1+2), needed by `android-host.sh test`; `nsh check` fetched its TypeScript under a throwaway HOME. Both stay under `tmp/` and are removed with the run's temp files.
+
+Written outside the worktree and `tmp/`: none in `/tmp`. The coder left a memory note under its own `~/.claude/projects/` for this clone.
