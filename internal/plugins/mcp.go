@@ -332,6 +332,9 @@ type mcpWanted struct {
 	cfg       mcphost.ServerConfig
 	signature string
 	err       error
+	// shadowed is set when the owner's configuration has a server of this name: the name, and
+	// $mcp_<name>, are the owner's server's alone.
+	shadowed bool
 }
 
 // mcpWantedOf lists the enabled plugins' servers in order. taken holds the lower-cased names
@@ -346,6 +349,7 @@ func mcpWantedOf(plugins []*Plugin, taken map[string]bool) []mcpWanted {
 			want := mcpWanted{plugin: p.Name, cfg: mcphost.ServerConfig{Name: server.Name, Enable: true, Type: server.Type, Description: server.Description}}
 			switch {
 			case taken[key]:
+				want.shadowed = true
 				want.err = fmt.Errorf("the name is used by a server of the mcp.servers configuration")
 			case owner[key] != "":
 				want.err = fmt.Errorf("the name is used by a server of the plugin %s", owner[key])
@@ -369,7 +373,8 @@ func mcpWantedOf(plugins []*Plugin, taken map[string]bool) []mcpWanted {
 // is connected by the first run after its plugin was switched on and then kept, for all runs,
 // until the plugin is switched off, removed or set up differently. One that does not connect
 // costs its plugin's tools, never the run. taken holds the lower-cased names of the servers the
-// owner configured. A steer run may call none of these tools.
+// owner configured: a plugin's server of such a name is not used and has no status, so that the
+// name and $mcp_<name> stay the owner's server's. A steer run may call none of these tools.
 func (rt *Runtime) MCP(ctx context.Context, log *slog.Logger, taken map[string]bool) ([]tools.Tool, []mcphost.ServerStatus) {
 	if rt == nil {
 		return nil, nil
@@ -385,6 +390,10 @@ func (rt *Runtime) MCP(ctx context.Context, log *slog.Logger, taken map[string]b
 	var outTools []tools.Tool
 	var statuses []mcphost.ServerStatus
 	for _, want := range wanted {
+		if want.shadowed {
+			log.Warn("plugin_mcp_server_unusable", "plugin", want.plugin, "server", want.cfg.Name, "error", want.err.Error())
+			continue
+		}
 		status := mcphost.ServerStatus{Config: want.cfg}
 		key := strings.ToLower(want.cfg.Name)
 		switch {
@@ -404,11 +413,23 @@ func (rt *Runtime) MCP(ctx context.Context, log *slog.Logger, taken map[string]b
 		}
 		statuses = append(statuses, status)
 	}
-	if len(rt.mcp) > 0 && !rt.mcpSweeping {
-		rt.mcpSweeping = true
-		go rt.mcpSweep(log)
-	}
+	rt.mcpEnsureSweepLocked(log)
 	return outTools, statuses
+}
+
+// mcpEnsureSweepLocked starts the sweep when a server is held and none runs. Whatever puts a
+// server in rt.mcp calls it, so that every held server is stopped when its plugin is switched
+// off, removed or set up differently, whether or not a later run asks.
+func (rt *Runtime) mcpEnsureSweepLocked(log *slog.Logger) {
+	if len(rt.mcp) == 0 || rt.mcpSweeping {
+		return
+	}
+	every := rt.mcpSweepEvery
+	if every <= 0 {
+		every = mcpSweepEvery
+	}
+	rt.mcpSweeping = true
+	go rt.mcpSweep(log, every)
 }
 
 // mcpConnectLocked returns the server's live entry, connecting it when it is not connected, has
@@ -454,11 +475,17 @@ func (rt *Runtime) mcpConnectLocked(ctx context.Context, log *slog.Logger, key s
 // server when it is not connected (an on-demand one too). The tools a server's allowed_tools
 // leaves out cannot be called.
 func (rt *Runtime) callPluginMCP(ctx context.Context, log *slog.Logger, p *Plugin, server, tool string, input map[string]any) (string, error) {
+	if log == nil {
+		log = slog.Default()
+	}
 	plugins, _ := rt.current(log)
 	var found tools.Tool
 	err := func() error {
 		rt.mcpMu.Lock()
 		defer rt.mcpMu.Unlock()
+		// The connection made here is held like one a run made: without the sweep, a server only
+		// hooks call would outlive its plugin until some later run.
+		defer rt.mcpEnsureSweepLocked(log)
 		for _, want := range mcpWantedOf(plugins, nil) {
 			if want.plugin != p.Name || !strings.EqualFold(want.cfg.Name, server) {
 				continue
@@ -511,8 +538,8 @@ func (rt *Runtime) mcpDropStaleLocked(wanted []mcpWanted) {
 
 // mcpSweep stops the servers of plugins that were switched off, removed or reconfigured while no
 // run asks for them. It ends when no server is held.
-func (rt *Runtime) mcpSweep(log *slog.Logger) {
-	ticker := time.NewTicker(mcpSweepEvery)
+func (rt *Runtime) mcpSweep(log *slog.Logger, every time.Duration) {
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for range ticker.C {
 		plugins, _ := rt.current(log)

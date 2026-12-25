@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -34,6 +35,8 @@ type Runtime struct {
 	mcpMu       sync.Mutex
 	mcp         map[string]*mcpLive
 	mcpSweeping bool
+	// mcpSweepEvery is how often the sweep looks, mcpSweepEvery when zero; tests shorten it.
+	mcpSweepEvery time.Duration
 }
 
 type sessionState struct {

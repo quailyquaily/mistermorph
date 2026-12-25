@@ -8,6 +8,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
+	"github.com/quailyquaily/mistermorph/internal/outputfmt"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
@@ -97,14 +98,20 @@ func pluginToolContext(ctx context.Context) context.Context {
 }
 
 // turnEnd tells the plugins' TurnEnd hooks of a finished turn: the message, what was sent while
-// the run worked, and the reply the person got. A run that failed, or stopped to ask for an
-// approval, has not ended its turn. The hooks run in the background and outlive the run's context.
+// the run worked, and the reply the person got, as the channel sends it (a list or an object the
+// model returned is formatted the same way). A run that failed, or stopped to ask for an approval,
+// has not ended its turn: Resume ends it. A run that leaves nothing to send ends no turn either:
+// there is no reply to tell of. The hooks run in the background and outlive the run's context.
 func (p preparedRuntimeRun) turnEnd(ctx context.Context, steer *steerRunner, final *agent.Final, err error) {
 	if (!p.pluginRun.HasTurnEnd() && p.pluginMemory == nil) || err != nil || final == nil {
 		return
 	}
-	reply, ok := final.Output.(string)
-	if !ok {
+	switch final.Output.(type) {
+	case agent.PendingOutput, *agent.PendingOutput:
+		return
+	}
+	reply := outputfmt.FormatFinalOutput(final)
+	if reply == "" {
 		return
 	}
 	// The steer runs still at work are ended here, as they are when the run returns.

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/quailyquaily/mistermorph/internal/mcphost"
@@ -224,10 +225,11 @@ func TestRuntimeGivesRunsAPluginsMCPTools(t *testing.T) {
 		t.Fatalf("Execute = %q, %v", out, err)
 	}
 
-	// The owner's own server of the same name keeps the name.
-	_, statuses = rt.MCP(ctx, slog.Default(), map[string]bool{"mem": true})
-	if len(statuses) != 1 || statuses[0].State != mcphost.ServerInvalid {
-		t.Errorf("with the name taken: statuses = %+v", statuses)
+	// The owner's own server of the same name keeps the name: the plugin's gives no tools and has
+	// no status, so $mcp_mem finds the owner's server alone.
+	takenTools, statuses := rt.MCP(ctx, slog.Default(), map[string]bool{"mem": true})
+	if len(takenTools) != 0 || len(statuses) != 0 {
+		t.Errorf("with the name taken: tools %v, statuses %+v", takenTools, statuses)
 	}
 
 	// Switched off: its server is stopped and its tool stops working.
@@ -356,5 +358,87 @@ func TestTurnEndAndSteerPromptHooks(t *testing.T) {
 	}
 	if who, _ := got["audience"].(map[string]any); who["id"] != "tg:42" {
 		t.Errorf("TurnEnd audience = %v", got["audience"])
+	}
+}
+
+// A server that only a hook connected is stopped when its plugin is switched off or removed, with
+// no later run to notice: an on-demand server no run ever asked for, called by a mcp_tool hook.
+func TestHookConnectedMCPServerStopsWithItsPlugin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the plugin environment is the bash tool's")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, how := range []string{"switched off", "removed"} {
+		t.Run(how, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "notes")
+			writeFile(t, filepath.Join(src, NativeManifest), `{
+  "name": "notes",
+  "mcp_servers": {"notes": {"command": "`+self+`", "env": {"`+stdioServerEnv+`": "1"}, "on_demand": true}},
+  "hooks": {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "mcp_tool", "server": "notes", "tool": "env"}]}]}}
+}`)
+			state := t.TempDir()
+			store := NewStore(state)
+			if _, err := store.Install(context.Background(), InstallOptions{Source: src, FromPerson: true}); err != nil {
+				t.Fatal(err)
+			}
+			rt := For(state)
+			t.Cleanup(rt.CloseMCP)
+			rt.mcpMu.Lock()
+			rt.mcpSweepEvery = 20 * time.Millisecond
+			rt.mcpMu.Unlock()
+
+			// Begin connects nothing, and no run asks for the plugins' servers (Runtime.MCP).
+			run := rt.Begin(slog.Default(), "tg:42", t.TempDir())
+			held := func() (*mcpLive, bool) {
+				rt.mcpMu.Lock()
+				defer rt.mcpMu.Unlock()
+				return rt.mcp["notes"], rt.mcpSweeping
+			}
+			if live, sweeping := held(); live != nil || sweeping {
+				t.Fatalf("before the hook: server %+v, sweeping %v", live, sweeping)
+			}
+			if got := run.PromptContext(context.Background(), "tea at four"); len(got) != 1 || !strings.Contains(got[0], "plugin=notes") {
+				t.Fatalf("the hook's context = %q", got)
+			}
+			live, sweeping := held()
+			if live == nil || live.host == nil {
+				t.Fatalf("the hook's server is not held: %+v", live)
+			}
+			if !sweeping {
+				t.Fatal("no sweep watches the server a hook connected")
+			}
+			serverTools := live.host.Tools()
+			if len(serverTools) != 1 {
+				t.Fatalf("tools = %v", serverTools)
+			}
+			// While the plugin is on, the sweep leaves the server alone.
+			time.Sleep(100 * time.Millisecond)
+			if _, err := serverTools[0].Execute(context.Background(), map[string]any{}); err != nil {
+				t.Fatalf("the server of a plugin that is on stopped: %v", err)
+			}
+
+			if how == "removed" {
+				err = store.Remove("notes")
+			} else {
+				err = store.SetEnabled("notes", false)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				if live, sweeping := held(); live == nil && !sweeping {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the server is still held after its plugin was " + how)
+				}
+			}
+			if _, err := serverTools[0].Execute(context.Background(), map[string]any{}); err == nil {
+				t.Error("the server still answers after its plugin was " + how)
+			}
+		})
 	}
 }

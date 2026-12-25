@@ -3,7 +3,10 @@ package taskruntime
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +19,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
+	"github.com/quailyquaily/mistermorph/internal/outputfmt"
+	"github.com/quailyquaily/mistermorph/internal/pluginmemory"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
@@ -130,5 +135,148 @@ func TestRunUsesInstalledPlugins(t *testing.T) {
 	off := run(runtimepaths.Paths{CheckpointRoot: stateDir, StateDir: stateDir})
 	if len(off.requests) != 1 || strings.Contains(all(off.requests[0]), "Demo") {
 		t.Fatalf("plugins reached a run with plugins off")
+	}
+}
+
+// A turn ends with the reply the person received, whatever shape the model gave it: a list or an
+// object is formatted as the channel sends it, and the TurnEnd hooks and the memory plugin are
+// told that text. A run that stopped to ask for an approval, or left nothing to send, ends none.
+func TestTurnEndTellsOfTheReplyAsSent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hooks run with bash")
+	}
+	ingested := make(chan map[string]any, 8)
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		ingested <- body
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	t.Cleanup(service.Close)
+
+	source := filepath.Join(t.TempDir(), "notes")
+	files := map[string]string{
+		filepath.Join(".morph-plugin", "plugin.json"): `{"name":"notes","memory":{"entry":"memory.js"},
+  "config":[{"key":"url","type":"string","label":"URL","default":"` + service.URL + `"}],
+  "hooks":{"hooks":{"TurnEnd":[{"hooks":[{"type":"command","command":"cat > \"$MORPH_PLUGIN_DATA/turn.tmp\" && mv \"$MORPH_PLUGIN_DATA/turn.tmp\" \"$MORPH_PLUGIN_DATA/turn.json\""}]}]}}}`,
+		"memory.js": `
+export const search = () => [];
+export async function ingest(host, req) {
+  await host.fetch(host.config.url, { method: "POST", body: JSON.stringify(req) });
+}`,
+	}
+	for rel, content := range files {
+		path := filepath.Join(source, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stateDir := t.TempDir()
+	store := plugins.NewStore(stateDir)
+	if _, err := store.Install(context.Background(), plugins.InstallOptions{Source: source, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pluginmemory.For(stateDir).Close)
+	paths := runtimepaths.Paths{StateDir: stateDir, PluginsDir: filepath.Join(stateDir, "plugins")}
+	who := audience.Contact("tg:42")
+	ctx := context.Background()
+	turnFile := filepath.Join(store.DataDir("notes"), "turn.json")
+
+	prepared := func() preparedRuntimeRun {
+		t.Helper()
+		run := plugins.For(stateDir).Begin(slog.Default(), "tg:42", t.TempDir())
+		memory := PluginMemoryFor(ctx, paths, who, "tg:42", false, slog.Default())
+		if !run.HasTurnEnd() || memory == nil {
+			t.Fatalf("the run has a TurnEnd hook: %v, a memory plugin: %v", run.HasTurnEnd(), memory != nil)
+		}
+		run.SetAudience(pluginAudience(who))
+		return preparedRuntimeRun{pluginRun: run, pluginMemory: memory, task: "what is left?", logger: slog.Default()}
+	}
+
+	// These end no turn. They come first: were one told of, the checks after them would see it.
+	quiet := map[string]struct {
+		final *agent.Final
+		err   error
+	}{
+		"waiting for an approval":             {final: &agent.Final{Output: agent.PendingOutput{Status: "pending", ApprovalRequestID: "apr_1", Message: "Approve bash?"}}},
+		"waiting for an approval, by pointer": {final: &agent.Final{Output: &agent.PendingOutput{Status: "pending", ApprovalRequestID: "apr_1"}}},
+		"nothing to send":                     {final: &agent.Final{Output: "  "}},
+		"no output":                           {final: &agent.Final{}},
+		"a failed run":                        {final: &agent.Final{Output: "half an answer"}, err: context.DeadlineExceeded},
+		"no final":                            {},
+	}
+	for name, tc := range quiet {
+		prepared().turnEnd(ctx, nil, tc.final, tc.err)
+		select {
+		case body := <-ingested:
+			t.Fatalf("%s: the memory plugin was sent %v", name, body)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if data, err := os.ReadFile(turnFile); err == nil {
+			t.Fatalf("%s: the TurnEnd hook ran with %s", name, data)
+		}
+	}
+
+	replies := map[string]struct {
+		output any
+		want   string
+	}{
+		"text":      {"Two things.", "Two things."},
+		"a list":    {[]any{"the tea", "the notes"}, "- the tea\n- the notes"},
+		"an object": {map[string]any{"left": []any{"tea"}, "count": 1.0}, "{\n  \"count\": 1,\n  \"left\": [\n    \"tea\"\n  ]\n}"},
+	}
+	for name, tc := range replies {
+		t.Run(name, func(t *testing.T) {
+			final := &agent.Final{Output: tc.output}
+			if sent := outputfmt.FormatFinalOutput(final); sent != tc.want {
+				t.Fatalf("the channel sends %q, the test expects %q", sent, tc.want)
+			}
+			prepared().turnEnd(ctx, nil, final, nil)
+
+			var body map[string]any
+			select {
+			case body = <-ingested:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the memory plugin was not sent the exchange")
+			}
+			messages, _ := body["messages"].([]any)
+			if body["scope"] != "contact-tg:42" || len(messages) != 2 {
+				t.Fatalf("ingest = %v", body)
+			}
+			if last, _ := messages[1].(map[string]any); last["role"] != "assistant" || last["content"] != tc.want {
+				t.Errorf("the reply sent to the memory plugin = %v, want %q", messages[1], tc.want)
+			}
+
+			var turn map[string]any
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if data, err := os.ReadFile(turnFile); err == nil {
+					if err := json.Unmarshal(data, &turn); err != nil {
+						t.Fatalf("TurnEnd input: %v: %s", err, data)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the TurnEnd hook did not run")
+				}
+			}
+			if turn["prompt"] != "what is left?" || turn["last_assistant_message"] != tc.want {
+				t.Errorf("TurnEnd input = %v, want the reply %q", turn, tc.want)
+			}
+			if err := os.Remove(turnFile); err != nil {
+				t.Fatal(err)
+			}
+			// Once: nothing more is sent for the same turn.
+			select {
+			case body := <-ingested:
+				t.Errorf("the memory plugin was sent a second exchange: %v", body)
+			case <-time.After(200 * time.Millisecond):
+			}
+			if _, err := os.Stat(turnFile); err == nil {
+				t.Error("the TurnEnd hook ran twice")
+			}
+		})
 	}
 }
