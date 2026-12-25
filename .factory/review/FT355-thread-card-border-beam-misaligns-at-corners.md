@@ -1,3 +1,7 @@
+---
+branch: factory/FT355-thread-card-border-beam-misaligns-at-corners
+round: 1
+---
 # Console: a running thread card's border beam leaves the border at the corners (circular arc beam on a continuous-corner card)
 
 ## lyric · 2026-12-26 07:54
@@ -50,3 +54,27 @@ Open Solo with a running thread card (beam shown only while `state === "running"
 - Changing the corner scale (`RADIUS`) or any box's corner class.
 - Redesigning the beam's look (length, gradient, halo, lap time).
 - The separate title-bar height/button alignment work for maximized artifact vs canvas (different surface, different item).
+
+## factory · plan · 2026-12-26 08:24
+
+Behaviour: the beam path must be the same continuous corner curve the box's border is drawn with, for the radius in force — on web `corner-shape: superellipse(1.7)` at the 1.528xR scaled reach, on GTK/Android (and taken for Core Animation on iOS) nsh-core's smoothed corner, and circular where the renderer draws circular (GPUI desktop, a browser without `corner-shape`, or a box with no room for the curve). Circular boxes (pills, round buttons, the composer's 27pt frame) keep today's circular path exactly. Reduced-motion rest (12%), track and halo stay on the same corrected path; no change to speed, length semantics, colours or lap time.
+
+Design: `BorderBeam` owns path + perimeter (new opt-in `continuous` prop, default off; real arc length for dash math; exported pure `beamOutline`/`traceBeam`/`continuousCurve` for tests). `corners.ts` owns the radii/reach facts (shared `CONTINUOUS_REACH`). GPUI is detected via `platform.os` macos/windows (the Console's only backend there is nsh-platform-gpui, which draws continuous corners circular; Linux desktop is GTK). Deviation found while measuring: the beam rides the middle of the 1pt hairline, so the curve is drawn at radius - 0.5 on the inset rect. Scope: BorderBeam, BusyBeam/Button wiring, ChatSoloThread caller, corners.ts constant, docs line, one geometry test. Composer frame/buttons, RADIUS scale, Sag/Fab untouched.
+
+Decisions: opt-in `continuous` (default circular) protects the composer; per-renderer curve map in `continuousCurve` (web superellipse / GTK+Android+iOS smoothed / GPUI+no-corner-shape circular); small-box fallback follows each renderer's fit rule.
+
+Checking: `nsh check`; `scripts/test.sh` for chat-solo-thread, button-loading, corners and the new border-beam-path test; factory test (`gofmt` + `go vet` + `go test ./...`). New test pins curve selection, reach, distance to the superellipse, real perimeter vs the circular formula, and the short-side fallback. Screenshot by eye: headless, not done.
+
+## factory · 2026-12-26 08:49
+
+Built in e97090296 (`fix(console): keep the loading beam on a continuous-corner border round the corners`), pushed to `factory/FT355-thread-card-border-beam-misaligns-at-corners` and fast-forwarded onto current master first.
+
+What changed: `BorderBeam` gains `continuous` — when set it traces the renderer's continuous corner (web superellipse(1.7) at 1.528xR as fitted cubics; nsh-core smoothed corner on GTK/Android, taken for Core Animation on iOS; circular on GPUI macOS/Windows, in browsers without `corner-shape`, and where the curve does not fit) at radius - 0.5 so it rides the middle of the hairline, with the lap = the path's real length. Track, halo and reduced-motion rest share the same path. `BusyBeam` defaults `continuous` on for its default control radius and `Button` sets it for non-pill; `ChatSoloThread` sets it at card radius. Pill/circle/composer callers (27pt frame, radius-19 buttons, CapsuleBar, demos) stay circular and untouched. `corners.ts` exports `CONTINUOUS_REACH` (no behaviour change); docs/console/corners.md notes the beam.
+
+Decisions/defaults: GPUI signal is `platform.os` macos/windows (only GPUI backend exists there in this repo; a hypothetical native-macOS nsh build would be indistinguishable — documented in code). Measured on Chrome: the old circular path was up to 0.43px (R12) / 0.32px (R8) off the real border, the new one at most 0.17px / 0.20px (probe rasterisation noise); the defect is sub-point, not several points.
+
+Installs: none beyond the pinned set (Go toolchain 1.27.5 fetched into the throwaway HOME from the local module cache).
+
+Tests: `nsh check` clean; `scripts/test.sh` chat-solo-thread + button-loading + corners + new border-beam-path + web/chat-solo-thread in Chrome — all pass; full Console suite 268 files 0 failed; factory test (gofmt/vet/go test ./..., 179 packages) exit 0. Manager re-ran the four named test files under a throwaway HOME: 4 files, 0 failed.
+
+Not checked: no screenshot by eye (Chrome check was a numeric probe on a fixture box, not the real card/button); GTK/Android/iOS/GPUI not rendered (paths from nsh 0.10.1 sources, iOS curve is an approximation); Safari/Firefox not run. Paths written outside the worktree/TMPDIR: one coder memory note, and scripts/test.sh's own short /tmp Chrome link (removed by the script); three /tmp/tmp.* folders from coder/test runs were recorded in the run's `outside` list.
