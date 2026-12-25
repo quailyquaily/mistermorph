@@ -1295,7 +1295,7 @@ func TestRepositoryPlugins(t *testing.T) {
 	root := filepath.Join("..", "..")
 	for name, events := range map[string][]string{
 		"achievements": {EventUserPromptSubmit, EventPostToolUse},
-		"showcase":     {EventSessionStart, EventUserPromptSubmit, EventPreToolUse, EventPostToolUse, EventPostToolUseFailure, EventStop},
+		"showcase":     {EventSessionStart, EventUserPromptSubmit, EventPreToolUse, EventPostToolUse, EventPostToolUseFailure, EventStop, EventTurnEnd},
 		// The memory plugins have no hooks: the runtime calls their memory module.
 		"mem0":         nil,
 		"graphiti":     nil,

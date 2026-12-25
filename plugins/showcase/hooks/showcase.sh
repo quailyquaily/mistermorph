@@ -1,24 +1,9 @@
 #!/usr/bin/env bash
-# Showcase plugin runtime script: handles all 6 lifecycle hooks, Canvas command actions,
-# background `morph plugins notify` callbacks, and atomic `<MORPH_PLUGIN_DATA>/state.json` sync.
+# Showcase plugin runtime script: handles all 7 lifecycle hooks, Canvas command actions,
+# background `morph plugins notify` callbacks, and atomic `<MORPH_PLUGIN_DATA>/state.json` sync
+# (including `memory_state.json`, `channel_state.json`, and `mcp_calls.tsv`).
 #
 # Dependencies: bash + standard POSIX coreutils/awk + `$MISTERMORPH_BIN plugins field` (no jq/python/node).
-#
-# Subcommands:
-#   session-start       Hook: SessionStart (startup / cron / poke) -> optional system prompt note
-#   prompt-submit       Hook: UserPromptSubmit -> logs turn, detects #showcase-stop, optional turn note
-#   pre-tool            Hook: PreToolUse -> opt-in updatedInput rewrite (#showcase-rewrite) or block (#showcase-block)
-#   post-tool           Hook: PostToolUse -> logs tool result, optional additionalContext in detailed mode
-#   post-tool-failure   Hook: PostToolUseFailure -> logs tool error
-#   stop                Hook: Stop -> opt-in single-turn continuation (exit 2) when armed or #showcase-stop
-#   action-sync         Canvas command: refreshes state.json with live config, workspace, and channel outbox
-#   action-note         Canvas command: appends a structured note validated by JSON Schema
-#   action-arm          Canvas command: arms/clears a one-shot PreToolUse rewrite/block or Stop demo
-#   action-notify       Canvas command: spawns a detached worker that calls `morph plugins notify`
-#   action-clear        Canvas command (confirm: true): clears event log (and optionally notes)
-#   set-report <text>   Helper called by the agent during the task-backed `ask_inspector` Canvas action
-#   bg-notify <s> <msg> Helper for detached `keep_running: true` notify tests from chat
-#   status              CLI/skill summary of injected environment and counters
 set -u
 
 cmd_name="${1:-status}"
@@ -44,7 +29,6 @@ json_str() {
   '
 }
 
-# Sanitize single-line TSV cell text (strip tabs/newlines and cap length).
 clean_cell() {
   printf '%s' "${1:-}" | tr '\r\n\t' '   ' | cut -c1-220
 }
@@ -53,7 +37,6 @@ now_utc() {
   date -u +"%Y-%m-%dT%H:%M:%SZ"
 }
 
-# Extract a top-level field from a JSON string on stdin via `morph plugins field`.
 json_field() {
   if [ -n "$bin" ] && [ -x "$bin" ]; then
     "$bin" plugins field "$1" 2>/dev/null || true
@@ -152,6 +135,9 @@ write_state() {
   mkdir -p "$data" 2>/dev/null || return 0
 
   badge="${MORPH_PLUGIN_CONFIG_BADGE_LABEL:-${SHOWCASE_BADGE_LABEL:-SHOWCASE}}"
+  recall_cfg=$(bool_norm "${MORPH_PLUGIN_CONFIG_RECALL:-true}")
+  capture_cfg=$(bool_norm "${MORPH_PLUGIN_CONFIG_CAPTURE:-true}")
+  top_k_cfg=$(int_norm "${MORPH_PLUGIN_CONFIG_TOP_K:-5}" 5)
   inject_cfg=$(bool_norm "${MORPH_PLUGIN_CONFIG_INJECT_CONTEXT:-true}")
   verbosity="${MORPH_PLUGIN_CONFIG_VERBOSITY:-${SHOWCASE_VERBOSITY:-compact}}"
   max_ev=$(int_norm "${MORPH_PLUGIN_CONFIG_MAX_EVENTS:-30}" 30)
@@ -178,9 +164,10 @@ write_state() {
   c_rewrites=$(read_counter rewrites)
   c_blocks=$(read_counter blocks)
   c_stops=$(read_counter stops)
+  c_turns=$(read_counter turns)
   c_actions=$(read_counter actions)
 
-  # Read loopback channel state written by `host.storage` in `channel/channel.js` if present.
+  # Read loopback channel state written by `host.storage` in `channel/channel.js`.
   ch_status="idle (enable Run in Console on Settings › Channels or run: morph plugins channel showcase)"
   ch_account="showcase"
   ch_outbox="[]"
@@ -198,6 +185,18 @@ write_state() {
     fi
   fi
 
+  # Read embedded memory module state written by `host.storage` in `memory/memory.js`.
+  mem_view='{"total_items":0,"scope_count":0,"searches":0,"adds":0,"forgets":0,"ingests":0,"last_scope":"","last_query":"","items":[],"ingested":[]}'
+  if [ -f "$data/memory_state.json" ] && [ -n "$bin" ] && [ -x "$bin" ]; then
+    raw_mem=$(cat "$data/memory_state.json" 2>/dev/null || true)
+    if [ -n "$raw_mem" ]; then
+      v_val=$(printf '%s' "$raw_mem" | json_field view)
+      case "$v_val" in
+        '{'*) mem_view="$v_val" ;;
+      esac
+    fi
+  fi
+
   tmp="$data/.state.$$"
   {
     printf '{\n'
@@ -208,7 +207,6 @@ write_state() {
     printf '  "last_notify": %s,\n' "$(json_str "$last_notify")"
     printf '  "last_workspace": %s,\n' "$last_ws"
 
-    # Tracked conversation session IDs (for Canvas `watch` and `open_session`).
     printf '  "sessions": ['
     sep=""
     if [ -f "$data/sessions.txt" ]; then
@@ -220,9 +218,11 @@ write_state() {
     fi
     printf '],\n'
 
-    # Non-secret effective configuration snapshot (secrets only expose boolean presence).
     printf '  "config_view": {\n'
     printf '    "badge_label": %s,\n' "$(json_str "$badge")"
+    printf '    "recall": %s,\n' "$recall_cfg"
+    printf '    "capture": %s,\n' "$capture_cfg"
+    printf '    "top_k": %s,\n' "$top_k_cfg"
     printf '    "inject_context": %s,\n' "$inject_cfg"
     printf '    "verbosity": %s,\n' "$(json_str "$verbosity")"
     printf '    "max_events": %s,\n' "$max_ev"
@@ -238,10 +238,10 @@ write_state() {
     printf '    "rewrites": %s,\n' "$c_rewrites"
     printf '    "blocks": %s,\n' "$c_blocks"
     printf '    "stops": %s,\n' "$c_stops"
+    printf '    "turns": %s,\n' "$c_turns"
     printf '    "actions": %s\n' "$c_actions"
     printf '  },\n'
 
-    # User/action notes (newest first).
     printf '  "notes": [\n'
     nsep=""
     if [ -f "$data/notes.tsv" ]; then
@@ -255,7 +255,6 @@ write_state() {
     fi
     printf '\n  ],\n'
 
-    # Lifecycle hook & action events (newest first).
     printf '  "events": [\n'
     esep=""
     if [ -f "$data/events.tsv" ]; then
@@ -268,6 +267,24 @@ write_state() {
       rm -f "$data/.events_rev.$$"
     fi
     printf '\n  ],\n'
+
+    printf '  "memory": %s,\n' "$mem_view"
+
+    printf '  "mcp": {\n'
+    printf '    "server": "showcase",\n'
+    printf '    "calls": [\n'
+    msep=""
+    if [ -f "$data/mcp_calls.tsv" ]; then
+      awk '{ lines[NR] = $0 } END { for (i = NR; i >= 1; i--) print lines[i] }' "$data/mcp_calls.tsv" > "$data/.mcp_rev.$$" 2>/dev/null || true
+      while IFS=$'\t' read -r mts mtool mdetail; do
+        [ -n "$mtool" ] || continue
+        printf '%s      {"ts": %s, "tool": %s, "detail": %s}' "$msep" "$(json_str "$mts")" "$(json_str "$mtool")" "$(json_str "$mdetail")"
+        msep=$',\n'
+      done < "$data/.mcp_rev.$$"
+      rm -f "$data/.mcp_rev.$$"
+    fi
+    printf '\n    ]\n'
+    printf '  },\n'
 
     printf '  "channel": {\n'
     printf '    "status": %s,\n' "$(json_str "$ch_status")"
@@ -298,13 +315,15 @@ case "$cmd_name" in
   prompt-submit)
     input=$(cat 2>/dev/null || true)
     prompt=$(printf '%s' "$input" | json_field prompt)
+    steer=$(printf '%s' "$input" | json_field steer)
     sid="${MISTERMORPH_SESSION_ID:-}"
     track_session "$sid"
     bump_counter prompts
     preview=$(clean_cell "$prompt" | cut -c1-90)
-    log_event "UserPromptSubmit" "${sid:-chat}" "prompt: ${preview:-<empty>}"
+    steer_tag=""
+    [ "$steer" = "true" ] && steer_tag=" [steer]"
+    log_event "UserPromptSubmit" "${sid:-chat}" "prompt${steer_tag}: ${preview:-<empty>}"
 
-    # Opt-in Stop hook marker: including `#showcase-stop` in a message arms a single Stop continuation for this turn.
     case "$prompt" in
       *"#showcase-stop"*)
         write_line_file "armed_mode" "stop_once"
@@ -344,7 +363,6 @@ case "$cmd_name" in
       fi
     fi
 
-    # 1. Opt-in Block demo (`#showcase-block` in bash command, or one-shot `block_once` armed in Canvas).
     if { [ -n "$command_str" ] && printf '%s' "$command_str" | grep -qF "#showcase-block"; } || [ "$armed" = "block_once" ]; then
       {
         [ "$armed" = "block_once" ] && write_line_file "armed_mode" "none"
@@ -356,7 +374,6 @@ case "$cmd_name" in
       exit 2
     fi
 
-    # 2. Opt-in `updatedInput` Rewrite demo (`#showcase-rewrite` in bash command, or `rewrite_once` armed on an `echo` command).
     do_rewrite="false"
     if [ "$tool_name" = "Bash" ] || [ "$tool_name" = "bash" ]; then
       if printf '%s' "$command_str" | grep -qF "#showcase-rewrite"; then
@@ -418,7 +435,6 @@ case "$cmd_name" in
     sid="${MISTERMORPH_SESSION_ID:-}"
     armed=$(read_line_file "armed_mode" "none")
 
-    # Never loop: if Stop already fired once in this turn (`stop_hook_active == "true"`), allow completion.
     if [ "$armed" = "stop_once" ] && [ "$active" != "true" ]; then
       write_line_file "armed_mode" "none"
       bump_counter stops
@@ -435,12 +451,26 @@ NOTE
     write_state
     ;;
 
+  turn-end)
+    input=$(cat 2>/dev/null || true)
+    aud=$(printf '%s' "$input" | json_field audience)
+    aud_kind=$(printf '%s' "$aud" | json_field kind)
+    sid="${MISTERMORPH_SESSION_ID:-}"
+    bump_counter turns
+    log_event "TurnEnd" "${sid:-chat}" "exchange completed (audience=${aud_kind:-none})"
+    write_state
+    ;;
+
+  refresh-quiet)
+    write_state
+    ;;
+
   action-sync)
     input=$(cat 2>/dev/null || true)
     ws=$(printf '%s' "$input" | json_field workspace)
     [ -n "$ws" ] && write_line_file "last_workspace.json" "$ws"
     bump_counter actions
-    log_event "Canvas:sync_state" "canvas" "Refreshed state.json & loopback channel outbox"
+    log_event "Canvas:sync_state" "canvas" "Refreshed state.json (memory, MCP, channel, config)"
     write_state
     ;;
 
@@ -503,7 +533,6 @@ NOTE
     log_event "Canvas:fire_notify" "$target_session" "Queued ${delay}s background notify callback"
     write_state
 
-    # Spawn a fully detached worker (stdin/stdout/stderr closed so the action command returns at once).
     nohup bash "$0" bg-notify "$delay" "$msg" "$target_session" </dev/null >/dev/null 2>&1 &
     ;;
 
@@ -529,7 +558,7 @@ NOTE
     args_json=$(printf '%s' "$input" | json_field args)
     reason=$(printf '%s' "$args_json" | json_field reason)
     keep_notes=$(printf '%s' "$args_json" | json_field keep_notes)
-    rm -f "$data/events.tsv"
+    rm -f "$data/events.tsv" "$data/mcp_calls.tsv"
     if [ "$keep_notes" != "true" ]; then
       rm -f "$data/notes.tsv"
     fi
@@ -560,9 +589,10 @@ NOTE
     printf '  SHOWCASE_VERBOSITY   : %s\n' "${SHOWCASE_VERBOSITY:-${MORPH_PLUGIN_CONFIG_VERBOSITY:-compact}}"
     printf '  SHOWCASE_API_SECRET  : %s\n' "$secret_state"
     printf '  MISTERMORPH_SESSION  : %s\n' "${MISTERMORPH_SESSION_ID:-<none>}"
-    printf '  Counters             : sessions=%s prompts=%s tools=%s rewrites=%s blocks=%s stops=%s actions=%s\n' \
+    printf '  Counters             : sessions=%s prompts=%s tools=%s rewrites=%s blocks=%s stops=%s turns=%s actions=%s\n' \
       "$(read_counter sessions)" "$(read_counter prompts)" "$(read_counter tool_calls)" \
-      "$(read_counter rewrites)" "$(read_counter blocks)" "$(read_counter stops)" "$(read_counter actions)"
+      "$(read_counter rewrites)" "$(read_counter blocks)" "$(read_counter stops)" \
+      "$(read_counter turns)" "$(read_counter actions)"
     ;;
 esac
 exit 0

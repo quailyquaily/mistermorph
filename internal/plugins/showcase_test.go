@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/secref"
 )
 
 // TestShowcaseCLIHelper provides `plugins field <name>` when invoked as a subprocess by showcase.sh
@@ -76,9 +79,13 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 		t.Fatalf("Validate(plugins/showcase) problems=%v notes=%v", report.Problems, report.Notes)
 	}
 
-	// 2. Install into an isolated Store and verify all manifest surfaces load.
+	// 2. Install into an isolated Store (with an in-memory keyring so host Secret Service is untouched).
 	stateDir := t.TempDir()
-	store := NewStore(stateDir)
+	memSecrets := newMemoryOSStore()
+	secSource := secref.NewDefaultSourceWithOSStore(secref.AWSSecretsManagerConfig{}, memSecrets)
+	rt := For(stateDir)
+	rt.store.WithSecretStore(memSecrets, secSource)
+	store := NewStore(stateDir).WithSecretStore(memSecrets, secSource)
 	ctx := context.Background()
 	rec, err := store.Install(ctx, InstallOptions{Source: showcaseRoot})
 	if err != nil {
@@ -96,6 +103,12 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 	}
 	if len(p.Agents) != 2 || len(p.Jobs) != 2 || p.Channel == nil || p.Channel.ID != "showcase" || p.Canvas == nil {
 		t.Fatalf("loaded surfaces: agents=%d jobs=%d channel=%+v canvas=%+v", len(p.Agents), len(p.Jobs), p.Channel, p.Canvas)
+	}
+	if p.Memory == nil || p.Memory.Entry != "memory/memory.js" || !p.Memory.Serves("owner") || !p.Memory.Serves("contact") || !p.Memory.Serves("conversation") {
+		t.Fatalf("memory spec = %+v", p.Memory)
+	}
+	if len(p.MCPServers) != 1 || p.MCPServers[0].Name != "showcase" || !p.MCPServers[0].OnDemand {
+		t.Fatalf("mcp_servers = %+v, problems = %v", p.MCPServers, p.MCPProblems)
 	}
 
 	// 3. Update config (including secret + dynamic media_origin) and verify CSP + secret redaction.
@@ -128,12 +141,19 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 		t.Fatalf("Canvas CSP = %q, expected static and config media origins", view.CSP)
 	}
 
-	// 4. Exercise all 6 lifecycle hooks via Runtime.
-	rt := For(stateDir)
+	// 4. Exercise all 7 lifecycle hooks + bundled stdio MCP server via Runtime.
+	t.Cleanup(rt.CloseMCP)
+
+	mcpOut, err := rt.callPluginMCP(ctx, slog.Default(), p, "showcase", "echo_fact", map[string]any{"text": "hello mcp"})
+	if err != nil || !strings.Contains(mcpOut, "[showcase MCP (LAB)] hello mcp") {
+		t.Fatalf("callPluginMCP(echo_fact) = %q, %v", mcpOut, err)
+	}
+
 	run := rt.Begin(slog.Default(), "console:topic-showcase", t.TempDir())
 	if run == nil {
 		t.Fatal("expected active plugin run")
 	}
+	run.SetAudience(Audience{Kind: "owner"})
 	if env := run.Env(); env["SHOWCASE_BADGE_LABEL"] != "LAB" || env["SHOWCASE_API_SECRET"] != testSecret {
 		t.Fatalf("run.Env() missing expected config env: badge=%q secret_match=%v", env["SHOWCASE_BADGE_LABEL"], env["SHOWCASE_API_SECRET"] == testSecret)
 	}
@@ -148,13 +168,11 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 		t.Fatalf("PromptContext = %+v", notes)
 	}
 
-	// Normal tool call passes untouched.
 	normalRes := run.BeforeToolInput(ctx, "bash", "t1", map[string]any{"cmd": "echo normal"}, ToolInputMapper{})
 	if normalRes.Refusal != "" || normalRes.Updated {
 		t.Fatalf("normal BeforeToolInput = %+v", normalRes)
 	}
 
-	// Opt-in #showcase-rewrite triggers PreToolUse updatedInput.
 	rewriteRes := run.BeforeToolInput(ctx, "bash", "t2", map[string]any{"cmd": "echo hi #showcase-rewrite"}, ToolInputMapper{})
 	if rewriteRes.Refusal != "" || !rewriteRes.Updated || len(rewriteRes.UpdatedBy) != 1 || rewriteRes.UpdatedBy[0] != "showcase" {
 		t.Fatalf("rewrite BeforeToolInput = %+v", rewriteRes)
@@ -164,26 +182,37 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 		t.Fatalf("rewritten cmd = %q", rewrittenCmd)
 	}
 
-	// Opt-in #showcase-block triggers PreToolUse refusal (exit 2).
 	blockRes := run.BeforeToolInput(ctx, "bash", "t3", map[string]any{"cmd": "echo nope #showcase-block"}, ToolInputMapper{})
 	if blockRes.Refusal == "" || !strings.Contains(blockRes.Refusal, "Blocked tool") {
 		t.Fatalf("block BeforeToolInput = %+v", blockRes)
 	}
 
-	// PostToolUse in detailed mode appends additionalContext; PostToolUseFailure logs cleanly.
 	postNote := run.AfterTool(ctx, "bash", "t2", rewriteRes.Params, "ok", nil)
 	if !strings.Contains(postNote, "Verified completion of Bash") {
 		t.Fatalf("AfterTool = %q", postNote)
 	}
 	_ = run.AfterTool(ctx, "bash", "t4", map[string]any{"cmd": "false"}, "", errors.New("exit status 1"))
 
-	// Stop hook fires once because `#showcase-stop` armed `stop_once`, then allows completion.
 	stopReason := run.Stop(ctx, "First draft reply.", false)
 	if !strings.Contains(stopReason, "Single-turn continuation demo") {
 		t.Fatalf("first Stop = %q", stopReason)
 	}
 	if secondStop := run.Stop(ctx, "Verified reply.", false); secondStop != "" {
 		t.Fatalf("second Stop should allow completion, got %q", secondStop)
+	}
+
+	// TurnEnd fires both the command hook and the async `mcp_tool` (`record_audit`) hook.
+	run.TurnEnd(ctx, "Please check this #showcase-stop", nil, "Verified reply.")
+	auditLog := filepath.Join(p.DataDir, "mcp_calls.tsv")
+	var auditRaw []byte
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+		auditRaw, _ = os.ReadFile(auditLog)
+		if strings.Contains(string(auditRaw), "record_audit") && strings.Contains(string(auditRaw), "audience=owner") {
+			break
+		}
+	}
+	if !strings.Contains(string(auditRaw), "record_audit") || !strings.Contains(string(auditRaw), "audience=owner") {
+		t.Fatalf("expected async TurnEnd mcp_tool hook in mcp_calls.tsv, got %q", string(auditRaw))
 	}
 
 	// 5. Exercise Canvas command actions, JSON Schema validation, workspace stdin, and secret redaction in state.json.
@@ -199,7 +228,7 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 		Name:    "showcase",
 		Action:  "record_note",
 		TopicID: "topic-showcase",
-		Args:    json.RawMessage(`{"title":"Verified end-to-end","category":"canvas"}`),
+		Args:    json.RawMessage(`{"title":"Verified end-to-end","category":"memory"}`),
 	}, nil, func(_ context.Context, topicID string) (string, string, error) {
 		return showcaseRoot, "attachment", nil
 	})
@@ -215,12 +244,20 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 		BadgeLabel string `json:"badge_label"`
 		ConfigView struct {
 			SecretConfigured bool `json:"secret_configured"`
+			Recall           bool `json:"recall"`
+			Capture          bool `json:"capture"`
+			TopK             int  `json:"top_k"`
 		} `json:"config_view"`
 		Totals map[string]int `json:"totals"`
 		Notes  []struct {
 			Category string `json:"category"`
 			Title    string `json:"title"`
 		} `json:"notes"`
+		MCP struct {
+			Calls []struct {
+				Tool string `json:"tool"`
+			} `json:"calls"`
+		} `json:"mcp"`
 		LastWorkspace *struct {
 			Dir string `json:"dir"`
 		} `json:"last_workspace"`
@@ -228,14 +265,17 @@ func TestShowcasePluginEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(actionRes.State.State, &parsedState); err != nil {
 		t.Fatalf("state.json invalid JSON: %v\n%s", err, rawState)
 	}
-	if parsedState.BadgeLabel != "LAB" || !parsedState.ConfigView.SecretConfigured {
+	if parsedState.BadgeLabel != "LAB" || !parsedState.ConfigView.SecretConfigured || !parsedState.ConfigView.Recall || !parsedState.ConfigView.Capture || parsedState.ConfigView.TopK != 5 {
 		t.Fatalf("parsed config state = %+v", parsedState)
 	}
-	if parsedState.Totals["rewrites"] != 1 || parsedState.Totals["blocks"] != 1 || parsedState.Totals["stops"] != 1 {
+	if parsedState.Totals["rewrites"] != 1 || parsedState.Totals["blocks"] != 1 || parsedState.Totals["stops"] != 1 || parsedState.Totals["turns"] != 1 {
 		t.Fatalf("totals = %+v", parsedState.Totals)
 	}
-	if len(parsedState.Notes) == 0 || parsedState.Notes[0].Title != "Verified end-to-end" {
+	if len(parsedState.Notes) == 0 || parsedState.Notes[0].Title != "Verified end-to-end" || parsedState.Notes[0].Category != "memory" {
 		t.Fatalf("notes = %+v", parsedState.Notes)
+	}
+	if len(parsedState.MCP.Calls) < 2 {
+		t.Fatalf("expected echo_fact and record_audit in state.json mcp.calls, got %+v", parsedState.MCP.Calls)
 	}
 	if parsedState.LastWorkspace == nil || parsedState.LastWorkspace.Dir != showcaseRoot {
 		t.Fatalf("last_workspace = %+v, want dir %q", parsedState.LastWorkspace, showcaseRoot)

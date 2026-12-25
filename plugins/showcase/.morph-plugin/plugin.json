@@ -3,8 +3,8 @@
   "name": "showcase",
   "id": "com.mistermorph.showcase",
   "title": "Plugin Showcase",
-  "version": "1.0.0",
-  "description": "Developer playground & reference plugin demonstrating every Mister Morph plugin capability: skills, all 6 lifecycle hooks (including PreToolUse updatedInput and Stop continuation), all 7 config types + secrets, helper roles, offered cron jobs, an interactive Console Canvas (actions, state.json, voice, workspace, media, session watching, async notify), and an embedded moejs loopback channel.",
+  "version": "1.1.0",
+  "description": "Developer playground & reference plugin demonstrating every Mister Morph plugin capability: skills, all 7 lifecycle hooks (command + mcp_tool, PreToolUse updatedInput, Stop continuation, TurnEnd), stdio MCP server, all 7 config types + secrets, helper roles, offered cron jobs, an interactive Console Canvas (actions, state.json, voice, workspace, media, session watching, async notify), an embedded moejs memory module, and an embedded moejs loopback channel.",
   "files": [
     "README.md",
     "agents/inspector.md",
@@ -17,10 +17,26 @@
     "hooks/hooks.json",
     "hooks/showcase.sh",
     "jobs/daily-pulse.md",
+    "mcp/server.sh",
+    "memory/memory.js",
+    "memory/scoring.js",
     "skills/tour/SKILL.md"
   ],
   "capabilities": ["voice", "workspace"],
   "hooks": "./hooks/hooks.json",
+  "mcp_servers": {
+    "showcase": {
+      "type": "stdio",
+      "command": "bash",
+      "args": ["${MORPH_PLUGIN_ROOT}/mcp/server.sh"],
+      "env": {
+        "SHOWCASE_MCP_TAG": "${config:badge_label}"
+      },
+      "description": "Zero-dependency stdio MCP demo server exposing echo_fact and record_audit tools ($mcp_showcase).",
+      "on_demand": true,
+      "allowed_tools": ["echo_fact", "record_audit"]
+    }
+  },
   "env": {
     "SHOWCASE_PLUGIN_ROOT": "${MORPH_PLUGIN_ROOT}",
     "SHOWCASE_DATA_DIR": "${MORPH_PLUGIN_DATA}"
@@ -30,7 +46,7 @@
       "key": "badge_label",
       "type": "string",
       "label": "Context Tag",
-      "description": "Short tag shown in injected prompt notes and the Canvas header.",
+      "description": "Short tag shown in injected prompt notes, MCP responses, and the Canvas header.",
       "default": "SHOWCASE",
       "placeholder": "SHOWCASE",
       "required": true,
@@ -43,6 +59,30 @@
       "description": "Multi-line context appended to the system prompt on SessionStart when prompt injection is enabled.",
       "default": "Showcase plugin active. Use $showcase:tour for a guided walkthrough of every plugin surface.",
       "placeholder": "Optional extra instructions injected at SessionStart"
+    },
+    {
+      "key": "recall",
+      "type": "boolean",
+      "label": "Recall Memories Before Answering",
+      "description": "Built-in memory module setting (`recall`): automatically calls memory.js search() before each turn.",
+      "default": true
+    },
+    {
+      "key": "capture",
+      "type": "boolean",
+      "label": "Capture Finished Exchanges",
+      "description": "Built-in memory module setting (`capture`): sends finished turns to memory.js ingest() in the background.",
+      "default": true
+    },
+    {
+      "key": "top_k",
+      "type": "number",
+      "label": "Memories Recalled Per Message",
+      "description": "Built-in memory module setting (`top_k`): maximum memories recalled before each run (1–20).",
+      "default": 5,
+      "min": 1,
+      "max": 20,
+      "integer": true
     },
     {
       "key": "max_events",
@@ -92,16 +132,20 @@
       "key": "api_secret",
       "type": "secret",
       "label": "Demo Secret Key",
-      "description": "Stored via OS keyring / secref (`secret` config type). Never sent to Canvas or GET /settings/plugins; exported only to hooks, channel.js, and bash as SHOWCASE_API_SECRET.",
+      "description": "Stored via OS keyring / secref (`secret` config type). Never sent to Canvas or GET /settings/plugins; exported only to hooks, JS modules, and bash as SHOWCASE_API_SECRET.",
       "placeholder": "Paste any test token to verify secret redaction & presence",
       "env": "SHOWCASE_API_SECRET"
     }
   ],
+  "memory": {
+    "entry": "memory/memory.js",
+    "audiences": ["owner", "contact", "conversation"]
+  },
   "jobs": [
     {
       "name": "daily-pulse",
       "title": "Daily Workspace Pulse",
-      "description": "File-backed cron job template (`jobs/daily-pulse.md`) summarizing recent plugin events and workspace status every morning.",
+      "description": "File-backed cron job template (`jobs/daily-pulse.md`) summarizing recent plugin events, memories, and workspace status every morning.",
       "cron": "0 9 * * *",
       "tz": "UTC",
       "file": "jobs/daily-pulse.md",
@@ -141,7 +185,7 @@
           "required": ["title"],
           "properties": {
             "title": { "type": "string", "minLength": 1, "maxLength": 200 },
-            "category": { "type": "string", "enum": ["idea", "hook", "canvas", "channel"] }
+            "category": { "type": "string", "enum": ["idea", "hook", "memory", "mcp", "canvas", "channel"] }
           },
           "additionalProperties": false
         }
@@ -198,7 +242,7 @@
           "type": "object",
           "required": ["focus"],
           "properties": {
-            "focus": { "type": "string", "enum": ["workspace", "hooks", "config", "channel"] },
+            "focus": { "type": "string", "enum": ["workspace", "hooks", "memory", "mcp", "config", "channel"] },
             "note": { "type": "string", "maxLength": 240 }
           },
           "additionalProperties": false

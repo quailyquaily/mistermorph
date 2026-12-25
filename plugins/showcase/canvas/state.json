@@ -8,6 +8,9 @@
   "sessions": [],
   "config_view": {
     "badge_label": "SHOWCASE",
+    "recall": true,
+    "capture": true,
+    "top_k": 5,
     "inject_context": true,
     "verbosity": "compact",
     "max_events": 30,
@@ -22,6 +25,7 @@
     "rewrites": 0,
     "blocks": 0,
     "stops": 0,
+    "turns": 0,
     "actions": 0
   },
   "notes": [
@@ -36,9 +40,25 @@
       "ts": "2026-01-01T00:00:00Z",
       "kind": "Seed",
       "session": "canvas/state.json",
-      "detail": "Send a chat message or click Sync State / Add Note to create live <MORPH_PLUGIN_DATA>/state.json."
+      "detail": "Send a chat message or click Sync / Save Note to create live <MORPH_PLUGIN_DATA>/state.json."
     }
   ],
+  "memory": {
+    "total_items": 0,
+    "scope_count": 0,
+    "searches": 0,
+    "adds": 0,
+    "forgets": 0,
+    "ingests": 0,
+    "last_scope": "",
+    "last_query": "",
+    "items": [],
+    "ingested": []
+  },
+  "mcp": {
+    "server": "showcase",
+    "calls": []
+  },
   "channel": {
     "status": "idle (enable Run in Console on Settings › Channels or run: morph plugins channel showcase)",
     "account": "showcase",

@@ -1,6 +1,6 @@
 ---
 name: tour
-description: "Interactive tour of every Mister Morph plugin capability (Canvas page, PreToolUse updatedInput, Stop continuation, config & secret env, async notify, roles, jobs, and loopback JS channel)."
+description: "Interactive tour of every Mister Morph plugin capability (Canvas page, memory module, stdio MCP server + mcp_tool hook, all 7 lifecycle hooks, config & secrets, async notify, roles, jobs, and loopback JS channel)."
 ---
 # Showcase Plugin Tour (`$showcase:tour`)
 
@@ -28,16 +28,22 @@ bash "$SHOWCASE_PLUGIN_ROOT/hooks/showcase.sh" status
 
 Offer or run any of these safe, self-contained demonstrations when requested:
 
+- **Embedded `moejs` Memory Module (`memory/memory.js`)**:
+  - Call `memory_save` (`add`) to store a fact, `memory_search` (`search`) to query it, and `memory_forget` (`forget`) to delete it—all isolated per `scope` (`owner`, `contact-<id>`, `group-<key>`) in `<MORPH_PLUGIN_DATA>/memory_state.json`.
+  - Or ask the person to send a message containing `Remember: <fact>` (or `记住：<fact>`) to demonstrate background `ingest()` exchange capture and automatic distillation after the reply finishes. Press **Sync** in the Canvas **Memory & MCP** tab to inspect live memories and ingested turns.
+- **Bundled `stdio` MCP Server & `mcp_tool` Hook (`mcp/server.sh`)**:
+  - Mention `$mcp_showcase` (or use `tool_search`) to invoke `mcp_showcase__echo_fact`.
+  - Point out that every completed chat turn also triggers the async `TurnEnd` `mcp_tool` hook (`record_audit` with `${session_id}`, `${audience.kind}`, `${prompt}`), visible in the Canvas **Memory & MCP** tab.
 - **`PreToolUse` `updatedInput` argument rewrite**:
   Run a `bash` command containing the opt-in marker `#showcase-rewrite`:
   ```bash
   echo "raw model argument" #showcase-rewrite
   ```
-  The `PreToolUse` hook intercepts only commands with `#showcase-rewrite` (or a one-shot armed from the Canvas) and replaces `tool_input.command` via `hookSpecificOutput.updatedInput`. Point out the rewrite attribution in the tool trace and Canvas Hook Log.
+  The `PreToolUse` hook intercepts only commands with `#showcase-rewrite` (or a one-shot armed from the Canvas) and replaces `tool_input.command` via `hookSpecificOutput.updatedInput`.
 - **`PreToolUse` block (`exit 2`)**:
   Run `echo "blocked" #showcase-block` to show how a hook refuses a tool call before execution with a custom reason.
 - **`Stop` hook continuation (`exit 2`)**:
-  Tell the person they can include `#showcase-stop` in a message (or click **Arm Stop Once** in the Canvas) so the `Stop` hook sends the first draft back once for a one-line verification footer.
+  Tell the person they can include `#showcase-stop` in a message (or click **Arm Stop Continuation** in the Canvas) so the `Stop` hook sends the first draft back once for a one-line verification footer.
 - **Asynchronous background callback (`morph plugins notify`)**:
   In Console chats, run a detached helper with **`keep_running: true`** on the `bash` tool call (or click **Fire Async Notify** in the Canvas):
   ```bash
@@ -48,4 +54,4 @@ Offer or run any of these safe, self-contained demonstrations when requested:
 - **Helper roles (`agents/*.md`)**:
   Explain that `agents/inspector.md` and `agents/scribe.md` register the read-only role set `plugin:showcase` on **Console › Persona** (`tools.agent_role_set: "plugin:showcase"`).
 - **Embedded `moejs` JavaScript channel (`channel`)**:
-  When **Showcase Loopback** is running (**Settings › Channels › Showcase Loopback › Run in Console**, or `morph plugins channel showcase`), demonstrate `channel_post` (`channel: "showcase"`) or `contacts_send` to `showcase:demo`—every outbound event appears in the Canvas **Channel** tab.
+  When **Plugin Showcase** is running (**Settings › Channels › Plugin Showcase › Run in Console**, or `morph plugins channel showcase`), demonstrate `channel_post` (`channel: "showcase"`) or `contacts_send` to `showcase:demo`—every outbound event appears in the Canvas **Channel & Config** tab.

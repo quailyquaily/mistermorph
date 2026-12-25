@@ -65,6 +65,29 @@
           }
         ]
       }
+    ],
+    "TurnEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/showcase.sh\" turn-end",
+            "timeout": 10
+          },
+          {
+            "type": "mcp_tool",
+            "server": "showcase",
+            "tool": "record_audit",
+            "input": {
+              "session": "${session_id}",
+              "audience": "${audience.kind}",
+              "prompt": "${prompt}"
+            },
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
