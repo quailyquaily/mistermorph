@@ -32,6 +32,7 @@ export const APPLICATION = "com.mistermorph.console.MorphApplication";
 export const PERMISSION_ACTIVITY = "com.mistermorph.console.VoicePermissionActivity";
 export const NOTIFICATION_PERMISSION_ACTIVITY = "com.mistermorph.console.NotificationPermissionActivity";
 export const NOTIFICATION_OPEN_ACTIVITY = "com.mistermorph.console.NotificationOpenActivity";
+export const SHARE_ACTIVITY = "com.mistermorph.console.ShareReceiveActivity";
 export const NOTIFIER_JOB = "com.mistermorph.console.TaskNotifierJob";
 export const SAVE_ACTIVITY = "com.mistermorph.console.SaveDocumentActivity";
 const CREATE_DOCUMENT = "android.intent.action.CREATE_DOCUMENT";
@@ -108,6 +109,26 @@ export function patchManifest(xml) {
         `            android:theme="@android:style/Theme.NoDisplay"\n` +
         `            android:excludeFromRecents="true" android:noHistory="true"\n` +
         `            android:taskAffinity="" />\n    </application>`,
+    );
+  }
+  if (!out.includes(SHARE_ACTIVITY)) {
+    // What other apps' Share starts: exported, so the system's share sheet lists the app for
+    // files of any type, one or several. It keeps the files and brings nsh's activity back; it
+    // shows nothing, in a task of its own that leaves no entry in Recents.
+    const filter = (action) =>
+      `        <intent-filter>\n            <action android:name="${action}" />\n` +
+      `            <category android:name="android.intent.category.DEFAULT" />\n` +
+      `            <data android:mimeType="*/*" />\n        </intent-filter>\n`;
+    out = out.replace(
+      /<\/application>/,
+      `    <activity android:name="${SHARE_ACTIVITY}" android:exported="true"\n` +
+        `            android:theme="@android:style/Theme.Translucent.NoTitleBar"\n` +
+        `            android:excludeFromRecents="true" android:noHistory="true"\n` +
+        `            android:taskAffinity=""\n` +
+        `            android:configChanges="${CONFIG_CHANGES}">\n` +
+        filter("android.intent.action.SEND") +
+        filter("android.intent.action.SEND_MULTIPLE") +
+        `    </activity>\n    </application>`,
     );
   }
   if (!out.includes(NOTIFIER_JOB)) {

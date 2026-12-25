@@ -267,6 +267,75 @@ function voiceRelease(id: string) {
   return voiceCall("morph.voice.release", { id }).then(() => null);
 }
 
+/* ---------- files other apps shared (the native part) ---------- */
+
+// Whether the native part answers `morph.share.*` (android/src/.../ShareReceiveActivity.java,
+// SharedFiles.java): asked once at boot. An APK without it, or the iOS app, is no share target.
+let nativeShare = false;
+// The shared files the app was told of: their bytes stay in the native part's store, which uploads
+// them itself and deletes each once the app lets it go.
+const shareFiles = new Set<string>();
+
+async function probeShare(): Promise<boolean> {
+  try {
+    await host.call("morph.share.pending", {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The shares that wait, oldest first, their files as picked files are told (`refused`: why one is
+ * here by name only). Asking takes nothing: a share waits until it is released.
+ */
+async function sharePending() {
+  if (!nativeShare) return [];
+  const answer = await host.call("morph.share.pending", {}, { timeout: 15000 });
+  const shares: { id: string; files: { id: string; name: string; size: number; type: string; preview: string; shared: boolean; refused?: string }[] }[] = [];
+  for (const share of (Array.isArray(answer) ? answer : []) as any[]) {
+    const id = String(share?.id || "");
+    if (!id) continue;
+    const files = [];
+    for (const file of Array.isArray(share?.files) ? share.files : []) {
+      const fileID = String(file?.id || "");
+      if (!fileID) continue;
+      shareFiles.add(fileID);
+      const refused = String(file?.error || "");
+      files.push({
+        id: fileID,
+        name: String(file?.name || "file"),
+        size: Number(file?.size) || 0,
+        type: String(file?.type || "application/octet-stream"),
+        // The native part has no URL to show one by.
+        preview: "",
+        // Kept in the native part's store until it is released (lib/platform PickedFile.shared).
+        shared: true,
+        ...(refused ? { refused } : {}),
+      });
+    }
+    shares.push({ id, files });
+  }
+  return shares;
+}
+
+async function shareUpload(data: { id: string; url: string; method?: string; headers?: Record<string, string>; field?: string; fields?: Record<string, string> }) {
+  const result = (await host.call(
+    "morph.share.upload",
+    { id: data.id, url: data.url, method: data.method || "POST", headers: data.headers ?? {}, field: data.field || "", fields: data.fields ?? {} },
+    { timeout: 0 },
+  )) as { ok?: boolean; status?: number; statusText?: string; body?: string };
+  return { ok: result?.ok === true, status: Number(result?.status) || 0, statusText: String(result?.statusText || ""), body: String(result?.body ?? "") };
+}
+
+/** Lets a shared file go, or a whole share (its id): the native part deletes it. */
+function shareRelease(id: string) {
+  shareFiles.delete(id);
+  for (const fileID of [...shareFiles]) if (fileID.startsWith(`${id}/`)) shareFiles.delete(fileID);
+  if (nativeShare && id) void host.call("morph.share.release", { id }).catch((error: Error) => console.warn("shared files: release failed:", error?.message || error));
+  return null;
+}
+
 /* ---------- task notifications (the native part) ---------- */
 
 // Whether the native part answers `morph.notify.*`: asked once at boot.
@@ -496,6 +565,7 @@ async function bootData() {
   nativeAudio = await probeAudio();
   nativeNotify = await probeNotify();
   nativeSave = await probeSave();
+  nativeShare = await probeShare();
   const shell = await probeShell();
   nativeKeyboard = await askKeyboard();
   if (nativeKeyboard) {
@@ -509,6 +579,10 @@ async function bootData() {
   if (nativeNotify) {
     // A pressed notification brought the app back: the console takes its topic.
     host.on("morph.notify.opened", (data: unknown) => emit("morph.notify.opened", data));
+  }
+  if (nativeShare) {
+    // Another app shared files while the app was away: the console takes them.
+    host.on("morph.share.arrived", (data: unknown) => emit("morph.share.arrived", data));
   }
   // Pasted images the native part's runtime could not read (android/src/.../InputBox.java). An
   // APK without the native part, or the iOS app, never sends it.
@@ -560,6 +634,7 @@ async function bootData() {
       ...(nativeLevel ? ["voiceLevel"] : []),
       ...(nativeAudio ? ["audioPlay"] : []),
       ...(nativeNotify ? ["backgroundTaskNotifications"] : []),
+      ...(nativeShare ? ["shareTarget"] : []),
     ],
     secureContext: server ? server.origin.startsWith("https:") : null,
   };
@@ -713,9 +788,15 @@ export async function call(name: string, data?: unknown): Promise<unknown> {
     case "morph.file.pick":
       return pick(args);
     case "morph.file.upload":
+      if (shareFiles.has(String(args.id || ""))) return shareUpload(args);
       return voiceFiles.has(String(args.id || "")) ? voiceUpload(args) : upload(args);
     case "morph.file.release":
+      if (shareFiles.has(String(args.id || ""))) return shareRelease(String(args.id));
       return voiceFiles.has(String(args.id || "")) ? voiceRelease(String(args.id)) : release(args);
+    case "morph.share.pending":
+      return sharePending();
+    case "morph.share.release":
+      return shareRelease(String(args.id || ""));
     case "morph.voice.support":
       return nativeVoice ? voiceCall("morph.voice.support").then((reason) => String(reason ?? "")) : "unsupported";
     case "morph.voice.start":

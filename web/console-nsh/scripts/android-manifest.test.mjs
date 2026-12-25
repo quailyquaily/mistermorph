@@ -5,6 +5,7 @@ import {
   APPLICATION,
   LABEL,
   NOTIFICATION_OPEN_ACTIVITY,
+  SHARE_ACTIVITY,
   NOTIFICATION_PERMISSION_ACTIVITY,
   NOTIFIER_JOB,
   PERMISSION_ACTIVITY,
@@ -85,6 +86,26 @@ test("adds the network-state permission the watcher's network-constrained job ne
   assert.equal(out.split("android.permission.ACCESS_NETWORK_STATE").length, 2);
   // Patching again adds it no second time.
   assert.equal(patchManifest(out).split("android.permission.ACCESS_NETWORK_STATE").length, 2);
+});
+
+test("lists the app in the share sheet for one or several files of any type", () => {
+  const out = patchManifest(NSH_MANIFEST);
+  const activity = out.slice(out.indexOf(`<activity android:name="${SHARE_ACTIVITY}"`));
+  const own = activity.slice(0, activity.indexOf("</activity>"));
+  // Other apps start it: exported, with both share actions, the default category and any type.
+  assert.match(own, /android:exported="true"/);
+  for (const action of ["android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"]) {
+    assert.ok(own.includes(`<action android:name="${action}" />`), action);
+  }
+  assert.equal(own.split('<category android:name="android.intent.category.DEFAULT" />').length, 3);
+  assert.equal(own.split('<data android:mimeType="*/*" />').length, 3);
+  // It is no second launcher, and asks for no storage permission.
+  assert.equal(out.split("android.intent.category.LAUNCHER").length, 2);
+  assert.ok(!/READ_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_/.test(out));
+  // It keeps its own name in the share sheet: the app's label, not a launcher's.
+  assert.ok(!/android:label/.test(own));
+  // Patching again adds it no second time.
+  assert.equal(patchManifest(out).split(SHARE_ACTIVITY).length, 2);
 });
 
 test("adds the permission the screen-lock prompt of a trusted device needs", () => {

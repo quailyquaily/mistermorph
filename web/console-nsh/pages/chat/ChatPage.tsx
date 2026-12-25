@@ -1057,6 +1057,19 @@ export function ChatPage() {
         <RawJsonDialog open={c.rawDialogOpen()} json={c.rawDialogJSON()} onClose={() => c.closeRawDialog()} testID="chat-raw-json" />
         <ChatSoloSourceDialog open={c.soloSourceDetailOpen()} source={c.soloSourceDetail()} onClose={() => c.closeSoloSource()} />
         <TopicRenameDialog rename={c.topicRename} regenerateDisabled={c.topicRenameRegenerateDisabled()} />
+        {/* Files another app shared, when where they go has to be asked first (chatController `receiveShare`). */}
+        <MessageDialog
+          open={c.shareQuestion() !== null}
+          onClose={() => c.answerShareQuestion(false)}
+          icon="PhPaperclip"
+          title={t("chat_share_question_title")}
+          text={c.shareQuestionText()}
+          testID="chat-share-question"
+          actions={[
+            { id: "discard", label: t("chat_share_discard"), variant: "outlined", onPress: () => c.answerShareQuestion(false) },
+            { id: "attach", label: t("chat_share_attach"), variant: "primary", onPress: () => c.answerShareQuestion(true) },
+          ]}
+        />
         <MessageDialog
           open={c.topicDeleteDialogOpen()}
           onClose={() => c.closeTopicDeleteDialog()}

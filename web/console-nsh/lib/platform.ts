@@ -153,7 +153,7 @@ export const secureContext = (): boolean | null => {
   void serverSeq();
   return typeof config.secureContext === "boolean" ? config.secureContext : null;
 };
-/** Whether the host offers an optional feature: `remoteServer` (the desktop app can open on a remote server), `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `fileDrop`, `filePaste`, `pasteIntent`, `vmStats`. */
+/** Whether the host offers an optional feature: `remoteServer` (the desktop app can open on a remote server), `notifications`, `pickDirectory`, `checkUpdate`, `restart`, `quit`, `saveFile`, `pickFile`, `voiceRecord`, `voicePreview`, `backgroundTaskNotifications`, `shareTarget`, `fileDrop`, `filePaste`, `pasteIntent`, `vmStats`. */
 export const hasFeature = (name: string) => config.features.includes(name);
 
 /* ---------- the hardware keyboard (phone app) ---------- */
@@ -690,6 +690,17 @@ export interface PickedFile {
   preview: string;
   /** The name to upload it under when it is not its own (a pasted image named after its bytes). */
   uploadName?: string;
+  /**
+   * A file another app shared that the host could not keep, told by name: why (`too_large`,
+   * `unreadable`, `too_many`, `no_space`). It has no bytes: it is never uploaded.
+   */
+  refused?: string;
+  /**
+   * A file another app shared (`pendingShares`). The host keeps it over a restart of the app, and
+   * until it is released: only a file that was sent, removed or discarded is given back, never one
+   * that was merely uploaded, so a share that was not sent yet can be attached again.
+   */
+  shared?: boolean;
 }
 
 export interface UploadTarget {
@@ -852,6 +863,46 @@ export async function uploadFile(
 
 export function releaseFile(file: PickedFile) {
   void hostChannel.call("morph.file.release", { id: file.id }).catch(() => {});
+}
+
+/* ---------- files other apps shared (phone app) ---------- */
+
+/**
+ * What another app shared to this one through the system's share sheet (`hasFeature("shareTarget")`:
+ * the Android app's native part). The files are held by the host as picked files are: upload them
+ * with `uploadFile`, give each back with `releaseFile` once it is sent, removed or discarded (not
+ * when it is uploaded: `PickedFile.shared`). One without files was text or a link alone.
+ */
+export interface IncomingShare {
+  id: string;
+  files: PickedFile[];
+}
+
+/**
+ * The shares that wait, oldest first. Asking takes nothing: a share waits, also over a restart of
+ * the app, until its files are released (or `releaseShare`), or it is too old.
+ */
+export async function pendingShares(): Promise<IncomingShare[]> {
+  if (!hosted || !hasFeature("shareTarget")) return [];
+  const shares = await hostChannel.call("morph.share.pending", {}, { timeout: 0 });
+  if (!Array.isArray(shares)) return [];
+  // Whatever the host says of them, a share's files are shared ones (PickedFile.shared).
+  return (shares as IncomingShare[]).map((share) => ({
+    ...share,
+    files: (Array.isArray(share?.files) ? share.files : []).map((file) => ({ ...file, shared: true })),
+  }));
+}
+
+/** Lets a whole share go: what is left of its files is deleted. */
+export function releaseShare(id: string) {
+  if (!hosted || !hasFeature("shareTarget")) return;
+  void hostChannel.call("morph.share.release", { id }).catch(() => {});
+}
+
+/** Hears that another app shared files while the app runs. */
+export function onShareArrived(listener: () => void) {
+  if (!hosted || !hasFeature("shareTarget")) return () => {};
+  return hostChannel.on("morph.share.arrived", () => listener());
 }
 
 /** What to save: a URL the host downloads (with headers), or text or base64 bytes the app has. */
