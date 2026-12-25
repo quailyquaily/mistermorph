@@ -1,10 +1,12 @@
 {
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
   "name": "channel-x",
+  "id": "com.mistermorph.channel-x",
+  "title": "X",
   "description": "X account for direct messages, mentions, and public posts.",
   "version": "0.1.0",
   "channel": {
     "id": "x",
-    "title": "X",
     "entry": "channel.js",
     "icon": "icon.svg",
     "contact_prefixes": ["x:", "x_user:"],

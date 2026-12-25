@@ -59,7 +59,7 @@ export function ChatPluginInstallPreview(props: { preview: any; note?: string })
         </If>
         <View class="gap-0.5">
           <View class="flex-row flex-wrap items-baseline gap-1.5">
-            <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{p().name}</Text>
+            <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{p().title || p().name}</Text>
             <If when={p().version}>
               <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{p().version}</Text>
             </If>
@@ -158,6 +158,13 @@ export function ChatPluginInstallPreview(props: { preview: any; note?: string })
               </View>
             )}
           </Each>
+          {/* Its memory module is told what is said while the plugin is on: listed with what runs. */}
+          <If when={p().memory}>
+            <View class="gap-1">
+              <Text class="font-mono text-xs text-(--text-xs) text-subtle">{t("nav_memories")}</Text>
+              <Code text={p().memory} />
+            </View>
+          </If>
           {/* A button of the plugin's page runs these: commands like the hooks', listed with them. */}
           <Each of={p().canvasCommands} key={(action: any) => action.name}>
             {(action: () => any) => (

@@ -16,8 +16,6 @@ type PluginMCP struct {
 	// Servers are the servers' statuses, to add to the configured servers' for tool search and
 	// LoadReferencedPluginMCP.
 	Servers []mcphost.ServerStatus
-	// SteerTools are the names of the tools a steer run may call besides its own.
-	SteerTools map[string]bool
 }
 
 // AttachPluginMCP puts the tools of the enabled plugins' MCP servers in a run's registry. configured are the servers of the owner's configuration, whose names a
@@ -36,13 +34,13 @@ func AttachPluginMCP(ctx context.Context, paths runtimepaths.Paths, configured [
 	for _, status := range configured {
 		taken[strings.ToLower(strings.TrimSpace(status.Config.Name))] = true
 	}
-	pluginTools, statuses, steerTools := plugins.For(stateDir).MCP(ctx, logger, taken)
+	pluginTools, statuses := plugins.For(stateDir).MCP(ctx, logger, taken)
 	for _, tool := range pluginTools {
 		if err := reg.Register(tool); err != nil {
 			logger.Warn("plugin_mcp_tool_not_registered", "tool", tool.Name(), "error", err.Error())
 		}
 	}
-	return PluginMCP{Servers: statuses, SteerTools: steerTools}
+	return PluginMCP{Servers: statuses}
 }
 
 // LoadReferencedPluginMCP connects, for one run, the on-demand plugin servers that text references

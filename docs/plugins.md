@@ -83,6 +83,10 @@ morph plugins install https://github.com/quailyquaily/mistermorph/tree/master/pl
 | `fact-check` | When a tool-free reply states two or more figures (years, percentages, amounts) not provided by the user, sends the reply back once so the agent verifies them or flags uncertainty. |
 | `daily-mood` | Adds a daily mood on top of the agent's persona—consistent across all conversations for the day, rotating daily. |
 | `take-care` | Notifies the agent between 01:00 and 05:00 local machine time, or after three hours of continuous conversation without a pause, so it can suggest a break (at most once per night and once per stretch). |
+| `mem0` | Keeps the agent's [memories](#a-plugin-that-keeps-the-memories) in [Mem0](https://mem0.ai) through its hosted API. Each audience is a Mem0 user ID. Set the API key in **Settings › Plugins**; `recall`, `capture`, `instructions`, `top_k`, `namespace` and `base_url` are optional. Not yet run against the live service. |
+| `graphiti` | Keeps the agent's [memories](#a-plugin-that-keeps-the-memories) in a [Graphiti](https://github.com/getzep/graphiti) knowledge graph you run yourself, through the tools of Graphiti's MCP server called at its HTTP address. Each audience is a Graphiti group. Set `url` to the server's address; the server has no sign-in, so keep it on a network you trust. Not yet run against a live server. |
+| `zep` | Keeps the agent's [memories](#a-plugin-that-keeps-the-memories) in [Zep](https://www.getzep.com) through its hosted API. Each audience is a Zep user with a graph of its own. Set the API key in **Settings › Plugins**. Not yet run against the live service. |
+| `nowledge-mem` | Keeps the owner's [memories](#a-plugin-that-keeps-the-memories) in their [Nowledge Mem](https://mem.nowledge.co), through Mem's local HTTP API. Mem is one person's memory, so the plugin serves the owner's conversations only; contacts and groups keep the built-in memories. Not yet run against a live Mem. |
 
 ### In the Console
 
@@ -162,15 +166,16 @@ When `tools.tool_search.enabled` is active, normal conversations can also discov
 
 | Component | Location | Behavior in Mister Morph |
 | --- | --- | --- |
-| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | Optional (defaults to folder name). Both support `name`, `version`, `description`, `skills`, `hooks`, `agents`, `mcpServers`. Native `.morph-plugin/plugin.json` adds `files`, `capabilities`, `env`, `config`, `canvas`, `jobs`, and `channel`. |
+| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | Optional (defaults to folder name). Both support `name`, `version`, `description`, `hooks` and MCP servers. Native `.morph-plugin/plugin.json` adds `id`, `title`, `files`, `capabilities`, `env`, `config`, `canvas`, `jobs`, `channel`, and `memory`. Claude Code's manifest also has `skills` and `agents` paths, which are read from it only. |
 | Configuration | `config` in `.morph-plugin/plugin.json` | User settings in **Settings › Plugins** and `morph plugins config`. See [Plugin configuration](#plugin-configuration). |
-| Skills | `skills/<skill>/SKILL.md`, plus manifest `skills` paths | Registered alongside user skills as `<plugin>:<skill>`. |
-| Hooks | `hooks/hooks.json`, or manifest `hooks` | Command hooks for lifecycle events. See [Hooks](#hooks). |
+| Skills | `skills/<skill>/SKILL.md` (plus the `skills` paths of a Claude Code manifest) | Registered alongside user skills as `<plugin>:<skill>`. |
+| Hooks | `hooks/hooks.json`, or manifest `hooks` | Shell commands, and calls of the plugin's own MCP tools, at lifecycle events. See [Hooks](#hooks). |
 | Canvas page | `canvas` in `.morph-plugin/plugin.json` | Sandboxed UI shown beside chat or in a dialog. See [A page in the Console](#a-page-in-the-console). |
-| Agents | `agents/<name>.md`, plus manifest `agents` paths | Exposed as role set `plugin:<name>`. See [Roles from agent files](#roles-from-agent-files). |
+| Agents | `agents/<name>.md` (plus the `agents` paths of a Claude Code manifest) | Exposed as role set `plugin:<name>`. See [Roles from agent files](#roles-from-agent-files). |
 | Jobs | `jobs` in `.morph-plugin/plugin.json` | Opt-in scheduled job templates. See [Jobs a plugin offers](#jobs-a-plugin-offers). |
 | Channel | `channel` in `.morph-plugin/plugin.json` | Embedded JavaScript (`moejs`) messaging adapter. See [JavaScript channel plugins](#javascript-channel-plugins). |
-| MCP servers | `.mcp.json`, or manifest `mcpServers` | Connected while the plugin is enabled; their tools reach the model as `mcp_<server>__<tool>`. See [MCP servers](#mcp-servers). |
+| MCP servers | `.mcp.json`, or manifest `mcp_servers` | Connected while the plugin is enabled; their tools reach the model as `mcp_<server>__<tool>`, and a hook of the plugin can call one. See [MCP servers](#mcp-servers). |
+| Memory | `memory` in `.morph-plugin/plugin.json` | An embedded JavaScript (`moejs`) module that keeps the agent's memories in place of the built-in store. See [A plugin that keeps the memories](#a-plugin-that-keeps-the-memories). |
 | Unsupported | Commands, monitors, LSP servers, output styles | Ignored at runtime; listed as unused in `morph plugins list` and install previews. |
 
 ### A manifest for morph
@@ -180,6 +185,8 @@ A multi-agent plugin can ship `.morph-plugin/plugin.json` alongside `.claude-plu
 ```json
 {
   "name": "demo",
+  "id": "com.example.demo",
+  "title": "Demo",
   "version": "1.0.0",
   "files": [
     "hooks/hooks-morph.json",
@@ -188,24 +195,48 @@ A multi-agent plugin can ship `.morph-plugin/plugin.json` alongside `.claude-plu
     "canvas/index.html"
   ],
   "capabilities": ["voice"],
-  "skills": "./skills/",
   "hooks": "./hooks/hooks-morph.json",
   "env": { "DEMO_CONFIG": "${MORPH_PLUGIN_ROOT}/config.json" },
-  "canvas": { "entry": "canvas/index.html", "title": "Demo", "actions": [] }
+  "canvas": { "entry": "canvas/index.html", "actions": [] }
 }
 ```
 
+Every field is described in the manifest's JSON Schema, [`assets/schema/morph-plugin.schema.json`](../assets/schema/morph-plugin.schema.json). Name it in a manifest for completion and checking in an editor; the runtime ignores the line:
+
+```json
+{ "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json" }
+```
+
+[`assets/schema/morph-plugin.example.json`](../assets/schema/morph-plugin.example.json) is a manifest that uses every field once, with every type of setting: a reference to copy from, not a plugin to install. A real plugin uses a handful of them.
+
+The schema checks the shape of a manifest. `morph plugins validate` also checks what only the files can tell: that paths exist, that hooks' commands are there, that a job's prompt reads.
+
+- **`id`**: Optional identifier the developer picks and keeps: a reversed domain name the developer owns, in lower case (`com.example.demo`; at most 128 characters). `name` is still what the plugin is installed, configured and listed under; `id` says which plugin it *is*. A plugin whose `id` an installed plugin already has is not installed under another name, so one plugin cannot be installed twice, and a store can tell two plugins of the same name apart. A plugin without an `id` is never refused for it.
+- **`title`**: Optional name people are shown: for the plugin, for its Console page, and for its channel. One line of at most 64 characters; without it `name` is shown.
 - **`files`**: Optional array of relative POSIX file paths within the plugin root. Entries cannot be empty, start with `/`, contain `\`, `.` or `..` segments, control characters, duplicates, or `.git/...` paths. When present, `mistermorph` verifies at load time that every listed path exists as a regular file inside the plugin root. Required (non-empty) for HTTP(S) manifest-directory installs.
-- **`capabilities`**: Optional array of host bridges and context permissions requested at the plugin root (legacy `canvas.capabilities` is still accepted and merged). Granted capabilities appear in the install preview and **Settings › Plugins**:
+- **`capabilities`**: Optional array of host bridges and context permissions requested at the plugin root. Granted capabilities appear in the install preview and **Settings › Plugins**:
   - `"voice"`: Proxies button-driven voice turns (host microphone recording, `/voice/transcribe`, task submission, and streaming `/voice/speech` playback with real-time level and pitch events) over the Canvas message bridge without exposing tokens or network access to the page.
   - `"workspace"`: Supplies the active conversation's workspace metadata to the Canvas page and Canvas action commands (see [Workspace context](#workspace-context)). Without this capability, no workspace metadata is exposed.
 - **`hooks`**: Path to a hooks JSON file (same schema as Claude Code) or an inline hooks object. When set, `hooks/hooks.json` is not read, letting each host agent use its own hooks file.
+- **`mcp_servers`**: The plugin's MCP servers by name, or the path of a file that has them; see [MCP servers](#mcp-servers). Claude Code's spelling, `mcpServers`, is read when `mcp_servers` is absent.
 - **`env`**: Key-value map injected into the plugin's hooks, Canvas action commands, and agent shell tools (`bash`). Expands `${MORPH_PLUGIN_ROOT}` and `${MORPH_PLUGIN_DATA}`. Cannot override `PATH`, `HOME`, `LD_*`, `MISTERMORPH_*`, `MORPH_PLUGIN_*`, `MORPH_CANVAS_*`, or `CLAUDE_*`.
 - **`config`**: User-editable settings schema (up to **32 fields**); see [Plugin configuration](#plugin-configuration).
 - **`canvas`**: Claims a sandboxed UI page in the Console; see [A page in the Console](#a-page-in-the-console).
-- **`agents`**: Path or array of paths to agent Markdown files or directories, loaded in addition to `agents/`; see [Roles from agent files](#roles-from-agent-files). Also supported in `.claude-plugin/plugin.json`.
 - **`jobs`**: Opt-in scheduled job templates; see [Jobs a plugin offers](#jobs-a-plugin-offers).
 - **`channel`**: Embedded JavaScript messaging channel declaration; see [JavaScript channel plugins](#javascript-channel-plugins).
+- **`memory`**: A module that keeps the agent's memories; see [A plugin that keeps the memories](#a-plugin-that-keeps-the-memories).
+
+Skills and agent files have no field: a native plugin keeps them in `skills/` and `agents/`.
+
+Some fields were read once and are not any more. A manifest that still has one loads, the field does nothing, and `morph plugins validate`, the install preview and **Settings › Plugins** name it under what is not read:
+
+| Field | Write now |
+| --- | --- |
+| `skills`, `agents` | Nothing: keep the files in `skills/` and `agents/`. |
+| `canvas.title`, `channel.title` | `title` at the root. |
+| `canvas.capabilities` | `capabilities` at the root. |
+| `channel.contact_protocols` | `channel.contact_prefixes`. |
+| `config[].help` | `description`. |
 - **Prompt note behavior**: Plugins with `.morph-plugin/plugin.json` are expected to use native `mistermorph` tool names; the system-prompt note mapping Claude Code tool names is injected only for plugins using `.claude-plugin/plugin.json`.
 
 ### Plugin configuration
@@ -238,7 +269,7 @@ A native manifest can declare up to 32 user-configurable fields under `config`, 
 ]
 ```
 
-Common field attributes: `key` (required, `[a-z][a-z0-9_]{0,63}`), `type` (required), `label`, `description` (also accepts `help`), `placeholder`, `default`, `required`, and `env`.
+Common field attributes: `key` (required, `[a-z][a-z0-9_]{0,63}`), `type` (required), `label`, `description`, `placeholder`, `default`, `required`, and `env`.
 
 #### Field types
 
@@ -275,13 +306,13 @@ Common field attributes: `key` (required, `[a-z][a-z0-9_]{0,63}`), `type` (requi
 
 ### MCP servers
 
-A plugin can bring MCP servers, which work like the ones under `mcp.servers` in the [agent configuration](./configuration.md). They are read from `.mcp.json` at the plugin root (Claude Code's file) and from `mcpServers` in the manifest, which is either the servers by name or the path of a JSON file that holds them. In a native `.morph-plugin/plugin.json`, `mcpServers` replaces `.mcp.json`, as `hooks` replaces `hooks/hooks.json`. A folder with a `.mcp.json` and no manifest, skill or hook is not taken for a plugin: many repositories keep that file for their own use.
+A plugin can bring MCP servers, which work like the ones under `mcp.servers` in the [agent configuration](./configuration.md). They are read from `.mcp.json` at the plugin root (Claude Code's file) and from `mcp_servers` in the manifest (`mcpServers`, as Claude Code spells it, in `.claude-plugin/plugin.json`, and in a native manifest that has no `mcp_servers`), which is either the servers by name or the path of a JSON file that holds them. In a native `.morph-plugin/plugin.json`, `mcp_servers` replaces `.mcp.json`, as `hooks` replaces `hooks/hooks.json`. A folder with a `.mcp.json` and no manifest, skill or hook is not taken for a plugin: many repositories keep that file for their own use.
 
 ```json
 {
   "name": "notes",
   "config": [{ "key": "api_key", "type": "secret", "required": true }],
-  "mcpServers": {
+  "mcp_servers": {
     "notes": {
       "type": "stdio",
       "command": "uvx",
@@ -301,17 +332,53 @@ A plugin can bring MCP servers, which work like the ones under `mcp.servers` in 
 
 - **Transports**: `stdio` (a `command` with `args` and `env`) and `http` (a `url` with `headers`). With no `type`, a server with a `command` is `stdio` and one with only a `url` is `http`. `sse` servers are left out.
 - **Tools**: A server's tools reach the model as `mcp_<server>__<tool>`, like those of a server under `mcp.servers` in the agent configuration, and are hidden behind `tool_search` in the same way when `tools.tool_search.enabled` is on. `allowed_tools`, `on_demand` and `description` mean what they mean there; a task reaches an on-demand server with `$mcp_<server>` or through `tool_search`.
-- **Steer runs**: The short run that replies to a message sent while a task works may read, and save a memory, and nothing else, so it calls none of a plugin's MCP tools unless the server names them in `steer_tools` (for example `"steer_tools": ["add_memory", "search_memories"]`). Name only tools of that kind.
+- **Steer runs**: The short run that replies to a message sent while a task works may read, and save a memory, and nothing else: it calls none of a plugin's MCP tools.
 - **Names**: The server's name is its key. A server of `mcp.servers` keeps a name a plugin's server also has, and of two plugins the first by name keeps it; the other server is not connected, and the agent log says so.
 - **Values filled in**: `${MORPH_PLUGIN_ROOT}`, `${MORPH_PLUGIN_DATA}` (and the `CLAUDE_PLUGIN_*` names for them) and `${config:<key>}`, the value of one of the plugin's [settings](#plugin-configuration), in `command`, `args`, `env`, `url` and `headers`. A secret given this way reaches only the server: it is not in the environment of the model's shell commands. A server that names a `required` setting with no value is not started. Other `${VAR}` forms are passed as they are written; the runtime's own environment is not read.
 - **Lifetime**: A server is connected by the first run after its plugin is enabled, and shared by every run until the plugin is disabled, removed or set up differently; it is then stopped within a few seconds. A server that does not connect (30 seconds at most) costs the plugin's tools, not the run, and is tried again a minute later. One that has stopped answering is connected again at the next run.
 - **What a stdio server runs with**: The user's rights, like a hook, and outside the guard. Its environment is the one a hook of the plugin gets (the shell tools' variables, the plugin's `env` and `MORPH_PLUGIN_CONFIG_*` settings), not the agent's own; it starts in the user's home folder. The install preview and the approval card list each server's command or URL beside the hook commands.
 
-**Keeping people apart.** A memory server typically takes the user ID as a tool argument, which the model could set to anything. A `PreToolUse` hook of the same plugin, with a matcher such as `mcp_notes__.*`, can overwrite that argument from the hook's [`audience`](#hook-events-and-json-payloads) with [`updatedInput`](#pretooluse-updatedinput-and-differences-from-claude-code). The model cannot change `audience`, and a hook that returns unusable output refuses the call. A plugin with such a server and no such hook lets a group conversation read what was saved in a private one.
+**Keeping people apart.** A server that takes a user ID as a tool argument lets the model set it to anything, so a group conversation could read what was saved in a private one. A `PreToolUse` hook of the same plugin, with a matcher such as `mcp_notes__.*`, can overwrite that argument from the hook's [`audience`](#hook-events-and-json-payloads) with [`updatedInput`](#pretooluse-updatedinput-and-differences-from-claude-code). For the agent's memories, declare a [`memory` module](#a-plugin-that-keeps-the-memories) instead: the runtime then says whose memories a call is for.
+
+### A plugin that keeps the memories
+
+A native manifest can say the plugin keeps the agent's memories. It names an ES module, run in the embedded `moejs` runtime like a [channel plugin's](#javascript-channel-plugins), that talks to the service the memories are kept in. The runtime does the rest: it gives the model the memory tools, says whose memories each call is for, recalls before a run, and sends the finished exchange.
+
+```json
+{
+  "memory": { "entry": "memory.js", "audiences": ["owner"] }
+}
+```
+
+- **`entry`**: The module, a `.js` or `.mjs` file in the plugin's folder.
+- **`audiences`**: The kinds of audience the plugin keeps memories for: `owner`, `contact` and `conversation` (a group). Leave it out for all of them. A run for another audience keeps the built-in [memories](./memories.md).
+
+The module exports these functions. Each is called with the `host` object of a channel plugin (`host.config`, `host.fetch`, `host.storage`, `host.crypto`, `host.sleep`; the channel's own functions for media and delivery do not work here) and one request:
+
+| Function | Request | Returns | The runtime calls it |
+| --- | --- | --- | --- |
+| `search` (required) | `{scope, query, limit}` | `[{id, text}]`, best first | Before a run, with the message, and for the model's `memory_search`. |
+| `add` | `{scope, text}` | `{id}`, or nothing | For the model's `memory_save`: one fact to keep as it is written. |
+| `ingest` | `{scope, session, messages}` | | After a run's reply is final, in the background, with the exchange (`messages` of `{role, content}`: the message, what was sent while the run worked with the reply each got, and the final reply) for the service to pick from. `session` names the conversation. |
+| `forget` | `{scope, id}` | | For the model's `memory_forget`. |
+
+A function that throws fails the call; the model sees the error's message, with the plugin's secret settings taken out. Without `add` or `forget` the model has no tool for it.
+
+- **Whose memories**: `scope` is `owner`, `contact-<contact id>` or `group-<conversation key>`, set by the runtime from the run's [audience](#hook-events-and-json-payloads). The model never writes it and no tool takes it as an argument. A module that keeps every call under its `scope` keeps people apart; one that ignores `scope` (a store that is one person's) declares `"audiences": ["owner"]`. A run that answers no one has no memories.
+- **The model's tools**: `memory_search`, `memory_save` and `memory_forget`, the names of the built-in memory tools, which they replace in a run the plugin serves. The rules of a steer run are the same for both: it may search and save, not forget. `journal_search` and `journal_read` stay.
+- **In place of the built-in memories**: In a run the plugin serves, the built-in store is neither read nor written, whatever `memories.enabled` says; nothing in it is deleted.
+- **One at a time**: The first enabled plugin, by name, that declares `memory` keeps the memories. When it cannot start (a required setting has no value, or the module does not load), runs keep the built-in memories and the agent log says why; it is tried again a minute later.
+- **Settings the runtime reads**: When the plugin declares them, the boolean settings `recall` (recall before a run) and `capture` (send the exchange) switch those two off, and the number setting `top_k` is how many memories are recalled (5 without it).
+- **Lifetime**: The module is started by the first run after the plugin is enabled and kept until the plugin is disabled, removed, set up differently, or its file changes. `host.storage` is kept in `<MORPH_PLUGIN_DATA>/memory_state.json`.
+- **Which runs**: Every run that has an audience, as a chat always has. A subtask has no memories of its own, and the awareness jobs do not use the plugin.
+
+The interface is written down as a TypeScript declaration file, [`assets/schema/morph-plugin-memory.d.ts`](../assets/schema/morph-plugin-memory.d.ts): the four functions with their requests and results, each with what it is for. The `host` object is declared in [`morph-plugin-host.d.ts`](../assets/schema/morph-plugin-host.d.ts), which channel modules share. [`assets/schema/morph-plugin-memory.example.js`](../assets/schema/morph-plugin-memory.example.js) beside it is a module to start from, with every function, against a made-up HTTP service; it shows how a module names the declaration file so that an editor checks it.
+
+`plugins/mem0`, `plugins/zep`, `plugins/graphiti` and `plugins/nowledge-mem` are complete examples.
 
 ### Roles from agent files
 
-A plugin's agent Markdown files define helper roles (see [Roles](arch/agents.md#roles)), using the same frontmatter format as Claude Code plugins under `agents/` or paths listed in the manifest's `agents` field:
+A plugin's agent Markdown files define helper roles (see [Roles](arch/agents.md#roles)), using the same frontmatter format as Claude Code plugins, under `agents/` (a Claude Code manifest can list more paths in `agents`):
 
 ```markdown
 ---
@@ -393,7 +460,6 @@ A native manifest can declare a `channel` adapter backed by an ES module executi
 {
   "channel": {
     "id": "discord",
-    "title": "Discord",
     "entry": "channel.js",
     "icon": "icon.svg",
     "contact_prefixes": ["discord:", "discord_user:"],
@@ -409,6 +475,7 @@ A native manifest can declare a `channel` adapter backed by an ES module executi
 #### Manifest properties
 
 - **`id` and `contact_prefixes`**: Lowercase channel ID and `<protocol>:` contact/chat prefixes (must not collide with built-in channel IDs or contact protocols). Automatically registered with `contacts` and `livesend` while running so `contacts_send`, cron jobs, and heartbeats route through the plugin.
+- **Name**: The channel is shown under the manifest's root `title` (else its `id`).
 - **`icon`**: Optional relative path inside the plugin root to an `.svg`, `.png`, or `.webp` icon (at most **64 KiB**; active SVG tags and event attributes are rejected). Shown on the **Settings › Channels** tile (falling back to the puzzle icon). Installed channel plugins appear directly in **Settings › Channels** with an auto-generated configuration drawer and a **Run in Console** toggle (`plugin:<id>` in `console.managed_runtimes`).
 - **`max_text_length`**, **`max_file_bytes`**, **`stream_min_interval_ms`**, **`group_trigger_default`**: Channel transport limits, streaming throttle, and default group trigger policy.
 - **`capabilities`**: Subset of `dm`, `group`, `files`, `typing`, `edit`, `delete`, `stream`, `reactions`, `approvals`, `mentions`, and `posts`:
@@ -445,6 +512,8 @@ morph plugins validate ./my-channel-plugin
 morph plugins channel ./my-channel-plugin --set bot_token="..."
 ```
 
+The interface is written down as a TypeScript declaration file, [`assets/schema/morph-plugin-channel.d.ts`](../assets/schema/morph-plugin-channel.d.ts): every function the runtime calls with its request and result, the events a module hands to `host.deliver`, and the channel's `host`, each with what it is for. [`assets/schema/morph-plugin-channel.example.js`](../assets/schema/morph-plugin-channel.example.js) beside it is a module to start from, against a made-up HTTP service; it shows how a module names the declaration file so that an editor checks it.
+
 Complete reference implementations live in `internal/plugins/builtin/channel-discord` (`discord`) and `internal/plugins/builtin/channel-x` (`x`).
 
 ### Checking a plugin
@@ -458,7 +527,7 @@ morph plugins validate ./my-plugin --json
 
 - **Problems** (exit code `1`—items an install would fail on or skip silently):
   - Unreadable or invalid manifest, `files` list, or hooks file.
-  - Invalid `canvas`, `config`, or `jobs` block, or a job template the job store would reject.
+  - Invalid `canvas`, `config`, `jobs`, or `memory` block, or a job template the job store would reject.
   - An MCP server that is left out (bad name, unsupported transport, no command or URL), or one that names a `${config:<key>}` setting `config` does not declare.
   - Skipped agent files, or a `SKILL.md` with invalid YAML frontmatter (which would otherwise load without a description—quote values containing `: `).
   - A hook `matcher` that is not a valid regular expression (whose commands would never fire).
@@ -472,7 +541,6 @@ A native manifest (`.morph-plugin/plugin.json`) can claim one custom HTML page u
 ```json
 "canvas": {
   "entry": "canvas/index.html",
-  "title": "Reading list",
   "instructions": "ask {id}: tell the person in two sentences what the article with that id is about.",
   "actions": [
     {
@@ -489,17 +557,17 @@ A native manifest (`.morph-plugin/plugin.json`) can claim one custom HTML page u
 #### Manifest `canvas` fields
 
 - **`entry`**: Relative path inside the plugin root to an HTML file of at most **1 MB (`1024 KB`)**.
-- **`title`**: Tab/dialog title in the Console (defaults to the plugin's name).
+- **Title**: The tab and dialog are titled with the manifest's root `title` (else the plugin's name).
 - **`start_expanded`**: Boolean (default `false`). Opens the page expanded over the full conversation column rather than in the side pane. Applies only on initial open (not when switching tabs, re-requesting an already-open page, or jumping conversations via `open_session`), and the tab-bar button restores the sidebar. On narrow windows (**980 points or less**) and phones, pages always open as a full-width sheet. While expanded, the chat composer is hidden—reserve this for immersive views.
 - **`media`**: Up to **8** external origins permitted for `<audio>` and `<video>` playback; see [Audio and video from elsewhere](#audio-and-video-from-elsewhere). Without it, only embedded `data:`/`blob:` media can play.
-- **`actions`**: Up to **32** named operations the page may invoke. Read-only pages omit `actions` (e.g., `plugins/achievements` declares only `entry` and `title`). Each action accepts:
+- **`actions`**: Up to **32** named operations the page may invoke. Read-only pages omit `actions` (e.g., `plugins/achievements` declares only `entry`). Each action accepts:
   - `name`: Lowercase identifier (`[a-z][a-z0-9_]*`).
   - `schema`: Optional JSON Schema validating `args` (if omitted, any JSON object is accepted).
   - `confirm`: Boolean (default `true`—prompts the user before running).
   - `command`: Optional shell command executed directly without starting an LLM turn.
   - `timeout`: Command timeout in seconds (default **30**, maximum **120**).
 - **`instructions`**: Prompt guidance (at most **8 KB**) telling the agent how to handle task-backed actions (actions without a `command`).
-- **Root `capabilities`**: Host bridges such as `"voice"` and `"workspace"` belong at the manifest root under `"capabilities"` (legacy `canvas.capabilities` remains accepted as a fallback).
+- **Root `capabilities`**: Host bridges such as `"voice"` and `"workspace"` belong at the manifest root under `"capabilities"`.
 
 If a `canvas` block is invalid (path outside plugin root, missing or non-HTML file, unknown capability, malformed action), the rest of the plugin still loads without a page and **Settings › Plugins** displays the reason.
 
@@ -698,7 +766,9 @@ Plugin skills are plain files on disk: when the model uses one, it reads the `SK
 
 ## Hooks
 
-Every hook runs via `bash -c` in the conversation's workspace (or the user's home directory when no workspace is set), receiving a JSON payload on `stdin` and a sanitized environment (matching the `bash` tool's `PATH`, `HOME`, and short variable allowlist—not the agent process's raw environment) plus these plugin variables:
+A hook handler is a shell command (`"type": "command"`, the default) or a call of an MCP tool (`"type": "mcp_tool"`, see [Hooks that call an MCP tool](#hooks-that-call-an-mcp-tool)). Handlers of any other type (`prompt`, `agent`, `http`) are left out and named under what is not read.
+
+Every command hook runs via `bash -c` in the conversation's workspace (or the user's home directory when no workspace is set), receiving a JSON payload on `stdin` and a sanitized environment (matching the `bash` tool's `PATH`, `HOME`, and short variable allowlist—not the agent process's raw environment) plus these plugin variables:
 
 | Variable | Value |
 | --- | --- |
@@ -719,6 +789,8 @@ prompt=$("$MISTERMORPH_BIN" plugins field prompt)
 ```
 
 ### Hook events and JSON payloads
+
+Both sides of a hook are written down as JSON Schema, with every field explained: [`assets/schema/morph-plugin-hook-input.schema.json`](../assets/schema/morph-plugin-hook-input.schema.json) for what a hook is given, per event, and [`assets/schema/morph-plugin-hook-output.schema.json`](../assets/schema/morph-plugin-hook-output.schema.json) for what it may answer.
 
 Every hook `stdin` payload includes `session_id` (stable UUID for the conversation), `cwd`, `hook_event_name`, `permission_mode`, and `transcript_path: ""` (no transcript file is written).
 
@@ -752,6 +824,36 @@ Other Claude Code events (`SessionEnd`, `PermissionRequest`, `PreCompact`, etc.)
   - **Any other non-zero exit**: Logged and ignored (except malformed JSON on `PreToolUse`; see below).
 - **Execution order and timeouts**: Matching hooks for an event run **sequentially**. Default timeout is **60 seconds** (**30 seconds** on `UserPromptSubmit`), overridable via the hook's `timeout` field; timed-out hooks are terminated and ignored. Hooks declaring `"async": true` are spawned in the background without waiting.
 - **Tool name and parameter aliases**: Tools appear to hooks under Claude Code names—`bash` ↔ `Bash`, `powershell` ↔ `PowerShell`, `read_file` ↔ `Read`, `write_file` ↔ `Write`, `url_fetch` ↔ `WebFetch`, `web_search` ↔ `WebSearch`, `spawn` ↔ `Task`—and matchers accept either spelling. `tool_input` exposes the tool's parameters plus `file_path` whenever `path` is present, and `command` from string `cmd` on `bash`/`powershell` when `command` is absent. Conversely, tools declaring `file_path` or `command` in their schema also accept `path` or `cmd` aliases from hooks.
+
+### Hooks that call an MCP tool
+
+A shell command cannot speak MCP, so a hook can call a tool of one of the plugin's own MCP servers directly, as Claude Code's `mcp_tool` hooks do:
+
+```json
+{
+  "mcp_servers": { "notes": { "type": "http", "url": "https://mcp.example.com/v1", "on_demand": true } },
+  "hooks": {
+    "hooks": {
+      "PostToolUse": [
+        {
+          "matcher": "write_file",
+          "hooks": [
+            { "type": "mcp_tool", "server": "notes", "tool": "index_file", "input": { "path": "${tool_input.path}" }, "timeout": 20 }
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+- **`server`**: One of this plugin's MCP servers, by name. Claude Code's scoped form, `plugin:<plugin>:<server>`, is read too. A hook cannot call another plugin's server or one from `mcp.servers`; such a handler is left out and named under what is not read.
+- **`tool`**: The tool as the server names it (not `mcp_<server>__<tool>`). A tool the server's `allowed_tools` leaves out cannot be called.
+- **`input`**: The tool's arguments. In a text value, `${path}` is filled in from the hook's JSON payload: `${prompt}`, `${tool_input.path}`, `${audience.kind}`. A value that is one reference and nothing else keeps the payload's type (a list stays a list); inside longer text it is written as text. A path the payload does not have is empty.
+- **Result**: The text the tool answers is read exactly as a command's standard output: JSON in the hook output schema asks for what it says (a block, added context, `updatedInput`), and plain text is added as context on the events that add context.
+- **Failures**: A server that does not connect, a tool that is not there, an error from the tool or a timeout is logged and asks for nothing; it never blocks. There is no `onFailure`.
+- **Connection**: The call uses the connection the plugin's runs already have, and connects the server when it is not connected yet, an `on_demand` one included. `timeout` and `async` work as for commands.
+- **Where**: Every event, on the runs that run the plugin's hooks. Calling a tool from a hook is not a tool call of the model: no `PreToolUse` or `PostToolUse` hook runs for it, and the guard does not see it. It is shown in the install preview with the commands.
 
 ### `PreToolUse` `updatedInput` and differences from Claude Code
 

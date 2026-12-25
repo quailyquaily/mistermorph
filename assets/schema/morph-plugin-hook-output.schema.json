@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin-hook-output.schema.json",
+  "title": "Mister Morph plugin hook output",
+  "description": "What a plugin's hook may answer, as JSON: a command hook prints it on standard output and exits 0, and an mcp_tool hook's tool returns it as text. Every field is optional, and fields that are not listed are ignored. Output that is not JSON is added as context on SessionStart and UserPromptSubmit and ignored on the other events, except on PreToolUse, where malformed JSON refuses the tool call. A command hook can also block by exiting 2 with the reason on standard error. TurnEnd's output is not read.",
+  "type": "object",
+  "properties": {
+    "decision": {
+      "type": "string",
+      "description": "block refuses or redirects, with reason; any other value does nothing. On PreToolUse the tool call is refused; on PostToolUse and PostToolUseFailure the reason is added to the tool's result; on Stop the run goes on with the reason as its next prompt (up to 3 times); on UserPromptSubmit the message is not cancelled and the reason reaches the model as a note. No effect on SessionStart."
+    },
+    "reason": {
+      "type": "string",
+      "description": "Why the hook blocks, for the model."
+    },
+    "systemMessage": {
+      "type": "string",
+      "description": "A note for the person. There is nowhere to show it: on Stop it is written to the agent's log, elsewhere it is ignored."
+    },
+    "additionalContext": {
+      "type": "string",
+      "description": "Text to add to the model's context, as hooks written for other hosts spell it. hookSpecificOutput.additionalContext is read first. Cut at 32,000 characters."
+    },
+    "additional_context": {
+      "type": "string",
+      "description": "The same, in another spelling; read last."
+    },
+    "hookSpecificOutput": {
+      "type": "object",
+      "description": "Claude Code's envelope for what belongs to one event.",
+      "properties": {
+        "hookEventName": {
+          "type": "string",
+          "description": "The event the output is for. updatedInput is read only when this is PreToolUse or absent."
+        },
+        "additionalContext": {
+          "type": "string",
+          "description": "Text to add to the model's context: to the system prompt on SessionStart, as a note before the message on UserPromptSubmit, to the tool's result after a tool call. Cut at 32,000 characters."
+        },
+        "permissionDecision": {
+          "type": "string",
+          "description": "On PreToolUse, deny refuses the tool call. Any other value (allow, ask) does nothing: a hook cannot get a call past the guard or an approval."
+        },
+        "permissionDecisionReason": {
+          "type": "string",
+          "description": "Why the call is denied, for the model."
+        },
+        "updatedInput": {
+          "type": "object",
+          "description": "On PreToolUse, when no hook blocks: the tool's arguments, whole, in place of the model's. They are validated and guarded as the model's would be, and the tool's name cannot change."
+        }
+      }
+    }
+  }
+}

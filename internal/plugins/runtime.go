@@ -172,6 +172,7 @@ func (rt *Runtime) BeginWithSource(log *slog.Logger, key, projectDir, runSource 
 			Key:        key,
 			ProjectDir: strings.TrimSpace(projectDir),
 			RunSource:  normalizeRunSource(runSource),
+			callMCP:    rt.callPluginMCP,
 		},
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -91,6 +92,9 @@ type Session struct {
 	RunSource string
 	// Audience is who the run answers; zero when the runtime resolved none (scheduled runs).
 	Audience Audience
+	// callMCP calls a tool of one of a plugin's own MCP servers for a `mcp_tool` hook; nil when
+	// the hooks run outside a runtime, which then call none.
+	callMCP func(ctx context.Context, log *slog.Logger, p *Plugin, server, tool string, input map[string]any) (string, error)
 }
 
 // Audience is who a run answers, as the runtime resolved it from where the message came. Hooks get
@@ -381,6 +385,22 @@ func (p *Plugin) runHandler(ctx context.Context, log *slog.Logger, event string,
 	if handler.TimeoutSeconds > 0 {
 		timeout = time.Duration(handler.TimeoutSeconds * float64(time.Second))
 	}
+	if handler.MCPTool != "" {
+		if handler.Async {
+			if handler.TimeoutSeconds <= 0 {
+				timeout = asyncHookTimeout
+			}
+			go func() {
+				bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+				defer cancel()
+				p.runMCPHandler(bg, log, event, session, handler, stdin)
+			}()
+			return Outcome{}
+		}
+		runCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return p.runMCPHandler(runCtx, log, event, session, handler, stdin)
+	}
 	cmd := p.command(session, handler)
 	cmd.Stdin = bytes.NewReader(stdin)
 
@@ -439,6 +459,90 @@ func (p *Plugin) runHandler(ctx context.Context, log *slog.Logger, event string,
 	}
 	log.Debug("plugin_hook_done", "plugin", p.Name, "event", event, "exit_code", code, "duration_ms", time.Since(started).Milliseconds())
 	return readHookOutcome(log, p.Name, event, code, stdout.String(), stdout.Truncated(), stdout.maxBytes(), stderr.String())
+}
+
+// runMCPHandler calls the tool a `mcp_tool` handler names and reads what it answers as a command's
+// output is read: JSON that asks for something, or text that is added as context. A call that
+// fails is logged and asks for nothing.
+func (p *Plugin) runMCPHandler(ctx context.Context, log *slog.Logger, event string, session Session, handler Handler, stdin []byte) Outcome {
+	if session.callMCP == nil {
+		log.Warn("plugin_hook_mcp_unavailable", "plugin", p.Name, "event", event, "server", handler.MCPServer, "tool", handler.MCPTool)
+		return Outcome{}
+	}
+	var input map[string]any
+	_ = json.Unmarshal(stdin, &input)
+	args, _ := fillHookInput(handler.MCPInput, input).(map[string]any)
+	if args == nil {
+		args = map[string]any{}
+	}
+	started := time.Now()
+	text, err := session.callMCP(ctx, log, p, handler.MCPServer, handler.MCPTool, args)
+	if err != nil {
+		log.Warn("plugin_hook_mcp_failed", "plugin", p.Name, "event", event, "server", handler.MCPServer, "tool", handler.MCPTool, "error", err.Error())
+		return Outcome{}
+	}
+	log.Debug("plugin_hook_done", "plugin", p.Name, "event", event, "server", handler.MCPServer, "tool", handler.MCPTool, "duration_ms", time.Since(started).Milliseconds())
+	limit := hookStdoutLimit(event, len(stdin))
+	truncated := len(text) > limit
+	if truncated {
+		text = text[:limit]
+	}
+	return readHookOutcome(log, p.Name, event, 0, text, truncated, limit, "")
+}
+
+var hookInputRefRE = regexp.MustCompile(`\$\{([A-Za-z0-9_.]+)\}`)
+
+// fillHookInput fills ${path} in the text values of a `mcp_tool` handler's arguments from the
+// hook's input: ${prompt}, ${tool_input.file_path}, ${audience.kind}. A value that is one
+// reference and nothing else takes the input's own type; a path the input does not have is "".
+func fillHookInput(value any, input map[string]any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = fillHookInput(item, input)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = fillHookInput(item, input)
+		}
+		return out
+	case string:
+		if m := hookInputRefRE.FindStringSubmatch(v); m != nil && m[0] == v {
+			if found, ok := hookInputAt(input, m[1]); ok {
+				return found
+			}
+			return ""
+		}
+		return hookInputRefRE.ReplaceAllStringFunc(v, func(ref string) string {
+			found, ok := hookInputAt(input, ref[2:len(ref)-1])
+			if !ok || found == nil {
+				return ""
+			}
+			if text, ok := found.(string); ok {
+				return text
+			}
+			data, _ := json.Marshal(found)
+			return string(data)
+		})
+	}
+	return value
+}
+
+func hookInputAt(input map[string]any, path string) (any, bool) {
+	var at any = input
+	for _, part := range strings.Split(path, ".") {
+		fields, ok := at.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if at, ok = fields[part]; !ok {
+			return nil, false
+		}
+	}
+	return at, true
 }
 
 // readOutcome reads a finished hook as Claude Code does: exit 2 blocks with stderr as the reason,

@@ -1298,6 +1298,11 @@ func TestRepositoryPlugins(t *testing.T) {
 		"fact-check":   {EventUserPromptSubmit, EventPostToolUse, EventStop},
 		"daily-mood":   {EventSessionStart},
 		"take-care":    {EventUserPromptSubmit},
+		// The memory plugins have no hooks: the runtime calls their memory module.
+		"mem0":         nil,
+		"graphiti":     nil,
+		"zep":          nil,
+		"nowledge-mem": nil,
 	} {
 		record := Record{Source: root, Subdir: "plugins/" + name}
 		if err := nameRecord(root, &record); err != nil || record.Name != name {
@@ -1315,6 +1320,52 @@ func TestRepositoryPlugins(t *testing.T) {
 				t.Errorf("%s has no %s hook", name, event)
 			}
 		}
+		if events == nil && (p.Memory == nil || p.MemoryProblem != "" || len(p.Hooks) != 0) {
+			t.Errorf("%s: memory = %+v (%s), hooks = %d", name, p.Memory, p.MemoryProblem, len(p.Hooks))
+		}
+		if report := Validate(filepath.Join(root, filepath.FromSlash(record.Subdir))); len(report.Problems) != 0 {
+			t.Errorf("%s: problems = %v", name, report.Problems)
+		}
+	}
+}
+
+func TestLoadReadsAMemoryDeclaration(t *testing.T) {
+	for _, tc := range []struct {
+		name, memory, problem string
+		audiences             []string
+	}{
+		{name: "all audiences", memory: `{"entry":"memory.js"}`},
+		{name: "owner only", memory: `{"entry":"memory.js","audiences":["Owner","owner"]}`, audiences: []string{"owner"}},
+		{name: "no module", memory: `{"entry":"gone.js"}`, problem: "does not exist"},
+		{name: "not a module", memory: `{"entry":"memory.sh"}`, problem: "must be a .js or .mjs module"},
+		{name: "outside", memory: `{"entry":"../memory.js"}`, problem: "memory.entry"},
+		{name: "unknown audience", memory: `{"entry":"memory.js","audiences":["everyone"]}`, problem: "not owner, contact or conversation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, NativeManifest), `{"name":"mem","memory":`+tc.memory+`}`)
+			writeFile(t, filepath.Join(root, "memory.js"), "export function search() { return []; }")
+			writeFile(t, filepath.Join(root, "memory.sh"), "")
+			p, err := Load(root, LoadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.problem != "" {
+				if p.Memory != nil || !strings.Contains(p.MemoryProblem, tc.problem) {
+					t.Fatalf("memory = %+v, problem = %q", p.Memory, p.MemoryProblem)
+				}
+				if report := Validate(root); len(report.Problems) == 0 {
+					t.Error("validate reports no problem")
+				}
+				return
+			}
+			if p.Memory == nil || p.Memory.Entry != "memory.js" || !reflect.DeepEqual(p.Memory.Audiences, tc.audiences) {
+				t.Fatalf("memory = %+v (%s)", p.Memory, p.MemoryProblem)
+			}
+			if !p.Memory.Serves("owner") || p.Memory.Serves("contact") != (tc.audiences == nil) || p.Memory.Serves("") {
+				t.Errorf("serves: owner=%v contact=%v", p.Memory.Serves("owner"), p.Memory.Serves("contact"))
+			}
+		})
 	}
 }
 

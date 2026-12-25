@@ -1,5 +1,8 @@
 {
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
   "name": "fact-check",
+  "id": "com.mistermorph.fact-check",
+  "title": "Fact Check",
   "version": "1.0.0",
   "description": "Sends an answer back once when it states figures (years, percentages, amounts) and the agent answered from memory, without looking anything up.",
   "hooks": "./hooks/hooks.json"

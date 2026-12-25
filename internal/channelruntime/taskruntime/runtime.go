@@ -402,10 +402,10 @@ func (rt *Runtime) OwnBootstrapClient(client llm.Client) llm.Client {
 }
 
 type preparedRuntimeRun struct {
-	// pluginRun is the run's plugins, nil without any; pluginSteerTools the plugin MCP tools its
-	// steer runs may call.
-	pluginRun        *plugins.Run
-	pluginSteerTools map[string]bool
+	// pluginRun is the run's plugins, nil without any; pluginMemory its memories when a plugin
+	// keeps them.
+	pluginRun    *plugins.Run
+	pluginMemory *pluginMemory
 
 	task                string
 	model               string
@@ -519,7 +519,6 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 			has:       prepared.steerTools,
 			notes:     append([]string(nil), req.AfterHistoryNotes...),
 			pluginRun: prepared.pluginRun,
-			allowed:   prepared.pluginSteerTools,
 		}
 		defer steer.close()
 		steerRuns = steer
@@ -723,8 +722,8 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	var toolTriggers map[string]bool
 	var explicitVisible []string
-	// pluginSteerTools are the plugin MCP tools a steer run of this run may call.
-	var pluginSteerTools map[string]bool
+	// pluginMem is the run's memories when a plugin keeps them, nil when the built-in ones do.
+	var pluginMem *pluginMemory
 	runtimeToolsConfig := rt.commonDeps.RuntimeToolsConfig
 	if req.RuntimeToolsConfig != nil {
 		runtimeToolsConfig = *req.RuntimeToolsConfig
@@ -815,11 +814,25 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		}
 		// Only the task's own run remembers; subtasks report to the agent that started them.
 		if agent.SubtaskDepthFromContext(ctx) == 0 {
-			store, memErr := AttachMemories(ctx, rt.commonDeps.RuntimePaths, runtimeToolsConfig.Memories, reg, audience.FromContext(ctx), memoriesReadOnlyFromContext(ctx))
+			// A plugin that keeps this audience's memories takes the place of the built-in ones: the
+			// run has the journal tools and the plugin's memory tools.
+			memoriesConfig := runtimeToolsConfig.Memories
+			memorySession := strings.TrimSpace(req.SessionID)
+			if scope, ok := topiccontext.ScopeFromContext(ctx); ok {
+				memorySession = scope.ConversationKey
+			}
+			pluginMem = PluginMemoryFor(ctx, rt.commonDeps.RuntimePaths, audience.FromContext(ctx), memorySession, memoriesReadOnlyFromContext(ctx), logger)
+			if pluginMem != nil {
+				memoriesConfig.Enabled = false
+			}
+			store, memErr := AttachMemories(ctx, rt.commonDeps.RuntimePaths, memoriesConfig, reg, audience.FromContext(ctx), memoriesReadOnlyFromContext(ctx))
 			if memErr != nil {
 				return preparedRuntimeRun{}, memErr
 			}
 			memoryStore = store
+			if memErr := pluginMem.attach(reg); memErr != nil {
+				return preparedRuntimeRun{}, memErr
+			}
 			// Expose channel_post to owner sessions (Console, built-in channels, plugin channels)
 			// and authorized proactive runs whenever a post-capable channel runtime is active.
 			// Execution remains fail-closed at the livesend boundary.
@@ -836,7 +849,6 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		mcpServers := rt.commonDeps.MCPServers
 		pluginMCP := AttachPluginMCP(ctx, rt.commonDeps.RuntimePaths, mcpServers, reg, logger)
 		pluginMCPServers := pluginMCP.Servers
-		pluginSteerTools = pluginMCP.SteerTools
 		mcpServers = append(append([]mcphost.ServerStatus(nil), mcpServers...), pluginMCPServers...)
 		registeredBefore := toolNameSet(reg)
 		if rt.commonDeps.LoadReferencedMCP != nil {
@@ -889,6 +901,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	memoryAudience := audience.FromContext(ctx)
 	memoriesReadOnly := memoriesReadOnlyFromContext(ctx)
 	AppendMemoriesPrompt(memoryStore, &promptSpec, memoryAudience, memoriesReadOnly)
+	pluginMem.appendPrompt(&promptSpec)
 	promptprofile.AppendAskUserBlock(&promptSpec, reg)
 	if !req.DisableTodoWorkflow {
 		promptprofile.AppendTodoWorkflowBlock(&promptSpec, reg)
@@ -942,7 +955,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		agent.WithLogOptions(rt.LogOptions),
 		agent.WithSubtaskRunner(boundSubtaskRunner{runtime: rt, route: mainRoute}),
 		agent.WithEngineToolsConfig(engineToolsConfig),
-		agent.WithToolHooks(steerToolHooks(hasWorkThreadTool(reg), pluginSteerTools)),
+		agent.WithToolHooks(steerToolHooks(hasWorkThreadTool(reg))),
 		// Kept for the same engine tools as the run's; a steer run may call none of them.
 		agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, userQuestionsFromContext(ctx))),
 	}
@@ -974,6 +987,10 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	if memoryStore != nil && !memoriesReadOnly {
 		engineOpts = append(engineOpts, agent.WithHook(memoryReminderHook(memoryStore, memoryAudience, logger)))
+	}
+	if recall := pluginMem.runContext(logger); recall != nil {
+		engineOpts = append(engineOpts, agent.WithRunContext(recall))
+		steerOpts = append(steerOpts, agent.WithRunContext(pluginMem.runContext(steerLogger)))
 	}
 	if note := JobReferencesRunContext(jobReferences); note != nil {
 		engineOpts = append(engineOpts, agent.WithRunContext(note))
@@ -1049,7 +1066,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		memoriesReadOnly:    memoriesReadOnly,
 		newSteerEngine:      newSteerEngine,
 		pluginRun:           pluginRun,
-		pluginSteerTools:    pluginSteerTools,
+		pluginMemory:        pluginMem,
 		steerTools:          steerRunToolsOf(reg, toolSearchOption != nil, modelProfiles, memoriesReadOnly),
 	}, nil
 }

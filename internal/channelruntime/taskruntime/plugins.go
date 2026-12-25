@@ -100,7 +100,7 @@ func pluginToolContext(ctx context.Context) context.Context {
 // the run worked, and the reply the person got. A run that failed, or stopped to ask for an
 // approval, has not ended its turn. The hooks run in the background and outlive the run's context.
 func (p preparedRuntimeRun) turnEnd(ctx context.Context, steer *steerRunner, final *agent.Final, err error) {
-	if !p.pluginRun.HasTurnEnd() || err != nil || final == nil {
+	if (!p.pluginRun.HasTurnEnd() && p.pluginMemory == nil) || err != nil || final == nil {
 		return
 	}
 	reply, ok := final.Output.(string)
@@ -110,6 +110,9 @@ func (p preparedRuntimeRun) turnEnd(ctx context.Context, steer *steerRunner, fin
 	// The steer runs still at work are ended here, as they are when the run returns.
 	steer.close()
 	steers := steer.replied()
-	run, task := p.pluginRun, p.task
-	go run.TurnEnd(context.WithoutCancel(ctx), task, steers, reply)
+	// The memory plugin is sent the exchange too, to pick what to keep.
+	p.pluginMemory.ingest(ctx, p.logger, p.task, steers, reply)
+	if run, task := p.pluginRun, p.task; run.HasTurnEnd() {
+		go run.TurnEnd(context.WithoutCancel(ctx), task, steers, reply)
+	}
 }

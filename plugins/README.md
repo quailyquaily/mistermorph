@@ -8,6 +8,10 @@ Installable plugins for Mister Morph, kept here so they can be installed directl
 | [`fact-check`](fact-check) | Sends an answer back once when it states figures the agent never looked up. | Hooks (`UserPromptSubmit`, `PostToolUse`, `Stop`) |
 | [`daily-mood`](daily-mood) | Gives the agent a slightly different mood each day. | Hook (`SessionStart`) |
 | [`take-care`](take-care) | Lets the agent know when it is very late or you have been at it for hours. | Hook (`UserPromptSubmit`) |
+| [`mem0`](mem0) | Keeps the agent's memories in [Mem0](https://mem0.ai), apart per person and per group: recalls before each answer, sends each exchange after it, and backs the agent's memory tools. Needs a Mem0 API key. | Memory module + config |
+| [`graphiti`](graphiti) | Keeps the agent's memories in a [Graphiti](https://github.com/getzep/graphiti) knowledge graph you run yourself, apart per person and per group. Needs a running Graphiti MCP server. | Memory module + config |
+| [`zep`](zep) | Keeps the agent's memories in [Zep](https://www.getzep.com), apart per person and per group. Needs a Zep API key. | Memory module + config |
+| [`nowledge-mem`](nowledge-mem) | Keeps the owner's memories in their [Nowledge Mem](https://mem.nowledge.co); contacts and groups keep the built-in memories. Needs Mem running. | Memory module + config |
 
 > The Discord (`channel-discord`) and X (`channel-x`) JavaScript channel plugins ship built-in under [`internal/plugins/builtin/`](../internal/plugins/builtin) and appear automatically in Console **Settings › Channels** and `morph plugins list`.
 

@@ -52,10 +52,6 @@ type MCPServer struct {
 	OnDemand bool `json:"on_demand,omitempty"`
 	// AllowedTools, when set, are the only tools of the server that are used.
 	AllowedTools []string `json:"allowed_tools,omitempty"`
-	// SteerTools are the server's tools that the short run replying to a message sent mid-task
-	// may call. That run reads and saves memories and nothing else, so a plugin names here only
-	// its tools of that kind (a memory server's save and search).
-	SteerTools []string `json:"steer_tools,omitempty"`
 }
 
 type mcpServerEntry struct {
@@ -68,7 +64,6 @@ type mcpServerEntry struct {
 	Description  string            `json:"description"`
 	OnDemand     bool              `json:"on_demand"`
 	AllowedTools []string          `json:"allowed_tools"`
-	SteerTools   []string          `json:"steer_tools"`
 }
 
 // readMCP reads the plugin's MCP servers: the manifest's mcpServers (an object, or the path of a
@@ -173,7 +168,6 @@ func readMCPServer(name string, raw json.RawMessage) (MCPServer, error) {
 		Description:  strings.TrimSpace(entry.Description),
 		OnDemand:     entry.OnDemand,
 		AllowedTools: entry.AllowedTools,
-		SteerTools:   entry.SteerTools,
 	}
 	switch kind := strings.ToLower(strings.TrimSpace(entry.Type)); kind {
 	case "":
@@ -334,12 +328,10 @@ func mcpSignature(plugin string, cfg mcphost.ServerConfig) string {
 }
 
 type mcpWanted struct {
-	plugin string
-	// steerTools are the server's tools a steer run may call, by their own names.
-	steerTools []string
-	cfg        mcphost.ServerConfig
-	signature  string
-	err        error
+	plugin    string
+	cfg       mcphost.ServerConfig
+	signature string
+	err       error
 }
 
 // mcpWantedOf lists the enabled plugins' servers in order. taken holds the lower-cased names
@@ -351,7 +343,7 @@ func mcpWantedOf(plugins []*Plugin, taken map[string]bool) []mcpWanted {
 	for _, p := range plugins {
 		for _, server := range p.MCPServers {
 			key := strings.ToLower(server.Name)
-			want := mcpWanted{plugin: p.Name, steerTools: server.SteerTools, cfg: mcphost.ServerConfig{Name: server.Name, Enable: true, Type: server.Type, Description: server.Description}}
+			want := mcpWanted{plugin: p.Name, cfg: mcphost.ServerConfig{Name: server.Name, Enable: true, Type: server.Type, Description: server.Description}}
 			switch {
 			case taken[key]:
 				want.err = fmt.Errorf("the name is used by a server of the mcp.servers configuration")
@@ -377,11 +369,10 @@ func mcpWantedOf(plugins []*Plugin, taken map[string]bool) []mcpWanted {
 // is connected by the first run after its plugin was switched on and then kept, for all runs,
 // until the plugin is switched off, removed or set up differently. One that does not connect
 // costs its plugin's tools, never the run. taken holds the lower-cased names of the servers the
-// owner configured. The third result holds the names, as the model calls them, of the tools a
-// steer run may call (MCPServer.SteerTools), for the servers that are this run's.
-func (rt *Runtime) MCP(ctx context.Context, log *slog.Logger, taken map[string]bool) ([]tools.Tool, []mcphost.ServerStatus, map[string]bool) {
+// owner configured. A steer run may call none of these tools.
+func (rt *Runtime) MCP(ctx context.Context, log *slog.Logger, taken map[string]bool) ([]tools.Tool, []mcphost.ServerStatus) {
 	if rt == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 	if log == nil {
 		log = slog.Default()
@@ -393,19 +384,7 @@ func (rt *Runtime) MCP(ctx context.Context, log *slog.Logger, taken map[string]b
 	rt.mcpDropStaleLocked(wanted)
 	var outTools []tools.Tool
 	var statuses []mcphost.ServerStatus
-	var steerTools map[string]bool
 	for _, want := range wanted {
-		// A server that lost its name to another has no say over that other server's tools.
-		if want.err == nil {
-			for _, name := range want.steerTools {
-				if name = strings.TrimSpace(name); name != "" {
-					if steerTools == nil {
-						steerTools = map[string]bool{}
-					}
-					steerTools[strings.ToLower(mcphost.NamespacedToolName(want.cfg.Name, name))] = true
-				}
-			}
-		}
 		status := mcphost.ServerStatus{Config: want.cfg}
 		key := strings.ToLower(want.cfg.Name)
 		switch {
@@ -429,7 +408,7 @@ func (rt *Runtime) MCP(ctx context.Context, log *slog.Logger, taken map[string]b
 		rt.mcpSweeping = true
 		go rt.mcpSweep(log)
 	}
-	return outTools, statuses, steerTools
+	return outTools, statuses
 }
 
 // mcpConnectLocked returns the server's live entry, connecting it when it is not connected, has
@@ -471,12 +450,51 @@ func (rt *Runtime) mcpConnectLocked(ctx context.Context, log *slog.Logger, key s
 	return live
 }
 
+// callPluginMCP calls a tool of one of p's own MCP servers for a `mcp_tool` hook, connecting the
+// server when it is not connected (an on-demand one too). The tools a server's allowed_tools
+// leaves out cannot be called.
+func (rt *Runtime) callPluginMCP(ctx context.Context, log *slog.Logger, p *Plugin, server, tool string, input map[string]any) (string, error) {
+	plugins, _ := rt.current(log)
+	var found tools.Tool
+	err := func() error {
+		rt.mcpMu.Lock()
+		defer rt.mcpMu.Unlock()
+		for _, want := range mcpWantedOf(plugins, nil) {
+			if want.plugin != p.Name || !strings.EqualFold(want.cfg.Name, server) {
+				continue
+			}
+			if want.err != nil {
+				return want.err
+			}
+			want.cfg.OnDemand = false
+			live := rt.mcpConnectLocked(ctx, log, strings.ToLower(want.cfg.Name), want)
+			if live.err != nil {
+				return live.err
+			}
+			name := mcphost.NamespacedToolName(want.cfg.Name, tool)
+			for _, t := range live.host.Tools() {
+				if t.Name() == name {
+					found = t
+					return nil
+				}
+			}
+			return fmt.Errorf("the server %s has no tool %s it may call", want.cfg.Name, tool)
+		}
+		return fmt.Errorf("the plugin has no MCP server %s that is switched on", server)
+	}()
+	if err != nil {
+		return "", err
+	}
+	return found.Execute(ctx, input)
+}
+
 // mcpDropStaleLocked closes the servers that are no longer wanted as they are: their plugin was
 // switched off or removed, or the server's configuration changed.
 func (rt *Runtime) mcpDropStaleLocked(wanted []mcpWanted) {
 	keep := make(map[string]string, len(wanted))
 	for _, want := range wanted {
-		if want.err == nil && !want.cfg.OnDemand {
+		// An on-demand server is held only once a hook called it (callPluginMCP).
+		if want.err == nil {
 			keep[strings.ToLower(want.cfg.Name)] = want.signature
 		}
 	}

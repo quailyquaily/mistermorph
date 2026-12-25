@@ -35,6 +35,8 @@ export interface PluginItem {
   // Comes inside the program: switched on and off, never updated or removed here.
   builtin?: boolean;
   enabled: boolean;
+  /** The name it is shown under; without one, `name` is. */
+  title?: string;
   version?: string;
   description?: string;
   capabilities?: string[];
@@ -42,6 +44,8 @@ export interface PluginItem {
   hooks: string[];
   /** Its MCP servers: an installed plugin lists names, a preview the servers themselves. */
   mcp_servers?: (string | { name?: string })[];
+  /** The memory it keeps in place of the built-in one: its module, and whose memories (all when empty). */
+  memory?: { entry?: string; audiences?: string[] };
   skipped?: string[];
   /** The roles its agent files make, and the scheduled jobs it offers (none added by installing). */
   roles?: string[];
@@ -487,6 +491,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
         opened()?.canvas ||
         opened()?.hooks.length ||
         openedMCP().length ||
+        opened()?.memory ||
         openedRoles().length ||
         openedJobs().length ||
         opened()?.skipped?.length ||
@@ -669,7 +674,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
         {/* The pane's head has no title, so the body opens with the plugin: its name, version and what it is for. */}
         <View class="gap-1">
           <View class="flex-row flex-wrap items-baseline gap-2">
-            <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{opened()?.name ?? ""}</Text>
+            <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{opened()?.title || opened()?.name || ""}</Text>
             <If when={opened()?.version}>
               <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="plugins-version">
                 {opened()?.version ?? ""}
@@ -798,6 +803,14 @@ export function PluginsPanel(props: PluginsPanelProps) {
               </SpecRow>
             </If>
 
+            <If when={opened()?.memory}>
+              <SpecRow label={t("nav_memories")} testID="plugins-memory">
+                <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                  {[opened()?.memory?.entry, ...(opened()?.memory?.audiences ?? [])].filter(Boolean).join(", ")}
+                </Text>
+              </SpecRow>
+            </If>
+
             <If when={openedRoles().length}>
               <SpecRow label={t("settings_plugins_roles")} testID="plugins-roles">
                 <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
@@ -913,7 +926,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
                               paneFor() === item().name ? "text-blue" : "text-foreground group-hover:text-blue"
                             }`}
                           >
-                            {item().name}
+                            {item().title || item().name}
                           </Text>
                           <If when={item().enabled && (item().config_missing?.length ?? 0) > 0}>
                             <Text class="text-xs text-(--text-xs) text-muted-foreground">

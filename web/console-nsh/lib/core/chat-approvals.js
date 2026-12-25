@@ -233,6 +233,8 @@ function pluginInstallApproval(approval) {
     installedVersion,
     canApprove: !mismatch && !builtin && (!installed || replace),
     name: String(preview.name || "").trim(),
+    // The name the plugin is shown under; "" when it gives none.
+    title: String(preview.title || "").trim(),
     version: String(preview.version || "").trim(),
     description: String(preview.description || "").trim(),
     sourceURL: String(source.url || "").trim(),
@@ -256,8 +258,10 @@ function pluginInstallApproval(approval) {
         command: String(server.url || "").trim() || [server.command, ...(Array.isArray(server.args) ? server.args : [])].map((part) => String(part ?? "")).join(" ").trim(),
       }))
       .filter((server) => server.name && server.command),
+    // The module that keeps the agent's memories while the plugin is on, "" when it keeps none.
+    memory: isPlainObject(preview.memory) ? String(preview.memory.entry || "").trim() : "",
     env: Object.entries(isPlainObject(preview.env) ? preview.env : {}).map(([name, value]) => ({ name, value: String(value ?? "") })),
-    skipped: [...textList(preview.skipped), ...textList(preview.mcp_problems)],
+    skipped: [...textList(preview.skipped), ...textList(preview.mcp_problems), ...textList([preview.memory_problem])],
     // Capabilities the plugin requests at its root (falling back to legacy canvas.capabilities).
     capabilities: Array.from(
       new Set([

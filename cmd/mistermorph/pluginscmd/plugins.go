@@ -89,6 +89,9 @@ func describe(store *plugins.Store, record plugins.Record) string {
 	if plugin.Channel != nil {
 		detail += "  channel=" + plugin.Channel.ID
 	}
+	if plugin.Memory != nil {
+		detail += "  memory=" + plugin.Memory.Entry
+	}
 	if len(plugin.MCPServers) > 0 {
 		names := make([]string, 0, len(plugin.MCPServers))
 		for _, server := range plugin.MCPServers {
@@ -209,10 +212,16 @@ func newInstallCmd() *cobra.Command {
 // from, its skills, and every command its hooks run.
 func printPreview(out io.Writer, p plugins.Preview) {
 	title := p.Name
+	if p.Title != "" && p.Title != p.Name {
+		title = p.Title + " (" + p.Name + ")"
+	}
 	if p.Version != "" {
 		title += " " + p.Version
 	}
 	fmt.Fprintln(out, title)
+	if p.PluginID != "" {
+		fmt.Fprintf(out, "  ID: %s\n", p.PluginID)
+	}
 	if p.Description != "" {
 		fmt.Fprintf(out, "  %s\n", p.Description)
 	}
@@ -357,7 +366,17 @@ func printPreview(out io.Writer, p plugins.Preview) {
 	if p.ChannelProblem != "" {
 		fmt.Fprintf(out, "\n  Its channel does not read: %s\n", p.ChannelProblem)
 	}
-	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && len(p.MCPServers) == 0 && p.Channel == nil && p.Canvas == nil {
+	if p.Memory != nil {
+		whom := "everyone the agent answers"
+		if len(p.Memory.Audiences) > 0 {
+			whom = strings.Join(p.Memory.Audiences, ", ")
+		}
+		fmt.Fprintf(out, "\n  Keeps the agent's memories (entry=%s, for: %s): its script is told what is said in those conversations\n", p.Memory.Entry, whom)
+	}
+	if p.MemoryProblem != "" {
+		fmt.Fprintf(out, "\n  Its memory does not read: %s\n", p.MemoryProblem)
+	}
+	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && len(p.MCPServers) == 0 && p.Channel == nil && p.Memory == nil && p.Canvas == nil {
 		fmt.Fprintln(out, "\n  It has no skills, no hooks and no roles.")
 	}
 	if len(p.Skipped) > 0 {

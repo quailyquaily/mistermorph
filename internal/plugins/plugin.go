@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/quailyquaily/mistermorph/skills"
 )
@@ -67,9 +68,36 @@ type Skill struct {
 	File string
 }
 
-// Handler is one command of a hook.
+// HookTypeMCPTool is the type of a hook handler that calls an MCP tool, as Claude Code names it.
+const HookTypeMCPTool = "mcp_tool"
+
+// hookMCPServer is the plugin's MCP server a hook names: by its name, or as Claude Code scopes a
+// plugin's server (plugin:<plugin>:<server>). "" when the plugin has no such server.
+func (p *Plugin) hookMCPServer(name string) string {
+	name = strings.TrimSpace(name)
+	if rest, ok := strings.CutPrefix(name, "plugin:"); ok {
+		if i := strings.LastIndex(rest, ":"); i >= 0 {
+			name = rest[i+1:]
+		}
+	}
+	for _, server := range p.MCPServers {
+		if strings.EqualFold(server.Name, name) {
+			return server.Name
+		}
+	}
+	return ""
+}
+
+// Handler is one thing a hook does: a shell command, or a call of a tool of one of the plugin's
+// own MCP servers.
 type Handler struct {
+	// Command is the shell command; "" for a tool call.
 	Command string
+	// MCPServer and MCPTool name the tool a `mcp_tool` handler calls, and MCPInput its arguments,
+	// in which ${path} is filled in from the hook's input (${tool_input.file_path}).
+	MCPServer string
+	MCPTool   string
+	MCPInput  map[string]any
 	// TimeoutSeconds is 0 for the default.
 	TimeoutSeconds float64
 	// Async commands are started and not waited for; their output is not read.
@@ -84,7 +112,14 @@ type HookGroup struct {
 
 // Plugin is a plugin as loaded from its folder.
 type Plugin struct {
-	Name        string
+	Name string
+	// ID is the identifier the developer gave the plugin in a native manifest, in the form of a
+	// reversed domain name (com.example.notes); "" without one. Two installed plugins cannot
+	// share one.
+	ID string
+	// Title is the name people are shown for the plugin, its page and its channel; "" without
+	// one, when Name is shown (DisplayTitle).
+	Title       string
 	Version     string
 	Description string
 	// Root is the plugin's folder; DataDir is the folder it may keep data in.
@@ -99,7 +134,7 @@ type Plugin struct {
 	// Native plugins have a manifest written for this runtime (.morph-plugin/plugin.json).
 	Native bool
 	// Capabilities are the host bridges and context permissions a native manifest declares at its
-	// root (with legacy canvas.capabilities merged in for compatibility).
+	// root.
 	Capabilities []string
 	// Env is what a native manifest adds to the environment of the plugin's hooks and of the
 	// shell tools' commands.
@@ -127,8 +162,12 @@ type Plugin struct {
 	ChannelProblem string
 	// MCPServers are the MCP servers the plugin brings (mcp.go); MCPProblems names the ones left
 	// out and why.
-	MCPServers      []MCPServer
-	MCPProblems     []string
+	MCPServers  []MCPServer
+	MCPProblems []string
+	// Memory is the memory a native manifest says the plugin keeps (memory.go); MemoryProblem says
+	// why a declaration was left out.
+	Memory          *MemorySpec
+	MemoryProblem   string
 	configHookEnv   map[string]string
 	configSharedEnv map[string]string
 
@@ -166,19 +205,27 @@ func baseSources(root string) []string {
 }
 
 type manifest struct {
-	Name        string          `json:"name"`
-	Version     string          `json:"version"`
-	Description string          `json:"description"`
-	Skills      json.RawMessage `json:"skills"`
-	Hooks       json.RawMessage `json:"hooks"`
-	// Agents is a path or a list of paths: agent files, or folders of them, besides agents/.
+	Name string `json:"name"`
+	// ID and Title are read from a native manifest only.
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Version     string `json:"version"`
+	Description string `json:"description"`
+	// Skills and Agents are paths, or lists of paths, besides skills/ and agents/. They are read
+	// from a Claude Code manifest only: a native plugin keeps to the two folders.
+	Skills json.RawMessage `json:"skills"`
 	Agents json.RawMessage `json:"agents"`
-	// MCPServers is the servers by name, or the path of a file that has them.
-	MCPServers json.RawMessage `json:"mcpServers"`
+	Hooks  json.RawMessage `json:"hooks"`
+	// MCPServers is the servers by name, or the path of a file that has them: mcp_servers in a
+	// native manifest, where Claude Code's spelling (mcpServers) is read too.
+	MCPServers      json.RawMessage `json:"mcp_servers"`
+	MCPServersCamel json.RawMessage `json:"mcpServers"`
 	// Jobs is read from a native manifest only.
 	Jobs json.RawMessage `json:"jobs"`
 	// Channel is read from a native manifest only.
 	Channel json.RawMessage `json:"channel"`
+	// Memory is read from a native manifest only.
+	Memory json.RawMessage `json:"memory"`
 	// Capabilities is read from a native manifest only.
 	Capabilities json.RawMessage `json:"capabilities"`
 	// Env is read from a native manifest only.
@@ -190,6 +237,9 @@ type manifest struct {
 	// Files is an optional list of relative POSIX file paths in a native manifest.
 	Files json.RawMessage `json:"files"`
 
+	// moved names the fields a native manifest still has that are no longer read, each with what
+	// to use in its place.
+	moved []string
 	// file is the manifest's path under the plugin's folder; "" when the plugin has none.
 	file   string
 	native bool
@@ -217,12 +267,98 @@ func readManifest(root string) (manifest, error) {
 			return m, fmt.Errorf("%s: %w", rel, err)
 		}
 		m.file, m.native = rel, rel == NativeManifest
-		if !m.native {
-			m.Capabilities, m.Env, m.Canvas, m.Config, m.Files, m.Jobs, m.Channel = nil, nil, nil, nil, nil, nil, nil
+		if m.native {
+			m.moved = movedManifestFields(data)
+			m.Skills, m.Agents = nil, nil
+			if len(m.MCPServers) == 0 || string(m.MCPServers) == "null" {
+				m.MCPServers = m.MCPServersCamel
+			}
+		} else {
+			m.Capabilities, m.Env, m.Canvas, m.Config, m.Files, m.Jobs, m.Channel, m.Memory = nil, nil, nil, nil, nil, nil, nil, nil
+			m.ID, m.Title, m.MCPServers = "", "", m.MCPServersCamel
 		}
 		return m, nil
 	}
 	return manifest{}, nil
+}
+
+// pluginIDRE is a reversed domain name: lower-case labels of letters, digits and "-", at least two,
+// joined by dots.
+var pluginIDRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+// ValidID reports whether id can identify a plugin.
+func ValidID(id string) bool {
+	return len(id) <= 128 && pluginIDRE.MatchString(id)
+}
+
+// manifestID is the identifier a native manifest gives the plugin; "" when it gives none.
+func manifestID(m manifest) (string, error) {
+	id := strings.TrimSpace(m.ID)
+	if id == "" {
+		return "", nil
+	}
+	if !ValidID(id) {
+		return "", fmt.Errorf("%s: id %q must be a reversed domain name in lower case, such as com.example.notes", m.file, m.ID)
+	}
+	return id, nil
+}
+
+// manifestTitle is the name a native manifest gives the plugin for people to read: one line of at
+// most 64 characters. Anything else is left out, and the plugin's name is shown.
+func manifestTitle(m manifest) string {
+	title := strings.TrimSpace(m.Title)
+	if utf8.RuneCountInString(title) > 64 || strings.ContainsAny(title, "\r\n") {
+		return ""
+	}
+	return title
+}
+
+// DisplayTitle is the name people are shown for the plugin: its title, else its name.
+func (p *Plugin) DisplayTitle() string {
+	if p.Title != "" {
+		return p.Title
+	}
+	return p.Name
+}
+
+// movedManifestFields names the fields of a native manifest that were read once and are not any
+// more, each with what to write in its place. They are reported, never read.
+func movedManifestFields(data []byte) []string {
+	var raw struct {
+		Skills  json.RawMessage              `json:"skills"`
+		Agents  json.RawMessage              `json:"agents"`
+		Canvas  map[string]json.RawMessage   `json:"canvas"`
+		Channel map[string]json.RawMessage   `json:"channel"`
+		Config  []map[string]json.RawMessage `json:"config"`
+	}
+	_ = json.Unmarshal(data, &raw)
+	var out []string
+	has := func(v json.RawMessage) bool { return len(v) > 0 && string(v) != "null" }
+	if has(raw.Skills) {
+		out = append(out, "manifest field skills (skills are read from skills/)")
+	}
+	if has(raw.Agents) {
+		out = append(out, "manifest field agents (agent files are read from agents/)")
+	}
+	if has(raw.Canvas["title"]) {
+		out = append(out, "manifest field canvas.title (use title)")
+	}
+	if has(raw.Canvas["capabilities"]) {
+		out = append(out, "manifest field canvas.capabilities (use capabilities)")
+	}
+	if has(raw.Channel["title"]) {
+		out = append(out, "manifest field channel.title (use title)")
+	}
+	if has(raw.Channel["contact_protocols"]) {
+		out = append(out, "manifest field channel.contact_protocols (use channel.contact_prefixes)")
+	}
+	for _, field := range raw.Config {
+		if has(field["help"]) {
+			out = append(out, "manifest field config[].help (use description)")
+			break
+		}
+	}
+	return out
 }
 
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
@@ -444,8 +580,14 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid plugin name %q", name)
 	}
+	id, err := manifestID(m)
+	if err != nil {
+		return nil, err
+	}
 	p := &Plugin{
 		Name:        name,
+		ID:          id,
+		Title:       manifestTitle(m),
 		Version:     strings.TrimSpace(m.Version),
 		Description: strings.TrimSpace(m.Description),
 		Root:        root,
@@ -499,10 +641,18 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		}
 	}
 	if m.native && len(m.Channel) > 0 && strings.TrimSpace(string(m.Channel)) != "null" {
-		if ch, sources, err := parseManifestChannel(root, m.file, m.Channel); err != nil {
+		if ch, sources, err := parseManifestChannel(root, m.file, m.Channel, p.Title); err != nil {
 			p.ChannelProblem = err.Error()
 		} else {
 			p.Channel = ch
+			p.sources = append(p.sources, sources...)
+		}
+	}
+	if m.native && len(m.Memory) > 0 && strings.TrimSpace(string(m.Memory)) != "null" {
+		if mem, sources, err := parseManifestMemory(root, m.file, m.Memory); err != nil {
+			p.MemoryProblem = err.Error()
+		} else {
+			p.Memory = mem
 			p.sources = append(p.sources, sources...)
 		}
 	}
@@ -587,7 +737,7 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		}
 	}
 	for event := range skipped {
-		p.Skipped = append(p.Skipped, "hook event "+event)
+		p.Skipped = append(p.Skipped, event)
 	}
 	for rel, what := range map[string]string{
 		"monitors/monitors.json": "monitors",
@@ -597,6 +747,7 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 			p.Skipped = append(p.Skipped, what)
 		}
 	}
+	p.Skipped = append(p.Skipped, m.moved...)
 	sort.Strings(p.Skipped)
 	return p, nil
 }
@@ -678,10 +829,13 @@ func (p *Plugin) addHooks(data []byte, skipped map[string]bool) error {
 		Hooks map[string][]struct {
 			Matcher string `json:"matcher"`
 			Hooks   []struct {
-				Type    string  `json:"type"`
-				Command string  `json:"command"`
-				Timeout float64 `json:"timeout"`
-				Async   bool    `json:"async"`
+				Type    string         `json:"type"`
+				Command string         `json:"command"`
+				Server  string         `json:"server"`
+				Tool    string         `json:"tool"`
+				Input   map[string]any `json:"input"`
+				Timeout float64        `json:"timeout"`
+				Async   bool           `json:"async"`
 			} `json:"hooks"`
 		} `json:"hooks"`
 	}
@@ -690,17 +844,27 @@ func (p *Plugin) addHooks(data []byte, skipped map[string]bool) error {
 	}
 	for event, groups := range file.Hooks {
 		if !supportedEvents[event] {
-			skipped[event] = true
+			skipped["hook event "+event] = true
 			continue
 		}
 		for _, group := range groups {
 			out := HookGroup{Matcher: strings.TrimSpace(group.Matcher)}
 			for _, h := range group.Hooks {
-				kind := strings.TrimSpace(h.Type)
-				if (kind != "" && kind != "command") || strings.TrimSpace(h.Command) == "" {
-					continue
+				switch kind := strings.TrimSpace(h.Type); kind {
+				case "", "command":
+					if strings.TrimSpace(h.Command) != "" {
+						out.Handlers = append(out.Handlers, Handler{Command: h.Command, TimeoutSeconds: h.Timeout, Async: h.Async})
+					}
+				case HookTypeMCPTool:
+					server, tool := p.hookMCPServer(h.Server), strings.TrimSpace(h.Tool)
+					if server == "" || tool == "" {
+						skipped["hook "+HookTypeMCPTool+" "+strings.TrimSpace(h.Server)+"/"+tool+" (needs a tool of one of the plugin's own MCP servers)"] = true
+						continue
+					}
+					out.Handlers = append(out.Handlers, Handler{MCPServer: server, MCPTool: tool, MCPInput: h.Input, TimeoutSeconds: h.Timeout, Async: h.Async})
+				default:
+					skipped["hook type "+kind] = true
 				}
-				out.Handlers = append(out.Handlers, Handler{Command: h.Command, TimeoutSeconds: h.Timeout, Async: h.Async})
 			}
 			if len(out.Handlers) > 0 {
 				p.Hooks[event] = append(p.Hooks[event], out)

@@ -91,6 +91,9 @@ type SkillView struct {
 // View is an installed plugin as the page shows it.
 type View struct {
 	Record
+	// ID is the identifier the plugin's developer gave it, and Title the name it is shown under.
+	ID           string      `json:"id,omitempty"`
+	Title        string      `json:"title,omitempty"`
 	Version      string      `json:"version,omitempty"`
 	Description  string      `json:"description,omitempty"`
 	Capabilities []string    `json:"capabilities,omitempty"`
@@ -109,15 +112,18 @@ type View struct {
 	RoleSet string   `json:"role_set,omitempty"`
 	Jobs    []string `json:"jobs,omitempty"`
 	// Canvas is the page the plugin's manifest claims; CanvasProblem says why a claim does not read.
-	Canvas         *Canvas                      `json:"canvas,omitempty"`
-	CanvasProblem  string                       `json:"canvas_problem,omitempty"`
-	Channel        *ChannelSpec                 `json:"channel,omitempty"`
-	ChannelProblem string                       `json:"channel_problem,omitempty"`
-	ConfigFields   []ConfigField                `json:"config_fields,omitempty"`
-	Config         map[string]any               `json:"config,omitempty"`
-	ConfigSecrets  map[string]SecretFieldStatus `json:"config_secrets,omitempty"`
-	ConfigMissing  []string                     `json:"config_missing,omitempty"`
-	ConfigProblem  string                       `json:"config_problem,omitempty"`
+	Canvas         *Canvas      `json:"canvas,omitempty"`
+	CanvasProblem  string       `json:"canvas_problem,omitempty"`
+	Channel        *ChannelSpec `json:"channel,omitempty"`
+	ChannelProblem string       `json:"channel_problem,omitempty"`
+	// Memory is the memory the plugin keeps; MemoryProblem says why a declaration was left out.
+	Memory        *MemorySpec                  `json:"memory,omitempty"`
+	MemoryProblem string                       `json:"memory_problem,omitempty"`
+	ConfigFields  []ConfigField                `json:"config_fields,omitempty"`
+	Config        map[string]any               `json:"config,omitempty"`
+	ConfigSecrets map[string]SecretFieldStatus `json:"config_secrets,omitempty"`
+	ConfigMissing []string                     `json:"config_missing,omitempty"`
+	ConfigProblem string                       `json:"config_problem,omitempty"`
 	// Error says why the plugin's folder could not be read; such a plugin does nothing.
 	Error string `json:"error,omitempty"`
 }
@@ -131,6 +137,7 @@ func (h *HTTPHandler) view(r Record) View {
 		v.Error = err.Error()
 		return v
 	}
+	v.ID, v.Title = p.ID, p.Title
 	v.Version, v.Description, v.Skipped = p.Version, p.Description, p.Skipped
 	for _, server := range p.MCPServers {
 		v.MCPServers = append(v.MCPServers, server.Name)
@@ -148,6 +155,7 @@ func (h *HTTPHandler) view(r Record) View {
 	v.Capabilities = append([]string(nil), p.Capabilities...)
 	v.Canvas, v.CanvasProblem = p.Canvas, p.CanvasProblem
 	v.Channel, v.ChannelProblem = p.Channel, p.ChannelProblem
+	v.Memory, v.MemoryProblem = p.Memory, p.MemoryProblem
 	v.ConfigFields, v.ConfigProblem = p.Config, p.ConfigProblem
 	if len(p.Config) > 0 {
 		snap := h.store.ConfigSnapshotOf(p)

@@ -67,15 +67,15 @@ A plugin made for Mister Morph has `.morph-plugin/plugin.json`. When it is there
 ```json
 {
   "name": "demo",
+  "title": "Demo",
   "version": "1.0.0",
-  "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
   "capabilities": ["voice"],
   "env": { "DEMO_CONFIG": "${MORPH_PLUGIN_ROOT}/config.json" },
   "config": [
     { "key": "api_key", "type": "secret", "label": "API key" }
   ],
-  "canvas": { "entry": "canvas/index.html", "title": "Demo", "actions": [] },
+  "canvas": { "entry": "canvas/index.html", "actions": [] },
   "jobs": []
 }
 ```

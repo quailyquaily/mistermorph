@@ -55,6 +55,9 @@ func Validate(root string) Report {
 	if p.ChannelProblem != "" {
 		problem("channel: %s", p.ChannelProblem)
 	}
+	if p.MemoryProblem != "" {
+		problem("memory: %s", p.MemoryProblem)
+	}
 	for _, text := range p.MCPProblems {
 		problem("%s", text)
 	}
@@ -116,7 +119,7 @@ func Validate(root string) Report {
 	for _, skipped := range p.Skipped {
 		note("not used here: %s", skipped)
 	}
-	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && p.Canvas == nil && len(p.Jobs) == 0 && p.Channel == nil {
+	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && p.Canvas == nil && len(p.Jobs) == 0 && p.Channel == nil && p.Memory == nil && len(p.MCPServers) == 0 {
 		note("the plugin brings nothing this runtime reads")
 	}
 	return report

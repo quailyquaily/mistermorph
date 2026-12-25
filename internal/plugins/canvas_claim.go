@@ -119,7 +119,6 @@ func parseCanvasMedia(raw any) ([]CanvasMedia, error) {
 type canvasClaim struct {
 	Entry        string
 	Instructions string
-	Capabilities []string
 	Media        []CanvasMedia
 	Actions      []CanvasAction
 	// StartExpanded is `start_expanded`; false when the manifest leaves it out.
@@ -144,13 +143,6 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 			return canvasClaim{}, fmt.Errorf("canvas.instructions must be text of at most %d KB", maxCanvasInstructionsBytes/1024)
 		}
 		claim.Instructions = strings.TrimSpace(text)
-	}
-	if fields["capabilities"] != nil {
-		caps, err := parseCapabilityList(fields["capabilities"], "canvas.capabilities")
-		if err != nil {
-			return canvasClaim{}, err
-		}
-		claim.Capabilities = caps
 	}
 	if fields["media"] != nil {
 		media, err := parseCanvasMedia(fields["media"])
@@ -209,26 +201,6 @@ func parseCapabilityList(raw any, field string) ([]string, error) {
 		out = append(out, capName)
 	}
 	return out, nil
-}
-
-func mergeCapabilities(base, extra []string) []string {
-	if len(extra) == 0 {
-		return base
-	}
-	out := append([]string(nil), base...)
-	for _, capName := range extra {
-		found := false
-		for _, existing := range out {
-			if existing == capName {
-				found = true
-				break
-			}
-		}
-		if !found {
-			out = append(out, capName)
-		}
-	}
-	return out
 }
 
 func cleanCanvasEntry(raw any) (string, error) {

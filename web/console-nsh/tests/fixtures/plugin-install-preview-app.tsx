@@ -20,6 +20,7 @@ const PREVIEW = {
     { event: "Stop", command: '"${MORPH_PLUGIN_ROOT}/hooks/run-hook.cmd" stop' },
   ],
   mcp_servers: [{ name: "notes", type: "stdio", command: "uvx", args: ["notes-mcp-server"] }],
+  memory: { entry: "memory/notes.js" },
   env: { RYUGI_HOSTS_CONFIG: "${MORPH_PLUGIN_ROOT}/.morph-plugin/hosts.json" },
   skipped: ["monitors"],
 };

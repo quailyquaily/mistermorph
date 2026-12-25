@@ -315,6 +315,26 @@ func (s *Store) adopt(record Record, checkout string) (Record, error) {
 	return s.adoptWith(record, checkout, adoptOptions{})
 }
 
+// idTaken refuses a plugin whose id another installed plugin has: the same plugin under a second
+// name. skip is the index of the record being replaced, or -1. A plugin without an id is never
+// refused, and neither is one whose namesake cannot be read.
+func (s *Store) idTaken(records []Record, skip int, p *Plugin) error {
+	if p == nil || p.ID == "" {
+		return nil
+	}
+	for i, other := range records {
+		if i == skip {
+			continue
+		}
+		installed, err := s.Load(other)
+		if err != nil || installed.ID != p.ID {
+			continue
+		}
+		return fmt.Errorf("plugin %q has the id %s, which the installed plugin %q has too (remove that one first)", p.Name, p.ID, installed.Name)
+	}
+	return nil
+}
+
 // adoptWith makes a fetched plugin an installed one: a clone is moved into the store, and the
 // record is saved once the plugin loads. The index is held from reading it to saving it.
 func (s *Store) adoptWith(record Record, checkout string, opts adoptOptions) (Record, error) {
@@ -385,7 +405,11 @@ func (s *Store) adoptWith(record Record, checkout string, opts adoptOptions) (Re
 				return err
 			}
 		}
-		if _, err := s.Load(record); err != nil {
+		loaded, err := s.Load(record)
+		if err == nil {
+			err = s.idTaken(records, existingIdx, loaded)
+		}
+		if err != nil {
 			if !record.Linked {
 				_ = os.RemoveAll(target)
 				restoreBackup()

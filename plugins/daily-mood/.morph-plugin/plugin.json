@@ -1,5 +1,8 @@
 {
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
   "name": "daily-mood",
+  "id": "com.mistermorph.daily-mood",
+  "title": "Daily Mood",
   "version": "1.0.0",
   "description": "Gives the agent a slightly different mood each day, on top of its persona: the same all day, another one tomorrow.",
   "hooks": "./hooks/hooks.json"
