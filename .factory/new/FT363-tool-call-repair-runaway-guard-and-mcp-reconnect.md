@@ -1,0 +1,86 @@
+# Engine & MCP self-healing: zero-LLM tool-call schema repair, streaming runaway detector, normalized loop guard, active-wait clock, and MCP reconnect
+
+## lyric · 2026-12-26 23:45
+
+Code facts below were read at `origin/master@9c02ea241` (2026-12-26).
+
+### Problem
+
+1. **Avoidable tool-call failures burn LLM retry turns.** Open-weights and gateway-proxied models frequently emit minor tool-name aliases (e.g. `Read` / `open_file` for `read_file`, `exec` / `run_command` / `shell` for `bash`, `fetch` for `url_fetch`, `default_api:bash` namespace prefixes), parameter-key aliases (`command`/`script` for `cmd`, `file_path`/`filename`/`file` for `path`), double-encoded or slightly malformed JSON arguments, or stringified primitives (`"60"` instead of `60`, `"true"` instead of `true`, `null` on optional fields) that fail Go / MCP JSON-Schema validation (`internal/mcphost/tool_adapter.go:57-70`).
+2. **Runaway periodic tool-argument streaming wastes minutes and tokens.** When a model gets stuck repeating a token cycle inside streaming tool-call JSON arguments, Morph waits until `max_tokens` or `request_timeout` (`90s`-`600s`) instead of cutting the degenerate stream early.
+3. **`tool_loop_guard` (`agent/tool_loop_guard.go`) can false-positive or miss loops due to dynamic timestamps.** JSON tool observations carrying `*Ms`, `*At`, `timestamp`, or `duration` fields look non-identical across identical failed polls, while identical normalized outputs should be compared cleanly.
+4. **Human think-time burns task and tool execution deadlines.** While Guard `pending` approvals exit the lease cleanly, `ask_user` (`internal/channelruntime/taskruntime/ask_user.go:200-235`), interactive coder permission/question prompts (`coder_sessions.go:26-40`, `coder_topic.go:506-520`), and `elevated` password prompts (`tools/builtin/bash.go:134-166`) block *inside* `tool.Execute` while the task's `ctx` timeout (`60m`) and `ToolCallTimeout` (`agent/engine_loop.go:764-769`) keep ticking.
+5. **Dead MCP stdio/HTTP sessions never recover mid-runtime (`internal/mcphost/host.go`, `tool_adapter.go`).** Static `mcp.servers` capture a single `*mcp.ClientSession` pointer at startup (`host.go:52-146`). If a stdio MCP child process crashes or an HTTP MCP session drops, every subsequent `CallTool` fails permanently until runtime reload; even plugin MCP servers (`internal/plugins/mcp.go:416-470`) only `Ping` before a run starts, not when a session dies mid-run.
+
+### Required behaviour
+
+#### 1. Zero-LLM deterministic tool-call & MCP input repair (`agent/tool_repair.go`, `tools/`, `internal/mcphost/`)
+
+- **Tool name normalization & alias resolution** (applied only when exact `registry.Get(name)` misses, before returning "unknown tool"):
+  1. Strip tool namespace prefixes matching `^[A-Za-z0-9_-]+(?:[:.][A-Za-z0-9_-]+)*[:.]([A-Za-z0-9_-]+)$` (e.g. `functions.bash`, `default_api:read_file`), taking care not to strip valid registered MCP names if an exact or normalized match exists in `registry`.
+  2. Case- and punctuation-insensitive match (`lowercase`, strip `[-_]`) against registered tools in `registry`.
+  3. Built-in alias table (resolved **only** if the target canonical tool is currently registered in `registry`, so disabled/withheld tools are never conjured):
+     - `read_file` <- `read`, `open_file`, `view_file`, `get_file`, `cat`
+     - `write_file` <- `write`, `create_file`, `save_file`, `overwrite_file`
+     - `bash` <- `shell`, `terminal`, `exec`, `execute`, `run_command`, `bash_command`, `run_bash`, `run_shell`, `run_terminal_command`
+     - `url_fetch` <- `web_fetch`, `fetch`, `fetch_url`, `http_request`
+     - `web_search` <- `search_web`, `internet_search`, `google_search`
+     - `job_manage` <- `todo_update` (preserving existing `registry.go` alias)
+- **Malformed JSON argument recovery** (when `json.Unmarshal` of raw tool arguments fails):
+  - Empty/whitespace -> `{}`; unwrap double-encoded JSON strings (`"{\"cmd\":\"ls\"}"`); strip surrounding ` ```json ... ``` ` fences; escape raw control bytes (`< 0x20`: `\n`, `\r`, `\t`) inside JSON string literals; trim excess trailing `}` or append up to 2 missing closing `}` when truncated cleanly after a complete value outside a string. Reject `__proto__`, `constructor`, `prototype` keys.
+- **Schema-driven parameter healing (`HealToolParams(schemaJSON, params)`)** applied to both built-in `tools.Tool` (`ParameterSchema()`) and MCP `ToolAdapter` (`mcp.Tool.InputSchema`):
+  1. **Key aliasing** (only when the canonical schema property exists, is absent from `params`, and an alias key is present):
+     - `path` <-> `file_path`, `filepath`, `file`, `filename`, `target_file`, `target_path`
+     - `cmd` <-> `command`, `shell_command`, `bash_command`, `script`
+     - `cwd` <- `working_directory`, `workdir`, `dir`, `directory`
+     - `timeout_seconds` <- `timeout` (converting `timeout_ms` -> `timeout_seconds / 1000.0` when `timeout_seconds` is expected)
+     - `start_line` <- `offset`, `from_line`; `end_line` <- `to_line`
+     - `content` <- `contents`, `text`, `body`
+     - `url` <- `uri`, `link`
+     - `query` <- `q`, `search_query`, `keyword`
+  2. **Null stripping & type coercion** (recursively following `properties`, `items`, `anyOf`/`oneOf`):
+     - Delete `nil` (`null`) entries for non-`required` properties whose schema does not allow `"null"`.
+     - Coerce string -> `integer`/`number` (`"60"` -> `60`, rejecting fractional strings for `integer`), string -> `boolean` (`"true"|"false"|"1"|"0"|"yes"|"no"`, case-insensitive), string starting with `[` or `{` -> `array`/`object` when valid JSON, `number`/`boolean` -> `string`, and case-insensitive `enum` value matching (`"OVERWRITE"` -> `"overwrite"`).
+  - Never mutate/log raw secrets inappropriately; pass the healed `params` and resolved canonical tool name into `guardPreCheck`, `runBeforeToolHooks`, and `tool.Execute` so Guard policies evaluate the exact canonical tool and healed arguments!
+
+#### 2. Runaway streaming tool-input detector (`agent/runaway_stream.go` or `providers/uniai/`)
+
+- Where tool-call argument deltas stream (`OnStream` / provider stream accumulator before `Chat` returns):
+  - Track each in-flight tool call's argument buffer. Every `1024` newly appended bytes once buffer length `>= 16384`, check the trailing `16384`-byte window for exact periodic repetition across periods `p = 1 .. 256` (`buf[i] == buf[i-p]` for all `i` in `[p, 16384)`).
+  - On detection, cancel that single in-flight LLM stream attempt immediately instead of waiting for `max_tokens` / `request_timeout`, surface a structured recoverable parse/format retry message to the step loop (`"Tool call arguments entered a repeating loop (<sample>) and were cut off; reissue the tool call concisely."`) counting against `ParseRetries` rather than aborting the whole task!
+
+#### 3. Timestamp-normalized repeat-call signature in `agent/tool_loop_guard.go`
+
+- When computing output hashes/equality for `identicalOutputRunsBeforeBlock` in `agent/tool_loop_guard.go`:
+  - Normalize JSON object outputs (recursively or top-level + 1 level) by stripping volatile timing keys (`*Ms`, `*At`, `*_at`, `*_ms`, `timestamp`, `duration`, `elapsed`) and RFC3339 / Unix-ms operational envelope lines before comparing consecutive outputs, while leaving genuine domain changes intact.
+
+#### 4. Active-time clock (`userwait`) pausing task & tool deadlines during human prompts (`internal/userwait/`, `agent/`, `internal/runtimecontrol/`, `internal/channelruntime/taskruntime/`, `internal/elevate/`)
+
+- Introduce a lightweight thread-safe `userwait.Tracker` attached to the task/run `context.Context` (`userwait.WithTracker(ctx)`):
+  - `BeginWait() (end func())` reference-counts active human-input waits (`open++` / `open--` with `sync.Once` on `end`) and tracks total elapsed human-wait duration.
+  - Wrap human-wait sites with `defer userwait.Begin(ctx)()`:
+    1. `ask_user` (`internal/channelruntime/taskruntime/ask_user.go`)
+    2. Interactive `coder` permission/question prompts (`coder_sessions.go` & `coder_topic.go`)
+    3. `elevated` password approval sessions (`internal/elevate` / `tools/builtin/bash.go` & `powershell.go`)
+    4. `morph run --interactive` Ctrl-C stdin prompt (`cmd/mistermorph/runcmd/run.go`)
+  - Replace fixed `context.WithTimeout` task lease & `ToolCallTimeout` timers with an active-time deadline context (`userwait.WithActiveTimeout(parentCtx, timeout)`) whose timer automatically extends/re-arms by any `userwait` duration accrued while the timer was armed (and pauses firing while `tracker.Waiting() == true`, while **still honoring explicit parent cancellation `/stop` immediately**!).
+
+#### 5. Mid-run MCP session reconnect (`internal/mcphost/`, `internal/plugins/mcp.go`)
+
+- Refactor `mcphost.ToolAdapter` (`internal/mcphost/tool_adapter.go`) to hold a session provider / reconnectable server handle rather than an immutable `*mcp.ClientSession` pointer:
+  - When `CallTool` fails with a transport/connection-closed/EOF/broken-pipe error (and `ctx.Err() == nil`), serialize reconnect per server under a mutex (`Ping` existing session first in case a sibling goroutine already reconnected; otherwise close dead session, re-dial stdio/HTTP with connect timeout, swap session, and retry `CallTool` **at most once** when safe / idempotent transport failure occurred before request dispatch or stdio EOF).
+  - Apply the same mid-run dead-session recovery to plugin MCP servers (`internal/plugins/mcp.go`).
+
+### Scope guard
+
+- Do not bypass Guard pre-checks or tool hooks: canonicalized tool names and healed params must always pass through `guardPreCheck` and `BeforeToolUse` hooks.
+- Do not auto-retry non-transport MCP tool execution errors (`res.IsError == true` returned cleanly by a live MCP server is a tool error, not a transport disconnect).
+
+### Acceptance
+
+- [ ] Tool name aliases, namespace prefixes, malformed/double-encoded JSON args, key aliases, `null` optional fields, and string/number/bool/enum mismatches are deterministically repaired for both built-in tools and MCP tools, and Guard checks the canonicalized call.
+- [ ] A streaming tool-call argument entering a `1..256`-byte periodic loop over `16 KiB` is cut off immediately and converted into a recoverable step-loop format retry instead of timing out or crashing the run.
+- [ ] `tool_loop_guard` detects identical repeated tool outputs even when JSON responses contain changing `*At` / `*Ms` / `timestamp` fields, without flagging polling calls whose non-timestamp payload changes.
+- [ ] Waiting on `ask_user`, coder interactive prompts, or `elevated` password prompts does not consume the task's active execution timeout or `ToolCallTimeout`, while explicit `/stop` cancellation still aborts immediately.
+- [ ] Killing an MCP stdio child process between tool calls automatically respawns/reconnects the MCP session on the next tool call and succeeds without restarting `morph`.
+- [ ] Unit tests cover all five mechanisms; `gofmt`, `go vet ./...`, and `go test ./...` pass.
