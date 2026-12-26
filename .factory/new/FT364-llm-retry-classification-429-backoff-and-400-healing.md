@@ -80,3 +80,17 @@ Installs: none.
 Tests: factory test command passes — `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` exit 0, manager re-ran it in the worktree; coder also ran `go test -race` on touched packages (llm, internal/llmutil, providers/uniai, internal/runtimecontrol, cmd/mistermorph/runcmd) — pass.
 
 Not checked: live network calls against external vendor endpoints (Fireworks NaN, live gateways) — verified via httptest/synctest only. No Console files changed, so nsh check / Console tests do not apply; no UI changed, so no manual UI check applies.
+
+## factory · review · 2026-12-27 04:14
+head: 799c7766c062b460d04956efef30090fa1b69731
+verdict: fix
+fix:
+- [P1] providers/uniai/client.go:227: the OpenAI SDK retries 429 inside `Chat` before outer classification, so `insufficient_quota` issues 3 HTTP requests and `Retry-After: 90` waits instead of returning/failing over after the first response; hard-quota and >60s paths must make 1 HTTP request per attempt and stay within the retry budget (the unit test masking this via `X-Should-Retry: false` must not hide real SDK behaviour).
+- [P1] providers/uniai/param_heal.go:160: HTTP metadata extraction misses plain Anthropic/Gemini transport errors (headers dropped by that library before returning), so e.g. Anthropic `Retry-After: 90` is retried same-profile after ~0.9s; 429 classification must obtain the retry window for these providers so >60s forbids same-profile retry.
+- [P1] providers/uniai/cache.go:188: after a provider rejects `prompt_cache_retention`, serialization re-injects `prompt_cache_retention: "24h"` for GPT-5.5 while keeping `prompt_cache_key`, so openai/openai_resp resend the identical rejected body; a healed/dropped field must stay absent from the actual HTTP request, including on later cache hits.
+- [P1] llm/context_error.go:189: a known non-empty body excludes the bare-status path, so a 310,000-byte request answered with plain-text `400 Bad Request` is not `IsContextLengthError` (empty body is); a body containing only the bare status description at >100,000 est. tokens must take the context fast-path (1 call, 0 fallback hops) into compaction.
+notes:
+- [P2] providers/uniai/client.go:237: ForceJSON drop and param healing run before context-error checks, so a 400 naming both context-length and `response_format` makes 2 HTTP requests; explicit context errors should return first.
+- [P2] providers/uniai/client.go:60: when the retry budget is exhausted the raw error is returned, so a >60s 429 with `MaxRetries: 1` lacks the reset-window note; that annotation must not depend on remaining retries.
+- Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes in the review worktree (coder, isolated TMPDIR/HOME); also 5 touched packages re-ran uncached, pass. Findings above came from local HTTP reproductions against real SDK/library behaviour, with no worktree changes.
+- Installs: none. Not checked: live vendor endpoints, full -race run.
