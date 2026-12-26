@@ -1,3 +1,7 @@
+---
+branch: factory/FT357-lightweight-decision-drop-soul-and-dedupe-prompts
+round: 1
+---
 # Lightweight pre-check: drop soul.md and wrapper from prompt, and avoid repeating replyrule on the emoji question
 
 ## lyric · 2026-12-26 16:26
@@ -60,3 +64,17 @@ Code facts below were read at `origin/master@ce0dc05bb` (2026-12-26). Line numbe
 - Changing main-loop `ApplyPersonaIdentity` or `llm.routes.decision` routing/profile resolution.
 - Adding a separate `llm.routes.lightweight` route or modifying `DefaultLightweightEmojis` (e.g. merging persona emojis into channel emoji lists).
 - Adding explicit prompt-cache control to `llm.EvaluateRequest` / `uniai`.
+
+## factory · plan · 2026-12-26 16:35
+Behaviour: a. `FormatPersonaIdentityOnly` returns `[identity.yaml]\n<rendered identity>` only — no dream wrapper, no `[soul.md]` — and `""` on load error/no identity row (Warn on error, Debug when skipped), mirroring `ApplyPersonaIdentity` logging. b. `RunLightweightPrecheck` passes `PersonaIdentityWithoutSoul(req.PersonaDir)` to `DecideLightweight`; `PersonaIdentity` unchanged for group addressing. c. `DecideLightweight`: `reply` question prefixed with full `lightweight_system.md` prompt (personaIdentity + `replyrule.Text`); `emoji` question prefixed with personaIdentity only, no `replyrule.Text`; both keep the untrusted-state guard via new `prefixQuestion`. Empty persona falls back to `AddressingPersonaFallback` as before. d. Docs note in `docs/arch/prompt.md`.
+
+Design: state ownership stays in `promptprofile` (identity loading) and `grouptrigger` (question construction). Invariant: `prefixInstructions` behaviour for `DecideViaLLM` unchanged by factoring `prefixQuestion`; error/empty paths return `""`/fallback so pre-check degrades to text/main loop as before.
+
+Scope: `internal/promptprofile/identity.go`, `internal/channelruntime/core/lightweight_precheck.go`, `internal/grouptrigger/evaluate.go` + `lightweight.go`, `docs/arch/prompt.md`, plus the three acceptance test files. Out of scope: `DecideViaLLM`/`RenderAddressingPrompts`, main-loop `ApplyPersonaIdentity`, routing, `DefaultLightweightEmojis`, prompt caching.
+
+Decisions: keep `[identity.yaml]` (owner emoji/restraint notes live there); per-question prefixing instead of one shared system prompt because native Evaluate providers judge each question independently.
+
+Checking: new tests in `promptprofile`, `grouptrigger`, `channelruntime/core`; `TestJudgmentsShareTheReplyRule` unchanged; full `gofmt`/`go vet`/`go test ./...`.
+
+## factory · 2026-12-26 16:35
+Built on `factory/FT357-lightweight-decision-drop-soul-and-dedupe-prompts` at `28f0f3f45` (refactor(grouptrigger): drop soul.md and dedupe replyrule in lightweight pre-check). Added `FormatPersonaIdentityOnly` and `PersonaIdentityWithoutSoul`, factored `prefixQuestion`, prefixed `reply` with the full system prompt and `emoji` with personaIdentity only, updated `docs/arch/prompt.md`. Decisions: invoked Go with `GOTOOLCHAIN=auto` per command (go.mod requires go 1.27.5); left `PersonaIdentity` untouched. Installs: none. Tests: `test -z "$(gofmt -l .)" && GOTOOLCHAIN=auto go vet ./... && GOTOOLCHAIN=auto go test ./...` passed (manager re-ran full suite, exit 0). Not checked: Console `web/console-nsh` (no Console files changed). No paths in `never` changed.
