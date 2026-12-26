@@ -82,6 +82,7 @@ func TestParseRetryAfter(t *testing.T) {
 			{name: "retry-after integer seconds", err: errors.New("HTTP 429: Retry-After: 12"), want: 12 * time.Second},
 			{name: "retry-after fractional seconds", err: errors.New(`status 429: {"retry-after": 1.75}`), want: 1750 * time.Millisecond},
 			{name: "xaioauth duration phrase", err: errors.New("xAI OAuth inference was rate limited (HTTP 429); retry after 18s"), want: 18 * time.Second},
+			{name: "duration phrase with trailing sentence period", err: errors.New("HTTP 429: Rate limit reached. Please retry after 12s."), want: 12 * time.Second},
 			{name: "compound Go duration phrase", err: errors.New("HTTP 429: rate limited, retry after 1m15s"), want: 75 * time.Second},
 			{name: "http date future", err: errors.New("HTTP 429; Retry-After: " + futureDate), want: 25 * time.Second},
 			{name: "http date past", err: errors.New("HTTP 429; Retry-After: " + pastDate), want: 0},
@@ -105,6 +106,7 @@ func TestHardQuotaAndTransient400Patterns(t *testing.T) {
 		"HTTP 429: usage-limit-reached",
 		"HTTP 429: billing_hard_limit reached",
 		"HTTP 429: Your credit balance is too low",
+		"HTTP 429: credit balance too low",
 		"HTTP 429: account is out of credits",
 		"HTTP 429: account is out of allowance",
 		"HTTP 429: You hit your 5-hour usage limit",
@@ -401,6 +403,9 @@ func TestUniaiHTTPHeadersFlowIntoFallbackClientRetryAfter(t *testing.T) {
 	}
 	if got := parseRetryAfter(chatErr); got != 90*time.Second {
 		t.Fatalf("parseRetryAfter(uniai 429) = %s, want 90s from HTTP header", got)
+	}
+	if !strings.Contains(chatErr.Error(), "1m30s") {
+		t.Fatalf("expected reset window note in >60s Retry-After error, got %q", chatErr.Error())
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("Retry-After > 60s should not sleep, elapsed = %s", elapsed)

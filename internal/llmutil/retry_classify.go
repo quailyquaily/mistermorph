@@ -1,6 +1,7 @@
 package llmutil
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -18,7 +19,7 @@ const (
 )
 
 var (
-	hardQuotaPattern = regexp.MustCompile(`(?i)insufficient_quota|quota[ _-]exceeded|usage[ _-]limit[ _-]reached|billing[ _-]hard[ _-]limit|credit balance is too low|out of (?:credits|allowance)|\b(?:\d+-hour|weekly|monthly|daily) (?:usage )?limit\b|余额不足|额度不足|额度已用尽|配额已用尽|账户(?:已)?欠费`)
+	hardQuotaPattern = regexp.MustCompile(`(?i)insufficient_quota|quota[ _-]exceeded|usage[ _-]limit[ _-]reached|billing[ _-]hard[ _-]limit|credit balance (?:is )?too low|out of (?:credits|allowance)|\b(?:\d+-hour|weekly|monthly|daily) (?:usage )?limit\b|余额不足|额度不足|额度已用尽|配额已用尽|账户(?:已)?欠费`)
 
 	transient400Pattern = regexp.MustCompile(`(?i)floating point nan|not-a-number|internal error|server overloaded|temporarily unavailable|upstream (?:error|timeout)`)
 
@@ -26,6 +27,7 @@ var (
 	retryAfterHTTPDatePattern = regexp.MustCompile(`(?i)\bretry[-_ ]after["']?\s*[:=]?\s*["']?((?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+(?:\d{1,2}[\s-][a-z]{3}[\s-]\d{2,4}\s+\d{2}:\d{2}:\d{2}\s+[a-z]{3}|[a-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4}))"?`)
 	retryAfterHeaderPattern   = regexp.MustCompile(`(?i)\bretry[-_]after["']?\s*[:=]\s*["']?([^\s,;)"'}]+)"?`)
 	retryAfterPhrasePattern   = regexp.MustCompile(`(?i)\bretry\s+after\s+["']?([^\s,;)"'}]+)"?(?:\s*(milliseconds?|ms|seconds?|secs?))?`)
+	statusHeaderOrWordPattern = regexp.MustCompile(`(?i)\b(?:status(?:\s+code)?|http)(?:[:=]|/\d(?:\.\d)?)?\s*(\d{3})\b`)
 )
 
 func isContextLengthFailure(err error, req llm.Request) bool {
@@ -65,6 +67,11 @@ func classifyHTTPStatus(err error) (int, bool) {
 	}
 	if status, ok := fallbackHTTPStatus(strings.ToLower(raw)); ok {
 		return status, true
+	}
+	if match := statusHeaderOrWordPattern.FindStringSubmatch(raw); len(match) == 2 {
+		if status, parseErr := strconv.Atoi(match[1]); parseErr == nil {
+			return status, true
+		}
 	}
 	if match := retrySDKStatusPattern.FindStringSubmatch(raw); len(match) == 2 {
 		if status, parseErr := strconv.Atoi(match[1]); parseErr == nil {
@@ -141,6 +148,7 @@ func parseHTTPDateRetryAfter(raw string) time.Duration {
 
 func parseDurationOrSeconds(token, unit string) time.Duration {
 	token = strings.TrimSpace(token)
+	token = strings.TrimRight(token, ".,:;)]}'\"`")
 	if token == "" {
 		return 0
 	}
@@ -204,7 +212,7 @@ func decideSameProfileRetry(err error, reason string, attempt int, hasHealthyFal
 		return false, 0, 0
 	}
 	switch reason {
-	case "status_401", "status_403", "status_404", "status_415", "status_422":
+	case "status_401", "status_403", "status_404", "status_413", "status_415", "status_422":
 		return false, 0, 0
 	case "status_400":
 		return isTransient400Error(err), 0, 0
@@ -223,4 +231,39 @@ func decideSameProfileRetry(err error, reason string, attempt int, hasHealthyFal
 	default:
 		return true, 0, 0
 	}
+}
+
+type longRetryAfterError struct {
+	cause      error
+	retryAfter time.Duration
+}
+
+func (e *longRetryAfterError) Error() string {
+	rounded := e.retryAfter.Round(time.Second)
+	if rounded <= maxRateLimitRetryDelay {
+		rounded = e.retryAfter.Round(time.Millisecond)
+	}
+	return fmt.Sprintf("%s (rate limit reset window %s exceeds %s retry cap)", e.cause.Error(), rounded, maxRateLimitRetryDelay)
+}
+
+func (e *longRetryAfterError) Unwrap() error {
+	return e.cause
+}
+
+func maybeAnnotateLongRetryAfter(err error, reason string) error {
+	if err == nil || isHardQuotaError(err) {
+		return err
+	}
+	if normalizeRetryReason(err, reason) != "status_429" {
+		return err
+	}
+	retryAfter := parseRetryAfter(err)
+	if retryAfter <= maxRateLimitRetryDelay {
+		return err
+	}
+	var existing *longRetryAfterError
+	if errors.As(err, &existing) {
+		return err
+	}
+	return &longRetryAfterError{cause: err, retryAfter: retryAfter}
 }

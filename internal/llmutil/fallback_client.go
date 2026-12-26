@@ -177,14 +177,11 @@ func fallbackEligibleReason(err error) (string, bool) {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return "timeout", true
 	}
-	if meta, ok := llm.ExtractHTTPErrorMeta(err); ok && meta.StatusCode >= 100 && meta.StatusCode <= 599 {
-		return fmt.Sprintf("status_%d", meta.StatusCode), true
+	if status, ok := classifyHTTPStatus(err); ok {
+		return fmt.Sprintf("status_%d", status), true
 	}
 
 	msg := strings.ToLower(strings.TrimSpace(err.Error()))
-	if status, ok := fallbackHTTPStatus(msg); ok {
-		return fmt.Sprintf("status_%d", status), true
-	}
 
 	switch {
 	case strings.Contains(msg, "too many requests"),

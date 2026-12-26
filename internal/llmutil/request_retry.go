@@ -91,7 +91,7 @@ func (c *fallbackClient) chatWithRetryFrom(
 		}
 		shouldRetry, minDelay, capDelay := decideSameProfileRetry(err, reason, attempt, hasHealthyFallbacks)
 		if !shouldRetry {
-			return llm.Result{}, attemptsUsed, err
+			return llm.Result{}, attemptsUsed, maybeAnnotateLongRetryAfter(err, reason)
 		}
 		if sleepErr := c.waitBeforeRetry(ctx, req, profile, attempt, maxRetries, normalizeRetryReason(err, reason), minDelay, capDelay, err); sleepErr != nil {
 			return llm.Result{}, attemptsUsed, sleepErr
@@ -111,7 +111,7 @@ func (c *fallbackClient) waitBeforeRetry(
 	err error,
 ) error {
 	// Equal jitter: wait between half and all of 1, 2, 4, 8, then 16 seconds.
-	limit := time.Second << attempt
+	limit := time.Second << min(attempt, 30)
 	delay := limit/2 + time.Duration(rand.Int64N(int64(limit/2)))
 	if minDelay > delay {
 		delay = minDelay

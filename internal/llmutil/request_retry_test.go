@@ -113,6 +113,8 @@ func TestFallbackClientRequestRetryClassification(t *testing.T) {
 		{name: "opaque empty 400 huge request", req: hugeReq, err: errors.New("status 400: bad request"), calls: 1, wantContextLength: true},
 		{name: "opaque empty 400 SDK huge request", req: hugeReq, err: errors.New(`POST "https://api.example.invalid/v1/chat/completions": 400 Bad Request`), calls: 1, wantContextLength: true},
 		{name: "opaque empty 400 small request", req: smallReq, err: errors.New(`POST "https://api.example.invalid/v1/chat/completions": 400 Bad Request`), calls: 1, wantContextLength: false},
+		{name: "bare 413 small request without context phrase", req: smallReq, err: errors.New("HTTP 413"), calls: 1, wantContextLength: false},
+		{name: "400 body mentioning timed out is still non-retryable 400", req: smallReq, err: errors.New(`POST "https://api.example.invalid/v1/chat/completions": 400 Bad Request {"error":{"message":"invalid parameter 'timed out'"}}`), calls: 1, wantContextLength: false},
 		{name: "EOF", err: io.EOF, calls: 6},
 		{name: "unexpected EOF", err: io.ErrUnexpectedEOF, calls: 6},
 		{name: "connection refused", err: &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, calls: 6},
