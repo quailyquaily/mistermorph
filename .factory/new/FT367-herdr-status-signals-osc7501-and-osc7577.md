@@ -1,0 +1,84 @@
+# Terminal & Herdr integration: `$HERDR_PANE_ID` / `$HC_TERMINAL_SOCKET` status signals, `OSC 7501` Program Status Protocol, and `OSC 7577` Program Resume Protocol
+
+## lyric · 2026-12-26 23:45
+
+Code facts below were read at `origin/master@9c02ea241` (2026-12-26).
+
+### Problem
+
+When users run `morph chat` or `morph run` inside modern agent-aware terminals and multiplexers (Ghostty, Rex, Contour, Otty, classic `herdr`, and `herdr-core` / Alma), the host terminal currently has no structured out-of-band signal telling it:
+1. Whether `morph` is actively `working`, `blocked` waiting on user permission/question/password, `done`, `error`, or `idle` (`OSC 7501 — Program Status Protocol` and Herdr pane/socket signals).
+2. How to automatically resurrect the exact `morph chat --topic <id>` conversation after a terminal/multiplexer restart or machine reboot instead of dropping back to an empty login shell (`OSC 7577 — Program Resume Protocol`).
+
+### Required behaviour
+
+Create a clean, dependency-light package `internal/termstatus/` and wire it into `cmd/mistermorph/chatcmd/` (both local and `--runtime-url` remote modes) and `cmd/mistermorph/runcmd/`.
+
+#### 1. Controlling-TTY writer & output safety invariants (`internal/termstatus/tty.go`)
+
+- **Never corrupt stdout data streams or Bubble Tea layout**:
+  - Open the controlling terminal directly (`/dev/tty` on Unix; `CONOUT$` on Windows) when available, falling back to `stderr` **only** when `stderr` is a real TTY (`term.IsTerminal(fd)`). **Never** write OSC sequences to `morph run`'s `os.Stdout` (which emits `--json` / task output at `cmd/mistermorph/runcmd/run.go:462`), and **never** route OSC sequences through Bubble Tea's `tea.Println` / `ansi.Hardwrap` transcript pipeline (`cmd/mistermorph/chatcmd/bubble.go:634-662`), which would wrap or split escape sequences.
+  - Suppress raw OSC emission when no TTY is attached or `TERM == "dumb"` (Herdr socket/CLI reporting still runs if `$HERDR_PANE_ID` / `$HC_TERMINAL_SOCKET` is set).
+  - Serialize all writes under a `sync.Mutex` and deduplicate consecutive identical status emissions so streaming token deltas never flood the TTY.
+
+#### 2. `OSC 7501 — Program Status Protocol` (`internal/termstatus/osc7501.go`)
+
+- **Exact wire format**:
+  `\x1b]7501;state=<state>[:kind=<kind>]:app=morph[:progress=<0..100>][:title=<b64>][:msg=<b64>]\x1b\\`
+  and on deliberate exit:
+  `\x1b]7501;state=clear\x1b\\`
+  - Field separator is colon `:` (never `;` after `7501;`).
+  - `app=morph` on all non-`clear` status reports.
+  - `title=` and `msg=` encode UTF-8 strings with **standard padded RFC 4648 Base64 (`base64.StdEncoding.EncodeToString`)** with no line wraps. Clamp raw UTF-8 before encoding so decoded `title <= 192` bytes, decoded `msg <= 2048` bytes, and total escape sequence `<= 4096` bytes.
+  - `progress=<0..100>` integer emitted when plan step progress is known (`plan_create` active/completed steps ratio).
+- **Exact lifecycle mapping**:
+  - `state=working` (`msg` = active tool name or `"Thinking..."`, optional `progress=`): while an agent turn is executing (`thinkingMsg{on: true}` / `startChatTurn` in `chatcmd`, active execution in `runcmd`).
+  - `state=blocked:kind=permission` (`msg` = tool summary): when waiting on a Guard / forced-approval prompt (`approvalMsg` in `chatcmd/bubble.go:460-466`).
+  - `state=blocked:kind=question` (`msg` = question prompt): when waiting on an `ask_user` / coder clarifying question (`chatPromptQuestion` in `chatcmd/prompt.go`, or `morph run --interactive` Ctrl-C stdin prompt in `runcmd/run.go:342-347`).
+  - `state=blocked:kind=auth` (`msg` = command elevation summary): when waiting on an `elevated` sudo/UAC password prompt (`chatPromptElevation` in `chatcmd/prompt.go`).
+  - `state=error` (`msg` = concise single-line error): when a turn ends with an unrecovered error (excluding user `context.Canceled` / `/stop`).
+  - `state=idle`: when `morph chat` is at the interactive composer ready for user input (startup `Init()`, after `/stop`, or once user acknowledges/types; after a successful turn completes in `morph chat`, either emit `state=idle` or `state=done` -> `state=idle` on next keystroke; ensure `herdr-core` sees the pane no longer working/blocked).
+  - `state=clear`: unconditionally emitted in `defer` / `Close()` when `morph chat` or `morph run` exits so the parent shell never inherits a stale `working`/`blocked`/`error` badge.
+
+#### 3. `OSC 7577 — Program Resume Protocol` (`internal/termstatus/osc7577.go`)
+
+- **Gate**: read `token := os.Getenv("OSC7577_TOKEN")`. **If `token == ""` emit nothing.**
+- **Exact wire format & MAC calculation**:
+  - Register / update resume command:
+    `body := fmt.Sprintf("pid=%d:time=%d:argv=%s:cwd=%s", os.Getpid(), now.Unix(), argvCSV, b64(cwd))`
+    where each element of `argv` is individually encoded with **`base64.StdEncoding.EncodeToString([]byte(arg))`** and joined by `,` (`argvCSV`), and `cwd` is `base64.StdEncoding.EncodeToString([]byte(cwd))`.
+  - Clear resume state on deliberate exit (`/quit`, `/exit`, `Ctrl+D`, `Ctrl+C` quit in `morph chat`):
+    `body := fmt.Sprintf("pid=%d:time=%d:clear=1", os.Getpid(), now.Unix())`
+  - **MAC** (plain SHA-256 over `body + ":" + token`, **NOT** HMAC, per the OSC 7577 spec):
+    `sum := sha256.Sum256([]byte(body + ":" + token))`
+    `seq := fmt.Sprintf("\x1b]7577;%s:mac=%x\x1b\\", body, sum)`
+- **Dynamic topic tracking in `morph chat` (`cmd/mistermorph/chatcmd/`)**:
+  - Do **not** register `OSC 7577` for one-shot `morph run` (one-shot tasks should not re-execute on terminal restart).
+  - In `morph chat`:
+    - Construct deterministic resume `argv`: `[exePath, "chat"]` + preserved explicit session CLI flags (`--config`, `--state-dir`, `--runtime-url`, `--profile`, `--provider`, `--model`, `--workspace`, `--no-workspace`) + `["--topic", activeTopicID]` whenever `activeTopicID != ""`.
+    - Emit initial `OSC 7577` registration on `morph chat` startup (`--topic <id>` if passed, else bare `morph chat` until a topic exists).
+    - Re-emit updated `OSC 7577` immediately whenever `topicID` is first created on the first user message (`local_topics.go:132-154` and `remote.go`), switched (`/topic switch <id>`, `/topics` picker, `/solo` -> `--topic _solo`), or reset (`/topic new` -> omits `--topic` until next message creates one).
+    - On deliberate interactive exit (`quitMsg` / clean `runChat` return), emit `clear=1` so `herdr-core` / terminal does not resurrect a closed chat; if `morph chat` is killed by `SIGTERM`/`SIGHUP`/crash during terminal restart, `clear=1` is **not** sent so the terminal resumes `morph chat --topic <activeTopicID>` automatically!
+
+#### 4. Herdr (`$HERDR_PANE_ID`) & Herdr Core (`$HC_TERMINAL_SOCKET` / `$HC_TERMINAL_ID`) signals (`internal/termstatus/herdr.go`)
+
+- **Classic Herdr (`os.Getenv("HERDR_PANE_ID") != ""`)**:
+  - Connect to Unix socket `$HERDR_SOCKET_PATH` (or `$HERDR_SOCKET`, else `<XDG_CONFIG_HOME|~/.config>/herdr/sessions/<$HERDR_SESSION>/herdr.sock` -> `<config>/herdr/herdr.sock`; on Windows `\\.\pipe\...`), sending newline-delimited JSON RPC `pane.report_agent` (`pane_id`, `source: "morph"`, `agent: "morph"`, `state`: `"working"|"blocked"|"idle"`, plus `session_kind: "morph-topic"`, `session_value: topicID` when non-empty), falling back best-effort to `$HERDR_BIN_PATH pane report-agent` if socket path is unavailable.
+  - On exit, send `pane.release_agent` (`$HERDR_BIN_PATH pane release-agent`).
+- **Herdr Core (`os.Getenv("HC_TERMINAL_SOCKET") != ""` and `os.Getenv("HC_TERMINAL_ID") != ""`)**:
+  - `herdr-core` natively consumes the `OSC 7501` and `OSC 7577` sequences emitted in Requirements 2 & 3!
+  - Additionally, send non-blocking JSON-RPC 2.0 `terminal.label` over `$HC_TERMINAL_SOCKET` (Unix socket, or `\\.\pipe\<name>` on Windows; short `500ms` dial/write timeout, never blocking the agent loop on failure):
+    `{"id":"morph:<pid>:<seq>","jsonrpc":"2.0","method":"terminal.label","params":{"terminal":"<HC_TERMINAL_ID>","labels":{"morph.topic":"<topicID>","morph.status":"<state>"}}}`
+    whenever `topicID` or coarse status changes, and clear/mark idle on exit.
+
+### Scope guard
+
+- All terminal/socket notifications are strictly best-effort and non-blocking: a missing/dead Herdr socket or closed TTY must never fail, delay, or log noisy errors into `morph chat` or `morph run`.
+
+### Acceptance
+
+- [ ] `OSC 7501` emits canonical `\x1b]7501;state=...[:kind=permission|question|auth]:app=morph...\x1b\\` (padded `base64.StdEncoding` `title`/`msg`, size-capped `<= 4096B`) across `working`, `blocked` (Guard approval, `ask_user`, `elevated`), `error`, `idle`, and `state=clear` on exit.
+- [ ] `OSC 7577` emits nothing when `$OSC7577_TOKEN` is unset; when set, emits canonical `pid=...:time=...:argv=...:cwd=...:mac=<sha256(body+":"+token)>` in `morph chat`, dynamically updates `--topic <id>` on first topic creation and `/topic switch` / `/solo` / `/topic new`, and emits `clear=1` on deliberate user exit (not on `SIGHUP`/crash).
+- [ ] `morph run --json` stdout remains 100% pure JSON with zero escape-sequence contamination, and Bubble Tea line wrapping in `morph chat` never wraps or corrupts OSC sequences.
+- [ ] `$HERDR_PANE_ID` reports `pane.report_agent` / `pane.release_agent` and `$HC_TERMINAL_SOCKET` + `$HC_TERMINAL_ID` updates `terminal.label` cleanly over mock Unix sockets in unit tests.
+- [ ] Comprehensive unit tests verify wire byte sequences, Base64 padding, SHA-256 MAC vectors, topic transitions, and mock Herdr/Herdr-Core sockets; `gofmt`, `go vet ./...`, and `go test ./...` pass.
