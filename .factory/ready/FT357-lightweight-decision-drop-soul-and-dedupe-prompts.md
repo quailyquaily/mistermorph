@@ -78,3 +78,11 @@ Checking: new tests in `promptprofile`, `grouptrigger`, `channelruntime/core`; `
 
 ## factory · 2026-12-26 16:35
 Built on `factory/FT357-lightweight-decision-drop-soul-and-dedupe-prompts` at `28f0f3f45` (refactor(grouptrigger): drop soul.md and dedupe replyrule in lightweight pre-check). Added `FormatPersonaIdentityOnly` and `PersonaIdentityWithoutSoul`, factored `prefixQuestion`, prefixed `reply` with the full system prompt and `emoji` with personaIdentity only, updated `docs/arch/prompt.md`. Decisions: invoked Go with `GOTOOLCHAIN=auto` per command (go.mod requires go 1.27.5); left `PersonaIdentity` untouched. Installs: none. Tests: `test -z "$(gofmt -l .)" && GOTOOLCHAIN=auto go vet ./... && GOTOOLCHAIN=auto go test ./...` passed (manager re-ran full suite, exit 0). Not checked: Console `web/console-nsh` (no Console files changed). No paths in `never` changed.
+
+## factory · review · 2026-12-26 17:12
+head: 28f0f3f45a9c865482ee34c1f988a0072d7a174c
+verdict: pass
+notes:
+- [P3] internal/channelruntime/core/lightweight_precheck.go:130: `PersonaIdentity` comment still says the lightweight pre-check uses it, but the pre-check now uses `PersonaIdentityWithoutSoul`; comment and call relationship disagree.
+- [P3] internal/promptprofile/identity.go:108: `FormatPersonaIdentityOnly` returns on successful load without the `persona_identity_applied` log that `ApplyPersonaIdentity` emits; failure/skip logging is kept and the pre-check uses a silent logger, so no runtime effect.
+- Tests: gofmt PASS, go vet PASS, go test ./... PASS (179 packages passed, 21 with no tests); 5 focused tests re-run with cache disabled PASS; git diff --check PASS. No installs (existing Go 1.27.5). No live model/channel delivery or load-failure log output checked.
