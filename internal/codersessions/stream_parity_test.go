@@ -216,7 +216,7 @@ func TestGrokExitPlanModeEmitsPlanEvent(t *testing.T) {
 	}
 }
 
-// Regression: an agy permission request carrying plan content must emit EventPlan (both asking
+// Regression: an agy ACP permission request carrying plan content must emit EventPlan (both asking
 // and bypassed), while a normal tool permission request must not falsely emit EventPlan.
 func TestAgyPermissionPlanReachesStream(t *testing.T) {
 	for _, bypass := range []bool{false, true} {
@@ -228,6 +228,7 @@ func TestAgyPermissionPlanReachesStream(t *testing.T) {
 			var sessions Sessions
 			defer sessions.Close()
 			req := fakeRequest(t, "agy", "plan-permission")
+			req.agyACP = true
 			req.BypassApprovals = bypass
 			if !bypass {
 				req.CanAsk = true
@@ -254,6 +255,7 @@ func TestAgyPermissionPlanReachesStream(t *testing.T) {
 		var sessions Sessions
 		defer sessions.Close()
 		req := fakeRequest(t, "agy", "approve")
+		req.agyACP = true
 		req.BypassApprovals = true
 		var plans []Event
 		req.Stream = func(ev Event) {
@@ -606,6 +608,9 @@ func TestPlanCallbackCancelSkipsAutoApprovalAndPreservesCancelUsage(t *testing.T
 			defer cancel()
 
 			req := round5Request(t, backend, "acp-PlanCancelOrUsage", "MM_R5_LOG="+logPath, "MM_R5_BACKEND="+backend)
+			if backend == "agy" {
+				req.agyACP = true
+			}
 			req.BypassApprovals = true
 			var gotUsage coderusage.Run
 			req.Report = func(r coderusage.Run, _ *coderusage.Quota) { gotUsage = r }

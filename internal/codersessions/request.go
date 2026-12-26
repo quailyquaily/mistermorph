@@ -22,7 +22,10 @@ type Request struct {
 	// PerCWD keys the session by (scope, backend, canonical CWD) instead of (scope, backend),
 	// so one scope can keep and run concurrent sessions for the same backend in different
 	// working directories. Reset(scope) still closes every session in scope.
-	PerCWD   bool
+	PerCWD bool
+	// agyACP selects the retained `agy acp` transport instead of the default headless
+	// `agy --input-format stream-json --output-format stream-json` transport (tests / fallback).
+	agyACP   bool
 	Ask      func(context.Context, Question) (Answer, error)
 	Progress func(string)
 	Note     func(string)

@@ -12,7 +12,9 @@ import (
 
 const agySignIn = "agy is not signed in: run agy once in a terminal and sign in with a Google account, then try again"
 
-func (s *session) agy(ctx context.Context, req Request) (string, coderusage.Run, bool, error) {
+// agyACP runs one prompt over `agy acp` (retained while the default `agy` path uses headless
+// `stream-json` so `agy` honors `~/.gemini/antigravity-cli/settings.json` model selection).
+func (s *session) agyACP(ctx context.Context, req Request) (string, coderusage.Run, bool, error) {
 	run := coderusage.Run{Backend: "agy"}
 	var answer strings.Builder
 	var textOut textStream

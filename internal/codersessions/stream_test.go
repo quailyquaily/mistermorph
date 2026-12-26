@@ -279,9 +279,15 @@ func TestGracefulMidTurnInterrupt(t *testing.T) {
 	cancelGraceWindow = 250 * time.Millisecond
 	t.Cleanup(func() { cancelGraceWindow = origGrace })
 
-	// Settled cancel keeps warm RPC process alive for codex, agy, and grok.
-	for _, backend := range []string{"codex", "agy", "grok"} {
-		t.Run(backend+"/settled-keeps-warm", func(t *testing.T) {
+	// Settled cancel keeps warm RPC process alive for codex, retained agy-acp, and grok.
+	for _, name := range []string{"codex", "agy-acp", "grok"} {
+		t.Run(name+"/settled-keeps-warm", func(t *testing.T) {
+			backend := name
+			useAgyACP := false
+			if name == "agy-acp" {
+				backend = "agy"
+				useAgyACP = true
+			}
 			var sessions Sessions
 			defer sessions.Close()
 			task := "wait-settle"
@@ -289,6 +295,7 @@ func TestGracefulMidTurnInterrupt(t *testing.T) {
 				task = "wait"
 			}
 			req := fakeRequest(t, backend, task)
+			req.agyACP = useAgyACP
 			started := make(chan int, 1)
 			req.Process = func(pid int) {
 				select {
@@ -330,11 +337,18 @@ func TestGracefulMidTurnInterrupt(t *testing.T) {
 	}
 
 	// Unsettled cancel reaps hung process and starts a fresh process on next turn.
-	for _, backend := range []string{"codex", "agy", "grok"} {
-		t.Run(backend+"/unsettled-reaps", func(t *testing.T) {
+	for _, name := range []string{"codex", "agy", "agy-acp", "grok"} {
+		t.Run(name+"/unsettled-reaps", func(t *testing.T) {
+			backend := name
+			useAgyACP := false
+			if name == "agy-acp" {
+				backend = "agy"
+				useAgyACP = true
+			}
 			var sessions Sessions
 			defer sessions.Close()
 			req := fakeRequest(t, backend, "wait")
+			req.agyACP = useAgyACP
 			if backend == "grok" {
 				req.Env = append(slices.Clone(req.Env), "MM_GROK_IGNORE_CANCEL=1")
 			}
@@ -421,6 +435,56 @@ func TestGracefulMidTurnInterrupt(t *testing.T) {
 		starts := claudeStarts(t, logPath)
 		if len(starts) != 2 || flagValue(starts[1], "--resume") != flagValue(starts[0], "--session-id") {
 			t.Fatalf("starts = %v", starts)
+		}
+		sessions.Close()
+		assertProcessReaped(t, secondPID)
+	})
+
+	// Antigravity stream-json closes on cancel and reopens with --conversation on the next turn.
+	t.Run("agy/cancel-reopens-conversation", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		logPath := filepath.Join(t.TempDir(), "agy-cancel.jsonl")
+		req := fakeRequest(t, "agy", "wait")
+		req.Env = append(slices.Clone(req.Env), "MM_AGY_LOG="+logPath, "MM_AGY_WAIT_DELTA=1")
+		var firstPID int
+		ready := make(chan struct{}, 1)
+		req.Process = func(pid int) { firstPID = pid }
+		req.Stream = func(ev Event) {
+			if ev.Kind == EventTextDelta {
+				select {
+				case ready <- struct{}{}:
+				default:
+				}
+			}
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := sessions.Run(ctx, "topic-agy-cancel", req)
+			done <- err
+		}()
+		<-ready
+		cancel()
+		if err := <-done; err != context.Canceled {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		assertProcessReaped(t, firstPID)
+
+		var secondPID int
+		req.Task = "ok"
+		req.Stream = nil
+		req.Process = func(pid int) { secondPID = pid }
+		out, err := sessions.Run(context.Background(), "topic-agy-cancel", req)
+		if err != nil || out != "done" {
+			t.Fatalf("next turn: out=%q err=%v", out, err)
+		}
+		if secondPID == firstPID {
+			t.Fatalf("expected new agy process after cancel, got %d", secondPID)
+		}
+		starts := agyStarts(t, logPath)
+		if len(starts) != 2 || flagValue(starts[1], "--conversation") != "s1" {
+			t.Fatalf("starts = %v, want second launch with --conversation s1", starts)
 		}
 		sessions.Close()
 		assertProcessReaped(t, secondPID)

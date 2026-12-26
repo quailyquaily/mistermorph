@@ -319,6 +319,90 @@ func runFakeIntegrationAgy(args []string) {
 		fmt.Println(string(b))
 		return
 	}
+	if slices.Contains(args, "--input-format") {
+		if os.Getenv("MM_AGY_AUTH") == "missing" {
+			fmt.Fprintln(os.Stderr, "Authentication required. Please visit the URL to log in:")
+			os.Exit(1)
+		}
+		write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
+		sessionID := "agy-sess-1"
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "--conversation" {
+				sessionID = args[i+1]
+			}
+		}
+		bypass := slices.Contains(args, "--dangerously-skip-permissions")
+		turn := 0
+		scan := bufio.NewScanner(os.Stdin)
+		for scan.Scan() {
+			var line struct {
+				Event   string `json:"event"`
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+			}
+			if json.Unmarshal(scan.Bytes(), &line) != nil || line.Event != "user" {
+				continue
+			}
+			turn++
+			if turn == 1 {
+				write(map[string]any{
+					"event":           "init",
+					"conversation_id": sessionID,
+					"init": map[string]any{
+						"conversation_id": sessionID,
+						"model":           "gemini-3.8-flash-high",
+					},
+				})
+			}
+			task := line.Message.Content
+			if task == "approve" && !bypass {
+				write(map[string]any{
+					"event": "result",
+					"result": map[string]any{
+						"conversation_id": sessionID,
+						"status":          "SUCCESS",
+						"response":        "",
+						"num_turns":       turn,
+						"denied_actions":  []any{map[string]any{"action": "command", "display_name": "Bash"}},
+					},
+				})
+				continue
+			}
+			text := "agy:" + task
+			write(map[string]any{
+				"event": "step_update",
+				"step_update": map[string]any{
+					"conversation_id": sessionID,
+					"step_index":      turn*2 - 1,
+					"state":           "ACTIVE",
+					"step_type":       "agent_response",
+					"text_delta":      text,
+				},
+			})
+			write(map[string]any{
+				"event": "step_update",
+				"step_update": map[string]any{
+					"conversation_id": sessionID,
+					"step_index":      turn*2 - 1,
+					"state":           "DONE",
+					"step_type":       "agent_response",
+					"usage":           map[string]any{"input_tokens": 50, "output_tokens": 12},
+				},
+			})
+			write(map[string]any{
+				"event": "result",
+				"result": map[string]any{
+					"conversation_id": sessionID,
+					"status":          "SUCCESS",
+					"response":        text,
+					"num_turns":       turn,
+					"usage":           map[string]any{"input_tokens": 50 * turn, "output_tokens": 12 * turn},
+				},
+			})
+		}
+		return
+	}
 	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
 	reply := func(id json.RawMessage, v any) { write(map[string]any{"id": id, "result": v}) }
 	event := func(method string, p any) { write(map[string]any{"method": method, "params": p}) }
@@ -719,14 +803,6 @@ func TestRunCoderTurnInteractiveAskApprovalsAndQuestions(t *testing.T) {
 			wantInTxt: "Pick branch?",
 		},
 		{
-			name:      "agy session/request_permission",
-			backend:   "agy",
-			prompt:    "approve",
-			answer:    CoderAnswer{Option: 0},
-			wantOut:   "agy-perm:allow_once",
-			wantInTxt: "Run rm -f tmp",
-		},
-		{
 			name:      "grok session/request_permission",
 			backend:   "grok",
 			prompt:    "approve",
@@ -776,6 +852,36 @@ func TestRunCoderTurnInteractiveAskApprovalsAndQuestions(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("agy headless denied_actions vs bypass", func(t *testing.T) {
+		asked := 0
+		_, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+			Backend:         "agy",
+			Prompt:          "approve",
+			TopicID:         "topic-ask-agy-denied",
+			BypassApprovals: false,
+			Ask: func(context.Context, CoderQuestion) (CoderAnswer, error) {
+				asked++
+				return CoderAnswer{Option: 0}, nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "Bash (command)") {
+			t.Fatalf("agy non-bypassed approve err = %v, want denied_actions error", err)
+		}
+		if asked != 0 {
+			t.Fatalf("asked = %d, want 0 in headless stream-json mode", asked)
+		}
+
+		res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+			Backend:         "agy",
+			Prompt:          "approve",
+			TopicID:         "topic-ask-agy-denied",
+			BypassApprovals: true,
+		})
+		if err != nil || res.Output != "agy:approve" {
+			t.Fatalf("agy bypassed approve: res=%+v err=%v", res, err)
+		}
+	})
 }
 
 func TestRunCoderTurnLiveOnEventBeforeCompletion(t *testing.T) {

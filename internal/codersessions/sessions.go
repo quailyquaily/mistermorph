@@ -1,6 +1,6 @@
 // Package codersessions owns the coding CLIs' sessions: one process per session, talking JSON
-// lines over stdin and stdout (`codex app-server`, `agy acp`, `grok agent stdio`, `claude -p` with
-// JSON streams).
+// lines over stdin and stdout (`codex app-server`, `agy` with `stream-json` streams, `grok agent stdio`,
+// `claude -p` with JSON streams; `agy acp` is retained in code).
 // It reads no screen: only what the CLIs report over an interface made for a host program, and
 // Codex's rollout files for its usage.
 package codersessions
@@ -37,6 +37,7 @@ type session struct {
 	command        string
 	env            []string
 	bypass, busy   bool
+	useAgyACP      bool
 	cancel         context.CancelFunc
 	finished       chan struct{}
 	// Codex's usage reader survives a server restart and counts only new responses.
@@ -228,19 +229,21 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	}
 	if s == nil {
 		s = &session{
-			cwd:     req.CWD,
-			cwdInfo: cwdInfo,
-			command: req.Command,
-			env:     envKey,
-			bypass:  req.BypassApprovals,
+			cwd:       req.CWD,
+			cwdInfo:   cwdInfo,
+			command:   req.Command,
+			env:       envKey,
+			bypass:    req.BypassApprovals,
+			useAgyACP: req.agyACP,
 		}
 		m.items[k] = s
 	}
-	if s.rpc != nil && (s.rpc.ended() || s.bypass != req.BypassApprovals || s.command != req.Command || !slices.Equal(s.env, envKey)) {
+	if s.rpc != nil && (s.rpc.ended() || s.bypass != req.BypassApprovals || s.useAgyACP != req.agyACP || s.command != req.Command || !slices.Equal(s.env, envKey)) {
 		old = s.rpc
 		s.rpc = nil
 	}
 	s.bypass = req.BypassApprovals
+	s.useAgyACP = req.agyACP
 	s.command = req.Command
 	s.env = envKey
 	ctx, cancel := context.WithCancel(ctx)
@@ -297,7 +300,11 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	case "claude":
 		output, run, quota, err = s.claude(ctx, req)
 	case "agy":
-		output, run, keepWarm, err = s.agy(ctx, req)
+		if req.agyACP {
+			output, run, keepWarm, err = s.agyACP(ctx, req)
+		} else {
+			output, run, err = s.agyStream(ctx, req)
+		}
 	case "grok":
 		output, run, keepWarm, err = s.grok(ctx, req)
 	default:

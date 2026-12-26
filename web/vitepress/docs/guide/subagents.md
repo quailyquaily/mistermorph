@@ -49,7 +49,7 @@ Parameters:
 Supported coding CLIs:
 - **Codex (`codex`)**: `codex app-server` (JSON-RPC over stdio).
 - **Claude Code (`claude`)**: `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool stdio --session-id <uuid>` (resumed across Console turns via `--resume <uuid>`).
-- **Antigravity (`agy`)**: `agy acp` (ACP over stdio; sign in once in a terminal first).
+- **Antigravity (`agy`)**: `agy --input-format stream-json --output-format stream-json` (resumed across Console turns via `--conversation <uuid>`; sign in once in a terminal first).
 - **Grok Build (`grok`)**: `grok --no-auto-update agent --no-leader stdio` (ACP over stdio; sign in with `grok login` or inject `XAI_API_KEY`).
 
 Session and environment rules:
