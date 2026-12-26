@@ -1,3 +1,7 @@
+---
+branch: factory/FT361-shell-head-tail-truncation-and-overflow
+round: 1
+---
 # Shell tools: 30/70 head+tail output budget, content-addressed overflow spill, and `read_file` line pagination
 
 ## lyric · 2026-12-26 23:45
@@ -69,3 +73,28 @@ Code facts below were read at `origin/master@9c02ea241` (2026-12-26).
 - [ ] `ParseShellObservation`, `subtask.bash.result.v1`, and Console `activity_progress` tests pass and observe the real command tail on noisy commands.
 - [ ] `read_file` supports optional `start_line` / `end_line` range reads on files larger than `max_bytes`, including `file_cache_dir/shell-output/*.log`, while keeping full backward compatibility and `EffectiveDenyPaths` enforcement.
 - [ ] `assets/config/config.example.yaml` and defaults tests updated; `gofmt`, `go vet ./...`, and `go test ./...` pass.
+
+## factory · plan · 2026-12-27 00:01
+
+**Behaviour:** Per-stream inline budget = `max_output_bytes` (bash/powershell), default changed to 30000. Within budget: verbatim, Truncated=false, no marker, no spill. Over budget: first 30% (headBudget, UTF-8-trimmed) + marker + last 70% (tailBudget, UTF-8-advanced), exact elided/total byte+line counts, Truncated=true. Spill up to 8 MiB/stream to `/var/cache/morph_nest/shell-output/<tool>-<stream>-<sha256_12>.log` (atomic temp+rename, 0600/0700, reuse on hash match, append archive-truncated note past 8 MiB); no FileCacheDir or spill failure -> fallback marker, never fail the command. Live `shellStreamWriter` keeps emitting past elision, buffering up to 3 trailing incomplete UTF-8 bytes across Writes (dropped only at Flush/EOF). `read_file`: optional `start_line`/`end_line`; unpaged preserves existing behaviour with UTF-8-boundary cut; paged streams arbitrary lines, header `Showing lines X-Y of N:` + `<lineNo>\t<text>`, capped at 2000 lines / MaxBytes, errors on invalid ranges, EffectiveDenyPaths preserved.
+
+**Design:** New bounded capture per stream (`shell_overflow.go`): head buffer + capped tail ring + counters + optional spill tee (running sha256 to temp file, renamed at EOF; temp deleted if never truncated; lazy creation on first overflow). Marker spliced inside payload Stdout/Stderr so `ParseShellObservation` and `subtask.bash.result.v1` contracts are unchanged. Prune best-effort (200 files / 100 MiB, oldest first, current file protected). Invariants: verbatim <=budget; Truncated iff >budget; UTF-8 clean at head/tail/stream/read_file cuts; memory bounded to a few MiB per command.
+
+**Scope:** tools/builtin (bash, powershell, shell_runner, read_file, new shell_overflow + tests), config defaults + config.example.yaml. Out: proctrack, elevate askpass, deny paths, external deps, never-paths.
+
+**Decisions:** Lazy spill creation on overflow (no disk I/O for short commands); synchronous prune keeping current file; `bufio.Reader.ReadSlice` for paged reads so >64KiB lines and >MaxBytes files work without scanner errors.
+
+**Checking:** Unit tests for verbatim/head-tail/marker counts, multibyte splits (head/tail/stream), spill naming/content/reuse, no-spill fallback, >8MiB truncation, prune caps, ParseShellObservation round-trip, read_file pagination/back-compat/errors; gofmt, go vet, go test ./...; race on touched packages.
+
+## factory · 2026-12-27 00:22
+
+Built on `factory/FT361-shell-head-tail-truncation-and-overflow` at `d493a7c5d`: 30/70 head+tail bounded capture with content-addressed overflow spill (8 MiB cap, 200 files / 100 MiB prune), live-stream UTF-8 boundary buffering, `read_file` start_line/end_line pagination, and 30000-byte default inline budgets for bash/powershell (config defaults + example updated). ParseShellObservation / subtask.bash.result.v1 contracts preserved; marker spliced inside payload output.
+
+Decisions: lazy spill creation on first overflow; synchronous prune protecting the current file; ReadSlice-based paged scanning.
+
+Installs: none.
+
+Tests: `gofmt` clean, `go vet ./...` pass, coder ran `go test ./...` pass (plus `-race` on tools/builtin and internal/configdefaults); manager re-ran gofmt, vet, and `go test` on tools/builtin, internal/configdefaults and consolecmd - all pass. Note: this worktree initially picked go1.26.10 due to a stale GOTOOLCHAIN pin in this shell; with GOTOOLCHAIN=auto the go1.27.5 toolchain from go.mod runs cleanly.
+
+Not checked: native Windows powershell.exe runtime (shared runner paths and unit tests run on Linux).
+
