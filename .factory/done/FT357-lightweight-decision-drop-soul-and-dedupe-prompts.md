@@ -86,3 +86,6 @@ notes:
 - [P3] internal/channelruntime/core/lightweight_precheck.go:130: `PersonaIdentity` comment still says the lightweight pre-check uses it, but the pre-check now uses `PersonaIdentityWithoutSoul`; comment and call relationship disagree.
 - [P3] internal/promptprofile/identity.go:108: `FormatPersonaIdentityOnly` returns on successful load without the `persona_identity_applied` log that `ApplyPersonaIdentity` emits; failure/skip logging is kept and the pre-check uses a silent logger, so no runtime effect.
 - Tests: gofmt PASS, go vet PASS, go test ./... PASS (179 packages passed, 21 with no tests); 5 focused tests re-run with cache disabled PASS; git diff --check PASS. No installs (existing Go 1.27.5). No live model/channel delivery or load-failure log output checked.
+
+## factory · 2026-12-26 17:42
+Shipped by owner's word (canvas ship FT356, FT357). Merged into master at 3f003936ce9dc5da53fb9926895206d907a3269c (item merge 3f003936), tagged v0.3.218 and pushed atomically. Item tests and full gate (gofmt, go vet ./..., go test ./..., nsh check, plugin console tests) passed. No linked issue/PR source to close. Branch not deleted (ship actions: merge, tag, push).
