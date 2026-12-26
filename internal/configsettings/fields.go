@@ -136,6 +136,7 @@ func AgentFields() []Field {
 func ConsoleFields() []Field {
 	zero := 0.0
 	one := 1.0
+	maxPort := 65535.0
 	fields := []Field{
 		{Path: "console.listen", Kind: KindString, ApplyMode: ApplyProcessRestart},
 		{Path: "console.base_path", Kind: KindString, ApplyMode: ApplyProcessRestart},
@@ -147,6 +148,9 @@ func ConsoleFields() []Field {
 		{Path: "console.max_concurrency", Kind: KindInt, ApplyMode: ApplyRuntimeRestart, Min: &one},
 		// The name the Console's human is addressed by; read again for each new task.
 		{Path: consoleuser.ConfigKey, Kind: KindString, ApplyMode: ApplyImmediate, Normalize: consoleuser.NormalizeName},
+		{Path: "console.pairing.enabled", Kind: KindBool, ApplyMode: ApplyImmediate},
+		{Path: "console.pairing.lan_direct", Kind: KindBool, ApplyMode: ApplyImmediate},
+		{Path: "console.pairing.lan_port", Kind: KindInt, ApplyMode: ApplyImmediate, Min: &zero, Max: &maxPort},
 		{Path: "server.auth_token", Kind: KindString, Sensitive: true, ApplyMode: ApplyRuntimeRestart},
 		{Path: "server.relay.enabled", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
 		{Path: "server.relay.url", Kind: KindString, ApplyMode: ApplyRuntimeRestart, Normalize: relaytunnel.NormalizeRelayURL},

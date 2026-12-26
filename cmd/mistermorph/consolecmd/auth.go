@@ -63,6 +63,8 @@ func (v *passwordVerifier) Verify(candidate string) bool {
 
 type tokenSession struct {
 	ExpiresAt time.Time
+	DeviceID  string
+	Paired    bool
 }
 
 const (
@@ -204,14 +206,24 @@ func (s *sessionStore) Create(ttl time.Duration) (string, time.Time, error) {
 
 // CreateFor makes a session of the device dev says it is.
 func (s *sessionStore) CreateFor(ttl time.Duration, dev sessionDevice) (string, time.Time, error) {
+	tok, _, exp, err := s.createWithOptions(ttl, dev, false)
+	return tok, exp, err
+}
+
+// CreatePairedFor makes an E2EE-paired device session recorded in console_devices (paired = 1).
+func (s *sessionStore) CreatePairedFor(ttl time.Duration, dev sessionDevice) (string, string, time.Time, error) {
+	return s.createWithOptions(ttl, dev, true)
+}
+
+func (s *sessionStore) createWithOptions(ttl time.Duration, dev sessionDevice, paired bool) (string, string, time.Time, error) {
 	if s == nil {
-		return "", time.Time{}, fmt.Errorf("nil session store")
+		return "", "", time.Time{}, fmt.Errorf("nil session store")
 	}
 	ttl = normalizeSessionTTL(ttl)
 
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
 	token := base64.RawURLEncoding.EncodeToString(buf)
 	hash := tokenHash(token)
@@ -224,32 +236,33 @@ func (s *sessionStore) CreateFor(ttl time.Duration, dev sessionDevice) (string, 
 		ctx := context.Background()
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
 		defer func() { _ = tx.Rollback() }()
 		if _, err := tx.ExecContext(ctx, `DELETE FROM console_sessions WHERE expires_at <= ?`, agentdb.FormatTime(now)); err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
-		deviceID, err := deviceForLoginTx(ctx, tx, dev.normalized(), now)
+		deviceID, err := deviceForLoginWithPairedTx(ctx, tx, dev.normalized(), paired, now)
 		if err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO console_sessions (token_hash, created_at, expires_at, device_id) VALUES (?, ?, ?, ?)`,
 			hash, agentdb.FormatTime(now), agentdb.FormatTime(expiresAt), deviceID); err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
 		if err := forgetIdleDevices(ctx, tx, now); err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
 		if err := tx.Commit(); err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
 		s.lastPrune = now
-		return token, expiresAt, nil
+		return token, deviceID, expiresAt, nil
 	}
 	s.pruneExpiredLocked(now)
-	s.sessions[hash] = tokenSession{ExpiresAt: expiresAt}
-	return token, expiresAt, nil
+	devID, _ := newDeviceID()
+	s.sessions[hash] = tokenSession{ExpiresAt: expiresAt, DeviceID: devID, Paired: paired}
+	return token, devID, expiresAt, nil
 }
 
 func (s *sessionStore) Validate(token string) (time.Time, bool) {

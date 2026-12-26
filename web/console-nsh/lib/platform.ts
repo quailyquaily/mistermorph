@@ -5,6 +5,7 @@
 // the functions below, and only this file knows a host exists.
 import { Clipboard, host, locale, openUrl, platform, signal } from "nsh";
 import { cacheClear } from "./core/resource-cache.js";
+import { clearPairingTransport, syncPairingTransport } from "./e2eTransport";
 import * as mobileHost from "./mobileHost";
 import { type BrowserInfo, browserTarget, type DownloadTarget, nativeTarget, UNKNOWN_TARGET } from "./downloadTarget";
 import { type ShellInfo, shellFromBoot } from "./updateTargets";
@@ -78,13 +79,14 @@ const serverSeq = signal(0);
 const touchServer = () => serverSeq.set(++serverRevision);
 
 /** A saved server address as the place the Console talks to (`origin`, `basePath`, `secureContext`). */
-function serverConfig(server: { origin: string; basePath: string }): Partial<Boot> {
-  // On a phone only HTTPS is encrypted; on the desktop a loopback HTTP origin is an SSH tunnel on
-  // this computer, which InsecureBanner works out from `origin()` when `secureContext` is unset.
+function serverConfig(server: { origin: string; basePath: string; e2e?: boolean }): Partial<Boot> {
+  // On a phone only HTTPS (or an end-to-end encrypted morph://connect session) is encrypted; on
+  // the desktop a loopback HTTP origin is an SSH tunnel on this computer, which InsecureBanner
+  // works out from `origin()` when `secureContext` is unset.
   return {
     origin: server.origin,
     basePath: server.basePath,
-    secureContext: config.runtime === "mobile" ? server.origin.startsWith("https:") : undefined,
+    secureContext: server.e2e ? true : config.runtime === "mobile" ? server.origin.startsWith("https:") : undefined,
   };
 }
 
@@ -102,9 +104,14 @@ export async function boot(overrides: Partial<Boot> = {}) {
   config = { ...config, ...overrides };
   hostServer = { origin: config.origin, basePath: config.basePath, secureContext: config.secureContext };
   // The desktop app on a remote server the user chose: the Console talks to that one.
-  if (config.runtime === "desktop") {
+  if (config.runtime === "desktop" || config.runtime === "mobile") {
     const remote = mobileHost.parseServer(config.kv[mobileHost.SERVER_KEY] || "");
-    if (remote) config = { ...config, ...serverConfig(remote) };
+    if (remote) {
+      if (config.runtime === "desktop") config = { ...config, ...serverConfig(remote) };
+      syncPairingTransport(remote.e2e ? remote.address : "");
+    } else {
+      clearPairingTransport();
+    }
   }
   touchServer();
   if (hosted) {
@@ -251,6 +258,7 @@ export const canReopenConnectionChoice = () => isDesktop() && hasFeature("remote
  */
 export function reopenConnectionChoice() {
   cacheClear();
+  clearPairingTransport();
   forgetServer();
   config = { ...config, origin: hostServer.origin, basePath: hostServer.basePath, secureContext: hostServer.secureContext };
   choosingAgain.set(true);
@@ -271,6 +279,7 @@ export function setServer(raw: string): string | null {
   if (!server) return null;
   // Another server's answers are not this one's.
   cacheClear();
+  syncPairingTransport(server.e2e ? server.address : "");
   config = { ...config, ...serverConfig(server) };
   localStore.setItem(mobileHost.SERVER_KEY, server.address);
   localStore.setItem(mobileHost.LAST_SERVER_KEY, server.address);
@@ -287,6 +296,7 @@ export function setServer(raw: string): string | null {
  */
 export async function useLocalServer(): Promise<"here" | "starting"> {
   cacheClear();
+  clearPairingTransport();
   forgetServer();
   choosingAgain.set(false);
   if (hostServer.origin) {

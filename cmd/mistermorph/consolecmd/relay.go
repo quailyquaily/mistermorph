@@ -89,6 +89,9 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 	}
 	register("/settings/console", s.handleConsoleSettings)
 	register("/settings/console/relay-status", s.handleConsoleRelayStatus)
+	register("/settings/console/pairing-status", s.handleConsolePairingStatus)
+	register("/settings/console/pairing/rotate", s.handleConsolePairingRotate)
+	register("/settings/console/pairing/reconnect", s.handleConsolePairingReconnect)
 	register("/settings/wechat/login/start", s.handleWeChatLoginStart)
 	register("/settings/wechat/login/poll", s.handleWeChatLoginPoll)
 	register("/settings/wechat/logout", s.handleWeChatLogout)

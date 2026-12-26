@@ -62,6 +62,8 @@
 // "tls"), which the login page words its error from (lib/core/request-error.js). An APK without it
 // and the iOS app do not answer, and a failed connection is then only "unreachable".
 import { effect, host, lifecycle, locale, Picker, signal, Storage, untracked } from "nsh";
+import { parsePairingURI } from "./core/relayE2E.js";
+import { consoleFetch, E2E_CONSOLE_ORIGIN } from "./e2eTransport";
 
 /** The saved address of the console server, `https://host[:port][/base]`. */
 export const SERVER_KEY = "mistermorph_console_server_v1";
@@ -95,9 +97,14 @@ export function on(name: string, listener: Listener): () => void {
  * is not one. Without a scheme, an IP address, `localhost` or an address with a port is taken as
  * `http://` (a console on the local network), anything else as `https://`.
  */
-export function parseServer(raw: string): { origin: string; basePath: string; address: string } | null {
+export function parseServer(raw: string): { origin: string; basePath: string; address: string; e2e?: boolean } | null {
   let text = String(raw || "").trim();
   if (!text) return null;
+  if (/^morph:\/\//i.test(text)) {
+    const paired = parsePairingURI(text);
+    if (!paired) return null;
+    return { origin: E2E_CONSOLE_ORIGIN, basePath: "/", address: paired.uri, e2e: true };
+  }
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
     const host = text.split(/[/?#]/)[0];
     const local = /^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?$/i.test(host) || /:\d+$/.test(host);
@@ -743,7 +750,7 @@ async function upload(data: {
     form.append(data.field, file, file.name);
     body = form;
   }
-  const response = await fetch(data.url, { method: data.method || "POST", headers: data.headers ?? {}, body });
+  const response = await consoleFetch(data.url, { method: data.method || "POST", headers: data.headers ?? {}, body });
   // fetch reports no upload progress here: the whole file at once, when it is sent.
   emit("morph.file.progress", { id: data.id, loaded: file.size, total: file.size });
   return { ok: response.ok, status: response.status, statusText: response.statusText, body: await response.text() };

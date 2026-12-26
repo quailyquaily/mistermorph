@@ -11,6 +11,8 @@ import { signal, Text, View } from "nsh";
 import { Button, TextField } from "../../components/ui";
 import { WEB_SAFE_CARD_CORNERS } from "../../components/corners";
 import { authState, configureApiBase, translate as t } from "../../lib/core/context.js";
+import { isPairingURI, redactPairingURI } from "../../lib/core/relayE2E.js";
+import { probePairingURI } from "../../lib/e2eTransport";
 import { forgetSession } from "../../lib/logout";
 import { parseServer } from "../../lib/mobileHost";
 import { serverAddress, setServer } from "../../lib/platform";
@@ -30,9 +32,20 @@ const CHECK_TIMEOUT_MS = 8000;
 export async function checkServer(address: string): Promise<string> {
   const server = parseServer(address);
   if (!server) return t("login_server_invalid");
-  const base = server.basePath === "/" ? "" : server.basePath;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
+  if (isPairingURI(server.address)) {
+    try {
+      const probe = await probePairingURI(server.address, controller.signal);
+      if (probe.ok) return "";
+      if (probe.kind === "replaced") return t("pairing_error_replaced");
+      if (probe.kind === "auth_failed") return t("pairing_error_auth_failed");
+      return t("login_server_unreachable", { address: redactPairingURI(server.address), error: probe.detail });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const base = server.basePath === "/" ? "" : server.basePath;
   try {
     const response = await fetch(`${server.origin}${base}/api/auth/config`, { signal: controller.signal });
     if (!response.ok) return t("login_server_unreachable", { address: server.address, error: `HTTP ${response.status}` });

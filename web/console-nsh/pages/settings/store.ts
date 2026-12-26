@@ -612,6 +612,52 @@ export function createSettingsStore() {
       error: trimText(r.error),
     };
   };
+  const consolePairingStatus = signal<{
+    enabled: boolean;
+    state: string;
+    lan_direct: boolean;
+    lan_port: number;
+    lan_hosts: string[];
+    tailnet_hosts: string[];
+    relay_enabled: boolean;
+    relay_url: string;
+    relay_state: string;
+    active_sessions: number;
+    pairing_uri: string;
+    error: string;
+  }>({
+    enabled: false,
+    state: "disabled",
+    lan_direct: true,
+    lan_port: 23019,
+    lan_hosts: [],
+    tailnet_hosts: [],
+    relay_enabled: false,
+    relay_url: "",
+    relay_state: "disabled",
+    active_sessions: 0,
+    pairing_uri: "",
+    error: "",
+  });
+  const normalizePairingStatus = (raw: any) => {
+    const r = obj(raw);
+    const portNum = Number(r.lan_port);
+    return {
+      enabled: r.enabled === true,
+      state: trimText(r.state) || "disabled",
+      lan_direct: typeof r.lan_direct === "boolean" ? r.lan_direct : true,
+      lan_port: Number.isFinite(portNum) && portNum >= 0 ? Math.trunc(portNum) : 23019,
+      lan_hosts: Array.isArray(r.lan_hosts) ? r.lan_hosts.map(trimText).filter(Boolean) : [],
+      tailnet_hosts: Array.isArray(r.tailnet_hosts) ? r.tailnet_hosts.map(trimText).filter(Boolean) : [],
+      relay_enabled: r.relay_enabled === true,
+      relay_url: trimText(r.relay_url),
+      relay_state: trimText(r.relay_state) || "disabled",
+      active_sessions: Number.isFinite(Number(r.active_sessions)) ? Math.max(0, Math.trunc(Number(r.active_sessions))) : 0,
+      pairing_uri: trimText(r.pairing_uri),
+      error: trimText(r.error),
+    };
+  };
+  const consoleDevicesRevision = signal(0);
   const consoleEndpointErrorOpen = signal(false);
   const consoleEndpointError = signal("");
   const consoleEndpointErrorTitle = signal("");
@@ -3028,6 +3074,7 @@ export function createSettingsStore() {
       consoleFieldStates.set(obj(data?.field_states));
       consoleEndpoints.set(Array.isArray(data?.endpoints) ? data.endpoints : []);
       consoleRelayStatus.set(normalizeRelayStatus(data?.relay_status));
+      consolePairingStatus.set(normalizePairingStatus(data?.pairing_status));
       authProfiles.set(Array.isArray(data?.auth_profiles) ? data.auth_profiles : []);
       for (const item of MANAGED_RUNTIME_ITEMS) state.managedRuntimes[item.id] = values.includes(item.id);
       loadedPluginManagedRuntimes.set({ ...nextPluginRuntimes });
@@ -3092,6 +3139,7 @@ export function createSettingsStore() {
       consoleFieldStates.set({});
       consoleEndpoints.set([]);
       consoleRelayStatus.set(normalizeRelayStatus(null));
+      consolePairingStatus.set(normalizePairingStatus(null));
       authProfiles.set([]);
       clearLoadedConsoleSnapshots();
     });
@@ -3195,6 +3243,56 @@ export function createSettingsStore() {
       consoleRelayStatus.set(normalizeRelayStatus(data));
     } catch {
       // Transient poll failure; next refresh or page load will try again.
+    }
+  }
+
+  async function refreshConsolePairingStatus() {
+    if (!untracked(selectedEndpointIsConsole)) return;
+    const target = currentRef();
+    try {
+      const data: any = await endpointApiFetch(target, "/settings/console/pairing-status");
+      if (target !== currentRef()) return;
+      consolePairingStatus.set(normalizePairingStatus(data));
+    } catch {
+      // Transient poll failure; next refresh or page load will try again.
+    }
+  }
+
+  async function rotateConsolePairingCode(): Promise<boolean> {
+    if (!untracked(selectedEndpointIsConsole)) return false;
+    const target = currentRef();
+    try {
+      const data: any = await endpointApiFetch(target, "/settings/console/pairing/rotate", { method: "POST" });
+      if (target !== currentRef()) return false;
+      batch(() => {
+        consolePairingStatus.set(normalizePairingStatus(data));
+        consoleDevicesRevision.update((v) => v + 1);
+      });
+      return true;
+    } catch (e: any) {
+      if (target === currentRef()) notice.error(e?.message || t("msg_save_failed"));
+      return false;
+    }
+  }
+
+  async function reconnectConsolePairing(): Promise<boolean> {
+    if (!untracked(selectedEndpointIsConsole)) return false;
+    const target = currentRef();
+    try {
+      const data: any = await endpointApiFetch(target, "/settings/console/pairing/reconnect", { method: "POST" });
+      if (target !== currentRef()) return false;
+      batch(() => {
+        if (data && "pairing_status" in data) {
+          consolePairingStatus.set(normalizePairingStatus(data.pairing_status));
+        }
+        if (data && "relay_status" in data) {
+          consoleRelayStatus.set(normalizeRelayStatus(data.relay_status));
+        }
+      });
+      return true;
+    } catch (e: any) {
+      if (target === currentRef()) notice.error(e?.message || t("msg_save_failed"));
+      return false;
     }
   }
 
@@ -3790,6 +3888,9 @@ export function createSettingsStore() {
           if (payload && "relay_status" in payload) {
             consoleRelayStatus.set(normalizeRelayStatus(payload.relay_status));
           }
+          if (payload && "pairing_status" in payload) {
+            consolePairingStatus.set(normalizePairingStatus(payload.pairing_status));
+          }
         } else {
           systemConfigValues.set(values);
           systemFieldStates.set(fieldStates);
@@ -4139,6 +4240,8 @@ export function createSettingsStore() {
     consoleFieldStates,
     consoleEndpoints,
     consoleRelayStatus,
+    consolePairingStatus,
+    consoleDevicesRevision,
     consoleSettingsLoaded,
     consoleEndpointErrorOpen,
     consoleEndpointError,
@@ -4149,6 +4252,9 @@ export function createSettingsStore() {
     consoleDirtyOf,
     loadConsoleSettings,
     refreshConsoleRelayStatus,
+    refreshConsolePairingStatus,
+    rotateConsolePairingCode,
+    reconnectConsolePairing,
     saveConsoleSettings,
     saveConsoleCollection,
     reloadConsoleSettingsAfterLogin,

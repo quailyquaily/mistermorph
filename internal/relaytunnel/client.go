@@ -23,6 +23,7 @@ const (
 	StateDisabled   = "disabled"
 	StateConnecting = "connecting"
 	StateConnected  = "connected"
+	StateReplaced   = "replaced"
 	StateError      = "error"
 )
 
@@ -31,6 +32,8 @@ const (
 	defaultRetryMax    = 2 * time.Minute
 	defaultStableAfter = 30 * time.Second
 )
+
+var errTunnelReplaced = errors.New(CloseReasonReplaced)
 
 // Config holds the desired outbound relay tunnel settings for a runtime.
 type Config struct {
@@ -165,6 +168,23 @@ func (s *Supervisor) Close() {
 	if done != nil {
 		<-done
 	}
+}
+
+// Reconnect forces an immediate reconnect attempt using the current Config (for example, after
+// standing down on CloseCode 4000 "replaced").
+func (s *Supervisor) Reconnect() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.closed || !s.hasCfg || !s.cfg.Enabled {
+		s.mu.Unlock()
+		return
+	}
+	cfg := s.cfg
+	s.hasCfg = false
+	s.mu.Unlock()
+	s.Update(cfg)
 }
 
 // Update applies a new tunnel configuration, reconnecting only when effective settings change.
@@ -318,6 +338,11 @@ func (s *Supervisor) runLoop(ctx context.Context, cfg Config, tunnelWSURL, exter
 		if ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, errTunnelReplaced) {
+			s.updateLoopState(ctx, StateReplaced, CloseReasonReplaced, externalURL, resolvedID, cfg.DefaultEndpointID)
+			s.logger.Warn("relay_tunnel_replaced_standdown", "endpoint_id", resolvedID)
+			return
+		}
 		errMsg := "connection closed"
 		if err != nil {
 			errMsg = err.Error()
@@ -346,7 +371,9 @@ func (s *Supervisor) runLoop(ctx context.Context, cfg Config, tunnelWSURL, exter
 func (s *Supervisor) connectAndServe(ctx context.Context, tunnelWSURL, relayToken, externalURL, resolvedID, instanceID string) error {
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	headers := http.Header{}
-	headers.Set("Authorization", "Bearer "+relayToken)
+	if relayToken != "" {
+		headers.Set("Authorization", "Bearer "+relayToken)
+	}
 	ws, resp, err := s.opts.Dialer.DialContext(dialCtx, tunnelWSURL, headers)
 	cancel()
 	if err != nil {
@@ -394,6 +421,9 @@ func (s *Supervisor) connectAndServe(ctx context.Context, tunnelWSURL, relayToke
 	s.logger.Info("relay_tunnel_established", "endpoint_id", resolvedID, "external_url", externalURL)
 
 	serveErr := httpServer.Serve(session)
+	if conn.PeerCloseCode() == CloseCodeReplaced || websocket.IsCloseError(serveErr, CloseCodeReplaced) {
+		return errTunnelReplaced
+	}
 	if serveErr == nil || errors.Is(serveErr, http.ErrServerClosed) || errors.Is(serveErr, net.ErrClosed) || errors.Is(serveErr, yamux.ErrSessionShutdown) || errors.Is(serveErr, io.EOF) {
 		return nil
 	}

@@ -1,7 +1,7 @@
 // The devices that are logged in to this console (GET /auth/devices): each with when it was last
 // used, and a way to log it out; one action logs out every device but this one. A console without
 // a password has no devices to manage (`managed: false`), and the panel is not shown.
-import { computed, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import { apiFetch, formatTime } from "../../lib/core/context.js";
 import { useNotice } from "../../lib/core/notices.js";
 import { Button } from "../ui";
@@ -23,6 +23,8 @@ export interface ConsoleDevice {
   current: boolean;
   /** It logs in without the password, by a key it holds (lib/deviceTrust.ts). */
   trusted: boolean;
+  /** Paired via morph-relay-e2e/v1 E2EE QR or pairing link. */
+  paired: boolean;
 }
 
 const PLATFORM_KEYS: Record<string, string> = {
@@ -45,6 +47,7 @@ export function deviceDetail(device: ConsoleDevice): string {
   const kind = PLATFORM_KEYS[device.platform] ? t(PLATFORM_KEYS[device.platform]) : "";
   return [
     kind === deviceTitle(device) ? "" : kind,
+    device.paired ? t("devices_paired") : "",
     device.trusted ? t("devices_trusted") : "",
     device.last_seen_at ? t("devices_last_used", { time: formatTime(device.last_seen_at) }) : "",
     device.last_ip,
@@ -65,10 +68,11 @@ function normalizeDevice(item: any): ConsoleDevice {
     last_seen_at: text(item?.last_seen_at),
     current: item?.current === true,
     trusted: item?.trusted === true,
+    paired: item?.paired === true,
   };
 }
 
-export function ConsoleDevicesPanel() {
+export function ConsoleDevicesPanel(props: { revision?: number } = {}) {
   const notice = useNotice();
   const devices = signal<ConsoleDevice[]>([]);
   const managed = signal(false);
@@ -95,6 +99,14 @@ export function ConsoleDevicesPanel() {
     }
   }
   void load();
+  let lastRevision = untracked(() => props.revision ?? 0);
+  effect(() => {
+    const rev = props.revision ?? 0;
+    if (rev !== lastRevision) {
+      lastRevision = rev;
+      void load();
+    }
+  });
 
   function ask(target: ConsoleDevice | "others") {
     error.set("");

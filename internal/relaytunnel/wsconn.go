@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -18,6 +19,10 @@ const (
 
 	yamuxKeepAliveInterval = 20 * time.Second
 	yamuxStreamWindowBytes = 2 << 20
+
+	// CloseCodeReplaced is sent by the relay when another host registers the same rid or endpoint_id.
+	CloseCodeReplaced   = 4000
+	CloseReasonReplaced = "replaced"
 )
 
 func newYamuxConfig() *yamux.Config {
@@ -40,13 +45,28 @@ type wsNetConn struct {
 	writeMu       sync.Mutex
 	writeDeadline time.Time
 
+	peerCloseCode atomic.Int32
+
 	closeOnce sync.Once
 	closeErr  error
 }
 
-func newWSNetConn(ws *websocket.Conn) net.Conn {
+func newWSNetConn(ws *websocket.Conn) *wsNetConn {
 	ws.SetReadLimit(wsMaxFrameBytes)
-	return &wsNetConn{ws: ws}
+	c := &wsNetConn{ws: ws}
+	prevClose := ws.CloseHandler()
+	ws.SetCloseHandler(func(code int, text string) error {
+		c.peerCloseCode.CompareAndSwap(0, int32(code))
+		if prevClose != nil {
+			return prevClose(code, text)
+		}
+		return nil
+	})
+	return c
+}
+
+func (c *wsNetConn) PeerCloseCode() int {
+	return int(c.peerCloseCode.Load())
 }
 
 func (c *wsNetConn) Read(p []byte) (int, error) {
@@ -57,6 +77,10 @@ func (c *wsNetConn) Read(p []byte) (int, error) {
 		if c.reader == nil {
 			msgType, r, err := c.ws.NextReader()
 			if err != nil {
+				var closeErr *websocket.CloseError
+				if errors.As(err, &closeErr) {
+					c.peerCloseCode.CompareAndSwap(0, int32(closeErr.Code))
+				}
 				return 0, normalizeWSError(err)
 			}
 			if msgType != websocket.BinaryMessage {
@@ -73,6 +97,10 @@ func (c *wsNetConn) Read(p []byte) (int, error) {
 			continue
 		}
 		if err != nil {
+			var closeErr *websocket.CloseError
+			if errors.As(err, &closeErr) {
+				c.peerCloseCode.CompareAndSwap(0, int32(closeErr.Code))
+			}
 			c.reader = nil
 			return n, normalizeWSError(err)
 		}
@@ -107,12 +135,16 @@ func (c *wsNetConn) Write(p []byte) (int, error) {
 }
 
 func (c *wsNetConn) Close() error {
+	return c.CloseWithCode(websocket.CloseNormalClosure, "")
+}
+
+func (c *wsNetConn) CloseWithCode(code int, reason string) error {
 	c.closeOnce.Do(func() {
 		c.writeMu.Lock()
 		_ = c.ws.SetWriteDeadline(time.Now().Add(time.Second))
 		_ = c.ws.WriteControl(
 			websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+			websocket.FormatCloseMessage(code, reason),
 			time.Now().Add(time.Second),
 		)
 		c.writeMu.Unlock()

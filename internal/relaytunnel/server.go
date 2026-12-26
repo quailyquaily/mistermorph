@@ -22,19 +22,22 @@ import (
 
 // ServerOptions configures a stateless Relay server.
 type ServerOptions struct {
-	Token  string
-	Logger *slog.Logger
+	Token           string
+	AllowEmptyToken bool
+	Logger          *slog.Logger
 }
 
 type tunnelEntry struct {
 	id          string
+	wsConn      *wsNetConn
 	session     *yamux.Session
 	proxy       *httputil.ReverseProxy
 	connectedAt time.Time
 	remoteAddr  string
 }
 
-// Server accepts outbound runtime tunnels on /v1/tunnel and forwards /e/<id>/runtime/* traffic.
+// Server accepts outbound runtime tunnels on /v1/tunnel, zero-knowledge E2EE pairing pipes on
+// /v1/e2e/{host,client}, and forwards /e/<id>/runtime/* traffic.
 type Server struct {
 	token  string
 	logger *slog.Logger
@@ -42,12 +45,13 @@ type Server struct {
 	mu       sync.RWMutex
 	closed   bool
 	sessions map[string]*tunnelEntry
+	e2eHosts map[string]*e2eHostEntry
 }
 
-// NewServer constructs a relay Server. Token must be non-empty.
+// NewServer constructs a relay Server. Token must be non-empty unless AllowEmptyToken is true.
 func NewServer(opts ServerOptions) (*Server, error) {
 	token := strings.TrimSpace(opts.Token)
-	if token == "" {
+	if token == "" && !opts.AllowEmptyToken {
 		return nil, errors.New("relay registration token is required")
 	}
 	logger := opts.Logger
@@ -58,6 +62,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		token:    token,
 		logger:   logger.With("component", "relay_server"),
 		sessions: make(map[string]*tunnelEntry),
+		e2eHosts: make(map[string]*e2eHostEntry),
 	}, nil
 }
 
@@ -86,7 +91,7 @@ func (s *Server) ActiveEndpoints() []string {
 	return out
 }
 
-// Close closes all active tunnel sessions.
+// Close closes all active tunnel and E2EE host sessions.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	s.closed = true
@@ -95,6 +100,11 @@ func (s *Server) Close() error {
 		entries = append(entries, entry)
 		delete(s.sessions, id)
 	}
+	e2eEntries := make([]*e2eHostEntry, 0, len(s.e2eHosts))
+	for rid, entry := range s.e2eHosts {
+		e2eEntries = append(e2eEntries, entry)
+		delete(s.e2eHosts, rid)
+	}
 	s.mu.Unlock()
 
 	for _, entry := range entries {
@@ -102,14 +112,21 @@ func (s *Server) Close() error {
 			_ = entry.session.Close()
 		}
 	}
+	for _, entry := range e2eEntries {
+		if entry != nil {
+			entry.closeWithCode(websocket.CloseGoingAway, "server shutting down")
+		}
+	}
 	return nil
 }
 
-// Handler returns the HTTP handler serving /health, /v1/tunnel, and /e/<id>/runtime/*.
+// Handler returns the HTTP handler serving /health, /v1/tunnel, /v1/e2e/{host,client}, and /e/<id>/runtime/*.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/v1/tunnel", s.handleTunnel)
+	mux.HandleFunc("/v1/e2e/host", s.handleE2EHost)
+	mux.HandleFunc("/v1/e2e/client", s.handleE2EClient)
 	mux.HandleFunc("/e/", s.handleEndpointProxy)
 	return mux
 }
@@ -127,13 +144,20 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`{"ok":true,"mode":"relay"}` + "\n"))
 }
 
+func (s *Server) authorizeHostToken(r *http.Request) bool {
+	if s.token == "" {
+		return true
+	}
+	got, ok := bearerToken(r)
+	return ok && subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+}
+
 func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	got, ok := bearerToken(r)
-	if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
+	if !s.authorizeHostToken(r) {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -160,6 +184,7 @@ func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 
 	entry := &tunnelEntry{
 		id:          endpointID,
+		wsConn:      conn,
 		session:     session,
 		connectedAt: time.Now(),
 		remoteAddr:  r.RemoteAddr,
@@ -178,6 +203,9 @@ func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 
 	if replaced != nil && replaced.session != nil {
 		s.logger.Info("relay_tunnel_replaced", "endpoint_id", endpointID, "old_remote", replaced.remoteAddr, "new_remote", r.RemoteAddr)
+		if replaced.wsConn != nil {
+			_ = replaced.wsConn.CloseWithCode(CloseCodeReplaced, CloseReasonReplaced)
+		}
 		_ = replaced.session.Close()
 	} else {
 		s.logger.Info("relay_tunnel_connected", "endpoint_id", endpointID, "remote", r.RemoteAddr)

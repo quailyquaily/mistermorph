@@ -12,6 +12,7 @@ import { CARD_CORNERS } from "../../../components/corners";
 import { ConfigSettingsPanel, type ConfigGroup } from "../../../components/settings/ConfigSettingsPanel";
 import { ConsoleDevicesPanel } from "../../../components/settings/ConsoleDevicesPanel";
 import { ConsoleEndpointsPanel } from "../../../components/settings/ConsoleEndpointsPanel";
+import { ConsolePairingPanel } from "../../../components/settings/ConsolePairingPanel";
 import { ConsolePasswordPanel } from "../../../components/settings/ConsolePasswordPanel";
 import { t } from "../../../components/settings/DialogShell";
 import type { PaneTarget } from "../../../components/settings/PaneTarget";
@@ -34,7 +35,7 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
   // it is connecting, slowly once it has settled, so a later drop or recovery still shows.
   const relayPollDelay = computed(() => {
     const st = s.consoleRelayStatus();
-    if (!st.enabled) return 0;
+    if (!st.enabled || st.state === "replaced") return 0;
     return st.state === "connecting" ? RELAY_POLL_CONNECTING_MS : RELAY_POLL_SETTLED_MS;
   });
   effect(() => {
@@ -60,7 +61,7 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
     const state = s.consoleRelayStatus().state;
     if (state === "connected") return "on" as const;
     if (state === "connecting") return "pending" as const;
-    if (state === "error") return "error" as const;
+    if (state === "error" || state === "replaced") return "error" as const;
     return "off" as const;
   };
 
@@ -68,6 +69,7 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
     const state = s.consoleRelayStatus().state;
     if (state === "connected") return t("remote_relay_status_connected");
     if (state === "connecting") return t("remote_relay_status_connecting");
+    if (state === "replaced") return t("remote_relay_status_replaced");
     if (state === "error") return t("remote_relay_status_error");
     return t("remote_relay_status_disabled");
   };
@@ -104,6 +106,17 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
           <Text class="text-xs text-(--text-xs) text-danger" testID="console-relay-error">
             {s.consoleRelayStatus().error}
           </Text>
+        </If>
+        <If when={s.consoleRelayStatus().state === "replaced"}>
+          <View class="flex-row items-center justify-end">
+            <Button
+              variant="outlined"
+              size="xs"
+              label={t("remote_pairing_use_this_computer")}
+              onPress={() => void s.reconnectConsolePairing()}
+              testID="console-relay-reconnect"
+            />
+          </View>
         </If>
         <If when={Boolean(s.consoleRelayStatus().endpoint_url)}>
           <View class={`flex-row items-center justify-between gap-3 ${CARD_CORNERS} border border-line-soft bg-paper px-3 py-2.5`}>
@@ -159,6 +172,7 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
         onAddOpened={consumeAddRequest}
         onSave={(values, onComplete, options) => void s.saveConsoleCollection("endpoints", values, onComplete, options)}
       />
+      <ConsolePairingPanel s={s} />
       <ConfigSettingsPanel
         groups={remoteControlGroups()}
         foot={relayStatusFoot}
@@ -177,7 +191,7 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
           onSave={(values) => void s.saveConfigSettings("console", values)}
         />,
       )}
-      <ConsoleDevicesPanel />
+      <ConsoleDevicesPanel revision={s.consoleDevicesRevision()} />
     </View>
   );
 }
