@@ -1,3 +1,7 @@
+---
+branch: factory/FT365-relay-e2ee-lan-direct-and-qr-pairing
+round: 1
+---
 # Relay & Remote Control: zero-knowledge E2EE (`morph-relay-e2e/v1`), automatic LAN/Tailnet direct upgrade, and Desktop/Mobile QR pairing loop
 
 ## lyric · 2026-12-26 23:45
@@ -90,3 +94,32 @@ Implement `morph-relay-e2e/v1` identically in pure Go (`crypto/ecdh`, `crypto/ae
 - [ ] Even when `morph console serve` binds `--console-listen 127.0.0.1:<random>`, enabling pairing opens the E2EE-only `0.0.0.0:<lan_port>` listener (rejecting plaintext HTTP) and `/__morph_lan__` returns virtual-NIC-filtered `hosts` and `tailnet` candidates.
 - [ ] Settings -> Remote Control renders a working SVG QR code (`morph://connect?...`), supports code rotation and device revocation, and Mobile/remote Console connects via Relay E2EE (or LAN-only E2EE) and automatically upgrades from Relay to direct LAN/Tailnet E2EE when reachable.
 - [ ] `assets/config/config.example.yaml`, Go unit/integration tests, `nsh check`, and `web/console-nsh/scripts/test.sh` all pass.
+## factory · plan · 2026-12-27 04:16
+Behaviour:
+1. Pairing disabled (default): no new listener, legacy /v1/tunnel + /e/<id>/runtime unchanged; QR panel disabled with enable toggle.
+2. Enable pairing: generate/persist connectCode (32 random bytes, unpadded base64url 43 chars) in the agent DB (new table, never exposed via config_get/LLM tools/logs); routingToken/routingID per spec. Rotate: new code, retain up to 3 retired codes 30 days, terminate active E2EE sessions for old code.
+3. Relay E2EE: GET /v1/e2e/host?rid= (Bearer relay_token if configured, concurrent clients); GET /v1/e2e/client?rid= (no relay_token, 503 if host offline) splices raw WS zero-knowledge. 3-message ECDH handshake hi/hi+cr/ok+ci constant-time verify. Binary AEAD nonce=0x00000000||uint64_be counter, independent counters, 1024-bit replay window after GCM verify (silent drop). Inner mux 0x00||uint32_be headerLen||JSON||payload: hreq/hbody/hreqend/hack/hres/hchunk/hrack/hend/hcancel + wopen/wopened/wmsg/wclose against in-process Console http.Handler.
+4. Takeover: new host on active rid/endpoint closes displaced socket 4000 "replaced"; displaced state=replaced stops auto-reconnect until POST pairing/reconnect.
+5. LAN: console.pairing.enabled=false, lan_direct=true, lan_port=23019 (:0 fallback); 0.0.0.0 listener only /__morph_e2e__ (max16, 20s ping/pong), plaintext 403/426. In-tunnel GET /__morph_lan__ {port,hosts,tailnet} filtered per item (physical RFC1918 preferred; tailnet CGNAT 100.64/10 + mesh prefix 1..24 excl /28../32).
+6. Retired code: pairing-replaced err with HMAC proof; client stops retry, prompts re-scan.
+7. UI: Settings Remote Control panel (enable/LAN/port-IP/SVG QR via vendor qrcode.js/copy/rotate/status+Reconnect/devices revocation); morph://connect?r=&k=&e2e=1 or LAN-only ?l=ws://&k=&e2e=1; qrScan accepts morph://connect scanned+pasted preserving legacy; fetch + stream/notifications WS over WebCrypto; auto LAN upgrade probe hosts then tailnet ~1.5s atomic promote, relay fallback.
+8. Auth inside tunnel exchanges for console_devices session, revocable. Legacy 100% compatible. connectCode never logged.
+
+Design:
+- Go internal/relaye2e (crypto/conn/mux/lan/store/uri) stdlib crypto/hkdf (Go 1.27) no new deps; JS web/console-nsh/lib/core/relayE2E.js byte-identical, shared vectors.json consumed by Go and nsh tests. Relay only splices + 4000. LAN listener only /__morph_e2e__; /__morph_lan__ inside inner mux. Invariants: replay advances only after GCM verify; counters monotonic/direction; transcript binds epk+nonces; rotation/revoke closes sessions. Host pairing store in agent DB + consolecmd registry.
+
+Scope:
+- In: Go+JS protocol+vectors, relay endpoints+4000 concurrent clients, LAN listener+discovery, config keys+example yaml, host status/rotate/reconnect + device exchange, settings QR panel, mobile scan/transport+upgrade, tests.
+- Out: legacy tunnel auth changes, native desktop code beyond loopback spawn, push notifications, non-P256 suites.
+
+Decisions:
+- pairing.enabled=false default (lan_direct=true when enabled) per item.
+- hkdf via stdlib crypto/hkdf, zero new Go/JS deps.
+- Per-client relay rendezvous streams (sid) for concurrent clients without head-of-line blocking.
+- Native Android background TaskNotifier/FileSaver/voice upload remain OS HTTP when backgrounded (documented by coder); all JS-layer Console API/stream/notifications over E2EE.
+
+Checking:
+- Go shared vectors, wrong-code MITM, replay drop, retired proof, mux HTTP+WS, relay concurrent+4000, LAN plaintext reject/filtering, rotation/revoke. JS same vectors, qrScan morph://+legacy. gofmt/vet/go test ./..., nsh check, web/console-nsh/scripts/test.sh. UI not visually inspected (headless only).
+
+## factory · 2026-12-27 04:16
+Built in d74ec4529 on factory/FT365-relay-e2ee-lan-direct-and-qr-pairing: Go internal/relaye2e protocol/mux/LAN/store/uri + shared vectors, relay /v1/e2e/host|client splice with per-client rendezvous + 4000 takeover, pairing config (config.example.yaml/defaults/fields), consolecmd pairing manager/status/rotate/reconnect + in-tunnel /__morph_lan__ + device session exchange with revoke termination, WebCrypto relayE2E.js + e2eTransport LAN upgrade, ConsolePairingPanel QR UI (all 7 locales), qrScan morph://connect + legacy. Tests pass: gofmt clean, go vet ./..., go test ./... (manager re-ran, exit 0), nsh check, web/console-nsh/scripts/test.sh (271 files, 0 failed per coder). Installs: none. Not checked: human visual/physical camera or live Wi-Fi/Tailnet scan (headless tests only). Written outside worktree/TMPDIR: agent DB wal/shm + usage db shm touched in an early coder test before HOME isolation (noted in report); /tmp paths recorded in run outside list.
