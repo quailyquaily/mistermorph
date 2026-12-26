@@ -639,6 +639,12 @@ export function BusyBeam(props: {
   border?: number;
   /** The box's corner radius (default the controls' 8pt; a circle button's: half its side). */
   radius?: number;
+  /**
+   * The box's corners are continuous (`corner-squircle`), so the beam follows their curve: by
+   * default for the default radius (`CONTROL_CORNERS`), and not for a `radius` given, which is a
+   * pill's or a circle's unless this says otherwise.
+   */
+  continuous?: boolean;
   testID?: string;
 }) {
   const variant = () => BUTTON_VARIANTS[props.variant ?? "primary"];
@@ -650,6 +656,7 @@ export function BusyBeam(props: {
         track={variant().loadingTrack ? String(token(variant().loadingTrack!)) : undefined}
         border={props.border ?? (variant().loadingTrack ? 0 : variant().loadingBox ? 0.5 : 1)}
         radius={props.radius ?? RADIUS.control}
+        continuous={props.continuous ?? props.radius === undefined}
         testID={props.testID}
       />
     </If>
@@ -860,6 +867,7 @@ export function Button(props: ButtonProps) {
         variant={props.variant}
         short={props.size === "xs" || props.size === "xxs"}
         radius={beamRadius()}
+        continuous={!isPill()}
         testID={props.testID ? `${props.testID}-loading` : undefined}
       />
       <If when={props.icon}>

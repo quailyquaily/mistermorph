@@ -73,6 +73,14 @@ a provider's logo.
    `overflow-hidden` to get there. A box that already clips (a button, a field box, a dialog panel)
    clips its press layer and fills to the same continuous corners; the loading beam
    (`BusyBeam`) is told the button's radius.
+   - The loading beam is a canvas path, not a box, so it is told the curve too (`BorderBeam`'s
+     `continuous`; `BusyBeam` sets it for a button that is not a pill, and a work thread's card
+     does). It then rides the middle of the hairline the renderer draws
+     (`components/motion/BorderBeam.tsx`, `continuousCurve`): the web's `superellipse(1.7)` at the
+     scaled reach, nsh-core's smoothed corner on GTK and Android (taken for Core Animation's on iOS too), and circular corners on the
+     desktop app's GPUI windows (`platform.os` `macos` or `windows`), in a browser without
+     `corner-shape`, and wherever the curve has no room. Pills, circles and the composer's frame
+     stay on the circular path. `tests/border-beam-path.test.tsx` holds the paths.
 
 ## Renderers
 
