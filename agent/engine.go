@@ -378,11 +378,12 @@ func New(client llm.Client, registry *tools.Registry, cfg Config, spec PromptSpe
 			Runner:     e.subtaskRunner,
 		},
 		coderToolDeps{
-			Runner:       e.subtaskRunner,
-			RunSessions:  e.coderSessions,
-			LookupTool:   e.registry.Get,
-			Usage:        coderusage.Default,
-			ReadAgyQuota: readAgyQuota,
+			Runner:           e.subtaskRunner,
+			RunSessions:      e.coderSessions,
+			LookupTool:       e.registry.Get,
+			Usage:            coderusage.Default,
+			ReadAgyQuota:     readAgyQuota,
+			ReadCopilotQuota: readCopilotQuota,
 		},
 		e.modelProfiles,
 	)

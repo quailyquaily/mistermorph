@@ -23,6 +23,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
+	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
 	"github.com/quailyquaily/mistermorph/llm"
 )
@@ -268,5 +269,11 @@ func TestDirectCoderJobRunsUnattendedWithFallbackUsesEnvAndUsage(t *testing.T) {
 	}
 	if len(records) != 1 || records[0].Provider != "claude-code" || records[0].Operation != "coder" || records[0].RunID != "cron:direct-coder-1" || records[0].InputTokens != 120 || records[0].OutputTokens != 30 {
 		t.Fatalf("usage records = %+v, want 1 claude-code coder record (120 in / 30 out)", records)
+	}
+}
+
+func TestCoderBackendDisplayNameCopilot(t *testing.T) {
+	if got := coderBackendDisplayName(taskdomain.TopicCoderCopilot); got != "GitHub Copilot CLI" {
+		t.Fatalf("coderBackendDisplayName(copilot) = %q, want GitHub Copilot CLI", got)
 	}
 }

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"path/filepath"
 	"runtime"
@@ -329,5 +330,79 @@ func TestCoderGrokRunHasUsageAndNoQuota(t *testing.T) {
 	quotas, err := coderusage.LoadQuotas(ctx, store)
 	if err != nil || len(quotas) != 0 {
 		t.Fatalf("quotas = %+v, %v", quotas, err)
+	}
+}
+
+func TestCoderCopilotRunReadsAndPersistsQuota(t *testing.T) {
+	ctx := context.Background()
+	usagePath := filepath.Join(t.TempDir(), "usage.db")
+	recorder := coderusage.NewRecorder(usagePath, nil)
+	quotaReads := 0
+	used := 25.0
+	tool := newCoderTool(coderToolDeps{
+		Runner: &execDirectSubtaskRunner{},
+		Env:    fakeCoderEnv(t),
+		Usage:  func() *coderusage.Recorder { return recorder },
+		RunSessions: func(_ context.Context, req CoderRequest) (string, error) {
+			req.Report(coderusage.Run{
+				Turns:  2,
+				Models: []coderusage.ModelUsage{{Model: "gpt-5.2", InputTokens: 500, CachedInputTokens: 100, OutputTokens: 50}},
+			}, nil)
+			return "done", nil
+		},
+		ReadCopilotQuota: func(context.Context, shellenv.CoderEnv) (coderusage.Quota, error) {
+			quotaReads++
+			return coderusage.Quota{
+				Backend: coderusage.BackendCopilot,
+				Status:  coderusage.StatusAllowed,
+				Source:  coderusage.SourceRead,
+				Windows: []coderusage.Window{{Kind: "monthly", UsedPercent: &used, Status: coderusage.StatusAllowed}},
+			}, nil
+		},
+	})
+	raw, err := tool.Execute(ctx, map[string]any{"coder": "copilot", "task": "test", "cwd": t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result SubtaskResult
+	if err = json.Unmarshal([]byte(raw), &result); err != nil {
+		t.Fatal(err)
+	}
+	if quotaReads != 1 || !strings.Contains(result.Usage, "copilot run: 500 in") || !strings.Contains(result.Usage, "copilot quota: monthly 25% used") {
+		t.Fatalf("usage = %q, quotaReads = %d", result.Usage, quotaReads)
+	}
+	store, err := llmstats.OpenUsageStore(ctx, usagePath, llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	records, err := store.Records(ctx, 10)
+	if err != nil || len(records) != 1 || records[0].APIHost != "github-copilot-cli" {
+		t.Fatalf("records = %+v, %v", records, err)
+	}
+	quotas, err := coderusage.LoadQuotas(ctx, store)
+	if err != nil || len(quotas) != 1 || quotas[0].Backend != coderusage.BackendCopilot {
+		t.Fatalf("quotas = %+v, %v", quotas, err)
+	}
+
+	// NotSignedIn skips the post-run quota read.
+	notSignedReads := 0
+	unauthTool := newCoderTool(coderToolDeps{
+		Runner: &execDirectSubtaskRunner{},
+		Env:    fakeCoderEnv(t),
+		RunSessions: func(_ context.Context, req CoderRequest) (string, error) {
+			req.Report(coderusage.Run{NotSignedIn: true}, nil)
+			return "", errors.New("not signed in")
+		},
+		ReadCopilotQuota: func(context.Context, shellenv.CoderEnv) (coderusage.Quota, error) {
+			notSignedReads++
+			return coderusage.Quota{}, nil
+		},
+	})
+	if _, err := unauthTool.Execute(ctx, map[string]any{"coder": "copilot", "task": "test", "cwd": t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if notSignedReads != 0 {
+		t.Fatalf("notSignedReads = %d, want 0", notSignedReads)
 	}
 }

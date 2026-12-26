@@ -24,6 +24,8 @@ const (
 	coderBackendAgy = coderusage.BackendAgy
 	// Grok Build, xAI's terminal agent.
 	coderBackendGrok = coderusage.BackendGrok
+	// GitHub Copilot CLI, GitHub's terminal agent.
+	coderBackendCopilot = coderusage.BackendCopilot
 )
 
 type coderTool struct {
@@ -93,7 +95,7 @@ func (t *coderTool) Description() string {
 	if limit == 1 {
 		concurrencyNote = "Multiple coder and spawn calls made in one turn wait and run in call order, up to 1 worker at a time shared with spawn; each call still returns when its worker ends. "
 	}
-	return "Delegate a repository coding task to local Codex, Claude Code (cc), Antigravity (agy), or Grok Build (grok) when the user explicitly asks for that CLI. " +
+	return "Delegate a repository coding task to local Codex, Claude Code (cc), Antigravity (agy), Grok Build (grok), or GitHub Copilot CLI (copilot) when the user explicitly asks for that CLI. " +
 		"Each coder keeps one session per coder and working directory within this run, or within a Console conversation, so a later task can build on an earlier one. " +
 		concurrencyNote +
 		"Two calls in one turn that target the same coder and working directory share that session and run one after the other in call order, while calls for different coders or different working directories run concurrently. " +
@@ -112,8 +114,8 @@ func (t *coderTool) ParameterSchema() string {
 		"properties": map[string]any{
 			"coder": map[string]any{
 				"type":        "string",
-				"enum":        []string{coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok},
-				"description": "CLI backend to run: use codex for Codex CLI; use claude for Claude Code or cc; use agy for the Antigravity CLI (Google's agy); use grok for Grok Build (xAI's grok CLI).",
+				"enum":        []string{coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok, coderBackendCopilot},
+				"description": "CLI backend to run: use codex for Codex CLI; use claude for Claude Code or cc; use agy for the Antigravity CLI (Google's agy); use grok for Grok Build (xAI's grok CLI); use copilot for GitHub Copilot CLI.",
 			},
 			"task": map[string]any{
 				"type":        "string",
@@ -262,9 +264,20 @@ func (t *coderTool) reportUsage(ctx context.Context, req CoderRequest, run coder
 	run.Backend = req.Backend
 	recorder.RecordRun(ctx, run)
 	// A run that found no sign-in has no quota to read (and the read would meet the same prompt).
-	if quota == nil && req.Backend == coderBackendAgy && t.deps.ReadAgyQuota != nil && !run.NotSignedIn {
-		if read, err := t.deps.ReadAgyQuota(context.WithoutCancel(ctx), req.CoderEnv); err == nil {
-			quota = &read
+	if quota == nil && !run.NotSignedIn {
+		switch req.Backend {
+		case coderBackendAgy:
+			if t.deps.ReadAgyQuota != nil {
+				if read, err := t.deps.ReadAgyQuota(context.WithoutCancel(ctx), req.CoderEnv); err == nil {
+					quota = &read
+				}
+			}
+		case coderBackendCopilot:
+			if t.deps.ReadCopilotQuota != nil {
+				if read, err := t.deps.ReadCopilotQuota(context.WithoutCancel(ctx), req.CoderEnv); err == nil {
+					quota = &read
+				}
+			}
 		}
 	}
 	if quota != nil {
@@ -296,6 +309,15 @@ func readAgyQuota(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Q
 	return coderusage.ReadAgyQuota(ctx, command, env)
 }
 
+// readCopilotQuota reads GitHub Copilot CLI's quota from `account.getQuota`, finding copilot as the coder tool does.
+func readCopilotQuota(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Quota, error) {
+	command, env, err := coderEnv.Command(coderBackendCopilot)
+	if err != nil {
+		return coderusage.Quota{}, err
+	}
+	return coderusage.ReadCopilotQuota(ctx, command, env)
+}
+
 // roleCoderBackend is the coding agent a role names ("coder:<backend>" as its model profile), ""
 // for no role and for a role that names none.
 func roleCoderBackend(role *WorkerRole) string {
@@ -316,7 +338,7 @@ func coderRequestFromParams(ctx context.Context, params map[string]any, roots pa
 	if backend == "" {
 		return CoderRequest{}, fmt.Errorf("missing required param: coder")
 	}
-	if backend != coderBackendCodex && backend != coderBackendClaude && backend != coderBackendAgy && backend != coderBackendGrok {
+	if backend != coderBackendCodex && backend != coderBackendClaude && backend != coderBackendAgy && backend != coderBackendGrok && backend != coderBackendCopilot {
 		return CoderRequest{}, fmt.Errorf("unsupported coder: %s", backend)
 	}
 	task, _ := params["task"].(string)

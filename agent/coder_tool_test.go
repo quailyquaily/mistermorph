@@ -372,7 +372,7 @@ func TestCoderToolBypassApprovalsPerBackend(t *testing.T) {
 func fakeCoderEnv(t *testing.T) shellenv.CoderEnv {
 	t.Helper()
 	dir := t.TempDir()
-	for _, name := range []string{"codex", "claude", "agy", "grok"} {
+	for _, name := range []string{"codex", "claude", "agy", "grok", "copilot"} {
 		if runtime.GOOS == "windows" {
 			name += ".exe"
 		}
@@ -388,7 +388,7 @@ func fakeCoderEnv(t *testing.T) shellenv.CoderEnv {
 func TestCoderToolNeedsSessionsForEveryBackend(t *testing.T) {
 	t.Parallel()
 
-	for _, backend := range []string{coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok} {
+	for _, backend := range []string{coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok, coderBackendCopilot} {
 		tool := newCoderTool(coderToolDeps{Runner: &execDirectSubtaskRunner{}, Env: fakeCoderEnv(t)})
 		_, err := tool.Execute(context.Background(), map[string]any{"coder": backend, "task": "t", "cwd": t.TempDir()})
 		if err == nil || !strings.Contains(err.Error(), "coder sessions unavailable") {
@@ -412,7 +412,7 @@ func TestCoderToolBackends(t *testing.T) {
 	if err := json.Unmarshal([]byte(tool.ParameterSchema()), &schema); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(schema.Properties.Coder.Enum, ","); got != "codex,claude,agy,grok" {
+	if got := strings.Join(schema.Properties.Coder.Enum, ","); got != "codex,claude,agy,grok,copilot" {
 		t.Fatalf("enum = %s", got)
 	}
 	cwd := t.TempDir()

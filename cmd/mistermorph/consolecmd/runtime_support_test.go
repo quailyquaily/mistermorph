@@ -91,17 +91,21 @@ func TestManagedRuntimeDepsExposeConsoleAwarenessRegistry(t *testing.T) {
 
 func TestConsoleEngineToolsConfigReadsCoderBypassApprovals(t *testing.T) {
 	reader := viper.New()
-	if cfg := consoleEngineToolsConfigFromReader(reader); cfg.CoderBypassApprovals["codex"] || cfg.CoderBypassApprovals["claude"] || cfg.CoderBypassApprovals["grok"] {
+	if cfg := consoleEngineToolsConfigFromReader(reader); cfg.CoderBypassApprovals["codex"] || cfg.CoderBypassApprovals["claude"] || cfg.CoderBypassApprovals["grok"] || cfg.CoderBypassApprovals["copilot"] {
 		t.Fatalf("bypass on by default: %v", cfg.CoderBypassApprovals)
 	}
 	reader.Set("tools.coder.bypass_approvals.codex", true)
 	cfg := consoleEngineToolsConfigFromReader(reader)
-	if !cfg.CoderBypassApprovals["codex"] || cfg.CoderBypassApprovals["claude"] || cfg.CoderBypassApprovals["grok"] {
+	if !cfg.CoderBypassApprovals["codex"] || cfg.CoderBypassApprovals["claude"] || cfg.CoderBypassApprovals["grok"] || cfg.CoderBypassApprovals["copilot"] {
 		t.Fatalf("bypass = %v, want codex only", cfg.CoderBypassApprovals)
 	}
 	reader.Set("tools.coder.bypass_approvals.grok", true)
 	if cfg = consoleEngineToolsConfigFromReader(reader); !cfg.CoderBypassApprovals["grok"] {
 		t.Fatalf("bypass = %v, want grok too", cfg.CoderBypassApprovals)
+	}
+	reader.Set("tools.coder.bypass_approvals.copilot", true)
+	if cfg = consoleEngineToolsConfigFromReader(reader); !cfg.CoderBypassApprovals["copilot"] {
+		t.Fatalf("bypass = %v, want copilot too", cfg.CoderBypassApprovals)
 	}
 }
 

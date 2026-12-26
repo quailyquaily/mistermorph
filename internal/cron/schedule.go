@@ -274,7 +274,7 @@ func ValidateTask(task Task) error {
 	}
 	if rawCoder := strings.TrimSpace(task.Coder); rawCoder != "" {
 		if _, ok := taskdomain.ValidTopicCoderBackend(rawCoder); !ok {
-			return fmt.Errorf("task %s: unsupported coder %q (must be codex, claude, agy or grok)", id, rawCoder)
+			return fmt.Errorf("task %s: unsupported coder %q (must be codex, claude, agy, grok or copilot)", id, rawCoder)
 		}
 		if strings.TrimSpace(task.LLMProfile) != "" {
 			return fmt.Errorf("task %s: coder and llm_profile cannot both be set", id)

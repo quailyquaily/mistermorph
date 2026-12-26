@@ -47,6 +47,8 @@ func TestHelperCoderCLI(t *testing.T) {
 		runFakeIntegrationAgy(cliArgs)
 	case "grok":
 		runFakeIntegrationGrok()
+	case "copilot":
+		runFakeIntegrationCopilot(cliArgs)
 	default:
 		os.Exit(3)
 	}
@@ -515,7 +517,7 @@ func installFakeCoderCLIs(t *testing.T) (binDir string, homeEnv map[string]strin
 	binDir = t.TempDir()
 	homeDir := t.TempDir()
 	testBin := os.Args[0]
-	for _, backend := range []string{"codex", "claude", "agy", "grok"} {
+	for _, backend := range []string{"codex", "claude", "agy", "grok", "copilot"} {
 		script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run='^TestHelperCoderCLI$' -- %s \"$@\"\n", testBin, backend)
 		path := filepath.Join(binDir, backend)
 		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
@@ -1953,6 +1955,131 @@ func TestRunCoderTurnAgyReadsAndPersistsQuota(t *testing.T) {
 	}
 	if _, statErr := os.Stat(closedQuotaLog); !os.IsNotExist(statErr) {
 		t.Fatalf("agy /usage was unexpectedly invoked after Runtime.Close() (statErr=%v)", statErr)
+	}
+}
+
+func runFakeIntegrationCopilot(args []string) {
+	if slices.Contains(args, "--headless") {
+		if logPath := os.Getenv("MM_COPILOT_QUOTA_LOG"); logPath != "" {
+			_ = os.WriteFile(logPath, []byte("called\n"), 0o600)
+		}
+		body := `{"jsonrpc":"2.0","id":1,"result":{"quotaSnapshots":{"premium_interactions":{"isUnlimitedEntitlement":false,"remainingPercentage":65,"resetDate":"2027-01-01T00:00:00.000Z","hasQuota":true}}}}`
+		fmt.Printf("Content-Length: %d\r\n\r\n%s", len(body), body)
+		return
+	}
+	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
+	reply := func(id json.RawMessage, v any) { write(map[string]any{"jsonrpc": "2.0", "id": id, "result": v}) }
+	notify := func(method string, p any) { write(map[string]any{"jsonrpc": "2.0", "method": method, "params": p}) }
+	sessionID := "copilot-sess-1"
+	scan := bufio.NewScanner(os.Stdin)
+	for scan.Scan() {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal(scan.Bytes(), &m) != nil {
+			continue
+		}
+		switch m.Method {
+		case "initialize":
+			reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true}})
+		case "session/new", "session/load":
+			if os.Getenv("MM_COPILOT_AUTH") == "missing" {
+				write(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32000, "message": "Authentication required"}})
+				continue
+			}
+			reply(m.ID, map[string]any{"sessionId": sessionID, "models": map[string]any{"currentModelId": "gpt-5.2"}})
+		case "session/prompt":
+			var p struct {
+				Prompt []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			task := ""
+			if len(p.Prompt) > 0 {
+				task = p.Prompt[0].Text
+			}
+			notify("session/update", map[string]any{
+				"sessionId": sessionID,
+				"update": map[string]any{
+					"sessionUpdate": "agent_message_chunk",
+					"content":       map[string]any{"type": "text", "text": "copilot:" + task},
+				},
+			})
+			notify("github.com/copilot/sessionEvent", map[string]any{
+				"sessionId":       sessionID,
+				"type":            "assistant.usage",
+				"model":           "gpt-5.2",
+				"inputTokens":     150,
+				"outputTokens":    25,
+				"cacheReadTokens": 40,
+			})
+			reply(m.ID, map[string]any{"stopReason": "end_turn"})
+		}
+	}
+}
+
+func TestRunCoderTurnCopilotReadsAndPersistsQuota(t *testing.T) {
+	rt, _, _ := newCoderPassthroughTestRuntime(t, nil, nil)
+
+	res, err := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "copilot",
+		Prompt:          "hello",
+		TopicID:         "topic-copilot-quota",
+		BypassApprovals: true,
+	})
+	if err != nil {
+		t.Fatalf("RunCoderTurn(copilot) error = %v", err)
+	}
+	if res.Output != "copilot:hello" || res.BackendSessionID != "copilot-sess-1" {
+		t.Fatalf("res = %+v", res)
+	}
+	if res.Usage.Backend != coderusage.BackendCopilot || len(res.Usage.Models) != 1 || res.Usage.Models[0].InputTokens != 150 {
+		t.Fatalf("res.Usage = %+v", res.Usage)
+	}
+	if res.Quota == nil || res.Quota.Backend != coderusage.BackendCopilot || res.Quota.Source != coderusage.SourceRead {
+		t.Fatalf("res.Quota = %+v, want copilot read quota", res.Quota)
+	}
+	if len(res.Quota.Windows) != 1 || res.Quota.Windows[0].Kind != "monthly" || res.Quota.Windows[0].UsedPercent == nil || *res.Quota.Windows[0].UsedPercent != 35 {
+		t.Fatalf("res.Quota.Windows = %+v, want 1 monthly window with 35%% used", res.Quota.Windows)
+	}
+
+	usageDBPath := rt.snapshot().Paths.UsageDBPath
+	store, err := llmstats.OpenUsageStore(context.Background(), usageDBPath, llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatalf("OpenUsageStore() error = %v", err)
+	}
+	defer store.Close()
+	quotas, err := coderusage.LoadQuotas(context.Background(), store)
+	if err != nil {
+		t.Fatalf("LoadQuotas() error = %v", err)
+	}
+	if len(quotas) != 1 || quotas[0].Backend != coderusage.BackendCopilot || *quotas[0].Windows[0].UsedPercent != 35 {
+		t.Fatalf("saved quotas = %+v, want copilot 35%% used", quotas)
+	}
+
+	// Unauthenticated copilot skips post-run quota read.
+	quotaLog := filepath.Join(t.TempDir(), "copilot-quota.log")
+	unauthRes, unauthErr := rt.RunCoderTurn(context.Background(), CoderTurnRequest{
+		Backend:         "copilot",
+		Prompt:          "hello",
+		TopicID:         "topic-copilot-unauth",
+		BypassApprovals: true,
+		Env: map[string]string{
+			"MM_COPILOT_AUTH":      "missing",
+			"MM_COPILOT_QUOTA_LOG": quotaLog,
+		},
+	})
+	if unauthErr == nil || !unauthRes.Usage.NotSignedIn {
+		t.Fatalf("unauth turn: res=%+v err=%v, want NotSignedIn error", unauthRes, unauthErr)
+	}
+	if unauthRes.Quota != nil {
+		t.Fatalf("unauth res.Quota = %+v, want nil", unauthRes.Quota)
+	}
+	if _, statErr := os.Stat(quotaLog); !os.IsNotExist(statErr) {
+		t.Fatalf("copilot quota was unexpectedly invoked for NotSignedIn run (statErr=%v)", statErr)
 	}
 }
 

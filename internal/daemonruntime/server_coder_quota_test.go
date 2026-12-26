@@ -245,7 +245,7 @@ func TestCoderQuotaRoutesWithAgy(t *testing.T) {
 	}
 
 	code, payload, _ := call(http.MethodGet, "/stats/coder/quota")
-	if code != http.StatusOK || len(payload.Quotas) != 0 || len(payload.Available) != 4 || !payload.Available["agy"] || payload.Available["codex"] || payload.Available["claude"] {
+	if code != http.StatusOK || len(payload.Quotas) != 0 || len(payload.Available) != 5 || !payload.Available["agy"] || payload.Available["codex"] || payload.Available["claude"] {
 		t.Fatalf("GET = %d %+v", code, payload)
 	}
 	code, payload, body := call(http.MethodPost, "/stats/coder/quota/refresh")
@@ -339,9 +339,9 @@ func TestCoderQuotaRoutesLeaveGrokAlone(t *testing.T) {
 		return strings.Fields(strings.ReplaceAll(strings.TrimSpace(string(data)), " ", "_"))
 	}
 
-	// Listed with the other three, and nothing started before a refresh.
+	// Listed with the other four, and nothing started before a refresh.
 	payload, _ := call(http.MethodGet, "/stats/coder/quota")
-	if len(payload.Available) != 4 || !payload.Available["grok"] || payload.Available["codex"] || len(payload.Quotas) != 0 || len(payload.Errors) != 0 || len(payload.Notes) != 0 {
+	if len(payload.Available) != 5 || !payload.Available["grok"] || payload.Available["codex"] || len(payload.Quotas) != 0 || len(payload.Errors) != 0 || len(payload.Notes) != 0 {
 		t.Fatalf("GET = %+v", payload)
 	}
 	if got := runs(); len(got) != 0 {
@@ -426,5 +426,78 @@ func TestCoderQuotaRoutesLeaveGrokAlone(t *testing.T) {
 	}
 	if _, err := readCoderQuota(context.Background(), "other", env); err == nil {
 		t.Fatal("an unknown coder was read")
+	}
+}
+
+func TestCoderQuotaRoutesWithCopilot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stand-in")
+	}
+	paths := testRuntimePaths(t.TempDir())
+	binDir := t.TempDir()
+	mode := filepath.Join(binDir, "mode")
+	script := "#!/bin/sh\n" +
+		"case \"$*\" in *'--headless --stdio --no-auto-update --disable-builtin-mcps'*) ;; *) exit 64 ;; esac\n" +
+		"m=$(cat '" + mode + "' 2>/dev/null)\n" +
+		"case \"$m\" in\n" +
+		"unauth) body='{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"Not authenticated. Please authenticate first.\"}}' ;;\n" +
+		"unlimited) body='{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"quotaSnapshots\":{\"premium_interactions\":{\"isUnlimitedEntitlement\":true,\"hasQuota\":true}}}}' ;;\n" +
+		"*) body='{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"quotaSnapshots\":{\"premium_interactions\":{\"isUnlimitedEntitlement\":false,\"remainingPercentage\":80,\"resetDate\":\"2027-01-01T00:00:00.000Z\",\"hasQuota\":true}}}}' ;;\n" +
+		"esac\n" +
+		"len=$(printf '%s' \"$body\" | wc -c | tr -d ' ')\n" +
+		"printf 'Content-Length: %s\\r\\n\\r\\n%s' \"$len\" \"$body\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "copilot"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	origEnv := coderEnvFromSettings
+	t.Cleanup(func() { coderEnvFromSettings = origEnv })
+	coderEnvFromSettings = func(settings agentsettings.Reader) shellenv.CoderEnv {
+		env := origEnv(settings)
+		env.DefaultDirs = func() []string { return []string{binDir} }
+		return env
+	}
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, RoutesOptions{Mode: "serve", AuthToken: "token", RuntimePaths: paths})
+	call := func(method, path string) coderQuotaPayload {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer token")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		var payload coderQuotaPayload
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d %s", method, path, rec.Code, rec.Body.String())
+		}
+		return payload
+	}
+
+	payload := call(http.MethodGet, "/stats/coder/quota")
+	if len(payload.Available) != 5 || !payload.Available["copilot"] {
+		t.Fatalf("GET = %+v", payload)
+	}
+	payload = call(http.MethodPost, "/stats/coder/quota/refresh")
+	if len(payload.Quotas) != 1 || payload.Quotas[0].Backend != coderusage.BackendCopilot || len(payload.Errors) != 0 || len(payload.Notes) != 0 {
+		t.Fatalf("refresh = %+v", payload)
+	}
+	if w := payload.Quotas[0].Windows[0]; w.Kind != "monthly" || w.UsedPercent == nil || *w.UsedPercent != 20 {
+		t.Fatalf("window = %+v", w)
+	}
+
+	// Unauthenticated and unlimited states return grey notes, not errors.
+	for _, tc := range []struct {
+		mode string
+		want string
+	}{
+		{"unauth", coderusage.ErrCopilotSignIn.Error()},
+		{"unlimited", coderusage.ErrCopilotUnlimited.Error()},
+	} {
+		if err := os.WriteFile(mode, []byte(tc.mode), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		payload = call(http.MethodPost, "/stats/coder/quota/refresh")
+		if payload.Notes["copilot"] != tc.want || len(payload.Errors) != 0 {
+			t.Fatalf("%s refresh = %+v", tc.mode, payload)
+		}
 	}
 }

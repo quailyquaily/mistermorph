@@ -52,6 +52,8 @@ func coderBackendDisplayName(backend string) string {
 		return "Antigravity CLI"
 	case taskdomain.TopicCoderGrok:
 		return "Grok Build"
+	case taskdomain.TopicCoderCopilot:
+		return "GitHub Copilot CLI"
 	default:
 		return backend
 	}
@@ -477,11 +479,18 @@ func runDirectCoderAwarenessTask(ctx context.Context, d Dependencies, opts aware
 	scope := "cron_coder:" + firstNonEmpty(taskID, backend)
 	output, err := coderSessions.Run(runCtx, scope, sessReq)
 	usageRun.Backend = backend
-	if turnRan && !coderSessions.IsClosed() && usageQuota == nil && backend == coderusage.BackendAgy && !usageRun.NotSignedIn &&
+	if turnRan && !coderSessions.IsClosed() && usageQuota == nil && !usageRun.NotSignedIn &&
 		runCtx.Err() == nil && !errors.Is(err, context.Canceled) &&
 		!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, codersessions.ErrScopeBusy) {
-		if read, quotaErr := coderusage.ReadAgyQuota(context.WithoutCancel(runCtx), command, env); quotaErr == nil {
-			usageQuota = &read
+		switch backend {
+		case coderusage.BackendAgy:
+			if read, quotaErr := coderusage.ReadAgyQuota(context.WithoutCancel(runCtx), command, env); quotaErr == nil {
+				usageQuota = &read
+			}
+		case coderusage.BackendCopilot:
+			if read, quotaErr := coderusage.ReadCopilotQuota(context.WithoutCancel(runCtx), command, env); quotaErr == nil {
+				usageQuota = &read
+			}
 		}
 	}
 	recordAwarenessCoderUsage(runCtx, d.RuntimePaths.UsageDBPath, opts.Logger, usageRun, usageQuota)

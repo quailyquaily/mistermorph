@@ -384,17 +384,19 @@ tools:
     # Enable the coder tool.
     # Each CLI runs as a session over stdio, the same way in every runtime: Codex on
     # `codex app-server`, Claude Code on `claude -p` with JSON streams, Antigravity on `agy acp`,
-    # Grok Build on `grok agent stdio`.
+    # Grok Build on `grok agent stdio`, GitHub Copilot CLI on `copilot --acp --disable-builtin-mcps`.
     # No terminal is involved and no CLI screen is read.
     # A Console conversation keeps its sessions between tasks and asks the user to approve
     # actions; every other run has its own sessions, closed when it ends, with approvals bypassed.
     enabled: false
-    # codex / claude / agy / grok start in the bash tool's environment (the powershell tool's on Windows), not
+    # codex / claude / agy / grok / copilot start in the bash tool's environment (the powershell tool's on Windows), not
     # in the service's: its allowlist of variables (HOME, LANG, TERM, USER, ...), plus
     # tools.bash.injected_env_vars, and nothing else. Proxy variables (HTTPS_PROXY, HTTP_PROXY,
     # NO_PROXY, ALL_PROXY), CODEX_HOME, CLAUDE_CONFIG_DIR, GROK_HOME and provider keys
-    # (OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, ...) reach the CLIs only when listed in tools.bash.injected_env_vars
-    # (tools.powershell.injected_env_vars on Windows). The quota reads use the same environment.
+    # (OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, COPILOT_GITHUB_TOKEN, ...) reach the CLIs only when listed in tools.bash.injected_env_vars
+    # (tools.powershell.injected_env_vars on Windows). For headless/server GitHub Copilot CLI runs,
+    # inject COPILOT_GITHUB_TOKEN (a fine-grained PAT with the "Copilot Requests" permission).
+    # The quota reads use the same environment.
     #
     # Optional Grok Build card sharing. Leave disabled unless you've independently verified
     # that the runtimes' Grok CLI sign-ins draw from the same subscription quota. Set the same
@@ -434,6 +436,8 @@ tools:
       agy: false
       # Grok Build `grok agent --always-approve stdio`. Its plan is then approved without asking.
       grok: false
+      # GitHub Copilot CLI `copilot --acp --disable-builtin-mcps --no-auto-update --allow-all`.
+      copilot: false
   # The names new spawn subagents and coder workers get, shared by both tools:
   # "scientists" (Einstein, Curie, ...), "musicians" (Bach, Mozart, ...), "artists"
   # (Leonardo, Michelangelo, ...) or "rare" (two-part names as rare items have in Diablo II:
