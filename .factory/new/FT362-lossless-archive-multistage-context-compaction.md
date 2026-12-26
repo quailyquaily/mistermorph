@@ -129,3 +129,19 @@ Installs: none.
 Tests: factory test command passes (gofmt clean, go vet ./..., go test ./...), including new archive/toolclear/stage2/gaps/external tests and existing FT346 10-turn prefix tests. Manager re-ran the full command in the worktree (GOTOOLCHAIN=auto) — exit 0.
 
 Not checked: live upstream LLM tokenizer behaviour across real provider endpoints (deterministic unit/integration mocks only). No UI changed, so no manual UI check applies.
+
+## factory · review · 2026-12-27 01:13
+head: d52634c72b250aba8f79365eaf123b7084a48910
+verdict: fix
+fix:
+- [P1] agent/context_checkpoint_store.go:155, internal/contextcheckpoint/history.go:121: checkpoint saved mid-turn can still be lost on interrupt: (a) first-turn compression covering the current inbound message with no prior history leaves HistoryCoveredThrough empty, so next PrepareHistory finds no unsubmitted inbound and deletes the checkpoint; (b) a second compaction in the same turn overwrites a correct HistoryCoveredThrough with the inbound boundary carried by the old checkpoint. A checkpoint persisted at step k>0 must survive cancel/deadline/error into the next turn in both cases.
+- [P1] agent/context_compaction_gaps.go:771,944: standing-rule extraction splits the raw JSON string by newline, but Console/Telegram user text is JSON-encoded in a `text` field (internal/chathistory/prompt.go:15,64) with escaped newlines, so a >200-char multi-line message containing a short standing-rule line (e.g. 禁止修改生产配置) is skipped whole; and JSON-wrapped tool records bypass the HasPrefix exclusion so tool output must/never text can enter Constraints. Extraction must decode channel JSON user text and exclude tool records, preserving real user rules.
+- [P1] agent/context_compaction_archive.go:471: any >4000-byte valid JSON is decoded and re-serialized for binary stripping, changing whitespace, key order, escapes and dropping duplicate keys, so archives are not lossless for ordinary large JSON tool outputs (indented config, API responses, logs). Archive must preserve original text except for the specified binary/base64 replacement and explicit caps.
+notes:
+- [P2] agent/context_compaction_toolclear.go:393: when the history window no longer contains ClearedThrough but the checkpoint is still valid, stopAfterIdx stays -1 and later results reusing an old tool ID are also replaced; deterministic reapply must not clear new results.
+- [P2] agent/context_compaction_archive.go:583: strings.ToLower can change UTF-8 byte length (e.g. İ) with inline data URIs, mixing pre/post offsets can truncate wrongly or slice out of range; archive anomalies must never affect compaction.
+- [P2] agent/context_compaction_gaps.go:490: valid short SHAs like deadbeef/abcdefa/1234567 are excluded by an extra digit+letter requirement; spec is 7-40 char hex.
+- [P2] agent/context_compaction_engine.go:874,1001: near the 64KiB checkpoint cap, appended archive refs and the duplicated-path envelope note can push over the cap and later trimming only constraints cannot fix it, failing compaction.
+- [P2] agent/context_compaction_archive.go:138: existing symlinked archive dirs let MkdirAll/Chmod/create act outside the chosen root and chmod pre-existing dirs; new archive ops must stay inside the selected archive root.
+- [P3] agent/context_compaction_archive_test.go:354: archive-failure test only asserts main request succeeds, which preventive-compaction failure also permits; assert checkpoint persisted / compressed messages used.
+Tests: factory test command passed in review (gofmt clean, go vet, go test ./... exit 0). No P0. Sent back to new/ for fix round 2 (round 1 of max 3).
