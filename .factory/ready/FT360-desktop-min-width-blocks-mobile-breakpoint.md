@@ -72,3 +72,11 @@ Tiling-WM finding: no sway/i3 or X11/Wayland session in this environment, so no 
 Tests: `cargo test` in desktop/nsh passed (168 passed, 6 ignored, plus integration tests; targeted window_state/gtk tests also passed live under gtk4-broadwayd). Factory Go check passed: gofmt -l empty, go vet clean, go test ./... ok. Grep audit: no remaining hard-coded 1000pt desktop minimum in desktop/nsh/src.
 
 Not checked: interactive drag-resize on a live display; real sway (Wayland) and i3 (X11) runs including below 360x480; macOS/Windows builds and the traffic-light inset at narrow widths (gpui.rs is cfg'd out on Linux). The UI change (notice views) was verified by unit/widget-tree measurement, not by eye on a live display.
+
+## factory · review · 2026-12-26 23:16
+head: a0e713ab88d168c88708a3be46ab88d9dfd00287
+verdict: pass
+notes:
+- [P2] desktop/nsh/src/shell/gtk.rs:375: The build report's account of the tiling-WM clipping cause is weakly evidenced: under GTK 4.22.4 Broadway simulation, even with a 1000pt minimum, a 720pt resize gave child widgets 720pt. A real WM forcing the size should make windowSize() reflect the actual available width; behaviour below 360x480 is also unconfirmed.
+- [P2] desktop/nsh/src/shell/gpui.rs:438: In a 360x480 window, proxy-start failure details and switch-confirmation warnings may wrap past the available height with no vertical scroll in the outer container; confirm/cancel buttons must stay reachable at narrow sizes.
+Tests: factory test (`gofmt -l` empty, `go vet ./...`, `go test ./...`) passed in the review worktree; `cargo test` in desktop/nsh passed (168 passed, 6 ignored, plus 2 integration tests); GTK shell tests under gtk4-broadwayd passed (3). No installs. Not checked: no real X11/Wayland/sway/i3 session, so interactive drag and 979/720/400pt reflow in chat/settings/plugin canvas are unverified; GPUI is cfg'd out on Linux, so macOS/Windows builds and the macOS traffic-light inset at narrow widths are unverified.
