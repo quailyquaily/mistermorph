@@ -1,6 +1,8 @@
 // A plugin's canvas in a browser: with the agent's policy as its first element, the page reaches
 // nothing on the network and nothing of the Console, while the message bridge still works both
-// ways (a headless run loads no pages).
+// ways (a headless run loads no pages). Its viewport never has `viewport-fit=cover`: not the meta
+// in its text (lib/pluginCanvas.ts `normalizeCanvas`), not one its script makes and then changes
+// (`canvasViewportGuardScript`, which the page's policy does not stop).
 import { expect, open, test } from "nsh/test";
 
 test("a canvas page can call out to nothing and read nothing of the Console, and still talks to it", async () => {
@@ -17,5 +19,6 @@ test("a canvas page can call out to nothing and read nothing of the Console, and
     socket: "blocked",
     parent: "blocked",
     storage: "blocked",
+    viewports: ["width=device-width", "initial-scale=2"],
   });
 });

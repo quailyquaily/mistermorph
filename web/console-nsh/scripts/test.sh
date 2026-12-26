@@ -67,6 +67,8 @@ node scripts/make-paste-fixtures.mjs
 #   scripts/logo-marks: the provider and model marks against their artwork and the themes;
 #   lib/core/solo-overview: what Solo's dashboard and its overviews list;
 #   lib/core/avatar-identity: the avatars' names, put together from their parts in each language;
+#   lib/pluginCanvasGuard: the script a plugin canvas's web view runs before its page, against a
+#     document made of fakes;
 #   lib/core/models-library: the Models page's arithmetic, what a request costs on each model;
 #   scripts/intl-new: every Intl formatter made with `new`, which the apps' engine needs;
 #   scripts/elevation: every elevation drop shadow goes through components/elevation.ts (no stray shadowColor());
@@ -76,7 +78,7 @@ node scripts/make-paste-fixtures.mjs
 checks="scripts/ui-components-inventory scripts/color-steps scripts/type-scale scripts/testflight-submit
   scripts/play-upload scripts/image-clip lib/qrScannerPage scripts/logo-marks lib/core/solo-overview
   lib/core/avatar-identity lib/core/models-library scripts/intl-new scripts/elevation scripts/dev-proxy
-  lib/core/stream-smoother lib/core/request-error lib/core/session-activity"
+  lib/core/stream-smoother lib/core/request-error lib/core/session-activity lib/pluginCanvasGuard"
 background=""
 if [ "$all" -eq 1 ]; then
   for check in $checks; do

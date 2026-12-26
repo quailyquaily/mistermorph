@@ -1,21 +1,26 @@
 // A test entry for tests/web/plugin-canvas.test.tsx: a plugin's canvas page in a real web view, as
 // PluginCanvasView shows one, with the document the agent gives it (its policy first, the same
 // text as plugins.CanvasContentSecurityPolicy). The page tries what a canvas must not be
-// able to do and reports what happened through its one declared action, read out below it.
+// able to do and reports what happened through its one declared action, read out below it. It
+// also asks for `viewport-fit=cover`, in its text and from its script: neither stays.
 import type { WebViewRef } from "nsh";
 import { mount, signal, Text, View, WebView } from "nsh";
-import { CANVAS_HOST, canvasBase, normalizeCanvas, openCanvasSession } from "../../lib/pluginCanvas";
+import { CANVAS_HOST, canvasBase, canvasViewportGuardScript, normalizeCanvas, openCanvasSession } from "../../lib/pluginCanvas";
 
 const CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'";
 
-const PAGE = `<!-- <head> --><!doctype html><title>Probe</title><body><p id="out">probing</p><script>
+const PAGE = `<!-- <head> --><!doctype html><title>Probe</title><meta name="viewport" content="width=device-width, viewport-fit=cover"><body><p id="out">probing</p><script>
 (async function () {
   var report = { bridge: typeof (window.nsh && window.nsh.postMessage) === "function", init: null };
   window.addEventListener("message", function (event) {
     try { var m = JSON.parse(event.data); if (m.type === "init") report.init = m.state; } catch (e) {}
   });
   if (report.bridge) window.nsh.postMessage(JSON.stringify({ type: "ready" }));
+  var made = document.createElement("meta");
+  made.setAttribute("name", "viewport");
+  made.setAttribute("content", "initial-scale=1, viewport-fit=cover");
+  document.head.appendChild(made);
   async function tried(name, run) {
     try { await run(); report[name] = "allowed"; } catch (e) { report[name] = "blocked"; }
   }
@@ -33,6 +38,9 @@ const PAGE = `<!-- <head> --><!doctype html><title>Probe</title><body><p id="out
   await tried("parent", function () { return Promise.resolve(parent.document.title); });
   await tried("storage", function () { return Promise.resolve(localStorage.getItem("x")); });
   await new Promise(function (ok) { setTimeout(ok, 300); });
+  made.setAttribute("content", "viewport-fit=cover, initial-scale=2");
+  await new Promise(function (ok) { setTimeout(ok, 50); });
+  report.viewports = Array.prototype.map.call(document.querySelectorAll("meta[name=viewport]"), function (m) { return m.getAttribute("content"); });
   document.getElementById("out").textContent = JSON.stringify(report);
   window.nsh.postMessage(JSON.stringify({ action: "report", args: report }));
 })();
@@ -67,6 +75,7 @@ mount(() => (
       html={canvas.html}
       baseUrl={canvasBase("default", "probe")}
       allowNavigation={[`*.${CANVAS_HOST}`]}
+      injectedJavaScriptBeforeContentLoaded={canvasViewportGuardScript}
       incognito
       onMessage={(event) => session.receive(event.data)}
       class="h-96 w-full"
