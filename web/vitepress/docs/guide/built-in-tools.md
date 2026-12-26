@@ -89,7 +89,7 @@ Delegates a multi-step subtask to an isolated child agent with an explicit `tool
 ### `coder`
 
 Delegates coding work to a local external coding CLI over persistent stdio/ACP sessions:
-- Supported backends: **`codex`** (`codex app-server`), **`claude`** (`claude -p` stream-json), **`agy`** (`agy acp`), and **`grok`** (`grok agent stdio`).
+- Supported backends: **`codex`** (`codex app-server`), **`claude`** (`claude -p` stream-json), **`agy`** (`agy acp`), **`grok`** (`grok agent stdio`), and **`copilot`** (`copilot --acp --disable-builtin-mcps`).
 - Disabled by default (`tools.coder.enabled: false`), or enabled per-turn with `$coder`.
 - In Console topics, coder sessions persist per `(coder, cwd)` across turns and route permission requests and questions to interactive Console cards (unless `tools.coder.bypass_approvals.<backend>` is `true`). Outside Console, sessions last one run with approvals bypassed.
 - Records token/cost usage and remaining subscription quota in `<file_state_dir>/usage.db`. See [Subagents](/guide/subagents).

@@ -275,7 +275,7 @@ If you mainly want to see how to configure `integration.Config`, use `PreparedRu
 
 | Method | Description |
 | --- | --- |
-| `RunCoderTurn(ctx, req)` | Drives a direct coding CLI turn (`codex`, `claude`, `agy`, `grok`) with streaming `CoderEvent` callbacks, approvals/questions (`CoderQuestion` / `CoderAnswer`), usage (`CoderUsage`), and quota (`CoderQuota`). |
+| `RunCoderTurn(ctx, req)` | Drives a direct coding CLI turn (`codex`, `claude`, `agy`, `grok`, `copilot`) with streaming `CoderEvent` callbacks, approvals/questions (`CoderQuestion` / `CoderAnswer`), usage (`CoderUsage`), and quota (`CoderQuota`). |
 | `ResetCoderSession(topicID)` | Closes warm coding CLI sessions associated with `topicID`. |
 
 ### `(*Runtime).RequestTimeout() time.Duration`

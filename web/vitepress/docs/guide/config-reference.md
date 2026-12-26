@@ -135,6 +135,7 @@ Shell defaults are platform-specific:
 - `tools.coder.bypass_approvals.claude`
 - `tools.coder.bypass_approvals.agy`
 - `tools.coder.bypass_approvals.grok`
+- `tools.coder.bypass_approvals.copilot`
 - `tools.coder.grok_quota_share.pool`
 - `tools.coder.grok_quota_share.source`
 - `tools.agent_name_set` (`scientists|musicians|artists|rare`)

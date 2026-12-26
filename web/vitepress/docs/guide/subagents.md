@@ -12,7 +12,7 @@ Mister Morph provides three synchronous subtask mechanisms that keep noisy inter
 | Entry | Engine | Best for | Returns |
 |---|---|---|---|
 | `spawn` | Child `agent.Engine` loop | Multi-step research, file inspection, or tool workflows with a restricted tool whitelist | `SubtaskResult` JSON envelope |
-| `coder` | External coding CLI (`codex`, `claude`, `agy`, `grok`) | Repository coding, refactoring, and test-fix loops delegated to a local coding CLI | `SubtaskResult` JSON envelope |
+| `coder` | External coding CLI (`codex`, `claude`, `agy`, `grok`, `copilot`) | Repository coding, refactoring, and test-fix loops delegated to a local coding CLI | `SubtaskResult` JSON envelope |
 | `bash` (`run_in_subtask: true`) | Single isolated shell process | One noisy or slow shell command that needs no follow-up LLM reasoning | `SubtaskResult` JSON envelope |
 
 > For background tasks that run asynchronously in their own topic (and optional workspace) while you keep chatting, use the **`work_thread`** tool (always visible in Solo and ordinary Console owner topics) instead.
@@ -41,7 +41,7 @@ Parameters:
 `coder` delegates a task to a local coding CLI over a non-interactive stdio/ACP session:
 
 Parameters:
-- `coder` (`string`, required unless inferred from a `coder:<backend>` role): `codex`, `claude`, `agy`, or `grok`.
+- `coder` (`string`, required unless inferred from a `coder:<backend>` role): `codex`, `claude`, `agy`, `grok`, or `copilot`.
 - `task` (`string`, required): coding instructions for the CLI.
 - `cwd` (`string`, optional): working directory override.
 - `role` (`string`, required while `tools.agent_role_set` is set): role ID whose prompt is prepended to the task text (roles that restrict `tools` are excluded from `coder`).
@@ -51,11 +51,12 @@ Supported coding CLIs:
 - **Claude Code (`claude`)**: `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool stdio --session-id <uuid>` (resumed across Console turns via `--resume <uuid>`).
 - **Antigravity (`agy`)**: `agy acp` (ACP over stdio; sign in once in a terminal first).
 - **Grok Build (`grok`)**: `grok --no-auto-update agent --no-leader stdio` (ACP over stdio; sign in with `grok login` or inject `XAI_API_KEY`).
+- **GitHub Copilot CLI (`copilot`)**: `copilot --acp --disable-builtin-mcps --no-auto-update` (ACP over stdio; built-in MCP servers always disabled; sign in with `copilot login` or inject `COPILOT_GITHUB_TOKEN` — a fine-grained PAT with `Copilot Requests` permission — via `tools.bash.injected_env_vars` for headless/server runs).
 
 Session and environment rules:
 - **Session lifetime**: in a Console conversation, each `(coder, cwd)` session stays warm across tasks so subsequent turns build on prior context; outside Console, sessions last for one task.
-- **Permissions**: in Console, coder permission requests and `AskUserQuestion` / plan cards appear interactively unless `tools.coder.bypass_approvals.<backend>` (`codex`, `claude`, `agy`, `grok`) is `true`. Outside Console, approvals are bypassed and interactive CLI questions fail the call.
-- **Clean environment**: coders launch in the `bash` tool's allowlisted environment (`powershell` on Windows) plus `tools.bash.injected_env_vars` — service secrets never leak automatically. Proxy variables, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, or API-billing keys must be listed in `injected_env_vars` when needed.
+- **Permissions**: in Console, coder permission requests and `AskUserQuestion` / plan cards appear interactively unless `tools.coder.bypass_approvals.<backend>` (`codex`, `claude`, `agy`, `grok`, `copilot`) is `true`. Outside Console, approvals are bypassed and interactive CLI questions fail the call.
+- **Clean environment**: coders launch in the `bash` tool's allowlisted environment (`powershell` on Windows) plus `tools.bash.injected_env_vars` — service secrets never leak automatically. Proxy variables, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, or API-billing keys / tokens (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `COPILOT_GITHUB_TOKEN`) must be listed in `injected_env_vars` when needed.
 - **PATH resolution**: `tools.coder.path_extra`, then `tools.bash.path_extra`, then process `PATH`, then (when `tools.coder.path_extra` is empty) standard install directories (`~/.local/bin`, Homebrew, `nvm` Node bins, and Windows `%LOCALAPPDATA%` CLI paths).
 
 ## `bash` with `run_in_subtask: true`
@@ -100,6 +101,7 @@ tools:
       claude: false
       agy: false
       grok: false
+      copilot: false
   agent_name_set: "scientists"   # scientists | musicians | artists | rare
   agent_role_set: ""             # e.g. "engineering" or "plugin:my-team"
   agent_max_concurrency: 4

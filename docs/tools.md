@@ -19,7 +19,7 @@ Tools are grouped into three registration lifetimes:
 - **Engine-scoped tools** (registered when `agent.New(...)` assembles an engine for a run):
   - [`spawn`](#spawn): delegates an isolated subtask; depends on the active subtask runner and parent tool lookup.
   - [`list_model_profiles`](#list_model_profiles): registered alongside `spawn` or `work_thread` whenever more than one model profile can run a subtask or work thread.
-  - [`coder`](#coder): drives a persistent local session with Codex (`codex`), Claude Code (`claude`), Antigravity (`agy`), or Grok Build (`grok`); depends on the active subtask runner.
+  - [`coder`](#coder): drives a persistent local session with Codex (`codex`), Claude Code (`claude`), Antigravity (`agy`), Grok Build (`grok`), or GitHub Copilot CLI (`copilot`); depends on the active subtask runner.
   - [`codemode`](#codemode): registered when `tools.codemode.enabled` is on (default `true`); executes a sandboxed JavaScript program that calls the run's tools. Never exposed to subtasks.
 - **Runtime-dependent tools** (injected per run or per task once runtime services and audience context are bound):
   - [`job_manage`](#job_manage) (formerly `todo_update`): depends on the active LLM client/model, state folder, and contacts paths from runtime config. Deferred via `tool_search` when `tools.tool_search.enabled` is on (unless explicitly `$job_manage`-referenced).
@@ -506,7 +506,7 @@ The Console owner can start or continue background work in another topic (and op
 | `title` | `string` | For new threads | None | Thread topic title (max `80` characters). |
 | `topic_id` | `string` | No | None | Existing thread or ordinary topic ID to continue in its own workspace. The caller's own topic, Solo, Awareness, TODO, and Agent Link topics are rejected. |
 | `role` | `string` | For new threads when `avatars.role_set` is active | None | Role ID for the thread's avatar ([Agents](arch/agents.md#roles)). Offered only while `avatars.role_set` names a role set; schema description lists each role's `id`, `name`, and `use_when`. |
-| `coder` | `string` | No | None | Run a new thread directly as a dedicated coding-CLI session (`codex`, `claude`, `agy`, or `grok`). Mutually exclusive with `model_profile`. |
+| `coder` | `string` | No | None | Run a new thread directly as a dedicated coding-CLI session (`codex`, `claude`, `agy`, `grok`, or `copilot`). Mutually exclusive with `model_profile`. |
 | `model_profile` | `string` | No | None | Named model profile (from `list_model_profiles`) to run the entire thread—including its future tasks—on a specific model. Mutually exclusive with `coder`; persisted on new threads and immutable when continuing via `topic_id`. Omitted, a new thread runs on its role's profile, else on the calling run's (see [precedence](#roles-model-profiles-and-coder-precedence)). |
 
 ### Execution lifecycle and return payload
@@ -744,7 +744,7 @@ When `tools.agent_role_set` names a role set ([Agents](arch/agents.md#roles)), b
 - **Validation & naming:** calls missing `role` or passing an unknown ID fail before starting any worker and list valid role IDs. Active workers display their role's `name` (disambiguated as `"Builder"`, `"Builder-2"`, etc. when concurrent workers share a role).
 - **Effect on `spawn`:** appends the role's prompt to the sub-agent's system prompt and uses the role's `model_profile` unless the call specifies an explicit `model_profile` override. If a role references a profile that no longer exists or cannot run subtasks, the sub-agent silently keeps the parent's model rather than failing.
 - **Effect on `coder`:** prepends the role's name and prompt ahead of the task text (leaving the coding CLI's built-in system prompt intact) and ignores the role's `model_profile` because the CLI manages its own model.
-- **Coding-agent roles (`coder:<backend>`):** roles whose `model_profile` is `coder:codex`, `coder:claude`, `coder:agy`, or `coder:grok` belong to `coder` and appear annotated with `[runs on the coding agent <backend>]`:
+- **Coding-agent roles (`coder:<backend>`):** roles whose `model_profile` is `coder:codex`, `coder:claude`, `coder:agy`, `coder:grok`, or `coder:copilot` belong to `coder` and appear annotated with `[runs on the coding agent <backend>]`:
   - `coder` may omit its `coder` parameter to use the role's backend (an explicit `coder` parameter overrides it).
   - `spawn` rejects such a role—directing the caller to `coder`—unless the `spawn` call passes an explicit text `model_profile`.
   - `work_thread` starts new threads assigned to such a role directly as a coding-CLI thread on `<backend>`, unless `coder` or `model_profile` is explicitly supplied.
@@ -793,7 +793,7 @@ Registered alongside `spawn` or `work_thread` only when at least two usable prof
 
 ## `coder`
 
-Purpose: delegate coding work to a persistent local CLI session backed by **Codex** (`codex`), **Claude Code** (`claude`), **Antigravity** (`agy`), or **Grok Build** (`grok`).
+Purpose: delegate coding work to a persistent local CLI session backed by **Codex** (`codex`), **Claude Code** (`claude`), **Antigravity** (`agy`), **Grok Build** (`grok`), or **GitHub Copilot CLI** (`copilot`).
 
 Availability and opt-in:
 - Exposed by default when `tools.coder.enabled=true`, or per task via explicit `$coder` opt-in.
@@ -809,13 +809,14 @@ Every backend runs over structured `stdio` streams—MisterMorph never scrapes a
 | `claude` | `claude -p … --input-format stream-json --output-format stream-json --permission-prompt-tool stdio --session-id <uuid>` (`--permission-mode default` or `--dangerously-skip-permissions`) | `~/.claude` subscription (`HOME`), or injected `CLAUDE_CONFIG_DIR`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` | `claude-code` | In-task `rate_limit_event` (5h & 7d windows); `claude -p /usage --no-session-persistence` on `/coders` refresh |
 | `agy` | `agy acp` | Local sign-in resolved via `HOME` and `PATH` alone (verified against `agy` `1.5.9` on Linux; macOS and Windows not checked) | `antigravity-cli` | `agy -p /usage --output-format json` (per model group, e.g. `Gemini Models`, `Claude and GPT models`) |
 | `grok` | `grok --no-auto-update agent --no-leader stdio` (ACP; inserts `--always-approve` before `stdio` when approvals are bypassed; verified against `grok` `1.0.92` on Linux) | `grok login` (`~/.grok` via `HOME`), or injected `XAI_API_KEY` (`GROK_HOME` if injected) | `grok-build` | `grok usage --json` on `/coders`, with macOS/Linux private-terminal `/usage` fallback (up to `12`s) |
+| `copilot` | `copilot --acp --disable-builtin-mcps --no-auto-update` (ACP; appends `--allow-all` when approvals are bypassed; built-in MCP servers always disabled) | `copilot login` via `HOME`, or injected `COPILOT_GITHUB_TOKEN` (fine-grained PAT with `Copilot Requests` permission for headless/server runs) | `github-copilot-cli` | `copilot --headless --stdio --no-auto-update --disable-builtin-mcps` (`account.getQuota` via LSP JSON-RPC; monthly `premium_interactions` window) |
 
 ### Session lifecycle, concurrency, and approvals
 
 - **One session per `(coder, cwd)`:** each unique `(coder, working directory)` pair maintains one persistent CLI process handling tasks sequentially—living for the entire Console conversation, or for a single top-level run in other runtimes.
 - **Same-session serialization vs. parallel sessions:** if a single turn batches two `coder` calls targeting the same backend and directory, they share that session and run sequentially in call order; calls targeting different backends or directories run concurrently. Concurrent workers sharing a directory can overwrite each other's edits—partitioning files/folders across workers is the model's responsibility.
 - **Approvals and user questions:**
-  - **Console runs:** interactive permission prompts and CLI questions surface as individual question cards identifying their worker; one worker can wait on user input while sibling workers keep running. Setting `tools.coder.bypass_approvals.codex`, `.claude`, `.agy`, or `.grok` to `true` (all default `false`) auto-approves permission prompts in the Console while still displaying the CLI's own clarifying questions.
+  - **Console runs:** interactive permission prompts and CLI questions surface as individual question cards identifying their worker; one worker can wait on user input while sibling workers keep running. Setting `tools.coder.bypass_approvals.codex`, `.claude`, `.agy`, `.grok`, or `.copilot` to `true` (all default `false`) auto-approves permission prompts in the Console while still displaying the CLI's own clarifying questions.
   - **Non-Console runs:** approvals are automatically bypassed, and if a CLI blocks on a clarifying question, the call fails immediately returning the question text.
 
 ### Backend protocol details
@@ -836,6 +837,12 @@ Every backend runs over structured `stdio` streams—MisterMorph never scrapes a
 - **Unsupported `x.ai` extensions & completion states:** unrecognized `x.ai` extension requests (file, terminal, etc.) receive an explicit error response and fail the task (never mocked as success). Only `end_turn` counts as a successful run; refusals, token/turn limits, cancellations, errors, and process crashes fail the task while preserving partial output emitted so far.
 - **Graceful teardown & resume:** task cancellation sends `session/cancel` so `grok` halts child commands. Because `grok` places child commands in separate OS sessions unreachable by killing `grok` directly, closing a session closes `stdin` and gives `grok` `3` seconds to clean up children before sending `SIGKILL`. After process closure (failure, cancel, crash, or `bypass_approvals.grok` change), the next task reopens conversation state via `session/resume`; if resumption fails, a fresh session starts with a note stating prior context was not carried over.
 
+#### GitHub Copilot CLI (`copilot`)
+
+- **Built-in MCP servers disabled:** `copilot` always launches with `--disable-builtin-mcps --no-auto-update` so remote GitHub MCP tools (`github-mcp-server`, `githubiq`) cannot execute under local coding permissions and background self-updates do not interrupt stdio sessions.
+- **Auth & headless tokens:** uses local `copilot login` state under `HOME`, or an injected `COPILOT_GITHUB_TOKEN` (fine-grained PAT with `Copilot Requests` permission via `tools.bash.injected_env_vars`) for headless/server deployments. Unauthenticated sessions fail immediately with `copilot is not signed in: run copilot login in a terminal or set COPILOT_GITHUB_TOKEN, then try again`.
+- **Permissions, elicitation, and resume:** `session/request_permission` routes to Console approval cards (or auto-selects `allow_once` with a note when `bypass_approvals.copilot` is `true`, and launches with `--allow-all`). Simple `elicitation/create` forms map through Console question cards; unsupported schemas decline cleanly without hanging. Cold sessions reopen via `session/load` with replayed updates suppressed, falling back to `session/new` with a note when unavailable.
+
 ### Isolated environment and `PATH` resolution
 
 `coder` never exposes the host process's full environment. A single builder (`internal/shellenv`) constructs the identical sanitized environment used by `bash` (or `powershell` on Windows) for every coder session and every quota-check subprocess:
@@ -844,7 +851,7 @@ Every backend runs over structured `stdio` streams—MisterMorph never scrapes a
    - **Linux & macOS:** `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TZ`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, `XDG_*` directories, `SSL_CERT_FILE`, `SSL_CERT_DIR`.
    - **Windows:** the PowerShell allowlist (the variables above plus `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `SystemRoot`, `PATHEXT`, `TEMP`, and standard Windows system variables).
 2. **Explicitly injected variables:** `tools.bash.injected_env_vars` (plus per-task `bash_env` entries) on Linux/macOS, or `tools.powershell.injected_env_vars` on Windows.
-3. **Excluded unless injected:** proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`, and lowercase forms), `NODE_EXTRA_CA_CERTS`, custom CLI homes (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`), API billing keys and custom endpoints (`OPENAI_API_KEY`, `XAI_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, cloud credentials), and all other daemon environment variables. Home-directory OAuth/subscription logins (`~/.codex`, `~/.claude`, `~/.grok`, and `agy` on Linux) require no injection because `HOME` is allowlisted. Note: every quota-inspection command (`codex app-server`, `claude -p /usage`, `agy -p /usage`, `grok usage --json`, and the `/stats/coder/quota` routes) runs inside this same sanitized environment.
+3. **Excluded unless injected:** proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`, and lowercase forms), `NODE_EXTRA_CA_CERTS`, custom CLI homes (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`), API billing keys and custom endpoints (`OPENAI_API_KEY`, `XAI_API_KEY`, `COPILOT_GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, cloud credentials), and all other daemon environment variables. Home-directory OAuth/subscription logins (`~/.codex`, `~/.claude`, `~/.grok`, `copilot`, and `agy` on Linux) require no injection because `HOME` is allowlisted. Note: every quota-inspection command (`codex app-server`, `claude -p /usage`, `agy -p /usage`, `grok usage --json`, `copilot --headless --stdio` `account.getQuota`, and the `/stats/coder/quota` routes) runs inside this same sanitized environment.
 4. **Deterministic `PATH` order** (existing directories only, deduplicated):
    1. `tools.coder.path_extra`
    2. `tools.bash.path_extra`
@@ -865,6 +872,7 @@ Every completed run writes token and cost records to `usage.db` under operation 
   - *Claude Code (`claude-code`):* reads per-task deltas strictly from `model_usage_since_last_result` on the `result` line (`modelUsage` and `total_cost_usd` are process-lifetime totals and are ignored; missing `model_usage_since_last_result` or cancelled/crashed tasks without a `result` line record no usage). Legacy rows from earlier terminal-based builds preserve `llm_requests.pricing_parts` and re-price on catalog updates.
   - *Antigravity (`antigravity-cli`):* reads tokens from the ACP prompt result under the reported model name (e.g. `gemini-3.8-flash-high`, or `agy` if omitted).
   - *Grok Build (`grok-build`):* reads per-model tokens (e.g. `grok-4.7-build`) from the ACP prompt result (no per-run quota segment is emitted).
+  - *GitHub Copilot CLI (`github-copilot-cli`):* subscribes to per-call `assistant.usage` session events and records one `PricingParts` request entry per LLM call grouped by model (falling back to `session/prompt` result `usage` when no `assistant.usage` events are emitted). Post-run quota reads `account.getQuota` via `copilot --headless --stdio` without consuming quota.
 - **Activity & result summary lines:** latest quota snapshots persist in `usage.db` (`coder_quota`) and appear alongside run usage in both the tool result's `usage` field and the final activity line:
   - Claude example: `claude run: 48.2k in (31.0k cached) · 3.1k out · $0.21 at list price · 6 turns; claude quota: 5h 92% used (resets in 2h10m), 7d 30% used`
   - Antigravity example: `agy quota: Gemini Models 7d 93% used (nearly used up) (resets in 2d), Claude and GPT models 7d 100% used (limit reached) (resets in 2d); limit reached for Claude and GPT models`
@@ -873,7 +881,7 @@ Every completed run writes token and cost records to `usage.db` under operation 
 
 The Console **Usage** page toolbar provides a **Coding agents** button opening `/coders`:
 - **HTTP routes:** `GET /stats/coder/quota` returns cached quota windows; opening `/coders` triggers `POST /stats/coder/quota/refresh`, querying every locally installed CLI concurrently via zero-cost local commands (no LLM calls or quota consumed):
-  - `codex app-server` (`account/rateLimits/read`), `claude -p /usage --no-session-persistence`, `agy -p /usage --output-format json`, and `grok usage --json`.
+  - `codex app-server` (`account/rateLimits/read`), `claude -p /usage --no-session-persistence`, `agy -p /usage --output-format json`, `grok usage --json`, and `copilot --headless --stdio --no-auto-update --disable-builtin-mcps` (`account.getQuota`).
   - **Grok Build fallback & privacy:** on macOS and Linux, if `grok usage --json` explicitly states that it cannot report quota, MisterMorph opens `grok`'s account-only `/usage` panel in a private terminal for up to `12` seconds to read the weekly account limit (never starting or resuming a coding session). Reports the plan name, share used, next reset, and window duration (only when the CLI names a weekly period), reading strictly CLI output—never `grok` credentials or xAI APIs.
 - **UI presentation:** displays panels only for installed CLIs, rendering a water-tank gauge per quota window (water level = remaining share). Unavailability reasons (unsigned-in `grok`, shell builds unable to print plan usage, team-managed limits) return under `notes` and failed reads under `errors`, rendered as a single line of grey text beneath any cached tanks. On narrow viewports (phones), panels wrap into rows ordered from most windows to fewest.
 
