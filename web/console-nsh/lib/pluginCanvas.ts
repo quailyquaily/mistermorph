@@ -64,15 +64,23 @@ export interface CanvasWebError {
 }
 
 /**
- * True when a WebView `onError` only reflects `allowNavigation` refusing an external link inside an
- * already-loaded canvas page (for example an `<a href="https://github.com/…">` link), rather than a
- * failure to load or keep the canvas page itself.
+ * True when a WebView `onError` only reflects `allowNavigation` refusing a navigation inside an
+ * already-loaded canvas page (an external link such as `https://github.com/…`, or a same-origin
+ * reload / relative link under `baseUrl` once `navigationLocked` has closed `allowNavigation` to
+ * `[]` so `.invalid` is never resolved over the network), rather than a failure to load or keep
+ * the canvas page itself.
  */
-export function isIgnoredCanvasWebError(event: CanvasWebError | null | undefined, baseUrl: string): boolean {
+export function isIgnoredCanvasWebError(
+  event: CanvasWebError | null | undefined,
+  baseUrl: string,
+  navigationLocked = false,
+): boolean {
   if (!event || event.code !== CANVAS_WEBVIEW_ACCESS_DENIED) return false;
   const blocked = typeof event.url === "string" ? event.url.trim().toLowerCase() : "";
+  if (!blocked) return false;
+  if (navigationLocked) return true;
   const base = String(baseUrl || "").trim().toLowerCase();
-  return Boolean(blocked && (!base || !blocked.startsWith(base)));
+  return !base || !blocked.startsWith(base);
 }
 
 function hash32(text: string, seed: number) {
