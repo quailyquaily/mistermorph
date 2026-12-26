@@ -122,6 +122,14 @@ type Plugin struct {
 	Title       string
 	Version     string
 	Description string
+	// Logo is the plugin's validated square logo path (relative POSIX path inside Root);
+	// LogoFile is its absolute path, LogoMIME its validated MIME type, LogoHash the first 16 hex
+	// characters of its SHA-256 digest, and LogoProblem says why a declared logo was left out.
+	Logo        string
+	LogoFile    string
+	LogoMIME    string
+	LogoHash    string
+	LogoProblem string
 	// Root is the plugin's folder; DataDir is the folder it may keep data in.
 	Root    string
 	DataDir string
@@ -211,6 +219,8 @@ type manifest struct {
 	Title       string `json:"title"`
 	Version     string `json:"version"`
 	Description string `json:"description"`
+	// Logo is read from a native manifest only.
+	Logo string `json:"logo"`
 	// Skills and Agents are paths, or lists of paths, besides skills/ and agents/. They are read
 	// from a Claude Code manifest only: a native plugin keeps to the two folders.
 	Skills json.RawMessage `json:"skills"`
@@ -275,7 +285,7 @@ func readManifest(root string) (manifest, error) {
 			}
 		} else {
 			m.Capabilities, m.Env, m.Canvas, m.Config, m.Files, m.Jobs, m.Channel, m.Memory = nil, nil, nil, nil, nil, nil, nil, nil
-			m.ID, m.Title, m.MCPServers = "", "", m.MCPServersCamel
+			m.ID, m.Title, m.Logo, m.MCPServers = "", "", "", m.MCPServersCamel
 		}
 		return m, nil
 	}
@@ -604,6 +614,7 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		return nil, err
 	}
 
+	p.readLogo(m)
 	p.readCanvas(m)
 	if m.native && len(m.Config) > 0 {
 		if cfg, err := parseManifestConfig(m.file, m.Config, p.Env); err != nil {

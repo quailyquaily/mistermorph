@@ -1738,7 +1738,7 @@ func (s *server) handleProxyDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch parsedURI.Path {
-	case "/files/download", "/persona/profile_image", "/contacts/profile_image":
+	case "/files/download", "/persona/profile_image", "/contacts/profile_image", "/plugins/logo":
 	default:
 		writeError(w, http.StatusBadRequest, "invalid download uri")
 		return
@@ -1769,10 +1769,16 @@ func (s *server) handleProxyDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if parsedURI.Path == "/contacts/profile_image" {
+	switch parsedURI.Path {
+	case "/contacts/profile_image":
 		copyDownloadHeader(w.Header(), download.Header, "Cache-Control")
 		copyDownloadHeader(w.Header(), download.Header, "Last-Modified")
-	} else {
+	case "/plugins/logo":
+		copyDownloadHeader(w.Header(), download.Header, "Cache-Control")
+		copyDownloadHeader(w.Header(), download.Header, "ETag")
+		copyDownloadHeader(w.Header(), download.Header, "Last-Modified")
+		copyDownloadHeader(w.Header(), download.Header, "Content-Security-Policy")
+	default:
 		setNoCacheHeaders(w.Header())
 	}
 	copyDownloadHeader(w.Header(), download.Header, "Content-Type")

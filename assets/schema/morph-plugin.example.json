@@ -5,8 +5,10 @@
   "title": "Notes",
   "version": "1.0.0",
   "description": "Keeps notes for the people the agent talks with.",
+  "logo": "logo.png",
 
   "files": [
+    "logo.png",
     "skills/take-notes/SKILL.md",
     "agents/researcher.md",
     "hooks/on-message.sh",

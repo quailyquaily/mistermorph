@@ -69,6 +69,7 @@ A plugin made for Mister Morph has `.morph-plugin/plugin.json`. When it is there
   "name": "demo",
   "title": "Demo",
   "version": "1.0.0",
+  "logo": "logo.png",
   "hooks": "./hooks/hooks.json",
   "capabilities": ["voice"],
   "env": { "DEMO_CONFIG": "${MORPH_PLUGIN_ROOT}/config.json" },
@@ -81,6 +82,7 @@ A plugin made for Mister Morph has `.morph-plugin/plugin.json`. When it is there
 ```
 
 - `${MORPH_PLUGIN_ROOT}` is the plugin's folder and `${MORPH_PLUGIN_DATA}` its data folder, which is kept across updates.
+- `logo` is an optional relative POSIX path inside the plugin folder to a static square PNG, WebP, or JPEG image (256×256 to 2048×2048 pixels, at most 2 MiB; no SVG or animated images), shown in Console plugin lists, detail views, install previews, and Canvas headers.
 - `capabilities` lists what the plugin asks of the Console: `"voice"` for the voice bridge, `"workspace"` to be told the workspace of the conversation its page is open beside.
 
 Check a folder without installing it:

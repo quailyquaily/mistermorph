@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -40,8 +41,25 @@ func Validate(root string) Report {
 	}
 	note := func(format string, args ...any) { report.Notes = append(report.Notes, fmt.Sprintf(format, args...)) }
 
-	if m, err := readManifest(p.Root); err == nil && m.file == "" {
-		note("no manifest (%s or %s): the plugin is named after its folder and has no version", NativeManifest, claudeManifest)
+	if m, err := readManifest(p.Root); err == nil {
+		if m.file == "" {
+			note("no manifest (%s or %s): the plugin is named after its folder and has no version", NativeManifest, claudeManifest)
+		} else if m.native && m.Logo != "" {
+			if files, hasFiles, ferr := parseManifestFiles(m); ferr == nil && hasFiles {
+				logoRel := p.Logo
+				if logoRel == "" {
+					if norm, nerr := validateManifestFilePath(m.Logo); nerr == nil {
+						logoRel = norm
+					}
+				}
+				if logoRel != "" && !slices.Contains(files, logoRel) {
+					problem("logo: %q is not listed in files", logoRel)
+				}
+			}
+		}
+	}
+	if p.LogoProblem != "" {
+		problem("logo: %s", p.LogoProblem)
 	}
 	if p.CanvasProblem != "" {
 		problem("canvas: %s", p.CanvasProblem)
