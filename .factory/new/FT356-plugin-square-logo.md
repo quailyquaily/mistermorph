@@ -1,0 +1,117 @@
+# Plugins: optional square logo field in .morph-plugin/plugin.json, served via GET /plugins/logo and shown in list, detail, and canvas header
+
+## lyric · 2026-12-26 16:02
+
+Owner, in their words: 「话说 morph 的插件可以新增一个字段，允许携带一个尺寸合适的正方形 logo，可以展示在插件列表，插件详情，以及 canvas 的标题栏。」
+
+Owner-locked decisions:
+1. **Formats**: PNG, WebP, and JPG/JPEG only — **no SVG**.
+2. **Dimensions**: strict square (`width == height`), **`256×256` to `2048×2048` px**.
+3. **Transport**: dedicated read-only endpoint **`GET /plugins/logo`** (not under `/settings/...`, since it is consumed across Settings, Chat, and Canvas surfaces).
+
+Code facts below were read at `origin/master@ce0dc05bb` (2026-12-26). Line numbers are of that commit; verify them on the branch's base before editing. Local board branch at filing time: `factory_board@0a8d8c0d9` (fast-forwarded to `origin/factory_board`).
+
+### Context
+
+- Native plugins use `.morph-plugin/plugin.json` (`internal/plugins/plugin.go:250`, schema `assets/schema/morph-plugin.schema.json`). Plugin-wide identity and presentation fields (`id`, `title`, `version`, `description`, `capabilities`) live at the manifest root, while `.claude-plugin/plugin.json` is left untouched for Claude Code compatibility.
+- Today there is no root logo field. `channel.icon` (`internal/plugins/channel.go:130-131, 293-326`) exists only for JS channel adapters (and allows SVG for built-in Discord/X tiles); keep `channel.icon` backwards-compatible and separate.
+- In Console (`web/console-nsh`), neither the plugin list (`PluginsPanel.tsx:913-949`), nor the plugin detail header (`PluginsPanel.tsx:674-689`), nor `TopicPluginsDialog.tsx` renders a plugin logo, and the Canvas tab strip (`WorkspacePanel.tsx:651`, `HeadTabs.tsx:182`) hardcodes `PhPuzzlePiece` (`BAR_ICON_SIZE = 16`) for every plugin tab so multiple open canvases cannot be distinguished visually.
+- Runtime binary asset endpoints in Mister Morph live at top-level resource paths (`/files/download`, `/persona/profile_image`, `/contacts/profile_image`) and are proxied through Console's `handleProxyDownload` (`cmd/mistermorph/consolecmd/serve.go:1725-1788`), which enforces an explicit path allowlist (`serve.go:1740-1745`) and cache-header forwarding (`serve.go:1772-1777`).
+
+### Required behaviour
+
+#### 1. Manifest field & validation (`internal/plugins/logo.go`, `plugin.go`, `validate.go`)
+
+- Add an optional root string field `"logo"` to native `.morph-plugin/plugin.json` (`manifest.Logo` in `internal/plugins/plugin.go`). Clear `m.Logo = ""` for non-native `.claude-plugin/plugin.json` manifests (matching `ID` and `Title`). Do **not** auto-scan the plugin directory for `logo.*` when `"logo"` is absent.
+- Value must be a relative POSIX file path inside the plugin root (no `http(s)://` URLs, no inline `data:` URIs). Reuse `validateManifestFilePath` (`plugin.go:429`) and `insideRootExact` (`plugin.go:795`).
+- Enforce strict filesystem confinement matching `verifyManifestFiles` (`plugin.go:467-525`): walk path segments with `os.Lstat` rejecting any symlink directory or file, confirm `filepath.EvalSymlinks` stays within the resolved plugin root, and require `info.Mode().IsRegular()`.
+- **Allowed formats & magic bytes**:
+  - `.png` → `image/png` (PNG signature `\x89PNG\r\n\x1a\n`; reject APNG if an `acTL` chunk appears before `IDAT`).
+  - `.webp` → `image/webp` (`RIFF....WEBP` signature; reject animated WebP if `VP8X` animation flag `0x02` is set).
+  - `.jpg` / `.jpeg` → `image/jpeg` (JPEG SOI signature `\xFF\xD8\xFF`).
+  - Reject `.svg` and all other extensions/formats.
+- **Size & dimension bounds (header-only, immune to decode bombs)**:
+  - File size: `1 B` to `2 MiB` (`maxLogoBytes = 2 << 20`), read via bounded `io.LimitReader(f, maxLogoBytes+1)` to guard against TOCTOU growth.
+  - Decode dimensions with `image/png.DecodeConfig`, `image/jpeg.DecodeConfig`, and `golang.org/x/image/webp.DecodeConfig` (already in `go.mod`, zero new dependencies — never decode full pixel buffers).
+  - Require strict square `cfg.Width == cfg.Height` and `256 <= cfg.Width && cfg.Width <= 2048`.
+- **Content hash & linked reload**:
+  - Compute `LogoHash` as the first 16 hex chars (64 bits) of SHA-256 over the validated file bytes, and store `Logo` (relative path), `LogoFile` (absolute path), `LogoMIME`, `LogoHash`, and `LogoProblem` on `Plugin`.
+  - Append `LogoFile` to `p.sources` when valid so `Runtime.current` detects edits on linked local plugins.
+- **Degrade on load, fail on validate**:
+  - If `"logo"` is declared but invalid (missing file, bad extension/magic, SVG, animated, non-square, out-of-range pixels, >2 MiB, symlink escape), record the reason in `Plugin.LogoProblem` and leave `Logo`/`LogoFile`/`LogoMIME`/`LogoHash` empty — do **not** fail `Load`, `Preview`, or `Install` (consistent with `CanvasProblem`, `ConfigProblem`, `ChannelProblem`, `MemoryProblem`).
+  - Note: if `"files"` is also declared and lists the logo path while the file is missing, existing `verifyManifestFiles` behaviour still rejects it on `Load`.
+  - In `Validate(root)` (`internal/plugins/validate.go`): add `p.LogoProblem` to `report.Problems` (causing `morph plugins validate` to exit `1`). Also report a problem if the manifest declares both `"files"` and `"logo"` (non-empty) and `"logo"` is missing from `"files"` (so HTTP manifest-tree distribution never drops the logo).
+
+#### 2. Metadata & dedicated endpoint (`internal/plugins/http.go`, `preview.go`, `cmd/mistermorph/consolecmd/serve.go`)
+
+- Expose lightweight metadata on both `View` (`http.go`) and `Preview` (`preview.go`):
+  - `Logo string json:"logo,omitempty"`
+  - `LogoHash string json:"logo_hash,omitempty"`
+  - `LogoProblem string json:"logo_problem,omitempty"`
+  - Never inline base64 image bytes into `View` or `Preview` (keeps `GET /settings/plugins` small and avoids polluting LLM context in `plugin_install_preview`).
+- Register **`GET /plugins/logo`** in `HTTPHandler.Routes()` (`internal/plugins/http.go:68`):
+  - Both `daemonruntime/server_plugins.go` and `consolecmd/relay.go` iterate `handler.Routes()`, so registering `"/plugins/logo": h.Logo` exposes it automatically on standalone daemons and the Console local runtime under existing auth middleware.
+  - Query modes:
+    - `?name=<plugin>[&v=<hash>]`: serve the validated logo bytes of an installed plugin (regardless of `Enabled` state, so disabled plugins in the list still display their logo). Return `404` when plugin is not installed or has no valid logo.
+    - `?preview_id=<id>[&v=<hash>]`: look up the non-expired staged preview via a `LookupPreviewLogo(id)` helper in `preview.go` and serve its validated logo bytes. Return `404` when expired/missing/no valid logo.
+    - Reject requests specifying neither (or both) with `400`, and non-GET with `405`.
+  - Response headers:
+    - `Content-Type: <validated MIME>`
+    - `Content-Disposition: inline`
+    - `X-Content-Type-Options: nosniff`
+    - `Content-Security-Policy: default-src 'none'; sandbox`
+    - `ETag: "<logo_hash>"` (honor `If-None-Match` → `304 Not Modified`)
+    - When `v` equals `logo_hash`: `Cache-Control: private, max-age=31536000, immutable`; otherwise `Cache-Control: no-cache`.
+- Update Console download proxy (`cmd/mistermorph/consolecmd/serve.go`):
+  - Add `"/plugins/logo"` to the `handleProxyDownload` allowlist (`serve.go:1740-1745`) alongside `"/files/download"`, `"/persona/profile_image"`, and `"/contacts/profile_image"`.
+  - Forward `Cache-Control`, `ETag`, `Last-Modified`, and `Content-Security-Policy` for `"/plugins/logo"` (`serve.go:1772-1777`), instead of forcing `setNoCacheHeaders`.
+
+#### 3. Console UI surfaces (`web/console-nsh`)
+
+- Create a shared **`PluginLogo`** component (`web/console-nsh/components/plugins/PluginLogo.tsx`):
+  - Fetches via `runtimeApiDownloadForEndpoint(endpointRef, "/plugins/logo?...")` (matching `ContactProfileImage.tsx` so local and remote proxied agents work identically with auth).
+  - Maintains a bounded module-level LRU cache (keyed by `${endpointRef}\0${pluginName}\0${logoHash}` or preview key; Web `URL.createObjectURL`, native `data:` URL), cleared on logout (aligned with `insight_logout_forgets_shared_lists.test.tsx`).
+  - Uses `createImageUse` + `ImageOf` (`web/console-nsh/components/shared/usableImage.tsx`) so fallback stays visible until real decode/paint succeeds and automatically falls back on broken/failed loads.
+  - Theme & opaque/transparent backing: rounded-square container (`cornersClass(fittingRadius(RADIUS.control, size))`) with `bg-logo` light plate + `border border-line` + `overflow-hidden` so both transparent PNG/WebP (including dark linework on dark themes, per `docs/console/logo-marks.md`) and full-bleed opaque JPGs render cleanly without double framing.
+  - Fallback when `logoHash` is empty or load/decode fails: `PhPuzzlePiece` icon (default plate + `logo-foreground` on list/detail; caller-controlled fallback for Canvas tabs).
+- Wire all three required display surfaces (plus tightly coupled siblings):
+  1. **Plugin list (`PluginsPanel.tsx:913-949`)** & **Chat topic plugins dialog (`TopicPluginsDialog.tsx:15-32`)**:
+     - Add `logo?: string`, `logo_hash?: string`, `logo_problem?: string` to `PluginItem`.
+     - Render `<PluginLogo size={32} ... />` at the leading edge of each plugin row, vertically centered with the title/subtitle block; fallback to `32×32` `bg-logo` rounded square with `16pt` `PhPuzzlePiece`.
+  2. **Plugin detail (`PluginsPanel.tsx:674-708`)** (& optional install preview `ChatPluginInstallPreview.tsx` + `lib/core/chat-approvals.js`):
+     - Render `<PluginLogo size={44} ... />` on the left of the detail header beside title/version/description (matching `ChannelsSection.tsx`'s `44pt` tile mark).
+     - Include `opened()?.logo_problem` in `hasProblems()` and render it in the existing problem alert block (`testID="plugins-logo-problem"`).
+     - Optional/nice-to-have: show `<PluginLogo size={36} previewId={...} logoHash={...} />` and any `logoProblem` in `ChatPluginInstallPreview`.
+  3. **Canvas title bar**:
+     - `web/console-nsh/pages/chat/topicCanvas.ts`: carry `logoHash?: string` on `CanvasPlugin` (`loadCatalog` reads `item.logo_hash`, `plugins` exposes it).
+     - `web/console-nsh/components/shared/HeadTabs.tsx` & `web/console-nsh/pages/chat/WorkspacePanel.tsx`: extend `HeadTab` (and `WorkspacePanelTabs`) with an optional custom icon/image renderer (e.g. `renderIcon?: (selected: boolean) => JSX.Element`). In `CanvasPanel` (`WorkspacePanel.tsx:651`), when a canvas plugin has a `logoHash`, render a `20×20 pt` rounded-square `<PluginLogo>` centered inside the 38pt tab circle (preserving the selected `bg-blue/12` fill and keyboard focus ring); when absent or failed, fall back cleanly to the existing `16 pt` `PhPuzzlePiece` (`HEAD_TAB_ICON.selected` / `HEAD_TAB_ICON.idle`).
+     - Settings standalone Canvas `<Modal>` (`PluginsPanel.tsx:550-567`, `components/ui.tsx:2856-2906`): add optional `titleLead?: JSX.Element` to `Modal` and pass a `20×20 pt` `<PluginLogo>` when the opened plugin has a logo.
+
+#### 4. Schema & English documentation
+
+- `assets/schema/morph-plugin.schema.json`: add root property `"logo"` (`type: "string"`, non-empty `description`, relative path pattern matching `.png`/`.webp`/`.jpg`/`.jpeg`).
+- `assets/schema/morph-plugin.example.json`: add `"logo": "logo.png"` and list `"logo.png"` in `"files"` (required by `TestManifestExampleLoads` in `internal/plugins/schema_test.go`, which must write a valid minimal `256×256` PNG into its temp dir).
+- `docs/plugins.md` & `web/vitepress/docs/guide/plugins.md`: document `"logo"` (formats, `256×256`–`2048×2048` strict square, ≤2 MiB, `"files"` requirement for HTTP manifest installs, `GET /plugins/logo` endpoint, and graceful degradation / `validate` rules) in English.
+
+### Acceptance
+
+- **Go unit tests** (`internal/plugins/logo_test.go`, `schema_test.go`, `manifest_fields_test.go`, `cmd/mistermorph/consolecmd/serve_endpoints_api_test.go`):
+  - Valid 256×256, 512×512, and 2048×2048 square PNG, WebP, and JPG/JPEG logos load with deterministic `LogoHash` and are added to `p.sources`.
+  - Rejected with `LogoProblem` (plugin still loads, `Validate` returns `OK() == false`): SVG, GIF, APNG, animated WebP, non-square dimensions, `<256px`, `>2048px`, `>2 MiB`, mismatched magic bytes vs extension, missing file, directory, relative traversal (`..`), and symlink escape.
+  - `Validate` flags missing `"logo"` entry when `"files"` is declared; `.claude-plugin/plugin.json` ignores `"logo"`.
+  - `GET /plugins/logo` serves installed (enabled & disabled) and non-expired `preview_id` logos with correct `Content-Type`, `ETag`, `304` on matching `If-None-Match`, `immutable` `Cache-Control` when `v` matches `logo_hash`, `no-cache` when `v` is omitted/mismatched, `nosniff`, and `CSP: default-src 'none'; sandbox`; enforces auth and rejects unknown/expired/invalid queries.
+  - Console `/api/proxy/download?endpoint=...&uri=/plugins/logo?...` is allowed and forwards `Cache-Control` / `ETag` headers.
+  - `TestManifestExampleLoads` and `requireDescriptions` pass.
+- **Console tests** (`web/console-nsh/tests/settings-plugins.test.tsx`, `web/console-nsh/tests/plugin-canvas.test.tsx`):
+  - Plugin list (`PluginsPanel`) and `TopicPluginsDialog` render `PluginLogo` when `logo_hash` is present and fall back to `PhPuzzlePiece` when absent or image decoding fails.
+  - Plugin detail renders `44pt` `PluginLogo` and surfaces `logo_problem` in the problem block.
+  - Canvas title bar (`CanvasPanel` tabs and Settings Canvas `Modal`) renders each plugin's `20pt` logo and falls back to `PhPuzzlePiece` when absent or broken.
+  - Logout clears the logo cache.
+- Full verification passes: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`, `nsh check` in `web/console-nsh`, and `web/console-nsh/scripts/test.sh`.
+
+### Non-goals
+
+- Supporting SVG for root `"logo"` (explicitly disallowed by owner).
+- Changing or deprecating `channel.icon` or converting existing built-in `channel-discord`/`channel-x` SVGs in this item.
+- Changing the top-right Chat toolbar Canvas toggle icon (`ChatPage.tsx:783, 1015`) — it remains `PhPuzzlePiece` as a panel toggle.
+- Server-side image resizing/transcoding (serve validated original bytes as-is).
