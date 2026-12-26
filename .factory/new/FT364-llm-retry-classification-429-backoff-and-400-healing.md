@@ -1,0 +1,58 @@
+# LLM request resilience: fast-path context-length 400s, primary 429 `Retry-After` backoff, transient 400 NaN/param self-healing, and lease `WithTaskTimeout`
+
+## lyric · 2026-12-26 23:45
+
+Code facts below were read at `origin/master@9c02ea241` (2026-12-26).
+
+### Problem
+
+1. **Context-length HTTP 400 errors waste 5 retries (~31s) before engine compaction ever sees them!**
+   In `internal/llmutil/request_retry.go:72-75`, `chatWithRetry` only skips same-profile retries for `status_401`, `status_403`, `status_404`, `status_415`, `status_422`, and `status_429`. An HTTP `400` context-length overflow (`llm.IsContextLengthError(err) == true`) is classified as `"status_400"` / `"request_error"` (`fallback_client.go:142-177`) and retried **5 times with exponential backoff** against the identical oversized payload before returning to `Engine.callMainWithContextCompaction` (`agent/context_compaction_engine.go:95-128`)! Furthermore, some OpenAI-compatible gateways reject `>= 100k`-token prompts with HTTP `413` (`Payload Too Large`) or an opaque empty-body HTTP `400 Bad Request` that `llm.IsContextLengthError` misses.
+2. **Primary `429` rate limits fail immediately with 0 retries when no `fallback_profiles` are configured.**
+   Because `status_429` is unconditionally skipped in `request_retry.go:73` ("Direct-to-fallback"), a single-profile deployment (including benchmarks and standard single-key configs) immediately aborts the entire agent run on the first transient `429 Too Many Requests` without honoring `Retry-After` or backing off! Conversely, hard quota/plan exhaustion (`insufficient_quota`, `usage_limit_reached`, `5-hour limit`, `credit balance is too low`) *should* fast-fail to fallback (or surface immediately) rather than sleeping through retries.
+3. **Provider-side transient HTTP 400 faults and unsupported optional parameters kill turns.**
+   - Serving stacks (e.g. Fireworks) occasionally emit HTTP `400 invalid_request_error` with `"Floating point NaN (not-a-number) is detected in generation"`—a transient GPU sampling fault that succeeds on retry, while genuinely malformed 400s should not spin 5 times.
+   - OpenAI-compatible proxies / newer or older vendor endpoints frequently return HTTP `400`/`422` rejecting optional parameters (`reasoning_effort`, `reasoning`, `parallel_tool_calls`, `prompt_cache_retention`, `prompt_cache_key`, `store`, `verbosity`, `stream_options`).
+4. **`runtimecontrol.StartLease` and `runcmd` use plain `context.WithTimeout` instead of `agent.WithTaskTimeout`.**
+   `agent.WithTaskTimeout` (`agent/task_context.go:13-15`) attaches the parent stop-context so `forceConclusion` (`agent/engine_helpers.go:78-94`) can summarize partial work when a task deadline expires while still respecting user `/stop`. `chatcmd/session.go:177` uses `agent.WithTaskTimeout`, but `internal/runtimecontrol/control.go:158` (Console & channels) and `cmd/mistermorph/runcmd/run.go:303` use plain `context.WithTimeout`, starving `forceConclusion` of the parent context on deadline expiry!
+
+### Required behaviour
+
+#### 1. Smart HTTP 400 / 413 / 429 retry classification (`internal/llmutil/request_retry.go`, `internal/llmutil/fallback_client.go`, `llm/context_error.go`)
+
+- **Context-length & opaque large-payload fast-path (0 same-profile retries, no blind fallback before compaction)**:
+  - In `chatWithRetry`, if `llm.IsContextLengthError(err)` is `true`, return the error **immediately** (0 same-profile retries, 0 fallback hops before engine compaction gets its reactive attempt; if a fallback client wraps `Engine`'s client, ensure `llm.IsContextLengthError` reaches `callMainWithContextCompaction` first so the engine compacts and retries cleanly!).
+  - Expand `llm/context_error.go` (`IsContextLengthError` or request-aware wrapper) to recognize HTTP `413` (`request entity too large` / `payload too large` / `request_too_large` / `content_too_large`) and opaque empty-body / bare `"400 Bad Request"` responses **only when** the outgoing request's estimated payload exceeds `100,000` tokens (~300 KiB JSON).
+- **Non-retryable vs retryable HTTP `400` (`request_retry.go`)**:
+  - Do **not** blindly retry arbitrary HTTP `400` client errors 5 times!
+  - Classify HTTP `400` as **retryable** on the same profile ONLY when the error text matches known transient serving faults: `(?i)floating point nan|not-a-number|internal error|server overloaded|temporarily unavailable|upstream (?:error|timeout)`. All other unhandled `400` errors (after parameter self-healing in Requirement 2 and `ForceJSON` fallback) fail fast (or hop to fallback if eligible) without burning 5 backoff sleeps.
+- **`429` Rate-Limit vs Hard Quota Exhaustion**:
+  - Distinguish **hard quota / billing / plan window exhaustion** (`(?i)insufficient_quota|quota[ _-]exceeded|usage[ _-]limit[ _-]reached|billing[ _-]hard[ _-]limit|credit balance is too low|out of (?:credits|allowance)|\b(?:\d+-hour|weekly|monthly|daily) (?:usage )?limit\b|余额不足`):
+    - Never retry on the same key/profile; hop immediately to `fallback_profiles` if configured, otherwise fail fast with the clear upstream message.
+  - For **transient `429` rate limits** (`rate_limit_exceeded`, `too many requests`, bare `429`):
+    - When `fallback_profiles` are configured and healthy, preserve fast failover (or try primary once if `Retry-After` is `<= 2s`, otherwise fail over; and if all fallbacks are exhausted or **no `fallback_profiles` are configured**, retry on the primary profile up to `llmRequestRetries` times!).
+    - Honor `Retry-After-Ms` and `Retry-After` (delta-seconds or HTTP-date) headers when exposed by the provider error: sleep `max(retryAfter, jitterBackoff)` when `retryAfter <= 60s`; if `Retry-After > 60s`, skip same-profile sleep and fail over / return immediately with the reset window note.
+
+#### 2. Provider-refused optional parameter self-healing (`providers/uniai/` or `internal/llmutil/`)
+
+- When an LLM request fails with HTTP `400` or `422` and an error message naming an unsupported/unrecognized/extra parameter (`unsupported parameter`, `unknown field`, `unrecognized argument`, `not support parameters`, `extra_forbidden`, `extra inputs are not permitted`):
+  - Match strictly against an allowlist of **safe droppable optional request capabilities/fields** (e.g. explicit cache retention / cache control params, `reasoning_effort` / `thinking` budget options, `parallel_tool_calls`, `verbosity`, `store`, `stream_options`) — never strip core fields (`model`, `messages`, `tools` definitions themselves).
+  - Cache the learned unsupported capability per `(provider, baseURL, model)` in memory so subsequent steps/turns in the process never re-send the rejected parameter, and immediately retry the request (up to 3 distinct stripped parameters per call) without counting as a fatal error.
+
+#### 3. Wire `agent.WithTaskTimeout` consistently (`internal/runtimecontrol/control.go`, `cmd/mistermorph/runcmd/run.go`)
+
+- In `internal/runtimecontrol/control.go:158` (`StartLease`) and `cmd/mistermorph/runcmd/run.go:303`, replace `context.WithTimeout(stopCtx, timeout)` with `agent.WithTaskTimeout(stopCtx, timeout)` (composed cleanly with active-wait tracking if present) so Console, channel runtimes, and `morph run` all grant `forceConclusion` a live `stopCtx`-derived parent context when a task hits its wall-clock `timeout`, while `/stop` (`stopCancel()`) still cancels `forceConclusion` immediately.
+
+### Scope guard
+
+- Do not retry canceled contexts (`ctx.Err() != nil`).
+- Do not strip `tools` or `ForceJSON` silently beyond the existing `shouldRetryWithoutResponseFormat` rule (`providers/uniai/client.go:181-189`).
+
+### Acceptance
+
+- [ ] An HTTP `400` context-length error (plus HTTP `413` and `>= 100k`-token opaque empty `400`) returns from `llmutil` in 1 call (0 wasted backoff retries) directly into `Engine.callMainWithContextCompaction`, triggering reactive compaction immediately.
+- [ ] Single-profile (no-fallback) transient `429` responses retry with exponential backoff / `Retry-After` (up to `60s`), while hard quota/billing `429`s and `Retry-After > 60s` fast-fail (or hop directly to `fallback_profiles` when configured).
+- [ ] Transient HTTP `400` `"Floating point NaN"` errors retry and recover, whereas genuinely malformed `400` client requests fail fast without 5 redundant retries.
+- [ ] HTTP `400`/`422` unsupported-optional-parameter errors strip the offending safe optional parameter, cache the capability flag per `(provider, baseURL, model)`, and succeed on immediate retry.
+- [ ] `runtimecontrol.StartLease` and `runcmd` use `agent.WithTaskTimeout`, allowing `forceConclusion` to summarize work on task timeout while aborting immediately on user `/stop`.
+- [ ] Unit tests cover all retry/classification/param-strip/timeout paths; `gofmt`, `go vet ./...`, and `go test ./...` pass.
