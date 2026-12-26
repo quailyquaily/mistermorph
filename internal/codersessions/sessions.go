@@ -45,7 +45,12 @@ type session struct {
 	protocolUsage bool
 	tokenTotal    int64
 	// Claude Code: whether the session is on disk (reopened with --resume).
-	resumable bool
+	resumable      bool
+	lastUsedAt     time.Time
+	sleeping       bool
+	sleepClosing   bool
+	waking         bool
+	sleepBusyUntil time.Time
 }
 
 func (s *session) setID(id string) {
@@ -70,11 +75,17 @@ func (s *session) resetCodexThread() {
 }
 
 type Sessions struct {
-	mu           sync.Mutex
-	items        map[key]*session
-	draining     map[*session]string
-	callbackGIDs map[int64]int
-	closed       bool
+	mu               sync.Mutex
+	items            map[key]*session
+	draining         map[*session]string
+	callbackGIDs     map[int64]int
+	closed           bool
+	idleSleepTimeout time.Duration
+	sweepInterval    time.Duration
+	sweepStop        chan struct{}
+	sweepDone        chan struct{}
+	clock            func() time.Time
+	procSnapshot     func() ([]proctrack.Proc, error)
 }
 
 // IsClosed reports whether Close has been called on m.
@@ -110,6 +121,28 @@ func (m *Sessions) leaveCallback(gid int64) {
 		delete(m.callbackGIDs, gid)
 	}
 	m.mu.Unlock()
+}
+
+func (m *Sessions) noteProcessStarted(s *session) {
+	if m == nil || s == nil {
+		return
+	}
+	m.mu.Lock()
+	s.sleeping = false
+	s.sleepBusyUntil = time.Time{}
+	s.lastUsedAt = m.nowLocked()
+	m.mu.Unlock()
+}
+
+func (m *Sessions) wrapCallbacksForSession(req Request, s *session) Request {
+	origProcess := req.Process
+	req.Process = func(pid int) {
+		m.noteProcessStarted(s)
+		if origProcess != nil {
+			origProcess(pid)
+		}
+	}
+	return m.wrapCallbacks(req)
 }
 
 func (m *Sessions) wrapCallbacks(req Request) Request {
@@ -205,17 +238,36 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	}
 	k := key{scope, req.Backend, keyCWD}
 	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return "", fmt.Errorf("coder runtime is closed")
-	}
-	if m.items == nil {
-		m.items = map[key]*session{}
-	}
-	s := m.items[k]
-	if s != nil && s.busy {
-		m.mu.Unlock()
-		return "", ErrScopeBusy
+	var s *session
+	queuedOnWake := false
+	for {
+		if m.closed {
+			m.mu.Unlock()
+			return "", fmt.Errorf("coder runtime is closed")
+		}
+		if m.items == nil {
+			m.items = map[key]*session{}
+		}
+		s = m.items[k]
+		if s != nil && s.busy {
+			if s.sleepClosing || s.waking || queuedOnWake {
+				queuedOnWake = true
+				wait := s.finished
+				m.mu.Unlock()
+				if wait != nil {
+					select {
+					case <-wait:
+					case <-ctx.Done():
+						return "", ctx.Err()
+					}
+				}
+				m.mu.Lock()
+				continue
+			}
+			m.mu.Unlock()
+			return "", ErrScopeBusy
+		}
+		break
 	}
 	envKey := canonicalEnv(req.Env)
 	// A server this task does not go on with is closed once the lock is released: closing waits
@@ -249,13 +301,16 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	ctx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
 	s.finished = make(chan struct{})
+	s.waking = s.sleeping
+	s.lastUsedAt = m.nowLocked()
 	s.busy = true
+	m.ensureSweeperLocked()
 	m.mu.Unlock()
-	req = m.wrapCallbacks(req)
+	req = m.wrapCallbacksForSession(req, s)
 	if old != nil {
 		old.close()
 	}
-	started := time.Now()
+	started := m.now()
 	run := coderusage.Run{Backend: req.Backend}
 	var quota *coderusage.Quota
 	keepWarm := false
@@ -264,7 +319,7 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 			reportSession(req, id)
 		}
 		if req.Report != nil {
-			run.DurationMs = time.Since(started).Milliseconds()
+			run.DurationMs = m.now().Sub(started).Milliseconds()
 			req.Report(run, quota)
 		}
 		var toClose *rpc
@@ -288,9 +343,18 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 			extraClose.close()
 			m.mu.Lock()
 		}
+		s.lastUsedAt = m.nowLocked()
+		if s.rpc != nil {
+			s.sleeping = false
+		}
+		s.waking = false
 		delete(m.draining, s)
 		cancel()
-		close(s.finished)
+		done := s.finished
+		s.finished = nil
+		if done != nil {
+			close(done)
+		}
 		s.busy = false
 		m.mu.Unlock()
 	}()
@@ -321,8 +385,10 @@ func (m *Sessions) Close() {
 }
 func (m *Sessions) stop(scope string, all bool) {
 	m.mu.Lock()
+	var sweepDone chan struct{}
 	if all {
 		m.closed = true
+		sweepDone = m.stopSweeperLocked()
 	}
 	var wait []chan struct{}
 	// The idle servers are closed once the lock is released (see Run), all at once: each close
@@ -336,7 +402,7 @@ func (m *Sessions) stop(scope string, all bool) {
 	reentrant := callerGID != 0 && m.callbackGIDs[callerGID] > 0
 	for s, sScope := range m.draining {
 		if all || sScope == scope {
-			if !reentrant {
+			if !reentrant && s.finished != nil {
 				wait = append(wait, s.finished)
 			}
 		}
@@ -344,12 +410,14 @@ func (m *Sessions) stop(scope string, all bool) {
 	for k, s := range m.items {
 		if all || k.scope == scope {
 			if s.busy {
-				s.cancel()
+				if s.cancel != nil {
+					s.cancel()
+				}
 				if m.draining == nil {
 					m.draining = map[*session]string{}
 				}
 				m.draining[s] = k.scope
-				if !reentrant {
+				if !reentrant && s.finished != nil {
 					wait = append(wait, s.finished)
 				}
 			} else if s.rpc != nil {
@@ -357,6 +425,9 @@ func (m *Sessions) stop(scope string, all bool) {
 			}
 			delete(m.items, k)
 		}
+	}
+	if len(m.items) == 0 && sweepDone == nil {
+		sweepDone = m.stopSweeperLocked()
 	}
 	m.mu.Unlock()
 	var closing sync.WaitGroup
@@ -370,6 +441,9 @@ func (m *Sessions) stop(scope string, all bool) {
 	closing.Wait()
 	for _, done := range wait {
 		<-done
+	}
+	if !reentrant && sweepDone != nil {
+		<-sweepDone
 	}
 }
 func ask(ctx context.Context, req Request, q Question) (Answer, error) {

@@ -1,0 +1,797 @@
+package codersessions
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/proctrack"
+)
+
+type mapConfigReader map[string]any
+
+func (m mapConfigReader) Get(k string) any { return m[k] }
+
+func TestParseAndNormalizeIdleSleepTimeout(t *testing.T) {
+	valid := []struct {
+		raw      string
+		wantDur  time.Duration
+		wantNorm string
+	}{
+		{"30m", 30 * time.Minute, "30m"},
+		{" 15m ", 15 * time.Minute, "15m"},
+		{"1h30m", 90 * time.Minute, "1h30m"},
+		{"0", 0, "0"},
+		{"0s", 0, "0s"},
+		{"0m", 0, "0m"},
+		{"off", 0, "off"},
+		{"OFF", 0, "off"},
+		{" Off ", 0, "off"},
+	}
+	for _, tc := range valid {
+		d, err := ParseIdleSleepTimeout(tc.raw)
+		if err != nil || d != tc.wantDur {
+			t.Fatalf("ParseIdleSleepTimeout(%q) = %v, %v; want %v, nil", tc.raw, d, err, tc.wantDur)
+		}
+		norm, err := NormalizeIdleSleepTimeout(tc.raw)
+		if err != nil || norm != tc.wantNorm {
+			t.Fatalf("NormalizeIdleSleepTimeout(%q) = %q, %v; want %q, nil", tc.raw, norm, err, tc.wantNorm)
+		}
+	}
+
+	for _, bad := range []string{"", "   ", "-1s", "-30m", "soon", "on", "never"} {
+		if _, err := ParseIdleSleepTimeout(bad); err == nil {
+			t.Fatalf("ParseIdleSleepTimeout(%q) error = nil, want error", bad)
+		}
+		if _, err := NormalizeIdleSleepTimeout(bad); err == nil {
+			t.Fatalf("NormalizeIdleSleepTimeout(%q) error = nil, want error", bad)
+		}
+	}
+
+	if got := IdleSleepTimeoutFromReader(nil); got != DefaultIdleSleepTimeout {
+		t.Fatalf("IdleSleepTimeoutFromReader(nil) = %v, want %v", got, DefaultIdleSleepTimeout)
+	}
+	if got := IdleSleepTimeoutFromReader(mapConfigReader{}); got != DefaultIdleSleepTimeout {
+		t.Fatalf("IdleSleepTimeoutFromReader(empty) = %v, want %v", got, DefaultIdleSleepTimeout)
+	}
+	for _, offVal := range []any{"0", "0s", "off", "OFF", 0, int64(0), time.Duration(0), false} {
+		got := IdleSleepTimeoutFromReader(mapConfigReader{IdleSleepTimeoutConfigKey: offVal})
+		if got != 0 {
+			t.Fatalf("IdleSleepTimeoutFromReader(%#v) = %v, want 0", offVal, got)
+		}
+	}
+	if got := IdleSleepTimeoutFromReader(mapConfigReader{IdleSleepTimeoutConfigKey: "12m"}); got != 12*time.Minute {
+		t.Fatalf("IdleSleepTimeoutFromReader(12m) = %v, want 12m", got)
+	}
+}
+
+func TestSweepIdleMaxFourLongestIdleAndPreservesState(t *testing.T) {
+	var sessions Sessions
+	defer sessions.Close()
+
+	base := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	now := base
+	var clockMu sync.Mutex
+	setNow := func(ts time.Time) {
+		clockMu.Lock()
+		now = ts
+		clockMu.Unlock()
+	}
+	sessions.clock = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	// Empty descendant snapshot so only idle ordering and state preservation are tested here.
+	sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+	sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+	// Start 6 warm codex sessions with staggered lastUsedAt:
+	// scope-0 used at base+0m, scope-1 at base+1m, ..., scope-5 at base+5m.
+	pids := make([]int, 6)
+	ids := make([]string, 6)
+	for i := 0; i < 6; i++ {
+		setNow(base.Add(time.Duration(i) * time.Minute))
+		req := fakeRequest(t, "codex", "ok")
+		idx := i
+		req.Process = func(pid int) { pids[idx] = pid }
+		out, err := sessions.Run(context.Background(), fmt.Sprintf("scope-%d", i), req)
+		if err != nil || out != "done" {
+			t.Fatalf("scope-%d Run: out=%q err=%v", i, out, err)
+		}
+		ids[i] = sessions.SessionID(fmt.Sprintf("scope-%d", i), "codex")
+		if ids[i] == "" {
+			t.Fatalf("scope-%d empty session id", i)
+		}
+	}
+
+	// At base+25m, none has been idle >= 30m yet.
+	if slept := sessions.SweepIdle(base.Add(25 * time.Minute)); slept != 0 {
+		t.Fatalf("SweepIdle before timeout = %d, want 0", slept)
+	}
+
+	// At base+40m, all 6 are idle >= 30m (idle 40m..35m). Sweep must cap at 4 longest-idle (0..3).
+	if slept := sessions.SweepIdle(base.Add(40 * time.Minute)); slept != maxSleepPerSweep {
+		t.Fatalf("first SweepIdle = %d, want %d", slept, maxSleepPerSweep)
+	}
+
+	for i := 0; i < 6; i++ {
+		scope := fmt.Sprintf("scope-%d", i)
+		s := testSession(t, &sessions, scope, "codex")
+		sessions.mu.Lock()
+		hasRPC := s.rpc != nil
+		sleeping := s.sleeping
+		busy := s.busy
+		savedID := s.id
+		savedModel := s.model
+		savedTokens := s.tokenTotal
+		savedProtoUsage := s.protocolUsage
+		savedCWD := s.cwd
+		savedCWDInfo := s.cwdInfo
+		savedCmd := s.command
+		savedEnvLen := len(s.env)
+		savedBypass := s.bypass
+		sessions.mu.Unlock()
+
+		if i < 4 {
+			if hasRPC || !sleeping || busy {
+				t.Fatalf("%s expected sleeping (hasRPC=%v sleeping=%v busy=%v)", scope, hasRPC, sleeping, busy)
+			}
+			if savedID != ids[i] || sessions.SessionID(scope, "codex") != ids[i] {
+				t.Fatalf("%s session ID lost on sleep: got %q / %q, want %q", scope, savedID, sessions.SessionID(scope, "codex"), ids[i])
+			}
+			if savedModel == "" || savedTokens <= 0 || !savedProtoUsage || savedCWD == "" || savedCWDInfo == nil || savedCmd == "" || savedEnvLen == 0 || !savedBypass {
+				t.Fatalf("%s lost metadata on sleep: model=%q tokens=%d proto=%v cwd=%q cmd=%q env=%d bypass=%v",
+					scope, savedModel, savedTokens, savedProtoUsage, savedCWD, savedCmd, savedEnvLen, savedBypass)
+			}
+		} else {
+			if !hasRPC || sleeping || busy {
+				t.Fatalf("%s expected still warm after cap-4 sweep (hasRPC=%v sleeping=%v busy=%v)", scope, hasRPC, sleeping, busy)
+			}
+		}
+	}
+
+	// Second sweep at base+40m sleeps the remaining 2 warm sessions (4..5).
+	if slept := sessions.SweepIdle(base.Add(40 * time.Minute)); slept != 2 {
+		t.Fatalf("second SweepIdle = %d, want 2", slept)
+	}
+	for i := 4; i < 6; i++ {
+		s := testSession(t, &sessions, fmt.Sprintf("scope-%d", i), "codex")
+		sessions.mu.Lock()
+		hasRPC, sleeping := s.rpc != nil, s.sleeping
+		sessions.mu.Unlock()
+		if hasRPC || !sleeping {
+			t.Fatalf("scope-%d expected sleeping after second sweep (hasRPC=%v sleeping=%v)", i, hasRPC, sleeping)
+		}
+	}
+
+	// Third sweep finds all already sleeping -> 0.
+	if slept := sessions.SweepIdle(base.Add(41 * time.Minute)); slept != 0 {
+		t.Fatalf("third SweepIdle = %d, want 0", slept)
+	}
+}
+
+func TestSweepIdleSkipsBusyApprovalNonResumableAndCleansEnded(t *testing.T) {
+	base := time.Date(2026, 12, 27, 1, 0, 0, 0, time.UTC)
+
+	t.Run("busy turn and pending ask approval block sleep", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		sessions.clock = func() time.Time { return base }
+		sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+		sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+		// 1) Busy in streaming/wait turn.
+		waitStarted := make(chan struct{})
+		waitReq := fakeRequest(t, "codex", "wait")
+		var waitOnce sync.Once
+		waitReq.Process = func(int) { waitOnce.Do(func() { close(waitStarted) }) }
+		waitCtx, waitCancel := context.WithCancel(context.Background())
+		defer waitCancel()
+		waitDone := make(chan error, 1)
+		go func() {
+			_, err := sessions.Run(waitCtx, "busy-turn", waitReq)
+			waitDone <- err
+		}()
+		<-waitStarted
+
+		// 2) Blocked inside ask() waiting for user approval.
+		askEntered := make(chan struct{})
+		askRelease := make(chan struct{})
+		askReq := fakeRequest(t, "claude", "approve")
+		askReq.BypassApprovals = false
+		askReq.CanAsk = true
+		askReq.Ask = func(ctx context.Context, _ Question) (Answer, error) {
+			close(askEntered)
+			select {
+			case <-askRelease:
+				return Answer{Option: 0}, nil
+			case <-ctx.Done():
+				return Answer{}, ctx.Err()
+			}
+		}
+		askDone := make(chan error, 1)
+		go func() {
+			_, err := sessions.Run(context.Background(), "busy-ask", askReq)
+			askDone <- err
+		}()
+		<-askEntered
+
+		// Advance sweep time by 2 hours: neither busy session may sleep.
+		if slept := sessions.SweepIdle(base.Add(2 * time.Hour)); slept != 0 {
+			t.Fatalf("SweepIdle while busy/asking = %d, want 0", slept)
+		}
+		for _, pair := range [][2]string{{"busy-turn", "codex"}, {"busy-ask", "claude"}} {
+			s := testSession(t, &sessions, pair[0], pair[1])
+			sessions.mu.Lock()
+			hasRPC, sleeping := s.rpc != nil, s.sleeping
+			sessions.mu.Unlock()
+			if !hasRPC || sleeping {
+				t.Fatalf("%s unexpectedly slept (hasRPC=%v sleeping=%v)", pair[0], hasRPC, sleeping)
+			}
+		}
+
+		close(askRelease)
+		if err := <-askDone; err != nil {
+			t.Fatalf("ask turn failed: %v", err)
+		}
+		waitCancel()
+		<-waitDone
+	})
+
+	t.Run("non-resumable backends skipped while codex and grok resume by id", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("uses sleep helper binary")
+		}
+		var sessions Sessions
+		defer sessions.Close()
+		sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+		sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+		makeLiveRPC := func() *rpc {
+			r, err := startProcess(Request{Command: "sleep", CWD: t.TempDir()}, false, "30")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return r
+		}
+
+		cwd := t.TempDir()
+		sessions.mu.Lock()
+		sessions.items = map[key]*session{
+			// Empty ID: never resumable on any backend.
+			{"no-id-codex", "codex", ""}: {rpc: makeLiveRPC(), cwd: cwd, id: "", lastUsedAt: base},
+			{"no-id-grok", "grok", ""}:   {rpc: makeLiveRPC(), cwd: cwd, id: "", lastUsedAt: base},
+			// Claude and headless Agy gate on resumable=true.
+			{"unresumable-claude", "claude", ""}: {rpc: makeLiveRPC(), cwd: cwd, id: "c1", resumable: false, lastUsedAt: base},
+			{"unresumable-agy", "agy", ""}:       {rpc: makeLiveRPC(), cwd: cwd, id: "a1", resumable: false, lastUsedAt: base},
+			// Codex and Grok with non-empty ID are resumable without s.resumable flag.
+			{"resumable-codex", "codex", ""}: {rpc: makeLiveRPC(), cwd: cwd, id: "cx1", resumable: false, lastUsedAt: base},
+			{"resumable-grok", "grok", ""}:   {rpc: makeLiveRPC(), cwd: cwd, id: "gk1", resumable: false, lastUsedAt: base},
+			// Agy ACP with non-empty ID is also resumable without s.resumable.
+			{"resumable-agy-acp", "agy", ""}: {rpc: makeLiveRPC(), cwd: cwd, id: "acp1", useAgyACP: true, resumable: false, lastUsedAt: base},
+		}
+		sessions.mu.Unlock()
+
+		slept := sessions.SweepIdle(base.Add(45 * time.Minute))
+		if slept != 3 {
+			t.Fatalf("SweepIdle = %d, want 3 (codex, grok, agy-acp)", slept)
+		}
+
+		for _, scope := range []string{"no-id-codex", "no-id-grok", "unresumable-claude", "unresumable-agy"} {
+			sessions.mu.Lock()
+			var found *session
+			for k, s := range sessions.items {
+				if k.scope == scope {
+					found = s
+				}
+			}
+			hasRPC, sleeping := found.rpc != nil, found.sleeping
+			sessions.mu.Unlock()
+			if !hasRPC || sleeping {
+				t.Fatalf("%s should NOT have slept (hasRPC=%v sleeping=%v)", scope, hasRPC, sleeping)
+			}
+		}
+		for _, scope := range []string{"resumable-codex", "resumable-grok", "resumable-agy-acp"} {
+			sessions.mu.Lock()
+			var found *session
+			for k, s := range sessions.items {
+				if k.scope == scope {
+					found = s
+				}
+			}
+			hasRPC, sleeping := found.rpc != nil, found.sleeping
+			sessions.mu.Unlock()
+			if hasRPC || !sleeping {
+				t.Fatalf("%s SHOULD have slept (hasRPC=%v sleeping=%v)", scope, hasRPC, sleeping)
+			}
+		}
+	})
+
+	t.Run("ended rpc while not busy is cleaned up with sleeping=(id!=\"\")", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("uses true helper binary")
+		}
+		var sessions Sessions
+		defer sessions.Close()
+		sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+		sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+		makeEndedRPC := func() *rpc {
+			r, err := startProcess(Request{Command: "true", CWD: t.TempDir()}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-r.waited
+			<-r.done
+			return r
+		}
+
+		rWithID := makeEndedRPC()
+		rNoID := makeEndedRPC()
+		sessions.mu.Lock()
+		sessions.items = map[key]*session{
+			{"ended-with-id", "codex", ""}: {rpc: rWithID, id: "dead-1", lastUsedAt: base},
+			{"ended-no-id", "codex", ""}:   {rpc: rNoID, id: "", lastUsedAt: base},
+		}
+		sessions.mu.Unlock()
+
+		// Even before timeout (base+1m), ended !busy RPCs are cleaned up and do not count as live sleeps.
+		if slept := sessions.SweepIdle(base.Add(time.Minute)); slept != 0 {
+			t.Fatalf("SweepIdle on already-ended rpcs = %d, want 0", slept)
+		}
+		sWithID := testSession(t, &sessions, "ended-with-id", "codex")
+		sNoID := testSession(t, &sessions, "ended-no-id", "codex")
+		sessions.mu.Lock()
+		defer sessions.mu.Unlock()
+		if sWithID.rpc != nil || !sWithID.sleeping {
+			t.Fatalf("ended-with-id: rpc=%v sleeping=%v, want nil and true", sWithID.rpc, sWithID.sleeping)
+		}
+		if sNoID.rpc != nil || sNoID.sleeping {
+			t.Fatalf("ended-no-id: rpc=%v sleeping=%v, want nil and false", sNoID.rpc, sNoID.sleeping)
+		}
+	})
+}
+
+func TestSweepIdleChildProcessFilteringAndCooldown(t *testing.T) {
+	var sessions Sessions
+	defer sessions.Close()
+
+	base := time.Date(2026, 12, 27, 2, 0, 0, 0, time.UTC)
+	sessions.clock = func() time.Time { return base }
+	sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+	var serverPID int
+	req := fakeRequest(t, "codex", "ok")
+	req.Process = func(pid int) { serverPID = pid }
+	if out, err := sessions.Run(context.Background(), "child-check", req); err != nil || out != "done" {
+		t.Fatalf("Run: out=%q err=%v", out, err)
+	}
+	if serverPID <= 0 {
+		t.Fatalf("serverPID = %d", serverPID)
+	}
+
+	var snapMu sync.Mutex
+	var currentProcs []proctrack.Proc
+	setProcs := func(procs []proctrack.Proc) {
+		snapMu.Lock()
+		currentProcs = procs
+		snapMu.Unlock()
+	}
+	sessions.procSnapshot = func() ([]proctrack.Proc, error) {
+		snapMu.Lock()
+		defer snapMu.Unlock()
+		return slices.Clone(currentProcs), nil
+	}
+
+	// 1) Active non-helper descendant started 45s after server start -> skip sleep + 10m cooldown!
+	setProcs([]proctrack.Proc{
+		{PID: serverPID, PPID: 1, Start: base, Name: "codex"},
+		// Startup shell within 30s (base+5s), spawning active pytest at base+45s.
+		{PID: serverPID + 10, PPID: serverPID, Start: base.Add(5 * time.Second), Name: "bash", Args: []string{"bash"}},
+		{PID: serverPID + 11, PPID: serverPID + 10, Start: base.Add(45 * time.Second), Name: "pytest", Args: []string{"pytest", "-q"}},
+	})
+
+	t1 := base.Add(35 * time.Minute)
+	if slept := sessions.SweepIdle(t1); slept != 0 {
+		t.Fatalf("SweepIdle with active child = %d, want 0", slept)
+	}
+	s := testSession(t, &sessions, "child-check", "codex")
+	sessions.mu.Lock()
+	wantCooldown := t1.Add(10 * time.Minute)
+	gotCooldown := s.sleepBusyUntil
+	hasRPC := s.rpc != nil
+	sessions.mu.Unlock()
+	if !hasRPC || !gotCooldown.Equal(wantCooldown) {
+		t.Fatalf("hasRPC=%v sleepBusyUntil=%v, want true and %v", hasRPC, gotCooldown, wantCooldown)
+	}
+
+	// 2) Even if the active child exits immediately, cooldown prevents sleeping before t1+10m.
+	setProcs([]proctrack.Proc{
+		{PID: serverPID, PPID: 1, Start: base, Name: "codex"},
+	})
+	if slept := sessions.SweepIdle(t1.Add(5 * time.Minute)); slept != 0 {
+		t.Fatalf("SweepIdle during 10m cooldown = %d, want 0", slept)
+	}
+
+	// 3) Shell -c command mentioning "mcp" in script text is NOT treated as an MCP helper.
+	setProcs([]proctrack.Proc{
+		{PID: serverPID, PPID: 1, Start: base, Name: "codex"},
+		{PID: serverPID + 20, PPID: serverPID, Start: base.Add(2 * time.Minute), Name: "bash", Args: []string{"bash", "-c", "go test ./internal/mcp/..."}},
+	})
+	t2 := t1.Add(10 * time.Minute)
+	if slept := sessions.SweepIdle(t2); slept != 0 {
+		t.Fatalf("SweepIdle with bash -c mentioning mcp = %d, want 0", slept)
+	}
+
+	// 4) Once cooldown expires, known helpers (mcp, mcp-server, language-server + tsserver child,
+	// lsp, fsmonitor, gitstatusd) AND helpers started within 30s of server start DO NOT block sleep.
+	setProcs([]proctrack.Proc{
+		{PID: serverPID, PPID: 1, Start: base, Name: "codex"},
+		{PID: serverPID + 101, PPID: serverPID, Start: base.Add(10 * time.Second), Name: "startup-helper", Args: []string{"startup-helper"}},
+		{PID: serverPID + 102, PPID: serverPID, Start: base.Add(2 * time.Minute), Name: "mcp", Args: []string{"mcp", "serve"}},
+		{PID: serverPID + 103, PPID: serverPID, Start: base.Add(2 * time.Minute), Name: "node", Args: []string{"node", "/opt/mcp-server-sqlite/index.js"}},
+		{PID: serverPID + 104, PPID: serverPID, Start: base.Add(3 * time.Minute), Name: "typescript-language-server", Args: []string{"typescript-language-server", "--stdio"}},
+		{PID: serverPID + 105, PPID: serverPID + 104, Start: base.Add(4 * time.Minute), Name: "node", Args: []string{"node", "/node_modules/typescript/lib/tsserver.js"}},
+		{PID: serverPID + 106, PPID: serverPID, Start: base.Add(3 * time.Minute), Name: "rust-lsp", Args: []string{"rust-lsp"}},
+		{PID: serverPID + 107, PPID: serverPID, Start: base.Add(3 * time.Minute), Name: "git", Args: []string{"git", "fsmonitor--daemon", "run"}},
+		{PID: serverPID + 108, PPID: serverPID, Start: base.Add(3 * time.Minute), Name: "gitstatusd-linux-x86_64", Args: []string{"gitstatusd-linux-x86_64"}},
+	})
+	t3 := t2.Add(10 * time.Minute)
+	if slept := sessions.SweepIdle(t3); slept != 1 {
+		t.Fatalf("SweepIdle with only known/startup helpers = %d, want 1", slept)
+	}
+	sessions.mu.Lock()
+	sleptOK := s.rpc == nil && s.sleeping
+	sessions.mu.Unlock()
+	if !sleptOK {
+		t.Fatalf("expected session to sleep when only helpers remain")
+	}
+}
+
+func TestWakeResumesAllBackendsAndSingleflightConcurrentWake(t *testing.T) {
+	for _, backend := range []string{"codex", "claude", "agy", "grok"} {
+		t.Run(backend, func(t *testing.T) {
+			var sessions Sessions
+			defer sessions.Close()
+
+			base := time.Date(2026, 12, 27, 3, 0, 0, 0, time.UTC)
+			var clockMu sync.Mutex
+			now := base
+			setNow := func(ts time.Time) {
+				clockMu.Lock()
+				now = ts
+				clockMu.Unlock()
+			}
+			sessions.clock = func() time.Time {
+				clockMu.Lock()
+				defer clockMu.Unlock()
+				return now
+			}
+			sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+			sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+			claudeLog := filepath.Join(t.TempDir(), "claude-starts.jsonl")
+			agyLog := filepath.Join(t.TempDir(), "agy-starts.jsonl")
+
+			var pidMu sync.Mutex
+			var seenPIDs []int
+			req := fakeRequest(t, backend, "ok")
+			req.Env = append(slices.Clone(req.Env),
+				"MM_CLAUDE_LOG="+claudeLog,
+				"MM_AGY_LOG="+agyLog,
+			)
+			req.Process = func(pid int) {
+				pidMu.Lock()
+				seenPIDs = append(seenPIDs, pid)
+				pidMu.Unlock()
+			}
+
+			// Turn 1: cold spawn.
+			if out, err := sessions.Run(context.Background(), "wake-scope", req); err != nil || out != "done" {
+				t.Fatalf("turn 1: out=%q err=%v", out, err)
+			}
+			firstID := sessions.SessionID("wake-scope", backend)
+			if firstID == "" {
+				t.Fatal("turn 1 produced empty session ID")
+			}
+			pidMu.Lock()
+			firstPID := seenPIDs[0]
+			pidMu.Unlock()
+
+			// Put session to sleep after 31m idle.
+			setNow(base.Add(31 * time.Minute))
+			if slept := sessions.SweepIdle(base.Add(31 * time.Minute)); slept != 1 {
+				t.Fatalf("SweepIdle = %d, want 1", slept)
+			}
+			if got := sessions.SessionID("wake-scope", backend); got != firstID {
+				t.Fatalf("SessionID while sleeping = %q, want %q", got, firstID)
+			}
+
+			// Wake with 3 concurrent Run calls: all 3 must serialize and succeed, spawning
+			// ONLY ONE new process that resumes firstID.
+			wakeTime := base.Add(45 * time.Minute)
+			setNow(wakeTime)
+			const callers = 3
+			startGate := make(chan struct{})
+			var wg sync.WaitGroup
+			errs := make([]error, callers)
+			outs := make([]string, callers)
+			for i := 0; i < callers; i++ {
+				wg.Add(1)
+				go func(idx int) {
+					defer wg.Done()
+					<-startGate
+					r := req
+					outs[idx], errs[idx] = sessions.Run(context.Background(), "wake-scope", r)
+				}(i)
+			}
+			close(startGate)
+			wg.Wait()
+
+			for i := 0; i < callers; i++ {
+				if errs[i] != nil || outs[i] != "done" {
+					t.Fatalf("concurrent wake caller %d: out=%q err=%v", i, outs[i], errs[i])
+				}
+			}
+
+			pidMu.Lock()
+			pidsSnapshot := slices.Clone(seenPIDs)
+			pidMu.Unlock()
+			// 1 initial turn + 3 wake turns = 4 Process callbacks; pids[1..3] must all equal pids[1],
+			// and pids[1] != firstPID (since firstPID was closed on sleep).
+			if len(pidsSnapshot) != 1+callers {
+				t.Fatalf("Process callback count = %d (%v), want %d", len(pidsSnapshot), pidsSnapshot, 1+callers)
+			}
+			wokenPID := pidsSnapshot[1]
+			if wokenPID <= 0 || wokenPID == firstPID {
+				t.Fatalf("wokenPID = %d, firstPID = %d; expected new spawned PID", wokenPID, firstPID)
+			}
+			for i := 2; i < len(pidsSnapshot); i++ {
+				if pidsSnapshot[i] != wokenPID {
+					t.Fatalf("multiple spawns during concurrent wake: pids=%v", pidsSnapshot)
+				}
+			}
+
+			if got := sessions.SessionID("wake-scope", backend); got != firstID {
+				t.Fatalf("SessionID after wake = %q, want %q", got, firstID)
+			}
+			s := testSession(t, &sessions, "wake-scope", backend)
+			sessions.mu.Lock()
+			stillSleeping := s.sleeping
+			hasRPC := s.rpc != nil
+			lastUsed := s.lastUsedAt
+			sessions.mu.Unlock()
+			if stillSleeping || !hasRPC || !lastUsed.Equal(wakeTime) {
+				t.Fatalf("after wake: sleeping=%v hasRPC=%v lastUsed=%v (want %v)", stillSleeping, hasRPC, lastUsed, wakeTime)
+			}
+
+			if backend == "claude" {
+				starts := claudeStarts(t, claudeLog)
+				if len(starts) != 2 || flagValue(starts[1], "--resume") != firstID {
+					t.Fatalf("claude starts = %v, want 2 launches with second --resume %s", starts, firstID)
+				}
+			}
+			if backend == "agy" {
+				starts := agyStarts(t, agyLog)
+				if len(starts) != 2 || flagValue(starts[1], "--conversation") != firstID {
+					t.Fatalf("agy starts = %v, want 2 launches with second --conversation %s", starts, firstID)
+				}
+			}
+		})
+	}
+}
+
+func TestMidSleepBarrierWaitsAndRespectsContext(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sleep helper binary")
+	}
+	var sessions Sessions
+	defer sessions.Close()
+
+	base := time.Date(2026, 12, 27, 4, 0, 0, 0, time.UTC)
+	sessions.clock = func() time.Time { return base.Add(40 * time.Minute) }
+	sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+	sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+	// Start a real warm codex session first so s has valid state + ID, then swap its rpc for a
+	// slow-closing process (grace = 600ms) to hold SweepIdle inside toClose.close() outside m.mu.
+	req := fakeRequest(t, "codex", "ok")
+	var firstPID int
+	req.Process = func(pid int) { firstPID = pid }
+	if out, err := sessions.Run(context.Background(), "mid-sleep", req); err != nil || out != "done" {
+		t.Fatalf("initial Run: out=%q err=%v", out, err)
+	}
+	savedID := sessions.SessionID("mid-sleep", "codex")
+
+	slowRPC, err := startProcess(Request{Command: "sleep", CWD: req.CWD}, false, "30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slowRPC.grace = 600 * time.Millisecond
+
+	s := testSession(t, &sessions, "mid-sleep", "codex")
+	sessions.mu.Lock()
+	origRPC := s.rpc
+	s.rpc = slowRPC
+	s.lastUsedAt = base
+	sessions.mu.Unlock()
+	origRPC.close()
+
+	sweepDone := make(chan int, 1)
+	go func() {
+		sweepDone <- sessions.SweepIdle(base.Add(35 * time.Minute))
+	}()
+
+	// Wait until SweepIdle has set the sleepClosing barrier and released m.mu.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		sessions.mu.Lock()
+		closing := s.sleepClosing && s.busy && s.rpc == nil && s.sleeping
+		sessions.mu.Unlock()
+		if closing {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for mid-sleep barrier")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 1) A Run whose context expires while mid-sleep returns DeadlineExceeded promptly.
+	shortCtx, shortCancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer shortCancel()
+	if _, err := sessions.Run(shortCtx, "mid-sleep", req); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("short-ctx Run during mid-sleep err = %v, want context.DeadlineExceeded", err)
+	}
+
+	// 2) A normal Run waits for the in-flight sleep close to finish, then spawns once & resumes.
+	var wokenPID int
+	wakeReq := req
+	wakeReq.Process = func(pid int) { wokenPID = pid }
+	wakeErrCh := make(chan error, 1)
+	go func() {
+		out, runErr := sessions.Run(context.Background(), "mid-sleep", wakeReq)
+		if runErr == nil && out != "done" {
+			runErr = fmt.Errorf("unexpected output %q", out)
+		}
+		wakeErrCh <- runErr
+	}()
+
+	if slept := <-sweepDone; slept != 1 {
+		t.Fatalf("SweepIdle = %d, want 1", slept)
+	}
+	if err := <-wakeErrCh; err != nil {
+		t.Fatalf("wake Run after mid-sleep barrier failed: %v", err)
+	}
+	if wokenPID <= 0 || wokenPID == firstPID || sessions.SessionID("mid-sleep", "codex") != savedID {
+		t.Fatalf("wokenPID=%d (first=%d) id=%q (want %q)", wokenPID, firstPID, sessions.SessionID("mid-sleep", "codex"), savedID)
+	}
+}
+
+func TestBackgroundIdleSweeperTickerAndLiveDisable(t *testing.T) {
+	var sessions Sessions
+	defer sessions.Close()
+
+	base := time.Date(2026, 12, 27, 5, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	now := base
+	setNow := func(ts time.Time) {
+		clockMu.Lock()
+		now = ts
+		clockMu.Unlock()
+	}
+	sessions.clock = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+	sessions.sweepInterval = 15 * time.Millisecond
+	sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+	req := fakeRequest(t, "codex", "ok")
+	if out, err := sessions.Run(context.Background(), "ticker-scope", req); err != nil || out != "done" {
+		t.Fatalf("Run: out=%q err=%v", out, err)
+	}
+
+	// Advance clock past 30m: background ticker must automatically sleep the session.
+	setNow(base.Add(35 * time.Minute))
+	s := testSession(t, &sessions, "ticker-scope", "codex")
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		sessions.mu.Lock()
+		asleep := s.rpc == nil && s.sleeping && !s.busy
+		sessions.mu.Unlock()
+		if asleep {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("background ticker did not put idle session to sleep")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Live reload to 0 stops the background sweeper cleanly.
+	sessions.SetIdleSleepTimeout(0)
+	if got := sessions.IdleSleepTimeout(); got != 0 {
+		t.Fatalf("IdleSleepTimeout() = %v, want 0", got)
+	}
+	sessions.mu.Lock()
+	hasSweeper := sessions.sweepStop != nil
+	sessions.mu.Unlock()
+	if hasSweeper {
+		t.Fatal("sweeper still running after SetIdleSleepTimeout(0)")
+	}
+}
+
+func TestMidSleepResetWaitsAndDeletesSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sleep helper binary")
+	}
+	var sessions Sessions
+	defer sessions.Close()
+
+	base := time.Date(2026, 12, 27, 6, 0, 0, 0, time.UTC)
+	sessions.clock = func() time.Time { return base }
+	sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+	sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+	req := fakeRequest(t, "codex", "ok")
+	if out, err := sessions.Run(context.Background(), "mid-sleep-reset", req); err != nil || out != "done" {
+		t.Fatalf("initial Run: out=%q err=%v", out, err)
+	}
+
+	slowRPC, err := startProcess(Request{Command: "sleep", CWD: req.CWD}, false, "30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slowRPC.grace = 350 * time.Millisecond
+
+	s := testSession(t, &sessions, "mid-sleep-reset", "codex")
+	sessions.mu.Lock()
+	origRPC := s.rpc
+	s.rpc = slowRPC
+	s.lastUsedAt = base
+	sessions.mu.Unlock()
+	origRPC.close()
+
+	sweepDone := make(chan int, 1)
+	go func() {
+		sweepDone <- sessions.SweepIdle(base.Add(35 * time.Minute))
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		sessions.mu.Lock()
+		closing := s.sleepClosing && s.busy
+		sessions.mu.Unlock()
+		if closing {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for mid-sleep barrier")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	sessions.Reset("mid-sleep-reset")
+	<-sweepDone
+
+	sessions.mu.Lock()
+	leftItems := len(sessions.items)
+	leftDraining := len(sessions.draining)
+	sessions.mu.Unlock()
+	if leftItems != 0 || leftDraining != 0 {
+		t.Fatalf("after mid-sleep Reset: items=%d draining=%d, want 0 and 0", leftItems, leftDraining)
+	}
+	if got := sessions.SessionID("mid-sleep-reset", "codex"); got != "" {
+		t.Fatalf("SessionID after Reset = %q, want empty", got)
+	}
+}
