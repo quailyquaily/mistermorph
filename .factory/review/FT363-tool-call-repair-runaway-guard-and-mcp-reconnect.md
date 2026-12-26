@@ -1,3 +1,7 @@
+---
+branch: factory/FT363-tool-call-repair-runaway-guard-and-mcp-reconnect
+round: 1
+---
 # Engine & MCP self-healing: zero-LLM tool-call schema repair, streaming runaway detector, normalized loop guard, active-wait clock, and MCP reconnect
 
 ## lyric · 2026-12-26 23:45
@@ -84,3 +88,12 @@ Code facts below were read at `origin/master@9c02ea241` (2026-12-26).
 - [ ] Waiting on `ask_user`, coder interactive prompts, or `elevated` password prompts does not consume the task's active execution timeout or `ToolCallTimeout`, while explicit `/stop` cancellation still aborts immediately.
 - [ ] Killing an MCP stdio child process between tool calls automatically respawns/reconnects the MCP session on the next tool call and succeeds without restarting `morph`.
 - [ ] Unit tests cover all five mechanisms; `gofmt`, `go vet ./...`, and `go test ./...` pass.
+
+## factory · plan · 2026-12-27 01:58
+Behaviour: (1) Unknown tool -> strip namespace / case-punct-insensitive / alias table only if canonical registered; malformed JSON recovered (empty, double-encoded, fences, control bytes, trailing/missing braces up to 2, reject __proto__/constructor/prototype); HealToolParams key aliases, null-strip non-required, string<->number/bool/array/object/enum coercion per schema recursively; canonical+healed passed to guard/hooks/Execute for builtin+MCP. (2) Streaming tool args >=16384, every 1024 bytes check trailing 16384 for period 1..256; on hit cancel that stream attempt, recoverable ParseRetries message. (3) Loop guard strips volatile timing keys before identical-output compare. (4) userwait.Tracker via context, BeginWait refcount+Once, WithActiveTimeout pauses while waiting, parent cancel immediate; wrap ask_user, coder prompts, elevated pw, morph run interactive. (5) MCP adapter holds provider; transport error -> serialized reconnect (ping first, close, redial, swap), retry at most once; no retry on IsError; same for plugin MCP.
+Design: agent/tool_repair.go owns name/JSON/Heal; mcphost reconnectable handle mutex per server; internal/userwait standalone; runaway detector wired where tool arg deltas accumulate -> parse retry.
+Scope: no Guard bypass, no config keys, no Console. Decisions: healing only when canonical prop exists/absent; enum case-insensitive; timeout_ms only if timeout_seconds expected.
+Checking: unit tests all five; gofmt/vet/go test.
+
+## factory · 2026-12-27 01:58
+Built on factory/FT363-tool-call-repair-runaway-guard-and-mcp-reconnect (3230ed540, fc17ab5dc, a8dde1296): zero-LLM tool name/JSON/schema repair wired before guard/hooks/Execute (exact Registry.Get hit preserved, e.g. todo_update; bidirectional query/q where schema declares only one); streaming runaway detector cancelling single attempt into ParseRetries with tools kept enabled; timestamp-normalized loop guard; internal/userwait active-time clock wired into task/tool timeouts, ask_user, coder prompts, elevated prompts, morph run Ctrl-C; reconnectable MCP serverHandle in mcphost and plugins (ping-first, single retry on transport errors only, never IsError). No installs. Tests: manager-verified  passes in throwaway HOME. Not checked live: Windows UAC / macOS osascript elevation dialogs (build/vet/unit only).
