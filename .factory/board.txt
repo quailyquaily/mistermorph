@@ -1,12 +1,12 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 0 with the agent | 339 done | 67 sent back
-Drawn Dec 26, 09:19 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 0 with the agent | 341 done | 68 sent back
+Drawn Dec 26, 17:42 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (2)                                 never built
-    FT351    9h  iOS share extension: verify nsh embedding and App Group handoff
+    FT351   17h  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
-    FT352    9h  iOS share extension: receive URLs and text into a new topic or
+    FT352   17h  iOS share extension: receive URLs and text into a new topic or
                  Solo
 
 NEW (0)                                     avg stay 2h
@@ -18,17 +18,17 @@ REVIEW (0)                                  avg stay 32m
 READY (0)                                   avg stay 5h
     Nothing here
 
-DONE (339)
-    FT349    1m  Console login: hide the password input whenever no password or
+DONE (341)
+    FT356    1m  Plugins: optional square logo field in
+                 .morph-plugin/plugin.json, served via GET /plugins/logo and
+                 shown in list, detail, and canvas header (round 2)
+    FT357    1m  Lightweight pre-check: drop soul.md and wrapper from prompt,
+                 and avoid repeating replyrule on the emoji question
+    FT349    8h  Console login: hide the password input whenever no password or
                  an empty password is set
-    FT350    1m  Android share target: accept URLs, text, and captions, not only
+    FT350    8h  Android share target: accept URLs, text, and captions, not only
                  files
-    FT353    1m  Plugin canvas: prevent duplicate mobile safe-area insets inside
-                 embedded canvas WebViews
-    FT354    1m  Console: a failed `/auth/me` that is not a 401 no longer drops
-                 the session (the phone app's login page flashing on a network
-                 blip)
-    ... 335 more in .factory/done/
+    ... 337 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
