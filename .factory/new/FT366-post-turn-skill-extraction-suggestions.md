@@ -107,3 +107,16 @@ Installs: none beyond what the repository/machine already provide.
 Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASS (manager re-ran gofmt+vet with GOTOOLCHAIN=auto, go 1.27.5); `nsh check` PASS; `web/console-nsh/scripts/test.sh` PASS (271 files, 0 failed).
 
 Not checked: live visual inspection of the Console UI in an interactive browser against a real LLM provider was not done; covered by headless/Chrome component and WebSocket tests plus Go HTTP/WebSocket tests.
+
+## factory · review · 2026-12-27 07:13
+head: 8d1fa713134720e25e2638763558d32c6aad88c6
+verdict: fix
+fix:
+- [P1] cmd/mistermorph/consolecmd/skill_suggestions.go:432: Accepting a create suggestion accepts an edited skill_id; AtomicWriteAndVerifySkill never receives sug.Action and decides solely from whether the target SKILL.md already exists, so editing skill_id to an existing writable skill overwrites it. Invariant: a `create` accept must refuse any skill_id that already exists under the primary root, and an `update` accept must write only the suggestion's confirmed target id (edited id equal to it, or no edit).
+- [P1] internal/skillextract/pipeline.go:239: Existing SKILL.md content loaded for the Step 2 merge is passed through redactor.RedactString only (also line 260), missing the JSON-quoted sensitive-KV redaction used for conversation and generated output (redactWithJSONSensitiveKV, pipeline.go:320), so e.g. a JSON api_key value in an existing skill reaches the Step 2 model request unredacted. Invariant: every text sent to the model or persisted must go through the same redaction (guard patterns + JSON sensitive KV).
+- [P1] internal/skillinstall/static_audit.go:96: AuditStaticSkillMD checks remote-pipe-to-shell, protected files and prompt injection but has no data-exfiltration check, so a generated/edited SKILL.md instructing upload of local credential files to an external address passes SanitizeAndValidateSkillMD and can be accepted. Invariant: skills that send local files/credentials to external endpoints must be rejected by the static audit at generation and at accept.
+notes:
+- [P2] cmd/mistermorph/consolecmd/local_runtime.go:3127: Incognito topics run /clear handling that persists topic id/clear task/time in the agent DB even when auto-extract is disabled, with no cleanup on incognito topic deletion. Incognito topics should skip this persistence.
+- [P2] web/console-nsh/components/chat/ChatSkillSuggestionCard.tsx:104: Collapsing the preview after editing exits edit state and Save then submits the original suggestion content, losing the draft. Collapsing must preserve the draft; only explicit cancel discards it.
+- [P2] cmd/mistermorph/consolecmd/local_runtime.go:2978: Before the final reply frame, the code synchronously scans full history, serializes the task result and checks the DB, so long topics pay this even in cooldown. The spec's post-turn work should not block the final reply.
+- Install (review coder): nsh auto-installed nsh-extra v0.10.1 into the throwaway HOME only; no other installs. Tests: gofmt/vet/go test PASS, nsh check PASS, web/console-nsh/scripts/test.sh PASS (271 files, 0 failed); first Console run failed in the throwaway HOME for missing Rust toolchain, passed on rerun with the existing toolchain. Not checked: live interactive browser UI against a real LLM provider.
