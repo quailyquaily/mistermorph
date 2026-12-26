@@ -1,6 +1,6 @@
 ---
 branch: factory/FT356-plugin-square-logo
-round: 1
+round: 2
 ---
 # Plugins: optional square logo field in .morph-plugin/plugin.json, served via GET /plugins/logo and shown in list, detail, and canvas header
 
@@ -148,3 +148,19 @@ notes:
 - Tests: gofmt PASS, go vet PASS; first full `go test ./...` run had 3 failures (TestChannelExampleModule cursor mismatch, two journal-compaction timing tests) that passed on isolated rerun (3/3) with no causal link to this diff — flake notes, not fix. `nsh check` PASS (0 type errors); web/console-nsh/scripts/test.sh PASS (270/270 files). Proxy and logo Go tests re-run by manager PASS.
 - Installs: nsh auto-installed nsh-extra 0.10.1 and TypeScript 7.0.2 for check/test.
 - Not checked: no live Console visual/E2E inspection; no native-client rendering check.
+
+## factory · plan · 2026-12-26 17:07
+Replan (fix round 2): the round-1 Design assumed registering /plugins/logo in plugins.HTTPHandler.Routes() exposes it everywhere handler.Routes() is iterated. That misses the local in-process runtime: daemonruntime registered plugin routes only under AgentSettingsEnabled (server_routes_system.go), which consoleLocalRuntime.routesOptions deliberately leaves false because the Console serves /settings/agent, /auth/codex/* and /settings/plugins* itself via registerConsoleOwnedSettingsRoutes. PluginLogo fetches go through handleProxyDownload to that in-process handler, so they 404'd.
+Root cause: plugin-route registration was coupled to agent-settings enablement, but plugin assets are needed by runtimes whose settings are served elsewhere.
+Updated Design: registerRuntimePluginRoutes is decoupled from AgentSettingsEnabled and runs whenever RuntimePaths.StateDir is configured (what the plugin handler actually needs; PluginsDir only drives Active). Agent-settings and codex-auth routes stay behind AgentSettingsEnabled, so the local runtime does not gain them. No new RoutesOptions flag, no caller changes; channel runtimes (AgentSettingsEnabled=true, paths from reader) are unchanged.
+Updated Scope: internal/daemonruntime/server_routes_system.go only, plus regression tests in plugin_logo_proxy_test.go (real routesOptions wiring, AgentSettingsEnabled asserted false, /settings/agent and /auth/codex/status asserted 404, unauthenticated logo asserted 401) and server_plugins_test.go. No Console source changes.
+Decisions: gate on non-empty StateDir rather than PluginsDir, so plugins-disabled runtimes still serve inactive plugin routes and partial RuntimePaths without StateDir cannot construct a store at a relative path. The lazy fix (set AgentSettingsEnabled=true in routesOptions) was rejected: it would expose settings routes the Console owns separately.
+Checking: regression tests fail pre-fix (404) and pass post-fix; gofmt clean, go vet ./... and go test ./... pass (manager re-ran). Review notes P2/P3 left untouched per fix scope.
+
+## factory · 2026-12-26 17:07
+Fix round 2 built on `factory/FT356-plugin-square-logo` (9a53cbed8): decoupled registerRuntimePluginRoutes from AgentSettingsEnabled in internal/daemonruntime/server_routes_system.go (now gated on a configured StateDir), so the Console in-process runtime serves GET /plugins/logo for installed and preview plugins while /settings/agent* and /auth/codex/* stay off that runtime. Regression coverage: plugin_logo_proxy_test.go now uses the real consoleLocalRuntime.routesOptions wiring instead of forcing AgentSettingsEnabled on, and server_plugins_test.go covers decoupled registration, auth, inactive plugins, and empty-StateDir partial paths.
+Decisions: gate on StateDir, not PluginsDir; no new flag; no PluginLogo/Console changes.
+Installs: none.
+Tests: pre-fix both regression tests FAIL (404 where 200/401 was expected); post-fix PASS. Manager re-checked: gofmt clean, go vet ./... PASS, go test ./... PASS, no never-path changes, worktree clean.
+Not checked: Console UI not visually inspected; no web/console-nsh sources changed this round, so nsh check/test.sh not re-run. Review P2 notes (fake-PNG PluginLogo tests, in-flight logout repopulating cache) and P3 vitepress docs gap remain open, outside this fix.
+Round: 2.
