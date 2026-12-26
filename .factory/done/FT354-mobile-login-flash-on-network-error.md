@@ -109,3 +109,6 @@ head: 1af3fa7b64dbd00fc96d9109364786d3c842fc3c
 verdict: pass
 notes:
 - [P2] web/console-nsh/tests/router-auth-me-failure.test.tsx:186: the test waits for the main screen to appear before calling expectNoDetour, so it could miss a login page mounted briefly before that; the same pattern is at lines 196 and 319. The acceptance asks for coverage from launch to the target page appearing. The implementation itself passes code review, but the test cannot fully prove this.
+
+## factory · 2026-12-26 09:19
+Shipped (scheduled auto): merged into `master` as `49c0e753` (`49c0e753e2c78b35519baf072cdd0c8d2f249e70`), tagged `v0.3.217` (at `ce0dc05b`). Item tests (`nsh check`, `router-auth-me-failure.test.tsx` + login/session/cache suites) and full base gate (`gofmt`, `go vet ./...`, `go test ./...` 179 packages ok, `nsh check`, full `web/console-nsh/scripts/test.sh` 270 files 0 failed) pass. Linked issues/PRs: none. Branch not deleted.
