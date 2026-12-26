@@ -155,7 +155,7 @@ func (s *chatSession) topicCommand(ctx context.Context, args string) (*chatcomma
 			return nil, err
 		}
 		key := s.conversationKey()
-		s.topicID = ""
+		s.setTopicID("")
 		if _, _, err := s.sharedWorkspaces.Delete(key); err != nil {
 			return nil, err
 		}

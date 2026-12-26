@@ -35,7 +35,9 @@ func (m *chatModel) syncSharedActivity() tea.Cmd {
 	}
 	wasThinking := m.thinking
 	m.thinking = true
-	m.thinkingMessage, m.thinkingTool = "waiting for model", false
+	m.turnErr = ""
+	m.turnDone = false
+	m.thinkingMessage, m.thinkingTool, m.thinkingProgress = "waiting for model", false, nil
 	if pending {
 		m.thinkingMessage = "sending"
 	}
@@ -48,12 +50,20 @@ func (m *chatModel) syncSharedActivity() tea.Cmd {
 		} else if !active.CreatedAt.IsZero() {
 			m.runStartedAt = active.CreatedAt
 		}
-		if stream := m.streams[active.ID]; stream != nil && stream.activity != "" {
-			m.thinkingMessage, m.thinkingTool = stream.activity, true
+		if stream := m.streams[active.ID]; stream != nil {
+			if stream.activity != "" {
+				m.thinkingMessage, m.thinkingTool = stream.activity, true
+			}
+			if stream.planProgress != nil {
+				m.thinkingProgress = stream.planProgress
+			}
 		}
 		if activity := m.traceActivity[active.ID]; activity != "" {
 			m.thinkingMessage = activity
 			m.thinkingTool = false
+		}
+		if m.thinkingProgress == nil && m.traceProgress != nil {
+			m.thinkingProgress = m.traceProgress[active.ID]
 		}
 	}
 	if m.runStartedAt.IsZero() {

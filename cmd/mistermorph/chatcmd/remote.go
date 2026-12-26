@@ -18,6 +18,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/runtimecommands"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/termstatus"
 	"github.com/spf13/cobra"
 )
 
@@ -45,12 +46,21 @@ func runRemoteChat(cmd *cobra.Command, c *remoteClient, id, version string) erro
 		m.applyLoaded(msg)
 
 	}
+	launchDir, _ := os.Getwd()
+	reporter := newChatTermReporter(cmd, launchDir)
+	defer func() { _ = reporter.Close() }()
+	m.termStatus = reporter
+	reporter.SetTopic(m.activeRemoteTopicID())
+
 	workspace := m.status.workspace
 	if workspace == "" {
 		workspace = m.defaultWorkspace
 	}
 	printChatSessionHeader(cmd.OutOrStdout(), m.provider, m.status.model, workspace, version)
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout())).Run()
+	if err == nil && m.deliberateExit {
+		reporter.ClearResume()
+	}
 	return err
 }
 
@@ -275,6 +285,8 @@ func (m *chatModel) applyLoaded(r remoteLoaded) {
 		m.cursor = r.cursor
 		m.hasChat = true
 		m.listing = false
+		m.turnErr = ""
+		m.turnDone = false
 		m.renew()
 	}
 	m.topic = r.topic
@@ -285,7 +297,31 @@ func (m *chatModel) applyLoaded(r remoteLoaded) {
 	m.notice = ""
 	m.delay = 3 * time.Second
 	for _, t := range r.tasks {
+		prev, existed := m.tasks[t.ID]
 		m.tasks[t.ID] = t
+		if r.refresh && t.TopicID == m.id {
+			switch {
+			case t.Status == taskdomain.TaskFailed && (!existed || prev.Status != taskdomain.TaskFailed):
+				errText := termstatus.SingleLine(t.Error)
+				if errText == "" {
+					errText = "Task failed"
+				}
+				m.turnErr = errText
+				m.turnDone = false
+			case t.Status == taskdomain.TaskDone && (!existed || prev.Status != taskdomain.TaskDone):
+				cmdName, _ := chatcommands.ParseCommand(t.Task)
+				if !isSharedTaskCommand(chatcommands.NormalizeCommand(cmdName)) {
+					m.turnDone = true
+					m.turnErr = ""
+				}
+			case t.Status == taskdomain.TaskCanceled && (!existed || prev.Status != taskdomain.TaskCanceled):
+				m.turnDone = false
+				m.turnErr = ""
+			}
+		}
+	}
+	if !r.refresh && m.termStatus != nil {
+		m.termStatus.SetTopic(m.id)
 	}
 	var latest *taskdomain.TaskInfo
 	for _, task := range m.tasks {
@@ -365,8 +401,13 @@ func (m *chatModel) newDraft() tea.Cmd {
 	m.listing = false
 	m.hasChat = true
 	m.deleted = false
+	m.turnErr = ""
+	m.turnDone = false
 	m.resetTopicHistory()
 	m.notice = ""
+	if m.termStatus != nil {
+		m.termStatus.SetTopic("")
+	}
 	return nil
 }
 func (m *chatModel) write(kind, method, path string, body any) tea.Cmd {
@@ -431,6 +472,7 @@ func (m *chatModel) command(text string) tea.Cmd {
 	}
 	switch {
 	case text == "/quit" || text == "/exit":
+		m.markDeliberateExit()
 		m.cancel()
 		m.closeStreams()
 		return tea.Quit
@@ -776,6 +818,7 @@ func (m *chatModel) updateShared(msg tea.Msg) (tea.Cmd, bool) {
 				m.selected = 0
 				return nil, true
 			}
+			m.markDeliberateExit()
 			m.cancel()
 			m.closeStreams()
 			return tea.Quit, true

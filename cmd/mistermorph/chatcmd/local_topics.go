@@ -111,7 +111,7 @@ func (s *chatSession) closeLocalTopics() {
 
 func (s *chatSession) selectLocalTopic(id string) error {
 	if id == "" {
-		s.topicID = ""
+		s.setTopicID("")
 		return nil
 	}
 	if daemonruntime.IsSoloTopicID(id) {
@@ -128,7 +128,8 @@ func (s *chatSession) selectLocalTopic(id string) error {
 	if err != nil {
 		return err
 	}
-	s.topicID, s.workspaceDir = id, resolved.WorkspaceDir
+	s.workspaceDir = resolved.WorkspaceDir
+	s.setTopicID(id)
 	s.refreshProjectScope()
 	return nil
 }
@@ -143,7 +144,7 @@ func (s *chatSession) startLocalTask(id, input string) (daemonruntime.TaskInfo, 
 		if err != nil {
 			return daemonruntime.TaskInfo{}, err
 		}
-		s.topicID = topic.ID
+		s.setTopicID(topic.ID)
 		if s.workspaceDir != "" {
 			if _, _, err := s.sharedWorkspaces.Set(s.conversationKey(), workspace.Attachment{WorkspaceDir: s.workspaceDir}); err != nil {
 				return daemonruntime.TaskInfo{}, err
