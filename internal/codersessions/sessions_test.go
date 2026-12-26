@@ -38,6 +38,10 @@ func fakeServer() {
 		fakeGrok()
 		return
 	}
+	if isFakeCopilot(os.Args[1:]) {
+		fakeCopilot()
+		return
+	}
 	scan := bufio.NewScanner(os.Stdin)
 	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
 	reply := func(id json.RawMessage, v any) { write(map[string]any{"id": id, "result": v}) }

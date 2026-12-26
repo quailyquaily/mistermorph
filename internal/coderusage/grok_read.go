@@ -33,9 +33,11 @@ var (
 )
 
 // IsQuotaNote reports whether a quota read's error says there is nothing to read (no sign-in, a
-// CLI that cannot say, a plan whose limits are a team's) rather than that the read failed.
+// CLI that cannot say, a plan whose limits are a team's, unlimited entitlement) rather than that
+// the read failed.
 func IsQuotaNote(err error) bool {
-	return errors.Is(err, ErrGrokSignIn) || errors.Is(err, ErrGrokNoUsageHere) || errors.Is(err, ErrGrokTeamManaged)
+	return errors.Is(err, ErrGrokSignIn) || errors.Is(err, ErrGrokNoUsageHere) || errors.Is(err, ErrGrokTeamManaged) ||
+		errors.Is(err, ErrCopilotSignIn) || errors.Is(err, ErrCopilotUnlimited) || errors.Is(err, ErrCopilotNoQuota)
 }
 
 // grokUsageEnvelope is the part of `grok usage --json` read here, as grok 2.0.7 printed it for a

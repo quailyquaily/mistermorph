@@ -18,7 +18,7 @@ func TestGrokHostAndBackend(t *testing.T) {
 	if got := Host(BackendCodex); got != "codex-cli" {
 		t.Fatalf("Host(codex) = %q", got)
 	}
-	if want := []string{BackendCodex, BackendClaude, BackendAgy, BackendGrok}; !slices.Equal(Backends, want) {
+	if want := []string{BackendCodex, BackendClaude, BackendAgy, BackendGrok, BackendCopilot}; !slices.Equal(Backends, want) {
 		t.Fatalf("Backends = %v, want %v", Backends, want)
 	}
 	run := Run{Backend: BackendGrok, Turns: 1, Models: []ModelUsage{

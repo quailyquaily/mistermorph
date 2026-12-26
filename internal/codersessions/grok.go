@@ -53,12 +53,16 @@ type grokPending struct {
 	method string
 }
 
-// cancelled is the answer that tells grok the user did not answer.
+// cancelled is the answer that tells an ACP server the user did not answer.
 func (p grokPending) cancelled() any {
-	if p.method == "session/request_permission" {
+	switch p.method {
+	case "session/request_permission":
 		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}
+	case "elicitation/create":
+		return map[string]any{"action": "cancel"}
+	default:
+		return map[string]any{"outcome": "cancelled"}
 	}
-	return map[string]any{"outcome": "cancelled"}
 }
 
 func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run, bool, error) {
