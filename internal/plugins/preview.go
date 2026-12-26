@@ -48,6 +48,9 @@ type Preview struct {
 	Title        string        `json:"title,omitempty"`
 	Version      string        `json:"version,omitempty"`
 	Description  string        `json:"description,omitempty"`
+	Logo         string        `json:"logo,omitempty"`
+	LogoHash     string        `json:"logo_hash,omitempty"`
+	LogoProblem  string        `json:"logo_problem,omitempty"`
 	Source       PreviewSource `json:"source"`
 	Skills       []SkillView   `json:"skills"`
 	Capabilities []string      `json:"capabilities,omitempty"`
@@ -345,6 +348,9 @@ func PreviewOf(p *Plugin) Preview {
 		Title:          p.Title,
 		Version:        p.Version,
 		Description:    p.Description,
+		Logo:           p.Logo,
+		LogoHash:       p.LogoHash,
+		LogoProblem:    p.LogoProblem,
 		Skills:         []SkillView{},
 		Capabilities:   append([]string(nil), p.Capabilities...),
 		Hooks:          []HookView{},
@@ -399,6 +405,28 @@ func LookupPreview(id string) (Preview, bool) {
 		return Preview{}, false
 	}
 	return staged.preview, true
+}
+
+// LookupPreviewLogo returns the validated logo asset of a non-expired staged preview owned by s.
+func (s *Store) LookupPreviewLogo(id string) (LogoAsset, bool) {
+	previews.Lock()
+	staged, ok := previews.byID[strings.TrimSpace(id)]
+	if !ok || staged.storeDir != s.dir || time.Now().After(staged.preview.ExpiresAt) || staged.preview.Logo == "" {
+		previews.Unlock()
+		return LogoAsset{}, false
+	}
+	root := staged.checkout
+	if staged.record.Subdir != "" {
+		root = filepath.Join(staged.checkout, filepath.FromSlash(staged.record.Subdir))
+	}
+	rel := staged.preview.Logo
+	previews.Unlock()
+
+	validated, err := readLogoData(root, rel)
+	if err != nil {
+		return LogoAsset{}, false
+	}
+	return LogoAsset{MIME: validated.MIME, Hash: validated.Hash, Data: validated.Data}, true
 }
 
 // PreviewedInstall names the preview to install, with what the caller believes it holds.

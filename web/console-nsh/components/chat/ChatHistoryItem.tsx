@@ -650,7 +650,7 @@ export function ChatHistoryItem(props: {
           <If when={skillInstall()}>
             {(preview) => <ChatSkillInstallPreview preview={preview()} foldKey={`${item()?.id}:skill`} folds={ctx.folds} />}
           </If>
-          <If when={pluginInstall()}>{(preview) => <ChatPluginInstallPreview preview={preview()} />}</If>
+          <If when={pluginInstall()}>{(preview) => <ChatPluginInstallPreview preview={preview()} endpointRef={ctx.endpointRef()} />}</If>
           <If when={approvalReasons().length && !installPreview()}>
             <View class="gap-1">
               <Each of={approvalReasons()} key={(reason, index) => `${reason}:${index}`}>

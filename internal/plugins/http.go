@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +68,7 @@ func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
 // Routes are the paths under a settings prefix, for the servers that register them.
 func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
+		"/plugins/logo":                     h.Logo,
 		"/settings/plugins":                 h.List,
 		"/settings/plugins/preview":         h.Preview,
 		"/settings/plugins/preview-archive": h.PreviewArchive,
@@ -96,6 +98,9 @@ type View struct {
 	Title        string      `json:"title,omitempty"`
 	Version      string      `json:"version,omitempty"`
 	Description  string      `json:"description,omitempty"`
+	Logo         string      `json:"logo,omitempty"`
+	LogoHash     string      `json:"logo_hash,omitempty"`
+	LogoProblem  string      `json:"logo_problem,omitempty"`
 	Capabilities []string    `json:"capabilities,omitempty"`
 	Skills       []SkillView `json:"skills"`
 	// Hooks are the events the plugin has commands for, by name.
@@ -139,6 +144,7 @@ func (h *HTTPHandler) view(r Record) View {
 	}
 	v.ID, v.Title = p.ID, p.Title
 	v.Version, v.Description, v.Skipped = p.Version, p.Description, p.Skipped
+	v.Logo, v.LogoHash, v.LogoProblem = p.Logo, p.LogoHash, p.LogoProblem
 	for _, server := range p.MCPServers {
 		v.MCPServers = append(v.MCPServers, server.Name)
 	}
@@ -195,6 +201,90 @@ func (h *HTTPHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeList(w, http.StatusOK)
+}
+
+// Logo serves GET /plugins/logo?name=<plugin>[&v=<hash>] or ?preview_id=<id>[&v=<hash>].
+func (h *HTTPHandler) Logo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeHTTPError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	query := r.URL.Query()
+	name := strings.TrimSpace(query.Get("name"))
+	previewID := strings.TrimSpace(query.Get("preview_id"))
+	version := strings.TrimSpace(query.Get("v"))
+	if (name == "" && previewID == "") || (name != "" && previewID != "") {
+		writeHTTPError(w, http.StatusBadRequest, "specify exactly one of name or preview_id")
+		return
+	}
+
+	var asset LogoAsset
+	if name != "" {
+		records, err := h.store.List()
+		if err != nil {
+			writeHTTPError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		idx, err := find(records, name)
+		if err != nil {
+			writeHTTPError(w, http.StatusNotFound, "plugin logo not found")
+			return
+		}
+		p, err := h.store.Load(records[idx])
+		if err != nil || p.Logo == "" {
+			writeHTTPError(w, http.StatusNotFound, "plugin logo not found")
+			return
+		}
+		validated, err := readLogoData(p.Root, p.Logo)
+		if err != nil {
+			writeHTTPError(w, http.StatusNotFound, "plugin logo not found")
+			return
+		}
+		asset = LogoAsset{MIME: validated.MIME, Hash: validated.Hash, Data: validated.Data}
+	} else {
+		var ok bool
+		asset, ok = h.store.LookupPreviewLogo(previewID)
+		if !ok {
+			writeHTTPError(w, http.StatusNotFound, "plugin logo not found")
+			return
+		}
+	}
+
+	etag := `"` + asset.Hash + `"`
+	w.Header().Set("Content-Type", asset.MIME)
+	w.Header().Set("Content-Disposition", "inline")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("ETag", etag)
+	if version != "" && version == asset.Hash {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	if ifNoneMatchMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(asset.Data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(asset.Data)
+}
+
+func ifNoneMatchMatches(headerVal, etag string) bool {
+	if strings.TrimSpace(headerVal) == "" {
+		return false
+	}
+	for _, part := range strings.Split(headerVal, ",") {
+		candidate := strings.TrimSpace(part)
+		if candidate == "*" {
+			return true
+		}
+		candidate = strings.TrimPrefix(candidate, "W/")
+		if candidate == etag {
+			return true
+		}
+	}
+	return false
 }
 
 // change runs one POST route: it decodes the body, applies fn and answers with the new list.

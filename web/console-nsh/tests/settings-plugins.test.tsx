@@ -647,3 +647,104 @@ test("Plugins: a ZIP file or a plugin folder dropped on the section opens the Ad
   await web.app.waitFor("The dropped items could not be read.");
   expect(web.app.host.calls().some((call) => call.name === "morph.file.drop")).toBe(false);
 });
+
+test("Plugins: square logos render in list, detail, install preview, and Canvas modal; logo_problem shows in detail and skips fetching", async () => {
+  const WITH_LOGO = {
+    ...ADECK,
+    name: "withlogo",
+    title: "With Logo",
+    logo: "logo.png",
+    logo_hash: "0123456789abcdef",
+    canvas: { entry: "canvas/index.html", title: "Logo Deck", actions: [] },
+  };
+  const BAD_LOGO = {
+    name: "badlogo",
+    source: "https://github.com/acme/badlogo.git",
+    enabled: true,
+    skills: [],
+    hooks: [],
+    logo_problem: "SVG logos are not supported; use PNG, WebP, or JPEG",
+  };
+  const NO_LOGO = { ...LOCAL, name: "nologo" };
+  const LOGO_PREVIEW = {
+    ...PREVIEW,
+    preview_id: "pp_logo",
+    name: "newlogo",
+    logo: "assets/logo.webp",
+    logo_hash: "fedcba9876543210",
+  };
+  const logoDownloads: string[] = [];
+  const { app } = await openFixture({
+    view: "plugins",
+    api: {
+      "GET /settings/plugins": list(WITH_LOGO, BAD_LOGO, NO_LOGO),
+      "GET /settings/plugins/canvas": {
+        status: 200,
+        body: {
+          id: "withlogo",
+          name: "Logo Deck",
+          entry: "canvas/index.html",
+          html: "<!doctype html><p>Deck</p>",
+          actions: [],
+          state: null,
+          state_revision: "s1",
+        },
+      },
+      "POST /settings/plugins/preview": { status: 200, body: { ok: true, preview: LOGO_PREVIEW } },
+      "GET /proxy/download": (req) => {
+        const uri = req.query.get("uri") || "";
+        logoDownloads.push(uri);
+        return { status: 200, headers: { "content-type": "image/png" }, body: "png-bytes" };
+      },
+    },
+  });
+
+  await app.waitFor("id:plugins-list-logo-withlogo");
+  expect(app.layout("id:plugins-list-logo-withlogo")?.width).toBe(32);
+  expect(app.layout("id:plugins-list-logo-withlogo")?.height).toBe(32);
+  expect(app.shows("id:plugins-list-logo-badlogo")).toBe(true);
+  expect(app.shows("id:plugins-list-logo-nologo")).toBe(true);
+
+  // Only the plugin with a valid logo_hash fetches /plugins/logo.
+  await app.waitUntil(() => logoDownloads.length === 1);
+  expect(logoDownloads).toEqual(["/plugins/logo?name=withlogo&v=0123456789abcdef"]);
+
+  // Opening detail shows the 44pt logo and reuses the module cache (no duplicate fetch).
+  await app.press("label:withlogo");
+  await app.waitFor("id:plugins-detail-logo");
+  expect(app.layout("id:plugins-detail-logo")?.width).toBe(44);
+  expect(app.layout("id:plugins-detail-logo")?.height).toBe(44);
+  expect(app.shows("id:plugins-logo-problem")).toBe(false);
+  expect(logoDownloads.length).toBe(1);
+
+  // Opening the Settings Canvas modal shows a 20pt PluginLogo beside the title.
+  await app.press("id:plugins-canvas-open");
+  await app.waitFor("id:plugins-canvas-dialog");
+  await app.waitFor("id:plugins-canvas-dialog-logo");
+  expect(app.layout("id:plugins-canvas-dialog-logo")?.width).toBe(20);
+  expect(app.layout("id:plugins-canvas-dialog-logo")?.height).toBe(20);
+  expect(app.shows("id:plugins-canvas-dialog >> text:Logo Deck")).toBe(true);
+  await app.press("id:plugins-canvas-dialog-close");
+  await app.waitFor("id:plugins-canvas-dialog", { state: "gone" });
+  await app.press("id:plugins-pane-close");
+  await app.waitFor("id:plugins-pane", { state: "gone" });
+
+  // A degraded logo surfaces its problem in detail and never fetches /plugins/logo.
+  await app.press("label:badlogo");
+  await app.waitFor("id:plugins-logo-problem");
+  expect(app.texts()).toContain("SVG logos are not supported; use PNG, WebP, or JPEG");
+  expect(app.shows("id:plugins-detail-logo")).toBe(true);
+  expect(logoDownloads.length).toBe(1);
+
+  // Preview card renders a 36pt PluginLogo fetched via preview_id.
+  await app.press("id:plugins-pane-close");
+  await app.waitFor("id:plugins-pane", { state: "gone" });
+  await app.press("id:plugins-add");
+  await app.waitFor("id:plugins-source");
+  await app.type("id:plugins-source", "https://github.com/acme/newlogo");
+  await app.press("id:plugins-preview");
+  await app.waitFor("id:chat-plugin-preview-logo");
+  expect(app.layout("id:chat-plugin-preview-logo")?.width).toBe(36);
+  expect(app.layout("id:chat-plugin-preview-logo")?.height).toBe(36);
+  await app.waitUntil(() => logoDownloads.includes("/plugins/logo?preview_id=pp_logo&v=fedcba9876543210"));
+});

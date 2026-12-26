@@ -33,6 +33,12 @@
       "type": "string",
       "description": "One or two sentences saying what the plugin does, shown in the Console, in install previews and to the model."
     },
+    "logo": {
+      "type": "string",
+      "description": "An optional square logo image for the plugin shown in the Console (plugin list, detail, preview, and Canvas headers). A relative POSIX path inside the plugin folder pointing to a static PNG, WebP, or JPEG file (no SVG, no animated images), strictly square between 256x256 and 2048x2048 pixels, and at most 2 MiB.",
+      "minLength": 5,
+      "pattern": "^[^/\\\\:][^\\\\:]*\\.([Pp][Nn][Gg]|[Ww][Ee][Bb][Pp]|[Jj][Pp][Ee]?[Gg])$"
+    },
     "files": {
       "type": "array",
       "description": "Every file of the plugin, as paths relative to its folder with / between parts. When given, each must exist as a regular file when the plugin loads. Required when the plugin is installed from a manifest served over HTTP(S), where it is the list of files to download.",

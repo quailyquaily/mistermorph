@@ -105,6 +105,7 @@ Available on both the Console API and each runtime API:
 
 | Endpoint | Purpose |
 | --- | --- |
+| `GET /plugins/logo` | Serve a plugin's validated square logo (`?name=<plugin>[&v=<hash>]` for installed plugins regardless of enabled state, or `?preview_id=<id>[&v=<hash>]` for an active install preview). |
 | `GET /settings/plugins` | List installed plugins, states, metadata, and non-secret config status. |
 | `POST /settings/plugins/preview` | Stage and preview a remote/local `source`, or pass `name` to preview an update for an installed updatable plugin. |
 | `POST /settings/plugins/preview-archive` | Stage and preview an uploaded `.zip` (`multipart/form-data` field `"file"` or raw `application/zip` body up to 32 MiB); responds `{"ok": true, "preview": ...}`. |
@@ -164,7 +165,7 @@ When `tools.tool_search.enabled` is active, normal conversations can also discov
 
 | Component | Location | Behavior in Mister Morph |
 | --- | --- | --- |
-| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | Optional (defaults to folder name). Both support `name`, `version`, `description`, `hooks` and MCP servers. Native `.morph-plugin/plugin.json` adds `id`, `title`, `files`, `capabilities`, `env`, `config`, `canvas`, `jobs`, `channel`, and `memory`. Claude Code's manifest also has `skills` and `agents` paths, which are read from it only. |
+| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | Optional (defaults to folder name). Both support `name`, `version`, `description`, `hooks` and MCP servers. Native `.morph-plugin/plugin.json` adds `id`, `title`, `logo`, `files`, `capabilities`, `env`, `config`, `canvas`, `jobs`, `channel`, and `memory`. Claude Code's manifest also has `skills` and `agents` paths, which are read from it only. |
 | Configuration | `config` in `.morph-plugin/plugin.json` | User settings in **Settings › Plugins** and `morph plugins config`. See [Plugin configuration](#plugin-configuration). |
 | Skills | `skills/<skill>/SKILL.md` (plus the `skills` paths of a Claude Code manifest) | Registered alongside user skills as `<plugin>:<skill>`. |
 | Hooks | `hooks/hooks.json`, or manifest `hooks` | Shell commands, and calls of the plugin's own MCP tools, at lifecycle events. See [Hooks](#hooks). |
@@ -211,6 +212,7 @@ The schema checks the shape of a manifest. `morph plugins validate` also checks 
 
 - **`id`**: Optional identifier the developer picks and keeps: a reversed domain name the developer owns, in lower case (`com.example.demo`; at most 128 characters). `name` is still what the plugin is installed, configured and listed under; `id` says which plugin it *is*. A plugin whose `id` an installed plugin already has is not installed under another name, so one plugin cannot be installed twice, and a store can tell two plugins of the same name apart. A plugin without an `id` is never refused for it.
 - **`title`**: Optional name people are shown: for the plugin, for its Console page, and for its channel. One line of at most 64 characters; without it `name` is shown.
+- **`logo`**: Optional square logo image shown in the Console (plugin list, detail drawer, install previews, and Canvas headers). Must be a relative POSIX path inside the plugin folder (no URLs, no symlinks) pointing to a static `.png`, `.webp`, `.jpg`, or `.jpeg` file (SVG and animated PNG/WebP are rejected), strictly square between **256×256** and **2048×2048** pixels, and at most **2 MiB**. When `files` is also declared, list the logo path there too (`morph plugins validate` reports an error if it is missing). An invalid declared logo degrades cleanly: the plugin still loads without a logo, reports `logo_problem` in metadata and Console detail, and fails `morph plugins validate`.
 - **`files`**: Optional array of relative POSIX file paths within the plugin root. Entries cannot be empty, start with `/`, contain `\`, `.` or `..` segments, control characters, duplicates, or `.git/...` paths. When present, `mistermorph` verifies at load time that every listed path exists as a regular file inside the plugin root. Required (non-empty) for HTTP(S) manifest-directory installs.
 - **`capabilities`**: Optional array of host bridges and context permissions requested at the plugin root. Granted capabilities appear in the install preview and **Settings › Plugins**:
   - `"voice"`: Proxies button-driven voice turns (host microphone recording, `/voice/transcribe`, task submission, and streaming `/voice/speech` playback with real-time level and pitch events) over the Canvas message bridge without exposing tokens or network access to the page.

@@ -1,7 +1,10 @@
 package plugins
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -203,6 +206,9 @@ func TestManifestSchemaTakesTheRepositorysPlugins(t *testing.T) {
 		"a page without an entry":       `{"canvas":{"start_expanded":true}}`,
 		"a media origin as an object":   `{"canvas":{"entry":"index.html","media":[{"origin":"https://cdn.example.com"}]}}`,
 		"a hook without a command":      `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"command"}]}]}}}`,
+		"an svg logo":                   `{"logo":"logo.svg"}`,
+		"an absolute logo path":         `{"logo":"/logo.png"}`,
+		"a URL logo":                    `{"logo":"https://example.com/logo.png"}`,
 	} {
 		var doc map[string]any
 		if err := json.Unmarshal([]byte(manifest), &doc); err != nil {
@@ -249,6 +255,13 @@ func TestManifestExampleLoads(t *testing.T) {
 	for path, body := range files {
 		writeFile(t, filepath.Join(root, filepath.FromSlash(path)), body)
 	}
+	var logoBuf bytes.Buffer
+	if err := png.Encode(&logoBuf, image.NewNRGBA(image.Rect(0, 0, 256, 256))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "logo.png"), logoBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	report := Validate(root)
 	if len(report.Problems) != 0 || len(report.Notes) != 0 {
 		t.Fatalf("problems = %v, notes = %v", report.Problems, report.Notes)
@@ -257,8 +270,8 @@ func TestManifestExampleLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.ID != "com.example.notes" || p.Title != "Notes" || p.Canvas.Title != "Notes" || p.Channel.Title != "Notes" || len(p.Skipped) != 0 {
-		t.Errorf("id = %q, title = %q, page = %q, channel = %q, skipped = %v", p.ID, p.Title, p.Canvas.Title, p.Channel.Title, p.Skipped)
+	if p.ID != "com.example.notes" || p.Title != "Notes" || p.Logo != "logo.png" || p.LogoMIME != "image/png" || len(p.LogoHash) != 16 || p.Canvas.Title != "Notes" || p.Channel.Title != "Notes" || len(p.Skipped) != 0 {
+		t.Errorf("id = %q, title = %q, logo = %q (%s, %s), page = %q, channel = %q, skipped = %v", p.ID, p.Title, p.Logo, p.LogoMIME, p.LogoHash, p.Canvas.Title, p.Channel.Title, p.Skipped)
 	}
 	if tool := p.Hooks[EventPostToolUse][0].Handlers[0]; tool.MCPServer != "notes" || tool.MCPTool != "index_file" || !tool.Async {
 		t.Errorf("tool hook = %+v", tool)

@@ -15,6 +15,8 @@ export interface CanvasPlugin {
   title: string;
   /** Its manifest asks for the page to open expanded (`canvas.start_expanded`). */
   startExpanded: boolean;
+  /** Content hash of its validated square logo (`logo_hash`), empty when absent. */
+  logoHash?: string;
 }
 
 const DRAFT_SCOPE = "\u0001new";
@@ -55,7 +57,10 @@ export function createTopicCanvas(options: {
     const plugins: CanvasPlugin[] = [];
     for (const item of listed?.active !== false && Array.isArray(listed?.items) ? listed.items : []) {
       const name = String(item?.name || "").trim();
-      if (name && item?.enabled === true && item?.canvas) plugins.push({ name, title: String(item.canvas.title || "").trim() || name, startExpanded: item.canvas.start_expanded === true });
+      if (name && item?.enabled === true && item?.canvas) {
+        const logoHash = String(item.logo_hash || "").trim() || undefined;
+        plugins.push({ name, title: String(item.canvas.title || "").trim() || name, startExpanded: item.canvas.start_expanded === true, logoHash });
+      }
     }
     catalog.set({ endpointRef, plugins, listed: listed?.active !== false && Array.isArray(listed?.items) });
   }
@@ -156,9 +161,10 @@ export function createTopicCanvas(options: {
     return list.find((name) => name === picked) || list[list.length - 1] || "";
   });
   const titleOf = (name: string) => known().find((item) => item.name.toLowerCase() === name.toLowerCase())?.title || name;
+  const logoHashOf = (name: string) => known().find((item) => item.name.toLowerCase() === name.toLowerCase())?.logoHash || "";
   const title = () => titleOf(plugin());
   /** The conversation's canvases, in the order they were loaded. */
-  const plugins = computed(() => used().map((name) => ({ name, title: titleOf(name) })));
+  const plugins = computed(() => used().map((name) => ({ name, title: titleOf(name), logoHash: logoHashOf(name) })));
   function choose(name: string) {
     const next = String(name || "").trim();
     if (next && untracked(scopeID)) chosen.set({ ...untracked(chosen), [untracked(key)]: next });

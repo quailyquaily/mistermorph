@@ -2859,6 +2859,8 @@ export function Modal(props: {
   /** The panel has gone out (DialogLayer). */
   onClosed?: () => void;
   title?: string;
+  /** Optional leading element rendered before `title` (e.g. a 20pt PluginLogo in Canvas modal). */
+  titleLead?: JSX.Element;
   description?: string;
   size?: ModalSize;
   /** A width of its own in points (Vue's picker dialogs are 720), over `size`. */
@@ -2896,9 +2898,21 @@ export function Modal(props: {
       <View class="min-h-11 flex-row items-stretch border-b border-line">
         <View class="flex-1 justify-center gap-0.5 py-2 pl-3 pr-2">
           <If when={props.title}>
-            <Text class="text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.32px] text-foreground" role="header" style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>
-              {props.title}
-            </Text>
+            <If
+              when={props.titleLead}
+              else={
+                <Text class="text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.32px] text-foreground" role="header" style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>
+                  {props.title}
+                </Text>
+              }
+            >
+              <View class="flex-row items-center gap-2">
+                {props.titleLead}
+                <Text class="min-w-0 flex-1 text-base text-(--text-base) font-semibold leading-(--leading-19-2) tracking-[-0.32px] text-foreground" role="header" style={{ numberOfLines: textEnlarged() ? 0 : 1 }}>
+                  {props.title}
+                </Text>
+              </View>
+            </If>
           </If>
           <If when={props.description}>
             <Text class="text-xs text-(--text-xs) text-muted-foreground">{props.description}</Text>

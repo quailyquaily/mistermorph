@@ -17,6 +17,7 @@
 // a blue ring round the tab's circle. A tab is its 44pt circle, a finger's target, on a desktop and
 // on a phone alike; the small tabs (`size="sm"`) are 38pt circles, in a 44pt square of presses on a
 // phone.
+import type { JSX } from "nsh";
 import { cleanup, effect, View, type ViewRef, windowSize, platform } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { touchSlop } from "../../lib/touchTarget";
@@ -29,6 +30,8 @@ export interface HeadTab<T extends string = string> {
   id: T;
   icon: IconName;
   label: string;
+  /** Optional custom icon renderer inside the 38pt circular tab (preserves selection tint and focus ring). */
+  renderIcon?: (opts: { selected: () => boolean; onLayout: (event: any) => void }) => JSX.Element;
 }
 
 /** The capsule strip's height (44pt, matching `ToolbarPill`), and each tab's press target. */
@@ -179,15 +182,30 @@ export function HeadTabs<T extends string>(props: {
                     report();
                   }}
                 >
-                  <Icon
-                    name={tab().icon}
-                    size={BAR_ICON_SIZE}
-                    color={selected() ? HEAD_TAB_ICON.selected : HEAD_TAB_ICON.idle}
-                    onLayout={(event) => {
-                      icon = boundsFrame(event);
-                      report();
-                    }}
-                  />
+                  <If
+                    when={tab().renderIcon}
+                    else={
+                      <Icon
+                        name={tab().icon}
+                        size={BAR_ICON_SIZE}
+                        color={selected() ? HEAD_TAB_ICON.selected : HEAD_TAB_ICON.idle}
+                        onLayout={(event) => {
+                          icon = boundsFrame(event);
+                          report();
+                        }}
+                      />
+                    }
+                  >
+                    {(render) =>
+                      render()({
+                        selected,
+                        onLayout: (event) => {
+                          icon = boundsFrame(event);
+                          report();
+                        },
+                      })
+                    }
+                  </If>
                 </View>
               </Tab>
             </View>

@@ -5,6 +5,7 @@
 import type { JSX } from "nsh";
 import { Text, View } from "nsh";
 import { Icon } from "../ui";
+import { PluginLogo } from "../plugins/PluginLogo";
 import { openChatLink } from "./ChatMarkdown";
 import { t } from "./i18n";
 import { CONTROL_CORNERS } from "../corners";
@@ -36,7 +37,7 @@ function Code(props: { text: string }) {
 }
 
 /** `note` replaces the closing line, which speaks of the approval card's Approve button. */
-export function ChatPluginInstallPreview(props: { preview: any; note?: string }) {
+export function ChatPluginInstallPreview(props: { preview: any; endpointRef?: string; note?: string }) {
   const p = () => props.preview;
   const replaceTarget = () => {
     const cur = p();
@@ -57,16 +58,26 @@ export function ChatPluginInstallPreview(props: { preview: any; note?: string })
         <If when={p().installed && !p().builtin && !p().replace}>
           <ErrorLine text={t("chat_plugin_preview_installed", { name: p().name })} />
         </If>
-        <View class="gap-0.5">
-          <View class="flex-row flex-wrap items-baseline gap-1.5">
-            <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{p().title || p().name}</Text>
-            <If when={p().version}>
-              <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{p().version}</Text>
+        <View class="flex-row items-start gap-2.5">
+          <PluginLogo
+            endpointRef={props.endpointRef ?? ""}
+            previewId={p().previewId}
+            name={p().name}
+            logoHash={p().logoHash}
+            size={36}
+            testID="chat-plugin-preview-logo"
+          />
+          <View class="min-w-0 flex-1 gap-0.5">
+            <View class="flex-row flex-wrap items-baseline gap-1.5">
+              <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{p().title || p().name}</Text>
+              <If when={p().version}>
+                <Text class="font-mono text-xs text-(--text-xs) text-muted-foreground">{p().version}</Text>
+              </If>
+            </View>
+            <If when={p().description}>
+              <Text class="text-xs text-(--text-xs) text-subtle">{p().description}</Text>
             </If>
           </View>
-          <If when={p().description}>
-            <Text class="text-xs text-(--text-xs) text-subtle">{p().description}</Text>
-          </If>
         </View>
         <View class="gap-1.5">
           <Param name={t("chat_skill_preview_source")}>
