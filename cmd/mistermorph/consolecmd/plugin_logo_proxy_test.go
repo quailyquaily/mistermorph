@@ -54,24 +54,57 @@ func TestHandleProxyDownloadPluginLogoForwardsCacheAndSecurityHeaders(t *testing
 
 	settings := viper.New()
 	configdefaults.Apply(settings)
-	mux := http.NewServeMux()
-	daemonruntime.RegisterRoutes(mux, daemonruntime.RoutesOptions{
-		Mode:                 "console",
-		AuthToken:            "token",
-		AgentSettingsEnabled: true,
-		RuntimePaths: runtimepaths.Paths{
-			StateDir:   stateDir,
-			PluginsDir: filepath.Join(stateDir, plugins.DirName),
+	settings.Set("file_state_dir", stateDir)
+	paths := runtimepaths.FromReader(settings)
+
+	localRT := &consoleLocalRuntime{
+		runtimePaths: paths,
+		generation: &consoleLocalRuntimeGeneration{
+			paths:  paths,
+			reader: settings,
 		},
-		AgentSettingsReader: settings,
-	})
+	}
+	localOpts := localRT.routesOptions("token")
+	if localOpts.AgentSettingsEnabled {
+		t.Fatal("consoleLocalRuntime.routesOptions().AgentSettingsEnabled = true, want false")
+	}
+	inProcessHandler := daemonruntime.NewHandler(localOpts)
 
 	inProcessClient := newInProcessRuntimeEndpointClient(func() inProcessRuntimeView {
-		return inProcessRuntimeView{handler: mux, authToken: "token"}
+		return inProcessRuntimeView{handler: inProcessHandler, authToken: "token"}
 	}, nil)
-	remoteDaemon := httptest.NewServer(mux)
+
+	remoteMux := http.NewServeMux()
+	daemonruntime.RegisterRoutes(remoteMux, daemonruntime.RoutesOptions{
+		Mode:                 "telegram",
+		AuthToken:            "token",
+		AgentSettingsEnabled: true,
+		RuntimePaths:         paths,
+		AgentSettingsReader:  settings,
+	})
+	remoteDaemon := httptest.NewServer(remoteMux)
 	t.Cleanup(remoteDaemon.Close)
 	remoteClient := newDaemonTaskClient(remoteDaemon.URL, "token")
+
+	// Guard against flipping AgentSettingsEnabled on for the local in-process runtime:
+	// Console-owned settings routes must stay absent from the local runtime handler, while
+	// /plugins/logo still enforces bearer auth.
+	t.Run("local runtime keeps agent settings disabled and enforces plugin auth", func(t *testing.T) {
+		for _, path := range []string{"/settings/agent", "/auth/codex/status"} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer token")
+			rec := httptest.NewRecorder()
+			inProcessHandler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("local runtime GET %s status = %d, want 404 (%s)", path, rec.Code, rec.Body.String())
+			}
+		}
+		unauthRec := httptest.NewRecorder()
+		inProcessHandler.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodGet, "/plugins/logo?name=logo-demo", nil))
+		if unauthRec.Code != http.StatusUnauthorized {
+			t.Fatalf("local runtime unauthenticated GET /plugins/logo status = %d, want 401 (%s)", unauthRec.Code, unauthRec.Body.String())
+		}
+	})
 
 	for _, target := range []struct {
 		name      string

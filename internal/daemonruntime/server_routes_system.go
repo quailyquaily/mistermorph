@@ -70,6 +70,11 @@ func (routes *routeRegistration) registerSystemRoutes() {
 		}
 		registerRuntimeAgentSettingsRoutes(mux, authToken, settingsOwner, settingsReader, submit)
 		registerRuntimeCodexAuthRoutes(mux, authToken, capturedPaths.StateDir, settingsOwner)
+	}
+	// Plugin routes (including GET /plugins/logo) are decoupled from AgentSettingsEnabled so
+	// runtimes whose agent settings are served elsewhere (such as the Console's in-process local
+	// runtime) still serve plugin assets and metadata whenever a state folder is configured.
+	if strings.TrimSpace(capturedPaths.StateDir) != "" {
 		registerRuntimePluginRoutes(mux, authToken, capturedPaths, submit, opts.Workspace.Get)
 	}
 
