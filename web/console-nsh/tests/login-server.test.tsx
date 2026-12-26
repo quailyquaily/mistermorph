@@ -136,6 +136,37 @@ test("Setup's first step in the phone app: Previous opens the Remote server page
   expect(saved(app)).toBe(ORIGIN);
 });
 
+test("after the server is changed the password field is away until the new console says whether it has a password", async () => {
+  for (const required of [true, false]) {
+    let askings = 0;
+    const { app } = await openLogin({
+      api: {
+        // The dialog's own check of the new address is answered at once; what the page asks after
+        // it is slow.
+        "GET /auth/config": (request) =>
+          String(request.url).includes("192.168.1.20") ? { body: { password_required: required }, delay: ++askings > 1 ? 1200 : 0 } : { body: { password_required: true } },
+        ...(required ? {} : { "POST /auth/login": { status: 503, body: { error: "starting" } } }),
+      },
+    });
+    await openDialog(app);
+    await app.clear("id:login-server-input");
+    await app.type("id:login-server-input", "192.168.1.20:9080");
+    await app.press("id:login-server-save");
+    await app.waitFor("id:login-server-dialog", { state: "gone" });
+    await app.waitFor("id:login-server >> text:http://192.168.1.20:9080");
+    // The last console had a password; this one has not said yet.
+    expect({ required, field: app.count("id:login-password"), reveal: app.count("id:login-password-reveal") }).toEqual({ required, field: 0, reveal: 0 });
+    expect(app.shows("id:login-submit")).toBe(true);
+    if (required) {
+      await app.waitFor("id:login-password");
+    } else {
+      await app.waitUntil(() => askings > 2);
+      await app.wait(1500);
+      expect(app.count("id:login-password")).toBe(0);
+    }
+  }
+});
+
 test("a server that does not answer is not saved", async () => {
   const { app, calls } = await openLogin({
     api: { "GET /auth/config": (request) => (String(request.url).includes("10.0.0.9") ? { status: 503, body: {} } : { body: { password_required: true } }) },

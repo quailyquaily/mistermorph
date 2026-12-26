@@ -412,7 +412,7 @@ func (t scopedWeComBash) Execute(ctx context.Context, params map[string]any) (st
 
 func (s *server) handleWeCom(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if s.cfg.authDisabled() {
+	if s.authState().disabled() {
 		writeError(w, http.StatusForbidden, "WeCom controls require Console authentication")
 		return
 	}

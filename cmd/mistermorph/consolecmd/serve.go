@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -123,9 +124,12 @@ type endpointCachedState struct {
 }
 
 type server struct {
-	cfg                         serveConfig
-	startedAt                   time.Time
-	password                    *passwordVerifier
+	cfg       serveConfig
+	startedAt time.Time
+	password  *passwordVerifier
+	// liveAuth is the login policy a password saved in Settings put in place of the one the
+	// console started with (cfg and password above); nil until then. Read it with authState.
+	liveAuth                    atomic.Pointer[consoleAuthState]
 	sessions                    *sessionStore
 	streamTickets               *sessionStore
 	trustChallenges             *trustChallenges
@@ -391,6 +395,74 @@ func resolveRuntimeEndpointsForServe(raw []runtimeEndpointConfigRaw) ([]runtimeE
 func buildRuntimeEndpointRef(name, url string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(name) + "\n" + strings.TrimSpace(url)))
 	return "ep_" + hex.EncodeToString(sum[:8])
+}
+
+// consoleAuthState is the login policy of a running console, as one value that is never changed:
+// what the password is (or why it cannot be read) and the verifier made of it. Handlers that serve
+// at the same time as a password is saved see the old one or the new one, never a mix.
+type consoleAuthState struct {
+	password     string
+	passwordHash string
+	unavailable  string
+	// verifier is nil for a console that is open or locked: it then takes no password.
+	verifier *passwordVerifier
+}
+
+func (a consoleAuthState) config() serveConfig {
+	return serveConfig{password: a.password, passwordHash: a.passwordHash, authUnavailable: a.unavailable}
+}
+
+// disabled and locked are serveConfig's authDisabled and authLocked, of the policy in force now.
+func (a consoleAuthState) disabled() bool { return a.config().authDisabled() }
+func (a consoleAuthState) locked() bool   { return a.config().authLocked() }
+
+// authState is the login policy in force: the one the console started with, until a password is
+// set or cleared in Settings (syncAuthFromSavedConfig).
+func (s *server) authState() consoleAuthState {
+	if s == nil {
+		return consoleAuthState{}
+	}
+	if live := s.liveAuth.Load(); live != nil {
+		return *live
+	}
+	return consoleAuthState{
+		password:     s.cfg.password,
+		passwordHash: s.cfg.passwordHash,
+		unavailable:  s.cfg.authUnavailable,
+		verifier:     s.password,
+	}
+}
+
+// syncAuthFromSavedConfig puts the login policy of the config as it is saved now in force, without
+// a restart: called once a password set or cleared in Settings is written, under settingsWriteMu.
+// The policy is settled as at startup (the loaded config, then resolveConsoleAuthPolicy on the saved
+// one), so the running console is what a restart would make it: a password the environment gives
+// still stands after the saved one is cleared, and a saved password that cannot be read keeps the
+// console locked. A nil source is the process's own. When no verifier can be made of the new
+// password the policy in force stays, and the error is returned.
+func (s *server) syncAuthFromSavedConfig(ctx context.Context, configPath string, source secref.Source) error {
+	if s == nil {
+		return nil
+	}
+	loadedPassword, loadedHash := "", ""
+	// A config that does not load is settled from the saved password keys alone, as in repair mode.
+	if reader, err := loadConsoleRuntimeConfigWithContext(ctx, configPath, s.cfg.runtimeOverrides); err == nil {
+		loadedPassword, loadedHash = reader.GetString("console.password"), reader.GetString("console.password_hash")
+	}
+	policy := resolveConsoleAuthPolicy(ctx, configPath, loadedPassword, loadedHash, source)
+	next := &consoleAuthState{password: policy.password, passwordHash: policy.passwordHash, unavailable: policy.unavailable}
+	if !next.disabled() && !next.locked() {
+		verifier, err := newPasswordVerifier(next.password, next.passwordHash)
+		if err != nil {
+			return err
+		}
+		next.verifier = verifier
+	}
+	s.liveAuth.Store(next)
+	if next.locked() {
+		s.logger().Warn("console_login_locked", "reason", next.unavailable)
+	}
+	return nil
 }
 
 func newServer(cfg serveConfig) (*server, error) {
@@ -937,7 +1009,7 @@ func (s *server) reloadRuntimeConfig() error {
 func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del("X-Console-Token-Expires-At")
-		if s != nil && s.cfg.authDisabled() {
+		if s != nil && s.authState().disabled() {
 			if token, ok := bearerToken(r); ok {
 				if expiresAt, valid := s.sessions.Validate(token); valid {
 					r.Header.Set("X-Console-Token-Expires-At", expiresAt.Format(time.RFC3339))
@@ -986,7 +1058,9 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req loginRequest
-	if s != nil && s.cfg.authDisabled() {
+	// One policy for the whole request, whatever is saved meanwhile.
+	auth := s.authState()
+	if auth.disabled() {
 		// No password to read: a body that names the device is taken, any other is let be.
 		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req)
 		token, expiresAt, err := s.sessions.CreateFor(s.cfg.sessionTTL, loginDevice(r, req.Device))
@@ -1002,7 +1076,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if s != nil && s.cfg.authLocked() {
+	if auth.locked() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error": "the saved console password cannot be read; repair the config and restart the console",
 			"code":  authConfigUnavailableCode,
@@ -1024,7 +1098,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.password.Verify(req.Password) {
+	if !auth.verifier.Verify(req.Password) {
 		lockUntil := s.limiter.RecordFailure(ip, key, now)
 		time.Sleep(s.limiter.FailureDelay())
 		if !lockUntil.IsZero() {
@@ -1059,10 +1133,11 @@ func (s *server) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	auth := s.authState()
 	out := map[string]any{
-		"password_required": !s.cfg.authDisabled(),
+		"password_required": !auth.disabled(),
 	}
-	if s.cfg.authLocked() {
+	if auth.locked() {
 		out["config_unavailable"] = true
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -1101,7 +1176,7 @@ func (s *server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleAuthRenew(w http.ResponseWriter, r *http.Request) {
-	if s != nil && s.cfg.authDisabled() {
+	if s != nil && s.authState().disabled() {
 		if r.Method != http.MethodPost {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
