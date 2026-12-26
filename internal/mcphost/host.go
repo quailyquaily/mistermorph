@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/quailyquaily/mistermorph/internal/startupprofile"
@@ -18,13 +19,11 @@ import (
 )
 
 type Host struct {
-	mu       sync.Mutex
-	sessions []*mcp.ClientSession
-	tools    []tools.Tool
-	servers  []ServerStatus
-	// aborts end task-connected servers' transports on Close.
-	aborts []context.CancelFunc
-	logger *slog.Logger
+	mu      sync.Mutex
+	handles []*serverHandle
+	tools   []tools.Tool
+	servers []ServerStatus
+	logger  *slog.Logger
 }
 
 // ServerState is how a configured server came out of Connect.
@@ -63,7 +62,7 @@ func Connect(ctx context.Context, configs []ServerConfig, logger *slog.Logger) (
 
 	type connectSlot struct {
 		status    ServerStatus
-		session   *mcp.ClientSession
+		handle    *serverHandle
 		tools     []tools.Tool
 		toolNames []string
 		pending   bool
@@ -106,7 +105,7 @@ func Connect(ctx context.Context, configs []ServerConfig, logger *slog.Logger) (
 		go func(idx int, cfg *ServerConfig) {
 			defer wg.Done()
 			mcpSpan := startupprofile.StartContext(ctx, "mcp.connect_server", startupprofile.KV("server", cfg.Name))
-			session, serverTools, err := h.connectServer(ctx, cfg, nil)
+			handle, serverTools, err := h.connectServer(ctx, cfg, nil, nil, TaskConnectTimeout)
 			mcpSpan.End(startupprofile.KV("ok", err == nil), startupprofile.KV("tools", len(serverTools)))
 			if err != nil {
 				slots[idx].status.State = ServerFailed
@@ -118,7 +117,7 @@ func Connect(ctx context.Context, configs []ServerConfig, logger *slog.Logger) (
 				toolNames[j] = t.Name()
 			}
 			slots[idx].status.State = ServerConnected
-			slots[idx].session = session
+			slots[idx].handle = handle
 			slots[idx].tools = serverTools
 			slots[idx].toolNames = toolNames
 		}(i, cfg)
@@ -135,7 +134,7 @@ func Connect(ctx context.Context, configs []ServerConfig, logger *slog.Logger) (
 			logger.Warn("mcp_server_connect_failed", "server", slot.status.Config.Name, "err", slot.status.Err)
 			continue
 		}
-		h.sessions = append(h.sessions, slot.session)
+		h.handles = append(h.handles, slot.handle)
 		h.tools = append(h.tools, slot.tools...)
 		logger.Info("mcp_tools_loaded",
 			"server", slot.status.Config.Name,
@@ -175,16 +174,22 @@ func (h *Host) Servers() []ServerStatus {
 	return append([]ServerStatus(nil), h.servers...)
 }
 
-// connectServer connects one server and lists its allowed tools. A non-nil abort, when canceled,
+// connectServer connects one server and lists its allowed tools. A non-nil abortCtx, when canceled,
 // kills the server's process (stdio) or every in-flight request to it (http): ctx alone cannot stop
 // the SDK, which sends some requests on a context detached from ctx.
-func (h *Host) connectServer(ctx context.Context, cfg *ServerConfig, abort context.Context) (*mcp.ClientSession, []tools.Tool, error) {
+func (h *Host) connectServer(
+	ctx context.Context,
+	cfg *ServerConfig,
+	abortCtx context.Context,
+	abortFn context.CancelFunc,
+	connectTimeout time.Duration,
+) (*serverHandle, []tools.Tool, error) {
 	client := mcp.NewClient(
 		&mcp.Implementation{Name: "mistermorph", Version: "1.0"},
 		nil,
 	)
 
-	transport, err := h.buildTransport(ctx, cfg, abort)
+	transport, err := h.buildTransport(ctx, cfg, abortCtx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -200,6 +205,7 @@ func (h *Host) connectServer(ctx context.Context, cfg *ServerConfig, abort conte
 		return nil, nil, fmt.Errorf("list tools: %w", err)
 	}
 
+	handle := newServerHandle(h, *cfg, ctx, connectTimeout, session, abortFn, h.logger)
 	allowedSet := cfg.AllowedToolSet()
 
 	var adapted []tools.Tool
@@ -207,7 +213,7 @@ func (h *Host) connectServer(ctx context.Context, cfg *ServerConfig, abort conte
 		if allowedSet != nil && !allowedSet[t.Name] {
 			continue
 		}
-		adapter, err := newToolAdapter(cfg.Name, t, session)
+		adapter, err := newToolAdapter(cfg.Name, t, handle)
 		if err != nil {
 			h.logger.Warn("mcp_tool_adapt_failed",
 				"server", cfg.Name,
@@ -219,7 +225,7 @@ func (h *Host) connectServer(ctx context.Context, cfg *ServerConfig, abort conte
 		adapted = append(adapted, adapter)
 	}
 
-	return session, adapted, nil
+	return handle, adapted, nil
 }
 
 func (h *Host) buildTransport(ctx context.Context, cfg *ServerConfig, abort context.Context) (mcp.Transport, error) {
@@ -326,36 +332,50 @@ func (h *Host) Ping(ctx context.Context) error {
 		return nil
 	}
 	h.mu.Lock()
-	sessions := append([]*mcp.ClientSession(nil), h.sessions...)
+	handles := append([]*serverHandle(nil), h.handles...)
 	h.mu.Unlock()
-	for _, session := range sessions {
-		if err := session.Ping(ctx, nil); err != nil {
+	for _, handle := range handles {
+		if err := handle.Ping(ctx); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Close gracefully closes all MCP sessions.
+// EnsureConnected checks every server in h via Ping (bounded by pingTimeout) and reconnects
+// in place any server whose session dropped, preserving existing ToolAdapter handles.
+func (h *Host) EnsureConnected(ctx context.Context, pingTimeout time.Duration) error {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	handles := append([]*serverHandle(nil), h.handles...)
+	h.mu.Unlock()
+	for _, handle := range handles {
+		if err := handle.EnsureConnected(ctx, pingTimeout); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Close gracefully closes all MCP sessions and prevents further automatic reconnects.
 func (h *Host) Close() error {
 	if h == nil {
 		return nil
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	handles := h.handles
+	h.handles = nil
+	h.tools = nil
+	h.mu.Unlock()
 
 	var firstErr error
-	for _, session := range h.sessions {
-		if err := session.Close(); err != nil && firstErr == nil {
+	for _, handle := range handles {
+		if err := handle.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	for _, abort := range h.aborts {
-		abort()
-	}
-	h.sessions = nil
-	h.tools = nil
-	h.aborts = nil
 	return firstErr
 }
 

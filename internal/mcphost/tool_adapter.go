@@ -16,7 +16,7 @@ type ToolAdapter struct {
 	originalName string
 	description  string
 	inputSchema  string
-	session      *mcp.ClientSession
+	handle       *serverHandle
 }
 
 // NamespacedToolName returns "mcp_<server>__<tool>".
@@ -24,7 +24,7 @@ func NamespacedToolName(serverName, toolName string) string {
 	return "mcp_" + serverName + "__" + toolName
 }
 
-func newToolAdapter(serverName string, tool *mcp.Tool, session *mcp.ClientSession) (*ToolAdapter, error) {
+func newToolAdapter(serverName string, tool *mcp.Tool, handle *serverHandle) (*ToolAdapter, error) {
 	schemaJSON := "{}"
 	if tool.InputSchema != nil {
 		b, err := json.Marshal(tool.InputSchema)
@@ -39,7 +39,7 @@ func newToolAdapter(serverName string, tool *mcp.Tool, session *mcp.ClientSessio
 		originalName: tool.Name,
 		description:  strings.TrimSpace(tool.Description),
 		inputSchema:  schemaJSON,
-		session:      session,
+		handle:       handle,
 	}, nil
 }
 
@@ -56,10 +56,20 @@ func (t *ToolAdapter) ParameterSchema() string {
 }
 
 func (t *ToolAdapter) Execute(ctx context.Context, params map[string]any) (string, error) {
-	result, err := t.session.CallTool(ctx, &mcp.CallToolParams{
+	session, err := t.handle.currentSession()
+	if err != nil {
+		return "", fmt.Errorf("mcp tool %q call failed: %w", t.Name(), err)
+	}
+	callParams := &mcp.CallToolParams{
 		Name:      t.originalName,
 		Arguments: params,
-	})
+	}
+	result, err := session.CallTool(ctx, callParams)
+	if err != nil && isReconnectableCallError(ctx, err) {
+		if reconnected, recErr := t.handle.reconnect(ctx, session); recErr == nil && reconnected != nil && ctx.Err() == nil {
+			result, err = reconnected.CallTool(ctx, callParams)
+		}
+	}
 	if err != nil {
 		return "", fmt.Errorf("mcp tool %q call failed: %w", t.Name(), err)
 	}

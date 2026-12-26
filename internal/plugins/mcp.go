@@ -432,8 +432,9 @@ func (rt *Runtime) mcpEnsureSweepLocked(log *slog.Logger) {
 	go rt.mcpSweep(log, every)
 }
 
-// mcpConnectLocked returns the server's live entry, connecting it when it is not connected, has
-// stopped answering, or failed long enough ago to be tried again.
+// mcpConnectLocked returns the server's live entry, connecting it when it is not connected,
+// reconnecting in place when its session stopped answering, or retrying when a previous connect
+// failure is older than mcpRetryAfter.
 func (rt *Runtime) mcpConnectLocked(ctx context.Context, log *slog.Logger, key string, want mcpWanted) *mcpLive {
 	if live := rt.mcp[key]; live != nil {
 		if live.err != nil {
@@ -441,9 +442,7 @@ func (rt *Runtime) mcpConnectLocked(ctx context.Context, log *slog.Logger, key s
 				return live
 			}
 		} else {
-			pingCtx, cancel := context.WithTimeout(ctx, mcpPingTimeout)
-			err := live.host.Ping(pingCtx)
-			cancel()
+			err := live.host.EnsureConnected(ctx, mcpPingTimeout)
 			if err == nil {
 				return live
 			}
@@ -453,6 +452,9 @@ func (rt *Runtime) mcpConnectLocked(ctx context.Context, log *slog.Logger, key s
 			}
 			log.Warn("plugin_mcp_server_gone", "plugin", want.plugin, "server", want.cfg.Name, "error", err.Error())
 			_ = live.host.Close()
+			live.host = nil
+			live.err, live.failedAt = err, time.Now()
+			return live
 		}
 	}
 	live := &mcpLive{signature: want.signature}

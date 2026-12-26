@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -29,12 +28,12 @@ func ConnectServers(ctx context.Context, configs []ServerConfig, timeout time.Du
 	h := &Host{logger: logger}
 	for i := range configs {
 		cfg := configs[i]
-		session, serverTools, err := h.connectTaskServer(ctx, &cfg, timeout)
+		handle, serverTools, err := h.connectTaskServer(ctx, &cfg, timeout)
 		if err != nil {
 			logger.Warn("mcp_task_server_failed", "server", cfg.Name, "err", err)
 			return nil, errors.Join(err, h.Close())
 		}
-		h.sessions = append(h.sessions, session)
+		h.handles = append(h.handles, handle)
 		h.tools = append(h.tools, serverTools...)
 		h.servers = append(h.servers, ServerStatus{Config: cfg, State: ServerConnected})
 		logger.Info("mcp_task_server_loaded", "server", cfg.Name, "count", len(serverTools))
@@ -42,16 +41,16 @@ func ConnectServers(ctx context.Context, configs []ServerConfig, timeout time.Du
 	return h, nil
 }
 
-func (h *Host) connectTaskServer(ctx context.Context, cfg *ServerConfig, timeout time.Duration) (*mcp.ClientSession, []tools.Tool, error) {
+func (h *Host) connectTaskServer(ctx context.Context, cfg *ServerConfig, timeout time.Duration) (*serverHandle, []tools.Tool, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("mcp server %q: invalid configuration: %w", cfg.Name, err)
 	}
 	// When the deadline passes, abort ends the transport, so a server that stops answering cannot
-	// hold the connect past it. Once connected, abort is disarmed and kept for Close.
+	// hold the connect past it. Once connected, abort is disarmed and kept on handle for Close/reconnect.
 	abortCtx, abort := context.WithCancel(context.Background())
 	connectCtx, cancel := context.WithTimeout(ctx, timeout)
 	stopAbort := context.AfterFunc(connectCtx, abort)
-	session, serverTools, err := h.connectServer(connectCtx, cfg, abortCtx)
+	handle, serverTools, err := h.connectServer(connectCtx, cfg, abortCtx, abort, timeout)
 	armed := stopAbort()
 	cancel()
 	if err != nil {
@@ -60,17 +59,14 @@ func (h *Host) connectTaskServer(ctx context.Context, cfg *ServerConfig, timeout
 	}
 	if !armed {
 		// The deadline passed as the connect finished, and the transport is already ended.
-		_ = session.Close()
-		abort()
+		_ = handle.Close()
 		return nil, nil, fmt.Errorf("mcp server %q: connect: %w", cfg.Name, context.DeadlineExceeded)
 	}
 	if len(serverTools) == 0 {
-		_ = session.Close()
-		abort()
+		_ = handle.Close()
 		return nil, nil, fmt.Errorf("mcp server %q: no allowed tools", cfg.Name)
 	}
-	h.aborts = append(h.aborts, abort)
-	return session, serverTools, nil
+	return handle, serverTools, nil
 }
 
 // LoadReferenced loads the servers that text references with $mcp_<name> for one task, and
