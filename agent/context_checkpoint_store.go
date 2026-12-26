@@ -14,15 +14,20 @@ import (
 var ErrContextCheckpointRevisionConflict = errors.New("context checkpoint revision conflict")
 
 type ContextCheckpoint struct {
-	Version         int         `json:"version"`
-	Revision        int64       `json:"revision"`
-	Message         llm.Message `json:"message"`
-	CoveredThrough  string      `json:"covered_through,omitempty"`
-	SourceModel     string      `json:"source_model,omitempty"`
-	SourceRunID     string      `json:"source_run_id,omitempty"`
-	CompactionCount int         `json:"compaction_count"`
-	CreatedAt       time.Time   `json:"created_at"`
-	UpdatedAt       time.Time   `json:"updated_at"`
+	Version                 int               `json:"version"`
+	Revision                int64             `json:"revision"`
+	Message                 llm.Message       `json:"message"`
+	CoveredThrough          string            `json:"covered_through,omitempty"`
+	HistoryCoveredThrough   string            `json:"history_covered_through,omitempty"`
+	SourceModel             string            `json:"source_model,omitempty"`
+	WireRatio               float64           `json:"wire_ratio,omitempty"`
+	ClearedToolCallIDs      []string          `json:"cleared_tool_call_ids,omitempty"`
+	ClearedThrough          string            `json:"cleared_through,omitempty"`
+	ClearedToolPlaceholders map[string]string `json:"cleared_tool_placeholders,omitempty"`
+	SourceRunID             string            `json:"source_run_id,omitempty"`
+	CompactionCount         int               `json:"compaction_count"`
+	CreatedAt               time.Time         `json:"created_at"`
+	UpdatedAt               time.Time         `json:"updated_at"`
 }
 
 type ContextCheckpointStore interface {
@@ -107,6 +112,16 @@ func ValidateContextCheckpoint(checkpoint ContextCheckpoint, expectedRevision in
 
 func cloneContextCheckpoint(checkpoint ContextCheckpoint) ContextCheckpoint {
 	checkpoint.Message = cloneMessagesForCompaction([]llm.Message{checkpoint.Message})[0]
+	if len(checkpoint.ClearedToolCallIDs) > 0 {
+		checkpoint.ClearedToolCallIDs = append([]string(nil), checkpoint.ClearedToolCallIDs...)
+	}
+	if len(checkpoint.ClearedToolPlaceholders) > 0 {
+		clonedMap := make(map[string]string, len(checkpoint.ClearedToolPlaceholders))
+		for k, v := range checkpoint.ClearedToolPlaceholders {
+			clonedMap[k] = v
+		}
+		checkpoint.ClearedToolPlaceholders = clonedMap
+	}
 	return checkpoint
 }
 
@@ -135,6 +150,23 @@ func coveredThroughForSelection(selection transcriptSelection, messageBoundaries
 		}
 	}
 	return coveredThrough
+}
+
+func historyCoveredThroughForSelection(selection transcriptSelection, messageBoundaries map[int]string, metaMessageIndex *int, prevHistoryCovered string) string {
+	historyCovered := strings.TrimSpace(prevHistoryCovered)
+	if selection.End <= selection.Start || len(messageBoundaries) == 0 {
+		return historyCovered
+	}
+	historyLimit := selection.End
+	if metaMessageIndex != nil && *metaMessageIndex < historyLimit {
+		historyLimit = *metaMessageIndex
+	}
+	for index := selection.Start; index < historyLimit; index++ {
+		if boundary := strings.TrimSpace(messageBoundaries[index]); boundary != "" {
+			historyCovered = boundary
+		}
+	}
+	return historyCovered
 }
 
 func contextError(ctx context.Context) error {

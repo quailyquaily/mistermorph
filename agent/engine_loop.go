@@ -89,6 +89,11 @@ type engineLoopState struct {
 	lastMainInputTokens     int
 	lastMainMessageCount    int
 	hasLastMainInputTokens  bool
+	wireRatio               float64
+	wireRatioSourceModel    string
+	modelFamilySwitched     bool
+	thrashState             string
+	suspendedAtTokens       int
 }
 
 func (st *engineLoopState) protectLastMessage() {
@@ -1411,6 +1416,11 @@ func (e *Engine) requestToolApproval(ctx context.Context, st *engineLoopState, s
 		LastMainInputTokens:     st.lastMainInputTokens,
 		LastMainMessageCount:    st.lastMainMessageCount,
 		HasLastMainInputTokens:  st.hasLastMainInputTokens,
+		WireRatio:               st.wireRatio,
+		WireRatioSourceModel:    st.wireRatioSourceModel,
+		ModelFamilySwitched:     st.modelFamilySwitched,
+		ThrashState:             st.thrashState,
+		SuspendedAtTokens:       st.suspendedAtTokens,
 		PendingTool:             pending,
 		Workspace:               workspaceSwitchState(ctx),
 	}

@@ -49,6 +49,11 @@ type resumeState struct {
 	LastMainInputTokens     int               `json:"last_main_input_tokens,omitempty"`
 	LastMainMessageCount    int               `json:"last_main_message_count,omitempty"`
 	HasLastMainInputTokens  bool              `json:"has_last_main_input_tokens,omitempty"`
+	WireRatio               float64           `json:"wire_ratio,omitempty"`
+	WireRatioSourceModel    string            `json:"wire_ratio_source_model,omitempty"`
+	ModelFamilySwitched     bool              `json:"model_family_switched,omitempty"`
+	ThrashState             string            `json:"thrash_state,omitempty"`
+	SuspendedAtTokens       int               `json:"suspended_at_tokens,omitempty"`
 
 	PendingTool pendingToolSnapshot `json:"pending_tool"`
 
