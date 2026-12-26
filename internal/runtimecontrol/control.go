@@ -136,6 +136,7 @@ type RunLease struct {
 	runtime         string
 	conversationKey string
 	taskID          string
+	stopCtx         context.Context
 	stopCancel      context.CancelCauseFunc
 	timeoutCancel   context.CancelFunc
 	finished        bool
@@ -155,7 +156,7 @@ func (c *RunControl) StartLease(parent context.Context, timeout time.Duration, r
 	runCtx := stopCtx
 	timeoutCancel := context.CancelFunc(func() {})
 	if timeout > 0 {
-		runCtx, timeoutCancel = context.WithTimeout(stopCtx, timeout)
+		runCtx, timeoutCancel = agent.WithTaskTimeout(stopCtx, timeout)
 	}
 	queue := run.SteerQueue
 	if queue == nil {
@@ -179,13 +180,20 @@ func (c *RunControl) StartLease(parent context.Context, timeout time.Duration, r
 		runtime:         strings.TrimSpace(run.Runtime),
 		conversationKey: strings.TrimSpace(run.ConversationKey),
 		taskID:          strings.TrimSpace(run.TaskID),
+		stopCtx:         stopCtx,
 		stopCancel:      stopCancel,
 		timeoutCancel:   timeoutCancel,
 	}, nil
 }
 
 func (l *RunLease) UserStopped() bool {
-	return l != nil && errors.Is(context.Cause(l.Context), ErrStoppedByUser)
+	if l == nil {
+		return false
+	}
+	if l.stopCtx != nil && errors.Is(context.Cause(l.stopCtx), ErrStoppedByUser) {
+		return true
+	}
+	return errors.Is(context.Cause(l.Context), ErrStoppedByUser)
 }
 
 func (l *RunLease) Finish() bool {

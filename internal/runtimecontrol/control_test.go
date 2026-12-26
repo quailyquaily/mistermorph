@@ -5,9 +5,12 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/llm"
+	"github.com/quailyquaily/mistermorph/tools"
 )
 
 type recordingSink struct {
@@ -395,4 +398,100 @@ func TestFeedbackHelpersUsePlainState(t *testing.T) {
 	if got := StopFeedback(true); got != FeedbackStopped {
 		t.Fatalf("StopFeedback(true) = %q", got)
 	}
+}
+
+type leaseTestLLMClient func(context.Context, llm.Request) (llm.Result, error)
+
+func (f leaseTestLLMClient) Chat(ctx context.Context, req llm.Request) (llm.Result, error) {
+	return f(ctx, req)
+}
+
+func TestStartLeaseTaskTimeoutRetainsStopParentForConclusion(t *testing.T) {
+	t.Run("deadline summary receives live context without expired deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			control := New()
+			lease, err := control.StartLease(context.Background(), time.Second, ActiveRun{
+				Runtime:         "console",
+				ConversationKey: "topic:deadline",
+				TaskID:          "task_deadline",
+				RunID:           "run_deadline",
+			})
+			if err != nil {
+				t.Fatalf("StartLease() error = %v", err)
+			}
+			defer lease.Finish()
+
+			calls := 0
+			client := leaseTestLLMClient(func(callCtx context.Context, _ llm.Request) (llm.Result, error) {
+				calls++
+				if calls == 1 {
+					<-callCtx.Done()
+					return llm.Result{}, callCtx.Err()
+				}
+				if callCtx.Err() != nil {
+					t.Fatalf("deadline summary context already expired: %v", callCtx.Err())
+				}
+				if _, hasDeadline := callCtx.Deadline(); hasDeadline {
+					t.Fatal("deadline summary inherited expired lease deadline")
+				}
+				return llm.Result{Text: `{"type":"final","output":"partial summary"}`}, nil
+			})
+
+			engine := agent.New(client, tools.NewRegistry(), agent.Config{MaxSteps: 3}, agent.DefaultPromptSpec())
+			final, _, runErr := engine.Run(lease.Context, "long task", agent.RunOptions{})
+			if runErr != nil || final == nil || final.Output != "partial summary" || calls != 2 {
+				t.Fatalf("final=%+v err=%v calls=%d, want partial summary after 2 calls", final, runErr, calls)
+			}
+		})
+	})
+
+	t.Run("user stop cancels deadline summary via retained stopCtx", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			control := New()
+			lease, err := control.StartLease(context.Background(), time.Second, ActiveRun{
+				Runtime:         "console",
+				ConversationKey: "topic:stop-during-summary",
+				TaskID:          "task_stop",
+				RunID:           "run_stop",
+			})
+			if err != nil {
+				t.Fatalf("StartLease() error = %v", err)
+			}
+			defer lease.Finish()
+
+			calls := 0
+			client := leaseTestLLMClient(func(callCtx context.Context, _ llm.Request) (llm.Result, error) {
+				calls++
+				if calls == 1 {
+					<-callCtx.Done()
+					return llm.Result{}, callCtx.Err()
+				}
+				control.Stop("console", "topic:stop-during-summary", "/stop")
+				<-callCtx.Done()
+				return llm.Result{}, callCtx.Err()
+			})
+
+			engine := agent.New(client, tools.NewRegistry(), agent.Config{MaxSteps: 3}, agent.DefaultPromptSpec())
+			final, _, runErr := engine.Run(lease.Context, "long task", agent.RunOptions{})
+			if !errors.Is(runErr, context.Canceled) || final != nil || !lease.UserStopped() {
+				t.Fatalf("final=%+v err=%v userStopped=%v, want user cancellation", final, runErr, lease.UserStopped())
+			}
+		})
+	})
+
+	t.Run("non-positive timeout leaves context without deadline", func(t *testing.T) {
+		control := New()
+		lease, err := control.StartLease(context.Background(), 0, ActiveRun{
+			Runtime:         "console",
+			ConversationKey: "topic:no-timeout",
+			TaskID:          "task_notimeout",
+		})
+		if err != nil {
+			t.Fatalf("StartLease() error = %v", err)
+		}
+		defer lease.Finish()
+		if _, hasDeadline := lease.Context.Deadline(); hasDeadline {
+			t.Fatal("expected no deadline when timeout <= 0")
+		}
+	})
 }
