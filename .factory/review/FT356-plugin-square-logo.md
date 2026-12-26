@@ -1,3 +1,7 @@
+---
+branch: factory/FT356-plugin-square-logo
+round: 1
+---
 # Plugins: optional square logo field in .morph-plugin/plugin.json, served via GET /plugins/logo and shown in list, detail, and canvas header
 
 ## lyric · 2026-12-26 16:02
@@ -115,3 +119,18 @@ Code facts below were read at `origin/master@ce0dc05bb` (2026-12-26). Line numbe
 - Changing or deprecating `channel.icon` or converting existing built-in `channel-discord`/`channel-x` SVGs in this item.
 - Changing the top-right Chat toolbar Canvas toggle icon (`ChatPage.tsx:783, 1015`) — it remains `PhPuzzlePiece` as a panel toggle.
 - Server-side image resizing/transcoding (serve validated original bytes as-is).
+
+## factory · plan · 2026-12-26 16:16
+Behaviour: optional root `logo` in native `.morph-plugin/plugin.json` (PNG/WebP/JPG only, no SVG, strict square 256-2048, <=2MiB, header-only decode, magic-byte + APNG/animated-WebP rejection, symlink confinement); invalid declared logo degrades to `logo_problem` without failing load, fails `validate`; `files`+`logo` mismatch flagged. Metadata on View/Preview (no base64); `GET /plugins/logo?name=|preview_id=` with ETag/304 and immutable caching when `v` matches hash; Console proxy allowlisted. Console `PluginLogo` (LRU, logout-cleared, usableImage fallback to PhPuzzlePiece) wired to plugin list, topic dialog, detail (44pt), install preview, canvas tabs and Settings canvas modal (20pt).
+Design: Plugin owns validation and stores Logo/LogoFile/LogoMIME/LogoHash/LogoProblem; valid file appended to sources for linked reload; endpoint re-validates via readLogoData before serving so a swapped/symlinked file cannot be served unvalidated; preview lookup via LookupPreviewLogo for staged previews.
+Scope: internal/plugins logo/http/preview/validate/plugin/schema, consolecmd proxy, Console PluginLogo + listed surfaces, schema/example/docs and tests. Out: SVG, channel.icon changes, Chat toolbar toggle, server resizing.
+Decisions: owner-locked formats/dimensions/endpoint; CanvasProblem-style degrade; 200-entry LRU; PluginLogo skips fetch when no hash.
+Checking: Go tests for valid/rejected logos, endpoint headers/304/cache, proxy, schema; Console settings-plugins and plugin-canvas tests; gofmt/vet/go test, nsh check, console test.sh.
+
+## factory · 2026-12-26 16:16
+Built on `factory/FT356-plugin-square-logo` (7beed2fc1, 500c60361): logo manifest validation in internal/plugins/logo.go, GET /plugins/logo with ETag/CSP/cache rules, Console proxy forwarding, schema/example/docs, PluginLogo component and list/detail/preview/canvas wiring, plus Go and Console tests.
+Decisions: re-validate bytes at serve time (TOCTOU guard); HeadTab renderIcon takes selected callback; skip fetch when logoHash empty; no new dependencies (golang.org/x/image already present).
+Installs: none.
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASS; `nsh check` PASS; `web/console-nsh/scripts/test.sh` PASS (270 files, 0 failed). Manager re-checked gofmt clean, no never-path changes, worktree clean.
+Not checked: Console UI not visually inspected in a live browser; verified by automated nsh/Chrome tests only.
+Round: 1.
