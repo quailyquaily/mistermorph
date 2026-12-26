@@ -16,6 +16,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/elevate"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -156,6 +157,8 @@ func (t *BashTool) executeElevated(ctx context.Context, inv shellInvocation) (st
 			return "", err
 		}
 		defer session.End()
+	} else {
+		defer userwait.Begin(ctx)()
 	}
 	env, err := elevate.SudoEnv(t.Elevation, spec.BuildEnv(t.InjectedEnvVars), inv.Command, deadline, session)
 	if err != nil {

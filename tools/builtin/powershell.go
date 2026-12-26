@@ -16,6 +16,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/elevate"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 )
 
 type PowerShellTool struct {
@@ -122,6 +123,7 @@ func (t *PowerShellTool) executeElevated(ctx context.Context, inv shellInvocatio
 	inv.Command = elevate.RunAsScript(command, inv.CWD, outPath)
 	// The user has this long to answer the UAC prompt, on top of the command's own time.
 	inv.Timeout += t.Elevation.Approval()
+	defer userwait.Begin(ctx)()
 	return runElevated(ctx, t.Name(), command, t.commonConfig(), t.runnerSpec(), inv)
 }
 

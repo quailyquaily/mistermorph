@@ -1,10 +1,13 @@
 package runcmd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +22,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/spf13/viper"
 )
@@ -331,5 +335,41 @@ func cliRunPreparationFixture(createClient func(llmutil.ResolvedRoute) (llm.Clie
 		agentConfig:        agent.Config{MaxSteps: 1},
 		engineToolsConfig:  agent.EngineToolsConfig{},
 		createLLMClient:    createClient,
+	}
+}
+
+func TestInteractiveHookPausesActiveTimeoutWhileWaitingOnOperator(t *testing.T) {
+	ctx, cancel := agent.WithTaskTimeout(context.Background(), 70*time.Millisecond)
+	defer cancel()
+	tr := userwait.TrackerFromContext(ctx)
+	if tr == nil {
+		t.Fatal("expected WithTaskTimeout to attach userwait.Tracker")
+	}
+
+	pr, pw := io.Pipe()
+	interrupts := make(chan os.Signal, 1)
+	interrupts <- os.Interrupt
+	var out bytes.Buffer
+	hook := newInteractiveHookWithIO(interrupts, bufio.NewReader(pr), &out)
+
+	go func() {
+		// Hold operator prompt open longer than the 70ms active timeout.
+		time.Sleep(110 * time.Millisecond)
+		_, _ = pw.Write([]byte("check extra directory\n\n"))
+		_ = pw.Close()
+	}()
+
+	var messages []llm.Message
+	if err := hook(ctx, 1, &agent.Context{}, &messages); err != nil {
+		t.Fatalf("interactive hook error = %v (ctx.Err=%v)", err, ctx.Err())
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("active timeout expired during interactive operator pause: %v", ctx.Err())
+	}
+	if len(messages) != 1 || !strings.Contains(messages[0].Content, "check extra directory") {
+		t.Fatalf("messages = %#v", messages)
+	}
+	if tr.WaitDuration() < 100*time.Millisecond {
+		t.Fatalf("WaitDuration() = %v, want >= 100ms", tr.WaitDuration())
 	}
 }

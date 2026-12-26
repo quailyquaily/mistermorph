@@ -14,6 +14,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -218,7 +219,10 @@ func (t *askUserTool) Execute(ctx context.Context, params map[string]any) (strin
 	q.ID = newUserQuestionID()
 	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	answer, err := t.ask(waitCtx, q)
+	answer, err := func() (runtimecontrol.Answer, error) {
+		defer userwait.Begin(ctx)()
+		return t.ask(waitCtx, q)
+	}()
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()

@@ -37,6 +37,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -275,7 +276,7 @@ func New(deps Dependencies) *cobra.Command {
 				runParent = processsignal.InteractiveParent(runParent)
 			}
 			timeout := configutil.FlagOrViperDuration(cmd, "timeout", "timeout")
-			ctx, cancel := context.WithTimeout(runParent, timeout)
+			ctx, cancel := agent.WithTaskTimeout(runParent, timeout)
 			defer cancel()
 
 			logger, err := logutil.LoggerFromViper()
@@ -527,15 +528,18 @@ func newInteractiveHook() (agent.Hook, error) {
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 
-	r := bufio.NewReader(tty)
+	return newInteractiveHookWithIO(interrupts, bufio.NewReader(tty), os.Stderr), nil
+}
 
+func newInteractiveHookWithIO(interrupts <-chan os.Signal, r *bufio.Reader, out io.Writer) agent.Hook {
 	return func(ctx context.Context, step int, agentCtx *agent.Context, messages *[]llm.Message) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-interrupts:
-			_, _ = fmt.Fprintf(os.Stderr, "\n[interactive] paused at step=%d. Enter extra context (end with empty line).\n", step)
-			_, _ = fmt.Fprintln(os.Stderr, "[interactive] commands: /continue (no-op), /abort (stop run)")
+			defer userwait.Begin(ctx)()
+			_, _ = fmt.Fprintf(out, "\n[interactive] paused at step=%d. Enter extra context (end with empty line).\n", step)
+			_, _ = fmt.Fprintln(out, "[interactive] commands: /continue (no-op), /abort (stop run)")
 			note, err := readMultiline(r)
 			if err != nil {
 				return err
@@ -551,13 +555,13 @@ func newInteractiveHook() (agent.Hook, error) {
 					Role:    "user",
 					Content: "Operator context:\n" + note,
 				})
-				_, _ = fmt.Fprintln(os.Stderr, "[interactive] context injected; continuing.")
+				_, _ = fmt.Fprintln(out, "[interactive] context injected; continuing.")
 				return nil
 			}
 		default:
 			return nil
 		}
-	}, nil
+	}
 }
 
 func readMultiline(r *bufio.Reader) (string, error) {
