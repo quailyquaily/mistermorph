@@ -134,3 +134,17 @@ Installs: none.
 Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASS; `nsh check` PASS; `web/console-nsh/scripts/test.sh` PASS (270 files, 0 failed). Manager re-checked gofmt clean, no never-path changes, worktree clean.
 Not checked: Console UI not visually inspected in a live browser; verified by automated nsh/Chrome tests only.
 Round: 1.
+
+## factory · review · 2026-12-26 16:39
+head: 500c60361685e14f2c518b723b75d5c46d71c63e
+verdict: fix
+fix:
+- [P1] web/console-nsh/components/plugins/PluginLogo.tsx:127: local Console logo requests go through the download proxy to the in-process runtime, but that runtime's RoutesOptions never sets AgentSettingsEnabled (cmd/mistermorph/consolecmd/local_runtime.go routesOptions), so registerRuntimePluginRoutes is never called and /plugins/logo is not registered there — requests 404 and list/detail/preview/canvas all fall back to the placeholder instead of a valid logo. Invariant: every Console endpoint that serves plugin metadata (local in-process and remote) must also serve GET /plugins/logo for installed and preview plugins; the proxy test must exercise the real local-runtime configuration rather than forcing AgentSettingsEnabled on (cmd/mistermorph/consolecmd/plugin_logo_proxy_test.go:61).
+notes:
+- [P2] web/console-nsh/tests/settings-plugins.test.tsx:697, web/console-nsh/tests/plugin-canvas.test.tsx:2508: PNGs are simulated with plain strings; container size and download count are checked, but real image display, decode-failure fallback, and LRU eviction are not.
+- [P2] web/console-nsh/components/plugins/PluginLogo.tsx:131: a download still in flight at logout re-populates the cache when it completes; a finished session's request must not restore the cleared cache.
+- [P3] internal/plugins/logo_test.go:445: the route handler is called directly without the auth middleware; middleware itself was checked separately.
+- [P3] web/vitepress/docs/guide/plugins.md:85: missing the files requirement, the download endpoint, and invalid-logo degradation/validation rules (docs/plugins.md has them).
+- Tests: gofmt PASS, go vet PASS; first full `go test ./...` run had 3 failures (TestChannelExampleModule cursor mismatch, two journal-compaction timing tests) that passed on isolated rerun (3/3) with no causal link to this diff — flake notes, not fix. `nsh check` PASS (0 type errors); web/console-nsh/scripts/test.sh PASS (270/270 files). Proxy and logo Go tests re-run by manager PASS.
+- Installs: nsh auto-installed nsh-extra 0.10.1 and TypeScript 7.0.2 for check/test.
+- Not checked: no live Console visual/E2E inspection; no native-client rendering check.
