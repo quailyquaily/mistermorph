@@ -1,3 +1,7 @@
+---
+branch: factory/FT367-herdr-status-signals-osc7501-and-osc7577
+round: 1
+---
 # Terminal & Herdr integration: `$HERDR_PANE_ID` / `$HC_TERMINAL_SOCKET` status signals, `OSC 7501` Program Status Protocol, and `OSC 7577` Program Resume Protocol
 
 ## lyric · 2026-12-26 23:45
@@ -82,3 +86,18 @@ Create a clean, dependency-light package `internal/termstatus/` and wire it into
 - [ ] `morph run --json` stdout remains 100% pure JSON with zero escape-sequence contamination, and Bubble Tea line wrapping in `morph chat` never wraps or corrupts OSC sequences.
 - [ ] `$HERDR_PANE_ID` reports `pane.report_agent` / `pane.release_agent` and `$HC_TERMINAL_SOCKET` + `$HC_TERMINAL_ID` updates `terminal.label` cleanly over mock Unix sockets in unit tests.
 - [ ] Comprehensive unit tests verify wire byte sequences, Base64 padding, SHA-256 MAC vectors, topic transitions, and mock Herdr/Herdr-Core sockets; `gofmt`, `go vet ./...`, and `go test ./...` pass.
+
+## factory · plan · 2026-12-27 07:39
+Behaviour: OSC 7501 working/blocked(permission/question/auth)/error/idle/done->idle/clear and OSC 7577 gated chat-only resume (argv with preserved flags + --topic updates, clear=1 only on deliberate exit) are emitted via controlling-TTY writer (mutex+dedupe, TERM=dumb/no-TTY suppression for raw OSC only); Herdr pane.report_agent/release_agent and Herdr Core terminal.label are best-effort non-blocking over mock-verified sockets. morph run never writes OSC to stdout and never emits OSC 7577; Bubble Tea never routes OSC through its wrap pipeline.
+Design: internal/termstatus owns wire formats, clamps (title<=192B decoded, msg<=2048B, seq<=4096B, padded StdEncoding base64, SHA-256(body+":"+token) MAC not HMAC), TTY writer and reporter fan-out. chatcmd owns lifecycle and resume argv/topic tracking; runcmd owns working/blocked-question/error/clear. Invariants hold across errors/retries: dedupe+serialization under one mutex, clamps before encode, clear unconditionally deferred on exit, OSC7577 clear only via deliberate-exit path.
+Scope: new internal/termstatus package, chatcmd wiring, minimal runcmd wiring, unit/integration tests. Out: config keys, Console UI, never paths.
+Decisions: audit and complete the previous uncommitted attempt in this worktree instead of rewriting; omit progress when no plan_create steps exist; done->idle on next keystroke (Herdr maps done to idle); Windows Herdr socket falls back to named pipes then %APPDATA%.
+Checking: wire byte/base64/MAC vectors, token gate, topic transitions, mock Herdr/Herdr-Core sockets, stdout purity; gofmt check, go vet ./... and go test ./...; Windows cross-vet for internal/termstatus.
+
+## factory · 2026-12-27 07:39
+Built on factory/FT367-herdr-status-signals-osc7501-and-osc7577 at b00ca806f. Completed the previous uncommitted attempt: kept core termstatus wire/reporters and chatcmd hooks; fixed TERM=dumb TTY-open skip, Unix-socket test paths under long TMPDIR, Windows named-pipe socket resolution; completed done->idle lifecycle in chatcmd; added missing runcmd wiring (working/tool+plan progress, interactive blocked:kind=question, error excluding context.Canceled/abort, deferred clear, no stdout OSC, no OSC 7577) with chatcmd/runcmd tests.
+Decisions: progress omitted without plan steps, computed as completed*100/total otherwise; chat done->idle on next keystroke/paste matching error->idle.
+Installs: none.
+Tests: manager re-ran gofmt check + go vet ./... + go test ./... in the worktree - pass. Coder also ran -race on termstatus/chatcmd/runcmd and GOOS=windows go vet ./internal/termstatus - pass.
+Not checked: live interactive PTY on physical Windows CONOUT$/named pipes (cross-vet + unit tests only) and live GUI herdr/herdr-core binaries (mock Unix sockets/CLI fallbacks only). UI changed in chat TUI wiring but was not visually inspected; covered by chatcmd lifecycle tests.
+Written outside dir: ephemeral /tmp/ft367-* dirs during termstatus Unix-socket tests (t.Cleanup removed them; none remaining after manager verification).
