@@ -64,6 +64,50 @@ func ApplyPersonaIdentity(spec *agent.PromptSpec, log *slog.Logger, configuredPe
 	)
 }
 
+// FormatPersonaIdentityOnly reads the identity row from agent.db and returns only the
+// [identity.yaml] block without [soul.md] or the narrative wrapper. Returns "" when no identity
+// row exists or loading fails. configuredPersonaDir names the persona folder (<state>/persona)
+// of the state to read.
+func FormatPersonaIdentityOnly(log *slog.Logger, configuredPersonaDir ...string) string {
+	if log == nil {
+		log = slog.Default()
+	}
+
+	personaDir := ""
+	if len(configuredPersonaDir) > 0 {
+		personaDir = strings.TrimSpace(configuredPersonaDir[0])
+	}
+	if personaDir == "" {
+		personaDir = statepaths.PersonaDir()
+	}
+	ctx := context.Background()
+	identityStatus := "missing"
+	identityDoc := ""
+	store, err := personastore.ForPersonaDir(ctx, personaDir)
+	if err == nil {
+		var id personastore.Identity
+		var ok bool
+		id, ok, err = store.Identity(ctx)
+		if err == nil && ok {
+			identityDoc = strings.TrimSpace(personastore.RenderIdentityYAML(id))
+			if identityDoc != "" {
+				identityStatus = "loaded"
+			} else {
+				identityStatus = "empty"
+			}
+		}
+	}
+	if err != nil {
+		log.Warn("persona_load_failed", "persona_dir", personaDir, "error", err.Error())
+		identityStatus = "error"
+	}
+	if identityDoc == "" {
+		log.Debug("persona_identity_skipped", "identity_status", identityStatus)
+		return ""
+	}
+	return "[" + statepaths.IdentityFilename + "]\n" + identityDoc
+}
+
 func buildPersonaIdentity(identityDoc string, identityLabel string, soulDoc string, soulLabel string) string {
 	var b strings.Builder
 	b.WriteString("You wake up from a dream and realize you are the person (not an AI assistant) described by the following local persona files. ")

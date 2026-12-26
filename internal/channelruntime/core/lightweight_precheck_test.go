@@ -3,12 +3,15 @@ package core
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/grouptrigger"
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
+	"github.com/quailyquaily/mistermorph/internal/personastore"
 	"github.com/quailyquaily/mistermorph/llm"
 )
 
@@ -113,5 +116,63 @@ func TestRunLightweightPrecheck(t *testing.T) {
 				t.Fatalf("emoji options = %d, want the default emojis (%d)", got, want)
 			}
 		})
+	}
+}
+
+func TestRunLightweightPrecheckOmitsSoulAndWrapper(t *testing.T) {
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	personaDir := filepath.Join(stateDir, "persona")
+
+	store, err := personastore.Open(ctx, stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	const soulMarker = "SOUL_MARKER_DO_NOT_LEAK_IN_LIGHTWEIGHT_PRECHECK"
+	if _, err := store.SaveIdentity(ctx, personastore.Identity{
+		Name:  "Momo",
+		Vibe:  "warm and concise",
+		Emoji: "🐱",
+		Soul:  "## Core Truths\n\n" + soulMarker,
+	}, personastore.ByCLI); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &lightweightEvaluator{reply: "text"}
+	bundle := &ChannelRuntimeBundle{
+		AddressingClient:    client,
+		AddressingModel:     "fast",
+		AddressingRoute:     llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{RequestTimeout: time.Second}},
+		LightweightPrecheck: true,
+	}
+
+	got, emoji := RunLightweightPrecheck(ctx, bundle, LightweightPrecheckRequest{
+		Scene:          "test.lightweight_decision",
+		PersonaDir:     personaDir,
+		CurrentMessage: map[string]any{"text": "thanks!"},
+		Deliver:        func(context.Context, string) error { return nil },
+	})
+	if got != PrecheckText || emoji != "" {
+		t.Fatalf("result = (%v, %q), want (%v, %q)", got, emoji, PrecheckText, "")
+	}
+	if len(client.requests) != 1 {
+		t.Fatalf("calls = %d, want 1", len(client.requests))
+	}
+
+	req := client.requests[0]
+	for _, qName := range []string{"reply", "emoji"} {
+		instr := req.Questions[qName].Instructions
+		for _, want := range []string{"[identity.yaml]", "name: Momo", "vibe: warm and concise", `emoji: "🐱"`} {
+			if !strings.Contains(instr, want) {
+				t.Fatalf("%s instructions missing %q:\n%s", qName, want, instr)
+			}
+		}
+		for _, forbidden := range []string{soulMarker, "[soul.md]", "You wake up from a dream"} {
+			if strings.Contains(instr, forbidden) {
+				t.Fatalf("%s instructions should not contain %q:\n%s", qName, forbidden, instr)
+			}
+		}
 	}
 }
