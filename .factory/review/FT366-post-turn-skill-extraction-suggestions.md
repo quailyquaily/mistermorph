@@ -1,3 +1,7 @@
+---
+branch: factory/FT366-post-turn-skill-extraction-suggestions
+round: 1
+---
 # Skills: opt-in post-turn automatic skill extraction suggestion cards (`skills.auto_extract.enabled`)
 
 ## lyric · 2026-12-26 23:45
@@ -71,3 +75,35 @@ Hook asynchronously after a Console task transitions to `TaskDone` (`handleTaskJ
 - [ ] Evaluate-only `decision` profiles (`typesafe`) cleanly fall back to `main_loop` without errors, and unquoted colons in generated YAML frontmatter are repaired and verified before surfacing a suggestion.
 - [ ] Users can preview/edit, **Save & Enable** (atomically writing `<skills_dir>/<id>/SKILL.md` with load-verification rollback and enabling it), or **Dismiss** from the Console chat card.
 - [ ] Go unit tests, `nsh check`, and `web/console-nsh/scripts/test.sh` pass.
+
+## factory · plan · 2026-12-27 06:45
+Behaviour:
+- skills.auto_extract.enabled default false; also requires skills.enabled. min_tool_calls default 5 clamped [2,100]. Documented in config.example.yaml, defaults, settings fields/catalog, Console field groups, SkillsPanel toggle persisted via existing settings APIs.
+- Disabled: zero post-turn extraction LLM calls. Enabled: after Console task reaches TaskDone for interactive user topic only, async on workersCtx with job.Generation, evaluate 5 gates in order: enabled; not incognito/quiet/cron/heartbeat/awareness and not failed/cancelled; cumulative tool calls since latest /clear >= min; doubling cooldown total-last >= max(min,last) if last>0; dismissal mute per topic + global consecutive-dismissal backoff [1,3,7,14,30] days, reset on accept.
+- If eligible: condense transcript recency-weighted capped 18000 runes through guard redaction (earlier <=300/msg section cap 3000, latest 8 detailed <=3000/user-assistant), Step1 worthiness/dedup JSON vs discovered skills, Step2 create/update draft only for writable primary user skills, validate frontmatter (repair unquoted colon-space, skill_id regex, skillinstall static audit), drop on failure. Route: decision first, fallback main_loop if decision is evaluate-only/typesafe lacking chat; usage scene console.skill_extract.
+- Persist pending suggestion in agent DB table, push via /api/stream/ws, render SuggestedSkill card in chat (Save & Enable / Dismiss, expandable editable preview). Accept revalidates, writes atomically to primary skills root with backup on update, refreshes discovery, rollback on load failure, enables skill, resets dismissal counter. Dismiss mutes topic, increments backoff, broadcasts.
+Design:
+- State owner: internal/skillextract (store/condense/pipeline/validate) + agent DB schema; HTTP in cmd/mistermorph/consolecmd/skill_suggestions.go; wiring in local_runtime after TaskDone following maybeRefreshTopicTitle pattern. Invariants: never write SKILL.md without explicit accept; never overwrite bundled/plugin skills; secrets redacted before LLM input and before persist; extraction failures are quiet (no turn breakage).
+Scope:
+- In: config keys + Console toggle/card + skillextract package + endpoints + agent DB table + tests already partially present in reused worktree.
+- Out: auto-write without confirm, modifying plugin/bundled skills.
+Decisions:
+- Reuse existing uncommitted work in this worktree (stopped previous build, HEAD==origin/master 9c02ea241). Finish and verify it rather than restart.
+- Keep existing implementation structure where it matches spec; fix gaps, add missing tests for gates/backoff/rollback/validation/fallback.
+Checking:
+- Go: test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+- Console: nsh check in web/console-nsh and web/console-nsh/scripts/test.sh (required; do not run serial nsh test whole suite).
+- Manual UI check not possible; record that.
+
+## factory · 2026-12-27 07:06
+Built on `factory/FT366-post-turn-skill-extraction-suggestions` (commits 7fb3d99b9, 8d1fa7131), reusing the stopped previous build's uncommitted work in this worktree and completing it.
+
+What was built: `skills.auto_extract.enabled` (default false, requires `skills.enabled`) and `skills.auto_extract.min_tool_calls` (default 5, clamped [2,100]) in config example, defaults, settings fields/catalog and Console Skills settings toggle; 5-layer post-turn gate in `internal/skillextract` (enabled, interactive-topic only, tool-call floor since latest /clear, doubling cooldown, per-topic mute + [1,3,7,14,30]-day global dismissal backoff); recency-weighted redacted condensation (18000-rune cap), decision->main_loop fallback for evaluate-only profiles (usage scene `console.skill_extract`), worthiness/dedup Step 1 and create/update Step 2 with frontmatter repair/validation and static audit; `skill_suggestions` persistence, GET/accept/dismiss endpoints with atomic write + discovery-refresh rollback on accept, /api/stream/ws push, and the Suggested Skill chat card (preview/edit, Save & Enable, Dismiss). Never writes SKILL.md without explicit accept; never overwrites bundled/plugin skills.
+
+Decisions: reusing/keeping the existing implementation structure where it matched the spec, with root-cause fixes for pre-persistence secret redaction (including JSON-quoted secrets and custom guard patterns, preserving clear placeholders), plugin-skill dedup via ExtraDiscovered, and a late WebSocket subscriber retaining the terminal frame while extraction is pending. Read-only existing-skill collision drops the suggestion quietly; a distinct valid ID drafts a fresh create. Accepted cards show a compact Saved & enabled confirmation; dismissed cards disappear.
+
+Installs: none beyond what the repository/machine already provide.
+
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASS (manager re-ran gofmt+vet with GOTOOLCHAIN=auto, go 1.27.5); `nsh check` PASS; `web/console-nsh/scripts/test.sh` PASS (271 files, 0 failed).
+
+Not checked: live visual inspection of the Console UI in an interactive browser against a real LLM provider was not done; covered by headless/Chrome component and WebSocket tests plus Go HTTP/WebSocket tests.
