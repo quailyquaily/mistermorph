@@ -183,12 +183,90 @@ public final class SharedFilesTest {
             check(store.pending().isEmpty() && !new File(root, "shared/" + crowd.id).exists(), "the share goes with its last file, however many it had");
         }
 
-        // A share without a file (text alone) waits empty, for the app to say so.
+        // A share without a file or text waits empty, for the app to say so.
         SharedFiles.Incoming empty = store.begin();
         empty.commit();
         check(store.pending().size() == 1 && files(store.pending().get(0)).isEmpty(), "an empty share waits");
         store.release(empty.id);
         check(store.pending().isEmpty(), "and goes when released");
+
+        // A file-only share tells of no text: its answer is as it was before text was kept.
+        SharedFiles.Incoming plain = store.begin();
+        plain.add(bytes("x"), "x.txt", "text/plain", 1);
+        plain.setText(null, "  ");
+        plain.commit();
+        Map<String, Object> plainShare = store.pending().get(0);
+        check(!plainShare.containsKey("text") && !plainShare.containsKey("subject"), "a file-only share has no text or subject: " + plainShare.keySet());
+        check(!new File(root, "shared/" + plain.id + "/text").exists() && !new File(root, "shared/" + plain.id + "/subject").exists(), "and nothing is written for them");
+        store.release(plain.id);
+
+        // A page that was shared: its address as the text, its title as the subject, no file.
+        SharedFiles.Incoming page = store.begin();
+        page.setText("https://example.com/page?a=1&b=2", "Example page");
+        page.commit();
+        check(store.hasPending() && store.pending().size() == 1, "text alone is a share that waits");
+        Map<String, Object> pageShare = store.pending().get(0);
+        check(files(pageShare).isEmpty(), "with no files");
+        check("https://example.com/page?a=1&b=2".equals(pageShare.get("text")), "its text as it came: " + pageShare.get("text"));
+        check("Example page".equals(pageShare.get("subject")), "and its subject: " + pageShare.get("subject"));
+        store.release(page.id);
+        check(store.pending().isEmpty() && !new File(root, "shared/" + page.id).exists(), "released, nothing of the text is left");
+
+        // Text is kept as it came, its own lines and outer spaces too; a subject alone is kept.
+        SharedFiles.Incoming words = store.begin();
+        words.setText("  first line\n\nsecond line \n", null);
+        words.commit();
+        check("  first line\n\nsecond line \n".equals(store.pending().get(0).get("text")) && !store.pending().get(0).containsKey("subject"), "text is not trimmed or rewritten");
+        store.release(words.id);
+        SharedFiles.Incoming titled = store.begin();
+        titled.setText("", "Only a title");
+        titled.commit();
+        check("Only a title".equals(store.pending().get(0).get("subject")) && !store.pending().get(0).containsKey("text"), "a subject alone waits");
+        store.release(titled.id);
+
+        // A file with a caption: both, and the caption goes with the last of the files.
+        SharedFiles.Incoming captioned = store.begin();
+        captioned.add(bytes("img"), "photo.jpg", "image/jpeg", 3);
+        captioned.setText("look at this", null);
+        captioned.commit();
+        Map<String, Object> captionedShare = store.pending().get(0);
+        check(files(captionedShare).size() == 1 && "look at this".equals(captionedShare.get("text")), "a file and its caption");
+        check(store.data(captioned.id + "/1") != null && store.data(captioned.id + "/text") == null, "the text is no file of the share");
+        store.release(captioned.id + "/1");
+        check(store.pending().isEmpty() && !new File(root, "shared/" + captioned.id).exists(), "the caption goes with the last file");
+
+        // Text past 64 KiB is cut there, at a whole character: what waits is valid UTF-8 within the bound.
+        {
+            StringBuilder longText = new StringBuilder("a");
+            // Three bytes each, so the bound falls inside one; then four-byte ones (surrogate pairs).
+            while (longText.length() < 30_000) longText.append('\u4e2d');
+            while (longText.length() < 60_000) longText.append("\ud83d\ude00");
+            StringBuilder longSubject = new StringBuilder();
+            while (longSubject.length() < 5_000) longSubject.append('\u00e9');
+            SharedFiles.Incoming wordy = store.begin();
+            wordy.setText(longText.toString(), longSubject.toString());
+            wordy.commit();
+            check(new File(root, "shared/" + wordy.id + "/text").length() <= SharedFiles.MAX_TEXT_BYTES, "no more than the bound is written");
+            String cut64 = (String) store.pending().get(0).get("text");
+            byte[] cutBytes = cut64.getBytes(StandardCharsets.UTF_8);
+            check(cutBytes.length <= SharedFiles.MAX_TEXT_BYTES && cutBytes.length > SharedFiles.MAX_TEXT_BYTES - 4, "the text is cut at the bound: " + cutBytes.length);
+            check(longText.toString().startsWith(cut64) && !cut64.contains("\ufffd"), "at a whole character, as a prefix of what came");
+            check(!Character.isHighSurrogate(cut64.charAt(cut64.length() - 1)), "no half of a pair is left");
+            String cutSubject = (String) store.pending().get(0).get("subject");
+            check(cutSubject.getBytes(StandardCharsets.UTF_8).length == SharedFiles.MAX_SUBJECT_BYTES && longSubject.toString().startsWith(cutSubject), "the subject has its own bound");
+            // A text file that grew past the bound by other hands is read within it all the same.
+            byte[] huge = new byte[SharedFiles.MAX_TEXT_BYTES * 3];
+            java.util.Arrays.fill(huge, (byte) 'z');
+            Files.write(new File(root, "shared/" + wordy.id + "/text").toPath(), huge);
+            check(((String) store.pending().get(0).get("text")).length() == SharedFiles.MAX_TEXT_BYTES, "reading is bounded too");
+            // Bytes that are no text do not break the answer.
+            Files.write(new File(root, "shared/" + wordy.id + "/text").toPath(), new byte[] {(byte) 0xff, (byte) 0xfe, (byte) 0x80, 'o', 'k'});
+            check(store.pending().size() == 1 && store.pending().get(0).get("text") instanceof String, "garbage is read as some text");
+            store.release(wordy.id);
+        }
+        check(SharedFiles.bounded("h\u00e9llo", 2).length == 1 && SharedFiles.bounded("h\u00e9llo", 3).length == 3 && SharedFiles.bounded(null, 3).length == 0, "the cut never splits a character");
+        // Which of a share's texts is taken: the first with more than white space (subject, else title).
+        check("Title".equals(SharedFiles.firstText(null, " \n", "Title", "Later")) && SharedFiles.firstText(null, "").isEmpty(), "the first text that says something");
 
         // What was cut short, or waited too long, is removed.
         SharedFiles.Incoming cut = store.begin();

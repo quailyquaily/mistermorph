@@ -287,12 +287,18 @@ async function probeShare(): Promise<boolean> {
 
 /**
  * The shares that wait, oldest first, their files as picked files are told (`refused`: why one is
- * here by name only). Asking takes nothing: a share waits until it is released.
+ * here by name only), and the text and subject the share came with when it has them, as text
+ * only: nothing here opens a link. Asking takes nothing: a share waits until it is released.
  */
 async function sharePending() {
   if (!nativeShare) return [];
   const answer = await host.call("morph.share.pending", {}, { timeout: 15000 });
-  const shares: { id: string; files: { id: string; name: string; size: number; type: string; preview: string; shared: boolean; refused?: string }[] }[] = [];
+  const shares: {
+    id: string;
+    files: { id: string; name: string; size: number; type: string; preview: string; shared: boolean; refused?: string }[];
+    text?: string;
+    subject?: string;
+  }[] = [];
   for (const share of (Array.isArray(answer) ? answer : []) as any[]) {
     const id = String(share?.id || "");
     if (!id) continue;
@@ -314,7 +320,10 @@ async function sharePending() {
         ...(refused ? { refused } : {}),
       });
     }
-    shares.push({ id, files });
+    // A native part from before shares had text tells of none: a share of files, as it was.
+    const text = typeof share?.text === "string" ? share.text : "";
+    const subject = typeof share?.subject === "string" ? share.subject : "";
+    shares.push({ id, files, ...(text ? { text } : {}), ...(subject ? { subject } : {}) });
   }
   return shares;
 }

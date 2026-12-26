@@ -871,11 +871,32 @@ export function releaseFile(file: PickedFile) {
  * What another app shared to this one through the system's share sheet (`hasFeature("shareTarget")`:
  * the Android app's native part). The files are held by the host as picked files are: upload them
  * with `uploadFile`, give each back with `releaseFile` once it is sent, removed or discarded (not
- * when it is uploaded: `PickedFile.shared`). One without files was text or a link alone.
+ * when it is uploaded: `PickedFile.shared`). A share may have words and no files (a link, text
+ * alone), files and words (a caption), or neither: `text` is what was shared as text, as it came,
+ * and `subject` its subject or title (a shared page's). Both are plain text whatever they hold: a
+ * link in them is never opened here. Each is absent when the share has none.
  */
 export interface IncomingShare {
   id: string;
   files: PickedFile[];
+  text?: string;
+  subject?: string;
+}
+
+/**
+ * The most of a share's text the app takes, in UTF-16 units. The host owns the bound (the Android
+ * part keeps 64 KiB of UTF-8, which is never more units than this); this one only holds for a host
+ * that has none, so no share makes an unbounded draft.
+ */
+export const SHARE_TEXT_MAX = 64 * 1024;
+
+/** A share's text as the host told it: a string within the bound, else nothing. */
+function shareWords(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  if (value.length <= SHARE_TEXT_MAX) return value;
+  // Not through the middle of a character of two units.
+  const lead = value.charCodeAt(SHARE_TEXT_MAX - 1);
+  return value.slice(0, lead >= 0xd800 && lead <= 0xdbff ? SHARE_TEXT_MAX - 1 : SHARE_TEXT_MAX);
 }
 
 /**
@@ -886,14 +907,20 @@ export async function pendingShares(): Promise<IncomingShare[]> {
   if (!hosted || !hasFeature("shareTarget")) return [];
   const shares = await hostChannel.call("morph.share.pending", {}, { timeout: 0 });
   if (!Array.isArray(shares)) return [];
-  // Whatever the host says of them, a share's files are shared ones (PickedFile.shared).
-  return (shares as IncomingShare[]).map((share) => ({
-    ...share,
-    files: (Array.isArray(share?.files) ? share.files : []).map((file) => ({ ...file, shared: true })),
-  }));
+  return (shares as IncomingShare[]).map((share) => {
+    const text = shareWords(share?.text);
+    const subject = shareWords(share?.subject);
+    return {
+      id: share?.id,
+      // Whatever the host says of them, a share's files are shared ones (PickedFile.shared).
+      files: (Array.isArray(share?.files) ? share.files : []).map((file) => ({ ...file, shared: true })),
+      ...(text ? { text } : {}),
+      ...(subject ? { subject } : {}),
+    };
+  });
 }
 
-/** Lets a whole share go: what is left of its files is deleted. */
+/** Lets a whole share go: what is left of its files, and its text, is deleted. */
 export function releaseShare(id: string) {
   if (!hosted || !hasFeature("shareTarget")) return;
   void hostChannel.call("morph.share.release", { id }).catch(() => {});

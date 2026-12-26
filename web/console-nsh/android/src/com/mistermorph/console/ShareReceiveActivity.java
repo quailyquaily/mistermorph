@@ -22,13 +22,15 @@ import java.util.Set;
 /**
  * What another app's Share starts (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`): it copies the shared
  * files into the app's private storage ({@link SharedFiles}) while Android lets this activity read
- * them, then brings the app to the front as its launcher icon would, starting it when Android had
+ * them, keeps the text that came with them or alone (a link, a caption, a page's title), then brings the app to the front as its launcher icon would, starting it when Android had
  * ended it. The app takes what waits once it runs (`morph.share.pending`) and decides where it
  * goes; nothing is sent from here. It shows nothing.
  *
  * <p>What comes in is another app's word: only `content:` addresses are read (never a path, which
  * could name this app's own files), through the ContentResolver and under the grant the share
- * came with; names and types are kept as text only; sizes are bounded while copying.
+ * came with; names and types are kept as text only; sizes are bounded while copying. The share's
+ * text is kept as text, bounded: a link in it is never opened, whatever its scheme, and the HTML
+ * form of a share (`EXTRA_HTML_TEXT`) is not read at all.
  */
 public final class ShareReceiveActivity extends Activity {
     private static final String HANDLED = "handled";
@@ -52,6 +54,8 @@ public final class ShareReceiveActivity extends Activity {
         }
         final List<Uri> shared = sharedUris(intent);
         final String toldType = intent.getType();
+        final String text = sharedText(intent);
+        final String subject = sharedSubject(intent);
         final SharedFiles.Incoming incoming = store(this).begin();
         if (incoming == null) {
             openApp();
@@ -64,7 +68,9 @@ public final class ShareReceiveActivity extends Activity {
         new Thread(() -> {
             try {
                 for (Uri uri : shared) keep(resolver, incoming, uri, toldType);
-                // Without a file (text or a link alone) it is kept empty: the app says it takes files only.
+                // Text or a link alone is a share too. With neither file nor text it is kept empty:
+                // the app says so.
+                incoming.setText(text, subject);
                 incoming.commit();
             } catch (RuntimeException failed) {
                 incoming.discard();
@@ -107,6 +113,53 @@ public final class ShareReceiveActivity extends Activity {
             // Extras this app cannot unpack: what was read so far.
         }
         return new ArrayList<>(found);
+    }
+
+    /**
+     * The share's words: `EXTRA_TEXT` (several, of a share of several things, one to a line), else
+     * the first text a clip item has. A clip item's address is not made text of: only what the
+     * sharing app wrote as text.
+     */
+    private static String sharedText(Intent intent) {
+        String text = SharedFiles.firstText(extraText(intent, Intent.EXTRA_TEXT));
+        if (!text.isEmpty()) return text;
+        try {
+            ClipData clip = intent.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    CharSequence item = clip.getItemAt(i).getText();
+                    if (item != null && !item.toString().trim().isEmpty()) return item.toString();
+                }
+            }
+        } catch (RuntimeException unreadable) {
+            // A clip this app cannot unpack: no text.
+        }
+        return "";
+    }
+
+    /** The share's subject (`EXTRA_SUBJECT`), else its title (`EXTRA_TITLE`: a shared page's). */
+    private static String sharedSubject(Intent intent) {
+        return SharedFiles.firstText(extraText(intent, Intent.EXTRA_SUBJECT), extraText(intent, Intent.EXTRA_TITLE));
+    }
+
+    /** A text extra, or null: one text, or the texts of a share of several things joined by lines. */
+    private static String extraText(Intent intent, String name) {
+        try {
+            CharSequence one = intent.getCharSequenceExtra(name);
+            if (one != null) return one.toString();
+            ArrayList<CharSequence> several = intent.getCharSequenceArrayListExtra(name);
+            if (several == null) return null;
+            StringBuilder joined = new StringBuilder();
+            for (CharSequence each : several) {
+                if (each == null) continue;
+                if (joined.length() > 0) joined.append('\n');
+                joined.append(each);
+            }
+            return joined.toString();
+        } catch (RuntimeException unreadable) {
+            // Extras this app cannot unpack, or of another kind: no text.
+            return null;
+        }
     }
 
     private static void keep(ContentResolver resolver, SharedFiles.Incoming incoming, Uri uri, String toldType) {

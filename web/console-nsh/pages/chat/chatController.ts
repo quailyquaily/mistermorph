@@ -79,7 +79,7 @@ import { nextStreamPrefix, STREAM_TICK_MS } from "../../lib/core/stream-smoother
 import { buildTreeRows, hasOwnTreePath, setTreeExpanded, setTreeItems } from "../../lib/core/workspace-tree.js";
 import { TOPIC_PAGE_LIMIT, topicIcon, useTopicMetadata } from "../../lib/core/topic-metadata.js";
 import { chatModeState, composerModeState } from "../../lib/stores/index.js";
-import { discardShare, incomingShare, shareMeantFor, takeIncomingShare } from "../../lib/incomingShares";
+import { discardShare, incomingShare, shareMeantFor, shareText, takeIncomingShare } from "../../lib/incomingShares";
 import { firstTopicsPageWithSolo, isSoloTopicID, liveSoloThreads, SOLO_TOPIC_ID, soloSourcesOf, soloThreadOf, soloThreadOfSource, topicIsWorkThread, topicStartedFromSolo } from "../../lib/core/solo.js";
 import { cronSidebarGroups, cronTopicModels, cronTopicModelText, cronTopicsOf, isCronTopicID, topicJobID, topicSidebarViewFor } from "../../lib/core/chat-cron-topics.js";
 import {
@@ -2368,10 +2368,12 @@ export function createChatController() {
   const receivingShare = signal(false);
 
   /**
-   * Takes the share that waits and puts its files in a composer: Solo's own conversation in Solo
-   * mode, whatever is open (a work thread too), else a new topic. The chat mode decides, never the
-   * conversation on screen. The files upload as picked ones do and nothing is sent: the user
-   * reviews, may write, and presses Send. A new-topic draft that waits keeps its text and files.
+   * Takes the share that waits and puts its files and its words (a link, a caption, text alone)
+   * in a composer: Solo's own conversation in Solo mode, whatever is open (a work thread too),
+   * else a new topic. The chat mode decides, never the conversation on screen. The files upload
+   * as picked ones do and nothing is sent: the user reviews, may write, and presses Send. A
+   * new-topic draft that waits keeps its text and files. A share of words alone makes no topic
+   * either: they wait in the draft as typed ones would.
    * One at a time, and none while another is asked about: the next one is taken after it.
    */
   async function receiveShare() {
@@ -2384,8 +2386,8 @@ export function createChatController() {
     try {
       const share = takeIncomingShare();
       if (!share) return;
-      if (share.files.length === 0) {
-        // Text or a link alone: no topic, no message.
+      if (share.files.length === 0 && !shareText(share)) {
+        // Neither a file nor words: no topic, no message.
         discardShare(share);
         err.set(t("chat_share_files_only"));
         return;
@@ -2402,7 +2404,23 @@ export function createChatController() {
     }
   }
 
-  /** A taken share's files into the composer the chat mode names. `receivingShare` is held by the caller. */
+  /**
+   * A taken share's files and words into the composer the chat mode names. `receivingShare` is
+   * held by the caller.
+   *
+   * The words: an empty draft becomes them; a draft that has text keeps it and gets them after
+   * it, on a line of their own. They are text whatever they hold: a link is not fetched,
+   * previewed or checked. Only a share without words gets the default ones, and only in an
+   * empty draft.
+   *
+   * What the host keeps of the share: its files stay there until each is sent or removed
+   * (`PickedFile.shared`), and a caption with them, so a restart of the app before Send brings
+   * both back. A share of words alone is let go as soon as they are in the draft: from then on
+   * they live where typed words do, in the draft, which is not kept over a restart. Accepted: an
+   * app that is ended after that and before Send loses them, as it loses typed words; one ended
+   * between the two steps is offered the share again and starts from an empty draft, so nothing
+   * is written twice.
+   */
   async function attachShare(share: IncomingShare) {
     if (untracked(messageEdit)) cancelMessageEdit();
     if (untracked(soloMode)) {
@@ -2415,7 +2433,14 @@ export function createChatController() {
     // The destination's own draft comes back first: a file-only share gets words only where none wait.
     await Promise.resolve();
     if (!viewActive) return;
-    if (!String(untracked(taskInput) || "").trim()) setTaskInput(t("chat_share_default_message"));
+    const words = shareText(share);
+    const draft = String(untracked(taskInput) || "");
+    if (!draft.trim()) setTaskInput(words || t("chat_share_default_message"));
+    else if (words) setTaskInput(`${draft}${draft.endsWith("\n") ? "" : "\n"}${words}`);
+    if (share.files.length === 0) {
+      discardShare(share);
+      return;
+    }
     await uploadComposerFileList(share.files);
   }
 

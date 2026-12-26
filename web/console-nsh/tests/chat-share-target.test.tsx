@@ -2,8 +2,10 @@
 // the share that waits in the host goes to a composer, a new topic's in Topics mode and Solo's own
 // in Solo mode, whatever conversation is open; its files upload as picked ones do and nothing is
 // sent before Send. A share is attached once however often the app is told of it; files the device
-// could not keep say why; text alone makes no topic; a share meant for another server, or for a
-// Solo this agent does not have, asks first. A share's files stay in the host until they are sent,
+// could not keep say why; a share's words (a link, text alone, a caption, a page's title) go into
+// the draft, filling an empty one and following what is there, and words alone make no topic and
+// are let go once they are in the draft; a share of nothing says so; a share meant for another
+// server, or for a Solo this agent does not have, asks first. A share's files stay in the host until they are sent,
 // removed or discarded (an upload alone lets none go); the share that waits behind another is taken
 // once that one is in its composer or answered; Solo is judged missing only on a loaded topic list.
 import { expect, test } from "nsh/test";
@@ -273,9 +275,9 @@ test("a share that came while another was asked about is taken once that one is 
   expect(released).toEqual(["share-1"]);
 });
 
-test("a share behind text alone is taken after the text is declined", async () => {
+test("a share behind an empty one is taken after the empty one is declined", async () => {
   const { app, uploads, released } = await open({ shares: [{ id: "share-9", files: [] }, SHARE_2] });
-  // (The notice of the declined text is not looked for: the next share's upload clears the notices.)
+  // (The notice of the declined share is not looked for: the next share's upload clears the notices.)
   await app.waitUntil(() => uploads.length === 1);
   expect(uploads[0].id).toBe("share-2/1");
   expect(released).toEqual(["share-9"]);
@@ -295,15 +297,119 @@ test("a topic list that failed to load does not say the agent has no Solo: the s
   expect(uploads.map((upload) => upload.fields)).toEqual([{ topic_id: "_solo" }, { topic_id: "_solo" }]);
 });
 
-test("text or a link alone makes no topic: the app says it takes files", async () => {
-  const { app, tasks, released, uploads } = await open({ shares: [{ id: "share-9", files: [] }] });
+test("a share of neither files nor words makes no topic: the app says so", async () => {
+  // Words of white space only are none.
+  const { app, tasks, released, uploads } = await open({ shares: [{ id: "share-9", files: [], text: " \n", subject: "  " }] });
   await app.waitUntil(() => app.texts().includes("Morph takes shared files only, not text or links."));
   expect(released).toEqual(["share-9"]);
   expect(uploads).toHaveLength(0);
   expect(tasks).toHaveLength(0);
   expect(app.count("id:chat-composer-files")).toBe(0);
-  // The open topic stays.
+  // The open topic stays, and its composer is as it was.
   expect(lastLocation(app)).toBe("/e/default/chat/topic-1");
+  expect(app.value("id:chat-composer-input")).toBe("");
+});
+
+/* ---------- words: a link, text alone, a caption ---------- */
+
+const PAGE = { id: "share-7", files: [], text: "https://example.com/page?a=1", subject: "Example page" };
+
+test("a shared page goes to a new topic's draft as its title and its address, and nothing is sent or fetched", async () => {
+  const { app, tasks, released, uploads, calls } = await open({ shares: [PAGE] });
+  await app.waitUntil(() => app.value("id:chat-composer-input") === "Example page\nhttps://example.com/page?a=1");
+  // The new topic's composer, not the open topic's; no topic is made by the share.
+  expect(lastLocation(app)).toBe("/e/default/chat");
+  expect(app.count("id:chat-composer-files")).toBe(0);
+  // In the draft, the words are let go by the host: the share is not offered again.
+  await app.waitUntil(() => released.length === 1);
+  expect(released).toEqual(["share-7"]);
+  await app.wait(300);
+  expect(app.value("id:chat-composer-input")).toBe("Example page\nhttps://example.com/page?a=1");
+  expect(uploads).toHaveLength(0);
+  expect(tasks).toHaveLength(0);
+  // The address is text: nothing asked for it.
+  expect(calls.filter((call) => `${call.url} ${call.uri}`.includes("example.com"))).toEqual([]);
+  // Sent by the user, it is the message, into a new topic.
+  await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  await app.press("id:chat-composer-send");
+  await app.waitUntil(() => tasks.length === 1);
+  expect(tasks[0].task).toBe("Example page\nhttps://example.com/page?a=1");
+  expect(tasks[0].topic_id).toBeUndefined();
+  expect(tasks[0].file_references ?? []).toEqual([]);
+});
+
+test("in Solo mode shared text goes to Solo's own draft, also from a work thread", async () => {
+  const { app, tasks, released } = await open({ kv: SOLO, location: "/e/default/chat/thread-1", shares: [{ id: "share-7", files: [], text: "remember the milk" }] });
+  await app.waitUntil(() => app.value("id:chat-composer-input") === "remember the milk");
+  expect(lastLocation(app)).toBe("/e/default/chat/_solo");
+  await app.waitUntil(() => released.length === 1);
+  expect(released).toEqual(["share-7"]);
+  expect(tasks).toHaveLength(0);
+  await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  await app.press("id:chat-composer-send");
+  await app.waitUntil(() => tasks.length === 1);
+  expect(tasks[0].topic_id).toBe("_solo");
+  expect(tasks[0].task).toBe("remember the milk");
+});
+
+test("a file with a caption: the caption is the draft's words, in place of the default ones, and the files attach", async () => {
+  const { app, tasks, released, uploads } = await open({ shares: [{ ...SHARE, text: "look at this" }] });
+  await app.waitFor("id:chat-composer-files");
+  await app.waitUntil(() => app.enabled("id:chat-composer-send"));
+  expect(app.value("id:chat-composer-input")).toBe("look at this");
+  expect(uploads.map((upload) => upload.id)).toEqual(["share-1/1", "share-1/2"]);
+  // The host keeps the share, caption and files, until the files are sent or removed.
+  await app.wait(200);
+  expect(released).toEqual([]);
+  await app.press("id:chat-composer-send");
+  await app.waitUntil(() => tasks.length === 1);
+  expect(tasks[0].task).toBe("look at this");
+  expect(tasks[0].file_references).toHaveLength(2);
+});
+
+test("a draft that has words keeps them: shared words follow on a line of their own", async () => {
+  const { app, share, released, tasks } = await open({ shares: [], location: "/e/default/chat" });
+  await app.waitFor("id:chat-composer-input");
+  await app.type("id:chat-composer-input", "my own words");
+  await share([PAGE]);
+  await app.waitUntil(() => released.length === 1);
+  expect(app.value("id:chat-composer-input")).toBe("my own words\nExample page\nhttps://example.com/page?a=1");
+  // A second share follows the first; a draft that ends a line gets no empty one.
+  await app.type("id:chat-composer-input", "\n");
+  await share([{ id: "share-8", files: [], text: "and this" }]);
+  await app.waitUntil(() => released.length === 2);
+  expect(app.value("id:chat-composer-input")).toBe("my own words\nExample page\nhttps://example.com/page?a=1\nand this");
+  expect(tasks).toHaveLength(0);
+});
+
+test("a subject the text already says is not written twice, and a subject alone is the words", async () => {
+  const { app, share, released } = await open({ shares: [{ id: "share-7", files: [], text: "Example page - https://example.com/page", subject: " Example page " }] });
+  await app.waitUntil(() => released.length === 1);
+  expect(app.value("id:chat-composer-input")).toBe("Example page - https://example.com/page");
+  await share([{ id: "share-8", files: [], subject: " Only a title " }]);
+  await app.waitUntil(() => released.length === 2);
+  expect(app.value("id:chat-composer-input")).toBe("Example page - https://example.com/page\nOnly a title");
+});
+
+test("shared text of any length is bounded, and never cut through a character", async () => {
+  const long = `${"a".repeat(64 * 1024 - 1)}\u{1F600}${"b".repeat(5000)}`;
+  const { app, released } = await open({ shares: [{ id: "share-7", files: [], text: long }] });
+  await app.waitUntil(() => released.length === 1);
+  expect(app.value("id:chat-composer-input")).toBe("a".repeat(64 * 1024 - 1));
+});
+
+test("shared words meant for a Solo this agent does not have ask first, as files do", async () => {
+  const noSolo = TOPICS.filter((topic) => topic.id !== "_solo" && topic.id !== "thread-1");
+  const { app, released, tasks } = await open({ kv: SOLO, topics: noSolo, shares: [PAGE] });
+  await app.waitFor("id:chat-share-question");
+  // Nothing is written or let go before the answer.
+  expect(app.value("id:chat-composer-input")).toBe("");
+  expect(released).toEqual([]);
+  await app.press("Attach");
+  await app.waitUntil(() => app.value("id:chat-composer-input") === "Example page\nhttps://example.com/page?a=1");
+  await app.waitUntil(() => released.length === 1);
+  expect(released).toEqual(["share-7"]);
+  expect(tasks).toHaveLength(0);
 });
 
 test("Solo chosen on this device, and an agent without Solo: the share asks before it goes to a new topic", async () => {
@@ -341,6 +447,7 @@ test("a share that waits brings the chat page forward from another page", async 
 /* ---------- the phone app: its own host, and the native part's answers ---------- */
 
 const SERVER = "http://nest.tail5e263.ts.net:10060";
+const NATIVE_PAGE = [{ id: "0002a2b3c4d5e6f7", files: [], text: "https://example.com/page", subject: "Example page" }];
 const NATIVE_SHARE = [
   {
     id: "0001a2b3c4d5e6f7",
@@ -351,7 +458,7 @@ const NATIVE_SHARE = [
   },
 ];
 
-async function openPhone(options: { kv?: Record<string, string>; loggedOut?: boolean } = {}) {
+async function openPhone(options: { kv?: Record<string, string>; loggedOut?: boolean; shares?: unknown[] } = {}) {
   const tasks: any[] = [];
   const opened = await openConsole({
     platform: "android",
@@ -369,7 +476,7 @@ async function openPhone(options: { kv?: Record<string, string>; loggedOut?: boo
       },
     },
     host: {
-      "morph.share.pending": NATIVE_SHARE,
+      "morph.share.pending": options.shares ?? NATIVE_SHARE,
       "morph.share.upload": { ok: true, status: 200, statusText: "OK", body: JSON.stringify({ files: [{ name: "report.pdf", dir_name: "file_cache_dir", path: "shared/report.pdf" }] }) },
       "morph.share.release": null,
     },
@@ -424,4 +531,23 @@ test("a share that came while the app talked to another server asks before it go
   await app.waitUntil(() => native("morph.share.release").length === 1);
   expect(native("morph.share.release")[0].id).toBe("0001a2b3c4d5e6f7");
   expect(native("morph.share.upload")).toHaveLength(0);
+});
+
+test("the phone app puts a shared page's title and address in the draft and lets the native part's copy go", async () => {
+  const { app, tasks, native } = await openPhone({ shares: NATIVE_PAGE });
+  await app.waitUntil(() => app.value("id:chat-composer-input") === "Example page\nhttps://example.com/page");
+  await app.waitUntil(() => native("morph.share.release").length === 1);
+  expect(native("morph.share.release")[0].id).toBe("0002a2b3c4d5e6f7");
+  expect(native("morph.share.upload")).toHaveLength(0);
+  expect(tasks).toHaveLength(0);
+});
+
+test("the phone app takes a caption with a file, and what is no text from the native part is no words", async () => {
+  const shares = [{ ...NATIVE_SHARE[0], files: [NATIVE_SHARE[0].files[0]], text: "look at this", subject: 7 }];
+  const { app, native } = await openPhone({ shares });
+  await app.waitFor("id:chat-composer-files");
+  await app.waitUntil(() => native("morph.share.upload").length === 1);
+  expect(app.value("id:chat-composer-input")).toBe("look at this");
+  await app.wait(200);
+  expect(native("morph.share.release")).toHaveLength(0);
 });
