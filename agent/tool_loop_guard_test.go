@@ -294,3 +294,51 @@ func TestRunDoesNotStopEditAndTest(t *testing.T) {
 		t.Fatalf("final = %#v, want the model's own answer", final)
 	}
 }
+
+func TestToolLoopGuardStripsVolatileJSONFieldsButPreservesDomainChanges(t *testing.T) {
+	t.Run("blocks JSON polling when only volatile timing and timestamp fields change", func(t *testing.T) {
+		g := newToolLoopGuard()
+		args := map[string]any{"id": "job-99"}
+		for i := 1; i <= identicalOutputRunsBeforeBlock; i++ {
+			obs := fmt.Sprintf(`{
+				"status": "running",
+				"items": ["a", "b"],
+				"format": "json",
+				"timestamp": "2026-12-27T01:00:%02dZ",
+				"duration": "%ds",
+				"elapsed": %d,
+				"elapsed_ms": %d,
+				"updated_at": "2026-12-27T01:00:%02dZ",
+				"meta": {
+					"startedAt": "2026-12-27T00:59:%02dZ",
+					"latencyMs": %d,
+					"checked_at": %d,
+					"took_ms": %d
+				}
+			}`, i, i, i*100, i*1000, i, i, i*5, i*10, i*15)
+			if ran, _ := loopGuardRun(g, "job_list", args, obs); !ran {
+				t.Fatalf("run %d was blocked prematurely", i)
+			}
+		}
+		nextObs := `{"status":"running","items":["a","b"],"format":"json","timestamp":"2026-12-27T02:00:00Z","meta":{"latencyMs":999}}`
+		ran, blocked := loopGuardRun(g, "job_list", args, nextObs)
+		if ran || blocked != 1 {
+			t.Fatalf("run after identical normalized JSON outputs: ran=%v blocked=%d, want false/1", ran, blocked)
+		}
+	})
+
+	t.Run("does not block when genuine domain keys change including words ending in ms or at", func(t *testing.T) {
+		g := newToolLoopGuard()
+		args := map[string]any{"id": "job-99"}
+		for i := 0; i < 3*identicalOutputRunsBeforeBlock; i++ {
+			// Alternate domain fields ("items", "format", "params", "chat") while volatile keys also change.
+			obs := fmt.Sprintf(
+				`{"status":"running","items":["step-%d"],"params":{"retry":%d},"format":"v%d","chat":"room-%d","updated_at":"2026-12-27T01:00:%02dZ","elapsedMs":%d}`,
+				i, i, i%2, i, i%60, i*50,
+			)
+			if ran, _ := loopGuardRun(g, "job_list", args, obs); !ran {
+				t.Fatalf("run %d with genuine domain change was blocked", i+1)
+			}
+		}
+	})
+}

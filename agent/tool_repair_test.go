@@ -1,0 +1,418 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/quailyquaily/mistermorph/guard"
+	"github.com/quailyquaily/mistermorph/llm"
+	"github.com/quailyquaily/mistermorph/tools"
+)
+
+func TestResolveToolName(t *testing.T) {
+	reg := tools.NewRegistry()
+	for _, name := range []string{
+		"read_file",
+		"write_file",
+		"bash",
+		"url_fetch",
+		"web_search",
+		"job_manage",
+		"mcp_github__get_issue",
+		"custom.ns:read_file",
+	} {
+		if err := reg.Register(&schemaRecordingTool{name: name, schema: `{}`}); err != nil {
+			t.Fatalf("Register(%q) error = %v", name, err)
+		}
+	}
+	lookup := RegistryToolLookup(reg)
+
+	cases := []struct {
+		name   string
+		input  string
+		want   string
+		wantOK bool
+	}{
+		{name: "exact match", input: "read_file", want: "read_file", wantOK: true},
+		{name: "exact mcp match", input: "mcp_github__get_issue", want: "mcp_github__get_issue", wantOK: true},
+		{name: "registered tool with namespace chars preserved exactly", input: "custom.ns:read_file", want: "custom.ns:read_file", wantOK: true},
+		{name: "registered tool with namespace chars preserved on case/punct fold", input: "Custom.NS:Read-File", want: "custom.ns:read_file", wantOK: true},
+		{name: "strip provider prefix for builtin", input: "functions.read_file", want: "read_file", wantOK: true},
+		{name: "strip nested provider prefix for mcp", input: "openai.tools:mcp_github__get_issue", want: "mcp_github__get_issue", wantOK: true},
+		{name: "case and punct fold on mcp", input: "MCP-GitHub__Get-Issue", want: "mcp_github__get_issue", wantOK: true},
+		{name: "read aliases", input: "view_file", want: "read_file", wantOK: true},
+		{name: "cat alias with prefix", input: "default_api:cat", want: "read_file", wantOK: true},
+		{name: "write alias", input: "overwrite-file", want: "write_file", wantOK: true},
+		{name: "bash aliases", input: "functions.run_terminal_command", want: "bash", wantOK: true},
+		{name: "url_fetch alias", input: "http_request", want: "url_fetch", wantOK: true},
+		{name: "web_search alias", input: "google_search", want: "web_search", wantOK: true},
+		{name: "job_manage alias when exact Get misses", input: "functions.todo_update", want: "job_manage", wantOK: true},
+		{name: "job_manage alias case/punct when exact Get misses", input: "TODO-UPDATE", want: "job_manage", wantOK: true},
+		{name: "exact Get hit preserves caller name", input: "todo_update", want: "todo_update", wantOK: true},
+		{name: "unknown tool", input: "functions.nonexistent_tool", want: "", wantOK: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ResolveToolName(tc.input, lookup)
+			if ok != tc.wantOK || got != tc.want {
+				t.Fatalf("ResolveToolName(%q) = (%q, %v), want (%q, %v)", tc.input, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+
+	t.Run("alias ignored when canonical tool not registered", func(t *testing.T) {
+		restricted := tools.NewRegistry()
+		_ = restricted.Register(&schemaRecordingTool{name: "read_file", schema: `{}`})
+		if got, ok := ResolveToolName("run_command", RegistryToolLookup(restricted)); ok {
+			t.Fatalf("ResolveToolName(run_command) = %q, want miss when bash unregistered", got)
+		}
+	})
+}
+
+func TestRepairToolJSON(t *testing.T) {
+	t.Run("empty string becomes empty object", func(t *testing.T) {
+		got, err := RepairToolJSON("   \n\t ")
+		if err != nil || len(got) != 0 {
+			t.Fatalf("RepairToolJSON(empty) = %#v, %v", got, err)
+		}
+	})
+
+	t.Run("double-encoded JSON string", func(t *testing.T) {
+		got, err := RepairToolJSON(`"{\"path\":\"README.md\"}"`)
+		if err != nil || got["path"] != "README.md" {
+			t.Fatalf("RepairToolJSON(double-encoded) = %#v, %v", got, err)
+		}
+	})
+
+	t.Run("markdown json fences", func(t *testing.T) {
+		got, err := RepairToolJSON("```json\n{\"cmd\":\"ls -la\"}\n```")
+		if err != nil || got["cmd"] != "ls -la" {
+			t.Fatalf("RepairToolJSON(fenced) = %#v, %v", got, err)
+		}
+	})
+
+	t.Run("raw control bytes inside string literal", func(t *testing.T) {
+		raw := "{\"content\":\"line1\nline2\t\x01end\"}"
+		got, err := RepairToolJSON(raw)
+		if err != nil || got["content"] != "line1\nline2\t\x01end" {
+			t.Fatalf("RepairToolJSON(control bytes) = %#v, %v", got, err)
+		}
+	})
+
+	t.Run("trim excess trailing braces", func(t *testing.T) {
+		got, err := RepairToolJSON(`{"path":"a.go","nested":{"x":1}}}} `)
+		if err != nil || got["path"] != "a.go" {
+			t.Fatalf("RepairToolJSON(excess braces) = %#v, %v", got, err)
+		}
+	})
+
+	t.Run("append up to 2 missing closing braces after complete value", func(t *testing.T) {
+		got1, err := RepairToolJSON(`{"path":"a.go"`)
+		if err != nil || got1["path"] != "a.go" {
+			t.Fatalf("RepairToolJSON(1 missing brace) = %#v, %v", got1, err)
+		}
+		got2, err := RepairToolJSON(`{"outer":{"count":42`)
+		if err != nil {
+			t.Fatalf("RepairToolJSON(2 missing braces) error = %v", err)
+		}
+		outer, _ := got2["outer"].(map[string]any)
+		if outer["count"] != float64(42) {
+			t.Fatalf("RepairToolJSON(2 missing braces) = %#v", got2)
+		}
+	})
+
+	t.Run("reject 3 missing braces or mid-token truncation", func(t *testing.T) {
+		badInputs := []string{
+			`{"a":{"b":{"c":1`,
+			`{"path":"unterminated`,
+			`{"path":`,
+			`{"path":"a.go",`,
+			`{"key_only"`,
+			`{"items":[1,2`,
+		}
+		for _, raw := range badInputs {
+			if got, err := RepairToolJSON(raw); err == nil {
+				t.Fatalf("RepairToolJSON(%q) succeeded with %#v, want error", raw, got)
+			}
+		}
+	})
+
+	t.Run("reject forbidden prototype-pollution keys", func(t *testing.T) {
+		for _, raw := range []string{
+			`{"__proto__":{"admin":true}}`,
+			`{"nested":{"constructor":"evil"}}`,
+			`{"items":[{"prototype":1}]}`,
+		} {
+			_, err := RepairToolJSON(raw)
+			if !errors.Is(err, ErrForbiddenToolParamKey) {
+				t.Fatalf("RepairToolJSON(%s) err = %v, want ErrForbiddenToolParamKey", raw, err)
+			}
+		}
+	})
+}
+
+func TestHealToolParams(t *testing.T) {
+	schema := `{
+		"type": "object",
+		"properties": {
+			"path": {"type": "string"},
+			"cmd": {"type": "string"},
+			"cwd": {"type": "string"},
+			"timeout_seconds": {"type": "number"},
+			"start_line": {"type": "integer"},
+			"end_line": {"type": "integer"},
+			"content": {"type": "string"},
+			"url": {"type": "string"},
+			"query": {"type": "string"},
+			"elevated": {"type": "boolean"},
+			"method": {"type": "string", "enum": ["GET", "POST", "PUT"]},
+			"nullable_note": {"type": ["string", "null"]},
+			"tags": {"type": "array", "items": {"type": "string"}},
+			"filter": {
+				"type": "object",
+				"properties": {
+					"limit": {"type": "integer"},
+					"active": {"type": "boolean"}
+				}
+			},
+			"flex": {
+				"anyOf": [
+					{"type": "integer"},
+					{"type": "null"}
+				]
+			}
+		},
+		"required": ["path", "cmd"]
+	}`
+
+	input := map[string]any{
+		"file_path":         "main.go",
+		"shell_command":     "go test ./...",
+		"working_directory": "/workspace",
+		"timeout_ms":        "2500",
+		"offset":            "10",
+		"to_line":           "25.5", // fractional integer must NOT be truncated to 25
+		"contents":          12345,
+		"uri":               "https://example.com",
+		"search_query":      true,
+		"elevated":          "YES",
+		"method":            "post",
+		"nullable_note":     nil, // allowed null -> preserved
+		"cwd_unused_nil":    nil, // non-required non-nullable -> stripped
+		"tags":              `["alpha", 2, false]`,
+		"filter":            `{"limit":"5","active":"0"}`,
+		"flex":              "42",
+	}
+
+	got := HealToolParams(schema, input)
+
+	if got["path"] != "main.go" {
+		t.Errorf("path = %#v, want main.go", got["path"])
+	}
+	if _, exists := got["file_path"]; exists {
+		t.Errorf("alias file_path was not removed")
+	}
+	if got["cmd"] != "go test ./..." {
+		t.Errorf("cmd = %#v", got["cmd"])
+	}
+	if got["cwd"] != "/workspace" {
+		t.Errorf("cwd = %#v", got["cwd"])
+	}
+	if got["timeout_seconds"] != 2.5 {
+		t.Errorf("timeout_seconds = %#v, want 2.5", got["timeout_seconds"])
+	}
+	if got["start_line"] != 10 {
+		t.Errorf("start_line = %#v, want 10", got["start_line"])
+	}
+	if got["end_line"] != "25.5" {
+		t.Errorf("fractional integer end_line = %#v, want uncoerced \"25.5\"", got["end_line"])
+	}
+	if got["content"] != "12345" {
+		t.Errorf("content = %#v, want \"12345\"", got["content"])
+	}
+	if got["url"] != "https://example.com" {
+		t.Errorf("url = %#v", got["url"])
+	}
+	if got["query"] != "true" {
+		t.Errorf("query = %#v, want \"true\"", got["query"])
+	}
+	if got["elevated"] != true {
+		t.Errorf("elevated = %#v, want true", got["elevated"])
+	}
+	if got["method"] != "POST" {
+		t.Errorf("method = %#v, want POST", got["method"])
+	}
+	if val, exists := got["nullable_note"]; !exists || val != nil {
+		t.Errorf("nullable_note = %#v (exists=%v), want nil preserved", val, exists)
+	}
+	if _, exists := got["cwd_unused_nil"]; exists {
+		t.Errorf("non-required non-nullable nil key should be stripped")
+	}
+	if !reflect.DeepEqual(got["tags"], []any{"alpha", "2", "false"}) {
+		t.Errorf("tags = %#v", got["tags"])
+	}
+	if !reflect.DeepEqual(got["filter"], map[string]any{"limit": 5, "active": false}) {
+		t.Errorf("filter = %#v", got["filter"])
+	}
+	if got["flex"] != 42 {
+		t.Errorf("flex = %#v, want 42", got["flex"])
+	}
+}
+
+func TestEngineToolRepairNeverBypassesGuardOrHooks(t *testing.T) {
+	fetchTool := &schemaRecordingTool{
+		name:   "url_fetch",
+		schema: `{"type":"object","properties":{"url":{"type":"string"},"method":{"type":"string","enum":["GET","POST"]},"timeout_seconds":{"type":"number"}},"required":["url"]}`,
+	}
+	bashTool := &schemaRecordingTool{
+		name:   "bash",
+		schema: `{"type":"object","properties":{"cmd":{"type":"string"},"timeout_seconds":{"type":"number"}},"required":["cmd"]}`,
+	}
+	reg := tools.NewRegistry()
+	_ = reg.Register(fetchTool)
+	_ = reg.Register(bashTool)
+
+	store := newMemoryApprovalStore()
+	g := guard.New(guard.Config{
+		Enabled: true,
+		Network: guard.NetworkConfig{
+			URLFetch: guard.URLFetchNetworkPolicy{
+				AllowedURLPrefixes: []string{"https://allowed.example/"},
+			},
+		},
+		Approvals: guard.ApprovalsConfig{Enabled: true},
+	}, nil, store)
+
+	var hookCalls []ToolCall
+
+	client := newMockClient(
+		// Step 0: Aliased url_fetch ("functions.http_request") + aliased param ("uri") + fenced/truncated JSON
+		// pointing to disallowed domain -> MUST be repaired and then DENIED by Guard!
+		llm.Result{ToolCalls: []llm.ToolCall{{
+			ID:           "c1",
+			Name:         "functions.http_request",
+			Arguments:    map[string]any{"_raw": "```json\n{\"uri\":\"https://blocked.example/secret\",\"method\":\"get\"\n```"},
+			RawArguments: "```json\n{\"uri\":\"https://blocked.example/secret\",\"method\":\"get\"\n```",
+		}}},
+		// Step 1: Aliased bash ("default_api:run_command") + aliased params ("command", "timeout_ms") + truncated JSON
+		// -> MUST be repaired to canonical "bash" + {"cmd": ..., "timeout_seconds": 4} and PAUSE for Guard approval!
+		llm.Result{ToolCalls: []llm.ToolCall{{
+			ID:           "c2",
+			Name:         "default_api:run_command",
+			Arguments:    map[string]any{"_raw": `{"command":"echo ok","timeout_ms":"4000"`},
+			RawArguments: `{"command":"echo ok","timeout_ms":"4000"`,
+		}}},
+		finalResponse("done"),
+	)
+
+	engine := New(client, reg, baseCfg(), DefaultPromptSpec(),
+		WithGuard(g),
+		WithToolHooks(ToolHooks{
+			Before: func(_ context.Context, tc ToolCall) string {
+				hookCalls = append(hookCalls, ToolCall{Name: tc.Name, Params: cloneToolParams(tc.Params)})
+				return ""
+			},
+		}),
+	)
+
+	pendingFinal, firstCtx, err := engine.Run(context.Background(), "test guard", RunOptions{})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	approvalID := pendingApprovalID(t, pendingFinal)
+
+	// Step 0 was denied by Guard on canonical url_fetch + healed url!
+	if len(fetchTool.calls) != 0 {
+		t.Fatalf("disallowed url_fetch executed: %#v", fetchTool.calls)
+	}
+	if len(firstCtx.Steps) != 1 || firstCtx.Steps[0].Action != "url_fetch" ||
+		firstCtx.Steps[0].Error == nil || !strings.Contains(firstCtx.Steps[0].Observation, "blocked by guard") {
+		t.Fatalf("step 0 bypassed guard: %+v", firstCtx.Steps)
+	}
+	// Step 1 paused for approval before bash executed!
+	if len(bashTool.calls) != 0 {
+		t.Fatalf("bash executed before approval: %#v", bashTool.calls)
+	}
+	if len(hookCalls) != 2 ||
+		hookCalls[0].Name != "url_fetch" || hookCalls[0].Params["url"] != "https://blocked.example/secret" || hookCalls[0].Params["method"] != "GET" ||
+		hookCalls[1].Name != "bash" || hookCalls[1].Params["cmd"] != "echo ok" || hookCalls[1].Params["timeout_seconds"] != float64(4) {
+		t.Fatalf("Before hooks saw %#v", hookCalls)
+	}
+
+	// Approve and resume: canonical bash executes with healed params!
+	if err := g.ResolveApproval(context.Background(), approvalID, guard.ApprovalApproved, "tester", ""); err != nil {
+		t.Fatalf("ResolveApproval() error = %v", err)
+	}
+	final, resumedCtx, err := engine.Resume(context.Background(), approvalID)
+	if err != nil {
+		t.Fatalf("Resume() error = %v", err)
+	}
+	if final == nil || final.Output != "done" {
+		t.Fatalf("final = %#v", final)
+	}
+	if len(bashTool.calls) != 1 || bashTool.calls[0]["cmd"] != "echo ok" || bashTool.calls[0]["timeout_seconds"] != float64(4) {
+		t.Fatalf("bashTool.calls = %#v", bashTool.calls)
+	}
+	if len(resumedCtx.Steps) != 2 || resumedCtx.Steps[1].Action != "bash" || resumedCtx.Steps[1].Error != nil {
+		t.Fatalf("resumed steps = %+v", resumedCtx.Steps)
+	}
+}
+
+func TestEngineToolRepairMCPInputSchemaWebSearchAndForbiddenMapKeys(t *testing.T) {
+	mcpTool := &schemaRecordingTool{
+		name:   "mcp_github__search_issues",
+		schema: `{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}`,
+	}
+	webSearch := &schemaRecordingTool{
+		name:   "web_search",
+		schema: `{"type":"object","properties":{"q":{"type":"string"},"max_results":{"type":"integer"}},"required":["q"]}`,
+	}
+	reg := tools.NewRegistry()
+	_ = reg.Register(mcpTool)
+	_ = reg.Register(webSearch)
+
+	client := newMockClient(
+		// 1. MCP tool called with provider prefix, hyphen/case mismatch, aliased key ("keyword"), and string integer.
+		llm.Result{ToolCalls: []llm.ToolCall{{
+			ID:        "m1",
+			Name:      "functions.MCP-GitHub__Search-Issues",
+			Arguments: map[string]any{"keyword": "reconnect bug", "limit": "15", "extra_nil": nil},
+		}}},
+		// 2. web_search called via "search_web" alias with "query" param (healed to canonical "q") + forbidden key in pre-parsed map (must be rejected!).
+		llm.Result{ToolCalls: []llm.ToolCall{
+			{
+				ID:        "w_bad",
+				Name:      "search_web",
+				Arguments: map[string]any{"query": "golang", "__proto__": map[string]any{"polluted": true}},
+			},
+			{
+				ID:        "w_ok",
+				Name:      "search_web",
+				Arguments: map[string]any{"query": "golang", "max_results": "3"},
+			},
+		}},
+		finalResponse("all good"),
+	)
+
+	engine := New(client, reg, baseCfg(), DefaultPromptSpec())
+	final, agentCtx, err := engine.Run(context.Background(), "run", RunOptions{})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if final == nil || final.Output != "all good" {
+		t.Fatalf("final = %#v", final)
+	}
+	if len(mcpTool.calls) != 1 || !reflect.DeepEqual(mcpTool.calls[0], map[string]any{"query": "reconnect bug", "limit": float64(15)}) {
+		t.Fatalf("mcpTool.calls = %#v", mcpTool.calls)
+	}
+	if len(webSearch.calls) != 1 || !reflect.DeepEqual(webSearch.calls[0], map[string]any{"q": "golang", "max_results": float64(3)}) {
+		t.Fatalf("webSearch.calls = %#v", webSearch.calls)
+	}
+	if len(agentCtx.Steps) != 3 || agentCtx.Steps[1].Error == nil || !strings.Contains(agentCtx.Steps[1].Observation, "__proto__") {
+		t.Fatalf("expected forbidden key rejection on step 1, got steps: %+v", agentCtx.Steps)
+	}
+}

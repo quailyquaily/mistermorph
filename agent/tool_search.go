@@ -219,6 +219,20 @@ func (e *Engine) visibleRegistry(search *runToolSearch) *tools.Registry {
 	return out
 }
 
+// resolveToolCallName normalizes name when exact lookup misses, preferring visible tools
+// when tool search is enabled so hidden tools never shadow visible ones or bypass visibility.
+func (e *Engine) resolveToolCallName(st *engineLoopState, name string) string {
+	if st != nil && st.search != nil {
+		if canonical, ok := ResolveToolName(name, RegistryToolLookup(e.visibleRegistry(st.search))); ok {
+			return canonical
+		}
+	}
+	if canonical, ok := ResolveToolName(name, RegistryToolLookup(e.registry)); ok {
+		return canonical
+	}
+	return strings.TrimSpace(name)
+}
+
 // lookupTool finds a tool the model may call: registered and, with tool search, visible.
 func (e *Engine) lookupTool(st *engineLoopState, name string) (tools.Tool, bool) {
 	tool, ok := e.registry.Get(name)

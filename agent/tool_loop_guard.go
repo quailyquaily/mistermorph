@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -174,9 +177,96 @@ func canonicalToolCallSignature(name string, params map[string]any) string {
 }
 
 func toolObservationHash(observation string) uint64 {
+	normalized := normalizeObservationForLoopHash(observation)
 	h := fnv.New64a()
-	_, _ = h.Write([]byte(strings.TrimSpace(observation)))
+	_, _ = h.Write([]byte(normalized))
 	return h.Sum64()
+}
+
+// normalizeObservationForLoopHash strips volatile timing/timestamp fields from JSON
+// observations recursively so polling endpoints that vary only by timestamps or durations
+// still trigger identicalOutputRunsBeforeBlock, while preserving genuine domain fields.
+func normalizeObservationForLoopHash(observation string) string {
+	trimmed := strings.TrimSpace(observation)
+	if len(trimmed) < 2 {
+		return trimmed
+	}
+	first, last := trimmed[0], trimmed[len(trimmed)-1]
+	if !((first == '{' && last == '}') || (first == '[' && last == ']')) {
+		return trimmed
+	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber()
+	var parsed any
+	if err := dec.Decode(&parsed); err != nil {
+		return trimmed
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return trimmed
+	}
+	cleaned := stripVolatileObservationValue(parsed)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(cleaned); err != nil {
+		return trimmed
+	}
+	return strings.TrimSpace(buf.String())
+}
+
+func stripVolatileObservationValue(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for k, val := range typed {
+			if isVolatileObservationKey(k) {
+				continue
+			}
+			out[k] = stripVolatileObservationValue(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, elem := range typed {
+			out[i] = stripVolatileObservationValue(elem)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func isVolatileObservationKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	lower := strings.ToLower(key)
+	switch lower {
+	case "timestamp", "duration", "elapsed":
+		return true
+	}
+	if len(lower) > 3 && (strings.HasSuffix(lower, "_ms") || strings.HasSuffix(lower, "_at")) {
+		return true
+	}
+	// CamelCase *Ms / *At (and *MS when prefixed by a camelCase stem), keeping words like
+	// "items", "params", "format", and "chat" intact.
+	if len(key) > 2 && (strings.HasSuffix(key, "Ms") || strings.HasSuffix(key, "At")) {
+		return true
+	}
+	if len(key) > 2 && strings.HasSuffix(key, "MS") && containsLowerRune(key[:len(key)-2]) {
+		return true
+	}
+	return false
+}
+
+func containsLowerRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsLower(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // toolLoopObservation is what the model is given in place of the result of a blocked call.

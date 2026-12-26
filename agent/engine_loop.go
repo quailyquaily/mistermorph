@@ -16,6 +16,7 @@ import (
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/jsonutil"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 )
@@ -243,6 +244,28 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 			result, err = e.callMainWithContextCompaction(ctx, st, step, reqTools)
 			EmitEvent(ctx, nil, Event{Kind: EventKindLLMDone, Step: step, Model: st.model, Status: toolEventStatus(err), Error: eventErrorString(err)})
 			if err != nil {
+				var runawayErr *RunawayStreamError
+				if ctx.Err() == nil && errors.As(err, &runawayErr) {
+					st.parseFailures++
+					st.agentCtx.Metrics.ParseRetries = st.parseFailures
+					log.Warn("runaway_tool_stream_error",
+						"step", step,
+						"retries", st.parseFailures,
+						"tool", runawayErr.ToolName,
+						"period", runawayErr.Period,
+						"bytes", runawayErr.Bytes,
+					)
+					if st.parseFailures > e.config.ParseRetries {
+						conclusionReason = forceConclusionParseRetries
+						break
+					}
+					st.messages = append(st.messages, llm.Message{
+						Role:    "user",
+						Content: runawayErr.RetryPrompt(),
+					})
+					st.protectLastMessage()
+					continue
+				}
 				failedAt := time.Now()
 				ctxErr := ctx.Err()
 				timeoutScope := "none"
@@ -503,17 +526,6 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 
 			for i := range toolCalls {
 				tc := toolCalls[i]
-				toolNameKey := normalizedToolName(tc.Name)
-				signature := canonicalToolCallSignature(tc.Name, tc.Params)
-				items[i] = toolExecItem{
-					index:       i,
-					tc:          tc,
-					toolNameKey: toolNameKey,
-					terminates:  isBashTerminationCall(tc),
-					stepStart:   time.Now(),
-					signature:   signature,
-				}
-
 				approvalIdentity := ""
 				if i == 0 && st.pendingTool != nil {
 					approvalIdentity = st.pendingTool.ApprovalIdentity
@@ -523,6 +535,42 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 					// The user approved this call: it and what follows are theirs to ask for again.
 					st.toolLoop.reset()
 				}
+
+				var (
+					resolvedTool  tools.Tool
+					resolvedFound bool
+					paramErr      error
+				)
+				if !wasApproved {
+					tc.Name = e.resolveToolCallName(st, tc.Name)
+					resolvedTool, resolvedFound = e.lookupTool(st, tc.Name)
+					var healed map[string]any
+					healed, paramErr = resolveToolCallParams(tc)
+					if paramErr == nil {
+						if resolvedFound && resolvedTool != nil {
+							healed = HealToolParams(resolvedTool.ParameterSchema(), healed)
+						}
+						tc.Params = healed
+					} else {
+						tc.Params = map[string]any{}
+					}
+					toolCalls[i] = tc
+				}
+
+				toolNameKey := normalizedToolName(tc.Name)
+				signature := canonicalToolCallSignature(tc.Name, tc.Params)
+				if paramErr != nil {
+					signature = canonicalToolCallSignature(tc.Name, map[string]any{"_invalid_raw": tc.RawArguments})
+				}
+				items[i] = toolExecItem{
+					index:       i,
+					tc:          tc,
+					toolNameKey: toolNameKey,
+					terminates:  isBashTerminationCall(tc),
+					stepStart:   time.Now(),
+					signature:   signature,
+				}
+
 				// Copies of one call in a single response all run: the counts they are judged by
 				// are those of the steps before, and each copy that needs approval is asked for.
 				loopBlock, loopRuns := st.toolLoop.check(signature, toolNameKey)
@@ -543,25 +591,26 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 				default:
 					if wasApproved {
 						items[i].inputUpdatedBy = append([]string(nil), st.pendingTool.InputUpdatedBy...)
+					} else if !resolvedFound {
+						items[i].observation = e.unknownToolMessage(st, tc.Name)
+						items[i].err = fmt.Errorf("blocked by guard")
+						items[i].skip = true
+					} else if paramErr != nil {
+						items[i].observation = fmt.Sprintf("Error: invalid tool arguments for '%s': %s", tc.Name, paramErr.Error())
+						items[i].err = paramErr
+						items[i].skip = true
 					} else {
-						tool, found := e.lookupTool(st, tc.Name)
-						if !found {
-							items[i].observation = e.unknownToolMessage(st, tc.Name)
-							items[i].err = fmt.Errorf("blocked by guard")
+						preRes := e.runBeforeToolHooks(ctx, tc, resolvedTool)
+						if preRes.Refusal != "" {
+							items[i].observation = preRes.Refusal
+							items[i].err = tools.PreserveObservationError(errToolRefusedByHook)
 							items[i].skip = true
-						} else {
-							preRes := e.runBeforeToolHooks(ctx, tc, tool)
-							if preRes.Refusal != "" {
-								items[i].observation = preRes.Refusal
-								items[i].err = tools.PreserveObservationError(errToolRefusedByHook)
-								items[i].skip = true
-							} else if preRes.Updated {
-								tc.Params = preRes.Params
-								items[i].tc = tc
-								toolCalls[i] = tc
-								items[i].inputUpdatedBy = append([]string(nil), preRes.UpdatedBy...)
-								items[i].terminates = isBashTerminationCall(tc)
-							}
+						} else if preRes.Updated {
+							tc.Params = preRes.Params
+							items[i].tc = tc
+							toolCalls[i] = tc
+							items[i].inputUpdatedBy = append([]string(nil), preRes.UpdatedBy...)
+							items[i].terminates = isBashTerminationCall(tc)
 						}
 					}
 				}
@@ -762,7 +811,7 @@ func (e *Engine) runLoop(ctx context.Context, st *engineLoopState) (final *Final
 			var execCtx context.Context
 			var execCancel context.CancelFunc
 			if e.config.ToolCallTimeout > 0 {
-				execCtx, execCancel = context.WithTimeout(ctx, e.config.ToolCallTimeout)
+				execCtx, execCancel = userwait.WithActiveTimeout(ctx, e.config.ToolCallTimeout)
 			} else {
 				execCtx, execCancel = context.WithCancel(ctx)
 			}

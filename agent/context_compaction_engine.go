@@ -70,7 +70,7 @@ func (e *Engine) callMainWithContextCompaction(ctx context.Context, st *engineLo
 
 	request := e.mainRequest(st, reqTools)
 	handOutPrefix(st, step, reqTools)
-	result, err := e.client.Chat(llm.WithRequestLayout(ctx, mainRequestLayout(st, request)), request)
+	result, err := e.chatMainAttempt(ctx, st, request)
 	if err == nil {
 		e.recordSuccessfulMainInput(st, request, result)
 		st.protectedMessageIndexes = nil
@@ -109,7 +109,7 @@ func (e *Engine) callMainWithContextCompaction(ctx context.Context, st *engineLo
 
 	retryRequest := e.mainRequest(st, reqTools)
 	handOutPrefix(st, step, reqTools)
-	retryResult, retryErr := e.client.Chat(llm.WithRequestLayout(ctx, mainRequestLayout(st, retryRequest)), retryRequest)
+	retryResult, retryErr := e.chatMainAttempt(ctx, st, retryRequest)
 	if retryErr != nil {
 		if llm.IsContextLengthError(retryErr) {
 			st.log.Warn(
@@ -228,6 +228,60 @@ func (e *Engine) mainRequest(st *engineLoopState, reqTools []llm.Tool) llm.Reque
 		OnStream:         st.onStream,
 		ValidateResult:   validateResult,
 	}
+}
+
+func (e *Engine) chatMainAttempt(ctx context.Context, st *engineLoopState, request llm.Request) (llm.Result, error) {
+	attemptCtx, cancelAttempt := context.WithCancelCause(ctx)
+	defer cancelAttempt(nil)
+
+	detector := NewRunawayStreamDetector()
+	var runawayErr *RunawayStreamError
+	baseStream := request.OnStream
+	if baseStream != nil {
+		streamOpen := false
+		request.OnStream = func(ev llm.StreamEvent) error {
+			if err := detector.Observe(ev); err != nil {
+				if errors.As(err, &runawayErr) {
+					cancelAttempt(runawayErr)
+				} else {
+					cancelAttempt(err)
+				}
+				if streamOpen {
+					_ = baseStream(llm.StreamEvent{Done: true})
+					streamOpen = false
+				}
+				return err
+			}
+			streamOpen = !ev.Done
+			return baseStream(ev)
+		}
+	}
+
+	result, err := e.client.Chat(llm.WithRequestLayout(attemptCtx, mainRequestLayout(st, request)), request)
+	if runawayErr != nil && ctx.Err() == nil {
+		return llm.Result{}, runawayErr
+	}
+	if err != nil {
+		var detected *RunawayStreamError
+		if errors.As(err, &detected) && ctx.Err() == nil {
+			return llm.Result{}, detected
+		}
+		if cause := context.Cause(attemptCtx); errors.As(cause, &detected) && ctx.Err() == nil {
+			return llm.Result{}, detected
+		}
+		return llm.Result{}, err
+	}
+	for idx, tc := range result.ToolCalls {
+		if period := DetectTrailingPeriod([]byte(tc.RawArguments)); period > 0 {
+			return llm.Result{}, &RunawayStreamError{
+				ToolIndex: idx,
+				ToolName:  tc.Name,
+				Period:    period,
+				Bytes:     len(tc.RawArguments),
+			}
+		}
+	}
+	return result, nil
 }
 
 func (e *Engine) recordSuccessfulMainInput(st *engineLoopState, request llm.Request, result llm.Result) {
