@@ -1,3 +1,7 @@
+---
+branch: factory/FT368-idle-coder-cli-auto-sleep-and-wake
+round: 1
+---
 # Coder sessions: automatic idle CLI sleep to reclaim RAM and singleflight transparent wake-on-message
 
 ## lyric · 2026-12-26 23:45
@@ -69,3 +73,13 @@ Meanwhile, calling `Sessions.Reset(scope)` (`sessions.go:298-366`) deletes `m.it
 - [ ] Viewing a sleeping Direct Coder Topic in Console serves full message history from `journal.db` without spawning the CLI process.
 - [ ] Sending a message (including concurrent/queued messages or a message arriving mid-sleep-shutdown) wakes and resumes the exact backend session once, re-registers the new PID with `proctrack`, and completes the turn with zero race conditions.
 - [ ] Deterministic unit tests cover sweep selection, busy/approval/child-process sleep blocks, mid-sleep wake barrier, and wake-resume across backends; `gofmt`, `go vet ./...`, and `go test ./...` pass.
+
+## factory · plan · 2026-12-27 07:45
+Behaviour: idle_sleep_timeout default 30m (0/0s/off disables). Sweeper every 1m, max 4/sweep longest-idle. Sleep only rpc live, !busy, idle>=timeout, not in sleepBusyUntil cooldown, resumable, no active non-helper descendant. Sleep: busy barrier, detach rpc, sleeping=true, close outside mu, clear busy/finished, keep session+id+usage. Wake: Run waits on finished if busy, spawns/resumes once, sleeping=false, lastUsedAt update, OnProcess.
+Design: Sessions owns state in sessions.go+sleep.go; backend-agnostic. Injectable clock/SweepIdle(now). hasActiveChildWork via proctrack snapshot, ignore known helpers + helpers within 30s of server start; other descendant -> skip + 10m cooldown. ended rpc cleanup.
+Scope: config in defaults/example/fields/catalog/config-field-groups + SetIdleSleepTimeout live reload. No Reset/journal/history changes, no TopicCoder.SessionID deletion.
+Decisions: codex/grok/agy-ACP resume by non-empty id; claude/headless agy gate on resumable flag. "off" parsed as 0. Catalog derives from fields/defaults/example so no catalog.go change needed. Lazy sweeper only while timeout>0, not closed, and sessions exist.
+Checking: unit tests sweep selection, busy/approval/child blocks, mid-sleep wake barrier, wake-resume; gofmt/vet/go test; nsh check + console test.sh when console sources change.
+
+## factory · 2026-12-27 08:35
+Built on factory/FT368-idle-coder-cli-auto-sleep-and-wake (116cad97a, 1bcbbd4b5). Added sleep.go/sleep_test.go idle sweeper (max 4/sweep, busy/ask/non-resumable/child-work guards, 10m cooldown, graceful close outside lock, singleflight wake distinguishing sleepClosing/waking from ordinary ErrScopeBusy turns), tools.coder.idle_sleep_timeout (default 30m, 0/off disables) in defaults, config.example.yaml, configsettings (Normalize for 0/off), configtools tests, Console field groups, and live SetIdleSleepTimeout wiring across consolecmd, channelruntime, chat/run, and integration runtimes. Decisions: per-backend resumability mirrors each backend resume predicate; lazy ticker only while enabled/not closed/sessions exist. Installs: none. Tests: gofmt clean, go vet ./... and go test ./... pass with throwaway HOME (manager verify; a run with real HOME failed on a pre-existing local DB schema version mismatch in consolecmd tests, unrelated to this branch), race tests for codersessions/config packages pass, nsh check pass, web/console-nsh/scripts/test.sh pass (270 files). Not checked: live end-to-end sleep/wake against external authenticated codex/claude/agy/grok accounts over real 30m intervals (covered deterministically with fake CLI servers, injectable clock and proc snapshots).
