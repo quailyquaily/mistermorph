@@ -97,6 +97,30 @@ func TestDetectUnsupportedParam(t *testing.T) {
 			wantOK:    true,
 		},
 		{
+			name:      "400 responses prompt_cache_breakpoint extra inputs",
+			err:       errors.New(`POST "https://proxy.example.com/v1/responses": 400 Bad Request {"error":{"message":"input.0.content.0.prompt_cache_breakpoint: Extra inputs are not permitted"}}`),
+			wantParam: "cache_control",
+			wantOK:    true,
+		},
+		{
+			name:      "400 singular does not support parameter",
+			err:       errors.New(`status 400: model does not support parameter 'parallel_tool_calls'`),
+			wantParam: "parallel_tool_calls",
+			wantOK:    true,
+		},
+		{
+			name:      "400 parameter X is not supported",
+			err:       errors.New(`status 400: parameter 'verbosity' is not supported by this model`),
+			wantParam: "verbosity",
+			wantOK:    true,
+		},
+		{
+			name:      "422 pydantic v1 extra fields not permitted",
+			err:       errors.New(`status 422: {"detail":[{"loc":["body","stream_options"],"msg":"extra fields not permitted","type":"value_error.extra"}]}`),
+			wantParam: "stream_options",
+			wantOK:    true,
+		},
+		{
 			name:      "400 gemini unknown name thinkingConfig",
 			err:       errors.New(`gemini api error: status 400: Invalid JSON payload received. Unknown name "thinkingConfig" at 'generation_config': Cannot find field.`),
 			wantParam: "thinking",

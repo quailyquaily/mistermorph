@@ -119,6 +119,8 @@ func (c *Client) normalizeAndRedactHTTPError(rawErr error) error {
 	}
 	redactedMsg, msgChanged := redactText(rawErr.Error(), creds)
 	redactedBody, bodyChanged := redactText(extraBody, creds)
+	meta.RetryAfter, _ = redactText(meta.RetryAfter, creds)
+	meta.RetryAfterMS, _ = redactText(meta.RetryAfterMS, creds)
 
 	fullMsg := strings.TrimSpace(redactedMsg)
 	overrideMsg := ""

@@ -83,7 +83,7 @@ type Client struct {
 
 func resolveCacheBaseURL(provider string, cfg Config) string {
 	switch provider {
-	case "openai", "anthropic":
+	case "openai", "openai_resp", "openai_codex", "anthropic":
 		return normalizeOpenAIBase(cfg.Endpoint)
 	case "azure":
 		return strings.TrimRight(strings.TrimSpace(firstNonEmpty(cfg.AzureEndpoint, cfg.Endpoint)), "/")

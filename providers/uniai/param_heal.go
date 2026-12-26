@@ -46,13 +46,14 @@ var optionalParamAliases = map[string]string{
 	"includethoughts":         "thinking",
 	"cache_point":             "cache_control",
 	"cachepoint":              "cache_control",
+	"prompt_cache_breakpoint": "cache_control",
 }
 
 var (
 	paramHealStatusWordPattern = regexp.MustCompile(`(?i)\b(?:status(?:\s+code)?|http)(?:[:=]|/\d(?:\.\d)?)?\s*(\d{3})\b`)
 	paramHealStatusSDKPattern  = regexp.MustCompile(`(?:^|:\s+)([45]\d{2})(?:\s+[A-Za-z]|:\s|\b)`)
 
-	paramRejectionPhrasePattern = regexp.MustCompile(`(?i)unsupported parameter|unknown field|unknown parameter|unknown name|unrecognized (?:request\s+)?argument|unrecognized parameter|not support parameters|extra_forbidden|extra inputs are not permitted`)
+	paramRejectionPhrasePattern = regexp.MustCompile(`(?i)unsupported parameters?|unknown fields?|unknown parameters?|unknown names?|unrecognized (?:request\s+)?arguments?|unrecognized parameters?|not support parameters?|extra_forbidden|extra (?:inputs|fields) (?:are )?not permitted|(?:parameter|field|argument)\s+\\?['"` + "`" + `]?[A-Za-z_][A-Za-z0-9_.]*\\?['"` + "`" + `]?\s+is\s+not\s+(?:supported|recognized|permitted|allowed)|is\s+not\s+a\s+(?:supported|recognized)\s+(?:request\s+)?(?:parameter|field|argument)`)
 
 	// Targeted patterns that extract the named rejected parameter rather than incidental English
 	// words ("reasoning", "store") elsewhere in an error sentence.
@@ -61,10 +62,11 @@ var (
 	jsonQuotedToken       = regexp.MustCompile(`"([A-Za-z_][A-Za-z0-9_.]*)"`)
 
 	afterRejectionPhrasePattern = regexp.MustCompile("(?i)(?:unsupported|unknown|unrecognized)\\s+(?:request\\s+)?(?:parameter|field|argument|name)s?(?:\\s+supplied)?\\s*(?:[:=]\\s*)?(?:\\\\?['\"`\\[])?([A-Za-z_][A-Za-z0-9_.]*)(?:\\\\?['\"`\\]])?")
+	afterNotSupportPattern      = regexp.MustCompile("(?i)not\\s+support\\s+parameters?\\s*(?:[:=]\\s*)?(?:\\\\?['\"`])?([A-Za-z_][A-Za-z0-9_.]*)(?:\\\\?['\"`])?")
 	bracketedParamsPattern      = regexp.MustCompile(`(?i)(?:not\s+support|unsupported)\s+parameters?\s*[:=]?\s*\[([^\]]+)\]`)
-	afterExtraForbiddenPattern  = regexp.MustCompile("(?i)(?:extra\\s+inputs\\s+are\\s+not\\s+permitted|extra_forbidden)\\s*[:=]\\s*(?:\\\\?['\"`\\[])?([A-Za-z_][A-Za-z0-9_.]*)(?:\\\\?['\"`\\]])?")
-	beforeNotSupportedPattern   = regexp.MustCompile("(?i)(?:(?:parameter|field|argument|name)\\s+)?\\\\?['\"`]([A-Za-z_][A-Za-z0-9_.]*)\\\\?['\"`]\\s*(?::\\s*)?(?:is\\s+not\\s+(?:a\\s+)?(?:supported|recognized|permitted|allowed)|extra\\s+inputs\\s+are\\s+not\\s+permitted)")
-	colonExtraInputsPattern     = regexp.MustCompile(`(?i)(?:^|["\s,{])([A-Za-z_][A-Za-z0-9_.]*)\s*:\s*extra\s+inputs\s+are\s+not\s+permitted`)
+	afterExtraForbiddenPattern  = regexp.MustCompile("(?i)(?:extra\\s+(?:inputs|fields)\\s+(?:are\\s+)?not\\s+permitted|extra_forbidden)\\s*[:=]\\s*(?:\\\\?['\"`\\[])?([A-Za-z_][A-Za-z0-9_.]*)(?:\\\\?['\"`\\]])?")
+	beforeNotSupportedPattern   = regexp.MustCompile("(?i)(?:(?:parameter|field|argument|name)\\s+)?\\\\?['\"`]([A-Za-z_][A-Za-z0-9_.]*)\\\\?['\"`]\\s*(?::\\s*)?(?:is\\s+not\\s+(?:a\\s+)?(?:supported|recognized|permitted|allowed)|extra\\s+(?:inputs|fields)\\s+(?:are\\s+)?not\\s+permitted)")
+	colonExtraInputsPattern     = regexp.MustCompile(`(?i)(?:^|["\s,{])([A-Za-z_][A-Za-z0-9_.]*)\s*:\s*extra\s+(?:inputs|fields)\s+(?:are\s+)?not\s+permitted`)
 )
 
 type unsupportedParamStore struct {
@@ -100,7 +102,7 @@ func canonicalizeUnsupportedParam(raw string) (string, bool) {
 	if strings.Contains(lower, ".") {
 		parts := strings.Split(lower, ".")
 		leaf := strings.TrimSpace(parts[len(parts)-1])
-		if leaf == "cache_control" || leaf == "cache_point" || leaf == "cachepoint" {
+		if leaf == "cache_control" || leaf == "cache_point" || leaf == "cachepoint" || leaf == "prompt_cache_breakpoint" {
 			return "cache_control", true
 		}
 		for _, seg := range parts {
@@ -267,6 +269,7 @@ func extractUnsupportedParams(err error) []string {
 	}
 	for _, pat := range []*regexp.Regexp{
 		afterRejectionPhrasePattern,
+		afterNotSupportPattern,
 		afterExtraForbiddenPattern,
 		beforeNotSupportedPattern,
 		colonExtraInputsPattern,
