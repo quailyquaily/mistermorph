@@ -8,10 +8,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
+	uniaichat "github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/subscription"
 )
 
@@ -57,6 +59,8 @@ type Config struct {
 type Client struct {
 	provider           string
 	inferenceProvider  string
+	endpoint           string
+	baseURLKey         string
 	evaluateOnly       bool
 	nativeDecision     bool
 	model              string
@@ -71,6 +75,29 @@ type Client struct {
 	toolsEmulationMode uniaiapi.ToolsEmulationMode
 	credentials        []string
 	client             *uniaiapi.Client
+
+	unsupportedStore      *unsupportedParamStore
+	localStoreOnce        sync.Once
+	localUnsupportedStore *unsupportedParamStore
+}
+
+func resolveCacheBaseURL(provider string, cfg Config) string {
+	switch provider {
+	case "openai", "anthropic":
+		return normalizeOpenAIBase(cfg.Endpoint)
+	case "azure":
+		return strings.TrimRight(strings.TrimSpace(firstNonEmpty(cfg.AzureEndpoint, cfg.Endpoint)), "/")
+	case "cloudflare":
+		base := strings.TrimRight(strings.TrimSpace(firstNonEmpty(cfg.CloudflareAPIBase, cfg.Endpoint)), "/")
+		if acct := strings.TrimSpace(cfg.CloudflareAccountID); acct != "" {
+			return base + "#" + acct
+		}
+		return base
+	case "bedrock":
+		return strings.TrimRight(strings.TrimSpace(firstNonEmpty(cfg.Endpoint, cfg.AwsRegion)), "/")
+	default:
+		return strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
+	}
 }
 
 func New(cfg Config) (*Client, error) {
@@ -135,6 +162,8 @@ func New(cfg Config) (*Client, error) {
 	return &Client{
 		provider:           provider,
 		inferenceProvider:  strings.TrimSpace(cfg.InferenceProvider),
+		endpoint:           strings.TrimSpace(cfg.Endpoint),
+		baseURLKey:         resolveCacheBaseURL(provider, cfg),
 		evaluateOnly:       cfg.EvaluateOnly,
 		nativeDecision:     cfg.NativeDecision,
 		model:              strings.TrimSpace(cfg.Model),
@@ -149,6 +178,7 @@ func New(cfg Config) (*Client, error) {
 		toolsEmulationMode: normalizeToolsEmulationMode(cfg.ToolsEmulationMode),
 		credentials:        credentials,
 		client:             uniaiapi.New(uCfg),
+		unsupportedStore:   globalUnsupportedParamStore,
 	}, nil
 }
 
@@ -173,22 +203,58 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 	if streamDebug != nil {
 		req.OnStream = streamDebug.Wrap(req.OnStream)
 	}
-	opts := c.buildChatOptions(req, req.ForceJSON)
-	resp, err := c.client.Chat(ctx, opts...)
-	err = c.redactError(err)
-	if err != nil {
-		streamDebug.EmitPartial(err)
-		c.emitChatError(req.DebugFn, err, req.ForceJSON, 1)
-	}
-	if err != nil && req.ForceJSON && shouldRetryWithoutResponseFormat(err) {
-		streamDebug.Reset()
-		opts = c.buildChatOptions(req, false)
-		resp, err = c.client.Chat(ctx, opts...)
-		err = c.redactError(err)
-		if err != nil {
-			streamDebug.EmitPartial(err)
-			c.emitChatError(req.DebugFn, err, false, 2)
+	userStream := req.OnStream
+	effectiveModel := c.effectiveCacheModel(req.Model)
+	cacheKey := c.unsupportedParamCacheKey(effectiveModel)
+	dropped := c.snapshotUnsupportedParams(cacheKey)
+	forceJSON := req.ForceJSON
+	retriedForceJSON := false
+	distinctStripped := 0
+
+	var resp *uniaichat.Result
+	var err error
+	for attempt := 1; ; attempt++ {
+		attemptReq := req
+		streamedAny := false
+		if userStream != nil {
+			attemptReq.OnStream = func(ev llm.StreamEvent) error {
+				streamedAny = true
+				return userStream(ev)
+			}
 		}
+		opts, sent := c.buildChatOptionsWithDropped(attemptReq, forceJSON, dropped)
+		var rawErr error
+		resp, rawErr = c.client.Chat(ctx, opts...)
+		err = c.normalizeAndRedactHTTPError(rawErr)
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			streamDebug.EmitPartial(err)
+			c.emitChatError(req.DebugFn, err, forceJSON, attempt)
+			break
+		}
+		if !streamedAny && forceJSON && !retriedForceJSON && (shouldRetryWithoutResponseFormat(err) || shouldRetryWithoutResponseFormat(rawErr)) {
+			retriedForceJSON = true
+			forceJSON = false
+			streamDebug.Reset()
+			continue
+		}
+		if !streamedAny && distinctStripped < maxParamHealStrips {
+			if param, ok := findHealableUnsupportedParam(rawErr, sent, dropped); ok {
+				c.learnUnsupportedParam(cacheKey, param)
+				if dropped == nil {
+					dropped = make(map[string]struct{}, 1)
+				}
+				dropped[param] = struct{}{}
+				distinctStripped++
+				streamDebug.Reset()
+				continue
+			}
+		}
+		streamDebug.EmitPartial(err)
+		c.emitChatError(req.DebugFn, err, forceJSON, attempt)
+		break
 	}
 	if err != nil {
 		return llm.Result{}, err
@@ -239,7 +305,9 @@ func (c *Client) CountTokens(ctx context.Context, req llm.Request) (int, error) 
 	}
 	req.OnStream = nil
 	req.DebugFn = c.redactDebugFn(req.DebugFn)
-	count, err := c.client.CountTokens(ctx, c.buildChatOptions(req, false)...)
+	dropped := c.snapshotUnsupportedParams(c.unsupportedParamCacheKey(c.effectiveCacheModel(req.Model)))
+	opts, _ := c.buildChatOptionsWithDropped(req, false, dropped)
+	count, err := c.client.CountTokens(ctx, opts...)
 	err = c.redactError(err)
 	if err != nil {
 		if errors.Is(err, uniaiapi.ErrTokenCountUnsupported) {

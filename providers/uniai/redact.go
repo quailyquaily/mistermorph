@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
 	"github.com/quailyquaily/uniai/evaluate"
 )
@@ -79,6 +80,16 @@ func (c *Client) redactDebugFn(debug func(string, string)) func(string, string) 
 	}
 }
 
+func matchedSentinels(err error) []error {
+	var matched []error
+	for _, sentinel := range preservedErrorSentinels {
+		if errors.Is(err, sentinel) {
+			matched = append(matched, sentinel)
+		}
+	}
+	return matched
+}
+
 func (c *Client) redactError(err error) error {
 	if err == nil || c == nil || len(c.credentials) == 0 {
 		return err
@@ -87,17 +98,47 @@ func (c *Client) redactError(err error) error {
 	if !changed {
 		return err
 	}
-	var matched []error
-	for _, sentinel := range preservedErrorSentinels {
-		if errors.Is(err, sentinel) {
-			matched = append(matched, sentinel)
-		}
-	}
 	// Break the original error chain so upstream SDK request/response structs are not retained.
 	return &redactedError{
 		msg:       msg,
-		sentinels: matched,
+		sentinels: matchedSentinels(err),
 	}
+}
+
+// normalizeAndRedactHTTPError preserves structured HTTP status, Retry-After headers, and non-OpenAI
+// error bodies from upstream SDK errors while breaking the raw struct chain whenever credentials
+// appear in either err.Error() or the response body.
+func (c *Client) normalizeAndRedactHTTPError(rawErr error) error {
+	if rawErr == nil {
+		return nil
+	}
+	meta, extraBody, hasMeta := inspectProviderHTTPError(rawErr)
+	var creds []string
+	if c != nil {
+		creds = c.credentials
+	}
+	redactedMsg, msgChanged := redactText(rawErr.Error(), creds)
+	redactedBody, bodyChanged := redactText(extraBody, creds)
+
+	fullMsg := strings.TrimSpace(redactedMsg)
+	overrideMsg := ""
+	if redactedBody != "" && !strings.Contains(fullMsg, redactedBody) {
+		fullMsg = strings.TrimSpace(fullMsg + " " + redactedBody)
+		overrideMsg = fullMsg
+	}
+
+	var baseErr error = rawErr
+	if msgChanged || bodyChanged {
+		baseErr = &redactedError{
+			msg:       fullMsg,
+			sentinels: matchedSentinels(rawErr),
+		}
+		overrideMsg = ""
+	}
+	if !hasMeta && overrideMsg == "" {
+		return baseErr
+	}
+	return llm.WrapHTTPError(baseErr, overrideMsg, meta)
 }
 
 type redactedError struct {

@@ -17,6 +17,11 @@ func shouldEnsureGeminiThoughtSignature(provider string) bool {
 }
 
 func (c *Client) buildChatOptions(req llm.Request, forceJSON bool) []uniaiapi.ChatOption {
+	opts, _ := c.buildChatOptionsWithDropped(req, forceJSON, nil)
+	return opts
+}
+
+func (c *Client) buildChatOptionsWithDropped(req llm.Request, forceJSON bool, dropped map[string]struct{}) ([]uniaiapi.ChatOption, map[string]struct{}) {
 	provider := c.provider
 	defaultModel := c.model
 	cacheTTL := c.cacheTTL
@@ -32,13 +37,31 @@ func (c *Client) buildChatOptions(req llm.Request, forceJSON bool) []uniaiapi.Ch
 		// Bedrock serves the configured ARN whatever the request names.
 		cacheModel = c.bedrockModelArn
 	}
-	req = adaptRequestForProvider(req, provider, cacheModel, cacheTTL)
+	req.Parameters = cloneRequestParametersWithoutDropped(req.Parameters, dropped)
+	sent := make(map[string]struct{})
+	if req.Parameters != nil {
+		recordSentParamsFromMapKeys(req.Parameters, model, sent)
+	}
+	if isParamDropped(dropped, "cache_control") ||
+		(isParamDropped(dropped, "prompt_cache_options") && openAIModelUsesPromptCacheOptions(model)) {
+		req = stripExplicitCacheControl(req, true, true, true)
+	} else {
+		req = adaptRequestForProvider(req, provider, cacheModel, cacheTTL)
+	}
 	req = ensureLeadingUserTurn(req, provider)
 	msgs := make([]uniaiapi.Message, len(req.Messages))
 	for i, m := range req.Messages {
 		msg := uniaiapi.Message{Role: m.Role, Content: m.Content, ReasoningContent: m.ReasoningContent}
 		if len(m.Parts) > 0 {
-			msg.Parts = toUniaiPartsFromLLM(provider, model, m.Parts)
+			var partCacheSent bool
+			msg.Parts, partCacheSent = toUniaiPartsFromLLMWithSent(provider, model, m.Parts, dropped)
+			if partCacheSent {
+				sent["cache_control"] = struct{}{}
+				if (strings.EqualFold(strings.TrimSpace(provider), "openai") || strings.EqualFold(strings.TrimSpace(provider), "openai_resp")) &&
+					openAIModelUsesPromptCacheOptions(model) {
+					sent["prompt_cache_options"] = struct{}{}
+				}
+			}
 		}
 		if strings.TrimSpace(m.ToolCallID) != "" {
 			msg.ToolCallID = m.ToolCallID
@@ -74,9 +97,10 @@ func (c *Client) buildChatOptions(req llm.Request, forceJSON bool) []uniaiapi.Ch
 				strings.TrimSpace(t.Description),
 				[]byte(t.ParametersJSON),
 			)
-			if t.CacheControl != nil {
+			if t.CacheControl != nil && !isParamDropped(dropped, "cache_control") {
 				if ctrl, ok := toUniaiCacheControlForProvider(provider, model, *t.CacheControl); ok {
 					tool = uniaiapi.WithToolCacheControl(tool, ctrl)
+					sent["cache_control"] = struct{}{}
 				}
 			}
 			tools = append(tools, tool)
@@ -118,16 +142,23 @@ func (c *Client) buildChatOptions(req llm.Request, forceJSON bool) []uniaiapi.Ch
 	if !appliedTemperature && defaultTemperature != nil {
 		opts = append(opts, uniaiapi.WithTemperature(*defaultTemperature))
 	}
-	if effort := strings.TrimSpace(defaultReasoningEffort); effort != "" {
+	if effort := strings.TrimSpace(defaultReasoningEffort); effort != "" && !isParamDropped(dropped, "reasoning_effort", "reasoning", "thinking") {
 		opts = append(opts, uniaiapi.WithReasoningEffort(uniaiapi.ReasoningEffort(effort)))
+		sent["reasoning_effort"] = struct{}{}
+		sent["reasoning"] = struct{}{}
+		sent["thinking"] = struct{}{}
 	}
 	if defaultReasoningBudget != nil &&
 		!strings.EqualFold(strings.TrimSpace(provider), "openai_resp") &&
-		!strings.EqualFold(strings.TrimSpace(provider), "openai_codex") {
+		!strings.EqualFold(strings.TrimSpace(provider), "openai_codex") &&
+		!isParamDropped(dropped, "reasoning_budget", "reasoning", "thinking") {
 		opts = append(opts, uniaiapi.WithReasoningBudgetTokens(*defaultReasoningBudget))
+		sent["reasoning_budget"] = struct{}{}
+		sent["reasoning"] = struct{}{}
+		sent["thinking"] = struct{}{}
 	}
 
-	applyPromptCacheOptions(provider, model, cacheTTL, cacheKeyPrefix, req, openAIOptions, azureOptions)
+	applyPromptCacheOptions(provider, model, cacheTTL, cacheKeyPrefix, req, openAIOptions, azureOptions, dropped)
 	if forceJSON && (len(req.Tools) == 0 || strings.EqualFold(strings.TrimSpace(provider), "openai_codex")) {
 		openAIOptions["response_format"] = "json_object"
 		if strings.EqualFold(strings.TrimSpace(provider), "azure") {
@@ -138,6 +169,14 @@ func (c *Client) buildChatOptions(req llm.Request, forceJSON bool) []uniaiapi.Ch
 		mergeProviderOptions(req.Parameters["openai"], openAIOptions)
 		mergeProviderOptions(req.Parameters["azure"], azureOptions)
 	}
+	deleteDroppedFromJSONMap(openAIOptions, dropped)
+	deleteDroppedFromJSONMap(azureOptions, dropped)
+	if isParamDropped(dropped, "prompt_cache_options") && openAIModelUsesPromptCacheOptions(model) {
+		delete(openAIOptions, "prompt_cache_retention")
+		delete(azureOptions, "prompt_cache_retention")
+	}
+	recordSentParamsFromMapKeys(openAIOptions, model, sent)
+	recordSentParamsFromMapKeys(azureOptions, model, sent)
 	if len(openAIOptions) > 0 {
 		opts = append(opts, uniaiapi.WithOpenAIOptions(openAIOptions))
 	}
@@ -148,10 +187,16 @@ func (c *Client) buildChatOptions(req llm.Request, forceJSON bool) []uniaiapi.Ch
 	if req.DebugFn != nil {
 		opts = append(opts, uniaiapi.WithDebugFn(req.DebugFn))
 	}
-	if req.ReasoningDetails && supportsReasoningDetails(provider, model) {
+	if req.ReasoningDetails && supportsReasoningDetails(provider, model) &&
+		!shouldDropReasoningDetailsForDropped(provider, dropped) {
 		opts = append(opts, uniaiapi.WithReasoningDetails())
+		recordReasoningDetailsWireParams(provider, sent)
 	}
-	if req.OnStream != nil && supportsStreaming(provider) {
+	if req.OnStream != nil && supportsStreaming(provider) &&
+		!(providerStreamsWithStreamOptions(provider) && isParamDropped(dropped, "stream_options")) {
+		if providerStreamsWithStreamOptions(provider) {
+			sent["stream_options"] = struct{}{}
+		}
 		opts = append(opts, uniaiapi.WithOnStream(func(ev uniaiapi.StreamEvent) error {
 			streamEvent := llm.StreamEvent{
 				Delta: ev.Delta,
@@ -185,7 +230,7 @@ func (c *Client) buildChatOptions(req llm.Request, forceJSON bool) []uniaiapi.Ch
 		}))
 	}
 
-	return opts
+	return opts, sent
 }
 
 func supportsReasoningDetails(provider, model string) bool {
@@ -306,19 +351,26 @@ func toLLMMessages(messages []uniaiapi.Message) []llm.Message {
 }
 
 func toUniaiPartsFromLLM(provider, model string, parts []llm.Part) []uniaiapi.Part {
+	out, _ := toUniaiPartsFromLLMWithSent(provider, model, parts, nil)
+	return out
+}
+
+func toUniaiPartsFromLLMWithSent(provider, model string, parts []llm.Part, dropped map[string]struct{}) ([]uniaiapi.Part, bool) {
 	if len(parts) == 0 {
-		return nil
+		return nil, false
 	}
 	out := make([]uniaiapi.Part, 0, len(parts))
+	cacheSent := false
 	for _, part := range parts {
 		partType := strings.TrimSpace(part.Type)
 		if partType == "" {
 			continue
 		}
 		var cacheControl *uniaiapi.CacheControl
-		if part.CacheControl != nil {
+		if part.CacheControl != nil && !isParamDropped(dropped, "cache_control") {
 			if ctrl, ok := toUniaiCacheControlForProvider(provider, model, *part.CacheControl); ok {
 				cacheControl = &ctrl
+				cacheSent = true
 			}
 		}
 		out = append(out, uniaiapi.Part{
@@ -331,9 +383,9 @@ func toUniaiPartsFromLLM(provider, model string, parts []llm.Part) []uniaiapi.Pa
 		})
 	}
 	if len(out) == 0 {
-		return nil
+		return nil, false
 	}
-	return out
+	return out, cacheSent
 }
 
 func toUniaiToolCallsFromLLM(calls []llm.ToolCall) []uniaiapi.ToolCall {

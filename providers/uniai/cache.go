@@ -167,7 +167,7 @@ func stripExplicitCacheControl(req llm.Request, stripSystemParts, stripOtherPart
 	return out
 }
 
-func applyPromptCacheOptions(provider, model, cacheTTL, cacheKeyPrefix string, req llm.Request, openAIOptions, azureOptions uniaiapi.JSONMap) {
+func applyPromptCacheOptions(provider, model, cacheTTL, cacheKeyPrefix string, req llm.Request, openAIOptions, azureOptions uniaiapi.JSONMap, dropped map[string]struct{}) {
 	if strings.EqualFold(strings.TrimSpace(req.InferenceProvider), "groq") {
 		return
 	}
@@ -185,7 +185,7 @@ func applyPromptCacheOptions(provider, model, cacheTTL, cacheKeyPrefix string, r
 	default:
 		return
 	}
-	if key != "" {
+	if key != "" && !isParamDropped(dropped, "prompt_cache_key") {
 		target["prompt_cache_key"] = key
 	}
 	if (normalizedProvider == "openai" || normalizedProvider == "openai_resp") && openAIModelUsesPromptCacheOptions(model) {
@@ -195,7 +195,7 @@ func applyPromptCacheOptions(provider, model, cacheTTL, cacheKeyPrefix string, r
 	if (normalizedProvider == "openai" || normalizedProvider == "openai_resp") && openAIModelMatchesFamily(model, "gpt-5-5") {
 		retention = "24h"
 	}
-	if retention != "" {
+	if retention != "" && !isParamDropped(dropped, "prompt_cache_retention") {
 		target["prompt_cache_retention"] = retention
 	}
 }
