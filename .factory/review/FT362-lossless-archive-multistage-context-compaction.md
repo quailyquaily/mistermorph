@@ -1,3 +1,7 @@
+---
+branch: factory/FT362-lossless-archive-multistage-context-compaction
+round: 1
+---
 # Context compaction: lossless Markdown archives, kept-tail tool output clearing, `wireRatio` anti-thrash, and identifier/rule gap backstop
 
 ## lyric · 2026-12-26 23:45
@@ -83,3 +87,45 @@ MisterMorph's context compaction (`agent/context_compaction_*.go`) currently run
 - [ ] Pre-summary `<identifiers>` injection and post-summary deterministic gap backstop preserve exact paths/SHAs/URLs and standing user rules (`must`/`never`/`不要`/`必须`), and reactive compaction falls back to deterministic archive-backed checkpointing if the summary request itself overflows.
 - [ ] Cut-short mid-turn compactions remain durably persisted when a later step is canceled or errors.
 - [ ] Existing `FT346` 10-turn byte-identical prefix tests, `gofmt`, `go vet ./...`, and `go test ./...` pass.
+## factory · plan · 2026-12-27 00:28
+
+Behaviour:
+1. Before folding messagesToCompact (Stage 2) or clearing old tool outputs (Stage 1), write a lossless Markdown archive under workspace `</home/morph/morta/Codework/mistermorph>/.mistermorph/compaction-archives/<topic_or_run_slug>/<NNNN>-<UTC-ISO-stamp>.md`, else file-cache `</var/cache/morph_nest>/compaction-archives/<topic_or_run_slug>/<NNNN>-<UTC-ISO-stamp>.md`; with neither root, skip disk archiving gracefully. 4-digit monotonic sequence (O_EXCL, dir 0700/file 0600), header with seq/time/count/previous archives (10)/grep-read_file note, per-message role/index/tool name+call id+args/tool result id with dynamic backtick fences, binary stripping (>4000-char data:;base64, / base64 under binary keys -> placeholder), caps 2MiB/field, 32MiB/file, 512MiB total pruning oldest by ModTime. Latest <=10 archive alias paths go into checkpointContent.References.Files (deduped, carrying earlier refs) and a `compaction_archives` note in checkpoint envelope (buildCheckpointMessage) telling model to read_file/grep them for exact details.
+2. Stage 1 toolclear (deterministic): keep newest 3 tool results; protect recent up to protectTokens=min(40000,targetLimit/4) walking newest-to-oldest; clear only completed text results beyond that with len>=600 bytes, non-empty ToolCallID, no image parts; require >=8000 estimated-token saving unless reactive context_length_error recovery (any positive saving). Archive full originals first (Stage 0), replace content with the specified "[Output cleared to save context: ...]" placeholder naming archive + tool_call_id. Persist cleared IDs/ClearedThrough on ContextCheckpoint (backward-compatible JSON) so rebuilds deterministically re-apply placeholders without breaking prompt-cache prefix on non-compacting turns. If clearing alone drops below targetTokens, skip the LLM summarization entirely.
+3. Stage 2 estimation: CJK-aware estimateMessageTokens (~2 runes/token CJK, ~4 bytes/token ASCII, image 1600 placeholder, +10/msg, +8/tool call/result). wireRatio anchored on lastMainInputTokens vs estimate of exact sent messages when measured>0 && estimated>=8000, clamp [1.0,3.0]; persist WireRatio+SourceModel on ContextCheckpoint and runState; on model-family switch (claude/gemini/gpt-o/deepseek/kimi-qwen-glm) reset wireRatio=1.0, take max(anchored,full heuristic), clear anti-thrash suspension.
+4. Anti-thrash: thrashState "" -> "verify" after preventive compaction -> on first measured call with measured>=trigger go "suspended" (suspendedAtTokens=measured) instead of re-compacting. Re-arm only: growth past min(suspendedAt+min(50000,window/10), int(window*0.95)); usage < triggerRatio-0.10; model family change; reactive IsContextLengthError.
+5. Stage 3 gaps: before requestCheckpoint, scan messagesToCompact + previous checkpoint for <=200 handles (7-40 hex SHAs, paths with /, https?:// URLs, backtick slugs/IDs) deduped by latest mention, pass as <identifiers> section instructing verbatim preservation. After parseCheckpointContent, deterministically backstop: (a) open handles from previous progress.in_progress/pending/references and latest user intent missing/abbreviated in new summary -> preserve in References/IntermediateResults/Summary respecting maxCheckpointJSONBytes; (b) standing-constraint user lines (<=200 runes, must/never/always/do not/必须/不要/禁止/切勿, excluding one-off polite) with <60% token overlap vs UserIntent+Summary -> constraints []string on checkpointContent (optional, <=20 items/2048 bytes), rendered in envelope. Zero extra mandatory LLM calls.
+6. Cut-short & reactive fallback: checkpoint saved at step k persists in checkpointStore across later cancel/deadline/error (assert via test w/ PrepareHistory path). If reactive compaction's requestCheckpoint itself fails IsContextLengthError, fall back to deterministic truncation/archiving of oldest blocks + structural checkpoint (user intent, identifiers, archive refs), no fatal abort.
+Edge cases: empty/no roots (skip archive, still compact), first-run (no previous archives/checkpoint), archive write failure (log/skip, never fail compaction), oversized fields (truncate per caps), old checkpoint JSON without new fields (defaults).
+
+Design:
+- New files per item naming: agent/context_compaction_archive.go (archive writer+pruning+alias refs), agent/context_compaction_toolclear.go (clearing pass + cleared-ID persistence/reapply), agent/context_compaction_gaps.go (identifier extraction + gap backstop). wireRatio/thrash live in engine runState + checkpoint fields.
+- State owner: engine runState for thrash/wireRatio live values; ContextCheckpoint (agent/context_checkpoint_store.go) is durable owner for WireRatio, SourceModel, ClearedToolCallIDs/ClearedThrough, Constraints — all optional/backward-compatible JSON (`omitempty`).
+- Invariants: (a) FT346 byte-identical prompt-cache prefix on turns where neither clearing nor summarization triggers — clearing/suspension decisions must not mutate kept history unless a compaction event actually fires; reapplied placeholders must be byte-identical to what was persisted. (b) Archive-before-clear/fold always; archive failure never fails compaction. (c) Checkpoint JSON size cap respected by backstop insertions. (d) No history rewrite outside the compaction event.
+
+Scope:
+- In: agent/context_compaction_{archive,toolclear,gaps}.go + engine/checkpoint/blocks integration + tests; estimateMessageTokens replacement.
+- Out: config keys (none specified — do not invent config), Console UI, journal_search changes, changes to FT346 append-only semantics beyond the invariants above.
+
+Decisions:
+- Thresholds/constants exactly as item specifies (600B, 8000 tokens, protectTokens formula, caps, 200 identifiers, 20/2048 constraints, [1.0,3.0] clamp, 8000 anchor floor) — no tuning.
+- Archive-failure default: proceed without archive (log), because compaction must not fail on disk errors; placeholder then omits path only if no archive was written — note in report.
+- Model-family mapping: small classifier over model id substrings (claude, gemini, gpt/o-series, deepseek, kimi/qwen/glm), unknown -> its own lowercased id family so unknown-to-known switch still resets.
+
+Checking:
+- Unit tests: archive write (seq, perms, caps, binary strip, prune, previous-refs, no-root skip, archive-failure tolerance); toolclear (newest-3 protection, protectTokens boundary, <8000 skip vs reactive, archive-before-clear placeholder, persisted reapply, skip-LLM-when-below-target); estimator (CJK vs ASCII, image, framing); wireRatio anchor/clamp/reset; thrash verify->suspended->rearm (all four conditions); gaps (identifier extraction incl. dedupe/latest, <identifiers> injection, open-handle backstop, standing-rule backstop <=200 runes/60% overlap, caps); cut-short persistence (cancel after compact at step k>0); reactive fallback when summary request overflows.
+- Run factory test command: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` (throwaway HOME for scripted tests). Existing FT346 prefix tests must pass unchanged.
+- Hand-check: none (no UI change).
+
+## factory · 2026-12-27 01:07
+Built on `factory/FT362-lossless-archive-multistage-context-compaction` at `d52634c72` (one commit on origin/master `9c02ea241`).
+
+Stage 0 lossless Markdown archives (pathroots workspace/file-cache, 4-digit monotonic O_EXCL sequence, 0700/0600, dynamic backtick fences, binary/base64 stripping, 2MiB/field + 32MiB/file + 512MiB pruning caps; latest <=10 alias paths in References.Files + compaction_archives envelope note). Stage 1 deterministic kept-tail tool-output clearing (newest 3 + protectTokens=min(40000,targetLimit/4) protected, >=600B/no-image/non-empty ToolCallID, >=8000-token saving unless reactive; archive-before-clear with specified placeholder; ClearedToolCallIDs/ClearedThrough/ClearedToolPlaceholders persisted omitempty and deterministically re-applied; LLM summarization skipped when clearing alone drops below target). Stage 2 CJK-aware estimator (~2 runes/token CJK, ~4 bytes/token ASCII, image 1600, +10/msg +8/tool), wireRatio anchored clamped [1.0,3.0] at measured>0 && estimated>=8000, persisted WireRatio+SourceModel, reset on model-family switch, verify->suspended anti-thrash with the four re-arm conditions. Stage 3 pre-summary <identifiers> (<=200, deduped by latest mention) and post-summary deterministic gap backstop (open handles preserved; standing-rule constraints <=20/2048B, <60% overlap). Reactive fallback: deterministic archive+structural checkpoint if the summary request itself overflows. Cut-short: HistoryCoveredThrough + PrepareHistory fix so a checkpoint saved mid-turn survives cancel/deadline/error into the next turn.
+
+Decisions: thresholds exactly as specified; archive stamp uses compact 20060102T150405Z UTC filenames (full RFC3339 in header); archive slug from topiccontext scope sanitized; Stage-1-only path persists a deterministic structural checkpoint when no prior checkpoint exists; CJK overlap via character bigrams; reactive release target baselined to at least TargetLimit (local rework, rationale in coder report); assistant history messages with tool calls but empty content no longer dropped (local rework in engine.go).
+
+Installs: none.
+
+Tests: factory test command passes (gofmt clean, go vet ./..., go test ./...), including new archive/toolclear/stage2/gaps/external tests and existing FT346 10-turn prefix tests. Manager re-ran the full command in the worktree (GOTOOLCHAIN=auto) — exit 0.
+
+Not checked: live upstream LLM tokenizer behaviour across real provider endpoints (deterministic unit/integration mocks only). No UI changed, so no manual UI check applies.
