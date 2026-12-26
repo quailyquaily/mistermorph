@@ -58,6 +58,7 @@ export const CODERS = [
   { backend: "claude", title: "Claude Code" },
   { backend: "agy", title: "Antigravity CLI" },
   { backend: "grok", title: "Grok Build" },
+  { backend: "copilot", title: "GitHub Copilot" },
 ] as const;
 
 /** A response as the block reads it: missing or odd fields made empty. */

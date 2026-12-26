@@ -30,7 +30,7 @@ function createCoderTestRuntime() {
     "GET /proxy:/stats/coder/quota": {
       body: {
         quotas: [],
-        available: { codex: true, claude: true, agy: false, grok: false },
+        available: { codex: true, claude: true, agy: false, grok: false, copilot: true },
         errors: {},
         notes: {},
       },
@@ -138,6 +138,7 @@ test("new topic picker offers installed direct coding CLIs, binds the topic, and
   await app.press("text:Coding agents");
   await app.waitFor("text:Claude Code");
   expect(app.texts()).toContain("Codex");
+  expect(app.texts()).toContain("GitHub Copilot");
   expect(app.texts()).not.toContain("Direct CLI");
   expect(app.texts()).not.toContain("Grok Build");
   expect(app.texts()).not.toContain("fast");

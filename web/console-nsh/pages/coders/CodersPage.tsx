@@ -50,6 +50,7 @@ import {
   type QuotaWindow,
 } from "../../components/observe/coder-quota";
 import claudeLogo from "../../assets/model-vendors/claude.svg";
+import copilotLogo from "../../assets/model-vendors/copilot.svg";
 import geminiLogo from "../../assets/model-vendors/gemini.png";
 import openaiLogo from "../../assets/model-vendors/openai.svg";
 import xaiLogo from "../../assets/model-vendors/xai.svg";
@@ -57,7 +58,7 @@ import xaiLogo from "../../assets/model-vendors/xai.svg";
 const EMPTY: CoderQuotaPayload = { quotas: [], available: {}, errors: {}, notes: {} };
 
 /** Each coder's maker's mark. */
-const LOGOS: Record<string, any> = { codex: openaiLogo, claude: claudeLogo, agy: geminiLogo, grok: xaiLogo };
+const LOGOS: Record<string, any> = { codex: openaiLogo, claude: claudeLogo, agy: geminiLogo, grok: xaiLogo, copilot: copilotLogo };
 
 export function CodersPage() {
   const payload = signal<CoderQuotaPayload>(EMPTY);

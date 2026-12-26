@@ -71,6 +71,15 @@ const GROK = {
   windows: [{ kind: "usage", used_percent: 0, resets_at: LATER, status: "allowed" }],
 };
 
+// GitHub Copilot CLI's monthly premium_interactions quota.
+const COPILOT = {
+  backend: "copilot",
+  status: "allowed",
+  observed_at: "2026-12-26T10:00:00Z",
+  source: "read",
+  windows: [{ kind: "monthly", used_percent: 20, resets_at: LATER, status: "allowed" }],
+};
+
 test("windows are named by their length, and the bars warn near the limit", () => {
   expect(windowLabel({ kind: "five_hour", window_minutes: 300 })).toBe("5h");
   expect(windowLabel({ kind: "primary", window_minutes: 10080 })).toBe("7d");
@@ -111,15 +120,22 @@ test("the coders shown: those installed here, in a fixed order", () => {
   expect(shownCoders(normalizeCoderQuota({ quotas: [CLAUDE], available: { codex: true, claude: false } })).map((c) => c.backend)).toEqual(["codex"]);
   expect(shownCoders(normalizeCoderQuota({ quotas: [], available: {} }))).toEqual([]);
   expect(shownCoders(normalizeCoderQuota(null))).toEqual([]);
-  // Grok Build is the fourth, when installed; why it has none to read is a note.
-  const four = shownCoders(
-    normalizeCoderQuota({ quotas: [], available: { codex: true, claude: true, agy: true, grok: true }, notes: { grok: "grok is not signed in", agy: 3, codex: "" } }),
+  // GitHub Copilot is the fifth, when installed; why it has none to read is a note.
+  const five = shownCoders(
+    normalizeCoderQuota({ quotas: [], available: { codex: true, claude: true, agy: true, grok: true, copilot: true }, notes: { grok: "grok is not signed in", copilot: "copilot is not signed in", agy: 3, codex: "" } }),
   );
-  expect(four.map((c) => [c.backend, c.title])).toEqual([["codex", "Codex"], ["claude", "Claude Code"], ["agy", "Antigravity CLI"], ["grok", "Grok Build"]]);
-  expect(four.map((c) => c.note)).toEqual(["", "", "", "grok is not signed in"]);
-  expect(four[3].error).toBe("");
-  expect(shownCoders(normalizeCoderQuota({ quotas: [GROK], available: {} }))).toEqual([]);
-  expect(shownCoders(normalizeCoderQuota({ quotas: [], available: { grok: false } }))).toEqual([]);
+  expect(five.map((c) => [c.backend, c.title])).toEqual([
+    ["codex", "Codex"],
+    ["claude", "Claude Code"],
+    ["agy", "Antigravity CLI"],
+    ["grok", "Grok Build"],
+    ["copilot", "GitHub Copilot"],
+  ]);
+  expect(five.map((c) => c.note)).toEqual(["", "", "", "grok is not signed in", "copilot is not signed in"]);
+  expect(five[3].error).toBe("");
+  expect(five[4].error).toBe("");
+  expect(shownCoders(normalizeCoderQuota({ quotas: [GROK, COPILOT], available: {} }))).toEqual([]);
+  expect(shownCoders(normalizeCoderQuota({ quotas: [], available: { grok: false, copilot: false } }))).toEqual([]);
 });
 
 test("the page shows the saved quotas at once and reads them now, each panel saying so meanwhile", async () => {
@@ -586,4 +602,21 @@ test("a shared Grok preview shows immediately and updates without waiting for ot
   expect(calls.some((c) => c.uri === "/stats/coder/quota/refresh?grok=skip")).toBe(true);
   expect(app.shows("id:stats-coder-grok-usage >> text:74%")).toBe(true);
   app.dispose();
+});
+
+test("GitHub Copilot is a fifth coder: its monthly window renders on /coders", async () => {
+  const { app } = await openConsole({
+    location: "/e/default/stats",
+    api: {
+      ...USAGE,
+      "GET /proxy:/stats/coder/quota": { body: { quotas: [], available: { codex: false, claude: false, agy: false, grok: false, copilot: true } } },
+      "POST /proxy:/stats/coder/quota/refresh": { body: { quotas: [COPILOT], available: { codex: false, claude: false, agy: false, grok: false, copilot: true } } },
+    },
+  });
+  await app.press("id:stats-coders-open");
+  await app.waitFor("id:stats-coder-copilot-monthly");
+  expect(app.shows("id:stats-coder-copilot >> text:GitHub Copilot")).toBe(true);
+  expect(app.shows("id:stats-coder-copilot-monthly >> text:monthly")).toBe(true);
+  expect(app.shows("id:stats-coder-copilot-monthly >> text:80%")).toBe(true);
+  expect(app.shows("label:monthly: 80% left, Resets in 3h10m")).toBe(true);
 });

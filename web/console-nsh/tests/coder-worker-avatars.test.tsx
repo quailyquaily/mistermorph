@@ -184,3 +184,15 @@ test("coder workers and direct-coder Solo avatars render the coding agent's logo
   });
   await phone.app.waitFor("id:chat-bar-island-image >> id:chat-bar-avatar.paper-coder-claude.circle");
 });
+
+test("copilot workers normalize and render GitHub Copilot's circular LogoMark", async () => {
+  const { normalizeWorkerCoder } = await import("../lib/core/worker-identity.js");
+  const { coderMeta, coderBackendOfProfileValue } = await import("../lib/coderTopics");
+  expect(normalizeWorkerCoder("copilot")).toBe("copilot");
+  expect(normalizeWorkerCoder("COPILOT")).toBe("copilot");
+  expect(coderBackendOfProfileValue("coder:copilot")).toBe("copilot");
+  const meta = coderMeta("copilot");
+  expect(meta?.backend).toBe("copilot");
+  expect(meta?.title).toBe("GitHub Copilot");
+  expect(Boolean(meta?.logo)).toBe(true);
+});
