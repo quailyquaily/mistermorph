@@ -12,10 +12,11 @@ import { BAR_ICON_SIZE, Button, CIRCLE_BUTTON_ON_FILL, CircleButton, DropdownMen
 import { CONTROL_CORNERS, WEB_SAFE_CARD_CORNERS } from "../../components/corners";
 import { ToolbarPill, ToolbarPillButton, ToolbarPillToggle } from "../../components/shared/ToolbarPill";
 import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
+import { PluginLogo } from "../../components/plugins/PluginLogo";
 import { TOPIC_ACTIVITY_PENDING, TOPIC_ACTIVITY_RUNNING, TOPIC_ACTIVITY_WAITING } from "../../lib/core/topic-activity.js";
 import type { CanvasSessionHost, CanvasSessionStatus } from "../../lib/pluginCanvas";
 import { refreshTopicActivity, topicActivity, topicsEndpointRef } from "../../lib/topicActivity";
-import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
+import { HEAD_TAB_ICON, HEAD_TAB_SIZE, HEAD_TAB_TOUCH, type HeadTab, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
 import type { PartLayoutListener } from "../../components/shared/partProbe";
 import { CHROME_BAR_HEIGHT } from "../../components/frame/metrics";
 import { TopicTagsEditor } from "../../components/chat/TopicTagsEditor";
@@ -444,6 +445,7 @@ export interface WorkspacePanelTab {
   id: string;
   label: string;
   icon?: IconName;
+  renderIcon?: HeadTab["renderIcon"];
 }
 
 /** The tab row beside the conversation: as tall as a page's head, its 44pt circles 6pt down, centred on the toolbar pill's buttons' line (28pt down). */
@@ -504,7 +506,7 @@ export function WorkspacePanelTabs(props: {
       testID="chat-workspace-tabs"
     >
       <HeadTabs
-        tabs={props.tabs.map((tab) => ({ id: tab.id, label: tab.label, icon: tab.icon ?? "PhInfo" }))}
+        tabs={props.tabs.map((tab) => ({ id: tab.id, label: tab.label, icon: tab.icon ?? "PhInfo", renderIcon: tab.renderIcon }))}
         value={props.value}
         onChange={(id) => props.onChange(id)}
         mobile={props.phone}
@@ -648,7 +650,28 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
   return (
     <View class={props.class ?? ""} accessibilityLabel={t("chat_canvas_label")} testID="chat-canvas-panel">
       <WorkspacePanelTabs
-        tabs={c.canvas.plugins().map((plugin) => ({ id: plugin.name, label: plugin.title, icon: "PhPuzzlePiece" as const }))}
+        tabs={c.canvas.plugins().map((plugin) => ({
+          id: plugin.name,
+          label: plugin.title,
+          icon: "PhPuzzlePiece" as const,
+          renderIcon: ({ selected, onLayout }) => (
+            <PluginLogo
+              endpointRef={c.submitEndpointRef()}
+              name={plugin.name}
+              logoHash={plugin.logoHash}
+              size={20}
+              onLayout={onLayout}
+              testID={`chat-canvas-tab-logo-${plugin.name}`}
+              fallback={
+                <Icon
+                  name="PhPuzzlePiece"
+                  size={BAR_ICON_SIZE}
+                  color={selected() ? HEAD_TAB_ICON.selected : HEAD_TAB_ICON.idle}
+                />
+              }
+            />
+          ),
+        }))}
         value={c.canvas.plugin()}
         onChange={(id) => c.canvas.choose(id)}
         phone={props.phone}

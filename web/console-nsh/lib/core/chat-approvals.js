@@ -232,11 +232,15 @@ function pluginInstallApproval(approval) {
     installedSource,
     installedVersion,
     canApprove: !mismatch && !builtin && (!installed || replace),
+    previewId: String(preview.preview_id || "").trim(),
     name: String(preview.name || "").trim(),
     // The name the plugin is shown under; "" when it gives none.
     title: String(preview.title || "").trim(),
     version: String(preview.version || "").trim(),
     description: String(preview.description || "").trim(),
+    logo: String(preview.logo || "").trim(),
+    logoHash: String(preview.logo_hash || "").trim(),
+    logoProblem: String(preview.logo_problem || "").trim(),
     sourceURL: String(source.url || "").trim(),
     // The plugin's folder in the repository, "" when it is the repository itself.
     folder: String(source.subdir || "").trim(),

@@ -15,6 +15,7 @@ import { proxyURL } from "../chat/files";
 import { droppedNames, dropRefusalKey, fileDropAvailable, localDirectoryUsable } from "../chat/fileDrop";
 import { Button, Icon, MessageDialog, Modal, Skeleton, TextField } from "../ui";
 import { PluginCanvasView } from "../plugins/PluginCanvasView";
+import { PluginLogo } from "../plugins/PluginLogo";
 import { ChatPluginInstallPreview } from "../chat/ChatPluginInstallPreview";
 import { pluginInstallApproval } from "../../lib/core/chat-approvals.js";
 import { WorkspaceDirPickerDialog } from "../shared/WorkspaceDirPickerDialog";
@@ -39,6 +40,9 @@ export interface PluginItem {
   title?: string;
   version?: string;
   description?: string;
+  logo?: string;
+  logo_hash?: string;
+  logo_problem?: string;
   capabilities?: string[];
   skills: { name: string; description?: string }[];
   hooks: string[];
@@ -497,7 +501,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
         opened()?.skipped?.length ||
         !opened()?.builtin,
     );
-  const hasProblems = () => Boolean(opened()?.error || opened()?.config_problem || opened()?.canvas_problem);
+  const hasProblems = () => Boolean(opened()?.error || opened()?.logo_problem || opened()?.config_problem || opened()?.canvas_problem);
 
   const inTarget = () => !!props.paneTarget && !props.mobile;
 
@@ -551,6 +555,17 @@ export function PluginsPanel(props: PluginsPanelProps) {
             open={Boolean(pageOf())}
             onClose={() => pageOf.set("")}
             title={items().find((item) => item.name === pageOf())?.canvas?.title || pageOf()}
+            titleLead={
+              pageOf() ? (
+                <PluginLogo
+                  endpointRef={props.endpointRef}
+                  name={pageOf()}
+                  logoHash={items().find((item) => item.name === pageOf())?.logo_hash}
+                  size={20}
+                  testID="plugins-canvas-dialog-logo"
+                />
+              ) : undefined
+            }
             size="lg"
             scroll={false}
             flush
@@ -667,31 +682,45 @@ export function PluginsPanel(props: PluginsPanelProps) {
               </View>
             }
           >
-            {(card) => <ChatPluginInstallPreview preview={card()} note={t("settings_plugins_trust_note")} />}
+            {(card) => <ChatPluginInstallPreview preview={card()} endpointRef={props.endpointRef} note={t("settings_plugins_trust_note")} />}
           </If>
         }
       >
-        {/* The pane's head has no title, so the body opens with the plugin: its name, version and what it is for. */}
-        <View class="gap-1">
-          <View class="flex-row flex-wrap items-baseline gap-2">
-            <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{opened()?.title || opened()?.name || ""}</Text>
-            <If when={opened()?.version}>
-              <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="plugins-version">
-                {opened()?.version ?? ""}
-              </Text>
+        {/* The pane's head has no title, so the body opens with the plugin: its logo, name, version and what it is for. */}
+        <View class="flex-row items-start gap-3">
+          <PluginLogo
+            endpointRef={props.endpointRef}
+            name={opened()?.name}
+            logoHash={opened()?.logo_hash}
+            size={44}
+            testID="plugins-detail-logo"
+          />
+          <View class="min-w-0 flex-1 gap-1">
+            <View class="flex-row flex-wrap items-baseline gap-2">
+              <Text class="text-sm text-(--text-sm) font-semibold text-foreground">{opened()?.title || opened()?.name || ""}</Text>
+              <If when={opened()?.version}>
+                <Text class="text-xs text-(--text-xs) text-muted-foreground" testID="plugins-version">
+                  {opened()?.version ?? ""}
+                </Text>
+              </If>
+            </View>
+            <If when={opened()?.description}>
+              <View selectable>
+                <Text class="text-xs text-(--text-xs) text-subtle">{opened()?.description ?? ""}</Text>
+              </View>
             </If>
           </View>
-          <If when={opened()?.description}>
-            <View selectable>
-              <Text class="text-xs text-(--text-xs) text-subtle">{opened()?.description ?? ""}</Text>
-            </View>
-          </If>
         </View>
         <If when={hasProblems()}>
           <View class="gap-1.5 border-b border-line-faint pb-4">
             <If when={opened()?.error}>
               <Text role="alert" class="text-xs text-(--text-xs) leading-(--leading-18) text-danger">
                 {opened()?.error ?? ""}
+              </Text>
+            </If>
+            <If when={opened()?.logo_problem}>
+              <Text role="alert" class="text-xs text-(--text-xs) leading-(--leading-18) text-danger" testID="plugins-logo-problem">
+                {opened()?.logo_problem ?? ""}
               </Text>
             </If>
             <If when={opened()?.config_problem}>
@@ -918,25 +947,34 @@ export function PluginsPanel(props: PluginsPanelProps) {
                         accessibilityLabel={item().name}
                         accessibilityState={{ selected: paneFor() === item().name }}
                         onPress={() => open(item().name)}
-                        class="group flex-1 gap-1 py-3"
+                        class="group flex-1 flex-row items-center gap-3 py-3"
                       >
-                        <View class="flex-row flex-wrap items-baseline gap-2">
-                          <Text
-                            class={`text-sm text-(--text-sm) font-medium leading-(--leading-18-9) ${
-                              paneFor() === item().name ? "text-blue" : "text-foreground group-hover:text-blue"
-                            }`}
-                          >
-                            {item().title || item().name}
-                          </Text>
-                          <If when={item().enabled && (item().config_missing?.length ?? 0) > 0}>
-                            <Text class="text-xs text-(--text-xs) text-muted-foreground">
-                              {t("settings_plugins_needs_setup")}
+                        <PluginLogo
+                          endpointRef={props.endpointRef}
+                          name={item().name}
+                          logoHash={item().logo_hash}
+                          size={32}
+                          testID={`plugins-list-logo-${item().name}`}
+                        />
+                        <View class="min-w-0 flex-1 gap-1">
+                          <View class="flex-row flex-wrap items-baseline gap-2">
+                            <Text
+                              class={`text-sm text-(--text-sm) font-medium leading-(--leading-18-9) ${
+                                paneFor() === item().name ? "text-blue" : "text-foreground group-hover:text-blue"
+                              }`}
+                            >
+                              {item().title || item().name}
                             </Text>
-                          </If>
+                            <If when={item().enabled && (item().config_missing?.length ?? 0) > 0}>
+                              <Text class="text-xs text-(--text-xs) text-muted-foreground">
+                                {t("settings_plugins_needs_setup")}
+                              </Text>
+                            </If>
+                          </View>
+                          <Text class={`text-xs text-(--text-xs) line-clamp-1 ${item().error ? "text-danger" : "text-muted-foreground"}`}>
+                            {item().error || sourceText(item())}
+                          </Text>
                         </View>
-                        <Text class={`text-xs text-(--text-xs) line-clamp-1 ${item().error ? "text-danger" : "text-muted-foreground"}`}>
-                          {item().error || sourceText(item())}
-                        </Text>
                       </View>
                       <SettingSwitch
                         checked={item().enabled}

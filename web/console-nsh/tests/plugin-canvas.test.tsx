@@ -2482,3 +2482,75 @@ test("WebView process termination auto-reloads once, falls back to Retry on repe
   expect(savedPlugins).toEqual([]);
 });
 
+test("plugin logos render in TopicPluginsDialog and Canvas tabs with fallback, and logout clears the plugin logo cache", async () => {
+  const expiresAt = new Date(Date.now() + 86400000).toISOString();
+  const logoRequests: string[] = [];
+  const boardWithLogo = {
+    ...plugin("board", "Board"),
+    logo: "logo.png",
+    logo_hash: "aabbccddeeff0011",
+  };
+  const notesNoLogo = plugin("notes", "Notes");
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1800,
+    password: true,
+    reducedMotion: true,
+    kv: { mistermorph_console_auth_v1: JSON.stringify({ token: "token-1", expiresAt, account: "console" }) },
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topics": loadedTopics({ "topic-1": ["board", "notes"] }),
+      "GET /proxy:/tasks": chatTasks(reply("t1", "Open $board:show", "Ready.")),
+      "GET /settings/plugins": plugins(boardWithLogo, notesNoLogo),
+      "GET /settings/plugins/canvas": { body: CANVAS },
+      "GET /proxy/download:/plugins/logo": (req: any) => {
+        logoRequests.push(String(req.uri || ""));
+        return { status: 200, headers: { "content-type": "image/png" }, body: "logo-png-bytes" };
+      },
+    },
+  });
+
+  // Open the Canvas sidebar: both tabs render 20pt PluginLogo containers inside their 38pt tabs.
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitFor("id:chat-canvas-tab-logo-board");
+  await app.waitFor("id:chat-canvas-tab-logo-notes");
+  expect(app.layout("id:chat-canvas-tab-logo-board")?.width).toBe(20);
+  expect(app.layout("id:chat-canvas-tab-logo-board")?.height).toBe(20);
+  expect(app.layout("id:chat-canvas-tab-logo-notes")?.width).toBe(20);
+  expect(app.shows("id:chat-canvas-tab-notes-selected")).toBe(true);
+  expect(app.shows("id:chat-canvas-tab-board-idle")).toBe(true);
+  await app.waitUntil(() => logoRequests.length === 1);
+  expect(logoRequests).toEqual(["/plugins/logo?name=board&v=aabbccddeeff0011"]);
+
+  // Open TopicPluginsDialog: both plugins show 32pt leading PluginLogo plates (board hits cache).
+  await app.waitFor("id:chat-composer-add");
+  await app.press("id:chat-composer-add");
+  await app.press("Plugins");
+  await app.waitFor("id:chat-topic-plugin-logo-board");
+  await app.waitFor("id:chat-topic-plugin-logo-notes");
+  expect(app.layout("id:chat-topic-plugin-logo-board")?.width).toBe(32);
+  expect(app.layout("id:chat-topic-plugin-logo-board")?.height).toBe(32);
+  expect(logoRequests.length).toBe(1);
+  await app.press("id:chat-topic-plugins-close");
+  await app.waitFor("id:chat-topic-plugins", { state: "gone" });
+
+  // Logout clears the module plugin logo cache so the next session fetches /plugins/logo again.
+  await app.host.send("morph.pop", { location: "/e/default/settings/general" });
+  await app.waitFor("id:settings-logout");
+  await app.press("id:settings-logout");
+  await app.waitFor("id:login-password");
+  await app.type("id:login-password", "secret");
+  await app.press("role:button[Log in]");
+  await app.waitFor("text:topic-1");
+  await app.press("text:topic-1");
+  await app.waitFor("id:chat-canvas-toggle");
+  await app.press("id:chat-canvas-toggle");
+  await app.waitFor("id:chat-canvas-tab-logo-board");
+  await app.waitUntil(() => logoRequests.length === 2);
+  expect(logoRequests).toEqual([
+    "/plugins/logo?name=board&v=aabbccddeeff0011",
+    "/plugins/logo?name=board&v=aabbccddeeff0011",
+  ]);
+});
+
