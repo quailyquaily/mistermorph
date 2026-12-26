@@ -1,32 +1,33 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 0 with the agent | 341 done | 68 sent back
-Drawn Dec 26, 17:42 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 1 with the agent | 341 done | 68 sent back
+Drawn Dec 26, 19:12 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (2)                                 never built
-    FT351   17h  iOS share extension: verify nsh embedding and App Group handoff
+    FT351   19h  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
-    FT352   17h  iOS share extension: receive URLs and text into a new topic or
+    FT352   19h  iOS share extension: receive URLs and text into a new topic or
                  Solo
 
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (0)                                  avg stay 32m
-    Nothing here
+REVIEW (1)                                  avg stay 32m
+    FT358    1m  GitHub Copilot CLI (`copilot`): fifth coder backend,
+                 passthrough support, and usage/quota reads
 
 READY (0)                                   avg stay 5h
     Nothing here
 
 DONE (341)
-    FT356    1m  Plugins: optional square logo field in
+    FT356    1h  Plugins: optional square logo field in
                  .morph-plugin/plugin.json, served via GET /plugins/logo and
                  shown in list, detail, and canvas header (round 2)
-    FT357    1m  Lightweight pre-check: drop soul.md and wrapper from prompt,
+    FT357    1h  Lightweight pre-check: drop soul.md and wrapper from prompt,
                  and avoid repeating replyrule on the emoji question
-    FT349    8h  Console login: hide the password input whenever no password or
+    FT349    9h  Console login: hide the password input whenever no password or
                  an empty password is set
-    FT350    8h  Android share target: accept URLs, text, and captions, not only
+    FT350    9h  Android share target: accept URLs, text, and captions, not only
                  files
     ... 337 more in .factory/done/
 
