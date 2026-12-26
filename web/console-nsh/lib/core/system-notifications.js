@@ -36,6 +36,15 @@ let installed = false;
 let activeSocket = null;
 let reconnectTimer = 0;
 let connectionGeneration = 0;
+const skillSuggestionListeners = new Set();
+
+export function onSkillSuggestionNotification(listener) {
+  if (typeof listener !== "function") return () => {};
+  skillSuggestionListeners.add(listener);
+  return () => {
+    skillSuggestionListeners.delete(listener);
+  };
+}
 
 // What shows the notifications: the host's (lib/platform.ts). The browser and the desktop app
 // answer the same calls (the desktop app with the system's notification service, desktop/nsh/src/
@@ -145,6 +154,16 @@ async function connectNotificationSocket(router) {
   socket.onmessage = (message) => {
     if (activeSocket !== socket || generation !== connectionGeneration || !authValid.value) return;
     const raw = safeJSON(message.data, null);
+    if (raw?.type === "skill_suggestion_updated") {
+      for (const listener of [...skillSuggestionListeners]) {
+        try {
+          listener(raw);
+        } catch {
+          // Listener errors never drop the notification socket.
+        }
+      }
+      return;
+    }
     if (raw?.type === "topic_task_completed") {
       void handleTopicTaskNotification(raw, {
         scope: BASE_PATH,

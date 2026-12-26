@@ -48,6 +48,7 @@ interface Catalog {
   enabled: boolean;
   /** The agent reports skills.enabled, so it takes it too. */
   enabledKnown: boolean;
+  autoExtractEnabled: boolean;
   load: string[];
   roots: string[];
   readOnly: boolean;
@@ -82,7 +83,17 @@ export interface SkillsPanelProps {
 }
 
 const ADD = "+";
-const EMPTY: Catalog = { enabled: true, enabledKnown: false, load: [], roots: [], readOnly: false, readOnlyReason: "", revision: "", skills: [] };
+const EMPTY: Catalog = {
+  enabled: true,
+  enabledKnown: false,
+  autoExtractEnabled: false,
+  load: [],
+  roots: [],
+  readOnly: false,
+  readOnlyReason: "",
+  revision: "",
+  skills: [],
+};
 
 function normalizeSkill(item: any): Skill {
   return {
@@ -226,6 +237,7 @@ export function SkillsPanel(props: SkillsPanelProps) {
       const next: Catalog = {
         enabled: data?.enabled !== false,
         enabledKnown: typeof data?.enabled === "boolean",
+        autoExtractEnabled: data?.auto_extract?.enabled === true,
         load: Array.isArray(data?.load) ? data.load : [],
         roots: Array.isArray(data?.roots) ? data.roots : [],
         readOnly: data?.read_only === true,
@@ -313,6 +325,27 @@ export function SkillsPanel(props: SkillsPanelProps) {
       const payload = await endpointApiFetch(props.endpointRef, "/settings/agent", {
         method: "PUT",
         body: { config_revision: untracked(catalog).revision, skills: { enabled: next.enabled, load: next.load } },
+      });
+      const revision = String(payload?.config_revision || "").trim();
+      if (revision) props.onRevision?.(revision);
+    } catch (e: any) {
+      fail(e?.message || t("msg_save_failed"));
+    }
+    await load();
+    working.set("");
+  }
+
+  async function saveAutoExtract(enabled: boolean) {
+    if (untracked(locked) || !untracked(catalog).enabled) return;
+    batch(() => {
+      working.set("auto_extract");
+      listError.set("");
+      paneError.set("");
+    });
+    try {
+      const payload = await endpointApiFetch(props.endpointRef, "/settings/agent", {
+        method: "PUT",
+        body: { config_revision: untracked(catalog).revision, skills: { auto_extract: { enabled } } },
       });
       const revision = String(payload?.config_revision || "").trim();
       if (revision) props.onRevision?.(revision);
@@ -745,6 +778,14 @@ export function SkillsPanel(props: SkillsPanelProps) {
                     disabled={locked()}
                     onChange={(value) => void saveSkills({ enabled: value, load: untracked(catalog).load })}
                     testID="settings-skills-enabled"
+                  />
+                  <SettingToggleRow
+                    title={t("skills_auto_extract_enabled")}
+                    note={t("skills_auto_extract_enabled_note")}
+                    checked={catalog().enabled && catalog().autoExtractEnabled}
+                    disabled={locked() || !catalog().enabled}
+                    onChange={(value) => void saveAutoExtract(value)}
+                    testID="settings-skills-auto-extract"
                   />
                 </If>
                 <If when={!skills().length}>

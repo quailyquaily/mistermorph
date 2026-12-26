@@ -39,8 +39,8 @@ const HAND_WRITTEN_FIELDS = {
     "settings_agent_profiles_title",
     "settings_agent_fallback_title",
   ],
-  // The Skills page's Load skills switch.
-  skills: ["skills_enabled"],
+  // The Skills page's Load skills and automatic skill suggestion switches.
+  skills: ["skills_enabled", "skills_auto_extract_enabled"],
   security: [
     "settings_console_guard_enabled_title",
     "settings_console_guard_allowed_url_prefixes_label",

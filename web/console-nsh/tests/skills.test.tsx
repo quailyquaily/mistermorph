@@ -414,6 +414,41 @@ test("the settings search finds Load skills and opens Skills", async () => {
   await app.waitFor("id:settings-skills-enabled");
 });
 
+test("Suggest reusable skills after complex tasks toggle saves via PUT /settings/agent and disables when Load skills is off", async () => {
+  let enabled = true;
+  let autoExtract = false;
+  const puts: any[] = [];
+  const { app } = await openConsole({
+    location: SECTION,
+    api: {
+      ...BASE,
+      "GET /settings/agent/skills": () => ({
+        body: catalog([skill()], { enabled, auto_extract: { enabled: autoExtract, min_tool_calls: 5 } }),
+      }),
+      "PUT /settings/agent": (request) => {
+        puts.push(request.json);
+        if (typeof request.json?.skills?.enabled === "boolean") enabled = request.json.skills.enabled;
+        if (typeof request.json?.skills?.auto_extract?.enabled === "boolean") {
+          autoExtract = request.json.skills.auto_extract.enabled;
+        }
+        return { body: { config_revision: "rev-2" } };
+      },
+    },
+  });
+  await app.waitFor("id:settings-skills-auto-extract");
+  expect(app.shows("text:Suggest reusable skills after complex tasks")).toBe(true);
+  expect(app.enabled("label:Suggest reusable skills after complex tasks")).toBe(true);
+
+  await app.press("label:Suggest reusable skills after complex tasks");
+  await app.waitUntil(() => puts.length === 1);
+  expect(puts[0]).toEqual({ config_revision: "rev-1", skills: { auto_extract: { enabled: true } } });
+
+  // Turning off Load skills disables the auto-extract toggle as well.
+  await app.waitUntil(() => app.enabled("label:Load skills"));
+  await app.press("label:Load skills");
+  await app.waitUntil(() => puts.length === 2 && !app.enabled("label:Suggest reusable skills after complex tasks"));
+});
+
 test("on a phone the section lists the skills and one opens in a drawer", async () => {
   const { app } = await openConsole({
     location: "/e/default/settings",
