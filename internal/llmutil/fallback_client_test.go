@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"testing/synctest"
 
@@ -173,7 +174,7 @@ func TestFallbackClientFallsBackOnConfigured4xx(t *testing.T) {
 }
 
 func TestFallbackClientRetriesUnmatchedErrorsBeforeEachFallback(t *testing.T) {
-	for _, requestErr := range []error{errors.New("HTTP 400: bad request"), io.EOF, errors.New("unknown provider failure")} {
+	for _, requestErr := range []error{errors.New("HTTP 400: floating point NaN"), io.EOF, errors.New("unknown provider failure")} {
 		t.Run(requestErr.Error(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				counts := map[string]int{}
@@ -222,6 +223,8 @@ func TestFallbackEligibleReason(t *testing.T) {
 		{name: "503", err: errors.New("openai API request failed with status 503: service unavailable"), want: "status_503", wantOK: true},
 		{name: "500 status code", err: errors.New("upstream API request failed with status code 500"), want: "status_500", wantOK: true},
 		{name: "400", err: errors.New("openai API request failed with status 400: bad request"), want: "status_400", wantOK: true},
+		{name: "context length", err: errors.New("openai API request failed with status 400: maximum context length exceeded"), want: "", wantOK: false},
+		{name: "marked context length", err: llm.MarkContextLengthError(errors.New("openai API request failed with status 400: bad request")), want: "", wantOK: false},
 		{name: "EOF", err: io.EOF, want: "request_error", wantOK: true},
 		{name: "unmatched", err: errors.New("unknown provider failure"), want: "request_error", wantOK: true},
 		{name: "nil", want: "", wantOK: false},
@@ -459,7 +462,7 @@ func TestBuildRouteClientWeightedCandidatesThenRouteFallbacks(t *testing.T) {
 	if result.Text != "grok-4.1-fast-reasoning" {
 		t.Fatalf("result text = %q, want grok-4.1-fast-reasoning", result.Text)
 	}
-	if len(requestModels) != 3 {
+	if got := len(requestModels); got != 3 {
 		t.Fatalf("request models = %#v, want 3 attempts", requestModels)
 	}
 	if requestModels[2] != "grok-4.1-fast-reasoning" {
@@ -467,5 +470,65 @@ func TestBuildRouteClientWeightedCandidatesThenRouteFallbacks(t *testing.T) {
 	}
 	if requestModels[0] == requestModels[1] {
 		t.Fatalf("candidate retry order = %#v, want primary then alternate candidate", requestModels)
+	}
+}
+
+func TestFallbackClientDoesNotFallbackOnContextLengthErrors(t *testing.T) {
+	hugeReq := llm.Request{
+		Model:    "gpt-5.2",
+		Messages: []llm.Message{{Role: "user", Content: strings.Repeat("x", 305000)}},
+	}
+	smallReq := llm.Request{
+		Model:    "gpt-5.2",
+		Messages: []llm.Message{{Role: "user", Content: "hello"}},
+	}
+	tests := []struct {
+		name string
+		req  llm.Request
+		err  error
+	}{
+		{
+			name: "context length 400",
+			req:  smallReq,
+			err:  errors.New("openai API request failed with status 400: maximum context length exceeded"),
+		},
+		{
+			name: "413 payload too large",
+			req:  smallReq,
+			err:  errors.New("HTTP 413: payload too large"),
+		},
+		{
+			name: "opaque empty 400 with huge request",
+			req:  hugeReq,
+			err:  errors.New("status 400: bad request"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			primaryCalls, fallbackCalls := 0, 0
+			client := NewFallbackClient(FallbackClientOptions{
+				Primary: &testLLMClient{chatFn: func(context.Context, llm.Request) (llm.Result, error) {
+					primaryCalls++
+					return llm.Result{}, tt.err
+				}},
+				PrimaryProfile: "default",
+				PrimaryModel:   "gpt-5.2",
+				Fallbacks: []FallbackCandidate{{
+					Profile: "backup",
+					Model:   "gpt-4.1-mini",
+					Client: &testLLMClient{chatFn: func(context.Context, llm.Request) (llm.Result, error) {
+						fallbackCalls++
+						return llm.Result{Text: "unexpected fallback"}, nil
+					}},
+				}},
+			})
+			_, err := client.Chat(context.Background(), tt.req)
+			if !errors.Is(err, tt.err) || !errors.Is(err, llm.ErrContextLength) || !llm.IsContextLengthError(err) {
+				t.Fatalf("Chat() err = %v, want marked context-length error wrapping %v", err, tt.err)
+			}
+			if primaryCalls != 1 || fallbackCalls != 0 {
+				t.Fatalf("primaryCalls=%d fallbackCalls=%d, want 1 and 0", primaryCalls, fallbackCalls)
+			}
+		})
 	}
 }
