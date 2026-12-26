@@ -1,3 +1,7 @@
+---
+branch: factory/FT370-agy-stream-json-probe-effective-model-for-usage
+round: 1
+---
 # agy stream-json: probe the effective model once when `init.model` is empty so usage rows carry the real model ID
 
 ## lyric · 2026-12-27 08:02
@@ -118,3 +122,42 @@ in ~3.5 s with all-zero usage (no tokens consumed):
 - [ ] Manual check (report in the build note): run one agy coder task, then confirm the new usage
       row carries the settings-selected model ID with non-zero priced cost, so it appears in the
       Daily Usage cost chart.
+## factory · plan · 2026-12-27 08:45
+
+Behaviour
+- Stream-json agy run where `init.model` is empty (Morph passes no `--model`; effective model lives in agy settings): launch one async probe `agy -p "/model" --output-format json` after the empty model is known, keep streaming meanwhile, and record usage under the probed canonical ID (e.g. `gemini-4-carbon-medium`).
+- `init.model` non-empty: use it, never probe.
+- Probe success: session model becomes the probed ID for the rest of the persistent process; later tasks on the reused session do not re-probe.
+- Probe failure/timeout/empty ID/sign-in: record with today's `"agy"` fallback, cache the failure for the session's life, no retries, no effect on output/streaming/approvals. A later process reset may probe again.
+- Empty/malformed envelope, missing `command.data.id`, or failed run: helper returns an error; it never returns a guessed or display-label name.
+
+Design
+- `internal/coderusage/agy.go`: new `ReadAgyModel(ctx, command, env) (string, error)` next to `ReadAgyQuota`, reusing its plumbing (bounded `AgyReadTimeout`, limited stdout, sign-in-prompt watcher failing fast with `ErrAgySignIn`, account-level cwd). Parse `command.data.id` defensively; a non-SUCCESS status is an error (auth error maps to `ErrAgySignIn`).
+- `internal/codersessions/agy_stream.go` only: probe state on the session (done channel + cached id/error, guarded so concurrent flushes share one in-flight probe and a reset during flight cannot resurrect a stale result). Launching happens when the session model is still unknown after `init` (the stream is ordered, so `init` precedes steps). `flushModels` waits for the in-flight probe (bounded by the probe's own timeout context) before building `ModelUsage`; only that write waits. The result-envelope usage path that builds a model directly must follow the same rule, not write `"agy"` while a probe is in flight.
+- Cache cleared at every `s.model = ""` reset site in `agy_stream.go` (fresh start, seeded-resume fallback, `retryFresh`): audit them; a restarted process re-probes.
+- Injection seam for tests (small func value on session/request, or equivalent): stream tests stub it; no real `agy` in unit tests.
+
+Scope
+- In: probe helper + tests, stream-session probe-once logic + tests. Out: `agyStreamArgs`/`--model` (unchanged, still no `--model`), settings.json parser, label-to-ID table, legacy ACP path, any frontend change.
+
+Decisions
+- Default probe executable/env: the session's already-resolved command/env (`s.command`/`s.env`, which callers build via `shellenv.CoderEnv.Command(BackendAgy)`); no new shellenv dependency inside codersessions.
+- Existing `MM_AGY_NO_INIT_MODEL` CLI-args test asserts the `"agy"` fallback: update it to stub the probe to fail so the assertion stays deterministic (no fake-agy launch-log pollution, no dependence on a real installed `agy`); its model assertions themselves stay `"agy"`.
+
+Checking
+- Helper tests with scripted fake executable: success returns `data.id`; sign-in prompt fails fast with `ErrAgySignIn`; timeout (short caller ctx), malformed JSON, and missing/empty `data.id` error. Never the label.
+- Session tests: init without model + stub `gemini-4-carbon-medium` -> `Models[0].Model` is the probed ID and probe count is exactly 1 across steps and tasks on one persistent session; init with model -> probe count 0; probe failure -> `"agy"` fallback and no retry within the session; existing `init.model` tests pass unchanged.
+- Repo test run per factory.toml; manual real-`agy` check reported honestly in the build note.
+
+## factory · 2026-12-27 08:59
+Built on factory/FT370-agy-stream-json-probe-effective-model-for-usage (41e123227), by Claude Code (cc) and verified independently by the manager (not from the coder's report).
+
+Changed: internal/coderusage/agy.go (ReadAgyModel/ParseAgyModel sharing ReadAgyQuota's runner: bounded timeout, limited stdout, sign-in watcher, account cwd; only command.data.id, label never returned), internal/codersessions/agy_stream.go (per-process probe, launched at init when model empty; cache dropped at every process start, retryFresh and both defer fallbacks; usage model settled once at task end), internal/codersessions/sessions.go + request.go (one probe-state field and one test-seam field each), tests in both packages.
+
+Decision deviation from the plan, recorded: the wait for an in-flight probe happens when the task ends and run.Models is settled (usageModels), not inside flushModels — flushModels runs per step and waiting there would stall streaming for the ~3.5s probe. Both the step path and the result-envelope path go through that one point, so no 'agy' row is written while a probe is in flight on a live task. A task whose context is cancelled while the probe is still in flight records 'agy' rather than blocking Stop for up to the probe bound.
+
+Tests (manager-run, throwaway HOME under the run's TMPDIR): gofmt clean; go vet ./... exit 0; go test ./... -count=1 exit 0; go test ./internal/coderusage/... ./internal/codersessions/... ok; probe tests -race -count=3 ok. New tests cover helper success/sign-in-fast-fail/timeout/malformed/missing-or-label id, probe-once across steps+tasks, init.model -> 0 probes, failure -> 'agy' with no retry, restart re-probes, stale in-flight answer not adopted, result-only usage path.
+
+Manual check (manager-run, real agy 1.6.4, temporary test not committed): probe returned gemini-4-carbon-medium; one real stream-json task recorded Models[0].Model=gemini-4-carbon-medium, Cost()=0.046996 (>0), so the row is priced and would enter the Daily Usage cost chart. Caveat: through shellenv.CoderEnv envs on this machine the real CLI reports not-signed-in (probe fails fast correctly to fallback), while through the inherited environment it is signed in and the check above passes; the Console Daily Usage chart itself was not visually checked, and no usage.db row was rendered. The coder's own manual run reported the same model with non-zero cost; manager verified independently rather than trusting that report.
+
+Installs: none. Paths outside the worktree/TMPDIR: /tmp/ft370-gate-*.log (coder), /tmp/ft370-envcheck.go (manager, removed), and agy's own conversation/log writes under ~/.gemini/antigravity-cli/ from the real manual tasks.
