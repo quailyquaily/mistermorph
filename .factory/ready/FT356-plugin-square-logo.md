@@ -164,3 +164,16 @@ Installs: none.
 Tests: pre-fix both regression tests FAIL (404 where 200/401 was expected); post-fix PASS. Manager re-checked: gofmt clean, go vet ./... PASS, go test ./... PASS, no never-path changes, worktree clean.
 Not checked: Console UI not visually inspected; no web/console-nsh sources changed this round, so nsh check/test.sh not re-run. Review P2 notes (fake-PNG PluginLogo tests, in-flight logout repopulating cache) and P3 vitepress docs gap remain open, outside this fix.
 Round: 2.
+
+## factory · review · 2026-12-26 17:31
+head: 9a53cbed8438c5327aff9fc145fed6343dde5988
+verdict: pass
+notes:
+- [P2] internal/daemonruntime/server_routes_system.go:77: registering all plugin routes by StateDir also exposes plugin install/update/remove etc. on integration.ServeRuntimeAPI-style embedded runtimes; bearer auth still applies and no unauthenticated access was found, so this is a permission-scope clarification, not a fix. Console-owned routes keep priority on their own mux (no duplicate-registration conflict found).
+- [P3] internal/plugins/plugin.go:223, internal/plugins/logo.go:51: an explicit "logo":"" is treated as undeclared and Validate does not flag it; a non-string logo value can fail whole-manifest parsing instead of degrading. Optional-field edge, not a regression from this fix round.
+- [P2] web/console-nsh/tests/settings-plugins.test.tsx:697, web/console-nsh/tests/plugin-canvas.test.tsx:2508: (carried from round 1) PNGs simulated with plain strings; real image display/decode-failure fallback and LRU eviction not exercised.
+- [P2] web/console-nsh/components/plugins/PluginLogo.tsx:131: (carried from round 1) a download in flight at logout can re-populate the cleared cache on completion.
+- [P3] web/vitepress/docs/guide/plugins.md:85: (carried from round 1) missing the files requirement, download endpoint, and invalid-logo degradation/validation rules that docs/plugins.md has.
+- Tests: coder (Codex) ran gofmt PASS, go vet ./... PASS, go test ./... PASS (179 packages ok, 21 no tests), targeted logo/plugin tests -count=1 PASS, nsh check PASS (0 type errors), web/console-nsh/scripts/test.sh PASS (270 files, 0 failed). Manager re-checked: worktree clean at 9a53cbed8, gofmt clean, go vet on daemonruntime/consolecmd/plugins PASS, targeted TestRuntimePluginRoutesDecoupledFromAgentSettingsEnabled and TestHandleProxyDownloadPluginLogo PASS (-count=1). Round-1 P1 verified fixed: real consoleLocalRuntime.routesOptions serves /plugins/logo (installed + preview) with auth, /settings/agent and /auth/codex/* stay 404 on the local runtime, empty StateDir does not register plugin routes.
+- Installs: nsh auto-installed nsh-extra 0.10.1 and TypeScript 7.0.2 for check/test (coder run); no other installs. First Console check/test failed only because a throwaway HOME lacked the Rust toolchain; rerun with the existing toolchain passed in full.
+- Not checked: no live Console visual/E2E inspection in a real browser; no native-client rendering check.
