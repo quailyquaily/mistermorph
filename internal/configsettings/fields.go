@@ -1,6 +1,7 @@
 package configsettings
 
 import (
+	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/consoleuser"
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 )
@@ -68,6 +69,7 @@ func AgentFields() []Field {
 		{Path: "tools.spawn.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.coder.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.coder.path_extra", Kind: KindStringList, ApplyMode: ApplyNextGeneration},
+		{Path: "tools.coder.idle_sleep_timeout", Kind: KindDuration, ApplyMode: ApplyNextGeneration, Normalize: codersessions.NormalizeIdleSleepTimeout},
 		{Path: "tools.coder.bypass_approvals.codex", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.coder.bypass_approvals.claude", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.coder.bypass_approvals.agy", Kind: KindBool, ApplyMode: ApplyNextGeneration},

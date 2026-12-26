@@ -107,15 +107,18 @@ func (rt *Runtime) Close() error {
 
 func newRuntime(cfg Config, buildDeps runtimeBuildDependencies) *Runtime {
 	cfg = normalizeConfig(cfg)
-	return &Runtime{
+	snap := loadRuntimeSnapshot(cfg)
+	rt := &Runtime{
 		features:         cfg.Features,
 		inspect:          cfg.Inspect,
 		promptBlocks:     append([]string(nil), cfg.PromptBlocks...),
 		builtinToolNames: append([]string(nil), cfg.BuiltinToolNames...),
-		snap:             loadRuntimeSnapshot(cfg),
+		snap:             snap,
 		selection:        llmselect.NewStore(),
 		buildDeps:        normalizeRuntimeBuildDependencies(buildDeps),
 	}
+	rt.coderSessions.SetIdleSleepTimeout(snap.Registry.ToolsCoderIdleSleepTimeout)
+	return rt
 }
 
 func normalizeConfig(cfg Config) Config {
@@ -318,13 +321,14 @@ func (rt *Runtime) newRunEngineWithRegistry(ctx context.Context, task string, ba
 		}
 	}
 	engineToolsConfig := agent.EngineToolsConfig{
-		SpawnEnabled:        snap.Registry.ToolsSpawnEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinSpawn),
-		CoderEnabled:        snap.Registry.ToolsCoderEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinCoder),
-		PathRoots:           runStaticRegistry.Common.PathRoots,
-		CoderEnv:            snap.Registry.ToolsCoderEnv,
-		WorkerNameSet:       snap.Registry.ToolsAgentNameSet,
-		WorkerRoles:         snap.Registry.ToolsAgentRoles,
-		AgentMaxConcurrency: snap.Registry.ToolsAgentMaxConcurrency,
+		SpawnEnabled:          snap.Registry.ToolsSpawnEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinSpawn),
+		CoderEnabled:          snap.Registry.ToolsCoderEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinCoder),
+		PathRoots:             runStaticRegistry.Common.PathRoots,
+		CoderEnv:              snap.Registry.ToolsCoderEnv,
+		CoderIdleSleepTimeout: snap.Registry.ToolsCoderIdleSleepTimeout,
+		WorkerNameSet:         snap.Registry.ToolsAgentNameSet,
+		WorkerRoles:           snap.Registry.ToolsAgentRoles,
+		AgentMaxConcurrency:   snap.Registry.ToolsAgentMaxConcurrency,
 	}
 	var clientDecorator taskruntime.ClientDecorator
 	if clientWrap != nil {

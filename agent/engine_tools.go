@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
@@ -21,6 +22,9 @@ type EngineToolsConfig struct {
 	// CoderBypassApprovals names the backends ("codex", "claude", "agy", "grok") whose Console sessions start
 	// without approval prompts or sandbox. Other runtimes bypass them regardless.
 	CoderBypassApprovals map[string]bool
+	// CoderIdleSleepTimeout closes idle resumable coding CLI processes after this duration without
+	// a turn while keeping session state for transparent resume (tools.coder.idle_sleep_timeout).
+	CoderIdleSleepTimeout time.Duration
 	// WorkerNameSet is the name set (see WorkerNameSets) a task started by this engine names
 	// its spawn and coder workers from; empty or unknown means the scientists. Nested runs and
 	// resumed tasks keep the set of their task.

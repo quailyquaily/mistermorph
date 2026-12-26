@@ -21,6 +21,7 @@ const (
 	DefaultContextCompactionMaxTriggerTokens = 320000
 	DefaultToolRepeatLimit                   = agent.DefaultToolRepeatLimit
 	DefaultAgentMaxConcurrency               = agent.DefaultAgentMaxConcurrency
+	DefaultCoderIdleSleepTimeout             = "30m"
 	DefaultTaskTimeout                       = time.Hour
 	DefaultFileCacheDir                      = "~/.cache/morph"
 	DefaultFileCacheMaxAge                   = 7 * 24 * time.Hour
@@ -260,6 +261,7 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.spawn.enabled", true)
 	v.SetDefault("tools.coder.enabled", false)
 	v.SetDefault("tools.coder.path_extra", []string{})
+	v.SetDefault("tools.coder.idle_sleep_timeout", DefaultCoderIdleSleepTimeout)
 	v.SetDefault("tools.coder.grok_quota_share.pool", "")
 	v.SetDefault("tools.coder.grok_quota_share.source", false)
 	v.SetDefault("tools.coder.bypass_approvals.codex", false)

@@ -421,6 +421,11 @@ tools:
     # path_extra:
     #   - "/opt/coder/bin"
     path_extra: []
+    # Close an idle resumable coding CLI process after this long without a turn to reclaim memory,
+    # keeping its session state so the next message spawns and resumes it transparently. Active
+    # turns, pending approvals or questions, non-resumable sessions, and sessions with live
+    # non-helper background child processes stay open. "0", "0s", or "off" disables idle sleep.
+    idle_sleep_timeout: "30m"
     # Console only: start the sessions without approval prompts or sandbox, so the CLI
     # runs every command and edit on its own. Dangerous: a task (or text it reads) can then run
     # anything the service user can. A running session is reopened with the new setting before

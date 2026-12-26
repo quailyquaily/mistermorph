@@ -505,16 +505,19 @@ func decodeValue(raw json.RawMessage, field Field) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("must be a string")
 		}
-		if field.Kind == KindDuration {
+		if field.Normalize != nil {
+			normalized, err := field.Normalize(text)
+			if err != nil {
+				return nil, err
+			}
+			text = normalized
+		} else if field.Kind == KindDuration {
 			if _, err := time.ParseDuration(text); err != nil {
 				return nil, fmt.Errorf("must be a Go duration")
 			}
 		}
 		if len(field.Enum) > 0 && !containsString(field.Enum, text) {
 			return nil, fmt.Errorf("must be one of %s", strings.Join(field.Enum, ", "))
-		}
-		if field.Normalize != nil {
-			return field.Normalize(text)
 		}
 		return text, nil
 	case KindBool:

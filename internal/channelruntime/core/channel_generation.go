@@ -8,6 +8,7 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
+	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 )
 
@@ -63,6 +64,7 @@ func engineToolsConfigFromReader(reader agentsettings.Reader, fallback *agent.En
 	config.SpawnEnabled = reader.GetBool("tools.spawn.enabled")
 	config.CoderEnabled = reader.GetBool("tools.coder.enabled")
 	config.CoderEnv = shellenv.CoderEnvFromConfig(reader)
+	config.CoderIdleSleepTimeout = codersessions.IdleSleepTimeoutFromReader(reader)
 	config.WorkerNameSet = agent.NormalizeWorkerNameSet(reader.GetString("tools.agent_name_set"))
 	config.WorkerRoles = rolesets.WorkerRoles(reader)
 	config.AgentMaxConcurrency = agent.NormalizeAgentMaxConcurrency(reader.GetInt("tools.agent_max_concurrency"))

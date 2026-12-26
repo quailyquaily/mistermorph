@@ -272,3 +272,34 @@ func TestRuntimeSnapshotLoadsAgentNameSet(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeSnapshotLoadsCoderIdleSleepTimeout(t *testing.T) {
+	defaultRT := New(DefaultConfig())
+	defer defaultRT.Close()
+	if got := defaultRT.snap.Registry.ToolsCoderIdleSleepTimeout; got != 30*time.Minute {
+		t.Fatalf("default ToolsCoderIdleSleepTimeout = %v, want 30m", got)
+	}
+	if got := defaultRT.coderSessions.IdleSleepTimeout(); got != 30*time.Minute {
+		t.Fatalf("default coderSessions.IdleSleepTimeout() = %v, want 30m", got)
+	}
+	for value, want := range map[string]time.Duration{
+		"12m": 12 * time.Minute,
+		"0":   0,
+		"0s":  0,
+		"off": 0,
+		"OFF": 0,
+	} {
+		cfg := DefaultConfig()
+		cfg.Set("tools.coder.idle_sleep_timeout", value)
+		rt := New(cfg)
+		if got := rt.snap.Registry.ToolsCoderIdleSleepTimeout; got != want {
+			rt.Close()
+			t.Fatalf("ToolsCoderIdleSleepTimeout(%q) = %v, want %v", value, got, want)
+		}
+		if got := rt.coderSessions.IdleSleepTimeout(); got != want {
+			rt.Close()
+			t.Fatalf("coderSessions.IdleSleepTimeout(%q) = %v, want %v", value, got, want)
+		}
+		rt.Close()
+	}
+}
