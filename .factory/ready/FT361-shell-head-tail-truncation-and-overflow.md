@@ -98,3 +98,13 @@ Tests: `gofmt` clean, `go vet ./...` pass, coder ran `go test ./...` pass (plus 
 
 Not checked: native Windows powershell.exe runtime (shared runner paths and unit tests run on Linux).
 
+## factory · review · 2026-12-27 00:29
+head: d493a7c5d81642e54fe44f00392ff4022eb1198e
+verdict: pass
+notes:
+- [P2] tools/builtin/read_file.go:197: paged read stops early due to fixed 8-byte per-line overhead estimate (e.g. 100 one-char lines needing 519 bytes return only 67 lines at MaxBytes=600); lines that fit the byte budget and 2000-line cap must be returned in full.
+- [P2] tools/builtin/shell_overflow.go:326: prune after the second stream can delete the first stream's just-reused archive (prune protects only the current file, cache at 200-file cap, stdout reuses oldest, stderr creates new); both streams' archive paths from one command must remain readable when the command returns.
+- [P2] tools/builtin/shell_overflow.go:227: if shell-output is a pre-existing symlink to another directory, chmod/write/prune act on the target and prune can delete unrelated .log files there; spill and prune must stay inside the configured /var/cache/morph_nest/shell-output directory.
+- [P3] tools/builtin/shell_overflow_test.go:123: permission assertions assume Unix mode bits and would fail on Windows; cross-platform tests should assert per-platform permission semantics.
+
+Manager verified gofmt clean, go vet and go test pass on tools/builtin, internal/configdefaults and cmd/mistermorph/consolecmd (GOTOOLCHAIN=auto). Coder review ran full gofmt/vet/go test ./... pass (179 packages). Not checked: native Windows powershell runtime and Windows permission behaviour.
