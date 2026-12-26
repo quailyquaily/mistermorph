@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/chattrace"
+	"github.com/quailyquaily/mistermorph/internal/skillextract"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/llm"
 )
@@ -48,19 +49,27 @@ type consoleStreamFrame struct {
 	Done      bool `json:"done,omitempty"`
 	// UserReaction belongs to the user message identified by TaskID.
 	UserReaction string `json:"user_reaction,omitempty"`
+	// TopicID and SkillSuggestion push post-turn skill extraction suggestions and accept/dismiss
+	// status updates over /api/stream/ws.
+	TopicID             string                   `json:"topic_id,omitempty"`
+	SkillSuggestion     *skillextract.Suggestion `json:"skill_suggestion,omitempty"`
+	SkillExtractPending bool                     `json:"skill_extract_pending,omitempty"`
+	SkillExtractDone    bool                     `json:"skill_extract_done,omitempty"`
 }
 
 type consoleStreamHub struct {
-	mu      sync.RWMutex
-	nextSeq uint64
-	latest  map[string]consoleStreamFrame
-	subs    map[string]map[chan consoleStreamFrame]struct{}
+	mu        sync.RWMutex
+	nextSeq   uint64
+	latest    map[string]consoleStreamFrame
+	subs      map[string]map[chan consoleStreamFrame]struct{}
+	topicSubs map[string]map[chan consoleStreamFrame]struct{}
 }
 
 func newConsoleStreamHub() *consoleStreamHub {
 	return &consoleStreamHub{
-		latest: map[string]consoleStreamFrame{},
-		subs:   map[string]map[chan consoleStreamFrame]struct{}{},
+		latest:    map[string]consoleStreamFrame{},
+		subs:      map[string]map[chan consoleStreamFrame]struct{}{},
+		topicSubs: map[string]map[chan consoleStreamFrame]struct{}{},
 	}
 }
 
@@ -90,12 +99,65 @@ func (h *consoleStreamHub) PublishClearText(taskID string) {
 }
 
 func (h *consoleStreamHub) PublishFinal(taskID, text string) {
+	h.PublishFinalWithSkillExtract(taskID, text, false)
+}
+
+func (h *consoleStreamHub) PublishFinalWithSkillExtract(taskID, text string, skillExtractPending bool) {
 	h.publish(consoleStreamFrame{
-		TaskID: strings.TrimSpace(taskID),
-		Status: "done",
-		Text:   text,
-		Done:   true,
+		TaskID:              strings.TrimSpace(taskID),
+		Status:              "done",
+		Text:                text,
+		Done:                true,
+		SkillExtractPending: skillExtractPending,
 	})
+}
+
+func (h *consoleStreamHub) PublishSkillSuggestion(topicID, taskID string, sug *skillextract.Suggestion) {
+	if h == nil || sug == nil {
+		return
+	}
+	copied := *sug
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		topicID = strings.TrimSpace(copied.TopicID)
+	}
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		taskID = strings.TrimSpace(copied.AfterTaskID)
+	}
+	frame := consoleStreamFrame{
+		TaskID:           taskID,
+		TopicID:          topicID,
+		Status:           "done",
+		Done:             true,
+		SkillSuggestion:  &copied,
+		SkillExtractDone: true,
+	}
+	if taskID != "" {
+		h.publish(frame)
+	} else if topicID != "" {
+		h.publishTopicOnly(frame)
+	}
+}
+
+func (h *consoleStreamHub) PublishSkillExtractDone(topicID, taskID string) {
+	if h == nil {
+		return
+	}
+	topicID = strings.TrimSpace(topicID)
+	taskID = strings.TrimSpace(taskID)
+	frame := consoleStreamFrame{
+		TaskID:           taskID,
+		TopicID:          topicID,
+		Status:           "done",
+		Done:             true,
+		SkillExtractDone: true,
+	}
+	if taskID != "" {
+		h.publish(frame)
+	} else if topicID != "" {
+		h.publishTopicOnly(frame)
+	}
 }
 
 func (h *consoleStreamHub) PublishAbort(taskID, text string) {
@@ -208,12 +270,68 @@ func (h *consoleStreamHub) Subscribe(taskID string) (<-chan consoleStreamFrame, 
 			delete(subs, ch)
 			if len(subs) == 0 {
 				delete(h.subs, taskID)
-				if latest, ok := h.latest[taskID]; ok && latest.terminal() {
+				if latest, ok := h.latest[taskID]; ok && latest.terminal() && !latest.SkillExtractPending {
 					delete(h.latest, taskID)
 				}
 			}
 		}
 		h.mu.Unlock()
+	}
+}
+
+func (h *consoleStreamHub) SubscribeTopic(topicID string) (<-chan consoleStreamFrame, func()) {
+	if h == nil {
+		ch := make(chan consoleStreamFrame)
+		close(ch)
+		return ch, func() {}
+	}
+	topicID = strings.TrimSpace(topicID)
+	ch := make(chan consoleStreamFrame, 8)
+
+	h.mu.Lock()
+	if h.topicSubs[topicID] == nil {
+		h.topicSubs[topicID] = map[chan consoleStreamFrame]struct{}{}
+	}
+	h.topicSubs[topicID][ch] = struct{}{}
+	h.mu.Unlock()
+
+	return ch, func() {
+		h.mu.Lock()
+		if subs := h.topicSubs[topicID]; subs != nil {
+			delete(subs, ch)
+			if len(subs) == 0 {
+				delete(h.topicSubs, topicID)
+			}
+		}
+		h.mu.Unlock()
+	}
+}
+
+func (h *consoleStreamHub) publishTopicOnly(frame consoleStreamFrame) {
+	if h == nil || strings.TrimSpace(frame.TopicID) == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.nextSeq++
+	frame.Seq = h.nextSeq
+	deliverStreamFrame(h.topicSubs[frame.TopicID], frame)
+}
+
+func deliverStreamFrame(subs map[chan consoleStreamFrame]struct{}, frame consoleStreamFrame) {
+	for sub := range subs {
+		select {
+		case sub <- frame:
+		default:
+			select {
+			case <-sub:
+			default:
+			}
+			select {
+			case sub <- frame:
+			default:
+			}
+		}
 	}
 }
 
@@ -284,43 +402,60 @@ func (h *consoleStreamHub) publish(frame consoleStreamFrame) {
 	if frame.Reasoning == "" {
 		frame.Reasoning = previous.Reasoning
 	}
+	if frame.TopicID == "" {
+		frame.TopicID = previous.TopicID
+	}
+	if frame.SkillSuggestion == nil {
+		frame.SkillSuggestion = previous.SkillSuggestion
+	}
+	if !frame.SkillExtractDone && previous.SkillExtractPending {
+		frame.SkillExtractPending = true
+	}
+	if frame.SkillExtractDone {
+		frame.SkillExtractPending = false
+		frame.SkillExtractDone = true
+	}
 	if frame.Text == "" && !frame.Done && !frame.ClearText {
+		frame.Text = previous.Text
+		frame.Preview = previous.Preview
+	}
+	if frame.Text == "" && frame.Done && previous.Text != "" && (frame.SkillSuggestion != nil || frame.SkillExtractDone) {
 		frame.Text = previous.Text
 		frame.Preview = previous.Preview
 	}
 
 	subs := h.subs[frame.TaskID]
-	// The frame of a task that ended is kept only for those watching it: the task's state is in
-	// the store.
-	if frame.terminal() && len(subs) == 0 {
+	// The frame of a task that ended is kept only for those watching it (or while post-turn skill
+	// extraction is still pending on this task): the task's state is in the store.
+	if frame.terminal() && !frame.SkillExtractPending && len(subs) == 0 {
 		delete(h.latest, frame.TaskID)
 	} else {
 		h.latest[frame.TaskID] = frame
 	}
-	for sub := range subs {
-		select {
-		case sub <- frame:
-		default:
-			select {
-			case <-sub:
-			default:
-			}
-			select {
-			case sub <- frame:
-			default:
-			}
-		}
+	deliverStreamFrame(subs, frame)
+	if frame.TopicID != "" {
+		deliverStreamFrame(h.topicSubs[frame.TopicID], frame)
 	}
 }
 
 type consoleReplySink struct {
-	hub            *consoleStreamHub
-	taskID         string
-	logger         *slog.Logger
-	deferSnapshots bool
+	hub                 *consoleStreamHub
+	taskID              string
+	logger              *slog.Logger
+	deferSnapshots      bool
+	skillExtractPending bool
 
 	mu        sync.Mutex
 	snapshots int
+}
+
+func (s *consoleReplySink) SetSkillExtractPending(pending bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.skillExtractPending = pending
+	s.mu.Unlock()
 }
 
 type consoleReasoningSink struct {
@@ -479,6 +614,7 @@ func (s *consoleReplySink) Finalize(_ context.Context, text string) error {
 	}
 	s.mu.Lock()
 	snapshotCount := s.snapshots
+	skillExtractPending := s.skillExtractPending
 	s.mu.Unlock()
 	if s.logger != nil {
 		s.logger.Info("console_stream_finalize",
@@ -488,7 +624,7 @@ func (s *consoleReplySink) Finalize(_ context.Context, text string) error {
 			"chars", utf8.RuneCountInString(text),
 		)
 	}
-	s.hub.PublishFinal(s.taskID, text)
+	s.hub.PublishFinalWithSkillExtract(s.taskID, text, skillExtractPending)
 	return nil
 }
 
@@ -628,7 +764,8 @@ func (s *server) handleStreamWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	ticket := strings.TrimSpace(r.URL.Query().Get("ticket"))
 	taskID := strings.TrimSpace(r.URL.Query().Get("task_id"))
-	if ticket == "" || taskID == "" {
+	topicID := strings.TrimSpace(r.URL.Query().Get("topic_id"))
+	if ticket == "" || (taskID == "" && topicID == "") {
 		writeError(w, http.StatusBadRequest, "missing ticket or task_id")
 		return
 	}
@@ -646,8 +783,16 @@ func (s *server) handleStreamWebSocket(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, "stream is unavailable")
 			return
 		}
-		frames, closeFrames = s.localRuntime.streamHub.Subscribe(taskID)
+		if taskID != "" {
+			frames, closeFrames = s.localRuntime.streamHub.Subscribe(taskID)
+		} else {
+			frames, closeFrames = s.localRuntime.streamHub.SubscribeTopic(topicID)
+		}
 	} else {
+		if taskID == "" {
+			writeError(w, http.StatusBadRequest, "missing task_id")
+			return
+		}
 		endpoint, ok := s.lookupRuntimeEndpoint(endpointRef)
 		if !ok {
 			writeError(w, http.StatusBadRequest, "invalid endpoint")
@@ -667,7 +812,11 @@ func (s *server) handleStreamWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer closeFrames()
 
-	s.serveStreamWebSocket(w, r, taskID, frames)
+	streamLabel := taskID
+	if streamLabel == "" {
+		streamLabel = "topic:" + topicID
+	}
+	s.serveStreamWebSocket(w, r, streamLabel, frames)
 }
 
 func (s *server) handleRuntimeStreamWebSocket(w http.ResponseWriter, r *http.Request) {
@@ -680,13 +829,20 @@ func (s *server) handleRuntimeStreamWebSocket(w http.ResponseWriter, r *http.Req
 		return
 	}
 	taskID := strings.TrimSpace(r.URL.Query().Get("task_id"))
-	if taskID == "" {
+	topicID := strings.TrimSpace(r.URL.Query().Get("topic_id"))
+	if taskID == "" && topicID == "" {
 		writeError(w, http.StatusBadRequest, "missing task_id")
 		return
 	}
-	frames, unsubscribe := s.localRuntime.streamHub.Subscribe(taskID)
+	if taskID != "" {
+		frames, unsubscribe := s.localRuntime.streamHub.Subscribe(taskID)
+		defer unsubscribe()
+		s.serveStreamWebSocket(w, r, taskID, frames)
+		return
+	}
+	frames, unsubscribe := s.localRuntime.streamHub.SubscribeTopic(topicID)
 	defer unsubscribe()
-	s.serveStreamWebSocket(w, r, taskID, frames)
+	s.serveStreamWebSocket(w, r, "topic:"+topicID, frames)
 }
 
 func (s *server) serveStreamWebSocket(

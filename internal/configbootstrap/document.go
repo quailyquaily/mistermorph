@@ -159,6 +159,32 @@ func SetMappingBoolPath(node *yaml.Node, section, key string, value bool) {
 	SetMappingBoolValue(sectionNode, key, value)
 }
 
+func SetMappingIntValue(node *yaml.Node, key string, value int) {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return
+	}
+	raw := fmt.Sprintf("%d", value)
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if !strings.EqualFold(strings.TrimSpace(node.Content[i].Value), key) {
+			continue
+		}
+		node.Content[i+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: raw}
+		return
+	}
+	node.Content = append(node.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: raw},
+	)
+}
+
+func SetMappingIntPath(node *yaml.Node, section, key string, value int) {
+	sectionNode := EnsureMappingValue(node, section)
+	if sectionNode == nil {
+		return
+	}
+	SetMappingIntValue(sectionNode, key, value)
+}
+
 func SetMappingStringList(node *yaml.Node, key string, values []string) {
 	if node == nil || node.Kind != yaml.MappingNode {
 		return

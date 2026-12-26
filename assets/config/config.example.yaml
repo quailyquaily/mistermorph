@@ -756,6 +756,14 @@ skills:
   # Empty means load all discovered skills.
   # Unknown entries are ignored.
   load: [] # e.g. [] | ["skill-creator", "my-skill-id"]
+  auto_extract:
+    # Strict opt-in: after completed interactive Console tasks with enough tool calls, suggest a
+    # reusable SKILL.md card below the turn. Also requires skills.enabled=true. Nothing is written
+    # until the user clicks Save & Enable on the card.
+    enabled: false
+    # Cumulative completed tool calls across the topic's active history (since the latest /clear)
+    # required before evaluating a skill suggestion. Clamped to [2, 100].
+    min_tool_calls: 5
   store:
     # Morph Skill Store index read by the console Skills page and skill_install_preview.
     index_url: "https://raw.githubusercontent.com/quailyquaily/morph-skill-store/master/index.json"

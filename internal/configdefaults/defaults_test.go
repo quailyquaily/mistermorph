@@ -77,6 +77,36 @@ func TestApplySetsContextCompactionDefaults(t *testing.T) {
 	}
 }
 
+func TestSkillsAutoExtractDefaultsAndClampMatchTemplate(t *testing.T) {
+	raw, err := assets.ConfigFS.ReadFile("config/config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := viper.New()
+	template.SetConfigType("yaml")
+	if err := template.ReadConfig(bytes.NewReader(raw)); err != nil {
+		t.Fatal(err)
+	}
+	v := viper.New()
+	Apply(v)
+	if v.GetBool("skills.auto_extract.enabled") || template.GetBool("skills.auto_extract.enabled") {
+		t.Fatalf("skills.auto_extract.enabled default/template must be false (opt-in)")
+	}
+	if got := v.GetInt("skills.auto_extract.min_tool_calls"); got != 5 {
+		t.Fatalf("skills.auto_extract.min_tool_calls default = %d, want 5", got)
+	}
+	if got := template.GetInt("skills.auto_extract.min_tool_calls"); got != 5 {
+		t.Fatalf("skills.auto_extract.min_tool_calls template = %d, want 5", got)
+	}
+	for _, tc := range []struct{ in, want int }{
+		{-10, 2}, {0, 2}, {1, 2}, {2, 2}, {5, 5}, {100, 100}, {101, 100}, {999, 100},
+	} {
+		if got := ClampSkillsAutoExtractMinToolCalls(tc.in); got != tc.want {
+			t.Fatalf("ClampSkillsAutoExtractMinToolCalls(%d) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestApplySetsEmptyDefaultWorkspaceDir(t *testing.T) {
 	v := viper.New()
 	Apply(v)

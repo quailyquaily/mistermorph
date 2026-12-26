@@ -4,10 +4,12 @@ import (
 	"context"
 	"log/slog"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/caprefs"
+	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
@@ -25,23 +27,28 @@ type ConfigReader interface {
 }
 
 type SkillsConfig struct {
-	Roots     []string
-	DirName   string
-	Enabled   bool
-	Requested []string
-	Trace     bool
+	Roots                   []string
+	DirName                 string
+	Enabled                 bool
+	AutoExtractEnabled      bool
+	AutoExtractMinToolCalls int
+	Requested               []string
+	Trace                   bool
 }
 
 func SkillsConfigFromReader(r ConfigReader) SkillsConfig {
 	if r == nil {
 		r = viper.GetViper()
 	}
+	autoExtractEnabled, autoExtractMinToolCalls := skillsAutoExtractFromReader(r)
 	cfg := SkillsConfig{
-		Roots:     skillsRootsFromReader(r),
-		DirName:   strings.TrimSpace(r.GetString("skills.dir_name")),
-		Enabled:   skillsEnabledFromReader(r),
-		Requested: append([]string{}, r.GetStringSlice("skills.load")...),
-		Trace:     strings.EqualFold(strings.TrimSpace(r.GetString("logging.level")), "debug"),
+		Roots:                   skillsRootsFromReader(r),
+		DirName:                 strings.TrimSpace(r.GetString("skills.dir_name")),
+		Enabled:                 skillsEnabledFromReader(r),
+		AutoExtractEnabled:      autoExtractEnabled,
+		AutoExtractMinToolCalls: autoExtractMinToolCalls,
+		Requested:               append([]string{}, r.GetStringSlice("skills.load")...),
+		Trace:                   strings.EqualFold(strings.TrimSpace(r.GetString("logging.level")), "debug"),
 	}
 	cfg.DirName = normalizeSkillsDirName(cfg.DirName)
 	return cfg
@@ -202,6 +209,25 @@ func skillsEnabledFromReader(r ConfigReader) bool {
 		return r.GetBool("skills.enabled")
 	}
 	return true
+}
+
+func skillsAutoExtractFromReader(r ConfigReader) (bool, int) {
+	if r == nil {
+		return false, configdefaults.DefaultSkillsAutoExtractMinToolCalls
+	}
+	enabled := false
+	if r.IsSet("skills.auto_extract.enabled") {
+		enabled = r.GetBool("skills.auto_extract.enabled")
+	}
+	minToolCalls := configdefaults.DefaultSkillsAutoExtractMinToolCalls
+	if r.IsSet("skills.auto_extract.min_tool_calls") {
+		if intReader, ok := r.(interface{ GetInt(string) int }); ok {
+			minToolCalls = configdefaults.ClampSkillsAutoExtractMinToolCalls(intReader.GetInt("skills.auto_extract.min_tool_calls"))
+		} else if parsed, err := strconv.Atoi(strings.TrimSpace(r.GetString("skills.auto_extract.min_tool_calls"))); err == nil {
+			minToolCalls = configdefaults.ClampSkillsAutoExtractMinToolCalls(parsed)
+		}
+	}
+	return enabled, minToolCalls
 }
 
 func normalizeSkillsDirName(raw string) string {

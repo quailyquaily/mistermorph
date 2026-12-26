@@ -84,6 +84,9 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 	register("/settings/agent/skills/store", s.handleAgentSkillStore)
 	register("/settings/agent/skills/remove", s.handleAgentSkillRemove)
 	register("/settings/agent/skills/update", s.handleAgentSkillUpdate)
+	register("/topics/{topic_id}/skill-suggestions", s.handleTopicSkillSuggestions)
+	register("/skill-suggestions/{id}/accept", s.handleSkillSuggestionAccept)
+	register("/skill-suggestions/{id}/dismiss", s.handleSkillSuggestionDismiss)
 	for path, serve := range pluginsHandler.Routes() {
 		register(path, serve)
 	}
