@@ -1,3 +1,7 @@
+---
+branch: factory/FT364-llm-retry-classification-429-backoff-and-400-healing
+round: 1
+---
 # LLM request resilience: fast-path context-length 400s, primary 429 `Retry-After` backoff, transient 400 NaN/param self-healing, and lease `WithTaskTimeout`
 
 ## lyric · 2026-12-26 23:45
@@ -56,3 +60,23 @@ Code facts below were read at `origin/master@9c02ea241` (2026-12-26).
 - [ ] HTTP `400`/`422` unsupported-optional-parameter errors strip the offending safe optional parameter, cache the capability flag per `(provider, baseURL, model)`, and succeed on immediate retry.
 - [ ] `runtimecontrol.StartLease` and `runcmd` use `agent.WithTaskTimeout`, allowing `forceConclusion` to summarize work on task timeout while aborting immediately on user `/stop`.
 - [ ] Unit tests cover all retry/classification/param-strip/timeout paths; `gofmt`, `go vet ./...`, and `go test ./...` pass.
+
+## factory · plan · 2026-12-27 03:46
+Behaviour: (1) Context-length HTTP 400, HTTP 413, and opaque empty/bare 400 only when estimated payload >100k tokens (~300KiB) return in 1 call, 0 same-profile retries, 0 blind fallback before engine compaction; small/bare 400/413 without context signals are not misclassified. (2) Other HTTP 400 retry same-profile only for transient serving faults (floating point NaN/not-a-number, internal error, server overloaded, temporarily unavailable, upstream error/timeout); others fail fast after param healing. (3) 429 hard quota/billing = 0 same-profile retries, immediate fallback/fail-fast; transient 429 = fast failover when fallbacks healthy (one primary retry if Retry-After <=2s), else retry primary up to llmRequestRetries, honoring Retry-After-Ms/Retry-After (seconds or HTTP-date) as max(retryAfter, jitter) when <=60s, no same-profile sleep when >60s. (4) Param self-healing on 400/422 naming an unsupported optional parameter: strip only allowlisted safe fields, never model/messages/tools/ForceJSON, cache per (provider,baseURL,model), retry immediately, max 3 stripped per call. (5) runtimecontrol.StartLease and runcmd use agent.WithTaskTimeout so deadline triggers forceConclusion with live stop-derived parent while /stop cancels immediately. (6) Never retry when ctx.Err()!=nil; no new config keys.
+Design: internal/llmutil owns retry classification/backoff/Retry-After parsing; llm/context_error.go owns context-length recognition with request-size-aware wrapper; providers/uniai owns param healing where fields are constructed, with mutex-guarded per-(provider,baseURL,model) in-memory cache. Classification is a pure function of (status, text, headers, payload size, fallback availability); param stripping is monotonic per call (max 3) and only grows the cache with allowlisted provider-named fields. Existing uncommitted-from-stopped-run commits in the reused worktree are the starting point: audit against this plan, keep what is correct, fix/replace what is not.
+Scope: in internal/llmutil, llm/context_error.go, providers/uniai, internal/runtimecontrol, cmd/mistermorph/runcmd plus tests. Out: engine compaction redesign, new config keys, Console UI, stripping tools/ForceJSON beyond existing rule.
+Decisions: payload threshold strictly >100,000 estimated tokens; Retry-After plumbing via structured HTTP error metadata at the provider boundary; active-wait composition only if present on base.
+Checking: unit tests for context-length 400/413/opaque-large (1 call), small opaque 400, NaN 400 retry, malformed 400 fast-fail, transient vs hard-quota 429, Retry-After <=60s/>60s, param strip+cache+core-field protection, cancelled ctx, WithTaskTimeout; run gofmt/vet/go test ./... with throwaway HOME.
+
+## factory · 2026-12-27 04:09
+Built on `factory/FT364-llm-retry-classification-429-backoff-and-400-healing` at `799c7766c` (6 commits on origin/master `9c02ea241`; first 3 from a stopped run, audited and kept, plus 3 audit-fix commits `7409fa22a`, `862bba2d6`, `799c7766c`).
+
+Context-length/413/opaque-large-payload (>100k tokens) fast-path returns in 1 call with 0 retries and 0 blind fallback hops so engine compaction sees it first. Transient-only HTTP 400 retries (NaN/not-a-number etc.); malformed 400 and small bare 413 fail fast. 429: hard quota/billing fast-fails/fails over with 0 same-profile retries; transient 429 fails over fast when fallbacks are healthy, otherwise retries primary honoring Retry-After-Ms/Retry-After up to 60s (`max(retryAfter, jitter)`), with a reset-window note when Retry-After >60s. Provider-owned param self-healing in uniai: allowlisted optional fields only (incl. prompt_cache_breakpoint mapped to cache_control), core fields protected, mutex-guarded per-(provider,baseURL,model) cache, max 3 stripped per call. runtimecontrol.StartLease and runcmd use agent.WithTaskTimeout; runcmd treats non-positive --timeout as unlimited matching the other lease paths.
+
+Decisions: active-wait tracking does not exist on origin/master, so WithTaskTimeout composes directly with stopCtx/InteractiveParent as in chatcmd; transient-429-with-fallbacks preserves fast failover (one quick retry only if Retry-After <=2s) and resumes primary budget if all fallbacks fail; param capability cache is process-wide across uniai clients.
+
+Installs: none.
+
+Tests: factory test command passes — `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` exit 0, manager re-ran it in the worktree; coder also ran `go test -race` on touched packages (llm, internal/llmutil, providers/uniai, internal/runtimecontrol, cmd/mistermorph/runcmd) — pass.
+
+Not checked: live network calls against external vendor endpoints (Fireworks NaN, live gateways) — verified via httptest/synctest only. No Console files changed, so nsh check / Console tests do not apply; no UI changed, so no manual UI check applies.
