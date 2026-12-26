@@ -1,41 +1,34 @@
 mistermorph - factory board
 ===========================
-2 at your gates | 1 with the agent | 334 done | 67 sent back
-Drawn Dec 26, 00:04 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 0 with the agent | 339 done | 67 sent back
+Drawn Dec 26, 09:19 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (2)                                 never built
-    FT351    9m  iOS share extension: verify nsh embedding and App Group handoff
+    FT351    9h  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
-    FT352    8m  iOS share extension: receive URLs and text into a new topic or
+    FT352    9h  iOS share extension: receive URLs and text into a new topic or
                  Solo
 
-NEW (1)                                     avg stay 2h
-    FT353   31m  Plugin canvas: prevent duplicate mobile safe-area insets inside
-                 embedded canvas WebViews
-
-REVIEW (0)                                  avg stay 33m
+NEW (0)                                     avg stay 2h
     Nothing here
 
-READY (2) [!]                               avg stay 5h
-  * FT349    2h  Console login: hide the password input whenever no password or
-                 an empty password is set
-                 > Check, then ship
-  * FT350    1m  Android share target: accept URLs, text, and captions, not only
-                 files
-                 > Check, then ship
+REVIEW (0)                                  avg stay 32m
+    Nothing here
 
-DONE (334)
-    FT347    8h  Android share target: files shared from other apps go to a new
-                 topic, or to Solo in Solo mode (round 2)
-    FT348    8h  Plugins: a plugin can keep the agent's memories, MCP servers
-                 and hooks that call them, and a written-down manifest and
-                 interfaces (round 2)
-    FT344    1d  Work threads inherit the origin conversation's discovered
-                 tool_search tools to preserve Token-0 prompt cache hits
-    FT345    1d  Work thread model_profile resolution inherits the current
-                 origin turn/topic profile before falling back to the global
-                 default
-    ... 330 more in .factory/done/
+READY (0)                                   avg stay 5h
+    Nothing here
+
+DONE (339)
+    FT349    1m  Console login: hide the password input whenever no password or
+                 an empty password is set
+    FT350    1m  Android share target: accept URLs, text, and captions, not only
+                 files
+    FT353    1m  Plugin canvas: prevent duplicate mobile safe-area insets inside
+                 embedded canvas WebViews
+    FT354    1m  Console: a failed `/auth/me` that is not a 401 no longer drops
+                 the session (the phone app's login page flashing on a network
+                 blip)
+    ... 335 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
