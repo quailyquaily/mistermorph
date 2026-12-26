@@ -80,7 +80,7 @@ LLM calls executed outside the main tool-using step loop:
 - Plan generation: `Execute(...)` (`tools/builtin/plan_create.go`)
 - Telegram addressing classification: `addressingDecisionViaLLM(...)`
 - Slack addressing classification: `slackAddressingDecisionViaLLM(...)`
-- Lightweight reply pre-check: `grouptrigger.DecideLightweight(...)` on the `decision` route, asking only "text or which emoji" for messages addressed to the agent (runs only when the `decision` route uses a separate profile from the main loop)
+- Lightweight reply pre-check: `grouptrigger.DecideLightweight(...)` on the `decision` route, asking only "text or which emoji" for messages addressed to the agent, including `[identity.yaml]` without `[soul.md]` (runs only when the `decision` route uses a separate profile from the main loop)
 - TODO reference resolution and semantic deletion matching: `ResolveAddContent(...)` / `job_manage`
 
 ## Request Layout and Prompt Caching

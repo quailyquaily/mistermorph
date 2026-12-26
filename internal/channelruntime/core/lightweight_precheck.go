@@ -77,7 +77,7 @@ func RunLightweightPrecheck(ctx context.Context, bundle *ChannelRuntimeBundle, r
 		Client:          bundle.AddressingClient,
 		Model:           bundle.AddressingModel,
 		Scene:           req.Scene,
-		PersonaIdentity: PersonaIdentity(req.PersonaDir),
+		PersonaIdentity: PersonaIdentityWithoutSoul(req.PersonaDir),
 		CurrentMessage:  req.CurrentMessage,
 		History:         req.History,
 		Emojis:          emojis,
@@ -133,4 +133,11 @@ func PersonaIdentity(personaDir ...string) string {
 	spec := agent.PromptSpec{}
 	promptprofile.ApplyPersonaIdentity(&spec, silentPersonaLogger, personaDir...)
 	return strings.TrimSpace(spec.Identity)
+}
+
+// PersonaIdentityWithoutSoul loads only the [identity.yaml] persona block without [soul.md] or the
+// narrative wrapper, used by the lightweight pre-check. An empty or missing personaDir uses the
+// default persona directory.
+func PersonaIdentityWithoutSoul(personaDir ...string) string {
+	return strings.TrimSpace(promptprofile.FormatPersonaIdentityOnly(silentPersonaLogger, personaDir...))
 }

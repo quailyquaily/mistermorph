@@ -67,3 +67,45 @@ func TestApplyPersonaIdentityLeavesADraftSoulOut(t *testing.T) {
 		t.Fatalf("draft soul in the prompt: %q", spec.Identity)
 	}
 }
+
+func TestFormatPersonaIdentityOnly(t *testing.T) {
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	personaDir := filepath.Join(stateDir, "persona")
+
+	if got := FormatPersonaIdentityOnly(nil, personaDir); got != "" {
+		t.Fatalf("no identity row, got %q, want empty", got)
+	}
+
+	store, err := personastore.Open(ctx, stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if _, err := store.SaveIdentity(ctx, personastore.Identity{
+		Name:     "Momo",
+		Creature: "cat",
+		Vibe:     "warm and concise",
+		Emoji:    "🐱",
+		Soul:     "## Core Truths\n\nUNIQUE_SOUL_MARKER",
+		Extra:    personastore.Extra{{Key: "home", Value: "attic"}},
+	}, personastore.ByCLI); err != nil {
+		t.Fatal(err)
+	}
+
+	got := FormatPersonaIdentityOnly(nil, personaDir)
+	if !strings.HasPrefix(got, "[identity.yaml]\n") {
+		t.Fatalf("got = %q, want prefix [identity.yaml]\\n", got)
+	}
+	for _, want := range []string{"name: Momo", "creature: cat", "vibe: warm and concise", `emoji: "🐱"`, "home: attic"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("got = %q, missing %q", got, want)
+		}
+	}
+	for _, forbidden := range []string{"[soul.md]", "UNIQUE_SOUL_MARKER", "You wake up from a dream"} {
+		if strings.Contains(got, forbidden) {
+			t.Fatalf("got = %q, should omit %q", got, forbidden)
+		}
+	}
+}

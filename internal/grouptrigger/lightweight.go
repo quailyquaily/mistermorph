@@ -62,7 +62,8 @@ func DecideLightweight(ctx context.Context, opts LightweightOptions) (string, er
 	if questions == nil {
 		return "", nil
 	}
-	prefixInstructions(questions, systemPrompt)
+	questions["reply"] = prefixQuestion(questions["reply"], systemPrompt)
+	questions["emoji"] = prefixQuestion(questions["emoji"], personaIdentity)
 	res, err := llm.Evaluate(ctx, opts.Client, llm.EvaluateRequest{
 		Model:     opts.Model,
 		Scene:     opts.Scene,
