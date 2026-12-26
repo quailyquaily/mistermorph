@@ -1,3 +1,7 @@
+---
+branch: factory/FT358-github-copilot-cli-coder-and-passthrough
+round: 1
+---
 # GitHub Copilot CLI (`copilot`): fifth coder backend, passthrough support, and usage/quota reads
 
 ## lyric · 2026-12-26 18:36
@@ -134,3 +138,27 @@ Code facts below were read at `origin/master@3f003936c` (2026-12-26). Local boar
 - Adding per-call `--model` selection to `codersessions.Request` (keep parity with `codex`/`claude`/`agy`/`grok`, which use each CLI's configured model).
 - Enabling Copilot's built-in GitHub MCP servers (`github-mcp-server`, `githubiq`) or adding a config flag to re-enable them in this item.
 - Reading Copilot credentials directly or calling GitHub HTTP billing endpoints from `coderusage`.
+
+## factory · plan · 2026-12-26 18:56
+
+Behaviour:
+- `coder` tool, worker roles (`coder:copilot`), direct coder topics/jobs, cron jobs and integration passthrough all accept backend `copilot`, launching `copilot --acp --disable-builtin-mcps --no-auto-update` (plus `--allow-all` iff BypassApprovals), streaming text/thought/tool/plan updates, routing `session/request_permission` to ask() (auto allow_once on bypass) and `elicitation/create` form to ask() or a clean decline without hanging.
+- Unauthenticated copilot (-32000 / not-authenticated messages) sets `run.NotSignedIn` with an actionable error; quota reads map this to `ErrCopilotSignIn`/`IsQuotaNote`.
+- Per-call `assistant.usage` session events become one `coderusage.RequestUsage` per call grouped by model; if none arrive, fall back to `session/prompt` result usage attributed to the session model. Empty end_turn still returns the fixed non-empty line used by other ACP backends.
+- `ReadCopilotQuota` speaks LSP-framed `account.getQuota` to `copilot --headless --stdio --no-auto-update --disable-builtin-mcps` with a 30s timeout and parses `premium_interactions` into a monthly window; unlimited/missing quota and unauthenticated errors are quota notes, not hard errors. Post-run quota is read on success when no usage quota was recorded and not signed out, injectable for tests.
+- Config: `tools.coder.bypass_approvals.copilot` (bool, default false, ApplyNextGeneration), documented in `assets/config/config.example.yaml` including `COPILOT_GITHUB_TOKEN` injection via `tools.bash.injected_env_vars`.
+- Console: copilot appears in coder quota list, coder topic logos, worker identity backends and config field groups; a vendor SVG mark is added under `web/console-nsh/assets/model-vendors/`.
+- Docs (English only): tools/configuration/subagents/integration docs, built-in-tools and config-reference guides, and AGENTS.md list copilot as the fifth coder.
+
+Design:
+- Owners: `internal/codersessions/copilot.go` owns the ACP session (reusing `startRPC`, `acpToolTracker`, `acpPlanSteps`, `textStream`, `acpAwaitCancelled` exactly as agy/grok); `internal/coderusage/copilot_read.go` owns the LSP quota read/parse; `coderusage` owns backend identity/host/pricing grouping. All routing surfaces only widen their backend allowlists/enums to include `BackendCopilot`.
+- Invariants: builtin MCPs always disabled; auto-update always disabled; session/load replay is consumed with a nil handler and never leaks into the new turn; on load failure fall back to session/new with a note; cancellation always settles via `session/cancel`+`acpAwaitCancelled` and preserves collected usage, `keepWarm = settled && !rpc.ended()`; permission/elicitation never hang a turn; quota read never touches credentials or GitHub HTTP APIs and always kills its process.
+
+Scope: in — codersessions, coderusage, agent tool+worker roles, passthrough, topic/cron/job surfaces named in the item, config defaults/settings/example, Console UI files named in the item, English docs named in the item, Go tests named in Acceptance. Out — `providers/copilot` LLM provider, per-call model selection, any flag to re-enable builtin MCPs, direct credential reads or GitHub billing APIs.
+
+Decisions: defaults taken from the item's owner-locked decisions (disable-builtin-mcps always; --allow-all mapped from BypassApprovals; usage+quota included). Elicitation: map simple text/enum form fields through ask(); decline cleanly otherwise. Vendor mark: add a simple `copilot.svg` following existing model-vendors conventions so it stays legible on the `bg-logo` plate.
+
+Checking: new hermetic fake-copilot Go tests in `internal/codersessions/copilot_test.go` and `internal/coderusage/copilot_read_test.go` (throwaway absolute HOME, no network/live account); extend the existing suites named in Acceptance; `nsh check` and `web/console-nsh/scripts/test.sh` if Console sources change; full gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`. No live copilot account run is required.
+
+## factory · 2026-12-26 19:12
+Built FT358 on `factory/FT358-github-copilot-cli-coder-and-passthrough` (from `origin/master@3f003936c`), 4 commits (`d8cce2898`, `c29e3636c`, `9bcb077a9`, `5c6ebbe30`): `internal/codersessions/copilot.go` ACP backend (`--acp --disable-builtin-mcps --no-auto-update`, `--allow-all` iff BypassApprovals, session/load replay suppression with session/new fallback, request_permission via ask()/auto allow_once, elicitation/create form mapping or clean decline, per-call assistant.usage with session/prompt result.usage fallback, cancellation + keepWarm, -32000 NotSignedIn), `internal/coderusage/copilot_read.go` LSP `account.getQuota` reader (30s timeout, premium_interactions monthly window, unlimited/missing/sign-in as IsQuotaNote, host `github-copilot-cli`), wiring across coder tool/worker roles/passthrough/topic/cron/jobs/config (`tools.coder.bypass_approvals.copilot`, config.example.yaml with COPILOT_GITHUB_TOKEN), Console UI (copilot.svg, coder-quota, coderTopics/CodersPage logos, worker-identity, config-field-groups), and English docs (tools/configuration/subagents/integration/built-in-tools/config-reference/AGENTS.md). Decisions: Console title "GitHub Copilot"; quota notes split into ErrCopilotSignIn/ErrCopilotUnlimited/ErrCopilotNoQuota; elicitation maps simple string/enum/boolean/integer/number fields through ask() and declines unsupported schemas; assistant.usage accepted on params or params.data. Installs: none. Tests: Go gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASS (coder ran GOTOOLCHAIN=auto; manager re-ran gofmt/vet and codersessions/coderusage/agent/integration tests, PASS); `nsh check` PASS (0 errors); `web/console-nsh/scripts/test.sh` PASS (270 files, 0 failed). Not checked: live authenticated Copilot CLI end-to-end (hermetic fake ACP/LSP servers used per acceptance); native desktop/mobile rendering of copilot.svg outside the nsh web/headless harness was not visually inspected.
