@@ -97,3 +97,19 @@ Tests: factory test command passes (gofmt clean, go vet, go test), manager re-ra
 
 Not checked: live visual inspection in a physical desktop/mobile window against an external LLM provider (headless/Chrome tests only). UI changed, so visual check was not done. A temporary ft369 symlink for the Console test socket path was created and removed on script exit; no files remain outside the worktree/TMPDIR.
 
+
+## factory · review · 2026-12-27 11:51
+head: b1b1b44cdcd788c866cdf776f576a7ac9011f42e
+verdict: fix
+fix:
+- [P1] cmd/mistermorph/consolecmd/away_recap.go:437: GET performs deletions: DeleteTopicRecaps for unknown/deleted/incognito topics, and ListAndPruneTopicRecaps via listValidTopicRecaps for known ones. GET must stay pure read-only (filter invalid recaps in the response; persistent cleanup belongs on write paths), as the acceptance criteria require.
+- [P1] cmd/mistermorph/consolecmd/away_recap.go:372: loadRecapTasksSinceClear truncates history on any /clear command task, but only a successful /clear (TaskDone, and pending-approval rejection in local_runtime resets) actually clears history and recaps. A refused /clear would delete earlier recaps on the next read and ignore the pending task. Reuse the finished-clearly semantics (chathistory taskClearsHistory).
+- [P1] cmd/mistermorph/consolecmd/away_recap.go:634: non-trivial check is applied only to tasks after the previous recap, conflating topic complexity with new work: a multi-turn topic with one plain new answer after a recap is skipped as trivial, while two failed no-output requests can trigger generation. Check topic complexity across tasks since /clear and new work separately since the previous recap.
+- [P1] web/console-nsh/pages/solo/soloAwayDigest.ts:177: a running/queued thread at leave that later settles to state "" is classified failed without evidence; TopicInfo has no last_task_status/last_run_status fields the code reads, so a successful task becoming read (done -> read) or a canceled task is misreported as failed. Failed must require an actual failed task state.
+- [P1] web/console-nsh/pages/solo/soloAwayDigest.ts:335: digest compares the leave-time baseline against live state with no return-time bound, so work finishing after the user returns to Solo (no change while away) still triggers the "while you were away" banner. Only transitions that occurred while away (before return) may be counted.
+notes:
+- [P2] web/console-nsh/pages/solo/SoloDashboard.tsx:50: at most four direct links are shown; when threads and jobs both exceed four, "view more" always prefers the thread list and truncated jobs may be unreachable. Every affected item should have a direct entry.
+- [P2] web/console-nsh/pages/chat/chatController.ts:5363: editing/replacing a message clears the topic POST timestamp, so refocus can POST again within 60s. Keep the throttle record when the recap cache is invalidated.
+- [P2] web/console-nsh/pages/chat/chatController.ts:5430: POST returning busy does not re-set wantRecapOnSettle; if loaded history does not yet show the running task, the settle check is missed.
+- [P3] cmd/mistermorph/consolecmd/solo_test.go:820: one timing flake in TestOrdinaryTopicStartsWorkThreadViaToolSearch on first full run (summary task nil right after card update); passed on rerun and on origin/master, no causal link to this diff.
+Tests: factory test passed on rerun (gofmt clean, go vet, go test ./... exit 0; first run one flake above). nsh check pass; web/console-nsh/scripts/test.sh pass (272 files, 0 failed; needs existing stable rustup toolchain in throwaway HOME, baseline reproduces the same env failure). Installs: TypeScript 7.0.2 auto-downloaded by nsh check. Not checked: live LLM provider, visual inspection on real devices; 45s timeout verified by code only. No P0.
