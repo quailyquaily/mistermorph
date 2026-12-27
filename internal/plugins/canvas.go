@@ -40,9 +40,9 @@ import (
 const (
 	// CanvasStateFile is the JSON file a plugin's canvas shows.
 	CanvasStateFile = "state.json"
-	// One page (at most 1 MB) and one state file (at most 256 KB).
+	// One page (at most 1 MB) and one state file (at most 1 MB).
 	maxCanvasHTMLBytes  = 1024 * 1024
-	maxCanvasStateBytes = 256 * 1024
+	maxCanvasStateBytes = 1024 * 1024
 	// CanvasSource is the "source" a plugin's canvas is served with.
 	CanvasSource = "plugin"
 	// CanvasTriggerSource and CanvasTriggerEvent mark a task an action started; CanvasRefPrefix
@@ -63,6 +63,7 @@ type CanvasAction struct {
 	Confirm bool           `json:"confirm"`
 	// Command is the shell command that carries the action out; without one it starts a task.
 	Command        string  `json:"command,omitempty"`
+	HasCommand     bool    `json:"has_command"`
 	TimeoutSeconds float64 `json:"-"`
 }
 
@@ -72,6 +73,8 @@ type Canvas struct {
 	Entry string `json:"entry"`
 	// Title names the page in the Console; the plugin's name when the manifest gives none.
 	Title string `json:"title"`
+	// Surface says where the Console offers the page: "topic", "nav", or "both".
+	Surface string `json:"surface,omitempty"`
 	// Capabilities mirrors the plugin's effective Capabilities (root capabilities merged with any
 	// legacy canvas.capabilities); JSON views serialize capabilities at the plugin root instead.
 	Capabilities []string       `json:"-"`
@@ -134,7 +137,7 @@ func (p *Plugin) readCanvas(m manifest) {
 		p.CanvasProblem = "canvas.entry " + claim.Entry + " " + err.Error()
 		return
 	}
-	p.Canvas = &Canvas{Entry: claim.Entry, Title: p.DisplayTitle(), Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions, StartExpanded: claim.StartExpanded, Media: claim.Media}
+	p.Canvas = &Canvas{Entry: claim.Entry, Title: p.DisplayTitle(), Surface: claim.Surface, Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions, StartExpanded: claim.StartExpanded, Media: claim.Media}
 }
 
 var errCanvasFileMissing = errors.New("is not there")
@@ -184,10 +187,11 @@ type CanvasState struct {
 // CanvasView is what the Console needs to show a plugin's canvas.
 type CanvasView struct {
 	// ID is the plugin's name.
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Entry  string `json:"entry"`
-	Source string `json:"source"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Entry   string `json:"entry"`
+	Surface string `json:"surface,omitempty"`
+	Source  string `json:"source"`
 	// HTML is the page with the canvas policy written in as its first element.
 	HTML         string         `json:"html"`
 	CSP          string         `json:"csp"`
@@ -262,6 +266,7 @@ func (s *Store) Canvas(name string) (CanvasView, error) {
 		ID:           p.Name,
 		Name:         p.Canvas.Title,
 		Entry:        p.Canvas.Entry,
+		Surface:      p.Canvas.Surface,
 		Source:       CanvasSource,
 		HTML:         canvasDocument(string(page), media...),
 		CSP:          CanvasContentSecurityPolicy(media...),

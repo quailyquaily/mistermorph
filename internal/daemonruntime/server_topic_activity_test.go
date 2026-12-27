@@ -56,8 +56,8 @@ func TestTopicActivityRouteListsUnfinishedTasksAndSuccessfulCompletions(t *testi
 	want := []TopicActivity{
 		{ID: "alpha", Status: "running", Running: 2, Queued: 1},
 		{ID: "beta", Status: "pending", Running: 1, Pending: 1},
-		{ID: "delta"},
-		{ID: "gamma", LatestDoneTaskID: "c1", LatestDoneAt: &now},
+		{ID: "delta", LatestOutcome: "error"},
+		{ID: "gamma", LatestDoneTaskID: "c1", LatestDoneAt: &now, LatestOutcome: "error"},
 	}
 	if !reflect.DeepEqual(payload.Topics, want) {
 		t.Fatalf("topics = %+v", payload.Topics)
@@ -394,7 +394,7 @@ func TestTopicActivityAndTasksShowAWaitingAnswer(t *testing.T) {
 	want := []TopicActivity{
 		{ID: "alpha", Status: "waiting", Running: 2, Waiting: 1},
 		{ID: "beta", Status: "running", Running: 1, Queued: 1},
-		{ID: "delta"},
+		{ID: "delta", LatestOutcome: "error"},
 		{ID: "gamma", Status: "pending", Running: 1, Pending: 1, Waiting: 1},
 	}
 	// delta's latest completion is the done task.
@@ -577,7 +577,7 @@ func TestTopicActivityTellsQueuedTasksAndApprovalsApart(t *testing.T) {
 	}
 	want := []TopicActivity{
 		{ID: "approval", Status: "pending", Pending: 2, Approvals: 1},
-		{ID: "ended"},
+		{ID: "ended", LatestOutcome: "error"},
 		{ID: "mixed", Status: "running", Running: 3, Queued: 2},
 		{ID: "pending", Status: "pending", Pending: 1},
 		{ID: "queued", Status: "running", Running: 1, Queued: 1},
@@ -593,5 +593,56 @@ func TestTopicActivityTellsQueuedTasksAndApprovalsApart(t *testing.T) {
 	}
 	if body := string(raw); !strings.Contains(body, `"queued":0`) || !strings.Contains(body, `"approvals":0`) {
 		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestTopicActivityLatestOutcome(t *testing.T) {
+	store := NewMemoryStore(100)
+	base := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	at := func(sec int) *time.Time {
+		v := base.Add(time.Duration(sec) * time.Second)
+		return &v
+	}
+	quiet := map[string]any{"final": map[string]any{"output": "ok"}, TaskResultOutcomeKey: TaskOutcomeNothing}
+
+	for _, task := range []TaskInfo{
+		// done_then_error: LatestDone* stays on d1, LatestOutcome reflects newer failure f2.
+		{ID: "d1", TopicID: "done_then_error", Status: TaskDone, CreatedAt: *at(1), FinishedAt: at(10)},
+		{ID: "f2", TopicID: "done_then_error", Status: TaskFailed, CreatedAt: *at(2), FinishedAt: at(20)},
+		{ID: "q3", TopicID: "done_then_error", Status: TaskDone, CreatedAt: *at(3), FinishedAt: at(30), Result: quiet},
+
+		// error_then_done: older failure superseded by newer non-quiet done.
+		{ID: "c1", TopicID: "error_then_done", Status: TaskCanceled, CreatedAt: *at(1), FinishedAt: at(15)},
+		{ID: "d2", TopicID: "error_then_done", Status: TaskDone, CreatedAt: *at(2), FinishedAt: at(25)},
+		{ID: "q3b", TopicID: "error_then_done", Status: TaskDone, CreatedAt: *at(3), FinishedAt: at(35), Result: quiet},
+
+		// tie_break: same FinishedAt timestamp uses lexicographic task ID tie-break.
+		{ID: "t_a", TopicID: "tie_break", Status: TaskFailed, CreatedAt: *at(5), FinishedAt: at(10)},
+		{ID: "t_b", TopicID: "tie_break", Status: TaskDone, CreatedAt: *at(1), FinishedAt: at(10)},
+
+		// quiet_only: quiet completions leave both LatestDoneTaskID and LatestOutcome empty.
+		{ID: "q_only", TopicID: "quiet_only", Status: TaskDone, CreatedAt: *at(1), FinishedAt: at(5), Result: quiet},
+	} {
+		if err := store.Upsert(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := map[string]TopicActivity{}
+	for _, item := range topicActivity(store, nil) {
+		got[item.ID] = item
+	}
+
+	if item := got["done_then_error"]; item.LatestDoneTaskID != "d1" || item.LatestOutcome != "error" {
+		t.Fatalf("done_then_error = %+v", item)
+	}
+	if item := got["error_then_done"]; item.LatestDoneTaskID != "d2" || item.LatestOutcome != "done" {
+		t.Fatalf("error_then_done = %+v", item)
+	}
+	if item := got["tie_break"]; item.LatestDoneTaskID != "t_b" || item.LatestOutcome != "done" {
+		t.Fatalf("tie_break = %+v", item)
+	}
+	if item := got["quiet_only"]; item.LatestDoneTaskID != "" || item.LatestOutcome != "" {
+		t.Fatalf("quiet_only = %+v", item)
 	}
 }

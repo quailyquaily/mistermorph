@@ -538,11 +538,12 @@ morph plugins validate ./my-plugin --json
 
 ### A page in the Console
 
-A native manifest (`.morph-plugin/plugin.json`) can claim one custom HTML page under `canvas`, rendered beside a Console conversation or in a standalone preview dialog. Plugins with only `.claude-plugin/plugin.json` cannot claim a page, and plugin folders are never auto-scanned without a `canvas` declaration.
+A native manifest (`.morph-plugin/plugin.json`) can claim one custom HTML page under `canvas`, rendered beside a Console conversation, as a top-level workbench page in the Console navigation, or in a standalone preview dialog. Plugins with only `.claude-plugin/plugin.json` cannot claim a page, and plugin folders are never auto-scanned without a `canvas` declaration.
 
 ```json
 "canvas": {
   "entry": "canvas/index.html",
+  "surface": "both",
   "instructions": "ask {id}: tell the person in two sentences what the article with that id is about.",
   "actions": [
     {
@@ -559,7 +560,11 @@ A native manifest (`.morph-plugin/plugin.json`) can claim one custom HTML page u
 #### Manifest `canvas` fields
 
 - **`entry`**: Relative path inside the plugin root to an HTML file of at most **1 MB (`1024 KB`)**.
-- **Title**: The tab and dialog are titled with the manifest's root `title` (else the plugin's name).
+- **Title**: The tab, navigation item, and dialog are titled with the manifest's root `title` (else the plugin's name).
+- **`surface`**: `"topic"` (default), `"nav"`, or `"both"`. Controls where the Console offers the page:
+  - `"topic"`: Per-conversation Canvas sidebar tab and composer `+` › **Plugins** picker only.
+  - `"nav"`: Standalone top-level navigation page at `/e/:endpoint/plugins/<plugin>`, listed in the Console sidebar (and mobile **More** sheet) with the plugin's logo (or puzzle fallback) and display title; excluded from per-topic Canvas tabs.
+  - `"both"`: Offered both as a top-level navigation page and as a per-conversation Canvas tab.
 - **`start_expanded`**: Boolean (default `false`). Opens the page expanded over the full conversation column rather than in the side pane. Applies only on initial open (not when switching tabs, re-requesting an already-open page, or jumping conversations via `open_session`), and the tab-bar button restores the sidebar. On narrow windows (**980 points or less**) and phones, pages always open as a full-width sheet. While expanded, the chat composer is hidden—reserve this for immersive views.
 - **`media`**: Up to **8** external origins permitted for `<audio>` and `<video>` playback; see [Audio and video from elsewhere](#audio-and-video-from-elsewhere). Without it, only embedded `data:`/`blob:` media can play.
 - **`actions`**: Up to **32** named operations the page may invoke. Read-only pages omit `actions` (e.g., `plugins/achievements` declares only `entry`). Each action accepts:
@@ -575,7 +580,7 @@ If a `canvas` block is invalid (path outside plugin root, missing or non-HTML fi
 
 #### State synchronization (`state.json`)
 
-The page's data model lives in `<MORPH_PLUGIN_DATA>/state.json` (at most **256 KB**). The Console sends its contents on initial load and pushes live updates whenever the file changes while the page stays open. Three writers can update `state.json`:
+The page's data model lives in `<MORPH_PLUGIN_DATA>/state.json` (at most **1 MB (`1024 KB`)**). The Console sends its contents on initial load and pushes live updates whenever the file changes while the page stays open. Three writers can update `state.json`:
 
 1. **Plugin hooks** automatically during conversation events (no LLM call required).
 2. **Action `command` scripts** synchronously when triggered from the page.
@@ -585,7 +590,7 @@ Before `<MORPH_PLUGIN_DATA>/state.json` exists, the Console serves an optional s
 
 #### Actions
 
-When the page triggers a declared action with `args`, the Console validates the action name, prompts for confirmation unless `confirm: false`, and forwards the request to the agent for JSON Schema validation. Only **one action** may be in flight at a time.
+When the page triggers a declared action with `args` (and an optional string or number `req_id`), the Console validates the action name, prompts for confirmation unless `confirm: false`, and forwards the request to the agent for JSON Schema validation. Task-backed actions (no `command`) and `confirm: true` actions are strictly single-flight exclusive (reserving the lock across the confirmation prompt; overlapping actions receive `busy`). Non-confirm command actions (`confirm: false` with a `command`) allow up to **8** concurrent calls in flight when no exclusive action is active. When `req_id` is provided as a string or number, every `{"type":"action",…}` reply for that call echoes `req_id`.
 
 Confirmation dialogs ask **"Run “`name`”?"** and render each argument row in the page's order (key verbatim; string values verbatim, primitive arrays as items, nested structures as indented JSON), truncated at **600 characters** per value and rendered strictly as plain text (no Markdown or clickable links).
 
@@ -636,9 +641,9 @@ The page and Console communicate exclusively via JSON string messages:
 | `{"type":"ready"}` | Triggers `init`. |
 | `{"type":"refresh"}` | Triggers `state` (and `context_changed` or `context_error` for `"workspace"` plugins if context changed). |
 | `{"type":"ui_state","value":…}` | Persists up to **16 KB** of device-local UI state, returned in subsequent `init` payloads. |
-| `{"type":"watch","sessions":[keys]}` | Subscribes to up to **32** `MISTERMORPH_SESSION_ID` keys (replaces previous watch list); replies with `sessions`. |
-| `{"type":"open_session","session":"…"}` | Switches the adjacent chat pane to that session when `chat: true` and the session exists. |
-| `{"action":"mark_read","args":{…}}` | Invokes a declared action; replies with `action`. |
+| `{"type":"watch","sessions":[keys]}` | Subscribes to up to **128** `MISTERMORPH_SESSION_ID` keys (replaces previous watch list); replies with `sessions`. |
+| `{"type":"open_session","session":"…"}` | Opens a `console:<topic_id>` conversation: switches the adjacent chat pane when `chat: true`, or navigates to `/e/:endpoint/chat/<topic_id>` from a top-level workbench page or **Settings › Plugins** preview dialog (closing the dialog) when `can_open_session: true`. |
+| `{"action":"mark_read","args":{…},"req_id"?:…}` | Invokes a declared action; replies with `action` (echoing string/number `req_id` when supplied). |
 | `{"type":"voice_start","meter"?:true}` | Starts host microphone recording (`"voice"` capability, beside a chat) and streams `voice` events. With `meter: true`, runs listen-only (levels and pitch only; nothing transcribed or sent). |
 | `{"type":"voice_stop","send"?:true}` | Stops recording, transcribes, and submits the turn (`send: false` returns `user_text` without starting a chat task). |
 | `{"type":"voice_cancel"}` | Discards active recording and returns to `idle`. |
@@ -647,17 +652,17 @@ The page and Console communicate exclusively via JSON string messages:
 
 | Console → Page (`window` `message` event, `event.data` as JSON string) | When sent / payload details |
 | --- | --- |
-| `{"type":"init","actions":[names],"capabilities"?:[names],"state":…,"ui_state":…,"chat":true,"voice"?:{…},"context"?:{…},"context_error"?:{…}}` | Sent once after `ready`. `capabilities` and `voice` appear when capabilities are declared; `context` or `context_error` appears only with `"workspace"`. |
+| `{"type":"init","actions":[names],"capabilities"?:[names],"state":…,"ui_state":…,"chat":true,"can_open_session":true,"voice"?:{…},"context"?:{…},"context_error"?:{…}}` | Sent once after `ready`. `can_open_session` reports whether the host supports `open_session` (including standalone workbench and Settings preview hosts where `chat: false`). `capabilities` and `voice` appear when capabilities are declared; `context` or `context_error` appears only with `"workspace"`. |
 | `{"type":"state","state":…}` | Sent after `refresh` and whenever `state.json` changes. |
-| `{"type":"sessions","sessions":{key:"running"\|"waiting"}}` | Sent after `watch` and whenever a watched session transitions between `running`, `waiting`, and idle (idle and unknown keys are omitted). |
-| `{"type":"action","action":…,"ok":true,"task_id":…,"session":…}` | Action succeeded: `command` finished (`task_id` empty), or chat task queued in `session`. |
-| `{"type":"action","action":…,"ok":false,"code":…,"error":…}` | Action failed. Codes: `unknown_action`, `invalid_args`, `busy` (another action in flight), `cancelled` (user declined), `context_changed` (chat or workspace changed during confirmation/execution or before acknowledgement), `workspace_unavailable` (workspace unreadable for a `"workspace"` command), `failed` (`error` contains details). |
+| `{"type":"sessions","sessions":{key:"running"\|"waiting"\|"done"\|"error"\|"idle"}}` | Sent after `watch` and whenever a watched existing session changes state (`"running"`, `"waiting"`, `"done"`, `"error"`, or `"idle"`); nonexistent keys are omitted. |
+| `{"type":"action","action":…,"ok":true,"task_id":…,"session":…,"req_id"?:…}` | Action succeeded: `command` finished (`task_id` empty), or chat task queued in `session`. |
+| `{"type":"action","action":…,"ok":false,"code":…,"error":…,"req_id"?:…}` | Action failed. Codes: `unknown_action`, `invalid_args`, `busy` (an exclusive action is active or 8 concurrent `confirm: false` commands are already in flight), `cancelled` (user declined), `context_changed` (chat or workspace changed during confirmation/execution or before acknowledgement), `workspace_unavailable` (workspace unreadable for a `"workspace"` command), `failed` (`error` contains details). |
 | `{"type":"context_changed","context":{"workspace":…}}` | `"workspace"` capability only: adjacent conversation or its workspace changed. |
 | `{"type":"context_error","code":"workspace_unavailable","error":…}` | `"workspace"` capability only: workspace metadata could not be read. |
 | `{"type":"voice","state":"idle"\|"recording"\|"transcribing"\|"thinking"\|"speaking","level":0..1,"pitch"?:Hz,…}` | Voice state, loudness level, optional pitch, and turn transcripts (see [Voice turns](#voice-turns)). |
 | `{"type":"voice_error","code":…,"error"?:…}` | Voice error. Codes: `capability_not_declared`, `no_topic`, `busy`, `unsupported`, `permission`, `transcribe_failed`, `send_failed`, `speech_failed`. |
 
-When opened standalone (`init.chat === false`), task-backed actions (no `command`) and `voice_*` messages fail (`no_topic`); hide or disable chat-dependent controls accordingly.
+When opened standalone (`init.chat === false`), task-backed actions (no `command`) and `voice_*` messages fail (`no_topic`); `command` actions, `watch`, `refresh`, `ui_state`, and `open_session` (when `init.can_open_session === true`) remain available. Hide or disable chat-dependent controls when `init.chat === false`.
 
 #### Voice turns
 
@@ -696,14 +701,15 @@ Declaring `"capabilities": ["workspace"]` informs the page and its action comman
 
 #### Following live conversations
 
-Every hook and shell command in a conversation (including scheduled jobs recorded under a topic) receives `MISTERMORPH_SESSION_ID`. A plugin tracking per-conversation work can record that ID in `state.json`—or read `session` from an `action` response—and subscribe via `watch` (up to 32 keys; each `watch` call replaces the previous list). The Console replies with `sessions` and pushes updates whenever watched keys move between `"running"`, `"waiting"` (blocked on user approval or input), and idle (idle and unknown keys are omitted). Sending `open_session` navigates the adjacent chat pane to that conversation when `chat: true`.
+Every hook and shell command in a conversation (including scheduled jobs recorded under a topic) receives `MISTERMORPH_SESSION_ID`. A plugin tracking per-conversation work can record that ID in `state.json`—or read `session` from an `action` response—and subscribe via `watch` (up to **128** keys; each `watch` call replaces the previous list). The Console replies with `sessions` and pushes updates whenever watched existing keys move between `"running"`, `"waiting"` (blocked on user approval or question input), `"done"` (latest finished non-quiet task succeeded), `"error"` (latest finished task failed or was canceled), and `"idle"` (existing conversation with no non-quiet terminal task yet); nonexistent keys are omitted. Sending `open_session` with `console:<topic_id>` switches the adjacent chat pane when `chat: true`, or navigates the Console router to `/e/:endpoint/chat/<topic_id>` from a top-level workbench page or Settings preview dialog.
 
 #### Opening and topic persistence
 
-A plugin's Canvas page is served only while the plugin is enabled, and can be opened in three ways:
+A plugin's Canvas page is served only while the plugin is enabled, and can be opened in four ways:
 
-1. **Settings › Plugins › `<plugin>` › Open**: Opens in a standalone preview dialog (`chat: false`).
-2. **Agent reply block**: A skill can instruct the agent to append a fenced `canvas` block:
+1. **Top-level workbench navigation (`"surface": "nav"` or `"both"`)**: Appears in the Console sidebar and mobile **More** sheet at `/e/:endpoint/plugins/<plugin>` (`chat: false`, `can_open_session: true`).
+2. **Settings › Plugins › `<plugin>` › Open**: Opens in a standalone preview dialog (`chat: false`, `can_open_session: true`).
+3. **Agent reply block**: A skill can instruct the agent to append a fenced `canvas` block:
 
    ````markdown
    ```canvas
@@ -712,7 +718,7 @@ A plugin's Canvas page is served only while the plugin is enabled, and can be op
    ````
 
    The block renders as an interactive button in the transcript, and automatically opens the Canvas sidebar if the reply arrives while the chat is active.
-3. **Composer `+` › Plugins**: Lists enabled plugins that claim a page, with per-topic switches.
+4. **Composer `+` › Plugins**: Lists enabled plugins whose `canvas.surface` is `"topic"` (default) or `"both"`, with per-topic switches.
 
 Opening a plugin's page in a chat—via a `canvas` block, a `$<plugin>:<skill>` mention, or the composer toggle—attaches the plugin to that topic (`PUT /topics/<id>/plugins` with `{"plugins": [...]}`, returned in topic payloads as `plugins`). Attached plugins keep a persistent tab in the Canvas sidebar and a toggle in the chat toolbar regardless of transcript length. Right-clicking a tab (long-pressing on touch screens) offers **Remove from this topic**, matching the composer switch. Older topics created before per-topic plugin lists infer pages from loaded messages until the list is first modified.
 

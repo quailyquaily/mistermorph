@@ -122,6 +122,7 @@ func TestManifestSchemaMatchesTheLoader(t *testing.T) {
 		{"memory", sortedKeysOf(schemaAt(t, schema, "$defs", "memory", "properties")), jsonFields(reflect.TypeOf(MemorySpec{}))},
 		{"memory audience", schemaEnum(t, schema, "$defs", "memory", "properties", "audiences", "items"), sortedKeysOf(boolsAsAny(memoryAudienceKinds))},
 		{"channel capability", schemaEnum(t, schema, "$defs", "channel", "properties", "capabilities", "items"), sortedKeysOf(boolsAsAny(validChannelCapabilities))},
+		{"canvas surface", schemaEnum(t, schema, "$defs", "canvas", "properties", "surface"), []string{CanvasSurfaceTopic, CanvasSurfaceNav, CanvasSurfaceBoth}},
 		{"job", sortedKeysOf(schemaAt(t, schema, "$defs", "job", "properties")), []string{"name", "title", "description", "cron", "tz", "content", "file", "enabled"}},
 	} {
 		sort.Strings(tc.want)
@@ -204,6 +205,7 @@ func TestManifestSchemaTakesTheRepositorysPlugins(t *testing.T) {
 		"a job without a prompt":        `{"jobs":[{"name":"sweep","cron":"0 * * * *"}]}`,
 		"a channel without an entry":    `{"channel":{"id":"chat"}}`,
 		"a page without an entry":       `{"canvas":{"start_expanded":true}}`,
+		"an unknown canvas surface":     `{"canvas":{"entry":"index.html","surface":"modal"}}`,
 		"a media origin as an object":   `{"canvas":{"entry":"index.html","media":[{"origin":"https://cdn.example.com"}]}}`,
 		"a hook without a command":      `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"command"}]}]}}}`,
 		"an svg logo":                   `{"logo":"logo.svg"}`,

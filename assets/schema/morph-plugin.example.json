@@ -63,6 +63,7 @@
 
   "canvas": {
     "entry": "canvas/index.html",
+    "surface": "both",
     "start_expanded": false,
     "media": ["https://cdn.example.com", { "config": "server_url" }],
     "actions": [

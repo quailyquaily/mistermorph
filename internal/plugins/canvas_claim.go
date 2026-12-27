@@ -27,6 +27,10 @@ const (
 	// CapabilityWorkspace tells a plugin's page and its actions' commands about the workspace of the
 	// chat the page is open beside (workspace.go).
 	CapabilityWorkspace = "workspace"
+	// Where the Console shows a plugin's canvas (`canvas.surface`).
+	CanvasSurfaceTopic = "topic"
+	CanvasSurfaceNav   = "nav"
+	CanvasSurfaceBoth  = "both"
 )
 
 var canvasActionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -118,6 +122,7 @@ func parseCanvasMedia(raw any) ([]CanvasMedia, error) {
 // canvasClaim is a manifest's `canvas` as written, before the page it names was looked at.
 type canvasClaim struct {
 	Entry        string
+	Surface      string
 	Instructions string
 	Media        []CanvasMedia
 	Actions      []CanvasAction
@@ -136,7 +141,14 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 	if err != nil {
 		return canvasClaim{}, err
 	}
-	claim := canvasClaim{Entry: entry}
+	claim := canvasClaim{Entry: entry, Surface: CanvasSurfaceTopic}
+	if fields["surface"] != nil {
+		surface, ok := fields["surface"].(string)
+		if !ok || (surface != CanvasSurfaceTopic && surface != CanvasSurfaceNav && surface != CanvasSurfaceBoth) {
+			return canvasClaim{}, fmt.Errorf("canvas.surface must be %q, %q or %q", CanvasSurfaceTopic, CanvasSurfaceNav, CanvasSurfaceBoth)
+		}
+		claim.Surface = surface
+	}
 	if fields["instructions"] != nil {
 		text, ok := fields["instructions"].(string)
 		if !ok || len(text) > maxCanvasInstructionsBytes {
@@ -256,6 +268,7 @@ func parseCanvasAction(raw any) (CanvasAction, error) {
 			return CanvasAction{}, fmt.Errorf("an action has a `command` or runs as a task, not both")
 		}
 		action.Command = command
+		action.HasCommand = true
 		if fields["timeout"] != nil {
 			seconds, ok := fields["timeout"].(float64)
 			if !ok || seconds <= 0 || seconds > maxCanvasCommandSeconds {
