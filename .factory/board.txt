@@ -1,37 +1,37 @@
 mistermorph - factory board
 ===========================
-6 at your gates | 4 with the agent | 344 done | 78 sent back
-Drawn Dec 27, 16:16 | https://github.com/quailyquaily/mistermorph
+6 at your gates | 5 with the agent | 344 done | 79 sent back
+Drawn Dec 27, 16:32 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (4)                                 never built
+BACKLOG (3)                                 never built
     FT351    1d  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
     FT352    1d  iOS share extension: receive URLs and text into a new topic or
                  Solo
-    FT359   19h  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
+    FT359   20h  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
-    FT369   14m  Console & Solo: Away Recaps (inline timeline topic recaps and
-                 Solo "while you were away" digest) (round 2)
 
 NEW (3)                                     avg stay 2h
     FT364    2h  LLM request resilience: fast-path context-length 400s, primary
                  429 `Retry-After` backoff, transient 400 NaN/param
                  self-healing, and lease `WithTaskTimeout` (round 2)
-    FT368    1h  Coder sessions: automatic idle CLI sleep to reclaim RAM and
+    FT368    2h  Coder sessions: automatic idle CLI sleep to reclaim RAM and
                  singleflight transparent wake-on-message (round 2)
     FT366    1h  Skills: opt-in post-turn automatic skill extraction suggestion
                  cards (`skills.auto_extract.enabled`) (round 2)
 
-REVIEW (1)                                  avg stay 33m
-    FT363   24m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
+REVIEW (2)                                  avg stay 33m
+    FT363   41m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
                  streaming runaway detector, normalized loop guard, active-wait
                  clock, and MCP reconnect (round 3)
+    FT369    1m  Console & Solo: Away Recaps (inline timeline topic recaps and
+                 Solo "while you were away" digest) (round 3)
 
 READY (6) [!]                               avg stay 5h
-  * FT371    5h  Console Solo dashboard: the Working group defaults open, like
+  * FT371    6h  Console Solo dashboard: the Working group defaults open, like
                  Wait for you
                  > Check, then ship
-  * FT358    4h  GitHub Copilot CLI (`copilot`): fifth coder backend,
+  * FT358    5h  GitHub Copilot CLI (`copilot`): fifth coder backend,
                  passthrough support, and usage/quota reads
                  > Check, then ship
   * FT367    2h  Terminal & Herdr integration: `$HERDR_PANE_ID` /
@@ -42,9 +42,9 @@ READY (6) [!]                               avg stay 5h
                  (`morph-relay-e2e/v1`), automatic LAN/Tailnet direct upgrade,
                  and Desktop/Mobile QR pairing loop (round 2)
                  > Check, then ship
-  * FT372   16m  Disable telemetry for coding agents morph launches
+  * FT372   32m  Disable telemetry for coding agents morph launches
                  > Check, then ship
-  * FT362    1m  Context compaction: lossless Markdown archives, kept-tail tool
+  * FT362   17m  Context compaction: lossless Markdown archives, kept-tail tool
                  output clearing, `wireRatio` anti-thrash, and identifier/rule
                  gap backstop (round 3)
                  > Check, then ship
