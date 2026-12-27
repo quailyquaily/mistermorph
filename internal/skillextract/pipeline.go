@@ -236,8 +236,7 @@ func RunPipeline(ctx context.Context, req PipelineRequest) (PipelineOutcome, err
 		if updateTarget != "" && !strings.EqualFold(updateTarget, "null") {
 			if target, ok := findWritableDiscoveredSkill(req.PrimarySkillsRoot, discovered, updateTarget); ok {
 				if data, readErr := os.ReadFile(target.SkillMD); readErr == nil && len(data) <= maxSkillMDBytes {
-					redactedExisting, _ := redactor.RedactString(string(data))
-					existingContent = redactedExisting
+					existingContent = redactWithJSONSensitiveKV(redactor, string(data))
 					action = ActionUpdate
 					skillID = strings.ToLower(strings.TrimSpace(target.ID))
 				}
@@ -257,8 +256,7 @@ func RunPipeline(ctx context.Context, req PipelineRequest) (PipelineOutcome, err
 			if strings.EqualFold(strings.TrimSpace(s.ID), skillID) {
 				if IsWritableUserSkill(req.PrimarySkillsRoot, s) {
 					if data, readErr := os.ReadFile(s.SkillMD); readErr == nil && len(data) <= maxSkillMDBytes {
-						redactedExisting, _ := redactor.RedactString(string(data))
-						existingContent = redactedExisting
+						existingContent = redactWithJSONSensitiveKV(redactor, string(data))
 						action = ActionUpdate
 						skillID = strings.ToLower(strings.TrimSpace(s.ID))
 					}
@@ -445,9 +443,5 @@ func findWritableDiscoveredSkill(primaryRoot string, discovered []skills.Skill, 
 
 func redactInline(redactor *guard.Redactor, s string) string {
 	s = collapseLines(strings.TrimSpace(s))
-	if redactor == nil {
-		return s
-	}
-	out, _ := redactor.RedactString(s)
-	return out
+	return redactWithJSONSensitiveKV(redactor, s)
 }

@@ -13,7 +13,11 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 )
 
-var jsonQuotedKVRe = regexp.MustCompile(`"([A-Za-z0-9_-]{1,48})"(\s*:\s*)"([^"\r\n]{8,})"`)
+var (
+	jsonDoubleQuotedKVRe = regexp.MustCompile(`"([A-Za-z0-9_-]{1,48})"(\s*:\s*)"([^"\r\n]{6,})"`)
+	jsonSingleQuotedKVRe = regexp.MustCompile(`'([A-Za-z0-9_-]{1,48})'(\s*:\s*)'([^'\r\n]{6,})'`)
+	unquotedKeyQuotedVRe = regexp.MustCompile(`\b([A-Za-z0-9_-]{1,48})(\s*[:=]\s*)("([^"\r\n]{6,})"|'([^'\r\n]{6,})')`)
+)
 
 const (
 	MaxCondensedRunes      = 18000
@@ -224,31 +228,57 @@ func redactWithJSONSensitiveKV(redactor *guard.Redactor, s string) string {
 	if s == "" {
 		return ""
 	}
-	if redactor != nil {
-		s, _ = redactor.RedactString(s)
+	if redactor == nil {
+		redactor = guard.NewRedactor(guard.RedactionConfig{Enabled: true})
 	}
-	return jsonQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
-		sub := jsonQuotedKVRe.FindStringSubmatch(m)
-		if len(sub) != 4 || !guard.IsSensitiveKey(sub[1]) {
-			return m
-		}
-		if isPlaceholderSecretValue(sub[3]) {
+	s, _ = redactor.RedactString(s)
+	s = jsonDoubleQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := jsonDoubleQuotedKVRe.FindStringSubmatch(m)
+		if len(sub) != 4 || !guard.IsSensitiveKey(sub[1]) || isPlaceholderSecretValue(sub[3]) {
 			return m
 		}
 		return `"` + sub[1] + `"` + sub[2] + `"[redacted]"`
 	})
+	s = jsonSingleQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := jsonSingleQuotedKVRe.FindStringSubmatch(m)
+		if len(sub) != 4 || !guard.IsSensitiveKey(sub[1]) || isPlaceholderSecretValue(sub[3]) {
+			return m
+		}
+		return `'` + sub[1] + `'` + sub[2] + `'[redacted]'`
+	})
+	s = unquotedKeyQuotedVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := unquotedKeyQuotedVRe.FindStringSubmatch(m)
+		if len(sub) != 6 || !guard.IsSensitiveKey(sub[1]) {
+			return m
+		}
+		val := sub[4]
+		quote := `"`
+		if sub[5] != "" {
+			val = sub[5]
+			quote = `'`
+		}
+		if isPlaceholderSecretValue(val) {
+			return m
+		}
+		return sub[1] + sub[2] + quote + "[redacted]" + quote
+	})
+	return s
 }
 
 func isPlaceholderSecretValue(val string) bool {
 	v := strings.TrimSpace(val)
-	if v == "" || v == "[redacted]" || strings.HasPrefix(v, "${") {
+	if v == "" || v == "[redacted]" || v == "..." || strings.HasPrefix(v, "${") {
 		return true
 	}
 	if strings.HasPrefix(v, "<") && strings.HasSuffix(v, ">") {
 		return true
 	}
 	upper := strings.ToUpper(v)
-	return strings.HasPrefix(upper, "YOUR_") || strings.HasPrefix(upper, "REPLACE_") || upper == "REDACTED"
+	switch upper {
+	case "REDACTED", "NULL", "NONE", "TRUE", "FALSE", "CHANGEME":
+		return true
+	}
+	return strings.HasPrefix(upper, "YOUR_") || strings.HasPrefix(upper, "REPLACE_")
 }
 
 func briefOutcome(output, errText, status string) string {

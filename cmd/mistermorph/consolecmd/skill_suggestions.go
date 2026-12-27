@@ -432,6 +432,8 @@ func (s *server) handleSkillSuggestionAccept(w http.ResponseWriter, r *http.Requ
 	committed, err := skillextract.AtomicWriteAndVerifySkill(skillextract.WriteOptions{
 		PrimarySkillsRoot: roots[0],
 		AllRoots:          roots,
+		Action:            sug.Action,
+		TargetSkillID:     sug.SkillID,
 		SkillID:           validated.SkillID,
 		Content:           validated.Content,
 	})

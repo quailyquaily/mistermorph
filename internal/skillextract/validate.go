@@ -261,8 +261,12 @@ type SavedSkillMetadata struct {
 type WriteOptions struct {
 	PrimarySkillsRoot string
 	AllRoots          []string
-	SkillID           string
-	Content           string
+	// Action is the suggestion's confirmed action ("create" or "update").
+	Action string
+	// TargetSkillID is the suggestion's confirmed target skill_id (required when Action == ActionUpdate).
+	TargetSkillID string
+	SkillID       string
+	Content       string
 	// VerifyHook is an optional post-write check (used by tests to verify rollback on load failure).
 	VerifyHook func(loaded skills.Skill) error
 }
@@ -274,11 +278,12 @@ type CommittedWrite struct {
 	Rollback func() error
 }
 
-// AtomicWriteAndVerifySkill revalidates (SkillID, Content), ensures the target is strictly inside
-// PrimarySkillsRoot and never overwrites a symlink or read-only/bundled/plugin skill, atomically
-// writes <PrimarySkillsRoot>/<SkillID>/SKILL.md via temp+rename (keeping backup bytes on update),
-// and refreshes discovery via skills.Discover + skills.LoadFrontmatter. On discovery/load failure
-// it rolls back automatically before returning an error.
+// AtomicWriteAndVerifySkill revalidates (SkillID, Content), enforces Action ("create" refuses any
+// pre-existing skill_id; "update" writes only the confirmed TargetSkillID), ensures the target is
+// strictly inside PrimarySkillsRoot and never overwrites a symlink or read-only/bundled/plugin skill,
+// atomically writes <PrimarySkillsRoot>/<SkillID>/SKILL.md via temp+rename (keeping backup bytes on
+// update), and refreshes discovery via skills.Discover + skills.LoadFrontmatter. On discovery/load
+// failure it rolls back automatically before returning an error.
 func AtomicWriteAndVerifySkill(opts WriteOptions) (CommittedWrite, error) {
 	primaryRoot := strings.TrimSpace(opts.PrimarySkillsRoot)
 	if primaryRoot == "" {
@@ -286,9 +291,24 @@ func AtomicWriteAndVerifySkill(opts WriteOptions) (CommittedWrite, error) {
 	}
 	primaryRoot = filepath.Clean(primaryRoot)
 
+	action := strings.TrimSpace(opts.Action)
+	if action != ActionCreate && action != ActionUpdate {
+		return CommittedWrite{}, fmt.Errorf("invalid skill write action %q", opts.Action)
+	}
+
 	validated, err := SanitizeAndValidateSkillMD(opts.SkillID, opts.Content)
 	if err != nil {
 		return CommittedWrite{}, err
+	}
+
+	if action == ActionUpdate {
+		targetID := strings.TrimSpace(opts.TargetSkillID)
+		if err := ValidateSkillID(targetID); err != nil {
+			return CommittedWrite{}, fmt.Errorf("invalid confirmed target skill_id %q: %w", opts.TargetSkillID, err)
+		}
+		if validated.SkillID != targetID {
+			return CommittedWrite{}, fmt.Errorf("cannot retarget update suggestion from %q to %q", targetID, validated.SkillID)
+		}
 	}
 
 	roots := append([]string(nil), opts.AllRoots...)
@@ -296,13 +316,16 @@ func AtomicWriteAndVerifySkill(opts WriteOptions) (CommittedWrite, error) {
 		roots = []string{primaryRoot}
 	}
 
-	// Refuse colliding with a non-writable skill in secondary/bundled/plugin roots when no writable
-	// user skill already exists at primaryRoot/<skill_id>.
+	// Refuse colliding with a non-writable skill in secondary/bundled/plugin roots, and for create
+	// also refuse colliding with any already-discovered skill under primaryRoot.
 	discoveredBefore, _ := skills.Discover(skills.DiscoverOptions{Roots: roots})
 	for _, existing := range discoveredBefore {
 		if strings.EqualFold(strings.TrimSpace(existing.ID), validated.SkillID) {
 			if !IsWritableUserSkill(primaryRoot, existing) {
 				return CommittedWrite{}, fmt.Errorf("skill %q is read-only or managed outside the primary user skills directory", validated.SkillID)
+			}
+			if action == ActionCreate {
+				return CommittedWrite{}, fmt.Errorf("cannot create skill %q: skill already exists under primary skills root", validated.SkillID)
 			}
 		}
 	}
@@ -330,6 +353,9 @@ func AtomicWriteAndVerifySkill(opts WriteOptions) (CommittedWrite, error) {
 
 	dirExisted := false
 	if dirInfo, err := os.Lstat(skillDir); err == nil {
+		if action == ActionCreate {
+			return CommittedWrite{}, fmt.Errorf("cannot create skill %q: skill already exists under primary skills root", validated.SkillID)
+		}
 		if dirInfo.Mode()&fs.ModeSymlink != 0 || !dirInfo.IsDir() {
 			return CommittedWrite{}, fmt.Errorf("skill path %q cannot be a symlink or file", validated.SkillID)
 		}
@@ -339,6 +365,8 @@ func AtomicWriteAndVerifySkill(opts WriteOptions) (CommittedWrite, error) {
 		dirExisted = true
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return CommittedWrite{}, err
+	} else if action == ActionUpdate {
+		return CommittedWrite{}, fmt.Errorf("cannot update skill %q: skill does not exist under primary skills root", validated.SkillID)
 	}
 
 	skillMDPath := filepath.Join(skillDir, "SKILL.md")
@@ -361,11 +389,16 @@ func AtomicWriteAndVerifySkill(opts WriteOptions) (CommittedWrite, error) {
 			}
 			filePerm = mdInfo.Mode().Perm()
 			fileExisted = true
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		} else if errors.Is(err, fs.ErrNotExist) {
+			return CommittedWrite{}, fmt.Errorf("cannot update skill %q: existing SKILL.md does not exist", validated.SkillID)
+		} else {
 			return CommittedWrite{}, err
 		}
 	} else {
 		if err := os.Mkdir(skillDir, 0o755); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return CommittedWrite{}, fmt.Errorf("cannot create skill %q: skill already exists under primary skills root", validated.SkillID)
+			}
 			return CommittedWrite{}, err
 		}
 	}
