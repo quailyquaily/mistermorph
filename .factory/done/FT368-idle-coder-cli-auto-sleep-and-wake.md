@@ -165,3 +165,9 @@ Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` in throwaway `
 head: 770fe128a1fd5c9d366da88fb71c4a76dbe0436b
 verdict: pass
 Round 3 P1 (`strings.Contains` helper-substring exemption on `assetsServer.js` / `eventsServer.js` / `paymentsServer.js`) verified fixed via exact token/contiguous-token-sequence matching and regression tests; `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` and `go test -race -count=3 ./internal/codersessions` pass in throwaway `HOME`. Moved directly to `ready/` per owner instruction.
+
+## factory · 2026-12-27 18:52
+Merged into `master` at `60ed1131e80264ab5cf9759626b419ab909a0e5f` (pushed at `ab8c0957976ae85bf41416cda2ad601931821cdb`).
+Tagged: none (merged without release tag as requested).
+Closed: none (no linked issue or PR).
+Branch `factory/FT368-idle-coder-cli-auto-sleep-and-wake` not deleted (ship has no clean action).

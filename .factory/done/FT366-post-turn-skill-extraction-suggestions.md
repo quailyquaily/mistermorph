@@ -179,3 +179,9 @@ notes:
 
 ## factory · 2026-12-27 18:09
 Moved to `ready/` per owner decision (round 3 edge-case findings accepted as non-blocking).
+
+## factory · 2026-12-27 18:52
+Merged into `master` at `45f6913b2a47b352c8c9094792324988998bb7af` (pushed at `ab8c0957976ae85bf41416cda2ad601931821cdb`).
+Tagged: none (merged without release tag as requested).
+Closed: none (no linked issue or PR).
+Branch `factory/FT366-post-turn-skill-extraction-suggestions` not deleted (ship has no clean action).
