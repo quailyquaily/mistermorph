@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-6 at your gates | 5 with the agent | 344 done | 80 sent back
-Drawn Dec 27, 16:33 | https://github.com/quailyquaily/mistermorph
+7 at your gates | 4 with the agent | 344 done | 82 sent back
+Drawn Dec 27, 17:12 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (3)                                 never built
     FT351    1d  iOS share extension: verify nsh embedding and App Group handoff
@@ -11,53 +11,54 @@ BACKLOG (3)                                 never built
     FT359   20h  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
 
-NEW (2)                                     avg stay 2h
-    FT368    2h  Coder sessions: automatic idle CLI sleep to reclaim RAM and
-                 singleflight transparent wake-on-message (round 2)
-    FT366    1h  Skills: opt-in post-turn automatic skill extraction suggestion
+NEW (1)                                     avg stay 2h
+    FT366    2h  Skills: opt-in post-turn automatic skill extraction suggestion
                  cards (`skills.auto_extract.enabled`) (round 2)
 
 REVIEW (3)                                  avg stay 33m
-    FT363   41m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
-                 streaming runaway detector, normalized loop guard, active-wait
-                 clock, and MCP reconnect (round 3)
-    FT369    1m  Console & Solo: Away Recaps (inline timeline topic recaps and
-                 Solo "while you were away" digest) (round 3)
-    FT364    1m  LLM request resilience: fast-path context-length 400s, primary
+    FT364   39m  LLM request resilience: fast-path context-length 400s, primary
                  429 `Retry-After` backoff, transient 400 NaN/param
                  self-healing, and lease `WithTaskTimeout` (round 3)
+    FT368    2m  Coder sessions: automatic idle CLI sleep to reclaim RAM and
+                 singleflight transparent wake-on-message (round 3)
+    FT363    1m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
+                 streaming runaway detector, normalized loop guard, active-wait
+                 clock, and MCP reconnect (round 4)
 
-READY (6) [!]                               avg stay 5h
+READY (7) [!]                               avg stay 5h
   * FT371    6h  Console Solo dashboard: the Working group defaults open, like
                  Wait for you
                  > Check, then ship
   * FT358    5h  GitHub Copilot CLI (`copilot`): fifth coder backend,
                  passthrough support, and usage/quota reads
                  > Check, then ship
-  * FT367    2h  Terminal & Herdr integration: `$HERDR_PANE_ID` /
+  * FT367    3h  Terminal & Herdr integration: `$HERDR_PANE_ID` /
                  `$HC_TERMINAL_SOCKET` status signals, `OSC 7501` Program Status
                  Protocol, and `OSC 7577` Program Resume Protocol (round 2)
                  > Check, then ship
-  * FT365    1h  Relay & Remote Control: zero-knowledge E2EE
+  * FT365    2h  Relay & Remote Control: zero-knowledge E2EE
                  (`morph-relay-e2e/v1`), automatic LAN/Tailnet direct upgrade,
                  and Desktop/Mobile QR pairing loop (round 2)
                  > Check, then ship
-  * FT372   33m  Disable telemetry for coding agents morph launches
+  * FT372    1h  Disable telemetry for coding agents morph launches
                  > Check, then ship
-  * FT362   17m  Context compaction: lossless Markdown archives, kept-tail tool
+  * FT362   56m  Context compaction: lossless Markdown archives, kept-tail tool
                  output clearing, `wireRatio` anti-thrash, and identifier/rule
                  gap backstop (round 3)
                  > Check, then ship
+  * FT369    1m  Console & Solo: Away Recaps (inline timeline topic recaps and
+                 Solo "while you were away" digest) (round 3)
+                 > Check, then ship
 
 DONE (344)
-    FT360    6h  Console desktop: lower the window minimum size so narrow
+    FT360    7h  Console desktop: lower the window minimum size so narrow
                  windows (incl. tiling WMs) reach the phone layout instead of
                  being clipped
-    FT361    6h  Shell tools: 30/70 head+tail output budget, content-addressed
+    FT361    7h  Shell tools: 30/70 head+tail output budget, content-addressed
                  overflow spill, and `read_file` line pagination
-    FT370    6h  agy stream-json: probe the effective model once when
+    FT370    7h  agy stream-json: probe the effective model once when
                  `init.model` is empty so usage rows carry the real model ID
-    FT356   22h  Plugins: optional square logo field in
+    FT356   23h  Plugins: optional square logo field in
                  .morph-plugin/plugin.json, served via GET /plugins/logo and
                  shown in list, detail, and canvas header (round 2)
     ... 340 more in .factory/done/
