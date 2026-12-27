@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-4 at your gates | 1 with the agent | 355 done | 91 sent back
-Drawn Dec 28, 08:28 | https://github.com/quailyquaily/mistermorph
+5 at your gates | 0 with the agent | 355 done | 91 sent back
+Drawn Dec 28, 08:49 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (8)                                 never built
     FT351    2d  iOS share extension: verify nsh embedding and App Group handoff
@@ -28,27 +28,28 @@ BACKLOG (8)                                 never built
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (2) [!]                              avg stay 32m
-  * FT373   12m  Plugins: unified TurnEnd outcomes across direct coder topics,
+REVIEW (1) [!]                              avg stay 32m
+  * FT373   33m  Plugins: unified TurnEnd outcomes across direct coder topics,
                  subagent lifecycle hooks, usage fields, and SessionStart
                  disabledTools (round 3)
                  > Decide: fix or take it
-    FT376    1m  Plugins: `"orchestration"` capability, multi-topic host API
-                 (`morph plugins topic` & `host.topics`), idle doorbell
-                 delivery, and qualified plugin roles (round 3)
 
-READY (3) [!]                               avg stay 5h
+READY (4) [!]                               avg stay 5h
   * FT374    2h  Plugins: embedded `moejs` in-process hooks, tools, and managed
                  background `service` modules
                  > Check, then ship
                  ! Check the file: text before the first section
-  * FT377   43m  Plugin Canvas: standalone workbench `surface` navigation,
+  * FT377    1h  Plugin Canvas: standalone workbench `surface` navigation,
                  `128`-session terminal-state `watch`, concurrent command
                  actions, and `1 MB` `state.json` (round 2)
                  > Check, then ship
-  * FT375    2m  Workspaces: managed parallel Git worktrees with pure-Go
+  * FT375   23m  Workspaces: managed parallel Git worktrees with pure-Go
                  Copy-on-Write (`Clonefile` / `FICLONE`), `.worktreeinclude`,
                  and fail-closed cleanup (round 3)
+                 > Check, then ship
+  * FT376    1m  Plugins: `"orchestration"` capability, multi-topic host API
+                 (`morph plugins topic` & `host.topics`), idle doorbell
+                 delivery, and qualified plugin roles (round 3)
                  > Check, then ship
 
 DONE (355)
