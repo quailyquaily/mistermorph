@@ -378,11 +378,35 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 			return ownertools.ThreadStarted{}, dirErr
 		}
 		req.WorkspaceDir = resolvedDir
-		topic, err := r.store.CreateCoderTopic(title, originTopicID, req.Role, daemonruntime.TopicCoder{
-			Backend:         reqCoder,
-			WorkspaceDir:    resolvedDir,
-			BypassApprovals: consoleDefaultCoderBypassApprovals(generation.reader, reqCoder),
-		})
+		var (
+			topic daemonruntime.TopicInfo
+			err   error
+		)
+		if strings.TrimSpace(req.RoleSetID) != "" {
+			resolved, roleErr := resolveExplicitTopicRole(ctx, generation, req.RoleSetID+"/"+req.Role, reqCoder, "")
+			if roleErr != nil {
+				return ownertools.ThreadStarted{}, roleErr
+			}
+			topic, err = r.store.CreateTopicWithOptions(daemonruntime.TopicCreateOptions{
+				Title:           title,
+				TitleCustomized: title != "",
+				StartedFrom:     originTopicID,
+				RoleSetID:       resolved.SetID,
+				Role:            resolved.AvatarRole,
+				Coder: &daemonruntime.TopicCoder{
+					Backend:         reqCoder,
+					WorkspaceDir:    resolvedDir,
+					BypassApprovals: consoleDefaultCoderBypassApprovals(generation.reader, reqCoder),
+					RoleGiven:       true,
+				},
+			})
+		} else {
+			topic, err = r.store.CreateCoderTopic(title, originTopicID, req.Role, daemonruntime.TopicCoder{
+				Backend:         reqCoder,
+				WorkspaceDir:    resolvedDir,
+				BypassApprovals: consoleDefaultCoderBypassApprovals(generation.reader, reqCoder),
+			})
+		}
 		if err != nil {
 			return ownertools.ThreadStarted{}, err
 		}
@@ -391,26 +415,53 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		avatar = topic.Avatar
 		isDirectCoder = true
 	} else {
-		// The thread's profile, stored with its topic for every task in it: the call's own, else
-		// (unless the thread's role names a usable one, which then holds without being stored) the
-		// calling run's or the origin topic's. Without any, the thread runs on the default route.
-		assignedProfile := reqModelProfile
-		if reqModelProfile != "" {
-			if err := validateThreadModelProfile(generation, reqModelProfile); err != nil {
-				return ownertools.ThreadStarted{}, err
+		var (
+			topic daemonruntime.TopicInfo
+			err   error
+		)
+		if strings.TrimSpace(req.RoleSetID) != "" {
+			resolved, roleErr := resolveExplicitTopicRole(ctx, generation, req.RoleSetID+"/"+req.Role, "", reqModelProfile)
+			if roleErr != nil {
+				return ownertools.ThreadStarted{}, roleErr
 			}
-		} else if role, roleProfile, unavailable := newThreadRoleModelProfile(generation, req.Role); roleProfile == "" {
-			runProfile := ""
-			if originSnap != nil {
-				runProfile = originSnap.LLMProfile
+			assignedProfile := resolved.ModelProfile
+			if assignedProfile == "" {
+				runProfile := ""
+				if originSnap != nil {
+					runProfile = originSnap.LLMProfile
+				}
+				assignedProfile = r.inheritedThreadModelProfile(generation, originTopicID, runProfile)
 			}
-			assignedProfile = r.inheritedThreadModelProfile(generation, originTopicID, runProfile)
-			// With an inherited profile stored, the thread's tasks no longer look at its role's.
-			if unavailable != "" && assignedProfile != "" {
-				r.currentLogger().Warn("console_thread_role_model_profile_unavailable", "origin_topic_id", originTopicID, "role", role.ID, "model_profile", unavailable)
+			topic, err = r.store.CreateTopicWithOptions(daemonruntime.TopicCreateOptions{
+				Title:           title,
+				TitleCustomized: title != "",
+				StartedFrom:     originTopicID,
+				ModelProfile:    assignedProfile,
+				RoleSetID:       resolved.SetID,
+				Role:            resolved.AvatarRole,
+			})
+		} else {
+			// The thread's profile, stored with its topic for every task in it: the call's own, else
+			// (unless the thread's role names a usable one, which then holds without being stored) the
+			// calling run's or the origin topic's. Without any, the thread runs on the default route.
+			assignedProfile := reqModelProfile
+			if reqModelProfile != "" {
+				if err := validateThreadModelProfile(generation, reqModelProfile); err != nil {
+					return ownertools.ThreadStarted{}, err
+				}
+			} else if role, roleProfile, unavailable := newThreadRoleModelProfile(generation, req.Role); roleProfile == "" {
+				runProfile := ""
+				if originSnap != nil {
+					runProfile = originSnap.LLMProfile
+				}
+				assignedProfile = r.inheritedThreadModelProfile(generation, originTopicID, runProfile)
+				// With an inherited profile stored, the thread's tasks no longer look at its role's.
+				if unavailable != "" && assignedProfile != "" {
+					r.currentLogger().Warn("console_thread_role_model_profile_unavailable", "origin_topic_id", originTopicID, "role", role.ID, "model_profile", unavailable)
+				}
 			}
+			topic, err = r.store.CreateThreadTopicWithModelProfile(title, originTopicID, req.Role, assignedProfile)
 		}
-		topic, err := r.store.CreateThreadTopicWithModelProfile(title, originTopicID, req.Role, assignedProfile)
 		if err != nil {
 			return ownertools.ThreadStarted{}, err
 		}

@@ -217,6 +217,7 @@ The schema checks the shape of a manifest. `morph plugins validate` also checks 
 - **`logo`**: Optional square logo image shown in the Console (plugin list, detail drawer, install previews, and Canvas headers). Must be a relative POSIX path inside the plugin folder (no URLs, no symlinks) pointing to a static `.png`, `.webp`, `.jpg`, or `.jpeg` file (SVG and animated PNG/WebP are rejected), strictly square between **256×256** and **2048×2048** pixels, and at most **2 MiB**. When `files` is also declared, list the logo path there too (`morph plugins validate` reports an error if it is missing). An invalid declared logo degrades cleanly: the plugin still loads without a logo, reports `logo_problem` in metadata and Console detail, and fails `morph plugins validate`.
 - **`files`**: Optional array of relative POSIX file paths within the plugin root. Entries cannot be empty, start with `/`, contain `\`, `.` or `..` segments, control characters, duplicates, or `.git/...` paths. When present, `mistermorph` verifies at load time that every listed path exists as a regular file inside the plugin root. Required (non-empty) for HTTP(S) manifest-directory installs.
 - **`capabilities`**: Optional array of host bridges and context permissions requested at the plugin root. Granted capabilities appear in the install preview and **Settings › Plugins**:
+  - `"orchestration"`: Grants access to the multi-topic conversation orchestration API (`morph plugins topic` CLI and `moejs` `host.topics`) to create, message (including atomic idle-doorbell delivery), inspect, read secret-redacted transcript excerpts from, and stop Console conversations (see [Multi-topic orchestration](#multi-topic-orchestration)). Calls from missing, disabled, or undeclared plugins fail closed with `403` (`capability_not_declared`).
   - `"voice"`: Proxies button-driven voice turns (host microphone recording, `/voice/transcribe`, task submission, and streaming `/voice/speech` playback with real-time level and pitch events) over the Canvas message bridge without exposing tokens or network access to the page.
   - `"workspace"`: Supplies the active conversation's workspace metadata to the Canvas page and Canvas action commands (see [Workspace context](#workspace-context)). Without this capability, no workspace metadata is exposed.
 - **`hooks`**: Path to a hooks JSON file (same schema as Claude Code) or an inline hooks object. When set, `hooks/hooks.json` is not read, letting each host agent use its own hooks file.
@@ -408,6 +409,7 @@ tools:
   agent_role_set: "plugin:showcase"
 ```
 
+- **Qualified cross-role-set references (`plugin:<plugin>/<role>`)**: Topic creation (`morph plugins topic create --role plugin:showcase/inspector`, `host.topics.create({ role: "plugin:showcase/inspector", ... })`, `POST /topics`, `POST /tasks`, and `work_thread`) accepts a qualified `<set_id>/<role_id>` role reference regardless of what `avatars.role_set` or `tools.agent_role_set` is globally set to. The topic's avatar takes that role's system prompt, `tools` allowlist, and `model_profile` (including `coder:<backend>` direct-coder profiles). Unknown, malformed, or disabled-plugin role references fail with `400` and never silently fall back to the global role set.
 - **Read-only lifecycle**: Loaded directly from the plugin directory on demand; cannot be edited or deleted in the Persona UI (edit the plugin or copy its roles into a custom set). Disabling or removing the plugin removes the set, reverting selections that referenced it back to the default name set.
 - **Limits**: Up to **50 agent files** of at most **64 KB** each. Files with invalid YAML frontmatter or duplicate role names are skipped (`morph plugins validate` and install previews report them).
 - **Trust**: Role prompts act as system instructions for helpers—review them before activating a plugin's role set, just as you review hooks before installing.
@@ -780,6 +782,7 @@ Every command hook runs via `bash -c` in the conversation's workspace (or the us
 | `CLAUDE_PLUGIN_ROOT` | Absolute path to the plugin's directory (also expanded inline when a hook command writes `${CLAUDE_PLUGIN_ROOT}`). |
 | `CLAUDE_PLUGIN_DATA` | Persistent plugin data directory (`file_state_dir/plugins/.data/<name>`), preserved across updates and replacements. |
 | `CLAUDE_PROJECT_DIR` | Active conversation workspace directory. |
+| `MORPH_PLUGIN_NAME` | Installed name of the plugin executing the hook or Canvas action command (used automatically as the default `--plugin` by `morph plugins topic`). |
 | `MISTERMORPH_SESSION_ID` | Conversation session key, e.g. `console:<topic id>` or `console:_cron_<job id>`. |
 | `MISTERMORPH_STATE_DIR` | Agent's `file_state_dir`. |
 | `MISTERMORPH_BIN` | Executable path of the running `mistermorph` binary for CLI callbacks. |
@@ -903,6 +906,52 @@ echo '{"wakeMessage":"...","session":"console:abc"}' | \
 - **Target session**: Uses `--session`, falling back to `$MISTERMORPH_SESSION_ID` (present in all hooks and `bash` calls of the conversation).
 - **Delivery**: Queues the text as a new user-attributed turn in the conversation and triggers an agent reply. On success, prints `{"status":"queued","id":"<task id>"}`.
 - **Constraints**: Supported **only** for Console conversations (web Console and desktop app) when the Console runtime is running on the **same machine**. If the target conversation no longer exists, `morph plugins notify` exits with `--gone-exit-code` (default `1`).
+
+## Multi-topic orchestration
+
+A plugin that coordinates multiple worker conversations (such as Board, Swarm, Lead, Legion, or Sprint workflows) declares `"capabilities": ["orchestration"]` at the root of `.morph-plugin/plugin.json`. Without that capability (or when the plugin is missing or disabled), every orchestration call fails closed with HTTP `403` (`code: "capability_not_declared"`).
+
+### CLI (`morph plugins topic`)
+
+Hooks, Canvas action commands, and helper scripts call `morph plugins topic` (which defaults `--plugin` from `$MORPH_PLUGIN_NAME` and prints compact JSON on `stdout`):
+
+```bash
+# Create a worker conversation in an isolated git worktree with a qualified plugin role
+morph plugins topic create \
+  --title "Audit PR #42" \
+  --workspace /path/to/repo \
+  --worktree new \
+  --role plugin:showcase/inspector \
+  --attach-plugin showcase \
+  --task "Review the diff and summarize P0/P1 issues."
+
+# Atomic idle Doorbell wakeup (delivers only if not running/waiting and settled >= 4000ms)
+morph plugins topic send \
+  --session console:<topic_id> \
+  --only-if-idle-ms 4000 \
+  --text "New comments arrived on PR #42; re-check."
+
+# Batch status & spend check (up to 128 sessions)
+morph plugins topic status console:<topic_id>
+
+# Bounded, secret-redacted transcript excerpt (default 20, max 100, newest last)
+morph plugins topic read console:<topic_id> --limit 20
+
+# Stop an active native or direct-coder turn
+morph plugins topic stop console:<topic_id>
+```
+
+### JavaScript (`host.topics`) and local runtime HTTP API
+
+Embedded `moejs` modules (`channel` and `memory` modules; see [`assets/schema/morph-plugin-host.d.ts`](../assets/schema/morph-plugin-host.d.ts)) receive `host.topics.{create, send, status, read, stop}` backed by the same local Console runtime endpoints under `/runtime/plugins/orchestration/...`:
+
+| Operation | HTTP route | Notes |
+| --- | --- | --- |
+| `create` | `POST /plugins/orchestration/topics` | Requires `title`; optional `task`, `workspace`, `worktree` (`"inherit"` or `"new"`, creating `<file_state_dir>/worktrees/<topic_id>`), `coder`, `role` (`<set>/<role>`), `model_profile`, `origin_session`, `attach_plugins`. Returns `{ topic_id, session_id, task_id?, workspace_dir? }`. |
+| `send` | `POST /plugins/orchestration/send` | Sends `text` to `session_id`. With `only_if_idle_ms > 0`, atomically checks under the runtime lock whether the topic is `running`, `waiting` (approval or question), or finished fewer than `only_if_idle_ms` ms ago (`settling`); if not ready, submits nothing and returns `200 { delivered: false, reason, state }`. Otherwise submits and returns `{ delivered: true, task_id, session_id }`. |
+| `status` | `POST /plugins/orchestration/status` | Accepts up to **128** `sessions`; returns `{ sessions: { [id]: { exists, state, updated_at?, settled_at?, waiting_kind?, ask_summary?, last_reply?, workspace_dir?, coder?, usage? } } }` with `last_reply` clipped to **1,500 runes** and secrets redacted. |
+| `read` | `GET /plugins/orchestration/messages` | Query `plugin`, `session_id`, `limit` (default `20`, max `100`). Returns `{ session_id, messages: [{ role, text, created_at }] }`, newest last, clipped to **4,000 runes** per message with secrets redacted. |
+| `stop` | `POST /plugins/orchestration/stop` | Cancels any active native run or direct-coder turn in `session_id` (`{ stopped: bool }`). |
 
 ## An agent on another machine
 

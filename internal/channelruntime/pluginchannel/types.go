@@ -44,6 +44,7 @@ type RunOptions struct {
 	TaskStore                     daemonruntime.TaskView
 	Poke                          daemonruntime.PokeFunc
 	CronRun                       daemonruntime.CronRunFunc
+	Orchestration                 plugins.Orchestrator
 	OnStatusChange                func(StatusReport)
 }
 

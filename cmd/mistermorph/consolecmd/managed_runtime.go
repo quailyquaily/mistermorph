@@ -701,6 +701,7 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 		InspectPrompt:                 s.inspectPrompt,
 		InspectRequest:                s.inspectRequest,
 		TaskStore:                     taskStore,
+		Orchestration:                 s.localRuntime,
 		OnStatusChange: func(st pluginchannel.StatusReport) {
 			statusFn(st.State)
 		},

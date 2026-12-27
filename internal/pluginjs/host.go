@@ -108,6 +108,7 @@ const channelPreludeSource = `
     if (!parsed.ok) {
       const err = new Error(parsed.error || "host operation failed");
       if (parsed.status) err.status = parsed.status;
+      if (parsed.code) err.code = parsed.code;
       throw err;
     }
     return parsed.value;
@@ -170,6 +171,13 @@ const channelPreludeSource = `
     crypto: Object.freeze({
       sha256Base64URL: (text) => N.sha256Base64URL(String(text)),
       randomHex: (bytes = 16) => N.randomHex(Number(bytes) || 16),
+    }),
+    topics: Object.freeze({
+      create: (req) => unwrap(N.topicsOp("create", JSON.stringify(req || {}))),
+      send: (req) => unwrap(N.topicsOp("send", JSON.stringify(req || {}))),
+      status: (arg) => unwrap(N.topicsOp("status", JSON.stringify(Array.isArray(arg) ? { sessions: arg } : (arg || {})))),
+      read: (arg, limit) => unwrap(N.topicsOp("read", JSON.stringify(typeof arg === "string" ? (limit === undefined ? { session_id: arg } : { session_id: arg, limit: Number(limit) }) : (arg || {})))),
+      stop: (arg) => unwrap(N.topicsOp("stop", JSON.stringify(typeof arg === "string" ? { session_id: arg } : (arg || {})))),
     }),
     setStatus: (status) => { N.setStatus(JSON.stringify(status || {})); },
     deliver: (event) => unwrap(N.deliver(JSON.stringify(event || {}))),
@@ -238,7 +246,15 @@ type Options struct {
 	OnDeliver       func(context.Context, InboundEvent) error
 	OnApprovalClick func(context.Context, ApprovalClickEvent) error
 	OnStatus        func(StatusReport)
+	// Orchestration provides in-process access to the host topic orchestration API for plugins
+	// declaring "capabilities": ["orchestration"]. OrchestrationFunc is an alternative raw callback.
+	Orchestration     plugins.Orchestrator
+	OrchestrationFunc OrchestrationFunc
 }
+
+// OrchestrationFunc handles a host.topics operation ("create", "send", "status", "read", "stop")
+// given the JSON-encoded request payload and returns the response value, optional HTTP status, and error.
+type OrchestrationFunc func(ctx context.Context, op string, payload json.RawMessage) (any, int, error)
 
 // Host runs a single-threaded moejs Runtime actor for one module of a plugin.
 type Host struct {
@@ -480,6 +496,7 @@ func (h *Host) initVM() error {
 		"storageOp":       rt.Function("storageOp", 3, h.nativeStorageOp),
 		"sha256Base64URL": rt.Function("sha256Base64URL", 1, h.nativeSHA256Base64URL),
 		"randomHex":       rt.Function("randomHex", 1, h.nativeRandomHex),
+		"topicsOp":        rt.Function("topicsOp", 2, h.nativeTopicsOp),
 		"setStatus":       rt.Function("setStatus", 1, h.nativeSetStatus),
 		"deliver":         rt.Function("deliver", 1, h.nativeDeliver),
 		"deliverApproval": rt.Function("deliverApproval", 1, h.nativeDeliverApproval),
@@ -778,15 +795,41 @@ func (h *Host) intArg(args []moejs.Value, idx int) (int, error) {
 	return int(n), nil
 }
 
+type httpStatusErr interface {
+	HTTPStatus() int
+}
+
+type codedHostErr interface {
+	ErrorCode() string
+}
+
 func (h *Host) asyncJSONPromise(work func(ctx context.Context) (any, int, error)) moejs.Value {
 	p, resolve, _ := h.rt.NewPromise()
 	go func() {
 		val, status, err := work(h.ctx)
 		var envelope map[string]any
 		if err != nil {
-			envelope = map[string]any{"ok": false, "error": h.redact(err.Error())}
+			errText := err.Error()
+			var code string
+			var cErr codedHostErr
+			if errors.As(err, &cErr) {
+				code = strings.TrimSpace(cErr.ErrorCode())
+			}
+			if status <= 0 {
+				var sErr httpStatusErr
+				if errors.As(err, &sErr) {
+					status = sErr.HTTPStatus()
+				}
+			}
+			if code != "" && !strings.Contains(errText, code) {
+				errText = code + ": " + errText
+			}
+			envelope = map[string]any{"ok": false, "error": h.redact(errText)}
 			if status > 0 {
 				envelope["status"] = status
+			}
+			if code != "" {
+				envelope["code"] = code
 			}
 		} else {
 			envelope = map[string]any{"ok": true, "value": val}
@@ -800,6 +843,116 @@ func (h *Host) asyncJSONPromise(work func(ctx context.Context) (any, int, error)
 		})
 	}()
 	return p
+}
+
+func (h *Host) nativeTopicsOp(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+	op, err := h.stringArg(args, 0)
+	if err != nil {
+		return moejs.Value{}, err
+	}
+	raw, err := h.stringArg(args, 1)
+	if err != nil {
+		return moejs.Value{}, err
+	}
+	return h.asyncJSONPromise(func(ctx context.Context) (any, int, error) {
+		if h.opts.Plugin == nil || !h.opts.Plugin.HasCapability(plugins.CapabilityOrchestration) {
+			name := ""
+			if h.opts.Plugin != nil {
+				name = h.opts.Plugin.Name
+			}
+			msg := fmt.Sprintf("plugin %q does not declare the %q capability", name, plugins.CapabilityOrchestration)
+			capErr := plugins.NewCapabilityNotDeclaredError(msg)
+			return nil, capErr.HTTPStatus(), capErr
+		}
+		if stateDir := strings.TrimSpace(h.opts.Plugin.StateDir); stateDir != "" {
+			if _, checkErr := plugins.CheckOrchestrationCapability(stateDir, "", h.opts.Plugin.Name); checkErr != nil {
+				return nil, http.StatusForbidden, checkErr
+			}
+		}
+		if h.opts.Orchestration != nil {
+			return invokePluginOrchestrator(ctx, h.opts.Orchestration, h.opts.Plugin.Name, op, []byte(raw))
+		}
+		if h.opts.OrchestrationFunc != nil {
+			patched, patchErr := injectOrchestrationPluginName([]byte(raw), h.opts.Plugin.Name)
+			if patchErr != nil {
+				return nil, http.StatusBadRequest, patchErr
+			}
+			return h.opts.OrchestrationFunc(ctx, op, patched)
+		}
+		return nil, http.StatusServiceUnavailable, errors.New("topic orchestration is unavailable in this runtime")
+	}), nil
+}
+
+func injectOrchestrationPluginName(raw []byte, pluginName string) (json.RawMessage, error) {
+	var m map[string]any
+	if len(bytes.TrimSpace(raw)) == 0 {
+		m = map[string]any{}
+	} else if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("invalid request object: %w", err)
+	}
+	if m == nil {
+		m = map[string]any{}
+	}
+	m["plugin"] = pluginName
+	out, err := json.Marshal(m)
+	return json.RawMessage(out), err
+}
+
+func invokePluginOrchestrator(ctx context.Context, orch plugins.Orchestrator, pluginName, op string, raw []byte) (any, int, error) {
+	switch strings.TrimSpace(op) {
+	case "create":
+		var req plugins.OrchestrationCreateRequest
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, http.StatusBadRequest, err
+			}
+		}
+		req.Plugin = pluginName
+		res, err := orch.CreateTopic(ctx, req)
+		return res, 0, err
+	case "send":
+		var req plugins.OrchestrationSendRequest
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, http.StatusBadRequest, err
+			}
+		}
+		req.Plugin = pluginName
+		res, err := orch.SendMessage(ctx, req)
+		return res, 0, err
+	case "status":
+		var req plugins.OrchestrationStatusRequest
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, http.StatusBadRequest, err
+			}
+		}
+		req.Plugin = pluginName
+		res, err := orch.Status(ctx, req)
+		return res, 0, err
+	case "read":
+		var req plugins.OrchestrationReadRequest
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, http.StatusBadRequest, err
+			}
+		}
+		req.Plugin = pluginName
+		res, err := orch.ReadMessages(ctx, req)
+		return res, 0, err
+	case "stop":
+		var req plugins.OrchestrationStopRequest
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, http.StatusBadRequest, err
+			}
+		}
+		req.Plugin = pluginName
+		res, err := orch.StopTopic(ctx, req)
+		return res, 0, err
+	default:
+		return nil, http.StatusBadRequest, fmt.Errorf("unknown topics operation %q", op)
+	}
 }
 
 func (h *Host) nativeLog(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {

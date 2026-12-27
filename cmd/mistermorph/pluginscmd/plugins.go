@@ -35,7 +35,7 @@ func NewWithChannel(channelDeps ChannelDependencies) *cobra.Command {
 		Short: "Install and manage plugins (Claude Code plugin format)",
 	}
 	cmd.AddCommand(newListCmd(), newInstallCmd(), newUpdateCmd(), newRemoveCmd(),
-		newEnableCmd(true), newEnableCmd(false), newConfigCmd(), newNotifyCmd(), newFieldCmd(),
+		newEnableCmd(true), newEnableCmd(false), newConfigCmd(), newNotifyCmd(), newTopicCmd(), newFieldCmd(),
 		newValidateCmd(), newJobsCmd(), newChannelCmd(channelDeps))
 	// A failed command says why; the usage text would bury that for the programs that call notify.
 	for _, sub := range cmd.Commands() {
@@ -302,7 +302,7 @@ func printPreview(out io.Writer, p plugins.Preview) {
 		}
 	}
 	if len(p.Capabilities) > 0 {
-		fmt.Fprintf(out, "\n  Capabilities: %s\n", strings.Join(p.Capabilities, ", "))
+		fmt.Fprintf(out, "\n  Capabilities: %s\n", strings.Join(plugins.FormatPreviewCapabilities(p.Capabilities), ", "))
 	}
 	if p.Canvas != nil {
 		fmt.Fprintf(out, "\n  Adds a page to the Console: %s\n", p.Canvas.Title)
@@ -376,7 +376,7 @@ func printPreview(out io.Writer, p plugins.Preview) {
 	if p.MemoryProblem != "" {
 		fmt.Fprintf(out, "\n  Its memory does not read: %s\n", p.MemoryProblem)
 	}
-	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && len(p.MCPServers) == 0 && p.Channel == nil && p.Memory == nil && p.Canvas == nil {
+	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && len(p.MCPServers) == 0 && p.Channel == nil && p.Memory == nil && p.Canvas == nil && len(p.Capabilities) == 0 {
 		fmt.Fprintln(out, "\n  It has no skills, no hooks and no roles.")
 	}
 	if len(p.Skipped) > 0 {

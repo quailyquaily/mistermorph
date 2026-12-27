@@ -247,8 +247,9 @@ type Manager struct {
 	signature string
 	provider  *Provider
 	// failed and failedAt are the signature a module did not start from, and when.
-	failed   string
-	failedAt time.Time
+	failed        string
+	failedAt      time.Time
+	orchestration plugins.Orchestrator
 }
 
 var (
@@ -266,6 +267,21 @@ func For(stateDir string) *Manager {
 		managers[stateDir] = m
 	}
 	return m
+}
+
+// SetOrchestration binds an in-process topic orchestrator for memory modules running in this
+// state folder. Changing the orchestrator restarts any active module on its next call.
+func (m *Manager) SetOrchestration(orch plugins.Orchestrator) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.orchestration == orch {
+		return
+	}
+	m.orchestration = orch
+	m.stopLocked()
 }
 
 // Active returns the provider that keeps the memories, starting its module when it is not
@@ -306,7 +322,7 @@ func (m *Manager) Active(ctx context.Context, log *slog.Logger) *Provider {
 		return nil
 	}
 	m.stopLocked()
-	provider, err := start(ctx, log, store, plugin)
+	provider, err := start(ctx, log, store, plugin, m.orchestration)
 	if err != nil {
 		m.failed, m.failedAt = signature, time.Now()
 		log.Warn("plugin_memory_not_started", "plugin", plugin.Name, "error", err.Error())
@@ -352,7 +368,7 @@ func fileStamp(path string) string {
 	return fmt.Sprintf("%d/%d", info.ModTime().UnixNano(), info.Size())
 }
 
-func start(ctx context.Context, log *slog.Logger, store *plugins.Store, plugin *plugins.Plugin) (*Provider, error) {
+func start(ctx context.Context, log *slog.Logger, store *plugins.Store, plugin *plugins.Plugin, orch plugins.Orchestrator) (*Provider, error) {
 	// Settings that do not read would start the module without the ones it needs.
 	if plugin.ConfigProblem != "" {
 		return nil, fmt.Errorf("its settings do not read: %s", plugin.ConfigProblem)
@@ -374,6 +390,7 @@ func start(ctx context.Context, log *slog.Logger, store *plugins.Store, plugin *
 		RedactSecrets: secrets,
 		HTTPClient:    &http.Client{Timeout: ingestTimeout},
 		Logger:        log.With("plugin", plugin.Name, "module", "memory"),
+		Orchestration: orch,
 	})
 	if err != nil {
 		return nil, err

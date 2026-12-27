@@ -39,6 +39,13 @@ export interface Host {
     randomHex(bytes?: number): string;
   };
 
+  /**
+   * Multi-topic Console conversation orchestration. Resolves only when the calling plugin declares
+   * `"capabilities": ["orchestration"]` in `.morph-plugin/plugin.json`; otherwise every method
+   * rejects with `capability_not_declared` (status 403).
+   */
+  readonly topics: TopicsHost;
+
   /** Waits for a number of milliseconds. */
   sleep(ms: number): Promise<void>;
 }
@@ -63,4 +70,102 @@ export interface FetchResponse {
   text: string;
   /** The body, parsed as JSON; throws when it is not JSON. */
   json(): any;
+}
+
+export interface TopicsHost {
+  /** Creates a new Console topic (optionally in a fresh git worktree and/or submitting an initial task). */
+  create(req: TopicCreateRequest): Promise<TopicCreateResult>;
+  /** Sends a message to a Console session, optionally holding delivery unless idle past `only_if_idle_ms`. */
+  send(req: TopicSendRequest): Promise<TopicSendResult>;
+  /** Inspects state, waiting prompts, latest reply, workspace, and token spend for up to 128 sessions. */
+  status(req: TopicStatusRequest | string[]): Promise<TopicStatusResult>;
+  /** Reads recent secret-redacted user/assistant messages (newest last; default 20, max 100). */
+  read(req: TopicReadRequest | string, limit?: number): Promise<TopicReadResult>;
+  /** Cancels any active run or direct-coder turn in the target Console session. */
+  stop(req: TopicStopRequest | string): Promise<TopicStopResult>;
+}
+
+export interface TopicCreateRequest {
+  title: string;
+  task?: string;
+  workspace?: string;
+  worktree?: "inherit" | "new";
+  coder?: string;
+  role?: string;
+  model_profile?: string;
+  origin_session?: string;
+  attach_plugins?: string[];
+}
+
+export interface TopicCreateResult {
+  topic_id: string;
+  session_id: string;
+  task_id?: string;
+  workspace_dir?: string;
+}
+
+export interface TopicSendRequest {
+  session_id: string;
+  text: string;
+  only_if_idle_ms?: number;
+}
+
+export interface TopicSendResult {
+  delivered: boolean;
+  reason?: "running" | "waiting" | "settling";
+  state?: string;
+  task_id?: string;
+  session_id?: string;
+}
+
+export interface TopicStatusRequest {
+  sessions: string[];
+}
+
+export interface TopicUsage {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+}
+
+export interface TopicSessionStatus {
+  exists: boolean;
+  state?: "idle" | "running" | "waiting" | "done" | "error";
+  updated_at?: string;
+  settled_at?: string;
+  waiting_kind?: "approval" | "question";
+  ask_summary?: string;
+  last_reply?: string;
+  workspace_dir?: string;
+  coder?: string;
+  usage?: TopicUsage;
+}
+
+export interface TopicStatusResult {
+  sessions: Record<string, TopicSessionStatus>;
+}
+
+export interface TopicReadRequest {
+  session_id: string;
+  limit?: number;
+}
+
+export interface TopicMessage {
+  role: "user" | "assistant";
+  text: string;
+  created_at: string;
+}
+
+export interface TopicReadResult {
+  session_id: string;
+  messages: TopicMessage[];
+}
+
+export interface TopicStopRequest {
+  session_id: string;
+}
+
+export interface TopicStopResult {
+  stopped: boolean;
 }
