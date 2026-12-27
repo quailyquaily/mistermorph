@@ -162,3 +162,15 @@ Decisions: `history:v1:start` marker cannot collide with real `history:v1:<sha25
 Installs: none.
 
 Tests: factory test command passes (gofmt clean, `go vet ./...`, `go test ./...` exit 0), re-verified by manager in the worktree including the full suite. Not checked: live upstream LLM behaviour (mock clients only). No UI changed.
+
+## factory · review · 2026-12-27 12:11
+head: adf8f09c4682629e7559535001cbd1af319fba47
+verdict: fix
+fix:
+- [P1] agent/context_compaction_engine.go:71,402,969: anti-thrash state does not survive across turns. With window 100000 and trigger 16000, a preventive compaction followed by a measured 18827 tokens should suspend at 18827 (re-arm at 28827), but thrashState/suspendedAtTokens live only in the current engineLoopState (and approval-resume snapshot), and the wireRatio calibrated by that measured call is never written back to the checkpoint (ContextCheckpoint has WireRatio/SourceModel but no thrash fields; initLoopCompactionState only restores WireRatio). A following Engine.Run at 18850 tokens re-invokes the summarizer. The same session must keep honoring the four re-arm conditions across turns, and the latest valid wireRatio must be retained.
+notes:
+- [P2] internal/contextcheckpoint/history.go:132: first-turn `history:v1:start` marker never expires once the original message normally enters history; with history sliding from [a,b] to [b,c], a checkpoint covering `a` is still kept. Preserve interrupt recovery without losing normal history-window expiry semantics.
+- [P2] agent/context_compaction_archive.go:641: a long data URI embedded inside a single JSON string still causes the whole string to be re-encoded after recursive replacement (e.g. `\u003c`/`\u003e` become `<`/`>`), so the archive is not byte-preserved outside the specified binary replacement/caps.
+- [P3] agent/context_compaction_stage2_test.go:165: existing anti-thrash tests verify the four re-arm conditions on a single engineLoopState but do not cover two consecutive Engine.Run calls sharing a checkpoint.
+Round-1 P1 recheck: P1-1 resolved (`agent/context_checkpoint_store.go`, `internal/contextcheckpoint/history.go`; first-turn/same-turn interrupt tests pass), P1-2 resolved (`agent/context_compaction_gaps.go` channel-JSON decoding + tool-record exclusion tests pass), P1-3 resolved for ordinary large JSON (`TestCompactionArchivePreservesLargeIndentedJSONVerbatimAndStripsBinaryInPlace` passes; remaining embedded-string re-encode issue is the P2 above). Round-1 P2/P3 regression tests pass.
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed (exit 0) in coder review and manager re-run in throwaway HOME; targeted regression tests ran 3x. No installs. Not checked: live LLM metering/overflow (mock clients only). Sent back to new/ for fix round 3 (round 2 of max 3).
