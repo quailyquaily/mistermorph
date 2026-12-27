@@ -47,7 +47,11 @@ func TestSharedChatClearClearsContextAcrossClients(t *testing.T) {
 			first := a.submit("", "before-clear-marker", "")
 			a.wait(first.ID, daemonruntime.TaskDone)
 			compact := a.submit(first.TopicID, "/ctx compact", "")
-			a.wait(compact.ID, daemonruntime.TaskDone)
+			compactDone := a.wait(compact.ID, daemonruntime.TaskDone)
+			resMap, _ := compactDone.Result.(map[string]any)
+			if cpText, _ := resMap["context_checkpoint"].(string); !strings.Contains(cpText, "acceptance-checkpoint-summary") || strings.Contains(cpText, "<context_checkpoint>") {
+				t.Fatalf("compact result context_checkpoint = %q, want unwrapped summary", cpText)
+			}
 			cleared := b.submit(first.TopicID, command, "")
 			result := b.wait(cleared.ID, daemonruntime.TaskDone)
 			if !strings.Contains(chathistory.TaskReplyText(result), "Session reset") {

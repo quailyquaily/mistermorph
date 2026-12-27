@@ -36,6 +36,7 @@ import {
 import type { ArtifactPreviews } from "../../components/chat/ArtifactPreviewCard";
 import type { HistoryItem } from "../../components/chat/ChatHistoryItem";
 import { ChatActivityEntries, ChatPlanSteps, planProgress } from "../../components/chat/ChatStatusCard";
+import { ChatCompactionDetail, compactionFigure } from "../../components/chat/ChatCompactionDetail";
 import { ChatTerminal, TERMINAL_BG, TERMINAL_FG, TERMINAL_MUTED, TERMINAL_NOTE } from "../../components/chat/ChatTerminal";
 import { ChatWorkerOutput, replyWorkers, WorkerProfileImage } from "../../components/chat/ChatWorkerRoster";
 import { ChatProcessTree } from "../../components/chat/ChatProcessTree";
@@ -149,6 +150,7 @@ export function ActivityDetailPanel(props: {
   const steps = (): any[] => (Array.isArray(item()?.plan?.steps) ? item()!.plan.steps : []);
   const entries = () => replyActivityEntries(item()?.activity);
   const reasoning = () => String(item()?.reasoning ?? "").trim();
+  const compaction = () => String(item()?.contextCheckpoint ?? "").trim();
   const taskID = () => String(item()?.taskId || props.detail.taskID || "").trim();
   const processEndpointRef = () => String(item()?.endpointRef || props.endpointRef || "").trim();
   // Subscribe to task processes here too so the Processes tab stays live even if the message row
@@ -176,6 +178,8 @@ export function ActivityDetailPanel(props: {
           return { id, label: t("chat_processes_title"), testID: "chat-detail-tab-processes" };
         case "plan":
           return { id, label: t("chat_plan_title"), count: planProgress(item()?.plan), testID: "chat-detail-tab-plan" };
+        case "compaction":
+          return { id, label: t("chat_compaction_title"), count: compactionFigure(item()?.contextCompaction) || undefined, testID: "chat-detail-tab-compaction" };
       }
     });
   const showTabs = () => kind() !== "worker" && replyTabs().length >= 2;
@@ -196,11 +200,17 @@ export function ActivityDetailPanel(props: {
         return t("chat_reasoning_title");
       case "processes":
         return t("chat_processes_title");
+      case "compaction":
+        return t("chat_compaction_title");
       default:
         return worker()?.displayName || t("chat_workers_title");
     }
   };
-  const figure = () => (kind() === "plan" && steps().length > 0 ? planProgress(item()?.plan) : "");
+  const figure = () => {
+    if (kind() === "plan" && steps().length > 0) return planProgress(item()?.plan);
+    if (kind() === "compaction") return compactionFigure(item()?.contextCompaction);
+    return "";
+  };
   const markState = () => {
     if (kind() === "worker") {
       const state = String(worker()?.state || "");
@@ -219,6 +229,8 @@ export function ActivityDetailPanel(props: {
         return reasoning() !== "";
       case "processes":
         return taskID() !== "";
+      case "compaction":
+        return compaction() !== "";
       default:
         return worker() !== null;
     }
@@ -339,6 +351,11 @@ export function ActivityDetailPanel(props: {
                   taskID={taskID()}
                   onEnded={(byStop) => props.onProcessesEnded?.(byStop)}
                 />
+              </ChatTerminal>
+            </If>
+            <If when={kind() === "compaction"}>
+              <ChatTerminal flush={props.dark}>
+                <ChatCompactionDetail text={compaction()} meta={item()?.contextCompaction} />
               </ChatTerminal>
             </If>
             <If when={kind() === "worker" && worker()}>

@@ -7,10 +7,10 @@
 // so a plan, progress or output still streaming keeps growing there.
 import { signal, untracked } from "nsh";
 
-export type ReplyDetailKind = "activity" | "reasoning" | "processes" | "plan";
+export type ReplyDetailKind = "activity" | "reasoning" | "processes" | "plan" | "compaction";
 
-/** Fixed priority order for the four reply detail sections (footer entry and Workbench tabs). */
-export const REPLY_DETAIL_KINDS: readonly ReplyDetailKind[] = ["activity", "reasoning", "processes", "plan"];
+/** Fixed priority order for the reply detail sections (footer entry and Workbench tabs). */
+export const REPLY_DETAIL_KINDS: readonly ReplyDetailKind[] = ["activity", "reasoning", "processes", "plan", "compaction"];
 
 export type ActivityDetailKind = ReplyDetailKind | "worker";
 
@@ -64,6 +64,7 @@ export function availableReplyDetailKinds(
   if (options.showReasoning !== false && cleanText(item.reasoning) !== "") kinds.push("reasoning");
   if (options.processesLive === true) kinds.push("processes");
   if (Array.isArray(item.plan?.steps) && item.plan.steps.length > 0) kinds.push("plan");
+  if (cleanText(item.contextCheckpoint) !== "") kinds.push("compaction");
   return kinds;
 }
 

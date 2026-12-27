@@ -905,6 +905,10 @@ export function ChatHistoryItem(props: {
                 <ChatNoticeLine
                   state={status() === "failed" ? "error" : isTerminalStatus(status()) ? "on" : "running"}
                   text={String(item()?.text ?? "")}
+                  caret="detail"
+                  open={detailsSelected()}
+                  focus={focusDetails()}
+                  onPress={String(item()?.contextCheckpoint ?? "").trim() !== "" ? () => openDetail("compaction") : undefined}
                   testID="chat-context-notice"
                 />
               </If>

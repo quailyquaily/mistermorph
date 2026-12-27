@@ -1119,6 +1119,7 @@ func (e *Engine) compactContext(ctx context.Context, st *engineLoopState, step i
 		ActivityID: "context_compaction",
 		Status:     "done",
 		Reason:     decision.Reason,
+		Text:       FormatContextCheckpointDisplay(checkpoint.Message),
 		Args: map[string]any{
 			"messages_before": oldMessageCount,
 			"messages_after":  len(st.messages),
@@ -1271,6 +1272,7 @@ func (e *Engine) commitStage1OnlyCompaction(
 		ActivityID: "context_compaction",
 		Status:     "done",
 		Reason:     decision.Reason,
+		Text:       FormatContextCheckpointDisplay(checkpoint.Message),
 		Args: map[string]any{
 			"messages_before": oldMessageCount,
 			"messages_after":  len(st.messages),

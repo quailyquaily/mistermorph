@@ -490,6 +490,28 @@ function taskReasoning(task) {
   return normalizeReasoning(task?.result?.reasoning);
 }
 
+function normalizeContextCheckpoint(raw) {
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
+function taskContextCheckpoint(task) {
+  return normalizeContextCheckpoint(task?.result?.context_checkpoint);
+}
+
+function normalizeContextCompaction(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const messagesBefore = Number(raw.messages_before ?? raw.messagesBefore) || 0;
+  const messagesAfter = Number(raw.messages_after ?? raw.messagesAfter) || 0;
+  const revision = Number(raw.revision) || 0;
+  const stage = typeof raw.stage === "string" ? raw.stage.trim() : "";
+  if (!messagesBefore && !messagesAfter && !revision && !stage) return null;
+  return { messagesBefore, messagesAfter, revision, stage };
+}
+
+function taskContextCompaction(task) {
+  return normalizeContextCompaction(task?.result?.context_compaction);
+}
+
 function chatApprovalReasonText(raw, t) {
   const reason = String(raw || "").trim().toLowerCase();
   switch (reason) {
@@ -641,6 +663,8 @@ function taskHistoryItems(task, t, options = {}) {
       elevations: taskElevations(task),
       activity: taskActivity(task),
       reasoning: taskReasoning(task),
+      contextCheckpoint: taskContextCheckpoint(task),
+      contextCompaction: taskContextCompaction(task),
       approval: taskApprovalState(task),
       approvalBusy: false,
       approvalError: "",
@@ -1033,6 +1057,8 @@ export {
   mergeLiveHistoryItems,
   mergeRefreshedHistoryItems,
   normalizeActivity,
+  normalizeContextCheckpoint,
+  normalizeContextCompaction,
   normalizeElevations,
   normalizeHistoryFileReferences,
   normalizeInsights,
@@ -1043,6 +1069,8 @@ export {
   normalizeTopicID,
   taskActivity,
   taskAgentText,
+  taskContextCheckpoint,
+  taskContextCompaction,
   taskDurationLabel,
   taskElevations,
   taskInsights,

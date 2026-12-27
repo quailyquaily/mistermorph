@@ -12,6 +12,7 @@ import {
   createFocusReturn,
   firstReplyDetailKind,
 } from "../components/chat/activityDetail";
+import { compactionSpans } from "../components/chat/ChatCompactionDetail";
 import { localEndpoint, openConsole, type ApiRequest } from "./harness";
 import { clampWorkbenchShare, workbenchHeight } from "../components/frame/Workbench";
 
@@ -860,4 +861,73 @@ test("single-section header upgrades smoothly to tabs in place, and tab switches
   await app.press("id:show-reply-2");
   await app.waitFor("id:chat-detail-activity");
   expect(app.shows("text:mounts:3")).toBe(true);
+});
+
+test("pressing a Context compacted notice opens its checkpoint Markdown in the detail panel and toggles it closed", async () => {
+  expect(
+    compactionSpans("Checked `read_file` on agent/engine.go at 89ce6c8c and https://docs.example.com/spec.")
+      .filter((s) => s.kind !== "plain")
+      .map((s) => `${s.kind}:${s.copyValue}`),
+  ).toEqual(["code:read_file", "path:agent/engine.go", "id:89ce6c8c", "url:https://docs.example.com/spec"]);
+
+  const compactWithCheckpoint = task("t_compact_1", {
+    task: "/ctx compact",
+    status: "done",
+    finished_at: NOW,
+    result: {
+      final: { output: "Context compacted." },
+      context_compaction: { messages_before: 18, messages_after: 4, revision: 2 },
+      context_checkpoint: [
+        "## Summary",
+        "Folded 14 messages covering shell truncation in `agent/engine.go` at 89ce6c8c.",
+        "",
+        "## Constraints",
+        "- Never commit docs/alma-research-report.md",
+        "",
+        "## Progress",
+        "### Completed",
+        "- Shipped compaction archives",
+        "### In Progress",
+        "- Polish detail panel",
+        "",
+        "## Compaction Archives",
+        "Full verbatim pre-compaction transcripts are archived at:",
+        "- workspace_dir/.mistermorph/compaction-archives/topic-1/0001-20261227T130000Z.md",
+      ].join("\n"),
+    },
+  });
+  const compactLegacy = task("t_compact_old", {
+    task: "/ctx compact",
+    status: "done",
+    finished_at: NOW,
+    result: { final: { output: "Context compacted." } },
+  });
+  const { app } = await openConsole({
+    location: CHAT,
+    api: { ...API, "GET /proxy:/tasks": listOf(compactLegacy, compactWithCheckpoint) },
+  });
+  await app.waitFor("id:chat-context-notice >> nth=1");
+  expect(app.shows("id:chat-detail-panel")).toBe(false);
+
+  // Legacy compaction row without context_checkpoint stays a plain non-pressable notice line; only the checkpoint-backed row is a button.
+  expect(app.count("id:chat-context-notice")).toBe(2);
+  expect(app.count("role:button[Context compacted.]")).toBe(1);
+
+  // New compaction row opens the detail panel with IN CONTEXT vs ON DISK zones, stats, progress tags, and archive file row.
+  await app.press("id:chat-context-notice >> nth=1");
+  await app.waitFor("id:chat-detail-compaction");
+  expect(app.shows("id:chat-detail-tabs")).toBe(false);
+  expect(app.shows("id:chat-compaction-badge-in-context")).toBe(true);
+  expect(app.shows("id:chat-compaction-badge-on-disk")).toBe(true);
+  expect(app.shows("id:chat-compaction-archive-0")).toBe(true);
+  expect(inPanel(app, "Compaction")).toBe(true);
+  expect(inPanel(app, "18 → 4")).toBe(true);
+  expect(inPanel(app, "18 → 4 msgs · rev #2")).toBe(true);
+  expect(inPanel(app, "IN CONTEXT")).toBe(true);
+  expect(inPanel(app, "ON DISK")).toBe(true);
+  expect(inPanel(app, "workspace_dir/.mistermorph/compaction-archives/topic-1/0001-20261227T130000Z.md")).toBe(true);
+
+  // Pressing the same notice line again closes the detail panel.
+  await app.press("id:chat-context-notice >> nth=1");
+  await app.waitFor("id:chat-detail-panel", { state: "gone" });
 });

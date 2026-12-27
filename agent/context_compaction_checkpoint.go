@@ -1154,6 +1154,41 @@ func previousArchivePathsFromCheckpoint(checkpoint ContextCheckpoint, hasCheckpo
 	return extractArchivePathsFromFiles(content.References.Files)
 }
 
+// FormatContextCheckpointDisplay extracts a human-readable Markdown summary from a persisted
+// checkpoint message (unwrapping <context_checkpoint> / <compaction_archives> tags or rendering
+// legacy JSON checkpoints without trailing system continuation instructions).
+func FormatContextCheckpointDisplay(message llm.Message) string {
+	raw := strings.TrimSpace(message.Content)
+	if raw == "" {
+		return ""
+	}
+	if openIdx := strings.Index(raw, contextCheckpointOpenTag); openIdx >= 0 {
+		afterOpen := raw[openIdx+len(contextCheckpointOpenTag):]
+		if closeIdx := strings.LastIndex(afterOpen, contextCheckpointCloseTag); closeIdx >= 0 {
+			body := strings.TrimSpace(afterOpen[:closeIdx])
+			var archBody string
+			if archOpen := strings.Index(raw, compactionArchivesOpenTag); archOpen >= 0 {
+				afterArch := raw[archOpen+len(compactionArchivesOpenTag):]
+				if archClose := strings.Index(afterArch, compactionArchivesCloseTag); archClose >= 0 {
+					archBody = strings.TrimSpace(afterArch[:archClose])
+				}
+			}
+			if archBody != "" {
+				return strings.TrimSpace(body + "\n\n## Compaction Archives\n" + archBody)
+			}
+			return body
+		}
+	}
+	if content, ok := parseCheckpointEnvelope(message); ok {
+		body := strings.TrimSpace(renderCheckpointMarkdownBody(content))
+		if archivesNote := strings.TrimSpace(buildCompactionArchivesEnvelopeNote(extractArchivePathsFromFiles(content.References.Files))); archivesNote != "" {
+			return strings.TrimSpace(body + "\n\n## Compaction Archives\n" + archivesNote)
+		}
+		return body
+	}
+	return strings.TrimSpace(strings.TrimSuffix(raw, checkpointContinueInstruction))
+}
+
 func replaceMessagesWithCheckpoint(messages []llm.Message, fixedMessageCount int, selection transcriptSelection, checkpoint llm.Message) ([]llm.Message, error) {
 	if fixedMessageCount < 0 || fixedMessageCount > len(messages) {
 		return nil, fmt.Errorf("fixed message count %d is out of range", fixedMessageCount)

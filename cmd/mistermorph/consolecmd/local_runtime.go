@@ -2740,7 +2740,19 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 	if consoleSoloRun(job) {
 		soloSources = solo.NewSourceCollector(job.TaskID).WithSoloThreads(r.store.TopicIsWorkThread)
 	}
+	var latestContextCheckpoint string
+	var latestContextCompactionMeta map[string]any
 	eventSink := agent.EventSinkFunc(func(ctx context.Context, event agent.Event) {
+		if strings.TrimSpace(event.Kind) == agent.EventKindContextCompactionDone {
+			progressMu.Lock()
+			if text := strings.TrimSpace(event.Text); text != "" {
+				latestContextCheckpoint = text
+			}
+			if len(event.Args) > 0 {
+				latestContextCompactionMeta = cloneConsoleArgs(event.Args)
+			}
+			progressMu.Unlock()
+		}
 		trace.HandleEvent(ctx, event)
 		previewSink.HandleEvent(ctx, event)
 		soloSources.HandleEvent(ctx, event)
@@ -2888,8 +2900,33 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 	previewSink.Close()
 	progressMu.Lock()
 	activity := cloneConsoleActivityProgress(latestActivity)
+	contextCheckpoint := latestContextCheckpoint
+	contextCompactionMeta := cloneConsoleArgs(latestContextCompactionMeta)
 	progressMu.Unlock()
+	if contextCheckpoint == "" && runErr == nil && chatcommands.IsContextCompactCommand(job.Task) &&
+		job.Generation != nil && job.Generation.bundle != nil && job.Generation.bundle.taskRuntime != nil {
+		isIncognito := false
+		if topic, exists := r.store.GetTopic(strings.TrimSpace(job.TopicID)); exists && topic != nil && topic.Incognito {
+			isIncognito = true
+		}
+		if !isIncognito {
+			if prepared, prepErr := job.Generation.bundle.taskRuntime.PrepareContextHistory(workerCtx, conversationKey, nil, chathistory.ChatHistoryItem{}); prepErr == nil && prepared.Store != nil {
+				if cp, found, loadErr := prepared.Store.Load(workerCtx); loadErr == nil && found {
+					contextCheckpoint = strings.TrimSpace(agent.FormatContextCheckpointDisplay(cp.Message))
+					if len(contextCompactionMeta) == 0 && cp.Revision > 0 {
+						contextCompactionMeta = map[string]any{"revision": cp.Revision}
+					}
+				}
+			}
+		}
+	}
 	result := buildConsoleTaskResult(final, agentCtx, activity, reasoningSink.Snapshot())
+	if contextCheckpoint != "" {
+		result["context_checkpoint"] = contextCheckpoint
+	}
+	if len(contextCompactionMeta) > 0 {
+		result["context_compaction"] = contextCompactionMeta
+	}
 	result["trace"] = trace.Snapshot()
 	if sources := soloSources.Sources(); len(sources) > 0 {
 		result[daemonruntime.SoloSourcesResultKey] = sources
