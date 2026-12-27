@@ -80,3 +80,18 @@ What was built: JS hook handlers (type:"js", entry+export, same input/output con
 Decisions taken (deviations from plan noted): default JS canvas action export is "onAction" with fallback to the action name; per-plugin signature isolation (fastSig/fullSig split) so changing one plugin does not restart others' tool/service VMs; short-lived vs long-lived benchmark: short-lived Start+CallHook+Close ~0.84ms/op vs warm CallHook ~5.4µs/op — hooks/actions stay short-lived per plan. Installs: none.
 
 Not checked: live browser/desktop WebView interaction with the Console (web/console-nsh sources untouched).
+
+## factory · review · 2026-12-28 02:49
+head: df4970e6cb52fd47443fe6e558eb3862346039ed
+verdict: fix
+fix:
+- [P1] internal/daemonruntime/server_plugins.go:25: on standalone daemon startup, enabled services wait for the first task or plugin change before running, and server shutdown never calls the service manager's Close; background services must start and stop with the server, without waiting for a model task.
+- [P1] web/console-nsh/lib/core/chat-approvals.js:266: the install preview drops the service field, and Settings (web/console-nsh/components/settings/PluginsPanel.tsx:499) does not show it either, so a user approving an install cannot see the plugin will run background code automatically, nor inspect the service declaration afterwards; the install card and Settings page must show the service entry and its declaration error.
+- [P1] internal/pluginjs/jsvm/host.go:854: cancelling a task or timing out during tool execution only ends the Go caller's wait; a long-running VM keeps executing, e.g. after a sleep it can still write Canvas state or send HTTP requests; tool calls must honour their context so cancellation stops subsequent operations of that call.
+- [P1] internal/pluginjs/jsvm/host.go:407: module initialisation waits on readyCh unconditionally, so a top-level infinite loop in a JS file cannot be interrupted by the hook timeout, and service initialisation can block Console startup; module loading must be bounded by timeout and cancellation, and a broken plugin must not block the whole runtime.
+- [P1] internal/plugins/hooks.go:627: when a Stop hook returns a systemMessage containing a configured secret, readHookOutcome writes the raw text to the log at line 793 before redaction runs; JS hook output must be secret-redacted before it enters any log.
+notes:
+- [P2] internal/plugins/tools_spec.go:86: with the global tools.tool_search.enabled on, a tool that only declares entry is still directly visible; the implementation additionally requires the plugin to declare its own tool_search.enabled, and an integration test pins that behaviour; the deferred-discovery condition should match the item definition.
+- [P2] internal/plugintools/plugintools.go:212: editing a helper JS file imported by a symlinked plugin, with entry and config unchanged, leaves the tool VM running old code; internal/pluginservice/pluginservice.go:282 uses the same signature policy; update detection should cover the files actually loaded while keeping per-plugin isolation.
+- [P2] internal/pluginservice/pluginservice.go:154: a service that runs over five minutes and then errors does not reset its accumulated backoff; per plan, backoff reset should follow uptime.
+- [P3] assets/schema/morph-plugin.schema.json:594: a Canvas action declaring export without entry passes the schema but the loader rejects it; schema and loader constraints on the field dependency should agree.
