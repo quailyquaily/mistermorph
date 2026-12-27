@@ -112,6 +112,7 @@ let removed = new Map<string, number>();
 const runs = signal<any[]>([]);
 let runsKey = "";
 const finished = signal<Map<string, string>>(new Map());
+const finishedByRun = signal<Map<string, { id: string; status: string }>>(new Map());
 const runsLoaded = signal(false);
 const runsError = signal("");
 let runsAsOf = 0;
@@ -174,6 +175,7 @@ function reset() {
     pagesError.set("");
     runs.set([]);
     finished.set(new Map());
+    finishedByRun.set(new Map());
     runsLoaded.set(false);
     runsError.set("");
     lookingUp.set(new Set());
@@ -341,17 +343,21 @@ async function readRuns(ref: string) {
     const list = todoRunList(data?.runs);
     const key = list.map((run: any) => `${run.jobID}:${run.state}:${run.runID}:${run.stopping ? 1 : 0}`).join("|");
     const ended = new Map<string, string>();
+    const normalizedFinished = normalizeFinishedTodoRuns(data?.finished) as Map<string, { id: string; status: string }>;
     // Newest last: how a job's latest known run ended.
-    for (const entry of (normalizeFinishedTodoRuns(data?.finished) as Map<string, { id: string; status: string }>).values()) {
+    for (const entry of normalizedFinished.values()) {
       if (entry.id) ended.set(entry.id, entry.status);
     }
     const endedKey = (map: Map<string, string>) => [...map].map(([id, status]) => `${id}:${status}`).join("|");
+    const runEndedKey = (map: Map<string, { id: string; status: string }>) =>
+      [...map].map(([runID, entry]) => `${runID}:${entry.id}:${entry.status}`).join("|");
     batch(() => {
       if (key !== runsKey) {
         runsKey = key;
         runs.set(list);
       }
       if (endedKey(ended) !== endedKey(untracked(finished))) finished.set(ended);
+      if (runEndedKey(normalizedFinished) !== runEndedKey(untracked(finishedByRun))) finishedByRun.set(normalizedFinished);
       runsLoaded.set(true);
       runsError.set("");
     });
@@ -364,6 +370,7 @@ async function readRuns(ref: string) {
         runsKey = "";
         runs.set([]);
         finished.set(new Map());
+        finishedByRun.set(new Map());
         runsLoaded.set(true);
         runsError.set("");
       });
@@ -496,6 +503,8 @@ export const soloJobs = (group: SoloJobGroup | "all") => (group === "all" ? allJ
 export const soloPinned = () => pinned();
 /** How a job's latest run the runtime still remembers ended: "done", "failed", "canceled", or "". */
 export const soloJobEnded = (jobID: string) => finished().get(jobID) || "";
+/** All finished TODO runs reported by GET /todo/runs, keyed by run ID -> { id (jobID), status }. */
+export const soloFinishedRuns = () => finishedByRun();
 /** A job's name, for a run whose topic is not there yet ("" while it is not known). */
 export const soloJobTitle = (jobID: string) => jobTitles().get(jobID) || "";
 /** Whether the topic a run would open is still being asked for. */
@@ -657,6 +666,7 @@ export function useSoloWork(demand: () => Demand | null = () => null) {
     runsKey = "";
     runs.set([]);
     finished.set(new Map());
+    finishedByRun.set(new Map());
     runsLoaded.set(false);
     runsError.set("");
   });

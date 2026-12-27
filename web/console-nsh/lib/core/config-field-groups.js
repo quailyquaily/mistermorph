@@ -530,6 +530,19 @@ export const CONSOLE_DEPLOYMENT_CONFIG_GROUPS = [
         editor: "directory",
         note: "Optional override for custom Web Console build files.",
       },
+      {
+        path: "console.away_recap.enabled",
+        label: "Away recaps",
+        type: "bool",
+        note: "Generate a short inline recap when returning to a quiet topic after non-trivial work, and show a digest when returning to Solo.",
+      },
+      {
+        path: "console.away_recap.quiet_minutes",
+        label: "Away recap quiet minutes",
+        type: "int",
+        dependsOn: "console.away_recap.enabled",
+        note: "Minutes of inactivity before an away recap or Solo digest is shown (1 to 1440, default 5).",
+      },
     ],
   },
 ];

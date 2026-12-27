@@ -325,7 +325,7 @@ function History(props: { conversation: Conversation; topInset: number; endInset
   const memoryKey = scrollAreaKey(3, "history");
   return (
     <ChatHistoryList
-      items={c.chatHistoryItems()}
+      items={c.timelineHistoryItems()}
       loading={c.historySwitching()}
       loadingText={t("chat_history_loading")}
       emptyText={t("chat_empty")}

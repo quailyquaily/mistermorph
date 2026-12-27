@@ -21,8 +21,10 @@ import { computed, Scroll, Text, View } from "nsh";
 import { t } from "../../components/chat/i18n";
 import { createScrollEdges, SCROLLBAR } from "../../components/motion/ScrollEdges";
 import { Accordion, ACCORDION_TITLE_INSET, type AccordionFocus } from "../../components/shared/Accordion";
-import { BackButton, TipButton, Tip } from "../../components/ui";
+import { CARD_CORNERS, CONTROL_CORNERS } from "../../components/corners";
+import { BackButton, Button, Icon, TipButton, Tip } from "../../components/ui";
 import { SOLO_PREVIEW_ROWS } from "../../lib/core/solo-overview.js";
+import { dismissSoloAwayDigest, useSoloAwayDigest, type SoloAwayDigest, type SoloAwayItem } from "./soloAwayDigest";
 import { SoloGroupState, SoloJobRowView, SoloListState, SoloLoadError, soloPinnedGroup, SoloPinnedRowView, soloThreadGroups, SoloThreadRowView, SoloUnavailable } from "./SoloRows";
 import { soloJobs, soloJobsError, soloJobsStatus, soloThreadsError, soloThreadsStatus, useSoloPinnedOrder, useSoloWork, type SoloThreadGroup } from "./soloWork";
 
@@ -41,6 +43,82 @@ function SectionHead(props: { title: string; seeAll: string; mobile: boolean; on
       >
         <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-16) text-ink">{t("solo_see_all")}</Text>
       </TipButton>
+    </View>
+  );
+}
+
+const SOLO_AWAY_BANNER_MAX_LINKS = 4;
+
+function AwayBanner(props: {
+  digest: SoloAwayDigest;
+  mobile: boolean;
+  onOpenItem: (item: SoloAwayItem) => void;
+  onSeeAll: (page: "threads" | "jobs") => void;
+  onDismiss: () => void;
+}) {
+  const countText = () =>
+    t(props.digest.total === 1 ? "solo_away_banner_count_one" : "solo_away_banner_count_many", {
+      count: props.digest.total,
+    });
+  const preview = () => props.digest.items.slice(0, SOLO_AWAY_BANNER_MAX_LINKS);
+  const morePage = (): "threads" | "jobs" => (props.digest.threads > 0 ? "threads" : "jobs");
+  return (
+    <View
+      class={`mb-4 gap-2 ${CARD_CORNERS} border border-line-soft bg-float px-3 py-2.5`}
+      role="region"
+      accessibilityLabel={t("solo_away_banner_title")}
+      testID="solo-away-banner"
+    >
+      <View class="min-h-6 flex-row items-center gap-2">
+        <Icon name="PhClockCounterClockwise" size={14} color="muted-foreground" />
+        <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-16) text-foreground" testID="solo-away-banner-title">
+          {t("solo_away_banner_title")}
+        </Text>
+        <Text class="min-w-0 flex-1 text-xs text-(--text-xs) leading-(--leading-16) text-muted-foreground line-clamp-1" testID="solo-away-banner-count">
+          {countText()}
+        </Text>
+        <Button
+          variant="plain"
+          size="xs"
+          icon="PhX"
+          label={t("solo_away_banner_dismiss")}
+          onPress={() => props.onDismiss()}
+          testID="solo-away-banner-dismiss"
+        />
+      </View>
+      <View class="gap-1">
+        <Each of={preview()} key={(item) => item.key}>
+          {(item) => (
+            <View
+              role="button"
+              onPress={() => props.onOpenItem(item())}
+              accessibilityLabel={`${item().title}, ${item().note}`}
+              testID={`solo-away-link-${item().topicID || item().key}`}
+              class={`${props.mobile ? "min-h-10" : "min-h-7"} flex-row items-center gap-2 ${CONTROL_CORNERS} px-2 py-1 transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
+            >
+              <Text class="min-w-0 flex-1 text-xs text-(--text-xs) font-medium leading-(--leading-16) text-foreground line-clamp-1">
+                {item().title}
+              </Text>
+              <Text class="shrink-0 text-(--text-11) leading-(--leading-16) text-muted-foreground">
+                {item().note}
+              </Text>
+            </View>
+          )}
+        </Each>
+        <If when={props.digest.items.length > SOLO_AWAY_BANNER_MAX_LINKS}>
+          <View
+            role="button"
+            onPress={() => props.onSeeAll(morePage())}
+            accessibilityLabel={t("solo_see_all")}
+            testID="solo-away-see-all"
+            class={`${props.mobile ? "min-h-10" : "min-h-6"} flex-row items-center px-2 py-0.5 ${CONTROL_CORNERS} transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
+          >
+            <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-16) text-ink">
+              {t("solo_see_all")}
+            </Text>
+          </View>
+        </If>
+      </View>
     </View>
   );
 }
@@ -105,6 +183,7 @@ export function SoloDashboard(props: {
 }) {
   // The other threads are read off the topic list: as far as a few rows need it, while they are shown.
   useSoloWork(() => (props.open.includes("other") ? { kind: "threads", rows: SOLO_PREVIEW_ROWS } : null));
+  const away = useSoloAwayDigest();
   const edges = createScrollEdges({ start: false });
   const groups = computed(soloThreadGroups);
   const groupOf = (id: string) => groups().find((group) => group.id === id)!;
@@ -161,6 +240,20 @@ export function SoloDashboard(props: {
         <View onLayout={edges.onContentLayout} class={props.mobile ? "px-1" : "px-3"}>
           {/* Without a head (the sheet has none), a little room; a column without one keeps the toolbar pill's. */}
           <View class={props.sheet || props.home ? "h-3" : "h-[57px]"} testID="chat-solo-dashboard-top" />
+          <If when={away.digest()}>
+            {(digest) => (
+              <AwayBanner
+                digest={digest()}
+                mobile={props.mobile}
+                onOpenItem={(item) => {
+                  if (item.topicID) props.onOpenTopic(item.topicID, item.topic);
+                  else props.onSeeAll(item.kind === "job" ? "jobs" : "threads");
+                }}
+                onSeeAll={(page) => props.onSeeAll(page)}
+                onDismiss={() => dismissSoloAwayDigest()}
+              />
+            )}
+          </If>
           <PinnedSection mobile={props.mobile} selected={selected()} onOpenTopic={(id, topic) => props.onOpenTopic(id, topic)} />
           <View class="h-5" />
           <View class="gap-1" testID="solo-threads-section">

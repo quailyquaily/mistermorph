@@ -108,6 +108,7 @@ import {
   noteUserActivity,
   createConsoleStreamTicket,
   currentLocale,
+  endpointApiFetch,
   endpointState,
   formatShortTime,
   formatTime,
@@ -116,11 +117,19 @@ import {
   safeJSON,
   supportsConsoleTaskStream,
 } from "../../lib/core/context.js";
+import {
+  AWAY_RECAP_POST_THROTTLE_MS,
+  classifyHistoryRecapState,
+  normalizeTopicRecaps,
+  spliceTopicRecaps,
+} from "../../lib/core/chat-away-recaps.js";
+import { awayRecapEnabled, noteAwayRecapResponseConfig } from "../../lib/awayRecapConfig";
 import { agentLinkProfileImageURL, agentLinkInstanceID } from "../../lib/core/agent-link-profile-image.js";
 import { pushNotice } from "../../lib/core/notices.js";
 import { createTopicRename, type TopicRenameSession } from "./topicRename";
 import {
   copyText,
+  hasFocus,
   isVisible,
   localStore,
   onPasteMade,
@@ -3892,6 +3901,7 @@ export function createChatController() {
             replaceHistoryItems(kept);
             historyNextCursor.set("");
           });
+          clearTopicRecapState(endpointRef, normalizeTopicID(detail?.topic_id || untracked(selectedTopicID)));
           // The snapshot is what is left: no run the command cleared comes back from it.
           saveShownLiveHistory();
         }
@@ -4684,6 +4694,7 @@ export function createChatController() {
     try {
       await runtimeApiFetchForEndpoint(endpointRef, `/topics/${encodeURIComponent(topicID)}`, { method: "DELETE" });
       clearChatDraft(endpointRef, topicID);
+      clearTopicRecapState(endpointRef, topicID);
       // A deleted conversation is not kept for a next visit.
       invalidateResource(resourceKey("chat", "history", endpointRef, `/tasks?limit=${CHAT_HISTORY_LIMIT}&topic_id=${encodeURIComponent(topicID)}`));
       // Nor are its runs under way.
@@ -5313,7 +5324,145 @@ export function createChatController() {
     return !topicID || topicID === normalizeTopicID(selectedTopicID());
   };
   // The rows the edit replaces once sent: the edited message's and every one after it.
-  const messageEditReplaced = computed(() => editReplacedItemIDs(chatHistoryItems(), messageEdit()), {
+  const topicRecapsByScope = signal<Map<string, any[]>>(new Map());
+  const recapFetchedScopes = new Set<string>();
+  const recapGetInFlight = new Set<string>();
+  const recapPostInFlight = new Set<string>();
+  const recapLastPostAt = new Map<string, number>();
+  const wantRecapOnSettle = new Set<string>();
+
+  function topicRecapScopeKey(endpointRef: string, topicID: string) {
+    const ref = String(endpointRef || "").trim();
+    const id = normalizeTopicID(topicID);
+    return ref && id ? `${ref}\u0000${id}` : "";
+  }
+
+  function setTopicRecapsForScope(scopeKey: string, recaps: any[]) {
+    if (!scopeKey) return;
+    const prev = untracked(topicRecapsByScope);
+    const had = prev.get(scopeKey);
+    if ((!had || had.length === 0) && recaps.length === 0) return;
+    const next = new Map(prev);
+    if (recaps.length === 0) next.delete(scopeKey);
+    else next.set(scopeKey, recaps);
+    topicRecapsByScope.set(next);
+  }
+
+  function clearTopicRecapState(endpointRef: string, topicID: string) {
+    const scopeKey = topicRecapScopeKey(endpointRef, topicID);
+    if (!scopeKey) return;
+    recapFetchedScopes.delete(scopeKey);
+    recapLastPostAt.delete(scopeKey);
+    wantRecapOnSettle.delete(scopeKey);
+    setTopicRecapsForScope(scopeKey, []);
+  }
+
+  function pruneTopicRecapTasks(endpointRef: string, topicID: string, removedTaskIDs: string[]) {
+    const scopeKey = topicRecapScopeKey(endpointRef, topicID);
+    if (!scopeKey) return;
+    recapLastPostAt.delete(scopeKey);
+    const drop = new Set((Array.isArray(removedTaskIDs) ? removedTaskIDs : []).map((id) => String(id || "").trim()).filter(Boolean));
+    if (drop.size === 0) return;
+    const had = untracked(topicRecapsByScope).get(scopeKey);
+    if (!had || had.length === 0) return;
+    setTopicRecapsForScope(
+      scopeKey,
+      had.filter((recap) => !drop.has(String(recap?.after_task_id || "").trim())),
+    );
+  }
+
+  const activeTopicRecaps = computed(() => {
+    if (!awayRecapEnabled() || !consoleTopicsEnabled() || creatingTopic() || incognitoShown()) return [];
+    const key = topicRecapScopeKey(submitEndpointRef(), selectedTopicID());
+    return key ? topicRecapsByScope().get(key) || [] : [];
+  });
+
+  const timelineHistoryItems = computed(
+    () => spliceTopicRecaps(chatHistoryItems(), activeTopicRecaps()) as HistoryItem[],
+  );
+
+  const recapEligibleScope = computed(() => {
+    if (!consoleTopicsEnabled() || creatingTopic() || !showChatPane() || incognitoShown()) return null;
+    if (pageShown && !pageShown()) return null;
+    const endpointRef = String(submitEndpointRef() || "").trim();
+    const topicID = normalizeTopicID(selectedTopicID());
+    if (!endpointRef || !topicID || topicID === AWARENESS_TOPIC_ID || isAgentLinkTopicID(topicID)) return null;
+    const topicObj = topics().find((item) => normalizeTopicID(item?.id) === topicID);
+    if (topicObj?.incognito === true) return null;
+    if (historyLoading() || historyItemsScope() !== currentHistoryScope() || chatLoadErrorKind() === "history") return null;
+    const scopeKey = topicRecapScopeKey(endpointRef, topicID);
+    return scopeKey ? { endpointRef, topicID, scopeKey } : null;
+  });
+
+  async function fetchTopicRecapsGet(endpointRef: string, topicID: string, scopeKey: string) {
+    if (!scopeKey || recapGetInFlight.has(scopeKey) || recapPostInFlight.has(scopeKey)) return;
+    recapGetInFlight.add(scopeKey);
+    try {
+      const data: any = await endpointApiFetch(endpointRef, `/topics/${encodeURIComponent(topicID)}/recaps`);
+      if (!viewActive) return;
+      noteAwayRecapResponseConfig(data);
+      recapFetchedScopes.add(scopeKey);
+      setTopicRecapsForScope(scopeKey, data?.enabled === false ? [] : normalizeTopicRecaps(data?.recaps));
+    } catch {
+      // Background away recap lookup never interrupts or blocks chat loading.
+    } finally {
+      recapGetInFlight.delete(scopeKey);
+    }
+  }
+
+  async function requestTopicRecapsPost(endpointRef: string, topicID: string, scopeKey: string) {
+    if (!scopeKey || recapPostInFlight.has(scopeKey)) return;
+    const now = Date.now();
+    const lastAt = recapLastPostAt.get(scopeKey) ?? -Infinity;
+    if (now - lastAt < AWAY_RECAP_POST_THROTTLE_MS) {
+      if (!recapFetchedScopes.has(scopeKey)) {
+        void fetchTopicRecapsGet(endpointRef, topicID, scopeKey);
+      }
+      return;
+    }
+    recapLastPostAt.set(scopeKey, now);
+    recapPostInFlight.add(scopeKey);
+    try {
+      const data: any = await endpointApiFetch(endpointRef, `/topics/${encodeURIComponent(topicID)}/recaps`, {
+        method: "POST",
+      });
+      if (!viewActive) return;
+      noteAwayRecapResponseConfig(data);
+      recapFetchedScopes.add(scopeKey);
+      setTopicRecapsForScope(scopeKey, data?.enabled === false ? [] : normalizeTopicRecaps(data?.recaps));
+    } catch {
+      // Background away recap generation never interrupts or blocks chat loading.
+    } finally {
+      recapPostInFlight.delete(scopeKey);
+    }
+  }
+
+  function evaluateTopicAwayRecap() {
+    if (!viewActive || !(isVisible() && hasFocus()) || !untracked(awayRecapEnabled)) return;
+    const target = untracked(recapEligibleScope);
+    if (!target) return;
+    const state = classifyHistoryRecapState(untracked(chatHistoryItems), {
+      sending: untracked(sending),
+      hasOlder: Boolean(untracked(historyNextCursor)),
+    });
+    if (state.streamingOrRunning) {
+      wantRecapOnSettle.add(target.scopeKey);
+      if (!recapFetchedScopes.has(target.scopeKey)) {
+        void fetchTopicRecapsGet(target.endpointRef, target.topicID, target.scopeKey);
+      }
+      return;
+    }
+    wantRecapOnSettle.delete(target.scopeKey);
+    if (!state.hasTasks || state.allQuietCron || state.trivial) {
+      if (!recapFetchedScopes.has(target.scopeKey)) {
+        void fetchTopicRecapsGet(target.endpointRef, target.topicID, target.scopeKey);
+      }
+      return;
+    }
+    void requestTopicRecapsPost(target.endpointRef, target.topicID, target.scopeKey);
+  }
+
+  const messageEditReplaced = computed(() => editReplacedItemIDs(timelineHistoryItems(), messageEdit()), {
     equals: (a, b) => a.size === b.size && [...a].every((id) => b.has(id)),
   });
 
@@ -5408,6 +5557,7 @@ export function createChatController() {
       if (!current()) return;
       endMessageEdit();
       applyComposerTopicLLMProfile(llmProfile);
+      pruneTopicRecapTasks(endpointRef, edit.topicID, Array.isArray(submitted?.removed_task_ids) ? submitted.removed_task_ids : [edit.taskID]);
       // The conversation on screen: what came before the edited message, then the edit and its reply.
       const before = historyBeforeEdit(untracked(chatHistoryItems), edit);
       if (before === null) {
@@ -5699,7 +5849,14 @@ export function createChatController() {
   // its latest run, which orders the TODO list.
   useTopicMetadata(topics, () => submitEndpointRef(), ((topic: any) => isCronTopicID(topic?.id)) as never, beginTopicsPage as never);
 
+  let wasOutOfFront = !(isVisible() && hasFocus());
+  let lastEnteredRecapScope = "";
+
   function onPageVisibilityChange() {
+    const inFront = isVisible() && hasFocus();
+    if (!inFront) {
+      wasOutOfFront = true;
+    }
     if (isVisible()) {
       resumeTrackedTasks();
       // A load that failed is tried again at once, from the shortest wait.
@@ -5708,8 +5865,47 @@ export function createChatController() {
         void retryChatLoad();
       }
     }
+    if (inFront && wasOutOfFront) {
+      wasOutOfFront = false;
+      evaluateTopicAwayRecap();
+    }
   }
   cleanup(onVisibilityChange(onPageVisibilityChange));
+
+  // Trigger away recap check on topic enter/switch once its history is loaded, and when a
+  // streaming/running topic settles while wantRecapOnSettle is armed.
+  effect(() => {
+    const target = recapEligibleScope();
+    const visibleChat = showChatPane() && (!pageShown || pageShown()) && !creatingTopic() && Boolean(normalizeTopicID(selectedTopicID()));
+    void chatHistoryItems();
+    void sending();
+    void historyNextCursor();
+    untracked(() => {
+      if (!visibleChat) {
+        lastEnteredRecapScope = "";
+        return;
+      }
+      if (!target) return;
+      if (target.scopeKey !== lastEnteredRecapScope) {
+        lastEnteredRecapScope = target.scopeKey;
+        if (isVisible() && hasFocus()) {
+          evaluateTopicAwayRecap();
+        } else {
+          wasOutOfFront = true;
+        }
+        return;
+      }
+      if (wantRecapOnSettle.has(target.scopeKey) && isVisible() && hasFocus()) {
+        const state = classifyHistoryRecapState(chatHistoryItems(), {
+          sending: sending(),
+          hasOlder: Boolean(historyNextCursor()),
+        });
+        if (!state.streamingOrRunning) {
+          evaluateTopicAwayRecap();
+        }
+      }
+    });
+  });
 
   // An open conversation follows the work threads it started while any runs (FT186, FT334): their
   // cards change state and their summaries come in. A thread the topic list does not have yet
@@ -5982,6 +6178,7 @@ export function createChatController() {
     // state
     mobileMode,
     chatHistoryItems,
+    timelineHistoryItems,
     historyLoadingOlder,
     historyNextCursor,
     historySwitching,
