@@ -1,6 +1,6 @@
 ---
 branch: factory/FT364-llm-retry-classification-429-backoff-and-400-healing
-round: 1
+round: 2
 ---
 # LLM request resilience: fast-path context-length 400s, primary 429 `Retry-After` backoff, transient 400 NaN/param self-healing, and lease `WithTaskTimeout`
 
@@ -94,3 +94,19 @@ notes:
 - [P2] providers/uniai/client.go:60: when the retry budget is exhausted the raw error is returned, so a >60s 429 with `MaxRetries: 1` lacks the reset-window note; that annotation must not depend on remaining retries.
 - Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes in the review worktree (coder, isolated TMPDIR/HOME); also 5 touched packages re-ran uncached, pass. Findings above came from local HTTP reproductions against real SDK/library behaviour, with no worktree changes.
 - Installs: none. Not checked: live vendor endpoints, full -race run.
+
+## factory · plan · 2026-12-27 12:48
+Replan (fix round 2): original Behaviour/Design otherwise holds. Structural root cause: provider SDK/library internal retries and serialization run before llmutil classification/healing, so the outer budget and healed-field absence did not govern the actual HTTP request. Updated Design: (a) provider boundary makes exactly 1 HTTP request per outer attempt for 429/400/422 paths (neutralize OpenAI SDK internal retries; surface Retry-After/status/body for Anthropic/Gemini plain transport errors; no X-Should-Retry test masking). (b) Param healing is authoritative at wire serialization: once cache-healed for (provider,baseURL,model), a field (incl. GPT-5.5 prompt_cache_retention re-injected by uniai overlay) never returns to the HTTP body, on immediate retry and later cache hits. (c) Bare-status body (only bare code/reason phrase, e.g. plain-text "400 Bad Request") counts as empty for the >100,000-token context fast-path. Scope unchanged. Decisions: fix at provider boundary rather than outer guards; P2 notes fixed in same files (context-error before ForceJSON/param-heal; >60s annotation independent of remaining retries). Checking: httptest hit-count tests for insufficient_quota=1, Retry-After 90=1 + note, Anthropic/Gemini >60s no same-profile retry, prompt_cache_retention absent on retry+cache hit, 310k plain-text 400 fast-path; gofmt/vet/go test ./... with throwaway HOME.
+
+## factory · 2026-12-27 12:48
+Fix round 2 built on `factory/FT364-llm-retry-classification-429-backoff-and-400-healing` at `61ec50987`: fix commit `6ca8d0a3d` addressing all four P1 findings at root cause plus both P2 notes, then merged `origin/master` (`ded54ffa3`, merge `61ec50987`, no conflicts).
+
+Single-attempt provider boundary: context-scoped attempt transport in providers/uniai neutralizes inner OpenAI SDK retries (X-Should-Retry false injected by the transport on >=400 responses seen by the SDK, not by tests) and captures raw status, Retry-After / Retry-After-Ms headers and body before uniai flattens Anthropic/Gemini errors, so insufficient_quota and Retry-After >60s each make 1 HTTP request per outer attempt; Bedrock aws ResponseError headers extracted too. Wire-level param stripping removes every cache-healed field from the actual outbound JSON (incl. uniai GPT-5.5 prompt_cache_retention re-injection and nested thinking/cache markers) on healing retry and cache hits, keeping prompt_cache_key and core fields. Bare-status bodies (only bare code/reason phrase, via llm.IsBareStatusBody) are treated as empty for the >100k-token context fast-path, and context-length detection now runs before ForceJSON/param-heal (1 HTTP request). >60s Retry-After annotation applied even when the retry budget is exhausted.
+
+Decisions: kept uniai v0.1.92 (no go.mod bump) via the transport hook preserving the http.Transport concrete type for DefaultTransport Clone() assertions; subscription OAuth clients clear meta.Body (no credential retention) while keeping status/headers.
+
+Installs: none.
+
+Tests: factory test command passes (gofmt clean, go vet ./..., go test ./...), manager re-ran it in the merged worktree; coder also ran go test -race on llm, providers, internal/llmutil, internal/runtimecontrol, cmd/mistermorph/runcmd — pass. New tests count real httptest hits without X-Should-Retry masking.
+
+Not checked: live external vendor endpoints (verified via httptest with real SDK/uniai transports). No Console files changed, so nsh check / Console tests do not apply; no UI changed.
