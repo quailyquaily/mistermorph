@@ -418,3 +418,105 @@ func TestChatTopicTransitionsUpdateOSC7577AndExitSemantics(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteChatFirstTurnFailureReportsErrorStatus(t *testing.T) {
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	var remoteTTY lockedBuffer
+	rRemote := termstatus.New(termstatus.Options{
+		Getenv: func(k string) string {
+			if k == "TERM" {
+				return "xterm-256color"
+			}
+			return ""
+		},
+		TTY: &remoteTTY,
+	})
+	defer func() { _ = rRemote.Close() }()
+
+	rm := newChatModel(nil)
+	rm.sharedChat = &sharedChat{
+		ctx:               context.Background(),
+		drafts:            map[string]*remoteDraft{"": {}},
+		operations:        map[uint64]bool{1: true},
+		streams:           map[string]*remoteStreamSub{},
+		resolvedApprovals: map[string]bool{},
+	}
+	rm.termStatus = rRemote
+
+	// User submits the first turn of a brand-new remote topic (`id == ""`).
+	_, _ = rm.Update(remoteWrite{
+		op:   1,
+		kind: "submit",
+		id:   "",
+		task: daemonruntime.SubmitTaskResponse{ID: "task_fail_1", TopicID: "rt_new_fail"},
+	})
+
+	// Before the initial `load(rt_new_fail, refresh=false)` completes, the task has already failed!
+	remoteTTY.Reset()
+	_, _ = rm.Update(remoteLoaded{
+		gen:     rm.gen,
+		id:      "rt_new_fail",
+		topic:   taskdomain.TopicInfo{ID: "rt_new_fail", Title: "Failed topic"},
+		refresh: false,
+		tasks: []taskdomain.TaskInfo{{
+			ID:        "task_fail_1",
+			TopicID:   "rt_new_fail",
+			Task:      "hello",
+			Status:    taskdomain.TaskFailed,
+			Error:     "provider auth failed",
+			CreatedAt: time.Unix(1700000600, 0),
+		}},
+	})
+
+	wantErrSeq := "\x1b]7501;state=error:app=morph:msg=" + b64("provider auth failed") + "\x1b\\"
+	if !strings.Contains(remoteTTY.String(), wantErrSeq) {
+		t.Fatalf("expected state=error on first remote turn failure before first load, got %q", remoteTTY.String())
+	}
+
+	// Subsequent periodic refresh with unchanged failed task stays in error until user types.
+	remoteTTY.Reset()
+	_, _ = rm.Update(remoteLoaded{
+		gen:     rm.gen,
+		id:      "rt_new_fail",
+		topic:   taskdomain.TopicInfo{ID: "rt_new_fail", Title: "Failed topic"},
+		refresh: true,
+		tasks: []taskdomain.TaskInfo{{
+			ID:        "task_fail_1",
+			TopicID:   "rt_new_fail",
+			Task:      "hello",
+			Status:    taskdomain.TaskFailed,
+			Error:     "provider auth failed",
+			CreatedAt: time.Unix(1700000600, 0),
+		}},
+	})
+	st, ok := rm.currentTermStatus()
+	if !ok || st.State != termstatus.StateError || st.Msg != "provider auth failed" {
+		t.Fatalf("currentTermStatus after refresh = %+v (ok=%v), want error", st, ok)
+	}
+
+	// Explicitly opening an existing historical topic with an old failed task must still start idle.
+	rm2 := newChatModel(nil)
+	rm2.sharedChat = &sharedChat{
+		ctx:               context.Background(),
+		drafts:            map[string]*remoteDraft{"": {}},
+		operations:        map[uint64]bool{},
+		streams:           map[string]*remoteStreamSub{},
+		resolvedApprovals: map[string]bool{},
+	}
+	rm2.applyLoaded(remoteLoaded{
+		id:      "rt_old_hist",
+		topic:   taskdomain.TopicInfo{ID: "rt_old_hist"},
+		refresh: false,
+		tasks: []taskdomain.TaskInfo{{
+			ID:        "task_old_fail",
+			TopicID:   "rt_old_hist",
+			Task:      "old prompt",
+			Status:    taskdomain.TaskFailed,
+			Error:     "old failure",
+			CreatedAt: time.Unix(1700000100, 0),
+		}},
+	})
+	if st2, ok2 := rm2.currentTermStatus(); !ok2 || st2.State != termstatus.StateIdle {
+		t.Fatalf("explicit historical topic load status = %+v, want idle", st2)
+	}
+}

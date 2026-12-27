@@ -31,6 +31,25 @@ type Options struct {
 	RunCommand CommandFunc
 }
 
+const (
+	maxQueuedOSC      = 64
+	ttyFastSyncWait   = 2 * time.Millisecond
+	closeDrainTimeout = 150 * time.Millisecond
+)
+
+type oscKind uint8
+
+const (
+	oscKind7501 oscKind = iota + 1
+	oscKind7577
+)
+
+type ttyJob struct {
+	kind oscKind
+	seq  string
+	done chan struct{}
+}
+
 type Reporter struct {
 	mu sync.Mutex
 
@@ -71,6 +90,14 @@ type Reporter struct {
 	lastHCTopic string
 
 	closed bool
+
+	ttyOnce     sync.Once
+	ttyMu       sync.Mutex
+	ttyCond     *sync.Cond
+	ttyQueue    []ttyJob
+	ttyInFlight bool
+	ttyStop     bool
+	ttyDone     chan struct{}
 
 	workerOnce sync.Once
 	queueMu    sync.Mutex
@@ -197,15 +224,146 @@ func (r *Reporter) runWorker() {
 	}
 }
 
-// Flush waits until all currently queued socket/CLI notifications finish or ctx expires.
+func (r *Reporter) ensureTTYWorker() {
+	r.ttyOnce.Do(func() {
+		r.ttyCond = sync.NewCond(&r.ttyMu)
+		r.ttyDone = make(chan struct{})
+		go r.runTTYWorker()
+	})
+}
+
+func (r *Reporter) runTTYWorker() {
+	defer func() {
+		r.mu.Lock()
+		closeTTY := r.closeTTY
+		r.closeTTY = nil
+		r.mu.Unlock()
+		if closeTTY != nil {
+			_ = closeTTY()
+		}
+		close(r.ttyDone)
+	}()
+
+	for {
+		r.ttyMu.Lock()
+		for len(r.ttyQueue) == 0 && !r.ttyStop {
+			r.ttyCond.Wait()
+		}
+		if len(r.ttyQueue) == 0 && r.ttyStop {
+			r.ttyMu.Unlock()
+			return
+		}
+		batch := r.ttyQueue
+		r.ttyQueue = nil
+		r.ttyInFlight = true
+		r.ttyMu.Unlock()
+
+		for _, job := range batch {
+			if job.seq != "" && r.tty != nil {
+				_, _ = io.WriteString(r.tty, job.seq)
+			}
+			if job.done != nil {
+				close(job.done)
+			}
+		}
+
+		r.ttyMu.Lock()
+		r.ttyInFlight = false
+		r.ttyMu.Unlock()
+	}
+}
+
+func (r *Reporter) enqueueTTY(kind oscKind, seq string) (<-chan struct{}, bool) {
+	if !r.oscEnabled || r.tty == nil || seq == "" {
+		return nil, false
+	}
+	r.ensureTTYWorker()
+	done := make(chan struct{})
+
+	r.ttyMu.Lock()
+	if r.ttyStop {
+		r.ttyMu.Unlock()
+		close(done)
+		return done, false
+	}
+	inFlight := r.ttyInFlight
+	if len(r.ttyQueue) >= maxQueuedOSC {
+		// Coalesce stale pending frames of the same OSC family when the terminal stalls,
+		// signaling replaced waiters so nothing leaks.
+		kept := r.ttyQueue[:0]
+		for _, prev := range r.ttyQueue {
+			if prev.kind == kind && prev.seq != "" {
+				if prev.done != nil {
+					close(prev.done)
+				}
+				continue
+			}
+			kept = append(kept, prev)
+		}
+		r.ttyQueue = kept
+	}
+	r.ttyQueue = append(r.ttyQueue, ttyJob{kind: kind, seq: seq, done: done})
+	r.ttyCond.Signal()
+	r.ttyMu.Unlock()
+	return done, !inFlight
+}
+
+func waitBriefly(done <-chan struct{}, d time.Duration) {
+	if done == nil || d <= 0 {
+		return
+	}
+	select {
+	case <-done:
+		return
+	default:
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
+}
+
+// Flush waits until all currently queued TTY and socket/CLI notifications finish or ctx expires.
 func (r *Reporter) Flush(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
 	hasRemote := r.herdrPaneID != "" || (r.hcSocket != "" && r.hcTerminalID != "")
+	hasTTY := r.oscEnabled && r.tty != nil
 	closed := r.closed
 	r.mu.Unlock()
+
+	if hasTTY {
+		if closed {
+			if r.ttyDone != nil {
+				select {
+				case <-r.ttyDone:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+		} else if r.ttyDone != nil {
+			ttyFence := make(chan struct{})
+			r.ttyMu.Lock()
+			stopped := r.ttyStop
+			if !stopped {
+				r.ttyQueue = append(r.ttyQueue, ttyJob{done: ttyFence})
+				r.ttyCond.Signal()
+			}
+			r.ttyMu.Unlock()
+			if !stopped {
+				select {
+				case <-ttyFence:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+		}
+	}
+
 	if !hasRemote {
 		return nil
 	}
@@ -235,13 +393,6 @@ func (r *Reporter) nextSeqLocked() uint64 {
 	return r.seq
 }
 
-func (r *Reporter) writeOSCLocked(seq string) {
-	if !r.oscEnabled || r.tty == nil || seq == "" {
-		return
-	}
-	_, _ = io.WriteString(r.tty, seq)
-}
-
 // ConfigureResume sets the working directory and argv builder for OSC 7577 resume
 // tracking (used exclusively by morph chat, never morph run).
 func (r *Reporter) ConfigureResume(cwd string, buildArgv func(topicID string) []string) {
@@ -266,14 +417,18 @@ func (r *Reporter) SetTopic(topicID string) {
 	}
 	topicID = strings.TrimSpace(topicID)
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return
 	}
 	r.topicID = topicID
-	r.emitResumeLocked()
+	done, fastWait := r.emitResumeLocked()
 	if r.hasState {
 		r.emitHerdrLocked(r.currentState)
+	}
+	r.mu.Unlock()
+	if fastWait {
+		waitBriefly(done, ttyFastSyncWait)
 	}
 }
 
@@ -283,38 +438,42 @@ func (r *Reporter) SetResume(argv []string, cwd string) {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed || len(argv) == 0 {
+		r.mu.Unlock()
 		return
 	}
-	r.emitResumeArgvLocked(argv, cwd)
+	done, fastWait := r.emitResumeArgvLocked(argv, cwd)
+	r.mu.Unlock()
+	if fastWait {
+		waitBriefly(done, ttyFastSyncWait)
+	}
 }
 
-func (r *Reporter) emitResumeLocked() {
+func (r *Reporter) emitResumeLocked() (<-chan struct{}, bool) {
 	if r.buildArgv == nil {
-		return
+		return nil, false
 	}
 	argv := r.buildArgv(r.topicID)
 	if len(argv) == 0 {
-		return
+		return nil, false
 	}
-	r.emitResumeArgvLocked(argv, r.resumeCwd)
+	return r.emitResumeArgvLocked(argv, r.resumeCwd)
 }
 
-func (r *Reporter) emitResumeArgvLocked(argv []string, cwd string) {
+func (r *Reporter) emitResumeArgvLocked(argv []string, cwd string) (<-chan struct{}, bool) {
 	if r.osc7577Token == "" || !r.oscEnabled {
-		return
+		return nil, false
 	}
 	key := osc7577ResumeKey(argv, cwd)
 	if key == r.lastOSC7577Key {
-		return
+		return nil, false
 	}
 	seq := FormatOSC7577Register(r.pid, r.now(), argv, cwd, r.osc7577Token)
 	if seq == "" {
-		return
+		return nil, false
 	}
-	r.writeOSCLocked(seq)
 	r.lastOSC7577Key = key
+	return r.enqueueTTY(oscKind7577, seq)
 }
 
 // ClearResume emits OSC 7577 clear=1 on deliberate interactive user exit.
@@ -325,19 +484,25 @@ func (r *Reporter) ClearResume() {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed || r.osc7577Token == "" || !r.oscEnabled {
+		r.mu.Unlock()
 		return
 	}
 	if r.lastOSC7577Key == "clear" {
+		r.mu.Unlock()
 		return
 	}
 	seq := FormatOSC7577Clear(r.pid, r.now(), r.osc7577Token)
 	if seq == "" {
+		r.mu.Unlock()
 		return
 	}
-	r.writeOSCLocked(seq)
 	r.lastOSC7577Key = "clear"
+	done, fastWait := r.enqueueTTY(oscKind7577, seq)
+	r.mu.Unlock()
+	if fastWait {
+		waitBriefly(done, ttyFastSyncWait)
+	}
 }
 
 // Report emits an OSC 7501 status update (deduplicated) and updates Classic Herdr
@@ -347,23 +512,30 @@ func (r *Reporter) Report(st Status) {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed || st.State == "" {
+		r.mu.Unlock()
 		return
 	}
 
+	var (
+		done     <-chan struct{}
+		fastWait bool
+	)
 	seq := FormatOSC7501(st)
 	if seq != "" && seq != r.lastOSC7501 {
-		r.writeOSCLocked(seq)
 		r.lastOSC7501 = seq
+		done, fastWait = r.enqueueTTY(oscKind7501, seq)
 	}
 
-	if st.State == StateClear {
-		return
+	if st.State != StateClear {
+		r.currentState = st.State
+		r.hasState = true
+		r.emitHerdrLocked(st.State)
 	}
-	r.currentState = st.State
-	r.hasState = true
-	r.emitHerdrLocked(st.State)
+	r.mu.Unlock()
+	if fastWait {
+		waitBriefly(done, ttyFastSyncWait)
+	}
 }
 
 func (r *Reporter) emitHerdrLocked(state State) {
@@ -423,10 +595,11 @@ func (r *Reporter) Close() error {
 
 	clearSeq := FormatOSC7501(Status{State: StateClear})
 	if clearSeq != "" && clearSeq != r.lastOSC7501 {
-		r.writeOSCLocked(clearSeq)
 		r.lastOSC7501 = clearSeq
+		_, _ = r.enqueueTTY(oscKind7501, clearSeq)
 	}
 
+	var exitJobs []func()
 	if r.herdrPaneID != "" {
 		seq := r.nextSeqLocked()
 		pid := r.pid
@@ -435,8 +608,8 @@ func (r *Reporter) Close() error {
 		binPath := r.herdrBinPath
 		dial := r.dial
 		runCmd := r.runCmd
-		r.enqueueAsync(func() {
-			sendHerdrRelease(dial, runCmd, sockets, binPath, pid, seq, paneID)
+		exitJobs = append(exitJobs, func() {
+			sendHerdrReleaseWithTimeout(dial, runCmd, sockets, binPath, pid, seq, paneID, closeDrainTimeout)
 		})
 	}
 
@@ -446,14 +619,42 @@ func (r *Reporter) Close() error {
 		sock := r.hcSocket
 		termID := r.hcTerminalID
 		dial := r.dial
-		r.enqueueAsync(func() {
-			sendHerdrCoreLabel(dial, sock, pid, seq, termID, "", "idle")
+		exitJobs = append(exitJobs, func() {
+			sendHerdrCoreLabelWithTimeout(dial, sock, pid, seq, termID, "", "idle", closeDrainTimeout)
 		})
 	}
+	if len(exitJobs) > 0 {
+		r.ensureWorker()
+		r.queueMu.Lock()
+		r.queue = append(r.queue, exitJobs...)
+		r.queueStop = true
+		r.queueCond.Broadcast()
+		r.queueMu.Unlock()
+	}
 
-	closeTTY := r.closeTTY
-	r.closeTTY = nil
+	var immediateCloseTTY func() error
+	if r.ttyDone == nil {
+		immediateCloseTTY = r.closeTTY
+		r.closeTTY = nil
+	}
 	r.mu.Unlock()
+
+	drainCtx, cancelDrain := context.WithTimeout(context.Background(), closeDrainTimeout)
+	defer cancelDrain()
+
+	if r.ttyDone != nil {
+		r.ttyMu.Lock()
+		r.ttyStop = true
+		r.ttyCond.Broadcast()
+		r.ttyMu.Unlock()
+
+		select {
+		case <-r.ttyDone:
+		case <-drainCtx.Done():
+		}
+	} else if immediateCloseTTY != nil {
+		_ = immediateCloseTTY()
+	}
 
 	if r.workerDone != nil {
 		r.queueMu.Lock()
@@ -463,12 +664,8 @@ func (r *Reporter) Close() error {
 
 		select {
 		case <-r.workerDone:
-		case <-time.After(2 * socketTimeout):
+		case <-drainCtx.Done():
 		}
-	}
-
-	if closeTTY != nil {
-		_ = closeTTY()
 	}
 	return nil
 }

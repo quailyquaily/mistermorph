@@ -71,6 +71,15 @@ func (echoTestTool) Execute(_ context.Context, _ map[string]any) (string, error)
 	return "echoed", nil
 }
 
+type planStubTestTool struct{}
+
+func (planStubTestTool) Name() string            { return "plan_create" }
+func (planStubTestTool) Description() string     { return "Stub plan_create tool" }
+func (planStubTestTool) ParameterSchema() string { return `{"type":"object","properties":{}}` }
+func (planStubTestTool) Execute(_ context.Context, _ map[string]any) (string, error) {
+	return `{"plan":{"thought":"plan steps","steps":[{"step":"run echo","status":"completed"},{"step":"finish","status":"in_progress"}]}}`, nil
+}
+
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
 	orig := os.Stdout
@@ -126,6 +135,16 @@ func TestRunCommandStdoutJSONPurityWithOSC7501AndNoOSC7577(t *testing.T) {
 		results: []llm.Result{
 			{
 				ToolCalls: []llm.ToolCall{{
+					ID:   "call_plan",
+					Name: "plan_create",
+					Arguments: map[string]any{
+						"thought": "plan steps",
+						"steps":   []any{"run echo", "finish"},
+					},
+				}},
+			},
+			{
+				ToolCalls: []llm.ToolCall{{
 					ID:        "call_1",
 					Name:      "echo_test",
 					Arguments: map[string]any{},
@@ -138,6 +157,7 @@ func TestRunCommandStdoutJSONPurityWithOSC7501AndNoOSC7577(t *testing.T) {
 	cmd := New(Dependencies{
 		RegistryFromViper: func() *tools.Registry {
 			reg := tools.NewRegistry()
+			reg.Register(planStubTestTool{})
 			reg.Register(echoTestTool{})
 			return reg
 		},
@@ -155,13 +175,29 @@ func TestRunCommandStdoutJSONPurityWithOSC7501AndNoOSC7577(t *testing.T) {
 		t.Fatalf("Execute() error = %v", execErr)
 	}
 
-	// 1. Stdout MUST contain zero escape bytes and parse cleanly as pure JSON.
+	// 1. Stdout MUST contain zero escape bytes and parse cleanly as pure JSON value(s).
 	if strings.Contains(stdout, "\x1b") {
 		t.Fatalf("stdout contaminated with escape sequences: %q", stdout)
 	}
-	var parsed agent.Final
-	if err := json.Unmarshal([]byte(stdout), &parsed); err != nil {
-		t.Fatalf("stdout is not pure valid JSON (%v): %q", err, stdout)
+	dec := json.NewDecoder(strings.NewReader(stdout))
+	var (
+		parsed    agent.Final
+		jsonCount int
+	)
+	for {
+		var raw json.RawMessage
+		err := dec.Decode(&raw)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("stdout contains invalid JSON value #%d (%v): %q", jsonCount+1, err, stdout)
+		}
+		jsonCount++
+		_ = json.Unmarshal(raw, &parsed)
+	}
+	if jsonCount < 2 {
+		t.Fatalf("expected plan_step + final JSON objects on stdout, got %d in %q", jsonCount, stdout)
 	}
 	if parsed.Output != "pure json result" {
 		t.Fatalf("parsed final output = %q, want %q", parsed.Output, "pure json result")
@@ -177,7 +213,10 @@ func TestRunCommandStdoutJSONPurityWithOSC7501AndNoOSC7577(t *testing.T) {
 	if !strings.Contains(ttyOut, "\x1b]7501;state=working:app=morph:msg="+b64("Thinking...")+"\x1b\\") {
 		t.Fatalf("missing initial working Thinking... sequence in %q", ttyOut)
 	}
-	if !strings.Contains(ttyOut, "\x1b]7501;state=working:app=morph:msg="+b64("echo_test")+"\x1b\\") {
+	if !strings.Contains(ttyOut, "state=working:app=morph:progress=") {
+		t.Fatalf("missing plan progress working sequence in %q", ttyOut)
+	}
+	if !strings.Contains(ttyOut, ":msg="+b64("echo_test")+"\x1b\\") {
 		t.Fatalf("missing active tool working sequence in %q", ttyOut)
 	}
 	if !strings.HasSuffix(ttyOut, "\x1b]7501;state=clear\x1b\\") {
@@ -214,8 +253,15 @@ func TestRunCommandErrorVsCanceledTermStatus(t *testing.T) {
 		cmd.SetErr(io.Discard)
 		cmd.SetArgs([]string{"--task", "trigger error", "--no-workspace", "--skills-enabled=false"})
 
-		if err := cmd.Execute(); err == nil {
+		var runErr error
+		errStdout := captureStdout(t, func() {
+			runErr = cmd.Execute()
+		})
+		if runErr == nil {
 			t.Fatal("expected Execute() error")
+		}
+		if strings.Contains(errStdout, "\x1b") {
+			t.Fatalf("error path contaminated stdout with escape bytes: %q", errStdout)
 		}
 		ttyOut := tty.String()
 		if !strings.Contains(ttyOut, "\x1b]7501;state=error:app=morph:msg=") {

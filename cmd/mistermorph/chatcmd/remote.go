@@ -125,6 +125,7 @@ type sharedChat struct {
 	metadataLoading                               bool
 	approvalLoading                               bool
 	resolvedApprovals                             map[string]bool
+	submittedTaskID                               string
 }
 
 func newSharedChatModel(ctx context.Context, c *remoteClient) *chatModel {
@@ -267,6 +268,8 @@ func (m *chatModel) load(id string, refresh bool) tea.Cmd {
 	}
 }
 func (m *chatModel) applyLoaded(r remoteLoaded) {
+	created := !r.refresh && !m.listing && m.id == "" && m.drafts[""] != nil && m.drafts[""].bound == r.id
+	submittedTaskID := m.submittedTaskID
 	if !r.refresh {
 		m.save()
 		m.id = r.id
@@ -287,6 +290,9 @@ func (m *chatModel) applyLoaded(r remoteLoaded) {
 		m.listing = false
 		m.turnErr = ""
 		m.turnDone = false
+		if !created {
+			m.submittedTaskID = ""
+		}
 		m.renew()
 	}
 	m.topic = r.topic
@@ -296,27 +302,52 @@ func (m *chatModel) applyLoaded(r remoteLoaded) {
 	m.deleted = false
 	m.notice = ""
 	m.delay = 3 * time.Second
+	var transitioned []taskdomain.TaskInfo
 	for _, t := range r.tasks {
 		prev, existed := m.tasks[t.ID]
 		m.tasks[t.ID] = t
-		if r.refresh && t.TopicID == m.id {
-			switch {
-			case t.Status == taskdomain.TaskFailed && (!existed || prev.Status != taskdomain.TaskFailed):
-				errText := termstatus.SingleLine(t.Error)
-				if errText == "" {
-					errText = "Task failed"
-				}
-				m.turnErr = errText
-				m.turnDone = false
-			case t.Status == taskdomain.TaskDone && (!existed || prev.Status != taskdomain.TaskDone):
-				cmdName, _ := chatcommands.ParseCommand(t.Task)
-				if !isSharedTaskCommand(chatcommands.NormalizeCommand(cmdName)) {
-					m.turnDone = true
-					m.turnErr = ""
-				}
-			case t.Status == taskdomain.TaskCanceled && (!existed || prev.Status != taskdomain.TaskCanceled):
-				m.turnDone = false
+		if t.TopicID != m.id {
+			continue
+		}
+		isInitialTurn := created && (submittedTaskID == "" || t.ID == submittedTaskID)
+		isSubmittedTurn := submittedTaskID != "" && t.ID == submittedTaskID && (!existed || prev.Status != t.Status)
+		if (r.refresh && (!existed || prev.Status != t.Status)) || isInitialTurn || isSubmittedTurn {
+			transitioned = append(transitioned, t)
+		}
+	}
+	sort.Slice(transitioned, func(i, j int) bool {
+		a, b := transitioned[i], transitioned[j]
+		if a.CreatedAt.Equal(b.CreatedAt) {
+			return a.ID < b.ID
+		}
+		return a.CreatedAt.Before(b.CreatedAt)
+	})
+	for _, t := range transitioned {
+		switch t.Status {
+		case taskdomain.TaskFailed:
+			errText := termstatus.SingleLine(t.Error)
+			if errText == "" {
+				errText = "Task failed"
+			}
+			m.turnErr = errText
+			m.turnDone = false
+			if t.ID == m.submittedTaskID {
+				m.submittedTaskID = ""
+			}
+		case taskdomain.TaskDone:
+			cmdName, _ := chatcommands.ParseCommand(t.Task)
+			if !isSharedTaskCommand(chatcommands.NormalizeCommand(cmdName)) {
+				m.turnDone = true
 				m.turnErr = ""
+			}
+			if t.ID == m.submittedTaskID {
+				m.submittedTaskID = ""
+			}
+		case taskdomain.TaskCanceled:
+			m.turnDone = false
+			m.turnErr = ""
+			if t.ID == m.submittedTaskID {
+				m.submittedTaskID = ""
 			}
 		}
 	}
@@ -403,6 +434,7 @@ func (m *chatModel) newDraft() tea.Cmd {
 	m.deleted = false
 	m.turnErr = ""
 	m.turnDone = false
+	m.submittedTaskID = ""
 	m.resetTopicHistory()
 	m.notice = ""
 	if m.termStatus != nil {
@@ -771,6 +803,7 @@ func (m *chatModel) updateShared(msg tea.Msg) (tea.Cmd, bool) {
 				}
 			}
 			if m.id == r.id && !m.listing && r.gen == m.gen {
+				m.submittedTaskID = r.task.ID
 				m.renew()
 				return m.load(r.task.TopicID, r.id != ""), true
 			}

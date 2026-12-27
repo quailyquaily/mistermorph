@@ -290,6 +290,7 @@ type mockUnixServer struct {
 	path  string
 	ln    net.Listener
 	mu    sync.Mutex
+	cond  *sync.Cond
 	lines []string
 	wg    sync.WaitGroup
 }
@@ -324,6 +325,7 @@ func startMockUnixServer(t *testing.T) *mockUnixServer {
 		t.Fatalf("Listen unix %s: %v", sockPath, err)
 	}
 	s := &mockUnixServer{path: sockPath, ln: ln}
+	s.cond = sync.NewCond(&s.mu)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -332,7 +334,7 @@ func startMockUnixServer(t *testing.T) *mockUnixServer {
 			if err != nil {
 				return
 			}
-			_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 			scanner := bufio.NewScanner(conn)
 			for scanner.Scan() {
 				line := strings.TrimSpace(scanner.Text())
@@ -341,6 +343,7 @@ func startMockUnixServer(t *testing.T) *mockUnixServer {
 				}
 				s.mu.Lock()
 				s.lines = append(s.lines, line)
+				s.cond.Broadcast()
 				s.mu.Unlock()
 			}
 			_ = conn.Close()
@@ -351,6 +354,31 @@ func startMockUnixServer(t *testing.T) *mockUnixServer {
 		s.wg.Wait()
 	})
 	return s
+}
+
+func (s *mockUnixServer) waitLines(t *testing.T, want int, timeout time.Duration) []string {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	done := make(chan struct{})
+	go func() {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			s.mu.Lock()
+			s.cond.Broadcast()
+			s.mu.Unlock()
+		}
+	}()
+	defer close(done)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for len(s.lines) < want && time.Now().Before(deadline) {
+		s.cond.Wait()
+	}
+	return append([]string(nil), s.lines...)
 }
 
 func (s *mockUnixServer) snapshot() []string {
@@ -405,13 +433,14 @@ func TestSuppressionWithDumbTermAndNoTTYStillReportsToHerdrAndHerdrCore(t *testi
 				t.Fatalf("expected zero raw OSC bytes when mode=%s, got %q", mode, tty.String())
 			}
 
-			// Wait briefly for server goroutines to finish reading closed client conns.
+			// Wait for the server to accept and read all 5 queued connections before closing listeners.
+			herdrLines := herdrSrv.waitLines(t, 5, 2*time.Second)
+			hcLines := hcSrv.waitLines(t, 5, 2*time.Second)
 			_ = herdrSrv.ln.Close()
 			_ = hcSrv.ln.Close()
 			herdrSrv.wg.Wait()
 			hcSrv.wg.Wait()
 
-			herdrLines := herdrSrv.snapshot()
 			// Expected Classic Herdr RPCs:
 			// 1. working + topic_alpha
 			// 2. blocked + topic_alpha
@@ -450,7 +479,6 @@ func TestSuppressionWithDumbTermAndNoTTYStillReportsToHerdrAndHerdrCore(t *testi
 				t.Fatalf("unexpected herdr release: %+v", lastHerdr)
 			}
 
-			hcLines := hcSrv.snapshot()
 			// Expected Herdr Core terminal.label RPCs:
 			// 1. topic_alpha, working
 			// 2. topic_alpha, blocked
@@ -495,7 +523,7 @@ func TestSuppressionWithDumbTermAndNoTTYStillReportsToHerdrAndHerdrCore(t *testi
 }
 
 func TestResolveHerdrSocketPathsAndCLIFallback(t *testing.T) {
-	paths := ResolveHerdrSocketPaths(func(k string) string {
+	paths := resolveHerdrSocketPathsForOS("linux", func(k string) string {
 		switch k {
 		case "XDG_CONFIG_HOME":
 			return "/xdg/cfg"
@@ -678,5 +706,86 @@ func TestReporterConcurrentSerializationAndDedupe(t *testing.T) {
 	}
 	if strings.Count(out, "\x1b]7501;state=working:") != 1 {
 		t.Fatalf("concurrent identical Report emitted %d working sequences in %q, want 1", strings.Count(out, "\x1b]7501;state=working:"), out)
+	}
+}
+
+type stalledTTYWriter struct {
+	unblock chan struct{}
+	mu      sync.Mutex
+	buf     strings.Builder
+}
+
+func (w *stalledTTYWriter) Write(p []byte) (int, error) {
+	<-w.unblock
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *stalledTTYWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+func TestReporterNonBlockingWhenTTYAndSocketsStall(t *testing.T) {
+	stalledTTY := &stalledTTYWriter{unblock: make(chan struct{})}
+	unblockDial := make(chan struct{})
+	defer close(unblockDial)
+
+	r := New(Options{
+		Getenv: func(k string) string {
+			switch k {
+			case "TERM":
+				return "xterm-256color"
+			case "OSC7577_TOKEN":
+				return "tok-stall"
+			case "HERDR_PANE_ID":
+				return "w1:p1"
+			case "HERDR_SOCKET_PATH":
+				return `\\.\pipe\stalled-herdr`
+			default:
+				return ""
+			}
+		},
+		PID: 999,
+		TTY: stalledTTY,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			// Simulate a synchronous pipe open ignoring ctx until unblockDial closes.
+			<-unblockDial
+			return nil, ctx.Err()
+		},
+	})
+	r.ConfigureResume("/work", func(topicID string) []string {
+		return []string{"/bin/morph", "chat", "--topic", topicID}
+	})
+
+	start := time.Now()
+	r.Report(Status{State: StateWorking, Msg: "step 1"})
+	for i := 0; i < 80; i++ {
+		r.SetTopic("topic_stalled")
+		r.Report(Status{State: StateWorking, Progress: Progress(i % 100), Msg: "step"})
+	}
+	r.ClearResume()
+	callElapsed := time.Since(start)
+	if callElapsed > 100*time.Millisecond {
+		t.Fatalf("Report/SetTopic/ClearResume blocked for %s on stalled TTY/socket, want <= 100ms", callElapsed)
+	}
+
+	closeStart := time.Now()
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if closeElapsed := time.Since(closeStart); closeElapsed > 350*time.Millisecond {
+		t.Fatalf("Close() blocked for %s on stalled TTY/socket, want <= 350ms", closeElapsed)
+	}
+
+	// Unblock the stalled TTY and verify worker drains cleanly without panic.
+	close(stalledTTY.unblock)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = r.Flush(ctx)
+	if !strings.HasSuffix(stalledTTY.String(), "\x1b]7501;state=clear\x1b\\") {
+		t.Fatalf("expected drained stalled TTY to end with state=clear, got %q", stalledTTY.String())
 	}
 }
