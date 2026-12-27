@@ -110,3 +110,13 @@ Also fixed in-scope P2/P3: imported helper files tracked in VM signature (Loaded
 Decisions: DefaultInitTimeout 5s (shorter caller deadlines win); P2 tools_spec deferred condition left as-is for the reason above. Installs: none.
 
 Not checked: native desktop/mobile app builds (desktop/nsh, Android, iOS) were not built; shared Console TSX passed nsh check and the full Console test suite, and Go race tests on modified packages passed per coder. Live browser interaction was not manually inspected.
+
+## factory · review · 2026-12-28 06:01
+head: ec31668a3ef8cd4c2001bc0eb17956e5658f6c6c
+verdict: pass
+notes:
+- [P2] internal/plugins/tools_spec.go:86: with the global tools.tool_search.enabled on, a tool that only declares entry is still directly visible; a test pins that behaviour, and the deferred-discovery condition should match the item definition.
+- [P2] internal/pluginjs/jsvm/host.go:1126: on normal call completion only the AfterFunc is stopped and the child context created at line 1106 is not released; a long-lived VM retains those contexts until Host close. Normal completion should release call resources while keeping timers that may continue.
+- [P2] internal/pluginservice/pluginservice.go:426: when a config update coincides with first-init failure, Reconcile may hold m.mu while waiting for old.stop(), while the old worker waits for the same lock to record failure at line 288, deadlocking both sides. Waiting for a worker to exit must not hold a lock its exit path needs.
+- [P2] internal/pluginjs/jsvm/host.go:1821: Canvas writes and storage operations at line 2277 ignore the passed context; a write already submitted and waiting for a lock may run after cancellation. Cancellation should prevent writes that have not yet started.
+- [P3] internal/pluginservice/pluginservice_test.go:365: the backoff-reset test only requires a fourth run within three seconds, so it passes even without backoff reset; the test should distinguish reset from no-reset behaviour.
