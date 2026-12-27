@@ -491,14 +491,12 @@ func isGitHexSHA(s string) bool {
 	if len(s) < 7 || len(s) > 40 {
 		return false
 	}
-	hasDigit := false
 	hasLowerHex := false
 	hasUpperHex := false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
 		case c >= '0' && c <= '9':
-			hasDigit = true
 		case c >= 'a' && c <= 'f':
 			hasLowerHex = true
 		case c >= 'A' && c <= 'F':
@@ -507,13 +505,7 @@ func isGitHexSHA(s string) bool {
 			return false
 		}
 	}
-	if hasLowerHex && hasUpperHex {
-		return false
-	}
-	if len(s) == 40 {
-		return true
-	}
-	return hasDigit && (hasLowerHex || hasUpperHex)
+	return !(hasLowerHex && hasUpperHex)
 }
 
 func isBacktickSlugOrID(s string) bool {
@@ -600,20 +592,109 @@ func applyCheckpointGapBackstop(
 		}
 	}
 
-	// Final safety ensure: if adding constraints pushed total envelope past maxCheckpointJSONBytes,
-	// trim trailing constraints until within maxCheckpointJSONBytes.
-	for len(content.Constraints) > 0 && !fitsCheckpointEnvelopeBudget(content) {
-		content.Constraints = content.Constraints[:len(content.Constraints)-1]
-		if len(content.Constraints) == 0 {
-			content.Constraints = nil
-		}
-	}
-	return content
+	return fitCheckpointContentToEnvelopeBudget(content, nil, false)
 }
 
 func fitsCheckpointEnvelopeBudget(content checkpointContent) bool {
 	_, err := buildCheckpointMessage(content)
 	return err == nil
+}
+
+// fitCheckpointContentToEnvelopeBudget trims optional or excess fields if archive references,
+// envelope metadata, or backstop additions push the serialized checkpoint message past 64 KiB.
+func fitCheckpointContentToEnvelopeBudget(
+	content checkpointContent,
+	requiredFiles []string,
+	requireUserIntent bool,
+) checkpointContent {
+	if fitsCheckpointEnvelopeBudget(content) {
+		return content
+	}
+	requiredSet := make(map[string]struct{}, len(requiredFiles))
+	for _, f := range requiredFiles {
+		if f = strings.TrimSpace(f); f != "" {
+			requiredSet[f] = struct{}{}
+		}
+	}
+
+	dropOldestArchiveFile := func(keepAtLeast int) bool {
+		archiveCount := 0
+		oldestIdx := -1
+		for i, f := range content.References.Files {
+			if isCompactionArchiveAliasPath(f) {
+				archiveCount++
+				if oldestIdx < 0 {
+					if _, req := requiredSet[strings.TrimSpace(f)]; !req {
+						oldestIdx = i
+					}
+				}
+			}
+		}
+		if archiveCount <= keepAtLeast || oldestIdx < 0 {
+			return false
+		}
+		content.References.Files = append(content.References.Files[:oldestIdx], content.References.Files[oldestIdx+1:]...)
+		return true
+	}
+
+	dropLastNonRequiredFile := func() bool {
+		for i := len(content.References.Files) - 1; i >= 0; i-- {
+			f := strings.TrimSpace(content.References.Files[i])
+			if isCompactionArchiveAliasPath(f) {
+				continue
+			}
+			if _, req := requiredSet[f]; req {
+				continue
+			}
+			content.References.Files = append(content.References.Files[:i], content.References.Files[i+1:]...)
+			return true
+		}
+		return false
+	}
+
+	for !fitsCheckpointEnvelopeBudget(content) {
+		switch {
+		case len(content.Constraints) > 0:
+			content.Constraints = content.Constraints[:len(content.Constraints)-1]
+			if len(content.Constraints) == 0 {
+				content.Constraints = nil
+			}
+		case len(content.IntermediateResults) > 0:
+			content.IntermediateResults = content.IntermediateResults[:len(content.IntermediateResults)-1]
+		case dropOldestArchiveFile(1):
+		case len(content.Progress.Completed) > 0:
+			content.Progress.Completed = content.Progress.Completed[:len(content.Progress.Completed)-1]
+		case len(content.References.URLs) > 0:
+			content.References.URLs = content.References.URLs[:len(content.References.URLs)-1]
+		case len(content.References.Directories) > 0:
+			content.References.Directories = content.References.Directories[:len(content.References.Directories)-1]
+		case dropLastNonRequiredFile():
+		case dropOldestArchiveFile(0):
+		case len(content.Progress.Pending) > 0:
+			content.Progress.Pending = content.Progress.Pending[:len(content.Progress.Pending)-1]
+		case len(content.Progress.InProgress) > 0:
+			content.Progress.InProgress = content.Progress.InProgress[:len(content.Progress.InProgress)-1]
+		case len(content.UserIntent) > 1 || (len(content.UserIntent) == 1 && !requireUserIntent && strings.TrimSpace(content.Summary) != ""):
+			content.UserIntent = content.UserIntent[:len(content.UserIntent)-1]
+		case len(content.Summary) > 64:
+			target := max(64, len(content.Summary)-max(256, len(content.Summary)/8))
+			content.Summary = strings.TrimSpace(truncateUTF8ToBytes(content.Summary, target))
+			if content.Summary == "" && len(content.UserIntent) == 0 {
+				content.Summary = "..."
+				return content
+			}
+		case len(content.UserIntent) == 1 && len(content.UserIntent[0]) > 64:
+			target := max(64, len(content.UserIntent[0])-max(256, len(content.UserIntent[0])/8))
+			content.UserIntent[0] = strings.TrimSpace(truncateUTF8ToBytes(content.UserIntent[0], target))
+			if content.UserIntent[0] == "" {
+				content.UserIntent[0] = "..."
+				return content
+			}
+		default:
+			return content
+		}
+	}
+	return content
 }
 
 func appendUniqueString(slice []string, val string) []string {
@@ -939,23 +1020,68 @@ func isRuntimeMetaOrToolRecordText(raw string) bool {
 	return false
 }
 
-// extractRealCompactedUserText returns the user-authored text of a compacted user message,
-// excluding checkpoint envelopes, runtime metadata, tool records, and runtime steer boilerplate.
-func extractRealCompactedUserText(msg llm.Message) (string, bool) {
-	if normalizedMessageRole(msg.Role) != "user" || msg.ToolCallID != "" {
+type compactedPromptSender struct {
+	Username   string `json:"username"`
+	Nickname   string `json:"nickname"`
+	IsBot      bool   `json:"is_bot"`
+	DisplayRef string `json:"display_ref"`
+}
+
+type compactedPromptMessageItem struct {
+	Kind   string                `json:"kind"`
+	Sender compactedPromptSender `json:"sender"`
+	Text   string                `json:"text"`
+}
+
+var chathistoryPromptAllowedKeys = map[string]struct{}{
+	"channel":             {},
+	"kind":                {},
+	"chat_id":             {},
+	"chat_type":           {},
+	"message_id":          {},
+	"reply_to_message_id": {},
+	"sent_at":             {},
+	"sender":              {},
+	"text":                {},
+	"quote":               {},
+	"images":              {},
+}
+
+func allKeysInChatHistorySchema(obj map[string]json.RawMessage) bool {
+	if len(obj) == 0 {
+		return false
+	}
+	for k := range obj {
+		if _, ok := chathistoryPromptAllowedKeys[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func extractCompactedPromptItemUserText(item compactedPromptMessageItem) (string, bool) {
+	if kind := strings.ToLower(strings.TrimSpace(item.Kind)); kind != "" && kind != "inbound_user" {
 		return "", false
 	}
-	text := msg.Content
-	if strings.TrimSpace(text) == "" && len(msg.Parts) > 0 {
-		var parts []string
-		for _, p := range msg.Parts {
-			if !isImagePart(p) && strings.TrimSpace(p.Text) != "" {
-				parts = append(parts, p.Text)
-			}
-		}
-		text = strings.Join(parts, "\n")
+	if item.Sender.IsBot {
+		return "", false
 	}
-	trimmed := strings.TrimSpace(text)
+	if strings.EqualFold(strings.TrimSpace(item.Sender.Nickname), "Tool record") {
+		return "", false
+	}
+	if strings.EqualFold(strings.TrimSpace(item.Sender.Username), "system") &&
+		(strings.TrimSpace(item.Sender.DisplayRef) == "" || strings.EqualFold(strings.TrimSpace(item.Sender.DisplayRef), "system")) {
+		return "", false
+	}
+	text := strings.TrimSpace(item.Text)
+	if text == "" || isCheckpointEnvelopeText(text) || isRuntimeMetaOrToolRecordText(text) {
+		return "", false
+	}
+	return unwrapCompactedUserRuntimeBlocks(text)
+}
+
+func unwrapCompactedUserRuntimeBlocks(trimmed string) (string, bool) {
+	trimmed = strings.TrimSpace(trimmed)
 	if trimmed == "" || isCheckpointEnvelopeText(trimmed) || isRuntimeMetaOrToolRecordText(trimmed) {
 		return "", false
 	}
@@ -970,16 +1096,155 @@ func extractRealCompactedUserText(msg llm.Message) (string, bool) {
 			trimmed = strings.TrimSpace(rest)
 		} else if idx := strings.Index(trimmed, "Apply it to this same turn:\n\n"); idx >= 0 {
 			trimmed = strings.TrimSpace(trimmed[idx+len("Apply it to this same turn:\n\n"):])
+		} else {
+			return "", false
 		}
 	} else if strings.HasPrefix(trimmed, "[[ Message From The User ]]") {
 		if idx := strings.Index(trimmed, ":\n\n"); idx >= 0 {
 			trimmed = strings.TrimSpace(trimmed[idx+len(":\n\n"):])
+		} else {
+			return "", false
+		}
+	} else if strings.HasPrefix(trimmed, "[[ ") {
+		firstLine := trimmed
+		if nl := strings.IndexByte(trimmed, '\n'); nl >= 0 {
+			firstLine = strings.TrimSpace(trimmed[:nl])
+		}
+		if strings.HasSuffix(firstLine, " ]]") {
+			// Runtime-injected blocks such as [[ Saved Memories ]], [[ Runtime Note ]],
+			// [[ Plugin Input Update ]], or [[ Context Image Reference ]] are not user text.
+			return "", false
 		}
 	}
-	if trimmed == "" {
+	if trimmed == "" || isCheckpointEnvelopeText(trimmed) || isRuntimeMetaOrToolRecordText(trimmed) {
 		return "", false
 	}
 	return trimmed, true
+}
+
+func decodeCompactedChannelOrToolJSON(trimmed string) (decoded string, handled bool, ok bool) {
+	if strings.HasPrefix(trimmed, "[") {
+		var items []map[string]json.RawMessage
+		if json.Unmarshal([]byte(trimmed), &items) == nil {
+			var kept []string
+			for _, rawItem := range items {
+				if _, hasText := rawItem["text"]; !hasText || !allKeysInChatHistorySchema(rawItem) {
+					return "", true, false
+				}
+				rawBytes, err := json.Marshal(rawItem)
+				if err != nil {
+					return "", true, false
+				}
+				var item compactedPromptMessageItem
+				if json.Unmarshal(rawBytes, &item) != nil {
+					return "", true, false
+				}
+				if uText, valid := extractCompactedPromptItemUserText(item); valid {
+					kept = append(kept, uText)
+				}
+			}
+			if len(kept) == 0 {
+				return "", true, false
+			}
+			return strings.Join(kept, "\n"), true, true
+		}
+		return "", false, false
+	}
+	if !strings.HasPrefix(trimmed, "{") {
+		return "", false, false
+	}
+
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	var rawObj map[string]json.RawMessage
+	if err := dec.Decode(&rawObj); err != nil {
+		return "", false, false
+	}
+	offset := int(dec.InputOffset())
+	if offset < 0 || offset > len(trimmed) {
+		return "", false, false
+	}
+	rest := strings.TrimSpace(trimmed[offset:])
+	if rest != "" && !strings.HasPrefix(rest, "Local image files available to image_edit:") {
+		return "", false, false
+	}
+
+	if _, hasMeta := rawObj["mister_morph_meta"]; hasMeta {
+		return "", true, false
+	}
+	if _, hasRC := rawObj["runtime_context"]; hasRC {
+		return "", true, false
+	}
+	if kindRaw, hasKind := rawObj["kind"]; hasKind {
+		var kindStr string
+		if json.Unmarshal(kindRaw, &kindStr) != nil {
+			return "", true, false
+		}
+		if k := strings.ToLower(strings.TrimSpace(kindStr)); k != "" && k != "inbound_user" {
+			return "", true, false
+		}
+	}
+	if cmRaw, hasCM := rawObj["current_message"]; hasCM {
+		var item compactedPromptMessageItem
+		if json.Unmarshal(cmRaw, &item) != nil {
+			return "", true, false
+		}
+		uText, valid := extractCompactedPromptItemUserText(item)
+		return uText, true, valid
+	}
+	if chmRaw, hasCHM := rawObj["chat_history_messages"]; hasCHM {
+		var items []compactedPromptMessageItem
+		if json.Unmarshal(chmRaw, &items) != nil {
+			return "", true, false
+		}
+		var kept []string
+		for _, item := range items {
+			if uText, valid := extractCompactedPromptItemUserText(item); valid {
+				kept = append(kept, uText)
+			}
+		}
+		if len(kept) == 0 {
+			return "", true, false
+		}
+		return strings.Join(kept, "\n"), true, true
+	}
+	if _, hasText := rawObj["text"]; hasText && allKeysInChatHistorySchema(rawObj) {
+		var item compactedPromptMessageItem
+		if json.Unmarshal([]byte(trimmed[:offset]), &item) != nil {
+			return "", true, false
+		}
+		uText, valid := extractCompactedPromptItemUserText(item)
+		return uText, true, valid
+	}
+	// Any other structured JSON payload (tool result/output JSON, agent final JSON, etc.) is not
+	// direct user prose.
+	return "", true, false
+}
+
+// extractRealCompactedUserText returns the user-authored text of a compacted user message,
+// decoding channel/console chathistory JSON envelopes and excluding checkpoint envelopes,
+// runtime metadata, tool records, tool results, and runtime boilerplate.
+func extractRealCompactedUserText(msg llm.Message) (string, bool) {
+	if normalizedMessageRole(msg.Role) != "user" || strings.TrimSpace(msg.ToolCallID) != "" {
+		return "", false
+	}
+	text := msg.Content
+	if strings.TrimSpace(text) == "" && len(msg.Parts) > 0 {
+		var parts []string
+		for _, p := range msg.Parts {
+			if !isImagePart(p) && strings.TrimSpace(p.Text) != "" {
+				parts = append(parts, p.Text)
+			}
+		}
+		text = strings.Join(parts, "\n")
+	}
+	unwrapped, ok := unwrapCompactedUserRuntimeBlocks(text)
+	if !ok {
+		return "", false
+	}
+	if decoded, handled, valid := decodeCompactedChannelOrToolJSON(unwrapped); handled {
+		return decoded, valid
+	}
+	return unwrapped, true
 }
 
 // buildDeterministicCheckpointContent builds a valid structural checkpoint without an LLM call
@@ -1111,26 +1376,5 @@ func buildDeterministicCheckpointContent(
 		IntermediateResults: intermediate,
 	}
 	content.Constraints = collectStandingRuleConstraints(content, origMessages, prev, hasParsedPrev)
-
-	// Trim optional backstop collections if near maxCheckpointJSONBytes.
-	for !fitsCheckpointEnvelopeBudget(content) {
-		switch {
-		case len(content.IntermediateResults) > 0:
-			content.IntermediateResults = content.IntermediateResults[:len(content.IntermediateResults)-1]
-		case len(content.Constraints) > 0:
-			content.Constraints = content.Constraints[:len(content.Constraints)-1]
-			if len(content.Constraints) == 0 {
-				content.Constraints = nil
-			}
-		case len(content.Progress.Completed) > 0:
-			content.Progress.Completed = content.Progress.Completed[:len(content.Progress.Completed)-1]
-		case len(content.References.URLs) > 0:
-			content.References.URLs = content.References.URLs[:len(content.References.URLs)-1]
-		case len(content.References.Directories) > 0:
-			content.References.Directories = content.References.Directories[:len(content.References.Directories)-1]
-		default:
-			return content
-		}
-	}
-	return content
+	return fitCheckpointContentToEnvelopeBudget(content, requiredFileRefs, requireUserIntent)
 }

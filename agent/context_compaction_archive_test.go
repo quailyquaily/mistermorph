@@ -357,8 +357,10 @@ func TestArchiveRefsCappedTo10InCheckpointAndFailureNeverFailsCompaction(t *test
 	if err := os.WriteFile(blocker, []byte("not-a-dir"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	compactionCalls := 0
 	client := &contextCompactionTestClient{handler: func(index int, req llm.Request) (llm.Result, error) {
 		if strings.HasSuffix(req.Scene, "context_compact") {
+			compactionCalls++
 			return contextCompactionResult(), nil
 		}
 		return finalResponse("done"), nil
@@ -369,13 +371,175 @@ func TestArchiveRefsCappedTo10InCheckpointAndFailureNeverFailsCompaction(t *test
 		{Role: "user", Content: strings.Repeat("old question ", 120)},
 		{Role: "assistant", Content: strings.Repeat("old answer ", 120)},
 	}
+	store := newRunLocalCheckpointStore()
 	final, _, err := newContextCompactionEngine(client, contextCompactionTestConfig()).Run(ctx, "continue", RunOptions{
-		Model:               "test-model",
-		Scene:               "chat.loop",
-		History:             history,
-		ContextWindowTokens: 500,
+		Model:                  "test-model",
+		Scene:                  "chat.loop",
+		History:                history,
+		ContextWindowTokens:    500,
+		ContextCheckpointStore: store,
 	})
 	if err != nil || final == nil || final.Output != "done" {
 		t.Fatalf("compaction should succeed despite archive failure: final=%#v err=%v", final, err)
 	}
+	if compactionCalls != 1 {
+		t.Fatalf("compactionCalls = %d, want 1", compactionCalls)
+	}
+	persisted, found, loadErr := store.Load(context.Background())
+	if loadErr != nil || !found || persisted.Revision != 1 || persisted.CompactionCount != 1 {
+		t.Fatalf("expected checkpoint to persist despite archive failure: found=%v ckpt=%+v err=%v", found, persisted, loadErr)
+	}
+}
+
+func TestCompactionArchivePreservesLargeIndentedJSONVerbatimAndStripsBinaryInPlace(t *testing.T) {
+	wsDir := t.TempDir()
+	now := time.Date(2026, 12, 27, 3, 0, 0, 0, time.UTC)
+
+	// >4500-byte indented JSON with custom 4-space/tab whitespace, non-sorted key order,
+	// duplicate keys, custom Unicode/slash escapes, exact float formatting, and no binary blobs.
+	padding := strings.Repeat("config_entry_value_0123456789 ", 150) // ~4500 bytes
+	losslessJSON := "{\n" +
+		"    \"zeta_first\":   1.0000,\n" +
+		"\t\"alpha_second\" : \"\\u003ckept\\u003e \\/escaped\\/path\",\n" +
+		"    \"dup_key\": \"first_occurrence\",\n" +
+		"    \"dup_key\": \"second_occurrence\",\n" +
+		"    \"data\": \"" + padding + "\"\n" +
+		"}"
+
+	// Same structure PLUS a >4000-char base64 field under "image" that must be stripped in-place
+	// without reformatting any other byte of the JSON!
+	base64Blob := strings.Repeat("QUJD", 1125) // 4500 chars
+	withBinaryOriginal := "{\n" +
+		"    \"zeta_first\":   1.0000,\n" +
+		"\t\"alpha_second\" : \"\\u003ckept\\u003e \\/escaped\\/path\",\n" +
+		"    \"dup_key\": \"first_occurrence\",\n" +
+		"    \"image\" :   \"" + base64Blob + "\",\n" +
+		"    \"dup_key\": \"second_occurrence\",\n" +
+		"    \"data\": \"" + padding + "\"\n" +
+		"}"
+	wantWithBinaryStripped := strings.Replace(
+		withBinaryOriginal,
+		base64Blob,
+		fmt.Sprintf("[binary data omitted from archive: %d chars]", len(base64Blob)),
+		1,
+	)
+
+	// Also test multi-byte 'İ' (U+0130, byte-length-changing under strings.ToLower) around an inline data URI.
+	turkishPrefix := strings.Repeat("İstanbul-İçerik-", 40)
+	inlineURI := "DATA:image/png;BASE64," + base64Blob
+	turkishText := turkishPrefix + " start " + inlineURI + " end " + turkishPrefix
+	wantTurkishStripped := turkishPrefix + " start " +
+		fmt.Sprintf("[binary data omitted from archive: %d chars]", len(inlineURI)) +
+		" end " + turkishPrefix
+
+	entries := []compactionArchiveEntry{
+		{Index: 1, Message: llm.Message{Role: "tool", ToolCallID: "call_json_pure", Content: losslessJSON}},
+		{Index: 2, Message: llm.Message{Role: "tool", ToolCallID: "call_json_bin", Content: withBinaryOriginal}},
+		{Index: 3, Message: llm.Message{Role: "user", Content: turkishText}},
+	}
+
+	aliasPath, err := writeCompactionArchive(entries, compactionArchiveWriteOptions{
+		Roots: pathroots.New(wsDir, "", ""),
+		Slug:  "lossless-json",
+		Now:   now,
+	})
+	if err != nil {
+		t.Fatalf("writeCompactionArchive: %v", err)
+	}
+	diskPath := filepath.Join(wsDir, filepath.FromSlash(strings.TrimPrefix(aliasPath, "workspace_dir/")))
+	raw, err := os.ReadFile(diskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveText := string(raw)
+
+	if !strings.Contains(archiveText, "```text\n"+losslessJSON+"\n```") {
+		t.Fatalf("pure large indented JSON did not round-trip byte-identical in archive:\nwant block:\n%s\ngot archive:\n%s", losslessJSON, archiveText)
+	}
+	if !strings.Contains(archiveText, "```text\n"+wantWithBinaryStripped+"\n```") {
+		t.Fatalf("JSON with stripped binary field did not preserve exact formatting/duplicate keys/escapes:\nwant block:\n%s\ngot archive:\n%s", wantWithBinaryStripped, archiveText)
+	}
+	if !strings.Contains(archiveText, "```text\n"+wantTurkishStripped+"\n```") {
+		t.Fatalf("inline data URI stripping with U+0130 'İ' corrupted offsets:\nwant:\n%s", wantTurkishStripped)
+	}
+}
+
+func TestCompactionArchiveRejectsSymlinkEscapeAndPreservesPreexistingDotDirPerms(t *testing.T) {
+	now := time.Date(2026, 12, 27, 4, 0, 0, 0, time.UTC)
+	entries := []compactionArchiveEntry{
+		{Index: 1, Message: llm.Message{Role: "user", Content: "test symlink guard"}},
+	}
+
+	t.Run("rejects symlinked archive directory escaping workspace_dir", func(t *testing.T) {
+		wsDir := t.TempDir()
+		outsideDir := t.TempDir()
+		if err := os.Chmod(outsideDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dotDir := filepath.Join(wsDir, ".mistermorph")
+		if err := os.MkdirAll(dotDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		symlinkArchives := filepath.Join(dotDir, "compaction-archives")
+		if err := os.Symlink(outsideDir, symlinkArchives); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+
+		alias, err := writeCompactionArchive(entries, compactionArchiveWriteOptions{
+			Roots: pathroots.New(wsDir, "", ""),
+			Slug:  "escape-attempt",
+			Now:   now,
+		})
+		if err == nil || alias != "" {
+			t.Fatalf("expected symlinked compaction-archives to be rejected, got alias=%q err=%v", alias, err)
+		}
+		// Outside directory must remain untouched (no files written, 0755 perms intact).
+		outsideEntries, err := os.ReadDir(outsideDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outsideEntries) != 0 {
+			t.Fatalf("archive escaped through symlink into outsideDir: %v", outsideEntries)
+		}
+		info, err := os.Stat(outsideDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o755 {
+			t.Fatalf("outsideDir perm mutated through symlink: got %o, want 0755", info.Mode().Perm())
+		}
+	})
+
+	t.Run("preserves permissions of pre-existing workspace_dir/.mistermorph", func(t *testing.T) {
+		wsDir := t.TempDir()
+		dotDir := filepath.Join(wsDir, ".mistermorph")
+		if err := os.Mkdir(dotDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dotDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		alias, err := writeCompactionArchive(entries, compactionArchiveWriteOptions{
+			Roots: pathroots.New(wsDir, "", ""),
+			Slug:  "keep-dotdir-perm",
+			Now:   now,
+		})
+		if err != nil || alias == "" {
+			t.Fatalf("writeCompactionArchive failed: alias=%q err=%v", alias, err)
+		}
+		dotInfo, err := os.Stat(dotDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dotInfo.Mode().Perm() != 0o755 {
+			t.Fatalf("pre-existing .mistermorph perm mutated: got %o, want 0755", dotInfo.Mode().Perm())
+		}
+		archRootInfo, err := os.Stat(filepath.Join(dotDir, "compaction-archives"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if archRootInfo.Mode().Perm() != 0o700 {
+			t.Fatalf("compaction-archives perm = %o, want 0700", archRootInfo.Mode().Perm())
+		}
+	})
 }

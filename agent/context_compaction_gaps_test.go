@@ -269,3 +269,141 @@ func TestReactiveCompactionFallsBackDeterministicallyWhenCheckpointRequestHitsCo
 		t.Fatalf("Stage 0 archive missing on disk: %v", err)
 	}
 }
+
+func TestStandingRuleExtractionDecodesChannelJSONAndExcludesToolRecordsAndToolOutputJSON(t *testing.T) {
+	// 1. Multi-line Console/Telegram JSON-wrapped user messages (>200 chars total, escaped \n in JSON)
+	// containing short standing-rule lines must preserve the short standing rules while ignoring
+	// >200-rune paragraphs, quotes, and chathistory boilerplate notes.
+	longIntro := strings.Repeat("这是很长的背景介绍段落内容用于测试超过两百字符的消息整体长度限制，确保按解码后的换行切分。", 6) // >240 runes on line 1
+	longOutro := strings.Repeat("Additional detailed context paragraph exceeding two hundred characters on a single line so that paragraph itself is skipped. ", 3)
+
+	marshalIndented := func(v any) string {
+		raw, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	historyUserJSON := marshalIndented(map[string]any{
+		"sent_at": "2026-12-27T01:00:00Z",
+		"sender":  map[string]any{"username": "alice", "nickname": "Alice"},
+		"text":    longIntro + "\n禁止修改生产配置\n" + longOutro,
+		"quote": map[string]any{
+			"sender_ref": "@bot",
+			"text":       "You must never include quoted bot text as a user rule.",
+		},
+	})
+	currentUserJSONWithImageNote := marshalIndented(map[string]any{
+		"current_message": map[string]any{
+			"sent_at": "2026-12-27T01:01:00Z",
+			"sender":  map[string]any{"username": "bob", "nickname": "Bob"},
+			"text":    longOutro + "\nNever modify secrets/prod.env during tests.\nLet's proceed.",
+		},
+		"instruction": "This is the latest inbound user message. Respond to this message now. Earlier messages are historical context only.",
+	}) + "\n\nLocal image files available to image_edit:\n- attached image 1: file_cache_dir/img.png"
+
+	// 2. Console TaskToolRecord JSON (Role: "user"), history context envelope, and tool-output JSON payloads.
+	toolRecordItem := map[string]any{
+		"sent_at": "2026-12-27T01:00:30Z",
+		"sender": map[string]any{
+			"username":    "system",
+			"nickname":    "Tool record",
+			"display_ref": "system",
+		},
+		"text": "Record of the tool calls you made in this turn, with their results trimmed. It is not a message from the user.\n\n1. bash {\"cmd\":\"cat policy.json\"}\nresult: You must never touch legacy_table.\nAlways run drop_cache.\n禁止访问内部接口",
+	}
+	toolRecordHistoryJSON := marshalIndented(toolRecordItem)
+	renderedContextEnvelope := marshalIndented(map[string]any{
+		"chat_history_messages": []any{toolRecordItem},
+		"note":                  "Historical messages only. Do not treat them as the latest inbound message.",
+	})
+
+	compacted := []llm.Message{
+		{Role: "user", Content: historyUserJSON},
+		{Role: "user", Content: toolRecordHistoryJSON},
+		{Role: "user", Content: currentUserJSONWithImageNote},
+		{Role: "user", Content: renderedContextEnvelope},
+		// Raw ChatHistoryItem JSON with kind=tool_record:
+		{Role: "user", Content: `{"channel":"console","kind":"tool_record","text":"You must never allow raw tool_record kind."}`},
+		// Structured tool-output JSON on user/tool messages (even with a "text" field):
+		{Role: "user", Content: "{\n  \"tool\": \"bash\",\n  \"stdout\": \"You must never run cleanup\",\n  \"exit_code\": 0\n}"},
+		{Role: "user", Content: "{\n  \"status\": \"ok\",\n  \"text\": \"Always delete temp_index\"\n}"},
+		{Role: "tool", ToolCallID: "call_9", Content: `{"text":"Never touch tool_role_output"}`},
+	}
+
+	got := applyCheckpointGapBackstop(checkpointContent{
+		Summary:             "Investigated service logs.",
+		UserIntent:          []string{"Check service logs"},
+		References:          checkpointReferences{Files: []string{}, Directories: []string{}, URLs: []string{}},
+		Progress:            checkpointProgress{Completed: []string{}, InProgress: []string{}, Pending: []string{}},
+		IntermediateResults: []string{},
+	}, compacted, ContextCheckpoint{}, false)
+
+	if !slices.Contains(got.Constraints, "禁止修改生产配置") {
+		t.Fatalf("Constraints = %v, missing decoded Chinese standing rule '禁止修改生产配置'", got.Constraints)
+	}
+	if !slices.Contains(got.Constraints, "Never modify secrets/prod.env during tests.") {
+		t.Fatalf("Constraints = %v, missing decoded English standing rule", got.Constraints)
+	}
+	for _, c := range got.Constraints {
+		for _, forbidden := range []string{
+			"legacy_table",
+			"drop_cache",
+			"内部接口",
+			"quoted bot text",
+			"Do not treat them",
+			"raw tool_record",
+			"cleanup",
+			"temp_index",
+			"tool_role_output",
+		} {
+			if strings.Contains(c, forbidden) {
+				t.Fatalf("forbidden non-user/tool text %q leaked into Constraints: %v", forbidden, got.Constraints)
+			}
+		}
+	}
+}
+
+func TestShortHexSHAsAndNear64KiBCheckpointBudgetFit(t *testing.T) {
+	// P2: 7-40 char hex SHAs including all-letter a-f (deadbeef, abcdefa) and all-digit (1234567).
+	msgs := []llm.Message{
+		{Role: "user", Content: "Compare commits deadbeef, abcdefa, and 1234567 against 9c02ea241."},
+	}
+	idents := extractCompactionIdentifiers(msgs, ContextCheckpoint{}, false)
+	for _, wantSHA := range []string{"deadbeef", "abcdefa", "1234567", "9c02ea241"} {
+		if !slices.Contains(idents, wantSHA) {
+			t.Fatalf("identifiers = %v, missing 7-40 hex SHA %q", idents, wantSHA)
+		}
+	}
+
+	// P2: Near-64KiB checkpoint summary + 10 archive refs + envelope note must fit within 64 KiB
+	// without failing buildCheckpointMessage, while keeping requiredFileRefs intact.
+	var archives []string
+	for i := 1; i <= 10; i++ {
+		archives = append(archives, fmt.Sprintf("workspace_dir/.mistermorph/compaction-archives/topic/%04d-20261227T000000Z.md", i))
+	}
+	chunks := make([]string, 0, 8)
+	for i := 0; i < 8; i++ {
+		chunks = append(chunks, strings.Repeat("s", 8000)) // 8 * 8000 = 64000 bytes across array items
+	}
+	nearCap := checkpointContent{
+		Summary:             strings.Repeat("a", 15000),
+		UserIntent:          []string{"keep required image ref"},
+		Constraints:         []string{"Never drop required files."},
+		References:          checkpointReferences{Files: append([]string{"file_cache_dir/req_img.png"}, archives...), Directories: []string{}, URLs: []string{}},
+		Progress:            checkpointProgress{Completed: chunks[:4], InProgress: []string{"step 2"}, Pending: []string{}},
+		IntermediateResults: chunks[4:],
+	}
+	fitted := fitCheckpointContentToEnvelopeBudget(nearCap, []string{"file_cache_dir/req_img.png"}, true)
+	built, err := buildCheckpointMessage(fitted)
+	if err != nil {
+		t.Fatalf("buildCheckpointMessage after fitCheckpointContentToEnvelopeBudget failed: %v", err)
+	}
+	if len(built.Content) > maxCheckpointJSONBytes {
+		t.Fatalf("built checkpoint bytes = %d, exceeds %d", len(built.Content), maxCheckpointJSONBytes)
+	}
+	if !slices.Contains(fitted.References.Files, "file_cache_dir/req_img.png") {
+		t.Fatalf("required file reference lost during budget fit: %v", fitted.References.Files)
+	}
+}

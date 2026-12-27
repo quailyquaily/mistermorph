@@ -458,3 +458,28 @@ func TestStage1TrimsKeptTailDuringStage2Compaction(t *testing.T) {
 		}
 	}
 }
+
+func TestReapplyClearedToolOutputsSkipsReusedIDsAfterClearedThroughFoldedOutOfWindow(t *testing.T) {
+	history := []llm.Message{
+		{Role: "user", Content: "newer turn 5"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "call_1", Name: "read_file"}}},
+		{Role: "tool", ToolCallID: "call_1", Content: "FRESH_NEWER_TURN_CALL_1_OUTPUT"},
+		{Role: "assistant", Content: "done turn 5"},
+	}
+	boundaries := []string{"b5_in", "b5_in", "b5_in", "b5_out"}
+	ckpt := ContextCheckpoint{
+		Version:            1,
+		Revision:           2,
+		CoveredThrough:     "b4_out",
+		ClearedThrough:     "b2_out", // already folded out of the remaining history window!
+		ClearedToolCallIDs: []string{"call_1"},
+		ClearedToolPlaceholders: map[string]string{
+			"call_1": "[Output cleared to save context: 9000 bytes. Compaction archive unavailable; search for tool_call_id call_1 or re-run the tool if current state is needed.]",
+		},
+	}
+
+	got := reapplyCheckpointClearedToolOutputs(history, boundaries, ckpt)
+	if got[2].Content != "FRESH_NEWER_TURN_CALL_1_OUTPUT" {
+		t.Fatalf("reused tool ID after folded-out ClearedThrough was erroneously cleared: %q", got[2].Content)
+	}
+}

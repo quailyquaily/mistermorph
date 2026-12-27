@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,11 @@ import (
 )
 
 var ErrContextCheckpointRevisionConflict = errors.New("context checkpoint revision conflict")
+
+// ContextCheckpointHistoryStart marks a mid-turn checkpoint created on a conversation's first turn
+// before any external history items existed, so a subsequent PrepareHistory keeps the checkpoint
+// when the interrupted turn's inbound message was not committed to history.
+const ContextCheckpointHistoryStart = "history:v1:start"
 
 type ContextCheckpoint struct {
 	Version                 int               `json:"version"`
@@ -145,6 +151,9 @@ func coveredThroughForSelection(selection transcriptSelection, messageBoundaries
 	}
 	coveredThrough := ""
 	for index := selection.Start; index < selection.End; index++ {
+		if slices.Contains(selection.Kept, index) {
+			continue
+		}
 		if boundary := strings.TrimSpace(messageBoundaries[index]); boundary != "" {
 			coveredThrough = boundary
 		}
@@ -152,19 +161,39 @@ func coveredThroughForSelection(selection transcriptSelection, messageBoundaries
 	return coveredThrough
 }
 
-func historyCoveredThroughForSelection(selection transcriptSelection, messageBoundaries map[int]string, metaMessageIndex *int, prevHistoryCovered string) string {
+func historyCoveredThroughForSelection(
+	selection transcriptSelection,
+	messageBoundaries map[int]string,
+	fixedMessageCount int,
+	hasCheckpoint bool,
+	metaMessageIndex *int,
+	coveredThrough string,
+	prevHistoryCovered string,
+) string {
 	historyCovered := strings.TrimSpace(prevHistoryCovered)
-	if selection.End <= selection.Start || len(messageBoundaries) == 0 {
-		return historyCovered
-	}
-	historyLimit := selection.End
-	if metaMessageIndex != nil && *metaMessageIndex < historyLimit {
-		historyLimit = *metaMessageIndex
-	}
-	for index := selection.Start; index < historyLimit; index++ {
-		if boundary := strings.TrimSpace(messageBoundaries[index]); boundary != "" {
-			historyCovered = boundary
+	if selection.End > selection.Start && len(messageBoundaries) > 0 {
+		historyStart := max(selection.Start, fixedMessageCount)
+		if hasCheckpoint && historyStart <= fixedMessageCount {
+			// messageBoundaries[fixedMessageCount] stores the existing checkpoint's CoveredThrough
+			// (which may be an uncommitted current-turn inbound boundary), not an external history
+			// item. Committed history messages in st.messages always sit after fixedMessageCount.
+			historyStart = fixedMessageCount + 1
 		}
+		historyLimit := selection.End
+		if metaMessageIndex != nil && *metaMessageIndex < historyLimit {
+			historyLimit = *metaMessageIndex
+		}
+		for index := historyStart; index < historyLimit; index++ {
+			if slices.Contains(selection.Kept, index) {
+				continue
+			}
+			if boundary := strings.TrimSpace(messageBoundaries[index]); boundary != "" {
+				historyCovered = boundary
+			}
+		}
+	}
+	if historyCovered == "" && metaMessageIndex != nil && strings.TrimSpace(coveredThrough) != "" {
+		return ContextCheckpointHistoryStart
 	}
 	return historyCovered
 }

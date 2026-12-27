@@ -388,25 +388,34 @@ func reapplyCheckpointClearedToolOutputs(
 		return history
 	}
 
-	// If ClearedThrough is present in historyBoundaries, do not touch messages belonging to newer
-	// turns after ClearedThrough (protects against provider reuse of generic IDs like "call_1").
+	// If ClearedThrough is tracked and historyBoundaries are populated, do not touch messages
+	// belonging to newer turns after ClearedThrough (protects against provider reuse of generic IDs
+	// like "call_1", including after ClearedThrough has been folded out of the history window).
 	stopAfterIdx := -1
 	clearedThrough := strings.TrimSpace(checkpoint.ClearedThrough)
-	if clearedThrough != "" && len(historyBoundaries) > 0 {
+	hasNonEmptyBoundary := false
+	for i := 0; i < len(history) && i < len(historyBoundaries); i++ {
+		if strings.TrimSpace(historyBoundaries[i]) != "" {
+			hasNonEmptyBoundary = true
+			break
+		}
+	}
+	if clearedThrough != "" && hasNonEmptyBoundary {
 		lastMatch := -1
 		for i := 0; i < len(history) && i < len(historyBoundaries); i++ {
 			if strings.TrimSpace(historyBoundaries[i]) == clearedThrough {
 				lastMatch = i
 			}
 		}
-		if lastMatch >= 0 {
-			stopAfterIdx = len(history) - 1
-			for i := lastMatch + 1; i < len(history) && i < len(historyBoundaries); i++ {
-				b := strings.TrimSpace(historyBoundaries[i])
-				if b != "" && b != clearedThrough {
-					stopAfterIdx = i - 1
-					break
-				}
+		if lastMatch < 0 {
+			return history
+		}
+		stopAfterIdx = len(history) - 1
+		for i := lastMatch + 1; i < len(history) && i < len(historyBoundaries); i++ {
+			b := strings.TrimSpace(historyBoundaries[i])
+			if b != "" && b != clearedThrough {
+				stopAfterIdx = i - 1
+				break
 			}
 		}
 	}

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -135,19 +134,96 @@ func resolveCompactionArchiveLocation(roots pathroots.PathRoots, slug string) (c
 	}, true
 }
 
-func ensureCompactionArchiveDirs(loc compactionArchiveLocation) error {
-	if err := os.MkdirAll(loc.SlugDir, compactionArchiveDirPerm); err != nil {
-		return fmt.Errorf("create compaction archive directory: %w", err)
-	}
+func archiveLocationRelativeComponents(loc compactionArchiveLocation) []string {
 	if loc.Alias == "workspace_dir" {
-		dotDir := filepath.Join(loc.BaseDir, ".mistermorph")
-		_ = os.Chmod(dotDir, compactionArchiveDirPerm)
+		return []string{".mistermorph", "compaction-archives", loc.Slug}
 	}
-	if err := os.Chmod(loc.ArchivesRootDir, compactionArchiveDirPerm); err != nil {
-		return fmt.Errorf("secure compaction archives root directory: %w", err)
+	return []string{"compaction-archives", loc.Slug}
+}
+
+func verifyCompactionArchiveSubpathNoSymlink(baseDir string, parts []string, allowMissing bool) error {
+	if strings.TrimSpace(baseDir) == "" {
+		return fmt.Errorf("empty compaction archive base directory")
 	}
-	if err := os.Chmod(loc.SlugDir, compactionArchiveDirPerm); err != nil {
-		return fmt.Errorf("secure compaction archive slug directory: %w", err)
+	baseInfo, err := os.Stat(baseDir)
+	if err != nil {
+		if allowMissing && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !baseInfo.IsDir() {
+		return fmt.Errorf("compaction archive base %q is not a directory", baseDir)
+	}
+	cur := baseDir
+	for _, part := range parts {
+		cur = filepath.Join(cur, part)
+		fi, lstatErr := os.Lstat(cur)
+		if lstatErr != nil {
+			if allowMissing && errors.Is(lstatErr, os.ErrNotExist) {
+				return nil
+			}
+			return lstatErr
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("compaction archive path %q must not be a symlink", cur)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("compaction archive path %q is not a directory", cur)
+		}
+	}
+	return nil
+}
+
+func ensureCompactionArchiveDirs(loc compactionArchiveLocation) error {
+	if err := os.MkdirAll(loc.BaseDir, compactionArchiveDirPerm); err != nil {
+		return fmt.Errorf("ensure compaction archive base directory: %w", err)
+	}
+	realBase, err := filepath.EvalSymlinks(loc.BaseDir)
+	if err != nil {
+		return fmt.Errorf("resolve compaction archive base directory: %w", err)
+	}
+
+	cur := loc.BaseDir
+	for _, part := range archiveLocationRelativeComponents(loc) {
+		cur = filepath.Join(cur, part)
+		created := false
+		fi, lstatErr := os.Lstat(cur)
+		if errors.Is(lstatErr, os.ErrNotExist) {
+			if mkErr := os.Mkdir(cur, compactionArchiveDirPerm); mkErr != nil {
+				if !errors.Is(mkErr, os.ErrExist) {
+					return fmt.Errorf("create compaction archive directory: %w", mkErr)
+				}
+			} else {
+				created = true
+			}
+			fi, lstatErr = os.Lstat(cur)
+		}
+		if lstatErr != nil {
+			return fmt.Errorf("inspect compaction archive directory: %w", lstatErr)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("compaction archive directory %q must not be a symlink", cur)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("compaction archive path %q is not a directory", cur)
+		}
+		// Only enforce 0700 on newly created parent directories or on our dedicated archive dirs;
+		// never mutate permissions of a pre-existing parent such as workspace_dir/.mistermorph.
+		if created || cur == loc.ArchivesRootDir || cur == loc.SlugDir {
+			if chmodErr := os.Chmod(cur, compactionArchiveDirPerm); chmodErr != nil {
+				return fmt.Errorf("secure compaction archive directory: %w", chmodErr)
+			}
+		}
+	}
+
+	realSlug, err := filepath.EvalSymlinks(loc.SlugDir)
+	if err != nil {
+		return fmt.Errorf("resolve compaction archive slug directory: %w", err)
+	}
+	rel, err := filepath.Rel(realBase, realSlug)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("compaction archive directory %q escapes root %q", loc.SlugDir, loc.BaseDir)
 	}
 	return nil
 }
@@ -183,9 +259,17 @@ func nextCompactionArchiveSeq(slugDir string) (int, error) {
 
 // predictNextCompactionArchiveAliasPath computes the alias path the next archive write would use
 // when a storage root is configured, or "" when neither workspace_dir nor file_cache_dir exists.
-func predictNextCompactionArchiveAliasPath(roots pathroots.PathRoots, slug string, now time.Time) string {
+func predictNextCompactionArchiveAliasPath(roots pathroots.PathRoots, slug string, now time.Time) (alias string) {
+	defer func() {
+		if recover() != nil {
+			alias = ""
+		}
+	}()
 	loc, ok := resolveCompactionArchiveLocation(roots, slug)
 	if !ok {
+		return ""
+	}
+	if err := verifyCompactionArchiveSubpathNoSymlink(loc.BaseDir, archiveLocationRelativeComponents(loc), true); err != nil {
 		return ""
 	}
 	seq, err := nextCompactionArchiveSeq(loc.SlugDir)
@@ -205,7 +289,16 @@ func predictNextCompactionArchiveAliasPath(roots pathroots.PathRoots, slug strin
 // output clearing. When neither workspace_dir nor file_cache_dir is configured, it skips disk
 // writes gracefully and returns ("", nil). When a filesystem error occurs, it logs a warning (if
 // opts.Log != nil) and returns ("", err) so callers can continue compaction without failing.
-func writeCompactionArchive(entries []compactionArchiveEntry, opts compactionArchiveWriteOptions) (string, error) {
+func writeCompactionArchive(entries []compactionArchiveEntry, opts compactionArchiveWriteOptions) (retAlias string, retErr error) {
+	defer func() {
+		if r := recover(); r != nil {
+			retAlias = ""
+			retErr = fmt.Errorf("compaction archive internal error: %v", r)
+			if opts.Log != nil {
+				opts.Log.Warn("compaction_archive_recovered_panic", "slug", opts.Slug, "error", retErr.Error())
+			}
+		}
+	}()
 	if len(entries) == 0 {
 		return "", nil
 	}
@@ -384,17 +477,16 @@ func renderCompactionArchiveMessage(ordinal int, entry compactionArchiveEntry) s
 }
 
 func renderCompactionArchiveToolArgs(tc llm.ToolCall) string {
+	if rawArgs := strings.TrimSpace(tc.RawArguments); rawArgs != "" {
+		return stripCompactionArchiveBinaryText(rawArgs)
+	}
 	if len(tc.Arguments) > 0 {
 		sanitized := stripBinaryInJSONValue(tc.Arguments, "")
 		if raw, err := json.MarshalIndent(sanitized, "", "  "); err == nil {
 			return string(raw)
 		}
 	}
-	rawArgs := strings.TrimSpace(tc.RawArguments)
-	if rawArgs == "" {
-		return "{}"
-	}
-	return stripCompactionArchiveBinaryText(rawArgs)
+	return "{}"
 }
 
 func renderCompactionArchiveBody(msg llm.Message) string {
@@ -467,29 +559,181 @@ func maxBacktickRun(content string) int {
 }
 
 // stripCompactionArchiveBinaryText strips data:...;base64, blobs (>4000 chars) and base64-alphabet
-// blobs (>4000 chars) under JSON keys data, image, base64, file_data, or bytes.
+// blobs (>4000 chars) under JSON keys data, image, base64, file_data, or bytes in-place on text,
+// preserving all other bytes verbatim (whitespace, indentation, key order, escapes, duplicate keys).
 func stripCompactionArchiveBinaryText(text string) string {
-	if len(text) <= compactionArchiveBinaryMinChars {
-		return text
-	}
-	trimmed := strings.TrimSpace(text)
-	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
-		var parsed any
-		dec := json.NewDecoder(strings.NewReader(trimmed))
-		dec.UseNumber()
-		if err := dec.Decode(&parsed); err == nil && ensureArchiveJSONEOF(dec) {
-			sanitized := stripBinaryInJSONValue(parsed, "")
-			if out, marshalErr := json.Marshal(sanitized); marshalErr == nil {
-				return stripInlineBase64DataURIs(string(out))
-			}
-		}
-	}
-	return stripInlineBase64DataURIs(text)
+	return stripCompactionArchiveBinaryTextDepth(text, 0)
 }
 
-func ensureArchiveJSONEOF(dec *json.Decoder) bool {
-	var extra any
-	return dec.Decode(&extra) == io.EOF
+type archiveJSONContainerFrame struct {
+	kind       byte
+	binaryElem bool
+}
+
+func stripCompactionArchiveBinaryTextDepth(text string, depth int) string {
+	if len(text) <= compactionArchiveBinaryMinChars || depth > 3 {
+		return text
+	}
+
+	var out strings.Builder
+	copiedThrough := 0
+	emitReplacement := func(repStart, repEnd int, replacement string) {
+		if repStart < copiedThrough || repEnd < repStart || repEnd > len(text) {
+			return
+		}
+		out.WriteString(stripInlineBase64DataURIs(text[copiedThrough:repStart]))
+		out.WriteString(replacement)
+		copiedThrough = repEnd
+	}
+
+	var stack []archiveJSONContainerFrame
+	pendingBinaryValue := false
+	pos := 0
+	for pos < len(text) {
+		c := text[pos]
+		switch c {
+		case ' ', '\t', '\n', '\r':
+			pos++
+		case '{':
+			pendingBinaryValue = false
+			stack = append(stack, archiveJSONContainerFrame{kind: '{'})
+			pos++
+		case '[':
+			isBin := pendingBinaryValue
+			pendingBinaryValue = false
+			stack = append(stack, archiveJSONContainerFrame{kind: '[', binaryElem: isBin})
+			pos++
+		case '}', ']':
+			pendingBinaryValue = false
+			if len(stack) > 0 {
+				top := stack[len(stack)-1].kind
+				if (c == '}' && top == '{') || (c == ']' && top == '[') {
+					stack = stack[:len(stack)-1]
+				}
+			}
+			pos++
+		case ',':
+			pendingBinaryValue = false
+			pos++
+		case '"':
+			sEnd, ok := scanArchiveJSONStringLiteral(text, pos)
+			if !ok {
+				pendingBinaryValue = false
+				pos++
+				continue
+			}
+			afterWS := skipArchiveJSONWhitespace(text, sEnd)
+			if afterWS < len(text) && text[afterWS] == ':' {
+				pendingBinaryValue = isBinaryArchiveJSONKeyLiteral(text[pos:sEnd])
+				pos = afterWS + 1
+				continue
+			}
+			underBinaryKey := pendingBinaryValue ||
+				(len(stack) > 0 && stack[len(stack)-1].kind == '[' && stack[len(stack)-1].binaryElem)
+			pendingBinaryValue = false
+
+			if sEnd-pos > compactionArchiveBinaryMinChars {
+				if valStr, decOK := decodeArchiveJSONStringFast(text[pos:sEnd]); decOK && len(valStr) > compactionArchiveBinaryMinChars {
+					if isDataBase64URIWhole(valStr) || (underBinaryKey && isBase64AlphabetBlob(valStr)) {
+						marker := fmt.Sprintf("[binary data omitted from archive: %d chars]", len(valStr))
+						emitReplacement(pos+1, sEnd-1, marker)
+					} else {
+						sanitizedVal := stripCompactionArchiveBinaryTextDepth(valStr, depth+1)
+						if sanitizedVal != valStr {
+							if encoded, encOK := encodeArchiveJSONStringNoHTMLEscape(sanitizedVal); encOK {
+								emitReplacement(pos, sEnd, encoded)
+							}
+						}
+					}
+				}
+			}
+			pos = sEnd
+		default:
+			pendingBinaryValue = false
+			pos++
+		}
+	}
+
+	if copiedThrough == 0 {
+		return stripInlineBase64DataURIs(text)
+	}
+	out.WriteString(stripInlineBase64DataURIs(text[copiedThrough:]))
+	return out.String()
+}
+
+func skipArchiveJSONWhitespace(text string, pos int) int {
+	for pos < len(text) {
+		switch text[pos] {
+		case ' ', '\t', '\n', '\r':
+			pos++
+		default:
+			return pos
+		}
+	}
+	return pos
+}
+
+func scanArchiveJSONStringLiteral(text string, start int) (int, bool) {
+	if start < 0 || start >= len(text) || text[start] != '"' {
+		return 0, false
+	}
+	i := start + 1
+	for i < len(text) {
+		c := text[i]
+		if c == '\\' {
+			if i+1 >= len(text) {
+				return 0, false
+			}
+			i += 2
+			continue
+		}
+		if c == '"' {
+			return i + 1, true
+		}
+		if c < 0x20 {
+			return 0, false
+		}
+		i++
+	}
+	return 0, false
+}
+
+func isBinaryArchiveJSONKeyLiteral(quoted string) bool {
+	if len(quoted) < 2 || len(quoted) > 64 {
+		return false
+	}
+	key, ok := decodeArchiveJSONStringFast(quoted)
+	if !ok {
+		return false
+	}
+	return isBinaryArchiveJSONKey(key)
+}
+
+func decodeArchiveJSONStringFast(quoted string) (string, bool) {
+	if len(quoted) < 2 || quoted[0] != '"' || quoted[len(quoted)-1] != '"' {
+		return "", false
+	}
+	interior := quoted[1 : len(quoted)-1]
+	if strings.IndexByte(interior, '\\') < 0 {
+		return interior, true
+	}
+	var decoded string
+	if err := json.Unmarshal([]byte(quoted), &decoded); err != nil {
+		return "", false
+	}
+	return decoded, true
+}
+
+func encodeArchiveJSONStringNoHTMLEscape(s string) (string, bool) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return "", false
+	}
+	raw := buf.String()
+	raw = strings.TrimSuffix(raw, "\n")
+	return raw, true
 }
 
 func stripBinaryInJSONValue(value any, parentKey string) any {
@@ -576,30 +820,58 @@ func isBase64AlphabetBlob(s string) bool {
 	return spaceChars == 0 && base64Chars > compactionArchiveBinaryMinChars
 }
 
+func asciiLowerCopy(s string) string {
+	hasUpper := false
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			hasUpper = true
+			break
+		}
+	}
+	if !hasUpper {
+		return s
+	}
+	b := make([]byte, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b[i] = c
+	}
+	return string(b)
+}
+
 func stripInlineBase64DataURIs(text string) string {
 	if len(text) <= compactionArchiveBinaryMinChars {
 		return text
 	}
-	lower := strings.ToLower(text)
-	if !strings.Contains(lower, "data:") || !strings.Contains(lower, ";base64,") {
+	// Use 1:1 byte-preserving ASCII lowercasing instead of strings.ToLower so multi-byte characters
+	// whose Unicode lowercase changes UTF-8 byte length (e.g. 'İ' U+0130) never shift byte offsets.
+	lower := asciiLowerCopy(text)
+	if len(lower) != len(text) || !strings.Contains(lower, "data:") || !strings.Contains(lower, ";base64,") {
 		return text
 	}
 	var out strings.Builder
+	changed := false
 	pos := 0
 	for pos < len(text) {
 		rel := strings.Index(lower[pos:], "data:")
 		if rel < 0 {
-			out.WriteString(text[pos:])
+			if changed {
+				out.WriteString(text[pos:])
+			}
 			break
 		}
 		start := pos + rel
-		out.WriteString(text[pos:start])
-
 		maxHeaderEnd := min(len(text), start+256)
 		semiRel := strings.Index(lower[start:maxHeaderEnd], ";base64,")
 		if semiRel < 0 {
-			out.WriteString(text[start : start+len("data:")])
-			pos = start + len("data:")
+			next := min(len(text), start+len("data:"))
+			if changed {
+				out.WriteString(text[pos:next])
+			}
+			pos = next
 			continue
 		}
 		// Ensure header has no whitespace/quotes.
@@ -613,8 +885,11 @@ func stripInlineBase64DataURIs(text string) string {
 			}
 		}
 		if !validHeader {
-			out.WriteString(text[start : start+len("data:")])
-			pos = start + len("data:")
+			next := min(len(text), start+len("data:"))
+			if changed {
+				out.WriteString(text[pos:next])
+			}
+			pos = next
 			continue
 		}
 		payloadStart := start + semiRel + len(";base64,")
@@ -630,11 +905,20 @@ func stripInlineBase64DataURIs(text string) string {
 		}
 		uriLen := end - start
 		if uriLen > compactionArchiveBinaryMinChars {
+			if !changed {
+				changed = true
+				out.WriteString(text[:start])
+			} else {
+				out.WriteString(text[pos:start])
+			}
 			fmt.Fprintf(&out, "[binary data omitted from archive: %d chars]", uriLen)
-		} else {
-			out.WriteString(text[start:end])
+		} else if changed {
+			out.WriteString(text[pos:end])
 		}
 		pos = end
+	}
+	if !changed {
+		return text
 	}
 	return out.String()
 }
@@ -675,11 +959,24 @@ func pruneCompactionArchives(archivesRootDir string, keepPath string, maxTotalBy
 	if maxTotalBytes <= 0 || strings.TrimSpace(archivesRootDir) == "" {
 		return nil
 	}
+	rootInfo, rootErr := os.Lstat(archivesRootDir)
+	if rootErr != nil {
+		return rootErr
+	}
+	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
+		return fmt.Errorf("compaction archives root %q is not a regular directory", archivesRootDir)
+	}
 	keepClean := filepath.Clean(keepPath)
 	var files []archiveDiskFile
 	var total int64
 	err := filepath.WalkDir(archivesRootDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {

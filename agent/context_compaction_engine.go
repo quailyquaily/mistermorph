@@ -874,6 +874,7 @@ func (e *Engine) compactContext(ctx context.Context, st *engineLoopState, step i
 		content.References.Files = mergeCheckpointArchiveReferences(content.References.Files, prevArchives, archivePath)
 		// Stage 3 (post-summary): auto-preserve open/in-progress handles and short standing rules.
 		content = applyCheckpointGapBackstop(content, origMessagesToCompact, st.checkpoint, st.hasCheckpoint)
+		content = fitCheckpointContentToEnvelopeBudget(content, requiredFiles, requireUserIntent)
 	}
 
 	checkpointMessage, err := buildCheckpointMessage(content)
@@ -902,12 +903,23 @@ func (e *Engine) compactContext(ctx context.Context, st *engineLoopState, step i
 		if coveredThrough == "" {
 			coveredThrough = st.checkpoint.CoveredThrough
 		}
-		prevHistoryCovered = st.checkpoint.HistoryCoveredThrough
+		prevHistoryCovered = strings.TrimSpace(st.checkpoint.HistoryCoveredThrough)
+		if prevHistoryCovered == "" {
+			prevHistoryCovered = strings.TrimSpace(st.checkpoint.CoveredThrough)
+		}
 		prevClearedIDs = st.checkpoint.ClearedToolCallIDs
 		prevPlaceholders = st.checkpoint.ClearedToolPlaceholders
 		prevClearedThrough = st.checkpoint.ClearedThrough
 	}
-	historyCoveredThrough := historyCoveredThroughForSelection(selection, st.messageBoundaries, st.metaMessageIndex, prevHistoryCovered)
+	historyCoveredThrough := historyCoveredThroughForSelection(
+		selection,
+		st.messageBoundaries,
+		st.fixedMessageCount,
+		st.hasCheckpoint,
+		st.metaMessageIndex,
+		coveredThrough,
+		prevHistoryCovered,
+	)
 	mergedClearedIDs, mergedPlaceholders := mergeClearedToolState(prevClearedIDs, prevPlaceholders, newClearedIDs, newPlaceholders)
 	clearedThrough := clearedThroughForCandidates(keptTailCandidates, st.messageBoundaries, st.metaMessageIndex, prevClearedThrough)
 
@@ -999,6 +1011,7 @@ func (e *Engine) commitStage1OnlyCompaction(
 	if wasHasCheckpoint {
 		if prevContent, ok := parseCheckpointEnvelope(st.checkpoint.Message); ok {
 			prevContent.References.Files = mergeCheckpointArchiveReferences(prevContent.References.Files, prevArchives, archivePath)
+			prevContent = fitCheckpointContentToEnvelopeBudget(prevContent, nil, false)
 			built, err := buildCheckpointMessage(prevContent)
 			if err != nil {
 				return fmt.Errorf("build context checkpoint: %w", err)
@@ -1048,7 +1061,10 @@ func (e *Engine) commitStage1OnlyCompaction(
 		}
 		compactionCount = st.checkpoint.CompactionCount + 1
 		coveredThrough = st.checkpoint.CoveredThrough
-		historyCoveredThrough = st.checkpoint.HistoryCoveredThrough
+		historyCoveredThrough = strings.TrimSpace(st.checkpoint.HistoryCoveredThrough)
+		if historyCoveredThrough == "" {
+			historyCoveredThrough = strings.TrimSpace(st.checkpoint.CoveredThrough)
+		}
 		prevClearedIDs = st.checkpoint.ClearedToolCallIDs
 		prevPlaceholders = st.checkpoint.ClearedToolPlaceholders
 		prevClearedThrough = st.checkpoint.ClearedThrough
