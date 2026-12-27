@@ -1,6 +1,6 @@
 ---
 branch: factory/FT362-lossless-archive-multistage-context-compaction
-round: 2
+round: 3
 ---
 # Context compaction: lossless Markdown archives, kept-tail tool output clearing, `wireRatio` anti-thrash, and identifier/rule gap backstop
 
@@ -174,3 +174,35 @@ notes:
 - [P3] agent/context_compaction_stage2_test.go:165: existing anti-thrash tests verify the four re-arm conditions on a single engineLoopState but do not cover two consecutive Engine.Run calls sharing a checkpoint.
 Round-1 P1 recheck: P1-1 resolved (`agent/context_checkpoint_store.go`, `internal/contextcheckpoint/history.go`; first-turn/same-turn interrupt tests pass), P1-2 resolved (`agent/context_compaction_gaps.go` channel-JSON decoding + tool-record exclusion tests pass), P1-3 resolved for ordinary large JSON (`TestCompactionArchivePreservesLargeIndentedJSONVerbatimAndStripsBinaryInPlace` passes; remaining embedded-string re-encode issue is the P2 above). Round-1 P2/P3 regression tests pass.
 Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed (exit 0) in coder review and manager re-run in throwaway HOME; targeted regression tests ran 3x. No installs. Not checked: live LLM metering/overflow (mock clients only). Sent back to new/ for fix round 3 (round 2 of max 3).
+
+## factory · plan · 2026-12-27 15:00
+
+Replan (fix round 3):
+Root cause: anti-thrash state (thrashState, suspendedAtTokens) and the wireRatio calibrated from a measured call after preventive compaction live only in engineLoopState. At turn end they are discarded; ContextCheckpoint persists WireRatio/SourceModel only as written at compaction time, and initLoopCompactionState restores WireRatio but not thrash fields (they do not exist on the checkpoint). So the next Engine.Run re-compacts despite suspension, and a newer measured wireRatio is lost if no compaction rewrites the checkpoint.
+
+What part of earlier plan this replaces: Design's durable-owner split — ContextCheckpoint must also durably own thrash state, and measured-call calibration must write back to the checkpoint store (not only to in-memory runState). Behaviour/Design/Scope/Decisions/Checking below replace the corresponding parts of the 2026-12-27 00:28 plan; everything else in that plan stands.
+
+Updated Design:
+- ContextCheckpoint (backward-compatible omitempty JSON): add thrash fields, e.g. ThrashState (`verify`/`suspended`, empty = none) and SuspendedAtTokens (int, 0 when not suspended). Keep WireRatio/SourceModel as the durable calibrated values.
+- initLoopCompactionState restores thrashState/suspendedAtTokens from the loaded checkpoint (with existing model-family reset clearing them), exactly as it restores WireRatio.
+- Write-back points: (1) when a measured call calibrates wireRatio (anchor in the measured-call path) and/or transitions thrashState verify->suspended or clears it on re-arm conditions observed outside a compaction, persist the updated checkpoint fields to st.checkpointStore promptly — do not wait for the next compaction. Preserve all other checkpoint fields; respect any existing save/load locking and checkpoint size caps. (2) Compaction-time writes (existing lines constructing ContextCheckpoint with SourceModel/WireRatio) must also carry current thrashState/suspendedAtTokens (verify after preventive compaction; cleared/reset on family switch).
+- Invariants: FT346 byte-identical prompt-cache prefix on non-compacting turns unchanged (persisting checkpoint metadata must not rewrite kept history; checkpoint file is already rewritten at compaction today — a metadata-only write-back must not change message reconstruction bytes). Cross-turn tests: two consecutive Engine.Run calls sharing a checkpoint store; window 100000 trigger pattern from review (preventive compaction, measured 18827 >= trigger, suspendedAtTokens=18827, re-arm at 28827); next Run at 18850 must NOT re-invoke summarizer; then verify each re-arm condition (growth past ceiling, usage < triggerRatio-0.10, model-family change, reactive context-length error) still works across turns; verify latest wireRatio retained across turns (calibrated after compaction, read back next Run).
+
+Updated Scope: agent/context_checkpoint_store.go (fields), agent/context_compaction_engine.go (restore + write-back + compaction writes), tests in agent/context_compaction_stage2_test.go and/or engine tests. No history.go changes unless strictly required for the P2 below; no config/UI.
+
+Decisions: field names/types are manager defaults — coder may choose names consistent with existing json tags, must note them. Write-back timing: persist at the moment thrash/wireRatio changes on a measured call (simplest correct), not deferred to turn end (turn may be cut short). If checkpointStore is nil, in-memory behaviour unchanged. P2 notes in latest review: fix if root-cause-adjacent and low-risk (history:v1:start expiry; embedded data-URI string re-encode byte preservation in archive); otherwise note as left. P3 is the cross-turn test itself.
+
+## factory · 2026-12-27 15:00
+Fix round 3 built on `factory/FT362-lossless-archive-multistage-context-compaction` at `2b99611e1` (one fix commit on round-2 head `adf8f09c4`; `origin/master` already merged, no conflicts).
+
+P1 (anti-thrash across turns): `ContextCheckpoint` now durably carries `ThrashState` (`thrash_state`) and `SuspendedAtTokens` (`suspended_at_tokens`), validated on load, alongside `WireRatio`/`SourceModel`. `initLoopCompactionState` restores them (cleared on model-family switch). Compaction-time writes persist verify/suspended state with the checkpoint; a new `persistCheckpointCompactionMetadata` write-back persists calibrated `wireRatio` and thrash transitions/clears promptly on measured calls and on non-compacting/cut-short/reactive paths, preserving all other fields, revision locking, and FT346 prefix invariance (write-backs only when a valid checkpoint already exists; `DeadlineExceeded` detaches cancel, `Canceled` does not).
+
+Both P2 notes fixed: (a) `history:v1:start` now promotes once the covered message enters history and anchors to `history:v1:before:<first_boundary>` for interrupted first turns, so sliding-window expiry works again (test: `TestPrepareHistoryExpiresFirstTurnStartCheckpointOnceWindowSlides`); (b) embedded data URIs inside JSON strings are spliced in place via decoded-to-raw offset mapping, keeping surrounding escapes (`\u003c`, `\/`, surrogates) byte-identical (test: `TestCompactionArchivePreservesEscapesAroundEmbeddedDataURIAndNestedJSONInPlace`).
+
+Cross-turn tests: two consecutive `Engine.Run` calls sharing a checkpoint (window 100000, trigger 16000, measured 18827 -> suspended at 18827, next Run at 18850 does not re-invoke the summarizer), all four re-arm conditions across turns, and post-compaction `wireRatio` retention across a cut-short turn — via strict JSON round-trip and on-disk `FileStore`.
+
+Decisions: field names `thrash_state`/`suspended_at_tokens`; metadata write-back gated on an existing valid checkpoint so no checkpoint is fabricated for prefix-only runs; same-family `SourceModel` change alone does not trigger a write-back.
+
+Installs: none (pinned go1.27.5 toolchain/modules fetched into throwaway HOME under TMPDIR).
+
+Tests: factory test command passes (gofmt clean, `go vet ./...`, `go test ./...` exit 0), re-verified by manager in the worktree in a throwaway HOME; targeted suites also passed at -count=3 in coder run. Not checked: live upstream LLM tokenization / context-length responses (mock clients only). No UI changed.
