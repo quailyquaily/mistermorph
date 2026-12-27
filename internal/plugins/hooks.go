@@ -29,6 +29,9 @@ const (
 	// EnvRunSource names the kind of run executing a hook or shell command ("chat", "cron", "poke",
 	// or "heartbeat").
 	EnvRunSource = "MISTERMORPH_RUN_SOURCE"
+	// EnvPluginName names the plugin whose hook or canvas action command is running, used as the
+	// default --plugin for `morph plugins topic`.
+	EnvPluginName = "MORPH_PLUGIN_NAME"
 
 	RunSourceChat      = "chat"
 	RunSourceCron      = "cron"
@@ -317,6 +320,7 @@ func (p *Plugin) env(session Session) []string {
 		"CLAUDE_PLUGIN_DATA="+p.DataDir,
 		"CLAUDE_PROJECT_DIR="+p.workDir(session),
 		"MISTERMORPH_PLUGIN="+p.Name,
+		EnvPluginName+"="+p.Name,
 	)
 	if bin := selfPath(); bin != "" {
 		env = append(env, EnvBin+"="+bin)

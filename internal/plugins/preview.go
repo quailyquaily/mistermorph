@@ -340,6 +340,36 @@ func (s *Store) finishPreview(records []Record, now time.Time, id, staging, chec
 	return preview, nil
 }
 
+// CapabilitySummary describes what a declared root capability permits, for install previews.
+func CapabilitySummary(name string) string {
+	switch strings.TrimSpace(name) {
+	case CapabilityOrchestration:
+		return "create, message, read, and stop conversations"
+	case CapabilityVoice:
+		return "host-proxied voice turns"
+	case CapabilityWorkspace:
+		return "read the adjacent conversation's workspace"
+	default:
+		return ""
+	}
+}
+
+// FormatPreviewCapabilities formats capability names with their human-readable preview summaries.
+func FormatPreviewCapabilities(capabilities []string) []string {
+	if len(capabilities) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(capabilities))
+	for _, capName := range capabilities {
+		if desc := CapabilitySummary(capName); desc != "" {
+			out = append(out, capName+" ("+desc+")")
+		} else {
+			out = append(out, capName)
+		}
+	}
+	return out
+}
+
 // PreviewOf is what a loaded plugin brings, as a preview shows it: no source, no preview ID.
 func PreviewOf(p *Plugin) Preview {
 	preview := Preview{
