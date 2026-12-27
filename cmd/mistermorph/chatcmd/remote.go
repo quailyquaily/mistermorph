@@ -18,6 +18,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/runtimecommands"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/termstatus"
 	"github.com/spf13/cobra"
 )
 
@@ -45,12 +46,21 @@ func runRemoteChat(cmd *cobra.Command, c *remoteClient, id, version string) erro
 		m.applyLoaded(msg)
 
 	}
+	launchDir, _ := os.Getwd()
+	reporter := newChatTermReporter(cmd, launchDir)
+	defer func() { _ = reporter.Close() }()
+	m.termStatus = reporter
+	reporter.SetTopic(m.activeRemoteTopicID())
+
 	workspace := m.status.workspace
 	if workspace == "" {
 		workspace = m.defaultWorkspace
 	}
 	printChatSessionHeader(cmd.OutOrStdout(), m.provider, m.status.model, workspace, version)
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout())).Run()
+	if err == nil && m.deliberateExit {
+		reporter.ClearResume()
+	}
 	return err
 }
 
@@ -115,6 +125,7 @@ type sharedChat struct {
 	metadataLoading                               bool
 	approvalLoading                               bool
 	resolvedApprovals                             map[string]bool
+	submittedTaskID                               string
 }
 
 func newSharedChatModel(ctx context.Context, c *remoteClient) *chatModel {
@@ -257,6 +268,8 @@ func (m *chatModel) load(id string, refresh bool) tea.Cmd {
 	}
 }
 func (m *chatModel) applyLoaded(r remoteLoaded) {
+	created := !r.refresh && !m.listing && m.id == "" && m.drafts[""] != nil && m.drafts[""].bound == r.id
+	submittedTaskID := m.submittedTaskID
 	if !r.refresh {
 		m.save()
 		m.id = r.id
@@ -275,6 +288,11 @@ func (m *chatModel) applyLoaded(r remoteLoaded) {
 		m.cursor = r.cursor
 		m.hasChat = true
 		m.listing = false
+		m.turnErr = ""
+		m.turnDone = false
+		if !created {
+			m.submittedTaskID = ""
+		}
 		m.renew()
 	}
 	m.topic = r.topic
@@ -284,8 +302,57 @@ func (m *chatModel) applyLoaded(r remoteLoaded) {
 	m.deleted = false
 	m.notice = ""
 	m.delay = 3 * time.Second
+	var transitioned []taskdomain.TaskInfo
 	for _, t := range r.tasks {
+		prev, existed := m.tasks[t.ID]
 		m.tasks[t.ID] = t
+		if t.TopicID != m.id {
+			continue
+		}
+		isInitialTurn := created && (submittedTaskID == "" || t.ID == submittedTaskID)
+		isSubmittedTurn := submittedTaskID != "" && t.ID == submittedTaskID && (!existed || prev.Status != t.Status)
+		if (r.refresh && (!existed || prev.Status != t.Status)) || isInitialTurn || isSubmittedTurn {
+			transitioned = append(transitioned, t)
+		}
+	}
+	sort.Slice(transitioned, func(i, j int) bool {
+		a, b := transitioned[i], transitioned[j]
+		if a.CreatedAt.Equal(b.CreatedAt) {
+			return a.ID < b.ID
+		}
+		return a.CreatedAt.Before(b.CreatedAt)
+	})
+	for _, t := range transitioned {
+		switch t.Status {
+		case taskdomain.TaskFailed:
+			errText := termstatus.SingleLine(t.Error)
+			if errText == "" {
+				errText = "Task failed"
+			}
+			m.turnErr = errText
+			m.turnDone = false
+			if t.ID == m.submittedTaskID {
+				m.submittedTaskID = ""
+			}
+		case taskdomain.TaskDone:
+			cmdName, _ := chatcommands.ParseCommand(t.Task)
+			if !isSharedTaskCommand(chatcommands.NormalizeCommand(cmdName)) {
+				m.turnDone = true
+				m.turnErr = ""
+			}
+			if t.ID == m.submittedTaskID {
+				m.submittedTaskID = ""
+			}
+		case taskdomain.TaskCanceled:
+			m.turnDone = false
+			m.turnErr = ""
+			if t.ID == m.submittedTaskID {
+				m.submittedTaskID = ""
+			}
+		}
+	}
+	if !r.refresh && m.termStatus != nil {
+		m.termStatus.SetTopic(m.id)
 	}
 	var latest *taskdomain.TaskInfo
 	for _, task := range m.tasks {
@@ -365,8 +432,14 @@ func (m *chatModel) newDraft() tea.Cmd {
 	m.listing = false
 	m.hasChat = true
 	m.deleted = false
+	m.turnErr = ""
+	m.turnDone = false
+	m.submittedTaskID = ""
 	m.resetTopicHistory()
 	m.notice = ""
+	if m.termStatus != nil {
+		m.termStatus.SetTopic("")
+	}
 	return nil
 }
 func (m *chatModel) write(kind, method, path string, body any) tea.Cmd {
@@ -431,6 +504,7 @@ func (m *chatModel) command(text string) tea.Cmd {
 	}
 	switch {
 	case text == "/quit" || text == "/exit":
+		m.markDeliberateExit()
 		m.cancel()
 		m.closeStreams()
 		return tea.Quit
@@ -729,6 +803,7 @@ func (m *chatModel) updateShared(msg tea.Msg) (tea.Cmd, bool) {
 				}
 			}
 			if m.id == r.id && !m.listing && r.gen == m.gen {
+				m.submittedTaskID = r.task.ID
 				m.renew()
 				return m.load(r.task.TopicID, r.id != ""), true
 			}
@@ -776,6 +851,7 @@ func (m *chatModel) updateShared(msg tea.Msg) (tea.Cmd, bool) {
 				m.selected = 0
 				return nil, true
 			}
+			m.markDeliberateExit()
 			m.cancel()
 			m.closeStreams()
 			return tea.Quit, true

@@ -266,7 +266,8 @@ func ReadAgyModel(ctx context.Context, command string, env []string) (string, er
 
 // readAgyCommand runs one of the Antigravity CLI's own commands headless (`agy -p <slash>
 // --output-format json`) and returns the JSON it printed. The run is bounded by AgyReadTimeout and
-// stops at the CLI's sign-in prompt with ErrAgySignIn.
+// stops at the CLI's sign-in prompt with ErrAgySignIn. Top-level `agy` rejects `--disable-telemetry`
+// (`agy acp` only) and exposes no `settings.json` key or environment variable to disable telemetry.
 func readAgyCommand(ctx context.Context, command string, env []string, slash string) ([]byte, error) {
 	if strings.TrimSpace(command) == "" {
 		return nil, fmt.Errorf("agy executable not found")

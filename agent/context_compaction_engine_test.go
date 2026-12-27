@@ -849,16 +849,21 @@ func TestRunDoesNotCompactAgainForLittleGain(t *testing.T) {
 	minGain := minPreventiveCompactionGain(maxTrigger)
 	for _, tt := range []struct {
 		name            string
+		measuredTokens  int
 		toolResult      string
 		wantCompactions int
 	}{
-		// Each step adds a few tokens: after the compaction before the first request, two
-		// requests go out without one, and the fourth is compacted for once the steps since the
-		// checkpoint add up to the minimum gain. Without the guard there are four.
-		{name: "small tool results", toolResult: "file contents", wantCompactions: 2},
-		// Each step adds far more than the minimum gain, so every request is compacted for
-		// but the second: the newest tool result is never folded, and it is all there is then.
-		{name: "large tool results", toolResult: strings.Repeat("x", 3*minGain*20), wantCompactions: 3},
+		// When post-compaction measured input drops just below the trigger (so anti-thrash
+		// verification succeeds without suspending) and then crosses the trigger again, two
+		// requests go out without a compaction until the steps since the checkpoint add up to
+		// the minimum gain.
+		{name: "small tool results", measuredTokens: maxTrigger - 5, toolResult: strings.Repeat("x", 360), wantCompactions: 2},
+		// Each step adds far more than the minimum gain after dropping below the trigger, so
+		// every request is compacted for except the second (where only the newest tool block exists).
+		{name: "large tool results", measuredTokens: maxTrigger - 5, toolResult: strings.Repeat("x", 3*minGain*20), wantCompactions: 3},
+		// When post-compaction measured input remains at or above the trigger, anti-thrash
+		// suspends preventive re-compaction until usage grows past the re-arm ceiling.
+		{name: "steady-state above trigger suspends thrash", measuredTokens: 5000, toolResult: "file contents", wantCompactions: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mainCalls := 0
@@ -870,10 +875,9 @@ func TestRunDoesNotCompactAgainForLittleGain(t *testing.T) {
 				if mainCalls > 3 {
 					return finalResponse("done"), nil
 				}
-				// The provider reports an input over the trigger every time.
 				return llm.Result{
 					ToolCalls: []llm.ToolCall{{ID: fmt.Sprintf("call_%d", mainCalls), Name: "read_file", Arguments: map[string]any{"path": fmt.Sprint(mainCalls)}}},
-					Usage:     llm.Usage{InputTokens: 5000, OutputTokens: 10, TotalTokens: 5010},
+					Usage:     llm.Usage{InputTokens: tt.measuredTokens, OutputTokens: 10, TotalTokens: tt.measuredTokens + 10},
 				}, nil
 			}}
 			cfg := contextCompactionTestConfig()

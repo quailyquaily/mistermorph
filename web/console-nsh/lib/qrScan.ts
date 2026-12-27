@@ -3,6 +3,7 @@
 // this is the app's side: what the page says, one scan from its opening to its end, and what of a
 // code's text is a server address. A scan only ever yields text for the dialog's field: nothing
 // here saves it, asks the address anything or sends it a password.
+import { parsePairingURI } from "./core/relayE2E.js";
 import { parseServer } from "./mobileHost";
 
 /** Why a scan gave no code (see lib/qrScannerPage.js). */
@@ -44,6 +45,9 @@ export function scannedServer(text: unknown): string | null {
   const value = text.trim();
   if (!value || value.length > SCAN_TEXT_MAX) return null;
   if (/[\s\u0000-\u001f\u007f]/.test(value)) return null;
+  if (/^morph:\/\//i.test(value)) {
+    return parsePairingURI(value)?.uri ?? null;
+  }
   const schemed = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
   // Without a scheme, "name:" is a host only before a port.
   if (!schemed && /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(value)) return null;

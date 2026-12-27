@@ -308,7 +308,7 @@ When `memories.enabled` is `true`, runs with an audience (the owner, a direct-me
 
 ### Tools, Elevation, and Agent Names/Roles
 
-- **Tool toggles & timeouts:** All tool switches live under `tools.*` (for example `tools.bash.enabled`, `tools.url_fetch.enabled`, `tools.coder.enabled`). `tools.web_search.timeout`, `tools.bash.timeout`, and `tools.powershell.timeout` each default to `60s`.
+- **Tool toggles & timeouts:** All tool switches live under `tools.*` (for example `tools.bash.enabled`, `tools.url_fetch.enabled`, `tools.coder.enabled`, and per-backend approval bypasses `tools.coder.bypass_approvals.{codex,claude,agy,grok,copilot}`). `tools.web_search.timeout`, `tools.bash.timeout`, and `tools.powershell.timeout` each default to `60s`. For headless/server GitHub Copilot CLI runs, inject `COPILOT_GITHUB_TOKEN` (a fine-grained PAT with `Copilot Requests` permission) via `tools.bash.injected_env_vars` (`tools.powershell.injected_env_vars` on Windows).
 - **Shell elevation (`tools.bash.elevation.*`, `tools.powershell.elevation.*`):** Let shell commands run as administrator after per-command user approval in chat or a system dialog (`enabled`: default `true`; `approval_timeout`: default `2m`; `bash` also supports `dialog`, `askpass`, and `approver` (`auto`, `client`, `dialog`, default `auto`)). See [Elevated commands](tools.md#elevated-commands).
 - **Subagent & avatar naming and role sets** (configured in Console under **Persona -> Names and roles**):
 

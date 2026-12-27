@@ -19,7 +19,7 @@ type EngineToolsConfig struct {
 	// bash tool's environment (the PowerShell tool's on Windows) with tools.coder.path_extra in
 	// front of its PATH (shellenv.CoderEnvFromConfig).
 	CoderEnv shellenv.CoderEnv
-	// CoderBypassApprovals names the backends ("codex", "claude", "agy", "grok") whose Console sessions start
+	// CoderBypassApprovals names the backends ("codex", "claude", "agy", "grok", "copilot") whose Console sessions start
 	// without approval prompts or sandbox. Other runtimes bypass them regardless.
 	CoderBypassApprovals map[string]bool
 	// CoderIdleSleepTimeout closes idle resumable coding CLI processes after this duration without
@@ -80,6 +80,8 @@ type coderToolDeps struct {
 	Usage func() *coderusage.Recorder
 	// ReadAgyQuota reads the Antigravity CLI's quota after an agy run; nil reads none.
 	ReadAgyQuota func(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Quota, error)
+	// ReadCopilotQuota reads GitHub Copilot CLI's quota after a copilot run; nil reads none.
+	ReadCopilotQuota func(ctx context.Context, coderEnv shellenv.CoderEnv) (coderusage.Quota, error)
 	// Roles is EngineToolsConfig.workerRoles: with a role set the tool offers and requires `role`.
 	Roles func() *WorkerRoleSet
 	// MaxConcurrency is the normalized per-task worker concurrency limit in effect for the run.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,16 +14,33 @@ import (
 
 var ErrContextCheckpointRevisionConflict = errors.New("context checkpoint revision conflict")
 
+// ContextCheckpointHistoryStart marks a mid-turn checkpoint created on a conversation's first turn
+// before any external history items existed, so a subsequent PrepareHistory keeps the checkpoint
+// when the interrupted turn's inbound message was not committed to history.
+const ContextCheckpointHistoryStart = "history:v1:start"
+
+// ContextCheckpointHistoryBeforePrefix anchors an interrupted first-turn checkpoint (whose inbound
+// message never entered external history) ahead of the earliest subsequent history item so the
+// checkpoint stays active while that item is in the window and expires once history slides past it.
+const ContextCheckpointHistoryBeforePrefix = "history:v1:before:"
+
 type ContextCheckpoint struct {
-	Version         int         `json:"version"`
-	Revision        int64       `json:"revision"`
-	Message         llm.Message `json:"message"`
-	CoveredThrough  string      `json:"covered_through,omitempty"`
-	SourceModel     string      `json:"source_model,omitempty"`
-	SourceRunID     string      `json:"source_run_id,omitempty"`
-	CompactionCount int         `json:"compaction_count"`
-	CreatedAt       time.Time   `json:"created_at"`
-	UpdatedAt       time.Time   `json:"updated_at"`
+	Version                 int               `json:"version"`
+	Revision                int64             `json:"revision"`
+	Message                 llm.Message       `json:"message"`
+	CoveredThrough          string            `json:"covered_through,omitempty"`
+	HistoryCoveredThrough   string            `json:"history_covered_through,omitempty"`
+	SourceModel             string            `json:"source_model,omitempty"`
+	WireRatio               float64           `json:"wire_ratio,omitempty"`
+	ThrashState             string            `json:"thrash_state,omitempty"`
+	SuspendedAtTokens       int               `json:"suspended_at_tokens,omitempty"`
+	ClearedToolCallIDs      []string          `json:"cleared_tool_call_ids,omitempty"`
+	ClearedThrough          string            `json:"cleared_through,omitempty"`
+	ClearedToolPlaceholders map[string]string `json:"cleared_tool_placeholders,omitempty"`
+	SourceRunID             string            `json:"source_run_id,omitempty"`
+	CompactionCount         int               `json:"compaction_count"`
+	CreatedAt               time.Time         `json:"created_at"`
+	UpdatedAt               time.Time         `json:"updated_at"`
 }
 
 type ContextCheckpointStore interface {
@@ -102,11 +120,29 @@ func ValidateContextCheckpoint(checkpoint ContextCheckpoint, expectedRevision in
 	if checkpoint.CompactionCount < 0 {
 		return fmt.Errorf("context checkpoint compaction count cannot be negative")
 	}
+	switch checkpoint.ThrashState {
+	case "", contextCompactionThrashVerify, contextCompactionThrashSuspended:
+	default:
+		return fmt.Errorf("context checkpoint thrash_state %q is invalid", checkpoint.ThrashState)
+	}
+	if checkpoint.SuspendedAtTokens < 0 {
+		return fmt.Errorf("context checkpoint suspended_at_tokens cannot be negative")
+	}
 	return nil
 }
 
 func cloneContextCheckpoint(checkpoint ContextCheckpoint) ContextCheckpoint {
 	checkpoint.Message = cloneMessagesForCompaction([]llm.Message{checkpoint.Message})[0]
+	if len(checkpoint.ClearedToolCallIDs) > 0 {
+		checkpoint.ClearedToolCallIDs = append([]string(nil), checkpoint.ClearedToolCallIDs...)
+	}
+	if len(checkpoint.ClearedToolPlaceholders) > 0 {
+		clonedMap := make(map[string]string, len(checkpoint.ClearedToolPlaceholders))
+		for k, v := range checkpoint.ClearedToolPlaceholders {
+			clonedMap[k] = v
+		}
+		checkpoint.ClearedToolPlaceholders = clonedMap
+	}
 	return checkpoint
 }
 
@@ -130,11 +166,51 @@ func coveredThroughForSelection(selection transcriptSelection, messageBoundaries
 	}
 	coveredThrough := ""
 	for index := selection.Start; index < selection.End; index++ {
+		if slices.Contains(selection.Kept, index) {
+			continue
+		}
 		if boundary := strings.TrimSpace(messageBoundaries[index]); boundary != "" {
 			coveredThrough = boundary
 		}
 	}
 	return coveredThrough
+}
+
+func historyCoveredThroughForSelection(
+	selection transcriptSelection,
+	messageBoundaries map[int]string,
+	fixedMessageCount int,
+	hasCheckpoint bool,
+	metaMessageIndex *int,
+	coveredThrough string,
+	prevHistoryCovered string,
+) string {
+	historyCovered := strings.TrimSpace(prevHistoryCovered)
+	if selection.End > selection.Start && len(messageBoundaries) > 0 {
+		historyStart := max(selection.Start, fixedMessageCount)
+		if hasCheckpoint && historyStart <= fixedMessageCount {
+			// messageBoundaries[fixedMessageCount] stores the existing checkpoint's CoveredThrough
+			// (which may be an uncommitted current-turn inbound boundary), not an external history
+			// item. Committed history messages in st.messages always sit after fixedMessageCount.
+			historyStart = fixedMessageCount + 1
+		}
+		historyLimit := selection.End
+		if metaMessageIndex != nil && *metaMessageIndex < historyLimit {
+			historyLimit = *metaMessageIndex
+		}
+		for index := historyStart; index < historyLimit; index++ {
+			if slices.Contains(selection.Kept, index) {
+				continue
+			}
+			if boundary := strings.TrimSpace(messageBoundaries[index]); boundary != "" {
+				historyCovered = boundary
+			}
+		}
+	}
+	if historyCovered == "" && metaMessageIndex != nil && strings.TrimSpace(coveredThrough) != "" {
+		return ContextCheckpointHistoryStart
+	}
+	return historyCovered
 }
 
 func contextError(ctx context.Context) error {

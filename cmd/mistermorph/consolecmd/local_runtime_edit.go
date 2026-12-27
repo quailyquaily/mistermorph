@@ -97,6 +97,7 @@ func (r *consoleLocalRuntime) replaceTaskWithGeneration(ctx context.Context, gen
 	if err != nil {
 		return daemonruntime.ReplaceTaskResponse{}, err
 	}
+	r.pruneReplacedTopicRecaps(topicID, removed)
 	// The coder sessions remember the dropped turns; the replacement starts them afresh.
 	if bundle := generation.bundle; bundle != nil && bundle.taskRuntime != nil {
 		bundle.taskRuntime.CoderSessions.Reset(job.ConversationKey)

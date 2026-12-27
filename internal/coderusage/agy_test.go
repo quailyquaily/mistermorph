@@ -177,7 +177,7 @@ func TestReadAgyQuota(t *testing.T) {
 		return path
 	}
 
-	ok := write("agy", "[ \"$1\" = -p ] && [ \"$2\" = /usage ] && [ \"$3\" = --output-format ] && [ \"$4\" = json ] || exit 2\ncat '"+fixture+"'\n")
+	ok := write("agy", "[ \"$1\" = -p ] && [ \"$2\" = /usage ] && [ \"$3\" = --output-format ] && [ \"$4\" = json ] && [ $# = 4 ] || exit 2\ncat '"+fixture+"'\n")
 	q, err := ReadAgyQuota(context.Background(), ok, nil)
 	if err != nil || len(q.Windows) != 2 || q.Windows[0].Group != "Gemini Models" {
 		t.Fatalf("quota = %+v, %v", q, err)

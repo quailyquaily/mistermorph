@@ -3,8 +3,21 @@
 // app the GPUI shell in desktop/nsh answers it natively; in the phone app, which has no embedding
 // app, lib/mobileHost.ts answers it inside the app. Pages never touch any of them directly: they use
 // the functions below, and only this file knows a host exists.
+import { Buffer } from "buffer";
 import { Clipboard, host, locale, openUrl, platform, signal } from "nsh";
 import { cacheClear } from "./core/resource-cache.js";
+import { encodeMultipartFormData } from "./core/relayE2E.js";
+import {
+  buildRedactedPairingRef,
+  clearPairingTransport,
+  consoleFetch,
+  isMorphE2EURL,
+  isRedactedPairingURI,
+  parsePairingURI,
+  parseRedactedPairingURI,
+  redactPairingURI,
+  syncPairingTransport,
+} from "./e2eTransport";
 import * as mobileHost from "./mobileHost";
 import { type BrowserInfo, browserTarget, type DownloadTarget, nativeTarget, UNKNOWN_TARGET } from "./downloadTarget";
 import { type ShellInfo, shellFromBoot } from "./updateTargets";
@@ -73,18 +86,75 @@ let hosted = false;
  * brings it back.
  */
 let hostServer: { origin: string; basePath: string; secureContext?: boolean } = { origin: "", basePath: "/" };
+let retainedPairingURI = "";
 let serverRevision = 0;
 const serverSeq = signal(0);
 const touchServer = () => serverSeq.set(++serverRevision);
 
+function clearRetainedPairingSecret() {
+  retainedPairingURI = "";
+  if (mobileHost.PAIRING_SESSION_KEY in config.session) {
+    sessionStore.removeItem(mobileHost.PAIRING_SESSION_KEY);
+  }
+  if (/^morph:\/\//i.test(config.kv[mobileHost.LAST_SERVER_KEY] || "")) {
+    localStore.removeItem(mobileHost.LAST_SERVER_KEY);
+  }
+}
+
+function activePairingURIForRef(redactedRef: string): string {
+  const candidate = retainedPairingURI || config.session[mobileHost.PAIRING_SESSION_KEY] || "";
+  const parsed = parsePairingURI(candidate);
+  if (!parsed) return "";
+  const parsedRef = buildRedactedPairingRef(parsed);
+  if (parsedRef === redactedRef) return parsed.uri;
+  const target = parseRedactedPairingURI(redactedRef);
+  if (target && !target.serverID && redactPairingURI(parsed.uri) === redactPairingURI(target.uri)) {
+    return parsed.uri;
+  }
+  return "";
+}
+
+export type ResolvedPairingInput =
+  | { kind: "full"; fullURI: string; redactedRef: string }
+  | { kind: "redacted_missing" }
+  | { kind: "not_pairing" };
+
+/**
+ * Classifies a user-entered or saved server string for `morph://connect` pairing:
+ * - `"full"`: a full pairing URI, or a redacted reference matching the active in-memory/session secret.
+ * - `"redacted_missing"`: a redacted `k=***` pairing URI whose secret key is not retained in memory/session.
+ * - `"not_pairing"`: anything else (e.g. an `http(s)://` address or malformed text).
+ */
+export function resolvePairingInput(raw: string): ResolvedPairingInput {
+  const text = String(raw || "").trim();
+  if (!/^morph:\/\//i.test(text)) return { kind: "not_pairing" };
+  const full = parsePairingURI(text);
+  if (full) {
+    return { kind: "full", fullURI: full.uri, redactedRef: buildRedactedPairingRef(full) };
+  }
+  const redacted = parseRedactedPairingURI(text);
+  if (redacted) {
+    const active = activePairingURIForRef(redacted.uri);
+    if (active) {
+      return { kind: "full", fullURI: active, redactedRef: buildRedactedPairingRef(active) };
+    }
+    return { kind: "redacted_missing" };
+  }
+  if (/([?&]k=)\*+(?=&|#|$)/i.test(text)) {
+    return { kind: "redacted_missing" };
+  }
+  return { kind: "not_pairing" };
+}
+
 /** A saved server address as the place the Console talks to (`origin`, `basePath`, `secureContext`). */
-function serverConfig(server: { origin: string; basePath: string }): Partial<Boot> {
-  // On a phone only HTTPS is encrypted; on the desktop a loopback HTTP origin is an SSH tunnel on
-  // this computer, which InsecureBanner works out from `origin()` when `secureContext` is unset.
+function serverConfig(server: { origin: string; basePath: string; e2e?: boolean }): Partial<Boot> {
+  // On a phone only HTTPS (or an end-to-end encrypted morph://connect session) is encrypted; on
+  // the desktop a loopback HTTP origin is an SSH tunnel on this computer, which InsecureBanner
+  // works out from `origin()` when `secureContext` is unset.
   return {
     origin: server.origin,
     basePath: server.basePath,
-    secureContext: config.runtime === "mobile" ? server.origin.startsWith("https:") : undefined,
+    secureContext: server.e2e ? true : config.runtime === "mobile" ? server.origin.startsWith("https:") : undefined,
   };
 }
 
@@ -100,11 +170,39 @@ export async function boot(overrides: Partial<Boot> = {}) {
     config = { ...config, languages: [locale()] };
   }
   config = { ...config, ...overrides };
+  retainedPairingURI = "";
   hostServer = { origin: config.origin, basePath: config.basePath, secureContext: config.secureContext };
+  if (/^morph:\/\//i.test(config.kv[mobileHost.LAST_SERVER_KEY] || "")) {
+    localStore.removeItem(mobileHost.LAST_SERVER_KEY);
+  }
   // The desktop app on a remote server the user chose: the Console talks to that one.
-  if (config.runtime === "desktop") {
-    const remote = mobileHost.parseServer(config.kv[mobileHost.SERVER_KEY] || "");
-    if (remote) config = { ...config, ...serverConfig(remote) };
+  if (config.runtime === "desktop" || config.runtime === "mobile") {
+    const rawSaved = config.kv[mobileHost.SERVER_KEY] || "";
+    const remote = mobileHost.parseServer(rawSaved);
+    if (remote) {
+      if (config.runtime === "desktop") config = { ...config, ...serverConfig(remote) };
+      if (remote.e2e) {
+        if (remote.fullURI) {
+          // Migrate any legacy full URI out of persistent kv immediately into session-only memory.
+          retainedPairingURI = remote.fullURI;
+          sessionStore.setItem(mobileHost.PAIRING_SESSION_KEY, remote.fullURI);
+          localStore.setItem(mobileHost.SERVER_KEY, remote.address);
+        } else {
+          const fromSession = activePairingURIForRef(remote.address);
+          retainedPairingURI = fromSession;
+        }
+        syncPairingTransport(retainedPairingURI);
+      } else {
+        clearRetainedPairingSecret();
+        clearPairingTransport();
+      }
+    } else {
+      clearRetainedPairingSecret();
+      clearPairingTransport();
+    }
+  } else {
+    clearRetainedPairingSecret();
+    clearPairingTransport();
   }
   touchServer();
   if (hosted) {
@@ -175,7 +273,8 @@ export const physicalKeyboard = (): PhysicalKeyboard => (MOBILE ? mobileHost.phy
  * lib/core/request-error.js `connectionDiagnosis`, or null where no host tells (a browser, the
  * desktop app, iOS, an APK without the native part).
  */
-export const diagnoseConnection = (url: string): Promise<unknown> => (MOBILE ? mobileHost.diagnoseConnection(url) : Promise.resolve(null));
+export const diagnoseConnection = (url: string): Promise<unknown> =>
+  MOBILE && !isMorphE2EURL(url) ? mobileHost.diagnoseConnection(url) : Promise.resolve(null);
 
 /* ---------- a trusted device's key (phone app; lib/deviceTrust.ts) ---------- */
 
@@ -203,15 +302,24 @@ export const serverAddress = () => {
  */
 export const lastServerAddress = () => {
   const current = serverAddress();
-  if (current || !(isMobile() || isDesktop())) return current;
-  return mobileHost.parseServer(config.kv[mobileHost.LAST_SERVER_KEY] || "")?.address ?? "";
+  if (current || !(isMobile() || isDesktop())) {
+    if (isRedactedPairingURI(current)) {
+      return activePairingURIForRef(current) ? redactPairingURI(current) : "";
+    }
+    return current;
+  }
+  const savedLast = mobileHost.parseServer(config.kv[mobileHost.LAST_SERVER_KEY] || "");
+  if (!savedLast || savedLast.e2e) return "";
+  return savedLast.address;
 };
 
-/** Forgets the saved server, keeping its address as the one last connected to. */
+/** Forgets the saved server, keeping a non-secret plain address as the one last connected to and clearing any retained pairing secret. */
 function forgetServer() {
-  const current = mobileHost.parseServer(config.kv[mobileHost.SERVER_KEY] || "")?.address;
-  // An address saved before the last one was kept apart.
-  if (current) localStore.setItem(mobileHost.LAST_SERVER_KEY, current);
+  const current = mobileHost.parseServer(config.kv[mobileHost.SERVER_KEY] || "");
+  clearRetainedPairingSecret();
+  if (current && !current.e2e) {
+    localStore.setItem(mobileHost.LAST_SERVER_KEY, current.address);
+  }
   localStore.removeItem(mobileHost.SERVER_KEY);
 }
 
@@ -251,6 +359,7 @@ export const canReopenConnectionChoice = () => isDesktop() && hasFeature("remote
  */
 export function reopenConnectionChoice() {
   cacheClear();
+  clearPairingTransport();
   forgetServer();
   config = { ...config, origin: hostServer.origin, basePath: hostServer.basePath, secureContext: hostServer.secureContext };
   choosingAgain.set(true);
@@ -267,13 +376,30 @@ export const onRemoteServer = () => isDesktop() && serverAddress() !== "";
  * it from then on, without starting its local core.
  */
 export function setServer(raw: string): string | null {
-  const server = mobileHost.parseServer(raw);
-  if (!server) return null;
+  const pairing = resolvePairingInput(raw);
+  if (pairing.kind === "redacted_missing") return null;
+  const effectiveRaw = pairing.kind === "full" ? pairing.fullURI : raw;
+  const server = mobileHost.parseServer(effectiveRaw);
+  if (!server || (server.e2e && !server.fullURI)) return null;
   // Another server's answers are not this one's.
   cacheClear();
-  config = { ...config, ...serverConfig(server) };
-  localStore.setItem(mobileHost.SERVER_KEY, server.address);
-  localStore.setItem(mobileHost.LAST_SERVER_KEY, server.address);
+  if (server.e2e && server.fullURI) {
+    retainedPairingURI = server.fullURI;
+    sessionStore.setItem(mobileHost.PAIRING_SESSION_KEY, server.fullURI);
+    syncPairingTransport(server.fullURI);
+    config = { ...config, ...serverConfig(server) };
+    // Persist ONLY the non-secret redacted reference; never store pairing URIs in LAST_SERVER_KEY.
+    localStore.setItem(mobileHost.SERVER_KEY, server.address);
+    if (/^morph:\/\//i.test(config.kv[mobileHost.LAST_SERVER_KEY] || "")) {
+      localStore.removeItem(mobileHost.LAST_SERVER_KEY);
+    }
+  } else {
+    clearRetainedPairingSecret();
+    clearPairingTransport();
+    config = { ...config, ...serverConfig(server) };
+    localStore.setItem(mobileHost.SERVER_KEY, server.address);
+    localStore.setItem(mobileHost.LAST_SERVER_KEY, server.address);
+  }
   choosingAgain.set(false);
   touchServer();
   return server.address;
@@ -287,6 +413,7 @@ export function setServer(raw: string): string | null {
  */
 export async function useLocalServer(): Promise<"here" | "starting"> {
   cacheClear();
+  clearPairingTransport();
   forgetServer();
   choosingAgain.set(false);
   if (hostServer.origin) {
@@ -510,7 +637,9 @@ export async function configureBackgroundTaskNotifications(settings: {
   texts: { untitled: string; done: string; failed: string; channel: string };
 }) {
   if (!hosted || !hasFeature("backgroundTaskNotifications")) return;
-  await hostChannel.call("morph.notify.configure", settings);
+  // Background TaskNotifier runs outside JS without the E2EE multiplexer: never hand it morph.e2e.
+  const safe = isMorphE2EURL(settings.api) ? { ...settings, api: "", token: "" } : settings;
+  await hostChannel.call("morph.notify.configure", safe);
 }
 /** The topic of the background task notification pressed last, once; "" when none. */
 export async function takeOpenedNotification(): Promise<string> {
@@ -844,6 +973,44 @@ export async function uploadFile(
   target: UploadTarget,
   onProgress?: (loaded: number, total: number) => void,
 ): Promise<UploadResult> {
+  if (!MOBILE && config.runtime === "desktop" && isMorphE2EURL(target.url)) {
+    const read = (await hostChannel.call(
+      "morph.file.read",
+      { id: file.id, name: target.name, image: target.image },
+      { timeout: 0 },
+    )) as { name?: string; type?: string; base64?: string } | null;
+    const b64 = String(read?.base64 || "");
+    const bytes = new Uint8Array(Buffer.from(b64, "base64"));
+    const mime = String(read?.type || file.type || "application/octet-stream");
+    const name = String(read?.name || target.name || file.uploadName || file.name || "file");
+    const headers: Record<string, string> = { ...(target.headers ?? {}) };
+    let body: BodyInit = bytes as unknown as BodyInit;
+    if (target.field) {
+      const encoded = encodeMultipartFormData({
+        field: target.field,
+        fields: target.fields ?? {},
+        bytes,
+        filename: name,
+        contentType: mime,
+      });
+      body = encoded.body as unknown as BodyInit;
+      headers["Content-Type"] = encoded.contentType;
+    } else if (mime && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
+      headers["Content-Type"] = mime;
+    }
+    const resp = await consoleFetch(target.url, {
+      method: target.method || "POST",
+      headers,
+      body,
+    });
+    onProgress?.(bytes.length, bytes.length);
+    return {
+      ok: resp.ok,
+      status: resp.status,
+      statusText: resp.statusText,
+      body: await resp.text(),
+    };
+  }
   if (onProgress) {
     if (!progressListening) {
       progressListening = true;
@@ -955,6 +1122,38 @@ const canSaveFiles = () => config.runtime !== "mobile" || hasFeature("saveFile")
 export async function saveFile(request: SaveRequest): Promise<"saved" | "cancelled"> {
   if (!canSaveFiles()) {
     throw Object.assign(new Error(mobileHost.SAVE_UNAVAILABLE), { code: SAVE_UNAVAILABLE });
+  }
+  if (
+    !MOBILE &&
+    typeof request.text !== "string" &&
+    typeof request.base64 !== "string" &&
+    request.url &&
+    isMorphE2EURL(request.url)
+  ) {
+    let url: URL;
+    try {
+      url = new URL(request.url);
+    } catch {
+      throw new Error("The file's address is not a URL.");
+    }
+    if (!config.origin || url.origin !== config.origin) {
+      throw new Error("The file is not on this console server.");
+    }
+    const resp = await consoleFetch(url.href, { method: "GET", headers: request.headers ?? {} });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const bytes = new Uint8Array(await resp.arrayBuffer());
+    const answer = await hostChannel.call(
+      "morph.file.save",
+      {
+        name: request.name,
+        base64: Buffer.from(bytes).toString("base64"),
+        type: request.type || "application/octet-stream",
+      },
+      { timeout: 0 },
+    );
+    return answer === "cancelled" ? "cancelled" : "saved";
   }
   const answer = await hostChannel.call("morph.file.save", request, { timeout: 0 });
   return answer === "cancelled" ? "cancelled" : "saved";

@@ -72,6 +72,7 @@ import (
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/spf13/viper"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -193,10 +194,13 @@ type consoleLocalRuntime struct {
 	taskLimiter *runtimecore.ResizableLimiter
 	// soloMu keeps Solo's thread records (cards and summaries) written one at a time; soloSyncs
 	// counts the card updates under way (solo.go).
-	soloMu        sync.Mutex
-	soloSyncs     sync.WaitGroup
-	soloReady     atomic.Bool
-	coderSessions codersessions.Sessions
+	soloMu            sync.Mutex
+	soloSyncs         sync.WaitGroup
+	soloReady         atomic.Bool
+	coderSessions     codersessions.Sessions
+	awayRecapFlights  singleflight.Group
+	awayRecapNow      func() time.Time
+	awayRecapConfigFn func() awayRecapConfig
 }
 
 type topicDeleterFunc func(id string) (bool, error)
@@ -1488,6 +1492,7 @@ func (r *consoleLocalRuntime) forgetTopicState(id string) {
 			logger.Warn("console_topic_layout_update_failed", "topic_id", id, "error", err.Error())
 		}
 	}
+	r.clearTopicRecaps(id)
 }
 
 func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.RoutesOptions {
@@ -1529,6 +1534,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			SetTopicTitle: r.store.RenameTopic,
 			SuggestTopicTitle: func(ctx context.Context, topicID string) (daemonruntime.TopicTitleSuggestion, error) {
 				return r.suggestTopicTitle(ctx, generation, topicID)
+			},
+			ServeTopicRecaps: func(w http.ResponseWriter, req *http.Request, topicID string) {
+				r.serveTopicRecapsWithGeneration(w, req, generation, topicID)
 			},
 			Submit: func(ctx context.Context, req daemonruntime.SubmitTaskRequest) (daemonruntime.SubmitTaskResponse, error) {
 				if generation == nil {
@@ -3120,6 +3128,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		if _, err := r.store.ClearTopicTasks(job.TaskID); err != nil {
 			return nil, nil, err
 		}
+		r.clearTopicRecaps(job.TopicID)
 		return &agent.Final{Output: "Session reset."}, nil, nil
 	}
 	projectGuide := command == "/init" || command == "/update"

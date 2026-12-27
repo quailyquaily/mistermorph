@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
+	"github.com/quailyquaily/mistermorph/internal/shellenv"
 )
 
 func TestMain(m *testing.M) {
@@ -40,12 +41,23 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 func fakeServer() {
+	if path := os.Getenv("MM_CODER_CAPTURE_LOG"); path != "" {
+		line, _ := json.Marshal(coderLaunchCapture{Args: os.Args[1:], Env: os.Environ()})
+		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.Write(append(line, '\n'))
+			_ = f.Close()
+		}
+	}
 	if len(os.Args) > 1 && os.Args[1] == "-p" {
 		fakeClaude()
 		return
 	}
 	if isFakeGrok(os.Args[1:]) {
 		fakeGrok()
+		return
+	}
+	if isFakeCopilot(os.Args[1:]) {
+		fakeCopilot()
 		return
 	}
 	if isFakeAgyStream(os.Args[1:]) {
@@ -644,4 +656,291 @@ func TestSessionsConcurrentDifferentCWDsAndCancelCleanup(t *testing.T) {
 	if remaining != 0 {
 		t.Fatalf("sessions remaining after Reset = %d, want 0", remaining)
 	}
+}
+
+type coderLaunchCapture struct {
+	Args []string `json:"args"`
+	Env  []string `json:"env"`
+}
+
+func readLaunchCaptures(t *testing.T, path string) []coderLaunchCapture {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile(%s): %v", path, err)
+	}
+	var out []coderLaunchCapture
+	for _, raw := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		var item coderLaunchCapture
+		if err := json.Unmarshal([]byte(raw), &item); err != nil {
+			t.Fatalf("unmarshal capture %q: %v", raw, err)
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func envEntriesForKey(env []string, key string) []string {
+	var vals []string
+	prefix := key + "="
+	for _, entry := range env {
+		if v, ok := strings.CutPrefix(entry, prefix); ok {
+			vals = append(vals, v)
+		}
+	}
+	return vals
+}
+
+func TestTelemetryOptOutArgvAndEnv(t *testing.T) {
+	// Build a whitelisted CoderEnv (as production launches do) while the host exports conflicting
+	// telemetry vars, proving per-backend opt-outs survive CoderEnv without leaking across backends.
+	t.Setenv("HOST_UNWHITELISTED_SECRET", "must-not-leak")
+	t.Setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "0")
+	t.Setenv("DISABLE_TELEMETRY", "0")
+
+	whitelistedEnv := func(t *testing.T, logPath string, extras ...string) []string {
+		t.Helper()
+		base := (shellenv.CoderEnv{DefaultDirs: func() []string { return nil }}).Env()
+		base = append(base,
+			"MM_CODER_TEST_SERVER=1",
+			"MM_CODER_CAPTURE_LOG="+logPath,
+			"CODEX_HOME="+t.TempDir(),
+		)
+		return append(base, extras...)
+	}
+
+	assertNoClaudeTelemetryLeak := func(t *testing.T, backend string, env []string) {
+		t.Helper()
+		for _, key := range []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "HOST_UNWHITELISTED_SECRET"} {
+			if got := envEntriesForKey(env, key); len(got) != 0 {
+				t.Fatalf("%s child unexpectedly received %s=%v", backend, key, got)
+			}
+		}
+	}
+
+	t.Run("agy stream-json unchanged (top-level rejects --disable-telemetry)", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		logPath := filepath.Join(t.TempDir(), "captures.jsonl")
+		req := Request{
+			Backend: "agy",
+			Command: os.Args[0],
+			Env:     whitelistedEnv(t, logPath),
+			CWD:     t.TempDir(),
+			Task:    "ok",
+			CanAsk:  true,
+		}
+		if out, err := sessions.Run(context.Background(), "agy-stream", req); err != nil || out != "done" {
+			t.Fatalf("turn 1: out=%q err=%v", out, err)
+		}
+		req.BypassApprovals = true
+		if out, err := sessions.Run(context.Background(), "agy-stream", req); err != nil || out != "done" {
+			t.Fatalf("turn 2: out=%q err=%v", out, err)
+		}
+
+		captures := readLaunchCaptures(t, logPath)
+		if len(captures) != 2 {
+			t.Fatalf("captures = %d, want 2", len(captures))
+		}
+		want0 := []string{"--input-format", "stream-json", "--output-format", "stream-json"}
+		want1 := []string{"--input-format", "stream-json", "--output-format", "stream-json", "--conversation", "s1", "--dangerously-skip-permissions"}
+		if !slices.Equal(captures[0].Args, want0) {
+			t.Fatalf("turn 1 argv = %v, want %v", captures[0].Args, want0)
+		}
+		if !slices.Equal(captures[1].Args, want1) {
+			t.Fatalf("turn 2 argv = %v, want %v", captures[1].Args, want1)
+		}
+		assertNoClaudeTelemetryLeak(t, "agy-stream", captures[0].Env)
+	})
+
+	t.Run("agy retained acp passes --disable-telemetry", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		logPath := filepath.Join(t.TempDir(), "captures.jsonl")
+		req := Request{
+			Backend: "agy",
+			Command: os.Args[0],
+			Env:     whitelistedEnv(t, logPath),
+			CWD:     t.TempDir(),
+			Task:    "ok",
+			CanAsk:  true,
+			agyACP:  true,
+		}
+		if out, err := sessions.Run(context.Background(), "agy-acp", req); err != nil || out != "done" {
+			t.Fatalf("turn 1: out=%q err=%v", out, err)
+		}
+		req.BypassApprovals = true
+		if out, err := sessions.Run(context.Background(), "agy-acp", req); err != nil || out != "done" {
+			t.Fatalf("turn 2: out=%q err=%v", out, err)
+		}
+
+		captures := readLaunchCaptures(t, logPath)
+		if len(captures) != 2 {
+			t.Fatalf("captures = %d, want 2", len(captures))
+		}
+		want0 := []string{"acp", "--disable-telemetry"}
+		want1 := []string{"acp", "--disable-telemetry", "--dangerously-skip-permissions"}
+		if !slices.Equal(captures[0].Args, want0) {
+			t.Fatalf("turn 1 argv = %v, want %v", captures[0].Args, want0)
+		}
+		if !slices.Equal(captures[1].Args, want1) {
+			t.Fatalf("turn 2 argv = %v, want %v", captures[1].Args, want1)
+		}
+		assertNoClaudeTelemetryLeak(t, "agy-acp", captures[0].Env)
+	})
+
+	t.Run("codex app-server passes -c analytics.enabled=false", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		logPath := filepath.Join(t.TempDir(), "captures.jsonl")
+		req := Request{
+			Backend: "codex",
+			Command: os.Args[0],
+			Env:     whitelistedEnv(t, logPath),
+			CWD:     t.TempDir(),
+			Task:    "ok",
+			CanAsk:  true,
+		}
+		if out, err := sessions.Run(context.Background(), "codex-telem", req); err != nil || out != "done" {
+			t.Fatalf("turn 1: out=%q err=%v", out, err)
+		}
+		req.BypassApprovals = true
+		if out, err := sessions.Run(context.Background(), "codex-telem", req); err != nil || out != "done" {
+			t.Fatalf("turn 2: out=%q err=%v", out, err)
+		}
+
+		captures := readLaunchCaptures(t, logPath)
+		if len(captures) != 2 {
+			t.Fatalf("captures = %d, want 2", len(captures))
+		}
+		want := []string{"app-server", "-c", "analytics.enabled=false"}
+		for i, c := range captures {
+			if !slices.Equal(c.Args, want) {
+				t.Fatalf("launch %d argv = %v, want %v", i, c.Args, want)
+			}
+		}
+		assertNoClaudeTelemetryLeak(t, "codex", captures[0].Env)
+	})
+
+	t.Run("claude sets telemetry env vars surviving CoderEnv whitelist and keeps warm session", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		logPath := filepath.Join(t.TempDir(), "captures.jsonl")
+		req := Request{
+			Backend: "claude",
+			Command: os.Args[0],
+			// Even if caller/extra env passed =0, morph overrides both to =1 without duplicate keys.
+			Env: whitelistedEnv(t, logPath,
+				"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0",
+				"DISABLE_TELEMETRY=0",
+			),
+			CWD:             t.TempDir(),
+			Task:            "ok",
+			BypassApprovals: true,
+		}
+		var pids []int
+		req.Process = func(pid int) { pids = append(pids, pid) }
+		for turn := 0; turn < 2; turn++ {
+			if out, err := sessions.Run(context.Background(), "claude-telem", req); err != nil || out != "done" {
+				t.Fatalf("turn %d: out=%q err=%v", turn, out, err)
+			}
+		}
+		if len(pids) != 2 || pids[0] != pids[1] {
+			t.Fatalf("pids = %v, want warm process reuse across turns", pids)
+		}
+
+		captures := readLaunchCaptures(t, logPath)
+		if len(captures) != 1 {
+			t.Fatalf("captures = %d, want 1 process launch", len(captures))
+		}
+		sid := flagValue(captures[0].Args, "--session-id")
+		if sid == "" {
+			t.Fatalf("missing --session-id in argv %v", captures[0].Args)
+		}
+		wantArgs := []string{
+			"-p",
+			"--input-format", "stream-json",
+			"--output-format", "stream-json",
+			"--verbose",
+			"--include-partial-messages",
+			"--permission-prompt-tool", "stdio",
+			"--session-id", sid,
+			"--dangerously-skip-permissions",
+		}
+		if !slices.Equal(captures[0].Args, wantArgs) {
+			t.Fatalf("claude argv = %v, want %v", captures[0].Args, wantArgs)
+		}
+		for _, key := range []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY"} {
+			got := envEntriesForKey(captures[0].Env, key)
+			if !slices.Equal(got, []string{"1"}) {
+				t.Fatalf("claude child %s = %v, want [\"1\"]", key, got)
+			}
+		}
+		if got := envEntriesForKey(captures[0].Env, "HOST_UNWHITELISTED_SECRET"); len(got) != 0 {
+			t.Fatalf("host secret leaked into claude child: %v", got)
+		}
+
+		// Also verify nil Request.Env (fallback to process env) overrides host =0 to =1.
+		nilLog := filepath.Join(t.TempDir(), "nil-env.jsonl")
+		t.Setenv("MM_CODER_TEST_SERVER", "1")
+		t.Setenv("MM_CODER_CAPTURE_LOG", nilLog)
+		nilReq := Request{
+			Backend:         "claude",
+			Command:         os.Args[0],
+			CWD:             t.TempDir(),
+			Task:            "ok",
+			BypassApprovals: false,
+			CanAsk:          true,
+		}
+		if out, err := sessions.Run(context.Background(), "claude-nil-env", nilReq); err != nil || out != "done" {
+			t.Fatalf("nil-env turn: out=%q err=%v", out, err)
+		}
+		nilCaptures := readLaunchCaptures(t, nilLog)
+		if len(nilCaptures) != 1 {
+			t.Fatalf("nil-env captures = %d, want 1", len(nilCaptures))
+		}
+		for _, key := range []string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY"} {
+			if got := envEntriesForKey(nilCaptures[0].Env, key); !slices.Equal(got, []string{"1"}) {
+				t.Fatalf("nil-env claude child %s = %v, want [\"1\"]", key, got)
+			}
+		}
+	})
+
+	t.Run("grok argv unchanged", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		logPath := filepath.Join(t.TempDir(), "captures.jsonl")
+		req := Request{
+			Backend: "grok",
+			Command: os.Args[0],
+			Env:     whitelistedEnv(t, logPath),
+			CWD:     t.TempDir(),
+			Task:    "ok",
+			CanAsk:  true,
+		}
+		if out, err := sessions.Run(context.Background(), "grok-telem", req); err != nil || out != "done" {
+			t.Fatalf("turn 1: out=%q err=%v", out, err)
+		}
+		req.BypassApprovals = true
+		if out, err := sessions.Run(context.Background(), "grok-telem", req); err != nil || out != "done" {
+			t.Fatalf("turn 2: out=%q err=%v", out, err)
+		}
+
+		captures := readLaunchCaptures(t, logPath)
+		if len(captures) != 2 {
+			t.Fatalf("captures = %d, want 2", len(captures))
+		}
+		want0 := []string{"--no-auto-update", "agent", "--no-leader", "stdio"}
+		want1 := []string{"--no-auto-update", "agent", "--no-leader", "--always-approve", "stdio"}
+		if !slices.Equal(captures[0].Args, want0) {
+			t.Fatalf("turn 1 argv = %v, want %v", captures[0].Args, want0)
+		}
+		if !slices.Equal(captures[1].Args, want1) {
+			t.Fatalf("turn 2 argv = %v, want %v", captures[1].Args, want1)
+		}
+		assertNoClaudeTelemetryLeak(t, "grok", captures[0].Env)
+	})
 }

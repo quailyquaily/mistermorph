@@ -567,6 +567,19 @@ func (routes *routeRegistration) registerTaskRoutes() {
 			_ = json.NewEncoder(w).Encode(suggestion)
 			return
 		}
+		if strings.HasSuffix(suffix, "/recaps") {
+			id := strings.TrimSuffix(suffix, "/recaps")
+			if id == "" || strings.Contains(id, "/") {
+				http.Error(w, "missing topic_id", http.StatusBadRequest)
+				return
+			}
+			if opts.ServeTopicRecaps == nil {
+				http.NotFound(w, r)
+				return
+			}
+			opts.ServeTopicRecaps(w, r, id)
+			return
+		}
 		if strings.HasSuffix(suffix, "/tags") {
 			if r.Method != http.MethodPut {
 				w.Header().Set("Allow", "PUT")

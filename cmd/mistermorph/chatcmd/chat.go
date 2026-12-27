@@ -46,7 +46,15 @@ func New(deps Dependencies) *cobra.Command {
 			if err := sess.openLocalTopics(strings.TrimSpace(topic)); err != nil {
 				return fmt.Errorf("open shared topics: %w", err)
 			}
-			return runREPL(sess, newChatModel(sess))
+			reporter := newChatTermReporter(cmd, sess.launchDir)
+			defer func() { _ = reporter.Close() }()
+			sess.setTermStatus(reporter)
+			model := newChatModel(sess)
+			err = runREPL(sess, model)
+			if err == nil && model.deliberateExit {
+				reporter.ClearResume()
+			}
+			return err
 		},
 	}
 

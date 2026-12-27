@@ -74,6 +74,7 @@ func AgentFields() []Field {
 		{Path: "tools.coder.bypass_approvals.claude", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.coder.bypass_approvals.agy", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "tools.coder.bypass_approvals.grok", Kind: KindBool, ApplyMode: ApplyNextGeneration},
+		{Path: "tools.coder.bypass_approvals.copilot", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		// The name set of new spawn and coder workers (agent.WorkerNameSets), and of new topics'
 		// avatars: never the same one (agentsettings refuses it).
 		{Path: "tools.agent_name_set", Kind: KindString, ApplyMode: ApplyNextGeneration, Enum: []string{"scientists", "musicians", "artists", "rare"}},
@@ -138,6 +139,8 @@ func AgentFields() []Field {
 func ConsoleFields() []Field {
 	zero := 0.0
 	one := 1.0
+	maxPort := 65535.0
+	maxQuietMinutes := 1440.0
 	fields := []Field{
 		{Path: "console.listen", Kind: KindString, ApplyMode: ApplyProcessRestart},
 		{Path: "console.base_path", Kind: KindString, ApplyMode: ApplyProcessRestart},
@@ -149,6 +152,11 @@ func ConsoleFields() []Field {
 		{Path: "console.max_concurrency", Kind: KindInt, ApplyMode: ApplyRuntimeRestart, Min: &one},
 		// The name the Console's human is addressed by; read again for each new task.
 		{Path: consoleuser.ConfigKey, Kind: KindString, ApplyMode: ApplyImmediate, Normalize: consoleuser.NormalizeName},
+		{Path: "console.pairing.enabled", Kind: KindBool, ApplyMode: ApplyImmediate},
+		{Path: "console.pairing.lan_direct", Kind: KindBool, ApplyMode: ApplyImmediate},
+		{Path: "console.pairing.lan_port", Kind: KindInt, ApplyMode: ApplyImmediate, Min: &zero, Max: &maxPort},
+		{Path: "console.away_recap.enabled", Kind: KindBool, ApplyMode: ApplyImmediate},
+		{Path: "console.away_recap.quiet_minutes", Kind: KindInt, ApplyMode: ApplyImmediate, Min: &one, Max: &maxQuietMinutes},
 		{Path: "server.auth_token", Kind: KindString, Sensitive: true, ApplyMode: ApplyRuntimeRestart},
 		{Path: "server.relay.enabled", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
 		{Path: "server.relay.url", Kind: KindString, ApplyMode: ApplyRuntimeRestart, Normalize: relaytunnel.NormalizeRelayURL},

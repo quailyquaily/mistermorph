@@ -384,17 +384,20 @@ tools:
     # Enable the coder tool.
     # Each CLI runs as a session over stdio, the same way in every runtime: Codex on
     # `codex app-server`, Claude Code on `claude -p` with JSON streams, Antigravity on
-    # `agy --input-format stream-json --output-format stream-json`, Grok Build on `grok agent stdio`.
+    # `agy --input-format stream-json --output-format stream-json`, Grok Build on `grok agent stdio`,
+    # and GitHub Copilot CLI on `copilot --acp --disable-builtin-mcps`.
     # No terminal is involved and no CLI screen is read.
     # A Console conversation keeps its sessions between tasks and asks the user to approve
     # actions; every other run has its own sessions, closed when it ends, with approvals bypassed.
     enabled: false
-    # codex / claude / agy / grok start in the bash tool's environment (the powershell tool's on Windows), not
+    # codex / claude / agy / grok / copilot start in the bash tool's environment (the powershell tool's on Windows), not
     # in the service's: its allowlist of variables (HOME, LANG, TERM, USER, ...), plus
     # tools.bash.injected_env_vars, and nothing else. Proxy variables (HTTPS_PROXY, HTTP_PROXY,
     # NO_PROXY, ALL_PROXY), CODEX_HOME, CLAUDE_CONFIG_DIR, GROK_HOME and provider keys
-    # (OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, ...) reach the CLIs only when listed in tools.bash.injected_env_vars
-    # (tools.powershell.injected_env_vars on Windows). The quota reads use the same environment.
+    # (OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, COPILOT_GITHUB_TOKEN, ...) reach the CLIs only when listed in tools.bash.injected_env_vars
+    # (tools.powershell.injected_env_vars on Windows). For headless/server GitHub Copilot CLI runs,
+    # inject COPILOT_GITHUB_TOKEN (a fine-grained PAT with the "Copilot Requests" permission).
+    # The quota reads use the same environment.
     #
     # Optional Grok Build card sharing. Leave disabled unless you've independently verified
     # that the runtimes' Grok CLI sign-ins draw from the same subscription quota. Set the same
@@ -439,6 +442,8 @@ tools:
       agy: false
       # Grok Build `grok agent --always-approve stdio`. Its plan is then approved without asking.
       grok: false
+      # GitHub Copilot CLI `copilot --acp --disable-builtin-mcps --no-auto-update --allow-all`.
+      copilot: false
   # The names new spawn subagents and coder workers get, shared by both tools:
   # "scientists" (Einstein, Curie, ...), "musicians" (Bach, Mozart, ...), "artists"
   # (Leonardo, Michelangelo, ...) or "rare" (two-part names as rare items have in Diablo II:
@@ -835,6 +840,26 @@ console:
   # keep their own max_concurrency, and there is no process-wide total. Set 1 to run one topic
   # at a time; values below 1 use the default (8). Applied when Console reloads its config.
   max_concurrency: 8
+  # Zero-knowledge E2EE remote pairing (`morph-relay-e2e/v1`) for the Mobile and remote Desktop
+  # Console apps. Pairing is off by default; turning it on generates a 256-bit pairing code in
+  # agent.db (never kept in config.yaml or shown to tools) and renders a `morph://connect` QR code
+  # in Settings > Remote Control.
+  pairing:
+    enabled: false
+    # Open an E2EE-only WebSocket listener on 0.0.0.0:<lan_port> (even when `listen` is loopback)
+    # so paired devices on the same Wi-Fi or Tailnet connect or upgrade directly without cloud latency.
+    # Only `/__morph_e2e__` is served on this port; all plaintext HTTP requests are rejected.
+    lan_direct: true
+    # Preferred TCP port for the E2EE LAN/Tailnet listener (falls back to an ephemeral port if busy).
+    lan_port: 23019
+  # Inline topic recaps and the Solo "While you were away" digest shown when returning after a
+  # quiet period. Incognito topics and single-turn plain Q&A without tool work are never recapped.
+  away_recap:
+    # Enable away recaps in Console topics and the Solo away digest.
+    enabled: true
+    # Minutes of zero topic activity (and Solo absence) required before an away recap or digest is
+    # offered. Clamped to [1, 1440].
+    quiet_minutes: 5
   # Channel runtimes managed in-process by `morph console serve`.
   # Managed runtimes are merged into Console itself:
   # - they do not appear as separate endpoints

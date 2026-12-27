@@ -310,7 +310,7 @@ func (s *server) handleConsoleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, _ *http.Request) {
+func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	configPath, err := resolveConsoleConfigPath()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -358,6 +358,7 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, _ *http.Request
 		"config_values":    configView.Values,
 		"field_states":     configView.FieldStates,
 		"relay_status":     s.relayStatusFromConfigView(configView),
+		"pairing_status":   s.pairingStatusForRequest(r, configView),
 	})
 }
 
@@ -563,6 +564,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	_ = s.noteConfigSaved(r.Context())
 	s.syncRelayTunnelFromSavedConfig()
+	s.syncPairingFromSavedConfig()
 	s.syncSecretKeyLedger(snapshot.Data, serialized)
 	if req.Endpoints != nil {
 		s.replaceRuntimeEndpoints(endpoints)
@@ -630,6 +632,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		"config_values":    configView.Values,
 		"field_states":     configView.FieldStates,
 		"relay_status":     s.relayStatusFromConfigView(configView),
+		"pairing_status":   s.pairingStatusForRequest(r, configView),
 		"apply_mode":       applyResult.ApplyMode,
 		"apply_status":     applyResult.ApplyStatus,
 		"restart_targets":  applyResult.RestartTargets,

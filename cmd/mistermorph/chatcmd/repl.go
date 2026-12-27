@@ -350,7 +350,6 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 				if active == result.turn {
 					active = nil
 				}
-				safeSend(p, thinkingMsg{on: false})
 				safeSend(p, sessionStatusMsg{status: chatSessionStatusFromSession(sess)})
 				if result.turn != nil {
 					if result.turn.timeoutCancel != nil {
@@ -379,6 +378,8 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 						(result.turn != nil && result.turn.stopAcknowledged && errors.Is(result.err, context.Canceled)) {
 						if shouldSendChatStopFeedback(result) {
 							safeSend(p, agentResultMsg{output: runtimecontrol.StopFeedback(true)})
+						} else {
+							safeSend(p, thinkingMsg{on: false})
 						}
 						continue
 					}
@@ -409,7 +410,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 
 				rawOutput := formatRawChatHistoryOutput(result.final)
 				displayOutput := formatChatOutput(result.final)
-				safeSend(p, agentResultMsg{output: displayOutput})
+				safeSend(p, agentResultMsg{output: displayOutput, turnDone: true})
 
 				runInput := ""
 				contextCompactionOnly := false
@@ -592,8 +593,8 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 						sess.attachTurnSteering(ctx, currentTurn, steerQueue, stopCancel, nil, currentTurn.prepared.Route, currentTurn.prepared.Model)
 					}
 					active = currentTurn
-					safeSend(p, approvalClearedMsg{})
 					safeSend(p, thinkingMsg{on: true})
+					safeSend(p, approvalClearedMsg{})
 					safeSend(p, agentResultMsg{output: formatChatApprovalOutcome("Approved", approval.record) + ". Resuming task.", keepThinking: true})
 
 					startChatTurn(sess, currentTurn, resumeCtx, resultCh, func(resumeCtx context.Context) (*agent.Final, *agent.Context, error) {
@@ -634,7 +635,7 @@ func runREPL(sess *chatSession, model *chatModel, options ...tea.ProgramOption) 
 				if cmd != "" && !contextCompactionOnly {
 					result, handled, err := reg.Dispatch(ctx, input)
 					if err != nil {
-						safeSend(p, agentResultMsg{err: err})
+						safeSend(p, agentResultMsg{err: err, commandError: true})
 						continue
 					}
 					if handled {

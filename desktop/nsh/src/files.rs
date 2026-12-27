@@ -366,6 +366,41 @@ fn boundary() -> String {
     format!("----MisterMorphFormBoundary{}", &hex::encode(digest)[..24])
 }
 
+/// Reads a registered file (or re-encodes an image crop) into base64 for JS E2EE transport uploads,
+/// so paired `morph.e2e` destinations never enter native HTTP.
+pub fn read_for_js(picked: &Picked, name_override: &str, image: Option<&ImageTarget>) -> Result<Value, String> {
+    let (sent, bytes) = match image {
+        Some(target) => {
+            let encoded = encode_image(&picked.path, target)?;
+            let sent = Picked {
+                path: picked.path.clone(),
+                name: renamed(&picked.name, &target.mime),
+                size: encoded.len() as u64,
+                mime: target.mime.clone(),
+            };
+            (sent, encoded)
+        }
+        None => {
+            let mut file = crate::paste::open_regular(&picked.path).map_err(|e| format!("the file is gone: {e}"))?;
+            let mut buf = Vec::new();
+            file.read_to_end(&mut buf).map_err(|e| format!("read file: {e}"))?;
+            let mut sent = picked.clone();
+            if !name_override.trim().is_empty() {
+                sent.name = suggested_name(name_override);
+                sent.mime = mime_guess::from_path(&sent.name).first_raw().unwrap_or("").to_owned();
+            }
+            (sent, buf)
+        }
+    };
+    let mime = if sent.mime.is_empty() { "application/octet-stream" } else { &sent.mime };
+    Ok(json!({
+        "name": sent.name,
+        "type": mime,
+        "size": bytes.len(),
+        "base64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+    }))
+}
+
 /// Sends the file to `request.url` (relative URLs go to the backend): multipart under
 /// `request.field`, or as the body. The app's `UploadResult`.
 pub fn upload(picked: &Picked, request: &UploadRequest, origin: &str, report: impl FnMut(u64, u64) + Send + 'static) -> Result<Value, String> {

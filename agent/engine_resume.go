@@ -165,7 +165,7 @@ func (e *Engine) resumeRun(ctx context.Context, approvalRequestID string, opts R
 		return nil, agentCtx, err
 	}
 
-	return e.runLoop(ctx, &engineLoopState{
+	loopState := &engineLoopState{
 		sessionID:               rs.SessionID,
 		runID:                   rs.RunID,
 		model:                   rs.Model,
@@ -204,7 +204,14 @@ func (e *Engine) resumeRun(ctx context.Context, approvalRequestID string, opts R
 		lastMainInputTokens:     rs.LastMainInputTokens,
 		lastMainMessageCount:    rs.LastMainMessageCount,
 		hasLastMainInputTokens:  rs.HasLastMainInputTokens,
-	})
+		wireRatio:               rs.WireRatio,
+		wireRatioSourceModel:    rs.WireRatioSourceModel,
+		modelFamilySwitched:     rs.ModelFamilySwitched,
+		thrashState:             rs.ThrashState,
+		suspendedAtTokens:       rs.SuspendedAtTokens,
+	}
+	syncCompactionModelFamily(loopState)
+	return e.runLoop(ctx, loopState)
 }
 
 func cloneIndexSet(indexes map[int]struct{}) map[int]struct{} {

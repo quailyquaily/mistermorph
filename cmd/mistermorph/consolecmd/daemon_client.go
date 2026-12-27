@@ -174,7 +174,7 @@ func (c *daemonTaskClient) ProxyWithHeaders(ctx context.Context, method, endpoin
 	client := c.client
 	proxyPath, _, _ := strings.Cut(endpointPath, "?")
 	if req.Method == http.MethodPost && strings.HasPrefix(proxyPath, "/topics/") &&
-		(strings.HasSuffix(proxyPath, "/regenerate-title") || strings.HasSuffix(proxyPath, "/title-suggestion")) {
+		(strings.HasSuffix(proxyPath, "/regenerate-title") || strings.HasSuffix(proxyPath, "/title-suggestion") || strings.HasSuffix(proxyPath, "/recaps")) {
 		// Naming uses the runtime's configured LLM timeout and retries. The
 		// ordinary proxy timeout must not cut that work short; caller cancellation
 		// still propagates through the request context.

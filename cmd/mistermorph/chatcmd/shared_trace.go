@@ -15,6 +15,7 @@ func (m *chatModel) renderSharedTrace(task string, snapshot chattrace.Snapshot, 
 	if m.traceSeq == nil {
 		m.traceSeq = map[string]uint64{}
 		m.traceActivity = map[string]string{}
+		m.traceProgress = map[string]*int{}
 	}
 	previous := m.traceSeq[task]
 	var out strings.Builder
@@ -55,6 +56,9 @@ func (m *chatModel) renderSharedTrace(task string, snapshot chattrace.Snapshot, 
 			continue
 		}
 		if entry.Plan != nil {
+			if fresh && len(entry.Plan.Steps) > 0 {
+				m.traceProgress[task] = chatPlanProgress(entry.Plan)
+			}
 			key := task + ":plan"
 			plan := formatChatPlan(entry.Plan)
 			if plan != "" && ((!full && m.printed[key] != plan) || (full && replayPlan != plan)) {

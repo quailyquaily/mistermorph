@@ -78,6 +78,10 @@ public final class SharedFilesTest {
         check((first.id + "/1").equals(firstID), "a file's id is its share's and its place: " + firstID);
         check("hello".equals(new String(Files.readAllBytes(store.data(firstID).toPath()), StandardCharsets.UTF_8)), "the bytes are kept");
         check("notes.txt".equals(store.name(firstID)) && "text/plain".equals(store.type(firstID)), "name and type for the upload");
+        Map<String, Object> c1 = store.readChunk(firstID, 0, 3);
+        Map<String, Object> c2 = store.readChunk(firstID, 3, 3);
+        check(Boolean.FALSE.equals(c1.get("eof")) && "hel".equals(new String(java.util.Base64.getDecoder().decode((String) c1.get("base64")), StandardCharsets.UTF_8)), "chunk 1: " + c1);
+        check(Boolean.TRUE.equals(c2.get("eof")) && "lo".equals(new String(java.util.Base64.getDecoder().decode((String) c2.get("base64")), StandardCharsets.UTF_8)), "chunk 2: " + c2);
         // Asked again, it is the same share: nothing is made twice.
         check(store.pending().equals(pending), "listing changes nothing");
 

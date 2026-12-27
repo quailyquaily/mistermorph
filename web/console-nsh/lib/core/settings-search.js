@@ -60,7 +60,7 @@ const HAND_WRITTEN_FIELDS = {
     "settings_update_shell_title",
     "settings_update_server_title",
   ],
-  console: ["remote_agents_title"],
+  console: ["remote_agents_title", "remote_pairing_title"],
 };
 
 // Each channel pane's own fields, by i18n key.

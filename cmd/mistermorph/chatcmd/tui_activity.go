@@ -42,18 +42,23 @@ func configureChatSessionCallbacks(sess *chatSession, logger *slog.Logger) {
 				_, _ = fmt.Fprintln(sess.currentWriter(), output)
 			}
 		}
+		progress := chatContextPlanProgress(runCtx)
 		if update.StartedIndex >= 0 && strings.TrimSpace(update.StartedStep) != "" {
-			sess.setActivity(formatChatPlanActivity(update.StartedIndex, total, update.StartedStep), false)
+			sess.setActivityWithProgress(formatChatPlanActivity(update.StartedIndex, total, update.StartedStep), false, progress)
 			return
 		}
 		if total > 0 && update.CompletedIndex+1 >= total {
 			_, _ = fmt.Fprintf(sess.currentWriter(), "%s Plan complete · %d steps\n", chatSuccessStyle.Render("✓"), total)
-			sess.setActivity("waiting for model", false)
+			sess.setActivityWithProgress("waiting for model", false, progress)
+			return
+		}
+		if progress != nil {
+			sess.setActivityWithProgress("waiting for model", false, progress)
 		}
 	}
 
-	sess.onToolCallStart = func(_ *agent.Context, call agent.ToolCall) {
-		sess.setActivity(formatChatToolActivity(call), true)
+	sess.onToolCallStart = func(runCtx *agent.Context, call agent.ToolCall) {
+		sess.setActivityWithProgress(formatChatToolActivity(call), true, chatContextPlanProgress(runCtx))
 		if call.Name == "codemode" {
 			// The script's calls print, indented, as they finish, before the codemode result.
 			_, _ = fmt.Fprintln(sess.currentWriter(), chatSecondaryStyle.Render("▸ codemode"))
@@ -72,7 +77,8 @@ func configureChatSessionCallbacks(sess *chatSession, logger *slog.Logger) {
 		}
 	}
 
-	sess.onToolCallDone = func(_ *agent.Context, call agent.ToolCall, observation string, callErr error) {
+	sess.onToolCallDone = func(runCtx *agent.Context, call agent.ToolCall, observation string, callErr error) {
+		progress := chatContextPlanProgress(runCtx)
 		width := chatTranscriptWidth(sess)
 		toolLines := strings.Split(formatChatToolTranscript(call, width), "\n")
 		for index, line := range toolLines {
@@ -111,7 +117,7 @@ func configureChatSessionCallbacks(sess *chatSession, logger *slog.Logger) {
 				return
 			}
 			_, _ = fmt.Fprintf(writer, "%s\n\n", strings.Join(errorLines, "\n"))
-			sess.setActivity("waiting for model", false)
+			sess.setActivityWithProgress("waiting for model", false, progress)
 			return
 		}
 		if call.Name == "plan_create" {
@@ -123,7 +129,7 @@ func configureChatSessionCallbacks(sess *chatSession, logger *slog.Logger) {
 		}
 		if !nested {
 			_, _ = fmt.Fprintln(writer)
-			sess.setActivity("waiting for model", false)
+			sess.setActivityWithProgress("waiting for model", false, progress)
 		}
 		if call.Name != "write_file" {
 			return

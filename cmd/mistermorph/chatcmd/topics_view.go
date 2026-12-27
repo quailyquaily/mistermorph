@@ -11,6 +11,7 @@ import (
 type topicView struct {
 	traceSeq                  map[string]uint64
 	traceActivity             map[string]string
+	traceProgress             map[string]*int
 	scopeReady                bool
 	topic                     taskdomain.TopicInfo
 	tasks                     map[string]taskdomain.TaskInfo
@@ -28,7 +29,7 @@ type topicView struct {
 func (m *chatModel) resetTopicHistory() {
 	m.tasks = map[string]taskdomain.TaskInfo{}
 	m.printed = map[string]string{}
-	m.traceSeq, m.traceActivity = nil, nil
+	m.traceSeq, m.traceActivity, m.traceProgress = nil, nil, nil
 	m.agents.mu.Lock()
 	m.agents.records = nil
 	m.agents.mu.Unlock()

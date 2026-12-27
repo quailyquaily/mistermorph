@@ -13,6 +13,8 @@ import (
 const (
 	maxCheckpointJSONBytes        = 64 * 1024
 	maxCheckpointStringBytes      = 16 * 1024
+	maxCheckpointConstraintsCount = 20
+	maxCheckpointConstraintsBytes = 2048
 	checkpointContinueInstruction = "Continue from this checkpoint. Do not repeat completed work."
 )
 
@@ -31,6 +33,7 @@ type checkpointProgress struct {
 type checkpointContent struct {
 	Summary             string               `json:"summary"`
 	UserIntent          []string             `json:"user_intent"`
+	Constraints         []string             `json:"constraints,omitempty"`
 	References          checkpointReferences `json:"references"`
 	Progress            checkpointProgress   `json:"progress"`
 	IntermediateResults []string             `json:"intermediate_results"`
@@ -47,8 +50,9 @@ type checkpointValidationOptions struct {
 }
 
 type checkpointMessageEnvelope struct {
-	RuntimeContext checkpointRuntimeContext `json:"runtime_context"`
-	Instruction    string                   `json:"instruction"`
+	RuntimeContext     checkpointRuntimeContext `json:"runtime_context"`
+	CompactionArchives string                   `json:"compaction_archives,omitempty"`
+	Instruction        string                   `json:"instruction"`
 }
 
 func parseCheckpointContent(raw []byte, opts checkpointValidationOptions) (checkpointContent, error) {
@@ -125,6 +129,7 @@ func normalizeCheckpointContent(content *checkpointContent) {
 	}
 	content.Summary = strings.TrimSpace(content.Summary)
 	trimStringSlice(content.UserIntent)
+	content.Constraints = normalizeCheckpointConstraints(content.Constraints)
 	trimStringSlice(content.References.Files)
 	trimStringSlice(content.References.Directories)
 	trimStringSlice(content.References.URLs)
@@ -132,6 +137,35 @@ func normalizeCheckpointContent(content *checkpointContent) {
 	trimStringSlice(content.Progress.InProgress)
 	trimStringSlice(content.Progress.Pending)
 	trimStringSlice(content.IntermediateResults)
+}
+
+func normalizeCheckpointConstraints(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(values), maxCheckpointConstraintsCount))
+	seen := make(map[string]struct{}, len(values))
+	totalBytes := 0
+	for _, raw := range values {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		key := strings.ToLower(item)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		if len(out) >= maxCheckpointConstraintsCount || totalBytes+len(item) > maxCheckpointConstraintsBytes {
+			break
+		}
+		seen[key] = struct{}{}
+		out = append(out, item)
+		totalBytes += len(item)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func trimStringSlice(values []string) {
@@ -175,6 +209,7 @@ func validateCheckpointContent(content checkpointContent, opts checkpointValidat
 func validateCheckpointStringLengths(content checkpointContent) error {
 	values := []string{content.Summary}
 	values = append(values, content.UserIntent...)
+	values = append(values, content.Constraints...)
 	values = append(values, content.References.Files...)
 	values = append(values, content.References.Directories...)
 	values = append(values, content.References.URLs...)
@@ -186,6 +221,16 @@ func validateCheckpointStringLengths(content checkpointContent) error {
 		if len(value) > maxCheckpointStringBytes {
 			return fmt.Errorf("checkpoint string is too large: %d bytes", len(value))
 		}
+	}
+	if len(content.Constraints) > maxCheckpointConstraintsCount {
+		return fmt.Errorf("checkpoint constraints exceed %d items", maxCheckpointConstraintsCount)
+	}
+	constraintsBytes := 0
+	for _, item := range content.Constraints {
+		constraintsBytes += len(item)
+	}
+	if constraintsBytes > maxCheckpointConstraintsBytes {
+		return fmt.Errorf("checkpoint constraints exceed %d bytes", maxCheckpointConstraintsBytes)
 	}
 	return nil
 }
@@ -200,15 +245,18 @@ func hasNonEmptyString(values []string) bool {
 }
 
 func buildCheckpointMessage(content checkpointContent) (llm.Message, error) {
+	normalizeCheckpointContent(&content)
 	if err := validateCheckpointContent(content, checkpointValidationOptions{}); err != nil {
 		return llm.Message{}, err
 	}
+	archivesNote := buildCompactionArchivesEnvelopeNote(extractArchivePathsFromFiles(content.References.Files))
 	raw, err := json.Marshal(checkpointMessageEnvelope{
 		RuntimeContext: checkpointRuntimeContext{
 			Kind:              "context_checkpoint",
 			checkpointContent: content,
 		},
-		Instruction: checkpointContinueInstruction,
+		CompactionArchives: archivesNote,
+		Instruction:        checkpointContinueInstruction,
 	})
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("encode checkpoint message: %w", err)
@@ -217,6 +265,34 @@ func buildCheckpointMessage(content checkpointContent) (llm.Message, error) {
 		return llm.Message{}, fmt.Errorf("checkpoint JSON is too large: %d bytes", len(raw))
 	}
 	return llm.Message{Role: "user", Content: string(raw)}, nil
+}
+
+func parseCheckpointEnvelope(message llm.Message) (checkpointContent, bool) {
+	raw := strings.TrimSpace(message.Content)
+	if raw == "" {
+		return checkpointContent{}, false
+	}
+	var envelope checkpointMessageEnvelope
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		return checkpointContent{}, false
+	}
+	if envelope.RuntimeContext.Kind != "context_checkpoint" {
+		return checkpointContent{}, false
+	}
+	content := envelope.RuntimeContext.checkpointContent
+	normalizeCheckpointContent(&content)
+	return content, true
+}
+
+func previousArchivePathsFromCheckpoint(checkpoint ContextCheckpoint, hasCheckpoint bool) []string {
+	if !hasCheckpoint {
+		return nil
+	}
+	content, ok := parseCheckpointEnvelope(checkpoint.Message)
+	if !ok {
+		return nil
+	}
+	return extractArchivePathsFromFiles(content.References.Files)
 }
 
 func replaceMessagesWithCheckpoint(messages []llm.Message, fixedMessageCount int, selection transcriptSelection, checkpoint llm.Message) ([]llm.Message, error) {

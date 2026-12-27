@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -189,6 +193,121 @@ func TestRunCommandAcceptsEmptyHeartbeatChecklist(t *testing.T) {
 	if !strings.Contains(strings.ToLower(err.Error()), "context canceled") {
 		t.Fatalf("ExecuteContext() error = %v, want context cancellation", err)
 	}
+}
+
+func TestRunCommandTimeoutUsesTaskTimeoutForDeadlineSummaryAndHonorsParentCancel(t *testing.T) {
+	t.Run("deadline triggers forceConclusion summary with live parent context", func(t *testing.T) {
+		var summaryCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(raw), "The parent task deadline has expired") {
+				<-r.Context().Done()
+				return
+			}
+			summaryCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"cmpl-sum","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"type\":\"final\",\"output\":\"cli partial summary\"}"},"finish_reason":"stop"}]}`))
+		}))
+		defer server.Close()
+
+		viper.Reset()
+		t.Cleanup(viper.Reset)
+		configdefaults.Apply(viper.GetViper())
+		viper.Set("file_state_dir", t.TempDir())
+
+		cmd := New(Dependencies{})
+		cmd.SetArgs([]string{
+			"--task", "long cli task",
+			"--no-workspace",
+			"--skills-enabled=false",
+			"--provider", "openai",
+			"--endpoint", server.URL,
+			"--api-key", "test-key",
+			"--model", "gpt-5.2",
+			"--timeout", "30ms",
+		})
+		if err := cmd.ExecuteContext(context.Background()); err != nil {
+			t.Fatalf("ExecuteContext() error = %v, want deadline conclusion summary to succeed", err)
+		}
+		if got := summaryCalls.Load(); got != 1 {
+			t.Fatalf("summary HTTP calls = %d, want 1", got)
+		}
+	})
+
+	t.Run("parent cancellation aborts deadline summary immediately", func(t *testing.T) {
+		parentCtx, cancelParent := context.WithCancel(context.Background())
+		defer cancelParent()
+
+		var summaryCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(raw), "The parent task deadline has expired") {
+				<-r.Context().Done()
+				return
+			}
+			summaryCalls.Add(1)
+			cancelParent()
+			<-r.Context().Done()
+		}))
+		defer server.Close()
+
+		viper.Reset()
+		t.Cleanup(viper.Reset)
+		configdefaults.Apply(viper.GetViper())
+		viper.Set("file_state_dir", t.TempDir())
+
+		cmd := New(Dependencies{})
+		cmd.SetArgs([]string{
+			"--task", "canceled during summary",
+			"--no-workspace",
+			"--skills-enabled=false",
+			"--provider", "openai",
+			"--endpoint", server.URL,
+			"--api-key", "test-key",
+			"--model", "gpt-5.2",
+			"--timeout", "30ms",
+		})
+		err := cmd.ExecuteContext(parentCtx)
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "canceled") {
+			t.Fatalf("ExecuteContext() error = %v, want parent cancellation", err)
+		}
+		if got := summaryCalls.Load(); got != 1 {
+			t.Fatalf("summary HTTP calls = %d, want 1", got)
+		}
+	})
+
+	t.Run("zero timeout disables deadline instead of expiring immediately", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(raw), "The parent task deadline has expired") {
+				http.Error(w, "unexpected deadline expiry with --timeout 0", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"cmpl-ok","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"type\":\"final\",\"output\":\"done\"}"},"finish_reason":"stop"}]}`))
+		}))
+		defer server.Close()
+
+		viper.Reset()
+		t.Cleanup(viper.Reset)
+		configdefaults.Apply(viper.GetViper())
+		viper.Set("file_state_dir", t.TempDir())
+
+		cmd := New(Dependencies{})
+		cmd.SetArgs([]string{
+			"--task", "unlimited cli task",
+			"--no-workspace",
+			"--skills-enabled=false",
+			"--provider", "openai",
+			"--endpoint", server.URL,
+			"--api-key", "test-key",
+			"--model", "gpt-5.2",
+			"--timeout", "0s",
+		})
+		if err := cmd.ExecuteContext(context.Background()); err != nil {
+			t.Fatalf("ExecuteContext(--timeout 0s) error = %v", err)
+		}
+	})
 }
 
 func TestCLIRunPreparerPreservesRoutePromptHeartbeatAndClientOwnership(t *testing.T) {

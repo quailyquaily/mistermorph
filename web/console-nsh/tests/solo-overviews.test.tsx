@@ -48,9 +48,9 @@ function mixed(): World {
 
 test("See all opens every thread in its section, with headings, counts and no tabs; Back goes to Solo", async () => {
   const { app } = await openSoloWork(mixed());
-  await app.waitFor("id:solo-group-working");
+  await app.waitFor("id:solo-group-other");
   // What is shut in the dashboard is there on the page all the same.
-  expect(app.count("id:solo-group-working-panel")).toBe(0);
+  expect(app.count("id:solo-group-other-panel")).toBe(0);
   await app.press("id:solo-threads-see-all");
   await app.waitFor("id:solo-threads-page");
   await settle(app);

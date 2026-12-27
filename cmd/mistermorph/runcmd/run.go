@@ -36,6 +36,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
+	"github.com/quailyquaily/mistermorph/internal/termstatus"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
@@ -50,6 +51,9 @@ type Dependencies struct {
 	RegisterTriggeredStaticTools func(*tools.Registry, map[string]bool)
 	GuardFromViper               func(*slog.Logger) (*guard.Guard, error)
 	MCPHost                      func() *mcphost.Host
+
+	newTermReporter func() *termstatus.Reporter
+	createLLMClient func(llmutil.ResolvedRoute) (llm.Client, error)
 }
 
 const defaultHeartbeatTask = "Run the heartbeat check."
@@ -276,7 +280,10 @@ func New(deps Dependencies) *cobra.Command {
 				runParent = processsignal.InteractiveParent(runParent)
 			}
 			timeout := configutil.FlagOrViperDuration(cmd, "timeout", "timeout")
-			ctx, cancel := context.WithTimeout(runParent, timeout)
+			ctx, cancel := context.WithCancel(runParent)
+			if timeout > 0 {
+				ctx, cancel = agent.WithTaskTimeout(runParent, timeout)
+			}
 			defer cancel()
 
 			logger, err := logutil.LoggerFromViper()
@@ -317,12 +324,17 @@ func New(deps Dependencies) *cobra.Command {
 			}
 			runtimeToolsCfg.Image = toolsutil.ApplyImageToolLLMConfig(runtimeToolsCfg.Image, toolsutil.ImageToolLLMConfigFromValues(imageValues))
 
+			reporter := newRunTermReporter(deps)
+			defer func() { _ = reporter.Close() }()
+
 			var hook agent.Hook
 			if interactive {
-				hook, err = newInteractiveHook()
+				var closeInteractive func()
+				hook, closeInteractive, err = newInteractiveHook(reporter)
 				if err != nil {
 					return err
 				}
+				defer closeInteractive()
 			}
 
 			var clientDecorator taskruntime.ClientDecorator
@@ -337,24 +349,27 @@ func New(deps Dependencies) *cobra.Command {
 				}
 			}
 			topicStore := topiccontext.NewStore(runtimePaths.TopicContextPath)
-			createLLMClient := func(route llmutil.ResolvedRoute) (llm.Client, error) {
-				return llmutil.BuildRouteClient(
-					route,
-					nil,
-					llmutil.ClientFromConfigWithValues,
-					func(client llm.Client, cfg llmconfig.ClientConfig, _ string) llm.Client {
-						return llmstats.WrapClient(client, llmstats.ClientOptions{
-							Provider:            cfg.Provider,
-							APIBase:             cfg.Endpoint,
-							DefaultModel:        cfg.Model,
-							ContextWindowTokens: cfg.ContextWindowTokens,
-							UsageDBPath:         runtimePaths.UsageDBPath,
-							TopicContextStore:   topicStore,
-							Logger:              logger,
-						})
-					},
-					logger,
-				)
+			createLLMClient := deps.createLLMClient
+			if createLLMClient == nil {
+				createLLMClient = func(route llmutil.ResolvedRoute) (llm.Client, error) {
+					return llmutil.BuildRouteClient(
+						route,
+						nil,
+						llmutil.ClientFromConfigWithValues,
+						func(client llm.Client, cfg llmconfig.ClientConfig, _ string) llm.Client {
+							return llmstats.WrapClient(client, llmstats.ClientOptions{
+								Provider:            cfg.Provider,
+								APIBase:             cfg.Endpoint,
+								DefaultModel:        cfg.Model,
+								ContextWindowTokens: cfg.ContextWindowTokens,
+								UsageDBPath:         runtimePaths.UsageDBPath,
+								TopicContextStore:   topicStore,
+								Logger:              logger,
+							})
+						},
+						logger,
+					)
+				}
 			}
 			createImageClient := func() (llm.ImageClient, error) {
 				client, err := llmutil.ImageClientFromValues(imageValues)
@@ -418,14 +433,45 @@ func New(deps Dependencies) *cobra.Command {
 			ctx = llmstats.WithRunID(ctx, runID)
 			ctx = pathroots.WithWorkspaceDir(ctx, workspaceDir)
 			ctx = withCLIContextCompactionStatus(ctx, logger, cmd.ErrOrStderr())
-			var planStepUpdate func(*agent.Context, agent.PlanStepUpdate)
-			if !isHeartbeat {
-				planStepUpdate = func(runCtx *agent.Context, update agent.PlanStepUpdate) {
+			planStepUpdate := func(runCtx *agent.Context, update agent.PlanStepUpdate) {
+				if !isHeartbeat {
 					if payload := formatPlanProgressUpdate(runCtx, update); payload != "" {
 						_, _ = fmt.Fprintln(os.Stdout, payload)
 					}
 				}
+				msg := "Thinking..."
+				if update.StartedIndex >= 0 && strings.TrimSpace(update.StartedStep) != "" {
+					if stepMsg := termstatus.SingleLine(update.StartedStep); stepMsg != "" {
+						msg = stepMsg
+					}
+				}
+				reporter.Report(termstatus.Status{
+					State:    termstatus.StateWorking,
+					Progress: runPlanProgress(runCtx),
+					Msg:      msg,
+				})
 			}
+			onToolCallStart := func(runCtx *agent.Context, call agent.ToolCall) {
+				reporter.Report(termstatus.Status{
+					State:    termstatus.StateWorking,
+					Progress: runPlanProgress(runCtx),
+					Msg:      runToolStatusMsg(call),
+				})
+			}
+			onToolCallDone := func(runCtx *agent.Context, call agent.ToolCall, _ string, _ error) {
+				if call.ParentID != "" {
+					return
+				}
+				reporter.Report(termstatus.Status{
+					State:    termstatus.StateWorking,
+					Progress: runPlanProgress(runCtx),
+					Msg:      "Thinking...",
+				})
+			}
+			reporter.Report(termstatus.Status{
+				State: termstatus.StateWorking,
+				Msg:   "Thinking...",
+			})
 			result, err := preparer.Run(ctx, taskruntime.RunRequest{
 				Task:                     task,
 				Model:                    strings.TrimSpace(mainCfg.Model),
@@ -437,6 +483,8 @@ func New(deps Dependencies) *cobra.Command {
 				DisableContextCompaction: isHeartbeat,
 				Hook:                     hook,
 				PlanStepUpdate:           planStepUpdate,
+				OnToolCallStart:          onToolCallStart,
+				OnToolCallDone:           onToolCallDone,
 			})
 			if err != nil {
 				if errors.Is(err, errAbortedByUser) {
@@ -445,6 +493,12 @@ func New(deps Dependencies) *cobra.Command {
 				displayErr := strings.TrimSpace(outputfmt.FormatErrorForDisplay(err))
 				if displayErr == "" {
 					displayErr = strings.TrimSpace(err.Error())
+				}
+				if !errors.Is(err, context.Canceled) {
+					reporter.Report(termstatus.Status{
+						State: termstatus.StateError,
+						Msg:   termstatus.SingleLine(displayErr),
+					})
 				}
 				return fmt.Errorf("%s", displayErr)
 			}
@@ -520,24 +574,37 @@ func formatPlanProgressUpdate(runCtx *agent.Context, update agent.PlanStepUpdate
 
 var errAbortedByUser = errors.New("aborted by user")
 
-func newInteractiveHook() (agent.Hook, error) {
+func newInteractiveHook(reporter *termstatus.Reporter) (agent.Hook, func(), error) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return nil, fmt.Errorf("interactive mode requires /dev/tty: %w", err)
+		return nil, nil, fmt.Errorf("interactive mode requires /dev/tty: %w", err)
 	}
 
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
+	cleanup := func() {
+		signal.Stop(interrupts)
+		_ = tty.Close()
+	}
 
-	r := bufio.NewReader(tty)
+	return buildInteractiveHook(bufio.NewReader(tty), interrupts, os.Stderr, reporter), cleanup, nil
+}
 
+func buildInteractiveHook(r *bufio.Reader, interrupts <-chan os.Signal, stderr io.Writer, reporter *termstatus.Reporter) agent.Hook {
 	return func(ctx context.Context, step int, agentCtx *agent.Context, messages *[]llm.Message) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-interrupts:
-			_, _ = fmt.Fprintf(os.Stderr, "\n[interactive] paused at step=%d. Enter extra context (end with empty line).\n", step)
-			_, _ = fmt.Fprintln(os.Stderr, "[interactive] commands: /continue (no-op), /abort (stop run)")
+			if reporter != nil {
+				reporter.Report(termstatus.Status{
+					State: termstatus.StateBlocked,
+					Kind:  termstatus.KindQuestion,
+					Msg:   fmt.Sprintf("Interactive pause at step %d: enter extra context", step),
+				})
+			}
+			_, _ = fmt.Fprintf(stderr, "\n[interactive] paused at step=%d. Enter extra context (end with empty line).\n", step)
+			_, _ = fmt.Fprintln(stderr, "[interactive] commands: /continue (no-op), /abort (stop run)")
 			note, err := readMultiline(r)
 			if err != nil {
 				return err
@@ -545,6 +612,13 @@ func newInteractiveHook() (agent.Hook, error) {
 			note = strings.TrimSpace(note)
 			switch note {
 			case "", "/continue":
+				if reporter != nil {
+					reporter.Report(termstatus.Status{
+						State:    termstatus.StateWorking,
+						Progress: runPlanProgress(agentCtx),
+						Msg:      "Thinking...",
+					})
+				}
 				return nil
 			case "/abort":
 				return errAbortedByUser
@@ -553,13 +627,20 @@ func newInteractiveHook() (agent.Hook, error) {
 					Role:    "user",
 					Content: "Operator context:\n" + note,
 				})
-				_, _ = fmt.Fprintln(os.Stderr, "[interactive] context injected; continuing.")
+				_, _ = fmt.Fprintln(stderr, "[interactive] context injected; continuing.")
+				if reporter != nil {
+					reporter.Report(termstatus.Status{
+						State:    termstatus.StateWorking,
+						Progress: runPlanProgress(agentCtx),
+						Msg:      "Thinking...",
+					})
+				}
 				return nil
 			}
 		default:
 			return nil
 		}
-	}, nil
+	}
 }
 
 func readMultiline(r *bufio.Reader) (string, error) {

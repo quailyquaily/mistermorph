@@ -7,9 +7,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.io.FileInputStream;
+import java.io.RandomAccessFile;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -266,6 +268,41 @@ final class SharedFiles {
     String error(String fileID) {
         File entry = entry(fileID);
         return entry == null ? UNREADABLE : read(new File(entry, "error"), "");
+    }
+
+    static final int MAX_READ_CHUNK_BYTES = 4 * 1024 * 1024;
+
+    /**
+     * Reads a bounded slice of a kept file as base64 for foreground JS E2EE upload without deleting the file.
+     * Returns null when no kept bytes exist for {@code fileID}.
+     */
+    Map<String, Object> readChunk(String fileID, long offset, int maxBytes) throws IOException {
+        File file = data(fileID);
+        if (file == null) return null;
+        long total = file.length();
+        long pos = Math.max(0L, offset);
+        int limit = maxBytes <= 0 ? MAX_READ_CHUNK_BYTES : Math.min(maxBytes, MAX_READ_CHUNK_BYTES);
+        int want = pos >= total ? 0 : (int) Math.min((long) limit, total - pos);
+        byte[] buf = new byte[want];
+        int filled = 0;
+        if (want > 0) {
+            try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+                raf.seek(pos);
+                while (filled < want) {
+                    int n = raf.read(buf, filled, want - filled);
+                    if (n <= 0) break;
+                    filled += n;
+                }
+            }
+        }
+        byte[] slice = filled == buf.length ? buf : Arrays.copyOf(buf, filled);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("name", name(fileID));
+        out.put("type", type(fileID));
+        out.put("size", total);
+        out.put("base64", Base64.getEncoder().encodeToString(slice));
+        out.put("eof", pos + filled >= total);
+        return out;
     }
 
     /**

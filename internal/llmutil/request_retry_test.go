@@ -82,37 +82,59 @@ func TestFallbackClientRetriesEachModelBeforeSwitching(t *testing.T) {
 }
 
 func TestFallbackClientRequestRetryClassification(t *testing.T) {
+	hugeReq := llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: strings.Repeat("a", 305000)}},
+	}
+	smallReq := llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "short prompt"}},
+	}
 	for _, tt := range []struct {
-		name  string
-		err   error
-		calls int
+		name              string
+		req               llm.Request
+		err               error
+		calls             int
+		wantContextLength bool
 	}{
-		{"wrapped deadline", fmt.Errorf("request: %w", context.DeadlineExceeded), 6},
-		{"network timeout", &net.DNSError{IsTimeout: true}, 6},
-		{"timeout message", errors.New("upstream request timed out"), 6},
-		{"408", errors.New("status 408: request timeout"), 6},
-		{"504", errors.New("status 504: gateway timeout"), 6},
-		{"subscription HTTP 408", errors.New("codex subscription inference failed with HTTP 408"), 6},
-		{"subscription HTTP 504", errors.New("codex subscription inference failed with HTTP 504"), 6},
-		{"500", errors.New("status 500: server error"), 6},
-		{"503", errors.New("status 503: unavailable"), 6},
-		{"529", errors.New("HTTP 529: overloaded"), 6},
-		{"400", errors.New("status 400: bad request"), 6},
-		{"EOF", io.EOF, 6},
-		{"unexpected EOF", io.ErrUnexpectedEOF, 6},
-		{"connection refused", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, 6},
-		{"connection reset", &net.OpError{Op: "read", Err: syscall.ECONNRESET}, 6},
-		{"DNS failure", &net.DNSError{Err: "no such host"}, 6},
-		{"unmatched", errors.New("unknown provider failure"), 6},
-		{"401", errors.New("HTTP 401: unauthorized"), 1},
-		{"403", errors.New("HTTP 403: forbidden"), 1},
-		{"404", errors.New("HTTP 404: model not found"), 1},
-		{"415", errors.New("HTTP 415: unsupported media"), 1},
-		{"422", errors.New("HTTP 422: unprocessable entity"), 1},
-		{"429", errors.New("HTTP 429: too many requests"), 1},
-		{"rate limit", errors.New("rate limit reached"), 1},
-		{"canceled", context.Canceled, 1},
-		{"wrapped canceled", fmt.Errorf("request: %w", context.Canceled), 1},
+		{name: "wrapped deadline", err: fmt.Errorf("request: %w", context.DeadlineExceeded), calls: 6},
+		{name: "network timeout", err: &net.DNSError{IsTimeout: true}, calls: 6},
+		{name: "timeout message", err: errors.New("upstream request timed out"), calls: 6},
+		{name: "408", err: errors.New("status 408: request timeout"), calls: 6},
+		{name: "504", err: errors.New("status 504: gateway timeout"), calls: 6},
+		{name: "subscription HTTP 408", err: errors.New("codex subscription inference failed with HTTP 408"), calls: 6},
+		{name: "subscription HTTP 504", err: errors.New("codex subscription inference failed with HTTP 504"), calls: 6},
+		{name: "500", err: errors.New("status 500: server error"), calls: 6},
+		{name: "503", err: errors.New("status 503: unavailable"), calls: 6},
+		{name: "529", err: errors.New("HTTP 529: overloaded"), calls: 6},
+		{name: "400", req: smallReq, err: errors.New("status 400: bad request"), calls: 1},
+		{name: "NaN 400", err: errors.New("status 400: Floating point NaN"), calls: 6},
+		{name: "malformed 400 with body", req: hugeReq, err: errors.New("status 400: invalid JSON in tool arguments"), calls: 1},
+		{name: "context length 400", req: smallReq, err: errors.New("status 400: maximum context length exceeded"), calls: 1, wantContextLength: true},
+		{name: "413 structured request_too_large body", req: smallReq, err: errors.New(`HTTP 413: {"error":{"type":"request_too_large","message":"payload too large"}}`), calls: 1, wantContextLength: true},
+		{name: "bare 413 reason phrase huge request", req: hugeReq, err: errors.New("HTTP 413: payload too large"), calls: 1, wantContextLength: true},
+		{name: "bare 413 reason phrase small request", req: smallReq, err: errors.New("HTTP 413: payload too large"), calls: 1, wantContextLength: false},
+		{name: "bare 413 SDK reason phrase small request", req: smallReq, err: errors.New(`POST "https://api.example.invalid/v1/chat/completions": 413 Request Entity Too Large`), calls: 1, wantContextLength: false},
+		{name: "opaque empty 400 huge request", req: hugeReq, err: errors.New("status 400: bad request"), calls: 1, wantContextLength: true},
+		{name: "opaque empty 400 SDK huge request", req: hugeReq, err: errors.New(`POST "https://api.example.invalid/v1/chat/completions": 400 Bad Request`), calls: 1, wantContextLength: true},
+		{name: "opaque empty 400 small request", req: smallReq, err: errors.New(`POST "https://api.example.invalid/v1/chat/completions": 400 Bad Request`), calls: 1, wantContextLength: false},
+		{name: "bare 413 small request without context phrase", req: smallReq, err: errors.New("HTTP 413"), calls: 1, wantContextLength: false},
+		{name: "400 body mentioning timed out is still non-retryable 400", req: smallReq, err: errors.New(`POST "https://api.example.invalid/v1/chat/completions": 400 Bad Request {"error":{"message":"invalid parameter 'timed out'"}}`), calls: 1, wantContextLength: false},
+		{name: "EOF", err: io.EOF, calls: 6},
+		{name: "unexpected EOF", err: io.ErrUnexpectedEOF, calls: 6},
+		{name: "connection refused", err: &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, calls: 6},
+		{name: "connection reset", err: &net.OpError{Op: "read", Err: syscall.ECONNRESET}, calls: 6},
+		{name: "DNS failure", err: &net.DNSError{Err: "no such host"}, calls: 6},
+		{name: "unmatched", err: errors.New("unknown provider failure"), calls: 6},
+		{name: "401", err: errors.New("HTTP 401: unauthorized"), calls: 1},
+		{name: "403", err: errors.New("HTTP 403: forbidden"), calls: 1},
+		{name: "404", err: errors.New("HTTP 404: model not found"), calls: 1},
+		{name: "415", err: errors.New("HTTP 415: unsupported media"), calls: 1},
+		{name: "422", err: errors.New("HTTP 422: unprocessable entity"), calls: 1},
+		{name: "429", err: errors.New("HTTP 429: too many requests"), calls: 6},
+		{name: "rate limit", err: errors.New("rate limit reached"), calls: 6},
+		{name: "hard quota 429", err: errors.New("HTTP 429: insufficient_quota"), calls: 1},
+		{name: "transient 429 retry-after > 60s", err: errors.New("HTTP 429: too many requests; Retry-After: 65"), calls: 1},
+		{name: "canceled", err: context.Canceled, calls: 1},
+		{name: "wrapped canceled", err: fmt.Errorf("request: %w", context.Canceled), calls: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -125,9 +147,15 @@ func TestFallbackClientRequestRetryClassification(t *testing.T) {
 					calls++
 					return llm.Result{}, tt.err
 				}}})
-				_, err := client.Chat(ctx, llm.Request{})
+				_, err := client.Chat(ctx, tt.req)
 				if !errors.Is(err, tt.err) || calls != tt.calls {
 					t.Fatalf("err=%v calls=%d, want %d", err, calls, tt.calls)
+				}
+				if gotMarked := errors.Is(err, llm.ErrContextLength); gotMarked != tt.wantContextLength {
+					t.Fatalf("errors.Is(err, ErrContextLength)=%v, want %v (err=%v)", gotMarked, tt.wantContextLength, err)
+				}
+				if gotCtxLen := llm.IsContextLengthError(err); gotCtxLen != tt.wantContextLength {
+					t.Fatalf("IsContextLengthError(err)=%v, want %v (err=%v)", gotCtxLen, tt.wantContextLength, err)
 				}
 				if len(notifications) != tt.calls-1 {
 					t.Fatalf("notifications=%d, want %d", len(notifications), tt.calls-1)
@@ -321,7 +349,7 @@ func TestFallbackClientRequestRetrySeparatesStreams(t *testing.T) {
 }
 
 func TestFallbackClientTaskDeadlineInterruptsBackoff(t *testing.T) {
-	for _, requestErr := range []error{context.DeadlineExceeded, io.EOF, errors.New("HTTP 400: bad request")} {
+	for _, requestErr := range []error{context.DeadlineExceeded, io.EOF, errors.New("HTTP 400: floating point NaN")} {
 		t.Run(requestErr.Error(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)

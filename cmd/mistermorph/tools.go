@@ -64,7 +64,7 @@ func runToolsCmd(cmd *cobra.Command, _ []string, registryFactory func() *tools.R
 	if viper.GetBool("tools.coder.enabled") {
 		addToolPreview(extraPreviews, toolPreview{
 			Name:        "coder",
-			Description: "Runs a coding subtask with the local Codex, Claude Code, Antigravity (agy) or Grok Build (grok) CLI and streams JSON output as tool events.",
+			Description: "Runs a coding subtask with the local Codex, Claude Code, Antigravity (agy), Grok Build (grok), or GitHub Copilot CLI (copilot) and streams JSON output as tool events.",
 		})
 	}
 	// Runtime tools are injected in run/serve/telegram/slack.

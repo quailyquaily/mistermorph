@@ -16,6 +16,7 @@ func (c *Client) Evaluate(ctx context.Context, req llm.EvaluateRequest) (*llm.Ev
 	if c == nil || c.client == nil {
 		return nil, llm.ErrEvaluateUnsupported
 	}
+	prepareTransportForChat()
 	if c.requestTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.requestTimeout)

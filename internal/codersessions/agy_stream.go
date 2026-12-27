@@ -16,6 +16,8 @@ const agyNoTextReply = "Antigravity finished this task without a text reply."
 // agyStreamArgs builds the command line for a persistent headless `agy` JSON-stream process.
 // Note: `-p` must not precede `--input-format`; `agy` treats the token after `-p` as a prompt.
 // Model and non-bypass permission settings come from `~/.gemini/antigravity-cli/settings.json`.
+// Top-level `agy` exposes no telemetry opt-out flag (`--disable-telemetry` exists only on
+// `agy acp` and is rejected here), no `settings.json` telemetry key, and no telemetry env var.
 func agyStreamArgs(conversationID string, bypass bool) []string {
 	args := []string{
 		"--input-format", "stream-json",

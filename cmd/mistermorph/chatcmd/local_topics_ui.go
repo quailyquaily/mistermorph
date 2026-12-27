@@ -10,6 +10,8 @@ import (
 func (m *chatModel) applyLocalHistory(r localHistoryMsg) {
 	if !r.more {
 		m.resetTopicHistory()
+		m.turnErr = ""
+		m.turnDone = false
 	}
 	m.topic, m.cursor, m.status = r.topic, r.cursor, r.status
 	m.listing, m.loading = false, false
@@ -81,6 +83,7 @@ func (m *chatModel) updateLocalTopics(msg tea.Msg) (tea.Cmd, bool) {
 				m.filter = ""
 				m.selected = 0
 			} else {
+				m.markDeliberateExit()
 				return tea.Quit, true
 			}
 		case "enter":

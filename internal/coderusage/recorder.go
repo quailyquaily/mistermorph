@@ -17,10 +17,11 @@ import (
 // The usage.db rows of a coder run: their host (one per CLI, apart from the LLM providers'). Their
 // operation and scene are llmstats.OperationCoder.
 const (
-	hostCodex  = "codex-cli"
-	hostClaude = "claude-code"
-	hostAgy    = "antigravity-cli"
-	hostGrok   = "grok-build"
+	hostCodex   = "codex-cli"
+	hostClaude  = "claude-code"
+	hostAgy     = "antigravity-cli"
+	hostGrok    = "grok-build"
+	hostCopilot = "github-copilot-cli"
 )
 
 // Host is the usage host a coder's runs are recorded under.
@@ -32,6 +33,8 @@ func Host(backend string) string {
 		return hostAgy
 	case BackendGrok:
 		return hostGrok
+	case BackendCopilot:
+		return hostCopilot
 	}
 	return hostCodex
 }

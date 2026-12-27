@@ -29,8 +29,10 @@ import { MOTION_EASE, MOTION_NORMAL, MOTION_SLOW, motionMs } from "../motion/tok
 import { ICONS } from "../icons";
 import { Button, Icon, StatusMark, Tip, TipButton } from "../ui";
 import { approvalParameterEntries, pluginInstallApproval, skillInstallApproval } from "../../lib/core/chat-approvals.js";
+import { AWAY_RECAP_ROLE } from "../../lib/core/chat-away-recaps.js";
 import { agentLinkMessages, insightMessages, planStepMessages, taskWaitingForAnswer } from "../../lib/core/chat-task-history.js";
 import { QUIET_RUNS_ROLE } from "../../lib/core/chat-quiet-runs.js";
+import { ChatAwayRecapCard } from "./ChatAwayRecapCard";
 import {
   activityDetailKey,
   activityDetailWorkerID,
@@ -351,6 +353,7 @@ export function ChatHistoryItem(props: {
   const fileFrames = new Map<number, PartFrame>();
   const role = () => roleOf(item());
   const isAgent = () => role() === "agent";
+  const awayRecap = () => role() === AWAY_RECAP_ROLE;
   const quietRuns = () => role() === QUIET_RUNS_ROLE;
   const contextCompact = () => String(item()?.presentation || "").trim().toLowerCase() === "context-compact";
   const status = () => normalizeTaskStatus(item()?.status);
@@ -867,25 +870,32 @@ export function ChatHistoryItem(props: {
         </View>
       </If>
       <If
-        when={quietRuns()}
+        when={awayRecap()}
         else={
           <If
-            when={contextCompact()}
-            else={<If when={isAgent()} else={messageBody()}>{agentBody()}</If>}
+            when={quietRuns()}
+            else={
+              <If
+                when={contextCompact()}
+                else={<If when={isAgent()} else={messageBody()}>{agentBody()}</If>}
+              >
+                <ChatNoticeLine
+                  state={status() === "failed" ? "error" : isTerminalStatus(status()) ? "on" : "running"}
+                  text={String(item()?.text ?? "")}
+                  testID="chat-context-notice"
+                />
+              </If>
+            }
           >
-            <ChatNoticeLine
-              state={status() === "failed" ? "error" : isTerminalStatus(status()) ? "on" : "running"}
-              text={String(item()?.text ?? "")}
-              testID="chat-context-notice"
+            <ChatQuietRuns
+              group={item()}
+              folds={ctx.folds}
+              renderMessage={(message) => <ChatHistoryItem item={message() as HistoryItem} ctx={ctx} />}
             />
           </If>
         }
       >
-        <ChatQuietRuns
-          group={item()}
-          folds={ctx.folds}
-          renderMessage={(message) => <ChatHistoryItem item={message() as HistoryItem} ctx={ctx} />}
-        />
+        <ChatAwayRecapCard item={item()} />
       </If>
     </View>
   );

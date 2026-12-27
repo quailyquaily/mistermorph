@@ -4,6 +4,7 @@
   "id": "com.mistermorph.zep",
   "title": "Zep",
   "version": "0.2.0",
+  "logo": "logo.png",
   "description": "Keeps the agent's memory in Zep: facts that bear on a message are recalled before the agent answers, each exchange is sent to Zep to remember, and the agent can save, search and delete a fact on purpose. Kept apart per person and per group.",
   "memory": {
     "entry": "memory.js"

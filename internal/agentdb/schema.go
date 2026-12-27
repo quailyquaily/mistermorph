@@ -31,8 +31,51 @@ func migrations() []sqlitedb.Migration {
 		{Name: "give roles their tools", SQL: roleToolsSQL},
 		{Name: "create Console devices and give sessions their device", SQL: consoleDevicesSQL},
 		{Name: "give Console devices their trust", SQL: consoleDeviceTrustSQL},
+		{Name: "create Console E2EE pairing codes and mark paired devices", SQL: consolePairingSQL},
+		{Name: "create topic recaps", SQL: topicRecapsSQL},
 	}
 }
+
+// consolePairingSQL: active and recently retired connectCodes for morph-relay-e2e/v1 pairing,
+// kept outside config.yaml so config_get and file tools never expose them, plus a paired mark on
+// console_devices so paired phones are visible and revocable even on a passwordless Desktop Console.
+const consolePairingSQL = `
+CREATE TABLE console_pairing_codes (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	status     TEXT NOT NULL CHECK (status IN ('active', 'retired')),
+	code       TEXT NOT NULL,
+	routing_id TEXT NOT NULL UNIQUE,
+	created_at TEXT NOT NULL,
+	retired_at TEXT NOT NULL DEFAULT '',
+	expires_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX console_pairing_codes_by_status ON console_pairing_codes (status, retired_at DESC, id DESC);
+
+CREATE TABLE console_pairing_revoked_clients (
+	routing_id TEXT NOT NULL,
+	client_key TEXT NOT NULL,
+	revoked_at TEXT NOT NULL,
+	PRIMARY KEY (routing_id, client_key)
+);
+
+ALTER TABLE console_devices ADD COLUMN paired INTEGER NOT NULL DEFAULT 0 CHECK (paired IN (0, 1));
+`
+
+// topicRecapsSQL: inline away recaps generated for Console topics after a quiet period, anchored
+// after a task ID without mutating task journal records.
+const topicRecapsSQL = `
+CREATE TABLE topic_recaps (
+	id            TEXT PRIMARY KEY,
+	topic_id      TEXT NOT NULL,
+	after_task_id TEXT NOT NULL,
+	ask           TEXT NOT NULL,
+	recap         TEXT NOT NULL,
+	model         TEXT DEFAULT '',
+	created_at    TEXT NOT NULL,
+	UNIQUE (topic_id, after_task_id)
+);
+CREATE INDEX topic_recaps_by_topic_created ON topic_recaps (topic_id, created_at);
+`
 
 // consoleDevicesSQL: the devices that are logged in to the Console. A session belongs to one device;
 // a session from before this step gets a device of its own, without a name.

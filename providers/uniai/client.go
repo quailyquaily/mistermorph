@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
+	uniaichat "github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/subscription"
 )
 
@@ -57,6 +60,8 @@ type Config struct {
 type Client struct {
 	provider           string
 	inferenceProvider  string
+	endpoint           string
+	baseURLKey         string
 	evaluateOnly       bool
 	nativeDecision     bool
 	model              string
@@ -70,10 +75,35 @@ type Client struct {
 	cacheKeyPrefix     string
 	toolsEmulationMode uniaiapi.ToolsEmulationMode
 	credentials        []string
+	hasSubscription    bool
 	client             *uniaiapi.Client
+
+	unsupportedStore      *unsupportedParamStore
+	localStoreOnce        sync.Once
+	localUnsupportedStore *unsupportedParamStore
+}
+
+func resolveCacheBaseURL(provider string, cfg Config) string {
+	switch provider {
+	case "openai", "openai_resp", "openai_codex", "anthropic":
+		return normalizeOpenAIBase(cfg.Endpoint)
+	case "azure":
+		return strings.TrimRight(strings.TrimSpace(firstNonEmpty(cfg.AzureEndpoint, cfg.Endpoint)), "/")
+	case "cloudflare":
+		base := strings.TrimRight(strings.TrimSpace(firstNonEmpty(cfg.CloudflareAPIBase, cfg.Endpoint)), "/")
+		if acct := strings.TrimSpace(cfg.CloudflareAccountID); acct != "" {
+			return base + "#" + acct
+		}
+		return base
+	case "bedrock":
+		return strings.TrimRight(strings.TrimSpace(firstNonEmpty(cfg.Endpoint, cfg.AwsRegion)), "/")
+	default:
+		return strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
+	}
 }
 
 func New(cfg Config) (*Client, error) {
+	prepareTransportForChat()
 	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
 	pricing := cfg.Pricing
 	if pricing == nil {
@@ -101,32 +131,33 @@ func New(cfg Config) (*Client, error) {
 	credentials := collectCredentials(cfg)
 
 	uCfg := uniaiapi.Config{
-		TypeSafeAPIKey:      strings.TrimSpace(cfg.APIKey),
-		TypeSafeAPIBase:     strings.TrimSpace(cfg.Endpoint),
-		Provider:            provider,
-		OpenAIAPIKey:        openAIKey,
-		OpenAIAPIBase:       openAIBase,
-		OpenAIModel:         strings.TrimSpace(cfg.Model),
-		ChatHeaders:         cloneStringMap(cfg.Headers),
-		AzureOpenAIAPIKey:   strings.TrimSpace(azureAPIKey),
-		AzureOpenAIEndpoint: strings.TrimSpace(azureEndpoint),
-		AzureOpenAIModel:    strings.TrimSpace(azureDeployment),
-		AnthropicAPIKey:     strings.TrimSpace(anthropicKey),
-		AnthropicAPIBase:    normalizeOpenAIBase(cfg.Endpoint),
-		AnthropicModel:      strings.TrimSpace(anthropicModel),
-		AwsKey:              strings.TrimSpace(cfg.AwsKey),
-		AwsSecret:           strings.TrimSpace(cfg.AwsSecret),
-		AwsSessionToken:     strings.TrimSpace(cfg.AwsSessionToken),
-		AwsRegion:           strings.TrimSpace(cfg.AwsRegion),
-		AwsBedrockModelArn:  strings.TrimSpace(cfg.AwsBedrockModelArn),
-		CloudflareAccountID: strings.TrimSpace(cfg.CloudflareAccountID),
-		CloudflareAPIToken:  strings.TrimSpace(cfg.CloudflareAPIToken),
-		CloudflareAPIBase:   strings.TrimSpace(cfg.CloudflareAPIBase),
-		GeminiAPIKey:        strings.TrimSpace(geminiKey),
-		GeminiAPIBase:       strings.TrimSpace(geminiBase),
-		CodexSubscription:   cfg.CodexSubscription,
-		XAISubscription:     cfg.XAISubscription,
-		Pricing:             pricing,
+		TypeSafeAPIKey:         strings.TrimSpace(cfg.APIKey),
+		TypeSafeAPIBase:        strings.TrimSpace(cfg.Endpoint),
+		Provider:               provider,
+		OpenAIAPIKey:           openAIKey,
+		OpenAIAPIBase:          openAIBase,
+		OpenAIModel:            strings.TrimSpace(cfg.Model),
+		ChatHeaders:            cloneStringMap(cfg.Headers),
+		AzureOpenAIAPIKey:      strings.TrimSpace(azureAPIKey),
+		AzureOpenAIEndpoint:    strings.TrimSpace(azureEndpoint),
+		AzureOpenAIModel:       strings.TrimSpace(azureDeployment),
+		AnthropicAPIKey:        strings.TrimSpace(anthropicKey),
+		AnthropicAPIBase:       normalizeOpenAIBase(cfg.Endpoint),
+		AnthropicModel:         strings.TrimSpace(anthropicModel),
+		AwsKey:                 strings.TrimSpace(cfg.AwsKey),
+		AwsSecret:              strings.TrimSpace(cfg.AwsSecret),
+		AwsSessionToken:        strings.TrimSpace(cfg.AwsSessionToken),
+		AwsRegion:              strings.TrimSpace(cfg.AwsRegion),
+		AwsBedrockModelArn:     strings.TrimSpace(cfg.AwsBedrockModelArn),
+		CloudflareAccountID:    strings.TrimSpace(cfg.CloudflareAccountID),
+		CloudflareAPIToken:     strings.TrimSpace(cfg.CloudflareAPIToken),
+		CloudflareAPIBase:      strings.TrimSpace(cfg.CloudflareAPIBase),
+		GeminiAPIKey:           strings.TrimSpace(geminiKey),
+		GeminiAPIBase:          strings.TrimSpace(geminiBase),
+		CodexSubscription:      cfg.CodexSubscription,
+		XAISubscription:        cfg.XAISubscription,
+		SubscriptionHTTPClient: &http.Client{Transport: &uniaiDirectRoundTripper{}},
+		Pricing:                pricing,
 
 		// When credentials are configured, emit diagnostics only through the redacted DebugFn callback.
 		Debug: uniaiRawDebugEnabled(cfg.Debug, credentials),
@@ -135,6 +166,8 @@ func New(cfg Config) (*Client, error) {
 	return &Client{
 		provider:           provider,
 		inferenceProvider:  strings.TrimSpace(cfg.InferenceProvider),
+		endpoint:           strings.TrimSpace(cfg.Endpoint),
+		baseURLKey:         resolveCacheBaseURL(provider, cfg),
 		evaluateOnly:       cfg.EvaluateOnly,
 		nativeDecision:     cfg.NativeDecision,
 		model:              strings.TrimSpace(cfg.Model),
@@ -148,7 +181,9 @@ func New(cfg Config) (*Client, error) {
 		cacheKeyPrefix:     strings.TrimSpace(cfg.CacheKeyPrefix),
 		toolsEmulationMode: normalizeToolsEmulationMode(cfg.ToolsEmulationMode),
 		credentials:        credentials,
+		hasSubscription:    cfg.CodexSubscription != nil || cfg.XAISubscription != nil,
 		client:             uniaiapi.New(uCfg),
+		unsupportedStore:   globalUnsupportedParamStore,
 	}, nil
 }
 
@@ -159,6 +194,7 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 	if c.evaluateOnly {
 		return llm.Result{}, fmt.Errorf("a decision-only profile supports Evaluate, not Chat")
 	}
+	prepareTransportForChat()
 	start := time.Now()
 	if timeout := max(c.requestTimeout, req.MinRequestTimeout); timeout > 0 {
 		var cancel context.CancelFunc
@@ -168,27 +204,83 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 	if strings.TrimSpace(req.InferenceProvider) == "" && c.inferenceProvider != "" {
 		req.InferenceProvider = c.inferenceProvider
 	}
+	estimatedTokens := llm.EstimateRequestTokens(req)
 	req.DebugFn = c.redactDebugFn(req.DebugFn)
 	streamDebug := newStreamDebugCapture(c.provider, req.DebugFn, req.OnStream != nil && supportsStreaming(c.provider))
 	if streamDebug != nil {
 		req.OnStream = streamDebug.Wrap(req.OnStream)
 	}
-	opts := c.buildChatOptions(req, req.ForceJSON)
-	resp, err := c.client.Chat(ctx, opts...)
-	err = c.redactError(err)
-	if err != nil {
-		streamDebug.EmitPartial(err)
-		c.emitChatError(req.DebugFn, err, req.ForceJSON, 1)
-	}
-	if err != nil && req.ForceJSON && shouldRetryWithoutResponseFormat(err) {
-		streamDebug.Reset()
-		opts = c.buildChatOptions(req, false)
-		resp, err = c.client.Chat(ctx, opts...)
-		err = c.redactError(err)
-		if err != nil {
-			streamDebug.EmitPartial(err)
-			c.emitChatError(req.DebugFn, err, false, 2)
+	userStream := req.OnStream
+	effectiveModel := c.effectiveCacheModel(req.Model)
+	cacheKey := c.unsupportedParamCacheKey(effectiveModel)
+	dropped := c.snapshotUnsupportedParams(cacheKey)
+	forceJSON := req.ForceJSON
+	retriedForceJSON := false
+	distinctStripped := 0
+
+	var resp *uniaichat.Result
+	var err error
+	for attempt := 1; ; attempt++ {
+		attemptReq := req
+		streamedAny := false
+		if userStream != nil {
+			attemptReq.OnStream = func(ev llm.StreamEvent) error {
+				streamedAny = true
+				return userStream(ev)
+			}
 		}
+		opts, sent := c.buildChatOptionsWithDropped(attemptReq, forceJSON, dropped)
+		callCtx, cancelAttempt, attemptState := withChatAttemptState(ctx, c.provider, dropped)
+		var rawErr error
+		resp, rawErr = c.client.Chat(callCtx, opts...)
+		cancelAttempt()
+		if rawErr != nil {
+			if tErr := attemptState.getTransportErr(); tErr != nil && ctx.Err() == nil {
+				rawErr = tErr
+			}
+			recordWireSentParamsFromBody(effectiveModel, attemptState.getWireBody(), sent)
+		}
+		err = c.normalizeAndRedactHTTPErrorWithState(rawErr, attemptState)
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			streamDebug.EmitPartial(err)
+			c.emitChatError(req.DebugFn, err, forceJSON, attempt)
+			break
+		}
+		if llm.IsContextLengthError(err) || llm.IsContextLengthError(rawErr) ||
+			llm.IsContextLengthErrorForTokens(err, estimatedTokens) {
+			err = llm.MarkContextLengthError(err)
+			streamDebug.EmitPartial(err)
+			c.emitChatError(req.DebugFn, err, forceJSON, attempt)
+			break
+		}
+		if !streamedAny && forceJSON && !retriedForceJSON && (shouldRetryWithoutResponseFormat(err) || shouldRetryWithoutResponseFormat(rawErr)) {
+			retriedForceJSON = true
+			forceJSON = false
+			streamDebug.Reset()
+			continue
+		}
+		if !streamedAny && distinctStripped < maxParamHealStrips {
+			param, ok := findHealableUnsupportedParam(err, sent, dropped)
+			if !ok {
+				param, ok = findHealableUnsupportedParam(rawErr, sent, dropped)
+			}
+			if ok {
+				c.learnUnsupportedParam(cacheKey, param)
+				if dropped == nil {
+					dropped = make(map[string]struct{}, 1)
+				}
+				dropped[param] = struct{}{}
+				distinctStripped++
+				streamDebug.Reset()
+				continue
+			}
+		}
+		streamDebug.EmitPartial(err)
+		c.emitChatError(req.DebugFn, err, forceJSON, attempt)
+		break
 	}
 	if err != nil {
 		return llm.Result{}, err
@@ -229,6 +321,7 @@ func (c *Client) CountTokens(ctx context.Context, req llm.Request) (int, error) 
 	if c == nil || c.client == nil || !c.client.SupportsCountTokens(c.provider) {
 		return 0, llm.ErrTokenCountUnsupported
 	}
+	prepareTransportForChat()
 	if c.requestTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.requestTimeout)
@@ -239,7 +332,9 @@ func (c *Client) CountTokens(ctx context.Context, req llm.Request) (int, error) 
 	}
 	req.OnStream = nil
 	req.DebugFn = c.redactDebugFn(req.DebugFn)
-	count, err := c.client.CountTokens(ctx, c.buildChatOptions(req, false)...)
+	dropped := c.snapshotUnsupportedParams(c.unsupportedParamCacheKey(c.effectiveCacheModel(req.Model)))
+	opts, _ := c.buildChatOptionsWithDropped(req, false, dropped)
+	count, err := c.client.CountTokens(ctx, opts...)
 	err = c.redactError(err)
 	if err != nil {
 		if errors.Is(err, uniaiapi.ErrTokenCountUnsupported) {

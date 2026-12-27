@@ -281,6 +281,7 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 		if _, err := r.store.ClearTopicTasks(job.TaskID); err != nil {
 			return nil, nil, err
 		}
+		r.clearTopicRecaps(job.TopicID)
 		return &agent.Final{Output: "Session reset."}, nil, nil
 	}
 	if thinkTask, ok := chatcommands.ExtractThinkTask(taskText); ok {
@@ -524,11 +525,18 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 		persistSessionID(resolvedID)
 	}
 	usageRun.Backend = backend
-	if turnRan && !r.coderSessions.IsClosed() && usageQuota == nil && backend == coderusage.BackendAgy && !usageRun.NotSignedIn &&
+	if turnRan && !r.coderSessions.IsClosed() && usageQuota == nil && !usageRun.NotSignedIn &&
 		ctx.Err() == nil && !errors.Is(runErr, context.Canceled) &&
 		!errors.Is(runErr, context.DeadlineExceeded) && !errors.Is(runErr, codersessions.ErrScopeBusy) {
-		if read, quotaErr := coderusage.ReadAgyQuota(context.WithoutCancel(ctx), command, env); quotaErr == nil {
-			usageQuota = &read
+		switch backend {
+		case coderusage.BackendAgy:
+			if read, quotaErr := coderusage.ReadAgyQuota(context.WithoutCancel(ctx), command, env); quotaErr == nil {
+				usageQuota = &read
+			}
+		case coderusage.BackendCopilot:
+			if read, quotaErr := coderusage.ReadCopilotQuota(context.WithoutCancel(ctx), command, env); quotaErr == nil {
+				usageQuota = &read
+			}
 		}
 	}
 	recordDirectCoderUsage(ctx, generation.paths.UsageDBPath, generation.logger, usageRun, usageQuota)

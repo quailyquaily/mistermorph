@@ -119,6 +119,10 @@ func (m *chatModel) applySharedApprovalDecision(r sharedApprovalDecision) tea.Cm
 	}
 	m.approval = nil
 	m.approvalParams = nil
+	if strings.EqualFold(strings.TrimSpace(r.response.Status), "approved") {
+		m.thinking = true
+		m.thinkingMessage = "waiting for model"
+	}
 	text := "Approval " + r.response.Status
 	if r.response.Error != "" {
 		text += " — " + strings.TrimSpace(r.response.Error)

@@ -17,6 +17,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/chattrace"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/termstatus"
 )
 
 const remoteStreamLimit = 4
@@ -93,6 +94,7 @@ type remoteStreamSub struct {
 	text, activity string
 	reasoning      string
 	plan, history  []string
+	planProgress   *int
 	notesShown     int // step messages already printed
 	ended          bool
 	hasTrace       bool
@@ -231,6 +233,7 @@ func (m *chatModel) streamUpdate(e remoteStreamEvent) tea.Cmd {
 		s.activity = ""
 		s.reasoning = ""
 		s.plan, s.history = nil, nil
+		s.planProgress = nil
 		return nil
 	}
 	f := e.frame
@@ -246,14 +249,22 @@ func (m *chatModel) streamUpdate(e remoteStreamEvent) tea.Cmd {
 	s.text = remoteStreamText(f.Text, 1200)
 	s.reasoning = remoteStreamText(f.Reasoning, 1600)
 	s.plan, s.history = nil, nil
+	s.planProgress = nil
 	s.activity = ""
 	if f.Plan != nil {
 		// Finished steps' notes are the agent's messages: print the ones not printed yet.
 		var notes []string
+		completedSteps := 0
 		for _, step := range f.Plan.Steps {
+			if step.Status == "completed" {
+				completedSteps++
+			}
 			if note := strings.TrimSpace(step.Note); note != "" && step.Status == "completed" {
 				notes = append(notes, note)
 			}
+		}
+		if len(f.Plan.Steps) > 0 {
+			s.planProgress = termstatus.Progress(completedSteps * 100 / len(f.Plan.Steps))
 		}
 		if len(notes) > s.notesShown {
 			for _, note := range notes[s.notesShown:] {

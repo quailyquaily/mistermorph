@@ -23,19 +23,23 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chatcommands"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/termstatus"
 )
 
 // Messages sent from the agent goroutine back into the TUI.
 type (
 	thinkingMsg struct {
-		on      bool
-		message string
-		tool    bool
+		on       bool
+		message  string
+		tool     bool
+		progress *int
 	}
 	agentResultMsg struct {
 		output       string
 		err          error
 		keepThinking bool
+		commandError bool
+		turnDone     bool
 	}
 	sessionStatusMsg      struct{ status chatSessionStatus }
 	approvalMsg           struct{ record guard.ApprovalRecord }
@@ -84,12 +88,17 @@ type chatModel struct {
 	historyIdx   int
 	submitted    chan string
 
-	thinking        bool
-	thinkingMessage string
-	thinkingTool    bool
-	runStartedAt    time.Time
-	activityNow     time.Time
-	status          chatSessionStatus
+	thinking         bool
+	thinkingMessage  string
+	thinkingTool     bool
+	thinkingProgress *int
+	turnErr          string
+	turnDone         bool
+	deliberateExit   bool
+	termStatus       *termstatus.Reporter
+	runStartedAt     time.Time
+	activityNow      time.Time
+	status           chatSessionStatus
 
 	width  int
 	height int
@@ -209,11 +218,13 @@ func newChatModel(sess *chatSession) *chatModel {
 	}
 	if sess != nil {
 		m.skillItems = sess.skillItems
+		m.termStatus = sess.termStatus
 	}
 	return m
 }
 
 func (m *chatModel) Init() tea.Cmd {
+	defer m.syncTermStatus()
 	if m.sharedChat != nil {
 		return m.initShared()
 	}
@@ -225,6 +236,12 @@ func (m *chatModel) Init() tea.Cmd {
 }
 
 func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
+	defer m.syncTermStatus()
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.PasteMsg:
+		m.turnErr = ""
+		m.turnDone = false
+	}
 	if m.sharedChat != nil {
 		defer func() {
 			m.save()
@@ -384,6 +401,7 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 				return m, nil
 			}
 			if m.quitConfirmation {
+				m.markDeliberateExit()
 				return m, tea.Quit
 			}
 			m.quitConfirmation = true
@@ -393,6 +411,7 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 
 		case "ctrl+d":
 			if m.textarea.Value() == "" {
+				m.markDeliberateExit()
 				return m, tea.Quit
 			}
 
@@ -428,12 +447,17 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 		wasThinking := m.thinking
 		if msg.on {
 			m.thinking = true
+			m.turnErr = ""
+			m.turnDone = false
 			if !wasThinking {
 				m.runStartedAt = time.Now()
 				m.activityNow = m.runStartedAt
 			}
 			m.thinkingMessage = normalizeActivityText(msg.message)
 			m.thinkingTool = msg.tool
+			if msg.progress != nil {
+				m.thinkingProgress = msg.progress
+			}
 			m.textarea.Focus()
 			if !wasThinking {
 				return m, activityTick()
@@ -460,6 +484,8 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 		m.approval = &record
 		m.approvalResolving = false
 		m.approvalScroll = 0
+		m.turnErr = ""
+		m.turnDone = false
 		m.clearThinking()
 		return m, nil
 
@@ -515,14 +541,24 @@ func (m *chatModel) Update(msg tea.Msg) (model tea.Model, command tea.Cmd) {
 			m.clearThinking()
 		}
 		if msg.err != nil {
+			m.turnDone = false
 			if errors.Is(msg.err, context.Canceled) {
+				m.turnErr = ""
 				return m, m.enqueueTranscript("■ Stopped by user")
 			}
+			if !msg.keepThinking && !msg.commandError {
+				m.turnErr = termstatus.SingleLine(msg.err.Error())
+			}
 			return m, m.enqueueTranscript(chatErrorStyle.Render("×") + " " + msg.err.Error())
+		}
+		if !msg.keepThinking {
+			m.turnErr = ""
+			m.turnDone = msg.turnDone
 		}
 		return m, m.enqueueTranscript(msg.output)
 
 	case quitMsg:
+		m.markDeliberateExit()
 		m.pendingAgentInspect = nil
 		m.quitAfterTranscript = true
 		m.transcriptQueue = append(m.transcriptQueue, "Bye! 👋")
@@ -749,6 +785,7 @@ func (m *chatModel) clearThinking() {
 	m.thinking = false
 	m.thinkingMessage = ""
 	m.thinkingTool = false
+	m.thinkingProgress = nil
 	m.runStartedAt = time.Time{}
 	m.activityNow = time.Time{}
 }

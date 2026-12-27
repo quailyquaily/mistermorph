@@ -200,6 +200,7 @@ export const TOOL_ADVANCED_CONFIG_GROUPS = {
       { path: "tools.coder.bypass_approvals.claude", label: "Claude Code skip permissions", type: "bool", note: "Runs every tool without asking." },
       { path: "tools.coder.bypass_approvals.agy", label: "Antigravity skip permissions", type: "bool", note: "Runs every tool without asking." },
       { path: "tools.coder.bypass_approvals.grok", label: "Grok Build always approve", type: "bool", note: "Runs every tool and approves its plans without asking." },
+      { path: "tools.coder.bypass_approvals.copilot", label: "GitHub Copilot allow all", type: "bool", note: "Runs every tool without asking (--allow-all)." },
     ],
   }],
   plan_create: [{
@@ -538,6 +539,19 @@ export const CONSOLE_DEPLOYMENT_CONFIG_GROUPS = [
         wide: true,
         editor: "directory",
         note: "Optional override for custom Web Console build files.",
+      },
+      {
+        path: "console.away_recap.enabled",
+        label: "Away recaps",
+        type: "bool",
+        note: "Generate a short inline recap when returning to a quiet topic after non-trivial work, and show a digest when returning to Solo.",
+      },
+      {
+        path: "console.away_recap.quiet_minutes",
+        label: "Away recap quiet minutes",
+        type: "int",
+        dependsOn: "console.away_recap.enabled",
+        note: "Minutes of inactivity before an away recap or Solo digest is shown (1 to 1440, default 5).",
       },
     ],
   },

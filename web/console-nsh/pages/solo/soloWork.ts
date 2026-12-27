@@ -104,7 +104,7 @@ const pagesError = signal("");
 let pageAt = 0;
 let pageAsOf = 0;
 /** The pages being read, and since when. */
-let reading: { since: number } | null = null;
+let reading: { since: number; promise: Promise<void> } | null = null;
 /** Whether the list read last (asked for at `pageAsOf`) leaves a topic out that it would have. */
 let leftOut: (id: string, entry: Known) => boolean = () => false;
 /** Which topics an answer said are not there any more, and when that was asked for. */
@@ -112,6 +112,7 @@ let removed = new Map<string, number>();
 const runs = signal<any[]>([]);
 let runsKey = "";
 const finished = signal<Map<string, string>>(new Map());
+const finishedByRun = signal<Map<string, { id: string; status: string }>>(new Map());
 const runsLoaded = signal(false);
 const runsError = signal("");
 let runsAsOf = 0;
@@ -174,6 +175,7 @@ function reset() {
     pagesError.set("");
     runs.set([]);
     finished.set(new Map());
+    finishedByRun.set(new Map());
     runsLoaded.set(false);
     runsError.set("");
     lookingUp.set(new Set());
@@ -274,13 +276,20 @@ export function beginTopicsPage(endpointRef: string) {
   };
 }
 
-async function readPages(ref: string, full: boolean) {
+async function readPages(ref: string, full: boolean, force = false) {
   // One at a time, unless it has not come for long.
-  if (reading && Date.now() - reading.since < PAGE_WAIT_MS) return;
+  if (reading && Date.now() - reading.since < PAGE_WAIT_MS) {
+    await reading.promise;
+    return;
+  }
   const gen = generation;
   const pages = full ? Math.max(1, depth) : 1;
-  if (!full && Date.now() - pageAt < PAGE_FRESH_MS) return;
-  const mine = { since: Date.now() };
+  if (!force && !full && Date.now() - pageAt < PAGE_FRESH_MS) return;
+  let resolveMine = () => {};
+  const promise = new Promise<void>((resolve) => {
+    resolveMine = resolve;
+  });
+  const mine = { since: Date.now(), promise };
   reading = mine;
   const asOf = ++clock;
   const here = () => gen === generation && untracked(users) > 0;
@@ -327,6 +336,7 @@ async function readPages(ref: string, full: boolean) {
     if (here() && asOf > pageAsOf) pagesError.set(message(error));
   } finally {
     if (reading === mine) reading = null;
+    resolveMine();
   }
 }
 
@@ -341,17 +351,21 @@ async function readRuns(ref: string) {
     const list = todoRunList(data?.runs);
     const key = list.map((run: any) => `${run.jobID}:${run.state}:${run.runID}:${run.stopping ? 1 : 0}`).join("|");
     const ended = new Map<string, string>();
+    const normalizedFinished = normalizeFinishedTodoRuns(data?.finished) as Map<string, { id: string; status: string }>;
     // Newest last: how a job's latest known run ended.
-    for (const entry of (normalizeFinishedTodoRuns(data?.finished) as Map<string, { id: string; status: string }>).values()) {
+    for (const entry of normalizedFinished.values()) {
       if (entry.id) ended.set(entry.id, entry.status);
     }
     const endedKey = (map: Map<string, string>) => [...map].map(([id, status]) => `${id}:${status}`).join("|");
+    const runEndedKey = (map: Map<string, { id: string; status: string }>) =>
+      [...map].map(([runID, entry]) => `${runID}:${entry.id}:${entry.status}`).join("|");
     batch(() => {
       if (key !== runsKey) {
         runsKey = key;
         runs.set(list);
       }
       if (endedKey(ended) !== endedKey(untracked(finished))) finished.set(ended);
+      if (runEndedKey(normalizedFinished) !== runEndedKey(untracked(finishedByRun))) finishedByRun.set(normalizedFinished);
       runsLoaded.set(true);
       runsError.set("");
     });
@@ -364,6 +378,7 @@ async function readRuns(ref: string) {
         runsKey = "";
         runs.set([]);
         finished.set(new Map());
+        finishedByRun.set(new Map());
         runsLoaded.set(true);
         runsError.set("");
       });
@@ -496,6 +511,8 @@ export const soloJobs = (group: SoloJobGroup | "all") => (group === "all" ? allJ
 export const soloPinned = () => pinned();
 /** How a job's latest run the runtime still remembers ended: "done", "failed", "canceled", or "". */
 export const soloJobEnded = (jobID: string) => finished().get(jobID) || "";
+/** All finished TODO runs reported by GET /todo/runs, keyed by run ID -> { id (jobID), status }. */
+export const soloFinishedRuns = () => finishedByRun();
 /** A job's name, for a run whose topic is not there yet ("" while it is not known). */
 export const soloJobTitle = (jobID: string) => jobTitles().get(jobID) || "";
 /** Whether the topic a run would open is still being asked for. */
@@ -543,14 +560,21 @@ export const soloJobsError = () => runsError() || topicActivityError() || pagesE
 
 /* ---------- following it ---------- */
 
-async function refresh(full: boolean) {
+async function refresh(full: boolean, force = false) {
   const ref = untracked(topicsEndpointRef);
   if (!ref || untracked(users) === 0 || !canRefreshWork()) return;
   look.update((count) => count + 1);
-  await Promise.all([readPages(ref, full), readRuns(ref)]);
+  await Promise.all([readPages(ref, full, force), readRuns(ref)]);
+}
+
+/** Triggers or awaits an immediate Solo topics + runs snapshot refresh on return to Solo. */
+export async function refreshSoloWorkNow() {
+  await refresh(false, true);
 }
 
 const following = computed(() => users() > 0);
+/** Whether at least one mounted view (`SoloDashboard` or Solo overview page) is actively polling `useSoloWork`. */
+export const soloWorkActive = () => following();
 let boundRef = "";
 effect(() => {
   const ref = topicsEndpointRef();
@@ -657,6 +681,7 @@ export function useSoloWork(demand: () => Demand | null = () => null) {
     runsKey = "";
     runs.set([]);
     finished.set(new Map());
+    finishedByRun.set(new Map());
     runsLoaded.set(false);
     runsError.set("");
   });
