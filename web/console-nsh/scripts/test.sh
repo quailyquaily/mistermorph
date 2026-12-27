@@ -78,7 +78,8 @@ node scripts/make-paste-fixtures.mjs
 checks="scripts/ui-components-inventory scripts/color-steps scripts/type-scale scripts/testflight-submit
   scripts/play-upload scripts/image-clip lib/qrScannerPage scripts/logo-marks lib/core/solo-overview
   lib/core/avatar-identity lib/core/models-library scripts/intl-new scripts/elevation scripts/dev-proxy
-  lib/core/stream-smoother lib/core/request-error lib/core/session-activity lib/core/relayE2E lib/pluginCanvasGuard"
+  lib/core/stream-smoother lib/core/request-error lib/core/session-activity lib/core/relayE2E lib/pluginCanvasGuard
+  lib/core/chat-away-recaps"
 background=""
 if [ "$all" -eq 1 ]; then
   for check in $checks; do

@@ -438,6 +438,8 @@ type ConfigUpdate = { config_changes: Record<string, unknown>; reset: string[]; 
 
 /* ---------- the store ---------- */
 
+import { noteAwayRecapConsoleConfigValues } from "../../lib/awayRecapConfig";
+
 export function createSettingsStore() {
   const notice = useNotice();
 
@@ -3070,7 +3072,9 @@ export function createSettingsStore() {
       consoleEnvManaged.set(obj(data?.env_managed));
       consoleSecretFields.set(obj(data?.secret_fields));
       if (typeof data?.config_revision === "string") settingsConfigRevision.set(data.config_revision);
-      consoleConfigValues.set(obj(data?.config_values));
+      const nextConsoleValues = obj(data?.config_values);
+      consoleConfigValues.set(nextConsoleValues);
+      noteAwayRecapConsoleConfigValues(nextConsoleValues);
       consoleFieldStates.set(obj(data?.field_states));
       consoleEndpoints.set(Array.isArray(data?.endpoints) ? data.endpoints : []);
       consoleRelayStatus.set(normalizeRelayStatus(data?.relay_status));
@@ -3891,6 +3895,7 @@ export function createSettingsStore() {
           syncDefaultLLMAdvancedState(values);
         } else if (scope === "console") {
           consoleConfigValues.set(values);
+          noteAwayRecapConsoleConfigValues(values);
           consoleFieldStates.set(fieldStates);
           if (payload && "relay_status" in payload) {
             consoleRelayStatus.set(normalizeRelayStatus(payload.relay_status));

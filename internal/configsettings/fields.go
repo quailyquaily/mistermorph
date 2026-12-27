@@ -138,6 +138,7 @@ func ConsoleFields() []Field {
 	zero := 0.0
 	one := 1.0
 	maxPort := 65535.0
+	maxQuietMinutes := 1440.0
 	fields := []Field{
 		{Path: "console.listen", Kind: KindString, ApplyMode: ApplyProcessRestart},
 		{Path: "console.base_path", Kind: KindString, ApplyMode: ApplyProcessRestart},
@@ -152,6 +153,8 @@ func ConsoleFields() []Field {
 		{Path: "console.pairing.enabled", Kind: KindBool, ApplyMode: ApplyImmediate},
 		{Path: "console.pairing.lan_direct", Kind: KindBool, ApplyMode: ApplyImmediate},
 		{Path: "console.pairing.lan_port", Kind: KindInt, ApplyMode: ApplyImmediate, Min: &zero, Max: &maxPort},
+		{Path: "console.away_recap.enabled", Kind: KindBool, ApplyMode: ApplyImmediate},
+		{Path: "console.away_recap.quiet_minutes", Kind: KindInt, ApplyMode: ApplyImmediate, Min: &one, Max: &maxQuietMinutes},
 		{Path: "server.auth_token", Kind: KindString, Sensitive: true, ApplyMode: ApplyRuntimeRestart},
 		{Path: "server.relay.enabled", Kind: KindBool, ApplyMode: ApplyRuntimeRestart},
 		{Path: "server.relay.url", Kind: KindString, ApplyMode: ApplyRuntimeRestart, Normalize: relaytunnel.NormalizeRelayURL},

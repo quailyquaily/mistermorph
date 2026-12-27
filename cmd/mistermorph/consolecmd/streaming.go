@@ -47,7 +47,8 @@ type consoleStreamFrame struct {
 	ClearText bool `json:"clear_text,omitempty"`
 	Done      bool `json:"done,omitempty"`
 	// UserReaction belongs to the user message identified by TaskID.
-	UserReaction string `json:"user_reaction,omitempty"`
+	UserReaction string    `json:"user_reaction,omitempty"`
+	updatedAt    time.Time `json:"-"`
 }
 
 type consoleStreamHub struct {
@@ -257,6 +258,9 @@ func (h *consoleStreamHub) publish(frame consoleStreamFrame) {
 	}
 	h.nextSeq++
 	frame.Seq = h.nextSeq
+	if frame.updatedAt.IsZero() {
+		frame.updatedAt = time.Now().UTC()
+	}
 	if frame.UserReaction == "" {
 		frame.UserReaction = previous.UserReaction
 	}

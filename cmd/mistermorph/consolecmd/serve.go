@@ -562,6 +562,7 @@ func newServerWithContext(ctx context.Context, cfg serveConfig) (*server, error)
 	localRuntime.userDisplayName = srv.userName.displayName
 	localRuntime.skillEnabler = srv.enableSkill
 	localRuntime.configSaved = srv.noteConfigSaved
+	localRuntime.awayRecapConfigFn = srv.readAwayRecapConfig
 	srv.agentLink = newAgentLinkSupervisor(srv)
 	srv.ensureEndpointStates()
 	srv.primeLocalEndpointState(ctx)
@@ -741,6 +742,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc(apiPrefix+"/system/restart", s.withAuth(s.handleSystemRestart))
 	mux.HandleFunc(apiPrefix+"/proxy", s.withAuth(s.handleProxy))
 	mux.HandleFunc(apiPrefix+"/proxy/download", s.withAuth(s.handleProxyDownload))
+	mux.HandleFunc(apiPrefix+"/topics/", s.withAuth(s.handleTopicsAPI))
 	mux.HandleFunc(apiPrefix+"/attachments", s.withAuth(s.handleReceivedAttachment))
 	mux.HandleFunc(apiPrefix+"/artifacts/preview-ticket", s.withAuth(s.handleArtifactPreviewTicket))
 	mux.HandleFunc(apiPrefix+"/artifacts/preview-ticket/renew", s.withAuth(s.handleArtifactPreviewTicketRenew))

@@ -281,6 +281,7 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 		if _, err := r.store.ClearTopicTasks(job.TaskID); err != nil {
 			return nil, nil, err
 		}
+		r.clearTopicRecaps(job.TopicID)
 		return &agent.Final{Output: "Session reset."}, nil, nil
 	}
 	if thinkTask, ok := chatcommands.ExtractThinkTask(taskText); ok {

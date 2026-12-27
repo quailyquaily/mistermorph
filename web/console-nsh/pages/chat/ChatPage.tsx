@@ -40,6 +40,7 @@ import { PasteIntentDialog } from "../../components/chat/PasteIntentDialog";
 import { TopicRenameDialog } from "./TopicRenameDialog";
 import { TopicSidebar } from "./TopicSidebar";
 import { SoloDashboard } from "../solo/SoloDashboard";
+import { useSoloAwayTracker } from "../solo/soloAwayDigest";
 import { createPaneStack } from "../../components/motion/PaneStack";
 import { ActivityDetailPanel } from "./ActivityDetailPanel";
 import { CanvasPanel, WorkspacePanel, WorkspaceSheet } from "./WorkspacePanel";
@@ -325,7 +326,7 @@ function History(props: { conversation: Conversation; topInset: number; endInset
   const memoryKey = scrollAreaKey(3, "history");
   return (
     <ChatHistoryList
-      items={c.chatHistoryItems()}
+      items={c.timelineHistoryItems()}
       loading={c.historySwitching()}
       loadingText={t("chat_history_loading")}
       emptyText={t("chat_empty")}
@@ -665,6 +666,9 @@ export function ChatPage() {
   });
   const soloWide = () => c.soloMode() && !c.mobileTopicSplitEnabled();
   const soloAtLeft = () => soloWide() && !c.soloThreadsAtRight();
+  // Track Solo leave/return presence at the page level so mobile users whose SoloDashboard sheet
+  // is not mounted until opened still record `lastSoloSeenAt` and baseline state.
+  useSoloAwayTracker({ active: () => c.soloMode(), topics: () => c.topics() });
   // The panel toggle shows on a wide window beside an open conversation, and while the workspace panel is open.
   const workspaceToggleShown = () =>
     !c.mobileMode() &&
