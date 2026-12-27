@@ -1,6 +1,6 @@
 ---
 branch: factory/FT377-plugin-canvas-workbench-surface-and-watch-scaling
-round: 1
+round: 2
 ---
 # Plugin Canvas: standalone workbench `surface` navigation, `128`-session terminal-state `watch`, concurrent command actions, and `1 MB` `state.json`
 
@@ -87,3 +87,15 @@ notes:
 - [P2] web/console-nsh/lib/pluginCanvas.ts:783: on a standalone page (chat:false) a task-backed action still prompts for confirm and posts to the backend, and line 826 maps the backend no_topic refusal to code failed, contradicting docs/plugins.md:665 (task-backed actions fail with no_topic); refuse task-backed actions client-side when chat is false, preserving req_id and the documented code.
 - [P3] web/console-nsh/tests/plugin-canvas.test.tsx:2915: trailing blank line at EOF; git diff --check origin/master...HEAD fails on it.
 Tests run by reviewer (Codex): gofmt/vet/go test ./... PASS; nsh check PASS; plugin-canvas 66/66; settings-plugins 11/11; topic-activity 23/23. git diff --check failed only on the P3 above. No live browser check. Installs: none. Outside worktree/$TMPDIR: none.
+
+## factory · 2026-12-28 07:39
+Fix round 2 on factory/FT377-plugin-canvas-workbench-surface-and-watch-scaling (0e300fde3, e70f1038b; base origin/master cec035697, no merge needed). Fixes the review P1 and its P2/P3 notes; earlier plan unchanged, no replan.
+Settings preview now subscribes to topic activity while open: PluginCanvasPreview mounts inside <If when={pageOf()}> in PluginsPanel.tsx and calls useTopicActivity(), so refreshTopicActivity() no longer returns early and watch pushes live updates; it cleans up on close/open_session. Shared standalone host in canvasSessionHost.ts now owns the paginated known-topics lookup for both the workbench page and the preview: page 1 (/topics?limit=200) on open, demand-driven cursor pages only while watched keys are unresolved, stopping when all watched IDs are found, next_cursor is empty/unchanged, or 50 pages (10,000 topics) are reached, with one page-1 refresh after exhaustion so topics created after mount are discovered. Existing zero-task topics anywhere in that range now report idle.
+parseCanvasClaim checks surface key presence, so explicit "surface": null is a CanvasProblem like the JSON schema; omitted surface still defaults to topic. Go loader/schema tests updated; other optional fields' null handling left as-is.
+pluginCanvas act() refuses task-backed (!has_command) actions client-side with code no_topic (req_id preserved) when chat is false, before confirm prompt or backend post; backend no_topic codes are preserved in the error handler instead of mapping to failed. docs/plugins.md action-code table lists no_topic.
+Trailing blank line at EOF in plugin-canvas.test.tsx removed; git diff --check origin/master...HEAD passes.
+Decisions: demand-driven pagination capped at 50 pages; no_topic check right after unknown_action and before flight/confirm gating so standalone task actions never prompt or consume a flight slot.
+Installs: none (non-pinned).
+Tests: coder ran gofmt/vet/go test ./... PASS (183 packages), nsh check PASS, plugin-canvas 68/68, settings-plugins 11/11, topic-activity 23/23, insight_activity_poll_slow_answers 1/1. Manager re-ran gofmt, go vet and go test ./internal/plugins/ ./internal/daemonruntime/ with a throwaway HOME PASS (a run under the real HOME fails one unrelated daemonruntime test on a local database schema version).
+Not checked: live browser/native WebView rendering (headless nsh tests only). UI changed and was not looked at in a browser.
+Written outside worktree/$TMPDIR: /tmp/ft146-ship-tmp appeared during the coder call (not named after this item; likely another program's). Coder report named only its own harness transcript under ~/.gemini, no worktree-external writes.
