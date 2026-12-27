@@ -1,6 +1,6 @@
 ---
 branch: factory/FT367-herdr-status-signals-osc7501-and-osc7577
-round: 1
+round: 2
 ---
 # Terminal & Herdr integration: `$HERDR_PANE_ID` / `$HC_TERMINAL_SOCKET` status signals, `OSC 7501` Program Status Protocol, and `OSC 7577` Program Resume Protocol
 
@@ -116,3 +116,16 @@ notes:
 - [P3] internal/termstatus/termstatus_test.go:498: Path test calls the current OS resolver but fixes expectations to two Unix paths; on Windows the actual result also includes two named pipes, which cross-compilation cannot catch.
 
 Reviewer (Codex) ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` with the run TMPDIR, a throwaway HOME and isolated caches: gofmt and vet pass, full test suite fails on the P1 mock-socket race above (`TestSuppressionWithDumbTermAndNoTTYStillReportsToHerdrAndHerdrCore/dumb`: herdr RPC count 4, want 5; 0 under GOMAXPROCS=1). Targeted termstatus/chatcmd/runcmd tests (incl. `-race`) and `GOOS=windows` vet/build pass. Reproduced the PTY-blocking and remote first-turn-error defects with temporary Go overlays, without modifying the worktree (verified clean at the reviewed head). No installs. Not checked: physical Windows CONOUT$/named pipes, real Herdr/Herdr Core clients, full interactive TUI, real signal/crash end-to-end. OSC 7501 format, UTF-8 clamping, Base64, OSC 7577 MAC/token gate, topic argv updates and output isolation otherwise match the request and latest plan.
+
+## factory · 2026-12-27 13:24
+Fix round 2 on `factory/FT367-herdr-status-signals-osc7501-and-osc7577` at `4cb65cb68` (merged cleanly with `origin/master@ded54ffa`).
+
+Resolved all Round 1 P1 findings and P2/P3 notes:
+- Non-blocking TTY & socket/pipe I/O (`internal/termstatus/reporter.go`, `internal/termstatus/herdr.go`): moved TTY escape emission onto an asynchronous dedicated `ttyWorker` queue with bounded coalescing (`maxQueuedOSC = 64`) and a 2ms fast-path wait when idle, wrapped socket/named-pipe dial+write in a goroutine bounded by `ctx.Done()` so synchronous Windows named-pipe opens/writes cannot stall the worker indefinitely, and bounded `Close()` drain across both TTY and socket workers with a shared 150ms context deadline while preserving FIFO exit notifications.
+- Remote first-turn failure reporting (`cmd/mistermorph/chatcmd/remote.go`): tracked `submittedTaskID` across newly created remote topics and evaluated terminal failure transitions on newly observed tasks even during the initial `refresh=false` topic load, reporting `state=error` instead of remaining `idle` (`TestRemoteChatFirstTurnFailureReportsErrorStatus`).
+- Deterministic mock Unix-socket server & OS path tests (`internal/termstatus/termstatus_test.go`, `cmd/mistermorph/runcmd/termstatus_test.go`): accepted and read mock Unix-socket connections sequentially in FIFO order with explicit `waitLines` synchronization before closing listeners, pinned `resolveHerdrSocketPathsForOS("linux", ...)` / `"windows"` explicitly, and verified `morph run` stdout JSON stream purity across `plan_create` progress, tool execution, and error paths.
+
+Decisions: preserved FIFO socket ordering on `Close()` while bounding total `Close()` wait to 150ms via shared context timeout so healthy sockets deliver all transitions and stalled TTYs/pipes never block exit.
+Installs: none.
+Tests: `GOMAXPROCS=1 go test -count=50 ./internal/termstatus` (50/50 pass), `go test -race ./internal/termstatus ./cmd/mistermorph/runcmd ./cmd/mistermorph/chatcmd` (pass), `GOOS=windows go vet ./internal/termstatus` (pass), and `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` with throwaway `HOME` (exit 0).
+Not checked: live interactive PTY on physical Windows `CONOUT$`/named pipes and live GUI `herdr` / `herdr-core` binaries (covered by mock sockets, stalled-writer/stalled-pipe tests, and cross-OS vet). UI wiring in chat TUI was not visually inspected.
