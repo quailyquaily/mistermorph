@@ -2,7 +2,6 @@ package codersessions
 
 import (
 	"os"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -326,14 +325,14 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 		return candidates[i].k.cwd < candidates[j].k.cwd
 	})
 
-	procs, hasSnapshot, checkOSZombie := takeSweepProcSnapshot(procSnapFn)
+	procs, snapSupported, snapErr, checkOSZombie := takeSweepProcSnapshot(procSnapFn)
 
 	slept := 0
 	for _, cand := range candidates {
 		if slept >= maxSleepPerSweep {
 			break
 		}
-		if hasSnapshot && cand.pid > 0 && hasActiveChildWork(procs, cand.pid, cand.rpc.startedAt, checkOSZombie) {
+		if cand.pid > 0 && snapSupported && (snapErr != nil || hasActiveChildWork(procs, cand.pid, cand.rpc.startedAt, checkOSZombie)) {
 			m.mu.Lock()
 			if !m.closed && m.items[cand.k] == cand.s && !cand.s.busy && cand.s.rpc == cand.rpc {
 				cand.s.sleepBusyUntil = now.Add(sleepChildBusyCooldown)
@@ -393,27 +392,23 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 	return slept
 }
 
-func takeSweepProcSnapshot(custom func() ([]proctrack.Proc, error)) (procs []proctrack.Proc, ok bool, checkOSZombie bool) {
+func takeSweepProcSnapshot(custom func() ([]proctrack.Proc, error)) (procs []proctrack.Proc, supported bool, snapErr error, checkOSZombie bool) {
 	if custom != nil {
 		list, err := custom()
-		if err != nil {
-			return nil, false, false
-		}
-		return list, true, false
+		return list, true, err, false
 	}
 	if !proctrack.Supported {
-		return nil, false, false
+		return nil, false, nil, false
 	}
 	list, err := proctrack.Snapshot()
-	if err != nil {
-		return nil, false, false
-	}
-	return list, true, true
+	return list, true, err, true
 }
 
-// hasActiveChildWork reports whether rootPID has any live descendant process other than known
-// long-lived CLI helpers (mcp, mcp-server, language-server, lsp, fsmonitor, gitstatusd) or
-// startup helpers spawned within 30s of server start.
+// hasActiveChildWork reports whether rootPID has any live descendant process other than
+// identifiable long-lived CLI helpers (mcp, mcp-server, language-server, lsp, fsmonitor,
+// gitstatusd) or internal coder-CLI startup helpers spawned within 30s of server start.
+// Helper descendants are always traversed too so user work spawned under an MCP/helper
+// server still blocks sleeping, and any descendant with unreadable/empty Args blocks sleep.
 func hasActiveChildWork(procs []proctrack.Proc, rootPID int, fallbackStart time.Time, checkOSZombie bool) bool {
 	if rootPID <= 0 || len(procs) == 0 {
 		return false
@@ -429,9 +424,10 @@ func hasActiveChildWork(procs []proctrack.Proc, rootPID int, fallbackStart time.
 			children[p.PPID] = append(children[p.PPID], p)
 		}
 	}
+	rootProc := byPID[rootPID]
 	serverStart := fallbackStart
-	if root, ok := byPID[rootPID]; ok && !root.Start.IsZero() {
-		serverStart = root.Start
+	if !rootProc.Start.IsZero() {
+		serverStart = rootProc.Start
 	}
 
 	visited := map[int]bool{rootPID: true}
@@ -446,15 +442,9 @@ func hasActiveChildWork(procs []proctrack.Proc, rootPID int, fallbackStart time.
 		if checkOSZombie && isOSZombie(p.PID) {
 			continue
 		}
-		if isKnownCoderHelper(p) {
-			// Known daemon helpers (MCP servers, language servers, fsmonitor, gitstatusd) and
-			// their own internal worker children (e.g. tsserver under typescript-language-server)
-			// are idle infrastructure, not user background tasks.
-			continue
-		}
-		if !serverStart.IsZero() && !p.Start.IsZero() && p.Start.Sub(serverStart) <= helperStartupWindow {
-			// Startup helper spawned within 30s of server launch; still inspect any later
-			// children beneath it (e.g. a persistent shell that later runs a command).
+		if isKnownCoderHelper(p) || isStartupCoderHelper(p, rootProc, serverStart) {
+			// Only the identifiable helper node itself is exempted; inspect all descendants
+			// beneath it so user tasks spawned by an MCP server or startup worker block sleep.
 			queue = append(queue, children[p.PID]...)
 			continue
 		}
@@ -464,47 +454,258 @@ func hasActiveChildWork(procs []proctrack.Proc, rootPID int, fallbackStart time.
 }
 
 func isKnownCoderHelper(p proctrack.Proc) bool {
-	exe := strings.TrimSpace(p.Name)
-	if exe == "" && len(p.Args) > 0 {
-		exe = filepath.Base(p.Args[0])
-	}
-	if matchesHelperToken(exe) {
-		return true
-	}
-	if len(p.Args) > 0 && matchesHelperToken(p.Args[0]) {
-		return true
-	}
-	if isShellCommandInvocation(exe, p.Args) {
+	// If command-line arguments could not be read, identity cannot be verified safely.
+	if len(p.Args) == 0 {
 		return false
 	}
-	for _, arg := range p.Args[1:] {
-		if matchesHelperToken(arg) {
+	exeBase := cleanExecutableBase(p.Args[0])
+	if exeBase == "" {
+		exeBase = cleanExecutableBase(p.Name)
+	}
+	if exeBase == "" || isShellExecutableBase(exeBase) {
+		return false
+	}
+	if matchesHelperBinaryBase(exeBase) {
+		return true
+	}
+	if exeBase == "git" {
+		return gitSubcommand(p.Args) == "fsmonitor--daemon"
+	}
+	if target, ok := helperLauncherTarget(exeBase, p.Args); ok {
+		return matchesHelperEntrypoint(target)
+	}
+	return false
+}
+
+func isStartupCoderHelper(p, rootProc proctrack.Proc, serverStart time.Time) bool {
+	if len(p.Args) == 0 || serverStart.IsZero() || p.Start.IsZero() {
+		return false
+	}
+	delta := p.Start.Sub(serverStart)
+	if delta < -2*time.Second || delta > helperStartupWindow {
+		return false
+	}
+	exeBase := cleanExecutableBase(p.Args[0])
+	if exeBase == "" {
+		exeBase = cleanExecutableBase(p.Name)
+	}
+	if exeBase == "" || isShellExecutableBase(exeBase) {
+		return false
+	}
+	rootBase := ""
+	if len(rootProc.Args) > 0 {
+		rootBase = cleanExecutableBase(rootProc.Args[0])
+	}
+	if rootBase == "" {
+		rootBase = cleanExecutableBase(rootProc.Name)
+	}
+	if rootBase != "" && exeBase == rootBase {
+		return true
+	}
+	if strings.HasSuffix(exeBase, "-helper") || strings.HasSuffix(exeBase, "_helper") {
+		return true
+	}
+	for _, prefix := range []string{"codex-", "claude-", "agy-", "grok-"} {
+		if strings.HasPrefix(exeBase, prefix) {
 			return true
 		}
 	}
 	return false
 }
 
-func isShellCommandInvocation(exe string, args []string) bool {
-	base := strings.ToLower(filepath.Base(strings.TrimSpace(exe)))
-	switch base {
-	case "sh", "bash", "zsh", "dash", "ksh", "fish":
+func cleanExecutableBase(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if idx := strings.LastIndexAny(s, `/\`); idx >= 0 {
+		s = s[idx+1:]
+	}
+	s = strings.ToLower(strings.TrimSpace(s))
+	for _, ext := range []string{".exe", ".cmd", ".bat"} {
+		s = strings.TrimSuffix(s, ext)
+	}
+	return s
+}
+
+func isShellExecutableBase(exeBase string) bool {
+	switch exeBase {
+	case "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "pwsh", "powershell", "cmd":
+		return true
 	default:
 		return false
 	}
-	for _, arg := range args[1:] {
-		if arg == "-c" || arg == "-lc" || arg == "-ic" {
-			return true
+}
+
+func gitSubcommand(args []string) string {
+	for i := 1; i < len(args); i++ {
+		arg := strings.TrimSpace(args[i])
+		if arg == "" {
+			continue
+		}
+		if arg == "--" {
+			if i+1 < len(args) {
+				return strings.ToLower(strings.TrimSpace(args[i+1]))
+			}
+			return ""
+		}
+		if strings.HasPrefix(arg, "-") {
+			switch arg {
+			case "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env":
+				i++
+			}
+			continue
+		}
+		return strings.ToLower(arg)
+	}
+	return ""
+}
+
+func helperLauncherTarget(exeBase string, args []string) (string, bool) {
+	if len(args) < 2 {
+		return "", false
+	}
+	switch {
+	case exeBase == "node" || exeBase == "nodejs" || exeBase == "bun":
+		for i := 1; i < len(args); i++ {
+			a := strings.TrimSpace(args[i])
+			if a == "" {
+				continue
+			}
+			if a == "--" {
+				if i+1 < len(args) {
+					return strings.TrimSpace(args[i+1]), true
+				}
+				return "", false
+			}
+			if strings.HasPrefix(a, "-") {
+				switch a {
+				case "-e", "--eval", "-p", "--print":
+					return "", false
+				case "-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions":
+					i++
+				}
+				continue
+			}
+			return a, true
+		}
+	case exeBase == "deno":
+		for i := 1; i < len(args); i++ {
+			a := strings.TrimSpace(args[i])
+			if a == "" || strings.HasPrefix(a, "-") {
+				continue
+			}
+			if a == "lsp" {
+				return "deno-lsp", true
+			}
+			if a == "run" {
+				for j := i + 1; j < len(args); j++ {
+					b := strings.TrimSpace(args[j])
+					if b == "" || strings.HasPrefix(b, "-") {
+						continue
+					}
+					return b, true
+				}
+			}
+			return "", false
+		}
+	case exeBase == "npx" || exeBase == "bunx" || exeBase == "uvx" || exeBase == "pipx":
+		for i := 1; i < len(args); i++ {
+			a := strings.TrimSpace(args[i])
+			if a == "" {
+				continue
+			}
+			if a == "--" {
+				if i+1 < len(args) {
+					return strings.TrimSpace(args[i+1]), true
+				}
+				return "", false
+			}
+			if strings.HasPrefix(a, "-") {
+				switch a {
+				case "-p", "--package", "--from":
+					if i+1 < len(args) {
+						pkg := strings.TrimSpace(args[i+1])
+						if matchesHelperEntrypoint(pkg) {
+							return pkg, true
+						}
+						i++
+					}
+				}
+				continue
+			}
+			return a, true
+		}
+	case exeBase == "python" || exeBase == "python3" || strings.HasPrefix(exeBase, "python3."):
+		for i := 1; i < len(args); i++ {
+			a := strings.TrimSpace(args[i])
+			if a == "" {
+				continue
+			}
+			if a == "--" {
+				if i+1 < len(args) {
+					return strings.TrimSpace(args[i+1]), true
+				}
+				return "", false
+			}
+			if a == "-c" {
+				return "", false
+			}
+			if a == "-m" {
+				if i+1 < len(args) {
+					return strings.TrimSpace(args[i+1]), true
+				}
+				return "", false
+			}
+			if strings.HasPrefix(a, "-") {
+				if a == "-W" || a == "-X" {
+					i++
+				}
+				continue
+			}
+			return a, true
+		}
+	}
+	return "", false
+}
+
+func matchesHelperEntrypoint(target string) bool {
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(target), `\`, "/"))
+	if norm == "" {
+		return false
+	}
+	base := norm
+	if idx := strings.LastIndexByte(base, '/'); idx >= 0 {
+		base = base[idx+1:]
+	}
+	for _, ext := range []string{".mjs", ".cjs", ".js", ".ts", ".py", ".exe"} {
+		base = strings.TrimSuffix(base, ext)
+	}
+	if base == "" ||
+		strings.HasPrefix(base, "test_") || strings.HasPrefix(base, "test-") ||
+		strings.HasSuffix(base, "_test") || strings.HasSuffix(base, "-test") ||
+		strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".spec") {
+		return false
+	}
+	if matchesExplicitHelperServerName(base) {
+		return true
+	}
+	if strings.HasPrefix(norm, "@modelcontextprotocol/") || strings.Contains(norm, "/@modelcontextprotocol/") {
+		return true
+	}
+	switch base {
+	case "index", "main", "cli", "server", "stdio", "bin":
+		parts := strings.Split(norm, "/")
+		for i := len(parts) - 2; i >= 0 && i >= len(parts)-4; i-- {
+			if matchesExplicitHelperServerName(parts[i]) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func matchesHelperToken(raw string) bool {
-	lower := strings.ToLower(strings.TrimSpace(raw))
-	if lower == "" {
-		return false
-	}
+func matchesExplicitHelperServerName(lower string) bool {
 	for _, sub := range []string{
 		"mcp-server",
 		"mcp_server",
@@ -513,13 +714,33 @@ func matchesHelperToken(raw string) bool {
 		"language_server",
 		"languageserver",
 		"langserver",
-		"fsmonitor",
+		"tsserver",
+		"gopls",
+		"rust-analyzer",
+		"clangd",
+		"pylsp",
+		"pyright",
+		"fsmonitor--daemon",
 		"gitstatusd",
 	} {
 		if strings.Contains(lower, sub) {
 			return true
 		}
 	}
+	return hasExactTokenSegment(lower, "lsp")
+}
+
+func matchesHelperBinaryBase(exeBase string) bool {
+	if matchesExplicitHelperServerName(exeBase) {
+		return true
+	}
+	if exeBase == "fsmonitor" || strings.HasPrefix(exeBase, "fsmonitor-") || strings.HasPrefix(exeBase, "fsmonitor_") {
+		return true
+	}
+	return hasExactTokenSegment(exeBase, "mcp")
+}
+
+func hasExactTokenSegment(lower, want string) bool {
 	start := -1
 	for i := 0; i <= len(lower); i++ {
 		isAlnum := i < len(lower) && ((lower[i] >= 'a' && lower[i] <= 'z') || (lower[i] >= '0' && lower[i] <= '9'))
@@ -532,7 +753,7 @@ func matchesHelperToken(raw string) bool {
 		if start >= 0 {
 			seg := lower[start:i]
 			start = -1
-			if seg == "mcp" || seg == "lsp" || seg == "pylsp" {
+			if seg == want {
 				return true
 			}
 		}

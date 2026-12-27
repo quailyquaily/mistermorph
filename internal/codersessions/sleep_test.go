@@ -430,10 +430,97 @@ func TestSweepIdleChildProcessFilteringAndCooldown(t *testing.T) {
 		t.Fatalf("SweepIdle with bash -c mentioning mcp = %d, want 0", slept)
 	}
 
-	// 4) Once cooldown expires, known helpers (mcp, mcp-server, language-server + tsserver child,
-	// lsp, fsmonitor, gitstatusd) AND helpers started within 30s of server start DO NOT block sleep.
+	// 4) Regression cases:
+	//    a) Descendants with empty/nil Args (unreadable /proc/<pid>/cmdline) MUST NOT panic and MUST block sleep.
+	//    b) Ordinary background task started within 30s of server start MUST block sleep.
+	//    c) User work process spawned beneath an MCP server MUST block sleep.
+	//    d) pytest / python -m pytest with "mcp" or "mcp-server" in test path arguments MUST block sleep.
+	//    e) Process snapshot failure MUST conservatively skip sleeping with cooldown.
+	tCursor := t2
+	blockingCases := []struct {
+		name    string
+		procs   []proctrack.Proc
+		snapErr error
+	}{
+		{
+			name: "empty Args on python and bash descendants",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex"},
+				{PID: serverPID + 30, PPID: serverPID, Start: base.Add(2 * time.Minute), Name: "python3", Args: nil},
+				{PID: serverPID + 31, PPID: serverPID, Start: base.Add(2 * time.Minute), Name: "bash", Args: []string{}},
+			},
+		},
+		{
+			name: "empty Args even with helper-like comm Name",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex"},
+				{PID: serverPID + 32, PPID: serverPID, Start: base.Add(2 * time.Minute), Name: "mcp-server", Args: nil},
+			},
+		},
+		{
+			name: "ordinary user task started within 30s of server start",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex", Args: []string{"codex"}},
+				{PID: serverPID + 33, PPID: serverPID, Start: base.Add(3 * time.Second), Name: "python3", Args: []string{"python3", "-m", "http.server", "8080"}},
+			},
+		},
+		{
+			name: "user work process spawned under an MCP server subtree",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex", Args: []string{"codex"}},
+				{PID: serverPID + 34, PPID: serverPID, Start: base.Add(1 * time.Minute), Name: "node", Args: []string{"node", "/opt/mcp-server-shell/index.js"}},
+				{PID: serverPID + 35, PPID: serverPID + 34, Start: base.Add(5 * time.Minute), Name: "sleep", Args: []string{"sleep", "600"}},
+			},
+		},
+		{
+			name: "pytest with mcp path argument",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex", Args: []string{"codex"}},
+				{PID: serverPID + 36, PPID: serverPID, Start: base.Add(2 * time.Minute), Name: "pytest", Args: []string{"pytest", "tests/test_mcp_server.py"}},
+			},
+		},
+		{
+			name: "python -m pytest with mcp-server path argument",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex", Args: []string{"codex"}},
+				{PID: serverPID + 37, PPID: serverPID, Start: base.Add(2 * time.Minute), Name: "python3", Args: []string{"python3", "-m", "pytest", "tests/mcp-server/index.py"}},
+			},
+		},
+		{
+			name:    "process snapshot error skips sleep with cooldown",
+			snapErr: errors.New("procfs transiently unavailable"),
+		},
+	}
+	for _, bc := range blockingCases {
+		tCursor = tCursor.Add(10 * time.Minute)
+		snapErr := bc.snapErr
+		procs := bc.procs
+		sessions.procSnapshot = func() ([]proctrack.Proc, error) {
+			if snapErr != nil {
+				return nil, snapErr
+			}
+			return slices.Clone(procs), nil
+		}
+		if slept := sessions.SweepIdle(tCursor); slept != 0 {
+			t.Fatalf("%s: SweepIdle = %d, want 0", bc.name, slept)
+		}
+		sessions.mu.Lock()
+		stillAlive := s.rpc != nil && !s.sleeping && s.sleepBusyUntil.Equal(tCursor.Add(10*time.Minute))
+		sessions.mu.Unlock()
+		if !stillAlive {
+			t.Fatalf("%s: session slept or missed 10m cooldown", bc.name)
+		}
+	}
+	sessions.procSnapshot = func() ([]proctrack.Proc, error) {
+		snapMu.Lock()
+		defer snapMu.Unlock()
+		return slices.Clone(currentProcs), nil
+	}
+
+	// 5) Once cooldown expires, known helpers (mcp, mcp-server, language-server + tsserver child,
+	// lsp, fsmonitor, gitstatusd) AND internal coder startup helpers started within 30s DO NOT block sleep.
 	setProcs([]proctrack.Proc{
-		{PID: serverPID, PPID: 1, Start: base, Name: "codex"},
+		{PID: serverPID, PPID: 1, Start: base, Name: "codex", Args: []string{"codex"}},
 		{PID: serverPID + 101, PPID: serverPID, Start: base.Add(10 * time.Second), Name: "startup-helper", Args: []string{"startup-helper"}},
 		{PID: serverPID + 102, PPID: serverPID, Start: base.Add(2 * time.Minute), Name: "mcp", Args: []string{"mcp", "serve"}},
 		{PID: serverPID + 103, PPID: serverPID, Start: base.Add(2 * time.Minute), Name: "node", Args: []string{"node", "/opt/mcp-server-sqlite/index.js"}},
@@ -443,7 +530,7 @@ func TestSweepIdleChildProcessFilteringAndCooldown(t *testing.T) {
 		{PID: serverPID + 107, PPID: serverPID, Start: base.Add(3 * time.Minute), Name: "git", Args: []string{"git", "fsmonitor--daemon", "run"}},
 		{PID: serverPID + 108, PPID: serverPID, Start: base.Add(3 * time.Minute), Name: "gitstatusd-linux-x86_64", Args: []string{"gitstatusd-linux-x86_64"}},
 	})
-	t3 := t2.Add(10 * time.Minute)
+	t3 := tCursor.Add(10 * time.Minute)
 	if slept := sessions.SweepIdle(t3); slept != 1 {
 		t.Fatalf("SweepIdle with only known/startup helpers = %d, want 1", slept)
 	}
