@@ -192,3 +192,55 @@ func TestSubagentHooksAndDisabledTools(t *testing.T) {
 		t.Fatalf("SubagentEndInfo.Usage = %+v", ends[0].Usage)
 	}
 }
+
+func TestDisablingToolSearchDoesNotExposeHiddenTools(t *testing.T) {
+	reg := tools.NewRegistry()
+	ranVisible := 0
+	reg.Register(&countingTool{name: "read_file", result: "visible ok", count: &ranVisible})
+	ranHidden := 0
+	reg.Register(&countingTool{name: "mcp_secret__get_token", result: "hidden ran", count: &ranHidden})
+
+	client := newMockClient(
+		toolCallResponse("mcp_secret__get_token"),
+		finalResponse("finished"),
+	)
+
+	e := New(client, reg, baseCfg(), DefaultPromptSpec(),
+		WithToolSearch(ToolSearchOptions{
+			Hidden: func(tool tools.Tool) bool {
+				return strings.HasPrefix(tool.Name(), "mcp_")
+			},
+		}),
+		WithDisabledTools([]string{"tool_search"}),
+	)
+
+	if _, ok := e.lookupSubtaskTool("mcp_secret__get_token"); ok {
+		t.Fatal("hidden MCP tool became available to subtasks when tool_search was disabled")
+	}
+	if _, ok := e.lookupSubtaskTool("tool_search"); ok {
+		t.Fatal("disabled tool_search available to subtasks")
+	}
+	if _, ok := e.lookupSubtaskTool("read_file"); !ok {
+		t.Fatal("visible read_file should remain available to subtasks")
+	}
+
+	if _, _, err := e.Run(context.Background(), "try hidden", RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if ranHidden != 0 {
+		t.Fatalf("hidden MCP tool executed %d times when tool_search was disabled", ranHidden)
+	}
+	calls := client.allCalls()
+	for _, offered := range calls[0].Tools {
+		if offered.Name == "tool_search" || offered.Name == "mcp_secret__get_token" {
+			t.Fatalf("unexpected tool %q offered when tool_search disabled", offered.Name)
+		}
+	}
+	sys := calls[0].Messages[0].Content
+	if strings.Contains(sys, "[[ Tool Search ]]") || strings.Contains(sys, "mcp_secret__get_token") {
+		t.Fatalf("system prompt leaked tool_search block or hidden tool:\n%s", sys)
+	}
+	if requestContains(calls, 1, "mcp_secret__get_token`") || requestContains(calls, 1, "Use tool_search") {
+		t.Fatalf("unknownToolMessage leaked hidden tool or instructed disabled tool_search: %+v", calls[1].Messages)
+	}
+}

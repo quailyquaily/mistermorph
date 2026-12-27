@@ -145,16 +145,32 @@ func runFakeConsoleClaude(args []string) {
 				"request": map[string]any{
 					"subtype":     "can_use_tool",
 					"tool_name":   "Bash",
-					"description": "Deploy with token=sk_secret_perm_987654",
-					"input":       map[string]any{"command": "echo deploy"},
+					"description": `Deploy with API_KEY="sk_secret_perm_987654" and {"token":"sk_json_perm_654321"}`,
+					"input":       map[string]any{"command": `API_KEY="sk_cmd_perm_112233" echo deploy`},
 				},
 			})
+		case task == "approve-dup":
+			pendingApproval = true
+			reqMsg := map[string]any{
+				"type":       "control_request",
+				"request_id": "req-perm-dup",
+				"request": map[string]any{
+					"subtype":     "can_use_tool",
+					"tool_name":   "Bash",
+					"description": "Duplicate permission delivery",
+					"input":       map[string]any{"command": "echo dup"},
+				},
+			}
+			write(reqMsg)
+			write(reqMsg)
+		case task == "empty-reply":
+			sendResult("   ")
 		case task == "fail-turn":
 			write(map[string]any{
 				"type":       "result",
 				"subtype":    "error_during_execution",
 				"is_error":   true,
-				"result":     "claude crashed api_key=sk_secret_crash_123456",
+				"result":     `claude crashed API_KEY="sk_secret_crash_123456" {"token":"sk_json_crash_654321"}`,
 				"num_turns":  1,
 				"session_id": session,
 			})
@@ -288,8 +304,10 @@ func runFakeConsoleCodex() {
 			}
 			tid := fmt.Sprint(turn)
 			reply(m.ID, map[string]any{"turn": map[string]any{"id": tid}})
-			text := fmt.Sprintf("codex:%s cwd=%s turn=%d", prompt, cwd, turn)
-			event("item/agentMessage/delta", map[string]any{"threadId": threadID, "turnId": tid, "delta": text})
+			if prompt != "empty-reply" {
+				text := fmt.Sprintf("codex:%s cwd=%s turn=%d", prompt, cwd, turn)
+				event("item/agentMessage/delta", map[string]any{"threadId": threadID, "turnId": tid, "delta": text})
+			}
 			event("turn/completed", map[string]any{"threadId": threadID, "turn": map[string]any{"id": tid, "status": "completed"}})
 		}
 	}
@@ -1020,7 +1038,7 @@ func TestDirectCoderTopicPluginTurnEndOutcomesAndUsage(t *testing.T) {
 	if turns[0]["outcome"] != "waiting" || turns[0]["waiting_kind"] != "approval" {
 		t.Fatalf("Direct Coder approval waiting TurnEnd = %v", turns[0])
 	}
-	if sum, _ := turns[0]["ask_summary"].(string); strings.Contains(sum, "sk_secret_perm_987654") {
+	if sum, _ := turns[0]["ask_summary"].(string); strings.Contains(sum, "sk_secret_perm_987654") || strings.Contains(sum, "sk_json_perm_654321") || strings.Contains(sum, "sk_cmd_perm_112233") {
 		t.Fatalf("Direct Coder approval ask_summary leaked secret: %q", sum)
 	}
 	h.client.ok("POST", fmt.Sprintf("/tasks/%s/answer", permSubmit.ID), map[string]any{
@@ -1031,7 +1049,72 @@ func TestDirectCoderTopicPluginTurnEndOutcomesAndUsage(t *testing.T) {
 	_ = waitTurns(2)
 	clearTurns()
 
-	// 3. Error outcome with secret redaction.
+	// 2b. Empty reply turn (e.g. Codex turn/completed with no text) emits NO TurnEnd(done).
+	var emptySubmit daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		Task:         "empty-reply",
+		Coder:        "codex",
+		WorkspaceDir: coderWS,
+		Trigger:      &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &emptySubmit)
+	emptyDone := waitConsoleTaskTerminal(t, h.client, emptySubmit.ID)
+	if emptyDone.Status != daemonruntime.TaskDone {
+		t.Fatalf("empty-reply status = %s, err = %q", emptyDone.Status, emptyDone.Error)
+	}
+	time.Sleep(250 * time.Millisecond)
+	if got := readTurns(); len(got) != 0 {
+		t.Fatalf("empty direct-coder reply unexpectedly fired TurnEnd: %v", got)
+	}
+
+	// 2c. Duplicate ask callback for the same request_id emits only ONE waiting TurnEnd.
+	var dupSubmit daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		TopicID: askSubmit.TopicID,
+		Task:    "approve-dup",
+		Trigger: &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &dupSubmit)
+	for {
+		var live struct {
+			AwaitingAnswer bool `json:"awaiting_answer"`
+			Result         struct {
+				Questions []consoleQuestion `json:"questions"`
+			} `json:"result"`
+		}
+		h.client.ok("GET", "/tasks/"+dupSubmit.ID, nil, &live)
+		openAnswered := 0
+		for _, q := range live.Result.Questions {
+			if q.Status == consoleQuestionOpen {
+				h.client.ok("POST", fmt.Sprintf("/tasks/%s/answer", dupSubmit.ID), map[string]any{
+					"question_id": q.ID,
+					"option":      0,
+				}, &ansResp)
+				openAnswered++
+			}
+		}
+		var info daemonruntime.TaskInfo
+		h.client.ok("GET", "/tasks/"+dupSubmit.ID, nil, &info)
+		if info.Status == daemonruntime.TaskDone || info.Status == daemonruntime.TaskFailed || info.Status == daemonruntime.TaskCanceled {
+			break
+		}
+		if openAnswered == 0 {
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	_ = waitTurns(2) // 1 waiting + 1 done (not 2 waiting)
+	time.Sleep(200 * time.Millisecond)
+	dupTurns := readTurns()
+	waitingCount := 0
+	for _, item := range dupTurns {
+		if item["outcome"] == "waiting" {
+			waitingCount++
+		}
+	}
+	if waitingCount != 1 || len(dupTurns) != 2 {
+		t.Fatalf("approve-dup emitted %d waiting / %d total TurnEnds, want 1 waiting / 2 total: %v", waitingCount, len(dupTurns), dupTurns)
+	}
+	clearTurns()
+
+	// 3. Error outcome with quoted and JSON secret redaction.
 	var failSubmit daemonruntime.SubmitTaskResponse
 	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
 		TopicID: askSubmit.TopicID,
@@ -1048,7 +1131,7 @@ func TestDirectCoderTopicPluginTurnEndOutcomesAndUsage(t *testing.T) {
 		t.Fatalf("Direct Coder error TurnEnd = %v", errPayload)
 	}
 	errSum, _ := errPayload["error"].(string)
-	if errSum == "" || strings.Contains(errSum, "sk_secret_crash_123456") {
+	if errSum == "" || strings.Contains(errSum, "sk_secret_crash_123456") || strings.Contains(errSum, "sk_json_crash_654321") {
 		t.Fatalf("Direct Coder error summary = %q (expected non-empty and redacted)", errSum)
 	}
 	clearTurns()

@@ -358,14 +358,13 @@ func (p preparedRuntimeRun) turnEndWithContext(ctx context.Context, steer *steer
 	if final == nil && err == nil {
 		return
 	}
-	// The steer runs still at work are ended here, as they are when the run returns.
-	steer.close()
-	steers := steer.replied()
 
 	if err != nil {
 		if !hasTurnEnd {
 			return
 		}
+		steer.close()
+		steers := steer.replied()
 		outcome := plugins.TurnOutcomeError
 		errSummary := ""
 		if taskdomain.EndedByCancellation(ctx, err) {
@@ -406,6 +405,8 @@ func (p preparedRuntimeRun) turnEndWithContext(ctx context.Context, steer *steer
 		if !hasTurnEnd {
 			return
 		}
+		steer.close()
+		steers := steer.replied()
 		askSummary := redactWithGuard(p.guard, pendingMsg)
 		usage := resolvePluginTurnUsage(ctx, p.usageDBPath, runCtx)
 		run, task := p.pluginRun, p.task
@@ -420,8 +421,14 @@ func (p preparedRuntimeRun) turnEndWithContext(ctx context.Context, steer *steer
 	}
 
 	reply := outputfmt.FormatFinalOutput(final)
+	if reply == "" {
+		return
+	}
+	// The steer runs still at work are ended here, as they are when the run returns.
+	steer.close()
+	steers := steer.replied()
 	// Memory ingestion is strictly limited to completed interactive chat turns with a non-empty reply.
-	if reply != "" && p.pluginRun.RunSource() == plugins.RunSourceChat {
+	if p.pluginRun.RunSource() == plugins.RunSourceChat {
 		p.pluginMemory.ingest(ctx, p.logger, p.task, steers, reply)
 	}
 	if hasTurnEnd {

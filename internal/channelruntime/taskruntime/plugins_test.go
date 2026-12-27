@@ -224,15 +224,23 @@ export async function ingest(host, req) {
 		}
 	}
 
-	// Defensive no-final/no-error case emits neither memory ingest nor TurnEnd.
-	prepared().turnEnd(ctx, nil, nil, nil)
-	select {
-	case body := <-ingested:
-		t.Fatalf("no final: the memory plugin was sent %v", body)
-	case <-time.After(250 * time.Millisecond):
-	}
-	if data, err := os.ReadFile(turnFile); err == nil {
-		t.Fatalf("no final: the TurnEnd hook ran with %s", data)
+	// Empty / no-output cases emit neither memory ingest nor TurnEnd.
+	for name, emptyFinal := range map[string]*agent.Final{
+		"no final":        nil,
+		"nothing to send": {Output: "  "},
+		"no output":       {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prepared().turnEnd(ctx, nil, emptyFinal, nil)
+			select {
+			case body := <-ingested:
+				t.Fatalf("%s: the memory plugin was sent %v", name, body)
+			case <-time.After(250 * time.Millisecond):
+			}
+			if data, err := os.ReadFile(turnFile); err == nil {
+				t.Fatalf("%s: the TurnEnd hook ran with %s", name, data)
+			}
+		})
 	}
 
 	// Non-ingesting outcomes: TurnEnd fires with its classified outcome, while memory.ingest MUST NOT run.
@@ -258,16 +266,6 @@ export async function ingest(host, req) {
 			final:       &agent.Final{Output: &agent.PendingOutput{Status: "pending", ApprovalRequestID: "apr_1"}},
 			wantOutcome: "waiting",
 			wantWait:    "approval",
-		},
-		{
-			name:        "nothing to send",
-			final:       &agent.Final{Output: "  "},
-			wantOutcome: "done",
-		},
-		{
-			name:        "no output",
-			final:       &agent.Final{},
-			wantOutcome: "done",
 		},
 		{
 			name:        "a cancelled run",
@@ -681,7 +679,7 @@ mv "`+eventsDir+`/${ev}-${seq}.tmp" "`+eventsDir+`/${ev}-${seq}.json"
 		t.Fatalf("expected non-disabled tools in offered schemas, got %v", offered)
 	}
 	sysPrompt := firstReq.Messages[0].Content
-	if strings.Contains(sysPrompt, "`write_file`") || strings.Contains(sysPrompt, "`bash`:") {
+	if strings.Contains(sysPrompt, "`write_file`") || strings.Contains(sysPrompt, "`bash`") {
 		t.Fatalf("disabled tools leaked into system prompt:\n%s", sysPrompt)
 	}
 	if len(readEvents("PreToolUse")) < 2 {

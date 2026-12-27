@@ -3,6 +3,7 @@ package codersessions
 import (
 	"context"
 	"os"
+	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
 )
@@ -85,4 +86,42 @@ type Question struct {
 type Answer struct {
 	Option int // Negative for a text answer.
 	Text   string
+}
+
+type askIDContextKey struct{}
+
+// WithAskID attaches a stable protocol-level identifier for an interactive ask callback.
+func WithAskID(ctx context.Context, id string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, askIDContextKey{}, id)
+}
+
+// WithSubAskID appends a sub-question discriminator to any ask ID already on ctx.
+func WithSubAskID(ctx context.Context, sub string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sub = strings.TrimSpace(sub)
+	if sub == "" {
+		return ctx
+	}
+	if base := AskIDFromContext(ctx); base != "" {
+		return context.WithValue(ctx, askIDContextKey{}, base+"#"+sub)
+	}
+	return context.WithValue(ctx, askIDContextKey{}, "#"+sub)
+}
+
+// AskIDFromContext returns the stable protocol-level identifier for an interactive ask, if set.
+func AskIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(askIDContextKey{}).(string)
+	return strings.TrimSpace(id)
 }

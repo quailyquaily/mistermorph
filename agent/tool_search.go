@@ -261,6 +261,9 @@ func (e *Engine) unknownToolMessage(st *engineLoopState, name string) string {
 	if st == nil || st.search == nil {
 		return fmt.Sprintf("Error: tool '%s' not found. Available tools: %s", name, e.registry.ToolNames())
 	}
+	if e.isToolDisabled(toolSearchToolName) {
+		return fmt.Sprintf("Error: tool '%s' not found. Available tools: %s", name, e.visibleRegistry(st.search).ToolNames())
+	}
 	return fmt.Sprintf("Error: tool '%s' is not available. Available tools: %s. Use %s to find other tools; a found tool can be called from the next step.",
 		name, e.visibleRegistry(st.search).ToolNames(), toolSearchToolName)
 }

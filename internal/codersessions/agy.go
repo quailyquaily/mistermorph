@@ -137,7 +137,7 @@ func (s *session) agyACP(ctx context.Context, req Request) (string, coderusage.R
 			for _, o := range p.Options {
 				q.Options = append(q.Options, o.Name)
 			}
-			a, err := ask(ctx, req, q)
+			a, err := ask(WithAskID(ctx, string(m.ID)), req, q)
 			if err != nil {
 				return err
 			}

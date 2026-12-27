@@ -188,9 +188,9 @@ func (s *session) copilot(ctx context.Context, req Request) (string, coderusage.
 		)
 		switch method {
 		case "session/request_permission":
-			result, err = s.copilotPermission(ctx, req, m.Params)
+			result, err = s.copilotPermission(WithAskID(ctx, string(m.ID)), req, m.Params)
 		case "elicitation/create":
-			result, err = s.copilotElicitation(ctx, req, m.Params)
+			result, err = s.copilotElicitation(WithAskID(ctx, string(m.ID)), req, m.Params)
 		default:
 			pending = nil
 			_ = s.rpc.replyError(ctx, m.ID, -32601, "Method not found")
@@ -595,7 +595,7 @@ func (s *session) copilotElicitation(ctx context.Context, req Request, params js
 			q.Options = []string{"Yes", "No"}
 			q.ChoicesOnly = true
 		}
-		a, err := ask(ctx, req, q)
+		a, err := ask(WithSubAskID(ctx, key), req, q)
 		if err != nil {
 			return nil, err
 		}

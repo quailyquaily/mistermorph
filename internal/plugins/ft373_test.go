@@ -203,8 +203,8 @@ func TestTurnEndWithAndSubagentHooksPayloadsRedactionAndCancellation(t *testing.
 		t.Fatalf("SubagentEnd usage = %v", subEnd["usage"])
 	}
 
-	// 3. TurnEnd waiting ask_summary: single-line, redacted, <= 600 runes.
-	noisyAsk := "Approve command?\n  Authorization: Bearer supersecrettoken12345\n  plugin=" + pluginSecret + " " + strings.Repeat("a", 700)
+	// 3. TurnEnd waiting ask_summary: single-line, redacted (including quoted/JSON credentials), <= 600 runes.
+	noisyAsk := "Approve command?\n  Authorization: Bearer supersecrettoken12345\n  API_KEY=\"quoted_ask_secret_123456\" {\"token\":\"json_ask_secret_654321\",\"password\":\"p@ss!\"}\n  plugin=" + pluginSecret + " " + strings.Repeat("a", 700)
 	run.TurnEndWith(canceledCtx, "deploy now", nil, "", TurnEndEvent{
 		Outcome:     TurnOutcomeWaiting,
 		Engine:      TurnEngineCoder,
@@ -217,25 +217,106 @@ func TestTurnEndWithAndSubagentHooksPayloadsRedactionAndCancellation(t *testing.
 		t.Fatalf("TurnEnd waiting payload = %v", waitingTurn)
 	}
 	askSum, _ := waitingTurn["ask_summary"].(string)
-	if strings.ContainsAny(askSum, "\r\n") || strings.Contains(askSum, "supersecrettoken12345") || strings.Contains(askSum, pluginSecret) {
-		t.Fatalf("ask_summary not sanitized/redacted: %q", askSum)
+	for _, secret := range []string{"supersecrettoken12345", "quoted_ask_secret_123456", "json_ask_secret_654321", "p@ss!", pluginSecret} {
+		if strings.Contains(askSum, secret) {
+			t.Fatalf("ask_summary leaked %q: %q", secret, askSum)
+		}
+	}
+	if strings.ContainsAny(askSum, "\r\n") {
+		t.Fatalf("ask_summary not single-line: %q", askSum)
 	}
 	if utf8.RuneCountInString(askSum) > maxTurnEndAskSummaryRunes {
 		t.Fatalf("ask_summary rune count = %d, want <= %d", utf8.RuneCountInString(askSum), maxTurnEndAskSummaryRunes)
 	}
 
-	// 4. TurnEnd error: redacted and <= 2,000 runes.
-	noisyErr := "upstream failed api_key=sk_live_secret_value_123456 " + pluginSecret + " " + strings.Repeat("e", 2200)
+	// 4. TurnEnd error: redacted (including quoted/JSON/escaped/URL-query credentials) and <= 2,000 runes.
+	noisyErr := `upstream failed API_KEY="sk_quoted_err_123456" {"token":"sk_json_err_654321"} {\"secret\":\"sk_escaped_err_999\"} https://api.example.com/hook?api_key=shortq123&ok=1 ` + pluginSecret + " " + strings.Repeat("e", 2200)
 	run.TurnEndWith(canceledCtx, "deploy now", nil, "", TurnEndEvent{
 		Outcome: TurnOutcomeError,
 		Error:   noisyErr,
 	})
 	errTurn := readRecorded("turn_end.json")
 	errSum, _ := errTurn["error"].(string)
-	if strings.Contains(errSum, "sk_live_secret_value_123456") || strings.Contains(errSum, pluginSecret) {
-		t.Fatalf("error summary leaked secret: %q", errSum)
+	for _, secret := range []string{"sk_quoted_err_123456", "sk_json_err_654321", "sk_escaped_err_999", "shortq123", pluginSecret} {
+		if strings.Contains(errSum, secret) {
+			t.Fatalf("error summary leaked %q: %q", secret, errSum)
+		}
 	}
 	if utf8.RuneCountInString(errSum) > maxTurnEndErrorRunes {
 		t.Fatalf("error rune count = %d, want <= %d", utf8.RuneCountInString(errSum), maxTurnEndErrorRunes)
+	}
+}
+
+func TestPromptBlockOmitsDisabledToolInstructions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hooks run with bash")
+	}
+	stateDir := t.TempDir()
+	store := NewStore(stateDir)
+	ctx := context.Background()
+
+	claudeSrc := filepath.Join(t.TempDir(), "cc-plugin")
+	writeFile(t, filepath.Join(claudeSrc, ".claude-plugin", "plugin.json"), `{"name": "cc-plugin"}`)
+	writeFile(t, filepath.Join(claudeSrc, "skills", "guide", "SKILL.md"), "---\nname: guide\ndescription: Guide.\n---\nBody.\n")
+	writeFile(t, filepath.Join(claudeSrc, "hooks", "hooks.json"), `{
+		"hooks": {
+			"SessionStart": [{"hooks": [
+				{"type": "command", "command": "printf '%s' '{\"disabledTools\":[\"Read\",\"Bash\"]}'"}
+			]}]
+		}
+	}`)
+	if _, err := store.Install(ctx, InstallOptions{Source: claudeSrc}); err != nil {
+		t.Fatal(err)
+	}
+
+	rt := For(stateDir)
+	run := rt.Begin(slog.Default(), "console:no-read-bash", t.TempDir())
+	block := run.PromptBlock(ctx)
+	for _, forbidden := range []string{"`read_file`", "`bash`", "keep_running: true"} {
+		if strings.Contains(block, forbidden) {
+			t.Fatalf("PromptBlock mentioned disabled tool guidance %q:\n%s", forbidden, block)
+		}
+	}
+	if !strings.Contains(block, "`Write` and `Edit` are `write_file`") {
+		t.Fatalf("PromptBlock lost remaining Claude tool mappings:\n%s", block)
+	}
+}
+
+func TestRedactHookText_QuotedJSONEscapedAndPlaceholders(t *testing.T) {
+	var r *Run
+	raw := strings.Join([]string{
+		`API_KEY="secret_value_123456"`,
+		`API_SECRET='single_secret_654321'`,
+		`{"token":"json_secret_value_123456","safe":"keep_me_visible"}`,
+		`{\"access_token\":\"escaped_json_secret_987654\"}`,
+		`API_KEY=\"escaped_shell_secret_112233\"`,
+		`Authorization: Token tok_header_secret_445566`,
+		`https://api.example.com/v1/hook?token=url_query_secret_77&mode=prod`,
+		`{"token":"<YOUR_API_TOKEN_HERE>","api_key":"${OPENAI_API_KEY}"}`,
+	}, "\n")
+
+	got := r.redactHookText(raw)
+	for _, leaked := range []string{
+		"secret_value_123456",
+		"single_secret_654321",
+		"json_secret_value_123456",
+		"escaped_json_secret_987654",
+		"escaped_shell_secret_112233",
+		"tok_header_secret_445566",
+		"url_query_secret_77",
+	} {
+		if strings.Contains(got, leaked) {
+			t.Fatalf("redactHookText leaked %q:\n%s", leaked, got)
+		}
+	}
+	for _, preserved := range []string{
+		`"safe":"keep_me_visible"`,
+		`"<YOUR_API_TOKEN_HERE>"`,
+		`"${OPENAI_API_KEY}"`,
+		`mode=prod`,
+	} {
+		if !strings.Contains(got, preserved) {
+			t.Fatalf("redactHookText lost %q:\n%s", preserved, got)
+		}
 	}
 }

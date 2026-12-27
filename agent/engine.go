@@ -383,9 +383,6 @@ func New(client llm.Client, registry *tools.Registry, cfg Config, spec PromptSpe
 		for name := range e.disabledTools {
 			e.registry.Remove(name)
 		}
-		if e.disabledTools[toolSearchToolName] {
-			e.toolSearch = nil
-		}
 		if e.disabledTools[codeModeToolName] {
 			e.codeMode = nil
 		}
@@ -411,7 +408,7 @@ func New(client llm.Client, registry *tools.Registry, cfg Config, spec PromptSpe
 	if e.subtaskRunner == nil {
 		e.subtaskRunner = &localSubtaskRunner{engine: e}
 	}
-	if e.toolSearch != nil {
+	if e.toolSearch != nil && !e.isToolDisabled(toolSearchToolName) {
 		if err := e.registry.Register(&toolSearchTool{engine: e}); err != nil {
 			// The runtime refuses a registry with its own tool_search before getting here.
 			e.log.Warn("tool_search_disabled", "error", err.Error())

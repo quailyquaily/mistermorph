@@ -207,6 +207,24 @@ func newDirectCoderQuestionID() string {
 	return "q_" + hex.EncodeToString(raw[:])
 }
 
+func directCoderAskDedupKey(ctx context.Context, q codersessions.Question) string {
+	if id := codersessions.AskIDFromContext(ctx); id != "" {
+		return "id:" + id
+	}
+	var b strings.Builder
+	if q.ChoicesOnly {
+		b.WriteString("q:1\x00")
+	} else {
+		b.WriteString("q:0\x00")
+	}
+	b.WriteString(strings.TrimSpace(q.Text))
+	for _, opt := range q.Options {
+		b.WriteByte('\x00')
+		b.WriteString(strings.TrimSpace(opt))
+	}
+	return b.String()
+}
+
 func formatDirectCoderPromptWithFiles(prompt string, references []daemonruntime.FileReference, workspaceDir string, fileCacheDir string) (string, error) {
 	prompt = strings.TrimSpace(prompt)
 	if len(references) == 0 {
@@ -535,7 +553,8 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 				question.Options = append(question.Options, taskruntime.UserQuestionOption{Label: option})
 			}
 			if pluginRun.HasTurnEnd() {
-				if _, loaded := seenQuestions.LoadOrStore(question.ID, true); !loaded {
+				dedupKey := directCoderAskDedupKey(askCtx, q)
+				if _, loaded := seenQuestions.LoadOrStore(dedupKey, true); !loaded {
 					askSummary := strings.TrimSpace(q.Text)
 					if outputGuard := approvalGuardForGeneration(generation); outputGuard != nil && outputGuard.Enabled() {
 						askSummary, _ = outputGuard.RedactString(askSummary)
@@ -625,8 +644,12 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	if outputGuard := approvalGuardForGeneration(generation); outputGuard != nil && outputGuard.Enabled() {
 		finalText, _ = outputGuard.RedactString(finalText)
 	}
-	if pluginRun.HasTurnEnd() {
-		go pluginRun.TurnEndWith(context.WithoutCancel(ctx), taskText, nil, finalText, plugins.TurnEndEvent{
+	final := &agent.Final{
+		Output: finalText,
+		Plan:   finalPlan,
+	}
+	if reply := outputfmt.FormatFinalOutput(final); reply != "" && pluginRun.HasTurnEnd() {
+		go pluginRun.TurnEndWith(context.WithoutCancel(ctx), taskText, nil, reply, plugins.TurnEndEvent{
 			Outcome:   plugins.TurnOutcomeDone,
 			RunSource: plugins.RunSourceChat,
 			Engine:    plugins.TurnEngineCoder,
@@ -634,10 +657,7 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 			Usage:     turnUsage,
 		})
 	}
-	return &agent.Final{
-		Output: finalText,
-		Plan:   finalPlan,
-	}, agentCtx, nil
+	return final, agentCtx, nil
 }
 
 func recordDirectCoderUsage(ctx context.Context, usageDBPath string, logger *slog.Logger, run coderusage.Run, quota *coderusage.Quota) {

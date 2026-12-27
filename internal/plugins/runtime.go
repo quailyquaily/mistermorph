@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -298,25 +299,29 @@ func sessionStartSource(runSource string) string {
 func (r *Run) PromptBlock(ctx context.Context) string {
 	state := r.rt.session(r.session.Key)
 	state.mu.Lock()
+	var disabled []string
 	if !state.started {
 		source := sessionStartSource(r.session.RunSource)
 		var added []string
-		var disabled []string
+		var rawDisabled []string
 		for _, p := range r.plugins {
 			out := p.run(ctx, r.log, EventSessionStart, r.session, []string{source}, map[string]any{"source": source})
 			added = append(added, out.Context...)
-			disabled = append(disabled, out.DisabledTools...)
+			rawDisabled = append(rawDisabled, out.DisabledTools...)
 		}
+		disabled = NormalizeDisabledTools(rawDisabled)
 		// A run canceled meanwhile leaves the session to be started by the next one.
 		if ctx.Err() == nil {
 			state.started = true
 			state.context = added
-			state.disabledTools = NormalizeDisabledTools(disabled)
+			state.disabledTools = disabled
 		}
+	} else {
+		disabled = append([]string(nil), state.disabledTools...)
 	}
 	notes := append([]string(nil), state.context...)
 	state.mu.Unlock()
-	return renderPluginsPromptBlock(r.plugins, notes, true)
+	return renderPluginsPromptBlock(r.plugins, notes, true, disabled)
 }
 
 // DisabledTools returns the union of canonicalized tool names disabled by SessionStart hooks for
@@ -354,10 +359,16 @@ func (rt *Runtime) SkillsPrompt(log *slog.Logger) ([]Skill, string) {
 	if len(skills) == 0 {
 		return nil, ""
 	}
-	return skills, renderPluginsPromptBlock(withSkills, nil, false)
+	return skills, renderPluginsPromptBlock(withSkills, nil, false, nil)
 }
 
-func renderPluginsPromptBlock(plugins []*Plugin, notes []string, includeHookNotesIntro bool) string {
+func renderPluginsPromptBlock(plugins []*Plugin, notes []string, includeHookNotesIntro bool, disabledTools []string) string {
+	disabled := make(map[string]bool, len(disabledTools))
+	for _, name := range disabledTools {
+		if name = strings.TrimSpace(name); name != "" {
+			disabled[name] = true
+		}
+	}
 	var b strings.Builder
 	b.WriteString("## Plugins\n")
 	if includeHookNotesIntro {
@@ -365,15 +376,51 @@ func renderPluginsPromptBlock(plugins []*Plugin, notes []string, includeHookNote
 	} else {
 		b.WriteString("Installed plugins add the skills named `<plugin>:<skill>` under Available Skills.\n")
 	}
-	b.WriteString("- To load or invoke a plugin's skill (including when referenced as `$<plugin>:<skill>`), read that skill's `file_path` with `read_file` and follow it. Files a skill mentions are relative to its own folder.\n")
+	if !disabled["read_file"] {
+		b.WriteString("- To load or invoke a plugin's skill (including when referenced as `$<plugin>:<skill>`), read that skill's `file_path` with `read_file` and follow it. Files a skill mentions are relative to its own folder.\n")
+	} else {
+		b.WriteString("- Files a plugin's skill mentions are relative to its own folder.\n")
+	}
 	// A plugin with a manifest for this runtime brings its own tool names.
 	for _, p := range plugins {
 		if !p.Native {
-			b.WriteString("- Plugins written for Claude Code name its tools: `Skill` is the step above, `Bash` is `bash`, `Read` is `read_file`, `Write` and `Edit` are `write_file`, `WebFetch` is `url_fetch`, `WebSearch` is `web_search`, `Task`/`Agent` (a subagent) is `spawn`. A tool you do not have: do that step yourself, do not invent a call.\n")
+			if len(disabled) == 0 {
+				b.WriteString("- Plugins written for Claude Code name its tools: `Skill` is the step above, `Bash` is `bash`, `Read` is `read_file`, `Write` and `Edit` are `write_file`, `WebFetch` is `url_fetch`, `WebSearch` is `web_search`, `Task`/`Agent` (a subagent) is `spawn`. A tool you do not have: do that step yourself, do not invent a call.\n")
+			} else {
+				var mappings []string
+				if !disabled["read_file"] {
+					mappings = append(mappings, "`Skill` is the step above")
+				}
+				if !disabled["bash"] {
+					mappings = append(mappings, "`Bash` is `bash`")
+				}
+				if !disabled["read_file"] {
+					mappings = append(mappings, "`Read` is `read_file`")
+				}
+				if !disabled["write_file"] {
+					mappings = append(mappings, "`Write` and `Edit` are `write_file`")
+				}
+				if !disabled["url_fetch"] {
+					mappings = append(mappings, "`WebFetch` is `url_fetch`")
+				}
+				if !disabled["web_search"] {
+					mappings = append(mappings, "`WebSearch` is `web_search`")
+				}
+				if !disabled["spawn"] {
+					mappings = append(mappings, "`Task`/`Agent` (a subagent) is `spawn`")
+				}
+				if len(mappings) > 0 {
+					fmt.Fprintf(&b, "- Plugins written for Claude Code name its tools: %s. A tool you do not have: do that step yourself, do not invent a call.\n", strings.Join(mappings, ", "))
+				} else {
+					b.WriteString("- Plugins written for Claude Code may name tools you do not have: do that step yourself, do not invent a call.\n")
+				}
+			}
 			break
 		}
 	}
-	b.WriteString("- A command whose program must stay up after your reply (a plugin's local server, a watcher, a page it opens) needs `keep_running: true` on the `bash` call; without it the program is stopped when the task ends.\n")
+	if !disabled["bash"] {
+		b.WriteString("- A command whose program must stay up after your reply (a plugin's local server, a watcher, a page it opens) needs `keep_running: true` on the `bash` call; without it the program is stopped when the task ends.\n")
+	}
 	for _, p := range plugins {
 		fmt.Fprintf(&b, "- Plugin `%s`: its folder is `%s`.\n", p.Name, p.Root)
 	}
@@ -770,12 +817,178 @@ func clipAtMostRunes(s string, limit int) string {
 	return strings.TrimSpace(string(runes[:limit-1])) + "…"
 }
 
+var (
+	hookEscapedDoubleQuotedKVRe     = regexp.MustCompile(`(\\+)"([A-Za-z0-9_.-]{1,48})(\\+)"((?:\s|\\[nrt])*[:=](?:\s|\\[nrt])*)(\\+)"([^"\\\r\n]+)(\\+)"`)
+	hookEscapedSingleQuotedKVRe     = regexp.MustCompile(`(\\+)'([A-Za-z0-9_.-]{1,48})(\\+)'((?:\s|\\[nrt])*[:=](?:\s|\\[nrt])*)(\\+)'([^'\\\r\n]+)(\\+)'`)
+	hookUnquotedKeyEscapedQuotedVRe = regexp.MustCompile(`\b([A-Za-z0-9_.-]{1,48})(\s*[:=]\s*)(\\+)(["'])([^"'\\\r\n]+)(\\+)(["'])`)
+	hookDoubleQuotedKVRe            = regexp.MustCompile(`"([A-Za-z0-9_.-]{1,48})"(\s*[:=]\s*)"((?:\\.|[^"\\\r\n])+)"`)
+	hookSingleQuotedKVRe            = regexp.MustCompile(`'([A-Za-z0-9_.-]{1,48})'(\s*[:=]\s*)'((?:\\.|[^'\\\r\n])+)'`)
+	hookUnquotedKeyQuotedVRe        = regexp.MustCompile(`\b([A-Za-z0-9_.-]{1,48})(\s*[:=]\s*)("((?:\\.|[^"\\\r\n])+)"|'((?:\\.|[^'\\\r\n])+)')`)
+	hookQuotedKeyUnquotedVRe        = regexp.MustCompile(`(?:"([A-Za-z0-9_.-]{1,48})"|'([A-Za-z0-9_.-]{1,48})')(\s*[:=]\s*)([A-Za-z0-9._+/=-]{6,})`)
+	hookUnquotedSensitiveKVRe       = regexp.MustCompile(`\b([A-Za-z0-9_.-]{1,48})(\s*[:=]\s*)([A-Za-z0-9._+/=-]{8,})`)
+	hookQuerySensitiveKVRe          = regexp.MustCompile(`([?&])([A-Za-z0-9_.-]{1,48})=([^&#\s"']+)`)
+	hookBearerRe                    = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}`)
+	hookAuthHeaderSchemeRe          = regexp.MustCompile(`(?i)\b(authorization)(\s*:\s*)(basic|token|api-key|digest)(\s+)([A-Za-z0-9._~+/=-]{6,})`)
+)
+
+func isHookSensitiveKey(key string) bool {
+	if guard.IsSensitiveKey(key) {
+		return true
+	}
+	k := strings.ToLower(strings.TrimSpace(key))
+	if k == "" {
+		return false
+	}
+	n := strings.ReplaceAll(strings.ReplaceAll(k, "-", ""), "_", "")
+	return strings.Contains(n, "cookie") ||
+		strings.Contains(n, "passwd") ||
+		strings.Contains(n, "privatekey") ||
+		strings.Contains(n, "accesskey") ||
+		strings.Contains(n, "credential")
+}
+
+func isHookPlaceholderOrSafeValue(key, val string) bool {
+	v := strings.TrimSpace(val)
+	if v == "" || v == "..." || strings.HasPrefix(v, "${") {
+		return true
+	}
+	if strings.HasPrefix(v, "<") && strings.HasSuffix(v, ">") {
+		return true
+	}
+	lower := strings.ToLower(v)
+	switch lower {
+	case "[redacted]", "[redacted_jwt]", "[redacted_env]", "bearer [redacted]", "redacted", "null", "none", "true", "false", "changeme":
+		return true
+	}
+	upper := strings.ToUpper(v)
+	if strings.HasPrefix(upper, "YOUR_") || strings.HasPrefix(upper, "REPLACE_") {
+		return true
+	}
+	lowerKey := strings.ToLower(strings.TrimSpace(key))
+	if strings.HasSuffix(lowerKey, "_tokens") || lowerKey == "tokens" {
+		allDigits := true
+		for _, r := range v {
+			if r < '0' || r > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return true
+		}
+	}
+	return false
+}
+
+func redactHookSensitiveKV(s string) string {
+	s = hookBearerRe.ReplaceAllString(s, "Bearer [redacted]")
+	s = hookAuthHeaderSchemeRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookAuthHeaderSchemeRe.FindStringSubmatch(m)
+		if len(sub) != 6 || isHookPlaceholderOrSafeValue(sub[1], sub[5]) {
+			return m
+		}
+		return sub[1] + sub[2] + sub[3] + sub[4] + "[redacted]"
+	})
+	s = hookEscapedDoubleQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookEscapedDoubleQuotedKVRe.FindStringSubmatch(m)
+		if len(sub) != 8 || sub[1] != sub[3] || sub[1] != sub[5] || sub[1] != sub[7] {
+			return m
+		}
+		if !isHookSensitiveKey(sub[2]) || isHookPlaceholderOrSafeValue(sub[2], sub[6]) {
+			return m
+		}
+		return sub[1] + `"` + sub[2] + sub[3] + `"` + sub[4] + sub[5] + `"[redacted]` + sub[7] + `"`
+	})
+	s = hookEscapedSingleQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookEscapedSingleQuotedKVRe.FindStringSubmatch(m)
+		if len(sub) != 8 || sub[1] != sub[3] || sub[1] != sub[5] || sub[1] != sub[7] {
+			return m
+		}
+		if !isHookSensitiveKey(sub[2]) || isHookPlaceholderOrSafeValue(sub[2], sub[6]) {
+			return m
+		}
+		return sub[1] + `'` + sub[2] + sub[3] + `'` + sub[4] + sub[5] + `'[redacted]` + sub[7] + `'`
+	})
+	s = hookUnquotedKeyEscapedQuotedVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookUnquotedKeyEscapedQuotedVRe.FindStringSubmatch(m)
+		if len(sub) != 8 || sub[3] != sub[6] || sub[4] != sub[7] {
+			return m
+		}
+		if !isHookSensitiveKey(sub[1]) || isHookPlaceholderOrSafeValue(sub[1], sub[5]) {
+			return m
+		}
+		return sub[1] + sub[2] + sub[3] + sub[4] + "[redacted]" + sub[6] + sub[7]
+	})
+	s = hookDoubleQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookDoubleQuotedKVRe.FindStringSubmatch(m)
+		if len(sub) != 4 || !isHookSensitiveKey(sub[1]) || isHookPlaceholderOrSafeValue(sub[1], sub[3]) {
+			return m
+		}
+		return `"` + sub[1] + `"` + sub[2] + `"[redacted]"`
+	})
+	s = hookSingleQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookSingleQuotedKVRe.FindStringSubmatch(m)
+		if len(sub) != 4 || !isHookSensitiveKey(sub[1]) || isHookPlaceholderOrSafeValue(sub[1], sub[3]) {
+			return m
+		}
+		return `'` + sub[1] + `'` + sub[2] + `'[redacted]'`
+	})
+	s = hookUnquotedKeyQuotedVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookUnquotedKeyQuotedVRe.FindStringSubmatch(m)
+		if len(sub) != 6 || !isHookSensitiveKey(sub[1]) {
+			return m
+		}
+		val := sub[4]
+		quote := `"`
+		if sub[5] != "" {
+			val = sub[5]
+			quote = `'`
+		}
+		if isHookPlaceholderOrSafeValue(sub[1], val) {
+			return m
+		}
+		return sub[1] + sub[2] + quote + "[redacted]" + quote
+	})
+	s = hookQuotedKeyUnquotedVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookQuotedKeyUnquotedVRe.FindStringSubmatch(m)
+		if len(sub) != 5 {
+			return m
+		}
+		key := sub[1]
+		quote := `"`
+		if sub[2] != "" {
+			key = sub[2]
+			quote = `'`
+		}
+		if !isHookSensitiveKey(key) || isHookPlaceholderOrSafeValue(key, sub[4]) {
+			return m
+		}
+		return quote + key + quote + sub[3] + "[redacted]"
+	})
+	s = hookQuerySensitiveKVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookQuerySensitiveKVRe.FindStringSubmatch(m)
+		if len(sub) != 4 || !isHookSensitiveKey(sub[2]) || isHookPlaceholderOrSafeValue(sub[2], sub[3]) {
+			return m
+		}
+		return sub[1] + sub[2] + "=[redacted]"
+	})
+	s = hookUnquotedSensitiveKVRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookUnquotedSensitiveKVRe.FindStringSubmatch(m)
+		if len(sub) != 4 || !isHookSensitiveKey(sub[1]) || isHookPlaceholderOrSafeValue(sub[1], sub[3]) {
+			return m
+		}
+		return sub[1] + sub[2] + "[redacted]"
+	})
+	return s
+}
+
 func (r *Run) redactHookText(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return ""
 	}
 	redacted, _ := defaultHookPayloadRedactor.RedactString(s)
+	redacted = redactHookSensitiveKV(redacted)
 	if r != nil {
 		for _, p := range r.plugins {
 			for _, field := range p.Config {
