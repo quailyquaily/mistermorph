@@ -128,3 +128,24 @@ func TestWithActiveTimeoutParentCancelImmediateDuringWait(t *testing.T) {
 		t.Fatalf("context.Cause(ctx) = %v, want %v", context.Cause(ctx), customCause)
 	}
 }
+
+func TestWithActiveTimeoutConcurrentParentCancelRace(t *testing.T) {
+	for range 300 {
+		parent, cancelParent := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cancelParent()
+		}()
+		ctx, cancel := WithActiveTimeout(parent, time.Second)
+		wg.Wait()
+		select {
+		case <-ctx.Done():
+		case <-time.After(200 * time.Millisecond):
+			cancel()
+			t.Fatal("cancelled parent did not propagate to activeTimeoutCtx")
+		}
+		cancel()
+	}
+}

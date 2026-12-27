@@ -177,9 +177,11 @@ func WithActiveTimeout(parent context.Context, timeout time.Duration) (context.C
 		return c, func() {}
 	}
 
+	c.mu.Lock()
 	c.stopParent = context.AfterFunc(parent, func() {
 		c.finish(parent.Err())
 	})
+	c.mu.Unlock()
 	go c.watch()
 
 	return c, func() {

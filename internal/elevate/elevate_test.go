@@ -1,10 +1,12 @@
 package elevate
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -16,6 +18,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
+
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 )
 
 // fakeEnv swaps the package's seams for one test.
@@ -664,12 +668,79 @@ func TestRunAsScriptParsesInPowerShell(t *testing.T) {
 	if err != nil {
 		t.Skip("pwsh is not installed")
 	}
-	script := RunAsScript("Write-Output 'hi'", `C:\work`, `C:\t.log`)
-	check := "$errors = $null; [System.Management.Automation.Language.Parser]::ParseInput($env:MM_SCRIPT, [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count) { $errors | ForEach-Object { $_.Message }; exit 1 }"
-	cmd := exec.Command(pwsh, "-NoProfile", "-Command", check)
-	cmd.Env = append(os.Environ(), "MM_SCRIPT="+script)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("the script does not parse: %v\n%s", err, out)
+	uacWait, err := BeginUACWait(context.Background(), time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uacWait.End()
+	for _, script := range []string{
+		RunAsScript("Write-Output 'hi'", `C:\work`, `C:\t.log`),
+		RunAsScriptWithUACWait("Write-Output 'hi'", `C:\work`, `C:\t.log`, uacWait),
+	} {
+		check := "$errors = $null; [System.Management.Automation.Language.Parser]::ParseInput($env:MM_SCRIPT, [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count) { $errors | ForEach-Object { $_.Message }; exit 1 }"
+		cmd := exec.Command(pwsh, "-NoProfile", "-Command", check)
+		cmd.Env = append(os.Environ(), "MM_SCRIPT="+script)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("the script does not parse: %v\n%s", err, out)
+		}
+	}
+}
+
+func TestRunAsScriptWithUACWaitAndHandshake(t *testing.T) {
+	tr := userwait.NewTracker()
+	ctx := userwait.WithTracker(context.Background(), tr)
+	uacWait, err := BeginUACWait(ctx, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uacWait.End()
+
+	script := RunAsScriptWithUACWait(`Write-Output 'elevated'`, `C:\Users\O'Neil\work`, `C:\Temp\mm-elevated-2.log`, uacWait)
+	if strings.Contains(script, `"`) {
+		t.Fatalf("outer script has a double quote:\n%s", script)
+	}
+	if strings.Contains(script, "-Wait") {
+		t.Fatalf("outer script with UACWait must not pass -Wait to Start-Process:\n%s", script)
+	}
+	waitForExitIdx := strings.Index(script, "$p.WaitForExit()")
+	doneIdx := strings.Index(script, "WriteLine('done')")
+	if doneIdx < 0 || waitForExitIdx < 0 || waitForExitIdx < doneIdx {
+		t.Fatalf("outer script must end UAC wait before $p.WaitForExit():\n%s", script)
+	}
+
+	// Simulate the outer script's UAC prompt handshake followed by command runtime.
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", uacWait.port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	reader := bufio.NewReader(conn)
+	if _, err := fmt.Fprintf(conn, "%s\n", uacWait.token); err != nil {
+		t.Fatal(err)
+	}
+	if ack, err := reader.ReadString('\n'); err != nil || strings.TrimSpace(ack) != "ok" {
+		t.Fatalf("begin ack = %q, %v", ack, err)
+	}
+	if !tr.Waiting() {
+		t.Fatal("expected tracker.Waiting() == true during UAC prompt")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if _, err := fmt.Fprintf(conn, "done\n"); err != nil {
+		t.Fatal(err)
+	}
+	if ack, err := reader.ReadString('\n'); err != nil || strings.TrimSpace(ack) != "ok" {
+		t.Fatalf("end ack = %q, %v", ack, err)
+	}
+	if tr.Waiting() {
+		t.Fatal("expected tracker.Waiting() == false once Start-Process returned and command runtime began")
+	}
+	waitAfterPrompt := tr.WaitDuration()
+	if waitAfterPrompt < 50*time.Millisecond {
+		t.Fatalf("WaitDuration() = %v, want >= 50ms", waitAfterPrompt)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if got := tr.WaitDuration(); got != waitAfterPrompt {
+		t.Fatalf("WaitDuration() grew during command execution: %v -> %v", waitAfterPrompt, got)
 	}
 }
 

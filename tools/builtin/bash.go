@@ -16,7 +16,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/elevate"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
-	"github.com/quailyquaily/mistermorph/internal/userwait"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -157,20 +156,24 @@ func (t *BashTool) executeElevated(ctx context.Context, inv shellInvocation) (st
 			return "", err
 		}
 		defer session.End()
-	} else {
-		defer userwait.Begin(ctx)()
 	}
 	env, err := elevate.SudoEnv(t.Elevation, spec.BuildEnv(t.InjectedEnvVars), inv.Command, deadline, session)
 	if err != nil {
 		return "", err
+	}
+	if t.Elevation.UsesAskpassProgram() {
+		askpassWait, wrappedEnv, err := elevate.WrapAskpassEnv(ctx, env, deadline)
+		if err != nil {
+			return "", err
+		}
+		defer askpassWait.End()
+		env = wrappedEnv
 	}
 	spec.Program = "sudo"
 	spec.ArgsPrefix = elevate.SudoArgs([]string{"bash", "-c"})
 	spec.BuildEnv = func([]shellenv.InjectedEnvVar) []string { return env }
 	// Only sudo's own askpass helper may ask the session for the password.
 	spec.OnStart = session.Started
-	// The user has this long to answer the dialog, on top of the command's own time.
-	inv.Timeout += t.Elevation.Approval()
 	return runElevated(ctx, t.Name(), inv.Command, t.commonConfig(), spec, inv)
 }
 
