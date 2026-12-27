@@ -1,6 +1,6 @@
 ---
 branch: factory/FT368-idle-coder-cli-auto-sleep-and-wake
-round: 2
+round: 3
 ---
 # Coder sessions: automatic idle CLI sleep to reclaim RAM and singleflight transparent wake-on-message
 
@@ -122,3 +122,19 @@ notes:
 - Round 1 P1s resolved: empty-Args panic fixed (unverifiable descendants block sleep with cooldown), helper-subtree traversal and MCP-path matching fixed, snapshot-error cooldown and awareness timeout wiring confirmed.
 - Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass (179 packages); targeted idle-sleep tests pass, including -race; `nsh check` pass; `web/console-nsh/scripts/test.sh` pass (270 files, 0 failed; one unrelated timing failure passed on retry); config-field node tests 4/4 pass. Manager re-ran gofmt check, go vet and go test for internal/codersessions with throwaway HOME (pass). The three P1 findings were reproduced with temporary Go overlay probes using fake CLI servers and process trees.
 - Not checked: real-account end-to-end 30m idle sleep/wake against external authenticated codex/claude/agy/grok providers (covered deterministically with fake servers, injectable clocks and process snapshots); macOS/Windows live behaviour.
+
+## factory · 2026-12-27 17:10
+Fix round 3 built on `factory/FT368-idle-coder-cli-auto-sleep-and-wake` (commit 4bdc975d7), fixing the three P1 findings from the 2026-12-27 14:26 review. The earlier plan still holds; no replan was needed — these were isolated gaps against its stated invariants.
+
+What was built:
+- Startup exemption: removed the root-executable-basename match from `isStartupCoderHelper`, so a descendant sharing the root interpreter/basename within 30s (e.g. `node cli.js` -> `node server.js`) no longer exempts live user work and blocks sleep with the 10-minute cooldown. Added a narrow `isLaunchedNativeCoderServer` recognition (P2) that exempts only a direct child native coder binary (`codex`/`claude`/`agy`/`grok`) launched by a JS runtime running the matching launcher script, where both sides carry the exact server-mode subcommand/flags; descendants beneath it are still inspected.
+- ACP reopen gate: extracted `acpReopenMethod` mirroring grok's exact capability check (`sessionCapabilities["resume"]` -> `session/resume`, else `loadSession` -> `session/load`), shared by grok and agy ACP. `s.acpCanReopen` is recorded on ACP initialize and `isResumable` now requires it for grok/agy-ACP sessions, so a session with `MM_GROK_CAPS=none` is never slept and never loses context to a fresh `session/new`.
+- Graceful EOF shutdown: idle sleep now closes via `closeWithIdleGrace` with `idleSleepExitGrace` (3s, reusing `grokExitGrace`) for zero-grace backends (Codex, Claude, headless Agy), so EOF-aware processes complete cleanup after stdin close before forced termination; explicit Close/Reset keep the immediate `close()` path, and a mid-sleep Reset/Close cancels the idle grace.
+
+Decisions: reused `grokExitGrace` (3s) as the idle-sleep grace, respecting any explicit non-zero rpc grace; gated both ACP backends on `acpCanReopen`. No merge of `origin/master` was needed (no conflicts reported locally; manager did not fetch for the coder).
+
+Installs: none.
+
+Tests: coder ran `gofmt` check, `go vet ./...`, `go test -race -count=1 ./internal/codersessions`, and `go test ./...` in a throwaway HOME — all PASS. Manager re-ran gofmt check, `go vet ./...`, and `go test -count=1 ./internal/codersessions` in a throwaway HOME — PASS. Console sources unchanged this round, so `nsh check` / Console test script were not re-run.
+
+Not checked: live interactive end-to-end sleep/wake against real authenticated codex/claude/agy/grok providers over real 30m intervals, and macOS/Windows process-tree behaviour, were not done; covered deterministically with fake CLI servers, injectable clocks, and process snapshots.
