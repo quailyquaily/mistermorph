@@ -3,6 +3,8 @@ package agent
 import (
 	"encoding/json"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/quailyquaily/mistermorph/llm"
 )
@@ -187,6 +189,12 @@ func selectTranscriptPrefix(blocks []transcriptBlock, targetTokens int) (transcr
 	return selection, true
 }
 
+const (
+	messageFramingTokens            = 10
+	toolCallFramingTokens           = 8
+	unmeasuredImagePlaceholderToken = 1600
+)
+
 func estimateMessagesTokens(messages []llm.Message) int {
 	total := 0
 	for _, message := range messages {
@@ -196,17 +204,90 @@ func estimateMessagesTokens(messages []llm.Message) int {
 }
 
 func estimateMessageTokens(message llm.Message) int {
-	raw, err := json.Marshal(message)
-	if err != nil {
-		return 1
+	tokens := messageFramingTokens
+	if len(message.Parts) > 0 {
+		hasTextPart := false
+		for _, part := range message.Parts {
+			if isImagePart(part) {
+				tokens += unmeasuredImagePlaceholderToken
+				continue
+			}
+			if part.Text != "" {
+				hasTextPart = true
+			}
+			tokens += estimateTextTokens(part.Text)
+		}
+		if !hasTextPart && message.Content != "" {
+			tokens += estimateTextTokens(message.Content)
+		}
+	} else if message.Content != "" {
+		tokens += estimateTextTokens(message.Content)
 	}
-	// This estimate is only used to choose a safe prefix. Provider usage remains
-	// the authoritative input-token count.
-	tokens := (len(raw) + 2) / 3
+	if message.ReasoningContent != "" {
+		tokens += estimateTextTokens(message.ReasoningContent)
+	}
+	for _, tc := range message.ToolCalls {
+		tokens += toolCallFramingTokens
+		tokens += estimateTextTokens(tc.Name) + estimateTextTokens(tc.ID)
+		if strings.TrimSpace(tc.RawArguments) != "" {
+			tokens += estimateTextTokens(tc.RawArguments)
+		} else if len(tc.Arguments) > 0 {
+			if raw, err := json.Marshal(tc.Arguments); err == nil {
+				tokens += estimateTextTokens(string(raw))
+			}
+		}
+	}
+	if normalizedMessageRole(message.Role) == "tool" || strings.TrimSpace(message.ToolCallID) != "" {
+		tokens += toolCallFramingTokens
+		tokens += estimateTextTokens(message.ToolCallID)
+	}
 	if tokens < 1 {
 		return 1
 	}
 	return tokens
+}
+
+func estimateToolSchemaTokens(tool llm.Tool) int {
+	return toolCallFramingTokens +
+		estimateTextTokens(tool.Name) +
+		estimateTextTokens(tool.Description) +
+		estimateTextTokens(tool.ParametersJSON)
+}
+
+func estimateTextTokens(text string) int {
+	if text == "" {
+		return 0
+	}
+	asciiBytes := 0
+	cjkRunes := 0
+	otherBytes := 0
+	for _, r := range text {
+		switch {
+		case r < 0x80:
+			asciiBytes++
+		case isCJKRune(r):
+			cjkRunes++
+		default:
+			otherBytes += utf8.RuneLen(r)
+		}
+	}
+	return (asciiBytes+3)/4 + (cjkRunes+1)/2 + (otherBytes+2)/3
+}
+
+func isCJKRune(r rune) bool {
+	if (r >= 0x4E00 && r <= 0x9FFF) ||
+		(r >= 0x3400 && r <= 0x4DBF) ||
+		(r >= 0x3000 && r <= 0x30FF) ||
+		(r >= 0xAC00 && r <= 0xD7AF) ||
+		(r >= 0xFF00 && r <= 0xFFEF) ||
+		(r >= 0xF900 && r <= 0xFAFF) ||
+		(r >= 0x20000 && r <= 0x2FA1F) {
+		return true
+	}
+	return unicode.Is(unicode.Han, r) ||
+		unicode.Is(unicode.Hiragana, r) ||
+		unicode.Is(unicode.Katakana, r) ||
+		unicode.Is(unicode.Hangul, r)
 }
 
 func normalizedMessageRole(role string) string {

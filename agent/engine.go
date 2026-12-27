@@ -505,11 +505,15 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		}
 	}
 
-	for historyIndex, m := range opts.History {
+	historyForPrompt := opts.History
+	if opts.Prefix == nil && hasCheckpoint {
+		historyForPrompt = reapplyCheckpointClearedToolOutputs(opts.History, opts.HistoryBoundaries, loadedCheckpoint)
+	}
+	for historyIndex, m := range historyForPrompt {
 		if strings.TrimSpace(strings.ToLower(m.Role)) == "system" {
 			continue
 		}
-		if strings.TrimSpace(m.Content) == "" && len(m.Parts) == 0 {
+		if strings.TrimSpace(m.Content) == "" && len(m.Parts) == 0 && len(m.ToolCalls) == 0 {
 			continue
 		}
 		messageIndex := len(messages)
@@ -634,6 +638,7 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 		contextCompactionOnly: opts.ContextCompactionOnly,
 		contextWindowTokens:   contextWindowTokens,
 	}
+	initLoopCompactionState(loopState, loadedCheckpoint, hasCheckpoint)
 	if opts.ContextCompactionOnly {
 		loopState.protectLastMessage()
 	}
