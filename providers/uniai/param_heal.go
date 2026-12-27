@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
@@ -174,7 +175,8 @@ func inspectProviderHTTPError(err error) (meta llm.HTTPErrorMeta, extraBody stri
 		}
 		if rawJSON := strings.TrimSpace(apiErr.RawJSON()); rawJSON != "" {
 			meta.BodyKnown = true
-			meta.BodyEmpty = rawJSON == "{}"
+			meta.BodyEmpty = llm.IsBareStatusBody(meta.StatusCode, rawJSON)
+			meta.Body = rawJSON
 			return meta, "", true
 		}
 		if apiErr.Response != nil && apiErr.Response.Body != nil {
@@ -183,7 +185,8 @@ func inspectProviderHTTPError(err error) (meta llm.HTTPErrorMeta, extraBody stri
 			if readErr == nil {
 				trimmed := strings.TrimSpace(string(data))
 				meta.BodyKnown = true
-				meta.BodyEmpty = trimmed == "" || trimmed == "{}"
+				meta.BodyEmpty = llm.IsBareStatusBody(meta.StatusCode, trimmed)
+				meta.Body = trimmed
 				if !meta.BodyEmpty {
 					extraBody = trimmed
 				}
@@ -191,13 +194,23 @@ func inspectProviderHTTPError(err error) (meta llm.HTTPErrorMeta, extraBody stri
 		}
 		return meta, extraBody, true
 	}
+	var awsErr *awshttp.ResponseError
+	if errors.As(err, &awsErr) && awsErr != nil && awsErr.Response != nil {
+		meta.StatusCode = awsErr.HTTPStatusCode()
+		if awsErr.Response.Header != nil {
+			meta.RetryAfter = strings.TrimSpace(awsErr.Response.Header.Get("Retry-After"))
+			meta.RetryAfterMS = strings.TrimSpace(awsErr.Response.Header.Get("Retry-After-Ms"))
+		}
+		return meta, "", true
+	}
 	var evalErr *evaluate.APIError
 	if errors.As(err, &evalErr) && evalErr != nil {
 		meta.StatusCode = evalErr.StatusCode
 		meta.RetryAfter = strings.TrimSpace(evalErr.RetryAfter)
 		trimmed := strings.TrimSpace(string(evalErr.Body))
 		meta.BodyKnown = true
-		meta.BodyEmpty = trimmed == "" || trimmed == "{}"
+		meta.BodyEmpty = llm.IsBareStatusBody(meta.StatusCode, trimmed)
+		meta.Body = trimmed
 		return meta, "", true
 	}
 	return llm.HTTPErrorMeta{}, "", false

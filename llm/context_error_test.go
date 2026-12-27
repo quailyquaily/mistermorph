@@ -105,6 +105,52 @@ func TestIsContextLengthErrorForTokensAndWrapper(t *testing.T) {
 			tokens: OpaqueContextLengthTokenThreshold + 1,
 			want:   true,
 		},
+		{
+			name: "large payload plain-text 400 Bad Request body matches",
+			err: WrapHTTPError(
+				errors.New(`POST "https://api.example.com/v1/chat/completions": 400 Bad Request`),
+				"",
+				HTTPErrorMeta{StatusCode: 400, BodyKnown: true, BodyEmpty: false, Body: "400 Bad Request\n"},
+			),
+			tokens: OpaqueContextLengthTokenThreshold + 1,
+			want:   true,
+		},
+		{
+			name: "small payload plain-text 400 Bad Request body does not match",
+			err: WrapHTTPError(
+				errors.New(`POST "https://api.example.com/v1/chat/completions": 400 Bad Request`),
+				"",
+				HTTPErrorMeta{StatusCode: 400, BodyKnown: true, BodyEmpty: true, Body: "400 Bad Request"},
+			),
+			tokens: OpaqueContextLengthTokenThreshold,
+			want:   false,
+		},
+		{
+			name: "large payload plain-text Bad Request reason phrase matches",
+			err: WrapHTTPError(
+				errors.New(`anthropic api error: status 400: 400 Bad Request`),
+				"",
+				HTTPErrorMeta{StatusCode: 400, BodyKnown: true, BodyEmpty: false, Body: "Bad Request"},
+			),
+			tokens: OpaqueContextLengthTokenThreshold + 1,
+			want:   true,
+		},
+		{
+			name:   "large payload anthropic repeated 400 Bad Request string fallback matches",
+			err:    errors.New(`anthropic api error: status 400: 400 Bad Request`),
+			tokens: OpaqueContextLengthTokenThreshold + 1,
+			want:   true,
+		},
+		{
+			name: "large payload plain-text diagnostic body after 400 Bad Request does not match",
+			err: WrapHTTPError(
+				errors.New(`POST "https://api.example.com/v1/chat/completions": 400 Bad Request`),
+				"",
+				HTTPErrorMeta{StatusCode: 400, BodyKnown: true, BodyEmpty: false, Body: "400 Bad Request: invalid tool schema"},
+			),
+			tokens: OpaqueContextLengthTokenThreshold + 50_000,
+			want:   false,
+		},
 	}
 
 	for _, tt := range tests {

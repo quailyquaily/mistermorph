@@ -30,6 +30,7 @@ type HTTPErrorMeta struct {
 	RetryAfterMS string
 	BodyKnown    bool
 	BodyEmpty    bool
+	Body         string
 }
 
 // HTTPErrorCarrier is implemented by provider errors that attach structured HTTP response metadata.
@@ -176,6 +177,73 @@ func IsContextLengthErrorForTokens(err error, estimatedTokens int) bool {
 	return IsOpaqueBareContextStatusError(err)
 }
 
+// IsBareStatusBody reports whether an HTTP 400 or 413 response body carries no diagnostic
+// detail beyond an empty object or the bare HTTP status code and/or standard reason phrase
+// (for example "", "{}", "400", "Bad Request", or "400 Bad Request").
+func IsBareStatusBody(statusCode int, body string) bool {
+	if statusCode != 0 && statusCode != 400 && statusCode != 413 {
+		return false
+	}
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" || trimmed == "{}" {
+		return true
+	}
+	if strings.ContainsAny(trimmed, "{[<>") {
+		return false
+	}
+	s := strings.ToLower(trimmed)
+	s = strings.Trim(s, " \t\r\n:;-.,)")
+	for _, prefix := range []string{"http/1.1", "http/1.0", "http/2.0", "http/2", "http/3", "http", "status code", "status"} {
+		if after, ok := cutBareStatusToken(s, prefix); ok {
+			s = strings.Trim(after, " \t\r\n:;-.,=)")
+			break
+		}
+	}
+	code := statusCode
+	if after, ok := cutBareStatusToken(s, "400"); ok && (code == 0 || code == 400) {
+		code = 400
+		s = strings.Trim(after, " \t\r\n:;-.,)")
+	} else if after, ok := cutBareStatusToken(s, "413"); ok && (code == 0 || code == 413) {
+		code = 413
+		s = strings.Trim(after, " \t\r\n:;-.,)")
+	}
+	if code != 400 && code != 413 {
+		return false
+	}
+	if s == "" || s == "{}" {
+		return true
+	}
+	var phrases []string
+	switch code {
+	case 400:
+		phrases = []string{"bad request"}
+	case 413:
+		phrases = []string{"request entity too large", "payload too large", "content too large"}
+	}
+	for _, phrase := range phrases {
+		if after, ok := cutBareStatusToken(s, phrase); ok {
+			rest := strings.Trim(after, " \t\r\n:;-.,)")
+			return rest == "" || rest == "{}"
+		}
+	}
+	return false
+}
+
+func cutBareStatusToken(s, prefix string) (string, bool) {
+	after, ok := strings.CutPrefix(s, prefix)
+	if !ok {
+		return "", false
+	}
+	if after == "" {
+		return "", true
+	}
+	first := after[0]
+	if (first >= 'a' && first <= 'z') || (first >= '0' && first <= '9') || first == '_' || first == '/' {
+		return "", false
+	}
+	return after, true
+}
+
 // IsOpaqueBareContextStatusError reports whether err is an HTTP 400 or 413 response with no
 // diagnostic body beyond the bare status code / reason phrase (or an empty "{}" body).
 func IsOpaqueBareContextStatusError(err error) bool {
@@ -186,11 +254,14 @@ func IsOpaqueBareContextStatusError(err error) bool {
 		if meta.StatusCode != 0 && meta.StatusCode != 400 && meta.StatusCode != 413 {
 			return false
 		}
-		if meta.BodyKnown && !meta.BodyEmpty {
-			return false
-		}
-		if (meta.StatusCode == 400 || meta.StatusCode == 413) && meta.BodyKnown && meta.BodyEmpty {
-			return true
+		if meta.BodyKnown {
+			isBare := meta.BodyEmpty || (meta.Body != "" && IsBareStatusBody(meta.StatusCode, meta.Body))
+			if !isBare {
+				return false
+			}
+			if meta.StatusCode == 400 || meta.StatusCode == 413 {
+				return true
+			}
 		}
 	}
 
@@ -203,10 +274,10 @@ func IsOpaqueBareContextStatusError(err error) bool {
 	var tail string
 	if loc := bareStatusWordPattern.FindStringSubmatchIndex(lower); len(loc) == 4 {
 		codeStr = lower[loc[2]:loc[3]]
-		tail = lower[loc[1]:]
+		tail = raw[loc[1]:]
 	} else if loc := bareStatusSDKPattern.FindStringSubmatchIndex(raw); len(loc) == 4 {
 		codeStr = raw[loc[2]:loc[3]]
-		tail = strings.ToLower(raw[loc[3]:])
+		tail = raw[loc[3]:]
 	} else {
 		return false
 	}
@@ -214,15 +285,7 @@ func IsOpaqueBareContextStatusError(err error) bool {
 	if parseErr != nil || (code != 400 && code != 413) {
 		return false
 	}
-	tail = strings.Trim(tail, " \t\r\n:;-.,)")
-	if code == 400 {
-		if after, ok := strings.CutPrefix(tail, "bad request"); ok {
-			if after == "" || strings.ContainsRune(" \t\r\n:;-.,){", rune(after[0])) {
-				tail = strings.Trim(after, " \t\r\n:;-.,)")
-			}
-		}
-	}
-	return tail == "" || tail == "{}"
+	return IsBareStatusBody(code, tail)
 }
 
 // EstimateRequestTokens estimates the outgoing request token size using the same ~3 bytes-per-token

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -372,44 +373,110 @@ func TestTransient429FailoverPolicyWithFallbacks(t *testing.T) {
 }
 
 func TestUniaiHTTPHeadersFlowIntoFallbackClientRetryAfter(t *testing.T) {
-	// openai-go internally retries 429 unless X-Should-Retry: false is set on the HTTP response;
-	// setting X-Should-Retry: false isolates the mistermorph fallbackClient + uniai boundary.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Should-Retry", "false")
-		w.Header().Set("Retry-After", "90")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"error":{"message":"Rate limit reached"}}`))
-	}))
-	defer server.Close()
+	for _, provider := range []string{"openai", "anthropic", "gemini"} {
+		for _, maxRetries := range []int{0, 1} {
+			name := provider
+			if maxRetries == 1 {
+				name += "/max_retries_1"
+			}
+			t.Run(name, func(t *testing.T) {
+				var hits atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					hits.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("Retry-After", "90")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"error":{"message":"Rate limit reached"}}`))
+				}))
+				defer server.Close()
 
-	base, err := uniaiProvider.New(uniaiProvider.Config{
-		Provider: "openai",
-		Endpoint: server.URL,
-		APIKey:   "test-key",
-		Model:    "gpt-5.2",
-		Pricing:  &uniaiapi.PricingCatalog{},
+				base, err := uniaiProvider.New(uniaiProvider.Config{
+					Provider: provider,
+					Endpoint: server.URL,
+					APIKey:   "test-key",
+					Model:    "gpt-5.2",
+					Pricing:  &uniaiapi.PricingCatalog{},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				client := NewFallbackClient(FallbackClientOptions{Primary: base})
+				start := time.Now()
+				_, chatErr := client.Chat(context.Background(), llm.Request{
+					MaxRetries: maxRetries,
+					Messages:   []llm.Message{{Role: "user", Content: "ping"}},
+				})
+				if chatErr == nil {
+					t.Fatal("expected 429 error")
+				}
+				if got := hits.Load(); got != 1 {
+					t.Fatalf("HTTP hits = %d, want 1 (no SDK internal retry or same-profile retry)", got)
+				}
+				if got := parseRetryAfter(chatErr); got != 90*time.Second {
+					t.Fatalf("parseRetryAfter(%s 429) = %s, want 90s from HTTP header", provider, got)
+				}
+				if !strings.Contains(chatErr.Error(), "1m30s") {
+					t.Fatalf("expected reset window note in >60s Retry-After error (maxRetries=%d), got %q", maxRetries, chatErr.Error())
+				}
+				if elapsed := time.Since(start); elapsed > 2*time.Second {
+					t.Fatalf("Retry-After > 60s should not sleep, elapsed = %s", elapsed)
+				}
+			})
+		}
+	}
+
+	t.Run("openai insufficient_quota makes 1 HTTP hit and fails over without SDK internal retries", func(t *testing.T) {
+		var primaryHits, fallbackHits atomic.Int32
+		primaryServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			primaryHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}`))
+		}))
+		defer primaryServer.Close()
+
+		fallbackServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fallbackHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"cmpl-fb","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"fallback ok"},"finish_reason":"stop"}]}`))
+		}))
+		defer fallbackServer.Close()
+
+		primaryBase, err := uniaiProvider.New(uniaiProvider.Config{
+			Provider: "openai",
+			Endpoint: primaryServer.URL,
+			APIKey:   "test-key",
+			Model:    "gpt-5.2",
+			Pricing:  &uniaiapi.PricingCatalog{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fallbackBase, err := uniaiProvider.New(uniaiProvider.Config{
+			Provider: "openai",
+			Endpoint: fallbackServer.URL,
+			APIKey:   "test-key",
+			Model:    "gpt-5.2-backup",
+			Pricing:  &uniaiapi.PricingCatalog{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		client := NewFallbackClient(FallbackClientOptions{
+			Primary:   primaryBase,
+			Fallbacks: []FallbackCandidate{{Profile: "backup", Model: "gpt-5.2-backup", Client: fallbackBase}},
+		})
+		res, chatErr := client.Chat(context.Background(), llm.Request{
+			Messages: []llm.Message{{Role: "user", Content: "hello"}},
+		})
+		if chatErr != nil || res.Text != "fallback ok" {
+			t.Fatalf("res=%+v err=%v, want fallback ok", res, chatErr)
+		}
+		if primaryHits.Load() != 1 || fallbackHits.Load() != 1 {
+			t.Fatalf("HTTP hits primary=%d fallback=%d, want 1 and 1", primaryHits.Load(), fallbackHits.Load())
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := NewFallbackClient(FallbackClientOptions{Primary: base})
-	start := time.Now()
-	_, chatErr := client.Chat(context.Background(), llm.Request{
-		Messages: []llm.Message{{Role: "user", Content: "ping"}},
-	})
-	if chatErr == nil {
-		t.Fatal("expected 429 error")
-	}
-	if got := parseRetryAfter(chatErr); got != 90*time.Second {
-		t.Fatalf("parseRetryAfter(uniai 429) = %s, want 90s from HTTP header", got)
-	}
-	if !strings.Contains(chatErr.Error(), "1m30s") {
-		t.Fatalf("expected reset window note in >60s Retry-After error, got %q", chatErr.Error())
-	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("Retry-After > 60s should not sleep, elapsed = %s", elapsed)
-	}
 }
 
 func TestOpaqueLarge400ReachesEngineContextCompactionWithoutFallbackSwallowing(t *testing.T) {
@@ -457,5 +524,91 @@ func TestOpaqueLarge400ReachesEngineContextCompactionWithoutFallbackSwallowing(t
 	}
 	if primaryCalls != 2 || compactCalls != 1 || fallbackCalls != 0 {
 		t.Fatalf("primaryCalls=%d compactCalls=%d fallbackCalls=%d, want 2, 1, 0", primaryCalls, compactCalls, fallbackCalls)
+	}
+
+	// End-to-end over real HTTP + uniai client: a 310,000-byte request answered with plain-text
+	// "400 Bad Request" body must fast-path into compaction in 1 HTTP call with 0 fallback hops.
+	var httpPrimaryChatHits, httpCompactHits, httpFallbackHits atomic.Int32
+	primaryHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body []byte
+		if r.Body != nil {
+			buf := make([]byte, 400_000)
+			for {
+				n, err := r.Body.Read(buf)
+				body = append(body, buf[:n]...)
+				if err != nil {
+					break
+				}
+			}
+		}
+		if !strings.Contains(string(body), "follow up question") {
+			httpCompactHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"cmpl-compact","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"summary\":\"compacted\",\"user_intent\":[\"finish\"],\"references\":{\"files\":[],\"directories\":[],\"urls\":[]},\"progress\":{\"completed\":[\"step1\"],\"in_progress\":[],\"pending\":[]},\"intermediate_results\":[]}"},"finish_reason":"stop"}]}`))
+			return
+		}
+		if len(body) > 300_000 {
+			httpPrimaryChatHits.Add(1)
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte("400 Bad Request"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		httpPrimaryChatHits.Add(1)
+		_, _ = w.Write([]byte(`{"id":"cmpl-ok","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"type\":\"final\",\"output\":\"http-compacted-ok\"}"},"finish_reason":"stop"}]}`))
+	}))
+	defer primaryHTTP.Close()
+
+	fallbackHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpFallbackHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"cmpl-fb","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"type\":\"final\",\"output\":\"wrong-fallback\"}"},"finish_reason":"stop"}]}`))
+	}))
+	defer fallbackHTTP.Close()
+
+	realPrimary, err := uniaiProvider.New(uniaiProvider.Config{
+		Provider: "openai",
+		Endpoint: primaryHTTP.URL,
+		APIKey:   "test-key",
+		Model:    "custom-large-window-model",
+		CacheTTL: "off",
+		Pricing:  &uniaiapi.PricingCatalog{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	realFallback, err := uniaiProvider.New(uniaiProvider.Config{
+		Provider: "openai",
+		Endpoint: fallbackHTTP.URL,
+		APIKey:   "test-key",
+		Model:    "backup",
+		CacheTTL: "off",
+		Pricing:  &uniaiapi.PricingCatalog{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpEngine := agent.New(
+		NewFallbackClient(FallbackClientOptions{
+			Primary:   realPrimary,
+			Fallbacks: []FallbackCandidate{{Model: "backup", Client: realFallback}},
+		}),
+		tools.NewRegistry(),
+		cfg,
+		agent.DefaultPromptSpec(),
+	)
+	httpFinal, _, err := httpEngine.Run(context.Background(), "follow up question", agent.RunOptions{
+		Scene:               "chat.loop",
+		History:             history,
+		HistoryBoundaries:   []string{"old-boundary"},
+		ContextWindowTokens: 500_000,
+	})
+	if err != nil || httpFinal == nil || httpFinal.Output != "http-compacted-ok" {
+		t.Fatalf("httpFinal=%+v err=%v, want http-compacted-ok", httpFinal, err)
+	}
+	if httpPrimaryChatHits.Load() != 2 || httpCompactHits.Load() != 1 || httpFallbackHits.Load() != 0 {
+		t.Fatalf("HTTP hits primaryChat=%d compact=%d fallback=%d, want 2 (1 fast-path 400 + 1 post-compaction), 1, 0",
+			httpPrimaryChatHits.Load(), httpCompactHits.Load(), httpFallbackHits.Load())
 	}
 }

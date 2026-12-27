@@ -536,9 +536,10 @@ func TestClientChatCoreFieldRefusalDoesNotStripToolsOrHeal(t *testing.T) {
 
 func TestClientChatNonOpenAIErrorBodyAndHeadersPreservedAcrossRedaction(t *testing.T) {
 	const secret = "sk-non-openai-body-secret-99"
+	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Should-Retry", "false")
 		w.Header().Set("Retry-After-Ms", "1750")
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = fmt.Fprintf(w, `{"detail":"quota exceeded for token %s"}`, secret)
@@ -560,6 +561,9 @@ func TestClientChatNonOpenAIErrorBodyAndHeadersPreservedAcrossRedaction(t *testi
 	})
 	if chatErr == nil {
 		t.Fatal("expected 429 error")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("HTTP calls = %d, want 1 (SDK internal 429 retry must be disabled)", got)
 	}
 	if strings.Contains(chatErr.Error(), secret) || !strings.Contains(chatErr.Error(), "[redacted]") {
 		t.Fatalf("expected secret redacted from non-OpenAI body, got %q", chatErr.Error())
@@ -722,6 +726,250 @@ func TestClientChatParamHealingMax3BoundAndForceJSONPrecedence(t *testing.T) {
 		wg.Wait()
 		if got := len(client.snapshotUnsupportedParams(client.unsupportedParamCacheKey("gpt-5.2"))); got != 4 {
 			t.Fatalf("cached count = %d, want 4", got)
+		}
+	})
+}
+
+func TestClientChatSingleHTTPAttemptAndHeaderCaptureAcrossProviders(t *testing.T) {
+	t.Run("openai insufficient_quota makes 1 HTTP request without X-Should-Retry masking", func(t *testing.T) {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}`))
+		}))
+		defer server.Close()
+
+		client, err := New(Config{
+			Provider: "openai",
+			Endpoint: server.URL,
+			APIKey:   "test-key",
+			Model:    "gpt-5.2",
+			Pricing:  &uniaiapi.PricingCatalog{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, chatErr := client.Chat(context.Background(), llm.Request{
+			Messages: []llm.Message{{Role: "user", Content: "ping"}},
+		})
+		if chatErr == nil {
+			t.Fatal("expected 429 insufficient_quota error")
+		}
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("HTTP calls = %d, want 1", got)
+		}
+	})
+
+	for _, provider := range []string{"anthropic", "gemini"} {
+		t.Run(provider+" plain transport 429 captures Retry-After header", func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Retry-After", "90")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":{"message":"rate limit exceeded"}}`))
+			}))
+			defer server.Close()
+
+			client, err := New(Config{
+				Provider: provider,
+				Endpoint: server.URL,
+				APIKey:   "test-key",
+				Model:    "test-model",
+				Pricing:  &uniaiapi.PricingCatalog{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, chatErr := client.Chat(context.Background(), llm.Request{
+				Messages: []llm.Message{{Role: "user", Content: "ping"}},
+			})
+			if chatErr == nil {
+				t.Fatal("expected 429 error")
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("HTTP calls = %d, want 1", got)
+			}
+			meta, ok := llm.ExtractHTTPErrorMeta(chatErr)
+			if !ok || meta.StatusCode != 429 || meta.RetryAfter != "90" {
+				t.Fatalf("ExtractHTTPErrorMeta(%s) = (%+v, %v), want status 429 with Retry-After=90", provider, meta, ok)
+			}
+		})
+	}
+}
+
+func TestClientChatGPT55PromptCacheRetentionHealingStaysAbsentOnWire(t *testing.T) {
+	for _, provider := range []string{"openai", "openai_resp"} {
+		t.Run(provider, func(t *testing.T) {
+			var calls atomic.Int32
+			var seenBodies []map[string]any
+			var mu sync.Mutex
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				seenBodies = append(seenBodies, body)
+				mu.Unlock()
+
+				if _, hasRetention := body["prompt_cache_retention"]; hasRetention {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: 'prompt_cache_retention' is not supported"}}`))
+					return
+				}
+				if _, hasKey := body["prompt_cache_key"]; !hasKey {
+					http.Error(w, "expected prompt_cache_key to remain present", http.StatusInternalServerError)
+					return
+				}
+
+				w.Header().Set("Content-Type", "application/json")
+				if provider == "openai_resp" {
+					_, _ = w.Write([]byte(`{"id":"resp_1","object":"response","status":"completed","model":"gpt-5.5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"gpt55 ok"}]}]}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":"cmpl_1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"gpt55 ok"},"finish_reason":"stop"}]}`))
+			}))
+			defer server.Close()
+
+			cfg := Config{
+				Provider: provider,
+				Endpoint: server.URL,
+				APIKey:   "test-key",
+				Model:    "gpt-5.5",
+				CacheTTL: "short",
+				Pricing:  &uniaiapi.PricingCatalog{},
+			}
+			client1, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := llm.Request{
+				Messages: []llm.Message{
+					{Role: "system", Content: "stable system instructions"},
+					{Role: "user", Content: "hello gpt-5.5"},
+				},
+			}
+
+			res1, err := client1.Chat(context.Background(), req)
+			if err != nil || res1.Text != "gpt55 ok" {
+				t.Fatalf("first Chat() res=%+v err=%v", res1, err)
+			}
+			if got := calls.Load(); got != 2 {
+				t.Fatalf("first Chat() HTTP calls = %d, want 2 (1 rejected + 1 healed)", got)
+			}
+
+			// Subsequent call via a fresh Client sharing (provider, baseURL, model) hits the
+			// learned cache and omits prompt_cache_retention on the very first wire request.
+			client2, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res2, err := client2.Chat(context.Background(), req)
+			if err != nil || res2.Text != "gpt55 ok" {
+				t.Fatalf("second Chat() res=%+v err=%v", res2, err)
+			}
+			if got := calls.Load(); got != 3 {
+				t.Fatalf("total HTTP calls after cached Chat() = %d, want 3", got)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if len(seenBodies) != 3 {
+				t.Fatalf("recorded bodies = %d, want 3", len(seenBodies))
+			}
+			if _, ok := seenBodies[0]["prompt_cache_retention"]; !ok {
+				t.Fatalf("attempt 1 expected initial prompt_cache_retention: %#v", seenBodies[0])
+			}
+			for idx := 1; idx < 3; idx++ {
+				if _, ok := seenBodies[idx]["prompt_cache_retention"]; ok {
+					t.Fatalf("request %d unexpectedly re-injected prompt_cache_retention: %#v", idx+1, seenBodies[idx])
+				}
+				if _, ok := seenBodies[idx]["prompt_cache_key"]; !ok {
+					t.Fatalf("request %d lost prompt_cache_key: %#v", idx+1, seenBodies[idx])
+				}
+			}
+		})
+	}
+}
+
+func TestClientChatContextLengthFastPathPrecedesForceJSONAndParamHeal(t *testing.T) {
+	t.Run("explicit context error naming response_format and reasoning_effort makes 1 HTTP request", func(t *testing.T) {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"maximum context length exceeded while validating unsupported parameter 'response_format' and 'reasoning_effort'"}}`))
+		}))
+		defer server.Close()
+
+		client, err := New(Config{
+			Provider:        "openai",
+			Endpoint:        server.URL,
+			APIKey:          "test-key",
+			Model:           "gpt-5.2",
+			ReasoningEffort: "high",
+			Pricing:         &uniaiapi.PricingCatalog{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, chatErr := client.Chat(context.Background(), llm.Request{
+			Messages:  []llm.Message{{Role: "user", Content: "hi"}},
+			ForceJSON: true,
+		})
+		if !llm.IsContextLengthError(chatErr) || !errors.Is(chatErr, llm.ErrContextLength) {
+			t.Fatalf("expected marked context length error, got %v", chatErr)
+		}
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("HTTP calls = %d, want 1 (must return before ForceJSON drop or param heal)", got)
+		}
+		if snap := client.snapshotUnsupportedParams(client.unsupportedParamCacheKey("gpt-5.2")); len(snap) != 0 {
+			t.Fatalf("unexpected learned params on explicit context error: %#v", snap)
+		}
+	})
+
+	t.Run("310k plain-text 400 Bad Request marks ErrContextLength in 1 HTTP request", func(t *testing.T) {
+		for _, provider := range []string{"openai", "anthropic", "gemini"} {
+			t.Run(provider, func(t *testing.T) {
+				var calls atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte("400 Bad Request\n"))
+				}))
+				defer server.Close()
+
+				client, err := New(Config{
+					Provider: provider,
+					Endpoint: server.URL,
+					APIKey:   "test-key",
+					Model:    "test-model",
+					Pricing:  &uniaiapi.PricingCatalog{},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, chatErr := client.Chat(context.Background(), llm.Request{
+					Messages:  []llm.Message{{Role: "user", Content: strings.Repeat("x", 310_000)}},
+					ForceJSON: true,
+				})
+				if !llm.IsContextLengthError(chatErr) || !errors.Is(chatErr, llm.ErrContextLength) {
+					t.Fatalf("%s: expected ErrContextLength for 310k plain-text 400 Bad Request, got %v", provider, chatErr)
+				}
+				if got := calls.Load(); got != 1 {
+					t.Fatalf("%s: HTTP calls = %d, want 1", provider, got)
+				}
+			})
 		}
 	})
 }

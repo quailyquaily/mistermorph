@@ -86,8 +86,11 @@ func (c *fallbackClient) chatWithRetryFrom(
 			return llm.Result{}, attemptsUsed, llm.MarkContextLengthError(err)
 		}
 		reason, eligible := fallbackEligibleReason(err)
-		if attempt >= maxRetries || !eligible {
+		if !eligible {
 			return llm.Result{}, attemptsUsed, err
+		}
+		if attempt >= maxRetries {
+			return llm.Result{}, attemptsUsed, maybeAnnotateLongRetryAfter(err, reason)
 		}
 		shouldRetry, minDelay, capDelay := decideSameProfileRetry(err, reason, attempt, hasHealthyFallbacks)
 		if !shouldRetry {

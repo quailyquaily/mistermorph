@@ -109,18 +109,47 @@ func (c *Client) redactError(err error) error {
 // error bodies from upstream SDK errors while breaking the raw struct chain whenever credentials
 // appear in either err.Error() or the response body.
 func (c *Client) normalizeAndRedactHTTPError(rawErr error) error {
+	return c.normalizeAndRedactHTTPErrorWithState(rawErr, nil)
+}
+
+func (c *Client) normalizeAndRedactHTTPErrorWithState(rawErr error, state *chatAttemptState) error {
 	if rawErr == nil {
 		return nil
 	}
 	meta, extraBody, hasMeta := inspectProviderHTTPError(rawErr)
+	if wireMeta, _, hasWire := state.getHTTPFailure(); hasWire {
+		if wireMeta.StatusCode != 0 {
+			meta.StatusCode = wireMeta.StatusCode
+		}
+		if wireMeta.RetryAfter != "" {
+			meta.RetryAfter = wireMeta.RetryAfter
+		}
+		if wireMeta.RetryAfterMS != "" {
+			meta.RetryAfterMS = wireMeta.RetryAfterMS
+		}
+		if wireMeta.BodyKnown {
+			meta.BodyKnown = true
+			meta.BodyEmpty = wireMeta.BodyEmpty
+			meta.Body = wireMeta.Body
+		}
+		hasMeta = true
+	}
 	var creds []string
+	hasSub := false
 	if c != nil {
 		creds = c.credentials
+		hasSub = c.hasSubscription
+	}
+	if hasSub {
+		meta.Body = ""
+		extraBody = ""
 	}
 	redactedMsg, msgChanged := redactText(rawErr.Error(), creds)
 	redactedBody, bodyChanged := redactText(extraBody, creds)
+	var metaBodyChanged bool
 	meta.RetryAfter, _ = redactText(meta.RetryAfter, creds)
 	meta.RetryAfterMS, _ = redactText(meta.RetryAfterMS, creds)
+	meta.Body, metaBodyChanged = redactText(meta.Body, creds)
 
 	fullMsg := strings.TrimSpace(redactedMsg)
 	overrideMsg := ""
@@ -130,7 +159,7 @@ func (c *Client) normalizeAndRedactHTTPError(rawErr error) error {
 	}
 
 	var baseErr error = rawErr
-	if msgChanged || bodyChanged {
+	if msgChanged || bodyChanged || metaBodyChanged {
 		baseErr = &redactedError{
 			msg:       fullMsg,
 			sentinels: matchedSentinels(rawErr),
