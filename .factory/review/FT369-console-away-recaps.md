@@ -1,6 +1,6 @@
 ---
 branch: factory/FT369-console-away-recaps
-round: 1
+round: 2
 ---
 # Console & Solo: Away Recaps (inline timeline topic recaps and Solo "while you were away" digest)
 
@@ -113,3 +113,19 @@ notes:
 - [P2] web/console-nsh/pages/chat/chatController.ts:5430: POST returning busy does not re-set wantRecapOnSettle; if loaded history does not yet show the running task, the settle check is missed.
 - [P3] cmd/mistermorph/consolecmd/solo_test.go:820: one timing flake in TestOrdinaryTopicStartsWorkThreadViaToolSearch on first full run (summary task nil right after card update); passed on rerun and on origin/master, no causal link to this diff.
 Tests: factory test passed on rerun (gofmt clean, go vet, go test ./... exit 0; first run one flake above). nsh check pass; web/console-nsh/scripts/test.sh pass (272 files, 0 failed; needs existing stable rustup toolchain in throwaway HOME, baseline reproduces the same env failure). Installs: TypeScript 7.0.2 auto-downloaded by nsh check. Not checked: live LLM provider, visual inspection on real devices; 45s timeout verified by code only. No P0.
+
+## factory · 2026-12-27 14:07
+Fix round 2 on `factory/FT369-console-away-recaps` at `79f27a778` (merged cleanly with `origin/master@ded54ffa`).
+
+Resolved all 5 Round 1 P1 findings and all 3 P2 notes:
+- Pure read-only `GET /topics/{topic_id}/recaps` (`cmd/mistermorph/consolecmd/away_recap.go`): split `readValidTopicRecaps` (read-only `ListTopicRecaps` + in-memory anchor filtering, zero `DeleteTopicRecaps` or `ListAndPruneTopicRecaps` SQL deletions) from `pruneAndListValidTopicRecaps`, keeping persistent database cleanup strictly on write paths (`POST`, `/clear`, `deleteTopic`, `pruneReplacedTopicRecaps`).
+- Finished-`/clear` truncation semantics (`cmd/mistermorph/consolecmd/away_recap.go`): introduced `taskClearsRecapHistory` matching `chathistory`'s `taskClearsHistory` (`IsClearCommand` AND `Status == TaskDone`), so refused/failed/canceled/pending `/clear` tasks never hide earlier turns or prune stored recaps.
+- Separated topic complexity from new work since previous recap (`cmd/mistermorph/consolecmd/away_recap.go`): evaluated topic non-triviality (`>= 2` user turns OR `>= 1` tool/subagent/coder/blocked step) across all conversational tasks since `/clear`, and independently verified `hasTaskAgentOutputOrToolWork` on tasks after `prevBeforeAnchor` (allowing a plain-text follow-up turn in a multi-turn recapped topic while skipping failed no-output turns with `reason: "no_new_work"`).
+- Evidence-based Solo thread failure classification & return-time sealing (`web/console-nsh/pages/solo/soloAwayDigest.ts`, `soloWork.ts`): verified settled `state === ""` active/updated candidate threads against `GET /tasks?topic_id=<id>&limit=1` so only an actual `status === "failed"` task is classified as `failed` (never already-read `done` or `canceled` runs), bounded `updatedWhileAway` by `returnedAt`, and sealed `frozenDigest` once the return snapshot completes so tasks finishing after returning to Solo never trigger or grow the away banner.
+- UI & client polish (`web/console-nsh/pages/solo/SoloDashboard.tsx`, `web/console-nsh/pages/chat/chatController.ts`): rendered direct 1-tap links for every affected thread and job in `AwayBanner`, preserved `recapLastPostAt` across message edit/replace recap invalidation to enforce the 60s `POST` throttle, and armed `wantRecapOnSettle` when `POST` returns `status: "skipped", reason: "busy"` (or `topicActivity` reports an active run).
+- Added Go and Console regression tests in `cmd/mistermorph/consolecmd/away_recap_test.go` and `web/console-nsh/tests/solo-away-banner.test.tsx`.
+
+Decisions: probe `GET /tasks?topic_id=<id>&limit=1` only for Solo threads that were active at leave (or updated while away) and settled to `state === ""`, keeping `GET /topics/activity` wire contract unchanged while verifying authoritative failed task state.
+Installs: none.
+Tests: `go test -race ./cmd/mistermorph/consolecmd -run TestAwayRecap` (pass), `nsh check` in `web/console-nsh` (0 errors, 0 warnings), `web/console-nsh/scripts/test.sh` (272 files, 0 failed), and `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` with throwaway `HOME` (exit 0).
+Not checked: live visual inspection on physical desktop/mobile windows against an external LLM provider (covered by headless and Chrome test suites).
