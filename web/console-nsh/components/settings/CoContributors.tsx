@@ -53,6 +53,7 @@ export interface CoContributor {
   id: string;
   name: string;
   link: string;
+  image: string;
   requests: CoRequest[];
 }
 
@@ -88,7 +89,7 @@ export function normalizeCoContributors(value: unknown): CoContributor[] {
         follow_ups: (Array.isArray(request?.follow_ups) ? request.follow_ups : []).map(normalizeCommit).filter(Boolean) as CreditCommit[],
       });
     }
-    if (requests.length) people.push({ id, name, link: text(item?.link), requests });
+    if (requests.length) people.push({ id, name, link: text(item?.link), image: text(item?.image), requests });
   }
   return people;
 }
@@ -241,15 +242,26 @@ function easeWall() {
 
 /* ---------- pieces ---------- */
 
-/** A GitHub profile link's profile image, or "" (not GitHub, or the image failed). */
-export function contributorProfileImageURL(item: { id?: string; link?: string }, broken: Record<string, boolean>) {
+/** An explicit https profile image, else a GitHub profile link's picture (not a repository's owner), or "" when missing or failed. */
+export function contributorProfileImageURL(item: { id?: string; link?: string; image?: string }, broken: Record<string, boolean>) {
+  if (broken[String(item?.id)]) return "";
+  const explicit = typeof item?.image === "string" ? item.image.trim() : "";
+  if (explicit) {
+    try {
+      const url = new URL(explicit);
+      if (url.protocol === "https:") return explicit;
+    } catch {
+      // Fall through to link derivation when explicit image is malformed.
+    }
+  }
   const link = typeof item?.link === "string" ? item.link.trim() : "";
-  if (!link || broken[String(item?.id)]) return "";
+  if (!link) return "";
   try {
     const url = new URL(link);
     if (url.hostname !== "github.com" && url.hostname !== "www.github.com") return "";
-    const handle = url.pathname.split("/").filter(Boolean)[0] || "";
-    return handle ? `https://github.com/${handle}.png?size=160` : "";
+    const segments = url.pathname.split("/").filter(Boolean);
+    if (segments.length !== 1) return "";
+    return `https://github.com/${segments[0]}.png?size=160`;
   } catch {
     return "";
   }
@@ -273,23 +285,24 @@ const markBroken = (key: string) => {
   brokenProfileImages.update((current) => ({ ...current, [key]: true }));
 };
 
-/** A person's round profile image: the GitHub picture once it can be shown, else the initials on the muted fill. */
-export function CreditProfileImage(props: { id: string; name: string; link: string; size?: number; testID?: string }) {
+/** A person's round profile image: the picture once it can be shown, else the initials on the muted fill. */
+export function CreditProfileImage(props: { id: string; name: string; link: string; image?: string; size?: number; testID?: string }) {
   const size = () => props.size ?? 44;
-  const key = () => `${props.id}\u0000${props.link}`;
-  const image = createImageUse(() => contributorProfileImageURL({ id: key(), link: props.link }, brokenProfileImages()), {
+  const key = () => `${props.id}\u0000${props.image || ""}\u0000${props.link}`;
+  const image = createImageUse(() => contributorProfileImageURL({ id: key(), link: props.link, image: props.image }, brokenProfileImages()), {
     onFailed: () => markBroken(untracked(key)),
   });
   return (
     <View
       testID={props.testID}
-      class="shrink-0 items-center justify-center overflow-hidden rounded-full border border-line/72 bg-muted"
+      class="shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted"
       style={{ width: size(), height: size() }}
     >
       <If when={!image.usable()}>
         <Text class="font-mono text-xs text-(--text-xs) font-semibold tracking-[0.04em] text-subtle">{contributorInitials(props.name)}</Text>
       </If>
       <ImageOf use={image} class="absolute left-0 top-0" accessibilityLabel={props.name} style={{ width: size(), height: size() }} />
+      <View class="pointer-events-none absolute left-0 top-0 rounded-full border border-line/72" style={{ width: size(), height: size() }} />
     </View>
   );
 }
@@ -308,6 +321,7 @@ export function CreditTile(props: {
   id: string;
   name: string;
   link: string;
+  image?: string;
   note?: string;
   external?: boolean;
   selected?: boolean;
@@ -331,7 +345,7 @@ export function CreditTile(props: {
           <Icon name="PhArrowSquareOut" size={12} color="muted-foreground" />
         </View>
       </If>
-      <CreditProfileImage id={props.id} name={props.name} link={props.link} />
+      <CreditProfileImage id={props.id} name={props.name} link={props.link} image={props.image} />
       <View class="max-w-full items-center gap-0.5">
         <Text class="max-w-full text-center text-sm text-(--text-sm) font-semibold leading-(--leading-18-9) text-foreground" style={{ numberOfLines: 2 }}>
           {props.name}
@@ -439,6 +453,7 @@ export function CoContributorWall() {
               id={`co:${person().id}`}
               name={person().name}
               link={person().link}
+              image={person().image}
               note={requestCountText(person().requests.length)}
               selected={!isMobile() && coPersonID() === person().id}
               label={person().name}
@@ -478,7 +493,7 @@ export function CoContributorBody(props: { person: CoContributor; onClose?: () =
   return (
     <View testID="co-contributor-detail">
       <View class={`flex-row items-center gap-3.5 ${pad()} py-4`}>
-        <CreditProfileImage id={`co:${props.person.id}`} name={props.person.name} link={props.person.link} />
+        <CreditProfileImage id={`co:${props.person.id}`} name={props.person.name} link={props.person.link} image={props.person.image} />
         <View class="min-w-0 flex-1 gap-1">
           {/* A phone's bar carries the name. */}
           <If when={!isMobile()}>

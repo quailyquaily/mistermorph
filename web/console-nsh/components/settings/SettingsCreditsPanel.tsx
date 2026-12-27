@@ -26,6 +26,7 @@ interface CreditItem {
   id?: string;
   name?: string;
   link?: string;
+  image?: string;
   license?: string;
   summary?: string;
 }
@@ -91,6 +92,7 @@ export function SettingsCreditsPanel() {
                   id={String(item().id ?? item().name ?? "")}
                   name={String(item().name ?? "")}
                   link={String(item().link ?? "")}
+                  image={String(item().image ?? "")}
                   external
                   label={`${t("settings_credits_open_profile")}: ${item().name ?? ""}`}
                   onPress={() => item().link && openExternal(String(item().link))}

@@ -154,6 +154,103 @@
           "merge_sha": "b954147c3218e3d432b510c6915370121c9f7673"
         }
       ]
+    },
+    {
+      "id": "alma",
+      "name": "Alma",
+      "link": "https://github.com/yetone/alma",
+      "image": "https://raw.githubusercontent.com/yetone/alma/72d57377bbd81f5c6422f9ec1868709eeeeef92e/desktop-native/resources/web/apple-touch-icon.png",
+      "consent": true,
+      "requests": [
+        {
+          "id": "shell-head-tail-spill",
+          "summary": "Keep a 30/70 head-and-tail window on long shell output, spill the full transcript to a content-addressed file, and paginate read_file by line range.",
+          "scope": "Tools",
+          "accepted_at": "2026-12-27",
+          "attribution": { "status": "public", "source": "https://github.com/yetone/alma" },
+          "first_implementation": { "status": "verified", "sha": "d493a7c5d81642e54fe44f00392ff4022eb1198e" },
+          "merge_sha": "b8400616f043e1a7899b45320a7dbc7076781864"
+        },
+        {
+          "id": "lossless-context-compaction",
+          "summary": "Archive verbatim transcripts to Markdown files before compacting, clear stale large tool outputs first, guard against compaction thrashing, and summarize checkpoints in structured Markdown.",
+          "scope": "Agent & Console",
+          "accepted_at": "2026-12-27",
+          "attribution": { "status": "public", "source": "https://github.com/yetone/alma" },
+          "first_implementation": { "status": "verified", "sha": "2b99611e119a6553b1235fd6f7fbf632f149e85c" },
+          "merge_sha": "6a6dc7ce20f19f012b5ab224c9ecf1eebb764386",
+          "follow_ups": [
+            "89ce6c8c759d2e9c395d3f2cd40ca0b1842d7030",
+            "8fcdbc38387f8f2294ffdd896b387e8635887b82"
+          ]
+        },
+        {
+          "id": "engine-mcp-self-healing",
+          "summary": "Repair malformed tool calls without an extra model round, stop runaway repetitive streams, pause run timeouts while waiting on user prompts, and transparently reconnect dropped MCP sessions.",
+          "scope": "Agent & MCP",
+          "accepted_at": "2026-12-27",
+          "attribution": { "status": "public", "source": "https://github.com/yetone/alma" },
+          "first_implementation": { "status": "verified", "sha": "cfeda503025178b5c60a8a31f1e93670ae2a43de" },
+          "merge_sha": "3c6e9b1b9014905fa9a23027b76a3676adff50fe",
+          "follow_ups": [
+            "ab8c0957976ae85bf41416cda2ad601931821cdb"
+          ]
+        },
+        {
+          "id": "llm-request-resilience",
+          "summary": "Fast-path context-length HTTP 400s straight into compaction, honor 429 Retry-After headers, and self-heal rejected optional request parameters across providers.",
+          "scope": "Providers",
+          "accepted_at": "2026-12-27",
+          "attribution": { "status": "public", "source": "https://github.com/yetone/alma" },
+          "first_implementation": { "status": "verified", "sha": "f3f41145ba75ed4642492553722a748ca72cfdbf" },
+          "merge_sha": "6638bbc9f710cf1771f0e86735bc2252a3051c44"
+        },
+        {
+          "id": "relay-e2ee-direct-qr",
+          "summary": "Upgrade morph relay with zero-knowledge end-to-end encryption, automatic LAN and Tailnet direct connection upgrades, and QR code device pairing.",
+          "scope": "Relay & Console",
+          "accepted_at": "2026-12-27",
+          "attribution": { "status": "public", "source": "https://github.com/yetone/alma" },
+          "first_implementation": { "status": "verified", "sha": "663a19553e90598f6bfb9e12d96c7bf7710bc3be" },
+          "merge_sha": "9a049f46a6eb18cae30346e5542669b2bbdaa0a1"
+        },
+        {
+          "id": "post-turn-skill-suggestions",
+          "summary": "Offer opt-in post-turn skill extraction suggestion cards after multi-tool runs, gated by static security auditing and secret redaction.",
+          "scope": "Skills & Console",
+          "accepted_at": "2026-12-27",
+          "attribution": { "status": "public", "source": "https://github.com/yetone/alma" },
+          "first_implementation": { "status": "verified", "sha": "173261cb2e7d72ef75b8e3832b052f8e0accbe37" },
+          "merge_sha": "45f6913b2a47b352c8c9094792324988998bb7af"
+        },
+        {
+          "id": "terminal-osc-herdr-status",
+          "summary": "Emit Herdr pane status signals along with OSC 7501 Program Status and OSC 7577 Program Resume sequences as the CLI runs.",
+          "scope": "CLI",
+          "accepted_at": "2026-12-27",
+          "attribution": { "status": "public", "source": "https://github.com/yetone/alma" },
+          "first_implementation": { "status": "verified", "sha": "4cb65cb689419a9683277aa0f2a0d97ba8bdb4a5" },
+          "merge_sha": "f792dd37a8b5949b9469ee068cd46cb406398e6f"
+        },
+        {
+          "id": "idle-coder-sleep-wake",
+          "summary": "Put idle local coding CLI processes to sleep automatically to reclaim memory, and wake and resume their sessions transparently on the next message.",
+          "scope": "Coder Sessions",
+          "accepted_at": "2026-12-27",
+          "attribution": { "status": "public", "source": "https://github.com/yetone/alma" },
+          "first_implementation": { "status": "verified", "sha": "770fe128a1fd5c9d366da88fb71c4a76dbe0436b" },
+          "merge_sha": "60ed1131e80264ab5cf9759626b419ab909a0e5f"
+        },
+        {
+          "id": "away-recaps",
+          "summary": "Generate inline topic recaps and a Solo while-you-were-away digest when returning to conversations after time away.",
+          "scope": "Console & Solo",
+          "accepted_at": "2026-12-27",
+          "attribution": { "status": "public", "source": "https://github.com/yetone/alma" },
+          "first_implementation": { "status": "verified", "sha": "58253df9b55cc227a7551d42251bd553c7ac5463" },
+          "merge_sha": "1d784a09b9709b5b2e7c59426b70cb6611e2d655"
+        }
+      ]
     }
   ]
 }

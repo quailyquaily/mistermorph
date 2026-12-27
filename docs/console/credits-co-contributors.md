@@ -51,7 +51,7 @@ Everything comes from `assets/credits/data.json`, embedded in the binary and ser
 | Field | Rule |
 | --- | --- |
 | `id` | Stable, unique among co-contributors; it is the person's address. |
-| `name`, `link` | The name and link the person agreed to show. `link` is optional and must be `https`; a GitHub profile link also gives the profile image. |
+| `name`, `link`, `image` | The name, link and optional `https` avatar/logo URL agreed to show. `link` is optional and must be `https`; a single-segment GitHub profile link (`https://github.com/<handle>`) derives the profile image when `image` is omitted, whereas a repository link does not borrow its owner's portrait. |
 | `consent` | Must be `true`. The file does not load otherwise. |
 | `requests[].id` | Stable, unique within the person. |
 | `summary` | One sentence saying what was asked for. |

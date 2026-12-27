@@ -54,6 +54,7 @@ func TestBuildCreditsPayloadCoContributors(t *testing.T) {
 			ID:      "ada",
 			Name:    "Ada",
 			Link:    "https://github.com/ada",
+			Image:   "https://example.org/ada.png",
 			Consent: true,
 			Requests: []sharedcredits.CoContributorRequest{
 				{
@@ -78,6 +79,9 @@ func TestBuildCreditsPayloadCoContributors(t *testing.T) {
 	})
 	if len(payload.CoContributors) != 1 || len(payload.CoContributors[0].Requests) != 2 {
 		t.Fatalf("CoContributors = %+v", payload.CoContributors)
+	}
+	if got := payload.CoContributors[0].Image; got != "https://example.org/ada.png" {
+		t.Fatalf("Image = %q, want https://example.org/ada.png", got)
 	}
 	paste, drop := payload.CoContributors[0].Requests[0], payload.CoContributors[0].Requests[1]
 	if paste.FirstImplementation == nil || paste.FirstImplementation.URL != sharedcredits.RepositoryURL+"/commit/"+first {

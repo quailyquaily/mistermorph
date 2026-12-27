@@ -18,6 +18,7 @@ type creditsContributorPayload struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Link    string `json:"link"`
+	Image   string `json:"image,omitempty"`
 	Summary string `json:"summary"`
 }
 
@@ -44,6 +45,7 @@ type creditsCoContributorPayload struct {
 	ID       string                  `json:"id"`
 	Name     string                  `json:"name"`
 	Link     string                  `json:"link,omitempty"`
+	Image    string                  `json:"image,omitempty"`
 	Requests []creditsRequestPayload `json:"requests"`
 }
 
@@ -86,6 +88,7 @@ func buildCreditsPayload(data sharedcredits.Data) creditsPayload {
 			ID:      item.ID,
 			Name:    item.Name,
 			Link:    item.Link,
+			Image:   item.Image,
 			Summary: item.Summary,
 		})
 	}
@@ -94,6 +97,7 @@ func buildCreditsPayload(data sharedcredits.Data) creditsPayload {
 			ID:       item.ID,
 			Name:     item.Name,
 			Link:     item.Link,
+			Image:    item.Image,
 			Requests: make([]creditsRequestPayload, 0, len(item.Requests)),
 		}
 		for _, request := range item.Requests {

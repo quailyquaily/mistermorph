@@ -3,7 +3,7 @@
 // addresses that name nothing.
 import { expect, test } from "nsh/test";
 import { MOBILE_LOCATION_KEY, openConsole } from "./harness";
-import { CO_SORT_STORAGE_KEY, idDiffers, normalizeCoContributors, sortCoContributors } from "../components/settings/CoContributors";
+import { CO_SORT_STORAGE_KEY, contributorProfileImageURL, idDiffers, normalizeCoContributors, sortCoContributors } from "../components/settings/CoContributors";
 
 const SHA_A = "1707f05c83911431fa8b621681ca7a5485268b23";
 const SHA_B = "3a50a38c784dad10e8558ff1170c457daacbe856";
@@ -218,4 +218,25 @@ test("an id is told only when it is not the name, case and outer spaces aside", 
   expect(idDiffers({ id: "ada", name: "Ada" })).toBe(false);
   expect(idDiffers({ id: " Mia ", name: "mia" })).toBe(false);
   expect(idDiffers({ id: "", name: "Zed" })).toBe(false);
+});
+
+test("profile image URL prefers explicit https image and never borrows a GitHub repo owner's portrait", () => {
+  expect(contributorProfileImageURL({ id: "ada", link: "https://github.com/ada" }, {})).toBe("https://github.com/ada.png?size=160");
+  expect(contributorProfileImageURL({ id: "alma", link: "https://github.com/yetone/alma" }, {})).toBe("");
+  expect(
+    contributorProfileImageURL(
+      { id: "alma", link: "https://github.com/yetone/alma", image: "https://example.org/alma.png" },
+      {},
+    ),
+  ).toBe("https://example.org/alma.png");
+  expect(
+    contributorProfileImageURL(
+      { id: "alma", link: "https://github.com/yetone/alma", image: "https://example.org/alma.png" },
+      { alma: true },
+    ),
+  ).toBe("");
+  const [normalized] = normalizeCoContributors([
+    { id: "alma", name: "Alma", link: "https://github.com/yetone/alma", image: " https://example.org/alma.png ", requests: [request("r1", "Req.", "2026-12-27")] },
+  ]);
+  expect(normalized?.image).toBe("https://example.org/alma.png");
 });

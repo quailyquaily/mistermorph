@@ -26,6 +26,7 @@ type ContributorEntry struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Link    string `json:"link"`
+	Image   string `json:"image,omitempty"`
 	Summary string `json:"summary"`
 }
 
@@ -60,6 +61,7 @@ type CoContributorEntry struct {
 	ID       string                 `json:"id"`
 	Name     string                 `json:"name"`
 	Link     string                 `json:"link,omitempty"`
+	Image    string                 `json:"image,omitempty"`
 	Consent  bool                   `json:"consent"`
 	Requests []CoContributorRequest `json:"requests"`
 }
@@ -164,6 +166,9 @@ func validateCoContributorEntry(item CoContributorEntry, index int, seen map[str
 	}
 	if link := strings.TrimSpace(item.Link); link != "" && !isHTTPSURL(link) {
 		return fmt.Errorf("credits co_contributors[%d]: link must be an https URL", index)
+	}
+	if image := strings.TrimSpace(item.Image); image != "" && !isHTTPSURL(image) {
+		return fmt.Errorf("credits co_contributors[%d]: image must be an https URL", index)
 	}
 	if len(item.Requests) == 0 {
 		return fmt.Errorf("credits co_contributors[%d]: at least one request is required", index)
@@ -272,6 +277,9 @@ func validateContributorEntry(item ContributorEntry, index int, seen map[string]
 	}
 	if strings.TrimSpace(item.Link) == "" {
 		return fmt.Errorf("credits contributors[%d]: link is required", index)
+	}
+	if image := strings.TrimSpace(item.Image); image != "" && !isHTTPSURL(image) {
+		return fmt.Errorf("credits contributors[%d]: image must be an https URL", index)
 	}
 	if strings.TrimSpace(item.Summary) == "" {
 		return fmt.Errorf("credits contributors[%d]: summary is required", index)

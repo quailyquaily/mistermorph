@@ -166,6 +166,7 @@ func TestLoadFSRejectsInvalidCoContributors(t *testing.T) {
 		{"consent left out", `"id": "ada", "name": "Ada"`, validRequest, "consent must be true"},
 		{"no name", `"id": "ada", "name": " ", "consent": true`, validRequest, "name is required"},
 		{"link not https", `"id": "ada", "name": "Ada", "link": "http://example.org", "consent": true`, validRequest, "link must be an https URL"},
+		{"image not https", `"id": "ada", "name": "Ada", "image": "http://example.org/logo.png", "consent": true`, validRequest, "image must be an https URL"},
 		{"private evidence field", validPerson + `, "email": "ada@example.org"`, validRequest, "unknown field"},
 		{"no summary", validPerson, strings.Replace(validRequest, "Set a proxy.", "", 1), "summary is required"},
 		{"no scope", validPerson, strings.Replace(validRequest, `"Desktop"`, `""`, 1), "scope is required"},
@@ -192,6 +193,15 @@ func TestLoadFSRejectsInvalidCoContributors(t *testing.T) {
 	t.Run("pending is valid", func(t *testing.T) {
 		if _, err := LoadFS(coContributorData(validPerson, pending), DataPath); err != nil {
 			t.Fatalf("LoadFS() error = %v", err)
+		}
+	})
+	t.Run("explicit https image is valid", func(t *testing.T) {
+		data, err := LoadFS(coContributorData(validPerson+`, "image": "https://example.org/logo.png"`, pending), DataPath)
+		if err != nil {
+			t.Fatalf("LoadFS() error = %v", err)
+		}
+		if got := data.CoContributors[0].Image; got != "https://example.org/logo.png" {
+			t.Fatalf("Image = %q, want https://example.org/logo.png", got)
 		}
 	})
 	t.Run("no requests", func(t *testing.T) {
