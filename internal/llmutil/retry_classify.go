@@ -44,14 +44,26 @@ func isHardQuotaError(err error) bool {
 	if err == nil {
 		return false
 	}
-	return hardQuotaPattern.MatchString(err.Error())
+	if hardQuotaPattern.MatchString(err.Error()) {
+		return true
+	}
+	if meta, ok := llm.ExtractHTTPErrorMeta(err); ok && !meta.BodyEmpty && meta.Body != "" {
+		return hardQuotaPattern.MatchString(meta.Body)
+	}
+	return false
 }
 
 func isTransient400Error(err error) bool {
 	if err == nil {
 		return false
 	}
-	return transient400Pattern.MatchString(err.Error())
+	if transient400Pattern.MatchString(err.Error()) {
+		return true
+	}
+	if meta, ok := llm.ExtractHTTPErrorMeta(err); ok && !meta.BodyEmpty && meta.Body != "" {
+		return transient400Pattern.MatchString(meta.Body)
+	}
+	return false
 }
 
 func classifyHTTPStatus(err error) (int, bool) {
@@ -85,12 +97,22 @@ func parseRetryAfter(err error) time.Duration {
 	if err == nil {
 		return 0
 	}
-	if meta, ok := llm.ExtractHTTPErrorMeta(err); ok {
+	meta, hasMeta := llm.ExtractHTTPErrorMeta(err)
+	if hasMeta {
 		if d := parseRetryAfterHeaders(meta.RetryAfter, meta.RetryAfterMS); d > 0 {
 			return d
 		}
 	}
-	msg := err.Error()
+	if d := parseRetryAfterFromText(err.Error()); d > 0 {
+		return d
+	}
+	if hasMeta && !meta.BodyEmpty && meta.Body != "" {
+		return parseRetryAfterFromText(meta.Body)
+	}
+	return 0
+}
+
+func parseRetryAfterFromText(msg string) time.Duration {
 	if strings.TrimSpace(msg) == "" {
 		return 0
 	}

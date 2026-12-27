@@ -493,8 +493,13 @@ func TestFallbackClientDoesNotFallbackOnContextLengthErrors(t *testing.T) {
 			err:  errors.New("openai API request failed with status 400: maximum context length exceeded"),
 		},
 		{
-			name: "413 payload too large",
+			name: "413 structured request_too_large body on small request",
 			req:  smallReq,
+			err:  errors.New(`HTTP 413: {"error":{"type":"request_too_large","message":"request payload too large"}}`),
+		},
+		{
+			name: "bare 413 reason phrase with huge request",
+			req:  hugeReq,
 			err:  errors.New("HTTP 413: payload too large"),
 		},
 		{

@@ -2,9 +2,22 @@ package llmutil
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -611,4 +624,505 @@ func TestOpaqueLarge400ReachesEngineContextCompactionWithoutFallbackSwallowing(t
 		t.Fatalf("HTTP hits primaryChat=%d compact=%d fallback=%d, want 2 (1 fast-path 400 + 1 post-compaction), 1, 0",
 			httpPrimaryChatHits.Load(), httpCompactHits.Load(), httpFallbackHits.Load())
 	}
+}
+
+func TestReusedHTTPSConnectionAfterCountTokensCapturesRetryAfterAndHeals(t *testing.T) {
+	for _, provider := range []string{"anthropic", "gemini"} {
+		for _, enableHTTP2 := range []bool{false, true} {
+			protoName := "http1_tls"
+			if enableHTTP2 {
+				protoName = "http2_tls"
+			}
+			t.Run(provider+"/"+protoName, func(t *testing.T) {
+				var tlsConns, countHits, chatHits atomic.Int32
+				srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.Contains(r.URL.Path, "count_tokens") || strings.Contains(r.URL.Path, ":countTokens") {
+						countHits.Add(1)
+						w.Header().Set("Content-Type", "application/json")
+						if provider == "anthropic" {
+							_, _ = w.Write([]byte(`{"input_tokens":7}`))
+						} else {
+							_, _ = w.Write([]byte(`{"totalTokens":7}`))
+						}
+						return
+					}
+					chatHits.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("Retry-After", "90")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"error":{"message":"rate limit reached"}}`))
+				}))
+				srv.EnableHTTP2 = enableHTTP2
+				srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+					if state == http.StateNew {
+						tlsConns.Add(1)
+					}
+				}
+				srv.StartTLS()
+				defer srv.Close()
+
+				prevTransport := http.DefaultTransport
+				http.DefaultTransport = srv.Client().Transport
+				defer func() {
+					http.DefaultTransport = prevTransport
+				}()
+
+				base, err := uniaiProvider.New(uniaiProvider.Config{
+					Provider: provider,
+					Endpoint: srv.URL,
+					APIKey:   "test-key",
+					Model:    "test-model",
+					Pricing:  &uniaiapi.PricingCatalog{},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				req := llm.Request{
+					MaxRetries: 1,
+					Messages:   []llm.Message{{Role: "user", Content: "ping"}},
+				}
+				tokens, err := base.CountTokens(context.Background(), req)
+				if err != nil || tokens != 7 {
+					t.Fatalf("CountTokens() = (%d, %v), want (7, nil)", tokens, err)
+				}
+				if countHits.Load() != 1 || tlsConns.Load() != 1 {
+					t.Fatalf("after CountTokens: countHits=%d tlsConns=%d, want 1 and 1", countHits.Load(), tlsConns.Load())
+				}
+
+				client := NewFallbackClient(FallbackClientOptions{Primary: base})
+				start := time.Now()
+				_, chatErr := client.Chat(context.Background(), req)
+				if chatErr == nil {
+					t.Fatal("expected 429 error")
+				}
+				if got := chatHits.Load(); got != 1 {
+					t.Fatalf("Chat HTTP hits = %d, want 1", got)
+				}
+				if got := tlsConns.Load(); got != 1 {
+					t.Fatalf("TLS connections opened = %d, want 1 (HTTPS connection must be reused)", got)
+				}
+				if got := parseRetryAfter(chatErr); got != 90*time.Second {
+					t.Fatalf("parseRetryAfter() = %s, want 90s", got)
+				}
+				if !strings.Contains(chatErr.Error(), "1m30s") {
+					t.Fatalf("expected 1m30s reset-window note, got %q", chatErr.Error())
+				}
+				if elapsed := time.Since(start); elapsed > 2*time.Second {
+					t.Fatalf("Retry-After > 60s should not sleep, elapsed = %s", elapsed)
+				}
+			})
+		}
+	}
+
+	t.Run("anthropic wire-level param healing works over reused HTTPS connection with in-place TLSClientConfig", func(t *testing.T) {
+		var tlsConns, countHits, chatHits atomic.Int32
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "count_tokens") {
+				countHits.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"input_tokens":12}`))
+				return
+			}
+			chatHits.Add(1)
+			bodyBytes, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(bodyBytes), `"cache_control"`) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"messages.0.content.0.cache_control: Extra inputs are not permitted"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"msg_tls","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"healed over reused tls"}],"stop_reason":"end_turn","usage":{"input_tokens":12,"output_tokens":4}}`))
+		}))
+		srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				tlsConns.Add(1)
+			}
+		}
+		srv.StartTLS()
+		defer srv.Close()
+
+		stdTransport, ok := http.DefaultTransport.(*http.Transport)
+		if !ok || stdTransport == nil {
+			t.Fatalf("expected *http.Transport DefaultTransport, got %T", http.DefaultTransport)
+		}
+		origTLS := stdTransport.TLSClientConfig
+		stdTransport.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+		defer func() {
+			stdTransport.TLSClientConfig = origTLS
+		}()
+
+		base, err := uniaiProvider.New(uniaiProvider.Config{
+			Provider: "anthropic",
+			Endpoint: srv.URL,
+			APIKey:   "test-key",
+			Model:    "claude-sonnet-4-5",
+			CacheTTL: "short",
+			Pricing:  &uniaiapi.PricingCatalog{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := llm.Request{
+			Messages: []llm.Message{{
+				Role: "user",
+				Parts: []llm.Part{{
+					Type:         llm.PartTypeText,
+					Text:         "hello over reused tls",
+					CacheControl: &llm.CacheControl{TTL: "short"},
+				}},
+			}},
+		}
+		if n, err := base.CountTokens(context.Background(), req); err != nil || n != 12 {
+			t.Fatalf("CountTokens() = (%d, %v), want (12, nil)", n, err)
+		}
+		res, err := NewFallbackClient(FallbackClientOptions{Primary: base}).Chat(context.Background(), req)
+		if err != nil || res.Text != "healed over reused tls" {
+			t.Fatalf("Chat() res=%+v err=%v", res, err)
+		}
+		if countHits.Load() != 1 || chatHits.Load() != 2 || tlsConns.Load() != 1 {
+			t.Fatalf("countHits=%d chatHits=%d tlsConns=%d, want 1, 2 (1 rejected + 1 healed), and 1 reused TLS conn",
+				countHits.Load(), chatHits.Load(), tlsConns.Load())
+		}
+	})
+}
+
+func TestGeminiInsufficientQuotaInHTTPErrorMetaBodyFastFailsWithoutSameProfileRetry(t *testing.T) {
+	var primaryHits, fallbackHits atomic.Int32
+	primaryServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		primaryHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		// uniai's Gemini adapter flattens err.Error() to error.message ("Resource has been exhausted."),
+		// leaving "insufficient_quota" only in HTTPErrorMeta.Body.
+		_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Resource has been exhausted.","status":"RESOURCE_EXHAUSTED","details":[{"reason":"insufficient_quota"}]}}`))
+	}))
+	defer primaryServer.Close()
+
+	primaryBase, err := uniaiProvider.New(uniaiProvider.Config{
+		Provider: "gemini",
+		Endpoint: primaryServer.URL,
+		APIKey:   "test-gemini-key",
+		Model:    "gemini-2.5-pro",
+		Pricing:  &uniaiapi.PricingCatalog{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Single-profile: hard quota in HTTPErrorMeta.Body must make 1 HTTP request (0 retries).
+	singleClient := NewFallbackClient(FallbackClientOptions{Primary: primaryBase})
+	_, singleErr := singleClient.Chat(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "hello"}},
+	})
+	if singleErr == nil {
+		t.Fatal("expected 429 error")
+	}
+	if strings.Contains(strings.ToLower(singleErr.Error()), "insufficient_quota") {
+		t.Fatalf("expected flattened Gemini message so test exercises HTTPErrorMeta.Body path, got %q", singleErr.Error())
+	}
+	if got := primaryHits.Load(); got != 1 {
+		t.Fatalf("single-profile Gemini hard-quota HTTP hits = %d, want 1 (no same-profile retry)", got)
+	}
+
+	// With healthy fallback and Retry-After: 1s header: hard quota in HTTPErrorMeta.Body must
+	// skip even the <=2s quick primary retry and fail over after 1 primary request.
+	primaryHits.Store(0)
+	primaryShortRetryServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		primaryHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Resource has been exhausted.","code_name":"insufficient_quota"}}`))
+	}))
+	defer primaryShortRetryServer.Close()
+
+	fallbackServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"gemini fallback ok"}]},"finishReason":"STOP"}]}`))
+	}))
+	defer fallbackServer.Close()
+
+	primaryBase2, err := uniaiProvider.New(uniaiProvider.Config{
+		Provider: "gemini",
+		Endpoint: primaryShortRetryServer.URL,
+		APIKey:   "test-gemini-key",
+		Model:    "gemini-2.5-pro",
+		Pricing:  &uniaiapi.PricingCatalog{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackBase, err := uniaiProvider.New(uniaiProvider.Config{
+		Provider: "gemini",
+		Endpoint: fallbackServer.URL,
+		APIKey:   "test-gemini-key",
+		Model:    "gemini-2.5-flash",
+		Pricing:  &uniaiapi.PricingCatalog{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withFallback := NewFallbackClient(FallbackClientOptions{
+		Primary:   primaryBase2,
+		Fallbacks: []FallbackCandidate{{Profile: "backup", Model: "gemini-2.5-flash", Client: fallbackBase}},
+	})
+	res, fbErr := withFallback.Chat(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "hello"}},
+	})
+	if fbErr != nil || res.Text != "gemini fallback ok" {
+		t.Fatalf("fallback res=%+v err=%v", res, fbErr)
+	}
+	if primaryHits.Load() != 1 || fallbackHits.Load() != 1 {
+		t.Fatalf("HTTP hits primary=%d fallback=%d, want 1 and 1", primaryHits.Load(), fallbackHits.Load())
+	}
+}
+
+func TestSmallPayloadBare413OpenAIAndResponsesUsesFallbackWhileLargeBare413FastPaths(t *testing.T) {
+	for _, provider := range []string{"openai", "openai_resp"} {
+		t.Run(provider, func(t *testing.T) {
+			var primaryHits, fallbackHits atomic.Int32
+			primaryServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				primaryHits.Add(1)
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+			}))
+			defer primaryServer.Close()
+
+			fallbackServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fallbackHits.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				if provider == "openai_resp" {
+					_, _ = w.Write([]byte(`{"id":"resp_fb","object":"response","status":"completed","model":"gpt-5.2-backup","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"fallback after 413"}]}]}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":"cmpl-fb","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"fallback after 413"},"finish_reason":"stop"}]}`))
+			}))
+			defer fallbackServer.Close()
+
+			primaryBase, err := uniaiProvider.New(uniaiProvider.Config{
+				Provider: provider,
+				Endpoint: primaryServer.URL,
+				APIKey:   "test-key",
+				Model:    "gpt-5.2",
+				CacheTTL: "off",
+				Pricing:  &uniaiapi.PricingCatalog{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fallbackBase, err := uniaiProvider.New(uniaiProvider.Config{
+				Provider: provider,
+				Endpoint: fallbackServer.URL,
+				APIKey:   "test-key",
+				Model:    "gpt-5.2-backup",
+				CacheTTL: "off",
+				Pricing:  &uniaiapi.PricingCatalog{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			client := NewFallbackClient(FallbackClientOptions{
+				Primary:   primaryBase,
+				Fallbacks: []FallbackCandidate{{Profile: "backup", Model: "gpt-5.2-backup", Client: fallbackBase}},
+			})
+
+			// 4-character prompt ("ping"): bare 413 must NOT be treated as context overflow and must hop to fallback.
+			smallRes, smallErr := client.Chat(context.Background(), llm.Request{
+				Model:    "gpt-5.2",
+				Messages: []llm.Message{{Role: "user", Content: "ping"}},
+			})
+			if smallErr != nil || smallRes.Text != "fallback after 413" {
+				t.Fatalf("%s 4-char bare 413: res=%+v err=%v, want fallback success", provider, smallRes, smallErr)
+			}
+			if primaryHits.Load() != 1 || fallbackHits.Load() != 1 {
+				t.Fatalf("%s 4-char bare 413 hits: primary=%d fallback=%d, want 1 and 1",
+					provider, primaryHits.Load(), fallbackHits.Load())
+			}
+
+			// >100,000-token payload (310,000 bytes): bare 413 must fast-path ErrContextLength in 1 call with 0 fallback hops.
+			primaryHits.Store(0)
+			fallbackHits.Store(0)
+			_, largeErr := client.Chat(context.Background(), llm.Request{
+				Model:    "gpt-5.2",
+				Messages: []llm.Message{{Role: "user", Content: strings.Repeat("x", 310_000)}},
+			})
+			if !llm.IsContextLengthError(largeErr) || !errors.Is(largeErr, llm.ErrContextLength) {
+				t.Fatalf("%s >100k bare 413: expected ErrContextLength, got %v", provider, largeErr)
+			}
+			if primaryHits.Load() != 1 || fallbackHits.Load() != 0 {
+				t.Fatalf("%s >100k bare 413 hits: primary=%d fallback=%d, want 1 and 0",
+					provider, primaryHits.Load(), fallbackHits.Load())
+			}
+		})
+	}
+}
+
+func TestBedrockTLSThrottlingExceptionRetryAfter90MakesSingleHTTPRequest(t *testing.T) {
+	if os.Getenv("FT364_BEDROCK_TLS_CHILD") == "1" {
+		base, err := uniaiProvider.New(uniaiProvider.Config{
+			Provider:           "bedrock",
+			AwsRegion:          "us-east-1",
+			AwsKey:             "AKIAIOSFODNN7EXAMPLE",
+			AwsSecret:          "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+			AwsBedrockModelArn: "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0",
+			Pricing:            &uniaiapi.PricingCatalog{},
+		})
+		if err != nil {
+			t.Fatalf("New(bedrock) error = %v", err)
+		}
+		client := NewFallbackClient(FallbackClientOptions{Primary: base})
+		start := time.Now()
+		_, chatErr := client.Chat(context.Background(), llm.Request{
+			MaxRetries: 1,
+			Messages:   []llm.Message{{Role: "user", Content: "ping"}},
+		})
+		if chatErr == nil {
+			t.Fatal("expected Bedrock ThrottlingException error")
+		}
+		if got := parseRetryAfter(chatErr); got != 90*time.Second {
+			t.Fatalf("parseRetryAfter(bedrock) = %s, want 90s", got)
+		}
+		if !strings.Contains(chatErr.Error(), "1m30s") {
+			t.Fatalf("expected 1m30s reset-window note, got %q", chatErr.Error())
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("expected no retry sleep, elapsed = %s", elapsed)
+		}
+		return
+	}
+
+	const bedrockHost = "bedrock-runtime.us-east-1.amazonaws.com"
+	tlsCert, certPEM := generateSelfSignedHostCert(t, bedrockHost)
+
+	var hits atomic.Int32
+	bedrockTLS := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Amzn-Errortype", "ThrottlingException")
+		w.Header().Set("Retry-After", "90")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"message":"Too many requests, please wait before trying again."}`))
+	}))
+	bedrockTLS.TLS = &tls.Config{
+		Certificates: []tls.Certificate{tlsCert},
+	}
+	bedrockTLS.StartTLS()
+	defer bedrockTLS.Close()
+
+	targetAddr := bedrockTLS.Listener.Addr().String()
+	connectProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			http.Error(w, "CONNECT required", http.StatusMethodNotAllowed)
+			return
+		}
+		upConn, err := net.Dial("tcp", targetAddr)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			_ = upConn.Close()
+			http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+			return
+		}
+		clientConn, buf, err := hj.Hijack()
+		if err != nil {
+			_ = upConn.Close()
+			return
+		}
+		_, _ = io.WriteString(clientConn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		if buffered := buf.Reader.Buffered(); buffered > 0 {
+			peeked, _ := buf.Reader.Peek(buffered)
+			_, _ = upConn.Write(peeked)
+		}
+		go func() {
+			_, _ = io.Copy(upConn, clientConn)
+			_ = upConn.Close()
+		}()
+		_, _ = io.Copy(clientConn, upConn)
+		_ = clientConn.Close()
+	}))
+	defer connectProxy.Close()
+
+	tmpHome := t.TempDir()
+	certFile := filepath.Join(tmpHome, "bedrock-ca.pem")
+	if err := os.WriteFile(certFile, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestBedrockTLSThrottlingExceptionRetryAfter90MakesSingleHTTPRequest$", "-test.v")
+	env := make([]string, 0, len(os.Environ())+12)
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		switch key {
+		case "HOME", "TMPDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+			"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+			"SSL_CERT_FILE", "AWS_MAX_ATTEMPTS", "AWS_BEARER_TOKEN_BEDROCK":
+			continue
+		}
+		env = append(env, kv)
+	}
+	childTmp := filepath.Join(tmpHome, "tmp")
+	if err := os.MkdirAll(childTmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env = append(env,
+		"FT364_BEDROCK_TLS_CHILD=1",
+		"HOME="+tmpHome,
+		"TMPDIR="+childTmp,
+		"XDG_CACHE_HOME="+filepath.Join(tmpHome, ".cache"),
+		"XDG_CONFIG_HOME="+filepath.Join(tmpHome, ".config"),
+		"XDG_DATA_HOME="+filepath.Join(tmpHome, ".local", "share"),
+		"XDG_STATE_HOME="+filepath.Join(tmpHome, ".local", "state"),
+		"HTTPS_PROXY="+connectProxy.URL,
+		"HTTP_PROXY="+connectProxy.URL,
+		"NO_PROXY=",
+		"SSL_CERT_FILE="+certFile,
+	)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("child Bedrock TLS test failed: %v\noutput:\n%s", err, string(out))
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("Bedrock TLS ThrottlingException HTTP hits = %d, want 1\nchild output:\n%s", got, string(out))
+	}
+}
+
+func generateSelfSignedHostCert(t *testing.T, dnsName string) (tls.Certificate, []byte) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: dnsName},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		DNSNames:              []string{dnsName},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	tlsCert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tlsCert, certPEM
 }
