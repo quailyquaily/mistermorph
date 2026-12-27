@@ -13,9 +13,9 @@
 //     a task, and the task's cost and tokens per model in the `result` line that ends it
 //     (`model_usage_since_last_result`); a refresh reads `claude -p /usage` (ReadClaudeQuota).
 //
-//   - Antigravity CLI: an `agy acp` prompt's result carries its `usage` (tokens, no cost); its
-//     quota, per model group, comes from `agy -p /usage --output-format json` (ReadAgyQuota),
-//     which the CLI answers itself.
+//   - Antigravity CLI: `agy` `stream-json` step updates (and retained `agy acp` prompt results)
+//     carry per-turn `usage` (tokens, no cost); its quota, per model group, comes from
+//     `agy -p /usage --output-format json` (ReadAgyQuota), which the CLI answers itself.
 //
 //   - Grok Build: a `grok agent stdio` prompt's result carries the prompt's usage per model
 //     (`_meta.usage.modelUsage`, tokens); its plan's usage limit comes from `grok usage --json`

@@ -107,6 +107,11 @@ export function PluginCanvasView(props: {
   const canvas = signal<Canvas | null>(null);
   const loading = signal(false);
   const err = signal("");
+  // Once the initial in-memory `load_html(..., baseUrl)` navigation starts, lock `allowNavigation`
+  // to `[]` so WebKitGTK / WKWebView never attempts a network DNS lookup for `*.plugin-canvas.invalid`
+  // on subsequent reloads (for example WebKitGTK's native context-menu Reload or `location.reload()`)
+  // or relative navigations.
+  const navigationLocked = signal(false);
   // Active confirm() dialogs triggered by this canvas plus any app modal or full-screen overlay
   // sitting above this view's host layer: while occluded, native WKWebView / WebView2 child views
   // are hidden (`display: none`) so GPUI dialogs and overlays (e.g. VoiceMode) render unobstructed.
@@ -154,6 +159,7 @@ export function PluginCanvasView(props: {
 
   function end() {
     clearCrashReset();
+    navigationLocked.set(false);
     session?.close();
     session = null;
   }
@@ -167,7 +173,7 @@ export function PluginCanvasView(props: {
     if (disposed) return;
     const endpointRef = untracked(() => props.endpointRef);
     const plugin = untracked(() => props.plugin);
-    if (isIgnoredCanvasWebError(event, canvasBase(endpointRef, plugin))) return;
+    if (isIgnoredCanvasWebError(event, canvasBase(endpointRef, plugin), untracked(navigationLocked))) return;
     if (event?.code === CANVAS_WEBVIEW_TERMINATED && crashRetries < 1 && endpointRef && plugin) {
       crashRetries += 1;
       void load(endpointRef, plugin);
@@ -318,6 +324,11 @@ export function PluginCanvasView(props: {
         return;
       }
       session = startSession(endpointRef, plugin, next, beside);
+      const rawReceive = session.receive.bind(session);
+      session.receive = (raw: string) => {
+        navigationLocked.set(true);
+        rawReceive(raw);
+      };
       session.onWebError(handleWebError);
       // Sync before mounting WebView so `session` already knows the latest topic before `ready`.
       syncAfterLoad(next, besideRev);
@@ -410,13 +421,20 @@ export function PluginCanvasView(props: {
             ref={(node: WebViewRef) => session?.attach((message) => node.postMessage(message))}
             html={shown().html}
             baseUrl={canvasBase(props.endpointRef, props.plugin)}
-            // The page's own address and nothing else: it cannot take the web view anywhere.
-            allowNavigation={[`*.${CANVAS_HOST}`]}
+            // Allow `*.plugin-canvas.invalid` only for the initial in-memory `load_html` policy
+            // check; lock to `[]` as soon as loading begins so reloads and relative navigations
+            // are refused natively before any network/DNS request to `.invalid`.
+            allowNavigation={navigationLocked() ? [] : [`*.${CANVAS_HOST}`]}
             // The room around the page is the container's: the page is not told of it again.
             injectedJavaScriptBeforeContentLoaded={canvasViewportGuardScript}
             incognito
-            onLoad={() => scheduleCrashReset()}
+            onLoadStart={() => navigationLocked.set(true)}
+            onLoad={() => {
+              navigationLocked.set(true);
+              scheduleCrashReset();
+            }}
             onMessage={(event) => {
+              navigationLocked.set(true);
               scheduleCrashReset();
               session?.receive(event.data);
             }}

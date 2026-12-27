@@ -807,7 +807,7 @@ Every backend runs over structured `stdio` streams—MisterMorph never scrapes a
 |---|---|---|---|---|
 | `codex` | `codex app-server` | `~/.codex` subscription (`HOME`) or injected `OPENAI_API_KEY` (`CODEX_HOME` respected when injected) | `codex-cli` | Session `codex app-server` (`account/rateLimits/read`) |
 | `claude` | `claude -p … --input-format stream-json --output-format stream-json --permission-prompt-tool stdio --session-id <uuid>` (`--permission-mode default` or `--dangerously-skip-permissions`) | `~/.claude` subscription (`HOME`), or injected `CLAUDE_CONFIG_DIR`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` | `claude-code` | In-task `rate_limit_event` (5h & 7d windows); `claude -p /usage --no-session-persistence` on `/coders` refresh |
-| `agy` | `agy acp` | Local sign-in resolved via `HOME` and `PATH` alone (verified against `agy` `1.5.9` on Linux; macOS and Windows not checked) | `antigravity-cli` | `agy -p /usage --output-format json` (per model group, e.g. `Gemini Models`, `Claude and GPT models`) |
+| `agy` | `agy --input-format stream-json --output-format stream-json` (reopens via `--conversation <uuid>`; appends `--dangerously-skip-permissions` when approvals are bypassed) | Local sign-in resolved via `HOME` and `PATH` alone (verified against `agy` `1.6.4` on Linux; `agy acp` driver retained in code) | `antigravity-cli` | `agy -p /usage --output-format json` (per model group, e.g. `Gemini Models`, `Claude and GPT models`) |
 | `grok` | `grok --no-auto-update agent --no-leader stdio` (ACP; inserts `--always-approve` before `stdio` when approvals are bypassed; verified against `grok` `1.0.92` on Linux) | `grok login` (`~/.grok` via `HOME`), or injected `XAI_API_KEY` (`GROK_HOME` if injected) | `grok-build` | `grok usage --json` on `/coders`, with macOS/Linux private-terminal `/usage` fallback (up to `12`s) |
 | `copilot` | `copilot --acp --disable-builtin-mcps --no-auto-update` (ACP; appends `--allow-all` when approvals are bypassed; built-in MCP servers always disabled) | `copilot login` via `HOME`, or injected `COPILOT_GITHUB_TOKEN` (fine-grained PAT with `Copilot Requests` permission for headless/server runs) | `github-copilot-cli` | `copilot --headless --stdio --no-auto-update --disable-builtin-mcps` (`account.getQuota` via LSP JSON-RPC; monthly `premium_interactions` window) |
 
@@ -826,6 +826,13 @@ Every backend runs over structured `stdio` streams—MisterMorph never scrapes a
 - Each task writes one user message to `stdin` and completes upon receiving the JSON `result` line.
 - Permission checks and `AskUserQuestion` arrive as `control_request` events and render as Console question cards; denying a single action does **not** abort the task.
 - Cancelling a task, hitting a task error, unexpected process exit, or toggling `bypass_approvals.claude` closes the CLI process; the next task in the same Console conversation transparently reattaches via `--resume <uuid>`.
+
+#### Antigravity (`agy`)
+
+- Runs as a persistent headless `agy --input-format stream-json --output-format stream-json` session (`agy acp` remains retained in code); `-p`, `--model`, and `--settings` are never passed, so `agy` inherits its own model and permission rules from `~/.gemini/antigravity-cli/settings.json`.
+- Each task sends a JSON `user` message on `stdin`, streams `init` and `step_update` frames (including thinking deltas, `update_steps` plans, tool calls/results, and sub-agent isolation), and finishes on the turn's `result` frame.
+- Because headless `agy` has no interactive permission prompt RPC, setting `tools.coder.bypass_approvals.agy: true` (and all non-Console runs) passes `--dangerously-skip-permissions`; when `bypass_approvals.agy` is `false` and `agy` denies an action in `result.denied_actions`, the turn fails with an explicit message pointing to `tools.coder.bypass_approvals.agy` or `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`.
+- If `agy` is not signed in and prints a browser OAuth prompt on `stderr`, the session aborts immediately with a sign-in error instead of hanging on headless OAuth. After a cancel, error, or restart, the next task in the same Console conversation reopens history via `--conversation <uuid>` (falling back cleanly to a new conversation if the saved ID no longer exists on disk).
 
 #### Grok Build (`grok`)
 
@@ -870,7 +877,7 @@ Every completed run writes token and cost records to `usage.db` under operation 
 - **Backend token sources:**
   - *Codex (`codex-cli`):* parses actual per-model token counts (including sub-agents) from session rollout files under `CODEX_HOME` (if injected) or `~/.codex`, falling back to protocol usage if rollouts are unavailable.
   - *Claude Code (`claude-code`):* reads per-task deltas strictly from `model_usage_since_last_result` on the `result` line (`modelUsage` and `total_cost_usd` are process-lifetime totals and are ignored; missing `model_usage_since_last_result` or cancelled/crashed tasks without a `result` line record no usage). Legacy rows from earlier terminal-based builds preserve `llm_requests.pricing_parts` and re-price on catalog updates.
-  - *Antigravity (`antigravity-cli`):* reads tokens from the ACP prompt result under the reported model name (e.g. `gemini-3.8-flash-high`, or `agy` if omitted).
+  - *Antigravity (`antigravity-cli`):* sums per-step `DONE` `step_update.usage` deltas for each turn (avoiding double-counting cumulative `result.usage` across `--conversation` resumes) under the reported model name (or `agy` when omitted).
   - *Grok Build (`grok-build`):* reads per-model tokens (e.g. `grok-4.7-build`) from the ACP prompt result (no per-run quota segment is emitted).
   - *GitHub Copilot CLI (`github-copilot-cli`):* subscribes to per-call `assistant.usage` session events and records one `PricingParts` request entry per LLM call grouped by model (falling back to `session/prompt` result `usage` when no `assistant.usage` events are emitted). Post-run quota reads `account.getQuota` via `copilot --headless --stdio` without consuming quota.
 - **Activity & result summary lines:** latest quota snapshots persist in `usage.db` (`coder_quota`) and appear alongside run usage in both the tool result's `usage` field and the final activity line:

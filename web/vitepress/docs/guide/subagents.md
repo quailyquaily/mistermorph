@@ -49,7 +49,7 @@ Parameters:
 Supported coding CLIs:
 - **Codex (`codex`)**: `codex app-server` (JSON-RPC over stdio).
 - **Claude Code (`claude`)**: `claude -p --input-format stream-json --output-format stream-json --permission-prompt-tool stdio --session-id <uuid>` (resumed across Console turns via `--resume <uuid>`).
-- **Antigravity (`agy`)**: `agy acp` (ACP over stdio; sign in once in a terminal first).
+- **Antigravity (`agy`)**: `agy --input-format stream-json --output-format stream-json` (resumed across Console turns via `--conversation <uuid>`; sign in once in a terminal first).
 - **Grok Build (`grok`)**: `grok --no-auto-update agent --no-leader stdio` (ACP over stdio; sign in with `grok login` or inject `XAI_API_KEY`).
 - **GitHub Copilot CLI (`copilot`)**: `copilot --acp --disable-builtin-mcps --no-auto-update` (ACP over stdio; built-in MCP servers always disabled; sign in with `copilot login` or inject `COPILOT_GITHUB_TOKEN` — a fine-grained PAT with `Copilot Requests` permission — via `tools.bash.injected_env_vars` for headless/server runs).
 

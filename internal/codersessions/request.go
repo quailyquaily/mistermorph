@@ -22,12 +22,18 @@ type Request struct {
 	// PerCWD keys the session by (scope, backend, canonical CWD) instead of (scope, backend),
 	// so one scope can keep and run concurrent sessions for the same backend in different
 	// working directories. Reset(scope) still closes every session in scope.
-	PerCWD   bool
-	Ask      func(context.Context, Question) (Answer, error)
-	Progress func(string)
-	Note     func(string)
-	Process  func(int)
-	Report   func(coderusage.Run, *coderusage.Quota)
+	PerCWD bool
+	// agyACP selects the retained `agy acp` transport instead of the default headless
+	// `agy --input-format stream-json --output-format stream-json` transport (tests / fallback).
+	agyACP bool
+	// agyModelProbe, when set, stands in for coderusage.ReadAgyModel: what a stream-json session
+	// asks for the model of a process whose stream does not name it (tests).
+	agyModelProbe func(ctx context.Context, command string, env []string) (string, error)
+	Ask           func(context.Context, Question) (Answer, error)
+	Progress      func(string)
+	Note          func(string)
+	Process       func(int)
+	Report        func(coderusage.Run, *coderusage.Quota)
 	// Session reports the active backend session/thread ID once known or updated.
 	Session func(string)
 	// Stream receives structured live events during a turn when non-nil.

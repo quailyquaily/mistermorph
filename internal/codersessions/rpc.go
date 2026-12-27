@@ -77,20 +77,42 @@ type rpc struct {
 
 // stderrTail keeps the end of what the CLI wrote to stderr, for the error of a process that died.
 type stderrTail struct {
-	mu  sync.Mutex
-	buf []byte
+	mu      sync.Mutex
+	buf     []byte
+	onWrite func(string)
 }
 
 const stderrTailBytes = 2048
 
 func (t *stderrTail) Write(p []byte) (int, error) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.buf = append(t.buf, p...)
 	if len(t.buf) > stderrTailBytes {
 		t.buf = append([]byte(nil), t.buf[len(t.buf)-stderrTailBytes:]...)
 	}
+	cb := t.onWrite
+	var snap string
+	if cb != nil {
+		snap = strings.TrimSpace(string(bytes.ToValidUTF8(t.buf, []byte("?"))))
+	}
+	t.mu.Unlock()
+	if cb != nil && snap != "" {
+		cb(snap)
+	}
 	return len(p), nil
+}
+
+func (t *stderrTail) setOnWrite(fn func(string)) {
+	t.mu.Lock()
+	t.onWrite = fn
+	snap := ""
+	if fn != nil && len(t.buf) > 0 {
+		snap = strings.TrimSpace(string(bytes.ToValidUTF8(t.buf, []byte("?"))))
+	}
+	t.mu.Unlock()
+	if fn != nil && snap != "" {
+		fn(snap)
+	}
 }
 
 func (t *stderrTail) String() string {

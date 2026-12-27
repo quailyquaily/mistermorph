@@ -383,8 +383,9 @@ tools:
   coder:
     # Enable the coder tool.
     # Each CLI runs as a session over stdio, the same way in every runtime: Codex on
-    # `codex app-server`, Claude Code on `claude -p` with JSON streams, Antigravity on `agy acp`,
-    # Grok Build on `grok agent stdio`, GitHub Copilot CLI on `copilot --acp --disable-builtin-mcps`.
+    # `codex app-server`, Claude Code on `claude -p` with JSON streams, Antigravity on
+    # `agy --input-format stream-json --output-format stream-json`, Grok Build on `grok agent stdio`,
+    # and GitHub Copilot CLI on `copilot --acp --disable-builtin-mcps`.
     # No terminal is involved and no CLI screen is read.
     # A Console conversation keeps its sessions between tasks and asks the user to approve
     # actions; every other run has its own sessions, closed when it ends, with approvals bypassed.
@@ -432,7 +433,7 @@ tools:
       codex: false
       # Claude Code --dangerously-skip-permissions (instead of --permission-mode default).
       claude: false
-      # Antigravity `agy acp --dangerously-skip-permissions`.
+      # Antigravity `agy --dangerously-skip-permissions`.
       agy: false
       # Grok Build `grok agent --always-approve stdio`. Its plan is then approved without asking.
       grok: false
@@ -566,8 +567,10 @@ tools:
     # enabled: true
     # Default timeout for each bash command.
     timeout: "60s"
-    # Max combined output bytes kept per stream (stdout/stderr) before truncation.
-    max_output_bytes: 262144
+    # Per-stream (stdout/stderr) inline model budget in bytes. Streams exceeding this budget keep
+    # 30% head + 70% tail with a middle elision marker and spill full output (up to 8 MiB) to
+    # file_cache_dir/shell-output/ for inspection via read_file start_line/end_line.
+    max_output_bytes: 30000
     # Denylist for sensitive local files. If a command references one of these paths, the tool errors.
     # (Best-effort string match; not a full sandbox.)
     # agent.db, jobs.db and config.yaml.imported, and the SQLite -wal/-shm/-journal files of those and
@@ -629,8 +632,10 @@ tools:
     # enabled: true
     # Default timeout for each powershell command.
     timeout: "60s"
-    # Max combined output bytes kept per stream (stdout/stderr) before truncation.
-    max_output_bytes: 262144
+    # Per-stream (stdout/stderr) inline model budget in bytes. Streams exceeding this budget keep
+    # 30% head + 70% tail with a middle elision marker and spill full output (up to 8 MiB) to
+    # file_cache_dir/shell-output/ for inspection via read_file start_line/end_line.
+    max_output_bytes: 30000
     # Denylist for sensitive local files. If a command references one of these paths, the tool errors.
     # agent.db, jobs.db and config.yaml.imported, and the SQLite -wal/-shm/-journal files of those and
     # of every entry here, are always denied, even with a list that leaves them out.

@@ -42,6 +42,10 @@ func fakeServer() {
 		fakeCopilot()
 		return
 	}
+	if isFakeAgyStream(os.Args[1:]) {
+		fakeAgyStream()
+		return
+	}
 	scan := bufio.NewScanner(os.Stdin)
 	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
 	reply := func(id json.RawMessage, v any) { write(map[string]any{"id": id, "result": v}) }
@@ -359,9 +363,6 @@ func TestSessionQuestionsFailureAndCancel(t *testing.T) {
 	for _, backend := range []string{"codex", "agy", "claude", "grok"} {
 		t.Run(backend, func(t *testing.T) {
 			for _, task := range []string{"approve", "question", "wait", "fail", "interrupt"} {
-				if backend == "agy" && (task == "fail" || task == "interrupt") {
-					continue
-				}
 				t.Run(task, func(t *testing.T) {
 					var sessions Sessions
 					defer sessions.Close()
@@ -385,11 +386,51 @@ func TestSessionQuestionsFailureAndCancel(t *testing.T) {
 	}
 }
 func TestConsolePermissionAndResume(t *testing.T) {
-	for _, backend := range []string{"codex", "agy", "claude", "grok"} {
-		t.Run(backend, func(t *testing.T) {
+	for _, name := range []string{"codex", "agy", "agy-acp", "claude", "grok"} {
+		t.Run(name, func(t *testing.T) {
+			backend := name
+			useAgyACP := false
+			if name == "agy-acp" {
+				backend = "agy"
+				useAgyACP = true
+			}
 			var sessions Sessions
 			defer sessions.Close()
+			if name == "agy" {
+				// Headless agy stream-json has no interactive permission RPC: without bypass, a denied
+				// action fails cleanly; allowed turns persist and reopen via --conversation s1.
+				deniedReq := fakeRequest(t, "agy", "approve")
+				deniedReq.CanAsk = true
+				deniedReq.BypassApprovals = false
+				if _, err := sessions.Run(context.Background(), "chat-denied", deniedReq); err == nil {
+					t.Fatal("expected headless denied_actions failure when BypassApprovals is false")
+				}
+
+				logPath := filepath.Join(t.TempDir(), "agy-resume.jsonl")
+				req := fakeRequest(t, "agy", "ok")
+				req.CanAsk = true
+				req.BypassApprovals = false
+				req.Env = append(slices.Clone(req.Env), "MM_AGY_LOG="+logPath)
+				if _, err := sessions.Run(context.Background(), "chat", req); err != nil {
+					t.Fatal(err)
+				}
+				s := testSession(t, &sessions, "chat", "agy")
+				s.rpc.close()
+				if _, err := sessions.Run(context.Background(), "chat", req); err != nil {
+					t.Fatal(err)
+				}
+				if s.id != "s1" {
+					t.Fatalf("id=%s, want s1", s.id)
+				}
+				starts := agyStarts(t, logPath)
+				if len(starts) != 2 || flagValue(starts[1], "--conversation") != "s1" {
+					t.Fatalf("agy starts = %v, want second launch with --conversation s1", starts)
+				}
+				return
+			}
+
 			req := fakeRequest(t, backend, "approve")
+			req.agyACP = useAgyACP
 			req.CanAsk = true
 			req.BypassApprovals = false
 			asked := 0
@@ -424,7 +465,7 @@ func TestAgyNotSignedIn(t *testing.T) {
 	}
 }
 func TestResetCancelsBusySession(t *testing.T) {
-	for _, backend := range []string{"codex", "claude", "grok"} {
+	for _, backend := range []string{"codex", "agy", "claude", "grok"} {
 		t.Run(backend, func(t *testing.T) {
 			var sessions Sessions
 			defer sessions.Close()

@@ -57,6 +57,7 @@ const canvas = normalizeCanvas({
 });
 
 const report = signal("");
+const locked = signal(false);
 const session = openCanvasSession({
   canvas,
   confirm: async () => true,
@@ -74,10 +75,15 @@ mount(() => (
       ref={(node: WebViewRef) => session.attach((message) => node.postMessage(message))}
       html={canvas.html}
       baseUrl={canvasBase("default", "probe")}
-      allowNavigation={[`*.${CANVAS_HOST}`]}
+      allowNavigation={locked() ? [] : [`*.${CANVAS_HOST}`]}
       injectedJavaScriptBeforeContentLoaded={canvasViewportGuardScript}
       incognito
-      onMessage={(event) => session.receive(event.data)}
+      onLoadStart={() => locked.set(true)}
+      onLoad={() => locked.set(true)}
+      onMessage={(event) => {
+        locked.set(true);
+        session.receive(event.data);
+      }}
       class="h-96 w-full"
       testID="web"
     />

@@ -2374,6 +2374,31 @@ test("isIgnoredCanvasWebError ignores blocked external links inside a canvas wit
       base,
     ),
   ).toBe(false);
+  // Once `navigationLocked` closes `allowNavigation` to `[]` after the initial `load_html` starts,
+  // blocked same-origin reloads or relative navigations under `*.plugin-canvas.invalid` are ignored
+  // so the live canvas stays mounted instead of hitting DNS resolution for `.invalid`.
+  expect(
+    isIgnoredCanvasWebError(
+      {
+        code: CANVAS_WEBVIEW_ACCESS_DENIED,
+        url: base,
+        message: `navigation to ${base} is not granted`,
+      },
+      base,
+      true,
+    ),
+  ).toBe(true);
+  expect(
+    isIgnoredCanvasWebError(
+      {
+        code: CANVAS_WEBVIEW_ACCESS_DENIED,
+        url: `${base}index.html`,
+        message: "navigation is not granted",
+      },
+      base,
+      true,
+    ),
+  ).toBe(true);
   expect(
     isIgnoredCanvasWebError(
       {
@@ -2381,6 +2406,7 @@ test("isIgnoredCanvasWebError ignores blocked external links inside a canvas wit
         message: "html requires webview capability",
       },
       base,
+      true,
     ),
   ).toBe(false);
   expect(
@@ -2432,6 +2458,20 @@ test("WebView process termination auto-reloads once, falls back to Retry on repe
     code: CANVAS_WEBVIEW_ACCESS_DENIED,
     url: "https://github.com/org/repo",
     message: "navigation to https://github.com/org/repo is not granted by webview allowNavigation",
+  });
+  await app.wait(60);
+  expect(reads).toBe(1);
+  expect(app.shows("id:plugin-canvas-web")).toBe(true);
+  expect(app.shows("id:plugin-canvas-error")).toBe(false);
+
+  // Once the page is live (`ready`), a blocked same-origin reload/navigation under
+  // `*.plugin-canvas.invalid` (locked out by `allowNavigation={[]}`) also keeps the canvas mounted.
+  await app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+  const base = canvasBase("default", "board");
+  await app.host.send("morph.fixture.canvas.error", {
+    code: CANVAS_WEBVIEW_ACCESS_DENIED,
+    url: base,
+    message: `navigation to ${base} is not granted`,
   });
   await app.wait(60);
   expect(reads).toBe(1);

@@ -30,6 +30,12 @@ use crate::{
 /// The stack's page of the Console, and the one of every other view.
 const CONSOLE: &str = "console";
 const NOTICE: &str = "notice";
+/// Maximum content width of a notice view ("Starting", startup error, blocked start), with
+/// `NOTICE_MARGIN` around it so narrow windows shrink down to `window_state::MIN_WIDTH` without
+/// forcing the GTK window back up to 620pt or clipping against its edges.
+const NOTICE_MAX_WIDTH: i32 = 620;
+const NOTICE_MARGIN: i32 = 24;
+const ROW_GAP: i32 = 8;
 
 struct Shell {
     desktop: Arc<Desktop>,
@@ -119,28 +125,216 @@ fn dismissed(err: &glib::Error) -> bool {
 }
 
 fn label(text: &str, classes: &[&str]) -> gtk::Label {
-    let label = gtk::Label::builder().label(text).wrap(true).xalign(0.0).build();
+    let label = gtk::Label::builder()
+        .label(text)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .xalign(0.0)
+        .build();
     for class in classes {
         label.add_css_class(class);
     }
     label
 }
 
-fn row() -> gtk::Box {
-    gtk::Box::new(gtk::Orientation::Horizontal, 8)
+fn clamp_notice_width(avail_width: i32, child_min: i32) -> i32 {
+    (avail_width - 2 * NOTICE_MARGIN).min(NOTICE_MAX_WIDTH).max(child_min)
 }
 
-/// A view's column: 620 wide, in the middle of the window.
+/// Places `(width, height)` items left-to-right, wrapping onto a new row whenever an item after
+/// the first on a row would exceed `avail_width`. Returns `(x, y, w, h)` for each item and the
+/// total height.
+fn wrap_row_frames(items: &[(i32, i32)], avail_width: i32, gap: i32) -> (Vec<(i32, i32, i32, i32)>, i32) {
+    let mut frames = Vec::with_capacity(items.len());
+    let mut x = 0;
+    let mut y = 0;
+    let mut row_h = 0;
+    for &(w, h) in items {
+        if x > 0 && avail_width > 0 && x + w > avail_width {
+            y += row_h + gap;
+            x = 0;
+            row_h = 0;
+        }
+        frames.push((x, y, w, h));
+        x += w + gap;
+        row_h = row_h.max(h);
+    }
+    let total_h = if items.is_empty() { 0 } else { y + row_h };
+    (frames, total_h)
+}
+
+mod layout {
+    use super::{NOTICE_MARGIN, NOTICE_MAX_WIDTH, ROW_GAP, clamp_notice_width, gtk, wrap_row_frames};
+    use gtk::{glib, graphene, gsk, prelude::*, subclass::prelude::*};
+
+    fn layout_children(widget: &gtk::Widget) -> Vec<gtk::Widget> {
+        let mut out = Vec::new();
+        let mut next = widget.first_child();
+        while let Some(child) = next {
+            next = child.next_sibling();
+            if child.should_layout() {
+                out.push(child);
+            }
+        }
+        out
+    }
+
+    mod imp {
+        use super::*;
+
+        #[derive(Default)]
+        pub struct NoticeLayout;
+
+        #[glib::object_subclass]
+        impl ObjectSubclass for NoticeLayout {
+            const NAME: &'static str = "MisterMorphNoticeLayout";
+            type Type = super::NoticeLayout;
+            type ParentType = gtk::LayoutManager;
+        }
+
+        impl ObjectImpl for NoticeLayout {}
+
+        impl LayoutManagerImpl for NoticeLayout {
+            fn request_mode(&self, _widget: &gtk::Widget) -> gtk::SizeRequestMode {
+                gtk::SizeRequestMode::HeightForWidth
+            }
+
+            fn measure(&self, widget: &gtk::Widget, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+                let Some(child) = layout_children(widget).into_iter().next() else {
+                    return (0, 0, -1, -1);
+                };
+                match orientation {
+                    gtk::Orientation::Horizontal => {
+                        let (min, _nat, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+                        (min + 2 * NOTICE_MARGIN, NOTICE_MAX_WIDTH.max(min) + 2 * NOTICE_MARGIN, -1, -1)
+                    }
+                    gtk::Orientation::Vertical => {
+                        let (min_w, _, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+                        let child_for = if for_size < 0 { -1 } else { clamp_notice_width(for_size, min_w) };
+                        let (min_h, nat_h, _, _) = child.measure(gtk::Orientation::Vertical, child_for);
+                        (min_h + 2 * NOTICE_MARGIN, nat_h + 2 * NOTICE_MARGIN, -1, -1)
+                    }
+                    _ => (0, 0, -1, -1),
+                }
+            }
+
+            fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, _baseline: i32) {
+                let Some(child) = layout_children(widget).into_iter().next() else {
+                    return;
+                };
+                let (min_w, _, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+                let child_w = clamp_notice_width(width, min_w);
+                let (min_h, nat_h, _, _) = child.measure(gtk::Orientation::Vertical, child_w);
+                let avail_h = (height - 2 * NOTICE_MARGIN).max(min_h);
+                let child_h = avail_h.min(nat_h).max(min_h);
+                let x = ((width - child_w) / 2).max(0);
+                let y = ((height - child_h) / 2).max(0);
+                let transform = gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));
+                child.allocate(child_w, child_h, -1, Some(transform));
+            }
+        }
+
+        #[derive(Default)]
+        pub struct WrapRowLayout;
+
+        #[glib::object_subclass]
+        impl ObjectSubclass for WrapRowLayout {
+            const NAME: &'static str = "MisterMorphWrapRowLayout";
+            type Type = super::WrapRowLayout;
+            type ParentType = gtk::LayoutManager;
+        }
+
+        impl ObjectImpl for WrapRowLayout {}
+
+        impl LayoutManagerImpl for WrapRowLayout {
+            fn request_mode(&self, _widget: &gtk::Widget) -> gtk::SizeRequestMode {
+                gtk::SizeRequestMode::HeightForWidth
+            }
+
+            fn measure(&self, widget: &gtk::Widget, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+                let children = layout_children(widget);
+                if children.is_empty() {
+                    return (0, 0, -1, -1);
+                }
+                match orientation {
+                    gtk::Orientation::Horizontal => {
+                        let mut min_total = 0;
+                        let mut nat_total = 0;
+                        for (i, child) in children.iter().enumerate() {
+                            let (min_w, nat_w, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+                            min_total = min_total.max(min_w);
+                            if i > 0 {
+                                nat_total += ROW_GAP;
+                            }
+                            nat_total += nat_w;
+                        }
+                        (min_total, nat_total.max(min_total), -1, -1)
+                    }
+                    gtk::Orientation::Vertical => {
+                        let items = super::measure_items(&children, for_size);
+                        let (_, total_h) = wrap_row_frames(&items, for_size, ROW_GAP);
+                        (total_h, total_h, -1, -1)
+                    }
+                    _ => (0, 0, -1, -1),
+                }
+            }
+
+            fn allocate(&self, widget: &gtk::Widget, width: i32, _height: i32, _baseline: i32) {
+                let children = layout_children(widget);
+                let items = super::measure_items(&children, width);
+                let (frames, _) = wrap_row_frames(&items, width, ROW_GAP);
+                for (child, (x, y, w, h)) in children.into_iter().zip(frames) {
+                    let transform = gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));
+                    child.allocate(w, h, -1, Some(transform));
+                }
+            }
+        }
+    }
+
+    fn measure_items(children: &[gtk::Widget], avail_width: i32) -> Vec<(i32, i32)> {
+        children
+            .iter()
+            .map(|child| {
+                let (min_w, nat_w, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+                let w = if avail_width < 0 { nat_w } else { nat_w.min(avail_width).max(min_w) };
+                let (min_h, nat_h, _, _) = child.measure(gtk::Orientation::Vertical, w);
+                (w, nat_h.max(min_h))
+            })
+            .collect()
+    }
+
+    glib::wrapper! {
+        pub struct NoticeLayout(ObjectSubclass<imp::NoticeLayout>)
+            @extends gtk::LayoutManager;
+    }
+
+    impl NoticeLayout {
+        pub fn new() -> Self {
+            glib::Object::new()
+        }
+    }
+
+    glib::wrapper! {
+        pub struct WrapRowLayout(ObjectSubclass<imp::WrapRowLayout>)
+            @extends gtk::LayoutManager;
+    }
+
+    impl WrapRowLayout {
+        pub fn new() -> Self {
+            glib::Object::new()
+        }
+    }
+}
+
+fn row() -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, ROW_GAP);
+    row.set_layout_manager(Some(layout::WrapRowLayout::new()));
+    row
+}
+
+/// A view's column: up to 620 wide, centered in the window (`NoticeLayout`).
 fn column() -> gtk::Box {
-    let column = gtk::Box::new(gtk::Orientation::Vertical, 18);
-    column.set_halign(gtk::Align::Center);
-    column.set_valign(gtk::Align::Center);
-    column.set_hexpand(true);
-    column.set_vexpand(true);
-    column.set_width_request(620);
-    column.set_margin_top(24);
-    column.set_margin_bottom(24);
-    column
+    gtk::Box::new(gtk::Orientation::Vertical, 18)
 }
 
 /// A view's detail: monospaced, selectable, scrolling past `max_height`.
@@ -187,8 +381,16 @@ impl Shell {
         crate::host::install(&host, &desktop);
 
         let stack = gtk::Stack::new();
+        stack.set_hhomogeneous(false);
+        stack.set_vhomogeneous(false);
         let notice = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        stack.add_named(&notice, Some(NOTICE));
+        notice.set_layout_manager(Some(layout::NoticeLayout::new()));
+        let notice_scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .child(&notice)
+            .build();
+        stack.add_named(&notice_scroller, Some(NOTICE));
         stack.add_named(&view.widget(), Some(CONSOLE));
         window.set_child(Some(&stack));
 
@@ -454,6 +656,10 @@ impl Shell {
     /// A button that calls `on` with the window's shell.
     fn button(self: &Rc<Self>, name: &str, text: &str, primary: bool, on: impl Fn(&Rc<Shell>) + 'static) -> gtk::Button {
         let button = gtk::Button::with_label(text);
+        if let Some(label) = button.child().and_then(|c| c.downcast::<gtk::Label>().ok()) {
+            label.set_wrap(true);
+            label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        }
         button.set_widget_name(name);
         if primary {
             button.add_css_class("suggested-action");
@@ -602,5 +808,104 @@ impl Shell {
                 self.view.widget().grab_focus();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notice_column_clamps_to_620_and_shrinks_with_narrow_windows() {
+        assert_eq!(clamp_notice_width(1360, 140), 620);
+        assert_eq!(clamp_notice_width(668, 140), 620);
+        assert_eq!(clamp_notice_width(600, 140), 552);
+        assert_eq!(clamp_notice_width(window_state::MIN_WIDTH, 140), 312);
+        assert_eq!(clamp_notice_width(160, 140), 140);
+    }
+
+    #[test]
+    fn button_row_stays_one_line_when_wide_and_wraps_when_narrow() {
+        let items = [(80, 34), (135, 34), (145, 34), (60, 34)];
+        let (wide, wide_h) = wrap_row_frames(&items, 620, ROW_GAP);
+        assert_eq!(wide, vec![(0, 0, 80, 34), (88, 0, 135, 34), (231, 0, 145, 34), (384, 0, 60, 34)]);
+        assert_eq!(wide_h, 34);
+
+        let (narrow, narrow_h) = wrap_row_frames(&items, 312, ROW_GAP);
+        assert_eq!(narrow, vec![(0, 0, 80, 34), (88, 0, 135, 34), (0, 42, 145, 34), (153, 42, 60, 34)]);
+        assert_eq!(narrow_h, 76);
+    }
+
+    #[test]
+    fn gtk_notice_widget_tree_measures_within_window_minima_when_display_is_present() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if gtk::init().is_err() {
+                let has_display = ["DISPLAY", "WAYLAND_DISPLAY", "BROADWAY_DISPLAY"]
+                    .into_iter()
+                    .any(|k| std::env::var_os(k).is_some());
+                assert!(!has_display, "GTK failed to initialize despite display environment");
+                let _ = tx.send(Ok(None));
+                return;
+            }
+            let res = std::panic::catch_unwind(|| {
+                let stack = gtk::Stack::new();
+                stack.set_hhomogeneous(false);
+                stack.set_vhomogeneous(false);
+                let notice = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                notice.set_layout_manager(Some(layout::NoticeLayout::new()));
+                let scroller = gtk::ScrolledWindow::builder()
+                    .hscrollbar_policy(gtk::PolicyType::Never)
+                    .vscrollbar_policy(gtk::PolicyType::Automatic)
+                    .child(&notice)
+                    .build();
+                stack.add_named(&scroller, Some(NOTICE));
+
+                let col = column();
+                col.append(&label("MisterMorph did not start", &["title-2"]));
+                col.append(&label(SWITCH_WARNING, &["warning"]));
+                col.append(&detail(
+                    "/home/user/.cache/mistermorph/desktop/logs/very_long_unbroken_path_segment_for_narrow_window_test.log",
+                    190,
+                ));
+                let buttons = row();
+                for text in ["Restart", "Log Unavailable", "Copy Diagnostics", "Quit"] {
+                    let b = gtk::Button::with_label(text);
+                    if let Some(l) = b.child().and_then(|c| c.downcast::<gtk::Label>().ok()) {
+                        l.set_wrap(true);
+                        l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+                    }
+                    buttons.append(&b);
+                }
+                col.append(&buttons);
+                notice.append(&col);
+                stack.set_visible_child_name(NOTICE);
+
+                let (min_w, nat_w, _, _) = stack.measure(gtk::Orientation::Horizontal, -1);
+                let (min_h, _nat_h, _, _) = stack.measure(gtk::Orientation::Vertical, window_state::MIN_WIDTH);
+                let (notice_min_w, notice_nat_w, _, _) = notice.measure(gtk::Orientation::Horizontal, -1);
+                (min_w, nat_w, min_h, notice_min_w, notice_nat_w)
+            });
+            let _ = tx.send(res.map(Some));
+        });
+        let Some((min_w, _nat_w, min_h, notice_min_w, notice_nat_w)) = rx.recv().unwrap().unwrap() else {
+            return;
+        };
+        assert!(
+            min_w <= window_state::MIN_WIDTH,
+            "notice stack min_width {min_w} exceeds MIN_WIDTH {}",
+            window_state::MIN_WIDTH
+        );
+        assert!(
+            min_h <= window_state::MIN_HEIGHT,
+            "notice stack min_height {min_h} exceeds MIN_HEIGHT {}",
+            window_state::MIN_HEIGHT
+        );
+        assert!(
+            notice_min_w <= window_state::MIN_WIDTH,
+            "notice box min_width {notice_min_w} exceeds MIN_WIDTH {}",
+            window_state::MIN_WIDTH
+        );
+        assert_eq!(notice_nat_w, NOTICE_MAX_WIDTH + 2 * NOTICE_MARGIN);
     }
 }
