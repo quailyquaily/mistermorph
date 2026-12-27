@@ -48,6 +48,20 @@ func (s *UsageStore) PutCoderQuota(ctx context.Context, backend string, observed
 	return err
 }
 
+// DeleteCoderQuota removes any saved quota row for backend (for example when a refresh confirms
+// the signed-in subscription tier no longer has metered rate-limit windows).
+func (s *UsageStore) DeleteCoderQuota(ctx context.Context, backend string) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("usage store is not open")
+	}
+	backend = strings.TrimSpace(backend)
+	if backend == "" {
+		return fmt.Errorf("coder quota: backend is required")
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM coder_quota WHERE backend = ?`, backend)
+	return err
+}
+
 // CoderQuotas returns every coder's last quota, by backend.
 func (s *UsageStore) CoderQuotas(ctx context.Context) ([]CoderQuotaRow, error) {
 	if s == nil || s.db == nil {

@@ -37,7 +37,16 @@ var (
 // the read failed.
 func IsQuotaNote(err error) bool {
 	return errors.Is(err, ErrGrokSignIn) || errors.Is(err, ErrGrokNoUsageHere) || errors.Is(err, ErrGrokTeamManaged) ||
-		errors.Is(err, ErrCopilotSignIn) || errors.Is(err, ErrCopilotUnlimited) || errors.Is(err, ErrCopilotNoQuota)
+		errors.Is(err, ErrCopilotSignIn) || errors.Is(err, ErrCopilotUnlimited) || errors.Is(err, ErrCopilotNoQuota) ||
+		errors.Is(err, ErrClaudeNoSubscriptionLimits)
+}
+
+// ShouldClearSavedQuota reports whether err is an authoritative account response confirming the
+// currently signed-in subscription has no metered rate-limit windows, so any stale quota buckets
+// cached in usage.db from an earlier account or plan should be cleared rather than displayed above
+// the note.
+func ShouldClearSavedQuota(err error) bool {
+	return errors.Is(err, ErrClaudeNoSubscriptionLimits)
 }
 
 // grokUsageEnvelope is the part of `grok usage --json` read here, as grok 2.0.7 printed it for a

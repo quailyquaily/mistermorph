@@ -85,6 +85,9 @@ test("windows are named by their length, and the bars warn near the limit", () =
   expect(windowLabel({ kind: "primary", window_minutes: 10080 })).toBe("7d");
   expect(windowLabel({ kind: "seven_day_opus", window_minutes: 10080 })).toBe("7d opus");
   expect(windowLabel({ kind: "seven_day_fable", window_minutes: 10080 })).toBe("7d fable");
+  expect(windowLabel({ kind: "team_daily", window_minutes: 1440 })).toBe("1d team");
+  expect(windowLabel({ kind: "team_weekly", window_minutes: 10080 })).toBe("7d team");
+  expect(windowLabel({ kind: "extra_usage", window_minutes: 43200 })).toBe("30d extra");
   expect(windowLabel({ kind: "odd" })).toBe("odd");
   expect(windowTone({ kind: "a", used_percent: 50 })).toBe(undefined);
   expect(windowTone({ kind: "a", used_percent: 70 })).toBe("warn");

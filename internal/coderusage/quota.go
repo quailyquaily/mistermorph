@@ -67,8 +67,15 @@ func (q Quota) Observed() time.Time {
 
 // claudeWindowMinutes are the lengths of Claude Code's named windows.
 var claudeWindowMinutes = map[string]int64{
-	"five_hour": 300,
-	"seven_day": 10080,
+	"five_hour":   300,
+	"one_day":     1440,
+	"daily":       1440,
+	"team_daily":  1440,
+	"seven_day":   10080,
+	"weekly":      10080,
+	"team_weekly": 10080,
+	"monthly":     43200,
+	"extra_usage": 43200,
 }
 
 // claudeKindMinutes is the length of a Claude Code window by its kind: a model's own week
@@ -103,14 +110,23 @@ func ParseClaudeRateLimit(info map[string]any, now time.Time) (Quota, bool) {
 			if !ok {
 				continue
 			}
+			rawStatus := strings.ToLower(strings.TrimSpace(stringValue(window["status"])))
+			switch rawStatus {
+			case "disabled", "not_applicable", "none", "unlimited":
+				continue
+			}
 			w := Window{
 				Kind:          strings.TrimSpace(kind),
 				WindowMinutes: claudeKindMinutes(strings.TrimSpace(kind)),
 				ResetsAt:      unixTime(window["resetsAt"]),
-				Status:        normalizeStatus(stringValue(window["status"])),
+				Status:        normalizeStatus(rawStatus),
 			}
 			if used, ok := window["utilization"].(float64); ok && !math.IsNaN(used) {
 				w.UsedPercent = percent(used * 100)
+			}
+			// Skip unconfigured/placeholder slots that carry neither utilization, reset time, nor rejection.
+			if w.UsedPercent == nil && w.ResetsAt == "" && w.Status != StatusRejected {
+				continue
 			}
 			q.Windows = append(q.Windows, w)
 		}
@@ -263,10 +279,16 @@ func WindowLabel(w Window) string {
 	return label
 }
 
-// windowModel is the model a window is for, from its kind ("seven_day_opus": "opus"), "" for a
-// window of every model.
+// windowModel is the model or scope a window is for, from its kind ("seven_day_opus": "opus",
+// "team_weekly": "team"), "" for a window of every model.
 func windowModel(kind string) string {
-	for base := range claudeWindowMinutes {
+	switch kind {
+	case "team_daily", "team_weekly":
+		return "team"
+	case "extra_usage":
+		return "extra"
+	}
+	for _, base := range []string{"five_hour", "one_day", "team_daily", "daily", "seven_day", "team_weekly", "weekly", "monthly", "extra_usage"} {
 		if rest, ok := strings.CutPrefix(kind, base+"_"); ok {
 			return strings.ReplaceAll(rest, "_", " ")
 		}

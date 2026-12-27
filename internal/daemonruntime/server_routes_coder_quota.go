@@ -120,6 +120,9 @@ func registerCoderQuotaRoutes(mux *http.ServeMux, authToken string, openStore fu
 					case err == nil:
 					case coderusage.IsQuotaNote(err):
 						// Nothing to read is not a failed read: said once, plainly.
+						if store != nil && coderusage.ShouldClearSavedQuota(err) {
+							_ = store.DeleteCoderQuota(r.Context(), backend)
+						}
 						if payload.Notes == nil {
 							payload.Notes = map[string]string{}
 						}

@@ -53,6 +53,13 @@ func TestClaudeRateLimitEvent(t *testing.T) {
 	if got := q.Note(now); got != "claude quota: 5h 12% used (resets in 4h03m), 7d 2% used (resets in 6d 13h)" {
 		t.Fatalf("note = %q", got)
 	}
+	// An account without a 5-hour limit in rate_limit_event (or with a placeholder null five_hour slot)
+	// records only the active weekly windows without a phantom 5h tank.
+	weeklyOnlyInfo := decode(t, `{"status":"allowed","rateLimitType":"seven_day","unifiedWindows":{"five_hour":{"utilization":null,"resetsAt":null,"status":"not_applicable"},"seven_day":{"utilization":0.25,"resetsAt":1795118400,"status":"allowed"},"seven_day_sonnet":{"utilization":0.40,"resetsAt":1795118400,"status":"allowed"}}}`)
+	weeklyQ, ok := ParseClaudeRateLimit(weeklyOnlyInfo, now)
+	if !ok || len(weeklyQ.Windows) != 2 || weeklyQ.Windows[0].Kind != "seven_day" || weeklyQ.Windows[1].Kind != "seven_day_sonnet" {
+		t.Fatalf("weekly-only rate_limit_event = %+v, ok=%v", weeklyQ, ok)
+	}
 }
 
 func TestClaudeRateLimitWithoutWindows(t *testing.T) {
@@ -343,6 +350,9 @@ func TestParseClaudeUsage(t *testing.T) {
 	if at, ok := parseClaudeReset("Jan 2, 9:30am (UTC)", december); !ok || at.Format(time.RFC3339) != "2027-01-02T09:30:00Z" {
 		t.Fatalf("next year = %v %v", at, ok)
 	}
+	if at, ok := parseClaudeReset("Jan 1, 2027, 5am (Asia/Tokyo)", december); !ok || at.UTC().Format(time.RFC3339) != "2026-12-31T20:00:00Z" {
+		t.Fatalf("explicit year = %v %v", at, ok)
+	}
 	for _, bad := range []string{"soon", "Nov 14, 25pm (Asia/Tokyo)", "Nov 14, 5pm (Nowhere/City)"} {
 		if _, ok := parseClaudeReset(bad, now); ok {
 			t.Fatalf("%q read as a time", bad)
@@ -352,6 +362,94 @@ func TestParseClaudeUsage(t *testing.T) {
 	if _, err := ParseClaudeUsage("You are using an API key\n\nNo subscription limits apply.", now); err == nil || !strings.Contains(err.Error(), "You are using an API key") {
 		t.Fatalf("api key err = %v", err)
 	}
+	// Subscription banner without fetched limit lines gives a clear fetch message instead of
+	// "reported no subscription limits: You are currently using your subscription...".
+	if _, err := ParseClaudeUsage("You are currently using your subscription to power your Claude Code usage\n\nWhat's contributing to your usage?\n", now); err == nil || strings.Contains(err.Error(), "reported no subscription limits") {
+		t.Fatalf("subscription banner err = %v", err)
+	}
+}
+
+func TestParseClaudeAccountsWithoutFiveHourLimit(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+
+	t.Run("plain text weekly-only without 5h session or parentheses", func(t *testing.T) {
+		text := "You are currently using your subscription to power your Claude Code usage\n\n" +
+			"Current week: 18% used · day 3 of 7 · resets Jan 1, 2027, 5am (Asia/Tokyo)\n\n" +
+			"What's contributing to your usage?\n  78%  Start fresh when you switch tasks\n"
+		q, err := ParseClaudeUsage(text, now)
+		if err != nil {
+			t.Fatalf("ParseClaudeUsage(weekly-only) error = %v", err)
+		}
+		if len(q.Windows) != 1 || q.Windows[0].Kind != "seven_day" || *q.Windows[0].UsedPercent != 18 || q.Windows[0].ResetsAt != "2026-12-31T20:00:00Z" {
+			t.Fatalf("windows = %+v", q.Windows)
+		}
+	})
+
+	t.Run("plain text team daily, team weekly, and model-scoped week without 5h session", func(t *testing.T) {
+		text := "You are currently using your subscription to power your Claude Code usage\n\n" +
+			"Team day: 15% used · resets Dec 28, 9am (UTC)\n" +
+			"Team week: 34% used · resets Jan 2, 2027, 9am (UTC)\n" +
+			"Current week (Sonnet only): 22% used · resets Jan 2, 2027, 9am (UTC)\n"
+		q, err := ParseClaudeUsage(text, now)
+		if err != nil {
+			t.Fatalf("ParseClaudeUsage(team) error = %v", err)
+		}
+		if len(q.Windows) != 3 {
+			t.Fatalf("windows = %+v, want 3", q.Windows)
+		}
+		if q.Windows[0].Kind != "team_daily" || WindowLabel(q.Windows[0]) != "1d team" {
+			t.Fatalf("window[0] = %+v (%s)", q.Windows[0], WindowLabel(q.Windows[0]))
+		}
+		if q.Windows[1].Kind != "seven_day_sonnet" || WindowLabel(q.Windows[1]) != "7d sonnet" {
+			t.Fatalf("window[1] = %+v (%s)", q.Windows[1], WindowLabel(q.Windows[1]))
+		}
+		if q.Windows[2].Kind != "team_weekly" || WindowLabel(q.Windows[2]) != "7d team" {
+			t.Fatalf("window[2] = %+v (%s)", q.Windows[2], WindowLabel(q.Windows[2]))
+		}
+	})
+
+	t.Run("stream-json usage_report without 5h session limit", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"type":"system","subtype":"init","session_id":"s1"}`,
+			`{"type":"assistant","usage_report":{"rate_limits":{"limits":[{"kind":"weekly_all","group":"weekly","percent":19.5,"resets_at":"2026-12-31T20:00:00+00:00","scope":null,"severity":"normal","is_active":true},{"kind":"weekly_scoped","group":"weekly","percent":82,"resets_at":"2026-12-31T20:00:00+00:00","scope":"Sonnet only","severity":"warning","is_active":false}],"extra_usage":{"is_enabled":false}}}}`,
+			`{"type":"result","is_error":false,"result":"You are currently using your subscription to power your Claude Code usage"}`,
+		}, "\n")
+		q, err := ParseClaudeCommandOutput(stream, now)
+		if err != nil {
+			t.Fatalf("ParseClaudeCommandOutput error = %v", err)
+		}
+		if len(q.Windows) != 2 || q.Status != StatusWarning {
+			t.Fatalf("quota = %+v", q)
+		}
+		if q.Windows[0].Kind != "seven_day" || *q.Windows[0].UsedPercent != 19.5 || q.Windows[0].ResetsAt != "2026-12-31T20:00:00Z" {
+			t.Fatalf("window[0] = %+v", q.Windows[0])
+		}
+		if q.Windows[1].Kind != "seven_day_sonnet" || *q.Windows[1].UsedPercent != 82 || q.Windows[1].Status != StatusWarning {
+			t.Fatalf("window[1] = %+v", q.Windows[1])
+		}
+	})
+
+	t.Run("stream-json usage_report confirming unmetered subscription returns IsQuotaNote", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"type":"assistant","usage_report":{"rate_limits":{"limits":[],"extra_usage":{"is_enabled":false}}}}`,
+			`{"type":"result","is_error":false,"result":"You are currently using your subscription to power your Claude Code usage"}`,
+		}, "\n")
+		_, err := ParseClaudeCommandOutput(stream, now)
+		if err == nil || !IsQuotaNote(err) || !ShouldClearSavedQuota(err) {
+			t.Fatalf("err = %v, want ErrClaudeNoSubscriptionLimits (IsQuotaNote & ShouldClearSavedQuota)", err)
+		}
+	})
+
+	t.Run("stream-json usage_report with null rate_limits reports transient fetch failure", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"type":"assistant","usage_report":{"rate_limits":null}}`,
+			`{"type":"result","is_error":false,"result":"You are currently using your subscription to power your Claude Code usage"}`,
+		}, "\n")
+		_, err := ParseClaudeCommandOutput(stream, now)
+		if err == nil || IsQuotaNote(err) || strings.Contains(err.Error(), "reported no subscription limits") {
+			t.Fatalf("err = %v, want non-note transient fetch error", err)
+		}
+	})
 }
 
 func TestParseClaudeUsageSegments(t *testing.T) {
@@ -423,10 +521,10 @@ func TestInstalledClaudeUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	q, err := ReadClaudeQuota(context.Background(), command, env)
-	if err != nil {
+	if err != nil && !IsQuotaNote(err) {
 		t.Fatal(err)
 	}
-	if len(q.Windows) == 0 || q.Windows[0].Kind != "five_hour" {
+	if err == nil && len(q.Windows) == 0 {
 		t.Fatalf("quota = %+v", q)
 	}
 	t.Log(q.Note(time.Now()))

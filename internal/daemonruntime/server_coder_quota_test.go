@@ -101,6 +101,26 @@ func TestCoderQuotaRoutes(t *testing.T) {
 		t.Fatalf("claude quota = %+v", q)
 	}
 
+	// Switching to a Claude subscription confirmed to have no usage limit windows clears stale tanks
+	// from usage.db and reports a grey note instead of showing old tanks above an error.
+	origClaudeRead := readCoderQuota
+	readCoderQuota = func(ctx context.Context, backend string, env shellenv.CoderEnv) (coderusage.Quota, error) {
+		if backend == "claude" {
+			return coderusage.Quota{}, coderusage.ErrClaudeNoSubscriptionLimits
+		}
+		return origClaudeRead(ctx, backend, env)
+	}
+	code, payload = call(http.MethodPost, "/stats/coder/quota/refresh")
+	if code != http.StatusOK || payload.Notes["claude"] != coderusage.ErrClaudeNoSubscriptionLimits.Error() || payload.Errors["claude"] != "" {
+		t.Fatalf("unmetered claude refresh = %d %+v", code, payload)
+	}
+	for _, q := range payload.Quotas {
+		if q.Backend == "claude" {
+			t.Fatalf("stale claude tanks remained after confirmed unmetered subscription: %+v", payload.Quotas)
+		}
+	}
+	readCoderQuota = origClaudeRead
+
 	for _, c := range []struct{ method, path string }{{http.MethodPost, "/stats/coder/quota"}, {http.MethodGet, "/stats/coder/quota/refresh"}} {
 		if code, _ := call(c.method, c.path); code != http.StatusMethodNotAllowed {
 			t.Fatalf("%s %s = %d", c.method, c.path, code)
