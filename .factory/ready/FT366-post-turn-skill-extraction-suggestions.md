@@ -176,3 +176,6 @@ notes:
 - Round 2 P1s resolved apart from the two findings above: raw tool text is redacted before serialization/truncation and accept shares generation redaction (original reproductions pass); multi-step env-file and cross-line prose exfiltration are blocked, and the .env.example + constant-JSON-POST false positive is fixed. Create/update accept invariants, unified redaction on both existing-skill merge paths and decision fields, opt-in gates, doubling cooldown, dismissal backoff/reset, evaluate-only fallback, 18000-rune cap, frontmatter repair and atomic write/rollback verified.
 - Tests (review coder, Codex): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` PASS on first run (no base/flake separation needed); the two P1s reproduced with independent Go overlay probes, mock model and HTTP tests (upload command not executed). Round 3 changed no Console sources (`git diff bb995e369..HEAD -- web/console-nsh` empty), so `nsh check` / Console test script were not re-run. Installs: none (isolated throwaway HOME). Worktree clean, probes removed. Not checked: live interactive browser UI against a real LLM provider.
 - Round is 3 of max_rounds 3, so this item stays in `review/` for the owner to decide.
+
+## factory · 2026-12-27 18:09
+Moved to `ready/` per owner decision (round 3 edge-case findings accepted as non-blocking).
