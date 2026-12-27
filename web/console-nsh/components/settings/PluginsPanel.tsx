@@ -136,6 +136,24 @@ function PluginDropMark() {
   );
 }
 
+function PluginCanvasPreview(props: { endpointRef: string; plugin: string; onBeforeOpen: () => void }) {
+  const sessions = createStandaloneCanvasSessionHost({
+    endpointRef: () => props.endpointRef,
+    onBeforeOpen: props.onBeforeOpen,
+  });
+  return (
+    <PluginCanvasView
+      endpointRef={props.endpointRef}
+      plugin={props.plugin}
+      topicId=""
+      inChat={false}
+      sessions={sessions}
+      class="w-full"
+      style={{ height: Math.min(windowSize().height * 0.72, 680) }}
+    />
+  );
+}
+
 export function PluginsPanel(props: PluginsPanelProps) {
   const items = signal<PluginItem[]>([]);
   const active = signal(true);
@@ -158,11 +176,6 @@ export function PluginsPanel(props: PluginsPanelProps) {
   const busy = () => loading() || working() !== "";
   const opened = () => items().find((item) => item.name === paneFor());
   const paneOpen = () => paneFor() === ADD || !!opened();
-
-  const previewSessions = createStandaloneCanvasSessionHost({
-    endpointRef: () => props.endpointRef,
-    onBeforeOpen: () => pageOf.set(""),
-  });
 
   function apply(payload: any, ref = props.endpointRef) {
     batch(() => {
@@ -581,15 +594,15 @@ export function PluginsPanel(props: PluginsPanelProps) {
             closeLabel={t("settings_channel_close")}
             testID="plugins-canvas-dialog"
           >
-            <PluginCanvasView
-              endpointRef={props.endpointRef}
-              plugin={pageOf()}
-              topicId=""
-              inChat={false}
-              sessions={previewSessions}
-              class="w-full"
-              style={{ height: Math.min(windowSize().height * 0.72, 680) }}
-            />
+            <If when={pageOf()}>
+              {(plugin) => (
+                <PluginCanvasPreview
+                  endpointRef={props.endpointRef}
+                  plugin={plugin()}
+                  onBeforeOpen={() => pageOf.set("")}
+                />
+              )}
+            </If>
           </Modal>
           <WorkspaceDirPickerDialog
             open={dirPickerOpen()}

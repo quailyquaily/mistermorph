@@ -780,6 +780,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       send({ type: "action", action: name, ok: false, code, ...(error ? { error } : {}), ...reqField });
     const action = canvas.actions.find((item) => item.name === name);
     if (!action) return refuse("unknown_action");
+    if (options.chat === false && !action.has_command) return refuse("no_topic");
     const exclusive = action.confirm || !action.has_command;
     if (exclusive ? flights.size > 0 : hasExclusiveFlight() || flights.size >= CANVAS_CONCURRENT_COMMAND_ACTIONS_MAX) {
       return refuse("busy");
@@ -823,7 +824,10 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       if (flightMoved()) refuse("context_changed");
       else {
         const code = text((error as { code?: unknown })?.code);
-        refuse(code === CANVAS_WORKSPACE_UNAVAILABLE ? CANVAS_WORKSPACE_UNAVAILABLE : "failed", (error as Error)?.message || "");
+        refuse(
+          code === CANVAS_WORKSPACE_UNAVAILABLE || code === "no_topic" ? code : "failed",
+          (error as Error)?.message || "",
+        );
       }
     } finally {
       flights.delete(record);

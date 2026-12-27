@@ -777,7 +777,7 @@ test("a page without actions still follows its state: it is read again for as lo
 
 test("an action that ran at once brings the state it left", async () => {
   const s = session({
-    canvas: normalizeCanvas({ ...CANVAS, actions: [{ name: "set_goal", confirm: false }] }),
+    canvas: normalizeCanvas({ ...CANVAS, actions: [{ name: "set_goal", confirm: false, has_command: true }] }),
     chat: false,
     sendAction: async () => ({ taskId: "", state: { state: { goal: "century" }, revision: "s2", problem: "" } }),
   });
@@ -2341,7 +2341,9 @@ test("inline WebView inside Settings plugin canvas Modal stays visible until ano
       "GET /settings/plugins": plugins(
         plugin("board", "Board", { version: "1.0.0", description: "A board", source: "github:me/board", skills: [], hooks: [] }),
       ),
-      "GET /settings/plugins/canvas": { body: CANVAS },
+      "GET /settings/plugins/canvas": {
+        body: { ...CANVAS, actions: [{ name: "move_item", confirm: true, has_command: true, schema: { type: "object" } }] },
+      },
     },
   });
 
@@ -2913,4 +2915,242 @@ test("workbench surface nav|both appears in sidebar and mobile More, watches 128
   await app.waitFor("text:Deployed cleanly.");
 });
 
+test("standalone canvas refuses task-backed actions client-side with no_topic without confirm while command actions run", async () => {
+  const sentCalls: { action: string; args: unknown }[] = [];
+  const s = session({
+    chat: false,
+    canvas: normalizeCanvas({
+      ...CANVAS,
+      actions: [
+        { name: "confirm_task", confirm: true, has_command: false },
+        { name: "silent_task", confirm: false, has_command: false },
+        { name: "confirm_cmd", confirm: true, has_command: true },
+        { name: "fast_cmd", confirm: false, has_command: true },
+      ],
+    }),
+    sendAction: async (action: string, args: unknown) => {
+      sentCalls.push({ action, args });
+      return { taskId: "", state: { state: { ok: true }, revision: "s_cmd", problem: "" } };
+    },
+  });
+  s.live.receive('{"type":"ready"}');
+
+  s.live.receive('{"action":"confirm_task","args":{"x":1},"req_id":"r-confirm-task"}');
+  s.live.receive('{"action":"silent_task","args":{},"req_id":7}');
+  s.live.receive('{"action":"confirm_task","args":{}}');
+  await tick();
+  expect(s.asked).toEqual([]);
+  expect(sentCalls).toEqual([]);
+  expect(actionAnswers(s)).toEqual([
+    { type: "action", action: "confirm_task", ok: false, code: "no_topic", req_id: "r-confirm-task" },
+    { type: "action", action: "silent_task", ok: false, code: "no_topic", req_id: 7 },
+    { type: "action", action: "confirm_task", ok: false, code: "no_topic" },
+  ]);
+  s.posted.length = 0;
+
+  // Command actions (both confirm: false and confirm: true) remain unaffected when chat is false.
+  s.live.receive('{"action":"fast_cmd","args":{"a":1},"req_id":"r-fast"}');
+  await tick();
+  s.live.receive('{"action":"confirm_cmd","args":{"b":2},"req_id":"r-confirmed"}');
+  await tick();
+  expect(s.asked).toEqual(["confirm_cmd"]);
+  expect(sentCalls).toEqual([
+    { action: "fast_cmd", args: { a: 1 } },
+    { action: "confirm_cmd", args: { b: 2 } },
+  ]);
+  expect(actionAnswers(s)).toEqual([
+    { type: "action", action: "fast_cmd", ok: true, task_id: "", req_id: "r-fast" },
+    { type: "action", action: "confirm_cmd", ok: true, task_id: "", req_id: "r-confirmed" },
+  ]);
+  s.live.close();
+});
+
+test("workbench and Settings preview paginate zero-task topics beyond page 1, stream live activity in preview, and refuse standalone task actions", async () => {
+  const wbPlugin = plugin("workbench", "Workbench", {
+    title: "Workbench",
+    skills: [],
+    hooks: [],
+    canvas: {
+      entry: "canvas/index.html",
+      title: "Ops Workbench",
+      surface: "nav",
+      actions: [
+        { name: "ping", confirm: false, has_command: true },
+        { name: "ask_agent", confirm: true, has_command: false },
+      ],
+    },
+  });
+
+  let liveStatus: "running" | "" = "running";
+  let liveOutcome: "done" | undefined;
+  let activityRequests = 0;
+  const topicCursorsRequested: string[] = [];
+  const actionCalls: any[] = [];
+
+  // Open directly at Settings > Plugins with no prior Chat or Workbench visit so topicActivity has zero subscribers initially.
+  const { app } = await openConsole({
+    location: "/e/default/settings/plugins",
+    width: 1400,
+    height: 800,
+    clock: true,
+    reducedMotion: true,
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topics": (req: any) => {
+        const uri = String(req.uri || "");
+        const params = new URLSearchParams(uri.split("?")[1] || "");
+        const cursor = params.get("cursor") || "";
+        topicCursorsRequested.push(cursor);
+        if (!cursor) {
+          return {
+            body: {
+              items: [{ id: "topic-page1", title: "Page 1 Zero Task", created_at: NOW, updated_at: NOW }],
+              next_cursor: "c2",
+            },
+          };
+        }
+        if (cursor === "c2") {
+          return {
+            body: {
+              items: [{ id: "topic-page2", title: "Page 2 Zero Task", created_at: NOW, updated_at: NOW }],
+              next_cursor: "c3",
+            },
+          };
+        }
+        if (cursor === "c3") {
+          return {
+            body: {
+              items: [{ id: "topic-page3", title: "Page 3 Zero Task", created_at: NOW, updated_at: NOW }],
+              next_cursor: "c4",
+            },
+          };
+        }
+        return {
+          body: {
+            items: [{ id: "topic-page4", title: "Page 4 Zero Task", created_at: NOW, updated_at: NOW }],
+            next_cursor: "",
+          },
+        };
+      },
+      "GET /proxy:/topic/topic-page2/metadata": { body: { workspace: { workspace_dir: "", source: "none" } } },
+      "GET /proxy:/tasks": (request: any) =>
+        request.uri?.includes("topic_id=topic-page2")
+          ? { body: { items: [{ ...reply("tp2", "Check", "Page 2 thread."), topic_id: "topic-page2" }] } }
+          : chatTasks()(request),
+      "GET /proxy:/topics/activity": () => {
+        activityRequests += 1;
+        return {
+          body: {
+            now: NOW,
+            topics: [
+              {
+                id: "t_live",
+                status: liveStatus,
+                running: liveStatus === "running" ? 1 : 0,
+                ...(liveOutcome ? { latest_done_task_id: "d_live", latest_done_at: NOW, latest_outcome: liveOutcome } : {}),
+              },
+            ],
+          },
+        };
+      },
+      "GET /settings/plugins": plugins(wbPlugin),
+      "GET /settings/plugins/canvas": {
+        body: {
+          ...CANVAS,
+          id: "workbench",
+          name: "Ops Workbench",
+          surface: "nav",
+          actions: [
+            { name: "ping", confirm: false, has_command: true },
+            { name: "ask_agent", confirm: true, has_command: false },
+          ],
+        },
+      },
+      "POST /settings/plugins/canvas/action": (req: any) => {
+        actionCalls.push(req.json);
+        return { body: { ok: true, ran: true, canvas_state: { state: { pong: true }, state_revision: "s_pong" } } };
+      },
+    },
+  });
+
+  await app.waitFor("label:workbench");
+  // While the Settings preview dialog is closed, neither /topics/activity nor /topics is polled.
+  expect(activityRequests).toBe(0);
+  expect(topicCursorsRequested).toEqual([]);
+
+  await app.press("label:workbench");
+  await app.waitFor("id:plugins-canvas-open");
+  await app.press("id:plugins-canvas-open");
+  await app.waitFor("id:plugins-canvas-dialog");
+  await app.waitFor("id:plugin-canvas-web");
+
+  // Opening the preview subscribes to /topics/activity and loads page 1 of /topics without eagerly draining older pages.
+  await app.waitUntil(() => activityRequests >= 1 && topicCursorsRequested.includes(""));
+  expect(topicCursorsRequested).toEqual([""]);
+
+  await app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+  await app.waitUntil(() => canvasPosts(app).some((m) => m.type === "init"));
+
+  // Watch a live topic + a zero-task topic on page 2; cursor pagination advances only until topic-page2 is found (stops at c2, skipping c3/c4).
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { type: "watch", sessions: ["console:t_live", "console:topic-page1", "console:topic-page2"] },
+  });
+  await app.waitUntil(() =>
+    canvasPosts(app).some(
+      (m) =>
+        m.type === "sessions" &&
+        m.sessions?.["console:t_live"] === "running" &&
+        m.sessions?.["console:topic-page1"] === "idle" &&
+        m.sessions?.["console:topic-page2"] === "idle",
+    ),
+  );
+  expect(topicCursorsRequested).toEqual(["", "c2"]);
+
+  // Live activity polling pushes updates into the open Settings preview when t_live transitions running -> done.
+  liveStatus = "";
+  liveOutcome = "done";
+  await app.clock!.runFor(5100);
+  await app.waitUntil(() =>
+    canvasPosts(app).some((m) => m.type === "sessions" && m.sessions?.["console:t_live"] === "done"),
+  );
+
+  // Task-backed confirm:true action in standalone preview fails immediately with no_topic (no confirm dialog, no backend POST).
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { action: "ask_agent", args: { q: "help" }, req_id: "preview-task-1" },
+  });
+  await app.waitUntil(() => canvasPosts(app).some((m) => m.type === "action" && m.req_id === "preview-task-1"));
+  expect(app.shows("text:Run “ask_agent”?")).toBe(false);
+  expect(actionCalls).toEqual([]);
+  expect(canvasPosts(app).find((m) => m.type === "action" && m.req_id === "preview-task-1")).toEqual({
+    type: "action",
+    action: "ask_agent",
+    ok: false,
+    code: "no_topic",
+    req_id: "preview-task-1",
+  });
+
+  // Closing the preview unsubscribes from /topics/activity polling.
+  await app.press("id:plugins-canvas-dialog-close");
+  await app.clock!.runFor(300);
+  await app.waitFor("id:plugins-canvas-dialog", { state: "gone" });
+  const activityAfterClose = activityRequests;
+  await app.clock!.runFor(10_500);
+  expect(activityRequests).toBe(activityAfterClose);
+
+  // Workbench page also paginates beyond page 1 to resolve deeper zero-task topics (page 3) and stops before page 4.
+  topicCursorsRequested.length = 0;
+  await app.host.send("morph.pop", { location: "/e/default/plugins/workbench" });
+  await app.waitFor("id:plugin-canvas-page");
+  await app.waitFor("id:plugin-canvas-web");
+  await app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+  await app.waitUntil(() => canvasPosts(app).filter((m) => m.type === "init").length >= 2);
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { type: "watch", sessions: ["console:topic-page3"] },
+  });
+  await app.waitUntil(() =>
+    canvasPosts(app).some((m) => m.type === "sessions" && m.sessions?.["console:topic-page3"] === "idle"),
+  );
+  expect(topicCursorsRequested).toEqual(["", "c2", "c3"]);
+});
 
