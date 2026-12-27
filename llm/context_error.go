@@ -17,9 +17,10 @@ var ErrContextLength = errors.New("llm context length exceeded")
 const OpaqueContextLengthTokenThreshold = 100_000
 
 var (
-	status413Pattern      = regexp.MustCompile(`(?:\b(?:status(?:\s+code)?|http)(?:[:=]|/\d(?:\.\d)?)?\s*413\b|(?:^|:\s+)413\b)`)
-	bareStatusWordPattern = regexp.MustCompile(`(?i)\b(?:status(?:\s+code)?|http)(?:[:=]|/\d(?:\.\d)?)?\s*(400|413)\b`)
-	bareStatusSDKPattern  = regexp.MustCompile(`(?:^|:\s+)(400|413)(?:\s+[A-Za-z]|$)`)
+	status413Pattern             = regexp.MustCompile(`(?:\b(?:status(?:\s+code)?|http)(?:[:=]|/\d(?:\.\d)?)?\s*413\b|(?:^|:\s+)413\b)`)
+	status413ReasonPhrasePattern = regexp.MustCompile(`(?i)\b413\s+(?:request\s+entity\s+too\s+large|payload\s+too\s+large|content\s+too\s+large)\b`)
+	bareStatusWordPattern        = regexp.MustCompile(`(?i)\b(?:status(?:\s+code)?|http)(?:[:=]|/\d(?:\.\d)?)?\s*(400|413)\b`)
+	bareStatusSDKPattern         = regexp.MustCompile(`(?:^|:\s+)(400|413)(?:\s+[A-Za-z]|$)`)
 )
 
 // HTTPErrorMeta carries structured HTTP failure metadata captured at the provider boundary before
@@ -133,7 +134,37 @@ func IsContextLengthError(err error) bool {
 	if errors.Is(err, ErrContextLength) {
 		return true
 	}
-	message := strings.ToLower(strings.TrimSpace(err.Error()))
+	// Bare HTTP 400 and 413 responses (including SDK errors that embed standard status phrases
+	// such as "413 Request Entity Too Large" with an empty or bare status body) are strictly
+	// gated by request token size via IsContextLengthErrorForTokens.
+	if IsOpaqueBareContextStatusError(err) {
+		return false
+	}
+	message := status413ReasonPhrasePattern.ReplaceAllString(
+		strings.ToLower(strings.TrimSpace(err.Error())),
+		"413",
+	)
+	if matchesExplicitContextLengthText(message, false) {
+		return true
+	}
+	if meta, ok := ExtractHTTPErrorMeta(err); ok && !meta.BodyEmpty && strings.TrimSpace(meta.Body) != "" {
+		if !IsBareStatusBody(meta.StatusCode, meta.Body) {
+			bodyText := status413ReasonPhrasePattern.ReplaceAllString(
+				strings.ToLower(strings.TrimSpace(meta.Body)),
+				"413",
+			)
+			if matchesExplicitContextLengthText(bodyText, meta.StatusCode == 413) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchesExplicitContextLengthText(message string, isStatus413 bool) bool {
+	if message == "" {
+		return false
+	}
 	for _, phrase := range []string{
 		"maximum context length",
 		"context length exceeded",
@@ -149,7 +180,7 @@ func IsContextLengthError(err error) bool {
 			return true
 		}
 	}
-	if strings.Contains(message, "too large") && status413Pattern.MatchString(message) {
+	if strings.Contains(message, "too large") && (isStatus413 || status413Pattern.MatchString(message)) {
 		return true
 	}
 	if strings.Contains(message, "too long") &&
