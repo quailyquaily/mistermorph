@@ -1,3 +1,7 @@
+---
+branch: factory/FT369-console-away-recaps
+round: 1
+---
 # Console & Solo: Away Recaps (inline timeline topic recaps and Solo "while you were away" digest)
 
 ## lyric · 2026-12-26 23:45
@@ -66,3 +70,30 @@ When a user returns to Console (Desktop, Web, or Mobile) after stepping away—o
 - [ ] `/clear` and topic deletion remove stored recaps for that topic, and replaced tasks (`POST /tasks/{id}/replace`) do not leave orphan recaps displayed.
 - [ ] Opening or refocusing a quiet multi-step topic renders the inline `Recap` card directly below `after_task_id` without flickering or altering optimistic message keys, and returning to Solo after `>= 5m` away highlights newly finished / waiting work threads.
 - [ ] Go unit tests, `nsh check`, and `web/console-nsh/scripts/test.sh` pass.
+
+## factory · plan · 2026-12-27 09:32
+Behaviour:
+1. Config console.away_recap.enabled bool default true; quiet_minutes int default 5 clamped [1,1440]; documented in assets/config/config.example.yaml, defaults, configsettings fields, configtools catalog, config-field-groups.js. Disabled -> GET enabled=false, POST skipped, zero LLM.
+2. Storage agent.db topic_recaps (id PK, topic_id, after_task_id, ask, recap, model, created_at; UNIQUE(topic_id,after_task_id), index(topic_id,created_at)); cap 20/topic; never mutate journal records; cleared on /clear and topic deletion; after_task_id gone (replace) pruned/omitted.
+3. Endpoints GET/POST {api}/topics/{topic_id}/recaps: GET zero-LLM {enabled,recaps[]}; POST cached/skipped or at most one generation anchored at latest terminal/blocked task, per-topic singleflight, 45s timeout.
+4. Gate zero LLM unless all hold: enabled; exists, not incognito, not quiet cron/awareness; not busy (queued/running-without-awaiting -> busy; settled done/failed or blocked pending/awaiting_answer quiet >=quiet allowed); quiet >=quiet_minutes; anchor not already covered at current state; new work since /clear and previous recap and non-trivial (>=2 user turns OR >=1 tool/subagent/coder step; 1-turn tool-less -> trivial).
+5. Generation: opening <=4000 runes; tail <=12000 runes, guard.Redactor; route decision fallback main_loop if evaluate-only/typesafe; usage scene console.away_recap; Ask <=20w max200 runes empty if ungrounded; Recap <=40w max600 1-2 sentences first-person strip markdown/HTML; deterministic id.
+6. Client: trigger enter/switch or visibility/focus regain; while running GET once + wantRecapOnSettle; idle POST throttled <=once/60s/topic; render splice synthetic recap item after after_task_id row if present, never mutate cache/ids. Solo: lastSoloSeenAt, return >=quiet with Wait-for-you transitions -> dismissible While you were away banner counts+links, zero LLM.
+Design: consolecmd away recap owns gate/singleflight/condensation; storage owns durable state; client in pages/chat + SoloDashboard. Invariants: GET never LLM; POST never blocks load/submit/stream; journal untouched; UNIQUE anchor.
+Scope: in config wiring, storage migration, endpoints, Console card + Solo banner, tests. Out: extra config keys, journal changes, modals, notifications.
+Decisions: quiet clamp [1,1440]; Solo uses exposed configured quiet_minutes else 5m; Ask empty if ungrounded.
+Checking: Go gates/singleflight/fallback/prune/caps tests; factory test command; nsh check + Console test script; visual not checked.
+
+## factory · 2026-12-27 10:20
+Built on `factory/FT369-console-away-recaps` at `b1b1b44cd` (2 commits: `1313799ea`, `b1b1b44cd` on origin/master `9c02ea241`).
+
+Implemented console.away_recap.enabled (default true) and quiet_minutes (default 5, clamped [1,1440]) in config example/defaults/fields/catalog/config-field-groups; topic_recaps storage (UNIQUE(topic_id,after_task_id), index, deterministic recap id, cap 20/topic, cleanup on /clear, topic deletion and edit/replacement, read pruning, journal untouched); GET (zero LLM) and POST recaps with planTopicRecap gates incl. busy vs blocked-settled, per-topic singleflight, 45s timeout, head+tail redacted condensation (4000/12000 runes), decision->main_loop fallback for evaluate-only profiles with usage scene console.away_recap, and Ask/Recap caps; Console chat inline Recap card render-spliced after after_task_id (never mutating history cache/ids) with enter/switch and visibility/focus triggers and 60s POST throttle; Solo While you were away banner with counts and 1-tap links and zero LLM.
+
+Decisions: GET/POST also return quiet_minutes and Settings syncs console.away_recap.* so Solo uses configured value else 5m; anchor updates in place when a blocked anchor later settles and goes quiet; steered follow-up child tasks are skipped as anchors in favor of the parent run row.
+
+Installs: none.
+
+Tests: factory test command passes (gofmt clean, go vet, go test), manager re-ran it in the worktree with throwaway HOME, exit 0. Coder: nsh check pass, Console test script pass (272 files, 0 failed).
+
+Not checked: live visual inspection in a physical desktop/mobile window against an external LLM provider (headless/Chrome tests only). UI changed, so visual check was not done. A temporary ft369 symlink for the Console test socket path was created and removed on script exit; no files remain outside the worktree/TMPDIR.
+
