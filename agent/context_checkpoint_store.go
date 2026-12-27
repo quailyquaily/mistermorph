@@ -19,6 +19,11 @@ var ErrContextCheckpointRevisionConflict = errors.New("context checkpoint revisi
 // when the interrupted turn's inbound message was not committed to history.
 const ContextCheckpointHistoryStart = "history:v1:start"
 
+// ContextCheckpointHistoryBeforePrefix anchors an interrupted first-turn checkpoint (whose inbound
+// message never entered external history) ahead of the earliest subsequent history item so the
+// checkpoint stays active while that item is in the window and expires once history slides past it.
+const ContextCheckpointHistoryBeforePrefix = "history:v1:before:"
+
 type ContextCheckpoint struct {
 	Version                 int               `json:"version"`
 	Revision                int64             `json:"revision"`
@@ -27,6 +32,8 @@ type ContextCheckpoint struct {
 	HistoryCoveredThrough   string            `json:"history_covered_through,omitempty"`
 	SourceModel             string            `json:"source_model,omitempty"`
 	WireRatio               float64           `json:"wire_ratio,omitempty"`
+	ThrashState             string            `json:"thrash_state,omitempty"`
+	SuspendedAtTokens       int               `json:"suspended_at_tokens,omitempty"`
 	ClearedToolCallIDs      []string          `json:"cleared_tool_call_ids,omitempty"`
 	ClearedThrough          string            `json:"cleared_through,omitempty"`
 	ClearedToolPlaceholders map[string]string `json:"cleared_tool_placeholders,omitempty"`
@@ -112,6 +119,14 @@ func ValidateContextCheckpoint(checkpoint ContextCheckpoint, expectedRevision in
 	}
 	if checkpoint.CompactionCount < 0 {
 		return fmt.Errorf("context checkpoint compaction count cannot be negative")
+	}
+	switch checkpoint.ThrashState {
+	case "", contextCompactionThrashVerify, contextCompactionThrashSuspended:
+	default:
+		return fmt.Errorf("context checkpoint thrash_state %q is invalid", checkpoint.ThrashState)
+	}
+	if checkpoint.SuspendedAtTokens < 0 {
+		return fmt.Errorf("context checkpoint suspended_at_tokens cannot be negative")
 	}
 	return nil
 }

@@ -543,3 +543,57 @@ func TestCompactionArchiveRejectsSymlinkEscapeAndPreservesPreexistingDotDirPerms
 		}
 	})
 }
+
+func TestCompactionArchivePreservesEscapesAroundEmbeddedDataURIAndNestedJSONInPlace(t *testing.T) {
+	wsDir := t.TempDir()
+	now := time.Date(2026, 12, 27, 5, 0, 0, 0, time.UTC)
+
+	base64Blob := strings.Repeat("QUJD", 1125) // 4500 chars (>4000)
+	rawURI := "data:image/png;base64," + base64Blob
+	escapedSlashURI := `data:image\/png;base64,` + base64Blob
+	wantURIMarker := fmt.Sprintf("[binary data omitted from archive: %d chars]", len(rawURI))
+	wantBlobMarker := fmt.Sprintf("[binary data omitted from archive: %d chars]", len(base64Blob))
+
+	// 1. JSON string containing \u003c / \u003e, \/, BMP Unicode escape \u4e2d, surrogate pair \uD83D\uDE00,
+	// AND embedded >4000-char data URIs (both plain / and escaped \/). Every non-URI escape must survive verbatim!
+	embeddedJSON := "{\n" +
+		`  "html_note": "\u003cdiv class=\"card\"\u003e\/static\/icon.svg \u4e2d \uD83D\uDE00 ` + rawURI + ` middle \u003cbr\/\u003e ` + escapedSlashURI + ` \u003c\/div\u003e",` + "\n" +
+		`  "untouched": "\u003ckeep\u003e"` + "\n" +
+		"}"
+	wantEmbeddedJSON := "{\n" +
+		`  "html_note": "\u003cdiv class=\"card\"\u003e\/static\/icon.svg \u4e2d \uD83D\uDE00 ` + wantURIMarker + ` middle \u003cbr\/\u003e ` + wantURIMarker + ` \u003c\/div\u003e",` + "\n" +
+		`  "untouched": "\u003ckeep\u003e"` + "\n" +
+		"}"
+
+	// 2. Stringified inner JSON inside an outer JSON string: inner \\u003ctag\\u003e and \\/path must stay verbatim
+	// while inner "image" base64 value is stripped in-place!
+	doubleEncodedJSON := `{"payload": "{\"tag\":\"\\u003cspan\\u003e\\/a\\/b\",\"image\":\"` + base64Blob + `\",\"tail\":\"\\u003c\\/span\\u003e\"}"}`
+	wantDoubleEncodedJSON := `{"payload": "{\"tag\":\"\\u003cspan\\u003e\\/a\\/b\",\"image\":\"` + wantBlobMarker + `\",\"tail\":\"\\u003c\\/span\\u003e\"}"}`
+
+	entries := []compactionArchiveEntry{
+		{Index: 1, Message: llm.Message{Role: "tool", ToolCallID: "call_emb", Content: embeddedJSON}},
+		{Index: 2, Message: llm.Message{Role: "tool", ToolCallID: "call_nested", Content: doubleEncodedJSON}},
+	}
+
+	aliasPath, err := writeCompactionArchive(entries, compactionArchiveWriteOptions{
+		Roots: pathroots.New(wsDir, "", ""),
+		Slug:  "embedded-uri-lossless",
+		Now:   now,
+	})
+	if err != nil {
+		t.Fatalf("writeCompactionArchive: %v", err)
+	}
+	diskPath := filepath.Join(wsDir, filepath.FromSlash(strings.TrimPrefix(aliasPath, "workspace_dir/")))
+	raw, err := os.ReadFile(diskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveText := string(raw)
+
+	if !strings.Contains(archiveText, "```text\n"+wantEmbeddedJSON+"\n```") {
+		t.Fatalf("embedded data URI inside JSON string mutated surrounding escapes:\nwant:\n%s\ngot archive:\n%s", wantEmbeddedJSON, archiveText)
+	}
+	if !strings.Contains(archiveText, "```text\n"+wantDoubleEncodedJSON+"\n```") {
+		t.Fatalf("double-encoded JSON binary stripping mutated surrounding escapes:\nwant:\n%s\ngot archive:\n%s", wantDoubleEncodedJSON, archiveText)
+	}
+}

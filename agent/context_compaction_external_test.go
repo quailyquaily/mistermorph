@@ -546,3 +546,197 @@ func TestEndToEndCompactionWithRealChatHistoryJSONStandingRulesAndToolRecordExcl
 		}
 	}
 }
+
+func TestPrepareHistoryExpiresFirstTurnStartCheckpointOnceWindowSlides(t *testing.T) {
+	mkItem := func(id string) chathistory.ChatHistoryItem {
+		return chathistory.ChatHistoryItem{
+			Channel:   chathistory.ChannelTelegram,
+			Kind:      chathistory.KindInboundUser,
+			ChatID:    "tg:slide",
+			MessageID: id,
+			Text:      "message " + id,
+		}
+	}
+	a := mkItem("a")
+	b := mkItem("b")
+	c := mkItem("c")
+	d := mkItem("d")
+
+	t.Run("normal first-turn mid-turn checkpoint expires when [a,b] slides to [b,c]", func(t *testing.T) {
+		stateRoot := t.TempDir()
+		convKey := "telegram:first-turn-slide-normal"
+		store, err := contextcheckpoint.NewFileStore(stateRoot, convKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(context.Background(), 0, agent.ContextCheckpoint{
+			Version:               1,
+			Revision:              1,
+			Message:               llm.Message{Role: "user", Content: "first-turn checkpoint"},
+			CoveredThrough:        chathistory.BoundaryForItem(a),
+			HistoryCoveredThrough: agent.ContextCheckpointHistoryStart,
+			CompactionCount:       1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Turn 2: original message 'a' is in history [a, b] -> checkpoint stays alive and filters 'a'.
+		prep1, err := contextcheckpoint.PrepareHistory(context.Background(), stateRoot, convKey, []chathistory.ChatHistoryItem{a, b}, c)
+		if err != nil {
+			t.Fatalf("PrepareHistory [a,b]: %v", err)
+		}
+		if len(prep1.History) != 1 || prep1.History[0].MessageID != "b" {
+			t.Fatalf("filtered history = %+v, want [b]", prep1.History)
+		}
+		if ckpt, kept, err := prep1.Store.Load(context.Background()); err != nil || !kept {
+			t.Fatalf("checkpoint missing while 'a' still in window: kept=%v err=%v", kept, err)
+		} else if ckpt.HistoryCoveredThrough != chathistory.BoundaryForItem(a) {
+			t.Fatalf("HistoryCoveredThrough = %q, want promoted %q", ckpt.HistoryCoveredThrough, chathistory.BoundaryForItem(a))
+		}
+
+		// Later turn: history window slides from [a, b] to [b, c] -> checkpoint covering 'a' MUST expire!
+		prep2, err := contextcheckpoint.PrepareHistory(context.Background(), stateRoot, convKey, []chathistory.ChatHistoryItem{b, c}, d)
+		if err != nil {
+			t.Fatalf("PrepareHistory [b,c]: %v", err)
+		}
+		if len(prep2.History) != 2 || prep2.History[0].MessageID != "b" || prep2.History[1].MessageID != "c" {
+			t.Fatalf("history after expiry = %+v, want [b, c]", prep2.History)
+		}
+		if _, kept, err := prep2.Store.Load(context.Background()); err != nil || kept {
+			t.Fatalf("checkpoint covering 'a' should expire once history slides to [b,c]: kept=%v err=%v", kept, err)
+		}
+	})
+
+	t.Run("interrupted first-turn checkpoint survives retry and bystander then expires when post-interrupt history slides out", func(t *testing.T) {
+		stateRoot := t.TempDir()
+		convKey := "telegram:first-turn-slide-interrupted"
+		store, err := contextcheckpoint.NewFileStore(stateRoot, convKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 'a' was interrupted and never entered external history.
+		if err := store.Save(context.Background(), 0, agent.ContextCheckpoint{
+			Version:               1,
+			Revision:              1,
+			Message:               llm.Message{Role: "user", Content: "interrupted first-turn checkpoint"},
+			CoveredThrough:        chathistory.BoundaryForItem(a),
+			HistoryCoveredThrough: agent.ContextCheckpointHistoryStart,
+			CompactionCount:       1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Immediate retry with empty history keeps checkpoint.
+		prepEmpty, err := contextcheckpoint.PrepareHistory(context.Background(), stateRoot, convKey, nil, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, kept, err := prepEmpty.Store.Load(context.Background()); err != nil || !kept {
+			t.Fatalf("checkpoint lost on empty-history retry: kept=%v err=%v", kept, err)
+		}
+
+		// Next turn with [b, c] (where 'a' never entered history): keeps checkpoint without filtering [b, c].
+		prepBC, err := contextcheckpoint.PrepareHistory(context.Background(), stateRoot, convKey, []chathistory.ChatHistoryItem{b, c}, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prepBC.History) != 2 || prepBC.History[0].MessageID != "b" {
+			t.Fatalf("expected [b, c] unfiltered, got %+v", prepBC.History)
+		}
+		if _, kept, err := prepBC.Store.Load(context.Background()); err != nil || !kept {
+			t.Fatalf("checkpoint lost while 'b' still in window: kept=%v err=%v", kept, err)
+		}
+
+		// Once history slides past 'b' to [c, d], the older pre-'b' checkpoint expires too!
+		e := mkItem("e")
+		prepCD, err := contextcheckpoint.PrepareHistory(context.Background(), stateRoot, convKey, []chathistory.ChatHistoryItem{c, d}, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, kept, err := prepCD.Store.Load(context.Background()); err != nil || kept {
+			t.Fatalf("expected pre-'b' interrupted checkpoint to expire once 'b' slid out: kept=%v err=%v", kept, err)
+		}
+	})
+}
+
+func TestFileStorePersistsAntiThrashSuspensionAndWireRatioAcrossConsecutiveEngineRuns(t *testing.T) {
+	stateRoot := t.TempDir()
+	convKey := "console:cross-turn-filestore"
+	store, err := contextcheckpoint.NewFileStore(stateRoot, convKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const window = int64(100_000)
+	sysPrompt := strings.Repeat("s", 24_000) // ~6,010 tokens
+	cfg := agent.Config{
+		MaxSteps:          4,
+		ContextCompaction: agent.NewContextCompactionConfig(true, 0.80).WithMaxTriggerTokens(16_000),
+	}
+
+	compactions := 0
+	turn := 1
+	client := &externalCompactionClient{handler: func(_ int, req llm.Request) (llm.Result, error) {
+		if strings.HasSuffix(req.Scene, "context_compact") {
+			compactions++
+			return llm.Result{
+				Text:  externalValidCheckpointJSON,
+				Usage: llm.Usage{InputTokens: 300, OutputTokens: 60, TotalTokens: 360},
+			}, nil
+		}
+		inTokens := 18_827
+		if turn == 2 {
+			inTokens = 18_850
+		}
+		return llm.Result{
+			Text:  `{"type":"final","output":"ok"}`,
+			Usage: llm.Usage{InputTokens: inTokens, OutputTokens: 20, TotalTokens: inTokens + 20},
+		}, nil
+	}}
+	engine := agent.New(client, tools.NewRegistry(), cfg, agent.DefaultPromptSpec(), agent.WithPromptBuilder(func(*tools.Registry, string) string {
+		return sysPrompt
+	}))
+
+	// Run 1: compacts preventively and suspends at measured 18,827 >= 16,000 trigger.
+	if _, _, err := engine.Run(context.Background(), "turn 1 "+strings.Repeat("t", 10_000), agent.RunOptions{
+		SessionID:              convKey,
+		Model:                  "gpt-5.4",
+		Scene:                  "console.loop",
+		History:                []llm.Message{{Role: "user", Content: strings.Repeat("a", 24_000)}, {Role: "assistant", Content: strings.Repeat("b", 24_000)}},
+		HistoryBoundaries:      []string{"b1", "b2"},
+		CurrentMessageBoundary: "b3",
+		ContextWindowTokens:    window,
+		ContextCheckpointStore: store,
+	}); err != nil {
+		t.Fatalf("Run 1: %v", err)
+	}
+	if compactions != 1 {
+		t.Fatalf("Run 1 compactions = %d, want 1", compactions)
+	}
+	persisted1, found, err := store.Load(context.Background())
+	if err != nil || !found {
+		t.Fatalf("FileStore Load after Run 1: found=%v err=%v", found, err)
+	}
+	if persisted1.ThrashState != "suspended" || persisted1.SuspendedAtTokens != 18_827 || persisted1.WireRatio <= 1.0 {
+		t.Fatalf("FileStore checkpoint after Run 1 = %+v", persisted1)
+	}
+
+	// Run 2: new Engine.Run sharing FileStore with uncompacted post-checkpoint history (~18,850 scaled tokens,
+	// > 2,000 compactable gain, <= 28,827 ceiling) must NOT re-invoke the summarizer!
+	turn = 2
+	if _, _, err := engine.Run(context.Background(), "turn 2", agent.RunOptions{
+		SessionID:              convKey,
+		Model:                  "gpt-5.4",
+		Scene:                  "console.loop",
+		History:                []llm.Message{{Role: "user", Content: strings.Repeat("u", 5000)}, {Role: "assistant", Content: strings.Repeat("v", 5000)}},
+		HistoryBoundaries:      []string{"b4", "b5"},
+		CurrentMessageBoundary: "b6",
+		ContextWindowTokens:    window,
+		ContextCheckpointStore: store,
+	}); err != nil {
+		t.Fatalf("Run 2: %v", err)
+	}
+	if compactions != 1 {
+		t.Fatalf("Run 2 re-invoked summarizer via FileStore: compactions = %d, want 1", compactions)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
@@ -570,20 +571,45 @@ type archiveJSONContainerFrame struct {
 	binaryElem bool
 }
 
+type archiveReplacementSpan struct {
+	start       int
+	end         int
+	replacement string
+}
+
 func stripCompactionArchiveBinaryTextDepth(text string, depth int) string {
-	if len(text) <= compactionArchiveBinaryMinChars || depth > 3 {
+	spans := findCompactionArchiveBinarySpans(text, depth)
+	if len(spans) == 0 {
 		return text
 	}
-
 	var out strings.Builder
 	copiedThrough := 0
-	emitReplacement := func(repStart, repEnd int, replacement string) {
-		if repStart < copiedThrough || repEnd < repStart || repEnd > len(text) {
-			return
+	for _, sp := range spans {
+		if sp.start < copiedThrough || sp.end < sp.start || sp.end > len(text) {
+			continue
 		}
-		out.WriteString(stripInlineBase64DataURIs(text[copiedThrough:repStart]))
-		out.WriteString(replacement)
-		copiedThrough = repEnd
+		out.WriteString(text[copiedThrough:sp.start])
+		out.WriteString(sp.replacement)
+		copiedThrough = sp.end
+	}
+	if copiedThrough == 0 {
+		return text
+	}
+	out.WriteString(text[copiedThrough:])
+	return out.String()
+}
+
+func findCompactionArchiveBinarySpans(text string, depth int) []archiveReplacementSpan {
+	if len(text) <= compactionArchiveBinaryMinChars || depth > 4 {
+		return nil
+	}
+
+	var spans []archiveReplacementSpan
+	unscannedStart := 0
+	flushInline := func(limit int) {
+		if limit > unscannedStart {
+			spans = append(spans, findInlineBase64DataURISpans(text[unscannedStart:limit], unscannedStart)...)
+		}
 	}
 
 	var stack []archiveJSONContainerFrame
@@ -624,6 +650,8 @@ func stripCompactionArchiveBinaryTextDepth(text string, depth int) string {
 			}
 			afterWS := skipArchiveJSONWhitespace(text, sEnd)
 			if afterWS < len(text) && text[afterWS] == ':' {
+				flushInline(pos)
+				unscannedStart = sEnd
 				pendingBinaryValue = isBinaryArchiveJSONKeyLiteral(text[pos:sEnd])
 				pos = afterWS + 1
 				continue
@@ -632,17 +660,41 @@ func stripCompactionArchiveBinaryTextDepth(text string, depth int) string {
 				(len(stack) > 0 && stack[len(stack)-1].kind == '[' && stack[len(stack)-1].binaryElem)
 			pendingBinaryValue = false
 
-			if sEnd-pos > compactionArchiveBinaryMinChars {
-				if valStr, decOK := decodeArchiveJSONStringFast(text[pos:sEnd]); decOK && len(valStr) > compactionArchiveBinaryMinChars {
-					if isDataBase64URIWhole(valStr) || (underBinaryKey && isBase64AlphabetBlob(valStr)) {
-						marker := fmt.Sprintf("[binary data omitted from archive: %d chars]", len(valStr))
-						emitReplacement(pos+1, sEnd-1, marker)
-					} else {
-						sanitizedVal := stripCompactionArchiveBinaryTextDepth(valStr, depth+1)
-						if sanitizedVal != valStr {
-							if encoded, encOK := encodeArchiveJSONStringNoHTMLEscape(sanitizedVal); encOK {
-								emitReplacement(pos, sEnd, encoded)
-							}
+			if sEnd-pos <= compactionArchiveBinaryMinChars {
+				flushInline(pos)
+				unscannedStart = sEnd
+				pos = sEnd
+				continue
+			}
+
+			valStr, decToRaw, decOK := decodeArchiveJSONStringWithMap(text[pos+1 : sEnd-1])
+			if !decOK {
+				// Not a valid JSON string literal (e.g. plain prose containing quotes and raw backslashes);
+				// leave unscannedStart untouched so plain-text inline data URI scanning covers it.
+				pos = sEnd
+				continue
+			}
+			flushInline(pos)
+			unscannedStart = sEnd
+			if len(valStr) > compactionArchiveBinaryMinChars {
+				if isDataBase64URIWhole(valStr) || (underBinaryKey && isBase64AlphabetBlob(valStr)) {
+					marker := fmt.Sprintf("[binary data omitted from archive: %d chars]", len(valStr))
+					spans = append(spans, archiveReplacementSpan{
+						start:       pos + 1,
+						end:         sEnd - 1,
+						replacement: marker,
+					})
+				} else {
+					childSpans := findCompactionArchiveBinarySpans(valStr, depth+1)
+					for _, cs := range childSpans {
+						rawChildStart, okStart := mapDecodedArchiveOffset(decToRaw, cs.start)
+						rawChildEnd, okEnd := mapDecodedArchiveOffset(decToRaw, cs.end)
+						if okStart && okEnd && rawChildStart >= 0 && rawChildEnd >= rawChildStart && pos+1+rawChildEnd <= sEnd-1 {
+							spans = append(spans, archiveReplacementSpan{
+								start:       pos + 1 + rawChildStart,
+								end:         pos + 1 + rawChildEnd,
+								replacement: cs.replacement,
+							})
 						}
 					}
 				}
@@ -654,11 +706,142 @@ func stripCompactionArchiveBinaryTextDepth(text string, depth int) string {
 		}
 	}
 
-	if copiedThrough == 0 {
-		return stripInlineBase64DataURIs(text)
+	flushInline(len(text))
+	return spans
+}
+
+func mapDecodedArchiveOffset(decToRaw []int, decOffset int) (int, bool) {
+	if decOffset < 0 {
+		return 0, false
 	}
-	out.WriteString(stripInlineBase64DataURIs(text[copiedThrough:]))
-	return out.String()
+	if decToRaw == nil {
+		return decOffset, true
+	}
+	if decOffset >= len(decToRaw) {
+		return 0, false
+	}
+	raw := decToRaw[decOffset]
+	if raw < 0 {
+		return 0, false
+	}
+	return raw, true
+}
+
+func decodeArchiveJSONStringWithMap(interior string) (string, []int, bool) {
+	if strings.IndexByte(interior, '\\') < 0 {
+		for i := 0; i < len(interior); i++ {
+			if interior[i] < 0x20 {
+				return "", nil, false
+			}
+		}
+		return interior, nil, true
+	}
+	var buf strings.Builder
+	buf.Grow(len(interior))
+	decToRaw := make([]int, 0, len(interior)+1)
+	r := 0
+	for r < len(interior) {
+		c := interior[r]
+		if c != '\\' {
+			if c < 0x20 {
+				return "", nil, false
+			}
+			decToRaw = append(decToRaw, r)
+			buf.WriteByte(c)
+			r++
+			continue
+		}
+		if r+1 >= len(interior) {
+			return "", nil, false
+		}
+		esc := interior[r+1]
+		switch esc {
+		case '"', '\\', '/':
+			decToRaw = append(decToRaw, r)
+			buf.WriteByte(esc)
+			r += 2
+		case 'b':
+			decToRaw = append(decToRaw, r)
+			buf.WriteByte('\b')
+			r += 2
+		case 'f':
+			decToRaw = append(decToRaw, r)
+			buf.WriteByte('\f')
+			r += 2
+		case 'n':
+			decToRaw = append(decToRaw, r)
+			buf.WriteByte('\n')
+			r += 2
+		case 'r':
+			decToRaw = append(decToRaw, r)
+			buf.WriteByte('\r')
+			r += 2
+		case 't':
+			decToRaw = append(decToRaw, r)
+			buf.WriteByte('\t')
+			r += 2
+		case 'u':
+			if r+6 > len(interior) {
+				return "", nil, false
+			}
+			u1, ok := parseArchiveHex4(interior[r+2 : r+6])
+			if !ok {
+				return "", nil, false
+			}
+			rawStep := 6
+			rn := rune(u1)
+			if utf16.IsSurrogate(rn) {
+				if u1 >= 0xD800 && u1 <= 0xDBFF && r+12 <= len(interior) && interior[r+6] == '\\' && interior[r+7] == 'u' {
+					if u2, ok2 := parseArchiveHex4(interior[r+8 : r+12]); ok2 && u2 >= 0xDC00 && u2 <= 0xDFFF {
+						rn = utf16.DecodeRune(rune(u1), rune(u2))
+						rawStep = 12
+					} else {
+						rn = utf8.RuneError
+					}
+				} else {
+					rn = utf8.RuneError
+				}
+			}
+			var tmp [utf8.UTFMax]byte
+			n := utf8.EncodeRune(tmp[:], rn)
+			for k := 0; k < n; k++ {
+				if k == 0 {
+					decToRaw = append(decToRaw, r)
+				} else {
+					decToRaw = append(decToRaw, -1)
+				}
+			}
+			buf.Write(tmp[:n])
+			r += rawStep
+		default:
+			return "", nil, false
+		}
+	}
+	decToRaw = append(decToRaw, len(interior))
+	return buf.String(), decToRaw, true
+}
+
+func parseArchiveHex4(s string) (uint16, bool) {
+	if len(s) != 4 {
+		return 0, false
+	}
+	var v uint16
+	for i := 0; i < 4; i++ {
+		c := s[i]
+		var nib uint16
+		switch {
+		case c >= '0' && c <= '9':
+			nib = uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			nib = uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			nib = uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = (v << 4) | nib
+	}
+	return v, true
 }
 
 func skipArchiveJSONWhitespace(text string, pos int) int {
@@ -722,18 +905,6 @@ func decodeArchiveJSONStringFast(quoted string) (string, bool) {
 		return "", false
 	}
 	return decoded, true
-}
-
-func encodeArchiveJSONStringNoHTMLEscape(s string) (string, bool) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(s); err != nil {
-		return "", false
-	}
-	raw := buf.String()
-	raw = strings.TrimSuffix(raw, "\n")
-	return raw, true
 }
 
 func stripBinaryInJSONValue(value any, parentKey string) any {
@@ -843,35 +1014,46 @@ func asciiLowerCopy(s string) string {
 }
 
 func stripInlineBase64DataURIs(text string) string {
-	if len(text) <= compactionArchiveBinaryMinChars {
+	spans := findInlineBase64DataURISpans(text, 0)
+	if len(spans) == 0 {
 		return text
+	}
+	var out strings.Builder
+	copiedThrough := 0
+	for _, sp := range spans {
+		if sp.start < copiedThrough || sp.end < sp.start || sp.end > len(text) {
+			continue
+		}
+		out.WriteString(text[copiedThrough:sp.start])
+		out.WriteString(sp.replacement)
+		copiedThrough = sp.end
+	}
+	out.WriteString(text[copiedThrough:])
+	return out.String()
+}
+
+func findInlineBase64DataURISpans(text string, baseOffset int) []archiveReplacementSpan {
+	if len(text) <= compactionArchiveBinaryMinChars {
+		return nil
 	}
 	// Use 1:1 byte-preserving ASCII lowercasing instead of strings.ToLower so multi-byte characters
 	// whose Unicode lowercase changes UTF-8 byte length (e.g. 'İ' U+0130) never shift byte offsets.
 	lower := asciiLowerCopy(text)
 	if len(lower) != len(text) || !strings.Contains(lower, "data:") || !strings.Contains(lower, ";base64,") {
-		return text
+		return nil
 	}
-	var out strings.Builder
-	changed := false
+	var spans []archiveReplacementSpan
 	pos := 0
 	for pos < len(text) {
 		rel := strings.Index(lower[pos:], "data:")
 		if rel < 0 {
-			if changed {
-				out.WriteString(text[pos:])
-			}
 			break
 		}
 		start := pos + rel
 		maxHeaderEnd := min(len(text), start+256)
 		semiRel := strings.Index(lower[start:maxHeaderEnd], ";base64,")
 		if semiRel < 0 {
-			next := min(len(text), start+len("data:"))
-			if changed {
-				out.WriteString(text[pos:next])
-			}
-			pos = next
+			pos = min(len(text), start+len("data:"))
 			continue
 		}
 		// Ensure header has no whitespace/quotes.
@@ -885,11 +1067,7 @@ func stripInlineBase64DataURIs(text string) string {
 			}
 		}
 		if !validHeader {
-			next := min(len(text), start+len("data:"))
-			if changed {
-				out.WriteString(text[pos:next])
-			}
-			pos = next
+			pos = min(len(text), start+len("data:"))
 			continue
 		}
 		payloadStart := start + semiRel + len(";base64,")
@@ -905,22 +1083,15 @@ func stripInlineBase64DataURIs(text string) string {
 		}
 		uriLen := end - start
 		if uriLen > compactionArchiveBinaryMinChars {
-			if !changed {
-				changed = true
-				out.WriteString(text[:start])
-			} else {
-				out.WriteString(text[pos:start])
-			}
-			fmt.Fprintf(&out, "[binary data omitted from archive: %d chars]", uriLen)
-		} else if changed {
-			out.WriteString(text[pos:end])
+			spans = append(spans, archiveReplacementSpan{
+				start:       baseOffset + start,
+				end:         baseOffset + end,
+				replacement: fmt.Sprintf("[binary data omitted from archive: %d chars]", uriLen),
+			})
 		}
 		pos = end
 	}
-	if !changed {
-		return text
-	}
-	return out.String()
+	return spans
 }
 
 func capCompactionArchiveField(text string, maxBytes int) string {

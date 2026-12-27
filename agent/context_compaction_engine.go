@@ -68,12 +68,28 @@ type messagesToCompactPayload struct {
 	Messages []llm.Message `json:"messages_to_compact"`
 }
 
+func normalizeCompactionThrashState(state string, suspendedAt int) (string, int) {
+	switch strings.TrimSpace(state) {
+	case contextCompactionThrashVerify:
+		return contextCompactionThrashVerify, 0
+	case contextCompactionThrashSuspended:
+		if suspendedAt <= 0 {
+			return "", 0
+		}
+		return contextCompactionThrashSuspended, suspendedAt
+	default:
+		return "", 0
+	}
+}
+
 func initLoopCompactionState(st *engineLoopState, loadedCheckpoint ContextCheckpoint, hasCheckpoint bool) {
 	if st == nil {
 		return
 	}
 	st.wireRatio = wireRatioMin
 	st.wireRatioSourceModel = strings.TrimSpace(st.model)
+	st.thrashState = ""
+	st.suspendedAtTokens = 0
 	if !hasCheckpoint {
 		return
 	}
@@ -89,6 +105,10 @@ func initLoopCompactionState(st *engineLoopState, loadedCheckpoint ContextCheckp
 	}
 	st.wireRatio = effectiveWireRatio(loadedCheckpoint.WireRatio)
 	st.wireRatioSourceModel = firstNonEmptyArchiveString(curModel, prevModel)
+	st.thrashState, st.suspendedAtTokens = normalizeCompactionThrashState(
+		loadedCheckpoint.ThrashState,
+		loadedCheckpoint.SuspendedAtTokens,
+	)
 }
 
 func classifyModelFamily(model string) string {
@@ -226,14 +246,17 @@ func (e *Engine) callMainWithContextCompaction(ctx context.Context, st *engineLo
 		if err := e.compactContext(ctx, st, step, decision); err != nil {
 			attemptedCompactionErr = err
 			st.log.Warn("context_compaction_failed", "step", step, "reason", decision.Reason, "error", err.Error())
+			e.persistCheckpointCompactionMetadata(ctx, st)
 		}
+	} else {
+		e.persistCheckpointCompactionMetadata(ctx, st)
 	}
 
 	request := e.mainRequest(st, reqTools)
 	handOutPrefix(st, step, reqTools)
 	result, err := e.client.Chat(llm.WithRequestLayout(ctx, mainRequestLayout(st, request)), request)
 	if err == nil {
-		e.recordSuccessfulMainInput(st, request, result)
+		e.recordSuccessfulMainInput(ctx, st, request, result)
 		st.protectedMessageIndexes = nil
 		return result, nil
 	}
@@ -248,9 +271,11 @@ func (e *Engine) callMainWithContextCompaction(ctx context.Context, st *engineLo
 		// If preventive compaction itself failed due to IsContextLengthError, fall through to
 		// reactive compaction so the deterministic fallback can truncate/archive oldest blocks.
 		if attemptedCompactionErr != nil && !llm.IsContextLengthError(attemptedCompactionErr) {
+			e.persistCheckpointCompactionMetadata(ctx, st)
 			return llm.Result{}, fmt.Errorf("%w; context compaction failed: %v", err, attemptedCompactionErr)
 		}
 		if attemptedCompactionErr == nil {
+			e.persistCheckpointCompactionMetadata(ctx, st)
 			st.log.Warn(
 				"context_compaction_retry_exhausted",
 				"step", step,
@@ -273,6 +298,7 @@ func (e *Engine) callMainWithContextCompaction(ctx context.Context, st *engineLo
 		passiveDecision.OutputReserve = checkpointMaxOutputCap
 	}
 	if compactErr := e.compactContext(ctx, st, step, passiveDecision); compactErr != nil {
+		e.persistCheckpointCompactionMetadata(ctx, st)
 		return llm.Result{}, fmt.Errorf("%w; context compaction failed: %v", err, compactErr)
 	}
 
@@ -291,7 +317,7 @@ func (e *Engine) callMainWithContextCompaction(ctx context.Context, st *engineLo
 		}
 		return llm.Result{}, retryErr
 	}
-	e.recordSuccessfulMainInput(st, retryRequest, retryResult)
+	e.recordSuccessfulMainInput(ctx, st, retryRequest, retryResult)
 	st.protectedMessageIndexes = nil
 	return retryResult, nil
 }
@@ -399,7 +425,50 @@ func (e *Engine) mainRequest(st *engineLoopState, reqTools []llm.Tool) llm.Reque
 	}
 }
 
-func (e *Engine) recordSuccessfulMainInput(st *engineLoopState, request llm.Request, result llm.Result) {
+func (e *Engine) persistCheckpointCompactionMetadata(ctx context.Context, st *engineLoopState) {
+	if st == nil || !st.hasCheckpoint || st.checkpointStore == nil {
+		return
+	}
+	if st.checkpoint.Version <= 0 || st.checkpoint.Revision <= 0 {
+		return
+	}
+	wantThrash, wantSuspended := normalizeCompactionThrashState(st.thrashState, st.suspendedAtTokens)
+	curThrash, curSuspended := normalizeCompactionThrashState(st.checkpoint.ThrashState, st.checkpoint.SuspendedAtTokens)
+	wantRatio := effectiveWireRatio(st.wireRatio)
+	curRatio := effectiveWireRatio(st.checkpoint.WireRatio)
+	prevModel := strings.TrimSpace(st.checkpoint.SourceModel)
+	wantModel := firstNonEmptyArchiveString(st.wireRatioSourceModel, st.model, prevModel)
+
+	familyChanged := prevModel != "" && wantModel != "" && classifyModelFamily(prevModel) != classifyModelFamily(wantModel)
+	ratioChanged := math.Abs(wantRatio-curRatio) > 1e-12
+	thrashChanged := wantThrash != curThrash || wantSuspended != curSuspended
+	if !familyChanged && !ratioChanged && !thrashChanged {
+		return
+	}
+
+	updated := cloneContextCheckpoint(st.checkpoint)
+	expectedRevision := updated.Revision
+	updated.Revision = expectedRevision + 1
+	updated.SourceModel = wantModel
+	updated.WireRatio = wantRatio
+	updated.ThrashState = wantThrash
+	updated.SuspendedAtTokens = wantSuspended
+	updated.UpdatedAt = time.Now().UTC()
+
+	saveCtx := ctx
+	if ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		saveCtx = context.WithoutCancel(ctx)
+	}
+	if err := st.checkpointStore.Save(saveCtx, expectedRevision, updated); err != nil {
+		if st.log != nil {
+			st.log.Warn("context_checkpoint_metadata_save_failed", "revision", expectedRevision, "error", err.Error())
+		}
+		return
+	}
+	st.checkpoint = updated
+}
+
+func (e *Engine) recordSuccessfulMainInput(ctx context.Context, st *engineLoopState, request llm.Request, result llm.Result) {
 	if st == nil {
 		return
 	}
@@ -439,10 +508,12 @@ func (e *Engine) recordSuccessfulMainInput(st *engineLoopState, request llm.Requ
 				st.suspendedAtTokens = 0
 			}
 		}
+		e.persistCheckpointCompactionMetadata(ctx, st)
 		return
 	}
 	st.lastMainInputTokens = 0
 	st.hasLastMainInputTokens = false
+	e.persistCheckpointCompactionMetadata(ctx, st)
 }
 
 func (e *Engine) contextCompactionDecision(st *engineLoopState) contextCompactionDecision {
@@ -923,14 +994,22 @@ func (e *Engine) compactContext(ctx context.Context, st *engineLoopState, step i
 	mergedClearedIDs, mergedPlaceholders := mergeClearedToolState(prevClearedIDs, prevPlaceholders, newClearedIDs, newPlaceholders)
 	clearedThrough := clearedThroughForCandidates(keptTailCandidates, st.messageBoundaries, st.metaMessageIndex, prevClearedThrough)
 
+	nextThrashState, nextSuspendedAt := normalizeCompactionThrashState(st.thrashState, st.suspendedAtTokens)
+	if isPreventiveCompactionReason(decision.Reason) {
+		nextThrashState = contextCompactionThrashVerify
+		nextSuspendedAt = 0
+	}
+
 	checkpoint := ContextCheckpoint{
 		Version:                 1,
 		Revision:                expectedRevision + 1,
 		Message:                 checkpointMessage,
 		CoveredThrough:          coveredThrough,
 		HistoryCoveredThrough:   historyCoveredThrough,
-		SourceModel:             st.model,
+		SourceModel:             firstNonEmptyArchiveString(st.model, st.wireRatioSourceModel),
 		WireRatio:               effectiveWireRatio(st.wireRatio),
+		ThrashState:             nextThrashState,
+		SuspendedAtTokens:       nextSuspendedAt,
 		ClearedToolCallIDs:      mergedClearedIDs,
 		ClearedThrough:          clearedThrough,
 		ClearedToolPlaceholders: mergedPlaceholders,
@@ -965,10 +1044,8 @@ func (e *Engine) compactContext(ctx context.Context, st *engineLoopState, step i
 	st.lastMainInputTokens = 0
 	st.lastMainMessageCount = len(st.messages)
 	st.hasLastMainInputTokens = false
-	if isPreventiveCompactionReason(decision.Reason) {
-		st.thrashState = contextCompactionThrashVerify
-		st.suspendedAtTokens = 0
-	}
+	st.thrashState = nextThrashState
+	st.suspendedAtTokens = nextSuspendedAt
 	EmitEvent(ctx, nil, Event{
 		Kind:       EventKindContextCompactionDone,
 		Step:       step,
@@ -1072,14 +1149,22 @@ func (e *Engine) commitStage1OnlyCompaction(
 	mergedIDs, mergedPlaceholders := mergeClearedToolState(prevClearedIDs, prevPlaceholders, newIDs, newPlaceholders)
 	clearedThrough := clearedThroughForCandidates(clearPlan.Candidates, st.messageBoundaries, st.metaMessageIndex, prevClearedThrough)
 
+	nextThrashState, nextSuspendedAt := normalizeCompactionThrashState(st.thrashState, st.suspendedAtTokens)
+	if isPreventiveCompactionReason(decision.Reason) {
+		nextThrashState = contextCompactionThrashVerify
+		nextSuspendedAt = 0
+	}
+
 	checkpoint := ContextCheckpoint{
 		Version:                 1,
 		Revision:                expectedRevision + 1,
 		Message:                 checkpointMessage,
 		CoveredThrough:          coveredThrough,
 		HistoryCoveredThrough:   historyCoveredThrough,
-		SourceModel:             st.model,
+		SourceModel:             firstNonEmptyArchiveString(st.model, st.wireRatioSourceModel),
 		WireRatio:               effectiveWireRatio(st.wireRatio),
+		ThrashState:             nextThrashState,
+		SuspendedAtTokens:       nextSuspendedAt,
 		ClearedToolCallIDs:      mergedIDs,
 		ClearedThrough:          clearedThrough,
 		ClearedToolPlaceholders: mergedPlaceholders,
@@ -1111,10 +1196,8 @@ func (e *Engine) commitStage1OnlyCompaction(
 	st.lastMainInputTokens = 0
 	st.lastMainMessageCount = len(st.messages)
 	st.hasLastMainInputTokens = false
-	if isPreventiveCompactionReason(decision.Reason) {
-		st.thrashState = contextCompactionThrashVerify
-		st.suspendedAtTokens = 0
-	}
+	st.thrashState = nextThrashState
+	st.suspendedAtTokens = nextSuspendedAt
 	EmitEvent(ctx, nil, Event{
 		Kind:       EventKindContextCompactionDone,
 		Step:       step,

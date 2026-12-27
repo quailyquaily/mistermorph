@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
@@ -39,6 +40,40 @@ func PrepareHistory(ctx context.Context, root string, conversationKey string, hi
 		coveredThrough = strings.TrimSpace(checkpoint.CoveredThrough)
 		historyCoveredThrough = strings.TrimSpace(checkpoint.HistoryCoveredThrough)
 	}
+	if found && isHistoryStartOrBeforeMarker(historyCoveredThrough) {
+		nextHistoryCovered := historyCoveredThrough
+		if coveredThrough != "" && !checkpointOutlived(history, coveredThrough) {
+			// The first-turn message has now entered external history, so replace the start
+			// marker with that real history boundary to restore normal sliding-window expiry.
+			nextHistoryCovered = coveredThrough
+		} else if historyCoveredThrough == agent.ContextCheckpointHistoryStart && len(history) > 0 {
+			// The interrupted first turn's message never entered history, and newer history items
+			// now exist. Anchor ahead of history[0] so interrupt recovery holds while history[0]
+			// stays in the window, and expires once the window slides past history[0].
+			if firstBoundary := strings.TrimSpace(chathistory.BoundaryForItem(history[0])); firstBoundary != "" {
+				nextHistoryCovered = agent.ContextCheckpointHistoryBeforePrefix + firstBoundary
+			}
+		}
+		if nextHistoryCovered != historyCoveredThrough {
+			updated := checkpoint
+			updated.Revision = checkpoint.Revision + 1
+			updated.HistoryCoveredThrough = nextHistoryCovered
+			if !updated.UpdatedAt.IsZero() {
+				updated.UpdatedAt = time.Now().UTC()
+			}
+			if saveErr := store.Save(ctx, checkpoint.Revision, updated); saveErr != nil {
+				if !errors.Is(saveErr, agent.ErrContextCheckpointRevisionConflict) {
+					return PreparedHistory{}, fmt.Errorf("update context checkpoint history boundary: %w", saveErr)
+				}
+			} else {
+				checkpoint = updated
+				historyCoveredThrough = nextHistoryCovered
+			}
+		}
+	}
+	beforeAnchor, hasBeforeAnchor := historyBeforeAnchor(historyCoveredThrough)
+	beforeAnchorLive := hasBeforeAnchor && !checkpointOutlived(history, beforeAnchor)
+
 	resolveThreadCoveredThrough := func() (string, bool) {
 		if coveredThrough == "" {
 			return "", false
@@ -46,7 +81,7 @@ func PrepareHistory(ctx context.Context, root string, conversationKey string, hi
 		if !checkpointOutlived(history, coveredThrough) {
 			return coveredThrough, false
 		}
-		if historyCoveredThrough != "" && historyCoveredThrough != agent.ContextCheckpointHistoryStart && !checkpointOutlived(history, historyCoveredThrough) {
+		if historyCoveredThrough != "" && !isHistoryStartOrBeforeMarker(historyCoveredThrough) && !checkpointOutlived(history, historyCoveredThrough) {
 			return historyCoveredThrough, false
 		}
 		return coveredThrough, true
@@ -55,7 +90,7 @@ func PrepareHistory(ctx context.Context, root string, conversationKey string, hi
 		if boundaryIndex(prefix.Boundaries, coveredThrough) >= 0 {
 			return coveredThrough
 		}
-		if historyCoveredThrough != "" && boundaryIndex(prefix.Boundaries, historyCoveredThrough) >= 0 {
+		if historyCoveredThrough != "" && !isHistoryStartOrBeforeMarker(historyCoveredThrough) && boundaryIndex(prefix.Boundaries, historyCoveredThrough) >= 0 {
 			return historyCoveredThrough
 		}
 		return ""
@@ -107,9 +142,10 @@ func PrepareHistory(ctx context.Context, root string, conversationKey string, hi
 			prefixMessages = append([]llm.Message(nil), prefix.Messages...)
 			prefixBoundaries = append([]string(nil), prefix.Boundaries...)
 			filterThreadHistoryThrough = ""
-		case coveredThrough == "" || historyCoveredThrough == agent.ContextCheckpointHistoryStart:
+		case coveredThrough == "" || historyCoveredThrough == agent.ContextCheckpointHistoryStart || beforeAnchorLive:
 			// A checkpoint without a history boundary (or created mid-turn on the first turn before
-			// any history existed) cannot be placed after any history item; keep it and prepend prefix.
+			// any history existed, while still within the active window) cannot be placed after any
+			// history item; keep it and prepend prefix.
 			prefixMessages = append([]llm.Message(nil), prefix.Messages...)
 			prefixBoundaries = append([]string(nil), prefix.Boundaries...)
 			filterThreadHistoryThrough = ""
@@ -130,12 +166,13 @@ func PrepareHistory(ctx context.Context, root string, conversationKey string, hi
 			filterThreadHistoryThrough = ""
 		}
 	} else if found && checkpointOutlived(history, coveredThrough) {
-		if historyCoveredThrough == agent.ContextCheckpointHistoryStart {
+		if historyCoveredThrough == agent.ContextCheckpointHistoryStart || beforeAnchorLive {
 			// A previous first turn compacted mid-turn through its current inbound message before
 			// any external history existed, and was cut short before that inbound item was
-			// committed. Keep the checkpoint without filtering any later history items.
+			// committed. Keep the checkpoint without filtering later history items while the
+			// window has not slid past the earliest subsequent history item.
 			filterThreadHistoryThrough = ""
-		} else if historyCoveredThrough != "" && !checkpointOutlived(history, historyCoveredThrough) {
+		} else if historyCoveredThrough != "" && !isHistoryStartOrBeforeMarker(historyCoveredThrough) && !checkpointOutlived(history, historyCoveredThrough) {
 			// A previous turn compacted mid-turn through its current inbound message and was then
 			// cut short (canceled, timed out, or failed) before that inbound item was committed to
 			// external history. Its latest prior history boundary is still present, so keep the
@@ -164,6 +201,24 @@ func PrepareHistory(ctx context.Context, root string, conversationKey string, hi
 		prepared.HistoryBoundaries = append(prepared.HistoryBoundaries, chathistory.BoundaryForItem(item))
 	}
 	return prepared, nil
+}
+
+func isHistoryStartOrBeforeMarker(boundary string) bool {
+	boundary = strings.TrimSpace(boundary)
+	return boundary == agent.ContextCheckpointHistoryStart ||
+		strings.HasPrefix(boundary, agent.ContextCheckpointHistoryBeforePrefix)
+}
+
+func historyBeforeAnchor(boundary string) (string, bool) {
+	boundary = strings.TrimSpace(boundary)
+	if !strings.HasPrefix(boundary, agent.ContextCheckpointHistoryBeforePrefix) {
+		return "", false
+	}
+	anchor := strings.TrimSpace(strings.TrimPrefix(boundary, agent.ContextCheckpointHistoryBeforePrefix))
+	if anchor == "" {
+		return "", false
+	}
+	return anchor, true
 }
 
 // checkpointOutlived reports whether the item a checkpoint covers through is no longer in the
