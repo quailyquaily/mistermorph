@@ -497,6 +497,9 @@ func TestPluginMCPToolReconnectsWhenServerRestartsMidRun(t *testing.T) {
 	curHandler = makeSrv(gen)
 	mu.Unlock()
 	httpServer.CloseClientConnections()
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
 
 	out2, err := gotTools[0].Execute(context.Background(), map[string]any{"key": "b"})
 	if err != nil || out2 != "v2:b" {

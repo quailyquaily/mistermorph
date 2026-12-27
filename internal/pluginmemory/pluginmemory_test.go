@@ -828,9 +828,10 @@ func TestMemoryPluginsKeepAudiencesApart(t *testing.T) {
 				_, _ = io.WriteString(w, `{}`)
 			}
 		})
+		t.Setenv("ZEP_TEST_KEY", "z123")
 		p := active(t, "zep", plugins.ConfigUpdate{
 			Values:  map[string]any{"base_url": server.URL, "namespace": "emma"},
-			Secrets: map[string]string{"api_key": "z123"},
+			Secrets: map[string]string{"api_key": "${ZEP_TEST_KEY}"},
 		})
 		check(t, p, func() map[string]bool {
 			mu.Lock()
