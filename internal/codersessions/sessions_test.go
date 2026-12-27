@@ -25,6 +25,16 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv("MM_CODER_TEST_SERVER") == "1" {
 		fakeServer()
+		if cleanupFile := os.Getenv("MM_CODER_EOF_CLEANUP_FILE"); cleanupFile != "" {
+			delay := 150 * time.Millisecond
+			if raw := os.Getenv("MM_CODER_EOF_CLEANUP_DELAY"); raw != "" {
+				if d, err := time.ParseDuration(raw); err == nil {
+					delay = d
+				}
+			}
+			time.Sleep(delay)
+			_ = os.WriteFile(cleanupFile, []byte("cleaned\n"), 0o600)
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -166,7 +176,11 @@ func fakeServer() {
 		}
 		switch m.Method {
 		case "initialize":
-			reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"sessionCapabilities": map[string]any{"resume": map[string]any{}}}})
+			caps := map[string]any{"sessionCapabilities": map[string]any{"resume": map[string]any{}}}
+			if os.Getenv("MM_AGY_ACP_CAPS") == "none" {
+				caps = map[string]any{"loadSession": false, "sessionCapabilities": map[string]any{}}
+			}
+			reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": caps})
 		case "thread/start", "thread/resume":
 			if m.Method == "thread/resume" {
 				if os.Getenv("MM_CODER_SESSION") == "missing" {

@@ -2,11 +2,14 @@ package codersessions
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -245,9 +248,9 @@ func TestSweepIdleSkipsBusyApprovalNonResumableAndCleansEnded(t *testing.T) {
 		<-waitDone
 	})
 
-	t.Run("non-resumable backends skipped while codex and grok resume by id", func(t *testing.T) {
+	t.Run("non-resumable backends and ACP sessions without reopen capability are skipped", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
-			t.Skip("uses sleep helper binary")
+			t.Skip("uses cat helper binary")
 		}
 		var sessions Sessions
 		defer sessions.Close()
@@ -255,7 +258,7 @@ func TestSweepIdleSkipsBusyApprovalNonResumableAndCleansEnded(t *testing.T) {
 		sessions.SetIdleSleepTimeout(30 * time.Minute)
 
 		makeLiveRPC := func() *rpc {
-			r, err := startProcess(Request{Command: "sleep", CWD: t.TempDir()}, false, "30")
+			r, err := startProcess(Request{Command: "cat", CWD: t.TempDir()}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -267,24 +270,25 @@ func TestSweepIdleSkipsBusyApprovalNonResumableAndCleansEnded(t *testing.T) {
 		sessions.items = map[key]*session{
 			// Empty ID: never resumable on any backend.
 			{"no-id-codex", "codex", ""}: {rpc: makeLiveRPC(), cwd: cwd, id: "", lastUsedAt: base},
-			{"no-id-grok", "grok", ""}:   {rpc: makeLiveRPC(), cwd: cwd, id: "", lastUsedAt: base},
+			{"no-id-grok", "grok", ""}:   {rpc: makeLiveRPC(), cwd: cwd, id: "", acpCanReopen: true, lastUsedAt: base},
 			// Claude and headless Agy gate on resumable=true.
 			{"unresumable-claude", "claude", ""}: {rpc: makeLiveRPC(), cwd: cwd, id: "c1", resumable: false, lastUsedAt: base},
 			{"unresumable-agy", "agy", ""}:       {rpc: makeLiveRPC(), cwd: cwd, id: "a1", resumable: false, lastUsedAt: base},
-			// Codex and Grok with non-empty ID are resumable without s.resumable flag.
-			{"resumable-codex", "codex", ""}: {rpc: makeLiveRPC(), cwd: cwd, id: "cx1", resumable: false, lastUsedAt: base},
-			{"resumable-grok", "grok", ""}:   {rpc: makeLiveRPC(), cwd: cwd, id: "gk1", resumable: false, lastUsedAt: base},
-			// Agy ACP with non-empty ID is also resumable without s.resumable.
-			{"resumable-agy-acp", "agy", ""}: {rpc: makeLiveRPC(), cwd: cwd, id: "acp1", useAgyACP: true, resumable: false, lastUsedAt: base},
+			// ACP backends (Grok, Agy ACP) gate on acpCanReopen (session/resume or session/load).
+			{"unresumable-grok", "grok", ""}:   {rpc: makeLiveRPC(), cwd: cwd, id: "gk0", acpCanReopen: false, lastUsedAt: base},
+			{"unresumable-agy-acp", "agy", ""}: {rpc: makeLiveRPC(), cwd: cwd, id: "acp0", useAgyACP: true, acpCanReopen: false, lastUsedAt: base},
+			{"resumable-codex", "codex", ""}:   {rpc: makeLiveRPC(), cwd: cwd, id: "cx1", resumable: false, lastUsedAt: base},
+			{"resumable-grok", "grok", ""}:     {rpc: makeLiveRPC(), cwd: cwd, id: "gk1", acpCanReopen: true, lastUsedAt: base},
+			{"resumable-agy-acp", "agy", ""}:   {rpc: makeLiveRPC(), cwd: cwd, id: "acp1", useAgyACP: true, acpCanReopen: true, lastUsedAt: base},
 		}
 		sessions.mu.Unlock()
 
 		slept := sessions.SweepIdle(base.Add(45 * time.Minute))
 		if slept != 3 {
-			t.Fatalf("SweepIdle = %d, want 3 (codex, grok, agy-acp)", slept)
+			t.Fatalf("SweepIdle = %d, want 3 (codex, grok with cap, agy-acp with cap)", slept)
 		}
 
-		for _, scope := range []string{"no-id-codex", "no-id-grok", "unresumable-claude", "unresumable-agy"} {
+		for _, scope := range []string{"no-id-codex", "no-id-grok", "unresumable-claude", "unresumable-agy", "unresumable-grok", "unresumable-agy-acp"} {
 			sessions.mu.Lock()
 			var found *session
 			for k, s := range sessions.items {
@@ -881,4 +885,413 @@ func TestMidSleepResetWaitsAndDeletesSession(t *testing.T) {
 	if got := sessions.SessionID("mid-sleep-reset", "codex"); got != "" {
 		t.Fatalf("SessionID after Reset = %q, want empty", got)
 	}
+}
+
+func TestSweepIdleEarlySameInterpreterBlocksSleepAndRecognizesNativeLauncher(t *testing.T) {
+	var sessions Sessions
+	defer sessions.Close()
+
+	base := time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)
+	sessions.clock = func() time.Time { return base }
+	sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+	var serverPID int
+	req := fakeRequest(t, "codex", "ok")
+	req.Process = func(pid int) { serverPID = pid }
+	if out, err := sessions.Run(context.Background(), "interp-check", req); err != nil || out != "done" {
+		t.Fatalf("Run: out=%q err=%v", out, err)
+	}
+	s := testSession(t, &sessions, "interp-check", "codex")
+
+	// 1) P1 #1 regressions: sharing an interpreter or executable basename within the 30s startup
+	// window MUST NOT exempt live user work (e.g. `node cli.js` spawning `node server.js`).
+	blockingTrees := []struct {
+		name  string
+		procs []proctrack.Proc
+	}{
+		{
+			name: "node cli.js spawning node server.js within 30s",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "node", Args: []string{"node", "cli.js"}},
+				{PID: serverPID + 1, PPID: serverPID, Start: base.Add(2 * time.Second), Name: "node", Args: []string{"node", "server.js"}},
+			},
+		},
+		{
+			name: "node codex.js app-server spawning node server.js within 30s",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "node", Args: []string{"node", "codex.js", "app-server"}},
+				{PID: serverPID + 1, PPID: serverPID, Start: base.Add(2 * time.Second), Name: "node", Args: []string{"node", "server.js"}},
+			},
+		},
+		{
+			name: "python3 cli.py spawning python3 app.py within 30s",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "python3", Args: []string{"python3", "cli.py"}},
+				{PID: serverPID + 1, PPID: serverPID, Start: base.Add(1 * time.Second), Name: "python3", Args: []string{"python3", "app.py"}},
+			},
+		},
+		{
+			name: "native codex app-server spawning codex exec subcommand within 30s",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex", Args: []string{"codex", "app-server"}},
+				{PID: serverPID + 1, PPID: serverPID, Start: base.Add(3 * time.Second), Name: "codex", Args: []string{"codex", "exec", "run task"}},
+			},
+		},
+		{
+			name: "node codex.js app-server spawning codex non-server subcommand within 30s",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "node", Args: []string{"node", "codex.js", "app-server"}},
+				{PID: serverPID + 1, PPID: serverPID, Start: base.Add(2 * time.Second), Name: "codex", Args: []string{"codex", "mcp", "add", "app-server"}},
+			},
+		},
+		{
+			name: "node codex.js -> native codex app-server -> user node server.js within 30s",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "node", Args: []string{"node", "/usr/local/lib/node_modules/@openai/codex/bin/codex.js", "app-server"}},
+				{PID: serverPID + 1, PPID: serverPID, Start: base.Add(1 * time.Second), Name: "codex", Args: []string{"/usr/local/lib/node_modules/@openai/codex/vendor/codex", "app-server"}},
+				{PID: serverPID + 2, PPID: serverPID + 1, Start: base.Add(4 * time.Second), Name: "node", Args: []string{"node", "server.js"}},
+			},
+		},
+	}
+
+	sweepAt := base.Add(35 * time.Minute)
+	for _, tc := range blockingTrees {
+		if !hasActiveChildWork(tc.procs, serverPID, base, false) {
+			t.Fatalf("%s: hasActiveChildWork = false, want true", tc.name)
+		}
+		procs := tc.procs
+		sessions.procSnapshot = func() ([]proctrack.Proc, error) {
+			return slices.Clone(procs), nil
+		}
+		if slept := sessions.SweepIdle(sweepAt); slept != 0 {
+			t.Fatalf("%s: SweepIdle = %d, want 0", tc.name, slept)
+		}
+		sessions.mu.Lock()
+		alive := s.rpc != nil && !s.sleeping && s.sleepBusyUntil.Equal(sweepAt.Add(sleepChildBusyCooldown))
+		sessions.mu.Unlock()
+		if !alive {
+			t.Fatalf("%s: session unexpectedly slept or missed cooldown", tc.name)
+		}
+		sweepAt = sweepAt.Add(sleepChildBusyCooldown)
+	}
+
+	// 2) P2 launcher case: `node codex.js app-server` -> native `codex app-server` (with no active
+	// user descendants beneath it) is recognized and allowed to sleep once idle.
+	launcherTree := []proctrack.Proc{
+		{PID: serverPID, PPID: 1, Start: base, Name: "node", Args: []string{"node", "codex.js", "app-server"}},
+		{PID: serverPID + 1, PPID: serverPID, Start: base.Add(1 * time.Second), Name: "codex", Args: []string{"/opt/codex/vendor/codex", "app-server"}},
+	}
+	if hasActiveChildWork(launcherTree, serverPID, base, false) {
+		t.Fatal("node codex.js app-server -> native codex app-server: hasActiveChildWork = true, want false")
+	}
+	sessions.procSnapshot = func() ([]proctrack.Proc, error) {
+		return slices.Clone(launcherTree), nil
+	}
+	if slept := sessions.SweepIdle(sweepAt); slept != 1 {
+		t.Fatalf("SweepIdle on idle node->native codex launcher tree = %d, want 1", slept)
+	}
+	sessions.mu.Lock()
+	asleep := s.rpc == nil && s.sleeping
+	sessions.mu.Unlock()
+	if !asleep {
+		t.Fatal("expected idle node->native codex launcher session to sleep")
+	}
+}
+
+func TestSweepIdleACPRequiresReopenCapability(t *testing.T) {
+	base := time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC)
+
+	readGrokMethods := func(t *testing.T, logPath string) []string {
+		t.Helper()
+		data, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", logPath, err)
+		}
+		var methods []string
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			var entry struct {
+				Method string `json:"method"`
+			}
+			if json.Unmarshal([]byte(line), &entry) == nil && entry.Method != "" {
+				methods = append(methods, entry.Method)
+			}
+		}
+		return methods
+	}
+
+	t.Run("grok with MM_GROK_CAPS=none is never slept and preserves warm session", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+
+		now := base
+		var clockMu sync.Mutex
+		setNow := func(ts time.Time) {
+			clockMu.Lock()
+			now = ts
+			clockMu.Unlock()
+		}
+		sessions.clock = func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		}
+		sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+		sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+		grokLog := filepath.Join(t.TempDir(), "grok-none.jsonl")
+		req := fakeRequest(t, "grok", "ok")
+		req.Env = append(slices.Clone(req.Env),
+			"MM_GROK_CAPS=none",
+			"MM_GROK_LOG="+grokLog,
+		)
+		var pids []int
+		req.Process = func(pid int) { pids = append(pids, pid) }
+
+		if out, err := sessions.Run(context.Background(), "grok-none", req); err != nil || out != "done" {
+			t.Fatalf("turn 1: out=%q err=%v", out, err)
+		}
+		firstID := sessions.SessionID("grok-none", "grok")
+		if firstID == "" || len(pids) != 1 {
+			t.Fatalf("turn 1 id=%q pids=%v", firstID, pids)
+		}
+
+		// Past idle timeout: must NOT sleep because grok advertised neither session/resume nor loadSession.
+		setNow(base.Add(45 * time.Minute))
+		if slept := sessions.SweepIdle(base.Add(45 * time.Minute)); slept != 0 {
+			t.Fatalf("SweepIdle with MM_GROK_CAPS=none = %d, want 0", slept)
+		}
+		s := testSession(t, &sessions, "grok-none", "grok")
+		sessions.mu.Lock()
+		alive := s.rpc != nil && !s.sleeping && !s.acpCanReopen
+		sessions.mu.Unlock()
+		if !alive {
+			t.Fatal("grok session without reopen capability was slept or marked acpCanReopen")
+		}
+
+		// Next turn reuses the live process and existing session without issuing a second session/new.
+		setNow(base.Add(46 * time.Minute))
+		if out, err := sessions.Run(context.Background(), "grok-none", req); err != nil || out != "done" {
+			t.Fatalf("turn 2: out=%q err=%v", out, err)
+		}
+		if len(pids) != 2 || pids[1] != pids[0] {
+			t.Fatalf("pids = %v, expected warm reuse of pid %d", pids, pids[0])
+		}
+		if got := sessions.SessionID("grok-none", "grok"); got != firstID {
+			t.Fatalf("SessionID = %q, want %q", got, firstID)
+		}
+		methods := readGrokMethods(t, grokLog)
+		newCount := 0
+		for _, m := range methods {
+			if m == "session/new" {
+				newCount++
+			}
+		}
+		if newCount != 1 {
+			t.Fatalf("grok methods = %v, want exactly 1 session/new", methods)
+		}
+	})
+
+	for _, tc := range []struct {
+		caps       string
+		wantMethod string
+	}{
+		{caps: "resume", wantMethod: "session/resume"},
+		{caps: "load", wantMethod: "session/load"},
+	} {
+		t.Run("grok with MM_GROK_CAPS="+tc.caps+" sleeps and wakes via "+tc.wantMethod, func(t *testing.T) {
+			var sessions Sessions
+			defer sessions.Close()
+
+			now := base
+			var clockMu sync.Mutex
+			setNow := func(ts time.Time) {
+				clockMu.Lock()
+				now = ts
+				clockMu.Unlock()
+			}
+			sessions.clock = func() time.Time {
+				clockMu.Lock()
+				defer clockMu.Unlock()
+				return now
+			}
+			sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+			sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+			grokLog := filepath.Join(t.TempDir(), "grok-"+tc.caps+".jsonl")
+			req := fakeRequest(t, "grok", "ok")
+			req.Env = append(slices.Clone(req.Env),
+				"MM_GROK_CAPS="+tc.caps,
+				"MM_GROK_LOG="+grokLog,
+			)
+			var pids []int
+			req.Process = func(pid int) { pids = append(pids, pid) }
+
+			if out, err := sessions.Run(context.Background(), "grok-cap", req); err != nil || out != "done" {
+				t.Fatalf("turn 1: out=%q err=%v", out, err)
+			}
+			firstID := sessions.SessionID("grok-cap", "grok")
+
+			setNow(base.Add(45 * time.Minute))
+			if slept := sessions.SweepIdle(base.Add(45 * time.Minute)); slept != 1 {
+				t.Fatalf("SweepIdle with MM_GROK_CAPS=%s = %d, want 1", tc.caps, slept)
+			}
+
+			setNow(base.Add(46 * time.Minute))
+			if out, err := sessions.Run(context.Background(), "grok-cap", req); err != nil || out != "done" {
+				t.Fatalf("turn 2: out=%q err=%v", out, err)
+			}
+			if len(pids) != 2 || pids[1] == pids[0] {
+				t.Fatalf("pids = %v, expected respawn on wake", pids)
+			}
+			if got := sessions.SessionID("grok-cap", "grok"); got != firstID {
+				t.Fatalf("SessionID = %q, want %q", got, firstID)
+			}
+			methods := readGrokMethods(t, grokLog)
+			newCount := 0
+			reopenCount := 0
+			for _, m := range methods {
+				if m == "session/new" {
+					newCount++
+				}
+				if m == tc.wantMethod {
+					reopenCount++
+				}
+			}
+			if newCount != 1 || reopenCount != 1 {
+				t.Fatalf("grok methods = %v, want 1 session/new and 1 %s", methods, tc.wantMethod)
+			}
+		})
+	}
+
+	t.Run("agy ACP without reopen capability is never slept while with capability sleeps", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		sessions.clock = func() time.Time { return base }
+		sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+		sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+		noCapReq := fakeRequest(t, "agy", "ok")
+		noCapReq.agyACP = true
+		noCapReq.Env = append(slices.Clone(noCapReq.Env), "MM_AGY_ACP_CAPS=none")
+		if out, err := sessions.Run(context.Background(), "agy-acp-none", noCapReq); err != nil || out != "done" {
+			t.Fatalf("agy-acp-none: out=%q err=%v", out, err)
+		}
+
+		capReq := fakeRequest(t, "agy", "ok")
+		capReq.agyACP = true
+		if out, err := sessions.Run(context.Background(), "agy-acp-resume", capReq); err != nil || out != "done" {
+			t.Fatalf("agy-acp-resume: out=%q err=%v", out, err)
+		}
+
+		if slept := sessions.SweepIdle(base.Add(45 * time.Minute)); slept != 1 {
+			t.Fatalf("SweepIdle = %d, want 1 (only agy-acp-resume)", slept)
+		}
+		sNoCap := testSession(t, &sessions, "agy-acp-none", "agy")
+		sCap := testSession(t, &sessions, "agy-acp-resume", "agy")
+		sessions.mu.Lock()
+		noCapAlive := sNoCap.rpc != nil && !sNoCap.sleeping
+		capSlept := sCap.rpc == nil && sCap.sleeping
+		sessions.mu.Unlock()
+		if !noCapAlive || !capSlept {
+			t.Fatalf("noCapAlive=%v capSlept=%v, want true and true", noCapAlive, capSlept)
+		}
+	})
+}
+
+func TestSweepIdleGracefulEOFShutdownForZeroGraceBackends(t *testing.T) {
+	base := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+
+	for _, name := range []string{"codex", "claude", "agy", "agy-acp"} {
+		t.Run(name, func(t *testing.T) {
+			backend := name
+			useACP := false
+			if name == "agy-acp" {
+				backend = "agy"
+				useACP = true
+			}
+
+			var sessions Sessions
+			defer sessions.Close()
+			sessions.clock = func() time.Time { return base }
+			sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+			sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+			cleanupFile := filepath.Join(t.TempDir(), "eof-cleanup.txt")
+			req := fakeRequest(t, backend, "ok")
+			req.agyACP = useACP
+			req.Env = append(slices.Clone(req.Env),
+				"MM_CODER_EOF_CLEANUP_FILE="+cleanupFile,
+				"MM_CODER_EOF_CLEANUP_DELAY=120ms",
+			)
+			if out, err := sessions.Run(context.Background(), "eof-grace", req); err != nil || out != "done" {
+				t.Fatalf("Run: out=%q err=%v", out, err)
+			}
+
+			s := testSession(t, &sessions, "eof-grace", backend)
+			sessions.mu.Lock()
+			origRPC := s.rpc
+			origGrace := origRPC.grace
+			sessions.mu.Unlock()
+			if origGrace != 0 {
+				t.Fatalf("%s rpc.grace = %v, want 0 to exercise zero-grace idle sleep", name, origGrace)
+			}
+
+			if slept := sessions.SweepIdle(base.Add(35 * time.Minute)); slept != 1 {
+				t.Fatalf("SweepIdle = %d, want 1", slept)
+			}
+
+			data, err := os.ReadFile(cleanupFile)
+			if err != nil || string(data) != "cleaned\n" {
+				t.Fatalf("%s EOF cleanup marker = %q, err = %v; process was killed before completing EOF cleanup", name, string(data), err)
+			}
+			if state := origRPC.cmd.ProcessState; state == nil || !state.Exited() || state.ExitCode() != 0 {
+				t.Fatalf("%s ProcessState = %v, want clean exit code 0", name, state)
+			}
+		})
+	}
+
+	t.Run("wedged process ignoring stdin EOF is forcefully killed after bounded grace", func(t *testing.T) {
+		prevGrace := idleSleepExitGrace
+		idleSleepExitGrace = 80 * time.Millisecond
+		t.Cleanup(func() { idleSleepExitGrace = prevGrace })
+
+		var sessions Sessions
+		defer sessions.Close()
+		sessions.clock = func() time.Time { return base }
+		sessions.procSnapshot = func() ([]proctrack.Proc, error) { return nil, nil }
+		sessions.SetIdleSleepTimeout(30 * time.Minute)
+
+		cleanupFile := filepath.Join(t.TempDir(), "never-written.txt")
+		req := fakeRequest(t, "codex", "ok")
+		req.Env = append(slices.Clone(req.Env),
+			"MM_CODER_EOF_CLEANUP_FILE="+cleanupFile,
+			"MM_CODER_EOF_CLEANUP_DELAY=5s",
+		)
+		if out, err := sessions.Run(context.Background(), "eof-hung", req); err != nil || out != "done" {
+			t.Fatalf("Run: out=%q err=%v", out, err)
+		}
+		s := testSession(t, &sessions, "eof-hung", "codex")
+		sessions.mu.Lock()
+		origRPC := s.rpc
+		sessions.mu.Unlock()
+
+		start := time.Now()
+		if slept := sessions.SweepIdle(base.Add(35 * time.Minute)); slept != 1 {
+			t.Fatalf("SweepIdle = %d, want 1", slept)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("SweepIdle took %v, expected bounded kill after ~80ms grace", elapsed)
+		}
+		if _, err := os.Stat(cleanupFile); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("cleanupFile unexpectedly written (%v)", err)
+		}
+		select {
+		case <-origRPC.waited:
+		default:
+			t.Fatal("expected wedged process to be killed and reaped before SweepIdle returned")
+		}
+	})
 }

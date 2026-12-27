@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/proctrack"
@@ -24,6 +25,11 @@ const (
 	sleepChildBusyCooldown   = 10 * time.Minute
 	helperStartupWindow      = 30 * time.Second
 )
+
+// idleSleepExitGrace is the bounded grace window given after closing stdin when putting a
+// zero-grace CLI process (Codex, Claude, Agy) to sleep so EOF-aware servers finish flushing state
+// and exit cleanly before forced termination.
+var idleSleepExitGrace = grokExitGrace
 
 // ParseIdleSleepTimeout parses tools.coder.idle_sleep_timeout ("30m", "0", "0s", "off").
 // Zero durations and "off" return 0 (disabled). Negative or malformed values return an error.
@@ -242,12 +248,16 @@ func (s *session) isResumable(backend string) bool {
 		return s.resumable
 	case "agy":
 		if s.useAgyACP {
-			return true
+			return s.acpCanReopen
 		}
 		return s.resumable
-	default:
-		// Codex (thread/resume) and Grok (session/resume | session/load) reopen by non-empty ID.
+	case "grok":
+		return s.acpCanReopen
+	case "codex":
+		// Codex app-server reopens threads via thread/resume by non-empty thread ID.
 		return true
+	default:
+		return false
 	}
 }
 
@@ -306,7 +316,7 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 	m.mu.Unlock()
 
 	for _, r := range ended {
-		r.close()
+		r.closeWithIdleGrace(idleSleepExitGrace, nil)
 	}
 	if len(candidates) == 0 {
 		return 0
@@ -355,7 +365,7 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 			cand.s.rpc = nil
 			cand.s.sleeping = cand.s.sessionID() != ""
 			m.mu.Unlock()
-			dead.close()
+			dead.closeWithIdleGrace(idleSleepExitGrace, nil)
 			continue
 		}
 		if cand.s.lastUsedAt.IsZero() || now.Sub(cand.s.lastUsedAt) < m.idleSleepTimeout ||
@@ -370,12 +380,16 @@ func (m *Sessions) SweepIdle(now time.Time) int {
 		cand.s.sleeping = true
 		cand.s.sleepClosing = true
 		cand.s.busy = true
-		cand.s.cancel = func() {}
+		cancelGrace := make(chan struct{})
+		var cancelOnce sync.Once
+		cand.s.cancel = func() {
+			cancelOnce.Do(func() { close(cancelGrace) })
+		}
 		done := make(chan struct{})
 		cand.s.finished = done
 		m.mu.Unlock()
 
-		toClose.close()
+		toClose.closeWithIdleGrace(idleSleepExitGrace, cancelGrace)
 
 		m.mu.Lock()
 		delete(m.draining, cand.s)
@@ -459,9 +473,6 @@ func isKnownCoderHelper(p proctrack.Proc) bool {
 		return false
 	}
 	exeBase := cleanExecutableBase(p.Args[0])
-	if exeBase == "" {
-		exeBase = cleanExecutableBase(p.Name)
-	}
 	if exeBase == "" || isShellExecutableBase(exeBase) {
 		return false
 	}
@@ -486,20 +497,10 @@ func isStartupCoderHelper(p, rootProc proctrack.Proc, serverStart time.Time) boo
 		return false
 	}
 	exeBase := cleanExecutableBase(p.Args[0])
-	if exeBase == "" {
-		exeBase = cleanExecutableBase(p.Name)
-	}
 	if exeBase == "" || isShellExecutableBase(exeBase) {
 		return false
 	}
-	rootBase := ""
-	if len(rootProc.Args) > 0 {
-		rootBase = cleanExecutableBase(rootProc.Args[0])
-	}
-	if rootBase == "" {
-		rootBase = cleanExecutableBase(rootProc.Name)
-	}
-	if rootBase != "" && exeBase == rootBase {
+	if isLaunchedNativeCoderServer(exeBase, p, rootProc) {
 		return true
 	}
 	if strings.HasSuffix(exeBase, "-helper") || strings.HasSuffix(exeBase, "_helper") {
@@ -508,6 +509,189 @@ func isStartupCoderHelper(p, rootProc proctrack.Proc, serverStart time.Time) boo
 	for _, prefix := range []string{"codex-", "claude-", "agy-", "grok-"} {
 		if strings.HasPrefix(exeBase, prefix) {
 			return true
+		}
+	}
+	return false
+}
+
+// isLaunchedNativeCoderServer recognizes the narrow JS-launcher -> native-server relationship
+// (for example `node codex.js app-server` directly spawning native `codex app-server`), without
+// exempting descendants merely because they share an interpreter or executable basename.
+func isLaunchedNativeCoderServer(exeBase string, p, rootProc proctrack.Proc) bool {
+	switch exeBase {
+	case "codex", "claude", "agy", "grok":
+	default:
+		return false
+	}
+	if rootProc.PID <= 0 || p.PPID != rootProc.PID || len(rootProc.Args) == 0 {
+		return false
+	}
+	rootExe := cleanExecutableBase(rootProc.Args[0])
+	switch rootExe {
+	case "node", "nodejs", "bun", "deno":
+	default:
+		return false
+	}
+	target, rootCoderArgs, ok := launcherTargetAndArgs(rootExe, rootProc.Args)
+	if !ok || !matchesCoderLauncherScript(target, exeBase) {
+		return false
+	}
+	return hasCoderServerModeArgs(exeBase, p.Args[1:]) && hasCoderServerModeArgs(exeBase, rootCoderArgs)
+}
+
+func launcherTargetAndArgs(exeBase string, args []string) (target string, rest []string, ok bool) {
+	if len(args) < 2 {
+		return "", nil, false
+	}
+	switch exeBase {
+	case "node", "nodejs", "bun":
+		for i := 1; i < len(args); i++ {
+			a := strings.TrimSpace(args[i])
+			if a == "" {
+				continue
+			}
+			if a == "--" {
+				if i+1 < len(args) {
+					return strings.TrimSpace(args[i+1]), args[i+2:], true
+				}
+				return "", nil, false
+			}
+			if strings.HasPrefix(a, "-") {
+				switch a {
+				case "-e", "--eval", "-p", "--print":
+					return "", nil, false
+				case "-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions":
+					i++
+				}
+				continue
+			}
+			return a, args[i+1:], true
+		}
+	case "deno":
+		for i := 1; i < len(args); i++ {
+			a := strings.TrimSpace(args[i])
+			if a == "" || strings.HasPrefix(a, "-") {
+				continue
+			}
+			if a == "run" {
+				for j := i + 1; j < len(args); j++ {
+					b := strings.TrimSpace(args[j])
+					if b == "" || strings.HasPrefix(b, "-") {
+						continue
+					}
+					return b, args[j+1:], true
+				}
+			}
+			return "", nil, false
+		}
+	}
+	return "", nil, false
+}
+
+func matchesCoderLauncherScript(target, backend string) bool {
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(target), `\`, "/"))
+	if norm == "" {
+		return false
+	}
+	base := norm
+	if idx := strings.LastIndexByte(base, '/'); idx >= 0 {
+		base = base[idx+1:]
+	}
+	for _, ext := range []string{".mjs", ".cjs", ".js", ".ts"} {
+		base = strings.TrimSuffix(base, ext)
+	}
+	if base == backend {
+		return true
+	}
+	switch base {
+	case "cli", "index", "main", "bin":
+		for _, seg := range strings.Split(norm, "/") {
+			switch backend {
+			case "codex":
+				if seg == "codex" {
+					return true
+				}
+			case "claude":
+				if seg == "claude" || seg == "claude-code" {
+					return true
+				}
+			case "agy":
+				if seg == "agy" || seg == "antigravity" || seg == "antigravity-cli" {
+					return true
+				}
+			case "grok":
+				if seg == "grok" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func hasCoderServerModeArgs(backend string, args []string) bool {
+	switch backend {
+	case "codex":
+		return firstCoderPositional(args, "-c", "--config", "-m", "--model", "-p", "--profile", "-C", "--cd", "-i", "--image", "--enable", "--disable") == "app-server"
+	case "grok":
+		pos := coderPositionals(args, 2, "-m", "--model", "-C", "--cd", "--cwd")
+		return len(pos) == 2 && pos[0] == "agent" && pos[1] == "stdio"
+	case "agy":
+		if firstCoderPositional(args, "-m", "--model", "--cwd") == "acp" {
+			return true
+		}
+		return hasFlagValue(args, "--input-format", "stream-json") && hasFlagValue(args, "--output-format", "stream-json")
+	case "claude":
+		return hasFlagValue(args, "--input-format", "stream-json") && hasFlagValue(args, "--output-format", "stream-json")
+	default:
+		return false
+	}
+}
+
+func firstCoderPositional(args []string, valueFlags ...string) string {
+	pos := coderPositionals(args, 1, valueFlags...)
+	if len(pos) == 0 {
+		return ""
+	}
+	return pos[0]
+}
+
+func coderPositionals(args []string, limit int, valueFlags ...string) []string {
+	var out []string
+	for i := 0; i < len(args) && len(out) < limit; i++ {
+		a := strings.TrimSpace(args[i])
+		if a == "" {
+			continue
+		}
+		if a == "--" {
+			break
+		}
+		if strings.HasPrefix(a, "-") {
+			for _, vf := range valueFlags {
+				if a == vf {
+					i++
+					break
+				}
+			}
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func hasFlagValue(args []string, flag, want string) bool {
+	prefix := flag + "="
+	for i := 0; i < len(args); i++ {
+		a := strings.TrimSpace(args[i])
+		if a == "--" {
+			return false
+		}
+		if a == flag {
+			return i+1 < len(args) && strings.TrimSpace(args[i+1]) == want
+		}
+		if strings.HasPrefix(a, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(a, prefix)) == want
 		}
 	}
 	return false

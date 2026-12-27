@@ -46,8 +46,10 @@ type session struct {
 	usage         *CodexUsageReader
 	protocolUsage bool
 	tokenTotal    int64
-	// Claude Code: whether the session is on disk (reopened with --resume).
-	resumable      bool
+	// Claude Code / headless Agy: whether the session is on disk (reopened with --resume / --conversation).
+	resumable bool
+	// Grok / Agy ACP: whether initialize advertised session/resume or session/load.
+	acpCanReopen   bool
 	lastUsedAt     time.Time
 	sleeping       bool
 	sleepClosing   bool
@@ -295,6 +297,9 @@ func (m *Sessions) Run(ctx context.Context, scope string, req Request) (output s
 	if s.rpc != nil && (s.rpc.ended() || s.bypass != req.BypassApprovals || s.useAgyACP != req.agyACP || s.command != req.Command || !slices.Equal(s.env, envKey)) {
 		old = s.rpc
 		s.rpc = nil
+		s.acpCanReopen = false
+	} else if s.useAgyACP != req.agyACP {
+		s.acpCanReopen = false
 	}
 	s.bypass = req.BypassApprovals
 	s.useAgyACP = req.agyACP

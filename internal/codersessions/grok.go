@@ -286,13 +286,9 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 	return replyText(), run, false, nil
 }
 
-// grokOpen does the handshake and opens the session: the one the scope had, reopened by what the
-// agent says it can (session/resume, else session/load), else a new one.
-func (s *session) grokOpen(ctx context.Context, req Request) error {
-	raw, err := s.rpc.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "mistermorph", "version": "1"}}, nil)
-	if err != nil {
-		return err
-	}
+// acpReopenMethod returns the ACP session-reopen RPC method ("session/resume" or "session/load")
+// advertised by an agent's initialize result, or "" when the agent cannot reopen a prior session.
+func acpReopenMethod(raw json.RawMessage) string {
 	var capabilities struct {
 		AgentCapabilities struct {
 			SessionCapabilities map[string]json.RawMessage `json:"sessionCapabilities"`
@@ -300,6 +296,25 @@ func (s *session) grokOpen(ctx context.Context, req Request) error {
 		} `json:"agentCapabilities"`
 	}
 	_ = json.Unmarshal(raw, &capabilities)
+	if _, ok := capabilities.AgentCapabilities.SessionCapabilities["resume"]; ok {
+		return "session/resume"
+	}
+	if capabilities.AgentCapabilities.LoadSession {
+		return "session/load"
+	}
+	return ""
+}
+
+// grokOpen does the handshake and opens the session: the one the scope had, reopened by what the
+// agent says it can (session/resume, else session/load), else a new one.
+func (s *session) grokOpen(ctx context.Context, req Request) error {
+	s.acpCanReopen = false
+	raw, err := s.rpc.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "mistermorph", "version": "1"}}, nil)
+	if err != nil {
+		return err
+	}
+	reopenMethod := acpReopenMethod(raw)
+	s.acpCanReopen = reopenMethod != ""
 	open := func(method string, params map[string]any) (json.RawMessage, error) {
 		// No handler: what session/load replays of the earlier conversation is not this task's
 		// answer, notes or progress.
@@ -319,14 +334,8 @@ func (s *session) grokOpen(ctx context.Context, req Request) error {
 		resumeID = strings.TrimSpace(req.SessionID)
 	}
 	if resumeID != "" {
-		method := ""
-		if _, ok := capabilities.AgentCapabilities.SessionCapabilities["resume"]; ok {
-			method = "session/resume"
-		} else if capabilities.AgentCapabilities.LoadSession {
-			method = "session/load"
-		}
-		if method != "" {
-			raw, err = open(method, map[string]any{"sessionId": resumeID, "cwd": req.CWD, "mcpServers": []any{}})
+		if reopenMethod != "" {
+			raw, err = open(reopenMethod, map[string]any{"sessionId": resumeID, "cwd": req.CWD, "mcpServers": []any{}})
 			if err == nil {
 				var result struct {
 					SessionID string `json:"sessionId"`

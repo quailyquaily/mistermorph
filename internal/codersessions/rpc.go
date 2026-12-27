@@ -260,14 +260,29 @@ func (r *rpc) kill() {
 }
 
 func (r *rpc) close() {
+	r.closeWithIdleGrace(0, nil)
+}
+
+func (r *rpc) closeWithIdleGrace(idleGrace time.Duration, cancelIdleGrace <-chan struct{}) {
 	r.once.Do(func() {
 		close(r.stopped)
 		r.in.Close()
-		if r.grace > 0 {
+		switch {
+		case r.grace > 0:
+			timer := time.NewTimer(r.grace)
 			select {
 			case <-r.exit:
-			case <-time.After(r.grace):
+			case <-timer.C:
 			}
+			timer.Stop()
+		case idleGrace > 0:
+			timer := time.NewTimer(idleGrace)
+			select {
+			case <-r.exit:
+			case <-cancelIdleGrace:
+			case <-timer.C:
+			}
+			timer.Stop()
 		}
 		r.kill()
 		_ = r.out.Close()
