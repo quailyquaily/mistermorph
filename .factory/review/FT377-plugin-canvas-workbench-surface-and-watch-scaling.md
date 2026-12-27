@@ -1,3 +1,7 @@
+---
+branch: factory/FT377-plugin-canvas-workbench-surface-and-watch-scaling
+round: 1
+---
 # Plugin Canvas: standalone workbench `surface` navigation, `128`-session terminal-state `watch`, concurrent command actions, and `1 MB` `state.json`
 
 ## lyric · 2026-12-28 01:05
@@ -56,3 +60,19 @@ Multi-agent orchestration plugins (Kanban Board, Doorbell Swarm, Legion squads, 
   - `open_session` navigating to `/e/default/chat/<topic_id>` from a workbench Canvas page.
   - Parallel `confirm: false` `command` actions succeeding concurrently with echoed `req_id`, while task-backed actions still enforce `busy`.
   - `watch` accepting up to 128 keys and reporting `"done"` / `"error"` states.
+
+## factory · plan · 2026-12-28 04:17
+Behaviour: canvas.surface topic(default)/nav/both (unknown -> CanvasProblem), exposed on GET /settings/plugins and GET /settings/plugins/canvas; state.json cap 256KB -> 1MB; workbench route /e/:endpoint/plugins/:plugin with sidebar entries for nav|both; open_session console:<topic> works from topic pane, workbench and Settings preview (init can_open_session); up to 8 concurrent non-confirm command actions with req_id echoed on every action response, task-backed/confirm actions exclusive; watch raised to 128 keys reporting running|waiting|done|error|idle for existing topics, omitted for nonexistent ones.
+Design: Canvas.Surface + canvasClaim.Surface + CanvasView.Surface; CanvasAction.HasCommand (json has_command); schema enum + example both. daemonruntime TopicActivity.LatestOutcome (done non-quiet / failed / canceled by FinishedAt) with LatestDone* unchanged; Console tracker passes latest_outcome through a raw accessor without changing snapshot() semantics. pluginCanvas.ts per-flight records, CANVAS_WATCH_SESSIONS_MAX=128, expanded CanvasSessionStatus. Router pluginCanvas page; shell.ts dynamic nav from /settings/plugins; topicCanvas excludes surface=nav.
+Scope: in as above + docs/plugins.md + Go/Console tests; out: FT378-382 features, Go-side action limiter, snapshot() semantics.
+Decisions: confirm:true command actions are exclusive; canceled latest task maps to error; can_open_session always present in init; nav list refreshes on endpoint change/startShell; non-string/number req_id treated as omitted.
+Checking: gofmt/vet/go test; nsh check; single-file nsh tests for plugin-canvas and settings-plugins. No live browser check.
+
+## factory · 2026-12-28 04:38
+Built on factory/FT377-plugin-canvas-workbench-surface-and-watch-scaling (5fb38f5b1, 68be69f21; base origin/master cec035697). Go: maxCanvasStateBytes 1MB, canvas.surface (topic/nav/both, invalid -> CanvasProblem) on both payloads, CanvasAction.has_command, schema/example/docs updated. daemonruntime: TopicActivity.latest_outcome from latest finished task (done non-quiet -> done; failed/canceled -> error), LatestDone* unchanged. Console: CANVAS_WATCH_SESSIONS_MAX=128, statuses running|waiting|done|error|idle via a raw activity accessor (snapshot() unchanged), per-flight concurrency (8 non-confirm command actions, task/confirm exclusive, req_id echoed on all action responses), init.can_open_session, workbench route /e/:endpoint/plugins/:plugin + sidebar/mobile nav entries for surface nav|both (PluginLogo/puzzle fallback), open_session from workbench and Settings preview closing the dialog and navigating to the chat, surface=nav excluded from per-topic tabs.
+Decisions beyond plan: separate rawTopicActivity signal so Chat/Solo do not re-render on terminal changes; workbench page looks up /topics so zero-task topics report idle; workbench route marked mobileBottomNav with MobileBarSpacer.
+Installs: none (non-pinned).
+Tests: coder ran gofmt/vet/go test ./... PASS, nsh check PASS, plugin-canvas 66/66, settings-plugins 11/11, topic-activity 23/23. Manager re-ran gofmt check + go vet + go test ./internal/plugins/ ./internal/daemonruntime/ PASS.
+Not checked: live browser/native WebView rendering (headless nsh tests only); full 18-min Console suite sweep skipped per rules. UI changed and was not looked at in a browser.
+Written outside worktree/$TMPDIR: none reported (routine caches only).
+
