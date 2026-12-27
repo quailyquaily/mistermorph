@@ -3,16 +3,21 @@ package mcphost
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -25,6 +30,7 @@ const testStdioReconnectEnv = "MORPH_TEST_MCPHOST_STDIO_RECONNECT"
 func TestMain(m *testing.M) {
 	if os.Getenv(testStdioReconnectEnv) == "1" {
 		markerFile := os.Getenv("MORPH_TEST_MCPHOST_CRASH_MARKER")
+		countFile := os.Getenv("MORPH_TEST_MCPHOST_CALL_LOG")
 		pid := os.Getpid()
 		server := mcp.NewServer(&mcp.Implementation{Name: "stdio-reconnect", Version: "1.0"}, nil)
 		type echoInput struct {
@@ -32,13 +38,20 @@ func TestMain(m *testing.M) {
 			FailError bool   `json:"fail_error,omitempty"`
 		}
 		mcp.AddTool(server, &mcp.Tool{Name: "echo", Description: "echoes msg with pid"}, func(_ context.Context, _ *mcp.CallToolRequest, in echoInput) (*mcp.CallToolResult, struct{}, error) {
+			if countFile != "" {
+				f, err := os.OpenFile(countFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+				if err == nil {
+					_, _ = fmt.Fprintf(f, "%s\n", in.Msg)
+					_ = f.Close()
+				}
+			}
 			if in.FailError {
 				return &mcp.CallToolResult{
 					IsError: true,
 					Content: []mcp.Content{&mcp.TextContent{Text: "tool-level failure"}},
 				}, struct{}{}, nil
 			}
-			// If markerFile exists, remove it and crash immediately to simulate unexpected EOF/broken pipe.
+			// If markerFile exists, remove it and crash immediately to simulate mid-call crash after side effect.
 			if markerFile != "" {
 				if err := os.Remove(markerFile); err == nil {
 					os.Exit(1)
@@ -135,13 +148,15 @@ func TestToolAdapterReconnectsHTTPAndSerializesConcurrentRecovery(t *testing.T) 
 	}
 
 	// 2. Simulate full HTTP MCP server restart (loses all in-memory sessions -> HTTP 404 ErrSessionMissing)
-	// and fire 6 concurrent tool calls: per-server mutex + Ping check must redial ONCE and succeed for all 6!
+	// and fire 6 concurrent tool calls: per-server mutex + Ping check must redial ONCE and replay each
+	// pre-dispatch 404 exactly once with zero duplicate executions!
 	mu.Lock()
 	gen = 2
 	curHandler = newSwappableHTTPMCPHandler(gen, &toolCalls)
 	mu.Unlock()
 	srv.CloseClientConnections()
 
+	beforeCalls = toolCalls.Load()
 	beforeInits = initCount.Load()
 	const workers = 6
 	var wg sync.WaitGroup
@@ -164,15 +179,30 @@ func TestToolAdapterReconnectsHTTPAndSerializesConcurrentRecovery(t *testing.T) 
 			t.Fatalf("worker %d output = %q, want %q", i, outs[i], want)
 		}
 	}
+	if got := toolCalls.Load() - beforeCalls; got != workers {
+		t.Fatalf("concurrent ErrSessionMissing tool invocations = %d, want %d (no duplicate executions)", got, workers)
+	}
 	if redials := initCount.Load() - beforeInits; redials != 1 {
 		t.Fatalf("concurrent reconnect redials = %d, want 1 (serialized via Ping check)", redials)
 	}
 
-	// 3. Dropped TCP connection while session still alive on server: Ping succeeds and single retry recovers.
+	// 3. Dropped TCP connection after client sends POST (hijack-close before handler runs):
+	// ambiguous at the client (EOF/reset with no HTTP response), so Execute MUST surface the error
+	// instead of silently replaying, while healing the handle so the NEXT independent call succeeds.
+	beforeCalls = toolCalls.Load()
 	dropNextReq.Store(true)
-	out, err = tool.Execute(context.Background(), map[string]any{"val": "after-drop"})
-	if err != nil || out != "gen=2:after-drop" {
-		t.Fatalf("after TCP drop Execute() = %q, %v", out, err)
+	if out, err := tool.Execute(context.Background(), map[string]any{"val": "after-drop"}); err == nil {
+		t.Fatalf("ambiguous TCP drop Execute() = %q, nil; want error surfaced without silent replay", out)
+	}
+	if got := toolCalls.Load() - beforeCalls; got != 0 {
+		t.Fatalf("tool handler calls during hijack-before-dispatch = %d, want 0", got)
+	}
+	out, err = tool.Execute(context.Background(), map[string]any{"val": "after-drop-next"})
+	if err != nil || out != "gen=2:after-drop-next" {
+		t.Fatalf("next independent Execute() after TCP drop = %q, %v; want gen=2:after-drop-next", out, err)
+	}
+	if got := toolCalls.Load() - beforeCalls; got != 1 {
+		t.Fatalf("tool handler calls after next independent Execute() = %d, want 1", got)
 	}
 
 	// 4. Canceled caller context must NOT reconnect or retry.
@@ -195,7 +225,9 @@ func TestToolAdapterReconnectsStdioSubprocessOnCrash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("os.Executable() error = %v", err)
 	}
-	marker := filepath.Join(t.TempDir(), "crash-once")
+	tempDir := t.TempDir()
+	marker := filepath.Join(tempDir, "crash-once")
+	callLog := filepath.Join(tempDir, "calls.log")
 
 	cfg := ServerConfig{
 		Name:    "stdio_srv",
@@ -205,6 +237,7 @@ func TestToolAdapterReconnectsStdioSubprocessOnCrash(t *testing.T) {
 		Env: map[string]string{
 			testStdioReconnectEnv:             "1",
 			"MORPH_TEST_MCPHOST_CRASH_MARKER": marker,
+			"MORPH_TEST_MCPHOST_CALL_LOG":     callLog,
 		},
 	}
 	host, err := ConnectServers(context.Background(), []ServerConfig{cfg}, 5*time.Second, nil)
@@ -232,18 +265,54 @@ func TestToolAdapterReconnectsStdioSubprocessOnCrash(t *testing.T) {
 		t.Fatalf("IsError unnecessarily restarted stdio server: %q vs %q", out1, outSamePID)
 	}
 
-	// Arm crash marker: next CallTool crashes the subprocess mid-call (removing the marker),
-	// and ToolAdapter must redial a fresh subprocess and succeed on its single retry!
+	// 1. Mid-call crash after side effect (removing marker): ambiguous whether the call executed,
+	// so Execute MUST return an error without replaying "two" on the respawned subprocess, while
+	// reconnecting the handle so the NEXT independent call succeeds on a fresh PID.
 	if err := os.WriteFile(marker, []byte("1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out2, err := tool.Execute(context.Background(), map[string]any{"msg": "two"})
-	if err != nil || !strings.HasSuffix(out2, ":two") {
-		t.Fatalf("stdio call across subprocess crash = %q, %v", out2, err)
+	if out2, err := tool.Execute(context.Background(), map[string]any{"msg": "two"}); err == nil {
+		t.Fatalf("mid-call stdio crash Execute() = %q, nil; want error without unsafe replay", out2)
 	}
-	pid2 := strings.SplitN(out2, ":", 2)[0]
+	if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("crash marker stat err = %v, want removed once by crashed subprocess", statErr)
+	}
+	loggedBytes, err := os.ReadFile(callLog)
+	if err != nil {
+		t.Fatalf("ReadFile(callLog) error = %v", err)
+	}
+	if countTwo := strings.Count("\n"+string(loggedBytes), "\ntwo\n"); countTwo != 1 {
+		t.Fatalf("stdio handler invocations for 'two' = %d, want 1 (must not replay ambiguous stdio crash); log=%q", countTwo, string(loggedBytes))
+	}
+
+	out3, err := tool.Execute(context.Background(), map[string]any{"msg": "three"})
+	if err != nil || !strings.HasSuffix(out3, ":three") {
+		t.Fatalf("next stdio call after crash recovery = %q, %v", out3, err)
+	}
+	pid2 := strings.SplitN(out3, ":", 2)[0]
 	if pid2 == pid1 {
-		t.Fatalf("expected fresh subprocess PID after crash, got same %s", pid2)
+		t.Fatalf("expected fresh subprocess PID after crash recovery, got same %s", pid2)
+	}
+
+	// 2. Child killed between calls + EnsureConnected (idempotent Ping check before dispatch):
+	// heals the handle proactively so the next tool call succeeds on a fresh subprocess PID.
+	pid2Num, err := strconv.Atoi(strings.TrimPrefix(pid2, "pid="))
+	if err != nil {
+		t.Fatalf("parse %q: %v", pid2, err)
+	}
+	if err := syscall.Kill(pid2Num, syscall.SIGKILL); err != nil {
+		t.Fatalf("Kill(%d) error = %v", pid2Num, err)
+	}
+	if err := host.EnsureConnected(context.Background(), 2*time.Second); err != nil {
+		t.Fatalf("EnsureConnected() after idle child kill error = %v", err)
+	}
+	out4, err := tool.Execute(context.Background(), map[string]any{"msg": "four"})
+	if err != nil || !strings.HasSuffix(out4, ":four") {
+		t.Fatalf("stdio call after EnsureConnected = %q, %v", out4, err)
+	}
+	pid3 := strings.SplitN(out4, ":", 2)[0]
+	if pid3 == pid2 {
+		t.Fatalf("expected fresh subprocess PID after EnsureConnected, got same %s", pid3)
 	}
 
 	// Once Host.Close() is called, further Execute calls must fail and NOT respawn.
@@ -406,5 +475,270 @@ func TestToolAdapterDoesNotReconnectOrRetryOnJSONRPCProtocolErrors(t *testing.T)
 	}
 	if initCount.Load() != beforeInits {
 		t.Fatalf("JSON-RPC error triggered reconnect: initCount %d -> %d", beforeInits, initCount.Load())
+	}
+}
+
+type truncateAfterHeaderWriter struct {
+	http.ResponseWriter
+	wroteHeader bool
+}
+
+func (w *truncateAfterHeaderWriter) WriteHeader(statusCode int) {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+		w.ResponseWriter.WriteHeader(statusCode)
+		_ = http.NewResponseController(w.ResponseWriter).Flush()
+	}
+}
+
+func (w *truncateAfterHeaderWriter) Write(p []byte) (int, error) {
+	w.WriteHeader(http.StatusOK)
+	// Write a truncated prefix of the response body and then drop the TCP connection mid-body.
+	if len(p) > 4 {
+		_, _ = w.ResponseWriter.Write(p[:4])
+		_ = http.NewResponseController(w.ResponseWriter).Flush()
+	}
+	if hj, ok := w.ResponseWriter.(http.Hijacker); ok {
+		if conn, _, err := hj.Hijack(); err == nil {
+			_ = conn.Close()
+		}
+	}
+	return 0, io.ErrClosedPipe
+}
+
+func TestToolAdapterDoesNotReplayHTTPWhenResponseLostAfterExecution(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		jsonResponse bool
+		dropMidBody  bool
+	}{
+		{name: "hijack_after_handler_before_headers", jsonResponse: false, dropMidBody: false},
+		{name: "drop_mid_json_response_body", jsonResponse: true, dropMidBody: true},
+		{name: "drop_mid_sse_response_stream", jsonResponse: false, dropMidBody: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				toolCalls        atomic.Int32
+				dropNextToolResp atomic.Bool
+			)
+			server := mcp.NewServer(&mcp.Implementation{Name: "non-idempotent", Version: "1.0"}, nil)
+			type mutateIn struct {
+				Op string `json:"op"`
+			}
+			mcp.AddTool(server, &mcp.Tool{Name: "mutate", Description: "non-idempotent mutation"}, func(_ context.Context, _ *mcp.CallToolRequest, in mutateIn) (*mcp.CallToolResult, struct{}, error) {
+				n := toolCalls.Add(1)
+				return &mcp.CallToolResult{
+					Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("applied-%d:%s", n, in.Op)}},
+				}, struct{}{}, nil
+			})
+			mcpHandler := mcp.NewStreamableHTTPHandler(
+				func(*http.Request) *mcp.Server { return server },
+				&mcp.StreamableHTTPOptions{JSONResponse: tc.jsonResponse},
+			)
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				isToolCall := false
+				if r.Method == http.MethodPost && r.Body != nil {
+					body, _ := io.ReadAll(r.Body)
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					isToolCall = bytes.Contains(body, []byte(`"method":"tools/call"`))
+				}
+				if isToolCall && dropNextToolResp.CompareAndSwap(true, false) {
+					if tc.dropMidBody {
+						mcpHandler.ServeHTTP(&truncateAfterHeaderWriter{ResponseWriter: w}, r)
+						return
+					}
+					// Execute the full handler into a recorder (mutating server state once),
+					// then close the TCP connection before any HTTP response reaches the client.
+					rec := httptest.NewRecorder()
+					mcpHandler.ServeHTTP(rec, r)
+					if hj, ok := w.(http.Hijacker); ok {
+						if conn, _, err := hj.Hijack(); err == nil {
+							_ = conn.Close()
+							return
+						}
+					}
+					return
+				}
+				mcpHandler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+
+			host, err := Connect(context.Background(), []ServerConfig{httpServerConfig("mut", srv.URL)}, nil)
+			if err != nil {
+				t.Fatalf("Connect() error = %v", err)
+			}
+			t.Cleanup(func() { _ = host.Close() })
+
+			tool := host.Tools()[0]
+			out1, err := tool.Execute(context.Background(), map[string]any{"op": "baseline"})
+			if err != nil || out1 != "applied-1:baseline" {
+				t.Fatalf("baseline Execute() = %q, %v", out1, err)
+			}
+
+			// Drop the response AFTER the server executes the mutation.
+			dropNextToolResp.Store(true)
+			if out2, err := tool.Execute(context.Background(), map[string]any{"op": "charge-card"}); err == nil {
+				t.Fatalf("lost-response Execute() = %q, nil; want error surfaced", out2)
+			}
+			if got := toolCalls.Load(); got != 2 {
+				t.Fatalf("handler invocation count after lost response = %d, want 2 (executed once for baseline + once for charge-card, NEVER replayed)", got)
+			}
+
+			// Subsequent independent call must succeed on the healed/reconnected handle.
+			out3, err := tool.Execute(context.Background(), map[string]any{"op": "follow-up"})
+			if err != nil || out3 != "applied-3:follow-up" {
+				t.Fatalf("follow-up Execute() = %q, %v; want applied-3:follow-up", out3, err)
+			}
+			if got := toolCalls.Load(); got != 3 {
+				t.Fatalf("handler invocation count after follow-up = %d, want 3", got)
+			}
+		})
+	}
+}
+
+func TestCallErrorReplayAndReconnectClassification(t *testing.T) {
+	ctx := context.Background()
+	errRejected := &jsonrpc.Error{Code: jsonrpcCodeTransportRejected, Message: "rejected by transport"}
+
+	cases := []struct {
+		name              string
+		ctx               context.Context
+		err               error
+		wantReconnectable bool
+		wantSafeToReplay  bool
+	}{
+		{
+			name:              "nil error",
+			ctx:               ctx,
+			err:               nil,
+			wantReconnectable: false,
+			wantSafeToReplay:  false,
+		},
+		{
+			name:              "ErrSessionMissing direct",
+			ctx:               ctx,
+			err:               fmt.Errorf("calling \"tools/call\": sending \"tools/call\": failed to connect (session ID: s1): %w", mcp.ErrSessionMissing),
+			wantReconnectable: true,
+			wantSafeToReplay:  true,
+		},
+		{
+			name:              "ErrConnectionClosed wrapping ErrSessionMissing",
+			ctx:               ctx,
+			err:               fmt.Errorf("%w: calling \"tools/call\": %w", mcp.ErrConnectionClosed, mcp.ErrSessionMissing),
+			wantReconnectable: true,
+			wantSafeToReplay:  true,
+		},
+		{
+			name:              "ErrRejected pre-dispatch transport rejection",
+			ctx:               ctx,
+			err:               fmt.Errorf("calling \"tools/call\": %w: write to closed stream", errRejected),
+			wantReconnectable: true,
+			wantSafeToReplay:  true,
+		},
+		{
+			name: "ErrRejected wrapping TCP dial ECONNREFUSED before socket established",
+			ctx:  ctx,
+			err: fmt.Errorf("calling \"tools/call\": sending \"tools/call\": %w: %w", errRejected, &url.Error{
+				Op:  "Post",
+				URL: "http://127.0.0.1:9999",
+				Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
+			}),
+			wantReconnectable: true,
+			wantSafeToReplay:  true,
+		},
+		{
+			name: "ErrRejected wrapping post-send HTTP EOF is reconnectable but NOT replayable",
+			ctx:  ctx,
+			err: fmt.Errorf("calling \"tools/call\": sending \"tools/call\": %w: %w", errRejected, &url.Error{
+				Op:  "Post",
+				URL: "http://127.0.0.1:9999",
+				Err: io.EOF,
+			}),
+			wantReconnectable: true,
+			wantSafeToReplay:  false,
+		},
+		{
+			name: "ErrRejected wrapping post-send read ECONNRESET is reconnectable but NOT replayable",
+			ctx:  ctx,
+			err: fmt.Errorf("calling \"tools/call\": sending \"tools/call\": %w: %w", errRejected, &url.Error{
+				Op:  "Post",
+				URL: "http://127.0.0.1:9999",
+				Err: &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET},
+			}),
+			wantReconnectable: true,
+			wantSafeToReplay:  false,
+		},
+		{
+			name:              "io.EOF ambiguous post-dispatch",
+			ctx:               ctx,
+			err:               io.EOF,
+			wantReconnectable: true,
+			wantSafeToReplay:  false,
+		},
+		{
+			name:              "ErrConnectionClosed with response lost",
+			ctx:               ctx,
+			err:               fmt.Errorf("%w: calling \"tools/call\": sending \"tools/call\": failed to read body: %w", mcp.ErrConnectionClosed, io.ErrUnexpectedEOF),
+			wantReconnectable: true,
+			wantSafeToReplay:  false,
+		},
+		{
+			name:              "bare ECONNRESET",
+			ctx:               ctx,
+			err:               syscall.ECONNRESET,
+			wantReconnectable: true,
+			wantSafeToReplay:  false,
+		},
+		{
+			name:              "SSE request terminated without response",
+			ctx:               ctx,
+			err:               errors.New("calling \"tools/call\": request terminated without response"),
+			wantReconnectable: true,
+			wantSafeToReplay:  false,
+		},
+		{
+			name:              "ErrRejected wrapping HTTP 500 Internal Server Error",
+			ctx:               ctx,
+			err:               fmt.Errorf("calling \"tools/call\": %w: sending \"tools/call\": Internal Server Error", errRejected),
+			wantReconnectable: false,
+			wantSafeToReplay:  false,
+		},
+		{
+			name:              "JSON-RPC protocol error",
+			ctx:               ctx,
+			err:               fmt.Errorf("calling \"tools/call\": %w", &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "unexpected EOF in argument"}),
+			wantReconnectable: false,
+			wantSafeToReplay:  false,
+		},
+		{
+			name:              "JSON-RPC protocol error wrapped with ErrRejected on HTTP 400",
+			ctx:               ctx,
+			err:               fmt.Errorf("calling \"tools/call\": sending \"tools/call\": %w: %w: Bad Request", &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "bad input"}, errRejected),
+			wantReconnectable: false,
+			wantSafeToReplay:  false,
+		},
+		{
+			name: "caller context canceled",
+			ctx: func() context.Context {
+				c, cancel := context.WithCancel(context.Background())
+				cancel()
+				return c
+			}(),
+			err:               mcp.ErrSessionMissing,
+			wantReconnectable: false,
+			wantSafeToReplay:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isReconnectableCallError(tc.ctx, tc.err); got != tc.wantReconnectable {
+				t.Errorf("isReconnectableCallError(%v) = %v, want %v", tc.err, got, tc.wantReconnectable)
+			}
+			if got := isSafeToReplayCallError(tc.ctx, tc.err); got != tc.wantSafeToReplay {
+				t.Errorf("isSafeToReplayCallError(%v) = %v, want %v", tc.err, got, tc.wantSafeToReplay)
+			}
+		})
 	}
 }

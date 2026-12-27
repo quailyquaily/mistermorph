@@ -74,7 +74,8 @@ func (t *ToolAdapter) Execute(ctx context.Context, params map[string]any) (strin
 	}
 	result, err := session.CallTool(ctx, callParams)
 	if err != nil && !reconnected && isReconnectableCallError(ctx, err) {
-		if newSession, recErr := t.handle.reconnect(ctx); recErr == nil && newSession != nil && ctx.Err() == nil {
+		newSession, recErr := t.handle.reconnect(ctx)
+		if recErr == nil && newSession != nil && ctx.Err() == nil && isSafeToReplayCallError(ctx, err) {
 			result, err = newSession.CallTool(ctx, callParams)
 		}
 	}

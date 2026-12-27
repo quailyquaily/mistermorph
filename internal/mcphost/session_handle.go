@@ -19,7 +19,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const reconnectPingTimeout = 3 * time.Second
+const (
+	reconnectPingTimeout = 3 * time.Second
+
+	// Synthetic client-side wire codes used internally by github.com/modelcontextprotocol/go-sdk v1.9.1
+	// (internal/jsonrpc2): -32004 marks a closing connection and -32005 marks a write rejected by transport.
+	jsonrpcCodeConnClosing       = -32004
+	jsonrpcCodeTransportRejected = -32005
+)
 
 // serverHandle manages the reconnectable *mcp.ClientSession for a single configured MCP server.
 // Concurrent reconnect attempts on the same server are serialized by mu.
@@ -255,7 +262,9 @@ func (s *serverHandle) Close() error {
 
 // isReconnectableCallError reports whether an MCP CallTool error represents a broken
 // transport, closed connection, missing HTTP session, EOF, or broken pipe (as opposed
-// to caller cancellation or an application-level tool error).
+// to caller cancellation or an application-level tool error). Reconnectable errors
+// trigger handle recovery for subsequent calls, whereas only isSafeToReplayCallError
+// allows re-executing the failed CallTool itself.
 func isReconnectableCallError(ctx context.Context, err error) bool {
 	if err == nil {
 		return false
@@ -266,7 +275,7 @@ func isReconnectableCallError(ctx context.Context, err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	if errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, mcp.ErrSessionMissing) {
+	if isHTTP404SessionMissingError(err) || errors.Is(err, mcp.ErrConnectionClosed) {
 		return true
 	}
 	// Exclude explicit JSON-RPC protocol/business errors returned by a live server
@@ -287,6 +296,12 @@ func isReconnectableCallError(ctx context.Context, err error) bool {
 	}
 	if _, ok, _ := mcp.ParseURLElicitationRequiredError(err); ok {
 		return false
+	}
+	if hasHTTPStatusRejection(err) {
+		return false
+	}
+	if hasTransportRejectedSentinel(err) {
+		return true
 	}
 	if errors.Is(err, io.EOF) ||
 		errors.Is(err, io.ErrUnexpectedEOF) ||
@@ -320,6 +335,137 @@ func isReconnectableCallError(ctx context.Context, err error) bool {
 		"server closed",
 		"stream closed",
 		"transport closed",
+		"request terminated without response",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// isSafeToReplayCallError reports whether a failed CallTool is provably safe to replay
+// once after reconnecting because it failed before being dispatched to the tool handler:
+//   - HTTP 404 session missing (mcp.ErrSessionMissing): server rejected unknown session ID before dispatch.
+//   - Transport rejection sentinel (-32005 "rejected by transport") with no post-send/read ambiguity
+//     (e.g., pre-write transport rejection or dial failure before TCP connection establishment).
+//
+// Ambiguous errors where the request may already have been sent and executed — including
+// io.EOF, ECONNRESET, lost HTTP responses (even when go-sdk wraps http.Client.Do errors with
+// ErrRejected), mcp.ErrConnectionClosed without ErrSessionMissing, and stdio pipe drops —
+// return false so non-idempotent tool calls are never re-executed automatically.
+func isSafeToReplayCallError(ctx context.Context, err error) bool {
+	if !isReconnectableCallError(ctx, err) {
+		return false
+	}
+	if isHTTP404SessionMissingError(err) {
+		return true
+	}
+	if hasTransportRejectedSentinel(err) &&
+		!hasHTTPStatusRejection(err) &&
+		!hasAmbiguousPostSendError(err) {
+		return true
+	}
+	return false
+}
+
+func isHTTP404SessionMissingError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, mcp.ErrSessionMissing) {
+		return true
+	}
+	trimmed := strings.TrimSuffix(err.Error(), ": rejected by transport")
+	return strings.HasSuffix(trimmed, ": "+http.StatusText(http.StatusNotFound)) &&
+		strings.Contains(strings.ToLower(trimmed), "session")
+}
+
+func hasTransportRejectedSentinel(err error) bool {
+	if err == nil {
+		return false
+	}
+	if rpcErr, ok := err.(*jsonrpc.Error); ok && rpcErr != nil {
+		return rpcErr.Code == jsonrpcCodeTransportRejected && rpcErr.Message == "rejected by transport"
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() error }:
+		return hasTransportRejectedSentinel(u.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, child := range u.Unwrap() {
+			if hasTransportRejectedSentinel(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasHTTPStatusRejection reports whether err came from an HTTP response status code
+// returned by the server/proxy after receiving the POST (other than 404 session missing).
+func hasHTTPStatusRejection(err error) bool {
+	if err == nil || isHTTP404SessionMissingError(err) {
+		return false
+	}
+	trimmed := strings.TrimSuffix(err.Error(), ": rejected by transport")
+	for _, code := range []int{
+		http.StatusBadRequest,
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusMethodNotAllowed,
+		http.StatusRequestTimeout,
+		http.StatusConflict,
+		http.StatusRequestEntityTooLarge,
+		http.StatusUnsupportedMediaType,
+		http.StatusUnprocessableEntity,
+		http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusNotImplemented,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+	} {
+		if statusText := http.StatusText(code); statusText != "" && strings.HasSuffix(trimmed, ": "+statusText) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAmbiguousPostSendError reports whether err indicates the request may already have
+// been transmitted over an open connection before the response was lost or the peer reset.
+func hasAmbiguousPostSendError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, mcp.ErrConnectionClosed) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNABORTED) ||
+		errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr != nil && !strings.EqualFold(opErr.Op, "dial") {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"eof",
+		"connection reset",
+		"broken pipe",
+		"connection aborted",
+		"closed pipe",
+		"failed to read body",
+		"failed to decode",
+		"request terminated without response",
 	} {
 		if strings.Contains(msg, needle) {
 			return true
@@ -336,12 +482,11 @@ func hasJSONRPCProtocolError(err error) bool {
 		return false
 	}
 	if rpcErr, ok := err.(*jsonrpc.Error); ok && rpcErr != nil {
-		if (rpcErr.Code == -32004 && rpcErr.Message == "connection is closing") ||
-			(rpcErr.Code == -32005 && rpcErr.Message == "rejected by transport") {
+		if (rpcErr.Code == jsonrpcCodeConnClosing && rpcErr.Message == "connection is closing") ||
+			(rpcErr.Code == jsonrpcCodeTransportRejected && rpcErr.Message == "rejected by transport") {
 			return false
 		}
-		if strings.HasSuffix(err.Error(), ": "+http.StatusText(http.StatusNotFound)) &&
-			strings.Contains(strings.ToLower(rpcErr.Message), "session") {
+		if isHTTP404SessionMissingError(err) {
 			return false
 		}
 		return true
@@ -350,8 +495,7 @@ func hasJSONRPCProtocolError(err error) bool {
 	case interface{ Unwrap() error }:
 		return hasJSONRPCProtocolError(u.Unwrap())
 	case interface{ Unwrap() []error }:
-		if strings.HasSuffix(err.Error(), ": "+http.StatusText(http.StatusNotFound)) &&
-			strings.Contains(strings.ToLower(err.Error()), "session") {
+		if isHTTP404SessionMissingError(err) {
 			return false
 		}
 		for _, child := range u.Unwrap() {
