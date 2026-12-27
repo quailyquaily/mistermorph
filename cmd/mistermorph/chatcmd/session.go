@@ -35,6 +35,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/solo"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
+	"github.com/quailyquaily/mistermorph/internal/termstatus"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
@@ -79,6 +80,7 @@ type chatSession struct {
 	timeout                time.Duration
 	writer                 io.Writer
 	sendMsg                func(msg any) // set in bubbletea mode to send messages to the TUI
+	termStatus             *termstatus.Reporter
 	uiMu                   sync.Mutex
 	foregroundCancel       context.CancelFunc
 	fileSnapshots          map[string]string // path -> content before write_file
@@ -330,6 +332,26 @@ func (s *chatSession) cancelForegroundCommand() bool {
 	return true
 }
 
+func (s *chatSession) setTermStatus(reporter *termstatus.Reporter) {
+	if s == nil {
+		return
+	}
+	s.termStatus = reporter
+	if reporter != nil {
+		reporter.SetTopic(s.topicID)
+	}
+}
+
+func (s *chatSession) setTopicID(id string) {
+	if s == nil {
+		return
+	}
+	s.topicID = strings.TrimSpace(id)
+	if s.termStatus != nil {
+		s.termStatus.SetTopic(s.topicID)
+	}
+}
+
 func (s *chatSession) clearActivity() {
 	if s != nil && s.sendMsg != nil {
 		s.sendMsg(thinkingMsg{on: false})
@@ -337,8 +359,12 @@ func (s *chatSession) clearActivity() {
 }
 
 func (s *chatSession) setActivity(msg string, tool bool) {
+	s.setActivityWithProgress(msg, tool, nil)
+}
+
+func (s *chatSession) setActivityWithProgress(msg string, tool bool, progress *int) {
 	if s != nil && s.sendMsg != nil {
-		s.sendMsg(thinkingMsg{on: true, message: msg, tool: tool})
+		s.sendMsg(thinkingMsg{on: true, message: msg, tool: tool, progress: progress})
 	}
 }
 
