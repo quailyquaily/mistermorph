@@ -1,7 +1,10 @@
 package com.mistermorph.console;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -243,6 +246,51 @@ final class VoiceController {
             finished(id);
             reply.reject(message(e));
         }
+    }
+
+    /** Reads a stopped recording's bytes as base64 for foreground JS E2EE upload, deleting the file once read. */
+    synchronized void read(final String id, final Reply reply) {
+        final File file = files.get(id);
+        if (file == null || uploads.containsKey(id)) {
+            reply.reject("The recording is no longer available.");
+            return;
+        }
+        files.remove(id);
+        try {
+            platform.runInBackground(() -> {
+                try {
+                    byte[] bytes = readFileBytes(file);
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("name", FILE_NAME);
+                    out.put("type", FILE_TYPE);
+                    out.put("base64", Base64.getEncoder().encodeToString(bytes));
+                    reply.resolve(out);
+                } catch (Exception e) {
+                    reply.reject(message(e));
+                } finally {
+                    delete(file);
+                }
+            });
+        } catch (RuntimeException e) {
+            delete(file);
+            reply.reject(message(e));
+        }
+    }
+
+    private static byte[] readFileBytes(File file) throws IOException {
+        long len = file.length();
+        if (len < 0 || len > 64L * 1024 * 1024) {
+            throw new IOException("Recording is too large.");
+        }
+        byte[] buf = new byte[(int) len];
+        int filled = 0;
+        try (FileInputStream in = new FileInputStream(file)) {
+            int n;
+            while (filled < buf.length && (n = in.read(buf, filled, buf.length - filled)) > 0) {
+                filled += n;
+            }
+        }
+        return filled == buf.length ? buf : java.util.Arrays.copyOf(buf, filled);
     }
 
     /** Sent or not, a recording goes once its upload ended. */

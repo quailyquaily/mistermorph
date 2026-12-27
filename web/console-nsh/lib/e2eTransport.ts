@@ -3,11 +3,14 @@
 // over the authenticated WebCrypto E2EE multiplexer (with automatic /__morph_lan__ direct upgrade).
 import { signal } from "nsh";
 import {
+  buildRedactedPairingRef,
   E2EAuthError,
   E2ETransportManager,
   isPairingURI,
+  isRedactedPairingURI,
   PairingReplacedError,
   parsePairingURI,
+  parseRedactedPairingURI,
   redactPairingURI,
 } from "./core/relayE2E.js";
 
@@ -134,15 +137,16 @@ export async function probePairingURI(rawURI: string, signal?: AbortSignal): Pro
   }
 }
 
+/** Reports whether url targets the virtual paired origin `morph.e2e` (must never be handed to native HTTP/WS). */
+export function isMorphE2EURL(url: string): boolean {
+  const text = String(url || "").trim();
+  return /^(https?|wss?):\/\/morph\.e2e(?=[/:?#]|$)/i.test(text);
+}
+
 function shouldRouteOverE2E(url: string): boolean {
   if (!currentManager || currentManager.closed) return false;
   const text = String(url || "");
-  return (
-    text.startsWith("/") ||
-    text.startsWith(E2E_CONSOLE_ORIGIN) ||
-    text.startsWith("wss://morph.e2e") ||
-    text.startsWith("ws://morph.e2e")
-  );
+  return text.startsWith("/") || isMorphE2EURL(text);
 }
 
 /** Drop-in `fetch` wrapper that routes Console requests over the active WebCrypto E2EE multiplexer when paired. */
@@ -150,7 +154,56 @@ export async function consoleFetch(url: string, options?: RequestInit): Promise<
   if (shouldRouteOverE2E(url)) {
     return currentManager.fetch(url, options || {});
   }
+  if (isMorphE2EURL(url)) {
+    throw new E2EAuthError("pairing-session-unavailable");
+  }
   return fetch(url, options);
+}
+
+function createUnavailableE2EWebSocket(url: string): WebSocket {
+  const listeners: Record<string, Set<(ev: any) => void>> = {
+    open: new Set(),
+    message: new Set(),
+    error: new Set(),
+    close: new Set(),
+  };
+  const sock: any = {
+    CONNECTING: 0,
+    OPEN: 1,
+    CLOSING: 2,
+    CLOSED: 3,
+    url,
+    protocol: "",
+    binaryType: "arraybuffer",
+    readyState: 0,
+    onopen: null,
+    onmessage: null,
+    onerror: null,
+    onclose: null,
+    addEventListener(type: string, fn: (ev: any) => void) {
+      listeners[type]?.add(fn);
+    },
+    removeEventListener(type: string, fn: (ev: any) => void) {
+      listeners[type]?.delete(fn);
+    },
+    send() {
+      throw new Error("WebSocket is not open");
+    },
+    close() {
+      sock.readyState = 3;
+    },
+  };
+  queueMicrotask(() => {
+    if (sock.readyState === 3) return;
+    sock.readyState = 3;
+    const errEv = { type: "error", target: sock };
+    if (typeof sock.onerror === "function") sock.onerror(errEv);
+    for (const fn of listeners.error) fn(errEv);
+    const closeEv = { type: "close", code: 4001, reason: "pairing-session-unavailable", wasClean: false, target: sock };
+    if (typeof sock.onclose === "function") sock.onclose(closeEv);
+    for (const fn of listeners.close) fn(closeEv);
+  });
+  return sock as WebSocket;
 }
 
 /** Drop-in `WebSocket` constructor wrapper that opens multiplexed inner WebSockets over E2EE when paired. */
@@ -158,7 +211,19 @@ export function openConsoleWebSocket(url: string, protocols?: string | string[])
   if (shouldRouteOverE2E(url)) {
     return currentManager.openWebSocket(url, protocols) as unknown as WebSocket;
   }
+  if (isMorphE2EURL(url)) {
+    return createUnavailableE2EWebSocket(url);
+  }
   return protocols !== undefined ? new WebSocket(url, protocols) : new WebSocket(url);
 }
 
-export { isPairingURI, parsePairingURI, redactPairingURI, PairingReplacedError, E2EAuthError };
+export {
+  buildRedactedPairingRef,
+  isPairingURI,
+  isRedactedPairingURI,
+  parsePairingURI,
+  parseRedactedPairingURI,
+  redactPairingURI,
+  PairingReplacedError,
+  E2EAuthError,
+};

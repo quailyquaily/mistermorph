@@ -72,7 +72,7 @@ function normalizeDevice(item: any): ConsoleDevice {
   };
 }
 
-export function ConsoleDevicesPanel(props: { revision?: number } = {}) {
+export function ConsoleDevicesPanel(props: { revision?: number; onRevoked?: () => void } = {}) {
   const notice = useNotice();
   const devices = signal<ConsoleDevice[]>([]);
   const managed = signal(false);
@@ -121,6 +121,7 @@ export function ConsoleDevicesPanel(props: { revision?: number } = {}) {
     try {
       await apiFetch("/auth/devices/revoke", { method: "POST", body: target === "others" ? { others: true } : { id: target.id } });
       asking.set(null);
+      props.onRevoked?.();
       await load();
     } catch {
       error.set(t(target === "others" ? "devices_log_out_others_failed" : "devices_log_out_failed"));

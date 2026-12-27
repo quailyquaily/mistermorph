@@ -49,7 +49,7 @@ import {
 } from "../../lib/core/context.js";
 import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
 import { rootEntryEndpoint } from "../../lib/core/endpoints.js";
-import { isPairingURI, redactPairingURI } from "../../lib/core/relayE2E.js";
+import { isPairingURI, isRedactedPairingURI, redactPairingURI } from "../../lib/core/relayE2E.js";
 import { classifyLoginFailure, connectionDiagnosis, isTailscaleAddress } from "../../lib/core/request-error.js";
 import { trustAvailable, trustedHere, trustedLogin, trustThisDevice } from "../../lib/deviceTrust";
 import { consoleSetupTargetEndpointRef, resolveConsoleSetupStage, setupEntryStage, setupStagePath } from "../../lib/core/setup.js";
@@ -439,7 +439,7 @@ export function LoginPage() {
                     >
                       {localCore()
                         ? t("login_server_local")
-                        : (isPairingURI(server()) ? redactPairingURI(server()) : server()) || t("login_server_none")}
+                        : (isPairingURI(server()) || isRedactedPairingURI(server()) ? redactPairingURI(server()) : server()) || t("login_server_none")}
                     </Text>
                     <If when={(serverFault()?.status ?? 0) > 0}>
                       <View class={`shrink-0 rounded-(--radius) ${CONTINUOUS} bg-danger/12 px-1.5 py-0.5`} testID="login-server-error-status">

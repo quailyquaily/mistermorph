@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   b64uToBytes,
   buildPairingURI,
+  buildRedactedPairingRef,
   bytesToB64U,
   bytesToHex,
   bytesToUtf8,
@@ -22,8 +23,11 @@ import {
   encodeInnerFrame,
   generateConnectCode,
   importP256PrivateKeyRaw,
+  isRedactedPairingURI,
   PairingReplacedError,
+  pairingServerID,
   parsePairingURI,
+  parseRedactedPairingURI,
   redactPairingURI,
   ReplayWindow,
   sealWithCounter,
@@ -275,6 +279,13 @@ function attachMockResponder(clientWS, { activeCode, retiredCode = "", wrongHost
           await sendInner({ t: "hend", id: header.id });
           return;
         }
+        const statusMatch = /^\/status\/(\d{3})$/.exec(String(req.header.path || ""));
+        if (statusMatch) {
+          const stCode = Number(statusMatch[1]);
+          await sendInner({ t: "hres", id: header.id, status: stCode, headers: { ETag: ['"v1"'] } });
+          await sendInner({ t: "hend", id: header.id });
+          return;
+        }
         let totalBytes = 0;
         for (const c of req.chunks) totalBytes += c.length;
         const body = utf8Bytes(JSON.stringify({ via: label, path: req.header.path, uploaded: totalBytes }));
@@ -352,6 +363,14 @@ test("E2ETransportManager: Relay E2EE -> automatic /__morph_lan__ direct LAN upg
   const j2 = await r2.json();
   assert.deepEqual(j2, { via: "lan-direct", path: "/api/upload", uploaded: 320 * 1024 });
 
+  // Null-body HTTP statuses (204, 205, 304) settle cleanly with null body without throwing in Response constructor!
+  for (const nullStatus of [204, 205, 304]) {
+    const resp = await mgr.fetch(`/status/${nullStatus}`);
+    assert.equal(resp.status, nullStatus);
+    assert.equal(resp.headers.get("etag"), '"v1"');
+    assert.equal(await resp.text(), "");
+  }
+
   // Inner WebSocket over LAN E2EE works!
   const ws = mgr.openWebSocket("/api/stream/ws?ticket=t1&task_id=k1");
   const wsEcho = await new Promise((resolve, reject) => {
@@ -388,4 +407,39 @@ test("E2ETransportManager: Relay E2EE -> automatic /__morph_lan__ direct LAN upg
   });
   await assert.rejects(() => retMgr.fetch("/api/auth/config"), PairingReplacedError);
   assert.equal(retMgr.status().state, "pairing-replaced");
+});
+
+test("Redacted pairing reference preserves server identity without exposing connectCode", () => {
+  const code1 = generateConnectCode();
+  const code2 = generateConnectCode();
+  const uri1 = buildPairingURI({
+    relayURL: "https://relay.example.com",
+    connectCode: code1,
+    lanTargets: ["ws://192.168.1.20:23019"],
+  });
+  const uri2 = buildPairingURI({
+    relayURL: "https://relay.example.com",
+    connectCode: code2,
+    lanTargets: ["ws://192.168.1.20:23019"],
+  });
+
+  const ref1 = buildRedactedPairingRef(uri1);
+  const ref2 = buildRedactedPairingRef(uri2);
+  assert.equal(ref1.includes(code1), false);
+  assert.equal(ref2.includes(code2), false);
+  assert.notEqual(ref1, ref2);
+  assert.equal(isRedactedPairingURI(ref1), true);
+  assert.equal(parsePairingURI(ref1), null);
+
+  const parsed1 = parseRedactedPairingURI(ref1);
+  assert.equal(parsed1.relayURL, "https://relay.example.com");
+  assert.deepEqual(parsed1.lanTargets, ["ws://192.168.1.20:23019"]);
+  assert.equal(parsed1.serverID, pairingServerID(code1));
+  assert.equal(parsed1.serverID.length, 16);
+
+  // Display redaction strips internal &id=... parameter while keeping k=***
+  const display = redactPairingURI(ref1);
+  assert.equal(display.includes("&id="), false);
+  assert.equal(display.includes("k=***"), true);
+  assert.equal(isRedactedPairingURI(display), true);
 });

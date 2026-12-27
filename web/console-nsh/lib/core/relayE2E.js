@@ -536,6 +536,91 @@ export function decodeInnerFrame(rawInput) {
 
 // ---------- Pairing URI Parsing & Formatting ----------
 
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function sha256HexSync(inputBytes) {
+  const msg = inputBytes instanceof Uint8Array ? inputBytes : utf8Bytes(String(inputBytes || ""));
+  const bitLen = msg.length * 8;
+  const padLen = (((msg.length + 9 + 63) >> 6) << 6);
+  const padded = new Uint8Array(padLen);
+  padded.set(msg);
+  padded[msg.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(padLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+
+  for (let offset = 0; offset < padLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const x = w[i - 15];
+      const y = w[i - 2];
+      const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+      const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e;
+      e = (d + temp1) >>> 0;
+      d = c; c = b; b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, h0, false);
+  outView.setUint32(4, h1, false);
+  outView.setUint32(8, h2, false);
+  outView.setUint32(12, h3, false);
+  outView.setUint32(16, h4, false);
+  outView.setUint32(20, h5, false);
+  outView.setUint32(24, h6, false);
+  outView.setUint32(28, h7, false);
+  return bytesToHex(out);
+}
+
+/** Derives an irreversible 16-hex non-secret server identifier from a connectCode. */
+export function pairingServerID(connectCode) {
+  if (!validConnectCode(connectCode)) return "";
+  return sha256HexSync(utf8Bytes(`morph-pairing-server-id|${connectCode}`)).slice(0, 16);
+}
+
 function normalizeRelayBase(raw) {
   const text = String(raw || "").trim();
   if (!text || /[\s\u0000-\u001f\u007f]/.test(text)) return null;
@@ -660,8 +745,108 @@ export function isPairingURI(raw) {
   return parsePairingURI(raw) !== null;
 }
 
+export function buildRedactedPairingRef(rawOrTarget) {
+  const full =
+    typeof rawOrTarget === "string"
+      ? parsePairingURI(rawOrTarget)
+      : rawOrTarget && typeof rawOrTarget === "object" && validConnectCode(rawOrTarget.connectCode)
+        ? parsePairingURI(
+            buildPairingURI({
+              relayURL: rawOrTarget.relayURL || "",
+              lanTargets: rawOrTarget.lanTargets || [],
+              connectCode: rawOrTarget.connectCode,
+            }) || "",
+          )
+        : null;
+  if (full) {
+    const sid = pairingServerID(full.connectCode);
+    const parts = [];
+    if (full.relayURL) {
+      parts.push(`r=${encodeURIComponent(full.relayURL)}`);
+      parts.push("k=***");
+      parts.push("e2e=1");
+      for (const l of full.lanTargets) parts.push(`l=${encodeURIComponent(l)}`);
+    } else {
+      for (const l of full.lanTargets) parts.push(`l=${encodeURIComponent(l)}`);
+      parts.push("k=***");
+      parts.push("e2e=1");
+    }
+    if (sid) parts.push(`id=${sid}`);
+    return `morph://connect?${parts.join("&")}`;
+  }
+  const existing = typeof rawOrTarget === "string" ? parseRedactedPairingURI(rawOrTarget) : null;
+  return existing ? existing.uri : "";
+}
+
+export function parseRedactedPairingURI(raw) {
+  if (typeof raw !== "string") return null;
+  const text = raw.trim();
+  if (!text || text.length > 2048 || /[\s\u0000-\u001f\u007f]/.test(text)) return null;
+  const match = /^morph:\/\/connect\?([^#]+)$/i.exec(text);
+  if (!match) return null;
+  let params;
+  try {
+    params = new URLSearchParams(match[1]);
+  } catch {
+    return null;
+  }
+  if (params.get("e2e") !== "1") return null;
+  const k = params.get("k") || "";
+  if (!/^\*{3,}$/.test(k)) return null;
+
+  let relayURL = "";
+  const rRaw = params.get("r");
+  if (rRaw !== null && rRaw.trim() !== "") {
+    const norm = normalizeRelayBase(rRaw);
+    if (!norm) return null;
+    relayURL = norm;
+  }
+
+  const lanTargets = [];
+  const seen = new Set();
+  for (const lRaw of params.getAll("l")) {
+    if (!lRaw || !lRaw.trim()) continue;
+    const norm = normalizeLANTarget(lRaw);
+    if (!norm) return null;
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      lanTargets.push(norm);
+    }
+  }
+  if (!relayURL && lanTargets.length === 0) return null;
+
+  const idRaw = (params.get("id") || "").trim().toLowerCase();
+  if (idRaw && !/^[0-9a-f]{16}$/.test(idRaw)) return null;
+
+  const parts = [];
+  if (relayURL) {
+    parts.push(`r=${encodeURIComponent(relayURL)}`);
+    parts.push("k=***");
+    parts.push("e2e=1");
+    for (const l of lanTargets) parts.push(`l=${encodeURIComponent(l)}`);
+  } else {
+    for (const l of lanTargets) parts.push(`l=${encodeURIComponent(l)}`);
+    parts.push("k=***");
+    parts.push("e2e=1");
+  }
+  if (idRaw) parts.push(`id=${idRaw}`);
+  return {
+    relayURL,
+    lanTargets,
+    serverID: idRaw,
+    uri: `morph://connect?${parts.join("&")}`,
+    redacted: true,
+  };
+}
+
+export function isRedactedPairingURI(raw) {
+  return parseRedactedPairingURI(raw) !== null;
+}
+
 export function redactPairingURI(raw) {
-  return String(raw || "").replace(/([?&]k=)[^&#]*/gi, "$1***");
+  return String(raw || "")
+    .replace(/([?&]k=)[^&#]*/gi, "$1***")
+    .replace(/&id=[0-9a-f]{16}(?=&|$)/gi, "");
 }
 
 export function relayClientWSURL(relayURL, routingID) {
@@ -861,6 +1046,92 @@ export async function connectE2ESession(wsURL, connectCode, options = {}) {
   });
 }
 
+function quoteMultipartToken(value) {
+  return String(value ?? "")
+    .replace(/"/g, "%22")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+}
+
+/**
+ * Encodes an RFC 7578 multipart/form-data payload directly into a Uint8Array without relying on
+ * browser-only `Blob` or `Request` globals (which are absent in embedded `nsh-engine` runtimes).
+ */
+export function encodeMultipartFormData({ field, fields = {}, bytes, filename = "file", contentType = "application/octet-stream" }) {
+  const randBytes = new Uint8Array(12);
+  getCrypto().getRandomValues(randBytes);
+  const boundary = `----MorphE2EBoundary${bytesToHex(randBytes)}`;
+  const parts = [];
+  for (const [k, v] of Object.entries(fields || {})) {
+    if (v === undefined || v === null) continue;
+    parts.push(
+      utf8Bytes(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${quoteMultipartToken(k)}"\r\n\r\n${String(v)}\r\n`,
+      ),
+    );
+  }
+  const mime = String(contentType || "application/octet-stream").replace(/[\r\n]/g, "");
+  parts.push(
+    utf8Bytes(
+      `--${boundary}\r\nContent-Disposition: form-data; name="${quoteMultipartToken(field)}"; filename="${quoteMultipartToken(filename)}"\r\nContent-Type: ${mime}\r\n\r\n`,
+    ),
+  );
+  parts.push(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0));
+  parts.push(utf8Bytes(`\r\n--${boundary}--\r\n`));
+  return {
+    body: concatBytes(...parts),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
+async function serializeFormDataInstance(form) {
+  const iter =
+    typeof form.entries === "function"
+      ? form.entries()
+      : typeof form[Symbol.iterator] === "function"
+        ? form[Symbol.iterator]()
+        : null;
+  if (!iter) {
+    if (typeof Request === "function") {
+      const req = new Request("http://morph.e2e/__serialize__", { method: "POST", body: form });
+      return {
+        body: new Uint8Array(await req.arrayBuffer()),
+        contentType: req.headers.get("content-type") || "",
+      };
+    }
+    return { body: utf8Bytes(String(form)), contentType: "" };
+  }
+  const randBytes = new Uint8Array(12);
+  getCrypto().getRandomValues(randBytes);
+  const boundary = `----MorphE2EBoundary${bytesToHex(randBytes)}`;
+  const parts = [];
+  for (const [name, value] of iter) {
+    if (value && typeof value === "object" && typeof value.arrayBuffer === "function") {
+      const fileBytes = new Uint8Array(await value.arrayBuffer());
+      const filename = typeof value.name === "string" && value.name ? value.name : "blob";
+      const mime = (typeof value.type === "string" && value.type ? value.type : "application/octet-stream").replace(/[\r\n]/g, "");
+      parts.push(
+        utf8Bytes(
+          `--${boundary}\r\nContent-Disposition: form-data; name="${quoteMultipartToken(name)}"; filename="${quoteMultipartToken(filename)}"\r\nContent-Type: ${mime}\r\n\r\n`,
+        ),
+      );
+      parts.push(fileBytes);
+      parts.push(utf8Bytes("\r\n"));
+    } else {
+      parts.push(
+        utf8Bytes(
+          `--${boundary}\r\nContent-Disposition: form-data; name="${quoteMultipartToken(name)}"\r\n\r\n${String(value ?? "")}\r\n`,
+        ),
+      );
+    }
+  }
+  parts.push(utf8Bytes(`--${boundary}--\r\n`));
+  return {
+    body: concatBytes(...parts),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
 async function normalizeFetchBodyToBytes(body, headersOut) {
   if (body === undefined || body === null) {
     return new Uint8Array(0);
@@ -883,20 +1154,18 @@ async function normalizeFetchBodyToBytes(body, headersOut) {
     }
     return utf8Bytes(body.toString());
   }
-  if (typeof Blob !== "undefined" && body instanceof Blob) {
-    if (body.type && !hasHeaderCaseInsensitive(headersOut, "Content-Type")) {
+  if (body && typeof body === "object" && typeof body.arrayBuffer === "function" && !(typeof FormData !== "undefined" && body instanceof FormData)) {
+    if (typeof body.type === "string" && body.type && !hasHeaderCaseInsensitive(headersOut, "Content-Type")) {
       headersOut["Content-Type"] = [body.type];
     }
     return new Uint8Array(await body.arrayBuffer());
   }
-  if (typeof FormData !== "undefined" && body instanceof FormData && typeof Request === "function") {
-    // Use the runtime's standard Request serializer to format multipart FormData + boundary header.
-    const req = new Request("http://morph.e2e/__serialize__", { method: "POST", body });
-    const ct = req.headers.get("content-type");
-    if (ct && !hasHeaderCaseInsensitive(headersOut, "Content-Type")) {
-      headersOut["Content-Type"] = [ct];
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    const serialized = await serializeFormDataInstance(body);
+    if (serialized.contentType && !hasHeaderCaseInsensitive(headersOut, "Content-Type")) {
+      headersOut["Content-Type"] = [serialized.contentType];
     }
-    return new Uint8Array(await req.arrayBuffer());
+    return serialized.body;
   }
   return utf8Bytes(String(body));
 }
@@ -919,6 +1188,7 @@ export class E2EClientSession {
     this.wsStreams = new Map();
     this.closeListeners = new Set();
     this._sendChain = Promise.resolve();
+    this._recvChain = Promise.resolve();
   }
 
   onClose(listener) {
@@ -985,7 +1255,14 @@ export class E2EClientSession {
     return op;
   }
 
-  async _handleRawMessage(rawData) {
+  _handleRawMessage(rawData) {
+    if (this.closed) return Promise.resolve();
+    const op = this._recvChain.then(() => this._processRawMessage(rawData));
+    this._recvChain = op.catch(() => {});
+    return op;
+  }
+
+  async _processRawMessage(rawData) {
     if (this.closed) return;
     const bin = await toBytesFromWSData(rawData);
     if (!bin) return; // Non-binary frames post-handshake are ignored.
@@ -1134,8 +1411,12 @@ export class E2EClientSession {
             reject(new Error(errText));
             return;
           }
-          const full = concatBytes(...chunks);
-          resolve(buildFetchResponse(status, respHeaders, full));
+          try {
+            const full = concatBytes(...chunks);
+            resolve(buildFetchResponse(status, respHeaders, full));
+          } catch (err) {
+            reject(err);
+          }
         },
         fail(err) {
           if (finished) return;
@@ -1202,6 +1483,8 @@ export class E2EClientSession {
   }
 }
 
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
 function buildFetchResponse(status, rawHeadersMap, bodyBytes) {
   const flatHeaders = [];
   for (const [k, vals] of Object.entries(rawHeadersMap || {})) {
@@ -1211,9 +1494,11 @@ function buildFetchResponse(status, rawHeadersMap, bodyBytes) {
       flatHeaders.push([k, String(vals)]);
     }
   }
+  const isNullBody = NULL_BODY_STATUSES.has(status);
   if (typeof Response === "function") {
-    return new Response(bodyBytes, { status, headers: flatHeaders });
+    return new Response(isNullBody ? null : bodyBytes, { status, headers: flatHeaders });
   }
+  const effectiveBytes = isNullBody ? new Uint8Array(0) : bodyBytes;
   const lowerMap = new Map();
   for (const [k, v] of flatHeaders) {
     const lk = k.toLowerCase();
@@ -1226,10 +1511,14 @@ function buildFetchResponse(status, rawHeadersMap, bodyBytes) {
     headers: {
       get: (name) => lowerMap.get(String(name || "").toLowerCase()) ?? null,
     },
-    text: async () => bytesToUtf8(bodyBytes),
-    json: async () => JSON.parse(bytesToUtf8(bodyBytes)),
-    arrayBuffer: async () => bodyBytes.buffer.slice(bodyBytes.byteOffset, bodyBytes.byteOffset + bodyBytes.byteLength),
-    blob: async () => new Blob([bodyBytes], { type: lowerMap.get("content-type") || "application/octet-stream" }),
+    text: async () => bytesToUtf8(effectiveBytes),
+    json: async () => JSON.parse(bytesToUtf8(effectiveBytes)),
+    arrayBuffer: async () =>
+      effectiveBytes.buffer.slice(effectiveBytes.byteOffset, effectiveBytes.byteOffset + effectiveBytes.byteLength),
+    blob: async () =>
+      typeof Blob === "function"
+        ? new Blob([effectiveBytes], { type: lowerMap.get("content-type") || "application/octet-stream" })
+        : effectiveBytes,
   };
 }
 

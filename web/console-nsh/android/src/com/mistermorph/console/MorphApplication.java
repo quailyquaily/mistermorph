@@ -115,6 +115,7 @@ public final class MorphApplication extends Application implements Application.A
             reply.resolve(null);
         });
         view.handle("morph.voice.upload", (data, reply) -> voice.upload(data instanceof Map ? (Map<?, ?>) data : new java.util.HashMap<>(), answer(reply)));
+        view.handle("morph.voice.read", (data, reply) -> voice.read(data instanceof Map ? MultipartUpload.text(((Map<?, ?>) data).get("id")) : "", answer(reply)));
         view.handle("morph.voice.release", (data, reply) -> {
             voice.release(data instanceof Map ? MultipartUpload.text(((Map<?, ?>) data).get("id")) : "");
             reply.resolve(null);
@@ -224,6 +225,28 @@ public final class MorphApplication extends Application implements Application.A
                     }
                     try {
                         reply.resolve(MultipartUpload.from(asked, file, shared.name(id), shared.type(id)).send().toMap());
+                    } catch (Exception failed) {
+                        reply.reject(failed.getMessage() == null ? failed.toString() : failed.getMessage());
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException closing) {
+                reply.reject("closing");
+            }
+        });
+        view.handle("morph.share.read", (data, reply) -> {
+            Map<?, ?> asked = data instanceof Map ? (Map<?, ?>) data : java.util.Collections.emptyMap();
+            String id = MultipartUpload.text(asked.get("id"));
+            long offset = Json.number(asked.get("offset"), 0L);
+            int length = (int) Math.min(SharedFiles.MAX_READ_CHUNK_BYTES, Math.max(0L, Json.number(asked.get("length"), SharedFiles.MAX_READ_CHUNK_BYTES)));
+            try {
+                probes.execute(() -> {
+                    try {
+                        java.util.Map<String, Object> chunk = shared.readChunk(id, offset, length);
+                        if (chunk == null) {
+                            reply.reject("shared_file_" + (shared.error(id).isEmpty() ? SharedFiles.UNREADABLE : shared.error(id)));
+                            return;
+                        }
+                        reply.resolve(chunk);
                     } catch (Exception failed) {
                         reply.reject(failed.getMessage() == null ? failed.toString() : failed.getMessage());
                     }

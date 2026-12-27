@@ -3252,7 +3252,14 @@ export function createSettingsStore() {
     try {
       const data: any = await endpointApiFetch(target, "/settings/console/pairing-status");
       if (target !== currentRef()) return;
-      consolePairingStatus.set(normalizePairingStatus(data));
+      const prev = untracked(consolePairingStatus);
+      const next = normalizePairingStatus(data);
+      batch(() => {
+        consolePairingStatus.set(next);
+        if (prev.enabled !== next.enabled || prev.active_sessions !== next.active_sessions) {
+          consoleDevicesRevision.update((v) => v + 1);
+        }
+      });
     } catch {
       // Transient poll failure; next refresh or page load will try again.
     }
@@ -3888,8 +3895,17 @@ export function createSettingsStore() {
           if (payload && "relay_status" in payload) {
             consoleRelayStatus.set(normalizeRelayStatus(payload.relay_status));
           }
+          let refreshDevices = Boolean(update.new_password !== undefined || update.clear_password);
           if (payload && "pairing_status" in payload) {
-            consolePairingStatus.set(normalizePairingStatus(payload.pairing_status));
+            const prevPairing = untracked(consolePairingStatus);
+            const nextPairing = normalizePairingStatus(payload.pairing_status);
+            consolePairingStatus.set(nextPairing);
+            if (prevPairing.enabled !== nextPairing.enabled || prevPairing.active_sessions !== nextPairing.active_sessions) {
+              refreshDevices = true;
+            }
+          }
+          if (refreshDevices) {
+            consoleDevicesRevision.update((v) => v + 1);
           }
         } else {
           systemConfigValues.set(values);

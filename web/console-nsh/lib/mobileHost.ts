@@ -61,17 +61,26 @@
 // tries the address once itself and answers by the exception's type ("dns", "timeout", "refused",
 // "tls"), which the login page words its error from (lib/core/request-error.js). An APK without it
 // and the iOS app do not answer, and a failed connection is then only "unreachable".
+import { Buffer } from "buffer";
 import { effect, host, lifecycle, locale, Picker, signal, Storage, untracked } from "nsh";
-import { parsePairingURI } from "./core/relayE2E.js";
-import { consoleFetch, E2E_CONSOLE_ORIGIN } from "./e2eTransport";
+import {
+  buildRedactedPairingRef,
+  encodeMultipartFormData,
+  parsePairingURI,
+  parseRedactedPairingURI,
+} from "./core/relayE2E.js";
+import { consoleFetch, E2E_CONSOLE_ORIGIN, isMorphE2EURL } from "./e2eTransport";
 
-/** The saved address of the console server, `https://host[:port][/base]`. */
+/** The saved address of the console server, `https://host[:port][/base]` (or redacted non-secret `morph://connect?...&k=***...` reference). */
 export const SERVER_KEY = "mistermorph_console_server_v1";
 /**
  * The remote server last connected to. Unlike SERVER_KEY it stays when the app goes back to its
  * local core or chooses where to connect again, so the address field starts from it.
+ * Never holds a `morph://connect` pairing URI or secret.
  */
 export const LAST_SERVER_KEY = "mistermorph_console_last_server_v1";
+/** Session-only (non-persistent, in-memory) storage key for an active full `morph://connect` pairing URI. */
+export const PAIRING_SESSION_KEY = "mistermorph_console_pairing_uri_v1";
 /** Where the app was, reopened on the next launch (as the desktop app does). */
 const LOCATION_KEY = "mistermorph_console_mobile_location_v1";
 
@@ -92,18 +101,49 @@ export function on(name: string, listener: Listener): () => void {
   };
 }
 
+export type ParsedServer = {
+  origin: string;
+  basePath: string;
+  /** Non-secret persistent address (`http(s)://...` or redacted `morph://connect?...&k=***&e2e=1&id=...`). */
+  address: string;
+  /** Present only when `raw` carried a full `morph://connect` secret key. Never persisted to `kv`. */
+  fullURI?: string;
+  e2e?: boolean;
+  redacted?: boolean;
+};
+
 /**
  * Splits a server address the user typed into the console's origin and base path, or null when it
  * is not one. Without a scheme, an IP address, `localhost` or an address with a port is taken as
  * `http://` (a console on the local network), anything else as `https://`.
+ * For `morph://connect` pairing URIs, `address` is always the redacted non-secret reference.
  */
-export function parseServer(raw: string): { origin: string; basePath: string; address: string; e2e?: boolean } | null {
+export function parseServer(raw: string): ParsedServer | null {
   let text = String(raw || "").trim();
   if (!text) return null;
   if (/^morph:\/\//i.test(text)) {
     const paired = parsePairingURI(text);
-    if (!paired) return null;
-    return { origin: E2E_CONSOLE_ORIGIN, basePath: "/", address: paired.uri, e2e: true };
+    if (paired) {
+      return {
+        origin: E2E_CONSOLE_ORIGIN,
+        basePath: "/",
+        address: buildRedactedPairingRef(paired),
+        fullURI: paired.uri,
+        e2e: true,
+        redacted: false,
+      };
+    }
+    const redacted = parseRedactedPairingURI(text);
+    if (redacted) {
+      return {
+        origin: E2E_CONSOLE_ORIGIN,
+        basePath: "/",
+        address: redacted.uri,
+        e2e: true,
+        redacted: true,
+      };
+    }
+    return null;
   }
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
     const host = text.split(/[/?#]/)[0];
@@ -117,7 +157,7 @@ export function parseServer(raw: string): { origin: string; basePath: string; ad
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  if (!url.hostname) return null;
+  if (!url.hostname || url.hostname.toLowerCase() === "morph.e2e") return null;
   let basePath = url.pathname.replace(/\/+/g, "/").replace(/\/+$/, "");
   if (basePath === "") basePath = "/";
   const origin = `${url.protocol}//${url.host}`;
@@ -252,7 +292,63 @@ async function voiceStop() {
   return { id: file.id, name: String(file.name || "voice.m4a"), size: Number(file.size) || 0, type: String(file.type || "audio/mp4"), preview: "" };
 }
 
+function base64ToBytes(b64: string): Uint8Array {
+  return new Uint8Array(Buffer.from(String(b64 || "").trim(), "base64"));
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("base64");
+}
+
+async function uploadBytesOverE2E(
+  id: string,
+  bytes: Uint8Array,
+  name: string,
+  type: string,
+  data: { url: string; method?: string; headers?: Record<string, string>; field?: string; fields?: Record<string, string> },
+) {
+  const headers: Record<string, string> = { ...(data.headers ?? {}) };
+  let body: BodyInit = bytes as unknown as BodyInit;
+  if (data.field) {
+    const encoded = encodeMultipartFormData({
+      field: data.field,
+      fields: data.fields ?? {},
+      bytes,
+      filename: name || "file",
+      contentType: type || "application/octet-stream",
+    });
+    body = encoded.body as unknown as BodyInit;
+    headers["Content-Type"] = encoded.contentType;
+  } else if (type && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
+    headers["Content-Type"] = type;
+  }
+  const response = await consoleFetch(data.url, {
+    method: data.method || "POST",
+    headers,
+    body,
+  });
+  emit("morph.file.progress", { id, loaded: bytes.length, total: bytes.length });
+  return { ok: response.ok, status: response.status, statusText: response.statusText, body: await response.text() };
+}
+
 async function voiceUpload(data: { id: string; url: string; method?: string; headers?: Record<string, string>; field?: string; fields?: Record<string, string> }) {
+  if (isMorphE2EURL(data.url)) {
+    try {
+      const read = (await voiceCall("morph.voice.read", { id: data.id })) as { name?: string; type?: string; base64?: string } | null;
+      const b64 = String(read?.base64 || "");
+      if (!b64) throw new Error("The recording is no longer available.");
+      const bytes = base64ToBytes(b64);
+      return await uploadBytesOverE2E(
+        data.id,
+        bytes,
+        String(read?.name || "voice.m4a"),
+        String(read?.type || "audio/mp4"),
+        data,
+      );
+    } finally {
+      voiceFiles.delete(data.id);
+    }
+  }
   try {
     const result = (await voiceCall("morph.voice.upload", {
       id: data.id,
@@ -335,7 +431,44 @@ async function sharePending() {
   return shares;
 }
 
+const SHARE_READ_CHUNK_BYTES = 4 * 1024 * 1024;
+
 async function shareUpload(data: { id: string; url: string; method?: string; headers?: Record<string, string>; field?: string; fields?: Record<string, string> }) {
+  if (isMorphE2EURL(data.url)) {
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    let offset = 0;
+    let name = "file";
+    let type = "application/octet-stream";
+    for (;;) {
+      const part = (await host.call(
+        "morph.share.read",
+        { id: data.id, offset, length: SHARE_READ_CHUNK_BYTES },
+        { timeout: 0 },
+      )) as { name?: string; type?: string; base64?: string; eof?: boolean } | null;
+      if (!part || typeof part.base64 !== "string") {
+        throw new Error("shared_file_unreadable");
+      }
+      if (offset === 0) {
+        if (part.name) name = String(part.name);
+        if (part.type) type = String(part.type);
+      }
+      const bytes = part.base64 ? base64ToBytes(part.base64) : new Uint8Array(0);
+      if (bytes.length > 0) {
+        chunks.push(bytes);
+        total += bytes.length;
+        offset += bytes.length;
+      }
+      if (part.eof !== false || bytes.length === 0) break;
+    }
+    const merged = new Uint8Array(total);
+    let pos = 0;
+    for (const c of chunks) {
+      merged.set(c, pos);
+      pos += c.length;
+    }
+    return await uploadBytesOverE2E(data.id, merged, name, type, data);
+  }
   const result = (await host.call(
     "morph.share.upload",
     { id: data.id, url: data.url, method: data.method || "POST", headers: data.headers ?? {}, field: data.field || "", fields: data.fields ?? {} },
@@ -498,6 +631,7 @@ const DIAGNOSE_TIMEOUT_MS = 12000;
  * not answer (an APK without it, iOS) or takes too long.
  */
 export async function diagnoseConnection(url: string): Promise<unknown> {
+  if (isMorphE2EURL(url)) return null;
   try {
     return await host.call("morph.net.diagnose", { url }, { timeout: DIAGNOSE_TIMEOUT_MS });
   } catch {
@@ -550,6 +684,9 @@ export function nativeSaveRequest(
   if ((url.protocol !== "http:" && url.protocol !== "https:") || !server || url.origin !== server) {
     throw new Error("The file is not on this console server.");
   }
+  if (url.hostname.toLowerCase() === "morph.e2e") {
+    throw new Error("Paired E2EE downloads must be fetched over the encrypted transport.");
+  }
   const headers: Record<string, string> = {};
   for (const [key, value] of Object.entries((data?.headers ?? {}) as Record<string, unknown>)) {
     if (value !== undefined && value !== null) headers[key] = String(value);
@@ -559,7 +696,34 @@ export function nativeSaveRequest(
 
 async function save(data: Record<string, unknown>): Promise<"saved" | "cancelled"> {
   if (!nativeSave) throw new Error(SAVE_UNAVAILABLE);
-  const request = nativeSaveRequest(data, parseServer(kv[SERVER_KEY] || "")?.origin ?? "");
+  const serverOrigin = parseServer(kv[SERVER_KEY] || "")?.origin ?? "";
+  const rawURL = typeof data?.text !== "string" && typeof data?.base64 !== "string" ? String(data?.url ?? "") : "";
+  if (rawURL && isMorphE2EURL(rawURL)) {
+    let url: URL;
+    try {
+      url = new URL(rawURL);
+    } catch {
+      throw new Error("The file's address is not a URL.");
+    }
+    if (!serverOrigin || url.origin !== serverOrigin) {
+      throw new Error("The file is not on this console server.");
+    }
+    const headers: Record<string, string> = {};
+    for (const [key, value] of Object.entries((data?.headers ?? {}) as Record<string, unknown>)) {
+      if (value !== undefined && value !== null) headers[key] = String(value);
+    }
+    const resp = await consoleFetch(url.href, { method: "GET", headers });
+    if (!resp.ok) {
+      throw new Error(`The download failed (HTTP ${resp.status}).`);
+    }
+    const bytes = new Uint8Array(await resp.arrayBuffer());
+    const name = String(data?.name ?? "").trim() || "download";
+    const type = typeof data?.type === "string" && data.type ? data.type : "application/octet-stream";
+    const answer = await host.call("morph.file.save", { name, base64: bytesToBase64(bytes), type }, { timeout: 0 });
+    if (answer === "saved" || answer === "cancelled") return answer;
+    throw new Error("The file could not be saved.");
+  }
+  const request = nativeSaveRequest(data, serverOrigin);
   // The picker waits for the user and the download for the server: no timeout.
   const answer = await host.call("morph.file.save", request, { timeout: 0 });
   if (answer === "saved" || answer === "cancelled") return answer;
@@ -574,8 +738,17 @@ async function bootData() {
     if (value !== null) values[key] = value;
   }
   kv = values;
+  if (/^morph:\/\//i.test(kv[LAST_SERVER_KEY] || "")) {
+    delete kv[LAST_SERVER_KEY];
+    await Storage.removeItem(LAST_SERVER_KEY).catch(() => null);
+  }
   location = kv[LOCATION_KEY] || "/";
   const server = parseServer(kv[SERVER_KEY] || "");
+  if (server?.e2e && server.fullURI) {
+    session[PAIRING_SESSION_KEY] = server.fullURI;
+    kv[SERVER_KEY] = server.address;
+    await Storage.setItem(SERVER_KEY, server.address).catch(() => null);
+  }
   nativeVoice = await probeVoice();
   nativeLevel = await probeLevel();
   nativeAudio = await probeAudio();
@@ -743,6 +916,10 @@ async function upload(data: {
     // Profile images are cropped and re-encoded as WebP by the host; the phone app cannot read pixels.
     throw new Error("Changing images is not available in the phone app yet.");
   }
+  if (isMorphE2EURL(data.url) && typeof (file as any).arrayBuffer === "function") {
+    const fileBytes = new Uint8Array(await (file as any).arrayBuffer());
+    return await uploadBytesOverE2E(data.id, fileBytes, file.name, file.type, data);
+  }
   let body: BodyInit = file;
   if (data.field) {
     const form = new FormData();
@@ -797,8 +974,12 @@ export async function call(name: string, data?: unknown): Promise<unknown> {
       // Task completions are the native part's to show (it watches while the app is away);
       // nothing else notifies in the phone app yet.
       return null;
-    case "morph.notify.configure":
-      return notifyCall("morph.notify.configure", args);
+    case "morph.notify.configure": {
+      const api = String(args?.api || "");
+      // Background TaskNotifier runs in a native Android job without the JS E2EE session: never hand it morph.e2e.
+      const safeArgs = isMorphE2EURL(api) ? { ...args, api: "", token: "" } : args;
+      return notifyCall("morph.notify.configure", safeArgs);
+    }
     case "morph.notify.take":
       return notifyCall("morph.notify.take");
     case "morph.file.pick":

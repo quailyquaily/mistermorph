@@ -15,7 +15,7 @@ import { isPairingURI, redactPairingURI } from "../../lib/core/relayE2E.js";
 import { probePairingURI } from "../../lib/e2eTransport";
 import { forgetSession } from "../../lib/logout";
 import { parseServer } from "../../lib/mobileHost";
-import { serverAddress, setServer } from "../../lib/platform";
+import { resolvePairingInput, serverAddress, setServer } from "../../lib/platform";
 import { type ScanEvent, type ScanFailure, scannedServer } from "../../lib/qrScan";
 import { QrScanner } from "./QrScanner";
 
@@ -30,17 +30,26 @@ const CHECK_TIMEOUT_MS = 8000;
 
 /** Whether a console answers at `address`: "" when it does, else what to tell the user. */
 export async function checkServer(address: string): Promise<string> {
-  const server = parseServer(address);
+  const pairing = resolvePairingInput(address);
+  if (pairing.kind === "redacted_missing") {
+    return t("pairing_error_redacted");
+  }
+  const effectiveAddress = pairing.kind === "full" ? pairing.fullURI : address;
+  const server = parseServer(effectiveAddress);
   if (!server) return t("login_server_invalid");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
-  if (isPairingURI(server.address)) {
+  if (server.e2e) {
+    if (!server.fullURI || !isPairingURI(server.fullURI)) {
+      clearTimeout(timer);
+      return t("pairing_error_redacted");
+    }
     try {
-      const probe = await probePairingURI(server.address, controller.signal);
+      const probe = await probePairingURI(server.fullURI, controller.signal);
       if (probe.ok) return "";
       if (probe.kind === "replaced") return t("pairing_error_replaced");
       if (probe.kind === "auth_failed") return t("pairing_error_auth_failed");
-      return t("login_server_unreachable", { address: redactPairingURI(server.address), error: probe.detail });
+      return t("login_server_unreachable", { address: redactPairingURI(server.fullURI), error: probe.detail });
     } finally {
       clearTimeout(timer);
     }
@@ -141,20 +150,31 @@ export function useServerEntry(filledKey = "login_scan_filled") {
    * when it is no address or no console answers there (`err` says which).
    */
   async function check(): Promise<string | null> {
-    const parsed = parseServer(address());
+    const pairing = resolvePairingInput(address());
+    if (pairing.kind === "redacted_missing") {
+      err.set(t("pairing_error_redacted"));
+      return null;
+    }
+    const effective = pairing.kind === "full" ? pairing.fullURI : address();
+    const parsed = parseServer(effective);
     if (!parsed) {
       err.set(t("login_server_invalid"));
       return null;
     }
+    const targetToCheck = parsed.e2e ? parsed.fullURI || "" : parsed.address;
+    if (!targetToCheck) {
+      err.set(t("pairing_error_redacted"));
+      return null;
+    }
     busy.set(true);
     err.set("");
-    const problem = await checkServer(parsed.address);
+    const problem = await checkServer(targetToCheck);
     busy.set(false);
     if (problem) {
       err.set(problem);
       return null;
     }
-    return parsed.address;
+    return targetToCheck;
   }
 
   /**

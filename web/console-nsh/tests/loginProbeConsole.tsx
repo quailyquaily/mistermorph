@@ -73,6 +73,7 @@ class FixtureE2EWebSocket {
   onerror: ((ev?: any) => void) | null = null;
   onclose: ((ev: { code: number; reason: string }) => void) | null = null;
   private _onClientData: (data: any) => Promise<void>;
+  private _chain: Promise<void> = Promise.resolve();
 
   constructor(url: string) {
     this.url = url;
@@ -87,9 +88,11 @@ class FixtureE2EWebSocket {
 
   send(data: any) {
     if (this.readyState !== 1) return;
-    queueMicrotask(() => {
-      void this._onClientData(data);
-    });
+    this._chain = this._chain
+      .then(() => this._onClientData(data))
+      .catch((err) => {
+        console.warn("FixtureE2EWebSocket responder error:", (err as Error)?.message || err);
+      });
   }
 
   close(code = 1000, reason = "") {
@@ -222,13 +225,19 @@ function createFixtureResponder(ws: FixtureE2EWebSocket) {
       const resp = await fetch(`http://console.test${path}`, {
         method,
         headers: flatHeaders,
-        body: method === "GET" || method === "HEAD" || total === 0 ? undefined : bodyBytes,
+        body: method === "GET" || method === "HEAD" || total === 0 ? undefined : new TextDecoder().decode(bodyBytes),
       });
       const respBytes = new Uint8Array(await resp.arrayBuffer());
       const respHeaders: Record<string, string[]> = {};
-      resp.headers.forEach((value, key) => {
-        respHeaders[key] = [value];
-      });
+      if (resp.headers && typeof resp.headers.forEach === "function") {
+        resp.headers.forEach((value: string, key: string) => {
+          respHeaders[key] = [value];
+        });
+      } else if (resp.headers && typeof (resp.headers as any).entries === "function") {
+        for (const [key, value] of (resp.headers as any).entries()) {
+          respHeaders[String(key)] = [String(value)];
+        }
+      }
       await sendInner({ t: "hres", id: header.id, status: resp.status, headers: respHeaders });
       if (respBytes.length > 0) {
         await sendInner({ t: "hchunk", id: header.id }, respBytes);

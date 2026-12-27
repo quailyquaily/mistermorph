@@ -191,7 +191,7 @@ export function ConsoleSection(props: { s: SettingsStore; pane: PaneTarget }) {
           onSave={(values) => void s.saveConfigSettings("console", values)}
         />,
       )}
-      <ConsoleDevicesPanel revision={s.consoleDevicesRevision()} />
+      <ConsoleDevicesPanel revision={s.consoleDevicesRevision()} onRevoked={() => void s.refreshConsolePairingStatus()} />
     </View>
   );
 }
