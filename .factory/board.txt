@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-1 at your gates | 4 with the agent | 355 done | 85 sent back
-Drawn Dec 28, 06:01 | https://github.com/quailyquaily/mistermorph
+1 at your gates | 4 with the agent | 355 done | 86 sent back
+Drawn Dec 28, 06:30 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (8)                                 never built
     FT351    2d  iOS share extension: verify nsh embedding and App Group handoff
@@ -10,40 +10,40 @@ BACKLOG (8)                                 never built
                  Solo
     FT359    1d  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
-    FT378    4h  Plugin (`plugins/rearview`): zero-privacy closed-vocabulary
+    FT378    5h  Plugin (`plugins/rearview`): zero-privacy closed-vocabulary
                  diagnostic ledger and freeze Canvas
-    FT379    4h  Plugin (`plugins/board`): 4-column Kanban task scheduler with
+    FT379    5h  Plugin (`plugins/board`): 4-column Kanban task scheduler with
                  CoW worktrees, `.mistermorph/boards.json` Git sharing, and
                  zero-token `gh`/`tea` Issue sync
-    FT380    4h  Plugin (`plugins/swarm`): zero-polling Doorbell & Park
+    FT380    5h  Plugin (`plugins/swarm`): zero-polling Doorbell & Park
                  blackboard (`board.jsonl`), `@mention` wakeup, and 3-minute
                  stall monitor
-    FT381    4h  Plugin (`plugins/sprint`): GAN-style Planner → Contract →
+    FT381    5h  Plugin (`plugins/sprint`): GAN-style Planner → Contract →
                  Generator ⇄ blind Evaluator sprint harness
-    FT382    4h  Plugin (`plugins/lead`): physical write-blocked Lead
+    FT382    5h  Plugin (`plugins/lead`): physical write-blocked Lead
                  coordinator, heterogeneous Legion squads, USD budget
                  circuit-breaker, human-only `Needs you` inbox, and 3-round PR
                  CI auto-fix
 
 NEW (4)                                     avg stay 2h
-    FT375    2h  Workspaces: managed parallel Git worktrees with pure-Go
-                 Copy-on-Write (`Clonefile` / `FICLONE`), `.worktreeinclude`,
-                 and fail-closed cleanup
-    FT376    1h  Plugins: `"orchestration"` capability, multi-topic host API
+    FT376    2h  Plugins: `"orchestration"` capability, multi-topic host API
                  (`morph plugins topic` & `host.topics`), idle doorbell
                  delivery, and qualified plugin roles
     FT377    1h  Plugin Canvas: standalone workbench `surface` navigation,
                  `128`-session terminal-state `watch`, concurrent command
                  actions, and `1 MB` `state.json`
-    FT373   45m  Plugins: unified TurnEnd outcomes across direct coder topics,
+    FT373    1h  Plugins: unified TurnEnd outcomes across direct coder topics,
                  subagent lifecycle hooks, usage fields, and SessionStart
                  disabledTools (round 2)
+    FT375    1m  Workspaces: managed parallel Git worktrees with pure-Go
+                 Copy-on-Write (`Clonefile` / `FICLONE`), `.worktreeinclude`,
+                 and fail-closed cleanup (round 2)
 
 REVIEW (0)                                  avg stay 33m
     Nothing here
 
 READY (1) [!]                               avg stay 5h
-  * FT374    1m  Plugins: embedded `moejs` in-process hooks, tools, and managed
+  * FT374   28m  Plugins: embedded `moejs` in-process hooks, tools, and managed
                  background `service` modules
                  > Check, then ship
                  ! Check the file: text before the first section
