@@ -1,6 +1,6 @@
 ---
 branch: factory/FT368-idle-coder-cli-auto-sleep-and-wake
-round: 1
+round: 2
 ---
 # Coder sessions: automatic idle CLI sleep to reclaim RAM and singleflight transparent wake-on-message
 
@@ -95,3 +95,17 @@ notes:
 - [P2] internal/channelruntime/awareness/run.go:901: awareness one-shot Sessions are not given the idle sleep timeout, so idle CLIs inside long awareness tasks are not controlled by the config.
 - Config catalog auto-generation, defaults, off/0 handling, Console live reload, max-4 longest-idle selection, ask/busy guards, concurrent wake, and usage preservation were confirmed implemented. Codex/Grok/Agy-ACP resume-failure session replacement follows base behaviour and was not counted as a new defect.
 - Tests reviewed: gofmt, go vet ./..., go test ./..., sleep race tests, nsh check, Console scripts/test.sh (270 files, 0 failures), and config-field node tests (4/4) pass; the two P1 findings were reproduced with targeted process-snapshot probes. Not checked: real-account end-to-end sleep/wake for claude/codex/agy/grok, macOS/Windows live behaviour.
+
+## factory · 2026-12-27 13:35
+Fix round 2 on `factory/FT368-idle-coder-cli-auto-sleep-and-wake` at `d0a73fe84` (merged cleanly with `origin/master@ded54ffa`).
+
+Resolved all Round 1 P1 findings and P2 notes:
+- Safe empty-`Args` handling & unreadable descendant protection (`internal/codersessions/sleep.go`): eliminated unbounded `Args[1:]` slicing when `proctrack` returns empty/nil `Args`, and treated any live descendant whose command line cannot be read (`len(p.Args) == 0`) as unverified active child work (blocks sleep and applies the 10-minute `sleepBusyUntil` cooldown).
+- Strict helper classification & full subtree traversal (`internal/codersessions/sleep.go`): restricted helper matching to the executable basename, `git fsmonitor--daemon` subcommand, or the single target entrypoint script/module/package of well-known launchers (`node`/`deno`/`npx`/`uvx`/`python`, never arbitrary user argument paths such as `pytest tests/test_mcp.py` or `python -m pytest tests/mcp-server/...`); traversed all descendants beneath every skipped helper so user tasks spawned under an MCP server still block sleep; and restricted the 30s startup window strictly to internal coder-CLI worker binaries (same executable as root or `*-helper` / `<coder>-*`) so ordinary user tasks started early are never exempted.
+- Conservative snapshot-failure cooldown & awareness wiring (`internal/codersessions/sleep.go`, `internal/channelruntime/awareness/run.go`): skipped sleeping (with 10m cooldown) when process snapshotting is supported/configured and returns an error, and wired `engineToolsConfig.CoderIdleSleepTimeout` into awareness `codersessions.Sessions`.
+- Added table-driven regression tests in `internal/codersessions/sleep_test.go` covering empty `Args` (`python3`, `bash`, and helper-like `comm`), early (<30s) user tasks, work processes spawned under an MCP server subtree, `pytest` / `python -m pytest` with `mcp` paths, and snapshot errors.
+
+Decisions: treat any descendant with `len(Args) == 0` and any snapshot error on supported platforms as potentially active child work with the standard 10-minute `sleepBusyUntil` cooldown.
+Installs: none.
+Tests: `go test -race ./internal/codersessions ./internal/channelruntime/awareness ./internal/configsettings ./internal/configtools ./internal/configdefaults` (pass), `nsh check` in `web/console-nsh` (pass), and `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` with throwaway `HOME` (exit 0).
+Not checked: real-account end-to-end 30m idle sleep/wake against external authenticated `codex`/`claude`/`agy`/`grok` providers (covered deterministically with fake CLI servers, injectable clocks, and process snapshots).
