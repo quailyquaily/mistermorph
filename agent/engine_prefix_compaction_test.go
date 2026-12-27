@@ -90,14 +90,14 @@ func TestRun_PrefixIsTheFirstRequestAsSentAfterCompaction(t *testing.T) {
 			if sentMeta >= len(history)+1 {
 				t.Fatalf("sent request has %d messages before meta: the history was not compacted", sentMeta)
 			}
-			if !strings.Contains(sent.Messages[1].Content, `"kind":"context_checkpoint"`) {
+			if !strings.Contains(sent.Messages[1].Content, "<context_checkpoint>") {
 				t.Fatalf("sent messages[1] = %q, want the new checkpoint", sent.Messages[1].Content)
 			}
 			prefix := handed[len(handed)-1]
 			if len(prefix.Messages) != sentMeta {
 				t.Fatalf("prefix has %d messages, the sent request %d before meta", len(prefix.Messages), sentMeta)
 			}
-			if !strings.Contains(prefix.Messages[1].Content, `"kind":"context_checkpoint"`) || !prefix.hasCheckpoint {
+			if !strings.Contains(prefix.Messages[1].Content, "<context_checkpoint>") || !prefix.hasCheckpoint {
 				t.Fatalf("prefix messages[1] = %q (hasCheckpoint %v), want the new checkpoint", prefix.Messages[1].Content, prefix.hasCheckpoint)
 			}
 			if !reflect.DeepEqual(prefix.Messages, engineMessagesWithoutMarker(sent.Messages[:sentMeta])) {

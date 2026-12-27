@@ -165,13 +165,13 @@ func TestPostSummaryGapBackstopOpenHandlesStandingRulesAndCaps(t *testing.T) {
 		}
 	}
 
-	// Verify envelope renders constraints cleanly.
+	// Verify envelope renders constraints cleanly in Markdown.
 	envelopeMsg, err := buildCheckpointMessage(got)
 	if err != nil {
 		t.Fatalf("buildCheckpointMessage: %v", err)
 	}
-	if !strings.Contains(envelopeMsg.Content, `"constraints":[`) {
-		t.Fatalf("envelope missing constraints field: %s", envelopeMsg.Content)
+	if !strings.Contains(envelopeMsg.Content, "## Constraints\n") {
+		t.Fatalf("envelope missing constraints section: %s", envelopeMsg.Content)
 	}
 
 	// 3. Constraints <=20 items and <=2048 bytes caps:
@@ -245,11 +245,10 @@ func TestReactiveCompactionFallsBackDeterministicallyWhenCheckpointRequestHitsCo
 	if err != nil || !found {
 		t.Fatalf("Load checkpoint: found=%v err=%v", found, err)
 	}
-	var env checkpointMessageEnvelope
-	if err := json.Unmarshal([]byte(ckpt.Message.Content), &env); err != nil {
-		t.Fatalf("decode fallback envelope: %v", err)
+	rc, ok := parseCheckpointEnvelope(ckpt.Message)
+	if !ok {
+		t.Fatalf("parse fallback envelope failed:\n%s", ckpt.Message.Content)
 	}
-	rc := env.RuntimeContext
 	if !slices.Contains(rc.References.Files, "agent/engine.go") {
 		t.Fatalf("fallback checkpoint missing extracted file ref: %+v", rc.References)
 	}

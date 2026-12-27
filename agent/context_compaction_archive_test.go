@@ -343,12 +343,8 @@ func TestArchiveRefsCappedTo10InCheckpointAndFailureNeverFailsCompaction(t *test
 	if err != nil {
 		t.Fatalf("buildCheckpointMessage: %v", err)
 	}
-	var env checkpointMessageEnvelope
-	if err := json.Unmarshal([]byte(msg.Content), &env); err != nil {
-		t.Fatalf("unmarshal envelope: %v", err)
-	}
-	if !strings.Contains(env.CompactionArchives, "read_file") || !strings.Contains(env.CompactionArchives, "grep") || !strings.Contains(env.CompactionArchives, newArchive) {
-		t.Fatalf("compaction_archives note = %q", env.CompactionArchives)
+	if !strings.Contains(msg.Content, "<compaction_archives>") || !strings.Contains(msg.Content, "read_file") || !strings.Contains(msg.Content, "grep") || !strings.Contains(msg.Content, newArchive) {
+		t.Fatalf("compaction_archives block missing in message:\n%s", msg.Content)
 	}
 
 	// Simulate archive disk failure (regular file blocking .mistermorph/compaction-archives directory creation).

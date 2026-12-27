@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +14,22 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/llm"
 )
+
+const validCheckpointMarkdown = `## Summary
+Inspected the repository and started the implementation.
+
+## User Intent
+- Implement context compaction without splitting tool exchanges.
+
+## Progress
+- Completed: Read the design document.
+- In Progress: Implement checkpoint validation.
+- Pending: Run all tests.
+
+## References & Findings
+- File: workspace_dir/agent/engine.go
+- Directory: workspace_dir/agent
+- Transcript blocks are atomic.`
 
 const validCheckpointJSON = `{
   "summary": "Inspected the repository and started the implementation.",
@@ -77,6 +92,121 @@ func TestParseCheckpointContentRequiresIntentForCompactedUserMessage(t *testing.
 	}
 }
 
+func TestRepairLLMCheckpointJSONHealsCommonModelOmissionsAndQuirks(t *testing.T) {
+	tests := []struct {
+		name     string
+		raw      string
+		opts     llmCheckpointRepairOptions
+		valOpts  checkpointValidationOptions
+		wantErr  bool
+		checkRes func(t *testing.T, got checkpointContent)
+	}{
+		{
+			name: "omitted intermediate_results",
+			raw: `{
+				"summary": "Discussed architecture and inspected files.",
+				"user_intent": ["Test context compaction"],
+				"references": {"files": ["agent/engine.go"], "directories": [], "urls": []},
+				"progress": {"completed": ["Read files"], "in_progress": [], "pending": []}
+			}`,
+			valOpts: checkpointValidationOptions{RequireUserIntent: true},
+			checkRes: func(t *testing.T, got checkpointContent) {
+				if got.IntermediateResults == nil || len(got.IntermediateResults) != 0 {
+					t.Fatalf("intermediate_results = %#v, want empty non-nil slice", got.IntermediateResults)
+				}
+			},
+		},
+		{
+			name: "null arrays and omitted nested references/progress fields",
+			raw: `{
+				"summary": "Completed initial triage.",
+				"user_intent": null,
+				"references": {"files": ["README.md"]},
+				"progress": {"completed": "Checked logs"},
+				"intermediate_results": null
+			}`,
+			opts: llmCheckpointRepairOptions{
+				RequireUserIntent:      true,
+				FallbackUserIntents:    []string{"Triage the service logs"},
+				RequiredFileReferences: []string{"workspace_dir/.mistermorph/context-images/img1.png"},
+			},
+			valOpts: checkpointValidationOptions{
+				RequireUserIntent:      true,
+				RequiredFileReferences: []string{"workspace_dir/.mistermorph/context-images/img1.png"},
+			},
+			checkRes: func(t *testing.T, got checkpointContent) {
+				if len(got.UserIntent) != 1 || got.UserIntent[0] != "Triage the service logs" {
+					t.Fatalf("user_intent = %#v", got.UserIntent)
+				}
+				if len(got.Progress.Completed) != 1 || got.Progress.Completed[0] != "Checked logs" {
+					t.Fatalf("progress.completed = %#v", got.Progress.Completed)
+				}
+				if len(got.References.Files) != 2 {
+					t.Fatalf("references.files = %#v, want 2 entries", got.References.Files)
+				}
+			},
+		},
+		{
+			name: "markdown fenced json with copied runtime_context wrapper and extra keys",
+			raw: "```json\n" + `{
+				"runtime_context": {
+					"kind": "context_checkpoint",
+					"summary": "Second compaction summary.",
+					"user_intent": "Ship the fix",
+					"decisions": ["Keep strict schema in storage"],
+					"errors": ["checkpoint field intermediate_results is required"],
+					"preferences": ["Reply concisely in Chinese"]
+				},
+				"instruction": "Continue from this checkpoint."
+			}` + "\n```",
+			valOpts: checkpointValidationOptions{RequireUserIntent: true},
+			checkRes: func(t *testing.T, got checkpointContent) {
+				if got.Summary != "Second compaction summary." {
+					t.Fatalf("summary = %q", got.Summary)
+				}
+				if len(got.UserIntent) != 1 || got.UserIntent[0] != "Ship the fix" {
+					t.Fatalf("user_intent = %#v", got.UserIntent)
+				}
+				if len(got.IntermediateResults) != 2 {
+					t.Fatalf("intermediate_results = %#v, want decisions+errors folded", got.IntermediateResults)
+				}
+				if len(got.Constraints) != 1 || got.Constraints[0] != "Reply concisely in Chinese" {
+					t.Fatalf("constraints = %#v", got.Constraints)
+				}
+			},
+		},
+		{
+			name:    "truncated json still fails",
+			raw:     `{"summary":`,
+			wantErr: true,
+		},
+		{
+			name:    "empty object without checkpoint substance still fails",
+			raw:     `{}`,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repaired := repairLLMCheckpointJSON([]byte(tt.raw), tt.opts)
+			got, err := parseCheckpointContent(repaired, tt.valOpts)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("parseCheckpointContent(%s) unexpectedly succeeded: %+v", string(repaired), got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseCheckpointContent(%s) error = %v", string(repaired), err)
+			}
+			if tt.checkRes != nil {
+				tt.checkRes(t, got)
+			}
+		})
+	}
+}
+
 func TestParseCheckpointContentRequiresPreparedImageReferences(t *testing.T) {
 	if _, err := parseCheckpointContent([]byte(validCheckpointJSON), checkpointValidationOptions{
 		RequiredFileReferences: []string{"workspace_dir/.mistermorph/context-images/image.png"},
@@ -92,8 +222,69 @@ func TestParseCheckpointContentRejectsOversizedJSON(t *testing.T) {
 	}
 }
 
+func TestParseLLMCheckpointResponseMarkdownAndLegacyCompat(t *testing.T) {
+	t.Run("structured markdown without ForceJSON", func(t *testing.T) {
+		got, err := parseLLMCheckpointResponse([]byte(validCheckpointMarkdown), llmCheckpointRepairOptions{
+			RequireUserIntent: true,
+		})
+		if err != nil {
+			t.Fatalf("parseLLMCheckpointResponse(markdown) error = %v", err)
+		}
+		if !strings.Contains(got.Summary, "Inspected the repository") {
+			t.Fatalf("summary = %q", got.Summary)
+		}
+		if len(got.UserIntent) != 1 {
+			t.Fatalf("user_intent = %#v", got.UserIntent)
+		}
+		msg, err := buildCheckpointMessage(got)
+		if err != nil {
+			t.Fatalf("buildCheckpointMessage: %v", err)
+		}
+		if !strings.Contains(msg.Content, "<context_checkpoint>") || !strings.Contains(msg.Content, checkpointContinueInstruction) {
+			t.Fatalf("rendered checkpoint = %s", msg.Content)
+		}
+		roundTrip, ok := parseCheckpointEnvelope(msg)
+		if !ok || !strings.Contains(roundTrip.Summary, "Inspected the repository") {
+			t.Fatalf("parseCheckpointEnvelope round-trip = ok:%v content:%+v", ok, roundTrip)
+		}
+	})
+
+	t.Run("freeform markdown without headings still succeeds and backfills required image refs", func(t *testing.T) {
+		raw := "```markdown\nUser asked to inspect the screenshot and summarize layout issues. Checked header spacing.\n```"
+		got, err := parseLLMCheckpointResponse([]byte(raw), llmCheckpointRepairOptions{
+			RequireUserIntent:      true,
+			FallbackUserIntents:    []string{"Inspect screenshot layout"},
+			RequiredFileReferences: []string{"workspace_dir/.mistermorph/context-images/shot.png"},
+		})
+		if err != nil {
+			t.Fatalf("parseLLMCheckpointResponse(freeform) error = %v", err)
+		}
+		msg, err := buildCheckpointMessage(got)
+		if err != nil {
+			t.Fatalf("buildCheckpointMessage: %v", err)
+		}
+		if !strings.Contains(msg.Content, "workspace_dir/.mistermorph/context-images/shot.png") {
+			t.Fatalf("missing required image ref in rendered checkpoint:\n%s", msg.Content)
+		}
+	})
+
+	t.Run("legacy persisted JSON checkpoint envelope still loads cleanly", func(t *testing.T) {
+		legacyJSON := `{"runtime_context":{"kind":"context_checkpoint","summary":"Old JSON checkpoint","user_intent":["Keep compat"],"constraints":["Never break disk state"],"references":{"files":["agent/engine.go","workspace_dir/.mistermorph/compaction-archives/t1/0001-20261227T000000Z.md"],"directories":[],"urls":[]},"progress":{"completed":["step 1"],"in_progress":[],"pending":[]},"intermediate_results":["res 1"]},"instruction":"Continue from this checkpoint. Do not repeat completed work."}`
+		parsed, ok := parseCheckpointEnvelope(llm.Message{Role: "user", Content: legacyJSON})
+		if !ok {
+			t.Fatal("parseCheckpointEnvelope failed on legacy JSON checkpoint")
+		}
+		if parsed.Summary != "Old JSON checkpoint" || len(parsed.Constraints) != 1 {
+			t.Fatalf("parsed legacy = %+v", parsed)
+		}
+		if archives := extractArchivePathsFromFiles(parsed.References.Files); len(archives) != 1 {
+			t.Fatalf("legacy archives = %v, want 1", archives)
+		}
+	})
+}
+
 func TestBuildCheckpointMessageUsesUserRoleAndRuntimeWrapper(t *testing.T) {
-	content, err := parseCheckpointContent([]byte(validCheckpointJSON), checkpointValidationOptions{})
+	content, err := parseLLMCheckpointResponse([]byte(validCheckpointMarkdown), llmCheckpointRepairOptions{})
 	if err != nil {
 		t.Fatalf("parse checkpoint: %v", err)
 	}
@@ -104,18 +295,18 @@ func TestBuildCheckpointMessageUsesUserRoleAndRuntimeWrapper(t *testing.T) {
 	if message.Role != "user" {
 		t.Fatalf("role = %q, want user", message.Role)
 	}
-	var envelope struct {
-		RuntimeContext checkpointContent `json:"runtime_context"`
-		Instruction    string            `json:"instruction"`
+	if !strings.Contains(message.Content, "<context_checkpoint>") || !strings.Contains(message.Content, "</context_checkpoint>") {
+		t.Fatalf("checkpoint message missing <context_checkpoint> tags:\n%s", message.Content)
 	}
-	if err := json.Unmarshal([]byte(message.Content), &envelope); err != nil {
-		t.Fatalf("decode checkpoint message: %v", err)
+	if !strings.HasSuffix(message.Content, checkpointContinueInstruction) {
+		t.Fatalf("checkpoint message missing continue instruction:\n%s", message.Content)
 	}
-	if envelope.RuntimeContext.Summary != content.Summary {
-		t.Fatalf("summary = %q, want %q", envelope.RuntimeContext.Summary, content.Summary)
+	parsed, ok := parseCheckpointEnvelope(message)
+	if !ok {
+		t.Fatalf("parseCheckpointEnvelope failed on rendered markdown:\n%s", message.Content)
 	}
-	if envelope.Instruction != checkpointContinueInstruction {
-		t.Fatalf("instruction = %q, want %q", envelope.Instruction, checkpointContinueInstruction)
+	if parsed.Summary != content.Summary {
+		t.Fatalf("summary = %q, want %q", parsed.Summary, content.Summary)
 	}
 }
 

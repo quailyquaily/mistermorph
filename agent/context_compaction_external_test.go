@@ -2,11 +2,9 @@ package agent_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -529,21 +527,14 @@ func TestEndToEndCompactionWithRealChatHistoryJSONStandingRulesAndToolRecordExcl
 	if err != nil || !found {
 		t.Fatalf("Load checkpoint: found=%v err=%v", found, err)
 	}
-	var envelope struct {
-		RuntimeContext struct {
-			Constraints []string `json:"constraints"`
-		} `json:"runtime_context"`
+	if !strings.Contains(saved.Message.Content, "<context_checkpoint>") || !strings.Contains(saved.Message.Content, "## Constraints\n") {
+		t.Fatalf("saved checkpoint missing <context_checkpoint> or Constraints section:\n%s", saved.Message.Content)
 	}
-	if err := json.Unmarshal([]byte(saved.Message.Content), &envelope); err != nil {
-		t.Fatalf("unmarshal checkpoint envelope: %v", err)
+	if !strings.Contains(saved.Message.Content, "- 禁止修改生产配置") {
+		t.Fatalf("Constraints missing '禁止修改生产配置' in:\n%s", saved.Message.Content)
 	}
-	if !slices.Contains(envelope.RuntimeContext.Constraints, "禁止修改生产配置") {
-		t.Fatalf("Constraints = %v, want '禁止修改生产配置'", envelope.RuntimeContext.Constraints)
-	}
-	for _, c := range envelope.RuntimeContext.Constraints {
-		if strings.Contains(c, "legacy_prod_db") || strings.Contains(c, "risky_script") {
-			t.Fatalf("tool record content leaked into Constraints: %v", envelope.RuntimeContext.Constraints)
-		}
+	if strings.Contains(saved.Message.Content, "legacy_prod_db") || strings.Contains(saved.Message.Content, "risky_script") {
+		t.Fatalf("tool record content leaked into Constraints:\n%s", saved.Message.Content)
 	}
 }
 

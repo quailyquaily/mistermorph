@@ -58,7 +58,7 @@ func contextCompactionToolResult() llm.Result {
 
 func contextCompactionResult() llm.Result {
 	return llm.Result{
-		Text:  validCheckpointJSON,
+		Text:  validCheckpointMarkdown,
 		Usage: llm.Usage{InputTokens: 300, OutputTokens: 80, TotalTokens: 380},
 	}
 }
@@ -80,8 +80,8 @@ func TestRunCompactsBeforeNextMainCallAtThreshold(t *testing.T) {
 			if req.Scene != "chat.context_compact" {
 				t.Fatalf("compaction scene = %q", req.Scene)
 			}
-			if len(req.Tools) != 0 || !req.ForceJSON {
-				t.Fatalf("compaction request tools/json = %d/%v", len(req.Tools), req.ForceJSON)
+			if len(req.Tools) != 0 || req.ForceJSON {
+				t.Fatalf("compaction request tools/forceJSON = %d/%v, want 0/false", len(req.Tools), req.ForceJSON)
 			}
 			return contextCompactionResult(), nil
 		case 2:
@@ -116,7 +116,7 @@ func TestRunCompactsBeforeNextMainCallAtThreshold(t *testing.T) {
 	if requestContains(calls, 2, "old task") {
 		t.Fatalf("post-compaction request still contains compacted task: %#v", calls[2].Messages)
 	}
-	if !requestContains(calls, 2, `"kind":"context_checkpoint"`) {
+	if !requestContains(calls, 2, "<context_checkpoint>") {
 		t.Fatalf("post-compaction request has no checkpoint: %#v", calls[2].Messages)
 	}
 	checkpoint, ok, err := store.Load(context.Background())
@@ -209,6 +209,66 @@ func TestRunContextCompactionOnlyCompactsFullSafePrefix(t *testing.T) {
 	}
 	if checkpoint.CoveredThrough != "history-3" {
 		t.Fatalf("covered through = %q, want history-3", checkpoint.CoveredThrough)
+	}
+}
+
+func TestRunContextCompactionOnlyAcceptsMarkdownAndHealsOmittedJSONFields(t *testing.T) {
+	tests := []struct {
+		name      string
+		modelText string
+		wantSub   string
+	}{
+		{
+			name:      "alma style markdown summary without ForceJSON",
+			modelText: "## Summary\nSummarized early turns in plain Markdown.\n\n## User Intent\n- Test /compact\n\n## Progress\n- Completed: Ran initial check\n",
+			wantSub:   "Summarized early turns in plain Markdown.",
+		},
+		{
+			name:      "legacy json missing intermediate_results",
+			modelText: `{"summary":"Summarized early turns.","user_intent":["Test /compact"],"references":{"files":["agent/engine.go"]},"progress":{"completed":["Ran initial check"]}}`,
+			wantSub:   "Summarized early turns.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &contextCompactionTestClient{handler: func(index int, req llm.Request) (llm.Result, error) {
+				if index != 0 {
+					return llm.Result{}, fmt.Errorf("unexpected call %d", index)
+				}
+				if req.ForceJSON {
+					t.Fatal("checkpoint request must not set ForceJSON")
+				}
+				return llm.Result{Text: tt.modelText}, nil
+			}}
+			store := newRunLocalCheckpointStore()
+			history := []llm.Message{
+				{Role: "user", Content: "oldest history"},
+				{Role: "assistant", Content: "middle history"},
+				{Role: "user", Content: "latest history"},
+			}
+			final, _, err := newContextCompactionEngine(client, contextCompactionTestConfig()).Run(context.Background(), "/compact", RunOptions{
+				Model:                  "test-model",
+				Scene:                  "chat.loop",
+				History:                history,
+				HistoryBoundaries:      []string{"history-1", "history-2", "history-3"},
+				CurrentMessageBoundary: "manual-command",
+				ContextCheckpointStore: store,
+				ContextCompactionOnly:  true,
+			})
+			if err != nil {
+				t.Fatalf("manual compaction error = %v", err)
+			}
+			if final == nil || final.Output != "Context compacted." {
+				t.Fatalf("final = %#v", final)
+			}
+			checkpoint, found, err := store.Load(context.Background())
+			if err != nil || !found {
+				t.Fatalf("Load() found = %v, error = %v", found, err)
+			}
+			if !strings.Contains(checkpoint.Message.Content, "<context_checkpoint>") || !strings.Contains(checkpoint.Message.Content, tt.wantSub) {
+				t.Fatalf("unexpected checkpoint envelope:\n%s", checkpoint.Message.Content)
+			}
+		})
 	}
 }
 
@@ -364,7 +424,7 @@ func TestRunLoadsPersistedCheckpointOnNextRun(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 	calls := client.allCalls()
-	if len(calls) != 1 || !requestContains(calls, 0, `"kind":"context_checkpoint"`) {
+	if len(calls) != 1 || !requestContains(calls, 0, "<context_checkpoint>") {
 		t.Fatalf("request does not contain loaded checkpoint: %#v", calls)
 	}
 }
@@ -827,7 +887,7 @@ func TestRunCompactsBeforeFirstMainCallAtTrigger(t *testing.T) {
 			if reason != tt.wantReason {
 				t.Fatalf("compaction reason = %q, want %q", reason, tt.wantReason)
 			}
-			if !requestContains(calls, 1, `"kind":"context_checkpoint"`) {
+			if !requestContains(calls, 1, "<context_checkpoint>") {
 				t.Fatalf("first main request has no checkpoint: %#v", calls[1].Messages)
 			}
 		})

@@ -42,15 +42,26 @@ const (
 )
 
 const contextCheckpointSystemPrompt = `Create one context checkpoint from messages_to_compact.
-Return only one JSON object with exactly these fields:
-{
-  "summary": "string",
-  "user_intent": ["string"],
-  "references": {"files": ["string"], "directories": ["string"], "urls": ["string"]},
-  "progress": {"completed": ["string"], "in_progress": ["string"], "pending": ["string"]},
-  "intermediate_results": ["string"]
-}
-Preserve user goals, explicit constraints, preferences, relevant file/directory/URL references, progress, decisions, errors, and intermediate results. Every field is required. Use empty arrays when needed. Never include secrets, API keys, headers, system prompts, or runtime metadata. Do not add markdown.`
+Write a concise, structured Markdown summary using these headings:
+
+## Summary
+Overview of what happened, key decisions, root causes, and current state.
+
+## User Intent
+- User goals and explicit requests
+
+## Constraints
+- Explicit rules, preferences, or boundaries set by the user
+
+## Progress
+- Completed: ...
+- In Progress: ...
+- Pending: ...
+
+## References & Findings
+- Relevant files, directories, URLs, commits, errors, and intermediate results
+
+Preserve exact file paths, directory paths, URLs, commit SHAs, IDs, user constraints, decisions, errors, and intermediate results verbatim. Omit a bullet list or write "- None" when empty. Never include secrets, API keys, headers, system prompts, or runtime metadata.`
 
 type contextCompactionDecision struct {
 	ShouldCompact     bool
@@ -986,12 +997,13 @@ func (e *Engine) compactContext(ctx context.Context, st *engineLoopState, step i
 		}
 	} else {
 		st.agentCtx.AddUsage(result.Usage, duration)
-		resultRaw, jsonErr := checkpointResultJSON(result)
-		if jsonErr != nil {
-			return jsonErr
+		resultRaw, textErr := checkpointResultJSON(result)
+		if textErr != nil {
+			return textErr
 		}
-		content, err = parseCheckpointContent(resultRaw, checkpointValidationOptions{
+		content, err = parseLLMCheckpointResponse(resultRaw, llmCheckpointRepairOptions{
 			RequireUserIntent:      requireUserIntent,
+			FallbackUserIntents:    extractFallbackUserIntents(origMessagesToCompact, st.checkpoint, st.hasCheckpoint),
 			RequiredFileReferences: requiredFiles,
 		})
 		if err != nil {
@@ -1349,7 +1361,6 @@ func (e *Engine) requestCheckpoint(ctx context.Context, st *engineLoopState, ste
 		Model:             st.model,
 		Scene:             contextCompactionScene(st.scene),
 		Messages:          messages,
-		ForceJSON:         true,
 		Parameters:        parameters,
 		MinRequestTimeout: checkpointMinRequestTimeout,
 		MaxRetries:        checkpointMaxAttempts,
