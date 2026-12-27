@@ -171,7 +171,7 @@ export const settle = (app: App, ms = 800) => app.clock!.runFor(ms);
 export const poll = (app: App) => app.clock!.runFor(6200);
 
 const THREAD_GROUPS = ["waiting", "working", "other"];
-/** Opens the dashboard's shut groups of threads (a group is shut at first, but the one that waits with a thread in it). */
+/** Opens the dashboard's shut groups of threads (a group is shut at first, but the one that waits and the one at work with a thread in it). */
 export async function openGroups(app: App, ids = THREAD_GROUPS) {
   for (const id of ids) {
     await app.waitFor(`id:solo-group-${id}`);
