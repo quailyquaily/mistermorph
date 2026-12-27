@@ -1,6 +1,6 @@
 ---
 branch: factory/FT373-plugin-lifecycle-hooks-coder-subagents-and-usage
-round: 2
+round: 3
 ---
 # Plugins: unified TurnEnd outcomes across direct coder topics, subagent lifecycle hooks, usage fields, and SessionStart disabledTools
 
@@ -93,3 +93,6 @@ notes:
 - Reviewer (Codex) ran the full test command: gofmt clean, go vet ./... pass, go test ./... 183 packages ok, 21 no-test packages, 0 failures (isolated HOME/TMPDIR). No installs; working tree clean; never paths unchanged; no conflict with origin/master cec035697.
 - Prior round verified fixed: empty-reply TurnEnd gate on native and direct-coder paths (plugins.go:353-442, coder_topic.go:647-659); prompt block omits read_file/bash guidance when disabledTools hid them (runtime.go:376-424); direct-coder waiting dedup keys on the stable protocol ask ID with content-signature fallback (coder_topic.go:210-226,555-557, codersessions/request.go:91-127); disabling tool_search no longer exposes hidden MCP/deferred tools (agent/engine.go:382-415, agent/tool_search.go:157-195, agent/codemode.go:473-505).
 - Manager spot-checked the new P1 against the diff: both reproductions leak verbatim through redactHookText (escaped-JSON case unchanged; Bearer case leaves +SECRETSECONDPART/xyz=). Sent back for fix round 3 in new/ (round 2 of max_rounds 3).
+
+## factory · 2026-12-28 08:07
+Fix round 3 built on factory/FT373-plugin-lifecycle-hooks-coder-subagents-and-usage at d0c399909 (one new commit on 749d3ede7). Fixed the round-2 review P1 at the root: redactHookText now runs plugin secret + sensitive-KV redaction before the default redactor (then re-runs sensitive-KV after it), Bearer/auth/unquoted tokens are consumed whole (including +/= fragments and pre-halved Bearer remainders), and escaped-JSON credentials are redacted by a JSON-container walker plus a backslash-depth-aware quoted KV scanner so a single quote inside the value no longer breaks the match. Scoped to internal/plugins (runtime.go, ft373_test.go); guard detector unchanged. Decisions: whole-token capture and JSON-aware scanning in plugins redactor, not new narrow regexes; placeholder/safe-value exemptions preserved. Installs: none. Tests: gofmt clean, go vet pass (go1.27.5); manager re-ran go test with throwaway HOME - 182 packages ok, one timing flake in internal/domainjournal TestJournalCompactWriteLockDoesNotScaleWithPayloadSize (passes alone, branch touches no journal code); an earlier run failed only because the real user database (newer schema) leaked in - clean-HOME rerun passes. Coder (agy) reported full suite pass. Not checked: live external coding CLIs against real provider accounts; verified with hermetic fake-CLI harness. No paths written outside worktree/TMPDIR other than shared caches.
