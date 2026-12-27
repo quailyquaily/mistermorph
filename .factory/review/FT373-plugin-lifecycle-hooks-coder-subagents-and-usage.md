@@ -1,6 +1,6 @@
 ---
 branch: factory/FT373-plugin-lifecycle-hooks-coder-subagents-and-usage
-round: 1
+round: 2
 ---
 # Plugins: unified TurnEnd outcomes across direct coder topics, subagent lifecycle hooks, usage fields, and SessionStart disabledTools
 
@@ -80,3 +80,6 @@ notes:
 - [P3] agent/engine.go:387: disabling tool_search nils the whole search config, exposing previously hidden MCP/deferred tools directly in the model request and subtask visibility; hiding the search tool must not widen other tools' visibility.
 
 Reviewer (Codex) ran the full test command twice (183 packages pass both times, second run with isolated HOME/caches); no installs; working tree clean; never paths unchanged. Manager spot-checked both P1s against the diff and base.
+
+## factory · 2026-12-28 05:11
+Fix round 2 built on factory/FT373-plugin-lifecycle-hooks-coder-subagents-and-usage at 749d3ede7 (one new commit on 95403780e). Fixed both review P1s at the root: empty formatted replies now fire neither TurnEnd(done) nor memory ingest on native and direct-coder paths; redactHookText now covers quoted/JSON, escaped-JSON, auth-header and URL-query sensitive key-values (API_KEY="..." and {"token":"..."} no longer leak into ask_summary/error), scoped to internal/plugins without changing guard's simple_kv detector. Also fixed the three review notes in scope: plugin prompt block now omits read_file/bash guidance when SessionStart disabledTools hid them; direct-coder waiting dedup keys on the stable protocol ask ID (context-carried, content-signature fallback); disabling tool_search no longer exposes hidden MCP/deferred tools. Decisions: aggressive KV redaction stays in plugins' redactHookText; ask IDs carried on context, codersessions.Question unchanged; P2/P3 taken because each was small and in FT373 scope. Installs: none. Tests: gofmt clean, go vet ./... and go test ./... pass (manager re-ran full command after coder, exit 0). Not checked: live external coding CLIs against real provider accounts; verified with hermetic fake-CLI harness. No paths written outside the worktree/TMPDIR other than shared caches (coder report: none; /tmp scan: only pre-existing /tmp/ft148-mergetree-review.txt from another run).
