@@ -76,3 +76,14 @@ Tests: coder ran gofmt/vet/go test ./... PASS, nsh check PASS, plugin-canvas 66/
 Not checked: live browser/native WebView rendering (headless nsh tests only); full 18-min Console suite sweep skipped per rules. UI changed and was not looked at in a browser.
 Written outside worktree/$TMPDIR: none reported (routine caches only).
 
+## factory · review · 2026-12-28 04:45
+head: 68be69f217a3af9bdfe9f498cc2475a7a4466216
+verdict: fix
+fix:
+- [P1] web/console-nsh/components/settings/PluginsPanel.tsx:162: Settings preview creates a standalone session host but never calls useTopicActivity(), so refreshTopicActivity() (web/console-nsh/lib/topicActivity.ts:128) returns early with no subscriber and watch in the preview returns stale/empty data with no push updates; the preview must subscribe to topic activity while open and recognise existing zero-task topics, instead of only testing open_session.
+notes:
+- [P2] web/console-nsh/pages/plugins/PluginCanvasPage.tsx:30: workbench known-topics lookup reads only the first 200 topics (/topics?limit=200), so an older existing zero-task topic beyond page 1 is treated as nonexistent and omitted instead of reporting idle; existence lookup must cover watched topics beyond the first page.
+- [P2] internal/plugins/canvas_claim.go:145: explicit surface:null is treated as omitted/default (and a test accepts it), while assets/schema/morph-plugin.schema.json allows only the three strings; loader and schema should agree on whether null is invalid.
+- [P2] web/console-nsh/lib/pluginCanvas.ts:783: on a standalone page (chat:false) a task-backed action still prompts for confirm and posts to the backend, and line 826 maps the backend no_topic refusal to code failed, contradicting docs/plugins.md:665 (task-backed actions fail with no_topic); refuse task-backed actions client-side when chat is false, preserving req_id and the documented code.
+- [P3] web/console-nsh/tests/plugin-canvas.test.tsx:2915: trailing blank line at EOF; git diff --check origin/master...HEAD fails on it.
+Tests run by reviewer (Codex): gofmt/vet/go test ./... PASS; nsh check PASS; plugin-canvas 66/66; settings-plugins 11/11; topic-activity 23/23. git diff --check failed only on the P3 above. No live browser check. Installs: none. Outside worktree/$TMPDIR: none.
