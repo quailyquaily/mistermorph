@@ -1,6 +1,6 @@
 ---
 branch: factory/FT375-workspace-managed-git-worktrees-and-cow-clone
-round: 1
+round: 2
 ---
 # Workspaces: managed parallel Git worktrees with pure-Go Copy-on-Write (`Clonefile` / `FICLONE`), `.worktreeinclude`, and fail-closed cleanup
 
@@ -91,3 +91,6 @@ notes:
 - [P2] cmd/mistermorph/consolecmd/solo_worktree_test.go:58: the two worktrees are created sequentially, concurrency is not exercised; no tests for git_unknown, COW entry over-budget, create-failure rollback, or tracked top-level symlink removal. Add coverage for the fix items.
 - [P3] Live macOS Clonefile and reflink-capable Linux filesystems not exercised on this host; migration is append-only (no existing migration edited).
 - Tests: `gofmt -l .` clean, `go vet ./...` pass, `go test ./...` pass (183 packages, 21 no-test packages) on head 3e575f101. Installs: none.
+
+## factory · 2026-12-28 06:25
+Fix round 2 built on factory/FT375-workspace-managed-git-worktrees-and-cow-clone at b5d428747 (two new commits 844dd6e97, b5d428747 on 3e575f101). Fixes all five review P1s at root cause: shared includeCopyBudget counts COW files/dirs against the 50000-entry budget (0 bytes) with bounded walks and rollback on fallback overflow (cowCloneFunc hook makes COW accounting testable without reflink); CreateWorktree pre-checks dir/branch existence and registers rollback before git worktree add, and startSoloThreadWithOrigin rolls back a provisioned worktree if topic/task admission fails; non-Force RemoveWorktree pre-unlinks only untracked+gitignored top-level symlinks and restores them on failure, never tracked links; active-session check now uses ConsoleFileStore.ActiveTasks() (all queued/running/pending, stealth included, fail-closed on lock error) plus live execution workspace tracking; IsManagedWorktreeDir/checkAllowedDir require EvalSymlinks real path strictly inside a recorded managed worktree. P2s also addressed: relSubdir resolved segment-by-segment inside the worktree, BaseRef drift resolved in repo_root, tests added for git_unknown, COW over-budget, hook-failure rollback, tracked symlink removal, incognito/past-page active blocking, symlink-escape exemption, and barrier-synchronized concurrent provisioning. Decisions: GOTOOLCHAIN=auto against cached go1.27.5; ActiveTasks lock failure fails closed. Installs: none. Tests: coder ran full suite green; manager re-ran gofmt (clean), vet on touched packages, workspace/ownertools/daemonruntime/codersessions/agentdb packages, consolecmd worktree tests, and darwin/windows cross-builds of internal/workspace — all pass. Not checked: native darwin Clonefile execution and Windows junction cases on this Linux host (cross-compile + injected COW path only); no Console UI touched. No paths written outside worktree/TMPDIR other than shared caches.
