@@ -2,7 +2,7 @@
 ---
 source: 
 branch: factory/FT374-plugin-moejs-hooks-tools-and-background-service
-round: 1
+round: 2
 ---
 
 ## lyric · 2026-12-28 01:05
@@ -95,3 +95,18 @@ notes:
 - [P2] internal/plugintools/plugintools.go:212: editing a helper JS file imported by a symlinked plugin, with entry and config unchanged, leaves the tool VM running old code; internal/pluginservice/pluginservice.go:282 uses the same signature policy; update detection should cover the files actually loaded while keeping per-plugin isolation.
 - [P2] internal/pluginservice/pluginservice.go:154: a service that runs over five minutes and then errors does not reset its accumulated backoff; per plan, backoff reset should follow uptime.
 - [P3] assets/schema/morph-plugin.schema.json:594: a Canvas action declaring export without entry passes the schema but the loader rejects it; schema and loader constraints on the field dependency should agree.
+
+## factory · 2026-12-28 05:54
+Fix round 2 built on factory/FT374-plugin-moejs-hooks-tools-and-background-service (ec31668a3, from cec035697), pushed. Tests pass: gofmt clean, go vet ./..., go test ./... (manager re-ran go vet and go test ./... with GOTOOLCHAIN=auto — all pass); Console nsh check and web/console-nsh/scripts/test.sh pass per coder (274 files, 0 failed).
+
+Fixed the round-1 review P1 list:
+- Daemon lifecycle: pluginservice gained reference-counted Acquire leases; daemonruntime StartServer reconciles enabled services at startup (no waiting for a model task) and tears down pluginservice/plugintools on shutdown; matching leases wired in channelruntime generation and consolecmd local_runtime so managed channels share ownership without premature close.
+- Per-call cancellation: jsvm host binds CallHook/CallHookRaw to a callScope with a call-scoped host; synchronous loops run under RunContext and ClearInterrupt after, cancelled calls reject subsequent host operations (canvas/storage/fetch/sleep/websocket) with no side effects, in-flight HTTP/timers/sockets of that call are stopped, normally-completed calls detach so channel sendApproval timers are unaffected.
+- Bounded init: InitContext/InitTimeout (default 5s) via moejs CompileWith/RunContext in jsvm and pluginjs facade; pluginservice Start moved into the supervised worker goroutine so a broken plugin cannot block Console/daemon startup and lands in cooldown failed state on init failure.
+- Redaction: Stop systemMessage, PreToolUse malformed diagnostics, stderr, startup errors and outcome fields are secret-redacted before any log line (hooks.go readHookOutcomeWithRedact/runJSHandler, canvas.go).
+- Console: install preview (chat-approvals.js, ChatPluginInstallPreview.tsx) and Settings (PluginsPanel.tsx, settings_plugins_service in all 7 locales) now show service/tools declarations and service_problem/tools_problem alerts.
+Also fixed in-scope P2/P3: imported helper files tracked in VM signature (LoadedFiles/WatchedFiles/FilesStamp in plugintools/pluginservice/pluginmemory), service backoff reset after 5m uptime even on error exit, schema/loader agreement for Canvas export without entry. Left the P2 deferred-discovery note unchanged: a test pins the current on_demand||tool_search.enabled behaviour and the item text is ambiguous there.
+
+Decisions: DefaultInitTimeout 5s (shorter caller deadlines win); P2 tools_spec deferred condition left as-is for the reason above. Installs: none.
+
+Not checked: native desktop/mobile app builds (desktop/nsh, Android, iOS) were not built; shared Console TSX passed nsh check and the full Console test suite, and Go race tests on modified packages passed per coder. Live browser interaction was not manually inspected.
