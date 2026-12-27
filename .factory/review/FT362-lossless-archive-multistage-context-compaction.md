@@ -1,6 +1,6 @@
 ---
 branch: factory/FT362-lossless-archive-multistage-context-compaction
-round: 1
+round: 2
 ---
 # Context compaction: lossless Markdown archives, kept-tail tool output clearing, `wireRatio` anti-thrash, and identifier/rule gap backstop
 
@@ -145,3 +145,20 @@ notes:
 - [P2] agent/context_compaction_archive.go:138: existing symlinked archive dirs let MkdirAll/Chmod/create act outside the chosen root and chmod pre-existing dirs; new archive ops must stay inside the selected archive root.
 - [P3] agent/context_compaction_archive_test.go:354: archive-failure test only asserts main request succeeds, which preventive-compaction failure also permits; assert checkpoint persisted / compressed messages used.
 Tests: factory test command passed in review (gofmt clean, go vet, go test ./... exit 0). No P0. Sent back to new/ for fix round 2 (round 1 of max 3).
+
+## factory · 2026-12-27 11:01
+Fix round 2 built on `factory/FT362-lossless-archive-multistage-context-compaction` at `adf8f09c4`: merged `origin/master` (`ded54ffa3`, FT360/FT361/FT370, merge commit `df312bb88`, no conflicts), then one fix commit addressing all three P1 findings at root cause plus all P2/P3 notes.
+
+P1-1 mid-turn checkpoint survival: `historyCoveredThroughForSelection` now skips the checkpoint slot when `hasCheckpoint` is true so a second same-turn compaction cannot overwrite `HistoryCoveredThrough` with the inbound boundary on the old checkpoint; legacy checkpoints seed `prevHistoryCovered` from `CoveredThrough`; first-turn mid-turn compactions with no prior history record `agent.ContextCheckpointHistoryStart` (`history:v1:start`), which `PrepareHistory` recognizes as non-outlived without filtering later history. Regression tests cover first-turn interrupt (canceled, deadline_exceeded, step_failure, bystander arrival) and multi-compaction same-turn interrupt.
+
+P1-2 standing-rule extraction: structured `chathistory` envelope decoding (`current_message`, `chat_history_messages`, schema-checked `PromptMessageItem`/`ChatHistoryItem`) before line splitting, so JSON-wrapped multi-line user text with short rules (e.g. 禁止修改生产配置) is preserved; excludes `kind != "inbound_user"` tool records, tool-record intros, system/bot senders and non-chathistory structured JSON tool output. Unit and end-to-end `Engine.Run` tests added.
+
+P1-3 lossless archives: removed generic JSON decode/re-serialize; in-place token scanner splices only >4000-char base64 under binary keys and `data:;base64,` URIs, preserving ordinary large JSON byte-for-byte (whitespace, key order, escapes, duplicate keys). Byte-identical round-trip tests added.
+
+P2/P3 also fixed: toolclear reapply no longer clears reused IDs when `ClearedThrough` left the window; archive lowercasing is byte-preserving (`asciiLowerCopy`) with `recover()` guards so archive anomalies never affect compaction; 7-40 char hex SHAs accepted; checkpoint fitted to envelope budget near the 64KiB cap (`fitCheckpointContentToEnvelopeBudget`); symlinked archive dirs rejected / contained under the selected root and pre-existing `.mistermorph` permissions preserved; archive-failure test now asserts checkpoint persisted.
+
+Decisions: `history:v1:start` marker cannot collide with real `history:v1:<sha256>` boundaries; top-level JSON without channel envelopes is schema-checked before extracting `text`, so tool-output JSON with a `text` field is not mistaken for user rules.
+
+Installs: none.
+
+Tests: factory test command passes (gofmt clean, `go vet ./...`, `go test ./...` exit 0), re-verified by manager in the worktree including the full suite. Not checked: live upstream LLM behaviour (mock clients only). No UI changed.
