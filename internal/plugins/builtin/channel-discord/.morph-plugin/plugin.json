@@ -5,6 +5,7 @@
   "title": "Discord",
   "description": "Discord bot for direct messages, server channels, and threads.",
   "version": "0.1.0",
+  "logo": "logo.png",
   "channel": {
     "id": "discord",
     "entry": "channel.js",

@@ -187,7 +187,9 @@ A multi-agent plugin can ship `.morph-plugin/plugin.json` alongside `.claude-plu
   "id": "com.example.demo",
   "title": "Demo",
   "version": "1.0.0",
+  "logo": "logo.png",
   "files": [
+    "logo.png",
     "hooks/hooks-morph.json",
     "hooks/run.sh",
     "skills/greet/SKILL.md",
