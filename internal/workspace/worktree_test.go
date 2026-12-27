@@ -510,3 +510,403 @@ func TestRemoveWorktreeDeletesMergedBranchAndKeepsPushedUnmergedBranch(t *testin
 		t.Fatalf("unmerged pushed branch %s should be kept on non-force remove, got %q", wtPushed.Branch, out)
 	}
 }
+
+func TestWorktreeIncludeCOWEntryBudgetAndFactoredAccounting(t *testing.T) {
+	// 1. Direct unit test of factored includeCopyBudget & measureCopyCostBounded.
+	budget := newIncludeCopyBudget(64, 5)
+	if cb, ce := budget.candidateCost(1024, 3, true); cb != 0 || ce != 3 {
+		t.Fatalf("COW candidateCost = (%d, %d), want (0, 3)", cb, ce)
+	}
+	if cb, ce := budget.candidateCost(1024, 3, false); cb != 1024 || ce != 3 {
+		t.Fatalf("plain candidateCost = (%d, %d), want (1024, 3)", cb, ce)
+	}
+	if !budget.fits(0, 3) {
+		t.Fatal("expected (0, 3) to fit in (64, 5)")
+	}
+	budget.charge(0, 3)
+	if budget.fits(0, 3) {
+		t.Fatal("expected second (0, 3) to exceed 5-entry budget")
+	}
+	if !budget.fits(64, 2) {
+		t.Fatal("expected (64, 2) to fit remaining (64, 2) after 0-byte COW charge")
+	}
+
+	sampleTree := t.TempDir()
+	for _, rel := range []string{"a.txt", "sub/b.txt", "sub/c.txt", "sub/deep/d.txt"} {
+		mustWriteFile(t, filepath.Join(sampleTree, filepath.FromSlash(rel)), "1234", 0o644)
+	}
+	treeInfo, err := os.Lstat(sampleTree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// sampleTree has: root dir (1) + a.txt (1) + sub (1) + b.txt (1) + c.txt (1) + deep (1) + d.txt (1) = 7 entries, 16 bytes.
+	if b, e, err := measureCopyCost(sampleTree, treeInfo); err != nil || b != 16 || e != 7 {
+		t.Fatalf("measureCopyCost = (%d, %d, %v), want (16, 7, nil)", b, e, err)
+	}
+	if _, eBounded, err := measureCopyCostBounded(sampleTree, treeInfo, 3); err != nil || eBounded < 3 || eBounded >= 7 {
+		t.Fatalf("measureCopyCostBounded(max=3) entries = %d, err=%v; want short-circuit in [3, 6]", eBounded, err)
+	}
+
+	// 2. End-to-end CreateWorktree with simulated COW cloner (runs identically whether or not host FS supports FICLONE/clonefile).
+	repo := initTestGitRepo(t)
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), strings.Join([]string{
+		"01_big_cow.bin",
+		"02_fit_dir/",
+		"03_over_cow_dir/",
+		"04_last_slot.env",
+		"05_sixth_entry.env",
+	}, "\n")+"\n", 0o644)
+	mustWriteFile(t, filepath.Join(repo, ".worktreeinclude"), strings.Join([]string{
+		"01_big_cow.bin",
+		"02_fit_dir/",
+		"03_over_cow_dir/",
+		"04_last_slot.env",
+		"05_sixth_entry.env",
+	}, "\n")+"\n", 0o644)
+	mustGit(t, repo, "add", ".gitignore", ".worktreeinclude")
+	mustGit(t, repo, "commit", "-qm", "cow entry budget fixtures")
+
+	// 01_big_cow.bin exceeds CopyBudgetBytes (256 > 32), proving COW charges 0 bytes (1 entry -> total 1).
+	mustWriteFile(t, filepath.Join(repo, "01_big_cow.bin"), strings.Repeat("C", 256), 0o640)
+	// 02_fit_dir/ has dir + 2 files = 3 entries (total 1 + 3 = 4 <= 5).
+	mustWriteFile(t, filepath.Join(repo, "02_fit_dir", "f1.txt"), strings.Repeat("D", 128), 0o640)
+	mustWriteFile(t, filepath.Join(repo, "02_fit_dir", "f2.txt"), strings.Repeat("E", 128), 0o640)
+	// 03_over_cow_dir/ has dir + 2 files = 3 entries (4 + 3 = 7 > 5 -> must be skipped!).
+	mustWriteFile(t, filepath.Join(repo, "03_over_cow_dir", "o1.txt"), "over1", 0o640)
+	mustWriteFile(t, filepath.Join(repo, "03_over_cow_dir", "o2.txt"), "over2", 0o640)
+	// 04_last_slot.env has 1 entry (4 + 1 = 5 <= 5 -> must fit!).
+	mustWriteFile(t, filepath.Join(repo, "04_last_slot.env"), "LAST=1\n", 0o600)
+	// 05_sixth_entry.env has 1 entry (5 + 1 = 6 > 5 -> must be skipped!).
+	mustWriteFile(t, filepath.Join(repo, "05_sixth_entry.env"), "SIXTH=1\n", 0o600)
+
+	cowCalls := 0
+	store, _ := newTestWorkspaceStore(t)
+	wt, err := store.CreateWorktree(context.Background(), CreateWorktreeOptions{
+		SourceDir:       repo,
+		CopyBudgetBytes: 32,
+		CopyMaxEntries:  5,
+		cowCloneFunc: func(src, dst string, mode os.FileMode) error {
+			cowCalls++
+			return copyRegularFile(src, dst, mode)
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree with COW entry budget: %v", err)
+	}
+	if cowCalls != 4 {
+		t.Fatalf("cowCloneFunc calls = %d, want 4 (over-budget patterns must not stage COW clones)", cowCalls)
+	}
+	for _, materialized := range []string{
+		"01_big_cow.bin",
+		filepath.Join("02_fit_dir", "f1.txt"),
+		filepath.Join("02_fit_dir", "f2.txt"),
+		"04_last_slot.env",
+	} {
+		if _, err := os.Stat(filepath.Join(wt.WorktreeDir, materialized)); err != nil {
+			t.Fatalf("expected %s to be materialized via COW: %v", materialized, err)
+		}
+	}
+	for _, skipped := range []string{"03_over_cow_dir", "05_sixth_entry.env"} {
+		if _, err := os.Lstat(filepath.Join(wt.WorktreeDir, skipped)); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be skipped by COW entry budget, got err=%v", skipped, err)
+		}
+	}
+	joinedWarns := strings.Join(wt.Warnings, "\n")
+	for _, wantWarn := range []string{"03_over_cow_dir", "05_sixth_entry.env"} {
+		if !strings.Contains(joinedWarns, wantWarn) {
+			t.Fatalf("warnings missing %q:\n%s", wantWarn, joinedWarns)
+		}
+	}
+}
+
+func TestCreateWorktreeRollbackOnFailingHookAndExistingBranchSafety(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell hook test")
+	}
+	repo := initTestGitRepo(t)
+	store, stateDir := newTestWorkspaceStore(t)
+	ctx := context.Background()
+
+	// Pre-existing morph/* branch must NOT be deleted when CreateWorktree rejects duplicate branch name.
+	mustGit(t, repo, "branch", "morph/keep_existing")
+	if _, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir:    repo,
+		BranchSuffix: "keep_existing",
+	}); err == nil {
+		t.Fatal("expected duplicate BranchSuffix to fail")
+	}
+	if out := mustGit(t, repo, "branch", "--list", "morph/keep_existing"); !strings.Contains(out, "morph/keep_existing") {
+		t.Fatalf("pre-existing branch morph/keep_existing was wrongly deleted: %q", out)
+	}
+
+	// Install a post-checkout hook that fails after git worktree add creates the branch and directory.
+	hookPath := filepath.Join(repo, ".git", "hooks", "post-checkout")
+	mustWriteFile(t, hookPath, "#!/bin/sh\nexit 1\n", 0o755)
+
+	if _, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir: repo,
+		Title:     "Hook Failure Rollback",
+	}); err == nil {
+		t.Fatal("expected CreateWorktree to fail when post-checkout hook exits 1")
+	}
+
+	// Partial worktree directory, git worktree registration, newly created morph/* branch, DB row, and recent uses must all be rolled back.
+	worktreesRoot := filepath.Join(stateDir, "worktrees")
+	if entries, err := os.ReadDir(worktreesRoot); err == nil && len(entries) != 0 {
+		t.Fatalf("expected no leftover worktree dirs under %s, found %d", worktreesRoot, len(entries))
+	}
+	wtList := mustGit(t, repo, "worktree", "list", "--porcelain")
+	if strings.Count(wtList, "worktree ") != 1 {
+		t.Fatalf("expected only primary worktree registered after rollback, got:\n%s", wtList)
+	}
+	if leakedBranch := mustGit(t, repo, "branch", "--list", "morph/hook-failure-rollback-*"); leakedBranch != "" {
+		t.Fatalf("leaked branch after failed git worktree add: %q", leakedBranch)
+	}
+	if listed, err := store.ListWorktrees(); err != nil || len(listed) != 0 {
+		t.Fatalf("ListWorktrees after failed create = %+v, %v", listed, err)
+	}
+	if uses, err := store.RecentUses(10); err != nil || len(uses) != 0 {
+		t.Fatalf("RecentUses after failed create = %+v, %v", uses, err)
+	}
+}
+
+func TestRemoveWorktreeTrackedAndIgnoredTopLevelSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink test requires non-windows")
+	}
+	repo := initTestGitRepo(t)
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "survivor.txt")
+	mustWriteFile(t, outsideFile, "intact-outside", 0o644)
+
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), "ignored_top_link\n", 0o644)
+	if err := os.Symlink("README.md", filepath.Join(repo, "tracked_readme_link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(repo, "tracked_ext_link")); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "add", ".gitignore", "tracked_readme_link", "tracked_ext_link")
+	mustGit(t, repo, "commit", "-qm", "commit tracked top-level symlinks")
+
+	store, _ := newTestWorkspaceStore(t)
+	ctx := context.Background()
+
+	// 1. Clean worktree with git-tracked top-level symlinks AND an ignored untracked top-level symlink removes cleanly without Force.
+	wtClean, err := store.CreateWorktree(ctx, CreateWorktreeOptions{SourceDir: repo, Title: "Clean Symlink Remove"})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(wtClean.WorktreeDir, "ignored_top_link")); err != nil {
+		t.Fatal(err)
+	}
+	insp, err := store.InspectWorktree(ctx, wtClean.ID)
+	if err != nil || len(insp.Blockers) != 0 || insp.DirtyCount != 0 {
+		t.Fatalf("clean symlink worktree inspection = %+v, %v", insp, err)
+	}
+	if err := store.RemoveWorktree(ctx, wtClean.ID, RemoveWorktreeOptions{Force: false}); err != nil {
+		t.Fatalf("non-force RemoveWorktree on clean worktree with tracked top-level symlinks failed: %v", err)
+	}
+	if _, err := os.Lstat(wtClean.WorktreeDir); !os.IsNotExist(err) {
+		t.Fatalf("wtClean still exists: %v", err)
+	}
+	if got, err := os.ReadFile(outsideFile); err != nil || string(got) != "intact-outside" {
+		t.Fatalf("outside symlink target harmed: %q, %v", string(got), err)
+	}
+
+	// 2. Failed non-force removal (e.g. unpushed commit) must NOT destroy tracked symlinks.
+	wtBlocked, err := store.CreateWorktree(ctx, CreateWorktreeOptions{SourceDir: repo, Title: "Blocked Symlink Keep"})
+	if err != nil {
+		t.Fatalf("CreateWorktree(blocked): %v", err)
+	}
+	mustWriteFile(t, filepath.Join(wtBlocked.WorktreeDir, "note.txt"), "committed\n", 0o644)
+	mustGit(t, wtBlocked.WorktreeDir, "add", "note.txt")
+	mustGit(t, wtBlocked.WorktreeDir, "commit", "-qm", "local commit")
+
+	if err := store.RemoveWorktree(ctx, wtBlocked.ID, RemoveWorktreeOptions{Force: false}); err == nil {
+		t.Fatal("expected unpushed worktree removal to be blocked")
+	}
+	for _, name := range []string{"tracked_readme_link", "tracked_ext_link"} {
+		info, lerr := os.Lstat(filepath.Join(wtBlocked.WorktreeDir, name))
+		if lerr != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("tracked symlink %s missing or altered after blocked RemoveWorktree: %v, %v", name, info, lerr)
+		}
+	}
+	if status := mustGit(t, wtBlocked.WorktreeDir, "status", "--porcelain=v1"); status != "" {
+		t.Fatalf("expected clean git status after blocked RemoveWorktree, got %q", status)
+	}
+}
+
+func TestInspectAndRemoveWorktreeGitUnknownBlocker(t *testing.T) {
+	repo := initTestGitRepo(t)
+	store, _ := newTestWorkspaceStore(t)
+	ctx := context.Background()
+
+	wt, err := store.CreateWorktree(ctx, CreateWorktreeOptions{SourceDir: repo, Title: "Broken Git Metadata"})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+
+	// Corrupt the worktree's .git file so git status / rev-list inside wt.WorktreeDir fail.
+	mustWriteFile(t, filepath.Join(wt.WorktreeDir, ".git"), "gitdir: "+filepath.Join(t.TempDir(), "nonexistent-gitdir")+"\n", 0o644)
+
+	insp, err := store.InspectWorktree(ctx, wt.ID)
+	if err != nil {
+		t.Fatalf("InspectWorktree: %v", err)
+	}
+	hasUnknown := false
+	for _, b := range insp.Blockers {
+		if b == BlockerGitUnknown {
+			hasUnknown = true
+		}
+	}
+	if !hasUnknown || len(insp.Warnings) == 0 {
+		t.Fatalf("expected %s blocker with warnings, got %+v", BlockerGitUnknown, insp)
+	}
+
+	var bErr *WorktreeBlockerError
+	if err := store.RemoveWorktree(ctx, wt.ID, RemoveWorktreeOptions{Force: false}); !errors.As(err, &bErr) || bErr.Code != BlockerGitUnknown {
+		t.Fatalf("non-force RemoveWorktree = %v, want %s", err, BlockerGitUnknown)
+	}
+	if _, err := os.Stat(wt.WorktreeDir); err != nil {
+		t.Fatalf("worktree dir should survive fail-closed %s refusal: %v", BlockerGitUnknown, err)
+	}
+
+	if err := store.RemoveWorktree(ctx, wt.ID, RemoveWorktreeOptions{Force: true}); err != nil {
+		t.Fatalf("force RemoveWorktree after %s: %v", BlockerGitUnknown, err)
+	}
+	if _, err := os.Lstat(wt.WorktreeDir); !os.IsNotExist(err) {
+		t.Fatalf("worktree dir still exists after force remove: %v", err)
+	}
+	if _, ok, err := store.GetWorktree(wt.ID); err != nil || ok {
+		t.Fatalf("DB row still exists after force remove: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestCreateWorktreeRejectsEscapingRelSubdirSymlinkAndResolvesAtBaseRef(t *testing.T) {
+	repo := initTestGitRepo(t)
+	store, stateDir := newTestWorkspaceStore(t)
+	ctx := context.Background()
+
+	// 1. BaseRef "@" must resolve drift against repo_root, never the new worktree's own HEAD.
+	wtAt, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir: repo,
+		BaseRef:   "@",
+		Title:     "At Base Ref",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree(BaseRef=@): %v", err)
+	}
+	mustWriteFile(t, filepath.Join(wtAt.WorktreeDir, "local.txt"), "unpushed\n", 0o644)
+	mustGit(t, wtAt.WorktreeDir, "add", "local.txt")
+	mustGit(t, wtAt.WorktreeDir, "commit", "-qm", "worktree commit on @ base")
+
+	insp, err := store.InspectWorktree(ctx, wtAt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if insp.UnpushedCount != 1 {
+		t.Fatalf("BaseRef=@ UnpushedCount = %d, want 1 (inspection=%+v)", insp.UnpushedCount, insp)
+	}
+	var bErr *WorktreeBlockerError
+	if err := store.RemoveWorktree(ctx, wtAt.ID, RemoveWorktreeOptions{Force: false}); !errors.As(err, &bErr) || bErr.Code != BlockerUnpushedCommits {
+		t.Fatalf("RemoveWorktree(BaseRef=@) = %v, want %s", err, BlockerUnpushedCommits)
+	}
+	if err := store.RemoveWorktree(ctx, wtAt.ID, RemoveWorktreeOptions{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	// 2. relSubdir replaced by an escaping symlink on BaseRef must be rejected without MkdirAll outside worktree.
+	defaultBranch := mustGit(t, repo, "rev-parse", "--abbrev-ref", "HEAD")
+	realSubdir := filepath.Join(repo, "packages", "web")
+	mustWriteFile(t, filepath.Join(realSubdir, "index.js"), "console.log(1);\n", 0o644)
+	mustGit(t, repo, "add", "packages/web/index.js")
+	mustGit(t, repo, "commit", "-qm", "add packages/web")
+
+	outsideDir := t.TempDir()
+	mustGit(t, repo, "checkout", "-qb", "symlink-subdir-ref")
+	mustGit(t, repo, "rm", "-rf", "-q", "packages")
+	if err := os.Symlink(outsideDir, filepath.Join(repo, "packages")); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "add", "packages")
+	mustGit(t, repo, "commit", "-qm", "replace packages with escaping symlink")
+	mustGit(t, repo, "checkout", "-q", defaultBranch)
+
+	if _, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir: realSubdir,
+		BaseRef:   "symlink-subdir-ref",
+		Title:     "Escaping Subdir",
+	}); err == nil {
+		t.Fatal("expected CreateWorktree to reject BaseRef that replaces relSubdir ancestor with escaping symlink")
+	}
+	if _, err := os.Lstat(filepath.Join(outsideDir, "web")); !os.IsNotExist(err) {
+		t.Fatalf("MkdirAll followed escaping symlink into outsideDir/web: err=%v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(stateDir, "worktrees")); err == nil && len(entries) != 0 {
+		t.Fatalf("expected rolled-back worktrees dir to be empty, found %d entries", len(entries))
+	}
+	if listed, err := store.ListWorktrees(); err != nil || len(listed) != 0 {
+		t.Fatalf("expected 0 recorded worktrees after subdir rollback, got %+v, %v", listed, err)
+	}
+}
+
+func TestIsManagedWorktreeDirRejectsSymlinkEscapes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink test requires non-windows")
+	}
+	repo := initTestGitRepo(t)
+	store, stateDir := newTestWorkspaceStore(t)
+	wt, err := store.CreateWorktree(context.Background(), CreateWorktreeOptions{
+		SourceDir: repo,
+		Title:     "Exemption Boundary",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+
+	skillsDir := filepath.Join(stateDir, "skills")
+	unrecordedWT := filepath.Join(stateDir, "worktrees", "unrecorded-escape")
+	outsideDir := t.TempDir()
+	inTreeSub := filepath.Join(wt.WorktreeDir, "real_sub")
+	for _, d := range []string{skillsDir, unrecordedWT, inTreeSub} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	escapeSkills := filepath.Join(wt.WorktreeDir, "escape_skills")
+	escapeState := filepath.Join(wt.WorktreeDir, "escape_state")
+	escapeUnrecorded := filepath.Join(wt.WorktreeDir, "escape_unrecorded")
+	escapeOutside := filepath.Join(wt.WorktreeDir, "escape_outside")
+	inTreeLink := filepath.Join(wt.WorktreeDir, "in_tree_link")
+	backlinkFromState := filepath.Join(skillsDir, "backlink_wt")
+
+	for link, target := range map[string]string{
+		escapeSkills:      skillsDir,
+		escapeState:       stateDir,
+		escapeUnrecorded:  unrecordedWT,
+		escapeOutside:     outsideDir,
+		inTreeLink:        inTreeSub,
+		backlinkFromState: wt.WorktreeDir,
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, denied := range []string{escapeSkills, escapeState, escapeUnrecorded, escapeOutside, backlinkFromState} {
+		if store.IsManagedWorktreeDir(denied) {
+			t.Fatalf("IsManagedWorktreeDir(%s) = true, want false for symlink escape", denied)
+		}
+	}
+	for _, allowed := range []string{wt.WorktreeDir, inTreeSub, inTreeLink} {
+		if !store.IsManagedWorktreeDir(allowed) {
+			t.Fatalf("IsManagedWorktreeDir(%s) = false, want true", allowed)
+		}
+	}
+}

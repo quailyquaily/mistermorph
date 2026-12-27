@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -62,6 +63,9 @@ type CreateWorktreeOptions struct {
 
 	// disableCOW forces the plain-copy path in unit tests even on COW-capable filesystems.
 	disableCOW bool
+	// cowCloneFunc overrides COW availability and file cloning in unit tests so COW entry/byte
+	// budget accounting is testable even on filesystems without reflink/clonefile support.
+	cowCloneFunc func(src, dst string, mode os.FileMode) error
 }
 
 // WorktreeInspection reports live git cleanliness, unpushed/behind commit state, lock status, and
@@ -205,13 +209,13 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 		return ManagedWorktree{}, fmt.Errorf("prepare worktrees dir: %w", err)
 	}
 	worktreeDir := filepath.Join(worktreesRoot, id)
-	workspaceDir := worktreeDir
-	if relSubdir != "" {
-		workspaceDir = filepath.Join(worktreeDir, relSubdir)
+	if _, lerr := os.Lstat(worktreeDir); lerr == nil {
+		return ManagedWorktree{}, fmt.Errorf("worktree dir %s already exists", worktreeDir)
+	} else if !os.IsNotExist(lerr) {
+		return ManagedWorktree{}, fmt.Errorf("stat worktree dir %s: %w", worktreeDir, lerr)
 	}
-
-	if _, err := runGit(ctx, repoRoot, defaultGitTimeout, "worktree", "add", "-b", branch, worktreeDir, baseRef); err != nil {
-		return ManagedWorktree{}, fmt.Errorf("git worktree add: %w", err)
+	if _, refErr := runGit(ctx, repoRoot, defaultGitTimeout, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); refErr == nil {
+		return ManagedWorktree{}, fmt.Errorf("worktree branch %q already exists", branch)
 	}
 
 	committed := false
@@ -225,7 +229,9 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 		if rowInserted {
 			_, _ = db.ExecContext(cleanupCtx, `DELETE FROM managed_worktrees WHERE id = ?`, id)
 		}
-		makeTreeWritable(worktreeDir)
+		if _, lerr := os.Lstat(worktreeDir); lerr == nil {
+			makeTreeWritable(worktreeDir)
+		}
 		_, _ = runGit(cleanupCtx, repoRoot, defaultGitTimeout, "worktree", "remove", "--force", "--force", worktreeDir)
 		_ = os.RemoveAll(worktreeDir)
 		_, _ = runGit(cleanupCtx, repoRoot, defaultGitTimeout, "worktree", "prune")
@@ -234,17 +240,20 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 		}
 	}()
 
+	if _, err := runGit(ctx, repoRoot, defaultGitTimeout, "worktree", "add", "-b", branch, worktreeDir, baseRef); err != nil {
+		return ManagedWorktree{}, fmt.Errorf("git worktree add: %w", err)
+	}
+
 	warnings, err := materializeWorktreeInclude(ctx, repoRoot, worktreeDir, worktreesRoot, opts)
 	if err != nil {
 		return ManagedWorktree{}, err
 	}
 
+	workspaceDir := worktreeDir
 	if relSubdir != "" {
-		if !pathutil.IsWithinDir(worktreeDir, workspaceDir) {
-			return ManagedWorktree{}, fmt.Errorf("resolved workspace dir %s escapes worktree %s", workspaceDir, worktreeDir)
-		}
-		if err := os.MkdirAll(workspaceDir, 0o755); err != nil {
-			return ManagedWorktree{}, fmt.Errorf("prepare worktree subdir %s: %w", relSubdir, err)
+		workspaceDir, err = prepareWorktreeSubdir(worktreeDir, relSubdir)
+		if err != nil {
+			return ManagedWorktree{}, err
 		}
 	}
 
@@ -337,7 +346,10 @@ func (s *Store) GetWorktree(idOrDir string) (ManagedWorktree, bool, error) {
 	}
 	if candClean != "" {
 		for _, wt := range list {
-			if sameOrRealMatch(candClean, candReal, wt.WorktreeDir) || sameOrRealMatch(candClean, candReal, wt.WorkspaceDir) {
+			if sameOrRealMatch(candClean, candReal, wt.WorktreeDir) {
+				return wt, true, nil
+			}
+			if wt.WorkspaceDir != wt.WorktreeDir && isResolvedSubdirWithinWorktree(wt.WorktreeDir, wt.WorkspaceDir) && sameOrRealMatch(candClean, candReal, wt.WorkspaceDir) {
 				return wt, true, nil
 			}
 		}
@@ -384,8 +396,9 @@ func (s *Store) SetWorktreeOriginScope(id, scope string) error {
 }
 
 // IsManagedWorktreeDir reports whether dir is a recorded managed worktree root under
-// <stateDir>/worktrees/ or a directory inside one (such as a monorepo WorkspaceDir subdir).
-// Neither <stateDir>, <stateDir>/worktrees itself, nor unrecorded directories ever match.
+// <stateDir>/worktrees/ or a directory inside one whose resolved real path stays inside that
+// recorded worktree. Neither <stateDir>, <stateDir>/worktrees itself, unrecorded directories, nor
+// symlinks inside a worktree escaping to another directory ever match.
 func (s *Store) IsManagedWorktreeDir(dir string) bool {
 	dir = strings.TrimSpace(dir)
 	if s == nil || strings.TrimSpace(s.stateDir) == "" || dir == "" {
@@ -406,12 +419,19 @@ func (s *Store) IsManagedWorktreeDir(dir string) bool {
 		return false
 	}
 	candClean := filepath.Clean(abs)
-	candReal := candClean
-	if resolved, err := filepath.EvalSymlinks(candClean); err == nil {
-		candReal = filepath.Clean(resolved)
+	resolvedCand, err := filepath.EvalSymlinks(candClean)
+	if err != nil {
+		return false
+	}
+	candReal := filepath.Clean(resolvedCand)
+	if info, statErr := os.Stat(candReal); statErr != nil || !info.IsDir() {
+		return false
 	}
 
-	if !pathutil.IsWithinDir(worktreesRoot, candClean) && !pathutil.IsWithinDir(worktreesReal, candReal) {
+	if !pathutil.IsWithinDir(worktreesRoot, candClean) && !pathutil.IsWithinDir(worktreesReal, candClean) {
+		return false
+	}
+	if !pathutil.IsWithinDir(worktreesReal, candReal) {
 		return false
 	}
 
@@ -424,14 +444,23 @@ func (s *Store) IsManagedWorktreeDir(dir string) bool {
 		if !pathutil.IsWithinDir(worktreesRoot, wtClean) {
 			continue
 		}
-		if wtClean == candClean || pathutil.IsWithinDir(wtClean, candClean) {
-			return true
+		linfo, lerr := os.Lstat(wtClean)
+		if lerr != nil || !linfo.IsDir() || linfo.Mode()&os.ModeSymlink != 0 {
+			continue
 		}
-		if wtReal, err := filepath.EvalSymlinks(wtClean); err == nil {
-			wtReal = filepath.Clean(wtReal)
-			if pathutil.IsWithinDir(worktreesReal, wtReal) && (wtReal == candReal || pathutil.IsWithinDir(wtReal, candReal)) {
-				return true
-			}
+		wtReal, evalErr := filepath.EvalSymlinks(wtClean)
+		if evalErr != nil {
+			continue
+		}
+		wtReal = filepath.Clean(wtReal)
+		if !pathutil.IsWithinDir(worktreesReal, wtReal) {
+			continue
+		}
+		lexicalWithin := candClean == wtClean || pathutil.IsWithinDir(wtClean, candClean) ||
+			candClean == wtReal || pathutil.IsWithinDir(wtReal, candClean)
+		realWithin := candReal == wtReal || pathutil.IsWithinDir(wtReal, candReal)
+		if lexicalWithin && realWithin {
+			return true
 		}
 	}
 	return false
@@ -619,8 +648,22 @@ func (s *Store) RemoveWorktree(ctx context.Context, idOrDir string, opts RemoveW
 		}
 	}
 
-	// Remove top-level symlinks via Lstat without following them so targets outside survive.
+	// Remove untracked+ignored top-level symlinks (or all top-level symlinks when Force is true) via
+	// Lstat without following them so outside targets survive. Git-tracked symlinks are never
+	// pre-unlinked in non-Force mode so git worktree remove sees a clean checkout and a failed
+	// removal never destroys tracked files.
 	if linfo, lerr := os.Lstat(wt.WorktreeDir); lerr == nil && linfo.IsDir() && linfo.Mode()&os.ModeSymlink == 0 {
+		type savedSymlink struct {
+			path   string
+			target string
+		}
+		var removedLinks []savedSymlink
+		restoreLinks := func() {
+			for i := len(removedLinks) - 1; i >= 0; i-- {
+				_ = os.Symlink(removedLinks[i].target, removedLinks[i].path)
+			}
+		}
+
 		entries, readErr := os.ReadDir(wt.WorktreeDir)
 		if readErr != nil && !opts.Force {
 			return fmt.Errorf("read worktree dir %s: %w", wt.WorktreeDir, readErr)
@@ -628,10 +671,29 @@ func (s *Store) RemoveWorktree(ctx context.Context, idOrDir string, opts RemoveW
 		for _, entry := range entries {
 			entryPath := filepath.Join(wt.WorktreeDir, entry.Name())
 			eInfo, eErr := os.Lstat(entryPath)
-			if eErr == nil && eInfo.Mode()&os.ModeSymlink != 0 {
-				if rmErr := os.Remove(entryPath); rmErr != nil && !opts.Force {
+			if eErr != nil || eInfo.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			if !opts.Force {
+				tracked, trErr := isGitTrackedInWorktree(ctx, wt.WorktreeDir, entry.Name())
+				if trErr != nil || tracked {
+					continue
+				}
+				ignored, igErr := isGitIgnored(ctx, wt.WorktreeDir, entry.Name())
+				if igErr != nil || !ignored {
+					continue
+				}
+			}
+			linkTarget, targetErr := os.Readlink(entryPath)
+			if rmErr := os.Remove(entryPath); rmErr != nil {
+				if !opts.Force {
+					restoreLinks()
 					return fmt.Errorf("remove top-level symlink %s: %w", entryPath, rmErr)
 				}
+				continue
+			}
+			if targetErr == nil && !opts.Force {
+				removedLinks = append(removedLinks, savedSymlink{path: entryPath, target: linkTarget})
 			}
 		}
 
@@ -649,6 +711,7 @@ func (s *Store) RemoveWorktree(ctx context.Context, idOrDir string, opts RemoveW
 					}
 				}
 			} else {
+				restoreLinks()
 				return fmt.Errorf("git worktree remove %s: %w", wt.WorktreeDir, rmErr)
 			}
 		}
@@ -730,23 +793,112 @@ func (s *Store) verifyManagedSafety(wt ManagedWorktree) error {
 	return nil
 }
 
-func resolveTargetBaseCommit(ctx context.Context, wt ManagedWorktree) string {
-	baseRef := strings.TrimSpace(wt.BaseRef)
-	if baseRef == "" || baseRef == "HEAD" {
-		if strings.TrimSpace(wt.RepoRoot) != "" {
-			if out, err := runGit(ctx, wt.RepoRoot, defaultGitTimeout, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
-				if sha := strings.TrimSpace(out); sha != "" {
-					return sha
-				}
-			}
-		}
-		return strings.TrimSpace(wt.BaseSHA)
+func prepareWorktreeSubdir(worktreeDir, relSubdir string) (string, error) {
+	wtClean := filepath.Clean(worktreeDir)
+	relClean := filepath.Clean(relSubdir)
+	if relClean == "" || relClean == "." {
+		return wtClean, nil
 	}
-	for _, dir := range []string{wt.WorktreeDir, wt.RepoRoot} {
-		if strings.TrimSpace(dir) == "" {
+	if filepath.IsAbs(relClean) || relEscapesRoot(relClean) {
+		return "", fmt.Errorf("worktree subdir %q escapes worktree %s", relSubdir, wtClean)
+	}
+	workspaceDir := filepath.Join(wtClean, relClean)
+	if !pathutil.IsWithinDir(wtClean, workspaceDir) {
+		return "", fmt.Errorf("resolved workspace dir %s escapes worktree %s", workspaceDir, wtClean)
+	}
+	wtReal, err := filepath.EvalSymlinks(wtClean)
+	if err != nil {
+		return "", fmt.Errorf("resolve worktree root %s: %w", wtClean, err)
+	}
+	wtReal = filepath.Clean(wtReal)
+
+	cur := wtClean
+	for _, seg := range strings.Split(relClean, string(os.PathSeparator)) {
+		if seg == "" || seg == "." {
 			continue
 		}
-		if out, err := runGit(ctx, dir, defaultGitTimeout, "rev-parse", "--verify", baseRef+"^{commit}"); err == nil {
+		cur = filepath.Join(cur, seg)
+		linfo, lerr := os.Lstat(cur)
+		if os.IsNotExist(lerr) {
+			if mkErr := os.Mkdir(cur, 0o755); mkErr != nil {
+				return "", fmt.Errorf("prepare worktree subdir %s: %w", relSubdir, mkErr)
+			}
+			continue
+		}
+		if lerr != nil {
+			return "", fmt.Errorf("stat worktree subdir %s: %w", relSubdir, lerr)
+		}
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			resolvedCur, rErr := filepath.EvalSymlinks(cur)
+			if rErr != nil {
+				return "", fmt.Errorf("worktree subdir %s contains broken symlink %s: %w", relSubdir, cur, rErr)
+			}
+			resolvedCur = filepath.Clean(resolvedCur)
+			if !pathutil.IsWithinDir(wtReal, resolvedCur) {
+				return "", fmt.Errorf("resolved workspace dir %s (%s) escapes worktree %s", workspaceDir, resolvedCur, wtClean)
+			}
+			stInfo, stErr := os.Stat(resolvedCur)
+			if stErr != nil || !stInfo.IsDir() {
+				return "", fmt.Errorf("worktree subdir %s symlink target %s is not a directory", relSubdir, resolvedCur)
+			}
+			continue
+		}
+		if !linfo.IsDir() {
+			return "", fmt.Errorf("worktree subdir %s component %s is not a directory", relSubdir, cur)
+		}
+	}
+
+	wsReal, err := filepath.EvalSymlinks(workspaceDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve worktree subdir %s: %w", relSubdir, err)
+	}
+	wsReal = filepath.Clean(wsReal)
+	if !pathutil.IsWithinDir(wtReal, wsReal) {
+		return "", fmt.Errorf("resolved workspace dir %s (%s) escapes worktree %s", workspaceDir, wsReal, wtClean)
+	}
+	wsInfo, err := os.Stat(wsReal)
+	if err != nil || !wsInfo.IsDir() {
+		return "", fmt.Errorf("worktree subdir %s is not a directory", relSubdir)
+	}
+	return workspaceDir, nil
+}
+
+func isResolvedSubdirWithinWorktree(worktreeDir, workspaceDir string) bool {
+	wtClean := filepath.Clean(worktreeDir)
+	wsClean := filepath.Clean(workspaceDir)
+	if !pathutil.IsWithinDir(wtClean, wsClean) {
+		return false
+	}
+	wtReal, err := filepath.EvalSymlinks(wtClean)
+	if err != nil {
+		return false
+	}
+	wsReal, err := filepath.EvalSymlinks(wsClean)
+	if err != nil {
+		return false
+	}
+	return pathutil.IsWithinDir(filepath.Clean(wtReal), filepath.Clean(wsReal))
+}
+
+func isGitTrackedInWorktree(ctx context.Context, worktreeDir, rel string) (bool, error) {
+	_, err := runGit(ctx, worktreeDir, defaultGitTimeout, "ls-files", "--error-unmatch", "--", filepath.ToSlash(rel))
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
+}
+
+func resolveTargetBaseCommit(ctx context.Context, wt ManagedWorktree) string {
+	baseRef := strings.TrimSpace(wt.BaseRef)
+	if baseRef == "" {
+		baseRef = "HEAD"
+	}
+	if strings.TrimSpace(wt.RepoRoot) != "" && !strings.HasPrefix(baseRef, "-") {
+		if out, err := runGit(ctx, wt.RepoRoot, defaultGitTimeout, "rev-parse", "--verify", baseRef+"^{commit}"); err == nil {
 			if sha := strings.TrimSpace(out); sha != "" {
 				return sha
 			}

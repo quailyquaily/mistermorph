@@ -31,9 +31,74 @@ type stagedDirMode struct {
 	perm os.FileMode
 }
 
+// includeCopyBudget tracks cumulative byte and entry budgets across .worktreeinclude patterns.
+// COW-cloned entries charge 0 bytes while still charging their full file/directory entry count
+// against the shared maxEntries limit.
+type includeCopyBudget struct {
+	maxBytes    int64
+	maxEntries  int
+	usedBytes   int64
+	usedEntries int
+}
+
+func newIncludeCopyBudget(maxBytes int64, maxEntries int) includeCopyBudget {
+	if maxBytes <= 0 {
+		maxBytes = maxCopyBytes
+	}
+	if maxEntries <= 0 {
+		maxEntries = maxCopyEntries
+	}
+	return includeCopyBudget{
+		maxBytes:   maxBytes,
+		maxEntries: maxEntries,
+	}
+}
+
+func (b *includeCopyBudget) candidateCost(rawBytes int64, rawEntries int, useCOW bool) (chargedBytes int64, chargedEntries int) {
+	if useCOW {
+		return 0, rawEntries
+	}
+	return rawBytes, rawEntries
+}
+
+func (b *includeCopyBudget) fits(addBytes int64, addEntries int) bool {
+	return b.usedBytes+addBytes <= b.maxBytes && b.usedEntries+addEntries <= b.maxEntries
+}
+
+func (b *includeCopyBudget) charge(addBytes int64, addEntries int) {
+	b.usedBytes += addBytes
+	b.usedEntries += addEntries
+}
+
+func (b *includeCopyBudget) entryWalkLimit() int {
+	rem := b.maxEntries - b.usedEntries
+	if rem < 0 {
+		return 1
+	}
+	return rem + 1
+}
+
+type measuredIncludeCandidate struct {
+	cand       includeCandidate
+	rawBytes   int64
+	rawEntries int
+	tryCOW     bool
+}
+
+type stagedIncludeEntry struct {
+	cand           includeCandidate
+	chargedBytes   int64
+	chargedEntries int
+	warnings       []string
+	createdParents []string
+	commitFn       func() error
+	cleanupFn      func(aborted bool)
+}
+
 // materializeWorktreeInclude copies gitignored entries matched by <repoRoot>/.worktreeinclude into
 // worktreeDir, preferring pure-Go Copy-on-Write (Clonefile/FICLONE) and falling back to a
-// budget-bounded plain copy. Non-fatal skips are returned as warnings.
+// budget-bounded plain copy. Both COW and plain-copy entries count against the shared entry budget
+// (COW charges 0 bytes). Non-fatal skips are returned as warnings.
 func materializeWorktreeInclude(ctx context.Context, repoRoot, worktreeDir, worktreesRoot string, opts CreateWorktreeOptions) ([]string, error) {
 	includePath := filepath.Join(repoRoot, ".worktreeinclude")
 	info, err := os.Lstat(includePath)
@@ -56,20 +121,22 @@ func materializeWorktreeInclude(ctx context.Context, repoRoot, worktreeDir, work
 		return warnings, nil
 	}
 
-	budgetBytes := maxCopyBytes
-	if opts.CopyBudgetBytes > 0 {
-		budgetBytes = opts.CopyBudgetBytes
+	budget := newIncludeCopyBudget(opts.CopyBudgetBytes, opts.CopyMaxEntries)
+	cloneCOW := cloneRegularFileCOW
+	if opts.cowCloneFunc != nil {
+		cloneCOW = opts.cowCloneFunc
 	}
-	budgetEntries := maxCopyEntries
-	if opts.CopyMaxEntries > 0 {
-		budgetEntries = opts.CopyMaxEntries
+	canAttemptCOW := func(src string) bool {
+		if opts.disableCOW {
+			return false
+		}
+		if opts.cowCloneFunc != nil {
+			return true
+		}
+		return canTryCOW(worktreesRoot, src)
 	}
 
-	var (
-		usedBytes   int64
-		usedEntries int
-		seenRel     = map[string]bool{}
-	)
+	seenRel := map[string]bool{}
 
 	for _, pat := range patterns {
 		rels, patWarnings := expandIncludePattern(repoRoot, pat)
@@ -98,64 +165,118 @@ func materializeWorktreeInclude(ctx context.Context, repoRoot, worktreeDir, work
 			continue
 		}
 
-		var needPlain []includeCandidate
+		var (
+			pending         []measuredIncludeCandidate
+			patChargedBytes int64
+			patEntries      int
+			measureErr      error
+			walkLimit       = budget.entryWalkLimit()
+		)
 		for _, cand := range valid {
 			// Skip silently if an earlier parent directory pattern already materialized dst.
 			if _, lerr := os.Lstat(cand.dst); lerr == nil {
 				continue
+			} else if !os.IsNotExist(lerr) {
+				warnings = append(warnings, fmt.Sprintf(".worktreeinclude: stat destination %s failed: %v", filepath.ToSlash(cand.rel), lerr))
+				continue
 			}
-			if !opts.disableCOW && canTryCOW(worktreesRoot, cand.src) {
-				cowWarns, cowErr := stageAndCommitEntry(cand, true)
-				if cowErr == nil {
-					warnings = append(warnings, cowWarns...)
-					continue
-				}
+			maxWalk := walkLimit - patEntries
+			if maxWalk < 1 {
+				maxWalk = 1
 			}
-			needPlain = append(needPlain, cand)
-		}
-		if len(needPlain) == 0 {
-			continue
-		}
-
-		var (
-			patBytes   int64
-			patEntries int
-			measureErr error
-		)
-		for _, cand := range needPlain {
-			b, e, err := measureCopyCost(cand.src, cand.info)
+			b, e, err := measureCopyCostBounded(cand.src, cand.info, maxWalk)
 			if err != nil {
 				measureErr = err
 				break
 			}
-			patBytes += b
-			patEntries += e
+			tryCOW := canAttemptCOW(cand.src)
+			cb, ce := budget.candidateCost(b, e, tryCOW)
+			patChargedBytes += cb
+			patEntries += ce
+			pending = append(pending, measuredIncludeCandidate{
+				cand:       cand,
+				rawBytes:   b,
+				rawEntries: e,
+				tryCOW:     tryCOW,
+			})
 		}
 		if measureErr != nil {
 			warnings = append(warnings, fmt.Sprintf(".worktreeinclude: skipped pattern %q: %v", filepath.ToSlash(pat), measureErr))
 			continue
 		}
-		if usedBytes+patBytes > budgetBytes || usedEntries+patEntries > budgetEntries {
-			warnings = append(warnings, fmt.Sprintf(
-				".worktreeinclude: skipped pattern %q (exceeds copy budget: %d bytes, %d entries; limit %d bytes, %d entries)",
-				filepath.ToSlash(pat), patBytes, patEntries, budgetBytes, budgetEntries,
-			))
+		if len(pending) == 0 {
 			continue
 		}
 
-		for _, cand := range needPlain {
-			if _, lerr := os.Lstat(cand.dst); lerr == nil {
-				continue
-			}
-			copyWarns, copyErr := stageAndCommitEntry(cand, false)
-			warnings = append(warnings, copyWarns...)
-			if copyErr != nil {
-				warnings = append(warnings, fmt.Sprintf(".worktreeinclude: failed copying %s: %v", filepath.ToSlash(cand.rel), copyErr))
-				continue
-			}
+		formatBudgetSkip := func(needBytes int64, needEntries int) string {
+			return fmt.Sprintf(
+				".worktreeinclude: skipped pattern %q (exceeds copy budget: %d bytes, %d entries; used %d/%d bytes, %d/%d entries)",
+				filepath.ToSlash(pat), needBytes, needEntries,
+				budget.usedBytes, budget.maxBytes, budget.usedEntries, budget.maxEntries,
+			)
 		}
-		usedBytes += patBytes
-		usedEntries += patEntries
+
+		if !budget.fits(patChargedBytes, patEntries) {
+			warnings = append(warnings, formatBudgetSkip(patChargedBytes, patEntries))
+			continue
+		}
+
+		var (
+			staged      []stagedIncludeEntry
+			skipPattern bool
+		)
+		abortStaged := func() {
+			for i := len(staged) - 1; i >= 0; i-- {
+				staged[i].cleanupFn(true)
+			}
+			staged = nil
+		}
+
+		for _, mc := range pending {
+			if _, lerr := os.Lstat(mc.cand.dst); lerr == nil {
+				continue
+			}
+			if mc.tryCOW {
+				st, cowErr := stageEntry(worktreeDir, mc.cand, true, cloneCOW)
+				if cowErr == nil {
+					st.chargedBytes = 0
+					st.chargedEntries = mc.rawEntries
+					staged = append(staged, st)
+					continue
+				}
+				// COW failed for this candidate; re-verify byte budget with plain-copy bytes before falling back.
+				patChargedBytes += mc.rawBytes
+				if !budget.fits(patChargedBytes, patEntries) {
+					abortStaged()
+					warnings = append(warnings, formatBudgetSkip(patChargedBytes, patEntries))
+					skipPattern = true
+					break
+				}
+			}
+
+			st, copyErr := stageEntry(worktreeDir, mc.cand, false, nil)
+			if copyErr != nil {
+				warnings = append(warnings, fmt.Sprintf(".worktreeinclude: failed copying %s: %v", filepath.ToSlash(mc.cand.rel), copyErr))
+				continue
+			}
+			st.chargedBytes = mc.rawBytes
+			st.chargedEntries = mc.rawEntries
+			staged = append(staged, st)
+		}
+		if skipPattern {
+			continue
+		}
+
+		for _, st := range staged {
+			if err := st.commitFn(); err != nil {
+				st.cleanupFn(true)
+				warnings = append(warnings, fmt.Sprintf(".worktreeinclude: failed copying %s: %v", filepath.ToSlash(st.cand.rel), err))
+				continue
+			}
+			st.cleanupFn(false)
+			warnings = append(warnings, st.warnings...)
+			budget.charge(st.chargedBytes, st.chargedEntries)
+		}
 	}
 
 	return warnings, nil
@@ -320,6 +441,10 @@ func relEscapesRoot(rel string) bool {
 }
 
 func measureCopyCost(src string, info os.FileInfo) (bytes int64, entries int, err error) {
+	return measureCopyCostBounded(src, info, 0)
+}
+
+func measureCopyCostBounded(src string, info os.FileInfo, maxEntries int) (bytes int64, entries int, err error) {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return 0, 1, nil
 	}
@@ -330,6 +455,9 @@ func measureCopyCost(src string, info os.FileInfo) (bytes int64, entries int, er
 		return 0, 1, nil
 	}
 	entries = 1
+	if maxEntries > 0 && entries >= maxEntries {
+		return 0, entries, nil
+	}
 	dirEntries, err := os.ReadDir(src)
 	if err != nil {
 		return 0, 0, err
@@ -340,12 +468,22 @@ func measureCopyCost(src string, info os.FileInfo) (bytes int64, entries int, er
 		if err != nil {
 			return 0, 0, err
 		}
-		b, e, err := measureCopyCost(childPath, childInfo)
+		childMax := 0
+		if maxEntries > 0 {
+			childMax = maxEntries - entries
+			if childMax < 1 {
+				childMax = 1
+			}
+		}
+		b, e, err := measureCopyCostBounded(childPath, childInfo, childMax)
 		if err != nil {
 			return 0, 0, err
 		}
 		bytes += b
 		entries += e
+		if maxEntries > 0 && entries >= maxEntries {
+			break
+		}
 	}
 	return bytes, entries, nil
 }
@@ -355,53 +493,128 @@ func measureCopyCost(src string, info os.FileInfo) (bytes int64, entries int, er
 // When useCOW is true and any file fails COW cloning, staging is removed and an error is returned
 // so the caller can fall back to budget-checked plain copy.
 func stageAndCommitEntry(cand includeCandidate, useCOW bool) ([]string, error) {
-	parentDir := filepath.Dir(cand.dst)
-	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+	st, err := stageEntry("", cand, useCOW, cloneRegularFileCOW)
+	if err != nil {
 		return nil, err
+	}
+	if err := st.commitFn(); err != nil {
+		st.cleanupFn(true)
+		return nil, err
+	}
+	st.cleanupFn(false)
+	return st.warnings, nil
+}
+
+func mkdirParentsTracked(rootDir, parentDir string) ([]string, error) {
+	parentDir = filepath.Clean(parentDir)
+	if rootDir == "" {
+		return nil, os.MkdirAll(parentDir, 0o755)
+	}
+	rootClean := filepath.Clean(rootDir)
+	if parentDir == rootClean {
+		return nil, nil
+	}
+	rel, err := filepath.Rel(rootClean, parentDir)
+	if err != nil || rel == "." || relEscapesRoot(rel) {
+		return nil, os.MkdirAll(parentDir, 0o755)
+	}
+	var created []string
+	cur := rootClean
+	for _, seg := range strings.Split(rel, string(os.PathSeparator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		if _, lerr := os.Lstat(cur); lerr == nil {
+			continue
+		} else if !os.IsNotExist(lerr) {
+			return created, lerr
+		}
+		if mkErr := os.Mkdir(cur, 0o755); mkErr != nil {
+			for i := len(created) - 1; i >= 0; i-- {
+				_ = os.Remove(created[i])
+			}
+			return nil, mkErr
+		}
+		created = append(created, cur)
+	}
+	return created, nil
+}
+
+func removeCreatedParents(created []string) {
+	for i := len(created) - 1; i >= 0; i-- {
+		_ = os.Remove(created[i])
+	}
+}
+
+func stageEntry(worktreeDir string, cand includeCandidate, useCOW bool, cloneCOW func(src, dst string, mode os.FileMode) error) (stagedIncludeEntry, error) {
+	if useCOW && cloneCOW == nil {
+		cloneCOW = cloneRegularFileCOW
+	}
+	parentDir := filepath.Dir(cand.dst)
+	createdParents, err := mkdirParentsTracked(worktreeDir, parentDir)
+	if err != nil {
+		return stagedIncludeEntry{}, err
 	}
 
 	if cand.info.Mode().IsRegular() {
 		stageDir, err := os.MkdirTemp(parentDir, ".cow-stage-*")
 		if err != nil {
-			return nil, err
+			removeCreatedParents(createdParents)
+			return stagedIncludeEntry{}, err
 		}
-		defer func() {
+		cleanup := func(aborted bool) {
 			makeTreeWritable(stageDir)
 			_ = os.RemoveAll(stageDir)
-		}()
+			if aborted {
+				removeCreatedParents(createdParents)
+			}
+		}
 		stageFile := filepath.Join(stageDir, "file")
 		if useCOW {
-			if err := cloneRegularFileCOW(cand.src, stageFile, cand.info.Mode()); err != nil {
-				return nil, err
+			if err := cloneCOW(cand.src, stageFile, cand.info.Mode()); err != nil {
+				cleanup(true)
+				return stagedIncludeEntry{}, err
 			}
 		} else {
 			if err := copyRegularFile(cand.src, stageFile, cand.info.Mode()); err != nil {
-				return nil, err
+				cleanup(true)
+				return stagedIncludeEntry{}, err
 			}
 		}
-		if err := os.Rename(stageFile, cand.dst); err != nil {
-			return nil, err
-		}
-		return nil, nil
+		return stagedIncludeEntry{
+			cand:           cand,
+			createdParents: createdParents,
+			commitFn: func() error {
+				return os.Rename(stageFile, cand.dst)
+			},
+			cleanupFn: cleanup,
+		}, nil
 	}
 
 	if !cand.info.IsDir() {
-		return nil, fmt.Errorf("unsupported file mode for %s", cand.rel)
+		removeCreatedParents(createdParents)
+		return stagedIncludeEntry{}, fmt.Errorf("unsupported file mode for %s", cand.rel)
 	}
 
 	stageDir, err := os.MkdirTemp(parentDir, ".cow-stage-*")
 	if err != nil {
-		return nil, err
+		removeCreatedParents(createdParents)
+		return stagedIncludeEntry{}, err
 	}
 	committed := false
-	defer func() {
+	cleanup := func(aborted bool) {
 		if !committed {
 			makeTreeWritable(stageDir)
 			_ = os.RemoveAll(stageDir)
 		}
-	}()
+		if aborted {
+			removeCreatedParents(createdParents)
+		}
+	}
 	if err := os.Chmod(stageDir, 0o700); err != nil {
-		return nil, err
+		cleanup(true)
+		return stagedIncludeEntry{}, err
 	}
 
 	treeSrcRoot := filepath.Clean(cand.src)
@@ -452,7 +665,7 @@ func stageAndCommitEntry(cand includeCandidate, useCOW bool) ([]string, error) {
 				}
 			case mode.IsRegular():
 				if useCOW {
-					if err := cloneRegularFileCOW(childSrc, childDst, mode); err != nil {
+					if err := cloneCOW(childSrc, childDst, mode); err != nil {
 						return err
 					}
 				} else {
@@ -468,21 +681,31 @@ func stageAndCommitEntry(cand includeCandidate, useCOW bool) ([]string, error) {
 	}
 
 	if err := walkDir(cand.src, stageDir, cand.rel); err != nil {
-		return nil, err
+		cleanup(true)
+		return stagedIncludeEntry{}, err
 	}
 
 	// Apply directory modes bottom-up (children before parents) so restrictive permissions on a
 	// parent directory do not block modifying its children or renaming into place.
 	for i := len(dirModes) - 1; i >= 0; i-- {
 		if err := os.Chmod(dirModes[i].path, dirModes[i].perm); err != nil {
-			return nil, err
+			cleanup(true)
+			return stagedIncludeEntry{}, err
 		}
 	}
-	if err := os.Rename(stageDir, cand.dst); err != nil {
-		return nil, err
-	}
-	committed = true
-	return warnings, nil
+	return stagedIncludeEntry{
+		cand:           cand,
+		warnings:       warnings,
+		createdParents: createdParents,
+		commitFn: func() error {
+			if err := os.Rename(stageDir, cand.dst); err != nil {
+				return err
+			}
+			committed = true
+			return nil
+		},
+		cleanupFn: cleanup,
+	}, nil
 }
 
 func checkInternalSymlink(treeRoot, treeReal, linkSrc, linkRel string) (string, bool, string) {
