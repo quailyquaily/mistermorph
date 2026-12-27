@@ -892,11 +892,13 @@ export function createChatController() {
   // (true) or shut (false). On a wide window for as long as the page is Solo mode's, through the
   // topics opened from the dashboard and the way back; on a phone for as long as Solo's conversation
   // is the one shown, the sheet shut and opened meanwhile. Resizing the window at Solo keeps it. A
-  // group not chosen about is shut, but the one that waits for the reader is open while a thread is
-  // in it.
+  // group not chosen about is shut, but the one that waits for the reader and the one at work are each
+  // open while a thread is in it (FT227, FT371).
   const soloGroupsOpen = signal<Partial<Record<SoloThreadGroup, boolean>>>({});
   const soloGroupsDerived = computed(() =>
-    (SOLO_THREAD_GROUPS as SoloThreadGroup[]).filter((id) => soloGroupsOpen()[id] ?? (id === "waiting" && soloThreadsOfGroup(id).length > 0)),
+    (SOLO_THREAD_GROUPS as SoloThreadGroup[]).filter(
+      (id) => soloGroupsOpen()[id] ?? ((id === "waiting" || id === "working") && soloThreadsOfGroup(id).length > 0),
+    ),
   );
   /** The accordion's answer to a press: only what the press changed is the reader's choice. */
   function chooseSoloGroups(open: readonly SoloThreadGroup[]) {

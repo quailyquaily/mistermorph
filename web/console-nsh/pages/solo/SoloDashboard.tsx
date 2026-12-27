@@ -13,8 +13,9 @@
 //     the other threads); a thread is in one of them, and moves by itself as its work does;
 //   - the jobs at work: the topics whose runs are running now, whatever their schedules say.
 //
-// A group is shut until the reader opens it, but the one that waits for them is open while a thread is
-// in it, unless they shut it (FT227, pages/chat/chatController.ts `soloGroupsDerived`). It only shows:
+// A group is shut until the reader opens it, but the one that waits for them and the one at work are
+// each open while a thread is in it, unless they shut it (FT227, FT371, pages/chat/chatController.ts
+// `soloGroupsDerived`). It only shows:
 // what the rows are is decided in lib/core/solo-overview.js and read in ./soloWork.ts.
 import type { JSX } from "nsh";
 import { computed, Scroll, Text, View } from "nsh";

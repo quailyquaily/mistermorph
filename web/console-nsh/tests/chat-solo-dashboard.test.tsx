@@ -87,15 +87,15 @@ function mixed(): World {
   });
 }
 
-test("three groups in this order, the one that waits open and the others shut, no tabs; every thread is in one of them, with its own state", async () => {
+test("three groups in this order, the ones that wait and work open and the other shut, no tabs; every thread is in one of them, with its own state", async () => {
   const w = mixed();
   const { app } = await openSoloWork(w);
   await app.waitFor("id:chat-solo-dashboard");
   noTabs(app);
   expect(titles(app)).toEqual(TITLES);
-  expect(open(app)).toEqual(["waiting"]);
-  expect(grouped(app)).toEqual([["ask", "approve"], [], []]);
-  // Shut, they say how many they have.
+  expect(open(app)).toEqual(["waiting", "working"]);
+  expect(grouped(app)).toEqual([["ask", "approve"], ["run"], []]);
+  // Shut or open, they say how many they have.
   expect(GROUPS.map((id) => countOf(app, id))).toEqual(["2", "1", "4"]);
   await openGroups(app);
   // What had ended before the first look is no completion to view.
@@ -119,25 +119,25 @@ test("three groups in this order, the one that waits open and the others shut, n
   expect(app.count("id:solo-thread-queue-running") + app.count("id:solo-thread-queue-waiting")).toBe(0);
 });
 
-test("what waits opens the group and the last of it gone shuts it; the others stay shut whatever is in them", async () => {
+test("what waits opens the group and the last of it gone shuts it; the other threads stay shut whatever is in them", async () => {
   const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2)], activity: [running("a"), running("b")] });
   const { app } = await openSoloWork(w);
   await app.waitFor(heading("waiting"));
-  expect(open(app)).toEqual([]);
+  // Working is open by itself too, with what works in it (FT371).
+  expect(open(app)).toEqual(["working"]);
   expect(GROUPS.map((id) => countOf(app, id))).toEqual(["0", "2", "0"]);
   w.activity = [asking("a"), running("b")];
   await poll(app);
-  expect(open(app)).toEqual(["waiting"]);
-  expect(grouped(app, ["a", "b"])).toEqual([["a"], [], []]);
+  expect(open(app)).toEqual(["waiting", "working"]);
+  expect(grouped(app, ["a", "b"])).toEqual([["a"], ["b"], []]);
   w.activity = [running("a"), queued("b")];
   await poll(app);
-  expect(open(app)).toEqual([]);
+  expect(open(app)).toEqual(["working"]);
   expect(GROUPS.map((id) => countOf(app, id))).toEqual(["0", "1", "1"]);
   // Another group's press is no choice about this one: it still opens and shuts by itself.
   w.activity = [asking("a"), running("b")];
   await poll(app);
   await fold(app, "other");
-  await fold(app, "working");
   expect(open(app)).toEqual(GROUPS);
   w.activity = [running("a"), running("b")];
   await poll(app);
@@ -151,12 +151,78 @@ test("what waits opens the group and the last of it gone shuts it; the others st
     await poll(app);
     expect(open(app)).toEqual(GROUPS);
   }
-  // Shut by the reader, it stays shut as more of them wait.
+  // Shut by the reader, it stays shut as more of them wait; Working, with no choice about it, shuts as
+  // its last thread leaves.
   await fold(app, "waiting");
   w.activity = [asking("a"), asking("b")];
   await poll(app);
-  expect(open(app)).toEqual(["working", "other"]);
+  expect(open(app)).toEqual(["other"]);
   expect(countOf(app, "waiting")).toBe("2");
+});
+
+test("what works opens its group as what waits does, and other threads never theirs; shut by the reader it stays shut until another visit", async () => {
+  const ids = ["a", "b", "c"];
+  const w = world({ topics: [thread("a", "Alpha", 1), thread("b", "Beta", 2), thread("c", "Gamma", 3)], activity: [running("a"), queued("b"), idle("c")] });
+  const { app } = await openSoloWork(w);
+  // The first showing, no press: the running thread's row is there.
+  await app.waitFor(row("a"));
+  expect(open(app)).toEqual(["working"]);
+  expect(grouped(app, ids)).toEqual([[], ["a"], []]);
+  expect(GROUPS.map((id) => countOf(app, id))).toEqual(["0", "1", "2"]);
+  noteIs(app, "a", "Running");
+  // With threads in both, both are open.
+  w.activity = [running("a"), asking("b"), idle("c")];
+  await poll(app);
+  expect(open(app)).toEqual(["waiting", "working"]);
+  expect(grouped(app, ids)).toEqual([["b"], ["a"], []]);
+  // Its last thread gone it shuts by itself, and opens again with the next one.
+  w.activity = [queued("a"), queued("b"), idle("c")];
+  await poll(app);
+  expect(open(app)).toEqual([]);
+  expect(GROUPS.map((id) => countOf(app, id))).toEqual(["0", "0", "3"]);
+  w.activity = [queued("a"), running("b"), idle("c")];
+  await poll(app);
+  expect(open(app)).toEqual(["working"]);
+  expect(grouped(app, ids)).toEqual([[], ["b"], []]);
+  // Shut by the reader, it stays shut: over a refresh, as more of them work, and as threads move
+  // between the groups.
+  await fold(app, "working");
+  expect(open(app)).toEqual([]);
+  await poll(app);
+  expect(open(app)).toEqual([]);
+  w.activity = [running("a"), running("b"), idle("c")];
+  await poll(app);
+  expect(open(app)).toEqual([]);
+  expect(countOf(app, "working")).toBe("2");
+  expect(app.count(row("a")) + app.count(row("b"))).toBe(0);
+  for (const activity of [
+    [asking("a"), running("b"), idle("c")],
+    [running("a"), asking("b"), idle("c")],
+  ]) {
+    w.activity = activity;
+    await poll(app);
+    expect(open(app)).toEqual(["waiting"]);
+    expect(countOf(app, "working")).toBe("1");
+  }
+  // A fresh visit of Solo begins without the choice: open again, by itself.
+  await app.press("id:solo-threads-see-all");
+  await app.waitFor("id:solo-threads-page");
+  await app.press("id:solo-overview-back");
+  await app.waitFor(heading("waiting"));
+  await settle(app);
+  expect(open(app)).toEqual(["waiting", "working"]);
+  expect(grouped(app, ids)).toEqual([["b"], ["a"], []]);
+  // With nothing at work it is shut, and opened by hand it says so and stays open.
+  w.activity = [idle("c")];
+  await poll(app);
+  expect(open(app)).toEqual([]);
+  await fold(app, "working");
+  expect(open(app)).toEqual(["working"]);
+  expect(says(app, panel("working"), "No thread is working.")).toBe(true);
+  w.activity = [running("a"), idle("c")];
+  await poll(app);
+  expect(open(app)).toEqual(["working"]);
+  expect(grouped(app, ids)).toEqual([[], ["a"], []]);
 });
 
 test("a group folds on its own, by a press, with the others open; a refresh does not undo the reader's choice", async () => {
@@ -164,6 +230,10 @@ test("a group folds on its own, by a press, with the others open; a refresh does
   const { app } = await openSoloWork(w);
   await app.waitFor(heading("waiting"));
   await openGroups(app);
+  // Working, open by itself, is shut and opened again by hand: now it is the reader's choice.
+  await fold(app, "working");
+  await fold(app, "working");
+  expect(open(app)).toEqual(GROUPS);
   await fold(app, "waiting");
   expect(open(app)).toEqual(["working", "other"]);
   expect(grouped(app)).toEqual([[], ["run"], ["done", "queue", "idle", "failed"]]);
@@ -219,7 +289,7 @@ test("a group folds on its own, by a press, with the others open; a refresh does
   await phone.app.press(BUTTON);
   await settle(phone.app);
   await openGroups(phone.app, ["other"]);
-  expect(open(phone.app)).toEqual(["waiting", "other"]);
+  expect(open(phone.app)).toEqual(GROUPS);
   // On a phone a thread opened from the sheet and Back is one too, as it was.
   await phone.app.press(`${SHEET} >> ${row("idle")}`);
   await settle(phone.app, 2000);
@@ -230,7 +300,7 @@ test("a group folds on its own, by a press, with the others open; a refresh does
   await phone.app.press(BUTTON);
   await settle(phone.app);
   await phone.app.waitFor(`${SHEET} >> ${heading("waiting")}`);
-  expect(open(phone.app)).toEqual(["waiting"]);
+  expect(open(phone.app)).toEqual(["waiting", "working"]);
 });
 
 test("a question answered, an approval decided and a run that ends move a thread once between the groups by themselves", async () => {
@@ -949,17 +1019,21 @@ test("the keyboard: a shut group's rows are no stops, an open one's are in the o
   await app.keyboard.press("tab");
   await app.keyboard.press("space");
   await settle(app, 300);
-  expect(open(app)).toEqual([]);
+  expect(open(app)).toEqual(["working"]);
   // Enter opens it again and Space shuts it: the focus stays on its heading, over a refresh too.
   await app.keyboard.press("enter");
   await settle(app, 300);
-  expect(open(app)).toEqual(["waiting"]);
+  expect(open(app)).toEqual(["waiting", "working"]);
   await poll(app);
   await app.keyboard.press("space");
   await settle(app, 300);
-  expect(open(app)).toEqual([]);
-  // Working, opened by its key, and its row.
+  expect(open(app)).toEqual(["working"]);
+  // Working, open by itself: the next stop is its heading, not a row of the shut group. Shut and
+  // opened again by its key, and its row.
   await app.keyboard.press("tab");
+  await app.keyboard.press("space");
+  await settle(app, 300);
+  expect(open(app)).toEqual([]);
   await app.keyboard.press("enter");
   await settle(app, 300);
   expect(open(app)).toEqual(["working"]);

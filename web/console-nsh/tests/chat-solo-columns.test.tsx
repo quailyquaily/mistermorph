@@ -51,7 +51,7 @@ test("a thread opened from the dashboard has that dashboard at its left: the gro
   const { app } = await openSoloWork(work(), { width: 1280, height: 420 });
   await app.waitFor(DASHBOARD);
   await openGroups(app, ["other"]);
-  expect(open(app)).toEqual(["waiting", "other"]);
+  expect(open(app)).toEqual(GROUPS);
   expect(side(app)).toBe("right");
   expect(app.count("id:chat-topic-sidebar")).toBe(0);
   const unscrolled = y(app, row("idle"));
@@ -74,21 +74,21 @@ test("a thread opened from the dashboard has that dashboard at its left: the gro
   expect(app.count("id:chat-topic-sidebar")).toBe(0);
   expect(app.layout(DASHBOARD)!.width).toBe(before.width);
   // As it was: the same groups open, the rows where they were in the scroller.
-  expect(open(app)).toEqual(["waiting", "other"]);
+  expect(open(app)).toEqual(GROUPS);
   expect([y(app, row("idle")), y(app, row("rest"))]).toEqual([scrolled, before.rest]);
   // From thread to thread there, and to a job's topic, by the same rows; "see all" is there too.
   await app.press(row("rest"));
   await app.waitFor("text:Conversation of rest.");
   await settle(app, 1500);
   expect(side(app)).toBe("left");
-  expect([open(app), y(app, row("idle"))]).toEqual([["waiting", "other"], scrolled]);
+  expect([open(app), y(app, row("idle"))]).toEqual([GROUPS, scrolled]);
   expect(app.count("id:solo-threads-see-all") + app.count("id:solo-jobs-see-all")).toBe(2);
   // And back at Solo it is at the right again, still as it was.
   await app.press(HOME);
   await app.waitFor("text:Solo answers here.");
   await settle(app, 1500);
   expect(side(app)).toBe("right");
-  expect([open(app), y(app, row("idle"))]).toEqual([["waiting", "other"], scrolled]);
+  expect([open(app), y(app, row("idle"))]).toEqual([GROUPS, scrolled]);
 });
 
 test("the open topic's row is the selected one, in each section that lists it, and only it", async () => {
