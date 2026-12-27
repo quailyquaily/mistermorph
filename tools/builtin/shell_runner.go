@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,20 +63,40 @@ type shellRunnerSpec struct {
 }
 
 type shellStreamWriter struct {
-	stream string
-	dst    *limitedBuffer
-	emit   func(stream, text string)
+	stream  string
+	dst     io.Writer
+	emit    func(stream, text string)
+	pending [3]byte
+	nPend   int
 }
 
-func (w shellStreamWriter) Write(p []byte) (int, error) {
+func (w *shellStreamWriter) Write(p []byte) (int, error) {
 	n, err := w.dst.Write(p)
-	if n > 0 && w.emit != nil {
-		text := string(bytes.ToValidUTF8(p[:n], []byte("\n[non-utf8 output]\n")))
-		if strings.TrimSpace(text) != "" {
-			w.emit(w.stream, text)
+	if len(p) > 0 && w.emit != nil {
+		var buf []byte
+		if w.nPend == 0 {
+			buf = p
+		} else {
+			buf = make([]byte, 0, w.nPend+len(p))
+			buf = append(buf, w.pending[:w.nPend]...)
+			buf = append(buf, p...)
+		}
+		ready, rem := splitUTF8StreamChunk(buf)
+		w.nPend = copy(w.pending[:], rem)
+		if len(ready) > 0 {
+			text := string(bytes.ToValidUTF8(ready, []byte("\n[non-utf8 output]\n")))
+			if strings.TrimSpace(text) != "" {
+				w.emit(w.stream, text)
+			}
 		}
 	}
 	return n, err
+}
+
+// Flush drops any trailing incomplete UTF-8 rune bytes remaining at pipe EOF rather than
+// emitting U+FFFD or a non-utf8 marker for a cut stream tail.
+func (w *shellStreamWriter) Flush() {
+	w.nPend = 0
 }
 
 type shellFailureKind int
@@ -181,13 +202,27 @@ func runShellCommand(ctx context.Context, common shellToolCommon, spec shellRunn
 		cmd.Env = proctrack.ShellEnv(ctx, cmd.Env, agent.ToolActivityID(ctx))
 	}
 
-	var stdout limitedBuffer
-	var stderr limitedBuffer
-	stdout.Limit = common.MaxOutputBytes
-	stderr.Limit = common.MaxOutputBytes
+	resolvedRoots := pathroots.Resolve(ctx, common.Roots)
+	stdout := newShellStreamCapture(shellCaptureConfig{
+		ToolName:     common.ToolName,
+		StreamName:   "stdout",
+		Budget:       common.MaxOutputBytes,
+		FileCacheDir: resolvedRoots.FileCacheDir,
+	})
+	defer stdout.Close()
+	stderr := newShellStreamCapture(shellCaptureConfig{
+		ToolName:     common.ToolName,
+		StreamName:   "stderr",
+		Budget:       common.MaxOutputBytes,
+		FileCacheDir: resolvedRoots.FileCacheDir,
+	})
+	defer stderr.Close()
+
 	emit := streamEmitter(spec, ctx)
-	cmd.Stdout = shellStreamWriter{stream: "stdout", dst: &stdout, emit: emit}
-	cmd.Stderr = shellStreamWriter{stream: "stderr", dst: &stderr, emit: emit}
+	stdoutWriter := &shellStreamWriter{stream: "stdout", dst: stdout, emit: emit}
+	stderrWriter := &shellStreamWriter{stream: "stderr", dst: stderr, emit: emit}
+	cmd.Stdout = stdoutWriter
+	cmd.Stderr = stderrWriter
 	cmd.WaitDelay = 100 * time.Millisecond
 	err := cmd.Start()
 	if err == nil {
@@ -198,6 +233,8 @@ func runShellCommand(ctx context.Context, common shellToolCommon, spec shellRunn
 		}
 		err = cmd.Wait()
 	}
+	stdoutWriter.Flush()
+	stderrWriter.Flush()
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
@@ -219,12 +256,14 @@ func runShellCommand(ctx context.Context, common shellToolCommon, spec shellRunn
 		}
 	}
 
+	stdoutText, stdoutTruncated := stdout.Finalize()
+	stderrText, stderrTruncated := stderr.Finalize()
 	payload := shellExecutionPayload{
 		ExitCode:        exitCode,
-		StdoutTruncated: stdout.Truncated,
-		StderrTruncated: stderr.Truncated,
-		Stdout:          string(bytes.ToValidUTF8(stdout.Bytes(), []byte("\n[non-utf8 output]\n"))),
-		Stderr:          string(bytes.ToValidUTF8(stderr.Bytes(), []byte("\n[non-utf8 output]\n"))),
+		StdoutTruncated: stdoutTruncated,
+		StderrTruncated: stderrTruncated,
+		Stdout:          stdoutText,
+		Stderr:          stderrText,
 	}
 	if err == nil {
 		return payload, shellFailureNone, nil
