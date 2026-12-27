@@ -910,3 +910,266 @@ func TestIsManagedWorktreeDirRejectsSymlinkEscapes(t *testing.T) {
 		}
 	}
 }
+
+// The dirty check must not depend on the repository's display config: with
+// status.showUntrackedFiles=no a plain `git status` hides untracked files, and `git worktree
+// remove` would delete them.
+func TestRemoveWorktreeBlocksUntrackedFilesHiddenByStatusConfig(t *testing.T) {
+	for _, scope := range []string{"local", "worktree", "global"} {
+		t.Run(scope, func(t *testing.T) {
+			repo := initTestGitRepo(t)
+			store, _ := newTestWorkspaceStore(t)
+			ctx := context.Background()
+
+			wt, err := store.CreateWorktree(ctx, CreateWorktreeOptions{SourceDir: repo, Title: "Hidden Untracked"})
+			if err != nil {
+				t.Fatalf("CreateWorktree: %v", err)
+			}
+			switch scope {
+			case "local":
+				mustGit(t, repo, "config", "status.showUntrackedFiles", "no")
+			case "worktree":
+				mustGit(t, repo, "config", "extensions.worktreeConfig", "true")
+				mustGit(t, wt.WorktreeDir, "config", "--worktree", "status.showUntrackedFiles", "no")
+			case "global":
+				mustGit(t, repo, "config", "--global", "status.showUntrackedFiles", "no")
+			}
+			newFile := filepath.Join(wt.WorktreeDir, "pkg", "new.go")
+			mustWriteFile(t, newFile, "package pkg\n", 0o644)
+			if plain := mustGit(t, wt.WorktreeDir, "status", "--porcelain=v1"); plain != "" {
+				t.Fatalf("precondition: plain status should hide the untracked file, got %q", plain)
+			}
+
+			insp, err := store.InspectWorktree(ctx, wt.ID)
+			if err != nil {
+				t.Fatalf("InspectWorktree: %v", err)
+			}
+			if insp.DirtyCount != 1 || !containsString(insp.Blockers, BlockerDirty) {
+				t.Fatalf("inspection = %+v, want one dirty file and the dirty blocker", insp)
+			}
+			if len(insp.DirtyFiles) != 1 || !strings.Contains(insp.DirtyFiles[0], "pkg/new.go") {
+				t.Fatalf("DirtyFiles = %v, want the untracked file itself", insp.DirtyFiles)
+			}
+
+			err = store.RemoveWorktree(ctx, wt.ID, RemoveWorktreeOptions{})
+			var blocker *WorktreeBlockerError
+			if !errors.As(err, &blocker) || !containsString(blocker.Blockers, BlockerDirty) {
+				t.Fatalf("RemoveWorktree = %v, want dirty blocker", err)
+			}
+			if data, rerr := os.ReadFile(newFile); rerr != nil || string(data) != "package pkg\n" {
+				t.Fatalf("untracked file did not survive blocked removal: %q, %v", string(data), rerr)
+			}
+			if _, found, gerr := store.GetWorktree(wt.ID); gerr != nil || !found {
+				t.Fatalf("managed row lost after blocked removal: found=%v err=%v", found, gerr)
+			}
+			if !strings.Contains(mustGit(t, repo, "worktree", "list", "--porcelain"), filepath.Base(wt.WorktreeDir)) {
+				t.Fatal("git registration lost after blocked removal")
+			}
+		})
+	}
+}
+
+// .worktreeinclude restores source directory modes, including read-only ones. A plain (non-Force)
+// removal of such a clean worktree must finish: directory, git registration, branch and row all
+// gone, and the source checkout untouched.
+func TestRemoveWorktreeNonForceHandlesReadOnlyIncludedDirs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission test requires non-windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("read-only directories do not stop root")
+	}
+	repo := initTestGitRepo(t)
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), "ro_cache/\n", 0o644)
+	mustWriteFile(t, filepath.Join(repo, ".worktreeinclude"), "ro_cache/\n", 0o644)
+	mustGit(t, repo, "add", ".gitignore", ".worktreeinclude")
+	mustGit(t, repo, "commit", "-qm", "include a read-only cache")
+	mustWriteFile(t, filepath.Join(repo, "ro_cache", "sub", "data.bin"), "payload", 0o444)
+	roDirs := []string{filepath.Join(repo, "ro_cache", "sub"), filepath.Join(repo, "ro_cache")}
+	for _, dir := range roDirs {
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for i := len(roDirs) - 1; i >= 0; i-- {
+			_ = os.Chmod(roDirs[i], 0o755)
+		}
+	})
+
+	store, _ := newTestWorkspaceStore(t)
+	ctx := context.Background()
+	wt, err := store.CreateWorktree(ctx, CreateWorktreeOptions{SourceDir: repo, Title: "Read Only Cache"})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	t.Cleanup(func() { makeTreeWritable(wt.WorktreeDir) })
+	copied := filepath.Join(wt.WorktreeDir, "ro_cache", "sub")
+	if info, serr := os.Stat(copied); serr != nil || info.Mode().Perm() != 0o555 {
+		t.Fatalf("precondition: included dir should keep mode 0555, got %v, %v", info, serr)
+	}
+
+	insp, err := store.InspectWorktree(ctx, wt.ID)
+	if err != nil || len(insp.Blockers) != 0 {
+		t.Fatalf("clean read-only worktree inspection = %+v, %v", insp, err)
+	}
+	if err := store.RemoveWorktree(ctx, wt.ID, RemoveWorktreeOptions{}); err != nil {
+		t.Fatalf("non-force RemoveWorktree with read-only included dirs: %v", err)
+	}
+	if _, lerr := os.Lstat(wt.WorktreeDir); !os.IsNotExist(lerr) {
+		t.Fatalf("worktree dir still present after removal: %v", lerr)
+	}
+	if _, found, gerr := store.GetWorktree(wt.ID); gerr != nil || found {
+		t.Fatalf("managed row still present: found=%v err=%v", found, gerr)
+	}
+	if list := mustGit(t, repo, "worktree", "list", "--porcelain"); strings.Contains(list, filepath.Base(wt.WorktreeDir)) {
+		t.Fatalf("git registration still present:\n%s", list)
+	}
+	if branches := mustGit(t, repo, "branch", "--list", wt.Branch); branches != "" {
+		t.Fatalf("merged worktree branch still present: %q", branches)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(repo, "ro_cache", "sub", "data.bin")); rerr != nil || string(data) != "payload" {
+		t.Fatalf("source cache harmed: %q, %v", string(data), rerr)
+	}
+	if info, serr := os.Stat(filepath.Join(repo, "ro_cache")); serr != nil || info.Mode().Perm() != 0o555 {
+		t.Fatalf("source cache mode changed: %v, %v", info, serr)
+	}
+}
+
+// When git itself refuses a non-Force removal after the inspection passed, nothing may change:
+// the directory, its read-only modes, the git registration and the row all stay. The refusal is
+// staged with a `git` on PATH that fails `worktree remove` and passes everything else through.
+func TestRemoveWorktreeRefusedByGitKeepsTreeModesAndRow(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission test requires non-windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("read-only directories do not stop root")
+	}
+	repo := initTestGitRepo(t)
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), "ro/\n", 0o644)
+	mustGit(t, repo, "add", ".gitignore")
+	mustGit(t, repo, "commit", "-qm", "ignore ro")
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	mustWriteFile(t, filepath.Join(binDir, "git"), "#!/bin/sh\n"+
+		"case \" $* \" in\n"+
+		"  *\" worktree remove \"*) echo 'fatal: staged refusal' >&2; exit 128 ;;\n"+
+		"esac\n"+
+		"exec '"+realGit+"' \"$@\"\n", 0o755)
+
+	store, _ := newTestWorkspaceStore(t)
+	ctx := context.Background()
+	wt, err := store.CreateWorktree(ctx, CreateWorktreeOptions{SourceDir: repo, Title: "Refused Remove"})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	roDir := filepath.Join(wt.WorktreeDir, "ro")
+	mustWriteFile(t, filepath.Join(roDir, "inner", "keep.txt"), "keep", 0o644)
+	for _, dir := range []string{filepath.Join(roDir, "inner"), roDir} {
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { makeTreeWritable(wt.WorktreeDir) })
+
+	insp, err := store.InspectWorktree(ctx, wt.ID)
+	if err != nil || len(insp.Blockers) != 0 {
+		t.Fatalf("inspection = %+v, %v, want no blockers", insp, err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	err = store.RemoveWorktree(ctx, wt.ID, RemoveWorktreeOptions{})
+	if err == nil || !strings.Contains(err.Error(), "staged refusal") {
+		t.Fatalf("RemoveWorktree = %v, want the staged git refusal", err)
+	}
+	var blocker *WorktreeBlockerError
+	if errors.As(err, &blocker) {
+		t.Fatalf("RemoveWorktree = %v, want a plain git failure after a clean inspection", err)
+	}
+	for _, dir := range []string{roDir, filepath.Join(roDir, "inner")} {
+		if info, serr := os.Stat(dir); serr != nil || info.Mode().Perm() != 0o555 {
+			t.Fatalf("mode of %s changed by the refused removal: %v, %v", dir, info, serr)
+		}
+	}
+	if err := os.Chmod(roDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(roDir, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(roDir, "inner", "keep.txt")); rerr != nil || string(data) != "keep" {
+		t.Fatalf("ignored file harmed by the refused removal: %q, %v", string(data), rerr)
+	}
+	if _, found, gerr := store.GetWorktree(wt.ID); gerr != nil || !found {
+		t.Fatalf("managed row lost: found=%v err=%v", found, gerr)
+	}
+	if !strings.Contains(mustGit(t, repo, "worktree", "list", "--porcelain"), filepath.Base(wt.WorktreeDir)) {
+		t.Fatal("git registration lost after the refused removal")
+	}
+	if status := mustGit(t, wt.WorktreeDir, "status", "--porcelain=v1", "--untracked-files=all"); status != "" {
+		t.Fatalf("worktree changed by the refused removal: %q", status)
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+// `git worktree remove` does not roll back: when it fails after dropping the registration, the
+// row must not outlive it. The failure is staged with a `git` on PATH that drops the registration
+// and the worktree's .git file, leaves the other files, and exits as git does (255).
+func TestRemoveWorktreeFinishesRemovalGitAbandonedPartWay(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell wrapper test requires non-windows")
+	}
+	repo := initTestGitRepo(t)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	mustWriteFile(t, filepath.Join(binDir, "git"), "#!/bin/sh\n"+
+		"case \" $* \" in\n"+
+		"  *\" worktree remove \"*)\n"+
+		"    for last in \"$@\"; do :; done\n"+
+		"    admin=$('"+realGit+"' -C \"$last\" rev-parse --absolute-git-dir) || exit 99\n"+
+		"    rm -rf \"$admin\" \"$last/.git\"\n"+
+		"    echo \"error: failed to delete '$last': Permission denied\" >&2; exit 255 ;;\n"+
+		"esac\n"+
+		"exec '"+realGit+"' \"$@\"\n", 0o755)
+
+	store, _ := newTestWorkspaceStore(t)
+	ctx := context.Background()
+	wt, err := store.CreateWorktree(ctx, CreateWorktreeOptions{SourceDir: repo, Title: "Abandoned Remove"})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := store.RemoveWorktree(ctx, wt.ID, RemoveWorktreeOptions{}); err != nil {
+		t.Fatalf("RemoveWorktree after git abandoned the removal: %v", err)
+	}
+	if _, lerr := os.Lstat(wt.WorktreeDir); !os.IsNotExist(lerr) {
+		t.Fatalf("worktree dir still present: %v", lerr)
+	}
+	if _, found, gerr := store.GetWorktree(wt.ID); gerr != nil || found {
+		t.Fatalf("managed row still present: found=%v err=%v", found, gerr)
+	}
+	if list := mustGit(t, repo, "worktree", "list", "--porcelain"); strings.Contains(list, filepath.Base(wt.WorktreeDir)) {
+		t.Fatalf("git registration still present:\n%s", list)
+	}
+	if branches := mustGit(t, repo, "branch", "--list", wt.Branch); branches != "" {
+		t.Fatalf("merged worktree branch still present: %q", branches)
+	}
+	if _, serr := os.Stat(filepath.Join(repo, "README.md")); serr != nil {
+		t.Fatalf("primary checkout harmed: %v", serr)
+	}
+}

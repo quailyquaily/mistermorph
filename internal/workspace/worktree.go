@@ -534,7 +534,7 @@ func (s *Store) inspectWorktreeWithCheck(ctx context.Context, idOrDir string, ac
 		insp.Blockers = appendUniqueBlocker(insp.Blockers, BlockerGitLocked)
 	}
 
-	statusRaw, statusErr := runGit(ctx, wt.WorktreeDir, defaultGitTimeout, "status", "--porcelain=v1")
+	statusRaw, statusErr := runGit(ctx, wt.WorktreeDir, defaultGitTimeout, worktreeDirtyStatusArgs()...)
 	if statusErr != nil {
 		gitFailed = true
 		insp.Warnings = append(insp.Warnings, fmt.Sprintf("git status failed: %v", statusErr))
@@ -697,22 +697,43 @@ func (s *Store) RemoveWorktree(ctx context.Context, idOrDir string, opts RemoveW
 			}
 		}
 
-		removeArgs := []string{"worktree", "remove"}
 		if opts.Force {
-			removeArgs = append(removeArgs, "--force", "--force")
-		}
-		removeArgs = append(removeArgs, wt.WorktreeDir)
-		if _, rmErr := runGit(ctx, wt.RepoRoot, defaultGitTimeout, removeArgs...); rmErr != nil {
-			if opts.Force {
+			removeArgs := []string{"worktree", "remove", "--force", "--force", wt.WorktreeDir}
+			if _, rmErr := runGit(ctx, wt.RepoRoot, defaultGitTimeout, removeArgs...); rmErr != nil {
 				makeTreeWritable(wt.WorktreeDir)
 				if _, retryErr := runGit(ctx, wt.RepoRoot, defaultGitTimeout, removeArgs...); retryErr != nil {
 					if rmAllErr := os.RemoveAll(wt.WorktreeDir); rmAllErr != nil {
 						return fmt.Errorf("remove worktree dir %s: %w", wt.WorktreeDir, retryErr)
 					}
 				}
-			} else {
-				restoreLinks()
-				return fmt.Errorf("git worktree remove %s: %w", wt.WorktreeDir, rmErr)
+			}
+		} else {
+			// `git worktree remove` deletes the checkout and its registration in one go and does not
+			// roll back: a directory it cannot write to (.worktreeinclude restores read-only modes
+			// such as 0555) would stop it part-way, with the registration already gone. So give the
+			// owner write access to every directory first; directory modes are not tracked by git,
+			// so the checkout stays clean, and they are put back when git refuses the removal.
+			restoreModes := makeTreeWritableForRemoval(wt.WorktreeDir)
+			// git's own safety check reads `git status` through the repository's display config;
+			// pin it so that check sees untracked files exactly as the inspection above did.
+			removeArgs := []string{"-c", "status.showUntrackedFiles=all", "worktree", "remove", wt.WorktreeDir}
+			if _, rmErr := runGit(ctx, wt.RepoRoot, defaultGitTimeout, removeArgs...); rmErr != nil {
+				registered, regErr := isWorktreeGitRegistered(ctx, wt.RepoRoot, wt.WorktreeDir)
+				if regErr != nil || registered {
+					// git refused before deleting anything (or we cannot tell): leave the worktree
+					// exactly as it was, with its row.
+					restoreModes()
+					restoreLinks()
+					return fmt.Errorf("git worktree remove %s: %w", wt.WorktreeDir, rmErr)
+				}
+				// git passed its own checks, dropped the registration and then failed while
+				// deleting files. The checkout was verified clean, so what is left is a remnant of
+				// a removal already under way: finish it rather than keep a row for a directory git
+				// no longer knows.
+				makeTreeWritable(wt.WorktreeDir)
+				if rmAllErr := os.RemoveAll(wt.WorktreeDir); rmAllErr != nil {
+					return fmt.Errorf("finish removing worktree dir %s after git worktree remove failed (%v): %w", wt.WorktreeDir, rmErr, rmAllErr)
+				}
 			}
 		}
 	} else if lerr != nil && !os.IsNotExist(lerr) {
@@ -905,6 +926,79 @@ func resolveTargetBaseCommit(ctx context.Context, wt ManagedWorktree) string {
 		}
 	}
 	return strings.TrimSpace(wt.BaseSHA)
+}
+
+// worktreeDirtyStatusArgs is the `git status` call that decides whether a worktree holds
+// uncommitted work. Every option that could hide a change is given explicitly, so the answer does
+// not depend on the display config of the repository, the worktree or the user
+// (status.showUntrackedFiles=no would otherwise hide untracked files, which a removal deletes).
+// Ignored files stay out: they are disposable by the user's own .gitignore.
+func worktreeDirtyStatusArgs() []string {
+	return []string{
+		"-c", "status.showUntrackedFiles=all",
+		"status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none",
+	}
+}
+
+// makeTreeWritableForRemoval gives the owner read, write and search access to every directory under
+// root that lacks it, without following symlinks, and returns a function that puts the previous
+// modes back (for directories that still exist).
+func makeTreeWritableForRemoval(root string) (restore func()) {
+	type savedMode struct {
+		path string
+		perm os.FileMode
+	}
+	var saved []savedMode
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if d == nil || !d.IsDir() {
+			return nil
+		}
+		info, statErr := os.Lstat(p)
+		if statErr != nil || !info.IsDir() {
+			return nil
+		}
+		perm := info.Mode().Perm()
+		if perm&0o700 == 0o700 {
+			return nil
+		}
+		// WalkDir reports a directory before reading it, so opening it up here lets the walk go on
+		// into it. When the first read already failed (err != nil), nothing below it is visited.
+		if chmodErr := os.Chmod(p, perm|0o700); chmodErr == nil {
+			saved = append(saved, savedMode{path: p, perm: perm})
+		}
+		return nil
+	})
+	return func() {
+		for i := len(saved) - 1; i >= 0; i-- {
+			if info, err := os.Lstat(saved[i].path); err == nil && info.IsDir() {
+				_ = os.Chmod(saved[i].path, saved[i].perm)
+			}
+		}
+	}
+}
+
+// isWorktreeGitRegistered reports whether git still lists worktreeDir as a working tree of the
+// repository.
+func isWorktreeGitRegistered(ctx context.Context, repoRoot, worktreeDir string) (bool, error) {
+	out, err := runGit(ctx, repoRoot, defaultGitTimeout, "worktree", "list", "--porcelain")
+	if err != nil {
+		return false, err
+	}
+	targetClean := filepath.Clean(worktreeDir)
+	targetReal := targetClean
+	if resolved, evalErr := filepath.EvalSymlinks(targetClean); evalErr == nil {
+		targetReal = filepath.Clean(resolved)
+	}
+	for _, rawLine := range strings.Split(out, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if !strings.HasPrefix(line, "worktree ") {
+			continue
+		}
+		if sameOrRealMatch(targetClean, targetReal, strings.TrimSpace(strings.TrimPrefix(line, "worktree "))) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func isWorktreeGitLocked(ctx context.Context, repoRoot, worktreeDir string) (bool, error) {
