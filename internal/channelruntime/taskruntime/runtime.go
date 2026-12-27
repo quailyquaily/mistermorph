@@ -871,9 +871,13 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		}
 		closeConfiguredMCP := closeTaskMCP
 		closeTaskMCP = func() error { return errors.Join(closePluginMCP(), closeConfiguredMCP()) }
+		var roleAllow func(string) bool
 		if len(req.AllowedTools) > 0 {
 			roleFilter := agent.WorkerRole{Tools: req.AllowedTools}
+			roleAllow = roleFilter.AllowsTool
 			restrictRegistryToRole(reg, roleFilter)
+			// Server-level filter avoids connecting servers with zero matching prefixed tools;
+			// tool-level correctness is enforced via roleAllow in ToolSearchOptionWithAllow.
 			mcpServers = filterMCPServersForRole(mcpServers, roleFilter)
 		}
 		// With tool search, MCP tools stay hidden until found, except the referenced servers'
@@ -884,11 +888,11 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 				if found, loadErr := contextcheckpoint.LoadFoundTools(rt.contextCheckpointRoot(), conversationKey); loadErr != nil {
 					logger.Warn("tool_search_found_tools_unreadable", "error", loadErr.Error())
 				} else {
-					foundTools = found
+					foundTools = filterToolNames(found, roleAllow)
 				}
 			}
-			visible := append(append(newToolNames(reg, registeredBefore), foundTools...), explicitVisible...)
-			option, closeSearch, searchErr := ToolSearchOption(reg, mcpServers, runtimeToolsConfig.ToolSearch, visible, logger)
+			visible := filterToolNames(append(append(newToolNames(reg, registeredBefore), foundTools...), explicitVisible...), roleAllow)
+			option, closeSearch, searchErr := ToolSearchOptionWithAllow(reg, mcpServers, runtimeToolsConfig.ToolSearch, visible, roleAllow, logger)
 			if searchErr != nil {
 				return preparedRuntimeRun{}, searchErr
 			}
@@ -1135,6 +1139,19 @@ func restrictRegistryToRole(reg *tools.Registry, role agent.WorkerRole) {
 			reg.Remove(t.Name())
 		}
 	}
+}
+
+func filterToolNames(names []string, allow func(string) bool) []string {
+	if allow == nil || len(names) == 0 {
+		return names
+	}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if allow(name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func filterMCPServersForRole(servers []mcphost.ServerStatus, role agent.WorkerRole) []mcphost.ServerStatus {
