@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-6 at your gates | 5 with the agent | 344 done | 79 sent back
-Drawn Dec 27, 16:32 | https://github.com/quailyquaily/mistermorph
+6 at your gates | 5 with the agent | 344 done | 80 sent back
+Drawn Dec 27, 16:33 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (3)                                 never built
     FT351    1d  iOS share extension: verify nsh embedding and App Group handoff
@@ -11,21 +11,21 @@ BACKLOG (3)                                 never built
     FT359   20h  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
 
-NEW (3)                                     avg stay 2h
-    FT364    2h  LLM request resilience: fast-path context-length 400s, primary
-                 429 `Retry-After` backoff, transient 400 NaN/param
-                 self-healing, and lease `WithTaskTimeout` (round 2)
+NEW (2)                                     avg stay 2h
     FT368    2h  Coder sessions: automatic idle CLI sleep to reclaim RAM and
                  singleflight transparent wake-on-message (round 2)
     FT366    1h  Skills: opt-in post-turn automatic skill extraction suggestion
                  cards (`skills.auto_extract.enabled`) (round 2)
 
-REVIEW (2)                                  avg stay 33m
+REVIEW (3)                                  avg stay 33m
     FT363   41m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
                  streaming runaway detector, normalized loop guard, active-wait
                  clock, and MCP reconnect (round 3)
     FT369    1m  Console & Solo: Away Recaps (inline timeline topic recaps and
                  Solo "while you were away" digest) (round 3)
+    FT364    1m  LLM request resilience: fast-path context-length 400s, primary
+                 429 `Retry-After` backoff, transient 400 NaN/param
+                 self-healing, and lease `WithTaskTimeout` (round 3)
 
 READY (6) [!]                               avg stay 5h
   * FT371    6h  Console Solo dashboard: the Working group defaults open, like
@@ -42,7 +42,7 @@ READY (6) [!]                               avg stay 5h
                  (`morph-relay-e2e/v1`), automatic LAN/Tailnet direct upgrade,
                  and Desktop/Mobile QR pairing loop (round 2)
                  > Check, then ship
-  * FT372   32m  Disable telemetry for coding agents morph launches
+  * FT372   33m  Disable telemetry for coding agents morph launches
                  > Check, then ship
   * FT362   17m  Context compaction: lossless Markdown archives, kept-tail tool
                  output clearing, `wireRatio` anti-thrash, and identifier/rule
