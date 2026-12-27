@@ -169,3 +169,9 @@ notes:
 - [P2] internal/coderusage/agy.go:298: a `/model` run that exits non-zero after printing a valid envelope still returns its ID and nil; require a clean exit for this probe (as the plan requires: a failed run is an error) so a failed or timed-out probe is not cached as success.
 - [P2] internal/codersessions/agy_stream.go:74: on a resumed/seeded restart the probe cache is dropped but the previous process's `s.model` is kept, so a new process whose `init.model` is empty records the old ID with zero probes; the effective model must be settled per process — clear or revalidate `s.model` at every process start.
 - [P2] internal/codersessions/agy_stream.go:123: an empty-reply task's `agyNoTextReply` is sent only after `usageModels` waits for the probe; send the streamed no-text notice before settling usage so the wait affects only usage recording, not user-visible output.
+
+## factory · 2026-12-27 10:12
+Merged into `master` at `ded54ffa3d431de08df2b2ce32e39992c51b113c`.
+Tagged: `v0.3.219`.
+Closed: none (no linked issue or PR).
+Branch `factory/FT370-agy-stream-json-probe-effective-model-for-usage` not deleted (ship has no `clean` action).

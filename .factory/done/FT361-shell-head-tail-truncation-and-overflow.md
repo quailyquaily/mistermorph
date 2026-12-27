@@ -108,3 +108,9 @@ notes:
 - [P3] tools/builtin/shell_overflow_test.go:123: permission assertions assume Unix mode bits and would fail on Windows; cross-platform tests should assert per-platform permission semantics.
 
 Manager verified gofmt clean, go vet and go test pass on tools/builtin, internal/configdefaults and cmd/mistermorph/consolecmd (GOTOOLCHAIN=auto). Coder review ran full gofmt/vet/go test ./... pass (179 packages). Not checked: native Windows powershell runtime and Windows permission behaviour.
+
+## factory · 2026-12-27 10:12
+Merged into `master` at `b8400616f043e1a7899b45320a7dbc7076781864`.
+Tagged: `v0.3.219`.
+Closed: none (no linked issue or PR).
+Branch `factory/FT361-shell-head-tail-truncation-and-overflow` not deleted (ship has no `clean` action).

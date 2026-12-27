@@ -175,3 +175,8 @@ notes:
 - [P3] docs/tools.md:819: docs say CLI clarification questions still appear when Copilot approval bypass is on, but internal/codersessions/copilot.go:295,568 declare no form capability and decline forms in that mode; document the exception.
 - [P3] internal/coderusage/copilot_read_test.go:144: the new quota test executes a no-extension #!/bin/sh script without the Windows skip other CLI tests in the package use; a native Windows process cannot run this fake — use a cross-platform fake or skip as elsewhere.
 Tests: coder (Codex) ran the full Go gate (gofmt/vet/go test ./..., GOTOOLCHAIN=auto) PASS, nsh check PASS (0 errors), and web/console-nsh/scripts/test.sh PASS (270 files, 0 failed); git diff --check PASS and no never-path changed. Not checked: live authenticated Copilot end-to-end, Windows/macOS/mobile, go test -race. Installs: none.
+
+## factory · 2026-12-27 10:12
+Not shipped: merge into `master` conflicts with `master` at `ded54ffa3d431de08df2b2ce32e39992c51b113c`.
+Conflicting files: `assets/config/config.example.yaml`, `internal/codersessions/sessions.go`, `internal/codersessions/sessions_test.go`, `web/vitepress/docs/guide/built-in-tools.md`.
+Back in `review/`; the next review merges `master` and fixes it.

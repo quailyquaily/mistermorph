@@ -80,3 +80,9 @@ notes:
 - [P2] desktop/nsh/src/shell/gtk.rs:375: The build report's account of the tiling-WM clipping cause is weakly evidenced: under GTK 4.22.4 Broadway simulation, even with a 1000pt minimum, a 720pt resize gave child widgets 720pt. A real WM forcing the size should make windowSize() reflect the actual available width; behaviour below 360x480 is also unconfirmed.
 - [P2] desktop/nsh/src/shell/gpui.rs:438: In a 360x480 window, proxy-start failure details and switch-confirmation warnings may wrap past the available height with no vertical scroll in the outer container; confirm/cancel buttons must stay reachable at narrow sizes.
 Tests: factory test (`gofmt -l` empty, `go vet ./...`, `go test ./...`) passed in the review worktree; `cargo test` in desktop/nsh passed (168 passed, 6 ignored, plus 2 integration tests); GTK shell tests under gtk4-broadwayd passed (3). No installs. Not checked: no real X11/Wayland/sway/i3 session, so interactive drag and 979/720/400pt reflow in chat/settings/plugin canvas are unverified; GPUI is cfg'd out on Linux, so macOS/Windows builds and the macOS traffic-light inset at narrow widths are unverified.
+
+## factory · 2026-12-27 10:12
+Merged into `master` at `24f1ba174a989a596e799bef35fd29d7731702ec`.
+Tagged: `v0.3.219`.
+Closed: none (no linked issue or PR).
+Branch `factory/FT360-desktop-min-width-blocks-mobile-breakpoint` not deleted (ship has no `clean` action).
