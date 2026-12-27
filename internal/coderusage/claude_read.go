@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,47 @@ import (
 
 // ClaudeReadTimeout bounds a quota read: Claude Code starting and answering /usage.
 const ClaudeReadTimeout = 30 * time.Second
+
+var claudeTelemetryEnvVars = [][2]string{
+	{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"},
+	{"DISABLE_TELEMETRY", "1"},
+}
+
+func isClaudeTelemetryEnvKey(key string) bool {
+	for _, kv := range claudeTelemetryEnvVars {
+		if runtime.GOOS == "windows" {
+			if strings.EqualFold(key, kv[0]) {
+				return true
+			}
+		} else if key == kv[0] {
+			return true
+		}
+	}
+	return false
+}
+
+// ClaudeEnv returns a child environment for launching `claude` with telemetry and
+// nonessential background traffic disabled (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
+// and `DISABLE_TELEMETRY=1`; `claude --help` exposes no telemetry flag). When env is nil,
+// os.Environ() is used as the base. Pre-existing definitions of those keys are stripped
+// before appending so the child sees a single unambiguous `=1` entry for each.
+func ClaudeEnv(env []string) []string {
+	base := env
+	if base == nil {
+		base = os.Environ()
+	}
+	out := make([]string, 0, len(base)+len(claudeTelemetryEnvVars))
+	for _, entry := range base {
+		if k, _, ok := strings.Cut(entry, "="); ok && isClaudeTelemetryEnvKey(k) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	for _, kv := range claudeTelemetryEnvVars {
+		out = append(out, kv[0]+"="+kv[1])
+	}
+	return out
+}
 
 // ReadClaudeQuota asks Claude Code for its subscription usage: `claude -p /usage`, a local command
 // that calls no model and uses no quota, without saving a session. command is the claude
@@ -26,9 +68,7 @@ func ReadClaudeQuota(ctx context.Context, command string, env []string) (Quota, 
 	ctx, cancel := context.WithTimeout(ctx, ClaudeReadTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, command, "-p", "/usage", "--output-format", "json", "--no-session-persistence")
-	if env != nil {
-		cmd.Env = env
-	}
+	cmd.Env = ClaudeEnv(env)
 	// The read is about the account, not a folder: it runs in the home folder (Claude Code keeps
 	// a project folder for where it runs, and the home folder's is likely there already).
 	if home, err := os.UserHomeDir(); err == nil {

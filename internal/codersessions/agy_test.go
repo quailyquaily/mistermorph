@@ -655,7 +655,7 @@ func TestAgyStreamCLIArgsAndResumeUsage(t *testing.T) {
 		t.Fatalf("second launch args = %v, want %v", starts[1], wantSecond)
 	}
 	for i, args := range starts {
-		for _, forbidden := range []string{"-p", "--model", "--settings"} {
+		for _, forbidden := range []string{"-p", "--model", "--settings", "--disable-telemetry", "--disable_telemetry"} {
 			if slices.Contains(args, forbidden) {
 				t.Fatalf("launch %d unexpectedly passed %s: %v", i, forbidden, args)
 			}
@@ -1140,4 +1140,13 @@ func TestAgyStreamModelProbe(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAgyACPArgs(t *testing.T) {
+	if got, want := agyACPArgs(false), []string{"acp", "--disable-telemetry"}; !slices.Equal(got, want) {
+		t.Fatalf("agyACPArgs(false) = %v, want %v", got, want)
+	}
+	if got, want := agyACPArgs(true), []string{"acp", "--disable-telemetry", "--dangerously-skip-permissions"}; !slices.Equal(got, want) {
+		t.Fatalf("agyACPArgs(true) = %v, want %v", got, want)
+	}
 }

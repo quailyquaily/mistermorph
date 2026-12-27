@@ -12,6 +12,16 @@ import (
 
 const agySignIn = "agy is not signed in: run agy once in a terminal and sign in with a Google account, then try again"
 
+// agyACPArgs builds the command line for a persistent `agy acp` stdio server,
+// disabling telemetry via the `agy acp --disable-telemetry` flag.
+func agyACPArgs(bypass bool) []string {
+	args := []string{"acp", "--disable-telemetry"}
+	if bypass {
+		args = append(args, "--dangerously-skip-permissions")
+	}
+	return args
+}
+
 // agyACP runs one prompt over `agy acp` (retained while the default `agy` path uses headless
 // `stream-json` so `agy` honors `~/.gemini/antigravity-cli/settings.json` model selection).
 func (s *session) agyACP(ctx context.Context, req Request) (string, coderusage.Run, bool, error) {
@@ -144,11 +154,7 @@ func (s *session) agyACP(ctx context.Context, req Request) (string, coderusage.R
 		return s.rpc.reply(ctx, m.ID, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": p.Options[choice].ID}})
 	}
 	if s.rpc == nil {
-		args := []string{"acp"}
-		if req.BypassApprovals {
-			args = append(args, "--dangerously-skip-permissions")
-		}
-		r, err := startRPC(req, args...)
+		r, err := startRPC(req, agyACPArgs(req.BypassApprovals)...)
 		if err != nil {
 			return "", run, false, err
 		}
