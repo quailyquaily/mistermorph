@@ -42,7 +42,22 @@ const (
 	DefaultAgentLinkQueueTTL                 = 24 * time.Hour
 	DefaultAgentLinkInactiveAfter            = 24 * time.Hour
 	DefaultAgentLinkReplyTimeout             = 2 * time.Minute
+	DefaultConsoleAwayRecapEnabled           = true
+	DefaultConsoleAwayRecapQuietMinutes      = 5
+	MinConsoleAwayRecapQuietMinutes          = 1
+	MaxConsoleAwayRecapQuietMinutes          = 1440
 )
+
+// ClampConsoleAwayRecapQuietMinutes clamps quietMinutes into [1, 1440].
+func ClampConsoleAwayRecapQuietMinutes(quietMinutes int) int {
+	if quietMinutes < MinConsoleAwayRecapQuietMinutes {
+		return MinConsoleAwayRecapQuietMinutes
+	}
+	if quietMinutes > MaxConsoleAwayRecapQuietMinutes {
+		return MaxConsoleAwayRecapQuietMinutes
+	}
+	return quietMinutes
+}
 
 // Apply sets all shared defaults used by CLI and desktop console mode.
 func Apply(v *viper.Viper) {
@@ -133,6 +148,8 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("console.endpoints", []map[string]any{})
 	v.SetDefault("console.max_concurrency", DefaultChannelMaxConcurrency)
 	v.SetDefault("console.user_name", "")
+	v.SetDefault("console.away_recap.enabled", DefaultConsoleAwayRecapEnabled)
+	v.SetDefault("console.away_recap.quiet_minutes", DefaultConsoleAwayRecapQuietMinutes)
 
 	v.SetDefault("telegram.poll_timeout", DefaultTelegramPollTimeout)
 	v.SetDefault("telegram.group_trigger_mode", DefaultGroupTriggerMode)

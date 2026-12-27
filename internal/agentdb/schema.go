@@ -31,8 +31,25 @@ func migrations() []sqlitedb.Migration {
 		{Name: "give roles their tools", SQL: roleToolsSQL},
 		{Name: "create Console devices and give sessions their device", SQL: consoleDevicesSQL},
 		{Name: "give Console devices their trust", SQL: consoleDeviceTrustSQL},
+		{Name: "create topic recaps", SQL: topicRecapsSQL},
 	}
 }
+
+// topicRecapsSQL: inline away recaps generated for Console topics after a quiet period, anchored
+// after a task ID without mutating task journal records.
+const topicRecapsSQL = `
+CREATE TABLE topic_recaps (
+	id            TEXT PRIMARY KEY,
+	topic_id      TEXT NOT NULL,
+	after_task_id TEXT NOT NULL,
+	ask           TEXT NOT NULL,
+	recap         TEXT NOT NULL,
+	model         TEXT DEFAULT '',
+	created_at    TEXT NOT NULL,
+	UNIQUE (topic_id, after_task_id)
+);
+CREATE INDEX topic_recaps_by_topic_created ON topic_recaps (topic_id, created_at);
+`
 
 // consoleDevicesSQL: the devices that are logged in to the Console. A session belongs to one device;
 // a session from before this step gets a device of its own, without a name.

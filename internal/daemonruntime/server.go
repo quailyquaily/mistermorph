@@ -228,6 +228,9 @@ type TaskTopicRoutes struct {
 	// does, but saves nothing: the rename dialog offers it as a draft. Nil when the runtime does not
 	// name topics.
 	SuggestTopicTitle func(context.Context, string) (TopicTitleSuggestion, error)
+	// ServeTopicRecaps handles GET and POST /topics/{topic_id}/recaps; nil when the runtime keeps no
+	// away recaps.
+	ServeTopicRecaps func(http.ResponseWriter, *http.Request, string)
 	// SetTopicTags replaces a topic's tags; nil when the runtime has no taggable topics.
 	SetTopicTags func(topicID string, tags []string) (TopicInfo, error)
 	// SetTopicPlugins replaces the plugins loaded in a topic; nil when the runtime keeps none.

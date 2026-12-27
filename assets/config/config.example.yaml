@@ -826,6 +826,14 @@ console:
   # keep their own max_concurrency, and there is no process-wide total. Set 1 to run one topic
   # at a time; values below 1 use the default (8). Applied when Console reloads its config.
   max_concurrency: 8
+  # Inline topic recaps and the Solo "While you were away" digest shown when returning after a
+  # quiet period. Incognito topics and single-turn plain Q&A without tool work are never recapped.
+  away_recap:
+    # Enable away recaps in Console topics and the Solo away digest.
+    enabled: true
+    # Minutes of zero topic activity (and Solo absence) required before an away recap or digest is
+    # offered. Clamped to [1, 1440].
+    quiet_minutes: 5
   # Channel runtimes managed in-process by `morph console serve`.
   # Managed runtimes are merged into Console itself:
   # - they do not appear as separate endpoints
