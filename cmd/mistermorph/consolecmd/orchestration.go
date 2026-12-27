@@ -141,9 +141,7 @@ func (r *consoleLocalRuntime) topicSettledAt(topicID string) (time.Time, bool) {
 	return latest, true
 }
 
-func (r *consoleLocalRuntime) checkOrchestrationPlugin(generation *consoleLocalRuntimeGeneration, pluginName string) (*plugins.Plugin, error) {
-	stateDir := ""
-	pluginsEnabled := ""
+func (r *consoleLocalRuntime) orchestrationPluginStoreEnv(generation *consoleLocalRuntimeGeneration) (stateDir, pluginsEnabled string) {
 	if generation != nil {
 		stateDir = strings.TrimSpace(generation.paths.StateDir)
 		if generation.reader != nil {
@@ -153,7 +151,17 @@ func (r *consoleLocalRuntime) checkOrchestrationPlugin(generation *consoleLocalR
 	if stateDir == "" && r != nil {
 		stateDir = strings.TrimSpace(r.runtimePaths.StateDir)
 	}
+	return stateDir, pluginsEnabled
+}
+
+func (r *consoleLocalRuntime) checkOrchestrationPlugin(generation *consoleLocalRuntimeGeneration, pluginName string) (*plugins.Plugin, error) {
+	stateDir, pluginsEnabled := r.orchestrationPluginStoreEnv(generation)
 	return plugins.CheckOrchestrationCapability(stateDir, pluginsEnabled, pluginName)
+}
+
+func (r *consoleLocalRuntime) verifyAttachedOrchestrationPlugins(generation *consoleLocalRuntimeGeneration, pluginNames []string) error {
+	stateDir, pluginsEnabled := r.orchestrationPluginStoreEnv(generation)
+	return plugins.VerifyInstalledAndEnabledPlugins(stateDir, pluginsEnabled, pluginNames)
 }
 
 func parseOrchestrationSessionID(raw string) (topicID, sessionID string, ok bool) {
@@ -379,6 +387,9 @@ func (r *consoleLocalRuntime) CreateTopic(ctx context.Context, req plugins.Orche
 		if err != nil {
 			return plugins.OrchestrationCreateResponse{}, daemonruntime.BadRequest(err.Error())
 		}
+		if err := r.verifyAttachedOrchestrationPlugins(generation, attachedPlugins); err != nil {
+			return plugins.OrchestrationCreateResponse{}, daemonruntime.BadRequest(fmt.Sprintf("attach_plugins: %s", err.Error()))
+		}
 	}
 
 	resolvedRole, err := resolveExplicitTopicRole(ctx, generation, req.Role, req.Coder, req.ModelProfile)
@@ -409,7 +420,12 @@ func (r *consoleLocalRuntime) CreateTopic(ctx context.Context, req plugins.Orche
 		baseWorkspaceDir = validated
 	} else if originTopicID != "" {
 		if res, wsErr := r.workspaceForTopic(ctx, originTopicID, defaultWorkspaceDir); wsErr == nil && strings.TrimSpace(res.WorkspaceDir) != "" {
-			baseWorkspaceDir = strings.TrimSpace(res.WorkspaceDir)
+			if validated, valErr := workspace.ValidateDir(res.WorkspaceDir, nil); valErr == nil {
+				if eval, evalErr := filepath.EvalSymlinks(validated); evalErr == nil && strings.TrimSpace(eval) != "" {
+					validated = eval
+				}
+				baseWorkspaceDir = validated
+			}
 		}
 	}
 	if baseWorkspaceDir == "" && defaultWorkspaceDir != "" {
@@ -423,7 +439,6 @@ func (r *consoleLocalRuntime) CreateTopic(ctx context.Context, req plugins.Orche
 
 	topicID := newOrchestrationTopicID()
 	effectiveWorkspaceDir := baseWorkspaceDir
-	shouldAttachWorkspace := explicitWorkspace
 	var cleanupWorktree func()
 
 	if worktreeMode == plugins.OrchestrationWorktreeNew {
@@ -437,7 +452,6 @@ func (r *consoleLocalRuntime) CreateTopic(ctx context.Context, req plugins.Orche
 		}
 		cleanupWorktree = wtCleanup
 		effectiveWorkspaceDir = wtDir
-		shouldAttachWorkspace = true
 	} else if effectiveCoder != "" && effectiveWorkspaceDir == "" {
 		dir, _, dirErr := r.resolveDirectCoderWorkspaceDir(generation, "", "")
 		if dirErr != nil {
@@ -473,7 +487,10 @@ func (r *consoleLocalRuntime) CreateTopic(ctx context.Context, req plugins.Orche
 		return plugins.OrchestrationCreateResponse{}, err
 	}
 
-	if effectiveCoder == "" && shouldAttachWorkspace && effectiveWorkspaceDir != "" {
+	// Persist effectiveWorkspaceDir on the topic at creation for both initial-task and taskless
+	// creates (including workspace derived from origin_session), so the workspace_dir returned at
+	// create is always the workspace stored on the topic and used by subsequent send/status calls.
+	if effectiveCoder == "" && effectiveWorkspaceDir != "" {
 		if wsStore := r.currentWorkspaceStore(); wsStore != nil {
 			if _, _, wsErr := wsStore.Set(buildConsoleConversationKey(topic.ID), workspace.Attachment{WorkspaceDir: effectiveWorkspaceDir}); wsErr != nil {
 				_, _ = r.deleteTopic(topic.ID)

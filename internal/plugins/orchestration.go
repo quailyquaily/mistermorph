@@ -52,44 +52,54 @@ func NewCapabilityNotDeclaredError(message string) *CapabilityError {
 	}
 }
 
-// CheckCapability verifies that plugins are not globally disabled, that pluginName names an
-// installed and currently enabled plugin in s, and that its manifest declares capability.
-// Any missing, disabled, unreadable, or undeclared state fails closed with 403 capability_not_declared.
-func (s *Store) CheckCapability(pluginsEnabled, pluginName, capability string) (*Plugin, error) {
+// CheckInstalledAndEnabled verifies that plugins are not globally disabled and that pluginName
+// names an installed, currently enabled, loadable plugin in s.
+func (s *Store) CheckInstalledAndEnabled(pluginsEnabled, pluginName string) (*Plugin, error) {
 	if s == nil || strings.TrimSpace(s.stateDir) == "" {
-		return nil, NewCapabilityNotDeclaredError("plugins store is unavailable")
+		return nil, fmt.Errorf("plugins store is unavailable")
 	}
 	if strings.EqualFold(strings.TrimSpace(pluginsEnabled), "false") {
-		return nil, NewCapabilityNotDeclaredError("plugins are disabled")
+		return nil, fmt.Errorf("plugins are disabled")
 	}
 	name := strings.TrimSpace(pluginName)
 	if name == "" {
-		return nil, NewCapabilityNotDeclaredError("plugin name is required")
+		return nil, fmt.Errorf("plugin name is required")
 	}
 	if !ValidName(name) {
-		return nil, NewCapabilityNotDeclaredError(fmt.Sprintf("plugin %q is not installed", name))
+		return nil, fmt.Errorf("plugin %q is not installed", name)
 	}
 	records, err := s.List()
 	if err != nil {
-		return nil, NewCapabilityNotDeclaredError(fmt.Sprintf("plugins index could not be read: %v", err))
+		return nil, fmt.Errorf("plugins index could not be read: %v", err)
 	}
 	for _, r := range records {
 		if r.Name != name {
 			continue
 		}
 		if !r.Enabled {
-			return nil, NewCapabilityNotDeclaredError(fmt.Sprintf("plugin %q is disabled", name))
+			return nil, fmt.Errorf("plugin %q is disabled", name)
 		}
 		p, loadErr := s.Load(r)
 		if loadErr != nil {
-			return nil, NewCapabilityNotDeclaredError(fmt.Sprintf("plugin %q could not be loaded: %v", name, loadErr))
-		}
-		if !p.HasCapability(capability) {
-			return nil, NewCapabilityNotDeclaredError(fmt.Sprintf("plugin %q does not declare the %q capability", name, capability))
+			return nil, fmt.Errorf("plugin %q could not be loaded: %v", name, loadErr)
 		}
 		return p, nil
 	}
-	return nil, NewCapabilityNotDeclaredError(fmt.Sprintf("plugin %q is not installed", name))
+	return nil, fmt.Errorf("plugin %q is not installed", name)
+}
+
+// CheckCapability verifies that plugins are not globally disabled, that pluginName names an
+// installed and currently enabled plugin in s, and that its manifest declares capability.
+// Any missing, disabled, unreadable, or undeclared state fails closed with 403 capability_not_declared.
+func (s *Store) CheckCapability(pluginsEnabled, pluginName, capability string) (*Plugin, error) {
+	p, err := s.CheckInstalledAndEnabled(pluginsEnabled, pluginName)
+	if err != nil {
+		return nil, NewCapabilityNotDeclaredError(err.Error())
+	}
+	if !p.HasCapability(capability) {
+		return nil, NewCapabilityNotDeclaredError(fmt.Sprintf("plugin %q does not declare the %q capability", strings.TrimSpace(pluginName), capability))
+	}
+	return p, nil
 }
 
 // CheckOrchestrationCapability verifies that pluginName is installed, enabled, and declares
@@ -99,6 +109,24 @@ func CheckOrchestrationCapability(stateDir, pluginsEnabled, pluginName string) (
 		return nil, NewCapabilityNotDeclaredError("plugins state directory is unavailable")
 	}
 	return NewStore(stateDir).CheckCapability(pluginsEnabled, pluginName, CapabilityOrchestration)
+}
+
+// VerifyInstalledAndEnabledPlugins verifies that every plugin name in pluginNames is installed,
+// enabled, and loadable in stateDir's plugin store, reusing the same lookup as CheckCapability.
+func VerifyInstalledAndEnabledPlugins(stateDir, pluginsEnabled string, pluginNames []string) error {
+	if len(pluginNames) == 0 {
+		return nil
+	}
+	if strings.TrimSpace(stateDir) == "" {
+		return fmt.Errorf("plugins state directory is unavailable")
+	}
+	store := NewStore(stateDir)
+	for _, name := range pluginNames {
+		if _, err := store.CheckInstalledAndEnabled(pluginsEnabled, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // OrchestrationWorktreeInherit and OrchestrationWorktreeNew are the valid worktree modes for

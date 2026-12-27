@@ -71,6 +71,21 @@ func TestCapabilityOrchestrationParsePreviewAndGate(t *testing.T) {
 		t.Fatalf("SetEnabled(false): %v", err)
 	}
 	assertDenied("disabled plugin", "true", "swarm")
+
+	// VerifyInstalledAndEnabledPlugins reuses the same store lookup (without requiring the
+	// attached plugin itself to declare "orchestration").
+	if err := VerifyInstalledAndEnabledPlugins(stateDir, "true", []string{"plain"}); err != nil {
+		t.Fatalf("VerifyInstalledAndEnabledPlugins(plain) = %v, want nil", err)
+	}
+	if err := VerifyInstalledAndEnabledPlugins(stateDir, "true", []string{"plain", "swarm"}); err == nil || !strings.Contains(err.Error(), `"swarm" is disabled`) {
+		t.Fatalf("VerifyInstalledAndEnabledPlugins(disabled swarm) = %v, want disabled error naming swarm", err)
+	}
+	if err := VerifyInstalledAndEnabledPlugins(stateDir, "true", []string{"ghost"}); err == nil || !strings.Contains(err.Error(), `"ghost" is not installed`) {
+		t.Fatalf("VerifyInstalledAndEnabledPlugins(ghost) = %v, want not installed error naming ghost", err)
+	}
+	if err := VerifyInstalledAndEnabledPlugins(stateDir, "false", []string{"plain"}); err == nil || !strings.Contains(err.Error(), "plugins are disabled") {
+		t.Fatalf("VerifyInstalledAndEnabledPlugins(plugins.enabled=false) = %v, want disabled error", err)
+	}
 }
 
 func TestMorphPluginNameExportedInHooksAndCanvasActions(t *testing.T) {

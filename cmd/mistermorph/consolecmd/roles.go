@@ -351,6 +351,14 @@ func resolveExplicitTopicRole(ctx context.Context, generation *consoleLocalRunti
 			effectiveProfile = roleProfile
 		}
 	}
+	// Invariant: a role's tool allowlist is never silently dropped on any execution path.
+	// A direct coding CLI runs its own tools, which cannot be restricted to role.Tools.
+	if effectiveCoder != "" && rolesets.ToWorkerRole(role).LimitsTools() {
+		return resolvedTopicCreationRole{}, daemonruntime.BadRequest(fmt.Sprintf(
+			"the role %s may only use these tools: %s. A coding CLI has its own tools, which cannot be limited, so a coder cannot take this role",
+			rawRole, strings.Join(role.Tools, ", "),
+		))
+	}
 
 	return resolvedTopicCreationRole{
 		SetID:        setID,

@@ -19,6 +19,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"github.com/quailyquaily/mistermorph/internal/solo"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/llm"
@@ -334,11 +335,44 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		return ownertools.ThreadStarted{}, fmt.Errorf("model_profile cannot be combined with coder; the coding CLI runs its own model")
 	}
 	topicID := strings.TrimSpace(req.TopicID)
+	continued := topicID != ""
+	var (
+		resolvedQualifiedRole *resolvedTopicCreationRole
+	)
+	if !continued {
+		if setID := strings.TrimSpace(req.RoleSetID); setID != "" {
+			resolved, roleErr := resolveExplicitTopicRole(ctx, generation, setID+"/"+strings.TrimSpace(req.Role), reqCoder, reqModelProfile)
+			if roleErr != nil {
+				return ownertools.ThreadStarted{}, roleErr
+			}
+			resolvedQualifiedRole = &resolved
+			if reqCoder == "" && resolved.Coder != "" {
+				reqCoder = resolved.Coder
+			}
+		} else if rawRole := strings.TrimSpace(req.Role); rawRole != "" {
+			if set := rolesets.PickFrom(generation.reader, rolesets.AvatarConfigKey).Set(); set != nil {
+				if reqCoder != "" {
+					if _, roleErr := resolveExplicitTopicRole(ctx, generation, rawRole, reqCoder, ""); roleErr != nil {
+						return ownertools.ThreadStarted{}, roleErr
+					}
+				} else if reqModelProfile == "" {
+					if found, ok := set.Role(rawRole); ok {
+						if _, isCoder := agent.RoleProfileCoder(found.ModelProfile); isCoder {
+							resolved, roleErr := resolveExplicitTopicRole(ctx, generation, rawRole, "", "")
+							if roleErr != nil {
+								return ownertools.ThreadStarted{}, roleErr
+							}
+							reqCoder = resolved.Coder
+						}
+					}
+				}
+			}
+		}
+	}
 	if !canSubmitGeneration(generation) && reqCoder == "" && !r.isDirectCoderTopic(topicID) {
 		return ownertools.ThreadStarted{}, fmt.Errorf("the runtime cannot run tasks now")
 	}
 	title := strings.TrimSpace(req.Title)
-	continued := topicID != ""
 	createdTopic := false
 	var avatar *daemonruntime.TopicAvatar
 	var threadCoder string
@@ -382,17 +416,13 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 			topic daemonruntime.TopicInfo
 			err   error
 		)
-		if strings.TrimSpace(req.RoleSetID) != "" {
-			resolved, roleErr := resolveExplicitTopicRole(ctx, generation, req.RoleSetID+"/"+req.Role, reqCoder, "")
-			if roleErr != nil {
-				return ownertools.ThreadStarted{}, roleErr
-			}
+		if resolvedQualifiedRole != nil {
 			topic, err = r.store.CreateTopicWithOptions(daemonruntime.TopicCreateOptions{
 				Title:           title,
 				TitleCustomized: title != "",
 				StartedFrom:     originTopicID,
-				RoleSetID:       resolved.SetID,
-				Role:            resolved.AvatarRole,
+				RoleSetID:       resolvedQualifiedRole.SetID,
+				Role:            resolvedQualifiedRole.AvatarRole,
 				Coder: &daemonruntime.TopicCoder{
 					Backend:         reqCoder,
 					WorkspaceDir:    resolvedDir,
@@ -419,12 +449,8 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 			topic daemonruntime.TopicInfo
 			err   error
 		)
-		if strings.TrimSpace(req.RoleSetID) != "" {
-			resolved, roleErr := resolveExplicitTopicRole(ctx, generation, req.RoleSetID+"/"+req.Role, "", reqModelProfile)
-			if roleErr != nil {
-				return ownertools.ThreadStarted{}, roleErr
-			}
-			assignedProfile := resolved.ModelProfile
+		if resolvedQualifiedRole != nil {
+			assignedProfile := resolvedQualifiedRole.ModelProfile
 			if assignedProfile == "" {
 				runProfile := ""
 				if originSnap != nil {
@@ -437,8 +463,8 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 				TitleCustomized: title != "",
 				StartedFrom:     originTopicID,
 				ModelProfile:    assignedProfile,
-				RoleSetID:       resolved.SetID,
-				Role:            resolved.AvatarRole,
+				RoleSetID:       resolvedQualifiedRole.SetID,
+				Role:            resolvedQualifiedRole.AvatarRole,
 			})
 		} else {
 			// The thread's profile, stored with its topic for every task in it: the call's own, else

@@ -2,6 +2,8 @@ package ownertools
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
+	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -690,5 +693,214 @@ func TestWorkThreadTakesAFolderNamedInASteeredMessage(t *testing.T) {
 	}
 	if len(started.reqs) != 1 || started.reqs[0].WorkspaceDir != named || started.reqs[0].OriginTaskID != runID {
 		t.Fatalf("started = %+v, want one thread in the named folder, from the steered task", started.reqs)
+	}
+}
+
+type oneCallHookLLM struct {
+	calls int
+	call  llm.ToolCall
+}
+
+func (c *oneCallHookLLM) Chat(_ context.Context, _ llm.Request) (llm.Result, error) {
+	c.calls++
+	if c.calls == 1 {
+		return llm.Result{ToolCalls: []llm.ToolCall{c.call}}, nil
+	}
+	return llm.Result{Text: `{"type":"final","output":"done"}`}, nil
+}
+
+func TestWorkThreadQualifiedRoleSchemaExecutionAndPreToolUseValidation(t *testing.T) {
+	f := newFixture(t)
+	dir := mustMkdir(t, filepath.Join(f.root, "proj"))
+	if err := f.ws.RecordUse(dir, f.deps.now()); err != nil {
+		t.Fatal(err)
+	}
+
+	qualifiedRoles := map[string]agent.WorkerRole{
+		"plugin:legion/inspector": {
+			ID:      "inspector",
+			Name:    "Inspector",
+			UseWhen: "Read-only audit.",
+			Prompt:  "INSPECTOR-PROMPT",
+			Tools:   []string{"read_file"},
+		},
+		"plugin:legion/fixer": {
+			ID:           "fixer",
+			Name:         "Fixer",
+			UseWhen:      "Direct coder.",
+			ModelProfile: "coder:claude",
+		},
+		"plugin:legion/bad-coder": {
+			ID:           "bad-coder",
+			Name:         "Bad Coder",
+			ModelProfile: "coder:claude",
+			Tools:        []string{"read_file"},
+		},
+	}
+
+	var activeGlobalSet *agent.WorkerRoleSet
+	f.deps.ThreadRoles = func() *agent.WorkerRoleSet { return activeGlobalSet }
+	f.deps.ResolveQualifiedRole = func(_ context.Context, ref string) (string, agent.WorkerRole, error) {
+		role, ok := qualifiedRoles[strings.TrimSpace(ref)]
+		if !ok {
+			return "", agent.WorkerRole{}, fmt.Errorf("role %q not found", ref)
+		}
+		setID, _, _ := strings.Cut(strings.TrimSpace(ref), "/")
+		return setID, role, nil
+	}
+
+	// 1. With NO global role set configured: schema advertises free-form "role" documenting qualified refs.
+	tool, started := f.workThread("audit repo")
+	var parsedSchema struct {
+		Properties map[string]struct {
+			Type        string   `json:"type"`
+			Enum        []string `json:"enum"`
+			Description string   `json:"description"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(tool.ParameterSchema()), &parsedSchema); err != nil {
+		t.Fatalf("parse ParameterSchema: %v", err)
+	}
+	roleProp, ok := parsedSchema.Properties["role"]
+	if !ok || roleProp.Type != "string" || len(roleProp.Enum) != 0 || !strings.Contains(roleProp.Description, "plugin:<plugin>/<role>") {
+		t.Fatalf("no-global-set role schema = %+v, want free-form string documenting plugin:<plugin>/<role>", roleProp)
+	}
+
+	// Execute accepts plugin:legion/inspector with no global set configured, and omits role when not passed.
+	if _, err := callThread(t, tool, ownerCtx(), map[string]any{
+		"title":     "Audit",
+		"task":      "inspect code",
+		"workspace": dir,
+		"role":      "plugin:legion/inspector",
+	}); err != nil {
+		t.Fatalf("Execute(plugin:legion/inspector) error = %v", err)
+	}
+	if got := started.reqs[len(started.reqs)-1]; got.RoleSetID != "plugin:legion" || got.Role != "inspector" || got.Coder != "" {
+		t.Fatalf("qualified request = %+v, want RoleSetID=plugin:legion Role=inspector", got)
+	}
+	// Unqualified role when no global set is active is rejected instead of silently dropped.
+	if _, err := callThread(t, tool, ownerCtx(), map[string]any{
+		"title":     "Audit",
+		"task":      "inspect code",
+		"workspace": dir,
+		"role":      "inspector",
+	}); err == nil || !strings.Contains(err.Error(), "no global role set is active") {
+		t.Fatalf("unqualified role with no global set error = %v, want clear refusal", err)
+	}
+
+	// 2. Plugin PreToolUse hook modifying input to inject a qualified role passes strict schema validation
+	// both with NO global set and WITH a global set active.
+	for _, withGlobal := range []bool{false, true} {
+		if withGlobal {
+			activeGlobalSet = threadRoles()
+		} else {
+			activeGlobalSet = nil
+		}
+		hookTool, hookStarted := f.workThread("audit repo")
+		reg := tools.NewRegistry()
+		if err := reg.Register(hookTool); err != nil {
+			t.Fatal(err)
+		}
+		client := &oneCallHookLLM{
+			call: llm.ToolCall{
+				ID:        "tc_wt",
+				Name:      WorkThreadName,
+				Arguments: map[string]any{"title": "Audit", "task": "inspect code", "workspace": dir},
+			},
+		}
+		eng := agent.New(client, reg, agent.Config{MaxSteps: 3}, agent.DefaultPromptSpec(), agent.WithToolHooks(agent.ToolHooks{
+			BeforeInput: func(_ context.Context, call agent.ToolCall, _ agent.ToolInputMapper) agent.ToolHookBeforeResult {
+				updated := map[string]any{
+					"title":     call.Params["title"],
+					"task":      call.Params["task"],
+					"workspace": call.Params["workspace"],
+					"role":      "plugin:legion/inspector",
+				}
+				return agent.ToolHookBeforeResult{
+					Updated:   true,
+					Params:    updated,
+					UpdatedBy: []string{"legion"},
+				}
+			},
+		}))
+		if _, _, err := eng.Run(ownerCtx(), "start thread", agent.RunOptions{}); err != nil {
+			t.Fatalf("withGlobal=%v engine Run error = %v", withGlobal, err)
+		}
+		if len(hookStarted.reqs) != 1 || hookStarted.reqs[0].RoleSetID != "plugin:legion" || hookStarted.reqs[0].Role != "inspector" {
+			t.Fatalf("withGlobal=%v PreToolUse updatedInput did not execute qualified role: %+v", withGlobal, hookStarted.reqs)
+		}
+	}
+}
+
+func TestWorkThreadRefusesToolLimitedRoleWithCoder(t *testing.T) {
+	f := newFixture(t)
+	dir := mustMkdir(t, filepath.Join(f.root, "proj"))
+	if err := f.ws.RecordUse(dir, f.deps.now()); err != nil {
+		t.Fatal(err)
+	}
+	f.deps.CheckThreadModelProfile = func(string) error { return nil }
+	f.deps.ThreadRoles = func() *agent.WorkerRoleSet {
+		return &agent.WorkerRoleSet{ID: "crew", Roles: []agent.WorkerRole{
+			{ID: "reader", Name: "Reader", Tools: []string{"read_file"}},
+			{ID: "reader-coder", Name: "Reader Coder", ModelProfile: "coder:claude", Tools: []string{"read_file"}},
+			{ID: "unlimited", Name: "Unlimited"},
+			{ID: "unlimited-coder", Name: "Unlimited Coder", ModelProfile: "coder:claude"},
+		}}
+	}
+	f.deps.ResolveQualifiedRole = func(_ context.Context, ref string) (string, agent.WorkerRole, error) {
+		switch ref {
+		case "plugin:legion/inspector":
+			return "plugin:legion", agent.WorkerRole{ID: "inspector", Name: "Inspector", Tools: []string{"read_file"}}, nil
+		case "plugin:legion/limited-coder":
+			return "plugin:legion", agent.WorkerRole{ID: "limited-coder", Name: "Limited Coder", ModelProfile: "coder:claude", Tools: []string{"read_file"}}, nil
+		case "plugin:legion/fixer":
+			return "plugin:legion", agent.WorkerRole{ID: "fixer", Name: "Fixer", ModelProfile: "coder:claude"}, nil
+		default:
+			return "", agent.WorkerRole{}, fmt.Errorf("unknown %s", ref)
+		}
+	}
+
+	tool, started := f.workThread("work")
+
+	// Rejected combinations: tool-limited role + explicit coder OR role's model_profile=coder:<backend>.
+	for _, tc := range []struct {
+		name   string
+		params map[string]any
+	}{
+		{"global limited + explicit coder", map[string]any{"title": "T", "task": "x", "workspace": dir, "role": "reader", "coder": "claude"}},
+		{"global limited + role coder profile", map[string]any{"title": "T", "task": "x", "workspace": dir, "role": "reader-coder"}},
+		{"qualified limited + explicit coder", map[string]any{"title": "T", "task": "x", "workspace": dir, "role": "plugin:legion/inspector", "coder": "codex"}},
+		{"qualified limited + role coder profile", map[string]any{"title": "T", "task": "x", "workspace": dir, "role": "plugin:legion/limited-coder"}},
+	} {
+		before := len(started.reqs)
+		_, err := callThread(t, tool, ownerCtx(), tc.params)
+		if err == nil || !strings.Contains(err.Error(), "read_file") || !strings.Contains(err.Error(), "coding CLI") {
+			t.Fatalf("%s: err = %v, want tool-limited coder refusal", tc.name, err)
+		}
+		if len(started.reqs) != before {
+			t.Fatalf("%s: started a thread on error", tc.name)
+		}
+	}
+
+	// Allowed combinations: tool-limited without coder (including overriding role's coder:<backend> with model_profile), and unlimited + coder.
+	for _, tc := range []struct {
+		name      string
+		params    map[string]any
+		wantCoder string
+	}{
+		{"global limited without coder", map[string]any{"title": "T", "task": "x", "workspace": dir, "role": "reader"}, ""},
+		{"qualified limited without coder", map[string]any{"title": "T", "task": "x", "workspace": dir, "role": "plugin:legion/inspector"}, ""},
+		{"limited role coder overridden by model_profile", map[string]any{"title": "T", "task": "x", "workspace": dir, "role": "reader-coder", "model_profile": "fast"}, ""},
+		{"global unlimited + explicit coder", map[string]any{"title": "T", "task": "x", "workspace": dir, "role": "unlimited", "coder": "claude"}, "claude"},
+		{"global unlimited + role coder", map[string]any{"title": "T", "task": "x", "workspace": dir, "role": "unlimited-coder"}, "claude"},
+		{"qualified unlimited + role coder", map[string]any{"title": "T", "task": "x", "workspace": dir, "role": "plugin:legion/fixer"}, "claude"},
+	} {
+		before := len(started.reqs)
+		if _, err := callThread(t, tool, ownerCtx(), tc.params); err != nil {
+			t.Fatalf("%s: unexpected error = %v", tc.name, err)
+		}
+		if len(started.reqs) != before+1 || started.reqs[before].Coder != tc.wantCoder {
+			t.Fatalf("%s: started = %+v, want coder=%q", tc.name, started.reqs[before:], tc.wantCoder)
+		}
 	}
 }

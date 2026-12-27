@@ -20,9 +20,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pluginjs"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/rolesets"
+	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/spf13/viper"
 )
@@ -842,4 +844,310 @@ export async function stopAndRead(host, req) {
 
 	// Ensure unused import guard (bytes) if needed.
 	_ = bytes.MinRead
+}
+
+func ownerToolsThreadReq(title, task, ws, roleSetID, role, coder string) ownertools.ThreadRequest {
+	return ownertools.ThreadRequest{
+		Title:        title,
+		Task:         task,
+		WorkspaceDir: ws,
+		RoleSetID:    roleSetID,
+		Role:         role,
+		Coder:        coder,
+	}
+}
+
+func TestOrchestrationAndTopicCreationRejectToolLimitedRoleWithCoder(t *testing.T) {
+	installFakeConsoleCoderCommand(t)
+	gitRepo := initTempGitRepo(t)
+
+	h := newOrchHarness(t, func(stateDir string, reader *viper.Viper) {
+		if _, err := rolesets.ForStateDir(stateDir).Replace(context.Background(), append(rolesets.Templates(), rolesets.Set{
+			ID: "crew", Name: "Crew", Roles: []rolesets.Role{
+				{ID: "lead", Name: "Lead", UseWhen: "Unlimited lead."},
+				{ID: "auditor", Name: "Auditor", UseWhen: "Read-only auditor.", Tools: []string{"Read"}},
+				{ID: "auditor-coder", Name: "Auditor Coder", UseWhen: "Misconfigured.", Tools: []string{"Read"}, ModelProfile: "coder:claude"},
+				{ID: "fixer", Name: "Fixer", UseWhen: "Unlimited coder.", ModelProfile: "coder:claude"},
+			},
+		})); err != nil {
+			t.Fatal(err)
+		}
+		reader.Set("avatars.role_set", "crew")
+
+		installTestPlugin(t, stateDir, "legion", `{"name":"legion","capabilities":["orchestration"]}`, map[string]string{
+			"agents/inspector.md":     "---\nname: Inspector\ntools: Read\n---\nREAD-ONLY.\n",
+			"agents/limited-coder.md": "---\nname: Limited Coder\ntools: Read\nmodel_profile: coder:claude\n---\nLIMITED CODER.\n",
+			"agents/unlimited.md":     "---\nname: Unlimited\n---\nUNLIMITED.\n",
+			"agents/claude-fixer.md":  "---\nname: Claude Fixer\nmodel_profile: coder:claude\n---\nCLAUDE FIXER.\n",
+		})
+	})
+
+	countTopics := func() int {
+		return len(h.rt.store.ListTopicsPage(daemonruntime.TopicListOptions{Limit: 100}))
+	}
+
+	// 1. Orchestration create: tool-limited role + explicit coder OR role's model_profile=coder:<backend> -> 400, no topic, no worktree.
+	for _, tc := range []struct {
+		name string
+		req  plugins.OrchestrationCreateRequest
+	}{
+		{
+			name: "qualified limited role + explicit coder",
+			req: plugins.OrchestrationCreateRequest{
+				Plugin:    "legion",
+				Title:     "Should Reject 1",
+				Workspace: gitRepo,
+				Worktree:  "new",
+				Role:      "plugin:legion/inspector",
+				Coder:     "claude",
+			},
+		},
+		{
+			name: "qualified limited role + role coder profile",
+			req: plugins.OrchestrationCreateRequest{
+				Plugin:    "legion",
+				Title:     "Should Reject 2",
+				Workspace: gitRepo,
+				Worktree:  "new",
+				Role:      "plugin:legion/limited-coder",
+			},
+		},
+		{
+			name: "global limited role + explicit coder",
+			req: plugins.OrchestrationCreateRequest{
+				Plugin:    "legion",
+				Title:     "Should Reject 3",
+				Workspace: gitRepo,
+				Role:      "auditor",
+				Coder:     "claude",
+			},
+		},
+		{
+			name: "global limited role + role coder profile",
+			req: plugins.OrchestrationCreateRequest{
+				Plugin:    "legion",
+				Title:     "Should Reject 4",
+				Workspace: gitRepo,
+				Role:      "auditor-coder",
+			},
+		},
+	} {
+		before := countTopics()
+		code, raw := h.client.call(http.MethodPost, "/plugins/orchestration/topics", tc.req)
+		if code != http.StatusBadRequest || !strings.Contains(raw, "read_file") {
+			t.Fatalf("%s: status=%d body=%s, want 400 mentioning read_file", tc.name, code, raw)
+		}
+		if after := countTopics(); after != before {
+			t.Fatalf("%s: topic count %d -> %d, want no topic created", tc.name, before, after)
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(h.stateDir, "worktrees")); err == nil && len(entries) > 0 {
+		t.Fatalf("expected 0 provisioned worktrees after rejected creates, got %d", len(entries))
+	}
+
+	// 2. Direct topic creation (POST /topics) & task submission (POST /tasks) also reject with 400 and create no topic.
+	for _, role := range []struct {
+		role  string
+		coder string
+	}{
+		{"plugin:legion/inspector", "claude"},
+		{"plugin:legion/limited-coder", ""},
+		{"auditor", "claude"},
+		{"auditor-coder", ""},
+	} {
+		before := countTopics()
+		code, raw := h.client.call(http.MethodPost, "/topics", daemonruntime.CreateTopicRequest{
+			Title:        "Bad Direct Topic",
+			Role:         role.role,
+			Coder:        role.coder,
+			WorkspaceDir: gitRepo,
+		})
+		if code != http.StatusBadRequest {
+			t.Fatalf("POST /topics role=%q coder=%q: status=%d body=%s, want 400", role.role, role.coder, code, raw)
+		}
+		codeTask, rawTask := h.client.call(http.MethodPost, "/tasks", daemonruntime.SubmitTaskRequest{
+			Task:         "do work",
+			Role:         role.role,
+			Coder:        role.coder,
+			WorkspaceDir: gitRepo,
+		})
+		if codeTask != http.StatusBadRequest {
+			t.Fatalf("POST /tasks role=%q coder=%q: status=%d body=%s, want 400", role.role, role.coder, codeTask, rawTask)
+		}
+		if after := countTopics(); after != before {
+			t.Fatalf("role=%q coder=%q created %d topics on rejected 400", role.role, role.coder, after-before)
+		}
+	}
+
+	// 3. work_thread starter (startSoloThread) also rejects both unqualified and qualified tool-limited + coder before creating a topic.
+	before := countTopics()
+	for _, req := range []struct {
+		roleSetID string
+		role      string
+		coder     string
+	}{
+		{"", "auditor", "claude"},
+		{"", "auditor-coder", ""},
+		{"plugin:legion", "inspector", "claude"},
+		{"plugin:legion", "limited-coder", ""},
+	} {
+		_, err := h.rt.startSoloThread(context.Background(), ownerToolsThreadReq("Bad Thread", "work", gitRepo, req.roleSetID, req.role, req.coder))
+		if err == nil || !strings.Contains(err.Error(), "read_file") {
+			t.Fatalf("startSoloThread(%+v) err = %v, want tool-limited coder refusal", req, err)
+		}
+	}
+	// Note: ensureSoloTopic may create _solo once; verify zero non-Solo topics were created.
+	for _, tp := range h.rt.store.ListTopicsPage(daemonruntime.TopicListOptions{Limit: 100}) {
+		if !daemonruntime.IsSoloTopicID(tp.ID) && before == 0 {
+			t.Fatalf("unexpected topic created by rejected startSoloThread: %+v", tp)
+		}
+	}
+
+	// 4. Positive controls: tool-limited role without coder works; unlimited role + coder works.
+	var limitedNative plugins.OrchestrationCreateResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/topics", plugins.OrchestrationCreateRequest{
+		Plugin:    "legion",
+		Title:     "Limited Native Works",
+		Workspace: gitRepo,
+		Role:      "plugin:legion/inspector",
+	}, &limitedNative)
+	if limitedNative.TopicID == "" {
+		t.Fatal("expected tool-limited native topic to succeed")
+	}
+
+	var unlimitedExplicitCoder plugins.OrchestrationCreateResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/topics", plugins.OrchestrationCreateRequest{
+		Plugin:    "legion",
+		Title:     "Unlimited Explicit Coder Works",
+		Workspace: gitRepo,
+		Role:      "plugin:legion/unlimited",
+		Coder:     "claude",
+	}, &unlimitedExplicitCoder)
+	if unlimitedExplicitCoder.TopicID == "" || h.rt.topicCoderOf(unlimitedExplicitCoder.TopicID) == nil {
+		t.Fatalf("expected unlimited role + explicit coder to succeed: %+v", unlimitedExplicitCoder)
+	}
+
+	var unlimitedRoleCoder plugins.OrchestrationCreateResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/topics", plugins.OrchestrationCreateRequest{
+		Plugin:    "legion",
+		Title:     "Unlimited Role Coder Works",
+		Workspace: gitRepo,
+		Role:      "plugin:legion/claude-fixer",
+	}, &unlimitedRoleCoder)
+	if unlimitedRoleCoder.TopicID == "" || h.rt.topicCoderOf(unlimitedRoleCoder.TopicID) == nil {
+		t.Fatalf("expected unlimited role with coder:claude to succeed: %+v", unlimitedRoleCoder)
+	}
+}
+
+func TestOrchestrationTasklessOriginSessionPersistsWorkspaceAndAttachPluginsVerified(t *testing.T) {
+	originWorkspace := evalSymlinksOrClean(t.TempDir())
+	markerFile := filepath.Join(originWorkspace, "origin-marker.txt")
+	if err := os.WriteFile(markerFile, []byte("from-origin-workspace\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := newOrchHarness(t, func(stateDir string, _ *viper.Viper) {
+		installTestPlugin(t, stateDir, "legion", `{"name":"legion","capabilities":["orchestration"]}`, nil)
+		installTestPlugin(t, stateDir, "helper-pack", `{"name":"helper-pack"}`, nil)
+		installTestPlugin(t, stateDir, "disabled-pack", `{"name":"disabled-pack"}`, nil)
+		if err := plugins.NewStore(stateDir).SetEnabled("disabled-pack", false); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if originWorkspace == evalSymlinksOrClean(h.wsDir) {
+		t.Fatal("originWorkspace must differ from default workspace_dir")
+	}
+
+	// 1. attach_plugins verification: unknown or disabled plugin -> 400 naming the plugin, zero topics created.
+	for _, badAttach := range []struct {
+		plugins []string
+		want    string
+	}{
+		{[]string{"unknown-plugin"}, "unknown-plugin"},
+		{[]string{"legion", "disabled-pack"}, "disabled-pack"},
+	} {
+		code, raw := h.client.call(http.MethodPost, "/plugins/orchestration/topics", plugins.OrchestrationCreateRequest{
+			Plugin:        "legion",
+			Title:         "Bad Attach",
+			AttachPlugins: badAttach.plugins,
+		})
+		if code != http.StatusBadRequest || !strings.Contains(raw, badAttach.want) {
+			t.Fatalf("attach_plugins=%v: status=%d body=%s, want 400 naming %q", badAttach.plugins, code, raw, badAttach.want)
+		}
+	}
+	if topics := h.rt.store.ListTopicsPage(daemonruntime.TopicListOptions{Limit: 20}); len(topics) != 0 {
+		t.Fatalf("expected 0 topics after rejected attach_plugins creates, got %+v", topics)
+	}
+
+	// 2. Create a temp origin topic bound to originWorkspace (distinct from default h.wsDir).
+	originTopic, err := h.rt.createTopicWithRequest(context.Background(), nil, daemonruntime.CreateTopicRequest{
+		Title:        "Temp Origin Project",
+		WorkspaceDir: originWorkspace,
+	})
+	if err != nil {
+		t.Fatalf("create origin topic: %v", err)
+	}
+
+	// 3. Taskless create with origin_session + valid installed+enabled attach_plugins.
+	var created plugins.OrchestrationCreateResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/topics", plugins.OrchestrationCreateRequest{
+		Plugin:        "legion",
+		Title:         "Taskless Origin Worker",
+		OriginSession: "console:" + originTopic.ID,
+		AttachPlugins: []string{"legion", "helper-pack"},
+	}, &created)
+
+	if created.TaskID != "" {
+		t.Fatalf("taskless create returned unexpected task_id %q", created.TaskID)
+	}
+	if created.WorkspaceDir != originWorkspace {
+		t.Fatalf("create response workspace_dir = %q, want origin workspace %q (default is %q)", created.WorkspaceDir, originWorkspace, h.wsDir)
+	}
+
+	// Verify attached plugins stored on topic.
+	storedTopic, ok := h.rt.store.GetTopic(created.TopicID)
+	if !ok || storedTopic == nil || !slices.Equal(storedTopic.Plugins, []string{"legion", "helper-pack"}) {
+		t.Fatalf("stored topic plugins = %+v, want [legion helper-pack]", storedTopic)
+	}
+
+	// Verify workspace is persisted in workspaceStore (not falling back to default h.wsDir).
+	persistedDir, err := workspace.LookupWorkspaceDir(h.rt.currentWorkspaceStore(), created.SessionID)
+	if err != nil {
+		t.Fatalf("LookupWorkspaceDir(%s): %v", created.SessionID, err)
+	}
+	if persistedDir != created.WorkspaceDir {
+		t.Fatalf("persisted workspace = %q, want %q", persistedDir, created.WorkspaceDir)
+	}
+
+	// Verify Status reports the same workspace.
+	var stResp plugins.OrchestrationStatusResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/status", plugins.OrchestrationStatusRequest{
+		Plugin:   "legion",
+		Sessions: []string{created.SessionID},
+	}, &stResp)
+	if stResp.Sessions[created.SessionID].WorkspaceDir != created.WorkspaceDir {
+		t.Fatalf("status workspace_dir = %q, want %q", stResp.Sessions[created.SessionID].WorkspaceDir, created.WorkspaceDir)
+	}
+
+	// 4. Subsequent SendMessage runs in created.WorkspaceDir (not default h.wsDir).
+	var sent plugins.OrchestrationSendResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/send", plugins.OrchestrationSendRequest{
+		Plugin:    "legion",
+		SessionID: created.SessionID,
+		Text:      "verify workspace on subsequent send",
+	}, &sent)
+	if !sent.Delivered || sent.TaskID == "" {
+		t.Fatalf("SendMessage response = %+v", sent)
+	}
+	doneTask := waitConsoleTaskTerminal(t, h.client, sent.TaskID)
+	if doneTask.Status != daemonruntime.TaskDone {
+		t.Fatalf("subsequent task status = %s, error = %s", doneTask.Status, doneTask.Error)
+	}
+
+	h.provider.mu.Lock()
+	lastPrompt := h.provider.requests[len(h.provider.requests)-1]
+	h.provider.mu.Unlock()
+	if !strings.Contains(lastPrompt, originWorkspace) || strings.Contains(lastPrompt, evalSymlinksOrClean(h.wsDir)) {
+		t.Fatalf("subsequent send did not run in originWorkspace %q (default=%q); prompt=%s", originWorkspace, h.wsDir, lastPrompt)
+	}
 }
