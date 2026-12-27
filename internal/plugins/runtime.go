@@ -817,19 +817,30 @@ func clipAtMostRunes(s string, limit int) string {
 	return strings.TrimSpace(string(runes[:limit-1])) + "…"
 }
 
-var (
-	hookEscapedDoubleQuotedKVRe     = regexp.MustCompile(`(\\+)"([A-Za-z0-9_.-]{1,48})(\\+)"((?:\s|\\[nrt])*[:=](?:\s|\\[nrt])*)(\\+)"([^"\\\r\n]+)(\\+)"`)
-	hookEscapedSingleQuotedKVRe     = regexp.MustCompile(`(\\+)'([A-Za-z0-9_.-]{1,48})(\\+)'((?:\s|\\[nrt])*[:=](?:\s|\\[nrt])*)(\\+)'([^'\\\r\n]+)(\\+)'`)
-	hookUnquotedKeyEscapedQuotedVRe = regexp.MustCompile(`\b([A-Za-z0-9_.-]{1,48})(\s*[:=]\s*)(\\+)(["'])([^"'\\\r\n]+)(\\+)(["'])`)
-	hookDoubleQuotedKVRe            = regexp.MustCompile(`"([A-Za-z0-9_.-]{1,48})"(\s*[:=]\s*)"((?:\\.|[^"\\\r\n])+)"`)
-	hookSingleQuotedKVRe            = regexp.MustCompile(`'([A-Za-z0-9_.-]{1,48})'(\s*[:=]\s*)'((?:\\.|[^'\\\r\n])+)'`)
-	hookUnquotedKeyQuotedVRe        = regexp.MustCompile(`\b([A-Za-z0-9_.-]{1,48})(\s*[:=]\s*)("((?:\\.|[^"\\\r\n])+)"|'((?:\\.|[^'\\\r\n])+)')`)
-	hookQuotedKeyUnquotedVRe        = regexp.MustCompile(`(?:"([A-Za-z0-9_.-]{1,48})"|'([A-Za-z0-9_.-]{1,48})')(\s*[:=]\s*)([A-Za-z0-9._+/=-]{6,})`)
-	hookUnquotedSensitiveKVRe       = regexp.MustCompile(`\b([A-Za-z0-9_.-]{1,48})(\s*[:=]\s*)([A-Za-z0-9._+/=-]{8,})`)
-	hookQuerySensitiveKVRe          = regexp.MustCompile(`([?&])([A-Za-z0-9_.-]{1,48})=([^&#\s"']+)`)
-	hookBearerRe                    = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}`)
-	hookAuthHeaderSchemeRe          = regexp.MustCompile(`(?i)\b(authorization)(\s*:\s*)(basic|token|api-key|digest)(\s+)([A-Za-z0-9._~+/=-]{6,})`)
+const (
+	maxHookRedactDepth        = 4
+	maxHookJSONContainerDepth = 16
 )
+
+var (
+	hookQuerySensitiveKVRe = regexp.MustCompile(`([?&])([A-Za-z0-9_.-]{1,48})=([^&#\s"'\\,;)\]}]+)`)
+	hookBearerRe           = regexp.MustCompile(`(?i)\b(bearer)(\s+)(\[redacted\](?:[+~=/%:@!|*^][A-Za-z0-9._~+/=%:@!|*^-]*|[.-][A-Za-z0-9_~+/=%:@!|*^][A-Za-z0-9._~+/=%:@!|*^-]*)|[A-Za-z0-9._~+/=%:@!|*^-]{8,})`)
+	hookAuthHeaderSchemeRe = regexp.MustCompile(`(?i)\b(authorization)(\s*:\s*)(bearer|basic|token|api-key|apikey|digest)(\s+)(\[redacted\](?:[+~=/%:@!|*^][A-Za-z0-9._~+/=%:@!|*^-]*|[.-][A-Za-z0-9_~+/=%:@!|*^][A-Za-z0-9._~+/=%:@!|*^-]*)|[A-Za-z0-9._~+/=%:@!|*^-]{4,})`)
+)
+
+func isHookKeyChar(c byte) bool {
+	return (c >= 'A' && c <= 'Z') ||
+		(c >= 'a' && c <= 'z') ||
+		(c >= '0' && c <= '9') ||
+		c == '_' || c == '.' || c == '-'
+}
+
+func isHookTokenChar(c byte) bool {
+	return (c >= 'A' && c <= 'Z') ||
+		(c >= 'a' && c <= 'z') ||
+		(c >= '0' && c <= '9') ||
+		strings.IndexByte("._~+/=%:@!|*^-", c) >= 0
+}
 
 func isHookSensitiveKey(key string) bool {
 	if guard.IsSensitiveKey(key) {
@@ -838,6 +849,9 @@ func isHookSensitiveKey(key string) bool {
 	k := strings.ToLower(strings.TrimSpace(key))
 	if k == "" {
 		return false
+	}
+	if strings.HasPrefix(k, "mister_morph_") {
+		return true
 	}
 	n := strings.ReplaceAll(strings.ReplaceAll(k, "-", ""), "_", "")
 	return strings.Contains(n, "cookie") ||
@@ -857,7 +871,10 @@ func isHookPlaceholderOrSafeValue(key, val string) bool {
 	}
 	lower := strings.ToLower(v)
 	switch lower {
-	case "[redacted]", "[redacted_jwt]", "[redacted_env]", "bearer [redacted]", "redacted", "null", "none", "true", "false", "changeme":
+	case "[redacted]", "[redacted_jwt]", "[redacted_env]",
+		"bearer [redacted]", "basic [redacted]", "token [redacted]",
+		"api-key [redacted]", "apikey [redacted]", "digest [redacted]",
+		"redacted", "null", "none", "true", "false", "changeme":
 		return true
 	}
 	upper := strings.ToUpper(v)
@@ -880,8 +897,680 @@ func isHookPlaceholderOrSafeValue(key, val string) bool {
 	return false
 }
 
+func marshalJSONStringNoHTML(s string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		b, _ := json.Marshal(s)
+		return string(b)
+	}
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+type hookSpanEdit struct {
+	start int
+	end   int
+	repl  string
+}
+
+func backslashRunBefore(s string, pos int) int {
+	n := 0
+	for pos > 0 && s[pos-1] == '\\' {
+		n++
+		pos--
+	}
+	return n
+}
+
+func skipHookJSONWS(s string, p int) int {
+	for p < len(s) {
+		switch s[p] {
+		case ' ', '\t', '\r', '\n':
+			p++
+		default:
+			return p
+		}
+	}
+	return p
+}
+
+func scanHookJSONStringLiteral(s string, pos int) (int, string, bool) {
+	if pos >= len(s) || s[pos] != '"' {
+		return 0, "", false
+	}
+	p := pos + 1
+	for p < len(s) {
+		c := s[p]
+		if c < 0x20 {
+			return 0, "", false
+		}
+		if c == '"' {
+			var val string
+			if err := json.Unmarshal([]byte(s[pos:p+1]), &val); err != nil {
+				return 0, "", false
+			}
+			return p + 1, val, true
+		}
+		if c == '\\' {
+			if p+1 >= len(s) {
+				return 0, "", false
+			}
+			p += 2
+			continue
+		}
+		p++
+	}
+	return 0, "", false
+}
+
+func scanHookJSONNumber(s string, p int) int {
+	start := p
+	if p < len(s) && s[p] == '-' {
+		p++
+	}
+	if p >= len(s) {
+		return start
+	}
+	if s[p] == '0' {
+		p++
+	} else if s[p] >= '1' && s[p] <= '9' {
+		for p < len(s) && s[p] >= '0' && s[p] <= '9' {
+			p++
+		}
+	} else {
+		return start
+	}
+	if p < len(s) && s[p] == '.' {
+		p++
+		if p >= len(s) || s[p] < '0' || s[p] > '9' {
+			return start
+		}
+		for p < len(s) && s[p] >= '0' && s[p] <= '9' {
+			p++
+		}
+	}
+	if p < len(s) && (s[p] == 'e' || s[p] == 'E') {
+		p++
+		if p < len(s) && (s[p] == '+' || s[p] == '-') {
+			p++
+		}
+		if p >= len(s) || s[p] < '0' || s[p] > '9' {
+			return start
+		}
+		for p < len(s) && s[p] >= '0' && s[p] <= '9' {
+			p++
+		}
+	}
+	return p
+}
+
+func parseHookJSONContainer(s string, pos int, inheritedKey string, redactDepth int, nest int) (int, []hookSpanEdit, bool) {
+	if nest > maxHookJSONContainerDepth || pos >= len(s) {
+		return 0, nil, false
+	}
+	var edits []hookSpanEdit
+	switch s[pos] {
+	case '{':
+		p := skipHookJSONWS(s, pos+1)
+		if p < len(s) && s[p] == '}' {
+			return p + 1, nil, true
+		}
+		for {
+			if p >= len(s) || s[p] != '"' {
+				return 0, nil, false
+			}
+			keyEnd, keyName, ok := scanHookJSONStringLiteral(s, p)
+			if !ok {
+				return 0, nil, false
+			}
+			p = skipHookJSONWS(s, keyEnd)
+			if p >= len(s) || s[p] != ':' {
+				return 0, nil, false
+			}
+			p = skipHookJSONWS(s, p+1)
+			valEnd, valEdits, ok := parseHookJSONValue(s, p, keyName, redactDepth, nest)
+			if !ok {
+				return 0, nil, false
+			}
+			edits = append(edits, valEdits...)
+			p = skipHookJSONWS(s, valEnd)
+			if p < len(s) && s[p] == ',' {
+				p = skipHookJSONWS(s, p+1)
+				continue
+			}
+			if p < len(s) && s[p] == '}' {
+				return p + 1, edits, true
+			}
+			return 0, nil, false
+		}
+	case '[':
+		elemKey := ""
+		if inheritedKey != "" && isHookSensitiveKey(inheritedKey) {
+			elemKey = inheritedKey
+		}
+		p := skipHookJSONWS(s, pos+1)
+		if p < len(s) && s[p] == ']' {
+			return p + 1, nil, true
+		}
+		for {
+			valEnd, valEdits, ok := parseHookJSONValue(s, p, elemKey, redactDepth, nest)
+			if !ok {
+				return 0, nil, false
+			}
+			edits = append(edits, valEdits...)
+			p = skipHookJSONWS(s, valEnd)
+			if p < len(s) && s[p] == ',' {
+				p = skipHookJSONWS(s, p+1)
+				continue
+			}
+			if p < len(s) && s[p] == ']' {
+				return p + 1, edits, true
+			}
+			return 0, nil, false
+		}
+	default:
+		return 0, nil, false
+	}
+}
+
+func parseHookJSONValue(s string, p int, keyName string, redactDepth int, nest int) (int, []hookSpanEdit, bool) {
+	if p >= len(s) {
+		return 0, nil, false
+	}
+	switch s[p] {
+	case '"':
+		valEnd, strVal, ok := scanHookJSONStringLiteral(s, p)
+		if !ok {
+			return 0, nil, false
+		}
+		inner := redactHookSensitiveKVDepth(strVal, redactDepth+1)
+		if keyName != "" && isHookSensitiveKey(keyName) {
+			if !isHookPlaceholderOrSafeValue(keyName, inner) {
+				return valEnd, []hookSpanEdit{{start: p, end: valEnd, repl: `"[redacted]"`}}, true
+			}
+			if inner != strVal {
+				return valEnd, []hookSpanEdit{{start: p, end: valEnd, repl: marshalJSONStringNoHTML(inner)}}, true
+			}
+			return valEnd, nil, true
+		}
+		if inner != strVal {
+			return valEnd, []hookSpanEdit{{start: p, end: valEnd, repl: marshalJSONStringNoHTML(inner)}}, true
+		}
+		return valEnd, nil, true
+	case '{', '[':
+		return parseHookJSONContainer(s, p, keyName, redactDepth, nest+1)
+	case 't':
+		if strings.HasPrefix(s[p:], "true") {
+			return p + 4, nil, true
+		}
+		return 0, nil, false
+	case 'f':
+		if strings.HasPrefix(s[p:], "false") {
+			return p + 5, nil, true
+		}
+		return 0, nil, false
+	case 'n':
+		if strings.HasPrefix(s[p:], "null") {
+			return p + 4, nil, true
+		}
+		return 0, nil, false
+	default:
+		numEnd := scanHookJSONNumber(s, p)
+		if numEnd == p {
+			return 0, nil, false
+		}
+		return numEnd, nil, true
+	}
+}
+
+func redactHookJSONContainers(s string, depth int) string {
+	if depth >= maxHookRedactDepth {
+		return s
+	}
+	var allEdits []hookSpanEdit
+	for i := 0; i < len(s); {
+		if (s[i] == '{' || s[i] == '[') && backslashRunBefore(s, i) == 0 {
+			if end, edits, ok := parseHookJSONContainer(s, i, "", depth, 0); ok {
+				allEdits = append(allEdits, edits...)
+				i = end
+				continue
+			}
+		}
+		i++
+	}
+	if len(allEdits) == 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	prev := 0
+	for _, ed := range allEdits {
+		b.WriteString(s[prev:ed.start])
+		b.WriteString(ed.repl)
+		prev = ed.end
+	}
+	b.WriteString(s[prev:])
+	return b.String()
+}
+
+// scanHookQuotedValue scans a quoted or backslash-escaped-quoted string starting at openPos
+// (e.g. "...", '...', \"...\", \'...\', \\\"...\\\"). Quotes of the opposite kind (' inside ", or
+// " inside ') and more-deeply-escaped inner quotes (e.g. \\\" inside \"...\") are consumed as part
+// of the value rather than terminating it.
+func scanHookQuotedValue(s string, openPos int) (innerVal string, closeEnd int, openDelim string, closeDelim string, vEsc int, ok bool) {
+	qPos := openPos
+	for qPos < len(s) && s[qPos] == '\\' {
+		qPos++
+	}
+	vEsc = qPos - openPos
+	if qPos >= len(s) || (s[qPos] != '"' && s[qPos] != '\'') {
+		return "", 0, "", "", 0, false
+	}
+	vQuote := s[qPos]
+	openDelim = s[openPos : qPos+1]
+	contentStart := qPos + 1
+	p := contentStart
+	for p < len(s) {
+		c := s[p]
+		if c == '\r' || c == '\n' {
+			return "", 0, "", "", 0, false
+		}
+		if vEsc == 0 {
+			if c == '\\' {
+				if p+1 >= len(s) || s[p+1] == '\r' || s[p+1] == '\n' {
+					return "", 0, "", "", 0, false
+				}
+				p += 2
+				continue
+			}
+			if c == vQuote {
+				return s[contentStart:p], p + 1, openDelim, string(vQuote), 0, true
+			}
+			p++
+			continue
+		}
+		// vEsc > 0: opening quote was escaped by vEsc backslashes (e.g. \" or \\\").
+		if c == '\\' {
+			runStart := p
+			for p < len(s) && s[p] == '\\' {
+				p++
+			}
+			bCount := p - runStart
+			if p >= len(s) {
+				return "", 0, "", "", 0, false
+			}
+			ch := s[p]
+			if ch == vQuote {
+				if bCount < vEsc {
+					// Outer, less-escaped quote boundary reached first.
+					return "", 0, "", "", 0, false
+				}
+				if bCount == vEsc {
+					return s[contentStart:runStart], p + 1, openDelim, s[runStart : p+1], vEsc, true
+				}
+				rem := bCount - vEsc
+				unit := vEsc + 1
+				if rem%(2*unit) == 0 {
+					// Even number of escaped backslashes inside the value, followed by the closing delimiter.
+					closeStart := p - vEsc
+					return s[contentStart:closeStart], p + 1, openDelim, s[closeStart : p+1], vEsc, true
+				}
+				if rem%unit == 0 {
+					// Escaped vQuote belonging to the inner string content (e.g. \\\" inside \"...\").
+					p++
+					continue
+				}
+				// Escaped backslashes followed by an outer quote boundary.
+				return "", 0, "", "", 0, false
+			}
+			p++
+			continue
+		}
+		if c == vQuote {
+			// Unescaped vQuote (0 < vEsc) is an outer quote boundary.
+			return "", 0, "", "", 0, false
+		}
+		p++
+	}
+	return "", 0, "", "", 0, false
+}
+
+func skipHookSepWS(s string, p int, allowEscapedWS bool) int {
+	for p < len(s) {
+		if s[p] == ' ' || s[p] == '\t' {
+			p++
+			continue
+		}
+		if allowEscapedWS && s[p] == '\\' {
+			q := p
+			for q < len(s) && s[q] == '\\' {
+				q++
+			}
+			if q < len(s) && (s[q] == 'n' || s[q] == 'r' || s[q] == 't') {
+				p = q + 1
+				continue
+			}
+		}
+		break
+	}
+	return p
+}
+
+func isHookUnquotedKeyBoundary(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	if i >= 2 && s[i-2] == '\\' && (s[i-1] == 'n' || s[i-1] == 'r' || s[i-1] == 't') {
+		return true
+	}
+	return !isHookKeyChar(s[i-1])
+}
+
+func redactHookQuotedAndEscapedKV(s string, depth int) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	i := 0
+	for i < len(s) {
+		if i > 0 && s[i-1] == '\\' && (s[i] == 'n' || s[i] == 'r' || s[i] == 't') {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+
+		var (
+			key         string
+			afterKey    int
+			isQuotedKey bool
+			kEsc        int
+			matchedKey  bool
+		)
+
+		// 1. Try quoted or escaped-quoted key: (\*)(["'])KEY(\*)(["'])
+		if i == 0 || s[i-1] != '\\' {
+			q := i
+			for q < len(s) && s[q] == '\\' {
+				q++
+			}
+			esc := q - i
+			if q < len(s) && (s[q] == '"' || s[q] == '\'') {
+				kQuote := s[q]
+				kStart := q + 1
+				kEnd := kStart
+				for kEnd < len(s) && isHookKeyChar(s[kEnd]) && kEnd-kStart <= 64 {
+					kEnd++
+				}
+				if kEnd > kStart && kEnd-kStart <= 64 && kEnd+esc < len(s) {
+					closeMatch := true
+					for e := 0; e < esc; e++ {
+						if s[kEnd+e] != '\\' {
+							closeMatch = false
+							break
+						}
+					}
+					if closeMatch && s[kEnd+esc] == kQuote {
+						key = s[kStart:kEnd]
+						afterKey = kEnd + esc + 1
+						isQuotedKey = true
+						kEsc = esc
+						matchedKey = true
+					}
+				}
+			}
+		}
+
+		// 2. Try unquoted key: KEY
+		if !matchedKey && isHookKeyChar(s[i]) && isHookUnquotedKeyBoundary(s, i) {
+			kEnd := i
+			for kEnd < len(s) && isHookKeyChar(s[kEnd]) && kEnd-i <= 64 {
+				kEnd++
+			}
+			if kEnd > i && kEnd-i <= 64 && (kEnd == len(s) || !isHookKeyChar(s[kEnd])) {
+				// Do not misread a quoted key ("key") if quoted-key match above rejected it.
+				if !(i > 0 && (s[i-1] == '"' || s[i-1] == '\'') && kEnd < len(s) && s[kEnd] == s[i-1]) {
+					key = s[i:kEnd]
+					afterKey = kEnd
+					isQuotedKey = false
+					matchedKey = true
+				}
+			}
+		}
+
+		if !matchedKey {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+
+		allowEscWS := isQuotedKey && kEsc > 0
+		sepPos := skipHookSepWS(s, afterKey, allowEscWS)
+		if sepPos >= len(s) || (s[sepPos] != ':' && s[sepPos] != '=') {
+			b.WriteString(s[i:afterKey])
+			i = afterKey
+			continue
+		}
+		sepChar := s[sepPos]
+		valStart := skipHookSepWS(s, sepPos+1, allowEscWS)
+		if valStart >= len(s) {
+			b.WriteString(s[i:afterKey])
+			i = afterKey
+			continue
+		}
+
+		// If this is a non-sensitive quoted key whose value is a matching quoted string (e.g.
+		// "command":"..." or \"command\":\"...\"), scope redaction strictly inside that value so
+		// inner quotes can never cross into sibling fields.
+		if !isHookSensitiveKey(key) {
+			if isQuotedKey && depth < maxHookRedactDepth {
+				if innerVal, closeEnd, openDelim, closeDelim, vEsc, ok := scanHookQuotedValue(s, valStart); ok && vEsc == kEsc {
+					b.WriteString(s[i:valStart])
+					b.WriteString(openDelim)
+					b.WriteString(redactHookSensitiveKVDepth(innerVal, depth+1))
+					b.WriteString(closeDelim)
+					i = closeEnd
+					continue
+				}
+			}
+			b.WriteString(s[i:afterKey])
+			i = afterKey
+			continue
+		}
+
+		// Sensitive key: check for quoted / escaped-quoted value.
+		if innerVal, closeEnd, openDelim, closeDelim, vEsc, ok := scanHookQuotedValue(s, valStart); ok && (!isQuotedKey || vEsc == kEsc) {
+			combinedInner := innerVal
+			finalEnd := closeEnd
+			// Handle adjacent shell-concatenated segments in unquoted KEY=<val> assignments,
+			// such as PASSWORD='correct'"'"'horse+battery' or PASSWORD='correct'\''horse+battery'.
+			if !isQuotedKey && sepChar == '=' && sepPos == afterKey && valStart == sepPos+1 {
+				for finalEnd < len(s) {
+					if segInner, segEnd, _, _, _, segOK := scanHookQuotedValue(s, finalEnd); segOK {
+						combinedInner += segInner
+						finalEnd = segEnd
+						continue
+					}
+					bs := finalEnd
+					for bs < len(s) && s[bs] == '\\' {
+						bs++
+					}
+					if bs > finalEnd && bs+1 < len(s) && s[bs] == '\'' && (s[bs+1] == '\'' || isHookTokenChar(s[bs+1])) {
+						combinedInner += "'"
+						finalEnd = bs + 1
+						continue
+					}
+					tEnd := finalEnd
+					for tEnd < len(s) && isHookTokenChar(s[tEnd]) {
+						tEnd++
+					}
+					if tEnd > finalEnd {
+						combinedInner += s[finalEnd:tEnd]
+						finalEnd = tEnd
+						continue
+					}
+					break
+				}
+			}
+
+			redactedInner := combinedInner
+			if depth < maxHookRedactDepth {
+				redactedInner = redactHookSensitiveKVDepth(combinedInner, depth+1)
+			}
+			b.WriteString(s[i:valStart])
+			if !isHookPlaceholderOrSafeValue(key, redactedInner) {
+				b.WriteString(openDelim)
+				b.WriteString("[redacted]")
+				b.WriteString(closeDelim)
+			} else if finalEnd == closeEnd {
+				b.WriteString(openDelim)
+				b.WriteString(redactedInner)
+				b.WriteString(closeDelim)
+			} else {
+				b.WriteString(s[valStart:finalEnd])
+			}
+			i = finalEnd
+			continue
+		}
+
+		// Sensitive quoted key with unquoted token value, e.g. "api_key": sk_live_123456.
+		if isQuotedKey {
+			if end, rawVal, ok := scanHookUnquotedValueToken(s, valStart, false); ok && len(rawVal) >= 6 && !isHookPlaceholderOrSafeValue(key, rawVal) {
+				b.WriteString(s[i:valStart])
+				b.WriteString("[redacted]")
+				i = end
+				continue
+			}
+		}
+
+		b.WriteString(s[i:afterKey])
+		i = afterKey
+	}
+	return b.String()
+}
+
+func scanHookUnquotedValueToken(s string, valStart int, allowInternalQuote bool) (int, string, bool) {
+	if valStart >= len(s) {
+		return 0, "", false
+	}
+	// Handle values already prefix-redacted by an upstream guard pass, e.g. [redacted]+SECRET/xyz=.
+	if len(s)-valStart > 10 && strings.EqualFold(s[valStart:valStart+10], "[redacted]") {
+		cPos := valStart + 10
+		c := s[cPos]
+		hasContinuation := strings.IndexByte("+~=/%:@!|*^", c) >= 0 ||
+			((c == '.' || c == '-') && cPos+1 < len(s) && isHookTokenChar(s[cPos+1]) && s[cPos+1] != '.')
+		if hasContinuation {
+			p := cPos
+			for {
+				for p < len(s) && isHookTokenChar(s[p]) {
+					p++
+				}
+				if allowInternalQuote {
+					q := p
+					for q < len(s) && s[q] == '\\' {
+						q++
+					}
+					if q < len(s) && s[q] == '\'' && q+1 < len(s) && isHookTokenChar(s[q+1]) {
+						p = q + 1
+						continue
+					}
+				}
+				break
+			}
+			return p, s[valStart:p], true
+		}
+		return 0, "", false
+	}
+
+	if !isHookTokenChar(s[valStart]) {
+		return 0, "", false
+	}
+	p := valStart
+	for {
+		for p < len(s) && isHookTokenChar(s[p]) {
+			p++
+		}
+		if allowInternalQuote {
+			q := p
+			for q < len(s) && s[q] == '\\' {
+				q++
+			}
+			if q < len(s) && s[q] == '\'' && q+1 < len(s) && isHookTokenChar(s[q+1]) {
+				p = q + 1
+				continue
+			}
+		}
+		break
+	}
+	return p, s[valStart:p], p > valStart
+}
+
+func redactHookUnquotedSensitiveKV(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	i := 0
+	for i < len(s) {
+		if i > 0 && s[i-1] == '\\' && (s[i] == 'n' || s[i] == 'r' || s[i] == 't') {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		if !isHookKeyChar(s[i]) || !isHookUnquotedKeyBoundary(s, i) {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		kEnd := i
+		for kEnd < len(s) && isHookKeyChar(s[kEnd]) && kEnd-i <= 64 {
+			kEnd++
+		}
+		if kEnd == i || kEnd-i > 64 || (kEnd < len(s) && isHookKeyChar(s[kEnd])) {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		if i > 0 && (s[i-1] == '"' || s[i-1] == '\'') && kEnd < len(s) && s[kEnd] == s[i-1] {
+			b.WriteString(s[i:kEnd])
+			i = kEnd
+			continue
+		}
+		key := s[i:kEnd]
+		if !isHookSensitiveKey(key) {
+			b.WriteString(s[i:kEnd])
+			i = kEnd
+			continue
+		}
+		sepPos := skipHookSepWS(s, kEnd, false)
+		if sepPos >= len(s) || (s[sepPos] != ':' && s[sepPos] != '=') {
+			b.WriteString(s[i:kEnd])
+			i = kEnd
+			continue
+		}
+		valStart := skipHookSepWS(s, sepPos+1, false)
+		tightEq := sepPos == kEnd && s[sepPos] == '=' && valStart == sepPos+1
+		minLen := 8
+		if tightEq {
+			minLen = 6
+		}
+		if valEnd, rawVal, ok := scanHookUnquotedValueToken(s, valStart, tightEq); ok && len(rawVal) >= minLen && !isHookPlaceholderOrSafeValue(key, rawVal) {
+			b.WriteString(s[i:valStart])
+			b.WriteString("[redacted]")
+			i = valEnd
+			continue
+		}
+		b.WriteString(s[i:kEnd])
+		i = kEnd
+	}
+	return b.String()
+}
+
 func redactHookSensitiveKV(s string) string {
-	s = hookBearerRe.ReplaceAllString(s, "Bearer [redacted]")
+	return redactHookSensitiveKVDepth(s, 0)
+}
+
+func redactHookSensitiveKVDepth(s string, depth int) string {
+	if s == "" {
+		return ""
+	}
+	s = redactHookJSONContainers(s, depth)
 	s = hookAuthHeaderSchemeRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := hookAuthHeaderSchemeRe.FindStringSubmatch(m)
 		if len(sub) != 6 || isHookPlaceholderOrSafeValue(sub[1], sub[5]) {
@@ -889,82 +1578,14 @@ func redactHookSensitiveKV(s string) string {
 		}
 		return sub[1] + sub[2] + sub[3] + sub[4] + "[redacted]"
 	})
-	s = hookEscapedDoubleQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
-		sub := hookEscapedDoubleQuotedKVRe.FindStringSubmatch(m)
-		if len(sub) != 8 || sub[1] != sub[3] || sub[1] != sub[5] || sub[1] != sub[7] {
+	s = hookBearerRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := hookBearerRe.FindStringSubmatch(m)
+		if len(sub) != 4 || isHookPlaceholderOrSafeValue("authorization", sub[3]) {
 			return m
 		}
-		if !isHookSensitiveKey(sub[2]) || isHookPlaceholderOrSafeValue(sub[2], sub[6]) {
-			return m
-		}
-		return sub[1] + `"` + sub[2] + sub[3] + `"` + sub[4] + sub[5] + `"[redacted]` + sub[7] + `"`
+		return "Bearer [redacted]"
 	})
-	s = hookEscapedSingleQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
-		sub := hookEscapedSingleQuotedKVRe.FindStringSubmatch(m)
-		if len(sub) != 8 || sub[1] != sub[3] || sub[1] != sub[5] || sub[1] != sub[7] {
-			return m
-		}
-		if !isHookSensitiveKey(sub[2]) || isHookPlaceholderOrSafeValue(sub[2], sub[6]) {
-			return m
-		}
-		return sub[1] + `'` + sub[2] + sub[3] + `'` + sub[4] + sub[5] + `'[redacted]` + sub[7] + `'`
-	})
-	s = hookUnquotedKeyEscapedQuotedVRe.ReplaceAllStringFunc(s, func(m string) string {
-		sub := hookUnquotedKeyEscapedQuotedVRe.FindStringSubmatch(m)
-		if len(sub) != 8 || sub[3] != sub[6] || sub[4] != sub[7] {
-			return m
-		}
-		if !isHookSensitiveKey(sub[1]) || isHookPlaceholderOrSafeValue(sub[1], sub[5]) {
-			return m
-		}
-		return sub[1] + sub[2] + sub[3] + sub[4] + "[redacted]" + sub[6] + sub[7]
-	})
-	s = hookDoubleQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
-		sub := hookDoubleQuotedKVRe.FindStringSubmatch(m)
-		if len(sub) != 4 || !isHookSensitiveKey(sub[1]) || isHookPlaceholderOrSafeValue(sub[1], sub[3]) {
-			return m
-		}
-		return `"` + sub[1] + `"` + sub[2] + `"[redacted]"`
-	})
-	s = hookSingleQuotedKVRe.ReplaceAllStringFunc(s, func(m string) string {
-		sub := hookSingleQuotedKVRe.FindStringSubmatch(m)
-		if len(sub) != 4 || !isHookSensitiveKey(sub[1]) || isHookPlaceholderOrSafeValue(sub[1], sub[3]) {
-			return m
-		}
-		return `'` + sub[1] + `'` + sub[2] + `'[redacted]'`
-	})
-	s = hookUnquotedKeyQuotedVRe.ReplaceAllStringFunc(s, func(m string) string {
-		sub := hookUnquotedKeyQuotedVRe.FindStringSubmatch(m)
-		if len(sub) != 6 || !isHookSensitiveKey(sub[1]) {
-			return m
-		}
-		val := sub[4]
-		quote := `"`
-		if sub[5] != "" {
-			val = sub[5]
-			quote = `'`
-		}
-		if isHookPlaceholderOrSafeValue(sub[1], val) {
-			return m
-		}
-		return sub[1] + sub[2] + quote + "[redacted]" + quote
-	})
-	s = hookQuotedKeyUnquotedVRe.ReplaceAllStringFunc(s, func(m string) string {
-		sub := hookQuotedKeyUnquotedVRe.FindStringSubmatch(m)
-		if len(sub) != 5 {
-			return m
-		}
-		key := sub[1]
-		quote := `"`
-		if sub[2] != "" {
-			key = sub[2]
-			quote = `'`
-		}
-		if !isHookSensitiveKey(key) || isHookPlaceholderOrSafeValue(key, sub[4]) {
-			return m
-		}
-		return quote + key + quote + sub[3] + "[redacted]"
-	})
+	s = redactHookQuotedAndEscapedKV(s, depth)
 	s = hookQuerySensitiveKVRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := hookQuerySensitiveKVRe.FindStringSubmatch(m)
 		if len(sub) != 4 || !isHookSensitiveKey(sub[2]) || isHookPlaceholderOrSafeValue(sub[2], sub[3]) {
@@ -972,13 +1593,38 @@ func redactHookSensitiveKV(s string) string {
 		}
 		return sub[1] + sub[2] + "=[redacted]"
 	})
-	s = hookUnquotedSensitiveKVRe.ReplaceAllStringFunc(s, func(m string) string {
-		sub := hookUnquotedSensitiveKVRe.FindStringSubmatch(m)
-		if len(sub) != 4 || !isHookSensitiveKey(sub[1]) || isHookPlaceholderOrSafeValue(sub[1], sub[3]) {
-			return m
+	s = redactHookUnquotedSensitiveKV(s)
+	return s
+}
+
+func (r *Run) redactPluginConfigSecrets(s string) string {
+	if r == nil || s == "" {
+		return s
+	}
+	replaceSecret := func(text, secret string) string {
+		secret = strings.TrimSpace(secret)
+		if secret == "" {
+			return text
 		}
-		return sub[1] + sub[2] + "[redacted]"
-	})
+		text = strings.ReplaceAll(text, secret, "[redacted]")
+		escaped := strings.TrimSuffix(strings.TrimPrefix(marshalJSONStringNoHTML(secret), `"`), `"`)
+		if escaped != "" && escaped != secret {
+			text = strings.ReplaceAll(text, escaped, "[redacted]")
+		}
+		return text
+	}
+	for _, p := range r.plugins {
+		for _, field := range p.Config {
+			if field.Type != ConfigTypeSecret {
+				continue
+			}
+			upper := "MORPH_PLUGIN_CONFIG_" + strings.ToUpper(field.Key)
+			s = replaceSecret(s, p.configHookEnv[upper])
+			if field.Env != "" {
+				s = replaceSecret(s, p.configSharedEnv[field.Env])
+			}
+		}
+	}
 	return s
 }
 
@@ -987,26 +1633,10 @@ func (r *Run) redactHookText(s string) string {
 	if s == "" {
 		return ""
 	}
-	redacted, _ := defaultHookPayloadRedactor.RedactString(s)
+	redacted := r.redactPluginConfigSecrets(s)
 	redacted = redactHookSensitiveKV(redacted)
-	if r != nil {
-		for _, p := range r.plugins {
-			for _, field := range p.Config {
-				if field.Type != ConfigTypeSecret {
-					continue
-				}
-				upper := "MORPH_PLUGIN_CONFIG_" + strings.ToUpper(field.Key)
-				if secret := strings.TrimSpace(p.configHookEnv[upper]); secret != "" {
-					redacted = strings.ReplaceAll(redacted, secret, "[redacted]")
-				}
-				if field.Env != "" {
-					if secret := strings.TrimSpace(p.configSharedEnv[field.Env]); secret != "" {
-						redacted = strings.ReplaceAll(redacted, secret, "[redacted]")
-					}
-				}
-			}
-		}
-	}
+	redacted, _ = defaultHookPayloadRedactor.RedactString(redacted)
+	redacted = redactHookSensitiveKV(redacted)
 	return redacted
 }
 

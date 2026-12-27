@@ -203,8 +203,8 @@ func TestTurnEndWithAndSubagentHooksPayloadsRedactionAndCancellation(t *testing.
 		t.Fatalf("SubagentEnd usage = %v", subEnd["usage"])
 	}
 
-	// 3. TurnEnd waiting ask_summary: single-line, redacted (including quoted/JSON credentials), <= 600 runes.
-	noisyAsk := "Approve command?\n  Authorization: Bearer supersecrettoken12345\n  API_KEY=\"quoted_ask_secret_123456\" {\"token\":\"json_ask_secret_654321\",\"password\":\"p@ss!\"}\n  plugin=" + pluginSecret + " " + strings.Repeat("a", 700)
+	// 3. TurnEnd waiting ask_summary: single-line, redacted (including escaped-JSON single-quoted values and '+'/'/'/'=' Bearer tokens), <= 600 runes.
+	noisyAsk := "item/commandExecution/requestApproval\n  {\"command\":\"PASSWORD=\\\"correct'horse+battery\\\" ./deploy\"}\n  Authorization: Bearer abcdefghijkl+SECRETSECONDPART/xyz=\n  API_KEY=\"quoted_ask_secret_123456\" {\"token\":\"json_ask_secret_654321\",\"password\":\"p@ss!\"}\n  plugin=" + pluginSecret + " " + strings.Repeat("a", 700)
 	run.TurnEndWith(canceledCtx, "deploy now", nil, "", TurnEndEvent{
 		Outcome:     TurnOutcomeWaiting,
 		Engine:      TurnEngineCoder,
@@ -217,10 +217,17 @@ func TestTurnEndWithAndSubagentHooksPayloadsRedactionAndCancellation(t *testing.
 		t.Fatalf("TurnEnd waiting payload = %v", waitingTurn)
 	}
 	askSum, _ := waitingTurn["ask_summary"].(string)
-	for _, secret := range []string{"supersecrettoken12345", "quoted_ask_secret_123456", "json_ask_secret_654321", "p@ss!", pluginSecret} {
+	for _, secret := range []string{
+		"correct'horse+battery", "correct", "horse", "battery",
+		"abcdefghijkl", "SECRETSECONDPART", "xyz=",
+		"quoted_ask_secret_123456", "json_ask_secret_654321", "p@ss!", pluginSecret,
+	} {
 		if strings.Contains(askSum, secret) {
 			t.Fatalf("ask_summary leaked %q: %q", secret, askSum)
 		}
+	}
+	if !strings.Contains(askSum, "[redacted]") {
+		t.Fatalf("ask_summary missing [redacted] marker: %q", askSum)
 	}
 	if strings.ContainsAny(askSum, "\r\n") {
 		t.Fatalf("ask_summary not single-line: %q", askSum)
@@ -229,18 +236,25 @@ func TestTurnEndWithAndSubagentHooksPayloadsRedactionAndCancellation(t *testing.
 		t.Fatalf("ask_summary rune count = %d, want <= %d", utf8.RuneCountInString(askSum), maxTurnEndAskSummaryRunes)
 	}
 
-	// 4. TurnEnd error: redacted (including quoted/JSON/escaped/URL-query credentials) and <= 2,000 runes.
-	noisyErr := `upstream failed API_KEY="sk_quoted_err_123456" {"token":"sk_json_err_654321"} {\"secret\":\"sk_escaped_err_999\"} https://api.example.com/hook?api_key=shortq123&ok=1 ` + pluginSecret + " " + strings.Repeat("e", 2200)
+	// 4. TurnEnd error: redacted (including quoted/JSON/escaped-with-quotes/Bearer-with-plus/URL-query credentials) and <= 2,000 runes.
+	noisyErr := `upstream failed {"command":"PASSWORD=\"err_correct'horse+battery\" ./deploy"} Bearer abcdefghijkl+ERRSECONDPART/xyz= API_KEY="sk_quoted_err_123456" {"token":"sk_json_err_654321"} {\"secret\":\"sk_escaped'err_999\"} https://api.example.com/hook?api_key=shortq123&ok=1 ` + pluginSecret + " " + strings.Repeat("e", 2200)
 	run.TurnEndWith(canceledCtx, "deploy now", nil, "", TurnEndEvent{
 		Outcome: TurnOutcomeError,
 		Error:   noisyErr,
 	})
 	errTurn := readRecorded("turn_end.json")
 	errSum, _ := errTurn["error"].(string)
-	for _, secret := range []string{"sk_quoted_err_123456", "sk_json_err_654321", "sk_escaped_err_999", "shortq123", pluginSecret} {
+	for _, secret := range []string{
+		"err_correct'horse+battery", "err_correct", "horse", "battery",
+		"abcdefghijkl", "ERRSECONDPART", "xyz=",
+		"sk_quoted_err_123456", "sk_json_err_654321", "sk_escaped'err_999", "sk_escaped", "shortq123", pluginSecret,
+	} {
 		if strings.Contains(errSum, secret) {
 			t.Fatalf("error summary leaked %q: %q", secret, errSum)
 		}
+	}
+	if !strings.Contains(errSum, "[redacted]") {
+		t.Fatalf("error summary missing [redacted] marker: %q", errSum)
 	}
 	if utf8.RuneCountInString(errSum) > maxTurnEndErrorRunes {
 		t.Fatalf("error rune count = %d, want <= %d", utf8.RuneCountInString(errSum), maxTurnEndErrorRunes)
@@ -318,5 +332,154 @@ func TestRedactHookText_QuotedJSONEscapedAndPlaceholders(t *testing.T) {
 		if !strings.Contains(got, preserved) {
 			t.Fatalf("redactHookText lost %q:\n%s", preserved, got)
 		}
+	}
+}
+
+func TestRedactHookText_TableCases(t *testing.T) {
+	var r *Run
+	cases := []struct {
+		name         string
+		input        string
+		mustNotMatch []string
+		mustContain  []string
+	}{
+		{
+			name:         "codex escaped-JSON command with single quote and plus inside password",
+			input:        `{"command":"PASSWORD=\"correct'horse+battery\" ./deploy"}`,
+			mustNotMatch: []string{"correct'horse+battery", "correct", "horse", "battery"},
+			mustContain:  []string{`PASSWORD=\"[redacted]\"`, `./deploy`, "[redacted]"},
+		},
+		{
+			name:         "codex approval method header plus escaped-JSON command",
+			input:        "item/commandExecution/requestApproval\n{\"command\":\"PASSWORD=\\\"correct'horse+battery\\\" ./deploy\"}",
+			mustNotMatch: []string{"correct'horse+battery", "correct", "horse", "battery"},
+			mustContain:  []string{"item/commandExecution/requestApproval", `PASSWORD=\"[redacted]\"`, "./deploy"},
+		},
+		{
+			name:         "single-quoted shell value containing escaped double quote inside JSON",
+			input:        `{"command":"PASSWORD='correct\"horse+battery' ./deploy"}`,
+			mustNotMatch: []string{"correct", "horse", "battery"},
+			mustContain:  []string{`PASSWORD='[redacted]'`, `./deploy`},
+		},
+		{
+			name:         "shlex-style concatenated single-quoted shell password inside JSON",
+			input:        `{"command":"PASSWORD='correct'\"'\"'horse+battery' ./deploy"}`,
+			mustNotMatch: []string{"correct", "horse", "battery"},
+			mustContain:  []string{`PASSWORD='[redacted]'`, `./deploy`},
+		},
+		{
+			name:         "backslash-escaped single-quote shell concatenation inside JSON",
+			input:        `{"command":"PASSWORD='correct'\\''horse+battery' ./deploy"}`,
+			mustNotMatch: []string{"correct", "horse", "battery"},
+			mustContain:  []string{`PASSWORD='[redacted]'`, `./deploy`},
+		},
+		{
+			name:         "argv array unquoted assignment with single quote and plus",
+			input:        `{"argv":["env","PASSWORD=correct'horse+battery","./deploy"]}`,
+			mustNotMatch: []string{"correct", "horse", "battery"},
+			mustContain:  []string{`"PASSWORD=[redacted]"`, `"./deploy"`},
+		},
+		{
+			name:         "raw escaped-JSON KV with single quote and inner escaped double quote",
+			input:        `{\"password\":\"correct'horse\\\"battery\",\"safe\":\"keep_ok\"}`,
+			mustNotMatch: []string{"correct", "horse", "battery"},
+			mustContain:  []string{`\"password\":\"[redacted]\"`, `\"safe\":\"keep_ok\"`},
+		},
+		{
+			name:         "raw doubly-escaped command KV with sibling field",
+			input:        `{\"command\":\"PASSWORD=\\\"deep'secret+val\\\" ./deploy\",\"other\":\"keep_ok\"}`,
+			mustNotMatch: []string{"deep", "secret+val"},
+			mustContain:  []string{`PASSWORD=\\\"[redacted]\\\"`, `./deploy`, `\"other\":\"keep_ok\"`},
+		},
+		{
+			name:         "truncated outer JSON still redacts completed escaped-JSON KV",
+			input:        `{"command":"PASSWORD=\"trunc'horse+battery\" ./deploy`,
+			mustNotMatch: []string{"trunc", "horse", "battery"},
+			mustContain:  []string{`PASSWORD=\"[redacted]\"`, `./deploy`},
+		},
+		{
+			name:         "leading prose apostrophe and stray quote do not break JSON redaction",
+			input:        `Don't run "unclosed: {"command":"PASSWORD=\"correct'horse+battery\" ./deploy"}`,
+			mustNotMatch: []string{"correct", "horse", "battery"},
+			mustContain:  []string{`Don't run`, `PASSWORD=\"[redacted]\"`, `./deploy`},
+		},
+		{
+			name:         "empty assignment before sibling field does not eat closing quote",
+			input:        `{"command":"PASSWORD=","other":"keep_sibling"}`,
+			mustNotMatch: nil,
+			mustContain:  []string{`"command":"PASSWORD="`, `"other":"keep_sibling"`},
+		},
+		{
+			name:         "bearer token with plus slash and padding consumed whole",
+			input:        `Bearer abcdefghijkl+SECRETSECONDPART/xyz=`,
+			mustNotMatch: []string{"abcdefghijkl", "SECRETSECONDPART", "xyz=", "+SECRET"},
+			mustContain:  []string{"Bearer [redacted]"},
+		},
+		{
+			name:         "authorization bearer header inside escaped-JSON curl command",
+			input:        `{"command":"curl -H \"Authorization: Bearer abcdefghijkl+SECRETSECONDPART/xyz=\" https://api.example.com"}`,
+			mustNotMatch: []string{"abcdefghijkl", "SECRETSECONDPART", "xyz="},
+			mustContain:  []string{`Authorization: Bearer [redacted]\"`, `https://api.example.com`},
+		},
+		{
+			name:         "upstream pre-halved bearer and KV remainders are cleaned up",
+			input:        `Bearer [redacted]+SECRETSECONDPART/xyz= API_KEY=[redacted]+OTHERPART/abc=`,
+			mustNotMatch: []string{"SECRETSECONDPART", "xyz=", "OTHERPART", "abc="},
+			mustContain:  []string{"Bearer [redacted]", "API_KEY=[redacted]"},
+		},
+		{
+			name:         "unquoted KV with plus slash and equals consumed whole before default redactor",
+			input:        `API_KEY=abcdefghijkl+SECRETSECONDPART/xyz= mode=prod`,
+			mustNotMatch: []string{"abcdefghijkl", "SECRETSECONDPART", "xyz="},
+			mustContain:  []string{"API_KEY=[redacted]", "mode=prod"},
+		},
+		{
+			name: "round-2 quoted JSON escaped auth-header URL-query and placeholders",
+			input: strings.Join([]string{
+				`API_KEY="secret_value_123456"`,
+				`API_SECRET='single_secret_654321'`,
+				`{"token":"json_secret_value_123456","safe":"keep_me_visible","input_tokens":"12345"}`,
+				`{\"access_token\":\"escaped_json_secret_987654\"}`,
+				`API_KEY=\"escaped_shell_secret_112233\"`,
+				`Authorization: Token tok_header_secret_445566+tail/1=`,
+				`https://api.example.com/v1/hook?token=url_query_secret_77+plus%2Bpart&mode=prod`,
+				`{"token":"<YOUR_API_TOKEN_HERE>","api_key":"${OPENAI_API_KEY}"}`,
+			}, "\n"),
+			mustNotMatch: []string{
+				"secret_value_123456",
+				"single_secret_654321",
+				"json_secret_value_123456",
+				"escaped_json_secret_987654",
+				"escaped_shell_secret_112233",
+				"tok_header_secret_445566",
+				"tail/1=",
+				"url_query_secret_77",
+				"plus%2Bpart",
+			},
+			mustContain: []string{
+				`"safe":"keep_me_visible"`,
+				`"input_tokens":"12345"`,
+				`"<YOUR_API_TOKEN_HERE>"`,
+				`"${OPENAI_API_KEY}"`,
+				`mode=prod`,
+				`Authorization: Token [redacted]`,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := r.redactHookText(tc.input)
+			for _, secret := range tc.mustNotMatch {
+				if strings.Contains(got, secret) {
+					t.Fatalf("redactHookText(%q) leaked %q:\n%s", tc.input, secret, got)
+				}
+			}
+			for _, want := range tc.mustContain {
+				if !strings.Contains(got, want) {
+					t.Fatalf("redactHookText(%q) missing %q:\n%s", tc.input, want, got)
+				}
+			}
+		})
 	}
 }
