@@ -180,3 +180,16 @@ Tests: coder (Codex) ran the full Go gate (gofmt/vet/go test ./..., GOTOOLCHAIN=
 Not shipped: merge into `master` conflicts with `master` at `ded54ffa3d431de08df2b2ce32e39992c51b113c`.
 Conflicting files: `assets/config/config.example.yaml`, `internal/codersessions/sessions.go`, `internal/codersessions/sessions_test.go`, `web/vitepress/docs/guide/built-in-tools.md`.
 Back in `review/`; the next review merges `master` and fixes it.
+
+## factory · review · 2026-12-27 11:20
+head: efb98bd9bbe9c9a843f401ecca20ea24d1666d23
+verdict: pass
+notes:
+- [P2] agent/coder_tool.go:276: after a coder subtask is cancelled or fails, ReadCopilotQuota still runs with context.WithoutCancel and can wait up to 30s; the quota read should only start after a successful, non-cancelled run. The same gap is in integration/coder_passthrough.go:328, cmd/mistermorph/consolecmd/coder_topic.go:527, and internal/channelruntime/awareness/coder_job.go:482, which also do not exclude ordinary execution errors.
+- [P2] internal/codersessions/copilot.go:254: if a later call fails (RPC error, auth failure, CLI exit) after assistant.usage events were received, the error branch returns without recording the accumulated token usage into run.Models; usage already observed should be kept, including for failed turns.
+- [P2] internal/codersessions/copilot.go:290: on a reused integration-topic process, if the first turn had no Ask and a later turn provides Ask with other parameters unchanged, the process keeps the initial interactive: false and never declares form capability; session reuse must ensure initialise capabilities match the current request's CanAsk.
+- [P2] internal/coderusage/copilot_read.go:113: when the CLI writes an error response plus stderr, stderr.String() is read before cmd.Wait(), racing os/exec's stderr-copy goroutine against the bytes.Buffer; read it after copying finishes or use a concurrency-safe buffer.
+- [P3] web/console-nsh/lib/core/chat-cron-topics.js:58: new Copilot cron jobs can run, but CODER_TITLES lacks copilot, so the chat sidebar shows the default model; it should show the actual GitHub Copilot runner.
+- [P3] docs/tools.md:819: docs say CLI clarification questions still appear when Copilot approval bypass is on, but internal/codersessions/copilot.go:295,568 declare no form capability and decline forms in that mode; document the exception.
+- [P3] internal/coderusage/copilot_read_test.go:144: the new quota test executes a no-extension #!/bin/sh script without the Windows skip other CLI tests in the package use; a native Windows process cannot run this fake — use a cross-platform fake or skip as elsewhere.
+Tests: coder (Codex) ran the full Go gate (gofmt/vet/go test ./..., throwaway HOME with shared caches preserved) PASS, nsh check PASS (0 errors), web/console-nsh/scripts/test.sh PASS (270 files, 0 failed; one plugin-canvas flake identical to master passed on script rerun, no causal link to this branch); git diff --check PASS and no never-path changed. Merge of origin/master (ded54ffa3) into the branch resolved in efb98bd9b preserving both agy stream-json and Copilot wiring in all four conflicting files. Not checked: live authenticated Copilot end-to-end, Windows/macOS/mobile, go test -race. Installs: none.
