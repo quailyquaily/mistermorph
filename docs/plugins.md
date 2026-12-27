@@ -405,7 +405,7 @@ All agent files in a plugin form a single read-only role set with ID `plugin:<pl
 
 ```yaml
 tools:
-  agent_role_set: "plugin:legion-13"
+  agent_role_set: "plugin:showcase"
 ```
 
 - **Read-only lifecycle**: Loaded directly from the plugin directory on demand; cannot be edited or deleted in the Persona UI (edit the plugin or copy its roles into a custom set). Disabling or removing the plugin removes the set, reverting selections that referenced it back to the default name set.
@@ -444,9 +444,9 @@ A native manifest can offer up to **20** scheduled job templates under `jobs`:
 **Installing a plugin never schedules jobs automatically.** Install previews list offered jobs, and the owner opts in explicitly:
 
 ```bash
-morph plugins jobs                      # list all offered jobs and whether each is added
-morph plugins jobs add legion-13 sweep  # add an offered job
-morph plugins jobs add legion-13 sweep --chat-id tg:-100123 --cron "0 * * * *" --disabled
+morph plugins jobs                                                      # list all offered jobs and whether each is added
+morph plugins jobs add showcase daily-pulse                             # add an offered job
+morph plugins jobs add showcase daily-pulse --chat-id tg:-100123 --cron "0 * * * *" --disabled
 ```
 
 - **Overrides**: `--chat-id` sets delivery destination (defaults to Console); `--cron`, `--tz`, and `--workspace` override the template's schedule, time zone, or working directory.

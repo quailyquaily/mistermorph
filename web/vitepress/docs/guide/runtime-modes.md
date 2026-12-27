@@ -147,7 +147,7 @@ Built-in JavaScript (`moejs`) X (Twitter) API v2 runtime polling direct messages
 X_CLIENT_ID="..." X_REFRESH_TOKEN="..." morph plugins channel x
 ```
 
-Configure in Console (**Settings › Channels › X**) or via `morph plugins config set channel-x ...`. See [`docs/channels/x.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/x.md).
+Configure in Console (**Settings › Channels › X**) or via `morph plugins config channel-x set ...`. See [`docs/channels/x.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/x.md).
 
 ## JavaScript Channel Plugins (`morph plugins channel`)
 

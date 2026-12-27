@@ -87,10 +87,10 @@ tools:
 - A found tool can be called from the next step, and stays visible for the rest of the conversation. `/clear` forgets it.
 - `$mcp_<name>` still makes all of that server's allowed tools visible from the first request.
 
-## Lifecycle
+## Lifecycle & Reconnection
 
-1. Runtime reads `mcp.servers`.
+1. Runtime reads `mcp.servers` (plus any MCP servers bundled by enabled [Plugins](/guide/plugins#mcp-servers) via `.mcp.json` or `.morph-plugin/plugin.json` `mcp_servers`).
 2. Connect to each enabled, valid server that is not `on_demand`.
-3. List server tools.
-4. Adapt and register tools into local registry.
-5. On shutdown, close MCP sessions.
+3. List server tools and adapt them into the local tool registry (`mcp_<server>__<tool>`).
+4. If a connected `stdio` child process or remote `http` MCP session drops later, the host automatically reconnects and refreshes the session on subsequent tool calls.
+5. On shutdown (or when a plugin is disabled, reconfigured, or removed), close MCP sessions.

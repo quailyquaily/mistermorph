@@ -48,7 +48,7 @@ description: Where to find deeper product, channel, Console, architecture, and r
 - [`docs/tools.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/tools.md) — Complete built-in, engine, and runtime tool reference
 - [`docs/memories.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/memories.md) — Audience-scoped memories (`memory.db`) and journal search
 - [`docs/skills.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/skills.md) — `SKILL.md` discovery and installation
-- [`docs/plugins.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/plugins.md) — Hooks, roles, jobs, Canvas pages, and JavaScript channel plugins
+- [`docs/plugins.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/plugins.md) — Hooks, MCP servers, memory plugins, roles, jobs, Canvas pages, JavaScript channels, and schemas
 - [`docs/aqua.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/aqua.md) — Aqua multi-agent messaging and `/runtime/poke`
 - [`docs/security.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/security.md) — Threat model, Guard, `auth_profiles`, command elevation, `systemd` hardening
 - [`docs/integration.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/integration.md) — Embedding Mister Morph as a Go library

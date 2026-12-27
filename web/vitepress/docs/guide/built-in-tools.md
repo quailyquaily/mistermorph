@@ -122,9 +122,10 @@ Registered dynamically when image configuration (`llm.routes.image` or an image-
 
 ### Memory & Journal Tools
 
-Registered when `memories.enabled: true` (default) and the run has an audience:
-- `memory_save` (always visible): creates or updates an audience-scoped memory in `memory.db`.
-- `memory_search`, `memory_forget`, `journal_search`, `journal_read` (deferred via `tool_search`): search/delete memories or search/read conversation events in `journal/journal.db` within the run's audience boundary.
+Registered when `memories.enabled: true` (default)—or when an enabled [memory plugin](/guide/plugins#memory-plugins) serves the run's audience—and the run has an audience:
+- `memory_save` (always visible): creates or updates an audience-scoped memory in `memory.db` (or via the active memory plugin's `add` function when declared).
+- `memory_search`, `memory_forget` (deferred via `tool_search`): search or delete memories within the run's audience boundary in `memory.db` or the active memory plugin.
+- `journal_search`, `journal_read` (deferred via `tool_search`): search or read conversation events in `journal/journal.db` within the run's audience boundary.
 
 ### Console Owner & Solo Tools
 
