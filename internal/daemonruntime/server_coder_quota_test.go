@@ -131,7 +131,7 @@ func TestCoderQuotaRoutesUseTheCoderEnvironment(t *testing.T) {
 	}
 	envFile := filepath.Join(root, "env")
 	// A stand-in app server that writes down its environment, then answers the rate limits read.
-	body := "#!/bin/sh\n[ \"$1\" = app-server ] || exit 2\nenv > '" + envFile + "'\nread -r a\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nread -r b\nread -r c\n" +
+	body := "#!/bin/sh\n[ \"$1\" = app-server ] && [ \"$2\" = -c ] && [ \"$3\" = analytics.enabled=false ] && [ $# = 3 ] || exit 2\nenv > '" + envFile + "'\nread -r a\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nread -r b\nread -r c\n" +
 		"printf '%s\\n' '{\"id\":2,\"result\":{\"rateLimits\":{\"planType\":\"pro\",\"primary\":{\"usedPercent\":9,\"windowDurationMins\":10080,\"resetsAt\":1795046400}}}}'\n"
 	if err := os.WriteFile(filepath.Join(defaultDir, "codex"), []byte(body), 0o755); err != nil {
 		t.Fatal(err)

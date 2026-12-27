@@ -287,7 +287,7 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 		return nil
 	}
 	if s.rpc == nil {
-		s.rpc, err = startRPC(req, "app-server")
+		s.rpc, err = startRPC(req, coderusage.CodexAppServerArgs()...)
 		if err != nil {
 			return
 		}

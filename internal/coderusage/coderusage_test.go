@@ -272,7 +272,7 @@ func TestReadCodexQuotaFromAppServer(t *testing.T) {
 	script := filepath.Join(dir, "codex")
 	// A stand-in app server: it checks the subcommand, answers initialize, sends a notification,
 	// then answers the rate limits read.
-	body := "#!/bin/sh\n[ \"$1\" = app-server ] || exit 2\nread -r a\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nread -r b\nread -r c\n" +
+	body := "#!/bin/sh\n[ \"$1\" = app-server ] && [ \"$2\" = -c ] && [ \"$3\" = analytics.enabled=false ] && [ $# = 3 ] || exit 2\nread -r a\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nread -r b\nread -r c\n" +
 		"printf '%s\\n' '{\"method\":\"account/rateLimits/updated\",\"params\":{}}'\n" +
 		"printf '%s\\n' '{\"id\":2,\"result\":" + codexRateLimitsResult + "}'\nsleep 5\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
@@ -439,7 +439,7 @@ func TestReadCodexModelsFromAppServer(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "codex")
 	// Two pages: the second is asked for with the first's cursor. `model` is the name a request takes.
-	body := "#!/bin/sh\n[ \"$1\" = app-server ] || exit 2\nread -r a\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nread -r b\nread -r c\n" +
+	body := "#!/bin/sh\n[ \"$1\" = app-server ] && [ \"$2\" = -c ] && [ \"$3\" = analytics.enabled=false ] && [ $# = 3 ] || exit 2\nread -r a\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nread -r b\nread -r c\n" +
 		"case \"$c\" in *model/list*) ;; *) exit 3 ;; esac\n" +
 		"case \"$c\" in *page-2*) printf '%s\\n' '{\"id\":2,\"result\":{\"data\":[{\"id\":\"c\",\"model\":\"gpt-c\"},{\"id\":\"a\",\"model\":\"gpt-a\"}],\"nextCursor\":null}}' ;; " +
 		"*) printf '%s\\n' '{\"method\":\"note\"}' '{\"id\":2,\"result\":{\"data\":[{\"id\":\"a\",\"model\":\"gpt-a\",\"isDefault\":true},{\"id\":\"gpt-b\"}],\"nextCursor\":\"page-2\"}}' ;; esac\n"
@@ -462,5 +462,84 @@ func TestReadCodexModelsFromAppServer(t *testing.T) {
 	}
 	if _, err := ReadCodexModels(context.Background(), empty, nil); err == nil || !strings.Contains(err.Error(), "no models") {
 		t.Fatalf("empty list: err = %v", err)
+	}
+}
+
+func TestCodexAppServerArgs(t *testing.T) {
+	want := []string{"app-server", "-c", "analytics.enabled=false"}
+	got := CodexAppServerArgs()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("CodexAppServerArgs() = %v, want %v", got, want)
+	}
+	got[0] = "mutated"
+	if !reflect.DeepEqual(CodexAppServerArgs(), want) {
+		t.Fatal("CodexAppServerArgs() returned a shared backing slice")
+	}
+}
+
+func TestClaudeEnvAndReadClaudeQuotaTelemetryOptOut(t *testing.T) {
+	input := []string{"PATH=/usr/bin", "DISABLE_TELEMETRY=0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0", "KEEP_ME=yes"}
+	origInput := append([]string(nil), input...)
+	got := ClaudeEnv(input)
+	if !reflect.DeepEqual(input, origInput) {
+		t.Fatalf("ClaudeEnv mutated caller slice: %v", input)
+	}
+	want := []string{
+		"PATH=/usr/bin",
+		"KEEP_ME=yes",
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+		"DISABLE_TELEMETRY=1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ClaudeEnv() = %v, want %v", got, want)
+	}
+
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stand-in")
+	}
+	t.Setenv("DISABLE_TELEMETRY", "0")
+	t.Setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "0")
+	t.Setenv("HOST_SECRET_NOT_IN_CODER_ENV", "secret")
+
+	dir := t.TempDir()
+	envLog := filepath.Join(dir, "claude.env")
+	script := filepath.Join(dir, "claude")
+	usageText := `Current session: 42% used · resets Nov 14, 12:10am (UTC)`
+	payload, _ := json.Marshal(map[string]any{"result": usageText, "is_error": false})
+	body := "#!/bin/sh\n" +
+		"[ \"$1\" = -p ] && [ \"$2\" = /usage ] && [ \"$3\" = --output-format ] && [ \"$4\" = json ] && [ \"$5\" = --no-session-persistence ] && [ $# = 5 ] || exit 2\n" +
+		"[ \"$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\" = 1 ] || exit 3\n" +
+		"[ \"$DISABLE_TELEMETRY\" = 1 ] || exit 4\n" +
+		"env > '" + envLog + "'\n" +
+		"printf '%s\\n' '" + string(payload) + "'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: whitelisted CoderEnv (production path) receives telemetry opt-out without host secret.
+	whitelisted := (shellenv.CoderEnv{DefaultDirs: func() []string { return nil }}).Env()
+	q, err := ReadClaudeQuota(context.Background(), script, whitelisted)
+	if err != nil || len(q.Windows) != 1 || *q.Windows[0].UsedPercent != 42 {
+		t.Fatalf("ReadClaudeQuota(whitelisted) = %+v, %v", q, err)
+	}
+	envBytes, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envText := "\n" + string(envBytes)
+	if strings.Contains(envText, "HOST_SECRET_NOT_IN_CODER_ENV") {
+		t.Fatalf("host secret leaked into ReadClaudeQuota: %s", envText)
+	}
+	if strings.Count(envText, "\nDISABLE_TELEMETRY=") != 1 || !strings.Contains(envText, "\nDISABLE_TELEMETRY=1\n") {
+		t.Fatalf("unexpected DISABLE_TELEMETRY entries:\n%s", envText)
+	}
+	if strings.Count(envText, "\nCLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=") != 1 || !strings.Contains(envText, "\nCLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n") {
+		t.Fatalf("unexpected CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC entries:\n%s", envText)
+	}
+
+	// Case 2: nil env still overrides host =0 with =1.
+	q, err = ReadClaudeQuota(context.Background(), script, nil)
+	if err != nil || len(q.Windows) != 1 || *q.Windows[0].UsedPercent != 42 {
+		t.Fatalf("ReadClaudeQuota(nil) = %+v, %v", q, err)
 	}
 }

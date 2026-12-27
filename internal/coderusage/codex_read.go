@@ -16,6 +16,12 @@ import (
 // CodexReadTimeout bounds a read (the quota, the models): starting the app server and its answer.
 const CodexReadTimeout = 15 * time.Second
 
+// CodexAppServerArgs returns the command-line arguments to start `codex app-server`
+// with analytics forced off (`-c analytics.enabled=false`) regardless of `~/.codex/config.toml`.
+func CodexAppServerArgs() []string {
+	return []string{"app-server", "-c", "analytics.enabled=false"}
+}
+
 // ReadCodexQuota asks the Codex app server (`codex app-server`, JSON-RPC over stdio) for the
 // account's rate limits: initialize, then `account/rateLimits/read`. It reads no credentials and
 // uses no quota. command is the codex executable; env, when not nil, its environment.
@@ -84,7 +90,7 @@ func codexAppServerRead(ctx context.Context, command string, env []string, metho
 	}
 	ctx, cancel := context.WithTimeout(ctx, CodexReadTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, command, "app-server")
+	cmd := exec.CommandContext(ctx, command, CodexAppServerArgs()...)
 	if env != nil {
 		cmd.Env = env
 	}

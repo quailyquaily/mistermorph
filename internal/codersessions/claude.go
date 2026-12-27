@@ -95,7 +95,9 @@ func (s *session) claudeOnce(ctx context.Context, req Request, allowSeed bool) (
 			s.setID("")
 			s.resumable = false
 		}
-		s.rpc, err = startProcess(req, true, claudeArgs(launchID, resume, req.BypassApprovals)...)
+		launchReq := req
+		launchReq.Env = coderusage.ClaudeEnv(req.Env)
+		s.rpc, err = startProcess(launchReq, true, claudeArgs(launchID, resume, req.BypassApprovals)...)
 		if err != nil {
 			return
 		}
