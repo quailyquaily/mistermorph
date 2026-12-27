@@ -1,6 +1,6 @@
 ---
 branch: factory/FT368-idle-coder-cli-auto-sleep-and-wake
-round: 3
+round: 4
 ---
 # Coder sessions: automatic idle CLI sleep to reclaim RAM and singleflight transparent wake-on-message
 
@@ -150,3 +150,18 @@ notes:
 - Installs: none manually installed by the coder; `nsh` auto-downloaded `nsh-extra 0.10.1` and TypeScript 7.0.2 during Console checks.
 - Not checked: live end-to-end 30m idle sleep/wake against real authenticated codex/claude/agy/grok accounts, and macOS/Windows process-tree behaviour (covered deterministically with fake CLI servers, injectable clocks, and process snapshots).
 - Round is 3 of max_rounds 3, so this item stays in `review/` for the owner to decide.
+
+## factory · 2026-12-27 18:23
+Fix round 4 on `factory/FT368-idle-coder-cli-auto-sleep-and-wake` at `770fe128` (merged cleanly with `origin/master@f133bfd4`):
+
+- Replaced `strings.Contains` helper-name matching in `matchesExplicitHelperServerName` (`internal/codersessions/sleep.go`) with exact alphanumeric-delimiter token and contiguous-token-sequence matching (`tokenizeAlnumSegments` / `hasContiguousTokens`), so ordinary background processes whose lowercased names happen to contain helper substrings (`node assetsServer.js`, `node eventsServer.js`, `node paymentsServer.js`, `node slangServer.js`, `cargopls`) are never exempted as helpers and block sleep with the 10-minute cooldown, while genuine language/MCP helpers (`tsserver`, `typescript-language-server`, `mcp-server-*`, `pyright-langserver`, `rust-analyzer`, `gopls`, `gitstatusd-*`, `*-lsp`) remain exempted.
+- Wired `s.acpCanReopen` capability detection in `copilotOpen` (`internal/codersessions/copilot.go`) and added `copilot` alongside `grok` in `isResumable` and startup launcher recognition (`internal/codersessions/sleep.go`) after merging `origin/master`.
+- Added regression tests for `assetsServer.js`, `eventsServer.js`, `paymentsServer.js`, `slangServer.js`, and `cargopls` in `internal/codersessions/sleep_test.go`.
+
+Installs: none.
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` in throwaway `HOME` (exit 0); `go test -race -count=3 ./internal/codersessions` (3/3 pass); `git diff --check origin/master...HEAD` (clean).
+
+## factory · review · 2026-12-27 18:23
+head: 770fe128a1fd5c9d366da88fb71c4a76dbe0436b
+verdict: pass
+Round 3 P1 (`strings.Contains` helper-substring exemption on `assetsServer.js` / `eventsServer.js` / `paymentsServer.js`) verified fixed via exact token/contiguous-token-sequence matching and regression tests; `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` and `go test -race -count=3 ./internal/codersessions` pass in throwaway `HOME`. Moved directly to `ready/` per owner instruction.
