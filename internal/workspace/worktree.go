@@ -37,7 +37,10 @@ var branchSuffixRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,60}$`)
 
 // ManagedWorktree describes one isolated Git worktree managed under <stateDir>/worktrees/.
 type ManagedWorktree struct {
-	ID           string    `json:"id"`
+	ID string `json:"id"`
+	// RepoRoot is the repository's main working tree (or the bare repository), where git runs for
+	// inspection and cleanup. When the worktree was made from another linked worktree, it is that
+	// worktree's repository, not the worktree, so it stays valid after the source is removed.
 	RepoRoot     string    `json:"repo_root"`
 	WorktreeDir  string    `json:"worktree_dir"`
 	WorkspaceDir string    `json:"workspace_dir"`
@@ -156,9 +159,12 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 		return ManagedWorktree{}, fmt.Errorf("resolve git common dir for %s: %w", sourceDir, err)
 	}
 
-	repoRoot := filepath.Clean(strings.TrimSpace(topRaw))
-	if resolvedRoot, evalErr := filepath.EvalSymlinks(repoRoot); evalErr == nil {
-		repoRoot = filepath.Clean(resolvedRoot)
+	// sourceRoot is the checkout the worktree is made from: relSubdir, the base ref and
+	// .worktreeinclude are read there. It may itself be a (managed) linked worktree that is removed
+	// later, so it is not what gets recorded; see repoRoot below.
+	sourceRoot := filepath.Clean(strings.TrimSpace(topRaw))
+	if resolvedRoot, evalErr := filepath.EvalSymlinks(sourceRoot); evalErr == nil {
+		sourceRoot = filepath.Clean(resolvedRoot)
 	}
 	sourceReal := filepath.Clean(sourceDir)
 	if resolvedSrc, evalErr := filepath.EvalSymlinks(sourceDir); evalErr == nil {
@@ -171,9 +177,9 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 	}
 	gitCommonDir = filepath.Clean(gitCommonDir)
 
-	relSubdir, err := filepath.Rel(repoRoot, sourceReal)
+	relSubdir, err := filepath.Rel(sourceRoot, sourceReal)
 	if err != nil || relEscapesRoot(relSubdir) {
-		return ManagedWorktree{}, fmt.Errorf("source dir %s is outside git repository root %s", sourceDir, repoRoot)
+		return ManagedWorktree{}, fmt.Errorf("source dir %s is outside git repository root %s", sourceDir, sourceRoot)
 	}
 	if relSubdir == "." {
 		relSubdir = ""
@@ -186,11 +192,32 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 	if strings.HasPrefix(baseRef, "-") {
 		return ManagedWorktree{}, fmt.Errorf("invalid base ref %q", baseRef)
 	}
-	baseSHARaw, err := runGit(ctx, repoRoot, defaultGitTimeout, "rev-parse", "--verify", baseRef+"^{commit}")
+	baseSHARaw, err := runGit(ctx, sourceRoot, defaultGitTimeout, "rev-parse", "--verify", baseRef+"^{commit}")
 	if err != nil {
 		return ManagedWorktree{}, fmt.Errorf("resolve base ref %q: %w", baseRef, err)
 	}
 	baseSHA := strings.TrimSpace(baseSHARaw)
+
+	// repoRoot is the path recorded for later inspection and cleanup, where git runs once the
+	// source may be gone: the repository's main working tree (or the bare repository). It equals
+	// sourceRoot unless the source is a linked worktree.
+	repoRoot := resolvePersistentRepoRoot(ctx, sourceRoot, gitCommonDir)
+	if repoRoot != sourceRoot {
+		// git runs in repoRoot from here on, where per-checkout names such as "HEAD" mean another
+		// checkout. Record what the source's HEAD stands for (its branch), and fall back to the
+		// commit itself whenever the name does not resolve to the same commit from repoRoot.
+		if baseRef == "HEAD" {
+			if branchRaw, symErr := runGit(ctx, sourceRoot, defaultGitTimeout, "symbolic-ref", "--quiet", "--short", "HEAD"); symErr == nil {
+				if name := strings.TrimSpace(branchRaw); name != "" && !strings.HasPrefix(name, "-") {
+					baseRef = name
+				}
+			}
+		}
+		out, vErr := runGit(ctx, repoRoot, defaultGitTimeout, "rev-parse", "--verify", baseRef+"^{commit}")
+		if vErr != nil || strings.TrimSpace(out) != baseSHA {
+			baseRef = baseSHA
+		}
+	}
 
 	shortID, err := randomHexID(4)
 	if err != nil {
@@ -244,7 +271,7 @@ func (s *Store) CreateWorktree(ctx context.Context, opts CreateWorktreeOptions) 
 		return ManagedWorktree{}, fmt.Errorf("git worktree add: %w", err)
 	}
 
-	warnings, err := materializeWorktreeInclude(ctx, repoRoot, worktreeDir, worktreesRoot, opts)
+	warnings, err := materializeWorktreeInclude(ctx, sourceRoot, worktreeDir, worktreesRoot, opts)
 	if err != nil {
 		return ManagedWorktree{}, err
 	}
@@ -1070,6 +1097,65 @@ func buildWorktreeBranch(repoRoot string, ctx context.Context, repoSlug, shortID
 		return "", fmt.Errorf("invalid branch name %q: %w", branch, err)
 	}
 	return branch, nil
+}
+
+// resolvePersistentRepoRoot returns the directory git commands for a worktree's later inspection
+// and cleanup run in. That is sourceRoot itself when it is the repository's main working tree. When
+// sourceRoot is a linked worktree (for one, another managed worktree), it is the main working tree
+// (or the bare repository) the common git dir belongs to, which outlives any linked worktree. If
+// that cannot be established, sourceRoot is kept.
+func resolvePersistentRepoRoot(ctx context.Context, sourceRoot, gitCommonDir string) string {
+	gitDirRaw, err := runGit(ctx, sourceRoot, defaultGitTimeout, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return sourceRoot
+	}
+	if sameRealPath(strings.TrimSpace(gitDirRaw), gitCommonDir) {
+		return sourceRoot // not a linked worktree
+	}
+	// `git worktree list` always names the main working tree (or the bare repository) first.
+	listRaw, err := runGit(ctx, sourceRoot, defaultGitTimeout, "worktree", "list", "--porcelain")
+	if err != nil {
+		return sourceRoot
+	}
+	firstLine, _, _ := strings.Cut(listRaw, "\n")
+	firstLine = strings.TrimRight(firstLine, "\r")
+	if !strings.HasPrefix(firstLine, "worktree ") {
+		return sourceRoot
+	}
+	mainRoot := filepath.Clean(strings.TrimSpace(strings.TrimPrefix(firstLine, "worktree ")))
+	if !filepath.IsAbs(mainRoot) {
+		return sourceRoot
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(mainRoot); evalErr == nil {
+		mainRoot = filepath.Clean(resolved)
+	}
+	if info, statErr := os.Stat(mainRoot); statErr != nil || !info.IsDir() {
+		return sourceRoot
+	}
+	// Only trust it when git, run there, reports the very same repository.
+	mainCommonRaw, err := runGit(ctx, mainRoot, defaultGitTimeout, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return sourceRoot
+	}
+	mainCommon := strings.TrimSpace(mainCommonRaw)
+	if !filepath.IsAbs(mainCommon) {
+		mainCommon = filepath.Join(mainRoot, mainCommon)
+	}
+	if !sameRealPath(mainCommon, gitCommonDir) {
+		return sourceRoot
+	}
+	return mainRoot
+}
+
+func sameRealPath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if resolved, err := filepath.EvalSymlinks(a); err == nil {
+		a = filepath.Clean(resolved)
+	}
+	if resolved, err := filepath.EvalSymlinks(b); err == nil {
+		b = filepath.Clean(resolved)
+	}
+	return a == b
 }
 
 func resolveRepoSlug(repoRoot, gitCommonDir string) string {

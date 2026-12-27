@@ -1173,3 +1173,101 @@ func TestRemoveWorktreeFinishesRemovalGitAbandonedPartWay(t *testing.T) {
 		t.Fatalf("primary checkout harmed: %v", serr)
 	}
 }
+
+// A worktree made from another managed worktree records the repository's main checkout, not the
+// source worktree, so it can still be inspected and removed after the source is gone.
+func TestCreateWorktreeFromManagedWorktreeRecordsMainRepo(t *testing.T) {
+	repo := initTestGitRepo(t)
+	repoReal, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), ".env\n", 0o644)
+	mustWriteFile(t, filepath.Join(repo, ".worktreeinclude"), ".env\n", 0o644)
+	mustWriteFile(t, filepath.Join(repo, "packages", "web", "index.ts"), "export {};\n", 0o644)
+	mustGit(t, repo, "add", ".")
+	mustGit(t, repo, "commit", "-qm", "add packages/web and includes")
+	mustWriteFile(t, filepath.Join(repo, ".env"), "FROM=main\n", 0o600)
+
+	store, _ := newTestWorkspaceStore(t)
+	ctx := context.Background()
+	a, err := store.CreateWorktree(ctx, CreateWorktreeOptions{SourceDir: repo, Title: "First"})
+	if err != nil {
+		t.Fatalf("CreateWorktree A: %v", err)
+	}
+	if a.RepoRoot != repoReal || a.BaseRef != "HEAD" {
+		t.Fatalf("A RepoRoot=%q BaseRef=%q, want %q and HEAD", a.RepoRoot, a.BaseRef, repoReal)
+	}
+	// A moves ahead of the main checkout and has its own ignored file.
+	mustWriteFile(t, filepath.Join(a.WorktreeDir, "a.txt"), "from a\n", 0o644)
+	mustGit(t, a.WorktreeDir, "add", "a.txt")
+	mustGit(t, a.WorktreeDir, "commit", "-qm", "work in a")
+	aHead := mustGit(t, a.WorktreeDir, "rev-parse", "HEAD")
+	mustWriteFile(t, filepath.Join(a.WorktreeDir, ".env"), "FROM=a\n", 0o600)
+
+	b, err := store.CreateWorktree(ctx, CreateWorktreeOptions{
+		SourceDir: filepath.Join(a.WorktreeDir, "packages", "web"),
+		Title:     "Second",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree B: %v", err)
+	}
+	if b.RepoRoot != repoReal {
+		t.Fatalf("B RepoRoot = %q, want the main checkout %q, not the source worktree", b.RepoRoot, repoReal)
+	}
+	if b.BaseSHA != aHead || b.BaseRef != a.Branch {
+		t.Fatalf("B BaseSHA=%q BaseRef=%q, want the source worktree's HEAD %q on its branch %q", b.BaseSHA, b.BaseRef, aHead, a.Branch)
+	}
+	if got := mustGit(t, b.WorktreeDir, "rev-parse", "HEAD"); got != aHead {
+		t.Fatalf("B HEAD = %q, want the source worktree's HEAD %q", got, aHead)
+	}
+	if b.WorkspaceDir != filepath.Join(b.WorktreeDir, "packages", "web") {
+		t.Fatalf("B WorkspaceDir = %q, want the source's subdir offset", b.WorkspaceDir)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(b.WorktreeDir, ".env")); rerr != nil || string(data) != "FROM=a\n" {
+		t.Fatalf("B .env = %q, %v, want the source worktree's copy", string(data), rerr)
+	}
+	if strings.HasPrefix(b.ID, a.ID) {
+		t.Fatalf("B id %q is named after the source worktree %q, want the repository", b.ID, a.ID)
+	}
+	got, found, err := store.GetWorktree(b.ID)
+	if err != nil || !found || got.RepoRoot != repoReal || got.BaseRef != a.Branch {
+		t.Fatalf("persisted B = %+v, %v, %v", got, found, err)
+	}
+
+	// B is clean and holds nothing A's branch lacks: it can go without Force while A lives...
+	insp, err := store.InspectWorktree(ctx, b.ID)
+	if err != nil || len(insp.Blockers) != 0 {
+		t.Fatalf("B inspection with A alive = %+v, %v", insp, err)
+	}
+
+	// ...and after A is removed (its unmerged branch is deleted by the forced removal).
+	if err := store.RemoveWorktree(ctx, a.ID, RemoveWorktreeOptions{Force: true}); err != nil {
+		t.Fatalf("force RemoveWorktree A: %v", err)
+	}
+	if _, lerr := os.Lstat(a.WorktreeDir); !os.IsNotExist(lerr) {
+		t.Fatalf("A dir still present: %v", lerr)
+	}
+	insp, err = store.InspectWorktree(ctx, b.ID)
+	if err != nil {
+		t.Fatalf("InspectWorktree B after A removed: %v", err)
+	}
+	if containsString(insp.Blockers, BlockerGitUnknown) || len(insp.Blockers) != 0 {
+		t.Fatalf("B inspection after A removed = %+v, want no blockers", insp)
+	}
+	if err := store.RemoveWorktree(ctx, b.ID, RemoveWorktreeOptions{}); err != nil {
+		t.Fatalf("RemoveWorktree B after A removed: %v", err)
+	}
+	if _, lerr := os.Lstat(b.WorktreeDir); !os.IsNotExist(lerr) {
+		t.Fatalf("B dir still present: %v", lerr)
+	}
+	if _, found, gerr := store.GetWorktree(b.ID); gerr != nil || found {
+		t.Fatalf("B row still present: found=%v err=%v", found, gerr)
+	}
+	if list := mustGit(t, repo, "worktree", "list", "--porcelain"); strings.Contains(list, filepath.Base(b.WorktreeDir)) {
+		t.Fatalf("B registration still present:\n%s", list)
+	}
+	if _, serr := os.Stat(filepath.Join(repo, ".git")); serr != nil {
+		t.Fatalf("primary checkout harmed: %v", serr)
+	}
+}
