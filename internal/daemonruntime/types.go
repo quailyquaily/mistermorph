@@ -47,6 +47,9 @@ type SubmitTaskRequest struct {
 	// StartedFrom marks a new topic (when TopicID is empty) as a work thread started from that
 	// origin topic (Solo "_solo" or an ordinary topic).
 	StartedFrom string `json:"started_from,omitempty"`
+	// Role assigns an explicit role (including qualified "<set>/<role>" such as "plugin:<plugin>/<role>")
+	// when creating a new topic (TopicID is empty).
+	Role string `json:"role,omitempty"`
 }
 
 type FileReference = taskdomain.FileReference
@@ -108,7 +111,11 @@ type ReplaceTaskResponse struct {
 }
 
 type CreateTopicRequest struct {
-	Title string `json:"title,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Role         string `json:"role,omitempty"`
+	Coder        string `json:"coder,omitempty"`
+	ModelProfile string `json:"model_profile,omitempty"`
+	WorkspaceDir string `json:"workspace_dir,omitempty"`
 }
 
 type UpdateTopicCoderRequest struct {

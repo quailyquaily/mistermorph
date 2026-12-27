@@ -81,6 +81,9 @@ type Deps struct {
 	// CheckThreadModelProfile validates a model_profile name for a new work thread (must exist
 	// in config and support text chat, listing usable profile names on error).
 	CheckThreadModelProfile func(profile string) error
+	// ResolveQualifiedRole resolves a qualified role reference ("<set>/<role>", such as
+	// "plugin:<plugin>/<role>") regardless of the global avatars.role_set setting.
+	ResolveQualifiedRole func(ctx context.Context, ref string) (setID string, role agent.WorkerRole, err error)
 }
 
 // threadRoles is the roles a new work thread picks from, nil while the avatars are on a name set.

@@ -163,20 +163,23 @@ type RunRequest struct {
 	// CoderCanAsk is set only by the local Console runtime, independently of question channels.
 	CoderCanAsk bool
 	// SessionID overrides the conversation scope used for provider caching.
-	SessionID                string
-	Task                     string
-	Model                    string
-	Route                    *llmutil.ResolvedRoute
-	LLMProfile               string
-	RoutePurpose             string
-	ReasoningEffortOverride  string
-	Scene                    string
-	StickySkills             []string
-	History                  []llm.Message
-	CurrentMessage           *llm.Message
-	Meta                     map[string]any
-	AfterHistoryNotes        []string
-	Registry                 *tools.Registry
+	SessionID               string
+	Task                    string
+	Model                   string
+	Route                   *llmutil.ResolvedRoute
+	LLMProfile              string
+	RoutePurpose            string
+	ReasoningEffortOverride string
+	Scene                   string
+	StickySkills            []string
+	History                 []llm.Message
+	CurrentMessage          *llm.Message
+	Meta                    map[string]any
+	AfterHistoryNotes       []string
+	Registry                *tools.Registry
+	// AllowedTools, when non-empty, restricts the run's available tools (including runtime, MCP, and
+	// engine tools such as spawn/coder) to only those matching this role allowlist.
+	AllowedTools             []string
 	ToolTriggers             map[string]bool
 	DisableRuntimeTools      bool
 	DisableTodoWorkflow      bool
@@ -868,6 +871,11 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		}
 		closeConfiguredMCP := closeTaskMCP
 		closeTaskMCP = func() error { return errors.Join(closePluginMCP(), closeConfiguredMCP()) }
+		if len(req.AllowedTools) > 0 {
+			roleFilter := agent.WorkerRole{Tools: req.AllowedTools}
+			restrictRegistryToRole(reg, roleFilter)
+			mcpServers = filterMCPServersForRole(mcpServers, roleFilter)
+		}
 		// With tool search, MCP tools stay hidden until found, except the referenced servers'
 		// tools and the tools this conversation found before.
 		if runtimeToolsConfig.ToolSearch.Enabled {
@@ -887,6 +895,10 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 			closeToolSearch = closeSearch
 			toolSearchOption = option
 		}
+	}
+
+	if req.DisableRuntimeTools && len(req.AllowedTools) > 0 {
+		restrictRegistryToRole(reg, agent.WorkerRole{Tools: req.AllowedTools})
 	}
 
 	promptSpec, loadedSkills, err := rt.commonDeps.PromptSpec(ctx, logger, rt.LogOptions, referenceText, mainClient, model, req.StickySkills)
@@ -939,6 +951,26 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	if req.EngineToolsConfig != nil {
 		engineToolsConfig = *req.EngineToolsConfig
 	}
+	if len(toolTriggers) > 0 {
+		clonedTriggers := make(map[string]bool, len(toolTriggers))
+		for k, v := range toolTriggers {
+			clonedTriggers[k] = v
+		}
+		toolTriggers = clonedTriggers
+	}
+	var roleToolFilter *agent.WorkerRole
+	if len(req.AllowedTools) > 0 {
+		f := agent.WorkerRole{Tools: req.AllowedTools}
+		roleToolFilter = &f
+		if !f.AllowsTool("spawn") {
+			engineToolsConfig.SpawnEnabled = false
+			delete(toolTriggers, "spawn")
+		}
+		if !f.AllowsTool("coder") {
+			engineToolsConfig.CoderEnabled = false
+			delete(toolTriggers, "coder")
+		}
+	}
 	engineToolsConfig.ToolTriggers = toolTriggers
 
 	engineOpts := []agent.Option{
@@ -967,7 +999,8 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	// modelProfiles is set when the engines register list_model_profiles.
 	modelProfiles := false
 	_, hasWorkThread := reg.Get("work_thread")
-	if engineToolsConfig.SpawnEnabled || engineToolsConfig.ToolTriggers["spawn"] || hasWorkThread {
+	if (engineToolsConfig.SpawnEnabled || engineToolsConfig.ToolTriggers["spawn"] || hasWorkThread) &&
+		(roleToolFilter == nil || roleToolFilter.AllowsTool("list_model_profiles")) {
 		if lister := ModelProfileLister(rt.commonDeps, mainRoute.Profile); lister != nil {
 			engineOpts = append(engineOpts, agent.WithModelProfiles(lister))
 			steerOpts = append(steerOpts, agent.WithModelProfiles(lister))
@@ -1091,6 +1124,34 @@ func hasWorkThreadTool(reg *tools.Registry) bool {
 		return cap.CanStartWorkThread()
 	}
 	return true
+}
+
+func restrictRegistryToRole(reg *tools.Registry, role agent.WorkerRole) {
+	if reg == nil || !role.LimitsTools() {
+		return
+	}
+	for _, t := range reg.All() {
+		if !role.AllowsTool(t.Name()) {
+			reg.Remove(t.Name())
+		}
+	}
+}
+
+func filterMCPServersForRole(servers []mcphost.ServerStatus, role agent.WorkerRole) []mcphost.ServerStatus {
+	if !role.LimitsTools() || len(servers) == 0 {
+		return servers
+	}
+	out := make([]mcphost.ServerStatus, 0, len(servers))
+	for _, srv := range servers {
+		prefix := strings.ToLower("mcp_" + strings.TrimSpace(srv.Config.Name) + "__")
+		for _, allowed := range role.Tools {
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(allowed)), prefix) {
+				out = append(out, srv)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // searchableStaticToolTriggers adds, for a run with tool search on, the trigger that registers an

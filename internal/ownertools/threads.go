@@ -36,6 +36,8 @@ type ThreadRequest struct {
 	// Role is the ID of the role a new thread's avatar takes, with the avatars on a role set; ""
 	// otherwise, and for an existing thread, which keeps who it is.
 	Role string
+	// RoleSetID, when non-empty, names the explicit role set Role was resolved from (e.g. "plugin:showcase").
+	RoleSetID string
 	// Coder optionally starts a new thread directly as a coding-CLI session ("codex", "claude", "agy", "grok", "copilot").
 	Coder string
 	// ModelProfile optionally assigns one of llm.profiles (or "default") to a new thread; "" leaves
@@ -179,7 +181,27 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	// who it is, with the avatars on a name set a role is not used, and a direct coder thread does
 	// not require an outer avatar role.
 	roleID := ""
-	if roles := t.deps.threadRoles(); len(roles) > 0 && topicID == "" && (coder == "" || stringParam(params, "role") != "") {
+	roleSetID := ""
+	rawRole := stringParam(params, "role")
+	if topicID == "" && strings.Contains(rawRole, "/") {
+		if t.deps == nil || t.deps.ResolveQualifiedRole == nil {
+			return "", fmt.Errorf("qualified role resolution is unavailable")
+		}
+		resolvedSetID, role, err := t.deps.ResolveQualifiedRole(ctx, rawRole)
+		if err != nil {
+			return "", err
+		}
+		roleSetID = resolvedSetID
+		roleID = role.ID
+		if coder == "" && modelProfile == "" {
+			if backend, isCoder := agent.RoleProfileCoder(role.ModelProfile); backend != "" {
+				coder = backend
+			} else if isCoder {
+				return "", fmt.Errorf("the role %s is set to run on %q, which is neither a model profile nor a coding agent this runtime knows: pass coder or model_profile, or pick another role",
+					rawRole, strings.TrimSpace(role.ModelProfile))
+			}
+		}
+	} else if roles := t.deps.threadRoles(); len(roles) > 0 && topicID == "" && (coder == "" || rawRole != "") {
 		role, err := agent.PickRole(params, roles)
 		if err != nil {
 			return "", err
@@ -231,6 +253,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		OriginTopicID: strings.TrimSpace(t.deps.CallerTopicID),
 		OriginTaskID:  strings.TrimSpace(t.deps.RunID),
 		Role:          roleID,
+		RoleSetID:     roleSetID,
 		Coder:         coder,
 		ModelProfile:  modelProfile,
 	})
