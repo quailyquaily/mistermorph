@@ -26,6 +26,11 @@ test("plugin_install: the card lists the source, skills, environment and every h
     // The module that keeps the agent's memories is listed too.
     "Memories",
     "memory/notes.js",
+    // Embedded JS tools and automatic background service modules are shown before approval.
+    "Tools",
+    "tools/notes.js",
+    "Service",
+    "service/worker.js",
   ]) {
     expect(texts).toContain(want);
   }
@@ -33,6 +38,11 @@ test("plugin_install: the card lists the source, skills, environment and every h
   expect(texts).not.toContain("preview_id");
   await app.press("Approve");
   await app.waitFor("text:approved:1");
+
+  // A service declaration error is surfaced on the approval card instead of being silently dropped.
+  await app.press("id:case-service_error");
+  await app.waitFor('text:monitors, service.entry "service/worker.js" does not exist');
+  expect(app.texts()).not.toContain("service/worker.js");
 
   // With replace: true, upgrading an installed plugin explains what it replaces and can be approved.
   await app.press("id:case-replace");

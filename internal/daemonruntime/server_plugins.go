@@ -6,32 +6,70 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 )
 
+func resolveRuntimePluginPaths(opts RoutesOptions) runtimepaths.Paths {
+	if opts.RuntimePaths != (runtimepaths.Paths{}) {
+		return opts.RuntimePaths
+	}
+	return runtimepaths.FromReader(agentsettings.NewReaderSnapshot(opts.AgentSettingsReader))
+}
+
+func syncRuntimePluginServices(ctx context.Context, logger *slog.Logger, paths runtimepaths.Paths) {
+	stateDir := strings.TrimSpace(paths.StateDir)
+	if stateDir == "" {
+		return
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if strings.TrimSpace(paths.PluginsDir) == "" {
+		pluginservice.For(stateDir).Close()
+		plugintools.For(stateDir).Close()
+		return
+	}
+	pluginservice.For(stateDir).Reconcile(ctx, logger)
+}
+
+func acquireRuntimePluginServices(ctx context.Context, logger *slog.Logger, opts RoutesOptions) func() {
+	paths := resolveRuntimePluginPaths(opts)
+	stateDir := strings.TrimSpace(paths.StateDir)
+	if stateDir == "" {
+		return func() {}
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return pluginservice.For(stateDir).Acquire(ctx, strings.TrimSpace(paths.PluginsDir) != "", logger, func() {
+		plugintools.For(stateDir).Close()
+	})
+}
+
 // registerRuntimePluginRoutes serves the Console's Plugins page: the plugins installed in this
 // runtime's state folder.
-func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths runtimepaths.Paths, submit SubmitFunc, workspaceGet WorkspaceGetFunc) {
+func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths runtimepaths.Paths, liveReader agentsettings.Reader, hasExplicitPaths bool, submit SubmitFunc, workspaceGet WorkspaceGetFunc) {
+	currentPaths := func() runtimepaths.Paths {
+		if !hasExplicitPaths && liveReader != nil {
+			if live := runtimepaths.FromReader(agentsettings.NewReaderSnapshot(liveReader)); strings.TrimSpace(live.StateDir) != "" {
+				return live
+			}
+		}
+		return paths
+	}
 	handler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
 		StateDir:  paths.StateDir,
-		Active:    func() bool { return paths.PluginsDir != "" },
+		Active:    func() bool { return strings.TrimSpace(currentPaths().PluginsDir) != "" },
 		Workspace: PluginCanvasWorkspace(workspaceGet),
 		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 			return StartPluginCanvasTask(ctx, submit, task)
 		},
 		OnChange: func() {
-			if strings.TrimSpace(paths.StateDir) == "" {
-				return
-			}
-			if strings.TrimSpace(paths.PluginsDir) == "" {
-				pluginservice.For(paths.StateDir).Close()
-				plugintools.For(paths.StateDir).Close()
-				return
-			}
-			pluginservice.For(paths.StateDir).Reconcile(context.Background(), slog.Default())
+			syncRuntimePluginServices(context.Background(), slog.Default(), currentPaths())
 		},
 	})
 	for path, serve := range handler.Routes() {

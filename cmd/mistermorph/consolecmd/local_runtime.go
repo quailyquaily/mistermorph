@@ -179,6 +179,7 @@ type consoleLocalRuntime struct {
 	workspaceStore        *workspace.Store
 	runtimePaths          runtimepaths.Paths
 	runtimePathsSet       bool
+	releasePluginServices func()
 	taskPersistence       bool
 	handlerMu             sync.RWMutex
 	handler               http.Handler
@@ -818,7 +819,12 @@ func (r *consoleLocalRuntime) applyPreparedGenerationLocked(generation *consoleL
 	r.reloadAgentLinkRunner()
 	if generation != nil {
 		if stateDir := strings.TrimSpace(generation.paths.StateDir); stateDir != "" {
-			if strings.TrimSpace(generation.paths.PluginsDir) != "" {
+			pluginsActive := strings.TrimSpace(generation.paths.PluginsDir) != ""
+			if r.releasePluginServices == nil {
+				r.releasePluginServices = pluginservice.For(stateDir).Acquire(context.Background(), pluginsActive, r.currentLogger(), func() {
+					plugintools.For(stateDir).Close()
+				})
+			} else if pluginsActive {
 				pluginservice.For(stateDir).Reconcile(context.Background(), r.currentLogger())
 			} else {
 				pluginservice.For(stateDir).Close()
@@ -1006,7 +1012,10 @@ func (r *consoleLocalRuntime) Close() {
 	}
 	r.stopAwarenessLoop()
 	r.stopAgentLinkRunner()
-	if stateDir := strings.TrimSpace(r.runtimePaths.StateDir); stateDir != "" {
+	if r.releasePluginServices != nil {
+		r.releasePluginServices()
+		r.releasePluginServices = nil
+	} else if stateDir := strings.TrimSpace(r.runtimePaths.StateDir); stateDir != "" {
 		pluginservice.For(stateDir).Close()
 		plugintools.For(stateDir).Close()
 	}

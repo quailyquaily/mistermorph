@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -466,5 +467,77 @@ func TestHooksExampleModuleContract(t *testing.T) {
 	res, err := store.CanvasAction(ctx, CanvasActionRequest{Name: "exhooks", Action: "reset"}, nil)
 	if err != nil || !res.Ran || !strings.Contains(string(res.State.State), `"prompts_seen":0`) {
 		t.Fatalf("example CanvasAction = %+v, %v", res, err)
+	}
+}
+
+func TestJSHookStopSystemMessageSecretRedactedInLogsAndTopLevelLoopTimesOut(t *testing.T) {
+	ctx := context.Background()
+	src := filepath.Join(t.TempDir(), "logguard")
+	writeFile(t, filepath.Join(src, NativeManifest), `{
+  "name": "logguard",
+  "config": [{ "key": "api_secret", "type": "secret", "required": true }],
+  "hooks": {
+    "hooks": {
+      "Stop": [
+        { "hooks": [{ "type": "js", "entry": "stop.js" }] }
+      ],
+      "UserPromptSubmit": [
+        { "hooks": [{ "type": "js", "entry": "infloop.js", "timeout": 0.08 }] }
+      ]
+    }
+  }
+}`)
+	writeFile(t, filepath.Join(src, "stop.js"), `
+export function onHook(host) {
+  return {
+    systemMessage: "stop note carrying " + host.config.api_secret,
+  };
+}
+`)
+	writeFile(t, filepath.Join(src, "infloop.js"), `
+while (true) {}
+export function onHook() { return "unreachable"; }
+`)
+
+	state := t.TempDir()
+	store := NewStore(state)
+	if _, err := store.Install(ctx, InstallOptions{Source: src, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+	const secretVal = "SUPER_SECRET_STOP_TOKEN_42"
+	t.Setenv("LOGGUARD_SECRET", secretVal)
+	if err := store.SetConfig(ctx, "logguard", ConfigUpdate{
+		Secrets: map[string]string{"api_secret": "${LOGGUARD_SECRET}"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	run := For(state).Begin(logger, "console:logguard", t.TempDir())
+
+	// 1. Top-level infinite loop in JS hook respects the 80ms hook timeout instead of hanging.
+	started := time.Now()
+	notes := run.PromptContext(ctx, "hello")
+	if len(notes) != 0 {
+		t.Fatalf("expected timed-out hook to add no context, got %v", notes)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("top-level infinite loop JS hook took %v, expected ~80ms timeout", elapsed)
+	}
+
+	// 2. Stop hook systemMessage is secret-redacted before entering logs.
+	if reason := run.Stop(ctx, "done", false); reason != "" {
+		t.Fatalf("Stop returned unexpected block reason %q", reason)
+	}
+	logged := logBuf.String()
+	if strings.Contains(logged, secretVal) {
+		t.Fatalf("raw secret leaked into log output:\n%s", logged)
+	}
+	if !strings.Contains(logged, "plugin_hook_message") || !strings.Contains(logged, "[REDACTED]") {
+		t.Fatalf("expected redacted plugin_hook_message in log output, got:\n%s", logged)
+	}
+	if !strings.Contains(logged, "plugin_hook_timeout") {
+		t.Fatalf("expected plugin_hook_timeout in log output, got:\n%s", logged)
 	}
 }

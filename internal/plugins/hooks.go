@@ -563,7 +563,7 @@ func (p *Plugin) runJSHandler(ctx context.Context, log *slog.Logger, event strin
 		if errors.Is(err, context.DeadlineExceeded) {
 			log.Warn("plugin_hook_timeout", "plugin", p.Name, "event", event, "entry", handler.Entry)
 		} else if ctx.Err() == nil {
-			log.Warn("plugin_hook_start_failed", "plugin", p.Name, "event", event, "entry", handler.Entry, "error", err.Error())
+			log.Warn("plugin_hook_start_failed", "plugin", p.Name, "event", event, "entry", handler.Entry, "error", jsvm.RedactSecrets(secrets, err.Error()))
 		}
 		return Outcome{}
 	}
@@ -600,19 +600,6 @@ func interpretJSHookOutcome(log *slog.Logger, plugin, event string, stdin, raw [
 	if redact == nil {
 		redact = func(s string) string { return s }
 	}
-	redactOutcome := func(out Outcome) Outcome {
-		if out.Reason != "" {
-			out.Reason = redact(out.Reason)
-		}
-		if out.InvalidReason != "" {
-			out.InvalidReason = redact(out.InvalidReason)
-		}
-		for i := range out.Context {
-			out.Context[i] = redact(out.Context[i])
-		}
-		return out
-	}
-
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return Outcome{}
@@ -624,7 +611,7 @@ func interpretJSHookOutcome(log *slog.Logger, plugin, event string, stdin, raw [
 		if truncated {
 			text = text[:limit]
 		}
-		return redactOutcome(readHookOutcome(log, plugin, event, 0, text, truncated, limit, ""))
+		return readHookOutcomeWithRedact(log, plugin, event, 0, text, truncated, limit, "", redact)
 	}
 	if trimmed[0] == '"' {
 		var str string
@@ -639,7 +626,7 @@ func interpretJSHookOutcome(log *slog.Logger, plugin, event string, stdin, raw [
 				if truncated {
 					text = text[:limit]
 				}
-				return redactOutcome(readHookOutcome(log, plugin, event, 0, text, truncated, limit, ""))
+				return readHookOutcomeWithRedact(log, plugin, event, 0, text, truncated, limit, "", redact)
 			}
 			return Outcome{Context: []string{clip(redact(str), maxHookContext)}}
 		}
@@ -717,19 +704,26 @@ func readOutcome(log *slog.Logger, plugin, event string, code int, stdout, stder
 }
 
 func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout string, stdoutTruncated bool, stdoutLimit int, stderr string) Outcome {
+	return readHookOutcomeWithRedact(log, plugin, event, code, stdout, stdoutTruncated, stdoutLimit, stderr, nil)
+}
+
+func readHookOutcomeWithRedact(log *slog.Logger, plugin, event string, code int, stdout string, stdoutTruncated bool, stdoutLimit int, stderr string, redact func(string) string) Outcome {
+	if redact == nil {
+		redact = func(s string) string { return s }
+	}
 	stdout, stderr = strings.TrimSpace(stdout), strings.TrimSpace(stderr)
 	switch {
 	case code == 2:
 		if event == EventSessionStart {
 			return Outcome{}
 		}
-		reason := stderr
+		reason := redact(stderr)
 		if reason == "" {
 			reason = "a hook of the plugin " + plugin + " blocked this"
 		}
 		return Outcome{Block: true, Reason: reason}
 	case code != 0:
-		log.Warn("plugin_hook_failed", "plugin", plugin, "event", event, "exit_code", code, "stderr", clip(stderr, 500))
+		log.Warn("plugin_hook_failed", "plugin", plugin, "event", event, "exit_code", code, "stderr", clip(redact(stderr), 500))
 		return Outcome{}
 	case stdoutTruncated && event == EventPreToolUse:
 		log.Warn("plugin_hook_output_truncated", "plugin", plugin, "event", event, "limit", stdoutLimit)
@@ -749,19 +743,20 @@ func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout st
 	var parsed hookOutput
 	if !strings.HasPrefix(stdout, "{") {
 		if event == EventSessionStart || event == EventUserPromptSubmit {
-			return Outcome{Context: []string{clip(stdout, maxHookContext)}}
+			return Outcome{Context: []string{clip(redact(stdout), maxHookContext)}}
 		}
 		return Outcome{}
 	}
 	if err := json.Unmarshal([]byte(stdout), &parsed); err != nil {
 		if event == EventSessionStart || event == EventUserPromptSubmit {
-			return Outcome{Context: []string{clip(stdout, maxHookContext)}}
+			return Outcome{Context: []string{clip(redact(stdout), maxHookContext)}}
 		}
 		if event == EventPreToolUse {
-			log.Warn("plugin_hook_invalid_json", "plugin", plugin, "event", event, "error", err.Error())
+			redactedErr := redact(err.Error())
+			log.Warn("plugin_hook_invalid_json", "plugin", plugin, "event", event, "error", redactedErr)
 			return Outcome{
 				InvalidInput:  true,
-				InvalidReason: fmt.Sprintf("malformed JSON hook output: %v", err),
+				InvalidReason: fmt.Sprintf("malformed JSON hook output: %s", redactedErr),
 			}
 		}
 		return Outcome{}
@@ -775,7 +770,7 @@ func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout st
 		if specRaw[0] != '{' {
 			specErr = errors.New("hookSpecificOutput must be a JSON object")
 		} else if err := json.Unmarshal(specRaw, &spec); err != nil {
-			specErr = fmt.Errorf("invalid hookSpecificOutput: %w", err)
+			specErr = fmt.Errorf("invalid hookSpecificOutput: %s", redact(err.Error()))
 		} else {
 			specValid = true
 		}
@@ -783,20 +778,20 @@ func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout st
 	var out Outcome
 	for _, text := range []string{spec.AdditionalContext, parsed.AdditionalContext, parsed.AdditionalSnake} {
 		if text = strings.TrimSpace(text); text != "" {
-			out.Context = append(out.Context, clip(text, maxHookContext))
+			out.Context = append(out.Context, clip(redact(text), maxHookContext))
 			break
 		}
 	}
 	if event != EventSessionStart {
 		if msg := strings.TrimSpace(parsed.SystemMessage); msg != "" && event == EventStop {
 			// A stop hook's note for the user has no place to show here; the log keeps it.
-			log.Info("plugin_hook_message", "plugin", plugin, "event", event, "message", clip(msg, 500))
+			log.Info("plugin_hook_message", "plugin", plugin, "event", event, "message", clip(redact(msg), 500))
 		}
 		if strings.EqualFold(parsed.Decision, "block") {
-			out.Block, out.Reason = true, strings.TrimSpace(parsed.Reason)
+			out.Block, out.Reason = true, redact(strings.TrimSpace(parsed.Reason))
 		}
 		if event == EventPreToolUse && specValid && strings.EqualFold(spec.PermissionDecision, "deny") {
-			out.Block, out.Reason = true, strings.TrimSpace(spec.PermissionDecisionReason)
+			out.Block, out.Reason = true, redact(strings.TrimSpace(spec.PermissionDecisionReason))
 		}
 		if out.Block && out.Reason == "" {
 			out.Reason = "a hook of the plugin " + plugin + " blocked this"
@@ -804,7 +799,7 @@ func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout st
 		if event == EventPreToolUse && !out.Block {
 			if specPresent && !specValid {
 				out.InvalidInput = true
-				out.InvalidReason = specErr.Error()
+				out.InvalidReason = redact(specErr.Error())
 			} else if specValid {
 				eventName := strings.TrimSpace(spec.HookEventName)
 				if eventName == "" || strings.EqualFold(eventName, EventPreToolUse) {

@@ -2,12 +2,14 @@ package plugintools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -261,5 +263,72 @@ func TestToolsExampleModuleContract(t *testing.T) {
 	listTool, _ := reg.Get("plugin_extools__list_notes")
 	if out, err := listTool.Execute(ctx, nil); err != nil || !strings.Contains(out, `"ship FT374"`) {
 		t.Fatalf("list_notes = %q, %v", out, err)
+	}
+}
+
+func TestPluginToolsCancelStopsSideEffectsAndHelperEditReloadsVM(t *testing.T) {
+	ctx := context.Background()
+	state := t.TempDir()
+	src := filepath.Join(t.TempDir(), "helpertools")
+	writeFile(t, filepath.Join(src, plugins.NativeManifest), `{
+  "name": "helpertools",
+  "tools": { "entry": "tools.js" }
+}`)
+	writeFile(t, filepath.Join(src, "helper.js"), `export const VERSION = "v1";`)
+	writeFile(t, filepath.Join(src, "tools.js"), `
+import { VERSION } from "./helper.js";
+export const tools = [
+  { name: "ver", description: "Returns helper version." },
+  { name: "slow_write", description: "Sleeps then writes canvas state." }
+];
+export async function execute(host, req) {
+  if (req.name === "slow_write") {
+    await host.sleep(100);
+    await host.canvas.writeState({ leaked: true });
+    return "wrote";
+  }
+  return VERSION;
+}
+`)
+	store := installPlugin(t, state, src)
+	mgr := For(state)
+	t.Cleanup(mgr.Close)
+
+	callTool := func(callCtx context.Context, name string) (string, error) {
+		providers := mgr.Active(context.Background(), slog.Default())
+		if len(providers) != 1 {
+			t.Fatalf("providers = %d, want 1", len(providers))
+		}
+		for _, tool := range providers[0].Tools(CallContext{SessionID: "s", CWD: t.TempDir()}) {
+			if tool.Name() == name {
+				return tool.Execute(callCtx, nil)
+			}
+		}
+		t.Fatalf("missing tool %s", name)
+		return "", nil
+	}
+
+	// 1. Canceling slow_write stops subsequent host.canvas.writeState.
+	shortCtx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+	_, err := callTool(shortCtx, "plugin_helpertools__slow_write")
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("slow_write err = %v, want context.DeadlineExceeded", err)
+	}
+	time.Sleep(140 * time.Millisecond)
+	if _, statErr := os.Stat(filepath.Join(store.DataDir("helpertools"), plugins.CanvasStateFile)); !os.IsNotExist(statErr) {
+		t.Fatalf("canceled tool call unexpectedly wrote state.json: err=%v", statErr)
+	}
+
+	// 2. Helper file edit is detected without touching tools.js or manifest.
+	gotV1, err := callTool(ctx, "plugin_helpertools__ver")
+	if err != nil || gotV1 != "v1" {
+		t.Fatalf("ver before helper edit = %q, %v", gotV1, err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	writeFile(t, filepath.Join(src, "helper.js"), `export const VERSION = "v2-updated";`)
+	gotV2, err := callTool(ctx, "plugin_helpertools__ver")
+	if err != nil || gotV2 != "v2-updated" {
+		t.Fatalf("ver after helper edit = %q, %v (want v2-updated)", gotV2, err)
 	}
 }

@@ -215,6 +215,7 @@ func TestManifestSchemaTakesTheRepositorysPlugins(t *testing.T) {
 		"a service without an entry":         `{"service":{}}`,
 		"a service that is not a module":     `{"service":{"entry":"service.sh"}}`,
 		"a canvas action with command+entry": `{"canvas":{"entry":"index.html","actions":[{"name":"pin","command":"echo 1","entry":"pin.js"}]}}`,
+		"a canvas action export sans entry":  `{"canvas":{"entry":"index.html","actions":[{"name":"pin","export":"onPin"}]}}`,
 		"an svg logo":                        `{"logo":"logo.svg"}`,
 		"an absolute logo path":              `{"logo":"/logo.png"}`,
 		"a URL logo":                         `{"logo":"https://example.com/logo.png"}`,

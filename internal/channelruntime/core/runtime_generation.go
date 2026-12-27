@@ -40,6 +40,7 @@ type RuntimeGenerationManager struct {
 	pollWG         sync.WaitGroup
 	initialHash    runtimeConfigDigest
 	hasInitialHash bool
+	onClose        func()
 }
 
 type runtimeGeneration struct {
@@ -278,6 +279,8 @@ func (m *RuntimeGenerationManager) Close() {
 	m.closed = true
 	cancel := m.cancelPoll
 	current := m.current
+	onClose := m.onClose
+	m.onClose = nil
 	m.current = nil
 	shouldCleanup := current != nil && current.retire()
 	m.mu.Unlock()
@@ -287,6 +290,9 @@ func (m *RuntimeGenerationManager) Close() {
 	m.pollWG.Wait()
 	if shouldCleanup {
 		current.cleanup()
+	}
+	if onClose != nil {
+		onClose()
 	}
 }
 

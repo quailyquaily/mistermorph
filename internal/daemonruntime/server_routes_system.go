@@ -18,6 +18,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/modelslibrary"
 	"github.com/quailyquaily/mistermorph/internal/pricingutil"
 	"github.com/quailyquaily/mistermorph/internal/runtimecommands"
+	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 )
 
 func (routes *routeRegistration) registerSystemRoutes() {
@@ -75,7 +76,8 @@ func (routes *routeRegistration) registerSystemRoutes() {
 	// runtimes whose agent settings are served elsewhere (such as the Console's in-process local
 	// runtime) still serve plugin assets and metadata whenever a state folder is configured.
 	if strings.TrimSpace(capturedPaths.StateDir) != "" {
-		registerRuntimePluginRoutes(mux, authToken, capturedPaths, submit, opts.Workspace.Get)
+		hasExplicitPaths := opts.RuntimePaths != (runtimepaths.Paths{})
+		registerRuntimePluginRoutes(mux, authToken, capturedPaths, opts.AgentSettingsReader, hasExplicitPaths, submit, opts.Workspace.Get)
 	}
 
 	if opts.HealthEnabled {

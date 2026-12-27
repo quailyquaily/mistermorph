@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/pluginjs/jsvm"
@@ -23,6 +24,13 @@ const MaxCanvasStateBytes = jsvm.MaxCanvasStateBytes
 
 // CanvasRevision returns the SHA-256 hex digest of a Canvas state's trimmed JSON bytes.
 var CanvasRevision = jsvm.CanvasRevision
+
+// FilesStamp returns a deterministic modtime/size signature across sorted file paths.
+var FilesStamp = jsvm.FilesStamp
+
+// WatchedFiles returns the loaded module files for host (or those visited by a failed Start),
+// falling back to defaultPath when none were recorded.
+var WatchedFiles = jsvm.WatchedFiles
 
 // Host runs a single-threaded moejs Runtime actor for one module of a plugin.
 type Host = jsvm.Host
@@ -53,6 +61,8 @@ type Options struct {
 	OnDeliver       func(context.Context, InboundEvent) error
 	OnApprovalClick func(context.Context, ApprovalClickEvent) error
 	OnStatus        func(StatusReport)
+	InitContext     context.Context
+	InitTimeout     time.Duration
 }
 
 func Start(parent context.Context, opts Options) (*Host, error) {
@@ -110,5 +120,7 @@ func Start(parent context.Context, opts Options) (*Host, error) {
 		OnDeliver:       opts.OnDeliver,
 		OnApprovalClick: opts.OnApprovalClick,
 		OnStatus:        opts.OnStatus,
+		InitContext:     opts.InitContext,
+		InitTimeout:     opts.InitTimeout,
 	})
 }

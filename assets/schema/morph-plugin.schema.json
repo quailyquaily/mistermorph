@@ -596,7 +596,21 @@
                 "command",
                 "entry"
               ]
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "export"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "entry"
+                  ]
+                }
+              }
+            ]
           }
         },
         "instructions": {

@@ -288,3 +288,115 @@ func TestServiceExampleModuleContract(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceBrokenInitDoesNotBlockStartupHelperReloadAndUptimeBackoffReset(t *testing.T) {
+	origInit, origMax, origReset, origSvcInit := InitialBackoff, MaxBackoff, BackoffResetAfter, ServiceInitTimeout
+	InitialBackoff = 20 * time.Millisecond
+	MaxBackoff = 200 * time.Millisecond
+	BackoffResetAfter = 60 * time.Millisecond
+	ServiceInitTimeout = 80 * time.Millisecond
+	t.Cleanup(func() {
+		InitialBackoff = origInit
+		MaxBackoff = origMax
+		BackoffResetAfter = origReset
+		ServiceInitTimeout = origSvcInit
+	})
+
+	ctx := context.Background()
+	state := t.TempDir()
+	store := plugins.NewStore(state)
+
+	// 1. Broken service with top-level infinite loop must not block Reconcile or healthy sibling services.
+	broken := filepath.Join(t.TempDir(), "brokenloop")
+	writeFile(t, filepath.Join(broken, plugins.NativeManifest), `{
+  "name": "brokenloop",
+  "service": { "entry": "service.js" }
+}`)
+	writeFile(t, filepath.Join(broken, "service.js"), `
+while (true) {}
+export function run() {}
+`)
+
+	good := filepath.Join(t.TempDir(), "goodsvc")
+	writeFile(t, filepath.Join(good, plugins.NativeManifest), `{
+  "name": "goodsvc",
+  "service": { "entry": "service.js" }
+}`)
+	writeFile(t, filepath.Join(good, "helper.js"), `export const TAG = "h1";`)
+	writeFile(t, filepath.Join(good, "service.js"), `
+import { TAG } from "./helper.js";
+export async function run(host, signal) {
+  const n = ((await host.storage.get("n")) || 0) + 1;
+  await host.storage.set("n", n);
+  await host.canvas.writeState({ tag: TAG, n });
+  if (n <= 2) {
+    // Immediate crash ramps backoff up before run #3 stays up past BackoffResetAfter.
+    throw new Error("early crash " + n);
+  }
+  if (n === 3) {
+    await host.sleep(80);
+    throw new Error("crash after healthy uptime");
+  }
+  while (!signal.aborted) {
+    await host.sleep(60000);
+  }
+}
+`)
+
+	if _, err := store.Install(ctx, plugins.InstallOptions{Source: broken, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Install(ctx, plugins.InstallOptions{Source: good, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := For(state)
+	t.Cleanup(mgr.Close)
+
+	reconcileStart := time.Now()
+	mgr.Reconcile(ctx, slog.Default())
+	if elapsed := time.Since(reconcileStart); elapsed > 50*time.Millisecond {
+		t.Fatalf("Reconcile blocked for %v on broken top-level infinite loop", elapsed)
+	}
+
+	// Broken plugin times out its init and removes itself from Running(), while goodsvc runs through
+	// its crash-after-uptime backoff reset and reaches n=4 quickly (reset to 20ms instead of 160ms+).
+	goodState := filepath.Join(store.DataDir("goodsvc"), plugins.CanvasStateFile)
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(15 * time.Millisecond) {
+		if b, err := os.ReadFile(goodState); err == nil && strings.Contains(string(b), `"tag":"h1"`) && strings.Contains(string(b), `"n":4`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			b, _ := os.ReadFile(goodState)
+			t.Fatalf("goodsvc did not reach healthy state; last=%s", string(b))
+		}
+	}
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(15 * time.Millisecond) {
+		stillBroken := false
+		for _, name := range mgr.Running() {
+			if name == "brokenloop" {
+				stillBroken = true
+			}
+		}
+		if !stillBroken {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("brokenloop still reported in Running() after ServiceInitTimeout: %v", mgr.Running())
+		}
+	}
+
+	// 2. Editing helper.js without touching service.js restarts goodsvc with the new helper export.
+	time.Sleep(10 * time.Millisecond)
+	writeFile(t, filepath.Join(good, "helper.js"), `export const TAG = "h2-reloaded";`)
+	mgr.Reconcile(ctx, slog.Default())
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(15 * time.Millisecond) {
+		if b, err := os.ReadFile(goodState); err == nil && strings.Contains(string(b), `"tag":"h2-reloaded"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			b, _ := os.ReadFile(goodState)
+			t.Fatalf("goodsvc did not reload after helper.js edit; last=%s", string(b))
+		}
+	}
+}

@@ -927,6 +927,9 @@ func StartServer(ctx context.Context, logger *slog.Logger, opts ServerOptions) (
 		IdleTimeout:       serverpolicy.IdleTimeout,
 	}
 
+	releasePlugins := acquireRuntimePluginServices(ctx, logger, opts.Routes)
+	srv.RegisterOnShutdown(releasePlugins)
+
 	if opts.Relay.Enabled {
 		sup := relaytunnel.NewSupervisor(runtimeHandler, logger)
 		sup.Update(relaytunnel.Config{
@@ -934,13 +937,21 @@ func StartServer(ctx context.Context, logger *slog.Logger, opts ServerOptions) (
 			RelayURL:              opts.Relay.URL,
 			RelayToken:            opts.Relay.Token,
 			EndpointID:            opts.Relay.EndpointID,
-			DefaultEndpointID:     buildRuntimeInstanceID(opts.Routes.RuntimePaths.StateDir),
+			DefaultEndpointID:     buildRuntimeInstanceID(resolveRuntimePluginPaths(opts.Routes).StateDir),
 			RuntimeAuthConfigured: strings.TrimSpace(opts.Routes.AuthToken) != "",
 		})
 		srv.RegisterOnShutdown(sup.Close)
 		go func() {
 			<-ctx.Done()
 			sup.Close()
+			if ln == nil {
+				releasePlugins()
+			}
+		}()
+	} else if ln == nil {
+		go func() {
+			<-ctx.Done()
+			releasePlugins()
 		}()
 	}
 
@@ -950,6 +961,7 @@ func StartServer(ctx context.Context, logger *slog.Logger, opts ServerOptions) (
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = srv.Shutdown(shutdownCtx)
 			cancel()
+			releasePlugins()
 		}()
 
 		go func() {

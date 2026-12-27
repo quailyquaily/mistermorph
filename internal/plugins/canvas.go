@@ -662,7 +662,7 @@ func (s *Store) runCanvasJS(ctx context.Context, p *Plugin, action CanvasAction,
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		reason := strings.TrimSpace(err.Error())
+		reason := strings.TrimSpace(jsvm.RedactSecrets(secrets, err.Error()))
 		if len(reason) > 500 {
 			reason = reason[:500]
 		}

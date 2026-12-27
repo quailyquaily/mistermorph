@@ -26,23 +26,31 @@ import (
 
 // Backoff and lifecycle parameters (package-level variables so hermetic tests can shorten delays).
 var (
-	InitialBackoff    = time.Second
-	MaxBackoff        = 60 * time.Second
-	BackoffResetAfter = 5 * time.Minute
-	MinRetryAfter     = 100 * time.Millisecond
-	MaxRetryAfter     = time.Hour
-	RetryAfter        = time.Minute
-	ShutdownGrace     = 200 * time.Millisecond
+	InitialBackoff     = time.Second
+	MaxBackoff         = 60 * time.Second
+	BackoffResetAfter  = 5 * time.Minute
+	MinRetryAfter      = 100 * time.Millisecond
+	MaxRetryAfter      = time.Hour
+	RetryAfter         = time.Minute
+	ShutdownGrace      = 200 * time.Millisecond
+	ServiceInitTimeout = 5 * time.Second
 )
 
 type failedService struct {
-	sig string
-	at  time.Time
+	sig        string
+	files      []string
+	filesStamp string
+	at         time.Time
+}
+
+func (f failedService) filesMatch() bool {
+	return len(f.files) == 0 || pluginjs.FilesStamp(f.files) == f.filesStamp
 }
 
 type serviceWorker struct {
 	pluginName string
 	entry      string
+	entryPath  string
 	fastSig    string
 	fullSig    string
 	log        *slog.Logger
@@ -51,8 +59,32 @@ type serviceWorker struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
+	filesMu    sync.RWMutex
+	files      []string
+	filesStamp string
+
 	hostMu sync.Mutex
 	host   *pluginjs.Host
+}
+
+func (w *serviceWorker) setWatchedFiles(files []string) {
+	cp := append([]string(nil), files...)
+	stamp := pluginjs.FilesStamp(cp)
+	w.filesMu.Lock()
+	w.files = cp
+	w.filesStamp = stamp
+	w.filesMu.Unlock()
+}
+
+func (w *serviceWorker) filesMatch() bool {
+	if w == nil {
+		return false
+	}
+	w.filesMu.RLock()
+	files := append([]string(nil), w.files...)
+	stamp := w.filesStamp
+	w.filesMu.RUnlock()
+	return len(files) > 0 && pluginjs.FilesStamp(files) == stamp
 }
 
 func (w *serviceWorker) setHost(h *pluginjs.Host) {
@@ -104,14 +136,14 @@ func clampDuration(d, lo, hi time.Duration) time.Duration {
 	return d
 }
 
-func (w *serviceWorker) supervise(initialHost *pluginjs.Host, startNewHost func(context.Context) (*pluginjs.Host, error)) {
+func (w *serviceWorker) supervise(mgr *Manager, startNewHost func(context.Context) (*pluginjs.Host, []string, error)) {
 	defer close(w.done)
 	backoff := InitialBackoff
 	if backoff <= 0 {
 		backoff = 10 * time.Millisecond
 	}
-	host := initialHost
-	w.setHost(host)
+	var host *pluginjs.Host
+	firstAttempt := true
 
 	for {
 		if w.ctx.Err() != nil {
@@ -122,10 +154,19 @@ func (w *serviceWorker) supervise(initialHost *pluginjs.Host, startNewHost func(
 			return
 		}
 		if host == nil {
+			var watched []string
 			var startErr error
-			host, startErr = startNewHost(w.ctx)
+			host, watched, startErr = startNewHost(w.ctx)
+			if len(watched) > 0 {
+				w.setWatchedFiles(watched)
+			}
 			if startErr != nil {
 				if w.ctx.Err() != nil {
+					return
+				}
+				if firstAttempt {
+					mgr.recordInitialStartFailure(w, watched)
+					w.log.Warn("plugin_service_not_started", "plugin", w.pluginName, "entry", w.entry, "error", startErr.Error())
 					return
 				}
 				w.log.Warn("plugin_service_restart_failed", "plugin", w.pluginName, "entry", w.entry, "error", startErr.Error())
@@ -136,6 +177,7 @@ func (w *serviceWorker) supervise(initialHost *pluginjs.Host, startNewHost func(
 				}
 				continue
 			}
+			firstAttempt = false
 			w.setHost(host)
 		}
 
@@ -151,7 +193,7 @@ func (w *serviceWorker) supervise(initialHost *pluginjs.Host, startNewHost func(
 		}
 
 		uptime := time.Since(startedAt)
-		if runErr == nil && uptime >= BackoffResetAfter {
+		if uptime >= BackoffResetAfter {
 			backoff = InitialBackoff
 			if backoff <= 0 {
 				backoff = 10 * time.Millisecond
@@ -210,6 +252,7 @@ type Manager struct {
 	stateDir string
 
 	mu      sync.Mutex
+	holders int
 	workers map[string]*serviceWorker
 	failed  map[string]failedService
 }
@@ -233,6 +276,66 @@ func For(stateDir string) *Manager {
 		managers[stateDir] = m
 	}
 	return m
+}
+
+func (m *Manager) recordInitialStartFailure(w *serviceWorker, watched []string) {
+	if m == nil || w == nil {
+		return
+	}
+	if len(watched) == 0 && w.entryPath != "" {
+		watched = []string{w.entryPath}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.workers[w.pluginName] == w {
+		delete(m.workers, w.pluginName)
+		m.failed[w.pluginName] = failedService{
+			sig:        w.fastSig,
+			files:      watched,
+			filesStamp: pluginjs.FilesStamp(watched),
+			at:         time.Now(),
+		}
+	}
+}
+
+// Acquire registers a live runtime owner for stateDir, reconciling enabled background services
+// immediately when pluginsActive is true (or closing them when false). Calling the returned release
+// function decrements the active owner count and closes all background services (plus onEmpty, if
+// provided) once the last owner exits.
+func (m *Manager) Acquire(ctx context.Context, pluginsActive bool, log *slog.Logger, onEmpty func()) func() {
+	if m == nil || strings.TrimSpace(m.stateDir) == "" {
+		return func() {}
+	}
+	m.mu.Lock()
+	m.holders++
+	m.mu.Unlock()
+
+	if pluginsActive {
+		m.Reconcile(ctx, log)
+	} else {
+		m.Close()
+		if onEmpty != nil {
+			onEmpty()
+		}
+	}
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			if m.holders > 0 {
+				m.holders--
+			}
+			empty := m.holders == 0
+			m.mu.Unlock()
+			if empty {
+				m.Close()
+				if onEmpty != nil {
+					onEmpty()
+				}
+			}
+		})
+	}
 }
 
 // Reconcile starts, restarts, or stops managed JS background services to match the currently
@@ -281,10 +384,10 @@ func (m *Manager) Reconcile(ctx context.Context, log *slog.Logger) {
 		entryPath := filepath.Join(plugin.Root, filepath.FromSlash(plugin.Service.Entry))
 		ownSig := plugin.Name + "|" + plugin.Root + "|" + specStamp(plugin.Service) + "|" + fileStamp(entryPath)
 		fastSig := stamp + "|" + ownSig + "|" + envStamp(plugin.Config)
-		if existing := m.workers[plugin.Name]; existing != nil && existing.fastSig == fastSig {
+		if existing := m.workers[plugin.Name]; existing != nil && existing.fastSig == fastSig && existing.filesMatch() {
 			continue
 		}
-		if f, ok := m.failed[plugin.Name]; ok && f.sig == fastSig && time.Since(f.at) < RetryAfter {
+		if f, ok := m.failed[plugin.Name]; ok && f.sig == fastSig && f.filesMatch() && time.Since(f.at) < RetryAfter {
 			continue
 		}
 		if plugin.ConfigProblem != "" {
@@ -292,7 +395,8 @@ func (m *Manager) Reconcile(ctx context.Context, log *slog.Logger) {
 				delete(m.workers, plugin.Name)
 				old.stop()
 			}
-			m.failed[plugin.Name] = failedService{sig: fastSig, at: time.Now()}
+			watched := []string{entryPath}
+			m.failed[plugin.Name] = failedService{sig: fastSig, files: watched, filesStamp: pluginjs.FilesStamp(watched), at: time.Now()}
 			log.Warn("plugin_service_not_started", "plugin", plugin.Name, "error", "its settings do not read: "+plugin.ConfigProblem)
 			continue
 		}
@@ -302,7 +406,8 @@ func (m *Manager) Reconcile(ctx context.Context, log *slog.Logger) {
 				delete(m.workers, plugin.Name)
 				old.stop()
 			}
-			m.failed[plugin.Name] = failedService{sig: fastSig, at: time.Now()}
+			watched := []string{entryPath}
+			m.failed[plugin.Name] = failedService{sig: fastSig, files: watched, filesStamp: pluginjs.FilesStamp(watched), at: time.Now()}
 			if cfgErr != nil {
 				log.Warn("plugin_service_not_started", "plugin", plugin.Name, "error", cfgErr.Error())
 			} else {
@@ -312,7 +417,7 @@ func (m *Manager) Reconcile(ctx context.Context, log *slog.Logger) {
 		}
 
 		fullSig := ownSig + "|" + configHash(config, secrets)
-		if existing := m.workers[plugin.Name]; existing != nil && existing.fullSig == fullSig {
+		if existing := m.workers[plugin.Name]; existing != nil && existing.fullSig == fullSig && existing.filesMatch() {
 			existing.fastSig = fastSig
 			continue
 		}
@@ -322,11 +427,12 @@ func (m *Manager) Reconcile(ctx context.Context, log *slog.Logger) {
 		}
 
 		pCopy := plugin
+		entryPathCopy := entryPath
 		cfgCopy := config
 		secCopy := secrets
 		svcLogger := log.With("plugin", pCopy.Name, "module", "service")
-		startHost := func(_ context.Context) (*pluginjs.Host, error) {
-			return pluginjs.Start(context.Background(), pluginjs.Options{
+		startHost := func(wCtx context.Context) (*pluginjs.Host, []string, error) {
+			h, err := pluginjs.Start(context.Background(), pluginjs.Options{
 				Plugin:        pCopy,
 				Entry:         pCopy.Service.Entry,
 				RequiredHook:  "run",
@@ -334,22 +440,18 @@ func (m *Manager) Reconcile(ctx context.Context, log *slog.Logger) {
 				Config:        cfgCopy,
 				RedactSecrets: secCopy,
 				Logger:        svcLogger,
+				InitContext:   wCtx,
+				InitTimeout:   ServiceInitTimeout,
 			})
+			return h, pluginjs.WatchedFiles(h, err, entryPathCopy), err
 		}
 
 		workerCtx, workerCancel := context.WithCancel(context.Background())
-		initialHost, startErr := startHost(workerCtx)
-		if startErr != nil {
-			workerCancel()
-			m.failed[plugin.Name] = failedService{sig: fastSig, at: time.Now()}
-			log.Warn("plugin_service_not_started", "plugin", plugin.Name, "error", startErr.Error())
-			continue
-		}
-
 		delete(m.failed, plugin.Name)
 		worker := &serviceWorker{
 			pluginName: plugin.Name,
 			entry:      plugin.Service.Entry,
+			entryPath:  entryPath,
 			fastSig:    fastSig,
 			fullSig:    fullSig,
 			log:        log,
@@ -357,8 +459,9 @@ func (m *Manager) Reconcile(ctx context.Context, log *slog.Logger) {
 			cancel:     workerCancel,
 			done:       make(chan struct{}),
 		}
+		worker.setWatchedFiles([]string{entryPath})
 		m.workers[plugin.Name] = worker
-		go worker.supervise(initialHost, startHost)
+		go worker.supervise(m, startHost)
 		log.Info("plugin_service_started", "plugin", plugin.Name, "entry", plugin.Service.Entry)
 	}
 }

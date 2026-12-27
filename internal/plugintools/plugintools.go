@@ -131,14 +131,26 @@ func (p *Provider) execute(ctx context.Context, regName string, req map[string]a
 }
 
 type managedProvider struct {
-	fastSig  string
-	fullSig  string
-	provider *Provider
+	fastSig    string
+	fullSig    string
+	files      []string
+	filesStamp string
+	provider   *Provider
+}
+
+func (e *managedProvider) filesMatch() bool {
+	return e != nil && pluginjs.FilesStamp(e.files) == e.filesStamp
 }
 
 type failedEntry struct {
-	signature string
-	at        time.Time
+	signature  string
+	files      []string
+	filesStamp string
+	at         time.Time
+}
+
+func (f failedEntry) filesMatch() bool {
+	return len(f.files) == 0 || pluginjs.FilesStamp(f.files) == f.filesStamp
 }
 
 // Manager maintains per-plugin moejs Hosts for all enabled plugins declaring "tools" in stateDir.
@@ -211,11 +223,11 @@ func (m *Manager) Active(ctx context.Context, log *slog.Logger) []*Provider {
 		entryPath := filepath.Join(plugin.Root, filepath.FromSlash(plugin.Tools.Entry))
 		ownSig := plugin.Name + "|" + plugin.Root + "|" + specStamp(plugin.Tools) + "|" + fileStamp(entryPath)
 		fastSig := stamp + "|" + ownSig + "|" + envStamp(plugin.Config)
-		if existing := m.entries[plugin.Name]; existing != nil && existing.fastSig == fastSig {
+		if existing := m.entries[plugin.Name]; existing != nil && existing.fastSig == fastSig && existing.filesMatch() {
 			out = append(out, existing.provider)
 			continue
 		}
-		if f, ok := m.failed[plugin.Name]; ok && f.signature == fastSig && time.Since(f.at) < RetryAfter {
+		if f, ok := m.failed[plugin.Name]; ok && f.signature == fastSig && f.filesMatch() && time.Since(f.at) < RetryAfter {
 			continue
 		}
 		config, secrets, err := resolveToolsConfig(ctx, store, plugin)
@@ -224,12 +236,13 @@ func (m *Manager) Active(ctx context.Context, log *slog.Logger) []*Provider {
 				go old.provider.close()
 				delete(m.entries, plugin.Name)
 			}
-			m.failed[plugin.Name] = failedEntry{signature: fastSig, at: time.Now()}
+			watched := []string{entryPath}
+			m.failed[plugin.Name] = failedEntry{signature: fastSig, files: watched, filesStamp: pluginjs.FilesStamp(watched), at: time.Now()}
 			log.Warn("plugin_tools_not_started", "plugin", plugin.Name, "error", err.Error())
 			continue
 		}
 		fullSig := ownSig + "|" + toolsConfigHash(config, secrets)
-		if existing := m.entries[plugin.Name]; existing != nil && existing.fullSig == fullSig {
+		if existing := m.entries[plugin.Name]; existing != nil && existing.fullSig == fullSig && existing.filesMatch() {
 			existing.fastSig = fastSig
 			out = append(out, existing.provider)
 			continue
@@ -238,14 +251,20 @@ func (m *Manager) Active(ctx context.Context, log *slog.Logger) []*Provider {
 			go old.provider.close()
 			delete(m.entries, plugin.Name)
 		}
-		provider, err := startProvider(ctx, log, plugin, config, secrets)
+		provider, watched, err := startProvider(ctx, log, plugin, config, secrets)
 		if err != nil {
-			m.failed[plugin.Name] = failedEntry{signature: fastSig, at: time.Now()}
+			m.failed[plugin.Name] = failedEntry{signature: fastSig, files: watched, filesStamp: pluginjs.FilesStamp(watched), at: time.Now()}
 			log.Warn("plugin_tools_not_started", "plugin", plugin.Name, "error", err.Error())
 			continue
 		}
 		delete(m.failed, plugin.Name)
-		m.entries[plugin.Name] = &managedProvider{fastSig: fastSig, fullSig: fullSig, provider: provider}
+		m.entries[plugin.Name] = &managedProvider{
+			fastSig:    fastSig,
+			fullSig:    fullSig,
+			files:      watched,
+			filesStamp: pluginjs.FilesStamp(watched),
+			provider:   provider,
+		}
 		log.Info("plugin_tools_started", "plugin", plugin.Name, "tools", len(provider.defs), "deferred", provider.deferred)
 		out = append(out, provider)
 	}
@@ -330,7 +349,8 @@ func toolsConfigHash(config map[string]any, secrets []string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func startProvider(ctx context.Context, log *slog.Logger, plugin *plugins.Plugin, config map[string]any, secrets []string) (*Provider, error) {
+func startProvider(ctx context.Context, log *slog.Logger, plugin *plugins.Plugin, config map[string]any, secrets []string) (*Provider, []string, error) {
+	entryPath := filepath.Join(plugin.Root, filepath.FromSlash(plugin.Tools.Entry))
 	host, err := pluginjs.Start(context.WithoutCancel(ctx), pluginjs.Options{
 		Plugin:        plugin,
 		Entry:         plugin.Tools.Entry,
@@ -340,19 +360,21 @@ func startProvider(ctx context.Context, log *slog.Logger, plugin *plugins.Plugin
 		RedactSecrets: secrets,
 		HTTPClient:    &http.Client{Timeout: DefaultToolTimeout},
 		Logger:        log.With("plugin", plugin.Name, "module", "tools"),
+		InitContext:   ctx,
 	})
+	watched := pluginjs.WatchedFiles(host, err, entryPath)
 	if err != nil {
-		return nil, err
+		return nil, watched, err
 	}
 
 	var rawItems []json.RawMessage
 	if err := host.ReadExport(ctx, "tools", &rawItems); err != nil {
 		host.Close()
-		return nil, fmt.Errorf("%s: tools export must be an array: %w", plugin.Tools.Entry, err)
+		return nil, watched, fmt.Errorf("%s: tools export must be an array: %w", plugin.Tools.Entry, err)
 	}
 	if len(rawItems) > MaxTools {
 		host.Close()
-		return nil, fmt.Errorf("%s exports %d tools; at most %d are allowed", plugin.Tools.Entry, len(rawItems), MaxTools)
+		return nil, watched, fmt.Errorf("%s exports %d tools; at most %d are allowed", plugin.Tools.Entry, len(rawItems), MaxTools)
 	}
 
 	normPlugin := NormalizePluginName(plugin.Name)
@@ -408,7 +430,7 @@ func startProvider(ctx context.Context, log *slog.Logger, plugin *plugins.Plugin
 		deferred:   plugin.Tools.Deferred(),
 		host:       host,
 		defs:       defs,
-	}, nil
+	}, watched, nil
 }
 
 func compileToolSchema(schema map[string]any) (*jsonschema.Resolved, string, error) {
