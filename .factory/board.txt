@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-10 at your gates | 1 with the agent | 344 done | 83 sent back
-Drawn Dec 27, 17:55 | https://github.com/quailyquaily/mistermorph
+2 at your gates | 1 with the agent | 352 done | 83 sent back
+Drawn Dec 27, 18:01 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (3)                                 never built
     FT351    1d  iOS share extension: verify nsh embedding and App Group handoff
@@ -15,57 +15,31 @@ NEW (0)                                     avg stay 2h
     Nothing here
 
 REVIEW (2) [!]                              avg stay 33m
-    FT366   22m  Skills: opt-in post-turn automatic skill extraction suggestion
+    FT366   28m  Skills: opt-in post-turn automatic skill extraction suggestion
                  cards (`skills.auto_extract.enabled`) (round 3)
-  * FT368   11m  Coder sessions: automatic idle CLI sleep to reclaim RAM and
+  * FT368   17m  Coder sessions: automatic idle CLI sleep to reclaim RAM and
                  singleflight transparent wake-on-message (round 3)
                  > Decide: fix or take it
 
-READY (9) [!]                               avg stay 5h
-  * FT371    7h  Console Solo dashboard: the Working group defaults open, like
-                 Wait for you
-                 > Check, then ship
-  * FT358    6h  GitHub Copilot CLI (`copilot`): fifth coder backend,
-                 passthrough support, and usage/quota reads
-                 > Check, then ship
-  * FT367    3h  Terminal & Herdr integration: `$HERDR_PANE_ID` /
-                 `$HC_TERMINAL_SOCKET` status signals, `OSC 7501` Program Status
-                 Protocol, and `OSC 7577` Program Resume Protocol (round 2)
-                 > Check, then ship
-  * FT365    3h  Relay & Remote Control: zero-knowledge E2EE
-                 (`morph-relay-e2e/v1`), automatic LAN/Tailnet direct upgrade,
-                 and Desktop/Mobile QR pairing loop (round 2)
-                 > Check, then ship
-  * FT372    1h  Disable telemetry for coding agents morph launches
-                 > Check, then ship
-  * FT362    1h  Context compaction: lossless Markdown archives, kept-tail tool
-                 output clearing, `wireRatio` anti-thrash, and identifier/rule
-                 gap backstop (round 3)
-                 > Check, then ship
-  * FT369   44m  Console & Solo: Away Recaps (inline timeline topic recaps and
-                 Solo "while you were away" digest) (round 3)
-                 > Check, then ship
-  * FT364   33m  LLM request resilience: fast-path context-length 400s, primary
-                 429 `Retry-After` backoff, transient 400 NaN/param
-                 self-healing, and lease `WithTaskTimeout` (round 3)
-                 > Check, then ship
-  * FT363    1m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
+READY (1) [!]                               avg stay 5h
+  * FT363    6m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
                  streaming runaway detector, normalized loop guard, active-wait
                  clock, and MCP reconnect (round 4)
                  > Check, then ship
 
-DONE (344)
-    FT360    7h  Console desktop: lower the window minimum size so narrow
-                 windows (incl. tiling WMs) reach the phone layout instead of
-                 being clipped
-    FT361    7h  Shell tools: 30/70 head+tail output budget, content-addressed
-                 overflow spill, and `read_file` line pagination
-    FT370    7h  agy stream-json: probe the effective model once when
-                 `init.model` is empty so usage rows carry the real model ID
-    FT356    1d  Plugins: optional square logo field in
-                 .morph-plugin/plugin.json, served via GET /plugins/logo and
-                 shown in list, detail, and canvas header (round 2)
-    ... 340 more in .factory/done/
+DONE (352)
+    FT358    1m  GitHub Copilot CLI (`copilot`): fifth coder backend,
+                 passthrough support, and usage/quota reads
+    FT362    1m  Context compaction: lossless Markdown archives, kept-tail tool
+                 output clearing, `wireRatio` anti-thrash, and identifier/rule
+                 gap backstop (round 3)
+    FT364    1m  LLM request resilience: fast-path context-length 400s, primary
+                 429 `Retry-After` backoff, transient 400 NaN/param
+                 self-healing, and lease `WithTaskTimeout` (round 3)
+    FT365    1m  Relay & Remote Control: zero-knowledge E2EE
+                 (`morph-relay-e2e/v1`), automatic LAN/Tailnet direct upgrade,
+                 and Desktop/Mobile QR pairing loop (round 2)
+    ... 348 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
