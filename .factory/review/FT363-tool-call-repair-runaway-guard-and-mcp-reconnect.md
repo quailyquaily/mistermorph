@@ -1,6 +1,6 @@
 ---
 branch: factory/FT363-tool-call-repair-runaway-guard-and-mcp-reconnect
-round: 1
+round: 2
 ---
 # Engine & MCP self-healing: zero-LLM tool-call schema repair, streaming runaway detector, normalized loop guard, active-wait clock, and MCP reconnect
 
@@ -112,3 +112,6 @@ notes:
 - [P2] agent/tool_repair.go:1103-1106,909-910: with multiple object branches in nested oneOf/anyOf, picking the first object branch by type alone can choose wrong, e.g. first branch requires path, second requires integer limit, input {"limit":"5"} then misses integer coercion.
 - [P3] agent/tool_loop_guard.go:223-226,246-247: duration/timestamp are stripped at every level, so media duration or event time that is itself the query result changing is judged identical output; no test covers that field-semantics conflict.
 Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed (exit 0) in throwaway HOME with manager TMPDIR. No installs. Not checked live: Windows UAC, macOS elevation dialogs, external askpass, real LLM streams, external MCP servers; race detector not run.
+
+## factory · 2026-12-27 12:01
+Fix round 2 built on factory/FT363-tool-call-repair-runaway-guard-and-mcp-reconnect (8b9d68891, bd3c4f4f5, db75c81ef): MCP handle after failed redial now (nil,nil) so a later independent call reconnects (closed handles still fail, at most one reconnect/retry per call), with JSON-RPC protocol errors excluded from transport-error classification; elevated bash/powershell userwait now covers only the askpass/UAC prompt (FIFO-signaling askpass wrapper, Start-Process separated from WaitForExit with loopback handshake, per-prompt Approval deadline cap, shell timeouts via WithActiveTimeout) not whole command execution; tool resolution order is exact full name > provider-prefix-stripped exact full name (never stripping into/past mcp_* / *__ segments) > case/punct-folded registered > alias, hidden full names never shadowed by visible aliases, plus union object-branch affinity scoring; runaway detector checks every crossed 1024-byte checkpoint; userwait stopParent assignment synchronized under lock. No new plan: design held, findings were isolated root-cause fixes. No installs. Tests: manager-verified `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes in throwaway HOME (exit 0); coder also ran race tests on touched packages and Windows cross-compile test builds. Not checked live: Windows UAC secure-desktop dialog, macOS elevation dialogs, external askpass GUI, real LLM streams, external MCP servers (unit/cross-compile/handshake simulation only).
