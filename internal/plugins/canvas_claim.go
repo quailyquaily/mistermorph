@@ -142,8 +142,8 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 		return canvasClaim{}, err
 	}
 	claim := canvasClaim{Entry: entry, Surface: CanvasSurfaceTopic}
-	if fields["surface"] != nil {
-		surface, ok := fields["surface"].(string)
+	if rawSurface, present := fields["surface"]; present {
+		surface, ok := rawSurface.(string)
 		if !ok || (surface != CanvasSurfaceTopic && surface != CanvasSurfaceNav && surface != CanvasSurfaceBoth) {
 			return canvasClaim{}, fmt.Errorf("canvas.surface must be %q, %q or %q", CanvasSurfaceTopic, CanvasSurfaceNav, CanvasSurfaceBoth)
 		}

@@ -41,6 +41,7 @@ func TestCanvasClaim(t *testing.T) {
 		{name: "start_expanded that is a number", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","start_expanded":1}`, problem: "canvas.start_expanded must be true or false"},
 		{name: "an unknown surface", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","surface":"modal"}`, problem: `canvas.surface must be "topic", "nav" or "both"`},
 		{name: "an empty surface", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","surface":""}`, problem: `canvas.surface must be "topic", "nav" or "both"`},
+		{name: "a null surface", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","surface":null}`, problem: `canvas.surface must be "topic", "nav" or "both"`},
 		{name: "a surface that is no text", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","surface":1}`, problem: `canvas.surface must be "topic", "nav" or "both"`},
 		{name: "a bad action", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":[{"name":"Bad Name"}]}`, problem: "actions[0]"},
 		{name: "actions that are no list", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":"go"}`, problem: "must be a list"},
@@ -666,7 +667,6 @@ func TestCanvasSurfaceAndActionHasCommand(t *testing.T) {
 		want  string
 	}{
 		{name: "left out", want: CanvasSurfaceTopic},
-		{name: "null", field: `,"surface":null`, want: CanvasSurfaceTopic},
 		{name: "topic", field: `,"surface":"topic"`, want: CanvasSurfaceTopic},
 		{name: "nav", field: `,"surface":"nav"`, want: CanvasSurfaceNav},
 		{name: "both", field: `,"surface":"both"`, want: CanvasSurfaceBoth},

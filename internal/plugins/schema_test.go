@@ -206,6 +206,7 @@ func TestManifestSchemaTakesTheRepositorysPlugins(t *testing.T) {
 		"a channel without an entry":    `{"channel":{"id":"chat"}}`,
 		"a page without an entry":       `{"canvas":{"start_expanded":true}}`,
 		"an unknown canvas surface":     `{"canvas":{"entry":"index.html","surface":"modal"}}`,
+		"a null canvas surface":         `{"canvas":{"entry":"index.html","surface":null}}`,
 		"a media origin as an object":   `{"canvas":{"entry":"index.html","media":[{"origin":"https://cdn.example.com"}]}}`,
 		"a hook without a command":      `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"command"}]}]}}}`,
 		"an svg logo":                   `{"logo":"logo.svg"}`,
