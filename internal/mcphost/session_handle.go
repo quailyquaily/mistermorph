@@ -2,17 +2,20 @@ package mcphost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -78,6 +81,8 @@ func (s *serverHandle) log() *slog.Logger {
 	return slog.Default()
 }
 
+// currentSession returns the active session when connected, (nil, nil) when the handle is
+// open but currently disconnected after an earlier failed redial, or an error if closed/nil.
 func (s *serverHandle) currentSession() (*mcp.ClientSession, error) {
 	if s == nil {
 		return nil, errors.New("mcp server handle is nil")
@@ -87,9 +92,6 @@ func (s *serverHandle) currentSession() (*mcp.ClientSession, error) {
 	if s.closed {
 		return nil, fmt.Errorf("mcp server %q session is closed", s.cfg.Name)
 	}
-	if s.session == nil {
-		return nil, fmt.Errorf("mcp server %q is not connected", s.cfg.Name)
-	}
 	return s.session, nil
 }
 
@@ -97,6 +99,9 @@ func (s *serverHandle) Ping(ctx context.Context) error {
 	sess, err := s.currentSession()
 	if err != nil {
 		return err
+	}
+	if sess == nil {
+		return fmt.Errorf("mcp server %q is not connected", s.cfg.Name)
 	}
 	return sess.Ping(ctx, nil)
 }
@@ -141,7 +146,7 @@ func (s *serverHandle) EnsureConnected(ctx context.Context, pingTimeout time.Dur
 // reconnect serializes session recovery for this server: it Pings the existing session first
 // (reusing it if another goroutine already reconnected or if the session is still alive),
 // otherwise closes it, redials stdio/HTTP with connectTimeout, and swaps the active session.
-func (s *serverHandle) reconnect(ctx context.Context, _ *mcp.ClientSession) (*mcp.ClientSession, error) {
+func (s *serverHandle) reconnect(ctx context.Context) (*mcp.ClientSession, error) {
 	if s == nil {
 		return nil, errors.New("mcp server handle is nil")
 	}
@@ -183,6 +188,9 @@ func (s *serverHandle) reconnect(ctx context.Context, _ *mcp.ClientSession) (*mc
 }
 
 func (s *serverHandle) dialLocked(ctx context.Context) (*mcp.ClientSession, context.CancelFunc, error) {
+	if s.host == nil {
+		return nil, nil, fmt.Errorf("mcp server %q: host is nil", s.cfg.Name)
+	}
 	timeout := s.effectiveConnectTimeout()
 	abortCtx, abort := context.WithCancel(context.Background())
 	connectCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -258,9 +266,29 @@ func isReconnectableCallError(ctx context.Context, err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	if errors.Is(err, mcp.ErrConnectionClosed) ||
-		errors.Is(err, mcp.ErrSessionMissing) ||
-		errors.Is(err, io.EOF) ||
+	if errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, mcp.ErrSessionMissing) {
+		return true
+	}
+	// Exclude explicit JSON-RPC protocol/business errors returned by a live server
+	// (for example, an internal/params error whose message mentions "unexpected EOF")
+	// and local parameter serialization errors before inspecting transport errors/substrings.
+	if hasJSONRPCProtocolError(err) {
+		return false
+	}
+	var (
+		unsupportedTypeErr  *json.UnsupportedTypeError
+		unsupportedValueErr *json.UnsupportedValueError
+		marshalerErr        *json.MarshalerError
+	)
+	if errors.As(err, &unsupportedTypeErr) ||
+		errors.As(err, &unsupportedValueErr) ||
+		errors.As(err, &marshalerErr) {
+		return false
+	}
+	if _, ok, _ := mcp.ParseURLElicitationRequiredError(err); ok {
+		return false
+	}
+	if errors.Is(err, io.EOF) ||
 		errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, io.ErrClosedPipe) ||
 		errors.Is(err, net.ErrClosed) ||
@@ -295,6 +323,41 @@ func isReconnectableCallError(ctx context.Context, err error) bool {
 	} {
 		if strings.Contains(msg, needle) {
 			return true
+		}
+	}
+	return false
+}
+
+// hasJSONRPCProtocolError reports whether err wraps an explicit JSON-RPC response error
+// from the server, ignoring synthetic client-side jsonrpc2 transport sentinels
+// (-32004 "connection is closing" and -32005 "rejected by transport").
+func hasJSONRPCProtocolError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if rpcErr, ok := err.(*jsonrpc.Error); ok && rpcErr != nil {
+		if (rpcErr.Code == -32004 && rpcErr.Message == "connection is closing") ||
+			(rpcErr.Code == -32005 && rpcErr.Message == "rejected by transport") {
+			return false
+		}
+		if strings.HasSuffix(err.Error(), ": "+http.StatusText(http.StatusNotFound)) &&
+			strings.Contains(strings.ToLower(rpcErr.Message), "session") {
+			return false
+		}
+		return true
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() error }:
+		return hasJSONRPCProtocolError(u.Unwrap())
+	case interface{ Unwrap() []error }:
+		if strings.HasSuffix(err.Error(), ": "+http.StatusText(http.StatusNotFound)) &&
+			strings.Contains(strings.ToLower(err.Error()), "session") {
+			return false
+		}
+		for _, child := range u.Unwrap() {
+			if hasJSONRPCProtocolError(child) {
+				return true
+			}
 		}
 	}
 	return false

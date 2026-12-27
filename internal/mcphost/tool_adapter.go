@@ -60,14 +60,22 @@ func (t *ToolAdapter) Execute(ctx context.Context, params map[string]any) (strin
 	if err != nil {
 		return "", fmt.Errorf("mcp tool %q call failed: %w", t.Name(), err)
 	}
+	reconnected := false
+	if session == nil {
+		session, err = t.handle.reconnect(ctx)
+		if err != nil {
+			return "", fmt.Errorf("mcp tool %q call failed: %w", t.Name(), err)
+		}
+		reconnected = true
+	}
 	callParams := &mcp.CallToolParams{
 		Name:      t.originalName,
 		Arguments: params,
 	}
 	result, err := session.CallTool(ctx, callParams)
-	if err != nil && isReconnectableCallError(ctx, err) {
-		if reconnected, recErr := t.handle.reconnect(ctx, session); recErr == nil && reconnected != nil && ctx.Err() == nil {
-			result, err = reconnected.CallTool(ctx, callParams)
+	if err != nil && !reconnected && isReconnectableCallError(ctx, err) {
+		if newSession, recErr := t.handle.reconnect(ctx); recErr == nil && newSession != nil && ctx.Err() == nil {
+			result, err = newSession.CallTool(ctx, callParams)
 		}
 	}
 	if err != nil {
