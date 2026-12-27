@@ -1,6 +1,6 @@
 ---
 branch: factory/FT366-post-turn-skill-extraction-suggestions
-round: 2
+round: 3
 ---
 # Skills: opt-in post-turn automatic skill extraction suggestion cards (`skills.auto_extract.enabled`)
 
@@ -149,3 +149,17 @@ notes:
 - [P3] internal/skillextract/validate.go:344: When the update target and the primary root do not exist, the create/update refusal path first creates the empty primary root directory. No skill file is overwritten, but a refused accept should leave disk unchanged.
 - Prior P2s from the 2026-12-27 07:13 review remain (incognito /clear persistence, card collapse losing the edit draft, synchronous scan before the final reply); not escalated. Create/update accept invariants, unified redaction on both existing-skill merge paths, default redactor, quoting variants, opt-in gates, doubling cooldown, dismissal backoff/reset, evaluate-only fallback, 18000-rune cap, frontmatter repair, atomic write/rollback all verified passing.
 - Tests (review coder, Codex): `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` — first run one timing failure `TestJournalCompactWriteLockDoesNotScaleWithPayloadSize` (2.278s vs 2s limit) in a package this branch does not touch; it passed alone on the merge-base and the full suite passed on rerun on this branch, so treated as flake, not a branch failure. `go test ./internal/skillextract ./internal/skillinstall` PASS; `go test ./cmd/mistermorph/consolecmd -run TestConsoleSkillSuggestions` PASS; `nsh check` PASS; `web/console-nsh/scripts/test.sh` PASS (271 files, 0 failed). Round 2 changed no Console sources (8 Go files). Installs: nsh auto-installed nsh-extra v0.10.1 and TypeScript 7.0.2 into the throwaway HOME only. Not checked: live interactive browser UI against a real LLM provider; no repo files changed by the reviewer (`git status` clean).
+
+## factory · 2026-12-27 17:33
+Fix round 3 built on `factory/FT366-post-turn-skill-extraction-suggestions` (merge `81213b8e6` of `origin/master` `a312e524f`, fixes `4376cf1c0`, `173261cb2`), fixing the three P1 findings from the 2026-12-27 15:10 review. The earlier plan still holds; no replan was needed — these were gaps against its stated invariants (redact before serialization/truncation, identical written/stored/shown content, exfiltration blocked at generation and accept).
+
+What was built:
+- Pre-serialization/pre-truncation redaction: tool args, tool outputs/errors, and messages are redacted (guard patterns + JSON sensitive KV, including escaped-quote forms) on the raw text before JSON serialization, line-collapsing, or truncation, with post-truncation re-verification. Console post-turn wiring now resolves the effective guard redactor before building the history snapshot. Regression test with a mock Step 1 + Step 2 model reproduces the embedded-JSON shell-arg secret and the boundary tool-output secret.
+- Unified accept redaction: generation and accept now share `SanitizeRedactAndValidateSkillMD` (with frontmatter scalar repair for redacted placeholders). Accept runs the same redaction/validation before writing, so what is written to SKILL.md, stored in the DB, and shown/broadcast is identical; no raw JSON `api_key` reaches disk. Audit-flagged built-in secrets (Bearer tokens, private keys, `MISTER_MORPH_*`) are still rejected with HTTP 400.
+- Multi-step/cross-line exfiltration audit: `AuditStaticSkillMD` now tracks env-dump-to-file captures and tainted files/variables across nearby lines, and blocks prose/shell instructions that capture credentials/secrets and transmit them to a non-loopback endpoint (including the destination URL on a following line), at generation and at accept. Constant-literal payloads are distinguished from actual file/variable transmission, so `cp .env.example .env` plus an unrelated `curl -d '{}'` POST to an external API is not misjudged (the P2 payload note); existing conservative passes (docs fetch, public artifact upload, `scp` deploy of non-sensitive artifacts, `.env.example` setup, prohibitions) and bundled SKILL.md files stay clean.
+
+Decisions: merged `origin/master` cleanly (no conflicts); kept the earlier plan. On accept, JSON-quoted sensitive KV and custom guard patterns are redacted consistently to `[redacted]` before disk/DB/response, matching generation; built-in detected secrets are rejected. Installs: none.
+
+Tests: manager re-ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` in a throwaway HOME (GOTOOLCHAIN=auto) — PASS. Coder ran targeted `go test ./internal/skillinstall ./internal/skillextract` and `TestConsoleSkillSuggestions` — PASS. `nsh check` / Console test script not re-run: no Console sources changed this round.
+
+Not checked: live interactive browser UI against a real LLM provider was not done; covered by mock-model and Go HTTP tests.
