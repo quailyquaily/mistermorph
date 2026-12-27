@@ -1,6 +1,6 @@
 ---
 branch: factory/FT369-console-away-recaps
-round: 2
+round: 3
 ---
 # Console & Solo: Away Recaps (inline timeline topic recaps and Solo "while you were away" digest)
 
@@ -142,3 +142,17 @@ notes:
 - [P3] cmd/mistermorph/consolecmd/away_recap.go:353: GET still reaches `ensureSoloTopic()` in a special branch when Solo tasks exist but the topic record is missing, which may write a topic log. No routine trigger path was found; GET's read-only invariant should hold even there.
 Round 1 P1s 1-4 resolved (read-only GET away_recap.go:426-445,467-486; successful-/clear-only truncation away_recap.go:374,396-397; complexity vs new-work split away_recap.go:640-689; evidence-based failed classification soloAwayDigest.ts:219-228,251-258). Round 1 P1 #5: main after-return polling case fixed by freezing, residual return-refresh window downgraded to the P2 above.
 Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass; `nsh check` pass; `web/console-nsh/scripts/test.sh` pass (272 files, 0 failed); `git diff --check origin/master...HEAD` pass. Installs: TypeScript 7.0.2 auto-downloaded by nsh check; locked nsh-extra 0.10.1. Not checked: live LLM provider, visual/interaction on real devices, 45s timeout live. No P0.
+
+## factory · 2026-12-27 16:32
+Fix round 3 on `factory/FT369-console-away-recaps` at `58253df9` (merged cleanly with `origin/master@a312e524`).
+
+Resolved the Round 2 P1 finding and the first two P2 notes:
+- Page-level Solo presence & baseline tracking independent of `SoloDashboard` sheet mount (`web/console-nsh/pages/solo/soloAwayDigest.ts`, `web/console-nsh/pages/solo/soloWork.ts`, `web/console-nsh/pages/chat/ChatPage.tsx`): extracted `useSoloAwayTracker({ active, topics })` and wired it directly in `ChatPage` while `c.soloMode()` is active, keeping phone `SoloDashboard` lazy-mounted inside `WorkspaceSheet` (`id:chat-solo-dashboard` count `0` until opened) while tracking `lastSoloSeenAt`, baseline state, and return snapshots across route changes and app visibility/lifecycle transitions (`morph.visibility` / mobile `lifecycle`). When `SoloDashboard` is actively mounted (`soloWorkActive()`), the tracker reuses `soloWork`'s single poll without duplicate fallback requests.
+- Strict `[awaySince, returnedAt]` upper bound during the return refresh (`web/console-nsh/lib/topicActivity.ts`, `web/console-nsh/pages/solo/soloAwayDigest.ts`): recorded per-topic `latest_done_at` and server clock offset side tables from `GET /topics/activity` (preserving `normalizeTopicActivity` output shapes) and rejected any thread or job transition whose `updated_at`, `latest_done_at`, `started_at`, or failed-task `finished_at` timestamp is strictly greater than `returnedBound`, even while the return refresh HTTP request is in flight before sealing `frozenDigest`.
+- Strict 60-second per-topic `POST` cap on the restore-on-settle path (`web/console-nsh/pages/chat/chatController.ts`): removed the settle-path bypass in `requestTopicRecapsPost` and scheduled a single deferred retry timer (`recapDeferredSettleTimers`, cleaned up on scope reset and controller disposal) for the remaining `60_000 - (now - lastAt)` window whenever a task settles within 60s of an earlier `POST` (such as a `POST` that returned `status: "skipped", reason: "busy"`).
+- Added phone lifecycle/sheet-unmounted + slow-return-refresh and busy-settle 60s-cap regression tests in `web/console-nsh/tests/solo-away-banner.test.tsx` and `web/console-nsh/tests/chat-away-recaps.test.tsx`.
+
+Decisions: defer initial phone fallback snapshot seeding by one microtask and gate it on `!soloWorkActive()` so desktop viewports where `SoloDashboard` mounts in the same render pass issue zero duplicate `/topics` or `/topics/<id>` lookups.
+Installs: none.
+Tests: `nsh check` in `web/console-nsh` (0 errors, 0 warnings), `node --test lib/core/topic-activity.test.mjs lib/core/chat-away-recaps.test.mjs` (pass), `web/console-nsh/scripts/test.sh` (272 files, 0 failed), `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` with throwaway `HOME` (exit 0), and `git diff --check origin/master...HEAD` (clean).
+Not checked: live visual inspection on physical desktop/mobile devices against an external LLM provider (covered by headless and Chrome test suites).
