@@ -215,3 +215,9 @@ notes:
 - [P3] agent/context_compaction_archive.go:680,952: a JSON string containing only a long data URI plus surrounding whitespace is replaced whole after TrimSpace, losing the original whitespace and its escaping; only the binary content should be replaced.
 - [P3] agent/context_compaction_engine.go:232: float error makes 20000*(0.80-0.10) evaluate as 14000.000000000002, so usage exactly 14000 wrongly re-arms; the re-arm condition must stay strictly below the threshold.
 Tests: factory test command passed in coder review (179 packages ok, 21 no-test, 0 fail) and manager re-run in throwaway HOME (exit 0); targeted cross-turn/FileStore/mid-turn/archive/FT346 regressions passed at -count=3 (48/48). Prior P1s rechecked resolved: cross-turn anti-thrash/wireRatio persistence, history:v1:start expiry, embedded data-URI escape preservation, plus round-1 mid-turn survival, channel-JSON rule extraction, and lossless large-JSON archive. Installs: none. Not checked: live upstream tokenization/metering and context-overflow responses (mocks only); not all four re-arm conditions were re-verified via on-disk FileStore (strict JSON round-trip covered). No P0/P1; moved to ready/.
+
+## factory · 2026-12-27 18:01
+Merged into `master` at `6a6dc7ce20f19f012b5ab224c9ecf1eebb764386`.
+Tagged: none (merged without release tag as requested).
+Closed: none (no linked issue or PR).
+Branch `factory/FT362-lossless-archive-multistage-context-compaction` not deleted (ship has no `clean` action).

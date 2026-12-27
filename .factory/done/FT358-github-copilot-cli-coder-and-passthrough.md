@@ -193,3 +193,9 @@ notes:
 - [P3] docs/tools.md:819: docs say CLI clarification questions still appear when Copilot approval bypass is on, but internal/codersessions/copilot.go:295,568 declare no form capability and decline forms in that mode; document the exception.
 - [P3] internal/coderusage/copilot_read_test.go:144: the new quota test executes a no-extension #!/bin/sh script without the Windows skip other CLI tests in the package use; a native Windows process cannot run this fake — use a cross-platform fake or skip as elsewhere.
 Tests: coder (Codex) ran the full Go gate (gofmt/vet/go test ./..., throwaway HOME with shared caches preserved) PASS, nsh check PASS (0 errors), web/console-nsh/scripts/test.sh PASS (270 files, 0 failed; one plugin-canvas flake identical to master passed on script rerun, no causal link to this branch); git diff --check PASS and no never-path changed. Merge of origin/master (ded54ffa3) into the branch resolved in efb98bd9b preserving both agy stream-json and Copilot wiring in all four conflicting files. Not checked: live authenticated Copilot end-to-end, Windows/macOS/mobile, go test -race. Installs: none.
+
+## factory · 2026-12-27 18:01
+Merged into `master` at `5130adb93c91077d6c090232e3949c93fb37f1cb`.
+Tagged: none (merged without release tag as requested).
+Closed: none (no linked issue or PR).
+Branch `factory/FT358-github-copilot-cli-coder-and-passthrough` not deleted (ship has no `clean` action).

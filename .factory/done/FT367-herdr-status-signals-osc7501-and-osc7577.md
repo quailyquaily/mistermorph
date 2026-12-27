@@ -138,3 +138,9 @@ notes:
 - [P3] cmd/mistermorph/chatcmd/termstatus_test.go:123: several assertions read asynchronous TTY output immediately after an update; the 2 ms fast-path wait does not guarantee delivery. Tests should synchronize before inspecting output. No failures observed in 500 repetitions.
 - [P3] internal/termstatus/herdr.go:149: the timeout bounds the worker's wait, but a Windows pipe operation that ignores cancellation can leave its goroutine blocked. The original worker-stall problem is resolved.
 Reviewer (Codex) verified all round-1 P1s resolved at 4cb65cb68: stalled-TTY non-blocking handling and mock-socket receipt synchronization (GOMAXPROCS=1 go test -count=50 ./internal/termstatus pass), remote first-turn failure reports error and persists across refresh (go test -count=500 for lifecycle/first-turn tests pass). Full test command `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass exit 0; go test -race ./internal/termstatus ./cmd/mistermorph/chatcmd ./cmd/mistermorph/runcmd pass; GOOS=windows go vet for those packages pass; git diff --check pass. No installs. Not checked: live Windows PTY and named pipes, real Herdr binaries, visual TUI rendering, unsupported baseline --json flag. No P0/P1 findings, so the item moves to ready/.
+
+## factory · 2026-12-27 18:01
+Merged into `master` at `f792dd37a8b5949b9469ee068cd46cb406398e6f`.
+Tagged: none (merged without release tag as requested).
+Closed: none (no linked issue or PR).
+Branch `factory/FT367-herdr-status-signals-osc7501-and-osc7577` not deleted (ship has no `clean` action).

@@ -175,3 +175,9 @@ notes:
 - [P2] web/console-nsh/lib/platform.ts:331: the browser still cannot open the remote-server input; the pairing parser accepts morph://connect but the web paste entry the item asks for is not provided.
 - [P3] internal/relaye2e/uri.go:79: a url.Parse error is still returned with %w, so a malformed URI can carry the full connectCode into the error string. No production caller logging it was found; return a redacted error.
 Tests: gofmt -l empty, go vet ./... pass, go test ./... pass (180 pkgs ok, 21 no tests); nsh check pass; web/console-nsh/scripts/test.sh pass (271 files, 0 failed, 319s; first parallel run had 3 auto-rerun passes and two environment failures — missing shared vectors in a temp copy and a snapshot unpack exit 127 — both passed on the complete rerun). git diff --check origin/master...HEAD pass. All six round-1 P1 root causes verified fixed (legacy /runtime redaction, persistent kv secret isolation + switch-back clearing, E2EE device-session gate blocking revoked re-handshake, LAN Addr+Bits with real-interface test, 204/205/304 null body, foreground JS IO over E2EE never to native HTTP). Round-1 P2 base_path, LAN WS close on disable, and devices-panel refresh also verified. Installs: none beyond nsh check's TypeScript 7.0.2 into the isolated cache. Not checked: Android native compile, physical camera scan, live Wi-Fi/Tailnet switch, native background paths, human visual pass. Written outside dir: transient /tmp/nsh.* symlinks from test.sh, self-cleaned.
+
+## factory · 2026-12-27 18:01
+Merged into `master` at `9a049f46a6eb18cae30346e5542669b2bbdaa0a1`.
+Tagged: none (merged without release tag as requested).
+Closed: none (no linked issue or PR).
+Branch `factory/FT365-relay-e2ee-lan-direct-and-qr-pairing` not deleted (ship has no `clean` action).

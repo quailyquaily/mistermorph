@@ -153,3 +153,9 @@ None.
 head: 4af06150dc8445372fda4473ace3b29139cfb0a1
 verdict: pass
 Tests: coder (Codex) ran the full Go gate (gofmt/vet/go test ./...) PASS, `nsh check` PASS, and `JOBS=16 scripts/test.sh` PASS (270 files, 0 failed; Solo dashboard 34/34); `git diff --check origin/master...HEAD` PASS and no never-path changed. Manager verified clean worktree at the same head, diff limited to the planned files plus chat-solo-columns/solo-overviews test fixes and a soloWorkStub comment, and a clean merge-tree against origin/master. Not checked: the UI was not looked at in a running Console with a real thread at work, and the predicate-reverted failure count was not reproduced. Installs: none.
+
+## factory · 2026-12-27 18:01
+Merged into `master` at `27bbde46d9c67de15ff9bdc554c2840d86c60d4c`.
+Tagged: none (merged without release tag as requested).
+Closed: none (no linked issue or PR).
+Branch `factory/FT371-solo-dashboard-working-group-default-open` not deleted (ship has no `clean` action).

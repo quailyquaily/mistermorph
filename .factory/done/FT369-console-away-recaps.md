@@ -166,3 +166,9 @@ notes:
 - [P3] cmd/mistermorph/consolecmd/away_recap.go:353: with only _solo tasks, a missing topic record, and Solo not yet initialized, GET calls ensureSoloTopic() and may write a topic log. GET should stay read-only and return an empty list when the topic is missing.
 Round 2 P1 (Solo presence tracked only while SoloDashboard mounted) resolved: page-level useSoloAwayTracker wired in ChatPage while soloMode is active, phone sheet stays lazy. Round 2 P2 busy-settle 60s throttle bypass resolved (deferred retry timer). Round 1 P1s remain resolved.
 Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass; `nsh check` pass; `web/console-nsh/scripts/test.sh` pass (272 files, 0 failed); `node --test lib/core/topic-activity.test.mjs lib/core/chat-away-recaps.test.mjs` pass (25); `git diff --check origin/master...HEAD` pass. Phone sheet-unmounted leave tracking and busy 60s-cap regression tests pass. 36 changed files, none in never paths; 6 commits are FT369 work and master merges only. Installs: TypeScript 7.0.2 auto-downloaded by nsh check; locked nsh-extra 0.10.1. Not checked: live LLM provider, visual/interaction on real desktop/mobile devices; 45s timeout verified by code only. No P0.
+
+## factory · 2026-12-27 18:01
+Merged into `master` at `1d784a09b9709b5b2e7c59426b70cb6611e2d655`.
+Tagged: none (merged without release tag as requested).
+Closed: none (no linked issue or PR).
+Branch `factory/FT369-console-away-recaps` not deleted (ship has no `clean` action).

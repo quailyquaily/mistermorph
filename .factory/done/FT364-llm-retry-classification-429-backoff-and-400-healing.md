@@ -150,3 +150,9 @@ notes:
 - [P2] providers/uniai/transport.go:593: error-body read is unbounded io.ReadAll and a truncated read discards the already-received status/headers (probe: 429 Retry-After: 90 with truncated body made 2 requests across OpenAI/Anthropic/Gemini and returned only unexpected EOF); error-body reads must be bounded and preserve the determined retry window.
 - [P3] providers/uniai/transport.go:245: Bedrock retry suppression is broader than the plan — a Secrets Manager request carrying chat context was not retried, and with an active Bedrock chat an independent Invoke connection-reset was also judged non-retryable; suppression should apply only to the corresponding Bedrock chat request.
 - Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes in the review worktree (coder, isolated TMPDIR/HOME; 179 packages pass, 0 fail); 5 touched packages re-ran uncached (1003 tests/subtests pass). Manager re-ran the factory test command in the review worktree — pass. Round-2 P1s verified fixed at root cause by local reproductions: reused TLS HTTP/1.1+HTTP/2 Anthropic/Gemini CountTokens+Chat = 1 chat request each with 90s reset note; Bedrock ThrottlingException Retry-After: 90 = 1 request at MaxRetries 1 and 2; small bare 413 falls back (1+1), exactly 100,000-token bare 400/413 falls back, 100,001-token bare 400/413 fast-paths in 1 call with 0 fallback; Gemini Body-only insufficient_quota = 1 request; GPT-5.5 retention/tool-schema/stream healing preserved as specified. No installs. Not checked: live vendor endpoints, full -race run, UI interaction.
+
+## factory · 2026-12-27 18:01
+Merged into `master` at `6638bbc9f710cf1771f0e86735bc2252a3051c44`.
+Tagged: none (merged without release tag as requested).
+Closed: none (no linked issue or PR).
+Branch `factory/FT364-llm-retry-classification-429-backoff-and-400-healing` not deleted (ship has no `clean` action).
