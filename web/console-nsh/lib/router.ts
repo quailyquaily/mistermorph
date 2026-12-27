@@ -65,6 +65,7 @@ export type PageKey =
   | "todo"
   | "memories"
   | "contacts"
+  | "pluginCanvas"
   | "settings"
   | "root"
   | "notFound";
@@ -165,6 +166,7 @@ const ROUTES: RouteDef[] = [
   { pattern: `${ENDPOINT_SCOPE}/skills`, redirect: "/settings/skills" },
   { pattern: `${ENDPOINT_SCOPE}/skills/store`, redirect: "/settings/skills" },
   { pattern: `${ENDPOINT_SCOPE}/contacts`, page: "contacts", meta: { endpointScoped: true } },
+  { pattern: `${ENDPOINT_SCOPE}/plugins/:plugin`, page: "pluginCanvas", meta: { endpointScoped: true, mobileBottomNav: true } },
   // A section's address stays when Back shows the sections list again (SettingsPage), so the page
   // itself says whether a section is open (markMobileDetail).
   // A section's own pages (Credits' co-contributors, and one of them): the section's address, further in.
@@ -201,6 +203,7 @@ const ROUTES: RouteDef[] = [
   { pattern: "/skills/store", redirect: "/settings/skills" },
   { pattern: "/files", redirect: "/todo" },
   { pattern: "/contacts", redirect: "/contacts" },
+  { pattern: "/plugins/:plugin", redirect: "/plugins/:plugin" },
   { pattern: "/settings/:section/:view/:item", redirect: "/settings/:section/:view/:item" },
   { pattern: "/settings/:section/:view", redirect: "/settings/:section/:view" },
   { pattern: "/settings/:section", redirect: "/settings/:section" },

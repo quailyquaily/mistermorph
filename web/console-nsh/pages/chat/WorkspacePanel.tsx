@@ -13,9 +13,8 @@ import { CONTROL_CORNERS, WEB_SAFE_CARD_CORNERS } from "../../components/corners
 import { ToolbarPill, ToolbarPillButton, ToolbarPillToggle } from "../../components/shared/ToolbarPill";
 import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
 import { PluginLogo } from "../../components/plugins/PluginLogo";
-import { TOPIC_ACTIVITY_PENDING, TOPIC_ACTIVITY_RUNNING, TOPIC_ACTIVITY_WAITING } from "../../lib/core/topic-activity.js";
-import type { CanvasSessionHost, CanvasSessionStatus } from "../../lib/pluginCanvas";
-import { refreshTopicActivity, topicActivity, topicsEndpointRef } from "../../lib/topicActivity";
+import { topicFromCanvasSession, type CanvasSessionHost, type CanvasSessionStatus } from "../../lib/pluginCanvas";
+import { canvasTopicSessionStatus, rawTopicActivity, refreshTopicActivity, topicsEndpointRef } from "../../lib/topicActivity";
 import { HEAD_TAB_ICON, HEAD_TAB_SIZE, HEAD_TAB_TOUCH, type HeadTab, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
 import type { PartLayoutListener } from "../../components/shared/partProbe";
 import { CHROME_BAR_HEIGHT } from "../../components/frame/metrics";
@@ -609,36 +608,34 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
   const c = props.c;
   const listeners = new Set<() => void>();
   effect(() => {
-    topicActivity();
+    rawTopicActivity();
     topicsEndpointRef();
     c.submitEndpointRef();
+    c.topics();
     untracked(() => {
       for (const notify of listeners) notify();
     });
   });
-  const topicFromSession = (session: string) => (session.startsWith("console:") ? session.slice("console:".length).trim() : "");
   const readStatus = (session: string): CanvasSessionStatus | "" => {
-    const id = topicFromSession(session);
+    const id = topicFromCanvasSession(session);
     if (!id || untracked(() => c.submitEndpointRef()) !== untracked(topicsEndpointRef)) return "";
-    const status = untracked(topicActivity).get(id)?.status;
-    if (status === TOPIC_ACTIVITY_RUNNING) return "running";
-    if (status === TOPIC_ACTIVITY_PENDING || status === TOPIC_ACTIVITY_WAITING) return "waiting";
-    return "";
+    const listed = untracked(() => c.topics()).some((topic) => String(topic?.id || "").trim() === id);
+    return canvasTopicSessionStatus(untracked(rawTopicActivity).get(id), listed);
   };
   const sessions: CanvasSessionHost = {
     status: readStatus,
     sessionOf: (topicId) => (topicId ? `console:${topicId}` : ""),
     onWatch: (watched) => {
-      if (watched.some((key) => topicFromSession(key) && !readStatus(key))) void refreshTopicActivity();
+      if (watched.some((key) => topicFromCanvasSession(key) && !readStatus(key))) void refreshTopicActivity();
     },
     subscribe: (notify) => {
       listeners.add(notify);
       return () => void listeners.delete(notify);
     },
     open: (session) => {
-      const id = topicFromSession(session);
+      const id = topicFromCanvasSession(session);
       if (!id) return;
-      if (!c.topics().some((topic) => String(topic?.id || "").trim() === id) && !topicActivity().has(id)) return;
+      if (!c.topics().some((topic) => String(topic?.id || "").trim() === id) && !rawTopicActivity().has(id)) return;
       const activePlugin = c.canvas.plugin();
       c.selectTopic(id, { acknowledgeOpen: true });
       // The page asked for that conversation to be seen: it opens beside it, not over it.

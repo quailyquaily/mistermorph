@@ -6,7 +6,7 @@ import { lastTopicID } from "./core/chat-topic-memory.js";
 import { isSoloTopicID } from "./core/solo.js";
 import { endpointDisplayItem, visibleEndpoints } from "./core/endpoints.js";
 import { endpointPagePath, endpointRefFromRouteParam, endpointRoutePath, endpointSwitchPath } from "./core/endpoint-routes.js";
-import { authValid, endpointState, ensureEndpointsLoaded, runtimeEndpointByRef, translate } from "./core/context.js";
+import { authValid, endpointApiFetch, endpointState, ensureEndpointsLoaded, runtimeEndpointByRef, translate } from "./core/context.js";
 import { NAV_ITEMS_META, navigate, pageInstanceKey, route, currentPath, type Route } from "./router";
 import { presentedPage } from "./pagePresented";
 import { NAV_TAB_PATHS } from "./navOrder";
@@ -320,22 +320,92 @@ export interface NavItem {
   title: string;
   icon: string;
   separator?: boolean;
+  plugin?: string;
+  logoHash?: string;
 }
 
-export const navItems = computed<NavItem[]>(() =>
-  NAV_ITEMS_META.map((item) =>
+interface NavPluginEntry {
+  name: string;
+  title: string;
+  logoHash?: string;
+}
+
+const pluginNav = signal<{ endpointRef: string; loaded: boolean; items: NavPluginEntry[] }>({
+  endpointRef: "",
+  loaded: false,
+  items: [],
+});
+let pluginNavLoadingRef = "";
+let pluginNavSeq = 0;
+
+function extractNavPlugins(payload: any): NavPluginEntry[] {
+  const items: NavPluginEntry[] = [];
+  if (payload?.active === false || !Array.isArray(payload?.items)) return items;
+  for (const item of payload.items) {
+    const name = String(item?.name || "").trim();
+    const surface = String(item?.canvas?.surface || "").trim();
+    if (!name || item?.enabled !== true || !item?.canvas || (surface !== "nav" && surface !== "both")) continue;
+    const title = String(item.canvas.title || item.title || "").trim() || name;
+    const logoHash = String(item.logo_hash || "").trim() || undefined;
+    items.push({ name, title, logoHash });
+  }
+  return items;
+}
+
+/** Updates the navigation's workbench plugin entries from an already-fetched `/settings/plugins` payload. */
+export function applyPluginNavFromList(endpointRef: string, payload: any) {
+  const ref = String(endpointRef || "").trim();
+  if (!ref) return;
+  pluginNavSeq += 1;
+  if (pluginNavLoadingRef === ref) pluginNavLoadingRef = "";
+  pluginNav.set({ endpointRef: ref, loaded: true, items: extractNavPlugins(payload) });
+}
+
+/** Reloads the navigation's workbench plugin entries (`surface: "nav" | "both"`) for `endpointRef`. */
+export async function refreshPluginNav(endpointRef = String(endpointState.selectedRef || "").trim()) {
+  const ref = String(endpointRef || "").trim();
+  if (!ref) {
+    pluginNav.set({ endpointRef: "", loaded: false, items: [] });
+    return;
+  }
+  const seq = ++pluginNavSeq;
+  pluginNavLoadingRef = ref;
+  const payload = await endpointApiFetch(ref, "/settings/plugins").catch(() => null);
+  if (seq !== pluginNavSeq) return;
+  if (pluginNavLoadingRef === ref) pluginNavLoadingRef = "";
+  pluginNav.set({ endpointRef: ref, loaded: true, items: extractNavPlugins(payload) });
+}
+
+export const navItems = computed<NavItem[]>(() => {
+  const selectedRef = String(endpointState.selectedRef || "").trim();
+  const base: NavItem[] = NAV_ITEMS_META.map((item) =>
     "separator" in item
       ? { id: item.id, pagePath: "", title: "", icon: "", separator: true }
       : {
-          id: endpointRoutePath(endpointState.selectedRef, item.id),
+          id: endpointRoutePath(selectedRef, item.id),
           pagePath: item.id,
           // The chat page is Solo's in Solo mode (lib/stores/chatModeStore.js): one item, named
           // by the mode in use.
           title: translate(item.id === "/chat" && chatModeState.mode === "solo" ? "chat_topic_solo" : item.titleKey),
           icon: item.id === "/chat" && chatModeState.mode === "solo" ? "PhUserCircle" : item.icon,
         },
-  ),
-);
+  );
+  const dynamic = pluginNav();
+  if (selectedRef && dynamic.endpointRef === selectedRef && dynamic.items.length > 0) {
+    for (const entry of dynamic.items) {
+      const pagePath = `/plugins/${encodeURIComponent(entry.name)}`;
+      base.push({
+        id: endpointRoutePath(selectedRef, pagePath),
+        pagePath,
+        title: entry.title,
+        icon: "PhPuzzlePiece",
+        plugin: entry.name,
+        logoHash: entry.logoHash,
+      });
+    }
+  }
+  return base;
+});
 
 export interface EndpointItem {
   id: string;
@@ -427,7 +497,15 @@ export function goOverview() {
 }
 
 function preloadSharedResources() {
-  if (inShellless() || inSetup() || !authValid.value) return;
+  if (!authValid.value) {
+    if (pluginNav().loaded || pluginNav().items.length > 0) {
+      pluginNavSeq += 1;
+      pluginNavLoadingRef = "";
+      pluginNav.set({ endpointRef: "", loaded: false, items: [] });
+    }
+    return;
+  }
+  if (inShellless() || inSetup()) return;
   const endpointRef = String(endpointState.selectedRef || "").trim();
   if (!endpointRef) return;
   const contacts = useContactsStore();
@@ -437,6 +515,10 @@ function preloadSharedResources() {
   }
   if (!(persona.endpointRef === endpointRef && persona.identityLoaded && persona.profileImageLoaded)) {
     void persona.loadSummary({ endpointRef, perfSource: "shared-preload" }).catch(() => {});
+  }
+  const currentPluginNav = pluginNav();
+  if (!(currentPluginNav.loaded && currentPluginNav.endpointRef === endpointRef) && pluginNavLoadingRef !== endpointRef) {
+    void refreshPluginNav(endpointRef);
   }
 }
 

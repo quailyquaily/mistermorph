@@ -15,8 +15,10 @@ import { consoleFetch } from "../../lib/e2eTransport";
 import { proxyURL } from "../chat/files";
 import { droppedNames, dropRefusalKey, fileDropAvailable, localDirectoryUsable } from "../chat/fileDrop";
 import { Button, Icon, MessageDialog, Modal, Skeleton, TextField } from "../ui";
+import { createStandaloneCanvasSessionHost } from "../plugins/canvasSessionHost";
 import { PluginCanvasView } from "../plugins/PluginCanvasView";
 import { PluginLogo } from "../plugins/PluginLogo";
+import { applyPluginNavFromList } from "../../lib/shell";
 import { ChatPluginInstallPreview } from "../chat/ChatPluginInstallPreview";
 import { pluginInstallApproval } from "../../lib/core/chat-approvals.js";
 import { WorkspaceDirPickerDialog } from "../shared/WorkspaceDirPickerDialog";
@@ -58,7 +60,7 @@ export interface PluginItem {
   /** A preview names the roles by their agent files. */
   agents?: { id?: string; name?: string }[];
   /** The page the plugin's manifest claims; `canvas_problem` says why a claim does not read. */
-  canvas?: { entry: string; title: string; capabilities?: string[]; actions?: { name: string; command?: string }[] };
+  canvas?: { entry: string; title: string; surface?: string; capabilities?: string[]; actions?: { name: string; command?: string; has_command?: boolean }[] };
   canvas_problem?: string;
   /** The JS channel adapter declared in .morph-plugin/plugin.json, if any. */
   channel?: {
@@ -157,11 +159,17 @@ export function PluginsPanel(props: PluginsPanelProps) {
   const opened = () => items().find((item) => item.name === paneFor());
   const paneOpen = () => paneFor() === ADD || !!opened();
 
-  function apply(payload: any) {
+  const previewSessions = createStandaloneCanvasSessionHost({
+    endpointRef: () => props.endpointRef,
+    onBeforeOpen: () => pageOf.set(""),
+  });
+
+  function apply(payload: any, ref = props.endpointRef) {
     batch(() => {
       items.set(Array.isArray(payload?.items) ? payload.items : []);
       active.set(payload?.active !== false);
     });
+    applyPluginNavFromList(ref, payload);
   }
 
   let loadSeq = 0;
@@ -174,7 +182,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
     });
     try {
       const payload = await endpointApiFetch(ref, "/settings/plugins");
-      if (seq === loadSeq) apply(payload);
+      if (seq === loadSeq) apply(payload, ref);
     } catch (err: any) {
       if (seq !== loadSeq) return;
       batch(() => {
@@ -577,6 +585,8 @@ export function PluginsPanel(props: PluginsPanelProps) {
               endpointRef={props.endpointRef}
               plugin={pageOf()}
               topicId=""
+              inChat={false}
+              sessions={previewSessions}
               class="w-full"
               style={{ height: Math.min(windowSize().height * 0.72, 680) }}
             />

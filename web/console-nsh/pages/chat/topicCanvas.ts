@@ -57,7 +57,7 @@ export function createTopicCanvas(options: {
     const plugins: CanvasPlugin[] = [];
     for (const item of listed?.active !== false && Array.isArray(listed?.items) ? listed.items : []) {
       const name = String(item?.name || "").trim();
-      if (name && item?.enabled === true && item?.canvas) {
+      if (name && item?.enabled === true && item?.canvas && item.canvas.surface !== "nav") {
         const logoHash = String(item.logo_hash || "").trim() || undefined;
         plugins.push({ name, title: String(item.canvas.title || "").trim() || name, startExpanded: item.canvas.start_expanded === true, logoHash });
       }

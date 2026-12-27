@@ -3,6 +3,7 @@
 import { expect, test } from "nsh/test";
 import { canvasPosts, openConsole } from "./harness";
 import {
+  CANVAS_CONCURRENT_COMMAND_ACTIONS_MAX,
   CANVAS_MESSAGE_MAX,
   CANVAS_SESSION_MAX,
   CANVAS_SPEAK_MAX,
@@ -720,7 +721,7 @@ test("a draft that an action's own task made a topic is still the chat the actio
 test("a canvas is given its state, and a confirmed action starts its task and brings the new state", async () => {
   const s = session();
   s.live.receive('{"type":"ready"}');
-  expect(s.posted).toEqual([{ type: "init", actions: ["move_item", "refresh"], state: { items: ["FT1"] }, ui_state: null, chat: true }]);
+  expect(s.posted).toEqual([{ type: "init", actions: ["move_item", "refresh"], state: { items: ["FT1"] }, ui_state: null, chat: true, can_open_session: false }]);
 
   s.live.receive('{"type":"ui_state","value":{"open":"FT1"}}');
   s.live.receive(JSON.stringify({ type: "ui_state", value: "x".repeat(CANVAS_UI_STATE_MAX) }));
@@ -796,7 +797,7 @@ test("an action that ran at once brings the state it left", async () => {
   s.live.close();
 });
 
-test("watched sessions report only running or waiting states, and open_session delegates silently", async () => {
+test("watched sessions report live and terminal states for existing keys, omit unknown keys, and open_session delegates silently", async () => {
   const activity = new Map<string, CanvasSessionStatus | "">([
     ["console:t_build", "running"],
     ["console:t_other_secret", "running"],
@@ -822,32 +823,45 @@ test("watched sessions report only running or waiting states, and open_session d
   });
 
   s.live.receive('{"type":"ready"}');
-  // Probing idle or unknown session keys yields nothing: no existence oracle, and t_other_secret is not leaked.
-  s.live.receive('{"type":"watch","sessions":["console:t_build","console:t_idle","console:t_unknown"]}');
-  expect(watched).toEqual([["console:t_build", "console:t_idle", "console:t_unknown"]]);
+  expect(s.posted[0].can_open_session).toBe(true);
+  // Unknown session keys yield nothing: no existence oracle, and t_other_secret is not leaked.
+  s.live.receive('{"type":"watch","sessions":["console:t_build","console:t_unknown"]}');
+  expect(watched).toEqual([["console:t_build", "console:t_unknown"]]);
   expect(s.posted[1]).toEqual({ type: "sessions", sessions: { "console:t_build": "running" } });
 
   // Unchanged notifications send nothing.
   notifyHost();
   expect(s.posted).toHaveLength(2);
 
-  // Transition to waiting, then to idle (stopped/finished).
+  // Transition through waiting, done, error, idle, then removed (omitted).
   activity.set("console:t_build", "waiting");
   notifyHost();
   expect(s.posted[2]).toEqual({ type: "sessions", sessions: { "console:t_build": "waiting" } });
 
+  activity.set("console:t_build", "done");
+  notifyHost();
+  expect(s.posted[3]).toEqual({ type: "sessions", sessions: { "console:t_build": "done" } });
+
+  activity.set("console:t_build", "error");
+  notifyHost();
+  expect(s.posted[4]).toEqual({ type: "sessions", sessions: { "console:t_build": "error" } });
+
+  activity.set("console:t_build", "idle");
+  notifyHost();
+  expect(s.posted[5]).toEqual({ type: "sessions", sessions: { "console:t_build": "idle" } });
+
   activity.delete("console:t_build");
   notifyHost();
-  expect(s.posted[3]).toEqual({ type: "sessions", sessions: {} });
+  expect(s.posted[6]).toEqual({ type: "sessions", sessions: {} });
 
   // Started task echoes its opaque session key when given; open_session sends no oracle answer back to the frame.
   s.live.receive('{"action":"move_item","args":{"id":"FT1"}}');
   await tick();
-  expect(s.posted[4]).toEqual({ type: "action", action: "move_item", ok: true, task_id: "task_9", session: "console:t_build" });
+  expect(s.posted[7]).toEqual({ type: "action", action: "move_item", ok: true, task_id: "task_9", session: "console:t_build" });
 
   s.live.receive('{"type":"open_session","session":"console:t_build"}');
   expect(opened).toEqual(["console:t_build"]);
-  expect(s.posted).toHaveLength(5);
+  expect(s.posted).toHaveLength(8);
 
   s.live.close();
   expect(unsubscribed).toBe(true);
@@ -2602,4 +2616,301 @@ test("plugin logos render in TopicPluginsDialog and Canvas tabs with fallback, a
     "/plugins/logo?name=board&v=aabbccddeeff0011",
   ]);
 });
+
+/* ---------- FT377: concurrent command actions, 128-session watch, and workbench surface ---------- */
+
+test("up to 8 confirm:false command actions run concurrently with echoed req_id while task-backed and confirm:true actions stay single-flight busy", async () => {
+  expect(CANVAS_CONCURRENT_COMMAND_ACTIONS_MAX).toBe(8);
+  const normalized = normalizeCanvas({
+    ...CANVAS,
+    surface: "both",
+    actions: [
+      { name: "fast_cmd", confirm: false, has_command: true },
+      { name: "legacy_cmd", confirm: false, command: "echo ok" },
+      { name: "confirmed_cmd", confirm: true, has_command: true },
+      { name: "chat_task", confirm: false, has_command: false },
+    ],
+  });
+  expect(normalized.surface).toBe("both");
+  expect(normalized.actions).toEqual([
+    { name: "fast_cmd", confirm: false, has_command: true },
+    { name: "legacy_cmd", confirm: false, has_command: true },
+    { name: "confirmed_cmd", confirm: true, has_command: true },
+    { name: "chat_task", confirm: false, has_command: false },
+  ]);
+  expect(normalizeCanvas({ ...CANVAS, surface: "invalid" }).surface).toBe("topic");
+
+  const pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  const s = session({
+    canvas: normalized,
+    sendAction: (action: string, args: Record<string, unknown>) =>
+      new Promise((resolve, reject) => {
+        pending.set(String(args.slot || action), { resolve, reject });
+      }),
+  });
+  s.live.receive('{"type":"ready"}');
+
+  // req_id is echoed on immediate refusals (unknown_action, invalid_args), and non-string/number req_id is omitted.
+  s.live.receive('{"action":"nope","args":{},"req_id":"r-unknown"}');
+  s.live.receive('{"action":"fast_cmd","args":[1],"req_id":0}');
+  s.live.receive('{"action":"nope","args":{},"req_id":{"bad":1}}');
+  expect(actionAnswers(s)).toEqual([
+    { type: "action", action: "nope", ok: false, code: "unknown_action", req_id: "r-unknown" },
+    { type: "action", action: "fast_cmd", ok: false, code: "invalid_args", req_id: 0 },
+    { type: "action", action: "nope", ok: false, code: "unknown_action" },
+  ]);
+  s.posted.length = 0;
+
+  // Dispatch 8 concurrent confirm:false command actions.
+  for (let i = 1; i <= 8; i++) {
+    const req_id = i % 2 === 0 ? i : `cmd-${i}`;
+    s.live.receive(JSON.stringify({ action: i === 8 ? "legacy_cmd" : "fast_cmd", args: { slot: `s${i}` }, req_id }));
+  }
+  await tick();
+  expect(pending.size).toBe(8);
+
+  // A 9th command action, a task-backed action, and a confirm:true command action are all refused as busy with their req_id.
+  s.live.receive('{"action":"fast_cmd","args":{"slot":"s9"},"req_id":"cmd-9"}');
+  s.live.receive('{"action":"chat_task","args":{"slot":"task-overlap"},"req_id":"task-1"}');
+  s.live.receive('{"action":"confirmed_cmd","args":{"slot":"confirm-overlap"},"req_id":99}');
+  await tick();
+  expect(actionAnswers(s)).toEqual([
+    { type: "action", action: "fast_cmd", ok: false, code: "busy", req_id: "cmd-9" },
+    { type: "action", action: "chat_task", ok: false, code: "busy", req_id: "task-1" },
+    { type: "action", action: "confirmed_cmd", ok: false, code: "busy", req_id: 99 },
+  ]);
+  s.posted.length = 0;
+
+  // Complete out of order (slot 5 fails, slot 2 succeeds, then remaining succeed).
+  pending.get("s5")!.reject(new Error("boom-5"));
+  pending.get("s2")!.resolve({ taskId: "", state: { state: { rev: 2 }, revision: "s2", problem: "" } });
+  await tick();
+  expect(actionAnswers(s)).toEqual([
+    { type: "action", action: "fast_cmd", ok: false, code: "failed", error: "boom-5", req_id: "cmd-5" },
+    { type: "action", action: "fast_cmd", ok: true, task_id: "", req_id: 2 },
+  ]);
+  s.posted.length = 0;
+
+  for (const i of [1, 3, 4, 6, 7, 8]) {
+    pending.get(`s${i}`)!.resolve({ taskId: "" });
+  }
+  await tick();
+  expect(actionAnswers(s)).toHaveLength(6);
+  s.posted.length = 0;
+
+  // Once command flights drain, a task-backed action runs exclusively and blocks both task and command actions while busy.
+  s.live.receive('{"action":"chat_task","args":{"slot":"t1"},"req_id":"task-live"}');
+  await tick();
+  expect(pending.has("t1")).toBe(true);
+  s.live.receive('{"action":"fast_cmd","args":{"slot":"blocked-cmd"},"req_id":"cmd-during-task"}');
+  s.live.receive('{"action":"chat_task","args":{"slot":"t2"}}');
+  await tick();
+  expect(actionAnswers(s)).toEqual([
+    { type: "action", action: "fast_cmd", ok: false, code: "busy", req_id: "cmd-during-task" },
+    { type: "action", action: "chat_task", ok: false, code: "busy" },
+  ]);
+  pending.get("t1")!.resolve({ taskId: "task_42", session: "console:topic-1" });
+  await tick();
+  expect(actionAnswers(s).at(-1)).toEqual({
+    type: "action",
+    action: "chat_task",
+    ok: true,
+    task_id: "task_42",
+    session: "console:topic-1",
+    req_id: "task-live",
+  });
+  s.live.close();
+});
+
+test("workbench surface nav|both appears in sidebar and mobile More, watches 128 sessions with done/error/idle states, and navigates via open_session", async () => {
+  expect(CANVAS_WATCH_SESSIONS_MAX).toBe(128);
+  const keys128 = Array.from({ length: 128 }, (_, i) => `console:t_${i}`);
+  expect(readCanvasMessage(JSON.stringify({ type: "watch", sessions: keys128 }), ACTIONS)).toEqual({
+    type: "watch",
+    sessions: keys128,
+  });
+  expect(
+    readCanvasMessage(JSON.stringify({ type: "watch", sessions: [...keys128, "console:t_128"] }), ACTIONS),
+  ).toBeNull();
+
+  const navOnly = plugin("workbench", "Workbench", {
+    title: "Workbench",
+    logo: "logo.png",
+    logo_hash: "1122334455667788",
+    skills: [],
+    hooks: [],
+    canvas: {
+      entry: "canvas/index.html",
+      title: "Ops Workbench",
+      surface: "nav",
+      actions: [{ name: "ping", confirm: false, has_command: true }],
+    },
+  });
+  const bothSurface = plugin("hybrid", "Hybrid", {
+    canvas: { entry: "canvas/index.html", title: "Hybrid Board", surface: "both" },
+  });
+  const topicOnly = plugin("notes", "Notes", {
+    canvas: { entry: "canvas/index.html", title: "Topic Notes", surface: "topic" },
+  });
+  const disabledNav = plugin("disabled_wb", "Disabled", {
+    enabled: false,
+    canvas: { entry: "canvas/index.html", title: "Disabled WB", surface: "nav" },
+  });
+
+  const activityRows = keys128.map((key, i) => {
+    const id = key.slice("console:".length);
+    if (i === 0) return { id, status: "running", running: 1 };
+    if (i === 1) return { id, status: "waiting", running: 1, waiting: 1 };
+    if (i === 2) return { id, status: "", latest_done_task_id: "d2", latest_done_at: NOW, latest_outcome: "done" };
+    if (i === 3) return { id, status: "", latest_outcome: "error" };
+    return { id, status: "" };
+  });
+
+  const actionCalls: any[] = [];
+  const { app } = await openConsole({
+    location: "/e/default/chat/topic-1",
+    width: 1400,
+    height: 800,
+    reducedMotion: true,
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /proxy:/topics": {
+        body: {
+          items: [
+            { id: "topic-1", title: "Ops", created_at: NOW, updated_at: NOW },
+            { id: "topic-target", title: "Target Thread", created_at: NOW, updated_at: NOW },
+          ],
+        },
+      },
+      "GET /proxy:/topic/topic-target/metadata": { body: { workspace: { workspace_dir: "", source: "none" } } },
+      "GET /proxy:/topics/activity": { body: { now: NOW, topics: activityRows } },
+      "GET /proxy:/tasks": (request: any) =>
+        request.uri?.includes("topic_id=topic-target")
+          ? { body: { items: [{ ...reply("tt1", "Deploy", "Deployed cleanly."), topic_id: "topic-target" }] } }
+          : chatTasks(reply("t1", "Hello", "Hi."))(request),
+      "GET /settings/plugins": plugins(navOnly, bothSurface, topicOnly, disabledNav),
+      "GET /proxy/download:/plugins/logo": { status: 200, headers: { "content-type": "image/png" }, body: "png-bytes" },
+      "GET /settings/plugins/canvas": (req: any) => {
+        const name = req.query.get("name");
+        if (name === "workbench") {
+          return {
+            body: {
+              ...CANVAS,
+              id: "workbench",
+              name: "Ops Workbench",
+              surface: "nav",
+              actions: [{ name: "ping", confirm: false, has_command: true }],
+            },
+          };
+        }
+        if (name === "hybrid") {
+          return { body: { ...CANVAS, id: "hybrid", name: "Hybrid Board", surface: "both" } };
+        }
+        return { status: 404, body: { ok: false, error: `plugin ${name} is not installed` } };
+      },
+      "POST /settings/plugins/canvas/action": (req: any) => {
+        actionCalls.push(req.json);
+        return { body: { ok: true, ran: true, canvas_state: { state: { pong: true }, state_revision: "s_pong" } } };
+      },
+    },
+  });
+
+  // Desktop sidebar lists enabled nav and both plugins, and omits topic-only and disabled plugins.
+  await app.waitFor("id:nav-plugin-workbench");
+  await app.waitFor("id:nav-plugin-hybrid");
+  expect(app.shows("id:nav-plugin-notes")).toBe(false);
+  expect(app.shows("id:nav-plugin-disabled_wb")).toBe(false);
+  expect(app.shows("id:nav-plugin-workbench >> text:Ops Workbench")).toBe(true);
+
+  // Per-topic composer Plugins dialog includes topic and both, and excludes nav-only.
+  await app.waitFor("id:chat-composer-add");
+  await app.press("id:chat-composer-add");
+  await app.press("Plugins");
+  await app.waitFor("id:chat-topic-plugin-switch-notes");
+  expect(app.shows("id:chat-topic-plugin-switch-hybrid")).toBe(true);
+  expect(app.shows("id:chat-topic-plugin-switch-workbench")).toBe(false);
+  await app.press("id:chat-topic-plugins-close");
+  await app.waitFor("id:chat-topic-plugins", { state: "gone" });
+
+  // Mobile bottom navigation More menu also lists nav|both plugins cleanly.
+  await app.setViewport(390, 844);
+  await app.host.send("morph.pop", { location: "/e/default/contacts" });
+  await app.waitFor("id:mobile-nav-more");
+  await app.press("id:mobile-nav-more");
+  await app.waitFor("id:mobile-more-plugin-workbench");
+  expect(app.shows("id:mobile-more-plugin-hybrid")).toBe(true);
+  expect(app.shows("id:mobile-more-plugin-notes")).toBe(false);
+  await app.setViewport(1400, 800);
+
+  // Navigate to the standalone workbench route via the sidebar entry.
+  await app.waitFor("id:nav-plugin-workbench");
+  await app.press("id:nav-plugin-workbench");
+  await app.waitFor("id:plugin-canvas-page");
+  await app.waitFor("id:plugin-canvas-web");
+  await app.host.send("morph.fixture.canvas.say", { message: { type: "ready" } });
+  await app.waitUntil(() => canvasPosts(app).some((m) => m.type === "init"));
+  const initMsg = canvasPosts(app).find((m) => m.type === "init");
+  expect(initMsg.chat).toBe(false);
+  expect(initMsg.can_open_session).toBe(true);
+
+  // Watch 127 activity keys + 1 listed zero-task topic; verify 128 keys reported with running/waiting/done/error/idle, and nonexistent omitted.
+  const watchList = [...keys128.slice(0, 127), "console:topic-target"];
+  await app.host.send("morph.fixture.canvas.say", { message: { type: "watch", sessions: watchList } });
+  await app.waitUntil(() =>
+    canvasPosts(app).some((m) => m.type === "sessions" && Object.keys(m.sessions || {}).length === 128),
+  );
+  const sessionsMsg = canvasPosts(app).filter((m) => m.type === "sessions").at(-1)!;
+  expect(sessionsMsg.sessions["console:t_0"]).toBe("running");
+  expect(sessionsMsg.sessions["console:t_1"]).toBe("waiting");
+  expect(sessionsMsg.sessions["console:t_2"]).toBe("done");
+  expect(sessionsMsg.sessions["console:t_3"]).toBe("error");
+  expect(sessionsMsg.sessions["console:t_4"]).toBe("idle");
+  expect(sessionsMsg.sessions["console:topic-target"]).toBe("idle");
+
+  // Nonexistent keys are omitted.
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { type: "watch", sessions: ["console:t_2", "console:t_3", "console:does-not-exist"] },
+  });
+  await app.waitUntil(() =>
+    canvasPosts(app).some((m) => m.type === "sessions" && Object.keys(m.sessions || {}).length === 2),
+  );
+  expect(canvasPosts(app).filter((m) => m.type === "sessions").at(-1)!.sessions).toEqual({
+    "console:t_2": "done",
+    "console:t_3": "error",
+  });
+
+  // Command action works on standalone workbench page with echoed req_id.
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { action: "ping", args: { n: 1 }, req_id: "wb-1" },
+  });
+  await app.waitUntil(() => canvasPosts(app).some((m) => m.type === "action" && m.req_id === "wb-1"));
+  expect(actionCalls).toEqual([{ name: "workbench", action: "ping", args: { n: 1 }, topic_id: "" }]);
+
+  // open_session from workbench navigates to /e/default/chat/topic-target.
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { type: "open_session", session: "console:topic-target" },
+  });
+  await app.waitFor("text:Deployed cleanly.");
+
+  // Unknown plugin on workbench route shows PluginCanvasView load error cleanly without crashing.
+  await app.host.send("morph.pop", { location: "/e/default/plugins/missing_plugin" });
+  await app.waitFor("id:plugin-canvas-error");
+  expect(app.shows("id:plugin-canvas-retry")).toBe(true);
+
+  // Settings > Plugins > Open preview dialog also supports open_session and closes the modal on navigation.
+  await app.host.send("morph.pop", { location: "/e/default/settings/plugins" });
+  await app.waitFor("label:workbench");
+  await app.press("label:workbench");
+  await app.waitFor("id:plugins-canvas-open");
+  await app.press("id:plugins-canvas-open");
+  await app.waitFor("id:plugins-canvas-dialog");
+  await app.waitFor("id:plugin-canvas-web");
+  await app.host.send("morph.fixture.canvas.say", {
+    message: { type: "open_session", session: "console:topic-target" },
+  });
+  await app.waitFor("id:plugins-canvas-dialog", { state: "gone" });
+  await app.waitFor("text:Deployed cleanly.");
+});
+
 

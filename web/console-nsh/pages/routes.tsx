@@ -26,6 +26,7 @@ import { StatsPage } from "./stats/StatsPage";
 import { ModelsPage } from "./models/ModelsPage";
 import { CodersPage } from "./coders/CodersPage";
 import { TodoPage } from "./todo/TodoPage";
+import { PluginCanvasPage } from "./plugins/PluginCanvasPage";
 import { UiComponentsPage } from "./ui-components/UiComponentsPage";
 
 function NotFound() {
@@ -62,6 +63,7 @@ const PAGES: Record<PageKey, () => JSX.Element> = {
   todo: () => <TodoPage />,
   memories: () => <MemoriesPage />,
   contacts: () => <ContactsPage />,
+  pluginCanvas: () => <PluginCanvasPage />,
   settings: () => <SettingsPage />,
   root: () => <View class="flex-1" />,
   notFound: () => <NotFound />,
