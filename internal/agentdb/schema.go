@@ -34,6 +34,7 @@ func migrations() []sqlitedb.Migration {
 		{Name: "create Console E2EE pairing codes and mark paired devices", SQL: consolePairingSQL},
 		{Name: "create topic recaps", SQL: topicRecapsSQL},
 		{Name: "create skill suggestions and extraction state", SQL: skillSuggestionsSQL},
+		{Name: "create managed worktrees", SQL: managedWorktreesSQL},
 	}
 }
 
@@ -595,4 +596,23 @@ CREATE TABLE skill_extract_state (
 	backoff_until          TEXT NOT NULL DEFAULT '',
 	updated_at             TEXT NOT NULL
 );
+`
+
+// managedWorktreesSQL: isolated Git worktrees provisioned under <stateDir>/worktrees/ for parallel
+// work threads and runtime callers (internal/workspace).
+const managedWorktreesSQL = `
+CREATE TABLE managed_worktrees (
+	id           TEXT PRIMARY KEY CHECK (id <> ''),
+	repo_root    TEXT NOT NULL,
+	worktree_dir TEXT NOT NULL,
+	branch       TEXT NOT NULL,
+	base_ref     TEXT NOT NULL,
+	base_sha     TEXT NOT NULL,
+	origin_scope TEXT NOT NULL DEFAULT '',
+	rel_subdir   TEXT NOT NULL DEFAULT '',
+	created_at   TEXT NOT NULL,
+	last_used_at TEXT NOT NULL
+);
+CREATE INDEX managed_worktrees_by_created ON managed_worktrees (created_at, id);
+CREATE INDEX managed_worktrees_by_dir ON managed_worktrees (worktree_dir);
 `

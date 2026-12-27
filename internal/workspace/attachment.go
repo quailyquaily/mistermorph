@@ -36,9 +36,10 @@ type Resolution struct {
 // the scope key. path names the old shared file, workspace_attachments.json in the state folder;
 // agent.db is beside it.
 type Store struct {
-	path     string
-	stateDir string
-	db       *agentdb.Lazy
+	path                string
+	stateDir            string
+	db                  *agentdb.Lazy
+	ActiveWorktreeCheck func(dir string) bool
 }
 
 func NewStore(path string) *Store {
