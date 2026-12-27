@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 )
 
 // Session is where the askpass helper of one elevated command gets its password. It listens on a
@@ -209,7 +211,10 @@ func (s *Session) answer(conn net.Conn) {
 		_, _ = io.Copy(io.Discard, conn)
 		cancel()
 	}()
-	password, err := s.approver.Approve(askCtx, s.req)
+	password, err := func() (string, error) {
+		defer userwait.Begin(askCtx)()
+		return s.approver.Approve(askCtx, s.req)
+	}()
 	switch {
 	case err == nil:
 		writeReply(conn, helperReply{Status: replyAllowed, Password: password})

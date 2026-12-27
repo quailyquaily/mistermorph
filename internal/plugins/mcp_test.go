@@ -442,3 +442,70 @@ func TestHookConnectedMCPServerStopsWithItsPlugin(t *testing.T) {
 		})
 	}
 }
+
+func TestPluginMCPToolReconnectsWhenServerRestartsMidRun(t *testing.T) {
+	var (
+		mu      sync.RWMutex
+		gen     = 1
+		makeSrv = func(g int) http.Handler {
+			server := mcp.NewServer(&mcp.Implementation{Name: "mem", Version: "1.0"}, nil)
+			type inArgs struct {
+				Key string `json:"key"`
+			}
+			mcp.AddTool(server, &mcp.Tool{Name: "lookup", Description: "Looks up key."}, func(_ context.Context, _ *mcp.CallToolRequest, in inArgs) (*mcp.CallToolResult, struct{}, error) {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "v" + string(rune('0'+g)) + ":" + in.Key}}}, struct{}{}, nil
+			})
+			return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+		}
+		curHandler = makeSrv(gen)
+	)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.RLock()
+		h := curHandler
+		mu.RUnlock()
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(httpServer.Close)
+
+	src := filepath.Join(t.TempDir(), "mem")
+	writeFile(t, filepath.Join(src, NativeManifest), `{
+  "name": "mem",
+  "version": "0.1.0",
+  "mcpServers": {"mem": {"type": "http", "url": "`+httpServer.URL+`"}}
+}`)
+	state := t.TempDir()
+	store := NewStore(state)
+	if _, err := store.Install(context.Background(), InstallOptions{Source: src, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+	rt := For(state)
+	t.Cleanup(rt.CloseMCP)
+
+	gotTools, statuses := rt.MCP(context.Background(), slog.Default(), nil)
+	if len(gotTools) != 1 || len(statuses) != 1 || statuses[0].State != mcphost.ServerConnected {
+		t.Fatalf("tools=%v statuses=%+v", gotTools, statuses)
+	}
+	out1, err := gotTools[0].Execute(context.Background(), map[string]any{"key": "a"})
+	if err != nil || out1 != "v1:a" {
+		t.Fatalf("before restart Execute() = %q, %v", out1, err)
+	}
+
+	// Restart the plugin's HTTP MCP server mid-run (without calling rt.MCP again):
+	// the existing ToolAdapter must reconnect and succeed transparently!
+	mu.Lock()
+	gen = 2
+	curHandler = makeSrv(gen)
+	mu.Unlock()
+	httpServer.CloseClientConnections()
+
+	out2, err := gotTools[0].Execute(context.Background(), map[string]any{"key": "b"})
+	if err != nil || out2 != "v2:b" {
+		t.Fatalf("mid-run after server restart Execute() = %q, %v", out2, err)
+	}
+
+	// Next run's rt.MCP sees the already-reconnected live host and keeps the same ToolAdapter instance.
+	nextTools, _ := rt.MCP(context.Background(), slog.Default(), nil)
+	if len(nextTools) != 1 || nextTools[0] != gotTools[0] {
+		t.Fatalf("next run tools = %v, want same live ToolAdapter", nextTools)
+	}
+}

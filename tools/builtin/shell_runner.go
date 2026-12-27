@@ -19,6 +19,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/proctrack"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 )
 
 type shellExecutionPayload struct {
@@ -176,7 +177,7 @@ func executeShellCommand(ctx context.Context, params map[string]any, common shel
 }
 
 func runShellCommand(ctx context.Context, common shellToolCommon, spec shellRunnerSpec, inv shellInvocation) (shellExecutionPayload, shellFailureKind, error) {
-	runCtx, cancel := context.WithTimeout(ctx, inv.Timeout)
+	runCtx, cancel := userwait.WithActiveTimeout(ctx, inv.Timeout)
 	defer cancel()
 
 	args := append(append([]string(nil), spec.ArgsPrefix...), inv.Command)

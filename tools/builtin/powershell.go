@@ -18,6 +18,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 )
 
+var powershellOS = runtime.GOOS
+
 type PowerShellTool struct {
 	Enabled         bool
 	DefaultTimeout  time.Duration
@@ -100,13 +102,13 @@ func (t *PowerShellTool) Execute(ctx context.Context, params map[string]any) (st
 // elevationOffered reports whether powershell offers elevated commands: on Windows, through UAC,
 // when tools.powershell.elevation allows it. Linux and macOS elevate through the bash tool.
 func (t *PowerShellTool) elevationOffered() bool {
-	return runtime.GOOS == "windows" && elevate.Check(t.Elevation) == nil
+	return powershellOS == "windows" && elevate.Check(t.Elevation) == nil
 }
 
 // executeElevated runs a command in a powershell started with -Verb RunAs, which shows the UAC
 // prompt; the elevated process writes its output to a file this one reads back (elevate.RunAsScript).
 func (t *PowerShellTool) executeElevated(ctx context.Context, inv shellInvocation) (string, error) {
-	if runtime.GOOS != "windows" {
+	if powershellOS != "windows" {
 		return "", fmt.Errorf("powershell runs elevated commands on Windows only; use the bash tool with elevated: true")
 	}
 	if err := elevate.Check(t.Elevation); err != nil {
@@ -118,10 +120,14 @@ func (t *PowerShellTool) executeElevated(ctx context.Context, inv shellInvocatio
 	}
 	outPath := filepath.Join(os.TempDir(), "mistermorph-elevated-"+hex.EncodeToString(nonce[:])+".log")
 	defer os.Remove(outPath)
+	deadline := time.Now().Add(t.Elevation.Approval())
+	uacWait, err := elevate.BeginUACWait(ctx, deadline)
+	if err != nil {
+		return "", err
+	}
+	defer uacWait.End()
 	command := inv.Command
-	inv.Command = elevate.RunAsScript(command, inv.CWD, outPath)
-	// The user has this long to answer the UAC prompt, on top of the command's own time.
-	inv.Timeout += t.Elevation.Approval()
+	inv.Command = elevate.RunAsScriptWithUACWait(command, inv.CWD, outPath, uacWait)
 	return runElevated(ctx, t.Name(), command, t.commonConfig(), t.runnerSpec(), inv)
 }
 

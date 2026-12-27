@@ -1,23 +1,77 @@
 package builtin
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/elevate"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 )
+
+const testFakePowerShellEnv = "MORPH_TEST_FAKE_POWERSHELL_ELEVATED"
 
 // TestMain lets the test binary stand in for mistermorph as sudo's askpass helper: an elevated
 // command sets SUDO_ASKPASS to the running binary, which is this one under go test.
 func TestMain(m *testing.M) {
+	if os.Getenv(testFakePowerShellEnv) == "1" {
+		os.Exit(runFakeElevatedPowerShell(os.Args[1:]))
+	}
 	elevate.HandleAskpass()
 	os.Exit(m.Run())
+}
+
+func runFakeElevatedPowerShell(args []string) int {
+	script := ""
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-Command" {
+			script = args[i+1]
+			break
+		}
+	}
+	portMatch := regexp.MustCompile(`TcpClient\('127\.0\.0\.1', (\d+)\)`).FindStringSubmatch(script)
+	tokenMatch := regexp.MustCompile(`WriteLine\('([0-9a-f]+)'\)`).FindStringSubmatch(script)
+	var promptSleep, cmdSleep time.Duration
+	if cfgFile := os.Getenv("MORPH_TEST_UAC_TIMING_FILE"); cfgFile != "" {
+		if raw, err := os.ReadFile(cfgFile); err == nil {
+			parts := strings.Fields(string(raw))
+			if len(parts) >= 1 {
+				promptSleep, _ = time.ParseDuration(parts[0])
+			}
+			if len(parts) >= 2 {
+				cmdSleep, _ = time.ParseDuration(parts[1])
+			}
+		}
+	}
+
+	if len(portMatch) == 2 && len(tokenMatch) == 2 {
+		if conn, err := net.Dial("tcp", "127.0.0.1:"+portMatch[1]); err == nil {
+			reader := bufio.NewReader(conn)
+			_, _ = fmt.Fprintf(conn, "%s\n", tokenMatch[1])
+			_, _ = reader.ReadString('\n')
+			if promptSleep > 0 {
+				time.Sleep(promptSleep)
+			}
+			_, _ = fmt.Fprintf(conn, "done\n")
+			_, _ = reader.ReadString('\n')
+			_ = conn.Close()
+		}
+	}
+	if cmdSleep > 0 {
+		time.Sleep(cmdSleep)
+	}
+	fmt.Println("uac-command-done")
+	return 0
 }
 
 // fakeSudo puts a sudo on PATH that asks the askpass helper for the password the way sudo -A does,
@@ -319,4 +373,193 @@ func TestBashElevatedCommandWithAnAskpassProgram(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBashElevatedExternalAskpassExcludesOnlyPromptWait(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("bash elevates through sudo on Linux and macOS")
+	}
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("DISPLAY", "")
+
+	t.Run("delayed prompt pauses active timeout while fast command succeeds", func(t *testing.T) {
+		fakeSudo(t)
+		dir := t.TempDir()
+		askpass := filepath.Join(dir, "slow-askpass")
+		if err := os.WriteFile(askpass, []byte("#!/bin/sh\nsleep 0.25\nprintf 'hunter2\\n'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tool := NewBashTool(true, 120*time.Millisecond, 0, pathroots.PathRoots{})
+		tool.Elevation = elevate.Config{Enabled: true, Askpass: askpass}
+
+		tr := userwait.NewTracker()
+		parent := userwait.WithTracker(context.Background(), tr)
+		ctx, cancel := userwait.WithActiveTimeout(parent, 120*time.Millisecond)
+		defer cancel()
+
+		out, err := tool.Execute(ctx, map[string]any{"cmd": "echo prompt-excluded", "elevated": true})
+		if err != nil {
+			t.Fatalf("Execute() error = %v (WaitDuration=%v)\n%s", err, tr.WaitDuration(), out)
+		}
+		if !strings.Contains(out, "prompt-excluded") {
+			t.Fatalf("output = %q", out)
+		}
+		if tr.Waiting() {
+			t.Fatal("tracker still marked Waiting() after Execute returned")
+		}
+		if tr.WaitDuration() < 200*time.Millisecond {
+			t.Fatalf("WaitDuration() = %v, want >= 200ms from external askpass prompt", tr.WaitDuration())
+		}
+	})
+
+	t.Run("instant prompt does not pause timers during slow command execution", func(t *testing.T) {
+		fakeSudo(t)
+		dir := t.TempDir()
+		askpass := filepath.Join(dir, "fast-askpass")
+		if err := os.WriteFile(askpass, []byte("#!/bin/sh\nprintf 'hunter2\\n'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tool := NewBashTool(true, 5*time.Second, 0, pathroots.PathRoots{})
+		tool.Elevation = elevate.Config{Enabled: true, Askpass: askpass}
+
+		tr := userwait.NewTracker()
+		parent := userwait.WithTracker(context.Background(), tr)
+		ctx, cancel := userwait.WithActiveTimeout(parent, 120*time.Millisecond)
+		defer cancel()
+
+		start := time.Now()
+		_, err := tool.Execute(ctx, map[string]any{"cmd": "sleep 2", "elevated": true})
+		elapsed := time.Since(start)
+		if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.Fatalf("Execute() err = %v, ctx.Err() = %v; expected active timeout during command runtime", err, ctx.Err())
+		}
+		if elapsed >= 1200*time.Millisecond {
+			t.Fatalf("command timed out too late (%v); command execution was wrongly excluded as user wait", elapsed)
+		}
+		if tr.WaitDuration() >= 100*time.Millisecond {
+			t.Fatalf("WaitDuration() = %v, expected minimal prompt-only duration", tr.WaitDuration())
+		}
+	})
+
+	t.Run("nopasswd sudo with no askpass invocation accrues zero user wait", func(t *testing.T) {
+		dir := t.TempDir()
+		// A NOPASSWD sudo executes the command directly without invoking SUDO_ASKPASS.
+		nopasswdSudo := "#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift\nexec \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte(nopasswdSudo), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		askpass := filepath.Join(dir, "unused-askpass")
+		if err := os.WriteFile(askpass, []byte("#!/bin/sh\nprintf 'hunter2\\n'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		tool := NewBashTool(true, 120*time.Millisecond, 0, pathroots.PathRoots{})
+		tool.Elevation = elevate.Config{Enabled: true, Askpass: askpass}
+
+		tr := userwait.NewTracker()
+		ctx := userwait.WithTracker(context.Background(), tr)
+
+		start := time.Now()
+		_, err := tool.Execute(ctx, map[string]any{"cmd": "sleep 2", "elevated": true})
+		elapsed := time.Since(start)
+		if err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("Execute() err = %v, want tool timeout", err)
+		}
+		if elapsed >= 1200*time.Millisecond {
+			t.Fatalf("tool timeout took %v, want ~120ms", elapsed)
+		}
+		if tr.WaitDuration() != 0 {
+			t.Fatalf("WaitDuration() = %v, want 0 when SUDO_ASKPASS was never invoked", tr.WaitDuration())
+		}
+	})
+}
+
+func TestPowerShellElevatedExcludesOnlyUACPromptWait(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	timingFile := filepath.Join(dir, "uac-timing.txt")
+	fakePSName := "powershell"
+	if runtime.GOOS == "windows" {
+		fakePSName = "powershell.bat"
+	}
+	if runtime.GOOS == "windows" {
+		body := "@echo off\r\nset " + testFakePowerShellEnv + "=1\r\nset MORPH_TEST_UAC_TIMING_FILE=" + timingFile + "\r\n\"" + self + "\" %*\r\n"
+		if err := os.WriteFile(filepath.Join(dir, fakePSName), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		// Satisfy elevate.Check on Linux/macOS while overriding powershellOS="windows".
+		t.Setenv("WAYLAND_DISPLAY", "wayland-test")
+		fakeSudo(t)
+		body := "#!/bin/sh\nexport " + testFakePowerShellEnv + "=1\nexport MORPH_TEST_UAC_TIMING_FILE='" + strings.ReplaceAll(timingFile, "'", `'\''`) + "'\nexec '" + strings.ReplaceAll(self, "'", `'\''`) + "' \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(dir, fakePSName), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	oldOS := powershellOS
+	powershellOS = "windows"
+	t.Cleanup(func() { powershellOS = oldOS })
+
+	dialog := ""
+	if runtime.GOOS != "windows" {
+		dialog = fakeZenity(t, "hunter2")
+	}
+
+	t.Run("delayed UAC prompt pauses active timeout while fast command succeeds", func(t *testing.T) {
+		if err := os.WriteFile(timingFile, []byte("1500ms 10ms\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		tool := NewPowerShellTool(true, 1200*time.Millisecond, 0, pathroots.PathRoots{})
+		tool.Elevation = elevate.Config{Enabled: true, Dialog: dialog}
+
+		tr := userwait.NewTracker()
+		parent := userwait.WithTracker(context.Background(), tr)
+		ctx, cancel := userwait.WithActiveTimeout(parent, 1200*time.Millisecond)
+		defer cancel()
+
+		out, err := tool.Execute(ctx, map[string]any{"cmd": "Write-Output 'ok'", "elevated": true})
+		if err != nil {
+			t.Fatalf("Execute() error = %v (WaitDuration=%v)\n%s", err, tr.WaitDuration(), out)
+		}
+		if !strings.Contains(out, "uac-command-done") {
+			t.Fatalf("output = %q", out)
+		}
+		if tr.WaitDuration() < 1400*time.Millisecond {
+			t.Fatalf("WaitDuration() = %v, want >= 1.4s", tr.WaitDuration())
+		}
+	})
+
+	t.Run("instant UAC approval does not pause timers during slow command execution", func(t *testing.T) {
+		if err := os.WriteFile(timingFile, []byte("0s 5s\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		tool := NewPowerShellTool(true, 10*time.Second, 0, pathroots.PathRoots{})
+		tool.Elevation = elevate.Config{Enabled: true, Dialog: dialog}
+
+		tr := userwait.NewTracker()
+		parent := userwait.WithTracker(context.Background(), tr)
+		ctx, cancel := userwait.WithActiveTimeout(parent, 1200*time.Millisecond)
+		defer cancel()
+
+		start := time.Now()
+		_, err := tool.Execute(ctx, map[string]any{"cmd": "Start-Sleep -Seconds 5", "elevated": true})
+		elapsed := time.Since(start)
+		if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.Fatalf("Execute() err = %v, ctx.Err() = %v; expected active timeout during command runtime", err, ctx.Err())
+		}
+		if elapsed >= 3500*time.Millisecond {
+			t.Fatalf("command timed out too late (%v); command execution was wrongly counted as UAC wait", elapsed)
+		}
+		if tr.WaitDuration() >= 200*time.Millisecond {
+			t.Fatalf("WaitDuration() = %v, expected minimal prompt-only duration", tr.WaitDuration())
+		}
+	})
 }

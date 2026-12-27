@@ -230,29 +230,55 @@ func codeModeExcluded(name string, tool tools.Tool) bool {
 
 // eligible finds a tool the script may call: visible to the model, or selected by a search in
 // this script, and not excluded.
-func (h *codeModeHost) eligible(name string) (tools.Tool, string) {
-	tool, ok := h.e.registry.Get(name)
-	if !ok {
-		h.mu.Lock()
-		tool, ok = h.selected[name]
-		h.mu.Unlock()
-		if !ok {
-			return nil, fmt.Sprintf("tool %q is not available; use searchTools to find tools", name)
-		}
-	}
-	if codeModeExcluded(name, tool) {
-		return nil, fmt.Sprintf("%s cannot be called from a script; call it directly", name)
-	}
-	if _, visible := h.e.lookupTool(h.st, name); visible {
-		return tool, ""
+func (h *codeModeHost) eligible(name string) (tools.Tool, string, string) {
+	fullReg := h.e.registry
+	visReg := fullReg
+	if h.st != nil && h.st.search != nil {
+		visReg = h.e.visibleRegistry(h.st.search)
 	}
 	h.mu.Lock()
-	_, selected := h.selected[name]
+	if len(h.selected) > 0 {
+		fullReg = fullReg.Clone()
+		visReg = visReg.Clone()
+		for _, sel := range h.selected {
+			if sel == nil {
+				continue
+			}
+			if _, exists := fullReg.Get(sel.Name()); !exists {
+				_ = fullReg.Register(sel)
+			}
+			if _, exists := visReg.Get(sel.Name()); !exists {
+				_ = visReg.Register(sel)
+			}
+		}
+	}
+	h.mu.Unlock()
+
+	resolvedName := strings.TrimSpace(name)
+	if canonical, ok := resolveToolNameWithVisibility(name, RegistryToolLookup(visReg), RegistryToolLookup(fullReg)); ok {
+		resolvedName = canonical
+	}
+	tool, ok := fullReg.Get(resolvedName)
+	if !ok {
+		return nil, "", fmt.Sprintf("tool %q is not available; use searchTools to find tools", name)
+	}
+	canonicalName := tool.Name()
+	if codeModeExcluded(canonicalName, tool) || codeModeExcluded(resolvedName, tool) {
+		return nil, "", fmt.Sprintf("%s cannot be called from a script; call it directly", canonicalName)
+	}
+	if _, visible := h.e.lookupTool(h.st, resolvedName); visible {
+		return tool, resolvedName, ""
+	}
+	h.mu.Lock()
+	_, selected := h.selected[canonicalName]
+	if !selected {
+		_, selected = h.selected[resolvedName]
+	}
 	h.mu.Unlock()
 	if selected {
-		return tool, ""
+		return tool, resolvedName, ""
 	}
-	return nil, fmt.Sprintf("tool %q is not available; use searchTools to find tools", name)
+	return nil, "", fmt.Sprintf("tool %q is not available; use searchTools to find tools", name)
 }
 
 func (h *codeModeHost) Check(ctx context.Context, op codemode.Op) codemode.Decision {
@@ -264,26 +290,30 @@ func (h *codeModeHost) Check(ctx context.Context, op codemode.Op) codemode.Decis
 		}
 		return codemode.Decision{Kind: codemode.Allow}
 	case codemode.OpDescribe:
-		if _, reason := h.eligible(op.Tool); reason != "" {
+		if _, _, reason := h.eligible(op.Tool); reason != "" {
 			return codemode.Decision{Kind: codemode.Reject, Message: reason}
 		}
 		return codemode.Decision{Kind: codemode.Allow}
 	}
-	tool, reason := h.eligible(op.Tool)
+	tool, callName, reason := h.eligible(op.Tool)
 	if reason != "" {
 		return codemode.Decision{Kind: codemode.Reject, Message: reason}
 	}
-	key := normalizedToolName(op.Tool)
-	if limit := h.e.config.ToolRepeatLimit; limit > 0 && key != "" && h.st.toolRunCounts[key] >= limit {
-		return codemode.Decision{Kind: codemode.Reject, Message: toolRepeatLimitObservation(op.Tool, limit)}
+	if err := RejectForbiddenToolKeys(op.Args); err != nil {
+		return codemode.Decision{Kind: codemode.Reject, Message: err.Error()}
 	}
-	if runs, over := h.repeated(canonicalToolCallSignature(op.Tool, op.Args), sameSignatureRunsBeforeBlock); over {
-		return codemode.Decision{Kind: codemode.Reject, Message: toolLoopObservation(op.Tool, toolLoopSameArguments, runs, 1)}
+	healedArgs := HealToolParams(tool.ParameterSchema(), op.Args)
+	key := normalizedToolName(callName)
+	if limit := h.e.config.ToolRepeatLimit; limit > 0 && key != "" && h.st.toolRunCounts[key] >= limit {
+		return codemode.Decision{Kind: codemode.Reject, Message: toolRepeatLimitObservation(callName, limit)}
+	}
+	if runs, over := h.repeated(canonicalToolCallSignature(callName, healedArgs), sameSignatureRunsBeforeBlock); over {
+		return codemode.Decision{Kind: codemode.Reject, Message: toolLoopObservation(callName, toolLoopSameArguments, runs, 1)}
 	}
 	call := ToolCall{
 		ID:       fmt.Sprintf("%s.%d", h.parentID, op.Index),
-		Name:     op.Tool,
-		Params:   op.Args,
+		Name:     callName,
+		Params:   healedArgs,
 		ParentID: h.parentID,
 	}
 	preRes := h.e.runBeforeToolHooks(ctx, call, tool)
@@ -307,10 +337,10 @@ func (h *codeModeHost) Check(ctx context.Context, op codemode.Op) codemode.Decis
 	if key != "" {
 		h.st.toolRunCounts[key]++
 	}
-	h.st.log.Info("tool_call", "step", h.step, "tool", op.Tool, "parent", h.parentID,
-		"args", toolArgsSummary(op.Tool, call.Params, h.e.logOpts, false))
+	h.st.log.Info("tool_call", "step", h.step, "tool", callName, "parent", h.parentID,
+		"args", toolArgsSummary(callName, call.Params, h.e.logOpts, false))
 	if h.e.onToolStart != nil {
-		h.e.onToolStart(h.st.agentCtx, op.Tool)
+		h.e.onToolStart(h.st.agentCtx, callName)
 	}
 	if h.e.onToolCallStart != nil {
 		h.e.onToolCallStart(h.st.agentCtx, call)
@@ -328,10 +358,14 @@ func (h *codeModeHost) ParallelSafe(op codemode.Op) bool {
 	case codemode.OpSearch:
 		return false
 	}
-	tool, ok := h.e.registry.Get(op.Tool)
+	resolved := h.e.resolveToolCallName(h.st, op.Tool)
+	tool, ok := h.e.registry.Get(resolved)
 	if !ok {
 		h.mu.Lock()
-		tool, ok = h.selected[op.Tool]
+		tool, ok = h.selected[resolved]
+		if !ok {
+			tool, ok = h.selected[op.Tool]
+		}
 		h.mu.Unlock()
 	}
 	safe, isSafe := tool.(tools.ParallelSafe)
@@ -500,7 +534,7 @@ func (h *codeModeHost) search(ctx context.Context, op codemode.Op) (string, erro
 }
 
 func (h *codeModeHost) describe(name string) (string, error) {
-	tool, reason := h.eligible(name)
+	tool, _, reason := h.eligible(name)
 	if reason != "" {
 		return "", errors.New(reason)
 	}

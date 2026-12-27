@@ -7,10 +7,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/quailyquaily/mistermorph/internal/startupprofile"
@@ -18,13 +21,11 @@ import (
 )
 
 type Host struct {
-	mu       sync.Mutex
-	sessions []*mcp.ClientSession
-	tools    []tools.Tool
-	servers  []ServerStatus
-	// aborts end task-connected servers' transports on Close.
-	aborts []context.CancelFunc
-	logger *slog.Logger
+	mu      sync.Mutex
+	handles []*serverHandle
+	tools   []tools.Tool
+	servers []ServerStatus
+	logger  *slog.Logger
 }
 
 // ServerState is how a configured server came out of Connect.
@@ -63,7 +64,7 @@ func Connect(ctx context.Context, configs []ServerConfig, logger *slog.Logger) (
 
 	type connectSlot struct {
 		status    ServerStatus
-		session   *mcp.ClientSession
+		handle    *serverHandle
 		tools     []tools.Tool
 		toolNames []string
 		pending   bool
@@ -106,7 +107,7 @@ func Connect(ctx context.Context, configs []ServerConfig, logger *slog.Logger) (
 		go func(idx int, cfg *ServerConfig) {
 			defer wg.Done()
 			mcpSpan := startupprofile.StartContext(ctx, "mcp.connect_server", startupprofile.KV("server", cfg.Name))
-			session, serverTools, err := h.connectServer(ctx, cfg, nil)
+			handle, serverTools, err := h.connectServer(ctx, cfg, nil, nil, TaskConnectTimeout)
 			mcpSpan.End(startupprofile.KV("ok", err == nil), startupprofile.KV("tools", len(serverTools)))
 			if err != nil {
 				slots[idx].status.State = ServerFailed
@@ -118,7 +119,7 @@ func Connect(ctx context.Context, configs []ServerConfig, logger *slog.Logger) (
 				toolNames[j] = t.Name()
 			}
 			slots[idx].status.State = ServerConnected
-			slots[idx].session = session
+			slots[idx].handle = handle
 			slots[idx].tools = serverTools
 			slots[idx].toolNames = toolNames
 		}(i, cfg)
@@ -135,7 +136,7 @@ func Connect(ctx context.Context, configs []ServerConfig, logger *slog.Logger) (
 			logger.Warn("mcp_server_connect_failed", "server", slot.status.Config.Name, "err", slot.status.Err)
 			continue
 		}
-		h.sessions = append(h.sessions, slot.session)
+		h.handles = append(h.handles, slot.handle)
 		h.tools = append(h.tools, slot.tools...)
 		logger.Info("mcp_tools_loaded",
 			"server", slot.status.Config.Name,
@@ -175,31 +176,52 @@ func (h *Host) Servers() []ServerStatus {
 	return append([]ServerStatus(nil), h.servers...)
 }
 
-// connectServer connects one server and lists its allowed tools. A non-nil abort, when canceled,
+// connectServer connects one server and lists its allowed tools. A non-nil abortCtx, when canceled,
 // kills the server's process (stdio) or every in-flight request to it (http): ctx alone cannot stop
 // the SDK, which sends some requests on a context detached from ctx.
-func (h *Host) connectServer(ctx context.Context, cfg *ServerConfig, abort context.Context) (*mcp.ClientSession, []tools.Tool, error) {
+func (h *Host) connectServer(
+	ctx context.Context,
+	cfg *ServerConfig,
+	abortCtx context.Context,
+	abortFn context.CancelFunc,
+	connectTimeout time.Duration,
+) (*serverHandle, []tools.Tool, error) {
+	ownAbort := false
+	if abortCtx == nil {
+		abortCtx, abortFn = context.WithCancel(context.Background())
+		ownAbort = true
+	}
 	client := mcp.NewClient(
 		&mcp.Implementation{Name: "mistermorph", Version: "1.0"},
 		nil,
 	)
 
-	transport, err := h.buildTransport(ctx, cfg, abort)
+	transport, err := h.buildTransport(ctx, cfg, abortCtx)
 	if err != nil {
+		if ownAbort && abortFn != nil {
+			abortFn()
+		}
 		return nil, nil, err
 	}
 
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
+		if ownAbort && abortFn != nil {
+			abortFn()
+		}
 		return nil, nil, fmt.Errorf("connect: %w", err)
 	}
 
 	toolsList, err := session.ListTools(ctx, nil)
 	if err != nil {
 		_ = session.Close()
+		if ownAbort && abortFn != nil {
+			abortFn()
+		}
 		return nil, nil, fmt.Errorf("list tools: %w", err)
 	}
 
+	handle := newServerHandle(h, *cfg, ctx, connectTimeout, session, abortFn, h.logger)
 	allowedSet := cfg.AllowedToolSet()
 
 	var adapted []tools.Tool
@@ -207,7 +229,7 @@ func (h *Host) connectServer(ctx context.Context, cfg *ServerConfig, abort conte
 		if allowedSet != nil && !allowedSet[t.Name] {
 			continue
 		}
-		adapter, err := newToolAdapter(cfg.Name, t, session)
+		adapter, err := newToolAdapter(cfg.Name, t, handle)
 		if err != nil {
 			h.logger.Warn("mcp_tool_adapt_failed",
 				"server", cfg.Name,
@@ -219,7 +241,7 @@ func (h *Host) connectServer(ctx context.Context, cfg *ServerConfig, abort conte
 		adapted = append(adapted, adapter)
 	}
 
-	return session, adapted, nil
+	return handle, adapted, nil
 }
 
 func (h *Host) buildTransport(ctx context.Context, cfg *ServerConfig, abort context.Context) (mcp.Transport, error) {
@@ -261,22 +283,81 @@ func (h *Host) buildHTTPTransport(ctx context.Context, cfg *ServerConfig, abort 
 		Endpoint: cfg.URL,
 	}
 
-	var roundTripper http.RoundTripper
+	var roundTripper http.RoundTripper = dynamicDefaultTransport{}
 	if len(cfg.Headers) > 0 {
-		roundTripper = newHeaderInjector(http.DefaultTransport, cfg.Headers, ctx)
+		roundTripper = newHeaderInjector(roundTripper, cfg.Headers, ctx)
 	}
 	if abort != nil {
-		base := roundTripper
-		if base == nil {
-			base = http.DefaultTransport
-		}
-		roundTripper = &abortableTransport{base: base, abort: abort}
+		roundTripper = &abortableTransport{base: roundTripper, abort: abort}
 	}
-	if roundTripper != nil {
-		transport.HTTPClient = &http.Client{Transport: roundTripper}
-	}
+	roundTripper = &dispatchTrackingTransport{base: roundTripper}
+	transport.HTTPClient = &http.Client{Transport: roundTripper}
 
 	return transport
+}
+
+// dynamicDefaultTransport delegates to the current http.DefaultTransport at RoundTrip time
+// so tests overriding http.DefaultTransport (for example, TLS/HTTP2 test servers) work cleanly.
+type dynamicDefaultTransport struct{}
+
+func (dynamicDefaultTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := http.DefaultTransport
+	if base == nil {
+		return nil, errors.New("http.DefaultTransport is nil")
+	}
+	return base.RoundTrip(req)
+}
+
+// preDispatchTransportError marks an HTTP RoundTrip failure where the complete HTTP request
+// (headers + JSON-RPC body) never finished writing to the transport stream (WroteRequest never
+// completed with Err == nil, and no response byte was received), so no JSON-RPC call could
+// have been decoded or dispatched by the server.
+type preDispatchTransportError struct {
+	err error
+}
+
+func (e *preDispatchTransportError) Error() string { return e.err.Error() }
+func (e *preDispatchTransportError) Unwrap() error { return e.err }
+
+// postDispatchTransportError marks an HTTP RoundTrip error that occurred after the full HTTP
+// request finished writing to the connection/stream (or after a response byte arrived),
+// making automatic replay unsafe for non-idempotent tool calls.
+type postDispatchTransportError struct {
+	err error
+}
+
+func (e *postDispatchTransportError) Error() string { return e.err.Error() }
+func (e *postDispatchTransportError) Unwrap() error { return e.err }
+
+// dispatchTrackingTransport uses net/http/httptrace to record whether the complete HTTP
+// request (headers and full JSON-RPC body) finished writing onto an HTTP/1.1 socket or
+// HTTP/2 stream before RoundTrip returned an error, without wrapping req.Body (preserving
+// *bytes.Reader optimizations in net/http).
+type dispatchTrackingTransport struct {
+	base http.RoundTripper
+}
+
+func (t *dispatchTrackingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	var wroteComplete atomic.Bool
+	var gotRespByte atomic.Bool
+	traceCtx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				wroteComplete.Store(true)
+			}
+		},
+		GotFirstResponseByte: func() {
+			gotRespByte.Store(true)
+		},
+	})
+	resp, err := t.base.RoundTrip(req.WithContext(traceCtx))
+	if err != nil {
+		if wroteComplete.Load() || gotRespByte.Load() {
+			return nil, &postDispatchTransportError{err: err}
+		}
+		return nil, &preDispatchTransportError{err: err}
+	}
+	return resp, nil
 }
 
 // abortableTransport ends every request, including one still reading its body, once abort is
@@ -326,36 +407,50 @@ func (h *Host) Ping(ctx context.Context) error {
 		return nil
 	}
 	h.mu.Lock()
-	sessions := append([]*mcp.ClientSession(nil), h.sessions...)
+	handles := append([]*serverHandle(nil), h.handles...)
 	h.mu.Unlock()
-	for _, session := range sessions {
-		if err := session.Ping(ctx, nil); err != nil {
+	for _, handle := range handles {
+		if err := handle.Ping(ctx); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Close gracefully closes all MCP sessions.
+// EnsureConnected checks every server in h via Ping (bounded by pingTimeout) and reconnects
+// in place any server whose session dropped, preserving existing ToolAdapter handles.
+func (h *Host) EnsureConnected(ctx context.Context, pingTimeout time.Duration) error {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	handles := append([]*serverHandle(nil), h.handles...)
+	h.mu.Unlock()
+	for _, handle := range handles {
+		if err := handle.EnsureConnected(ctx, pingTimeout); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Close gracefully closes all MCP sessions and prevents further automatic reconnects.
 func (h *Host) Close() error {
 	if h == nil {
 		return nil
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	handles := h.handles
+	h.handles = nil
+	h.tools = nil
+	h.mu.Unlock()
 
 	var firstErr error
-	for _, session := range h.sessions {
-		if err := session.Close(); err != nil && firstErr == nil {
+	for _, handle := range handles {
+		if err := handle.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	for _, abort := range h.aborts {
-		abort()
-	}
-	h.sessions = nil
-	h.tools = nil
-	h.aborts = nil
 	return firstErr
 }
 

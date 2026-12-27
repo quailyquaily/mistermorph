@@ -5,6 +5,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/codersessions"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 )
 
 // CoderSessionRunner binds a run's scope and interaction policy to its runtime's sessions.
@@ -25,18 +26,24 @@ func CoderSessionRunner(sessions *codersessions.Sessions, scope string, canAsk b
 			},
 		}
 		if canAsk && ask != nil {
-			req.Ask = func(ctx context.Context, q codersessions.Question) (codersessions.Answer, error) {
+			outerCtx := ctx
+			req.Ask = func(askCtx context.Context, q codersessions.Question) (codersessions.Answer, error) {
+				waitCtx := askCtx
+				if userwait.TrackerFromContext(waitCtx) == nil {
+					waitCtx = outerCtx
+				}
+				defer userwait.Begin(waitCtx)()
 				question := UserQuestion{
 					ID:              newUserQuestionID(),
 					Text:            q.Text,
 					ChoicesOnly:     q.ChoicesOnly,
-					Worker:          agent.WorkerFromContext(ctx),
+					Worker:          agent.WorkerFromContext(askCtx),
 					AllowConcurrent: true,
 				}
 				for _, option := range q.Options {
 					question.Options = append(question.Options, UserQuestionOption{Label: option})
 				}
-				a, err := ask(ctx, question)
+				a, err := ask(askCtx, question)
 				return codersessions.Answer{Option: a.Option, Text: a.Text}, err
 			}
 		}

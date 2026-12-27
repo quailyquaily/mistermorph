@@ -24,6 +24,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/proctrack"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/spf13/viper"
@@ -507,6 +508,11 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 
 	if canAsk {
 		sessReq.Ask = func(askCtx context.Context, q codersessions.Question) (codersessions.Answer, error) {
+			waitCtx := askCtx
+			if userwait.TrackerFromContext(waitCtx) == nil {
+				waitCtx = ctx
+			}
+			defer userwait.Begin(waitCtx)()
 			question := taskruntime.UserQuestion{
 				ID:          newDirectCoderQuestionID(),
 				Text:        q.Text,

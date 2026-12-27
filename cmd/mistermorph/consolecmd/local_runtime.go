@@ -2826,7 +2826,7 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 		steerSource = lease.SteerQueue
 	} else {
 		var cancel context.CancelFunc
-		runCtx, cancel = context.WithTimeout(workerCtx, job.Timeout)
+		runCtx, cancel = agent.WithTaskTimeout(workerCtx, job.Timeout)
 		defer cancel()
 	}
 	if runCtx == nil {

@@ -38,6 +38,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/termstatus"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -279,6 +280,9 @@ func New(deps Dependencies) *cobra.Command {
 				runParent = processsignal.InteractiveParent(runParent)
 			}
 			timeout := configutil.FlagOrViperDuration(cmd, "timeout", "timeout")
+			if userwait.TrackerFromContext(runParent) == nil {
+				runParent = userwait.WithTracker(runParent, nil)
+			}
 			ctx, cancel := context.WithCancel(runParent)
 			if timeout > 0 {
 				ctx, cancel = agent.WithTaskTimeout(runParent, timeout)
@@ -588,12 +592,17 @@ func newInteractiveHook(reporter *termstatus.Reporter) (agent.Hook, func(), erro
 	return buildInteractiveHook(bufio.NewReader(tty), interrupts, os.Stderr, reporter), cleanup, nil
 }
 
+func newInteractiveHookWithIO(interrupts <-chan os.Signal, r *bufio.Reader, out io.Writer) agent.Hook {
+	return buildInteractiveHook(r, interrupts, out, nil)
+}
+
 func buildInteractiveHook(r *bufio.Reader, interrupts <-chan os.Signal, stderr io.Writer, reporter *termstatus.Reporter) agent.Hook {
 	return func(ctx context.Context, step int, agentCtx *agent.Context, messages *[]llm.Message) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-interrupts:
+			defer userwait.Begin(ctx)()
 			if reporter != nil {
 				reporter.Report(termstatus.Status{
 					State: termstatus.StateBlocked,

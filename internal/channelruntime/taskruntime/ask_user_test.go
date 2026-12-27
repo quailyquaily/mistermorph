@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 )
 
 func TestParseUserQuestion(t *testing.T) {
@@ -213,5 +214,36 @@ func TestLeaseUserQuestionsSettlesWithTheAnswer(t *testing.T) {
 	defer mu.Unlock()
 	if len(settled) != 2 || settled[0] != "Answer: A" || settled[1] != "No answer." {
 		t.Fatalf("settled = %#v", settled)
+	}
+}
+
+func TestAskUserToolAccruesUserWaitOnTracker(t *testing.T) {
+	tr := userwait.NewTracker()
+	baseCtx := userwait.WithTracker(context.Background(), tr)
+	// Give plenty of deadline headroom (> userQuestionDeadlineMargin + userQuestionMinWait) so Execute asks.
+	ctx, cancel := userwait.WithActiveTimeout(baseCtx, 10*time.Minute)
+	defer cancel()
+
+	var sawWaiting bool
+	tool := newAskUserTool(func(_ context.Context, _ UserQuestion) (runtimecontrol.Answer, error) {
+		sawWaiting = tr.Waiting()
+		time.Sleep(25 * time.Millisecond)
+		return runtimecontrol.Answer{Text: "go ahead", Option: -1}, nil
+	})
+	out, err := tool.Execute(ctx, map[string]any{"question": "Proceed with deployment?"})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !strings.Contains(out, "go ahead") {
+		t.Fatalf("Execute() output = %q", out)
+	}
+	if !sawWaiting {
+		t.Fatal("expected tracker.Waiting() == true inside ask callback")
+	}
+	if tr.Waiting() {
+		t.Fatal("expected tracker.Waiting() == false after Execute returned")
+	}
+	if tr.WaitDuration() < 20*time.Millisecond {
+		t.Fatalf("WaitDuration() = %v, want >= 20ms", tr.WaitDuration())
 	}
 }

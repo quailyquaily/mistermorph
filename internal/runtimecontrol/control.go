@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/userwait"
 )
 
 var ErrStoppedByUser = errors.New("stopped by user")
@@ -157,6 +158,8 @@ func (c *RunControl) StartLease(parent context.Context, timeout time.Duration, r
 	timeoutCancel := context.CancelFunc(func() {})
 	if timeout > 0 {
 		runCtx, timeoutCancel = agent.WithTaskTimeout(stopCtx, timeout)
+	} else if userwait.TrackerFromContext(runCtx) == nil {
+		runCtx = userwait.WithTracker(runCtx, nil)
 	}
 	queue := run.SteerQueue
 	if queue == nil {
