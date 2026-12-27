@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/quailyquaily/mistermorph/guard"
 )
 
 // Runtime gives runs the plugins of one state folder. It reads them again when the index changes,
@@ -40,9 +41,10 @@ type Runtime struct {
 }
 
 type sessionState struct {
-	mu      sync.Mutex
-	started bool
-	context []string
+	mu            sync.Mutex
+	started       bool
+	context       []string
+	disabledTools []string
 }
 
 var (
@@ -192,6 +194,25 @@ func (r *Run) SetAudience(a Audience) {
 	r.session.Audience = a
 }
 
+// SetSessionID overrides the session_id hooks receive in their JSON input while keeping the
+// conversation key used for MISTERMORPH_SESSION_ID. Call it before the run's first hook.
+func (r *Run) SetSessionID(id string) {
+	if r == nil {
+		return
+	}
+	if id = strings.TrimSpace(id); id != "" {
+		r.session.ID = id
+	}
+}
+
+// RunSource returns the run's normalized source ("chat", "cron", "poke", ...).
+func (r *Run) RunSource() string {
+	if r == nil {
+		return RunSourceChat
+	}
+	return normalizeRunSource(r.session.RunSource)
+}
+
 // Enabled are the installed plugins that are switched on, as they read now. The plugins are the
 // runtime's own: read them, do not change them.
 func (rt *Runtime) Enabled(log *slog.Logger) []*Plugin {
@@ -273,25 +294,41 @@ func sessionStartSource(runSource string) string {
 
 // PromptBlock is the system prompt's part about plugins: how to read them here, and what their
 // SessionStart hooks added. The hooks run once per conversation in this process; later runs get
-// the same text.
+// the same text and disabledTools set.
 func (r *Run) PromptBlock(ctx context.Context) string {
 	state := r.rt.session(r.session.Key)
 	state.mu.Lock()
 	if !state.started {
 		source := sessionStartSource(r.session.RunSource)
 		var added []string
+		var disabled []string
 		for _, p := range r.plugins {
 			out := p.run(ctx, r.log, EventSessionStart, r.session, []string{source}, map[string]any{"source": source})
 			added = append(added, out.Context...)
+			disabled = append(disabled, out.DisabledTools...)
 		}
 		// A run canceled meanwhile leaves the session to be started by the next one.
 		if ctx.Err() == nil {
-			state.started, state.context = true, added
+			state.started = true
+			state.context = added
+			state.disabledTools = NormalizeDisabledTools(disabled)
 		}
 	}
 	notes := append([]string(nil), state.context...)
 	state.mu.Unlock()
 	return renderPluginsPromptBlock(r.plugins, notes, true)
+}
+
+// DisabledTools returns the union of canonicalized tool names disabled by SessionStart hooks for
+// this conversation (populated once PromptBlock has run).
+func (r *Run) DisabledTools() []string {
+	if r == nil || r.rt == nil {
+		return nil
+	}
+	state := r.rt.session(r.session.Key)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return append([]string(nil), state.disabledTools...)
 }
 
 // SkillsPrompt returns the skills of all enabled plugins and the prompt block that explains how
@@ -612,7 +649,25 @@ func (r *Run) AfterToolInput(ctx context.Context, name, id string, params map[st
 
 // maxTurnEndText bounds each text of a TurnEnd hook's input: enough for any reply a person reads,
 // and a bound on what a hook is handed on standard input.
-const maxTurnEndText = 200000
+const (
+	maxTurnEndText            = 200000
+	maxTurnEndAskSummaryRunes = 600
+	maxTurnEndErrorRunes      = 2000
+	maxSubagentTaskRunes      = 20000
+
+	TurnOutcomeDone      = "done"
+	TurnOutcomeWaiting   = "waiting"
+	TurnOutcomeError     = "error"
+	TurnOutcomeCancelled = "cancelled"
+
+	TurnEngineMorph = "morph"
+	TurnEngineCoder = "coder"
+
+	TurnWaitingApproval = "approval"
+	TurnWaitingQuestion = "question"
+)
+
+var defaultHookPayloadRedactor = guard.NewRedactor(guard.RedactionConfig{})
 
 // Steer is a message sent while a run worked, and the reply it got.
 type Steer struct {
@@ -620,22 +675,188 @@ type Steer struct {
 	Reply  string
 }
 
-// TurnEnd runs the TurnEnd hooks after a run's reply is final: every Stop round is over, so
-// lastMessage is what the person got. prompt is the message the run answered and steers the
-// messages sent while it worked. Nothing the hooks print is read. Call it in the background, under
-// a context that outlives the run.
+// Usage reports token counts and USD cost for TurnEnd and SubagentEnd hook payloads.
+type Usage struct {
+	InputTokens  int64
+	OutputTokens int64
+	TotalTokens  int64
+	CostUSD      float64
+}
+
+func (u *Usage) payload() map[string]any {
+	if u == nil {
+		return nil
+	}
+	in := max(int64(0), u.InputTokens)
+	out := max(int64(0), u.OutputTokens)
+	tot := max(int64(0), u.TotalTokens)
+	if tot == 0 {
+		tot = in + out
+	}
+	cost := u.CostUSD
+	if cost < 0 {
+		cost = 0
+	}
+	return map[string]any{
+		"input_tokens":  in,
+		"output_tokens": out,
+		"total_tokens":  tot,
+		"cost_usd":      cost,
+	}
+}
+
+// TurnEndEvent describes how a turn ended or paused for TurnEnd hooks.
+type TurnEndEvent struct {
+	Outcome     string
+	RunSource   string
+	Engine      string
+	Coder       string
+	WaitingKind string
+	AskSummary  string
+	Error       string
+	Usage       *Usage
+}
+
+func turnEndRunSource(raw, fallback string) string {
+	src := strings.ToLower(strings.TrimSpace(raw))
+	if src == "" {
+		src = strings.ToLower(strings.TrimSpace(fallback))
+	}
+	switch src {
+	case RunSourceCron:
+		return RunSourceCron
+	case RunSourcePoke:
+		return RunSourcePoke
+	default:
+		return RunSourceChat
+	}
+}
+
+func normalizeTurnOutcome(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case TurnOutcomeWaiting:
+		return TurnOutcomeWaiting
+	case TurnOutcomeError:
+		return TurnOutcomeError
+	case TurnOutcomeCancelled, "canceled":
+		return TurnOutcomeCancelled
+	default:
+		return TurnOutcomeDone
+	}
+}
+
+func normalizeSubagentOutcome(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case TurnOutcomeError, "failed":
+		return TurnOutcomeError
+	case TurnOutcomeCancelled, "canceled":
+		return TurnOutcomeCancelled
+	default:
+		return TurnOutcomeDone
+	}
+}
+
+func clipAtMostRunes(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	if limit == 1 {
+		return "…"
+	}
+	return strings.TrimSpace(string(runes[:limit-1])) + "…"
+}
+
+func (r *Run) redactHookText(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	redacted, _ := defaultHookPayloadRedactor.RedactString(s)
+	if r != nil {
+		for _, p := range r.plugins {
+			for _, field := range p.Config {
+				if field.Type != ConfigTypeSecret {
+					continue
+				}
+				upper := "MORPH_PLUGIN_CONFIG_" + strings.ToUpper(field.Key)
+				if secret := strings.TrimSpace(p.configHookEnv[upper]); secret != "" {
+					redacted = strings.ReplaceAll(redacted, secret, "[redacted]")
+				}
+				if field.Env != "" {
+					if secret := strings.TrimSpace(p.configSharedEnv[field.Env]); secret != "" {
+						redacted = strings.ReplaceAll(redacted, secret, "[redacted]")
+					}
+				}
+			}
+		}
+	}
+	return redacted
+}
+
+// TurnEnd runs the TurnEnd hooks for a completed native morph turn (outcome="done"). Nothing the
+// hooks print is read. Call it in the background, under a context that outlives the run.
 func (r *Run) TurnEnd(ctx context.Context, prompt string, steers []Steer, lastMessage string) {
+	r.TurnEndWith(ctx, prompt, steers, lastMessage, TurnEndEvent{
+		Outcome: TurnOutcomeDone,
+		Engine:  TurnEngineMorph,
+	})
+}
+
+// TurnEndWith runs the TurnEnd hooks with explicit outcome, engine, waiting/error details, and
+// usage. Hooks run under context.WithoutCancel(ctx) so cancelled turns still deliver TurnEnd.
+func (r *Run) TurnEndWith(ctx context.Context, prompt string, steers []Steer, lastMessage string, ev TurnEndEvent) {
 	if r == nil {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	} else {
+		ctx = context.WithoutCancel(ctx)
 	}
 	sent := make([]map[string]any, 0, len(steers))
 	for _, steer := range steers {
 		sent = append(sent, map[string]any{"prompt": clip(steer.Prompt, maxTurnEndText), "reply": clip(steer.Reply, maxTurnEndText)})
 	}
+	outcome := normalizeTurnOutcome(ev.Outcome)
+	engine := strings.ToLower(strings.TrimSpace(ev.Engine))
+	if engine != TurnEngineCoder {
+		engine = TurnEngineMorph
+	}
 	payload := map[string]any{
 		"prompt":                 clip(prompt, maxTurnEndText),
 		"steers":                 sent,
 		"last_assistant_message": clip(lastMessage, maxTurnEndText),
+		"outcome":                outcome,
+		"run_source":             turnEndRunSource(ev.RunSource, r.session.RunSource),
+		"engine":                 engine,
+	}
+	if engine == TurnEngineCoder {
+		if coder := strings.ToLower(strings.TrimSpace(ev.Coder)); coder != "" {
+			payload["coder"] = coder
+		}
+	}
+	if outcome == TurnOutcomeWaiting {
+		switch strings.ToLower(strings.TrimSpace(ev.WaitingKind)) {
+		case TurnWaitingApproval:
+			payload["waiting_kind"] = TurnWaitingApproval
+		case TurnWaitingQuestion:
+			payload["waiting_kind"] = TurnWaitingQuestion
+		}
+		if summary := strings.Join(strings.Fields(r.redactHookText(ev.AskSummary)), " "); summary != "" {
+			payload["ask_summary"] = clipAtMostRunes(summary, maxTurnEndAskSummaryRunes)
+		}
+	}
+	if outcome == TurnOutcomeError {
+		if errText := r.redactHookText(ev.Error); errText != "" {
+			payload["error"] = clipAtMostRunes(errText, maxTurnEndErrorRunes)
+		}
+	}
+	if usage := ev.Usage.payload(); usage != nil {
+		payload["usage"] = usage
 	}
 	for _, p := range r.plugins {
 		if len(p.Hooks[EventTurnEnd]) > 0 {
@@ -655,6 +876,111 @@ func (r *Run) HasTurnEnd() bool {
 		}
 	}
 	return false
+}
+
+// SubagentStartEvent is the payload input for SubagentStart hooks.
+type SubagentStartEvent struct {
+	AgentID   string
+	AgentType string
+	Task      string
+}
+
+// SubagentEndEvent is the payload input for SubagentEnd hooks.
+type SubagentEndEvent struct {
+	AgentID     string
+	AgentType   string
+	Outcome     string
+	LastMessage string
+	Error       string
+	Usage       *Usage
+}
+
+// HasSubagentHooks reports whether any plugin of the run listens to SubagentStart or SubagentEnd.
+func (r *Run) HasSubagentHooks() bool {
+	if r == nil {
+		return false
+	}
+	for _, p := range r.plugins {
+		if len(p.Hooks[EventSubagentStart]) > 0 || len(p.Hooks[EventSubagentEnd]) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// SubagentStart runs the SubagentStart hooks when an in-process sub-agent begins. Hook output is
+// ignored.
+func (r *Run) SubagentStart(ctx context.Context, ev SubagentStartEvent) {
+	if r == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	agentID := strings.TrimSpace(ev.AgentID)
+	if agentID == "" {
+		return
+	}
+	agentType := strings.TrimSpace(ev.AgentType)
+	payload := map[string]any{
+		"agent_id": agentID,
+		"task":     clipAtMostRunes(ev.Task, maxSubagentTaskRunes),
+	}
+	var match []string
+	if agentType != "" {
+		payload["agent_type"] = agentType
+		match = []string{agentType}
+	}
+	for _, p := range r.plugins {
+		if len(p.Hooks[EventSubagentStart]) > 0 {
+			p.run(ctx, r.log, EventSubagentStart, r.session, match, payload)
+		}
+	}
+}
+
+// SubagentEnd runs the SubagentEnd hooks when an in-process sub-agent finishes. Hooks run under
+// context.WithoutCancel(ctx) so cancelled sub-agents still emit their end boundary, and hook
+// output is ignored.
+func (r *Run) SubagentEnd(ctx context.Context, ev SubagentEndEvent) {
+	if r == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	} else {
+		ctx = context.WithoutCancel(ctx)
+	}
+	agentID := strings.TrimSpace(ev.AgentID)
+	if agentID == "" {
+		return
+	}
+	agentType := strings.TrimSpace(ev.AgentType)
+	outcome := normalizeSubagentOutcome(ev.Outcome)
+	payload := map[string]any{
+		"agent_id": agentID,
+		"outcome":  outcome,
+	}
+	var match []string
+	if agentType != "" {
+		payload["agent_type"] = agentType
+		match = []string{agentType}
+	}
+	if last := strings.TrimSpace(ev.LastMessage); last != "" {
+		payload["last_assistant_message"] = clip(last, maxTurnEndText)
+	}
+	if outcome == TurnOutcomeError {
+		if errText := r.redactHookText(ev.Error); errText != "" {
+			payload["error"] = clipAtMostRunes(errText, maxTurnEndErrorRunes)
+		}
+	}
+	if usage := ev.Usage.payload(); usage != nil {
+		payload["usage"] = usage
+	}
+	for _, p := range r.plugins {
+		if len(p.Hooks[EventSubagentEnd]) > 0 {
+			p.run(ctx, r.log, EventSubagentEnd, r.session, match, payload)
+		}
+	}
 }
 
 // Stop runs the Stop hooks as a run is about to end with lastMessage. A non-empty result asks

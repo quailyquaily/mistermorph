@@ -845,6 +845,25 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 			}
 		}()
 	}
+	pluginRunSource := awarenessPluginRunSource(opts.Behavior)
+	var (
+		pluginRun         *plugins.Run
+		pluginPromptBlock string
+		disabledTools     []string
+	)
+	if pluginRunSource == plugins.RunSourceCron || pluginRunSource == plugins.RunSourcePoke {
+		pluginRun = beginAwarenessPlugins(d, opts.Logger, opts.ContextScope.ConversationKey, workspaceDir, pluginRunSource)
+		if pluginRun != nil {
+			pluginPromptBlock = pluginRun.PromptBlock(runCtx)
+			disabledTools = pluginRun.DisabledTools()
+		}
+	}
+	if len(disabledTools) > 0 {
+		taskruntime.RemoveDisabledTools(reg, disabledTools)
+		for _, name := range disabledTools {
+			delete(toolTriggers, name)
+		}
+	}
 	// Tool search applies here too; awareness runs have no conversation to remember finds.
 	referenced := append([]string(nil), explicitVisible...)
 	for _, tool := range reg.All() {
@@ -873,14 +892,11 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	taskruntime.AppendMemoriesPrompt(memoryStore, &promptSpec, audience.Owner(), true)
 	promptprofile.AppendAwarenessPromptPatch(&promptSpec)
 	promptprofile.AppendModelPromptPatches(&promptSpec, taskModel)
-	pluginRunSource := awarenessPluginRunSource(opts.Behavior)
-	var pluginRun *plugins.Run
 	if pluginRunSource == plugins.RunSourceCron || pluginRunSource == plugins.RunSourcePoke {
-		pluginRun = beginAwarenessPlugins(d, opts.Logger, opts.ContextScope.ConversationKey, workspaceDir, pluginRunSource)
 		if pluginRun != nil {
 			appendPluginSkills(&promptSpec, pluginRun.Skills())
-			if pluginBlock := pluginRun.PromptBlock(runCtx); strings.TrimSpace(pluginBlock) != "" {
-				promptSpec.Blocks = append(promptSpec.Blocks, agent.PromptBlock{Content: pluginBlock})
+			if strings.TrimSpace(pluginPromptBlock) != "" {
+				promptSpec.Blocks = append(promptSpec.Blocks, agent.PromptBlock{Content: pluginPromptBlock})
 			}
 		}
 	} else {
@@ -924,7 +940,7 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 		engineOptions = append(engineOptions, agent.WithToolEnv(env))
 	}
 	if pluginRun != nil {
-		engineOptions = append(engineOptions, awarenessPluginEngineOptions(pluginRun)...)
+		engineOptions = append(engineOptions, awarenessPluginEngineOptions(pluginRun, d.RuntimePaths.UsageDBPath, opts.SharedGuard)...)
 	}
 	engine := agent.New(taskClient, reg, opts.Config, promptSpec, engineOptions...)
 	runOpts := agent.RunOptions{
@@ -943,6 +959,9 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	}
 	final, finalCtx, err := engine.Run(runCtx, task, runOpts)
 	agentCtx = finalCtx
+	if pluginRun != nil {
+		taskruntime.FireAwarenessTurnEnd(runCtx, pluginRun, d.RuntimePaths.UsageDBPath, opts.SharedGuard, task, final, finalCtx, err)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -1089,14 +1108,21 @@ func beginAwarenessPlugins(d Dependencies, logger *slog.Logger, key, projectDir,
 	return plugins.For(stateDir).BeginWithSource(logger, key, projectDir, runSource)
 }
 
-// awarenessPluginEngineOptions connects a cron or poke run to its plugins' tool and stop hooks.
-// UserPromptSubmit (PromptContext) is intentionally omitted: scheduled prompts and /poke payloads
-// are not human chat messages.
-func awarenessPluginEngineOptions(run *plugins.Run) []agent.Option {
-	return []agent.Option{
+// awarenessPluginEngineOptions connects a cron or poke run to its plugins' tool, sub-agent,
+// disabledTools, and stop hooks. UserPromptSubmit (PromptContext) is intentionally omitted:
+// scheduled prompts and /poke payloads are not human chat messages.
+func awarenessPluginEngineOptions(run *plugins.Run, usageDBPath string, sharedGuard *guard.Guard) []agent.Option {
+	opts := []agent.Option{
 		agent.WithToolHooks(taskruntime.PluginToolHooks(run)),
 		agent.WithStopHook(run.Stop),
 	}
+	if disabled := run.DisabledTools(); len(disabled) > 0 {
+		opts = append(opts, agent.WithDisabledTools(disabled))
+	}
+	if run.HasSubagentHooks() {
+		opts = append(opts, agent.WithSubagentHooks(taskruntime.PluginSubagentHooks(run, usageDBPath, sharedGuard)))
+	}
+	return opts
 }
 
 func appendPluginSkills(promptSpec *agent.PromptSpec, pluginSkills []plugins.Skill) {

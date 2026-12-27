@@ -21,6 +21,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
+	"github.com/quailyquaily/mistermorph/internal/outputfmt"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/proctrack"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
@@ -334,6 +336,16 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	scope := directCoderTopicScope(job.TopicID)
 	canAsk := askUser != nil
 
+	var pluginRun *plugins.Run
+	if stateDir := strings.TrimSpace(generation.paths.StateDir); stateDir != "" && strings.TrimSpace(generation.paths.PluginsDir) != "" {
+		sessionKey := buildConsoleConversationKey(job.TopicID)
+		pluginRun = plugins.For(stateDir).Begin(generation.logger, sessionKey, cwd)
+		if pluginRun != nil {
+			pluginRun.SetSessionID(sessionKey)
+			pluginRun.SetAudience(plugins.Audience{Kind: "owner"})
+		}
+	}
+
 	var (
 		streamMu         sync.Mutex
 		streamedText     strings.Builder
@@ -507,6 +519,7 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	}
 
 	if canAsk {
+		var seenQuestions sync.Map
 		sessReq.Ask = func(askCtx context.Context, q codersessions.Question) (codersessions.Answer, error) {
 			waitCtx := askCtx
 			if userwait.TrackerFromContext(waitCtx) == nil {
@@ -520,6 +533,23 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 			}
 			for _, option := range q.Options {
 				question.Options = append(question.Options, taskruntime.UserQuestionOption{Label: option})
+			}
+			if pluginRun.HasTurnEnd() {
+				if _, loaded := seenQuestions.LoadOrStore(question.ID, true); !loaded {
+					askSummary := strings.TrimSpace(q.Text)
+					if outputGuard := approvalGuardForGeneration(generation); outputGuard != nil && outputGuard.Enabled() {
+						askSummary, _ = outputGuard.RedactString(askSummary)
+					}
+					waitingKind := taskruntime.ClassifyQuestionWaitingKind(q.ChoicesOnly, q.Options)
+					go pluginRun.TurnEndWith(context.WithoutCancel(askCtx), taskText, nil, "", plugins.TurnEndEvent{
+						Outcome:     plugins.TurnOutcomeWaiting,
+						RunSource:   plugins.RunSourceChat,
+						Engine:      plugins.TurnEngineCoder,
+						Coder:       backend,
+						WaitingKind: waitingKind,
+						AskSummary:  askSummary,
+					})
+				}
 			}
 			ans, askErr := askUser(askCtx, question)
 			return codersessions.Answer{Option: ans.Option, Text: ans.Text}, askErr
@@ -547,7 +577,41 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	}
 	recordDirectCoderUsage(ctx, generation.paths.UsageDBPath, generation.logger, usageRun, usageQuota)
 
+	var turnUsage *plugins.Usage
+	if !usageRun.Empty() {
+		totals := usageRun.Total()
+		turnUsage = &plugins.Usage{
+			InputTokens:  totals.InputTokens,
+			OutputTokens: totals.OutputTokens,
+			TotalTokens:  totals.InputTokens + totals.OutputTokens,
+			CostUSD:      usageRun.Cost(),
+		}
+	}
+
 	if runErr != nil {
+		if pluginRun.HasTurnEnd() {
+			outcome := plugins.TurnOutcomeError
+			errSummary := ""
+			if taskdomain.EndedByCancellation(ctx, runErr) {
+				outcome = plugins.TurnOutcomeCancelled
+			} else {
+				errSummary = strings.TrimSpace(outputfmt.FormatErrorForDisplay(runErr))
+				if errSummary == "" {
+					errSummary = strings.TrimSpace(runErr.Error())
+				}
+				if outputGuard := approvalGuardForGeneration(generation); outputGuard != nil && outputGuard.Enabled() {
+					errSummary, _ = outputGuard.RedactString(errSummary)
+				}
+			}
+			go pluginRun.TurnEndWith(context.WithoutCancel(ctx), taskText, nil, "", plugins.TurnEndEvent{
+				Outcome:   outcome,
+				RunSource: plugins.RunSourceChat,
+				Engine:    plugins.TurnEngineCoder,
+				Coder:     backend,
+				Error:     errSummary,
+				Usage:     turnUsage,
+			})
+		}
 		return nil, agentCtx, runErr
 	}
 
@@ -560,6 +624,15 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	}
 	if outputGuard := approvalGuardForGeneration(generation); outputGuard != nil && outputGuard.Enabled() {
 		finalText, _ = outputGuard.RedactString(finalText)
+	}
+	if pluginRun.HasTurnEnd() {
+		go pluginRun.TurnEndWith(context.WithoutCancel(ctx), taskText, nil, finalText, plugins.TurnEndEvent{
+			Outcome:   plugins.TurnOutcomeDone,
+			RunSource: plugins.RunSourceChat,
+			Engine:    plugins.TurnEngineCoder,
+			Coder:     backend,
+			Usage:     turnUsage,
+		})
 	}
 	return &agent.Final{
 		Output: finalText,

@@ -16,6 +16,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"github.com/spf13/viper"
 )
@@ -79,6 +80,7 @@ func runFakeConsoleClaude(args []string) {
 	}
 	scan := bufio.NewScanner(os.Stdin)
 	pendingAsk := false
+	pendingApproval := false
 	turn := 0
 	for scan.Scan() {
 		var line struct {
@@ -99,6 +101,20 @@ func runFakeConsoleClaude(args []string) {
 			continue
 		}
 		if line.Type == "control_response" {
+			if pendingApproval {
+				pendingApproval = false
+				beh := line.Response.Response.Behavior
+				write(map[string]any{
+					"type":               "stream_event",
+					"parent_tool_use_id": nil,
+					"event": map[string]any{
+						"type":  "content_block_delta",
+						"delta": map[string]any{"type": "text_delta", "text": "approval=" + beh},
+					},
+				})
+				sendResult("approval=" + beh)
+				continue
+			}
 			if pendingAsk {
 				pendingAsk = false
 				ans := line.Response.Response.UpdatedInput.Answers["Deploy target?"]
@@ -121,6 +137,27 @@ func runFakeConsoleClaude(args []string) {
 		task := strings.TrimSpace(line.Message.Content)
 		write(map[string]any{"type": "system", "subtype": "init", "session_id": session})
 		switch {
+		case task == "approve-bash":
+			pendingApproval = true
+			write(map[string]any{
+				"type":       "control_request",
+				"request_id": "req-perm-1",
+				"request": map[string]any{
+					"subtype":     "can_use_tool",
+					"tool_name":   "Bash",
+					"description": "Deploy with token=sk_secret_perm_987654",
+					"input":       map[string]any{"command": "echo deploy"},
+				},
+			})
+		case task == "fail-turn":
+			write(map[string]any{
+				"type":       "result",
+				"subtype":    "error_during_execution",
+				"is_error":   true,
+				"result":     "claude crashed api_key=sk_secret_crash_123456",
+				"num_turns":  1,
+				"session_id": session,
+			})
 		case task == "ask":
 			pendingAsk = true
 			write(map[string]any{
@@ -815,5 +852,224 @@ func TestDirectCoderTopicCopilot(t *testing.T) {
 	}
 	if calls := h.provider.snapshot(); len(calls) != 0 {
 		t.Fatalf("outer LLM calls = %d, want 0", len(calls))
+	}
+}
+
+func TestDirectCoderTopicPluginTurnEndOutcomesAndUsage(t *testing.T) {
+	installFakeConsoleCoderCommand(t)
+
+	stateDir := t.TempDir()
+	cacheDir := t.TempDir()
+	globalWS := t.TempDir()
+	coderWS := t.TempDir()
+	turnDir := t.TempDir()
+
+	pluginSrc := filepath.Join(t.TempDir(), "coder-audit")
+	if err := os.MkdirAll(filepath.Join(pluginSrc, ".morph-plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(pluginSrc, "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recordScript := filepath.Join(pluginSrc, "hooks", "record.sh")
+	if err := os.WriteFile(recordScript, []byte("#!/usr/bin/env bash\nset -eu\nseq=$(date +%s%N)-$$\ncat > \""+turnDir+"/turn-${seq}.tmp\"\nmv \""+turnDir+"/turn-${seq}.tmp\" \""+turnDir+"/turn-${seq}.json\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"name":"coder-audit","hooks":{"hooks":{"TurnEnd":[{"hooks":[{"type":"command","command":"bash \"${MORPH_PLUGIN_ROOT}/hooks/record.sh\""}]}]}}}`
+	if err := os.WriteFile(filepath.Join(pluginSrc, ".morph-plugin", "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plugins.NewStore(stateDir).Install(context.Background(), plugins.InstallOptions{Source: pluginSrc, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := startSoloHarness(t, stateDir, cacheDir, globalWS, func(v *viper.Viper) {
+		v.Set("plugins.enabled", true)
+	})
+
+	readTurns := func() []map[string]any {
+		t.Helper()
+		files, _ := filepath.Glob(filepath.Join(turnDir, "turn-*.json"))
+		slices.Sort(files)
+		out := make([]map[string]any, 0, len(files))
+		for _, f := range files {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				continue
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(data, &doc); err != nil {
+				t.Fatalf("decode %s: %v", f, err)
+			}
+			out = append(out, doc)
+		}
+		return out
+	}
+
+	waitTurns := func(want int) []map[string]any {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			got := readTurns()
+			if len(got) >= want {
+				return got
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %d TurnEnd payloads, got %d: %v", want, len(got), got)
+			}
+		}
+	}
+
+	clearTurns := func() {
+		files, _ := filepath.Glob(filepath.Join(turnDir, "turn-*.json"))
+		for _, f := range files {
+			_ = os.Remove(f)
+		}
+	}
+
+	// 1. Question waiting -> done with usage on Direct Coder topic.
+	var askSubmit daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		Task:         "ask",
+		Coder:        "claude",
+		WorkspaceDir: coderWS,
+		Trigger:      &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &askSubmit)
+	wantSession := "console:" + askSubmit.TopicID
+	wantCWD := evalSymlinksOrClean(coderWS)
+
+	var questionID string
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		var live struct {
+			AwaitingAnswer bool `json:"awaiting_answer"`
+			Result         struct {
+				Questions []consoleQuestion `json:"questions"`
+			} `json:"result"`
+		}
+		h.client.ok("GET", "/tasks/"+askSubmit.ID, nil, &live)
+		if live.AwaitingAnswer && len(live.Result.Questions) > 0 && live.Result.Questions[0].Status == consoleQuestionOpen {
+			questionID = live.Result.Questions[0].ID
+			break
+		}
+	}
+	if questionID == "" {
+		t.Fatal("expected open question on direct coder ask turn")
+	}
+
+	turns := waitTurns(1)
+	waitQ := turns[0]
+	if waitQ["session_id"] != wantSession || waitQ["cwd"] != wantCWD ||
+		waitQ["outcome"] != "waiting" || waitQ["waiting_kind"] != "question" ||
+		waitQ["engine"] != "coder" || waitQ["coder"] != "claude" || waitQ["run_source"] != "chat" {
+		t.Fatalf("Direct Coder question waiting TurnEnd = %v", waitQ)
+	}
+	if aud, _ := waitQ["audience"].(map[string]any); aud["kind"] != "owner" {
+		t.Fatalf("Direct Coder audience = %v, want owner", waitQ["audience"])
+	}
+	if askSum, _ := waitQ["ask_summary"].(string); !strings.Contains(askSum, "Deploy target?") {
+		t.Fatalf("Direct Coder ask_summary = %q", askSum)
+	}
+
+	var ansResp daemonruntime.AnswerQuestionResponse
+	h.client.ok("POST", fmt.Sprintf("/tasks/%s/answer", askSubmit.ID), map[string]any{
+		"question_id": questionID,
+		"option":      0,
+	}, &ansResp)
+	doneTask := waitConsoleTaskTerminal(t, h.client, askSubmit.ID)
+	if doneTask.Status != daemonruntime.TaskDone {
+		t.Fatalf("ask task status = %s, err = %q", doneTask.Status, doneTask.Error)
+	}
+
+	turns = waitTurns(2)
+	donePayload := turns[1]
+	if donePayload["session_id"] != wantSession || donePayload["cwd"] != wantCWD ||
+		donePayload["outcome"] != "done" || donePayload["engine"] != "coder" || donePayload["coder"] != "claude" ||
+		donePayload["last_assistant_message"] != "target=staging" {
+		t.Fatalf("Direct Coder done TurnEnd = %v", donePayload)
+	}
+	usageMap, _ := donePayload["usage"].(map[string]any)
+	if usageMap["input_tokens"] != float64(40) || usageMap["output_tokens"] != float64(12) || usageMap["total_tokens"] != float64(52) {
+		t.Fatalf("Direct Coder done usage = %v", donePayload["usage"])
+	}
+	clearTurns()
+
+	// 2. Approval waiting (waiting_kind=approval with secret redaction) -> done.
+	var permSubmit daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		TopicID: askSubmit.TopicID,
+		Task:    "approve-bash",
+		Trigger: &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &permSubmit)
+	questionID = ""
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		var live struct {
+			AwaitingAnswer bool `json:"awaiting_answer"`
+			Result         struct {
+				Questions []consoleQuestion `json:"questions"`
+			} `json:"result"`
+		}
+		h.client.ok("GET", "/tasks/"+permSubmit.ID, nil, &live)
+		if live.AwaitingAnswer && len(live.Result.Questions) > 0 && live.Result.Questions[0].Status == consoleQuestionOpen {
+			questionID = live.Result.Questions[0].ID
+			break
+		}
+	}
+	if questionID == "" {
+		t.Fatal("expected open permission question on approve-bash")
+	}
+	turns = waitTurns(1)
+	if turns[0]["outcome"] != "waiting" || turns[0]["waiting_kind"] != "approval" {
+		t.Fatalf("Direct Coder approval waiting TurnEnd = %v", turns[0])
+	}
+	if sum, _ := turns[0]["ask_summary"].(string); strings.Contains(sum, "sk_secret_perm_987654") {
+		t.Fatalf("Direct Coder approval ask_summary leaked secret: %q", sum)
+	}
+	h.client.ok("POST", fmt.Sprintf("/tasks/%s/answer", permSubmit.ID), map[string]any{
+		"question_id": questionID,
+		"option":      0,
+	}, &ansResp)
+	_ = waitConsoleTaskTerminal(t, h.client, permSubmit.ID)
+	_ = waitTurns(2)
+	clearTurns()
+
+	// 3. Error outcome with secret redaction.
+	var failSubmit daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		TopicID: askSubmit.TopicID,
+		Task:    "fail-turn",
+		Trigger: &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &failSubmit)
+	failedTask := waitConsoleTaskTerminal(t, h.client, failSubmit.ID)
+	if failedTask.Status != daemonruntime.TaskFailed {
+		t.Fatalf("fail-turn status = %s, want failed", failedTask.Status)
+	}
+	turns = waitTurns(1)
+	errPayload := turns[0]
+	if errPayload["outcome"] != "error" || errPayload["engine"] != "coder" || errPayload["coder"] != "claude" || errPayload["session_id"] != wantSession {
+		t.Fatalf("Direct Coder error TurnEnd = %v", errPayload)
+	}
+	errSum, _ := errPayload["error"].(string)
+	if errSum == "" || strings.Contains(errSum, "sk_secret_crash_123456") {
+		t.Fatalf("Direct Coder error summary = %q (expected non-empty and redacted)", errSum)
+	}
+	clearTurns()
+
+	// 4. Cancelled outcome when user stops an active/waiting Direct Coder turn.
+	var cancelSubmit daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		TopicID: askSubmit.TopicID,
+		Task:    "ask",
+		Trigger: &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &cancelSubmit)
+	_ = waitTurns(1) // waiting TurnEnd
+	var stopResp map[string]any
+	h.client.ok("POST", "/tasks/"+cancelSubmit.ID+"/stop", nil, &stopResp)
+	canceledTask := waitConsoleTaskTerminal(t, h.client, cancelSubmit.ID)
+	if canceledTask.Status != daemonruntime.TaskCanceled {
+		t.Fatalf("cancelSubmit status = %s, want canceled", canceledTask.Status)
+	}
+	turns = waitTurns(2)
+	cancelPayload := turns[1]
+	if cancelPayload["outcome"] != "cancelled" || cancelPayload["engine"] != "coder" || cancelPayload["coder"] != "claude" || cancelPayload["session_id"] != wantSession {
+		t.Fatalf("Direct Coder cancelled TurnEnd = %v", cancelPayload)
 	}
 }

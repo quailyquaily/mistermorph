@@ -70,6 +70,8 @@ const (
 // it writes and leaves this one at its default.
 const pricingPartsColumnSQL = `ALTER TABLE llm_requests ADD COLUMN pricing_parts TEXT NOT NULL DEFAULT ''`
 
+const runIDIndexSQL = `CREATE INDEX IF NOT EXISTS llm_requests_by_run_id ON llm_requests (run_id) WHERE run_id != ''`
+
 // ensurePricingPartsColumn adds the column when the table has none yet.
 func ensurePricingPartsColumn(ctx context.Context, db *sql.DB) error {
 	var have int
@@ -169,6 +171,10 @@ func OpenUsageStore(ctx context.Context, path string, opts UsageStoreOptions) (*
 		if _, err := db.ExecContext(ctx, coderQuotaSchemaSQL); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("open usage database: create coder quota: %w", err)
+		}
+		if _, err := db.ExecContext(ctx, runIDIndexSQL); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("open usage database: create run_id index: %w", err)
 		}
 		if err := ensurePricingPartsColumn(ctx, db); err != nil {
 			_ = db.Close()

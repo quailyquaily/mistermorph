@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
+	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -108,5 +110,85 @@ func TestStopHookCannotLoopForever(t *testing.T) {
 	}
 	if asked != maxStopHookContinues {
 		t.Fatalf("stop hook asked %d times, want %d", asked, maxStopHookContinues)
+	}
+}
+
+func TestSubagentHooksAndDisabledTools(t *testing.T) {
+	reg := tools.NewRegistry()
+	ranAlpha := 0
+	reg.Register(&countingTool{name: "alpha", result: "alpha ok", count: &ranAlpha})
+	ranBeta := 0
+	reg.Register(&countingTool{name: "beta", result: "beta ok", count: &ranBeta})
+
+	var starts []SubagentStartInfo
+	var ends []SubagentEndInfo
+
+	client := newMockClient(
+		llm.Result{
+			ToolCalls: []llm.ToolCall{{
+				ID:   "sp-1",
+				Name: "spawn",
+				Arguments: map[string]any{
+					"role":  "scout",
+					"task":  "check alpha",
+					"tools": []any{"alpha"},
+				},
+			}},
+			Usage: llm.Usage{InputTokens: 30, OutputTokens: 10, TotalTokens: 40},
+		},
+		llm.Result{
+			Text:  `{"type":"final","output":"scout done"}`,
+			Usage: llm.Usage{InputTokens: 20, OutputTokens: 8, TotalTokens: 28, Cost: &llm.UsageCost{Currency: "USD", Total: 0.002}},
+		},
+		finalResponse("parent done"),
+	)
+
+	e := New(client, reg, baseCfg(), DefaultPromptSpec(),
+		WithDisabledTools([]string{"beta"}),
+		WithEngineToolsConfig(EngineToolsConfig{
+			SpawnEnabled: true,
+			WorkerRoles: func() *WorkerRoleSet {
+				return &WorkerRoleSet{
+					ID:    "set",
+					Roles: []WorkerRole{{ID: "scout", Name: "Scout", Prompt: "Be brief."}},
+				}
+			},
+		}),
+		WithSubagentHooks(SubagentHooks{
+			OnStart: func(_ context.Context, info SubagentStartInfo) { starts = append(starts, info) },
+			OnEnd:   func(_ context.Context, info SubagentEndInfo) { ends = append(ends, info) },
+		}),
+	)
+
+	final, _, err := e.Run(context.Background(), "delegate", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := final.Output.(string); out != "parent done" {
+		t.Fatalf("final = %v", final.Output)
+	}
+	firstCall := client.allCalls()[0]
+	for _, tool := range firstCall.Tools {
+		if tool.Name == "beta" {
+			t.Fatal("disabled tool beta remained in offered tool schemas")
+		}
+	}
+	if strings.Contains(firstCall.Messages[0].Content, "`beta`") {
+		t.Fatal("disabled tool beta remained in system prompt")
+	}
+	if len(starts) != 1 || len(ends) != 1 {
+		t.Fatalf("starts=%d ends=%d, want 1 each", len(starts), len(ends))
+	}
+	if starts[0].AgentID == "" || starts[0].AgentID != ends[0].AgentID {
+		t.Fatalf("mismatched agent_id: start=%+v end=%+v", starts[0], ends[0])
+	}
+	if starts[0].AgentType != "scout" || starts[0].Task != "check alpha" {
+		t.Fatalf("SubagentStartInfo = %+v", starts[0])
+	}
+	if ends[0].AgentType != "scout" || ends[0].Outcome != SubagentOutcomeDone || ends[0].LastMessage != "scout done" {
+		t.Fatalf("SubagentEndInfo = %+v", ends[0])
+	}
+	if ends[0].Usage == nil || ends[0].Usage.InputTokens != 20 || ends[0].Usage.OutputTokens != 8 || ends[0].Usage.TotalTokens != 28 {
+		t.Fatalf("SubagentEndInfo.Usage = %+v", ends[0].Usage)
 	}
 }
