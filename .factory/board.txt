@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-2 at your gates | 1 with the agent | 352 done | 83 sent back
-Drawn Dec 27, 18:01 | https://github.com/quailyquaily/mistermorph
+3 at your gates | 0 with the agent | 352 done | 83 sent back
+Drawn Dec 27, 18:09 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (3)                                 never built
     FT351    1d  iOS share extension: verify nsh embedding and App Group handoff
@@ -14,29 +14,30 @@ BACKLOG (3)                                 never built
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (2) [!]                              avg stay 33m
-    FT366   28m  Skills: opt-in post-turn automatic skill extraction suggestion
-                 cards (`skills.auto_extract.enabled`) (round 3)
-  * FT368   17m  Coder sessions: automatic idle CLI sleep to reclaim RAM and
+REVIEW (1) [!]                              avg stay 33m
+  * FT368   25m  Coder sessions: automatic idle CLI sleep to reclaim RAM and
                  singleflight transparent wake-on-message (round 3)
                  > Decide: fix or take it
 
-READY (1) [!]                               avg stay 5h
-  * FT363    6m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
+READY (2) [!]                               avg stay 5h
+  * FT363   14m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
                  streaming runaway detector, normalized loop guard, active-wait
                  clock, and MCP reconnect (round 4)
                  > Check, then ship
+  * FT366    1m  Skills: opt-in post-turn automatic skill extraction suggestion
+                 cards (`skills.auto_extract.enabled`) (round 3)
+                 > Check, then ship
 
 DONE (352)
-    FT358    1m  GitHub Copilot CLI (`copilot`): fifth coder backend,
+    FT358    7m  GitHub Copilot CLI (`copilot`): fifth coder backend,
                  passthrough support, and usage/quota reads
-    FT362    1m  Context compaction: lossless Markdown archives, kept-tail tool
+    FT362    7m  Context compaction: lossless Markdown archives, kept-tail tool
                  output clearing, `wireRatio` anti-thrash, and identifier/rule
                  gap backstop (round 3)
-    FT364    1m  LLM request resilience: fast-path context-length 400s, primary
+    FT364    7m  LLM request resilience: fast-path context-length 400s, primary
                  429 `Retry-After` backoff, transient 400 NaN/param
                  self-healing, and lease `WithTaskTimeout` (round 3)
-    FT365    1m  Relay & Remote Control: zero-knowledge E2EE
+    FT365    7m  Relay & Remote Control: zero-knowledge E2EE
                  (`morph-relay-e2e/v1`), automatic LAN/Tailnet direct upgrade,
                  and Desktop/Mobile QR pairing loop (round 2)
     ... 348 more in .factory/done/
