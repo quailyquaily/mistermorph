@@ -1,6 +1,6 @@
 ---
 branch: factory/FT363-tool-call-repair-runaway-guard-and-mcp-reconnect
-round: 3
+round: 4
 ---
 # Engine & MCP self-healing: zero-LLM tool-call schema repair, streaming runaway detector, normalized loop guard, active-wait clock, and MCP reconnect
 
@@ -141,3 +141,16 @@ fix:
 notes:
 - [P3] agent/tool_loop_guard.go:291-294,314-315: duration/timestamp are still stripped at every level, so media duration or event time that is itself the result can be judged identical output; unchanged from earlier rounds.
 Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (exit 0) in the review worktree; coder also ran targeted tests with -count=2 and `go test -race -count=3 ./internal/userwait`, pass, and reproduced both P1s three times each with in-memory overlay tests (direct stdio call after idle kill returns EOF; lost-response HTTP/2 call executes twice). Manager re-ran `go test ./internal/mcphost/` — pass. Prior rounds verified fixed: MCP reconnect after failed redial, elevated prompt-only userwait, tool-name precedence, JSON-RPC exclusion, runaway checkpoints, stopParent sync, union branch affinity, and the no-OnStream runaway detector; the round-2 HTTP lost-response P1 is still broken on the HTTP/2 ErrRejected path above. No installs. Not checked live: Windows UAC, macOS elevation dialogs, external askpass GUI, real LLM streams, external MCP servers.
+
+## factory · 2026-12-27 17:12
+Fix round 4 on `factory/FT363-tool-call-repair-runaway-guard-and-mcp-reconnect` at `cfeda503`:
+
+Resolved both Round 3 MCP P1 findings at root cause:
+- Idle-killed `stdio` recovery directly on `ToolAdapter.Execute` without `EnsureConnected` and without unsafe post-dispatch replay (`internal/mcphost/session_handle.go`, `internal/mcphost/tool_adapter.go`, `internal/mcphost/host.go`): attached a background `session.Wait()` watcher (`watchSession`) that clears `s.session` as soon as an idle session disconnects, plus a pre-dispatch `sessionForCall(ctx)` wire liveness probe (`probeSessionAlive`) for `stdio` handles before `CallTool` is ever dispatched. Accounted for `go-sdk` v1.9.1 protocol `>= 2026-07-28` where `ClientSession.Ping` returns local `CodeMethodNotFound` without touching the pipe by using uncached `ClientSession.Discover` on `>= 2026-07-28` and `Ping` on `< 2026-07-28`. When a `stdio` child dies while idle (including immediately before `Execute`), `sessionForCall` reconnects via `reconnectFrom` and dispatches `CallTool` once on the fresh subprocess; mid-call `stdio` crashes after `CallTool` dispatch heal the handle without replaying the ambiguous call.
+- Positive pre-dispatch replay whitelist & `httptrace.WroteRequest` boundary (`internal/mcphost/host.go`, `internal/mcphost/session_handle.go`): removed the exclusion-list heuristic on `ErrRejected` (`-32005`). Wrapped HTTP `RoundTripper` in `dispatchTrackingTransport` recording `httptrace.ClientTrace.WroteRequest` (`info.Err == nil` marks full HTTP headers + JSON-RPC body written -> `*postDispatchTransportError`, else `*preDispatchTransportError` when no response byte arrived), and restricted `isSafeToReplayCallError` strictly to provable pre-dispatch cases (`mcp.ErrSessionMissing` HTTP 404, `*net.OpError{Op: "dial"}`, or `*preDispatchTransportError`, never `*postDispatchTransportError`). HTTP/2 stream resets (`RST_STREAM` / `StreamError` / `panic(http.ErrAbortHandler)` after server handler execution before response headers) and bare `ErrRejected` errors are never replayed (`toolCalls == 1`) while healing the session for subsequent calls.
+- Added direct post-kill `Execute` (single & concurrent, without `EnsureConnected`) and HTTP/2 (`EnableHTTP2 = true`, `StartTLS()`) lost-response `RST_STREAM` regression tests in `internal/mcphost/reconnect_test.go`, using portable `os.FindProcess(...).Kill()` so Windows cross-vet compiles cleanly.
+
+Decisions: preserve `req.Body` concrete `*bytes.Reader` without wrapping by observing `httptrace.ClientTrace.WroteRequest` directly on `req.WithContext(traceCtx)`.
+Installs: none.
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` in throwaway `HOME` (exit 0); `GOOS=windows` and `GOOS=darwin` `go vet` on `./internal/mcphost ./internal/userwait ./internal/elevate ./tools/builtin` (pass); `go test -race -count=10 ./internal/mcphost` (pass); `go test -race -count=50 ./internal/plugins -run TestPluginMCPToolReconnectsWhenServerRestartsMidRun` (pass); `git diff --check origin/master...HEAD` (clean).
+Not checked: live external third-party MCP servers behind remote HTTP/2 reverse proxies, Windows UAC / macOS GUI elevation dialogs, real LLM runaway streams.
