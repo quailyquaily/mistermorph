@@ -1,18 +1,45 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 0 with the agent | 355 done | 84 sent back
-Drawn Dec 27, 18:52 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 5 with the agent | 355 done | 84 sent back
+Drawn Dec 28, 01:08 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (3)                                 never built
-    FT351    1d  iOS share extension: verify nsh embedding and App Group handoff
+BACKLOG (8)                                 never built
+    FT351    2d  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
-    FT352    1d  iOS share extension: receive URLs and text into a new topic or
+    FT352    2d  iOS share extension: receive URLs and text into a new topic or
                  Solo
-    FT359   22h  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
+    FT359    1d  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
+    FT378    1m  Plugin (`plugins/rearview`): zero-privacy closed-vocabulary
+                 diagnostic ledger and freeze Canvas
+    FT379    1m  Plugin (`plugins/board`): 4-column Kanban task scheduler with
+                 CoW worktrees, `.mistermorph/boards.json` Git sharing, and
+                 zero-token `gh`/`tea` Issue sync
+    FT380    1m  Plugin (`plugins/swarm`): zero-polling Doorbell & Park
+                 blackboard (`board.jsonl`), `@mention` wakeup, and 3-minute
+                 stall monitor
+    FT381    1m  Plugin (`plugins/sprint`): GAN-style Planner → Contract →
+                 Generator ⇄ blind Evaluator sprint harness
+    FT382    1m  Plugin (`plugins/lead`): physical write-blocked Lead
+                 coordinator, heterogeneous Legion squads, USD budget
+                 circuit-breaker, human-only `Needs you` inbox, and 3-round PR
+                 CI auto-fix
 
-NEW (0)                                     avg stay 2h
-    Nothing here
+NEW (5)                                     avg stay 2h
+    FT373    1m  Plugins: unified TurnEnd outcomes across direct coder topics,
+                 subagent lifecycle hooks, usage fields, and SessionStart
+                 disabledTools
+    FT374    1m  Plugins: embedded `moejs` in-process hooks, tools, and managed
+                 background `service` modules
+    FT375    1m  Workspaces: managed parallel Git worktrees with pure-Go
+                 Copy-on-Write (`Clonefile` / `FICLONE`), `.worktreeinclude`,
+                 and fail-closed cleanup
+    FT376    1m  Plugins: `"orchestration"` capability, multi-topic host API
+                 (`morph plugins topic` & `host.topics`), idle doorbell
+                 delivery, and qualified plugin roles
+    FT377    1m  Plugin Canvas: standalone workbench `surface` navigation,
+                 `128`-session terminal-state `watch`, concurrent command
+                 actions, and `1 MB` `state.json`
 
 REVIEW (0)                                  avg stay 33m
     Nothing here
@@ -21,14 +48,14 @@ READY (0)                                   avg stay 5h
     Nothing here
 
 DONE (355)
-    FT363    1m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
+    FT363    6h  Engine & MCP self-healing: zero-LLM tool-call schema repair,
                  streaming runaway detector, normalized loop guard, active-wait
                  clock, and MCP reconnect (round 4)
-    FT366    1m  Skills: opt-in post-turn automatic skill extraction suggestion
+    FT366    6h  Skills: opt-in post-turn automatic skill extraction suggestion
                  cards (`skills.auto_extract.enabled`) (round 3)
-    FT368    1m  Coder sessions: automatic idle CLI sleep to reclaim RAM and
+    FT368    6h  Coder sessions: automatic idle CLI sleep to reclaim RAM and
                  singleflight transparent wake-on-message (round 4)
-    FT358   51m  GitHub Copilot CLI (`copilot`): fifth coder backend,
+    FT358    7h  GitHub Copilot CLI (`copilot`): fifth coder backend,
                  passthrough support, and usage/quota reads
     ... 351 more in .factory/done/
 
