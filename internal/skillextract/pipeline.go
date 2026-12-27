@@ -307,25 +307,14 @@ func RunPipeline(ctx context.Context, req PipelineRequest) (PipelineOutcome, err
 		return PipelineOutcome{}, err
 	}
 
-	validated, err := SanitizeAndValidateSkillMD(skillID, step2Res.Text)
+	validated, err := SanitizeRedactAndValidateSkillMD(skillID, step2Res.Text, redactor)
 	if err != nil {
 		_ = req.Store.StampAnalyzed(ctx, req.TopicID, req.ClearEpoch, req.TotalToolCalls)
 		return PipelineOutcome{Worthy: true, Dropped: true, DropReason: err.Error()}, nil
 	}
 
-	// Ensure custom guard.Redactor patterns and JSON-quoted sensitive values are redacted before
-	// persisting to agent.db, and re-verify frontmatter after redaction.
-	redactedContent := redactWithJSONSensitiveKV(redactor, validated.Content)
-	if redactedContent != validated.Content {
-		validated, err = SanitizeAndValidateSkillMD(skillID, redactedContent)
-		if err != nil {
-			_ = req.Store.StampAnalyzed(ctx, req.TopicID, req.ClearEpoch, req.TotalToolCalls)
-			return PipelineOutcome{Worthy: true, Dropped: true, DropReason: err.Error()}, nil
-		}
-	}
-
-	name := strings.TrimSpace(redactWithJSONSensitiveKV(redactor, validated.Name))
-	desc := strings.TrimSpace(redactWithJSONSensitiveKV(redactor, validated.Description))
+	name := validated.Name
+	desc := validated.Description
 	if step1Desc := strings.TrimSpace(redactWithJSONSensitiveKV(redactor, decision.Description)); desc == "" && step1Desc != "" {
 		desc = step1Desc
 	}
@@ -406,8 +395,8 @@ func discoverSkillsSummary(roots []string, extra []DiscoveredSkillSummary, redac
 		if desc == "" {
 			desc = strings.TrimSpace(discovered[i].Name)
 		}
-		desc = redactWithJSONSensitiveKV(redactor, desc)
-		lines = append(lines, fmt.Sprintf("- %s: %s", id, truncateRunes(collapseLines(desc), 200)))
+		desc = redactCollapseAndTruncate(redactor, desc, 200)
+		lines = append(lines, fmt.Sprintf("- %s: %s", id, desc))
 	}
 	for _, item := range extra {
 		id := strings.TrimSpace(item.ID)
@@ -419,8 +408,8 @@ func discoverSkillsSummary(roots []string, extra []DiscoveredSkillSummary, redac
 			continue
 		}
 		seen[lower] = struct{}{}
-		desc := redactWithJSONSensitiveKV(redactor, strings.TrimSpace(item.Description))
-		lines = append(lines, fmt.Sprintf("- %s: %s", id, truncateRunes(collapseLines(desc), 200)))
+		desc := redactCollapseAndTruncate(redactor, strings.TrimSpace(item.Description), 200)
+		lines = append(lines, fmt.Sprintf("- %s: %s", id, desc))
 	}
 	if len(lines) == 0 {
 		return discovered, "(none)"

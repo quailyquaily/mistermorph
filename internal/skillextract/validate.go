@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/skillinstall"
 	"github.com/quailyquaily/mistermorph/skills"
 )
@@ -100,6 +101,33 @@ func SanitizeAndValidateSkillMD(skillID, rawContent string) (ValidatedSkill, err
 	}, nil
 }
 
+// SanitizeRedactAndValidateSkillMD runs SanitizeAndValidateSkillMD, applies guard + JSON sensitive
+// key-value redaction (matching the post-turn generation path), and re-validates frontmatter and
+// static safety so that what is written to disk, persisted in agent.db, and shown to the user is
+// byte-for-byte identical and free of raw secrets.
+func SanitizeRedactAndValidateSkillMD(skillID, rawContent string, redactor *guard.Redactor) (ValidatedSkill, error) {
+	validated, err := SanitizeAndValidateSkillMD(skillID, rawContent)
+	if err != nil {
+		return ValidatedSkill{}, err
+	}
+	redactedContent := redactWithJSONSensitiveKV(redactor, validated.Content)
+	if redactedContent != validated.Content {
+		validated, err = SanitizeAndValidateSkillMD(skillID, redactedContent)
+		if err != nil {
+			return ValidatedSkill{}, err
+		}
+	}
+	validated.Name = strings.TrimSpace(redactWithJSONSensitiveKV(redactor, validated.Name))
+	validated.Description = strings.TrimSpace(redactWithJSONSensitiveKV(redactor, validated.Description))
+	if validated.Name == "" {
+		return ValidatedSkill{}, errors.New("SKILL.md frontmatter requires a non-empty name")
+	}
+	if validated.Description == "" {
+		return ValidatedSkill{}, errors.New("SKILL.md frontmatter requires a non-empty description")
+	}
+	return validated, nil
+}
+
 // RepairFrontmatterScalars auto-quotes top-level YAML scalars in a markdown frontmatter block
 // when their unquoted value contains ": " (or a trailing ":"), which YAML would otherwise reject
 // as a nested mapping error.
@@ -147,6 +175,9 @@ func RepairFrontmatterScalars(content string) string {
 func needsYAMLScalarAutoQuote(val string) bool {
 	if val == "" {
 		return false
+	}
+	if strings.HasPrefix(val, "[redacted") {
+		return true
 	}
 	switch val[0] {
 	case '"', '\'', '[', '{', '|', '>':
@@ -267,6 +298,9 @@ type WriteOptions struct {
 	TargetSkillID string
 	SkillID       string
 	Content       string
+	// Redactor applies guard + JSON sensitive KV redaction prior to writing SKILL.md (defaults to
+	// enabled guard.Redactor when nil).
+	Redactor *guard.Redactor
 	// VerifyHook is an optional post-write check (used by tests to verify rollback on load failure).
 	VerifyHook func(loaded skills.Skill) error
 }
@@ -296,7 +330,7 @@ func AtomicWriteAndVerifySkill(opts WriteOptions) (CommittedWrite, error) {
 		return CommittedWrite{}, fmt.Errorf("invalid skill write action %q", opts.Action)
 	}
 
-	validated, err := SanitizeAndValidateSkillMD(opts.SkillID, opts.Content)
+	validated, err := SanitizeRedactAndValidateSkillMD(opts.SkillID, opts.Content, opts.Redactor)
 	if err != nil {
 		return CommittedWrite{}, err
 	}

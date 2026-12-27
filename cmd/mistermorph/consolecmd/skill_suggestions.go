@@ -20,6 +20,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/skillextract"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
+	"github.com/spf13/viper"
 )
 
 type preparedSkillExtraction struct {
@@ -34,16 +35,36 @@ type preparedSkillExtraction struct {
 	defaultModel    string
 }
 
+func skillExtractRedactorForGeneration(generation *consoleLocalRuntimeGeneration, fallbackReader *viper.Viper) *guard.Redactor {
+	if g := approvalGuardForGeneration(generation); g != nil {
+		if red := g.Redactor(); red != nil {
+			return red
+		}
+	}
+	reader := fallbackReader
+	if reader == nil && generation != nil {
+		reader = generation.reader
+	}
+	if reader != nil {
+		if snap, err := guard.SnapshotFromReader(reader); err == nil {
+			return guard.NewRedactor(snap.Config.Redaction)
+		}
+	}
+	return guard.NewRedactor(guard.RedactionConfig{Enabled: true})
+}
+
 func (r *consoleLocalRuntime) skillExtractStore(generation *consoleLocalRuntimeGeneration) *skillextract.Store {
 	if r == nil {
 		return nil
 	}
+	gen := generation
+	if gen == nil {
+		gen = r.currentGeneration()
+	}
 	stateDir := ""
 	if r.runtimePathsSet && strings.TrimSpace(r.runtimePaths.StateDir) != "" {
 		stateDir = r.runtimePaths.StateDir
-	} else if generation != nil && strings.TrimSpace(generation.paths.StateDir) != "" {
-		stateDir = generation.paths.StateDir
-	} else if gen := r.currentGeneration(); gen != nil && strings.TrimSpace(gen.paths.StateDir) != "" {
+	} else if gen != nil && strings.TrimSpace(gen.paths.StateDir) != "" {
 		stateDir = gen.paths.StateDir
 	} else if reader := r.currentConfigReader(); reader != nil {
 		stateDir = pathutil.ExpandHomePath(reader.GetString("file_state_dir"))
@@ -52,7 +73,8 @@ func (r *consoleLocalRuntime) skillExtractStore(generation *consoleLocalRuntimeG
 	if stateDir == "" {
 		return nil
 	}
-	return skillextract.NewStore(agentdb.CachedStateDir(stateDir))
+	redactor := skillExtractRedactorForGeneration(gen, r.currentConfigReader())
+	return skillextract.NewStore(agentdb.CachedStateDir(stateDir)).WithRedactor(redactor)
 }
 
 func (r *consoleLocalRuntime) resetTopicSkillExtractionOnClear(ctx context.Context, generation *consoleLocalRuntimeGeneration, topicID, clearTaskID string) {
@@ -100,15 +122,17 @@ func (r *consoleLocalRuntime) preparePostTurnSkillExtraction(job consoleLocalTas
 	cmd = chatcommands.NormalizeCommand(cmd)
 	isCommandTask := chatcommands.IsClearCommand(cmd) || chatcommands.IsContextCompactCommand(job.Task)
 
+	redactor := skillExtractRedactorForGeneration(generation, generation.reader)
 	tasks := chathistory.TasksSinceClear(func(cursor string, limit int) []daemonruntime.TaskInfo {
 		return r.store.List(daemonruntime.TaskListOptions{TopicID: topicID, Limit: limit, Cursor: cursor})
 	})
-	snapshot := skillextract.BuildTopicHistorySnapshot(tasks)
+	snapshot := skillextract.BuildTopicHistorySnapshotWithRedactor(tasks, redactor)
 
 	store := r.skillExtractStore(generation)
 	if store == nil {
 		return preparedSkillExtraction{}, false
 	}
+	store = store.WithRedactor(redactor)
 
 	ctx := context.Background()
 	if r.consoleExecutionState != nil && r.workersCtx != nil {
@@ -158,14 +182,6 @@ func (r *consoleLocalRuntime) preparePostTurnSkillExtraction(job consoleLocalTas
 		}
 	}
 
-	var redactor *guard.Redactor
-	if g := approvalGuardForGeneration(generation); g != nil {
-		redactor = g.Redactor()
-	}
-	if redactor == nil {
-		redactor = guard.NewRedactor(guard.RedactionConfig{Enabled: true})
-	}
-	store = store.WithRedactor(redactor)
 	_, defaultModel := defaultLLMConfigForGeneration(generation)
 
 	return preparedSkillExtraction{
@@ -244,13 +260,26 @@ func (r *consoleLocalRuntime) launchPostTurnSkillExtraction(job consoleLocalTask
 	}()
 }
 
+func (s *server) skillExtractRedactor() *guard.Redactor {
+	if s == nil {
+		return guard.NewRedactor(guard.RedactionConfig{Enabled: true})
+	}
+	var gen *consoleLocalRuntimeGeneration
+	if s.localRuntime != nil {
+		gen = s.localRuntime.currentGeneration()
+	}
+	return skillExtractRedactorForGeneration(gen, s.currentRuntimeConfigReader())
+}
+
 func (s *server) skillExtractStore() (*skillextract.Store, string) {
 	if s == nil {
 		return nil, ""
 	}
+	redactor := s.skillExtractRedactor()
 	stateDir := strings.TrimSpace(s.cfg.stateDir)
 	if stateDir == "" && s.localRuntime != nil {
 		if store := s.localRuntime.skillExtractStore(nil); store != nil {
+			store = store.WithRedactor(redactor)
 			if s.localRuntime.runtimePathsSet {
 				return store, s.localRuntime.runtimePaths.StateDir
 			}
@@ -268,7 +297,7 @@ func (s *server) skillExtractStore() (*skillextract.Store, string) {
 	if stateDir == "" {
 		return nil, ""
 	}
-	return skillextract.NewStore(agentdb.CachedStateDir(stateDir)), stateDir
+	return skillextract.NewStore(agentdb.CachedStateDir(stateDir)).WithRedactor(redactor), stateDir
 }
 
 func (s *server) currentTopicClearEpoch(topicID string) string {
@@ -413,7 +442,10 @@ func (s *server) handleSkillSuggestionAccept(w http.ResponseWriter, r *http.Requ
 		effectiveContent = *req.Content
 	}
 
-	validated, err := skillextract.SanitizeAndValidateSkillMD(effectiveSkillID, effectiveContent)
+	redactor := s.skillExtractRedactor()
+	store = store.WithRedactor(redactor)
+
+	validated, err := skillextract.SanitizeRedactAndValidateSkillMD(effectiveSkillID, effectiveContent, redactor)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -436,6 +468,7 @@ func (s *server) handleSkillSuggestionAccept(w http.ResponseWriter, r *http.Requ
 		TargetSkillID:     sug.SkillID,
 		SkillID:           validated.SkillID,
 		Content:           validated.Content,
+		Redactor:          redactor,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
