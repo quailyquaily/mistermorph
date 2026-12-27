@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 5 with the agent | 355 done | 84 sent back
-Drawn Dec 28, 01:56 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 5 with the agent | 355 done | 85 sent back
+Drawn Dec 28, 05:16 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (8)                                 never built
     FT351    2d  iOS share extension: verify nsh embedding and App Group handoff
@@ -10,36 +10,37 @@ BACKLOG (8)                                 never built
                  Solo
     FT359    1d  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
-    FT378   47m  Plugin (`plugins/rearview`): zero-privacy closed-vocabulary
+    FT378    4h  Plugin (`plugins/rearview`): zero-privacy closed-vocabulary
                  diagnostic ledger and freeze Canvas
-    FT379   47m  Plugin (`plugins/board`): 4-column Kanban task scheduler with
+    FT379    4h  Plugin (`plugins/board`): 4-column Kanban task scheduler with
                  CoW worktrees, `.mistermorph/boards.json` Git sharing, and
                  zero-token `gh`/`tea` Issue sync
-    FT380   47m  Plugin (`plugins/swarm`): zero-polling Doorbell & Park
+    FT380    4h  Plugin (`plugins/swarm`): zero-polling Doorbell & Park
                  blackboard (`board.jsonl`), `@mention` wakeup, and 3-minute
                  stall monitor
-    FT381   47m  Plugin (`plugins/sprint`): GAN-style Planner → Contract →
+    FT381    4h  Plugin (`plugins/sprint`): GAN-style Planner → Contract →
                  Generator ⇄ blind Evaluator sprint harness
-    FT382   47m  Plugin (`plugins/lead`): physical write-blocked Lead
+    FT382    4h  Plugin (`plugins/lead`): physical write-blocked Lead
                  coordinator, heterogeneous Legion squads, USD budget
                  circuit-breaker, human-only `Needs you` inbox, and 3-round PR
                  CI auto-fix
 
 NEW (5)                                     avg stay 2h
-    FT374   47m  Plugins: embedded `moejs` in-process hooks, tools, and managed
+    FT374    2h  Plugins: embedded `moejs` in-process hooks, tools, and managed
                  background `service` modules
-    FT375   47m  Workspaces: managed parallel Git worktrees with pure-Go
+                 ! Check the file: text before the first section
+    FT375    1h  Workspaces: managed parallel Git worktrees with pure-Go
                  Copy-on-Write (`Clonefile` / `FICLONE`), `.worktreeinclude`,
                  and fail-closed cleanup
-    FT376   47m  Plugins: `"orchestration"` capability, multi-topic host API
+    FT376    1h  Plugins: `"orchestration"` capability, multi-topic host API
                  (`morph plugins topic` & `host.topics`), idle doorbell
                  delivery, and qualified plugin roles
-    FT377   47m  Plugin Canvas: standalone workbench `surface` navigation,
+    FT377   31m  Plugin Canvas: standalone workbench `surface` navigation,
                  `128`-session terminal-state `watch`, concurrent command
                  actions, and `1 MB` `state.json`
     FT373    1m  Plugins: unified TurnEnd outcomes across direct coder topics,
                  subagent lifecycle hooks, usage fields, and SessionStart
-                 disabledTools
+                 disabledTools (round 2)
 
 REVIEW (0)                                  avg stay 33m
     Nothing here
@@ -48,14 +49,14 @@ READY (0)                                   avg stay 5h
     Nothing here
 
 DONE (355)
-    FT363    7h  Engine & MCP self-healing: zero-LLM tool-call schema repair,
+    FT363   10h  Engine & MCP self-healing: zero-LLM tool-call schema repair,
                  streaming runaway detector, normalized loop guard, active-wait
                  clock, and MCP reconnect (round 4)
-    FT366    7h  Skills: opt-in post-turn automatic skill extraction suggestion
+    FT366   10h  Skills: opt-in post-turn automatic skill extraction suggestion
                  cards (`skills.auto_extract.enabled`) (round 3)
-    FT368    7h  Coder sessions: automatic idle CLI sleep to reclaim RAM and
+    FT368   10h  Coder sessions: automatic idle CLI sleep to reclaim RAM and
                  singleflight transparent wake-on-message (round 4)
-    FT358    7h  GitHub Copilot CLI (`copilot`): fifth coder backend,
+    FT358   11h  GitHub Copilot CLI (`copilot`): fifth coder backend,
                  passthrough support, and usage/quota reads
     ... 351 more in .factory/done/
 
