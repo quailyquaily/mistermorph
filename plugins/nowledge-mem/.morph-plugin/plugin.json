@@ -4,6 +4,7 @@
   "id": "com.mistermorph.nowledge-mem",
   "title": "Nowledge Mem",
   "version": "0.2.0",
+  "logo": "logo.png",
   "description": "Connects the agent to your Nowledge Mem: in your own conversations, memories that bear on a message are recalled before the agent answers, each exchange is saved to Mem as a thread, and the agent can save, search and delete a memory on purpose. For the owner only: Mem is one person's memory.",
   "memory": {
     "entry": "memory.js",

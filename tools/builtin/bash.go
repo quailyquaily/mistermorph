@@ -1,7 +1,6 @@
 package builtin
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -40,7 +39,7 @@ func NewBashTool(enabled bool, defaultTimeout time.Duration, maxOutputBytes int,
 		defaultTimeout = time.Minute
 	}
 	if maxOutputBytes <= 0 {
-		maxOutputBytes = 256 * 1024
+		maxOutputBytes = DefaultShellMaxOutputBytes
 	}
 	return &BashTool{
 		Enabled:        enabled,
@@ -451,33 +450,6 @@ func isPowerShellBoundaryByte(b byte) bool {
 		return true
 	}
 	return isBashBoundaryByte(b)
-}
-
-type limitedBuffer struct {
-	Limit     int
-	Truncated bool
-	buf       bytes.Buffer
-}
-
-func (w *limitedBuffer) Write(p []byte) (int, error) {
-	if w.Limit <= 0 {
-		return w.buf.Write(p)
-	}
-	remaining := w.Limit - w.buf.Len()
-	if remaining <= 0 {
-		w.Truncated = true
-		return len(p), nil
-	}
-	if len(p) <= remaining {
-		return w.buf.Write(p)
-	}
-	_, _ = w.buf.Write(p[:remaining])
-	w.Truncated = true
-	return len(p), nil
-}
-
-func (w *limitedBuffer) Bytes() []byte {
-	return w.buf.Bytes()
 }
 
 func asFloat64(v any) (float64, bool) {

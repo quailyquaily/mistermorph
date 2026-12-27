@@ -5,6 +5,7 @@
   "title": "X",
   "description": "X account for direct messages, mentions, and public posts.",
   "version": "0.1.0",
+  "logo": "logo.png",
   "channel": {
     "id": "x",
     "entry": "channel.js",

@@ -1,6 +1,6 @@
 # `showcase` — All-in-One Plugin Capability Playground
 
-`showcase` is a zero-token reference plugin and interactive Developer Playground that demonstrates **every** Mister Morph native plugin capability (declaring all 16 top-level fields of `assets/schema/morph-plugin.schema.json`) in one inspectable folder.
+`showcase` is a zero-token reference plugin and interactive Developer Playground that demonstrates **every** Mister Morph native plugin capability (declaring all 17 top-level fields of `assets/schema/morph-plugin.schema.json`) in one inspectable folder.
 
 ## Quick Start
 
@@ -24,7 +24,7 @@ Once installed, open **Console › Settings › Plugins › Plugin Showcase › 
 
 | Capability | Files in `plugins/showcase` | How to See It in Action |
 | --- | --- | --- |
-| **Native Manifest (`$schema`, `id`, `title`, `files`)** | [`.morph-plugin/plugin.json`](.morph-plugin/plugin.json) | Declares every field in `morph-plugin.schema.json`; `morph plugins validate ./plugins/showcase` verifies every path in `files`. |
+| **Native Manifest (`$schema`, `id`, `title`, `logo`, `files`)** | [`.morph-plugin/plugin.json`](.morph-plugin/plugin.json), [`logo.png`](logo.png) | Declares every field in `morph-plugin.schema.json` (including a `512×512` square `logo.png` shown in Console plugin lists, detail drawers, install previews, and Canvas headers); `morph plugins validate ./plugins/showcase` verifies the logo and every path in `files`. |
 | **Embedded `moejs` Memory Module (`memory`)** | [`memory/memory.js`](memory/memory.js), [`memory/scoring.js`](memory/scoring.js) | Implements `search`, `add`, `forget`, and `ingest` partitioned by `scope` (`owner`, `contact-*`, `group-*`), wired to `recall`, `capture`, and `top_k` config fields, and visualized live in the Canvas **Memory & MCP** tab. |
 | **Bundled `stdio` MCP Server & `mcp_tool` Hook** | [`mcp/server.sh`](mcp/server.sh), [`hooks/hooks.json`](hooks/hooks.json) | On-demand JSON-RPC stdio server (`$mcp_showcase` → `mcp_showcase__echo_fact`, `mcp_showcase__record_audit`) with `${config:badge_label}` injection, plus an async `TurnEnd` `mcp_tool` hook interpolating `${session_id}`, `${audience.kind}`, and `${prompt}`. |
 | **Config Schema (all 7 types) & `secref` Secrets** | [`.morph-plugin/plugin.json`](.morph-plugin/plugin.json) (`config`) | Edit `string`, `text`, `number`, `boolean`, `select`, `path`, and `secret` in **Settings › Plugins** or `morph plugins config showcase`. Secrets stay in OS keyring / `secref`. |

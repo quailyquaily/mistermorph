@@ -4,6 +4,7 @@
   "id": "com.mistermorph.graphiti",
   "title": "Graphiti",
   "version": "0.2.0",
+  "logo": "logo.png",
   "description": "Keeps the agent's memory in a Graphiti knowledge graph you run yourself: facts that bear on a message are recalled before the agent answers, each exchange is added to the graph, and the agent can save, search and delete a fact on purpose. Kept apart per person and per group.",
   "memory": {
     "entry": "memory.js"
