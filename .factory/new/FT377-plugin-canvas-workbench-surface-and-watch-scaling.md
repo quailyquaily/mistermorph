@@ -1,0 +1,58 @@
+# Plugin Canvas: standalone workbench `surface` navigation, `128`-session terminal-state `watch`, concurrent command actions, and `1 MB` `state.json`
+
+## lyric · 2026-12-28 01:05
+
+Code facts below were read at `origin/master@cec035697` (2026-12-28).
+
+### Problem
+
+Multi-agent orchestration plugins (Kanban Board, Doorbell Swarm, Legion squads, Sprint harnesses) and diagnostic plugins (Rearview) render their dashboards as `.morph-plugin` Canvas pages (`internal/plugins/canvas.go`, `web/console-nsh/lib/pluginCanvas.ts`, `web/console-nsh/components/plugins/PluginCanvasView.tsx`). Four current Canvas constraints prevent a plugin Canvas from acting as a first-class multi-session workbench:
+
+1. **No top-level workbench surface & `open_session` fails outside an adjacent chat.**
+   A Canvas page can only be opened beside one specific chat topic or inside **Settings › Plugins › Open** preview dialog (`inChat: false`). When opened standalone (`init.chat === false`), `open_session` is ignored/disabled (`docs/plugins.md:519`), so clicking a Kanban card or Rearview trace entry cannot navigate the Console to that worker's conversation!
+2. **`watch` is capped at 32 sessions and drops terminal outcomes (`done` vs `error`).**
+   `CANVAS_WATCH_SESSIONS_MAX = 32` (`web/console-nsh/lib/pluginCanvas.ts:45`) is smaller than a 40-member Swarm or project Board, and `CanvasSessionStatus` only reports `"running" | "waiting"`, omitting idle/finished/failed sessions so the Canvas cannot distinguish a cleanly completed worker from a crashed one via live `sessions` events.
+3. **Global single-action `busy` lock blocks rapid UI interactions.**
+   `pluginCanvas.ts` allows only one Canvas action in flight at a time, returning `code: "busy"` if the user drags two Kanban cards or clicks two filter/pin actions quickly—even when both actions are fast stateless `command` scripts that do not touch the chat transcript!
+4. **`state.json` is capped at `256 KB`.**
+   `maxCanvasStateBytes = 256 * 1024` (`internal/plugins/canvas.go:46`) is tight for a multi-sprint board or 600-post swarm snapshot with card excerpts.
+
+### Required behaviour
+
+#### 1. `maxCanvasStateBytes` → `1 MB` & `canvas.surface` (`internal/plugins`, `assets/schema`)
+
+- Raise `maxCanvasStateBytes` in `internal/plugins/canvas.go` from `256 * 1024` to `1024 * 1024` (`1 MB`).
+- Add optional `"surface": "topic" | "nav" | "both"` (default `"topic"`) under `canvas` in `.morph-plugin/plugin.json` (`internal/plugins/canvas.go`, `canvas_claim.go`, `schema_test.go`, `assets/schema/morph-plugin.schema.json`, `assets/schema/morph-plugin.example.json`):
+  - `"topic"` (default): existing per-topic sidebar Canvas behavior.
+  - `"nav"`: top-level workbench plugin page accessible directly from the Console navigation / sidebar (and `/e/:endpoint/plugins/:plugin` route) without attaching as a per-topic right-hand pane.
+  - `"both"`: available both in the Console navigation as a standalone workbench page AND attachable beside individual chat topics.
+- Expose `surface` on `GET /settings/plugins` and `GET /settings/plugins/canvas` payloads (`normalizeCanvas` in `web/console-nsh/lib/pluginCanvas.ts`).
+
+#### 2. Console workbench route & `open_session` navigation (`web/console-nsh`)
+
+- Add a dedicated Console route `/e/:endpoint/plugins/:plugin` (and show enabled plugins whose `canvas.surface` is `"nav"` or `"both"`—with their `PluginLogo` or fallback puzzle icon and display title—in the Console sidebar navigation so they are one click away on desktop and mobile!).
+- Enable `{"type":"open_session","session":"console:<topic_id>"}` from **both** topic-adjacent Canvas panes AND standalone/workbench Canvas pages (`/e/:endpoint/plugins/:plugin` and **Settings › Plugins › Open**):
+  - When `open_session` is called from a standalone/workbench page (or preview dialog) for an existing `console:<topic_id>` on the same endpoint, close any preview dialog and navigate the Console router directly to that conversation (`/e/:endpoint/chat/<topic_id>` or Solo thread view as appropriate)!
+  - Keep task-backed actions (actions *without* a `command`) and `voice_*` gated on `chat: true` (since they require an adjacent chat topic), while `command` actions, `watch`, `refresh`, `ui_state`, and `open_session` work seamlessly on workbench pages (`init` adds `"can_open_session": true` alongside `"chat": false` so pages know session navigation is supported).
+
+#### 3. Concurrent `command` actions (`web/console-nsh/lib/pluginCanvas.ts`)
+
+- Include `has_command: boolean` (or `kind: "command" | "task"`) on `CanvasAction` metadata served by `GET /settings/plugins/canvas`.
+- In `lib/pluginCanvas.ts`:
+  - Keep the single-flight `busy` guard **strictly** for task-backed actions (`!action.has_command`) and `confirm: true` modal prompts (so two confirmation dialogs never stack).
+  - Allow up to **8 concurrent non-confirm `command` actions** in flight simultaneously, tagging optional `"req_id"` (string/number) in `{"action":"...","args":{...},"req_id":...}` and echoing `"req_id"` back in the `{"type":"action",...}` response so modern Canvas UIs can correlate parallel responses cleanly while remaining 100% backward-compatible when `req_id` is omitted!
+
+#### 4. `128`-session `watch` with terminal states (`web/console-nsh`, `daemonruntime`/`consolecmd`)
+
+- Raise `CANVAS_WATCH_SESSIONS_MAX` from `32` to `128` in `web/console-nsh/lib/pluginCanvas.ts`.
+- Expand watched session reporting (`GET /topics/activity` / `CanvasSessionHost`) so watched keys that exist report `"running" | "waiting" | "done" | "error" | "idle"` (rather than omitting `"done"` and `"error"`), while nonexistent/deleted keys remain omitted. Keep `"running"` and `"waiting"` string values identical for backward compatibility with existing Canvas pages!
+
+#### 5. Tests & documentation
+
+- Update `assets/schema/morph-plugin.schema.json`, `morph-plugin.example.json`, `internal/plugins/schema_test.go`, `internal/plugins/canvas_test.go`, and `docs/plugins.md`.
+- Add Go tests (`canvas_test.go`) for `1 MB` `state.json`, `surface` validation (`"topic"`, `"nav"`, `"both"`, rejecting unknown values cleanly into `CanvasProblem`), and `has_command` serialization.
+- Extend `web/console-nsh/tests/plugin-canvas.test.tsx` (following `nsh` tokenized typography and `overflow-hidden` image rules) to verify:
+  - Workbench `/e/:endpoint/plugins/:plugin` route rendering and sidebar entry for `surface: "nav" | "both"`.
+  - `open_session` navigating to `/e/default/chat/<topic_id>` from a workbench Canvas page.
+  - Parallel `confirm: false` `command` actions succeeding concurrently with echoed `req_id`, while task-backed actions still enforce `busy`.
+  - `watch` accepting up to 128 keys and reporting `"done"` / `"error"` states.
