@@ -78,7 +78,7 @@ test("no source shows the other Anthropic artwork", () => {
 });
 
 test("every theme's plate sets off every mark, the near-black ones most", () => {
-  const files = [...new Set(MAPPINGS.flatMap((rel) => Object.values(imports(rel))))].filter((file) => file.endsWith(".svg"));
+  const files = [...new Set([...MAPPINGS, "pages/coders/CodersPage.tsx"].flatMap((rel) => Object.values(imports(rel))))].filter((file) => file.endsWith(".svg"));
   assert.ok(files.length > 15, `found only ${files.length} marks`);
   for (const theme of THEMES) {
     const plate = theme.vars.logo;

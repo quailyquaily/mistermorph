@@ -77,4 +77,6 @@
   - 来源：`https://typesafe.ai/`
   - 说明：提取官网内联 SVG 的独立标志路径，移除文字并调整 viewBox；使用透明背景，不使用粉底 Apple Touch 图标。
 - `copilot.svg`
-  - Source: custom monochrome visor mark (`#1F2328` on transparent background, `24x24` viewBox) for GitHub Copilot CLI, legible on the light `bg-logo` plate in every theme (`docs/console/logo-marks.md`).
+  - 来源：`https://github.com/primer/octicons/blob/29e4a4b83fd280f6bb05ac903e5ea36aa80001b7/icons/copilot-24.svg`
+  - 说明：GitHub 官方 Primer Octicons 仓库的 `copilot-24` 原始 SVG。
+  - 许可：MIT，版权及许可全文见 `copilot.LICENSE`。
