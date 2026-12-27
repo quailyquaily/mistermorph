@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	"github.com/aws/smithy-go"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
@@ -201,6 +202,27 @@ func inspectProviderHTTPError(err error) (meta llm.HTTPErrorMeta, extraBody stri
 			meta.RetryAfter = strings.TrimSpace(awsErr.Response.Header.Get("Retry-After"))
 			meta.RetryAfterMS = strings.TrimSpace(awsErr.Response.Header.Get("Retry-After-Ms"))
 		}
+		var apiErr smithy.APIError
+		if errors.As(awsErr.Err, &apiErr) && apiErr != nil {
+			code := strings.TrimSpace(apiErr.ErrorCode())
+			msg := strings.TrimSpace(apiErr.ErrorMessage())
+			_, isGeneric := apiErr.(*smithy.GenericAPIError)
+			if isGeneric && (code == "" || strings.EqualFold(code, "UnknownError")) && llm.IsBareStatusBody(meta.StatusCode, msg) {
+				meta.BodyKnown = true
+				meta.BodyEmpty = true
+				meta.Body = msg
+			} else if code != "" || msg != "" {
+				meta.BodyKnown = true
+				meta.BodyEmpty = false
+				if code != "" && msg != "" {
+					meta.Body = code + ": " + msg
+				} else if msg != "" {
+					meta.Body = msg
+				} else {
+					meta.Body = code
+				}
+			}
+		}
 		return meta, "", true
 	}
 	var evalErr *evaluate.APIError
@@ -221,9 +243,12 @@ func paramHealErrorText(err error) string {
 		return ""
 	}
 	msg := strings.TrimSpace(err.Error())
-	_, extraBody, _ := inspectProviderHTTPError(err)
+	meta, extraBody, hasMeta := inspectProviderHTTPError(err)
 	if extraBody != "" && !strings.Contains(msg, extraBody) {
 		msg = strings.TrimSpace(msg + " " + extraBody)
+	}
+	if hasMeta && !meta.BodyEmpty && meta.Body != "" && !strings.Contains(msg, meta.Body) {
+		msg = strings.TrimSpace(msg + " " + meta.Body)
 	}
 	return msg
 }
@@ -468,7 +493,7 @@ func keysToDeleteForDropped(dropped map[string]struct{}) map[string]struct{} {
 
 func isProtectedWireKey(lowerKey string) bool {
 	switch lowerKey {
-	case "model", "messages", "tools", "tool_choice", "response_format", "system", "contents", "input":
+	case "model", "messages", "tools", "tool_choice", "response_format", "system", "systeminstruction", "contents", "input":
 		return true
 	default:
 		return false
@@ -559,7 +584,7 @@ func recordReasoningDetailsWireParams(provider string, sent map[string]struct{})
 
 func providerStreamsWithStreamOptions(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "openai", "azure":
+	case "openai", "azure", "deepseek", "deepseek_cn", "xai", "groq", "meta", "ark", "doubao":
 		return true
 	default:
 		return false

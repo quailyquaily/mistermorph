@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -15,11 +16,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsretry "github.com/aws/aws-sdk-go-v2/aws/retry"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/quailyquaily/mistermorph/llm"
 )
 
 type chatAttemptKey struct{}
+type upstreamRoundTripKey struct{}
 
 type chatAttemptState struct {
 	provider    string
@@ -34,14 +40,29 @@ type chatAttemptState struct {
 	wireBody     []byte
 }
 
+var activeBedrockChatAttempts atomic.Int64
+
 func withChatAttemptState(ctx context.Context, provider string, dropped map[string]struct{}) (context.Context, context.CancelFunc, *chatAttemptState) {
 	upstreamCtx, cancel := context.WithCancel(ctx)
+	isBedrock := strings.EqualFold(strings.TrimSpace(provider), "bedrock")
+	if isBedrock {
+		activeBedrockChatAttempts.Add(1)
+	}
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			if isBedrock {
+				activeBedrockChatAttempts.Add(-1)
+			}
+			cancel()
+		})
+	}
 	state := &chatAttemptState{
 		provider:    provider,
 		upstreamCtx: upstreamCtx,
 		dropped:     cloneParamSet(dropped),
 	}
-	return context.WithValue(upstreamCtx, chatAttemptKey{}, state), cancel, state
+	return context.WithValue(upstreamCtx, chatAttemptKey{}, state), release, state
 }
 
 func chatAttemptFromContext(ctx context.Context) *chatAttemptState {
@@ -50,6 +71,28 @@ func chatAttemptFromContext(ctx context.Context) *chatAttemptState {
 	}
 	state, _ := ctx.Value(chatAttemptKey{}).(*chatAttemptState)
 	return state
+}
+
+func withUpstreamRoundTrip(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, upstreamRoundTripKey{}, true)
+}
+
+func isUpstreamRoundTrip(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	active, _ := ctx.Value(upstreamRoundTripKey{}).(bool)
+	return active
+}
+
+func activeChatAttemptForIntercept(ctx context.Context) *chatAttemptState {
+	if isUpstreamRoundTrip(ctx) {
+		return nil
+	}
+	return chatAttemptFromContext(ctx)
 }
 
 func cloneParamSet(src map[string]struct{}) map[string]struct{} {
@@ -141,9 +184,9 @@ func (s *chatAttemptState) getWireBody() []byte {
 }
 
 var (
-	transportHookMu      sync.Mutex
-	hookedStdTransport   *http.Transport
-	upstreamStdTransport *http.Transport
+	transportHookMu           sync.Mutex
+	hookedStdTransport        *http.Transport
+	bedrockRetryHookInstalled bool
 )
 
 func init() {
@@ -151,11 +194,14 @@ func init() {
 }
 
 // prepareTransportForChat ensures http.DefaultTransport routes active providers/uniai Chat
-// attempts through executeAttemptRoundTrip while preserving *http.Transport as the concrete type
-// of http.DefaultTransport whenever the stdlib transport is installed.
+// attempts through executeAttemptRoundTrip on every request (including reused HTTP/1.1 keep-alive
+// and HTTP/2 TLS connections) while preserving *http.Transport as the concrete type of
+// http.DefaultTransport whenever the stdlib transport is installed, and ensures Bedrock AWS SDK
+// clients constructed by uniai execute a single attempt per outer Chat call.
 func prepareTransportForChat() {
 	transportHookMu.Lock()
 	defer transportHookMu.Unlock()
+	prepareBedrockSingleAttemptRetryerLocked()
 	switch dt := http.DefaultTransport.(type) {
 	case *http.Transport:
 		if dt != nil && dt != hookedStdTransport {
@@ -169,15 +215,87 @@ func prepareTransportForChat() {
 	}
 }
 
+func prepareBedrockSingleAttemptRetryerLocked() {
+	if bedrockRetryHookInstalled {
+		return
+	}
+	awsretry.DefaultRetryables = append(
+		[]awsretry.IsErrorRetryable{uniaiBedrockSingleAttemptRetryable{}},
+		awsretry.DefaultRetryables...,
+	)
+	bedrockRetryHookInstalled = true
+}
+
+type uniaiBedrockSingleAttemptRetryable struct{}
+
+func (uniaiBedrockSingleAttemptRetryable) IsErrorRetryable(err error) aws.Ternary {
+	if err == nil {
+		return aws.UnknownTernary
+	}
+	var respErr *smithyhttp.ResponseError
+	if errors.As(err, &respErr) &&
+		respErr != nil &&
+		respErr.Response != nil &&
+		respErr.Response.Response != nil &&
+		respErr.Response.Request != nil {
+		if chatAttemptFromContext(respErr.Response.Request.Context()) != nil {
+			return aws.FalseTernary
+		}
+	}
+	if activeBedrockChatAttempts.Load() > 0 {
+		var sendErr *smithyhttp.RequestSendError
+		var urlErr *url.Error
+		if errors.As(err, &sendErr) && errors.As(err, &urlErr) && urlErr != nil && isBedrockInvokeURL(urlErr.URL) {
+			return aws.FalseTernary
+		}
+	}
+	return aws.UnknownTernary
+}
+
+func isBedrockInvokeURL(rawURL string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed == nil {
+		return false
+	}
+	p := strings.ToLower(parsed.Path)
+	return strings.Contains(p, "/model/") &&
+		(strings.HasSuffix(p, "/invoke") || strings.HasSuffix(p, "/invoke-with-response-stream"))
+}
+
+func stdTransportAllowsHTTP2(dt *http.Transport) bool {
+	if dt == nil {
+		return false
+	}
+	if dt.Protocols != nil {
+		return dt.Protocols.HTTP2()
+	}
+	if dt.TLSNextProto != nil {
+		return dt.TLSNextProto["h2"] != nil
+	}
+	if dt.ForceAttemptHTTP2 {
+		return true
+	}
+	return dt.TLSClientConfig == nil &&
+		dt.Dial == nil &&
+		dt.DialContext == nil &&
+		dt.DialTLS == nil &&
+		dt.DialTLSContext == nil
+}
+
 func installOnStdTransportLocked(dt *http.Transport) {
-	upstream := dt.Clone()
 	origProxy := dt.Proxy
 	origDialContext := dt.DialContext
+	origDial := dt.Dial
 	origDialTLSContext := dt.DialTLSContext
+	origDialTLS := dt.DialTLS
+	allowsHTTP2 := stdTransportAllowsHTTP2(dt)
 
 	hooked := dt.Clone()
+	if allowsHTTP2 && hooked.Protocols == nil && hooked.TLSNextProto == nil {
+		hooked.ForceAttemptHTTP2 = true
+	}
 	hooked.Proxy = func(req *http.Request) (*url.URL, error) {
-		if req != nil && chatAttemptFromContext(req.Context()) != nil {
+		if req != nil && activeChatAttemptForIntercept(req.Context()) != nil {
 			if req.URL != nil && strings.EqualFold(req.URL.Scheme, "http") {
 				return &url.URL{Scheme: "http", Host: "uniai-intercept.invalid"}, nil
 			}
@@ -189,41 +307,70 @@ func installOnStdTransportLocked(dt *http.Transport) {
 		return nil, nil
 	}
 	hooked.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if state := chatAttemptFromContext(ctx); state != nil {
-			return dialAttemptPipe(state, upstream, "http", addr), nil
+		if state := activeChatAttemptForIntercept(ctx); state != nil {
+			return dialAttemptPipe(state, hooked, "http", addr), nil
 		}
 		if origDialContext != nil {
 			return origDialContext(ctx, network, addr)
+		}
+		if origDial != nil {
+			return origDial(network, addr)
 		}
 		var d net.Dialer
 		return d.DialContext(ctx, network, addr)
 	}
 	hooked.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if state := chatAttemptFromContext(ctx); state != nil {
-			return dialAttemptPipe(state, upstream, "https", addr), nil
+		if state := activeChatAttemptForIntercept(ctx); state != nil {
+			return dialAttemptPipe(state, hooked, "https", addr), nil
 		}
 		if origDialTLSContext != nil {
 			return origDialTLSContext(ctx, network, addr)
 		}
-		return dialStandardTLS(ctx, network, addr, origDialContext, upstream)
+		if origDialTLS != nil {
+			return origDialTLS(network, addr)
+		}
+		return dialStandardTLS(ctx, network, addr, origDialContext, origDial, hooked, allowsHTTP2)
 	}
 
-	upstreamStdTransport = upstream
+	// Register per-request protocol hooks before triggering nextProtoOnce via Clone(): alt is a
+	// pointer (*uniaiAltRoundTripper), so onceSetNextProtoDefaults still initializes bundled
+	// h2Transport while keeping alt as the primary per-request RoundTripper for http and https.
+	alt := &uniaiAltRoundTripper{transport: hooked}
+	hooked.RegisterProtocol("http", alt)
+	hooked.RegisterProtocol("https", alt)
+	_ = hooked.Clone()
+
 	hookedStdTransport = hooked
 	http.DefaultTransport = hooked
+}
+
+type uniaiAltRoundTripper struct {
+	transport *http.Transport
+}
+
+func (a *uniaiAltRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if state := activeChatAttemptForIntercept(req.Context()); state != nil {
+		return executeAttemptRoundTrip(req, state, a.transport)
+	}
+	return nil, http.ErrSkipAltProtocol
 }
 
 func dialStandardTLS(
 	ctx context.Context,
 	network, addr string,
 	origDialContext func(context.Context, string, string) (net.Conn, error),
-	upstream *http.Transport,
+	origDial func(string, string) (net.Conn, error),
+	transport *http.Transport,
+	allowsHTTP2 bool,
 ) (net.Conn, error) {
 	var rawConn net.Conn
 	var err error
-	if origDialContext != nil {
+	switch {
+	case origDialContext != nil:
 		rawConn, err = origDialContext(ctx, network, addr)
-	} else {
+	case origDial != nil:
+		rawConn, err = origDial(network, addr)
+	default:
 		var d net.Dialer
 		rawConn, err = d.DialContext(ctx, network, addr)
 	}
@@ -231,8 +378,8 @@ func dialStandardTLS(
 		return nil, err
 	}
 	var tlsCfg *tls.Config
-	if upstream != nil && upstream.TLSClientConfig != nil {
-		tlsCfg = upstream.TLSClientConfig.Clone()
+	if transport != nil && transport.TLSClientConfig != nil {
+		tlsCfg = transport.TLSClientConfig.Clone()
 	} else {
 		tlsCfg = &tls.Config{}
 	}
@@ -244,13 +391,17 @@ func dialStandardTLS(
 		tlsCfg.ServerName = host
 	}
 	if len(tlsCfg.NextProtos) == 0 {
-		tlsCfg.NextProtos = []string{"h2", "http/1.1"}
+		if allowsHTTP2 {
+			tlsCfg.NextProtos = []string{"h2", "http/1.1"}
+		} else {
+			tlsCfg.NextProtos = []string{"http/1.1"}
+		}
 	}
 	tlsConn := tls.Client(rawConn, tlsCfg)
 	handshakeCtx := ctx
-	if upstream != nil && upstream.TLSHandshakeTimeout > 0 {
+	if transport != nil && transport.TLSHandshakeTimeout > 0 {
 		var cancel context.CancelFunc
-		handshakeCtx, cancel = context.WithTimeout(ctx, upstream.TLSHandshakeTimeout)
+		handshakeCtx, cancel = context.WithTimeout(ctx, transport.TLSHandshakeTimeout)
 		defer cancel()
 	}
 	if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {
@@ -266,7 +417,7 @@ type uniaiDirectRoundTripper struct {
 
 func (r *uniaiDirectRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	target := r.resolveNext()
-	if state := chatAttemptFromContext(req.Context()); state != nil {
+	if state := activeChatAttemptForIntercept(req.Context()); state != nil {
 		return executeAttemptRoundTrip(req, state, target)
 	}
 	return target.RoundTrip(req)
@@ -283,8 +434,8 @@ func (r *uniaiDirectRoundTripper) resolveNext() http.RoundTripper {
 		if dt != hookedStdTransport && dt != nil {
 			installOnStdTransportLocked(dt)
 		}
-		if upstreamStdTransport != nil {
-			return upstreamStdTransport
+		if hookedStdTransport != nil {
+			return hookedStdTransport
 		}
 		return dt
 	case *uniaiDirectRoundTripper:
@@ -415,10 +566,7 @@ func executeAttemptRoundTrip(inReq *http.Request, state *chatAttemptState, rt ht
 	}
 	state.resetAttemptOutcome(bodyBytes)
 
-	outCtx := state.upstreamCtx
-	if outCtx == nil {
-		outCtx = context.Background()
-	}
+	outCtx := withUpstreamRoundTrip(state.upstreamCtx)
 	outURL := *inReq.URL
 	outReq, err := http.NewRequestWithContext(outCtx, inReq.Method, outURL.String(), bytes.NewReader(bodyBytes))
 	if err != nil {
@@ -576,17 +724,13 @@ func stripDroppedParamsFromWireJSON(body []byte, dropped map[string]struct{}) []
 		}
 	}
 
-	// Strip nested cache markers inside message/system/tool/input parts without removing any
-	// message, content block, or tool definition.
+	// Strip cache markers only from request/message/part/tool envelopes without descending into
+	// tool JSON schemas (input_schema / parameters / functionDeclarations) or tool call inputs.
 	stripCacheMarkers := isParamDropped(dropped, "cache_control")
 	stripPromptBreakpoints := stripCacheMarkers || isParamDropped(dropped, "prompt_cache_options")
 	if stripCacheMarkers || stripPromptBreakpoints {
-		for _, containerKey := range []string{"system", "messages", "tools", "input"} {
-			if val, exists := root[containerKey]; exists {
-				if stripNestedCacheMarkers(val, stripCacheMarkers, stripPromptBreakpoints) {
-					changed = true
-				}
-			}
+		if stripScopedRequestCacheMarkers(root, stripCacheMarkers, stripPromptBreakpoints) {
+			changed = true
 		}
 	}
 
@@ -602,37 +746,125 @@ func stripDroppedParamsFromWireJSON(body []byte, dropped map[string]struct{}) []
 	return bytes.TrimRight(out.Bytes(), "\n")
 }
 
-func stripNestedCacheMarkers(node any, stripCacheControl, stripBreakpoints bool) bool {
+func deleteCacheMarkersOnMap(m map[string]any, stripCacheControl, stripBreakpoints bool) bool {
+	if len(m) == 0 {
+		return false
+	}
 	changed := false
-	switch v := node.(type) {
-	case []any:
-		for _, item := range v {
-			if stripNestedCacheMarkers(item, stripCacheControl, stripBreakpoints) {
-				changed = true
-			}
-		}
-	case map[string]any:
-		if stripCacheControl {
-			for _, k := range []string{"cache_control", "cache_point", "cachePoint"} {
-				if _, exists := v[k]; exists {
-					delete(v, k)
-					changed = true
-				}
-			}
-		}
-		if stripBreakpoints {
-			if _, exists := v["prompt_cache_breakpoint"]; exists {
-				delete(v, "prompt_cache_breakpoint")
-				changed = true
-			}
-		}
-		for _, child := range v {
-			if stripNestedCacheMarkers(child, stripCacheControl, stripBreakpoints) {
+	if stripCacheControl {
+		for _, k := range []string{"cache_control", "cache_point", "cachePoint"} {
+			if _, exists := m[k]; exists {
+				delete(m, k)
 				changed = true
 			}
 		}
 	}
+	if stripBreakpoints {
+		if _, exists := m["prompt_cache_breakpoint"]; exists {
+			delete(m, "prompt_cache_breakpoint")
+			changed = true
+		}
+	}
 	return changed
+}
+
+func detectCacheMarkersOnMap(m map[string]any) (hasCacheControl bool, hasBreakpoint bool) {
+	if len(m) == 0 {
+		return false, false
+	}
+	for _, k := range []string{"cache_control", "cache_point", "cachePoint"} {
+		if _, exists := m[k]; exists {
+			hasCacheControl = true
+		}
+	}
+	if _, exists := m["prompt_cache_breakpoint"]; exists {
+		hasBreakpoint = true
+	}
+	return hasCacheControl, hasBreakpoint
+}
+
+func visitScopedCacheMarkerMaps(root map[string]any, fn func(map[string]any)) {
+	if len(root) == 0 || fn == nil {
+		return
+	}
+	if sysBlocks, ok := root["system"].([]any); ok {
+		for _, item := range sysBlocks {
+			if block, ok := item.(map[string]any); ok {
+				fn(block)
+			}
+		}
+	}
+	if msgs, ok := root["messages"].([]any); ok {
+		for _, item := range msgs {
+			msg, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			fn(msg)
+			parts, ok := msg["content"].([]any)
+			if !ok {
+				continue
+			}
+			for _, rawPart := range parts {
+				part, ok := rawPart.(map[string]any)
+				if !ok {
+					continue
+				}
+				fn(part)
+				if partType, _ := part["type"].(string); strings.EqualFold(strings.TrimSpace(partType), "tool_result") {
+					if subParts, ok := part["content"].([]any); ok {
+						for _, rawSub := range subParts {
+							if subPart, ok := rawSub.(map[string]any); ok {
+								fn(subPart)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if inputs, ok := root["input"].([]any); ok {
+		for _, item := range inputs {
+			inItem, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			fn(inItem)
+			if parts, ok := inItem["content"].([]any); ok {
+				for _, rawPart := range parts {
+					if part, ok := rawPart.(map[string]any); ok {
+						fn(part)
+					}
+				}
+			}
+		}
+	}
+	if tools, ok := root["tools"].([]any); ok {
+		for _, item := range tools {
+			if tool, ok := item.(map[string]any); ok {
+				fn(tool)
+			}
+		}
+	}
+}
+
+func stripScopedRequestCacheMarkers(root map[string]any, stripCacheControl, stripBreakpoints bool) bool {
+	changed := false
+	visitScopedCacheMarkerMaps(root, func(m map[string]any) {
+		if deleteCacheMarkersOnMap(m, stripCacheControl, stripBreakpoints) {
+			changed = true
+		}
+	})
+	return changed
+}
+
+func detectScopedRequestCacheMarkers(root map[string]any) (hasCacheControl bool, hasBreakpoint bool) {
+	visitScopedCacheMarkerMaps(root, func(m map[string]any) {
+		cc, bp := detectCacheMarkersOnMap(m)
+		hasCacheControl = hasCacheControl || cc
+		hasBreakpoint = hasBreakpoint || bp
+	})
+	return hasCacheControl, hasBreakpoint
 }
 
 func recordWireSentParamsFromBody(model string, body []byte, sent map[string]struct{}) {
@@ -661,41 +893,11 @@ func recordWireSentParamsFromBody(model string, body []byte, sent map[string]str
 			}
 		}
 	}
-	for _, containerKey := range []string{"system", "messages", "tools", "input"} {
-		if val, exists := root[containerKey]; exists {
-			hasCC, hasBP := detectNestedCacheMarkers(val)
-			if hasCC || hasBP {
-				sent["cache_control"] = struct{}{}
-			}
-			if hasBP && openAIModelUsesPromptCacheOptions(model) {
-				sent["prompt_cache_options"] = struct{}{}
-			}
-		}
+	hasCC, hasBP := detectScopedRequestCacheMarkers(root)
+	if hasCC || hasBP {
+		sent["cache_control"] = struct{}{}
 	}
-}
-
-func detectNestedCacheMarkers(node any) (hasCacheControl bool, hasBreakpoint bool) {
-	switch v := node.(type) {
-	case []any:
-		for _, item := range v {
-			cc, bp := detectNestedCacheMarkers(item)
-			hasCacheControl = hasCacheControl || cc
-			hasBreakpoint = hasBreakpoint || bp
-		}
-	case map[string]any:
-		for _, k := range []string{"cache_control", "cache_point", "cachePoint"} {
-			if _, exists := v[k]; exists {
-				hasCacheControl = true
-			}
-		}
-		if _, exists := v["prompt_cache_breakpoint"]; exists {
-			hasBreakpoint = true
-		}
-		for _, child := range v {
-			cc, bp := detectNestedCacheMarkers(child)
-			hasCacheControl = hasCacheControl || cc
-			hasBreakpoint = hasBreakpoint || bp
-		}
+	if hasBP && openAIModelUsesPromptCacheOptions(model) {
+		sent["prompt_cache_options"] = struct{}{}
 	}
-	return hasCacheControl, hasBreakpoint
 }

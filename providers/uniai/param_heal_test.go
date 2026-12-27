@@ -12,6 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	awsretry "github.com/aws/aws-sdk-go-v2/aws/retry"
+	smithy "github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
 	uniaichat "github.com/quailyquaily/uniai/chat"
@@ -972,4 +975,402 @@ func TestClientChatContextLengthFastPathPrecedesForceJSONAndParamHeal(t *testing
 			})
 		}
 	})
+
+	t.Run("310k empty-body bare 413 marks ErrContextLength in 1 HTTP request while 4-char bare 413 does not", func(t *testing.T) {
+		for _, provider := range []string{"openai", "openai_resp", "anthropic", "gemini"} {
+			t.Run(provider, func(t *testing.T) {
+				var calls atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					w.WriteHeader(http.StatusRequestEntityTooLarge)
+				}))
+				defer server.Close()
+
+				client, err := New(Config{
+					Provider: provider,
+					Endpoint: server.URL,
+					APIKey:   "test-key",
+					Model:    "gpt-5.2",
+					Pricing:  &uniaiapi.PricingCatalog{},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				_, smallErr := client.Chat(context.Background(), llm.Request{
+					Messages: []llm.Message{{Role: "user", Content: "ping"}},
+				})
+				if smallErr == nil {
+					t.Fatalf("%s: expected 413 error on 4-char prompt", provider)
+				}
+				if llm.IsContextLengthError(smallErr) || errors.Is(smallErr, llm.ErrContextLength) {
+					t.Fatalf("%s: 4-char bare 413 must NOT be classified as context length error: %v", provider, smallErr)
+				}
+				if got := calls.Load(); got != 1 {
+					t.Fatalf("%s: small bare 413 HTTP calls = %d, want 1", provider, got)
+				}
+
+				_, largeErr := client.Chat(context.Background(), llm.Request{
+					Messages:  []llm.Message{{Role: "user", Content: strings.Repeat("x", 310_000)}},
+					ForceJSON: true,
+				})
+				if !llm.IsContextLengthError(largeErr) || !errors.Is(largeErr, llm.ErrContextLength) {
+					t.Fatalf("%s: expected ErrContextLength for 310k bare 413, got %v", provider, largeErr)
+				}
+				if got := calls.Load(); got != 2 {
+					t.Fatalf("%s: total HTTP calls = %d, want 2 (1 small + 1 large)", provider, got)
+				}
+			})
+		}
+	})
+}
+
+func TestAnthropicCacheControlHealingPreservesToolSchemaCacheControlProperty(t *testing.T) {
+	var calls atomic.Int32
+	var seenBodies []map[string]any
+	var mu sync.Mutex
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		seenBodies = append(seenBodies, body)
+		mu.Unlock()
+
+		hasRequestCacheControl := false
+		if sysBlocks, ok := body["system"].([]any); ok {
+			for _, item := range sysBlocks {
+				if block, ok := item.(map[string]any); ok && block["cache_control"] != nil {
+					hasRequestCacheControl = true
+				}
+			}
+		}
+		if msgs, ok := body["messages"].([]any); ok {
+			for _, item := range msgs {
+				msg, _ := item.(map[string]any)
+				if parts, ok := msg["content"].([]any); ok {
+					for _, p := range parts {
+						if part, ok := p.(map[string]any); ok && part["cache_control"] != nil {
+							hasRequestCacheControl = true
+						}
+					}
+				}
+			}
+		}
+		if tools, ok := body["tools"].([]any); ok {
+			for _, item := range tools {
+				if tool, ok := item.(map[string]any); ok && tool["cache_control"] != nil {
+					hasRequestCacheControl = true
+				}
+			}
+		}
+
+		if hasRequestCacheControl {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"messages.0.content.0.cache_control: Extra inputs are not permitted"}}`))
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"anthropic healed ok"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":4}}`))
+	}))
+	defer server.Close()
+
+	cfg := Config{
+		Provider: "anthropic",
+		Endpoint: server.URL,
+		APIKey:   "test-anthropic-key",
+		Model:    "claude-sonnet-4-5",
+		CacheTTL: "short",
+		Pricing:  &uniaiapi.PricingCatalog{},
+	}
+	client1, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := llm.Request{
+		Messages: []llm.Message{
+			{
+				Role: "system",
+				Parts: []llm.Part{{
+					Type:         llm.PartTypeText,
+					Text:         "system instructions",
+					CacheControl: &llm.CacheControl{TTL: "short"},
+				}},
+			},
+			{
+				Role: "user",
+				Parts: []llm.Part{{
+					Type:         llm.PartTypeText,
+					Text:         "set HTTP caching",
+					CacheControl: &llm.CacheControl{TTL: "short"},
+				}},
+			},
+			{
+				Role: "assistant",
+				ToolCalls: []llm.ToolCall{{
+					ID:           "toolu_1",
+					Type:         "function",
+					Name:         "set_http_headers",
+					RawArguments: `{"cache_control":"no-store"}`,
+				}},
+			},
+			{
+				Role:       "tool",
+				ToolCallID: "toolu_1",
+				Content:    "applied",
+			},
+		},
+		Tools: []llm.Tool{{
+			Name:           "set_http_headers",
+			Description:    "Configure HTTP response headers",
+			ParametersJSON: `{"type":"object","properties":{"cache_control":{"type":"string","description":"Cache-Control header value"}},"required":["cache_control"]}`,
+			CacheControl:   &llm.CacheControl{TTL: "short"},
+		}},
+	}
+
+	res1, err := client1.Chat(context.Background(), req)
+	if err != nil || res1.Text != "anthropic healed ok" {
+		t.Fatalf("first Chat() res=%+v err=%v", res1, err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("first Chat() HTTP calls = %d, want 2 (1 rejected + 1 healed)", got)
+	}
+
+	client2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res2, err := client2.Chat(context.Background(), req)
+	if err != nil || res2.Text != "anthropic healed ok" {
+		t.Fatalf("cached Chat() res=%+v err=%v", res2, err)
+	}
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("total HTTP calls after cached Chat() = %d, want 3", got)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seenBodies) != 3 {
+		t.Fatalf("recorded bodies = %d, want 3", len(seenBodies))
+	}
+	for idx := 1; idx < 3; idx++ {
+		tools, ok := seenBodies[idx]["tools"].([]any)
+		if !ok || len(tools) != 1 {
+			t.Fatalf("attempt %d missing tools: %#v", idx+1, seenBodies[idx]["tools"])
+		}
+		tool0, _ := tools[0].(map[string]any)
+		if _, hasToolCC := tool0["cache_control"]; hasToolCC {
+			t.Fatalf("attempt %d failed to strip tool-level cache_control: %#v", idx+1, tool0)
+		}
+		schema, _ := tool0["input_schema"].(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		if _, hasProp := props["cache_control"]; !hasProp {
+			t.Fatalf("attempt %d stripped user tool schema property cache_control: %#v", idx+1, schema)
+		}
+		reqSlice, _ := schema["required"].([]any)
+		if len(reqSlice) != 1 || reqSlice[0] != "cache_control" {
+			t.Fatalf("attempt %d altered tool schema required list: %#v", idx+1, schema)
+		}
+
+		// Also verify assistant tool_use input {"cache_control":"no-store"} was preserved.
+		msgs, _ := seenBodies[idx]["messages"].([]any)
+		foundToolUseInput := false
+		for _, rawMsg := range msgs {
+			msg, _ := rawMsg.(map[string]any)
+			parts, _ := msg["content"].([]any)
+			for _, rawPart := range parts {
+				part, _ := rawPart.(map[string]any)
+				if part["type"] == "tool_use" {
+					inputMap, _ := part["input"].(map[string]any)
+					if inputMap["cache_control"] == "no-store" {
+						foundToolUseInput = true
+					}
+				}
+			}
+		}
+		if !foundToolUseInput {
+			t.Fatalf("attempt %d stripped tool_use input.cache_control: %#v", idx+1, msgs)
+		}
+	}
+}
+
+func TestStreamOptionsHealingPreservesStreamingOnRetryAndCacheHit(t *testing.T) {
+	var calls atomic.Int32
+	var seenBodies []map[string]any
+	var mu sync.Mutex
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		seenBodies = append(seenBodies, body)
+		mu.Unlock()
+
+		if _, hasStreamOpts := body["stream_options"]; hasStreamOpts {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: 'stream_options' is not supported with this model."}}`))
+			return
+		}
+
+		if streamVal, _ := body["stream"].(bool); streamVal {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"id\":\"cmpl-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hel\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"id\":\"cmpl-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"id\":\"cmpl-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"cmpl-ns1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"non-stream ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer server.Close()
+
+	cfg := Config{
+		Provider: "openai",
+		Endpoint: server.URL,
+		APIKey:   "test-key",
+		Model:    "gpt-5.2",
+		CacheTTL: "off",
+		Pricing:  &uniaiapi.PricingCatalog{},
+	}
+	client1, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var retryDeltas []string
+	var retrySawDone bool
+	res1, err := client1.Chat(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "stream please"}},
+		OnStream: func(ev llm.StreamEvent) error {
+			if ev.Delta != "" {
+				retryDeltas = append(retryDeltas, ev.Delta)
+			}
+			if ev.Done {
+				retrySawDone = true
+			}
+			return nil
+		},
+	})
+	if err != nil || res1.Text != "hello" {
+		t.Fatalf("first streaming Chat() res=%+v err=%v", res1, err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("first streaming Chat() HTTP calls = %d, want 2 (1 rejected + 1 healed stream)", got)
+	}
+	if strings.Join(retryDeltas, "") != "hello" || !retrySawDone {
+		t.Fatalf("expected live streaming deltas on immediate heal retry, got deltas=%v done=%v", retryDeltas, retrySawDone)
+	}
+
+	// Subsequent streaming call on fresh Client sharing (provider, baseURL, model) hits cache:
+	// omits stream_options on the first attempt while still sending stream:true.
+	client2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cachedDeltas []string
+	var cachedSawDone bool
+	res2, err := client2.Chat(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "stream again"}},
+		OnStream: func(ev llm.StreamEvent) error {
+			if ev.Delta != "" {
+				cachedDeltas = append(cachedDeltas, ev.Delta)
+			}
+			if ev.Done {
+				cachedSawDone = true
+			}
+			return nil
+		},
+	})
+	if err != nil || res2.Text != "hello" {
+		t.Fatalf("cached streaming Chat() res=%+v err=%v", res2, err)
+	}
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("total HTTP calls after cached streaming Chat() = %d, want 3", got)
+	}
+	if strings.Join(cachedDeltas, "") != "hello" || !cachedSawDone {
+		t.Fatalf("expected live streaming deltas on cache hit, got deltas=%v done=%v", cachedDeltas, cachedSawDone)
+	}
+
+	// Non-streaming call on the same cached model stays non-streaming (neither stream_options nor stream).
+	res3, err := client2.Chat(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: "user", Content: "no stream"}},
+	})
+	if err != nil || res3.Text != "non-stream ok" {
+		t.Fatalf("non-streaming Chat() res=%+v err=%v", res3, err)
+	}
+	if got := calls.Load(); got != 4 {
+		t.Fatalf("total HTTP calls after non-streaming Chat() = %d, want 4", got)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seenBodies) != 4 {
+		t.Fatalf("recorded bodies = %d, want 4", len(seenBodies))
+	}
+	if seenBodies[0]["stream"] != true || seenBodies[0]["stream_options"] == nil {
+		t.Fatalf("attempt 1 expected stream:true and stream_options, got %#v", seenBodies[0])
+	}
+	for _, idx := range []int{1, 2} {
+		if seenBodies[idx]["stream"] != true {
+			t.Fatalf("request %d expected stream:true preserved, got %#v", idx+1, seenBodies[idx])
+		}
+		if _, exists := seenBodies[idx]["stream_options"]; exists {
+			t.Fatalf("request %d unexpectedly sent stream_options: %#v", idx+1, seenBodies[idx])
+		}
+	}
+	if _, hasStream := seenBodies[3]["stream"]; hasStream {
+		t.Fatalf("non-streaming request 4 unexpectedly sent stream: %#v", seenBodies[3])
+	}
+	if _, hasStreamOpts := seenBodies[3]["stream_options"]; hasStreamOpts {
+		t.Fatalf("non-streaming request 4 unexpectedly sent stream_options: %#v", seenBodies[3])
+	}
+}
+
+func TestBedrockSingleAttemptRetryerPreservesOtherAWSClientRetries(t *testing.T) {
+	prepareTransportForChat()
+	standard := awsretry.NewStandard()
+
+	// Non-Chat AWS SDK requests (e.g. Secrets Manager) carry no chatAttemptState on req.Context()
+	// and must keep standard AWS SDK retryability.
+	plainReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://secretsmanager.us-east-1.amazonaws.com/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonChatErr := &smithyhttp.ResponseError{
+		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusTooManyRequests, Request: plainReq}},
+		Err:      &smithy.GenericAPIError{Code: "ThrottlingException", Message: "Rate exceeded"},
+	}
+	if !standard.IsErrorRetryable(nonChatErr) {
+		t.Fatal("expected non-Chat AWS SDK ThrottlingException to remain retryable")
+	}
+
+	// Active providers/uniai Chat attempts carry chatAttemptState on req.Context() and must never
+	// be internally retried by the AWS SDK.
+	attemptCtx, release, _ := withChatAttemptState(context.Background(), "bedrock", nil)
+	defer release()
+	chatReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, "https://bedrock-runtime.us-east-1.amazonaws.com/model/claude/invoke", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatErr := &smithyhttp.ResponseError{
+		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusTooManyRequests, Request: chatReq}},
+		Err:      &smithy.GenericAPIError{Code: "ThrottlingException", Message: "Too many requests"},
+	}
+	if standard.IsErrorRetryable(chatErr) {
+		t.Fatal("expected providers/uniai Bedrock Chat ThrottlingException not to be retried internally by AWS SDK")
+	}
 }

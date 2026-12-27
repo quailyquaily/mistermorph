@@ -103,6 +103,7 @@ func resolveCacheBaseURL(provider string, cfg Config) string {
 }
 
 func New(cfg Config) (*Client, error) {
+	prepareTransportForChat()
 	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
 	pricing := cfg.Pricing
 	if pricing == nil {
@@ -320,6 +321,7 @@ func (c *Client) CountTokens(ctx context.Context, req llm.Request) (int, error) 
 	if c == nil || c.client == nil || !c.client.SupportsCountTokens(c.provider) {
 		return 0, llm.ErrTokenCountUnsupported
 	}
+	prepareTransportForChat()
 	if c.requestTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.requestTimeout)

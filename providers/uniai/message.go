@@ -192,9 +192,8 @@ func (c *Client) buildChatOptionsWithDropped(req llm.Request, forceJSON bool, dr
 		opts = append(opts, uniaiapi.WithReasoningDetails())
 		recordReasoningDetailsWireParams(provider, sent)
 	}
-	if req.OnStream != nil && supportsStreaming(provider) &&
-		!(providerStreamsWithStreamOptions(provider) && isParamDropped(dropped, "stream_options")) {
-		if providerStreamsWithStreamOptions(provider) {
+	if req.OnStream != nil && supportsStreaming(provider) {
+		if providerStreamsWithStreamOptions(provider) && !isParamDropped(dropped, "stream_options") {
 			sent["stream_options"] = struct{}{}
 		}
 		opts = append(opts, uniaiapi.WithOnStream(func(ev uniaiapi.StreamEvent) error {

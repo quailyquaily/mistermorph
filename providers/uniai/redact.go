@@ -142,6 +142,9 @@ func (c *Client) normalizeAndRedactHTTPErrorWithState(rawErr error, state *chatA
 	}
 	if hasSub {
 		meta.Body = ""
+		if !meta.BodyEmpty {
+			meta.BodyKnown = false
+		}
 		extraBody = ""
 	}
 	redactedMsg, msgChanged := redactText(rawErr.Error(), creds)
