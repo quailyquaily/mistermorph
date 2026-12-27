@@ -69,6 +69,7 @@ type rpc struct {
 	next      int
 	err       error
 	stderr    stderrTail
+	startedAt time.Time
 	// grace is how long close waits for the process to exit by itself, its input closed, before
 	// it is killed: a CLI that stops what it started when its input ends, and whose commands a
 	// kill of its group would not reach (Grok Build runs them in sessions of their own).
@@ -172,6 +173,7 @@ func startProcess(req Request, lines bool, args ...string) (*rpc, error) {
 		out.Close()
 		return nil, err
 	}
+	r.startedAt = time.Now()
 	go r.watch()
 	go func() {
 		defer close(r.done)
@@ -258,20 +260,43 @@ func (r *rpc) kill() {
 }
 
 func (r *rpc) close() {
+	r.closeWithIdleGrace(0, nil)
+}
+
+func (r *rpc) closeWithIdleGrace(idleGrace time.Duration, cancelIdleGrace <-chan struct{}) {
 	r.once.Do(func() {
 		close(r.stopped)
 		r.in.Close()
-		if r.grace > 0 {
+		switch {
+		case r.grace > 0:
+			timer := time.NewTimer(r.grace)
 			select {
 			case <-r.exit:
-			case <-time.After(r.grace):
+			case <-timer.C:
 			}
+			timer.Stop()
+		case idleGrace > 0:
+			timer := time.NewTimer(idleGrace)
+			select {
+			case <-r.exit:
+			case <-cancelIdleGrace:
+			case <-timer.C:
+			}
+			timer.Stop()
 		}
 		r.kill()
 		_ = r.out.Close()
 		<-r.done
 		<-r.waited
 	})
+}
+
+// pid returns the OS process ID of the server, or 0 if unavailable.
+func (r *rpc) pid() int {
+	if r == nil || r.cmd == nil || r.cmd.Process == nil {
+		return 0
+	}
+	return r.cmd.Process.Pid
 }
 
 // ended tells whether the process exited or its output ended: it takes no more tasks.

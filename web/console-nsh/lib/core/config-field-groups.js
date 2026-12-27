@@ -186,6 +186,15 @@ export const TOOL_ADVANCED_CONFIG_GROUPS = {
     title: "coder",
     fields: [
       { path: "tools.agent_max_concurrency", label: "Maximum concurrent workers", type: "int", note: "Shared across spawn sub-agents and coder workers per top-level task (default 4; 1 runs one at a time)." },
+      {
+        path: "tools.coder.idle_sleep_timeout",
+        label: "Idle sleep timeout",
+        type: "string",
+        duration: true,
+        editor: "duration",
+        zeroLabel: "Off",
+        note: "Closes idle coding CLI processes after this long to reclaim memory while keeping the session ready to resume on the next message (default 30m; 0 or off disables).",
+      },
       { path: "tools.coder.path_extra", label: "Coder PATH additions", type: "string_list", wide: true, editor: "rows", placeholder: "/opt/tools/bin", addLabel: "Add directory" },
       { path: "tools.coder.bypass_approvals.codex", label: "Codex yolo mode", type: "bool", note: "Runs every command without asking, with no sandbox." },
       { path: "tools.coder.bypass_approvals.claude", label: "Claude Code skip permissions", type: "bool", note: "Runs every tool without asking." },

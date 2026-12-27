@@ -39,6 +39,7 @@ func TestPublicFieldSetsHaveUniquePathsAndApplyModes(t *testing.T) {
 		"llm.routes.decision",
 		"llm.routes.addressing",
 		"max_steps",
+		"tools.coder.idle_sleep_timeout",
 		"tools.bash.timeout",
 		"telegram.record_untriggered",
 		"heartbeat.interval",
@@ -125,6 +126,55 @@ func TestAgentMaxConcurrencyFieldRegisteredAndValidated(t *testing.T) {
 	}
 	for _, invalid := range []string{"0", "-1", `"four"`} {
 		if _, err := Apply(nil, Update{Changes: map[string]json.RawMessage{"tools.agent_max_concurrency": json.RawMessage(invalid)}}, AgentFields()); err == nil {
+			t.Fatalf("Apply(%s) error = nil, want rejection", invalid)
+		}
+	}
+}
+
+func TestCoderIdleSleepTimeoutFieldRegisteredAndValidated(t *testing.T) {
+	const path = "tools.coder.idle_sleep_timeout"
+	var found *Field
+	for _, field := range AgentFields() {
+		if field.Path == path {
+			f := field
+			found = &f
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("%s is not registered in AgentFields()", path)
+	}
+	if found.Kind != KindDuration || found.ApplyMode != ApplyNextGeneration || found.Normalize == nil {
+		t.Fatalf("field = %+v, want duration, next_generation, normalize", *found)
+	}
+	view, err := View(nil, AgentFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := view.Values[path]; got != configdefaults.DefaultCoderIdleSleepTimeout {
+		t.Fatalf("default = %#v, want %q", got, configdefaults.DefaultCoderIdleSleepTimeout)
+	}
+	for raw, want := range map[string]string{
+		`"15m"`:   "15m",
+		`"0"`:     "0",
+		`"0s"`:    "0s",
+		`"off"`:   "off",
+		`" OFF "`: "off",
+	} {
+		out, err := Apply(nil, Update{Changes: map[string]json.RawMessage{path: json.RawMessage(raw)}}, AgentFields())
+		if err != nil {
+			t.Fatalf("Apply(%s) error = %v", raw, err)
+		}
+		v, err := View(out, AgentFields())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Values[path] != want || !v.FieldStates[path].Explicit {
+			t.Fatalf("Apply(%s) -> value=%#v state=%+v, want %q explicit", raw, v.Values[path], v.FieldStates[path], want)
+		}
+	}
+	for _, invalid := range []string{`""`, `"-5m"`, `"soon"`, `123`} {
+		if _, err := Apply(nil, Update{Changes: map[string]json.RawMessage{path: json.RawMessage(invalid)}}, AgentFields()); err == nil {
 			t.Fatalf("Apply(%s) error = nil, want rejection", invalid)
 		}
 	}

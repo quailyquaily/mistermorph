@@ -54,19 +54,20 @@ type serverSnapshot struct {
 }
 
 type registrySnapshot struct {
-	ToolsSpawnEnabled         bool
-	ToolsCoderEnabled         bool
-	ToolsCoderEnv             shellenv.CoderEnv
-	ToolsCoderExtraEnv        map[string]string
-	ToolsAgentNameSet         string
-	ToolsAgentRoles           func() *agent.WorkerRoleSet
-	ToolsAgentMaxConcurrency  int
-	ToolsPlanCreateEnabled    bool
-	ToolsPlanCreateMaxSteps   int
-	ToolsJobManageEnabled     bool
-	ToolsImageGenerateEnabled bool
-	ToolsImageEditEnabled     bool
-	TaskPersistenceTargets    []string
+	ToolsSpawnEnabled          bool
+	ToolsCoderEnabled          bool
+	ToolsCoderEnv              shellenv.CoderEnv
+	ToolsCoderExtraEnv         map[string]string
+	ToolsCoderIdleSleepTimeout time.Duration
+	ToolsAgentNameSet          string
+	ToolsAgentRoles            func() *agent.WorkerRoleSet
+	ToolsAgentMaxConcurrency   int
+	ToolsPlanCreateEnabled     bool
+	ToolsPlanCreateMaxSteps    int
+	ToolsJobManageEnabled      bool
+	ToolsImageGenerateEnabled  bool
+	ToolsImageEditEnabled      bool
+	TaskPersistenceTargets     []string
 	// ToolSearch and CodeMode are run options rather than registered tools, so BuiltinToolNames
 	// does not select them; tools.tool_search.enabled and tools.codemode.enabled turn them off.
 	ToolSearch toolsutil.ToolSearchConfig

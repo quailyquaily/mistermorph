@@ -808,6 +808,9 @@ func (r *consoleLocalRuntime) applyPreparedGenerationLocked(generation *consoleL
 	if r.taskLimiter != nil && generation != nil {
 		r.taskLimiter.SetLimit(consoleMaxConcurrencyFromReader(generation.reader))
 	}
+	if generation != nil {
+		r.coderSessions.SetIdleSleepTimeout(codersessions.IdleSleepTimeoutFromReader(generation.reader))
+	}
 	slog.SetDefault(r.currentLogger())
 	r.reloadAwarenessLoop()
 	r.reloadAgentLinkRunner()

@@ -45,10 +45,11 @@ func TestRuntimeDefaultsMatchConfigTemplate(t *testing.T) {
 		})
 	}
 	for key, want := range map[string]time.Duration{
-		"timeout":                  time.Hour,
-		"tools.web_search.timeout": time.Minute,
-		"tools.bash.timeout":       time.Minute,
-		"tools.powershell.timeout": time.Minute,
+		"timeout":                        time.Hour,
+		"tools.coder.idle_sleep_timeout": 30 * time.Minute,
+		"tools.web_search.timeout":       time.Minute,
+		"tools.bash.timeout":             time.Minute,
+		"tools.powershell.timeout":       time.Minute,
 	} {
 		t.Run(key, func(t *testing.T) {
 			if got := defaults.GetDuration(key); got != want {

@@ -295,6 +295,7 @@ func (s *session) copilotOpen(ctx context.Context, req Request) error {
 	if req.CanAsk && !req.BypassApprovals {
 		clientCaps["elicitation"] = map[string]any{"form": map[string]any{}}
 	}
+	s.acpCanReopen = false
 	raw, err := s.rpc.call(ctx, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": clientCaps,
@@ -303,25 +304,14 @@ func (s *session) copilotOpen(ctx context.Context, req Request) error {
 	if err != nil {
 		return err
 	}
-	var capabilities struct {
-		AgentCapabilities struct {
-			SessionCapabilities map[string]json.RawMessage `json:"sessionCapabilities"`
-			LoadSession         bool                       `json:"loadSession"`
-		} `json:"agentCapabilities"`
-	}
-	_ = json.Unmarshal(raw, &capabilities)
+	method := acpReopenMethod(raw)
+	s.acpCanReopen = method != ""
 
 	resumeID := s.id
 	if resumeID == "" {
 		resumeID = strings.TrimSpace(req.SessionID)
 	}
 	if resumeID != "" {
-		method := ""
-		if _, ok := capabilities.AgentCapabilities.SessionCapabilities["resume"]; ok {
-			method = "session/resume"
-		} else if capabilities.AgentCapabilities.LoadSession {
-			method = "session/load"
-		}
 		if method != "" {
 			// Reopen with a nil handler so replayed history updates are not emitted as the new turn.
 			raw, err = s.rpc.call(ctx, method, map[string]any{"sessionId": resumeID, "cwd": req.CWD, "mcpServers": []any{}}, nil)

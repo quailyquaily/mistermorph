@@ -305,7 +305,7 @@ func NewRunPreparer(d depsutil.CommonDependencies, opts BootstrapOptions) (*Runt
 			return nil, fmt.Errorf("initialize guard: %w", errors.Join(err, closeErr))
 		}
 	}
-	return &Runtime{
+	rt := &Runtime{
 		sharedCoderSessions:   opts.CoderSessions,
 		commonDeps:            d,
 		bootstrapClientOwners: &runtimeClientOwners{},
@@ -318,7 +318,11 @@ func NewRunPreparer(d depsutil.CommonDependencies, opts BootstrapOptions) (*Runt
 		SharedGuard:           sharedGuard,
 		ImageSession:          imageSession,
 		imageRetention:        toolsutil.NewImageToolRetentionStore(),
-	}, nil
+	}
+	if opts.CoderSessions == nil {
+		rt.CoderSessions.SetIdleSleepTimeout(engineToolsConfig.CoderIdleSleepTimeout)
+	}
+	return rt, nil
 }
 
 func Bootstrap(d depsutil.CommonDependencies, opts BootstrapOptions) (*Runtime, error) {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/mcphost"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
@@ -160,9 +161,10 @@ func consoleEngineToolsConfigFromReader(r interface {
 			"grok":    r.GetBool("tools.coder.bypass_approvals.grok"),
 			"copilot": r.GetBool("tools.coder.bypass_approvals.copilot"),
 		},
-		WorkerNameSet:       agent.NormalizeWorkerNameSet(r.GetString("tools.agent_name_set")),
-		WorkerRoles:         rolesets.WorkerRoles(r),
-		AgentMaxConcurrency: agent.NormalizeAgentMaxConcurrency(r.GetInt("tools.agent_max_concurrency")),
+		CoderIdleSleepTimeout: codersessions.IdleSleepTimeoutFromReader(r),
+		WorkerNameSet:         agent.NormalizeWorkerNameSet(r.GetString("tools.agent_name_set")),
+		WorkerRoles:           rolesets.WorkerRoles(r),
+		AgentMaxConcurrency:   agent.NormalizeAgentMaxConcurrency(r.GetInt("tools.agent_max_concurrency")),
 	}
 }
 

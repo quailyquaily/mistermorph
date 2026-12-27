@@ -899,6 +899,7 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 		currentProfile = taskRoute.Profile
 	}
 	var coderSessions codersessions.Sessions
+	coderSessions.SetIdleSleepTimeout(engineToolsConfig.CoderIdleSleepTimeout)
 	defer coderSessions.Close()
 	engineOptions := []agent.Option{
 		agent.WithCoderSessions(taskruntime.CoderSessionRunner(&coderSessions, "run", false, nil)),

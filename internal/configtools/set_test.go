@@ -99,6 +99,9 @@ func TestSetReadsValuesAsYAMLAndValidatesThemAgainstTheRegistry(t *testing.T) {
 		want        string
 	}{
 		{"tools.bash.timeout", "90s", "timeout: 90s"},
+		{"tools.coder.idle_sleep_timeout", "15m", "idle_sleep_timeout: 15m"},
+		{"tools.coder.idle_sleep_timeout", "off", "idle_sleep_timeout: off"},
+		{"tools.coder.idle_sleep_timeout", "0s", "idle_sleep_timeout: 0s"},
 		{"max_steps", "12", "max_steps: 12"},
 		{"tools.write_file.enabled", "false", "enabled: false"},
 		{"llm.abilities", "[text, image]", "- image"},
@@ -124,6 +127,8 @@ func TestSetReadsValuesAsYAMLAndValidatesThemAgainstTheRegistry(t *testing.T) {
 		{"max_steps", "abc", "must be an integer"},
 		{"max_steps", "0", "at least"},
 		{"tools.bash.timeout", "soon", "duration"},
+		{"tools.coder.idle_sleep_timeout", "-5m", "duration"},
+		{"tools.coder.idle_sleep_timeout", "never", "duration"},
 		{"llm.abilities", "[telepathy]", "must be one of"},
 		{"context_compaction.trigger_ratio", "2", "at most"},
 		{"llm.model", "[a, b]", "must be text"},

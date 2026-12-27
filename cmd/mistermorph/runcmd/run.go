@@ -19,6 +19,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/awarenessutil"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
+	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
 	"github.com/quailyquaily/mistermorph/internal/jobrefs"
@@ -418,10 +419,11 @@ func New(deps Dependencies) *cobra.Command {
 						strings.TrimSpace(viper.GetString("file_cache_dir")),
 						strings.TrimSpace(viper.GetString("file_state_dir")),
 					),
-					CoderEnv:            shellenv.CoderEnvFromConfig(viper.GetViper()),
-					WorkerNameSet:       agent.NormalizeWorkerNameSet(viper.GetString("tools.agent_name_set")),
-					WorkerRoles:         rolesets.WorkerRoles(viper.GetViper()),
-					AgentMaxConcurrency: agent.NormalizeAgentMaxConcurrency(viper.GetInt("tools.agent_max_concurrency")),
+					CoderEnv:              shellenv.CoderEnvFromConfig(viper.GetViper()),
+					CoderIdleSleepTimeout: codersessions.IdleSleepTimeoutFromReader(viper.GetViper()),
+					WorkerNameSet:         agent.NormalizeWorkerNameSet(viper.GetString("tools.agent_name_set")),
+					WorkerRoles:           rolesets.WorkerRoles(viper.GetViper()),
+					AgentMaxConcurrency:   agent.NormalizeAgentMaxConcurrency(viper.GetInt("tools.agent_max_concurrency")),
 				},
 				clientDecorator:   clientDecorator,
 				createLLMClient:   createLLMClient,

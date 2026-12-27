@@ -13,6 +13,7 @@ import (
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
+	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/spf13/viper"
@@ -59,12 +60,13 @@ func agentLimitsFromReader(r ConfigReader) agent.Limits {
 
 func engineToolsConfigFromReader(r ConfigReader) agent.EngineToolsConfig {
 	return agent.EngineToolsConfig{
-		SpawnEnabled:        r.GetBool("tools.spawn.enabled"),
-		CoderEnabled:        r.GetBool("tools.coder.enabled"),
-		CoderEnv:            shellenv.CoderEnvFromConfig(r),
-		WorkerNameSet:       agent.NormalizeWorkerNameSet(r.GetString("tools.agent_name_set")),
-		WorkerRoles:         rolesets.WorkerRoles(r),
-		AgentMaxConcurrency: agent.NormalizeAgentMaxConcurrency(r.GetInt("tools.agent_max_concurrency")),
+		SpawnEnabled:          r.GetBool("tools.spawn.enabled"),
+		CoderEnabled:          r.GetBool("tools.coder.enabled"),
+		CoderEnv:              shellenv.CoderEnvFromConfig(r),
+		CoderIdleSleepTimeout: codersessions.IdleSleepTimeoutFromReader(r),
+		WorkerNameSet:         agent.NormalizeWorkerNameSet(r.GetString("tools.agent_name_set")),
+		WorkerRoles:           rolesets.WorkerRoles(r),
+		AgentMaxConcurrency:   agent.NormalizeAgentMaxConcurrency(r.GetInt("tools.agent_max_concurrency")),
 	}
 }
 

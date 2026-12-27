@@ -161,17 +161,13 @@ func (s *session) agyACP(ctx context.Context, req Request) (string, coderusage.R
 		s.rpc = r
 		initCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		s.acpCanReopen = false
 		raw, err := r.call(initCtx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "mistermorph", "version": "1"}}, nil)
 		if err != nil {
 			return "", run, false, err
 		}
-		var capabilities struct {
-			AgentCapabilities struct {
-				SessionCapabilities map[string]json.RawMessage `json:"sessionCapabilities"`
-				LoadSession         bool                       `json:"loadSession"`
-			} `json:"agentCapabilities"`
-		}
-		_ = json.Unmarshal(raw, &capabilities)
+		reopenMethod := acpReopenMethod(raw)
+		s.acpCanReopen = reopenMethod != ""
 		openAuthErr := func(err error) bool {
 			return coderusage.IsAgyAuthError(err.Error()) || strings.Contains(strings.ToLower(err.Error()), "auth")
 		}
@@ -181,15 +177,9 @@ func (s *session) agyACP(ctx context.Context, req Request) (string, coderusage.R
 		}
 		opened := false
 		if resumeID != "" {
-			method := ""
-			if _, ok := capabilities.AgentCapabilities.SessionCapabilities["resume"]; ok {
-				method = "session/resume"
-			} else if capabilities.AgentCapabilities.LoadSession {
-				method = "session/load"
-			}
-			if method != "" {
+			if reopenMethod != "" {
 				// No handler during reopen: session/load replays earlier conversation messages.
-				raw, err = r.call(initCtx, method, map[string]any{"sessionId": resumeID, "cwd": req.CWD, "mcpServers": []any{}}, nil)
+				raw, err = r.call(initCtx, reopenMethod, map[string]any{"sessionId": resumeID, "cwd": req.CWD, "mcpServers": []any{}}, nil)
 				if err == nil {
 					opened = true
 				} else if openAuthErr(err) {

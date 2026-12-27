@@ -11,6 +11,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/channelopts"
 	"github.com/quailyquaily/mistermorph/internal/chatinfo"
+	"github.com/quailyquaily/mistermorph/internal/codersessions"
 	"github.com/quailyquaily/mistermorph/internal/jobconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/logutil"
@@ -84,21 +85,22 @@ func loadRuntimeSnapshotFromReader(v *viper.Viper) runtimeSnapshot {
 		SkillsConfig:   cloneSkillsConfig(skillsutil.SkillsConfigFromReader(v)),
 		StaticRegistry: staticRegistry,
 		Registry: registrySnapshot{
-			ToolsSpawnEnabled:         v.GetBool("tools.spawn.enabled"),
-			ToolsCoderEnabled:         v.GetBool("tools.coder.enabled"),
-			ToolsCoderEnv:             shellenv.CoderEnvFromConfig(v),
-			ToolsCoderExtraEnv:        parseCoderExtraEnv(v.Get("tools.coder.env")),
-			ToolsAgentNameSet:         agent.NormalizeWorkerNameSet(v.GetString("tools.agent_name_set")),
-			ToolsAgentRoles:           rolesets.WorkerRoles(v),
-			ToolsAgentMaxConcurrency:  agent.NormalizeAgentMaxConcurrency(v.GetInt("tools.agent_max_concurrency")),
-			ToolsPlanCreateEnabled:    v.GetBool("tools.plan_create.enabled"),
-			ToolsPlanCreateMaxSteps:   v.GetInt("tools.plan_create.max_steps"),
-			ToolsJobManageEnabled:     jobconfig.ToolEnabled(v),
-			ToolsImageGenerateEnabled: v.GetBool("tools.image_generate.enabled"),
-			ToolsImageEditEnabled:     v.GetBool("tools.image_edit.enabled"),
-			TaskPersistenceTargets:    append([]string(nil), v.GetStringSlice("tasks.persistence_targets")...),
-			ToolSearch:                runtimeTools.ToolSearch,
-			CodeMode:                  runtimeTools.CodeMode,
+			ToolsSpawnEnabled:          v.GetBool("tools.spawn.enabled"),
+			ToolsCoderEnabled:          v.GetBool("tools.coder.enabled"),
+			ToolsCoderEnv:              shellenv.CoderEnvFromConfig(v),
+			ToolsCoderExtraEnv:         parseCoderExtraEnv(v.Get("tools.coder.env")),
+			ToolsCoderIdleSleepTimeout: codersessions.IdleSleepTimeoutFromReader(v),
+			ToolsAgentNameSet:          agent.NormalizeWorkerNameSet(v.GetString("tools.agent_name_set")),
+			ToolsAgentRoles:            rolesets.WorkerRoles(v),
+			ToolsAgentMaxConcurrency:   agent.NormalizeAgentMaxConcurrency(v.GetInt("tools.agent_max_concurrency")),
+			ToolsPlanCreateEnabled:     v.GetBool("tools.plan_create.enabled"),
+			ToolsPlanCreateMaxSteps:    v.GetInt("tools.plan_create.max_steps"),
+			ToolsJobManageEnabled:      jobconfig.ToolEnabled(v),
+			ToolsImageGenerateEnabled:  v.GetBool("tools.image_generate.enabled"),
+			ToolsImageEditEnabled:      v.GetBool("tools.image_edit.enabled"),
+			TaskPersistenceTargets:     append([]string(nil), v.GetStringSlice("tasks.persistence_targets")...),
+			ToolSearch:                 runtimeTools.ToolSearch,
+			CodeMode:                   runtimeTools.CodeMode,
 		},
 		Guard:               guardConfig,
 		Telegram:            channelopts.TelegramConfigFromReader(v),

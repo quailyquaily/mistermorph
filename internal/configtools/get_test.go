@@ -110,6 +110,10 @@ func TestGetKeyAndNestedSection(t *testing.T) {
 	if out.Key == nil || out.Key.Value != "45s" || out.Key.Type != "duration" || out.Key.Default != "1m0s" {
 		t.Fatalf("tools.bash.timeout = %+v", out.Key)
 	}
+	coderSleep, _ := runGet(t, path, "tools.coder.idle_sleep_timeout")
+	if coderSleep.Key == nil || coderSleep.Key.Set || coderSleep.Key.Type != "duration" || coderSleep.Key.Default != "30m" || !coderSleep.Key.Settable || !strings.Contains(coderSleep.Key.Comment, "reclaim memory") {
+		t.Fatalf("tools.coder.idle_sleep_timeout = %+v", coderSleep.Key)
+	}
 	maxSteps, _ := runGet(t, path, "max_steps")
 	if maxSteps.Key == nil || maxSteps.Key.Set || maxSteps.Key.Default == nil || maxSteps.Key.Min == nil {
 		t.Fatalf("max_steps = %+v, want unset with a default and a minimum", maxSteps.Key)
