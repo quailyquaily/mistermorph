@@ -71,28 +71,36 @@ func (c *fallbackClient) Chat(ctx context.Context, req llm.Request) (llm.Result,
 	if c == nil || c.primary == nil {
 		return llm.Result{}, errors.New("fallback client is not initialized")
 	}
-	result, err := c.chatWithRetry(ctx, c.primary, req, c.primaryProfile)
-	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) || len(c.fallbacks) == 0 {
-		return result, err
+	hasFallbacks := len(c.fallbacks) > 0
+	result, primaryAttempts, primaryErr := c.chatWithRetryFrom(ctx, c.primary, req, c.primaryProfile, 0, hasFallbacks)
+	if primaryErr == nil || ctx.Err() != nil || errors.Is(primaryErr, context.Canceled) || !hasFallbacks {
+		return result, primaryErr
 	}
-	reason, ok := fallbackEligibleReason(err)
+	reason, ok := fallbackEligibleReason(primaryErr)
 	if !ok {
-		return llm.Result{}, err
+		return llm.Result{}, primaryErr
 	}
-	c.logFallback("llm_profile_fallback_triggered", 0, "", "", reason, err)
+	c.logFallback("llm_profile_fallback_triggered", 0, "", "", reason, primaryErr)
 
-	lastErr := err
+	maxRetries := effectiveMaxRetries(req)
+	primaryCanResume429 := primaryAttempts <= maxRetries && isRetryableTransient429(primaryErr, reason)
+
+	lastErr := primaryErr
 	for idx, fallback := range c.fallbacks {
 		fallbackReq := req
 		fallbackReq.Model = fallback.Model
+		moreAlternatives := idx+1 < len(c.fallbacks) || primaryCanResume429
 
-		result, err = c.chatWithRetry(ctx, fallback.Client, fallbackReq, fallback.Profile)
+		result, _, err := c.chatWithRetryFrom(ctx, fallback.Client, fallbackReq, fallback.Profile, 0, moreAlternatives)
 		if err == nil {
 			c.logFallback("llm_profile_fallback_succeeded", idx+1, fallback.Profile, fallback.Model, reason, lastErr)
 			return result, nil
 		}
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 			return llm.Result{}, err
+		}
+		if isContextLengthFailure(err, fallbackReq) {
+			return llm.Result{}, llm.MarkContextLengthError(err)
 		}
 		lastErr = err
 		nextReason, eligible := fallbackEligibleReason(err)
@@ -102,6 +110,22 @@ func (c *fallbackClient) Chat(ctx context.Context, req llm.Request) (llm.Result,
 		c.logFallback("llm_profile_fallback_candidate_failed", idx+1, fallback.Profile, fallback.Model, nextReason, err)
 	}
 	c.logFallback("llm_profile_fallback_exhausted", len(c.fallbacks), "", "", reason, lastErr)
+
+	// When all fallbacks are exhausted and primary deferred remaining retries due to a transient
+	// 429 (Retry-After <= 60s), finish primary's remaining retry budget up to maxRetries.
+	if primaryCanResume429 {
+		resumeAttempt := primaryAttempts - 1
+		if shouldRetry, minDelay, capDelay := decideSameProfileRetry(primaryErr, reason, resumeAttempt, false); shouldRetry {
+			if sleepErr := c.waitBeforeRetry(ctx, req, c.primaryProfile, resumeAttempt, maxRetries, normalizeRetryReason(primaryErr, reason), minDelay, capDelay, primaryErr); sleepErr != nil {
+				return llm.Result{}, sleepErr
+			}
+			resumedRes, _, resumedErr := c.chatWithRetryFrom(ctx, c.primary, req, c.primaryProfile, primaryAttempts, false)
+			if resumedErr == nil {
+				return resumedRes, nil
+			}
+			return llm.Result{}, resumedErr
+		}
+	}
 	return llm.Result{}, lastErr
 }
 
@@ -140,7 +164,7 @@ func (c *fallbackClient) logFallback(event string, attempt int, profile string, 
 }
 
 func fallbackEligibleReason(err error) (string, bool) {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, errStreamConsumer) {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, errStreamConsumer) || llm.IsContextLengthError(err) {
 		return "", false
 	}
 	if errors.Is(err, errInvalidResponse) {
@@ -153,11 +177,11 @@ func fallbackEligibleReason(err error) (string, bool) {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return "timeout", true
 	}
-
-	msg := strings.ToLower(strings.TrimSpace(err.Error()))
-	if status, ok := fallbackHTTPStatus(msg); ok {
+	if status, ok := classifyHTTPStatus(err); ok {
 		return fmt.Sprintf("status_%d", status), true
 	}
+
+	msg := strings.ToLower(strings.TrimSpace(err.Error()))
 
 	switch {
 	case strings.Contains(msg, "too many requests"),

@@ -275,7 +275,10 @@ func New(deps Dependencies) *cobra.Command {
 				runParent = processsignal.InteractiveParent(runParent)
 			}
 			timeout := configutil.FlagOrViperDuration(cmd, "timeout", "timeout")
-			ctx, cancel := context.WithTimeout(runParent, timeout)
+			ctx, cancel := context.WithCancel(runParent)
+			if timeout > 0 {
+				ctx, cancel = agent.WithTaskTimeout(runParent, timeout)
+			}
 			defer cancel()
 
 			logger, err := logutil.LoggerFromViper()

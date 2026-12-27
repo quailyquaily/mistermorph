@@ -133,8 +133,8 @@ func (p *concurrencyProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 		case strings.HasPrefix(marker, "conc-fail-"):
-			// Rate limits are not retried on the same profile, so the task fails at once.
-			http.Error(w, `{"error":{"message":"rate limit: simulated failure","type":"rate_limit_error"}}`, http.StatusTooManyRequests)
+			// Hard-quota 429 errors are not retried on the same profile, so the task fails at once.
+			http.Error(w, `{"error":{"message":"insufficient_quota: simulated failure","type":"insufficient_quota"}}`, http.StatusTooManyRequests)
 			return
 		}
 		output = fmt.Sprintf(`{"type":"final","output":"answer for %s","is_lightweight":false}`, marker)
