@@ -26,6 +26,19 @@ test("a code's text is a server address by the typed address's rules, and nothin
     ["morph.example.com", "https://morph.example.com"],
     // What the address is saved as: no query, no fragment.
     ["http://10.0.0.5:9080/?token=abc#x", "http://10.0.0.5:9080"],
+    // morph-relay-e2e/v1 pairing URIs (relay + optional LAN, or LAN-only).
+    [
+      "  morph://connect?r=wss%3A%2F%2Frelay.example.com&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&e2e=1&l=ws%3A%2F%2F192.168.1.20%3A23019  ",
+      "morph://connect?r=https%3A%2F%2Frelay.example.com&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&e2e=1&l=ws%3A%2F%2F192.168.1.20%3A23019",
+    ],
+    [
+      "morph://connect?l=ws%3A%2F%2F192.168.1.20%3A23019&k=EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE&e2e=1",
+      "morph://connect?l=ws%3A%2F%2F192.168.1.20%3A23019&k=EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE&e2e=1",
+    ],
+    // Malformed pairing URIs are rejected.
+    ["morph://connect?r=wss%3A%2F%2Frelay.example.com&k=short&e2e=1", null],
+    ["morph://connect?r=wss%3A%2F%2Frelay.example.com&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", null],
+    ["morph://connect?k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&e2e=1", null],
     // Not addresses.
     ["", null],
     ["   ", null],

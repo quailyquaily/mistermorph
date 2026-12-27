@@ -835,6 +835,18 @@ console:
   # keep their own max_concurrency, and there is no process-wide total. Set 1 to run one topic
   # at a time; values below 1 use the default (8). Applied when Console reloads its config.
   max_concurrency: 8
+  # Zero-knowledge E2EE remote pairing (`morph-relay-e2e/v1`) for the Mobile and remote Desktop
+  # Console apps. Pairing is off by default; turning it on generates a 256-bit pairing code in
+  # agent.db (never kept in config.yaml or shown to tools) and renders a `morph://connect` QR code
+  # in Settings > Remote Control.
+  pairing:
+    enabled: false
+    # Open an E2EE-only WebSocket listener on 0.0.0.0:<lan_port> (even when `listen` is loopback)
+    # so paired devices on the same Wi-Fi or Tailnet connect or upgrade directly without cloud latency.
+    # Only `/__morph_e2e__` is served on this port; all plaintext HTTP requests are rejected.
+    lan_direct: true
+    # Preferred TCP port for the E2EE LAN/Tailnet listener (falls back to an ephemeral port if busy).
+    lan_port: 23019
   # Channel runtimes managed in-process by `morph console serve`.
   # Managed runtimes are merged into Console itself:
   # - they do not appear as separate endpoints

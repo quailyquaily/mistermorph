@@ -57,6 +57,8 @@ type deviceRecord struct {
 	ExpiresAt time.Time
 	// TrustExpiresAt is when its trust ends; zero for a device that is not trusted.
 	TrustExpiresAt time.Time
+	// Paired reports whether the device authenticated via a morph-relay-e2e/v1 pairing code.
+	Paired bool
 }
 
 var errDevicesUnavailable = errors.New("devices are kept only with a state folder")
@@ -108,13 +110,26 @@ func newDeviceID() (string, error) {
 // deviceForLoginTx returns the id of the login's device: the one its client was before, brought up
 // to date, or a new one.
 func deviceForLoginTx(ctx context.Context, tx *sql.Tx, dev sessionDevice, now time.Time) (string, error) {
+	return deviceForLoginWithPairedTx(ctx, tx, dev, false, now)
+}
+
+func deviceForLoginWithPairedTx(ctx context.Context, tx *sql.Tx, dev sessionDevice, paired bool, now time.Time) (string, error) {
 	stamp := agentdb.FormatTime(now)
+	pairedInt := 0
+	if paired {
+		pairedInt = 1
+	}
 	if key := dev.clientKey(); key != "" {
 		var id string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM console_devices WHERE client_key = ?`, key).Scan(&id)
 		if err == nil {
-			_, err = tx.ExecContext(ctx, `UPDATE console_devices SET name = ?, platform = ?, user_agent = ?, last_ip = ?, last_seen_at = ? WHERE id = ?`,
-				dev.Name, dev.Platform, dev.UserAgent, dev.IP, stamp, id)
+			if paired {
+				_, err = tx.ExecContext(ctx, `UPDATE console_devices SET name = ?, platform = ?, user_agent = ?, last_ip = ?, last_seen_at = ?, paired = 1 WHERE id = ?`,
+					dev.Name, dev.Platform, dev.UserAgent, dev.IP, stamp, id)
+			} else {
+				_, err = tx.ExecContext(ctx, `UPDATE console_devices SET name = ?, platform = ?, user_agent = ?, last_ip = ?, last_seen_at = ? WHERE id = ?`,
+					dev.Name, dev.Platform, dev.UserAgent, dev.IP, stamp, id)
+			}
 			return id, err
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -125,8 +140,8 @@ func deviceForLoginTx(ctx context.Context, tx *sql.Tx, dev sessionDevice, now ti
 	if err != nil {
 		return "", err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO console_devices (id, client_key, name, platform, user_agent, last_ip, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, dev.clientKey(), dev.Name, dev.Platform, dev.UserAgent, dev.IP, stamp, stamp)
+	_, err = tx.ExecContext(ctx, `INSERT INTO console_devices (id, client_key, name, platform, user_agent, last_ip, created_at, last_seen_at, paired) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, dev.clientKey(), dev.Name, dev.Platform, dev.UserAgent, dev.IP, stamp, stamp, pairedInt)
 	return id, err
 }
 
@@ -152,7 +167,8 @@ func (s *sessionStore) Devices() ([]deviceRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT d.id, d.name, d.platform, d.user_agent, d.last_ip, d.created_at, d.last_seen_at,
 			COALESCE(MAX(CASE WHEN s.expires_at > ? THEN s.expires_at END), ''),
-			CASE WHEN d.trust_key <> '' AND d.trust_expires_at > ? THEN d.trust_expires_at ELSE '' END
+			CASE WHEN d.trust_key <> '' AND d.trust_expires_at > ? THEN d.trust_expires_at ELSE '' END,
+			d.paired
 		FROM console_devices d LEFT JOIN console_sessions s ON s.device_id = d.id
 		GROUP BY d.id
 		HAVING MAX(CASE WHEN s.expires_at > ? THEN 1 ELSE 0 END) = 1 OR (d.trust_key <> '' AND d.trust_expires_at > ?)
@@ -165,9 +181,11 @@ func (s *sessionStore) Devices() ([]deviceRecord, error) {
 	for rows.Next() {
 		var rec deviceRecord
 		var created, seen, expires, trustExpires string
-		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Platform, &rec.UserAgent, &rec.LastIP, &created, &seen, &expires, &trustExpires); err != nil {
+		var pairedInt int
+		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Platform, &rec.UserAgent, &rec.LastIP, &created, &seen, &expires, &trustExpires, &pairedInt); err != nil {
 			return nil, err
 		}
+		rec.Paired = pairedInt != 0
 		rec.CreatedAt, _ = agentdb.ParseTime(created)
 		rec.LastSeenAt, _ = agentdb.ParseTime(seen)
 		if expires != "" {
@@ -183,17 +201,115 @@ func (s *sessionStore) Devices() ([]deviceRecord, error) {
 
 // DeviceOf returns the id of the device a live session belongs to, or "".
 func (s *sessionStore) DeviceOf(token string) string {
-	if s == nil || s.db == nil || strings.TrimSpace(token) == "" {
+	if s == nil || strings.TrimSpace(token) == "" {
 		return ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		sess, ok := s.sessions[tokenHash(token)]
+		if !ok || !sess.ExpiresAt.After(s.nowUTC()) {
+			return ""
+		}
+		return sess.DeviceID
+	}
 	var id string
 	if err := s.db.QueryRowContext(context.Background(), `SELECT device_id FROM console_sessions WHERE token_hash = ? AND expires_at > ?`,
 		tokenHash(token), agentdb.FormatTime(s.nowUTC())).Scan(&id); err != nil {
 		return ""
 	}
 	return id
+}
+
+// ClientKeyOfDevice returns the persisted client_key of device id, or "".
+func (s *sessionStore) ClientKeyOfDevice(id string) string {
+	if s == nil || strings.TrimSpace(id) == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return ""
+	}
+	var key string
+	_ = s.db.QueryRowContext(context.Background(), `SELECT client_key FROM console_devices WHERE id = ?`, strings.TrimSpace(id)).Scan(&key)
+	return key
+}
+
+// ClientKeysExceptDevice returns all non-empty client_key values for devices other than keepID.
+func (s *sessionStore) ClientKeysExceptDevice(keepID string) []string {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.QueryContext(context.Background(),
+		`SELECT client_key FROM console_devices WHERE id <> ? AND client_key <> ''`,
+		strings.TrimSpace(keepID),
+	)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err == nil && strings.TrimSpace(k) != "" {
+			keys = append(keys, strings.TrimSpace(k))
+		}
+	}
+	return keys
+}
+
+// HasPairedDevices reports whether any live E2EE-paired device session exists in console_devices.
+func (s *sessionStore) HasPairedDevices() bool {
+	if s == nil || s.db == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := agentdb.FormatTime(s.nowUTC())
+	var one int
+	err := s.db.QueryRowContext(context.Background(), `
+		SELECT 1
+		FROM console_devices d JOIN console_sessions cs ON cs.device_id = d.id
+		WHERE d.paired = 1 AND cs.expires_at > ?
+		LIMIT 1`, now).Scan(&one)
+	return err == nil
+}
+
+// RevokePairedDevices ends all sessions belonging to E2EE-paired devices (called on connectCode rotation).
+func (s *sessionStore) RevokePairedDevices() (int, error) {
+	if s == nil {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		ended := 0
+		for h, sess := range s.sessions {
+			if sess.Paired {
+				delete(s.sessions, h)
+				ended++
+			}
+		}
+		return ended, nil
+	}
+	ctx := context.Background()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM console_sessions WHERE device_id IN (SELECT id FROM console_devices WHERE paired = 1)`); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM console_devices WHERE paired = 1`)
+	if err != nil {
+		return 0, err
+	}
+	ended, _ := res.RowsAffected()
+	return int(ended), tx.Commit()
 }
 
 // RevokeDevice ends a device's sessions and forgets it. It reports whether there was such a device.
@@ -387,17 +503,28 @@ func deviceJSON(rec deviceRecord, currentID string) map[string]any {
 		"logged_in":        !rec.ExpiresAt.IsZero(),
 		"trusted":          !rec.TrustExpiresAt.IsZero(),
 		"trust_expires_at": stamp(rec.TrustExpiresAt),
+		"paired":           rec.Paired,
 	}
 }
 
-// handleAuthDevices lists the devices that are logged in. A console without a password has none to
-// manage: anyone who reaches it is in.
+func (s *server) devicesManaged() bool {
+	if s == nil {
+		return false
+	}
+	if !s.authState().disabled() {
+		return true
+	}
+	return s.pairingDevicesManaged()
+}
+
+// handleAuthDevices lists the devices that are logged in. A console without a password and without
+// E2EE pairing has none to manage: anyone who reaches it is in.
 func (s *server) handleAuthDevices(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if s.authState().disabled() {
+	if !s.devicesManaged() {
 		writeJSON(w, http.StatusOK, map[string]any{"managed": false, "items": []any{}})
 		return
 	}
@@ -410,8 +537,7 @@ func (s *server) handleAuthDevices(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list devices")
 		return
 	}
-	token, _ := bearerToken(r)
-	current := s.sessions.DeviceOf(token)
+	current := s.requestDeviceID(r)
 	items := make([]map[string]any, 0, len(records))
 	for _, rec := range records {
 		items = append(items, deviceJSON(rec, current))
@@ -426,7 +552,7 @@ func (s *server) handleAuthDevicesRevoke(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if s.authState().disabled() {
+	if !s.devicesManaged() {
 		writeError(w, http.StatusConflict, "a console without a password has no devices to log out")
 		return
 	}
@@ -443,22 +569,24 @@ func (s *server) handleAuthDevicesRevoke(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "give id or others, one of them")
 		return
 	}
-	token, _ := bearerToken(r)
-	current := s.sessions.DeviceOf(token)
+	current := s.requestDeviceID(r)
 	if req.Others {
-		if current == "" {
+		if current == "" && !s.authState().disabled() {
 			writeError(w, http.StatusConflict, "the caller's own device is not known")
 			return
 		}
+		otherKeys := s.sessions.ClientKeysExceptDevice(current)
 		ended, err := s.sessions.RevokeAllExcept(current)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to log out the other devices")
 			return
 		}
+		s.terminatePairingSessionsExceptDevice(current, otherKeys...)
 		s.logger().Info("console_devices_revoked", "scope", "others", "count", ended)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": ended})
 		return
 	}
+	clientKey := s.sessions.ClientKeyOfDevice(req.ID)
 	found, err := s.sessions.RevokeDevice(req.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to log out the device")
@@ -468,6 +596,7 @@ func (s *server) handleAuthDevicesRevoke(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "no such device")
 		return
 	}
+	s.terminatePairingSessionsForDevice(req.ID, clientKey)
 	s.logger().Info("console_devices_revoked", "scope", "one", "device", req.ID, "current", req.ID == current)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": 1})
 }

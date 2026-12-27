@@ -28,6 +28,7 @@ func TestRuntimeDefaultsMatchConfigTemplate(t *testing.T) {
 		"tools.agent_max_concurrency":       DefaultAgentMaxConcurrency,
 		"tools.bash.max_output_bytes":       30000,
 		"tools.powershell.max_output_bytes": 30000,
+		"console.pairing.lan_port":          DefaultConsolePairingLANPort,
 	} {
 		t.Run(key, func(t *testing.T) {
 			if got := defaults.GetInt(key); got != want {

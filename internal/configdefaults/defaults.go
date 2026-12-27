@@ -42,6 +42,7 @@ const (
 	DefaultAgentLinkQueueTTL                 = 24 * time.Hour
 	DefaultAgentLinkInactiveAfter            = 24 * time.Hour
 	DefaultAgentLinkReplyTimeout             = 2 * time.Minute
+	DefaultConsolePairingLANPort             = 23019
 )
 
 // Apply sets all shared defaults used by CLI and desktop console mode.
@@ -133,6 +134,9 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("console.endpoints", []map[string]any{})
 	v.SetDefault("console.max_concurrency", DefaultChannelMaxConcurrency)
 	v.SetDefault("console.user_name", "")
+	v.SetDefault("console.pairing.enabled", false)
+	v.SetDefault("console.pairing.lan_direct", true)
+	v.SetDefault("console.pairing.lan_port", DefaultConsolePairingLANPort)
 
 	v.SetDefault("telegram.poll_timeout", DefaultTelegramPollTimeout)
 	v.SetDefault("telegram.group_trigger_mode", DefaultGroupTriggerMode)

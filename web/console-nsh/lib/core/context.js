@@ -5,6 +5,7 @@ import { CONSOLE_LOCAL_ENDPOINT_REF } from "./endpoints";
 import { loadResource, resourceKey } from "./resources";
 import { cacheClear } from "./resource-cache.js";
 import { basePath as hostBasePath, deviceIdentity, isVisible, onUserActivity, origin as hostOrigin } from "../platform";
+import { consoleFetch, openConsoleWebSocket } from "../e2eTransport";
 import { ApiError, httpFailure, networkFailure } from "./request-error.js";
 import { createSessionActivityTracker } from "./session-activity.js";
 
@@ -131,7 +132,7 @@ async function apiFetch(pathname, options = {}) {
   let resp;
   let raw;
   try {
-    resp = await fetch(`${API_BASE}${pathname}`, {
+    resp = await consoleFetch(`${API_BASE}${pathname}`, {
       method,
       headers,
       body,
@@ -174,7 +175,7 @@ async function apiFetchBlob(pathname, options = {}) {
     headers.Authorization = `Bearer ${sentToken}`;
   }
 
-  const resp = await fetch(`${API_BASE}${pathname}`, {
+  const resp = await consoleFetch(`${API_BASE}${pathname}`, {
     method,
     headers,
     cache: options.cache || "no-store",
@@ -579,6 +580,7 @@ export {
   createConsoleStreamTicket,
   buildConsoleStreamURL,
   buildConsoleNotificationURL,
+  openConsoleWebSocket,
   runtimeEndpointByRef,
   supportsConsoleTaskStream,
   taskEndpointRefsForSelection,

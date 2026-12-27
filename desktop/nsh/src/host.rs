@@ -709,6 +709,24 @@ pub fn install(host: &HostChannel, desktop: &Arc<Desktop>) {
     });
 
     let d = desktop.clone();
+    host.handle("morph.file.read", move |call| {
+        let d = d.clone();
+        on_thread(call, move |data| {
+            let id = text(&data, "id");
+            let name = text(&data, "name");
+            let image: Option<crate::files::ImageTarget> = data
+                .get("image")
+                .filter(|v| !v.is_null())
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| e.to_string())?;
+            let picked = d.file_for_upload(&id)?;
+            crate::files::read_for_js(&picked, &name, image.as_ref())
+        });
+    });
+
+    let d = desktop.clone();
     let channel = host.clone();
     host.handle("morph.file.upload", move |call| {
         let d = d.clone();

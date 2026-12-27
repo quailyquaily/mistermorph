@@ -105,6 +105,7 @@ import { arrangeTopicGroups, normalizeTopicLayout, orderGroupTopics } from "../.
 import {
   apiFetch,
   buildConsoleStreamURL,
+  openConsoleWebSocket,
   noteUserActivity,
   createConsoleStreamTicket,
   currentLocale,
@@ -3373,7 +3374,7 @@ export function createChatController() {
     if (!url) return;
     let socket: WebSocket;
     try {
-      socket = new WebSocket(url);
+      socket = openConsoleWebSocket(url);
     } catch (error) {
       // Polling stays the fallback.
       console.warn("chat: task stream", errorMessage(error, ""));

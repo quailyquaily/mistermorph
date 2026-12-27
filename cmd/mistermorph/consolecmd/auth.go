@@ -63,6 +63,8 @@ func (v *passwordVerifier) Verify(candidate string) bool {
 
 type tokenSession struct {
 	ExpiresAt time.Time
+	DeviceID  string
+	Paired    bool
 }
 
 const (
@@ -204,14 +206,50 @@ func (s *sessionStore) Create(ttl time.Duration) (string, time.Time, error) {
 
 // CreateFor makes a session of the device dev says it is.
 func (s *sessionStore) CreateFor(ttl time.Duration, dev sessionDevice) (string, time.Time, error) {
+	tok, _, exp, err := s.createWithOptions(ttl, dev, false)
+	return tok, exp, err
+}
+
+// CreatePairedFor makes an E2EE-paired device session recorded in console_devices (paired = 1).
+func (s *sessionStore) CreatePairedFor(ttl time.Duration, dev sessionDevice) (string, string, time.Time, error) {
+	return s.createWithOptions(ttl, dev, true)
+}
+
+// CreateForDevice makes an in-memory ticket bound to an existing deviceID (e.g. one-time stream tickets).
+func (s *sessionStore) CreateForDevice(ttl time.Duration, deviceID string) (string, time.Time, error) {
 	if s == nil {
 		return "", time.Time{}, fmt.Errorf("nil session store")
+	}
+	deviceID = strings.TrimSpace(deviceID)
+	if s.db != nil || deviceID == "" {
+		return s.Create(ttl)
+	}
+	ttl = normalizeSessionTTL(ttl)
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", time.Time{}, err
+	}
+	token := base64.RawURLEncoding.EncodeToString(buf)
+	hash := tokenHash(token)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.nowUTC()
+	expiresAt := sessionExpiresAt(now, ttl)
+	s.pruneExpiredLocked(now)
+	s.sessions[hash] = tokenSession{ExpiresAt: expiresAt, DeviceID: deviceID}
+	return token, expiresAt, nil
+}
+
+func (s *sessionStore) createWithOptions(ttl time.Duration, dev sessionDevice, paired bool) (string, string, time.Time, error) {
+	if s == nil {
+		return "", "", time.Time{}, fmt.Errorf("nil session store")
 	}
 	ttl = normalizeSessionTTL(ttl)
 
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
 	token := base64.RawURLEncoding.EncodeToString(buf)
 	hash := tokenHash(token)
@@ -224,32 +262,33 @@ func (s *sessionStore) CreateFor(ttl time.Duration, dev sessionDevice) (string, 
 		ctx := context.Background()
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
 		defer func() { _ = tx.Rollback() }()
 		if _, err := tx.ExecContext(ctx, `DELETE FROM console_sessions WHERE expires_at <= ?`, agentdb.FormatTime(now)); err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
-		deviceID, err := deviceForLoginTx(ctx, tx, dev.normalized(), now)
+		deviceID, err := deviceForLoginWithPairedTx(ctx, tx, dev.normalized(), paired, now)
 		if err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO console_sessions (token_hash, created_at, expires_at, device_id) VALUES (?, ?, ?, ?)`,
 			hash, agentdb.FormatTime(now), agentdb.FormatTime(expiresAt), deviceID); err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
 		if err := forgetIdleDevices(ctx, tx, now); err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
 		if err := tx.Commit(); err != nil {
-			return "", time.Time{}, err
+			return "", "", time.Time{}, err
 		}
 		s.lastPrune = now
-		return token, expiresAt, nil
+		return token, deviceID, expiresAt, nil
 	}
 	s.pruneExpiredLocked(now)
-	s.sessions[hash] = tokenSession{ExpiresAt: expiresAt}
-	return token, expiresAt, nil
+	devID, _ := newDeviceID()
+	s.sessions[hash] = tokenSession{ExpiresAt: expiresAt, DeviceID: devID, Paired: paired}
+	return token, devID, expiresAt, nil
 }
 
 func (s *sessionStore) Validate(token string) (time.Time, bool) {
@@ -287,6 +326,91 @@ func (s *sessionStore) Validate(token string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return session.ExpiresAt, true
+}
+
+// ValidateDeviceSession validates token and verifies that its bound device is currently active.
+func (s *sessionStore) ValidateDeviceSession(token string) (time.Time, string, bool) {
+	if s == nil || strings.TrimSpace(token) == "" {
+		return time.Time{}, "", false
+	}
+	hash := tokenHash(token)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.nowUTC()
+	if s.db != nil {
+		ctx := context.Background()
+		if s.lastPrune.IsZero() || now.Sub(s.lastPrune) >= sessionPruneInterval {
+			if _, err := s.db.ExecContext(ctx, `DELETE FROM console_sessions WHERE expires_at <= ?`, agentdb.FormatTime(now)); err == nil {
+				s.lastPrune = now
+				_ = forgetIdleDevices(ctx, s.db, now)
+			}
+		}
+		var raw, deviceID string
+		err := s.db.QueryRowContext(ctx, `
+			SELECT cs.expires_at, cs.device_id
+			FROM console_sessions cs
+			JOIN console_devices d ON d.id = cs.device_id
+			WHERE cs.token_hash = ?`, hash).Scan(&raw, &deviceID)
+		if err != nil {
+			return time.Time{}, "", false
+		}
+		expiresAt, err := agentdb.ParseTime(raw)
+		if err != nil || !expiresAt.After(now) || strings.TrimSpace(deviceID) == "" {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM console_sessions WHERE token_hash = ?`, hash)
+			return time.Time{}, "", false
+		}
+		return expiresAt.UTC(), strings.TrimSpace(deviceID), true
+	}
+	s.pruneExpiredLocked(now)
+	session, ok := s.sessions[hash]
+	if !ok || !session.ExpiresAt.After(now) || strings.TrimSpace(session.DeviceID) == "" {
+		if !ok || !session.ExpiresAt.After(now) {
+			delete(s.sessions, hash)
+		}
+		return time.Time{}, "", false
+	}
+	return session.ExpiresAt, strings.TrimSpace(session.DeviceID), true
+}
+
+// ActiveDeviceSession checks whether deviceID still exists in console_devices with at least one unexpired session.
+func (s *sessionStore) ActiveDeviceSession(deviceID string) (time.Time, bool) {
+	deviceID = strings.TrimSpace(deviceID)
+	if s == nil || deviceID == "" {
+		return time.Time{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.nowUTC()
+	if s.db != nil {
+		ctx := context.Background()
+		var raw string
+		err := s.db.QueryRowContext(ctx, `
+			SELECT COALESCE(MAX(cs.expires_at), '')
+			FROM console_devices d
+			JOIN console_sessions cs ON cs.device_id = d.id
+			WHERE d.id = ? AND cs.expires_at > ?`,
+			deviceID, agentdb.FormatTime(now)).Scan(&raw)
+		if err != nil || strings.TrimSpace(raw) == "" {
+			return time.Time{}, false
+		}
+		expiresAt, err := agentdb.ParseTime(raw)
+		if err != nil || !expiresAt.After(now) {
+			return time.Time{}, false
+		}
+		return expiresAt.UTC(), true
+	}
+	s.pruneExpiredLocked(now)
+	var latest time.Time
+	for _, sess := range s.sessions {
+		if sess.DeviceID == deviceID && sess.ExpiresAt.After(now) && sess.ExpiresAt.After(latest) {
+			latest = sess.ExpiresAt
+		}
+	}
+	if latest.IsZero() {
+		return time.Time{}, false
+	}
+	return latest, true
 }
 
 // Renew validates a live session and, when the candidate expiry advances it by at least
@@ -360,7 +484,11 @@ func (s *sessionStore) Renew(token string, ttl time.Duration) (time.Time, bool, 
 	if !candidate.After(session.ExpiresAt) || candidate.Sub(session.ExpiresAt) < minStep {
 		return session.ExpiresAt, false, true
 	}
-	s.sessions[hash] = tokenSession{ExpiresAt: candidate}
+	s.sessions[hash] = tokenSession{
+		ExpiresAt: candidate,
+		DeviceID:  session.DeviceID,
+		Paired:    session.Paired,
+	}
 	return candidate, true, true
 }
 

@@ -600,7 +600,7 @@ func (s *server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "stream ticket store unavailable")
 		return
 	}
-	ticket, expiresAt, err := s.streamTickets.Create(consoleStreamTicketTTL)
+	ticket, expiresAt, err := s.streamTickets.CreateForDevice(consoleStreamTicketTTL, s.requestDeviceID(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create stream ticket")
 		return

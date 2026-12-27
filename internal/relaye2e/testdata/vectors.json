@@ -1,0 +1,150 @@
+{
+  "protocol": "morph-relay-e2e/v1",
+  "routing": {
+    "connect_code": "EBMWGRwfIiUoKy4xNDc6PUBDRklMT1JVWFteYWRnam0",
+    "routing_token": "r1uQWyJkt7yILuVL8GGMag",
+    "routing_id": "a5a9a8efcffb95422c8b4b527bd202b5d0540e171cf32b87250b2030ce24a590"
+  },
+  "handshake": {
+    "connect_code": "EBMWGRwfIiUoKy4xNDc6PUBDRklMT1JVWFteYWRnam0",
+    "client_priv_b64u": "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A",
+    "client_epk_b64u": "BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSs",
+    "client_nonce_b64u": "AAECAwQFBgcICQoLDA0ODw",
+    "host_priv_b64u": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A",
+    "host_epk_b64u": "BCYe-9NVDPBo7wE-1zZroy9db-VXtLKrzoreWMuhaKVeF4igsppWpqvsQITAyWvT3LymtQfzXb6p6YVwhHnYvck",
+    "host_nonce_b64u": "EBESExQVFhcYGRobHB0eHw",
+    "dh_b64u": "oLvM-C9kLEbEsb3fJldy88yidDkIzEssWGsT-Eq84Kc",
+    "transcript_hex": "443e7713316161e876216070e11022d63fc5c6c3ed8547fb964938541545d776",
+    "c2s_b64u": "8i1sArMeSBpiIgOuNMg8lgpsl_zFkQWCMQ5XRxoOAZE",
+    "s2c_b64u": "b1FzqzQ4jlYP4Hk6IkazqwyHsC6fP4epOYJe7Icy4Ow",
+    "cr_b64u": "N5GaW3U5ttFo8v08bRO2pRID1jh2UtjUksygXbnDfPA",
+    "ci_b64u": "eHm42aKV_wNQAQEkMfSsO0golUlC_j5tqtP1u_J6qPU",
+    "client_hi_json": "{\"t\":\"hi\",\"epk\":\"BB8UAUa_sbJR-E9N2-DUzc_Xev2YSpUg41eUAh-DErue7JlaCLH6dwTfPcwLUKlmUmP7dxH5X5-KRJxQluR8iSs\",\"n\":\"AAECAwQFBgcICQoLDA0ODw\",\"bin\":1}",
+    "host_hi_json": "{\"t\":\"hi\",\"epk\":\"BCYe-9NVDPBo7wE-1zZroy9db-VXtLKrzoreWMuhaKVeF4igsppWpqvsQITAyWvT3LymtQfzXb6p6YVwhHnYvck\",\"n\":\"EBESExQVFhcYGRobHB0eHw\",\"cr\":\"N5GaW3U5ttFo8v08bRO2pRID1jh2UtjUksygXbnDfPA\",\"bin\":1}",
+    "client_ok_json": "{\"t\":\"ok\",\"ci\":\"eHm42aKV_wNQAQEkMfSsO0golUlC_j5tqtP1u_J6qPU\"}",
+    "wrong_connect_code": "kZCTkpWUl5aZmJuanZyfnoGAg4KFhIeGiYiLio2Mj44",
+    "wrong_cr_b64u": "8EP1xhxPFBWzH6Ss1Vj2Or5vcwPUUFAJrn_ECfMxzxw"
+  },
+  "retired": {
+    "old_connect_code": "VVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3Q",
+    "old_routing_id": "4d118dfa3fdb813ac03c1f5e975c5377be84cf192111c59363e3a369c6a4eb53",
+    "client_nonce_b64u": "AAECAwQFBgcICQoLDA0ODw",
+    "proof_b64u": "FPK8W4kcFANWIzrKQOeJdZOL_7knAczDEuQW2mTvaoc",
+    "err_json": "{\"t\":\"err\",\"message\":\"pairing-replaced\",\"proof\":\"FPK8W4kcFANWIzrKQOeJdZOL_7knAczDEuQW2mTvaoc\"}"
+  },
+  "aead_frames": [
+    {
+      "direction": "c2s",
+      "counter": 0,
+      "header": {
+        "t": "hreq",
+        "id": 1,
+        "method": "GET",
+        "path": "/api/auth/config",
+        "headers": {
+          "Accept": [
+            "application/json"
+          ]
+        }
+      },
+      "payload_b64u": "",
+      "inner_frame_b64u": "AAAAAGZ7InQiOiJocmVxIiwiaWQiOjEsIm1ldGhvZCI6IkdFVCIsInBhdGgiOiIvYXBpL2F1dGgvY29uZmlnIiwiaGVhZGVycyI6eyJBY2NlcHQiOlsiYXBwbGljYXRpb24vanNvbiJdfX0",
+      "cipher_frame_b64u": "AAAAAAAAAAAAAAAA6WVg31PAhrb1mCRSOjuReEDp4Wx4-NDzOptuqxz2Jyv2okBbJG8pP0wSl_fu2zD4ZgscCT_-2bRzTEhYx8_BbwHo8_p9bB4hY9zrQqvSDQ2mtXV04ZIEFzr7lNuuFBq4y3aLd2N8yz26qdFU0wR27fTCnIuiWEzIbMME"
+    },
+    {
+      "direction": "s2c",
+      "counter": 0,
+      "header": {
+        "t": "hchunk",
+        "id": 1
+      },
+      "payload_b64u": "eyJwYXNzd29yZF9yZXF1aXJlZCI6ZmFsc2V9",
+      "inner_frame_b64u": "AAAAABV7InQiOiJoY2h1bmsiLCJpZCI6MX17InBhc3N3b3JkX3JlcXVpcmVkIjpmYWxzZX0",
+      "cipher_frame_b64u": "AAAAAAAAAAAAAAAA4DT6sGeeOrew534obvBWlDWTvedLoJlLCozRfTg2ZPI1HFtnrpbUgxfP2uUYIdV5URYRnS0zlGUO5Cl_qxaHUDVexdzy"
+    },
+    {
+      "direction": "s2c",
+      "counter": 1025,
+      "header": {
+        "t": "wmsg",
+        "id": 7,
+        "bin": true
+      },
+      "payload_b64u": "3q2-7wEC",
+      "inner_frame_b64u": "AAAAAB57InQiOiJ3bXNnIiwiaWQiOjcsImJpbiI6dHJ1ZX3erb7vAQI",
+      "cipher_frame_b64u": "AAAAAAAAAAAAAAQBTQGRR02cCdQiVk5_OZ-cyPtcWCCpFq2p7kXkQiIhfolkkoxrrUU_lqhXuj8aSl3CJsSsL6Xff_QJ"
+    }
+  ],
+  "replay_sequence": [
+    {
+      "seq": 0,
+      "accept": true
+    },
+    {
+      "seq": 0,
+      "accept": false
+    },
+    {
+      "seq": 7,
+      "accept": true
+    },
+    {
+      "seq": 3,
+      "accept": true
+    },
+    {
+      "seq": 3,
+      "accept": false
+    },
+    {
+      "seq": 7,
+      "accept": false
+    },
+    {
+      "seq": 1023,
+      "accept": true
+    },
+    {
+      "seq": 1027,
+      "accept": true
+    },
+    {
+      "seq": 3,
+      "accept": false
+    },
+    {
+      "seq": 4,
+      "accept": true
+    },
+    {
+      "seq": 4,
+      "accept": false
+    },
+    {
+      "seq": 1027,
+      "accept": false
+    },
+    {
+      "seq": 1028,
+      "accept": true
+    },
+    {
+      "seq": 4,
+      "accept": false
+    }
+  ],
+  "pairing_uris": {
+    "relay_and_lan": "morph://connect?r=https%3A%2F%2Frelay.example.com\u0026k=EBMWGRwfIiUoKy4xNDc6PUBDRklMT1JVWFteYWRnam0\u0026e2e=1\u0026l=ws%3A%2F%2F192.168.1.42%3A23019",
+    "lan_only": "morph://connect?l=ws%3A%2F%2F192.168.1.42%3A23019\u0026l=ws%3A%2F%2F100.88.1.2%3A23019\u0026k=EBMWGRwfIiUoKy4xNDc6PUBDRklMT1JVWFteYWRnam0\u0026e2e=1",
+    "invalid": [
+      "",
+      "http://192.168.1.42:9080",
+      "morph://login?server=http://a.test",
+      "morph://connect?r=https://relay.example.com\u0026k=short\u0026e2e=1",
+      "morph://connect?r=https://relay.example.com\u0026k=EBMWGRwfIiUoKy4xNDc6PUBDRklMT1JVWFteYWRnam0",
+      "morph://connect?k=EBMWGRwfIiUoKy4xNDc6PUBDRklMT1JVWFteYWRnam0\u0026e2e=1",
+      "morph://connect?r=ftp://relay.example.com\u0026k=EBMWGRwfIiUoKy4xNDc6PUBDRklMT1JVWFteYWRnam0\u0026e2e=1",
+      "morph://connect?r=https://user:pass@relay.example.com\u0026k=EBMWGRwfIiUoKy4xNDc6PUBDRklMT1JVWFteYWRnam0\u0026e2e=1"
+    ]
+  }
+}

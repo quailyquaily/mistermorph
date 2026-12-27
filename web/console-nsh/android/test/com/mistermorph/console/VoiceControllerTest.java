@@ -51,6 +51,7 @@ public final class VoiceControllerTest {
             run("a start that had to ask keeps its level", () -> levelAfterAsking(dir));
             run("a start says whether the phone cancels its own echo", () -> echoCancelled(dir));
             run("a recording for its level alone is started as one", () -> levelOnly(dir));
+            run("read returns base64 bytes once and deletes the recording file", () -> readRecording(dir));
             run("a source is deaf once somebody was heard without it in three recordings, and one that was heard is not", VoiceControllerTest::deafSource);
             AudioControllerTest.all();
         } finally {
@@ -780,6 +781,27 @@ public final class VoiceControllerTest {
         equal(platform.ticking.size(), 1, "it tells its level");
         voice.cancel();
         check(voice.idle(), "nothing held");
+    }
+
+    static void readRecording(File dir) throws Exception {
+        FakePlatform platform = new FakePlatform(dir);
+        VoiceController voice = new VoiceController(platform);
+        voice.start(false, new Answer());
+        Answer stopped = new Answer();
+        voice.stop(stopped);
+        String id = String.valueOf(stopped.map().get("id"));
+        Answer readOut = new Answer();
+        voice.read(id, readOut);
+        platform.runBackground();
+        Map<String, Object> payload = readOut.map();
+        equal(payload.get("name"), VoiceController.FILE_NAME, "recording file name");
+        equal(payload.get("type"), VoiceController.FILE_TYPE, "recording file type");
+        byte[] decoded = java.util.Base64.getDecoder().decode(String.valueOf(payload.get("base64")));
+        check(decoded.length > 0, "decoded recording bytes non-empty");
+        check(voice.idle(), "recording deleted after read");
+        Answer second = new Answer();
+        voice.read(id, second);
+        equal(second.error, "The recording is no longer available.", "cannot read twice");
     }
 
     /** {@code times} readings of nothing; after how many of them the recording is to go on from the plain one, 0 for never. */

@@ -100,6 +100,23 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 	register("/setup/secret", s.handleSetupRepairSecret)
 }
 
+type legacyRuntimeContextKey struct{}
+
+func withLegacyRuntimeRequest(r *http.Request) *http.Request {
+	if r == nil {
+		return nil
+	}
+	return r.WithContext(context.WithValue(r.Context(), legacyRuntimeContextKey{}, true))
+}
+
+func isLegacyRuntimeRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	v, _ := r.Context().Value(legacyRuntimeContextKey{}).(bool)
+	return v
+}
+
 // incomingRuntimeHandler serves the Console's own /runtime API to external Consoles (both directly
 // under /runtime/ and over an outbound relay tunnel). Requests are refused with 404 while
 // server.auth_token is unset, and authenticated solely against the configured server.auth_token.
@@ -141,7 +158,7 @@ func (s *server) incomingRuntimeHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		runtimeHandler.ServeHTTP(w, r)
+		runtimeHandler.ServeHTTP(w, withLegacyRuntimeRequest(r))
 	})
 }
 

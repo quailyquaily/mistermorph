@@ -8,6 +8,7 @@ import {
   localeState,
   translate,
   buildConsoleNotificationURL,
+  openConsoleWebSocket,
   createConsoleStreamTicket,
   runtimeApiFetchForEndpoint,
   safeJSON,
@@ -140,7 +141,7 @@ async function connectNotificationSocket(router) {
     scheduleReconnect(generation, router);
     return;
   }
-  const socket = new WebSocket(url);
+  const socket = openConsoleWebSocket(url);
   activeSocket = socket;
   socket.onmessage = (message) => {
     if (activeSocket !== socket || generation !== connectionGeneration || !authValid.value) return;

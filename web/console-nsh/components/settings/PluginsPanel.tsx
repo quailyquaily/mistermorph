@@ -11,6 +11,7 @@ import { batch, effect, signal, Text, untracked, View, windowSize } from "nsh";
 import { API_BASE, authState, endpointApiFetch } from "../../lib/core/context.js";
 import { CONSOLE_LOCAL_ENDPOINT_REF } from "../../lib/core/endpoints";
 import { pickFiles, releaseFile, resolveDroppedFiles, uploadFile, type PickedFile } from "../../lib/platform";
+import { consoleFetch } from "../../lib/e2eTransport";
 import { proxyURL } from "../chat/files";
 import { droppedNames, dropRefusalKey, fileDropAvailable, localDirectoryUsable } from "../chat/fileDrop";
 import { Button, Icon, MessageDialog, Modal, Skeleton, TextField } from "../ui";
@@ -379,7 +380,7 @@ export function PluginsPanel(props: PluginsPanelProps) {
       await previewArchive(async ({ url, headers }) => {
         const form = new FormData();
         form.append("file", file, entry.name);
-        const response = await fetch(url, { method: "POST", headers, body: form });
+        const response = await consoleFetch(url, { method: "POST", headers, body: form });
         return { ok: response.ok, status: response.status, statusText: response.statusText, body: await response.text() };
       });
       return;
