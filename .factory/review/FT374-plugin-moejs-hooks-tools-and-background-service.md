@@ -1,4 +1,9 @@
 # Plugins: embedded `moejs` in-process hooks, tools, and managed background `service` modules
+---
+source: 
+branch: factory/FT374-plugin-moejs-hooks-tools-and-background-service
+round: 1
+---
 
 ## lyric · 2026-12-28 01:05
 
@@ -49,3 +54,29 @@ Extend native `.morph-plugin/plugin.json` (`internal/plugins/plugin.go`, `valida
   - `moejs` `PreToolUse` (`updatedInput` and block), `Stop`, and `TurnEnd` hooks without spawning `bash`.
   - `moejs` `tools.js` registration, `on_demand` / `tool_search` visibility, execution, and secret redaction.
   - `moejs` `service.js` start, config-change reload, disable/remove teardown, and `host.canvas.writeState` atomic updates.
+
+## factory · plan · 2026-12-28 02:00
+
+**Behaviour** (step by step):
+1. JS hook handlers: manifest hooks handler {"type":"js","entry":"hooks.js","export":…,"timeout","async"}; entry is a clean relative .js/.mjs inside the plugin root; called fn(host,input) with the same input map a command hook gets on stdin; return interpreted like hook output (object | JSON string | plain string | null); thrown Error / {decision:"block"} blocks on PreToolUse/Stop, logged elsewhere; async = fire-and-forget.
+2. JS tools: manifest "tools":{"entry","on_demand","description"} (malformed -> ToolsProblem only); module exports tools[] (<=32, name ^[a-z][a-z0-9_]{0,63}$) + execute(host,{name,args,session_id,cwd,audience?}); registered plugin_<plugin>__<tool>, schema-validated, secret-redacted, Deferred when on_demand or tools.tool_search.enabled; attached in taskruntime before the engine run so PreToolUse/PostToolUse hooks wrap them normally.
+3. JS service: manifest "service":{"entry"} (-> p.Service/p.ServiceProblem, shown in preview/Settings); run(host,signal) supervised per plugin with bounded exponential backoff (1s..60s, retryAfterMs clamped 100ms..1h, reset after 5m uptime); torn down on disable/update/remove/shutdown; reconciled at console generation apply and at run start.
+4. host.canvas: readState() (DataDir state.json else seed beside canvas.entry else null), writeState(value) (256KB cap, atomic tmp+rename, returns {revision}); Console polling of state_revision makes writes visible — no invented watcher. Canvas actions gain entry+export as zero-bash alternative; both command and entry = CanvasProblem.
+5. files-list cross-check for every JS entry (hooks/tools/service/canvas actions); preview/validate/http mirror Canvas/Memory fields.
+
+**Design**: internal/plugins owns manifest parsing + hook dispatch (Handler gains Type/Entry/Export; runHandler gains a JS branch fed through the same parseHookOutput interpretation). internal/pluginjs owns VM hosts (short-lived per JS hook / canvas action call, storage persisted via StateFile; long-lived for tools/service via managers mirroring pluginmemory). Invariants: JS errors never break a run except explicit block paths and are secret-redacted; old hosts closed on signature change; canvas writes atomic; service restarts bounded; tool calls honour ctx.
+
+**Scope**: IN: manifest+schema+example, JS hooks/tools/service, host.canvas + JS canvas actions, preview/validate/http mirrors, hooks/tools/service .d.ts+.example.js, host.d.ts, docs/plugins.md, hermetic tests. OUT: service hot-reload without restart, streaming tool results, push watcher beyond existing polling, new Console UI.
+
+**Decisions**: tool prefix plugin_<plugin>__ consistently; throw blocks only on PreToolUse/Stop; short-lived hosts for hooks/canvas actions (module state does not persist across calls — documented), long-lived supervised hosts for tools/service; Deferred = on_demand || tools.tool_search.enabled; signal.aborted via a native getter if feasible, else Close-only teardown documented.
+
+**Checking**: hermetic tests for JS PreToolUse (updatedInput+block), Stop, TurnEnd, tools registration/execute/redaction/Deferred, service start/teardown/retryAfterMs, host.canvas atomic write+seed+oversize, JS canvas action without bash; schema contract tests green; gofmt+vet+go test ./...
+
+## factory · 2026-12-28 02:42
+Built on factory/FT374-plugin-moejs-hooks-tools-and-background-service (df4970e6c, from origin/master cec035697), pushed. Tests pass: test -z "$(gofmt -l .)" && go vet ./... && go test ./... (manager re-ran go test ./... — all packages pass); CLI `plugins validate ./plugins/showcase` passes in a throwaway HOME.
+
+What was built: JS hook handlers (type:"js", entry+export, same input/output contract as command hooks); JS tools (tools block -> ToolsSpec/ToolsProblem, plugintools Manager/Provider, plugin_<plugin>__<tool> names, schema validation, redaction, Deferred/on_demand/tool_search, attached in taskruntime before the engine run and wired into tool_search visibility); background services (service block -> ServiceSpec/ServiceProblem, pluginservice supervisor with bounded backoff and retryAfterMs clamping, reconciled at console generation apply, daemon plugin OnChange, and run start); host.canvas readState/writeState (256KB cap, atomic rename, SHA-256 revision matching the Console's pull-by-revision polling — verified in web/console-nsh/lib/pluginCanvas.ts, no watcher invented); JS canvas actions (entry+export, mutual exclusion with command). Cycle-free core extracted to internal/pluginjs/jsvm with internal/pluginjs kept as the *plugins.Plugin-aware facade, so internal/plugins can run JS hooks/actions without import cycles. Real native-backed signal.aborted (N.serviceAborted) with AbortService waking sleeps and cancelling waits. Schema/example/.d.ts/example.js for hooks, tools, service, host updated; preview/validate/http/list surfaces mirror the new fields; docs/plugins.md + vitepress guide updated.
+
+Decisions taken (deviations from plan noted): default JS canvas action export is "onAction" with fallback to the action name; per-plugin signature isolation (fastSig/fullSig split) so changing one plugin does not restart others' tool/service VMs; short-lived vs long-lived benchmark: short-lived Start+CallHook+Close ~0.84ms/op vs warm CallHook ~5.4µs/op — hooks/actions stay short-lived per plan. Installs: none.
+
+Not checked: live browser/desktop WebView interaction with the Console (web/console-nsh sources untouched).
