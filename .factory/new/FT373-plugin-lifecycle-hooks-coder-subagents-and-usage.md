@@ -67,3 +67,16 @@ Checking: schema contract tests run every event and assert every field is produc
 
 ## factory · 2026-12-28 01:46
 Built on factory/FT373-plugin-lifecycle-hooks-coder-subagents-and-usage at 95403780e (one commit on origin/master cec035697). Enriched TurnEnd (native, cron/poke awareness, and Console direct coder topics with waiting deduped per question), SubagentStart/SubagentEnd for in-process spawn subagents, SessionStart disabledTools (native + Claude alias normalization, filtered before schemas and again in the engine), per-run llmstats usage (USD cost only), updated hook schemas and docs/plugins.md. Decisions: ask_user waiting fires before blocking (no new suspend state); approval = allow/approve paired with deny/reject labels, else question; /clear fires no TurnEnd; subagent hooks scoped to spawn (RunFunc==nil); cancelled hooks detach context. Installs: none. Tests: gofmt clean, go vet ./... and go test ./... pass (verified by manager after the coder run). Not checked: live external coding CLIs against real provider accounts; direct coder behavior verified with the hermetic fake-CLI harness in consolecmd tests. No paths written outside the worktree/TMPDIR other than shared caches.
+
+## factory · review · 2026-12-28 01:56
+head: 95403780ed514864be15b65f09251eeb6398c27b
+verdict: fix
+fix:
+- [P1] internal/channelruntime/taskruntime/plugins.go:427: an empty reply still fires TurnEnd(done), e.g. after a successful message_react-only turn the model returns no text; the plan requires empty/no-output turns to fire no event (base returned early on empty reply in turnEnd), and memory ingest must stay empty-gated. The direct-coder path at cmd/mistermorph/consolecmd/coder_topic.go:628 has the same missing empty check. Invariant: no TurnEnd(done) and no ingest when the formatted reply is empty, on both native and direct-coder paths.
+- [P1] internal/plugins/runtime.go:778: redactHookText misses quoted/JSON credential values such as API_KEY="secret_value_123456" and {"token":"secret_value_123456"} (guard simple_kv requires an unquoted value of 12+ chars, so the quote breaks the match), letting credentials from direct-coder approval text reach plugins in ask_summary and error. Invariant: ask_summary and error are fully redacted before sending, including quoted/JSON sensitive key-values.
+notes:
+- [P2] internal/plugins/runtime.go:368: the generated plugin prompt block still unconditionally instructs the model to use read_file and bash even when SessionStart disabledTools hid them; tool guidance should match the actually available tools.
+- [P2] cmd/mistermorph/consolecmd/coder_topic.go:538: waiting dedup keys on a freshly generated random question ID each time Ask is entered, so a repeated callback for the same ask can emit multiple waiting TurnEnds; dedup should key on an identifier stable for that ask.
+- [P3] agent/engine.go:387: disabling tool_search nils the whole search config, exposing previously hidden MCP/deferred tools directly in the model request and subtask visibility; hiding the search tool must not widen other tools' visibility.
+
+Reviewer (Codex) ran the full test command twice (183 packages pass both times, second run with isolated HOME/caches); no installs; working tree clean; never paths unchanged. Manager spot-checked both P1s against the diff and base.
