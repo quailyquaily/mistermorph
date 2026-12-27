@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
@@ -41,6 +42,7 @@ func (s *session) agyStream(ctx context.Context, req Request) (output string, ru
 		}
 		s.setID("")
 		s.model = ""
+		s.dropAgyModelProbe()
 		s.resumable = false
 		output, run, _, err = s.agyStreamOnce(ctx, req, false)
 	}
@@ -67,6 +69,9 @@ func (s *session) agyStreamOnce(ctx context.Context, req Request, allowSeed bool
 			s.model = ""
 			s.resumable = false
 		}
+		// What was asked of the last process's settings says nothing of this one's: a restarted
+		// process asks again, and an answer still on its way is not this one's.
+		s.dropAgyModelProbe()
 		s.rpc, err = startProcess(req, true, agyStreamArgs(launchID, req.BypassApprovals)...)
 		if err != nil {
 			return
@@ -115,7 +120,7 @@ func (s *session) agyStreamOnce(ctx context.Context, req Request, allowSeed bool
 				err = fmt.Errorf("%s", agySignIn)
 			}
 		}
-		output, run.Models, run.Turns = task.answerText(), task.models, task.turns
+		output, run.Models, run.Turns = task.answerText(), task.usageModels(ctx), task.turns
 		if err == nil && strings.TrimSpace(output) == "" {
 			if req.Stream != nil {
 				task.streamed.write(req, agyNoTextReply)
@@ -131,10 +136,12 @@ func (s *session) agyStreamOnce(ctx context.Context, req Request, allowSeed bool
 				}
 				s.setID("")
 				s.resumable = false
+				s.dropAgyModelProbe()
 				retryFresh = true
 			} else if !hadPriorID {
 				s.setID("")
 				s.resumable = false
+				s.dropAgyModelProbe()
 			}
 		}
 	}()
@@ -177,6 +184,107 @@ func (s *session) agyStreamOnce(ctx context.Context, req Request, allowSeed bool
 			return
 		}
 	}
+}
+
+// agyModelProbe is the one question a session asks the Antigravity CLI about the model its
+// settings choose (`agy -p /model`), for a process whose stream does not say: asked once, beside
+// the stream, and its answer or its failure kept for as long as the process is.
+type agyModelProbe struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+	// Written before done is closed, read after.
+	id  string
+	err error
+}
+
+// agyModelProbes holds a session's probe. A session runs one task at a time, yet the probe's own
+// goroutine and a reset can meet: the pointer is swapped under mu, and a probe writes only to
+// itself, so one dropped while in flight cannot give its answer to the process that follows.
+type agyModelProbes struct {
+	mu      sync.Mutex
+	current *agyModelProbe
+}
+
+// startAgyModelProbe asks the CLI for its model unless this process was asked already (answered,
+// failed or still asking: a failure is not asked again). The default question goes to the
+// session's own executable and environment; a request can put its own reader in its place.
+func (s *session) startAgyModelProbe(req Request) *agyModelProbe {
+	s.agyModels.mu.Lock()
+	defer s.agyModels.mu.Unlock()
+	if s.agyModels.current != nil {
+		return s.agyModels.current
+	}
+	read := req.agyModelProbe
+	if read == nil {
+		read = coderusage.ReadAgyModel
+	}
+	// The session's, not the task's: the answer outlives the task that asked. The read bounds
+	// itself (coderusage.AgyReadTimeout).
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &agyModelProbe{done: make(chan struct{}), cancel: cancel}
+	s.agyModels.current = p
+	command, env := s.command, s.env
+	go func() {
+		defer close(p.done)
+		defer cancel()
+		id, err := read(ctx, command, env)
+		if id = strings.TrimSpace(id); err == nil && id == "" {
+			err = fmt.Errorf("agy /model: no model id reported")
+		}
+		if err != nil {
+			id = ""
+		}
+		p.id, p.err = id, err
+	}()
+	return p
+}
+
+// dropAgyModelProbe forgets what was asked, stopping a question still in flight.
+func (s *session) dropAgyModelProbe() {
+	s.agyModels.mu.Lock()
+	p := s.agyModels.current
+	s.agyModels.current = nil
+	s.agyModels.mu.Unlock()
+	if p != nil {
+		p.cancel()
+	}
+}
+
+// agyUsageModel is the model a task's usage goes under: the one the stream said, else the one the
+// CLI answers the probe with, waiting for an answer on its way (the probe ends by itself), else
+// the backend's name. A stopped task does not wait.
+func (s *session) agyUsageModel(ctx context.Context, req Request) string {
+	if s.model != "" {
+		return s.model
+	}
+	p := s.startAgyModelProbe(req)
+	select {
+	case <-p.done:
+	default:
+		select {
+		case <-p.done:
+		case <-ctx.Done():
+			return coderusage.BackendAgy
+		}
+	}
+	if p.err != nil || p.id == "" {
+		return coderusage.BackendAgy
+	}
+	return p.id
+}
+
+// usageModels is the task's usage under the model it ran on. The stream's lines put it under the
+// session's model as they come, or under none; a model the stream did not say is settled here,
+// once, when the task ends, so that nothing of the stream waits for the probe.
+func (t *agyStreamTask) usageModels(ctx context.Context) []coderusage.ModelUsage {
+	if len(t.models) == 0 {
+		return t.models
+	}
+	model := t.s.agyUsageModel(ctx, t.req)
+	for i := range t.models {
+		t.models[i].Model = model
+	}
+	return t.models
 }
 
 func agyMissingConversationError(stderr, resultErr string, runErr error) bool {
@@ -288,12 +396,9 @@ func (t *agyStreamTask) flushModels(statusSuccess bool) {
 	if !t.stepUsageSeen {
 		return
 	}
-	model := t.s.model
-	if model == "" {
-		model = coderusage.BackendAgy
-	}
+	// The model is settled when the task ends (usageModels).
 	mu := t.stepUsage
-	mu.Model = model
+	mu.Model = t.s.model
 	if mu.InputTokens > 0 || mu.OutputTokens > 0 || mu.CachedInputTokens > 0 || mu.ReasoningTokens > 0 || statusSuccess {
 		t.models = []coderusage.ModelUsage{mu}
 		if t.turns <= 0 {
@@ -350,6 +455,11 @@ func (t *agyStreamTask) line(raw []byte) (confirmed bool, done bool, err error) 
 	case "init":
 		if m := strings.TrimSpace(env.Init.Model); m != "" {
 			t.s.model = m
+		}
+		if t.s.model == "" {
+			// The process was started without --model and so does not say which one its settings
+			// chose: ask the CLI now, beside the stream, so the answer is there when usage is.
+			t.s.startAgyModelProbe(t.req)
 		}
 		id := firstNonEmptyString(env.ConversationID, env.Init.ConversationID)
 		confirmed = t.confirmSession(id, true)
@@ -545,11 +655,8 @@ func (t *agyStreamTask) line(raw []byte) (confirmed bool, done bool, err error) 
 			var uMap map[string]any
 			if json.Unmarshal(res.Usage, &uMap) == nil && len(uMap) > 0 {
 				mu := coderusage.AgyUsage(uMap)
-				model := t.s.model
-				if model == "" {
-					model = coderusage.BackendAgy
-				}
-				mu.Model = model
+				// As in flushModels: settled when the task ends.
+				mu.Model = t.s.model
 				if mu.InputTokens > 0 || mu.OutputTokens > 0 || mu.CachedInputTokens > 0 || mu.ReasoningTokens > 0 || status == "SUCCESS" {
 					t.models = []coderusage.ModelUsage{mu}
 					t.turns = 1

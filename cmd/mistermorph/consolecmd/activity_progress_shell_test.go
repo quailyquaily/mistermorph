@@ -150,11 +150,23 @@ func TestConsoleShellDiagnosticsLimits(t *testing.T) {
 		t.Fatalf("stderr omitted = %d truncated = %v", shell.StderrOmitted, shell.StderrTruncated)
 	}
 
-	// The tool's own capture limit is reported, not hidden.
+	// The tool's own capture limit is reported, not hidden, and retains the real tail of stdout/stderr.
 	entry = runConsoleShellCall(t, sink, hub, "capped", map[string]any{"cmd": "printf 'abcdefghij'; printf 'fatal: x' >&2; exit 2"}, 4)
-	want := consoleShellResult{ExitCode: 2, Stdout: "abcd", Stderr: "fata", StdoutTruncated: true, StderrTruncated: true}
-	if entry.Shell == nil || *entry.Shell != want {
-		t.Fatalf("shell = %+v, want %+v", entry.Shell, want)
+	if entry.Shell == nil || entry.Shell.ExitCode != 2 || !entry.Shell.StdoutTruncated || !entry.Shell.StderrTruncated {
+		t.Fatalf("shell = %+v", entry.Shell)
+	}
+	if !strings.HasSuffix(entry.Shell.Stdout, "hij") || !strings.HasSuffix(entry.Shell.Stderr, ": x") {
+		t.Fatalf("expected truncated streams to retain real command tails, got stdout=%q stderr=%q", entry.Shell.Stdout, entry.Shell.Stderr)
+	}
+
+	// Noisy build/test output exceeding max_output_bytes still exposes the real failure tail in Console progress.
+	noisyCmd := "for i in $(seq 1 400); do printf 'compiling module %03d...\\n' \"$i\"; done; printf -- '--- FAIL: TestCritical (0.02s)\\nFAIL\\n'; exit 1"
+	entry = runConsoleShellCall(t, sink, hub, "noisy", map[string]any{"cmd": noisyCmd}, 2000)
+	if entry.Shell == nil || entry.Shell.ExitCode != 1 || !entry.Shell.StdoutTruncated {
+		t.Fatalf("noisy shell = %+v", entry.Shell)
+	}
+	if !strings.HasSuffix(entry.Shell.Stdout, "--- FAIL: TestCritical (0.02s)\nFAIL\n") {
+		t.Fatalf("expected Console tail to show final failure summary, got %q", entry.Shell.Stdout)
 	}
 
 	// A timeout says so: its reason is more than the exit code.

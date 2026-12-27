@@ -73,8 +73,11 @@ func TestParseShellObservationReadsBashFailure(t *testing.T) {
 	if !ok {
 		t.Fatalf("ParseShellObservation(%q) ok = false", out)
 	}
-	// The tool's capture limit (8 bytes) cut stdout; the result says so.
-	want := ShellResult{ExitCode: 1, Stdout: "only std", StdoutTruncated: true}
+	// The tool's inline budget (8 bytes -> 2 head + 6 tail) elides the middle with a notice and reports truncation.
+	wantStdout := "on" +
+		"\n\n... [8 bytes (0 lines) elided from middle; only first 2 and last 6 bytes shown. Re-run with narrower output or redirect to a file if the middle matters.] ...\n\n" +
+		"t here"
+	want := ShellResult{ExitCode: 1, Stdout: wantStdout, StdoutTruncated: true}
 	if got != want {
 		t.Fatalf("ParseShellObservation() = %#v, want %#v", got, want)
 	}

@@ -36,7 +36,7 @@ func NewPowerShellTool(enabled bool, defaultTimeout time.Duration, maxOutputByte
 		defaultTimeout = time.Minute
 	}
 	if maxOutputBytes <= 0 {
-		maxOutputBytes = 256 * 1024
+		maxOutputBytes = DefaultShellMaxOutputBytes
 	}
 	return &PowerShellTool{
 		Enabled:        enabled,
