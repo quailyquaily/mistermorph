@@ -161,3 +161,11 @@ Tests (manager-run, throwaway HOME under the run's TMPDIR): gofmt clean; go vet 
 Manual check (manager-run, real agy 1.6.4, temporary test not committed): probe returned gemini-4-carbon-medium; one real stream-json task recorded Models[0].Model=gemini-4-carbon-medium, Cost()=0.046996 (>0), so the row is priced and would enter the Daily Usage cost chart. Caveat: through shellenv.CoderEnv envs on this machine the real CLI reports not-signed-in (probe fails fast correctly to fallback), while through the inherited environment it is signed in and the check above passes; the Console Daily Usage chart itself was not visually checked, and no usage.db row was rendered. The coder's own manual run reported the same model with non-zero cost; manager verified independently rather than trusting that report.
 
 Installs: none. Paths outside the worktree/TMPDIR: /tmp/ft370-gate-*.log (coder), /tmp/ft370-envcheck.go (manager, removed), and agy's own conversation/log writes under ~/.gemini/antigravity-cli/ from the real manual tasks.
+
+## factory · review · 2026-12-27 09:13
+head: 41e123227cde29688a7982b2572819c9bca1d5b1
+verdict: pass
+notes:
+- [P2] internal/coderusage/agy.go:298: a `/model` run that exits non-zero after printing a valid envelope still returns its ID and nil; require a clean exit for this probe (as the plan requires: a failed run is an error) so a failed or timed-out probe is not cached as success.
+- [P2] internal/codersessions/agy_stream.go:74: on a resumed/seeded restart the probe cache is dropped but the previous process's `s.model` is kept, so a new process whose `init.model` is empty records the old ID with zero probes; the effective model must be settled per process — clear or revalidate `s.model` at every process start.
+- [P2] internal/codersessions/agy_stream.go:123: an empty-reply task's `agyNoTextReply` is sent only after `usageModels` waits for the probe; send the streamed no-text notice before settling usage so the wait affects only usage recording, not user-visible output.
