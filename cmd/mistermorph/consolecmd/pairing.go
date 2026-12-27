@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
@@ -299,12 +300,15 @@ func (m *consolePairingManager) terminateDevice(deviceID, clientKey string) {
 		return
 	}
 	m.mu.Lock()
-	if clientKey != "" && m.snap.Active != nil {
-		rid := m.snap.Active.RoutingID
-		if m.revokedClients[rid] == nil {
-			m.revokedClients[rid] = make(map[string]struct{})
+	var activeRID string
+	if m.snap.Active != nil {
+		activeRID = m.snap.Active.RoutingID
+	}
+	if clientKey != "" && activeRID != "" {
+		if m.revokedClients[activeRID] == nil {
+			m.revokedClients[activeRID] = make(map[string]struct{})
 		}
-		m.revokedClients[rid][clientKey] = struct{}{}
+		m.revokedClients[activeRID][clientKey] = struct{}{}
 	}
 	var toClose []*relaye2e.Session
 	for sess := range m.sessions {
@@ -315,16 +319,33 @@ func (m *consolePairingManager) terminateDevice(deviceID, clientKey string) {
 	}
 	m.mu.Unlock()
 
+	if clientKey != "" && activeRID != "" && m.store != nil {
+		_ = m.store.RevokeClients(context.Background(), activeRID, clientKey)
+	}
 	for _, sess := range toClose {
 		_ = sess.CloseWithCode(relaye2e.CloseCodeDeviceRevoked, "device-revoked")
 	}
 }
 
-func (m *consolePairingManager) terminateExceptDevice(keepDeviceID string) {
+func (m *consolePairingManager) terminateExceptDevice(keepDeviceID string, revokedClientKeys ...string) {
 	if m == nil {
 		return
 	}
 	m.mu.Lock()
+	var activeRID string
+	if m.snap.Active != nil {
+		activeRID = m.snap.Active.RoutingID
+	}
+	if activeRID != "" && len(revokedClientKeys) > 0 {
+		if m.revokedClients[activeRID] == nil {
+			m.revokedClients[activeRID] = make(map[string]struct{})
+		}
+		for _, k := range revokedClientKeys {
+			if k = strings.TrimSpace(k); k != "" {
+				m.revokedClients[activeRID][k] = struct{}{}
+			}
+		}
+	}
 	var toClose []*relaye2e.Session
 	for sess := range m.sessions {
 		devID := sess.Conn().DeviceID()
@@ -335,6 +356,9 @@ func (m *consolePairingManager) terminateExceptDevice(keepDeviceID string) {
 	}
 	m.mu.Unlock()
 
+	if activeRID != "" && len(revokedClientKeys) > 0 && m.store != nil {
+		_ = m.store.RevokeClients(context.Background(), activeRID, revokedClientKeys...)
+	}
 	for _, sess := range toClose {
 		_ = sess.CloseWithCode(relaye2e.CloseCodeDeviceRevoked, "device-revoked")
 	}
@@ -345,13 +369,16 @@ func (m *consolePairingManager) isClientRevoked(routingID, clientKey string) boo
 		return false
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	set := m.revokedClients[routingID]
-	if set == nil {
-		return false
+	_, memRevoked := set[clientKey]
+	m.mu.Unlock()
+	if memRevoked {
+		return true
 	}
-	_, revoked := set[clientKey]
-	return revoked
+	if m.store != nil {
+		return m.store.IsClientRevoked(context.Background(), routingID, clientKey)
+	}
+	return false
 }
 
 func (m *consolePairingManager) serveIncomingE2E(fc relaye2e.FrameConn, hintRID string) {
@@ -693,6 +720,14 @@ func (s *server) pairingStatusFromConfigView(view configsettings.ViewPayload) co
 	}
 }
 
+func (s *server) pairingStatusForRequest(r *http.Request, view configsettings.ViewPayload) consolePairingStatus {
+	st := s.pairingStatusFromConfigView(view)
+	if isLegacyRuntimeRequest(r) {
+		st.PairingURI = ""
+	}
+	return st
+}
+
 func (s *server) pairingDevicesManaged() bool {
 	if s == nil {
 		return false
@@ -713,25 +748,102 @@ func (s *server) terminatePairingSessionsForDevice(deviceID, clientKey string) {
 	s.pairing.terminateDevice(deviceID, clientKey)
 }
 
-func (s *server) terminatePairingSessionsExceptDevice(keepDeviceID string) {
+func (s *server) terminatePairingSessionsExceptDevice(keepDeviceID string, revokedClientKeys ...string) {
 	if s == nil || s.pairing == nil {
 		return
 	}
-	s.pairing.terminateExceptDevice(keepDeviceID)
+	s.pairing.terminateExceptDevice(keepDeviceID, revokedClientKeys...)
 }
 
-// e2eeTunnelHandler wraps the Console HTTP handler for requests arriving inside an authenticated
-// morph-relay-e2e/v1 session, adding GET /__morph_lan__ candidate discovery.
+func (s *server) requestDeviceID(r *http.Request) string {
+	if s == nil || s.sessions == nil || r == nil {
+		return ""
+	}
+	if token, ok := bearerToken(r); ok {
+		return s.sessions.DeviceOf(token)
+	}
+	if e2eConn := relaye2e.ConnFromContext(r.Context()); e2eConn != nil {
+		devID := strings.TrimSpace(e2eConn.DeviceID())
+		if devID != "" {
+			if _, active := s.sessions.ActiveDeviceSession(devID); active {
+				return devID
+			}
+		}
+	}
+	return ""
+}
+
+func (s *server) authorizeE2ERequest(r *http.Request, e2eConn *relaye2e.Conn) (time.Time, string, bool) {
+	if s == nil || s.sessions == nil || r == nil || e2eConn == nil {
+		return time.Time{}, "", false
+	}
+	if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
+		token, ok := bearerToken(r)
+		if !ok {
+			return time.Time{}, "", false
+		}
+		expiresAt, devID, valid := s.sessions.ValidateDeviceSession(token)
+		if !valid {
+			return time.Time{}, "", false
+		}
+		if bound := e2eConn.DeviceID(); bound != "" && bound != devID {
+			return time.Time{}, "", false
+		}
+		e2eConn.BindDeviceID(devID)
+		return expiresAt, devID, true
+	}
+
+	if r.Method == http.MethodGet && r.URL != nil && s.streamTickets != nil {
+		apiPrefix := joinBasePath(s.cfg.basePath, "/api")
+		if r.URL.Path == apiPrefix+"/stream/ws" || r.URL.Path == apiPrefix+"/notifications/ws" {
+			if ticket := strings.TrimSpace(r.URL.Query().Get("ticket")); ticket != "" {
+				if ticketDev := s.streamTickets.DeviceOf(ticket); ticketDev != "" {
+					if bound := e2eConn.DeviceID(); bound == "" || bound == ticketDev {
+						e2eConn.BindDeviceID(ticketDev)
+					}
+				}
+			}
+		}
+	}
+
+	devID := strings.TrimSpace(e2eConn.DeviceID())
+	if devID == "" {
+		return time.Time{}, "", false
+	}
+	expiresAt, active := s.sessions.ActiveDeviceSession(devID)
+	if !active {
+		return time.Time{}, "", false
+	}
+	return expiresAt, devID, true
+}
+
+// e2eeTunnelHandler wraps the Console HTTP handler for requests arriving inside an encrypted
+// morph-relay-e2e/v1 session. The E2EE handshake grants transport encryption only: only a closed
+// bootstrap allowlist (/health, /__morph_lan__, /api/auth/config, /api/auth/login, /api/auth/e2e-session)
+// is reachable prior to device session exchange; every other request fails closed unless bound to
+// a currently valid console_devices session.
 func (s *server) e2eeTunnelHandler() http.Handler {
 	base := s.handler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL != nil && r.URL.Path == relaye2e.LANDiscoveryPath {
+		e2eConn := relaye2e.ConnFromContext(r.Context())
+		if e2eConn == nil {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		if r.URL == nil {
+			writeError(w, http.StatusBadRequest, "bad request")
+			return
+		}
+
+		apiPrefix := joinBasePath(s.cfg.basePath, "/api")
+		runtimePrefix := joinBasePath(s.cfg.basePath, consoleRuntimeAPIPath)
+		lanPathWithBase := joinBasePath(s.cfg.basePath, relaye2e.LANDiscoveryPath)
+		healthPathWithBase := joinBasePath(s.cfg.basePath, "/health")
+
+		reqPath := r.URL.Path
+		if reqPath == relaye2e.LANDiscoveryPath || reqPath == lanPathWithBase {
 			if r.Method != http.MethodGet {
 				writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-				return
-			}
-			if relaye2e.ConnFromContext(r.Context()) == nil {
-				writeError(w, http.StatusForbidden, "forbidden")
 				return
 			}
 			cands := relaye2e.LANCandidates{Port: 0, Hosts: []string{}, Tailnet: []string{}}
@@ -740,6 +852,47 @@ func (s *server) e2eeTunnelHandler() http.Handler {
 			}
 			writeJSON(w, http.StatusOK, cands)
 			return
+		}
+
+		// Never expose legacy /runtime over the E2EE Console tunnel.
+		if reqPath == consoleRuntimeAPIPath || strings.HasPrefix(reqPath, consoleRuntimeAPIPath+"/") ||
+			reqPath == runtimePrefix || strings.HasPrefix(reqPath, runtimePrefix+"/") {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+
+		// Normalize /api/... and /health when Console is configured with a non-root console.base_path.
+		if s.cfg.basePath != "" && s.cfg.basePath != "/" {
+			var rewritten string
+			switch {
+			case reqPath == healthPathWithBase:
+				rewritten = "/health"
+			case reqPath == "/api" || strings.HasPrefix(reqPath, "/api/"):
+				rewritten = joinBasePath(s.cfg.basePath, reqPath)
+			}
+			if rewritten != "" {
+				clone := r.Clone(r.Context())
+				urlCopy := *r.URL
+				urlCopy.Path = rewritten
+				urlCopy.RawPath = ""
+				clone.URL = &urlCopy
+				r = clone
+				reqPath = rewritten
+			}
+		}
+
+		isBootstrap := (r.Method == http.MethodGet && reqPath == "/health") ||
+			(r.Method == http.MethodGet && reqPath == apiPrefix+"/auth/config") ||
+			(r.Method == http.MethodPost && reqPath == apiPrefix+"/auth/login") ||
+			(r.Method == http.MethodPost && reqPath == apiPrefix+"/auth/e2e-session")
+
+		if !isBootstrap {
+			expiresAt, _, ok := s.authorizeE2ERequest(r, e2eConn)
+			if !ok {
+				writeError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			r.Header.Set("X-Console-Token-Expires-At", expiresAt.Format(time.RFC3339))
 		}
 		base.ServeHTTP(w, r)
 	})
@@ -762,6 +915,10 @@ func (s *server) serveE2EDeviceLogin(w http.ResponseWriter, r *http.Request, e2e
 	var req loginRequest
 	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req)
 	dev := loginDevice(r, req.Device)
+	if dev.clientKey() == "" {
+		writeError(w, http.StatusBadRequest, "device id is required for paired session")
+		return
+	}
 	if s.pairing != nil && s.pairing.isClientRevoked(e2eConn.RoutingID(), dev.clientKey()) {
 		writeError(w, http.StatusForbidden, "device pairing was revoked; rotate or re-scan pairing QR code")
 		return
@@ -786,6 +943,10 @@ func (s *server) handleConsolePairingStatus(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	if isLegacyRuntimeRequest(r) {
+		http.NotFound(w, r)
+		return
+	}
 	if s != nil && s.pairing != nil {
 		writeJSON(w, http.StatusOK, s.pairing.Status())
 		return
@@ -806,12 +967,16 @@ func (s *server) handleConsolePairingStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	configsettings.ApplyRuntimeOverrides(&configView, s.cfg.runtimeOverrides)
-	writeJSON(w, http.StatusOK, s.pairingStatusFromConfigView(configView))
+	writeJSON(w, http.StatusOK, s.pairingStatusForRequest(r, configView))
 }
 
 func (s *server) handleConsolePairingRotate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if isLegacyRuntimeRequest(r) {
+		http.NotFound(w, r)
 		return
 	}
 	pm := s.ensurePairingManager()
@@ -827,6 +992,10 @@ func (s *server) handleConsolePairingRotate(w http.ResponseWriter, r *http.Reque
 func (s *server) handleConsolePairingReconnect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if isLegacyRuntimeRequest(r) {
+		http.NotFound(w, r)
 		return
 	}
 	if s.pairing != nil {

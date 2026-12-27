@@ -36,10 +36,11 @@ type CodeSnapshot struct {
 
 // Store persists active and retired pairing codes in agent.db (console_pairing_codes).
 type Store struct {
-	mu  sync.Mutex
-	db  *agentdb.DB
-	mem *CodeSnapshot
-	now func() time.Time
+	mu      sync.Mutex
+	db      *agentdb.DB
+	mem     *CodeSnapshot
+	revoked map[string]map[string]struct{}
+	now     func() time.Time
 }
 
 // OpenStore opens a pairing Store backed by stateDir/agent.db (or in-memory when stateDir is empty).
@@ -183,6 +184,7 @@ func (s *Store) Rotate(ctx context.Context) (CodeSnapshot, error) {
 				s.mem.Retired = s.mem.Retired[:MaxRetiredCodes]
 			}
 		}
+		s.revoked = nil
 		rec, err := generateRecord(now)
 		if err != nil {
 			return CodeSnapshot{}, err
@@ -203,6 +205,9 @@ func (s *Store) Rotate(ctx context.Context) (CodeSnapshot, error) {
 		`UPDATE console_pairing_codes SET status = 'retired', retired_at = ?, expires_at = ? WHERE status = 'active'`,
 		stamp, expStamp,
 	); err != nil {
+		return CodeSnapshot{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM console_pairing_revoked_clients`); err != nil {
 		return CodeSnapshot{}, err
 	}
 	if err := pruneRetiredTx(ctx, tx, now); err != nil {
@@ -365,4 +370,81 @@ func loadSnapshotTx(ctx context.Context, tx *sql.Tx) (CodeSnapshot, error) {
 		}
 	}
 	return snap, rows.Err()
+}
+
+// RevokeClients records clientKeys as revoked under routingID until the pairing code is rotated.
+func (s *Store) RevokeClients(ctx context.Context, routingID string, clientKeys ...string) error {
+	if s == nil {
+		return nil
+	}
+	routingID = strings.TrimSpace(routingID)
+	if routingID == "" {
+		return nil
+	}
+	var cleaned []string
+	for _, k := range clientKeys {
+		if k = strings.TrimSpace(k); k != "" {
+			cleaned = append(cleaned, k)
+		}
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		if s.revoked == nil {
+			s.revoked = make(map[string]map[string]struct{})
+		}
+		if s.revoked[routingID] == nil {
+			s.revoked[routingID] = make(map[string]struct{})
+		}
+		for _, k := range cleaned {
+			s.revoked[routingID][k] = struct{}{}
+		}
+		return nil
+	}
+	stamp := agentdb.FormatTime(s.nowUTC())
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, k := range cleaned {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR REPLACE INTO console_pairing_revoked_clients (routing_id, client_key, revoked_at) VALUES (?, ?, ?)`,
+			routingID, k, stamp,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// IsClientRevoked reports whether clientKey was revoked under routingID.
+func (s *Store) IsClientRevoked(ctx context.Context, routingID, clientKey string) bool {
+	if s == nil {
+		return false
+	}
+	routingID = strings.TrimSpace(routingID)
+	clientKey = strings.TrimSpace(clientKey)
+	if routingID == "" || clientKey == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		if s.revoked == nil || s.revoked[routingID] == nil {
+			return false
+		}
+		_, exists := s.revoked[routingID][clientKey]
+		return exists
+	}
+	var one int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM console_pairing_revoked_clients WHERE routing_id = ? AND client_key = ? LIMIT 1`,
+		routingID, clientKey,
+	).Scan(&one)
+	return err == nil
 }

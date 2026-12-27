@@ -726,6 +726,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc(apiPrefix+"/auth/trust/login", s.handleAuthTrustLogin)
 	mux.HandleFunc(apiPrefix+"/auth/e2e-session", s.handleAuthE2ESession)
 	mux.HandleFunc(apiPrefix+"/pairing/reconnect", s.withAuth(s.handleConsolePairingReconnect))
+	mux.HandleFunc(apiPrefix+"/settings/console/pairing-status", s.withAuth(s.handleConsolePairingStatus))
+	mux.HandleFunc(apiPrefix+"/settings/console/pairing/rotate", s.withAuth(s.handleConsolePairingRotate))
+	mux.HandleFunc(apiPrefix+"/settings/console/pairing/reconnect", s.withAuth(s.handleConsolePairingReconnect))
 	s.registerConsoleOwnedSettingsRoutes(mux, apiPrefix, s.withAuth)
 	mux.HandleFunc(apiPrefix+"/settings/wecom", s.withAuth(s.handleWeCom))
 	mux.HandleFunc(apiPrefix+"/secrets/info", s.withAuth(s.handleSecretsInfo))
@@ -1016,19 +1019,12 @@ func (s *server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del("X-Console-Token-Expires-At")
 		if e2eConn := relaye2e.ConnFromContext(r.Context()); e2eConn != nil {
-			if token, hasToken := bearerToken(r); hasToken {
-				expiresAt, valid := s.sessions.Validate(token)
-				if !valid {
-					writeError(w, http.StatusUnauthorized, "unauthorized")
-					return
-				}
-				if devID := s.sessions.DeviceOf(token); devID != "" {
-					e2eConn.BindDeviceID(devID)
-				}
-				r.Header.Set("X-Console-Token-Expires-At", expiresAt.Format(time.RFC3339))
-				next(w, r)
+			expiresAt, _, ok := s.authorizeE2ERequest(r, e2eConn)
+			if !ok {
+				writeError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
+			r.Header.Set("X-Console-Token-Expires-At", expiresAt.Format(time.RFC3339))
 			next(w, r)
 			return
 		}
@@ -1182,12 +1178,17 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	token, _ := bearerToken(r)
-	// A device that logs out is no longer trusted: its owner meant to leave.
-	if id := s.sessions.DeviceOf(token); id != "" {
-		_, _ = s.sessions.UntrustDevice(id)
+	token, hasToken := bearerToken(r)
+	if hasToken {
+		// A device that logs out is no longer trusted: its owner meant to leave.
+		if id := s.sessions.DeviceOf(token); id != "" {
+			_, _ = s.sessions.UntrustDevice(id)
+		}
+		s.sessions.Delete(token)
+	} else if devID := s.requestDeviceID(r); devID != "" {
+		_, _ = s.sessions.UntrustDevice(devID)
+		_, _ = s.sessions.RevokeDevice(devID)
 	}
-	s.sessions.Delete(token)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -1210,6 +1211,42 @@ func (s *server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleAuthRenew(w http.ResponseWriter, r *http.Request) {
+	if e2eConn := relaye2e.ConnFromContext(r.Context()); e2eConn != nil {
+		token, ok := bearerToken(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if r.Method != http.MethodPost {
+			if _, _, valid := s.sessions.ValidateDeviceSession(token); !valid {
+				writeError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		_, devID, valid := s.sessions.ValidateDeviceSession(token)
+		if !valid {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if bound := e2eConn.DeviceID(); bound != "" && bound != devID {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		expiresAt, _, ok := s.sessions.Renew(token, s.cfg.sessionTTL)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		e2eConn.BindDeviceID(devID)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":            true,
+			"authenticated": true,
+			"expires_at":    expiresAt.Format(time.RFC3339),
+		})
+		return
+	}
 	if s != nil && s.authState().disabled() {
 		if r.Method != http.MethodPost {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")

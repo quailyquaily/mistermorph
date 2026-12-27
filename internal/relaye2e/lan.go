@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -32,11 +33,18 @@ type LANCandidates struct {
 	Tailnet []string `json:"tailnet"`
 }
 
-// InterfaceInfo abstracts a network interface and its IPv4/IPv6 CIDR prefixes for pure unit testing.
+// InterfaceAddr holds an interface's host IP address and subnet prefix length separately,
+// preserving the exact host address without ever masking host bits.
+type InterfaceAddr struct {
+	Addr netip.Addr
+	Bits int
+}
+
+// InterfaceInfo abstracts a network interface and its unmasked host addresses + prefix lengths for unit testing.
 type InterfaceInfo struct {
 	Name  string
 	Flags net.Flags
-	Addrs []netip.Prefix
+	Addrs []InterfaceAddr
 }
 
 var (
@@ -46,6 +54,62 @@ var (
 	rfc1918_192 = netip.MustParsePrefix("192.168.0.0/16")
 	linkLocalV4 = netip.MustParsePrefix("169.254.0.0/16")
 )
+
+// InterfaceAddrsFromNet converts stdlib net.Interface.Addrs() entries (*net.IPNet, *net.IPAddr)
+// into InterfaceAddr values, preserving the exact unmasked host IP alongside its prefix bit length.
+func InterfaceAddrsFromNet(addrs []net.Addr) []InterfaceAddr {
+	out := make([]InterfaceAddr, 0, len(addrs))
+	for _, a := range addrs {
+		switch v := a.(type) {
+		case *net.IPNet:
+			if v == nil || len(v.IP) == 0 {
+				continue
+			}
+			if ip4 := v.IP.To4(); ip4 != nil {
+				var b4 [4]byte
+				copy(b4[:], ip4)
+				addr := netip.AddrFrom4(b4)
+				ones, maskBits := v.Mask.Size()
+				switch {
+				case maskBits == 32:
+				case maskBits == 128 && ones >= 96:
+					ones -= 96
+				default:
+					ones = -1
+				}
+				out = append(out, InterfaceAddr{Addr: addr, Bits: ones})
+				continue
+			}
+			if ip, ok := netip.AddrFromSlice(v.IP); ok {
+				ip = ip.Unmap()
+				ones, maskBits := v.Mask.Size()
+				if maskBits == 0 && len(v.Mask) > 0 {
+					ones = -1
+				}
+				out = append(out, InterfaceAddr{Addr: ip, Bits: ones})
+			}
+		case *net.IPAddr:
+			if v == nil || len(v.IP) == 0 {
+				continue
+			}
+			if ip4 := v.IP.To4(); ip4 != nil {
+				var b4 [4]byte
+				copy(b4[:], ip4)
+				out = append(out, InterfaceAddr{Addr: netip.AddrFrom4(b4), Bits: 32})
+				continue
+			}
+			if ip, ok := netip.AddrFromSlice(v.IP); ok {
+				ip = ip.Unmap()
+				bits := 128
+				if ip.Is4() {
+					bits = 32
+				}
+				out = append(out, InterfaceAddr{Addr: ip, Bits: bits})
+			}
+		}
+	}
+	return out
+}
 
 // DiscoverLANCandidates enumerates host network interfaces and filters physical LAN + Tailnet candidates.
 func DiscoverLANCandidates(port int) LANCandidates {
@@ -63,34 +127,10 @@ func DiscoverLANCandidates(port int) LANCandidates {
 		if err != nil {
 			continue
 		}
-		prefixes := make([]netip.Prefix, 0, len(addrs))
-		for _, a := range addrs {
-			switch v := a.(type) {
-			case *net.IPNet:
-				if ip, ok := netip.AddrFromSlice(v.IP); ok {
-					ip = ip.Unmap()
-					ones, _ := v.Mask.Size()
-					if p, err := ip.Prefix(ones); err == nil {
-						prefixes = append(prefixes, p)
-					}
-				}
-			case *net.IPAddr:
-				if ip, ok := netip.AddrFromSlice(v.IP); ok {
-					ip = ip.Unmap()
-					bits := 32
-					if ip.Is6() {
-						bits = 128
-					}
-					if p, err := ip.Prefix(bits); err == nil {
-						prefixes = append(prefixes, p)
-					}
-				}
-			}
-		}
 		infos = append(infos, InterfaceInfo{
 			Name:  iface.Name,
 			Flags: iface.Flags,
-			Addrs: prefixes,
+			Addrs: InterfaceAddrsFromNet(addrs),
 		})
 	}
 	return FilterLANCandidates(port, hostname, infos)
@@ -147,30 +187,30 @@ func FilterLANCandidates(port int, hostname string, ifaces []InterfaceInfo) LANC
 		tunLike := isWireGuardOrTunAdapter(nameLower)
 		virtual := isVirtualOrSpecialAdapter(nameLower)
 
-		for _, pfx := range iface.Addrs {
-			ip := pfx.Addr().Unmap()
+		for _, item := range iface.Addrs {
+			ip := item.Addr.Unmap()
 			if !ip.Is4() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || linkLocalV4.Contains(ip) {
 				continue
 			}
 			ipStr := ip.String()
-			ones := pfx.Bits()
+			ones := item.Bits
 
 			// Tailscale / CGNAT 100.64.0.0/10 (excluding explicit fake-IP proxy TUNs like clash/mihomo,
-			// and /28../32 generic tun/utun proxy TUNs unless named mesh like tailscale).
+			// invalid/catch-all masks < /10, and /28../31 point-to-point proxy TUNs unless named mesh;
+			// Tailscale on macOS utun uses /32 for 100.x.y.z).
 			if cgnatPrefix.Contains(ip) {
-				if proxy {
+				if proxy || ones < 10 || ones > 32 {
 					continue
 				}
 				if tunLike && !mesh && ones >= 28 && ones <= 31 {
-					// Point-to-point /30 proxy fake-IP TUNs (note: Tailscale on macOS utun uses /32 for 100.x.y.z!).
 					continue
 				}
 				addTailnet(ipStr)
 				continue
 			}
 
-			if isRFC1918(ip) {
-				if proxy {
+			if minBits := rfc1918MinBits(ip); minBits > 0 {
+				if proxy || ones < minBits || ones > 32 {
 					continue
 				}
 				if mesh {
@@ -178,8 +218,9 @@ func FilterLANCandidates(port int, hostname string, ifaces []InterfaceInfo) LANC
 					continue
 				}
 				if tunLike {
-					// RFC1918 on wireguard/tun/utun with CIDR prefix 1..24 goes to tailnet (excludes /28../32 proxy TUNs).
-					if ones >= 1 && ones <= 24 {
+					// RFC1918 on wireguard/tun/utun with valid subnet CIDR minBits..27 goes to tailnet
+					// (excludes < minBits full-route TUNs and /28../32 point-to-point proxy TUNs).
+					if ones <= 27 {
 						addTailnet(ipStr)
 					}
 					continue
@@ -212,8 +253,17 @@ func FilterLANCandidates(port int, hostname string, ifaces []InterfaceInfo) LANC
 	}
 }
 
-func isRFC1918(ip netip.Addr) bool {
-	return rfc1918_10.Contains(ip) || rfc1918_172.Contains(ip) || rfc1918_192.Contains(ip)
+func rfc1918MinBits(ip netip.Addr) int {
+	switch {
+	case rfc1918_10.Contains(ip):
+		return 8
+	case rfc1918_172.Contains(ip):
+		return 12
+	case rfc1918_192.Contains(ip):
+		return 16
+	default:
+		return 0
+	}
 }
 
 func isLoopbackName(name string) bool {
@@ -301,6 +351,10 @@ type LANServer struct {
 	maxConns    int32
 	activeConns atomic.Int32
 	pingEvery   time.Duration
+
+	mu     sync.Mutex
+	closed bool
+	conns  map[*WSFrameConn]struct{}
 }
 
 // LANServerOptions configures a dedicated E2EE LAN listener.
@@ -350,6 +404,7 @@ func StartLANServer(opts LANServerOptions) (*LANServer, error) {
 		port:      boundPort,
 		maxConns:  int32(maxConns),
 		pingEvery: pingEvery,
+		conns:     make(map[*WSFrameConn]struct{}),
 	}
 
 	upgrader := websocket.Upgrader{
@@ -386,9 +441,23 @@ func StartLANServer(opts LANServerOptions) (*LANServer, error) {
 			PingInterval: s.pingEvery,
 			PongWait:     s.pingEvery * 3,
 		})
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			s.activeConns.Add(-1)
+			_ = fc.Close()
+			return
+		}
+		s.conns[fc] = struct{}{}
+		s.mu.Unlock()
 		go func() {
 			defer s.activeConns.Add(-1)
-			defer func() { _ = fc.Close() }()
+			defer func() {
+				s.mu.Lock()
+				delete(s.conns, fc)
+				s.mu.Unlock()
+				_ = fc.Close()
+			}()
 			if opts.OnConn != nil {
 				opts.OnConn(fc, hintRID)
 			}
@@ -426,6 +495,17 @@ func (s *LANServer) Close() error {
 		return nil
 	}
 	_ = s.ln.Close()
+	s.mu.Lock()
+	s.closed = true
+	openConns := make([]*WSFrameConn, 0, len(s.conns))
+	for fc := range s.conns {
+		openConns = append(openConns, fc)
+		delete(s.conns, fc)
+	}
+	s.mu.Unlock()
+	for _, fc := range openConns {
+		_ = fc.Close()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := s.httpSrv.Shutdown(ctx)

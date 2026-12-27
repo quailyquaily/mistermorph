@@ -89,9 +89,6 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 	}
 	register("/settings/console", s.handleConsoleSettings)
 	register("/settings/console/relay-status", s.handleConsoleRelayStatus)
-	register("/settings/console/pairing-status", s.handleConsolePairingStatus)
-	register("/settings/console/pairing/rotate", s.handleConsolePairingRotate)
-	register("/settings/console/pairing/reconnect", s.handleConsolePairingReconnect)
 	register("/settings/wechat/login/start", s.handleWeChatLoginStart)
 	register("/settings/wechat/login/poll", s.handleWeChatLoginPoll)
 	register("/settings/wechat/logout", s.handleWeChatLogout)
@@ -101,6 +98,23 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 	register("/setup/integrity", s.handleSetupIntegrity)
 	register("/setup/file", s.handleSetupRepairFile)
 	register("/setup/secret", s.handleSetupRepairSecret)
+}
+
+type legacyRuntimeContextKey struct{}
+
+func withLegacyRuntimeRequest(r *http.Request) *http.Request {
+	if r == nil {
+		return nil
+	}
+	return r.WithContext(context.WithValue(r.Context(), legacyRuntimeContextKey{}, true))
+}
+
+func isLegacyRuntimeRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	v, _ := r.Context().Value(legacyRuntimeContextKey{}).(bool)
+	return v
 }
 
 // incomingRuntimeHandler serves the Console's own /runtime API to external Consoles (both directly
@@ -144,7 +158,7 @@ func (s *server) incomingRuntimeHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		runtimeHandler.ServeHTTP(w, r)
+		runtimeHandler.ServeHTTP(w, withLegacyRuntimeRequest(r))
 	})
 }
 

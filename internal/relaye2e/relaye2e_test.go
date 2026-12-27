@@ -843,24 +843,94 @@ func TestLANServerPlaintextRejectFallbackAndCandidateFiltering(t *testing.T) {
 		t.Fatalf("LAN E2EE response = %q", string(body))
 	}
 
-	// Test FilterLANCandidates with physical, virtual, proxy, and mesh adapters.
-	p := func(s string) netip.Prefix { return netip.MustParsePrefix(s) }
+	// Test real stdlib *net.IPNet / *net.IPAddr conversion (regression: ip.Prefix masked host bits to .0!).
+	rawNetAddrs := []net.Addr{
+		&net.IPNet{IP: net.ParseIP("192.168.1.42"), Mask: net.CIDRMask(24, 32)},
+		&net.IPNet{IP: net.IPv4(10, 0, 5, 77).To4(), Mask: net.CIDRMask(8, 32)},
+		&net.IPNet{IP: net.ParseIP("100.101.102.103"), Mask: net.CIDRMask(10, 32)},
+		&net.IPAddr{IP: net.ParseIP("172.20.30.40")},
+	}
+	converted := InterfaceAddrsFromNet(rawNetAddrs)
+	if len(converted) != 4 ||
+		converted[0].Addr.String() != "192.168.1.42" || converted[0].Bits != 24 ||
+		converted[1].Addr.String() != "10.0.5.77" || converted[1].Bits != 8 ||
+		converted[2].Addr.String() != "100.101.102.103" || converted[2].Bits != 10 ||
+		converted[3].Addr.String() != "172.20.30.40" || converted[3].Bits != 32 {
+		t.Fatalf("InterfaceAddrsFromNet masked or altered host bits: %+v", converted)
+	}
+	candsFromNet := FilterLANCandidates(23019, "", []InterfaceInfo{
+		{Name: "eth0", Flags: net.FlagUp, Addrs: InterfaceAddrsFromNet(rawNetAddrs[:2])},
+		{Name: "tailscale0", Flags: net.FlagUp, Addrs: InterfaceAddrsFromNet(rawNetAddrs[2:3])},
+	})
+	if fmt.Sprint(candsFromNet.Hosts) != "[192.168.1.42 10.0.5.77]" || fmt.Sprint(candsFromNet.Tailnet) != "[100.101.102.103]" {
+		t.Fatalf("FilterLANCandidates from real *net.IPNet = %+v", candsFromNet)
+	}
+
+	// Verify live DiscoverLANCandidates against real net.Interfaces() on this host:
+	// every numeric candidate must exist verbatim as an unmasked host IP on an up interface.
+	hostIPs := make(map[string]bool)
+	if rawIfaces, err := net.Interfaces(); err == nil {
+		for _, iface := range rawIfaces {
+			if iface.Flags&net.FlagUp == 0 {
+				continue
+			}
+			addrs, err := iface.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, a := range addrs {
+				switch v := a.(type) {
+				case *net.IPNet:
+					if ip4 := v.IP.To4(); ip4 != nil {
+						hostIPs[ip4.String()] = true
+					}
+				case *net.IPAddr:
+					if ip4 := v.IP.To4(); ip4 != nil {
+						hostIPs[ip4.String()] = true
+					}
+				}
+			}
+		}
+		liveCands := DiscoverLANCandidates(23019)
+		for _, h := range append(append([]string{}, liveCands.Hosts...), liveCands.Tailnet...) {
+			if strings.HasSuffix(h, ".local") {
+				continue
+			}
+			if !hostIPs[h] {
+				t.Fatalf("DiscoverLANCandidates returned %q which is not an unmasked host IP in net.Interfaces() (%v)", h, hostIPs)
+			}
+		}
+	}
+
+	// Test FilterLANCandidates with physical, virtual, proxy, and mesh adapters (including ones bounds).
+	p := func(s string) InterfaceAddr {
+		ipStr, bitsStr, ok := strings.Cut(s, "/")
+		if !ok {
+			return InterfaceAddr{Addr: netip.MustParseAddr(s), Bits: 32}
+		}
+		var bits int
+		_, _ = fmt.Sscanf(bitsStr, "%d", &bits)
+		return InterfaceAddr{Addr: netip.MustParseAddr(ipStr), Bits: bits}
+	}
 	fakeIfaces := []InterfaceInfo{
-		{Name: "lo", Flags: net.FlagUp | net.FlagLoopback, Addrs: []netip.Prefix{p("127.0.0.1/8")}},
-		{Name: "en0", Flags: net.FlagUp, Addrs: []netip.Prefix{p("192.168.1.42/24"), p("169.254.10.20/16")}},
-		{Name: "docker0", Flags: net.FlagUp, Addrs: []netip.Prefix{p("172.17.0.1/16")}},
-		{Name: "br-9a8b7c", Flags: net.FlagUp, Addrs: []netip.Prefix{p("172.18.0.1/16")}},
-		{Name: "veth1234", Flags: net.FlagUp, Addrs: []netip.Prefix{p("172.19.0.2/16")}},
-		{Name: "vEthernet (WSL)", Flags: net.FlagUp, Addrs: []netip.Prefix{p("172.25.16.1/20")}},
-		{Name: "clash0", Flags: net.FlagUp, Addrs: []netip.Prefix{p("198.18.0.1/16"), p("10.255.0.1/30"), p("100.64.0.1/30")}},
-		{Name: "utun3", Flags: net.FlagUp, Addrs: []netip.Prefix{p("10.8.0.1/30")}}, // /30 proxy TUN -> excluded!
-		{Name: "wg0", Flags: net.FlagUp, Addrs: []netip.Prefix{p("10.99.0.5/24")}},  // /24 WireGuard -> tailnet!
-		{Name: "tailscale0", Flags: net.FlagUp, Addrs: []netip.Prefix{p("100.101.102.103/32")}},
-		{Name: "zt7abc", Flags: net.FlagUp, Addrs: []netip.Prefix{p("192.168.195.12/24")}},
+		{Name: "lo", Flags: net.FlagUp | net.FlagLoopback, Addrs: []InterfaceAddr{p("127.0.0.1/8")}},
+		{Name: "en0", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("192.168.1.42/24"), p("169.254.10.20/16")}},
+		{Name: "docker0", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("172.17.0.1/16")}},
+		{Name: "br-9a8b7c", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("172.18.0.1/16")}},
+		{Name: "veth1234", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("172.19.0.2/16")}},
+		{Name: "vEthernet (WSL)", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("172.25.16.1/20")}},
+		{Name: "clash0", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("198.18.0.1/16"), p("10.255.0.1/30"), p("100.64.0.1/30")}},
+		{Name: "utun2", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("10.0.0.2/1")}},    // /1 full-route VPN TUN -> excluded!
+		{Name: "utun3", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("10.8.0.1/30")}},   // /30 proxy TUN -> excluded!
+		{Name: "wg0", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("10.99.0.5/24")}},    // /24 WireGuard -> tailnet!
+		{Name: "wg1", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("172.22.0.9/26")}},   // /26 WireGuard -> tailnet!
+		{Name: "nebula0", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("10.50.0.1/4")}}, // /4 wider than 10/8 -> excluded!
+		{Name: "tailscale0", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("100.101.102.103/32")}},
+		{Name: "zt7abc", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("192.168.195.12/24")}},
 	}
 	cands := FilterLANCandidates(23019, "Lyrics-MacBook.local", fakeIfaces)
 	wantHosts := []string{"lyrics-macbook.local", "192.168.1.42"}
-	wantTailnet := []string{"10.99.0.5", "100.101.102.103", "192.168.195.12"}
+	wantTailnet := []string{"10.99.0.5", "172.22.0.9", "100.101.102.103", "192.168.195.12"}
 	if fmt.Sprint(cands.Hosts) != fmt.Sprint(wantHosts) {
 		t.Fatalf("hosts = %v, want %v", cands.Hosts, wantHosts)
 	}
@@ -870,11 +940,19 @@ func TestLANServerPlaintextRejectFallbackAndCandidateFiltering(t *testing.T) {
 
 	// Fallback to virtual RFC1918 only when zero physical RFC1918 NICs exist.
 	virtualOnly := FilterLANCandidates(23019, "", []InterfaceInfo{
-		{Name: "vEthernet (WSL)", Flags: net.FlagUp, Addrs: []netip.Prefix{p("172.25.16.1/20")}},
-		{Name: "tailscale0", Flags: net.FlagUp, Addrs: []netip.Prefix{p("100.88.1.2/32")}},
+		{Name: "vEthernet (WSL)", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("172.25.16.1/20")}},
+		{Name: "tailscale0", Flags: net.FlagUp, Addrs: []InterfaceAddr{p("100.88.1.2/32")}},
 	})
 	if fmt.Sprint(virtualOnly.Hosts) != "[172.25.16.1]" || fmt.Sprint(virtualOnly.Tailnet) != "[100.88.1.2]" {
 		t.Fatalf("virtual fallback = %+v", virtualOnly)
+	}
+
+	// Closing LANServer immediately terminates active hijacked WebSocket E2EE connections.
+	_ = lanSrv.Close()
+	select {
+	case <-cSess.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("LANServer.Close() did not terminate active LAN E2EE WebSocket session")
 	}
 }
 

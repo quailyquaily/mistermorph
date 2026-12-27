@@ -50,6 +50,13 @@ CREATE TABLE console_pairing_codes (
 );
 CREATE INDEX console_pairing_codes_by_status ON console_pairing_codes (status, retired_at DESC, id DESC);
 
+CREATE TABLE console_pairing_revoked_clients (
+	routing_id TEXT NOT NULL,
+	client_key TEXT NOT NULL,
+	revoked_at TEXT NOT NULL,
+	PRIMARY KEY (routing_id, client_key)
+);
+
 ALTER TABLE console_devices ADD COLUMN paired INTEGER NOT NULL DEFAULT 0 CHECK (paired IN (0, 1));
 `
 

@@ -236,6 +236,31 @@ func (s *sessionStore) ClientKeyOfDevice(id string) string {
 	return key
 }
 
+// ClientKeysExceptDevice returns all non-empty client_key values for devices other than keepID.
+func (s *sessionStore) ClientKeysExceptDevice(keepID string) []string {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.QueryContext(context.Background(),
+		`SELECT client_key FROM console_devices WHERE id <> ? AND client_key <> ''`,
+		strings.TrimSpace(keepID),
+	)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err == nil && strings.TrimSpace(k) != "" {
+			keys = append(keys, strings.TrimSpace(k))
+		}
+	}
+	return keys
+}
+
 // HasPairedDevices reports whether any live E2EE-paired device session exists in console_devices.
 func (s *sessionStore) HasPairedDevices() bool {
 	if s == nil || s.db == nil {
@@ -512,8 +537,7 @@ func (s *server) handleAuthDevices(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list devices")
 		return
 	}
-	token, _ := bearerToken(r)
-	current := s.sessions.DeviceOf(token)
+	current := s.requestDeviceID(r)
 	items := make([]map[string]any, 0, len(records))
 	for _, rec := range records {
 		items = append(items, deviceJSON(rec, current))
@@ -545,19 +569,19 @@ func (s *server) handleAuthDevicesRevoke(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "give id or others, one of them")
 		return
 	}
-	token, _ := bearerToken(r)
-	current := s.sessions.DeviceOf(token)
+	current := s.requestDeviceID(r)
 	if req.Others {
 		if current == "" && !s.authState().disabled() {
 			writeError(w, http.StatusConflict, "the caller's own device is not known")
 			return
 		}
+		otherKeys := s.sessions.ClientKeysExceptDevice(current)
 		ended, err := s.sessions.RevokeAllExcept(current)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to log out the other devices")
 			return
 		}
-		s.terminatePairingSessionsExceptDevice(current)
+		s.terminatePairingSessionsExceptDevice(current, otherKeys...)
 		s.logger().Info("console_devices_revoked", "scope", "others", "count", ended)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": ended})
 		return

@@ -94,17 +94,17 @@ func TestConsolePairingDisabledDefaultLANUpgradeDeviceRevokeRotateAnd4000Reconne
 			{
 				Name:  "en0",
 				Flags: net.FlagUp,
-				Addrs: []netip.Prefix{netip.MustParsePrefix("192.168.1.50/24")},
+				Addrs: []relaye2e.InterfaceAddr{{Addr: netip.MustParseAddr("192.168.1.50"), Bits: 24}},
 			},
 			{
 				Name:  "docker0",
 				Flags: net.FlagUp,
-				Addrs: []netip.Prefix{netip.MustParsePrefix("172.17.0.1/16")},
+				Addrs: []relaye2e.InterfaceAddr{{Addr: netip.MustParseAddr("172.17.0.1"), Bits: 16}},
 			},
 			{
 				Name:  "tailscale0",
 				Flags: net.FlagUp,
-				Addrs: []netip.Prefix{netip.MustParsePrefix("100.90.1.2/32")},
+				Addrs: []relaye2e.InterfaceAddr{{Addr: netip.MustParseAddr("100.90.1.2"), Bits: 32}},
 			},
 		})
 	}
@@ -177,6 +177,31 @@ func TestConsolePairingDisabledDefaultLANUpgradeDeviceRevokeRotateAnd4000Reconne
 	}
 	phoneSess := relaye2e.NewClientSession(phoneConn)
 	defer phoneSess.Close()
+
+	// Inside tunnel BEFORE device login: bootstrap allowlist succeeds, protected & legacy endpoints fail closed (401/403) even on passwordless Desktop!
+	for _, blocked := range []struct {
+		method string
+		path   string
+		want   int
+	}{
+		{http.MethodGet, "/api/settings/console", http.StatusUnauthorized},
+		{http.MethodGet, "/api/settings/console/pairing-status", http.StatusUnauthorized},
+		{http.MethodGet, "/api/endpoints", http.StatusUnauthorized},
+		{http.MethodPost, "/api/pairing/reconnect", http.StatusUnauthorized},
+		{http.MethodPost, "/api/auth/renew", http.StatusUnauthorized},
+		{http.MethodGet, "/runtime/settings/console", http.StatusForbidden},
+	} {
+		reqBlocked, _ := http.NewRequest(blocked.method, "http://morph.e2e"+blocked.path, nil)
+		respBlocked, bErr := phoneSess.DoHTTP(reqBlocked)
+		if bErr != nil {
+			t.Fatalf("pre-login %s %s: %v", blocked.method, blocked.path, bErr)
+		}
+		_, _ = io.ReadAll(respBlocked.Body)
+		_ = respBlocked.Body.Close()
+		if respBlocked.StatusCode != blocked.want {
+			t.Fatalf("pre-login %s %s status = %d, want %d", blocked.method, blocked.path, respBlocked.StatusCode, blocked.want)
+		}
+	}
 
 	// Inside tunnel: GET /__morph_lan__ returns filtered physical hosts + tailnet!
 	lanReq, _ := http.NewRequest(http.MethodGet, "http://morph.e2e/__morph_lan__", nil)
@@ -255,7 +280,7 @@ func TestConsolePairingDisabledDefaultLANUpgradeDeviceRevokeRotateAnd4000Reconne
 		t.Fatal("revoking device in ConsoleDevicesPanel did not terminate active E2EE session")
 	}
 
-	// Re-dialing with the same revoked device client_id under the unrotated code is refused on login!
+	// Re-dialing with the same revoked device client_id under the unrotated code is refused on login AND cannot reach protected handlers with or without Bearer!
 	wsLanRev, _, err := websocket.DefaultDialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d/__morph_e2e__?rid=%s", st.LANPort, rid), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -265,15 +290,42 @@ func TestConsolePairingDisabledDefaultLANUpgradeDeviceRevokeRotateAnd4000Reconne
 		t.Fatal(err)
 	}
 	revSess := relaye2e.NewClientSession(revConn)
-	loginReq2, _ := http.NewRequest(http.MethodPost, "http://morph.e2e/api/auth/login", strings.NewReader(loginBody))
-	loginResp2, err := revSess.DoHTTP(loginReq2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = io.ReadAll(loginResp2.Body)
-	_ = loginResp2.Body.Close()
-	if loginResp2.StatusCode != http.StatusForbidden {
-		t.Fatalf("revoked device re-login status = %d, want 403", loginResp2.StatusCode)
+	for _, attempt := range []struct {
+		name   string
+		method string
+		path   string
+		token  string
+		body   string
+		want   int
+	}{
+		{"protected without bearer", http.MethodGet, "/api/settings/console", "", "", http.StatusUnauthorized},
+		{"protected with revoked bearer", http.MethodGet, "/api/settings/console", loginPayload.AccessToken, "", http.StatusUnauthorized},
+		{"endpoints without bearer", http.MethodGet, "/api/endpoints", "", "", http.StatusUnauthorized},
+		{"renew without bearer", http.MethodPost, "/api/auth/renew", "", "{}", http.StatusUnauthorized},
+		{"renew with revoked bearer", http.MethodPost, "/api/auth/renew", loginPayload.AccessToken, "{}", http.StatusUnauthorized},
+		{"login without device id", http.MethodPost, "/api/auth/login", "", `{}`, http.StatusBadRequest},
+		{"login with revoked device id", http.MethodPost, "/api/auth/login", "", loginBody, http.StatusForbidden},
+	} {
+		var bodyReader io.Reader
+		if attempt.body != "" {
+			bodyReader = strings.NewReader(attempt.body)
+		}
+		reqAttempt, _ := http.NewRequest(attempt.method, "http://morph.e2e"+attempt.path, bodyReader)
+		if attempt.body != "" {
+			reqAttempt.Header.Set("Content-Type", "application/json")
+		}
+		if attempt.token != "" {
+			reqAttempt.Header.Set("Authorization", "Bearer "+attempt.token)
+		}
+		respAttempt, aErr := revSess.DoHTTP(reqAttempt)
+		if aErr != nil {
+			t.Fatalf("%s: %v", attempt.name, aErr)
+		}
+		_, _ = io.ReadAll(respAttempt.Body)
+		_ = respAttempt.Body.Close()
+		if respAttempt.StatusCode != attempt.want {
+			t.Fatalf("%s: status = %d, want %d", attempt.name, respAttempt.StatusCode, attempt.want)
+		}
 	}
 
 	// 6. Rotating pairing code terminates active sessions AND old code receives verified HMAC pairing-replaced proof on LAN & Relay!
@@ -335,5 +387,242 @@ func TestConsolePairingDisabledDefaultLANUpgradeDeviceRevokeRotateAnd4000Reconne
 			t.Fatalf("expected srv.pairing to reconnect after POST /api/pairing/reconnect, got %+v", srv.pairing.Status())
 		}
 		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func TestLegacyRuntimeRedactsPairingSecretsAndBasePathAndLANDisable(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
+
+	relaySrv, err := relaytunnel.NewServer(relaytunnel.ServerOptions{Token: "relay-reg-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = relaySrv.Close() })
+	relayHTTP := httptest.NewServer(relaySrv.Handler())
+	t.Cleanup(relayHTTP.Close)
+
+	stateDir := t.TempDir()
+	configPath := filepath.Join(stateDir, "config.yaml")
+	initialCfg := fmt.Sprintf(
+		"file_state_dir: %q\nfile_cache_dir: %q\nserver:\n  auth_token: %q\n  relay:\n    enabled: true\n    url: %q\n    token: %q\n    endpoint_id: %q\nconsole:\n  listen: 127.0.0.1:0\n  base_path: /console\n  pairing:\n    enabled: true\n    lan_direct: true\n    lan_port: 0\n",
+		stateDir, filepath.Join(stateDir, "cache"), "legacy-runtime-secret", relayHTTP.URL, "relay-reg-token", "ep_legacy_test",
+	)
+	if err := os.WriteFile(configPath, []byte(initialCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prevCfg, hadCfg := viper.Get("config"), viper.IsSet("config")
+	viper.Set("config", configPath)
+	t.Cleanup(func() {
+		if hadCfg {
+			viper.Set("config", prevCfg)
+		} else {
+			viper.Set("config", nil)
+		}
+	})
+
+	reader, err := loadConsoleRuntimeConfig(configPath, consoleRuntimeOverrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	localRuntime := &consoleLocalRuntime{
+		generation: &consoleLocalRuntimeGeneration{reader: reader},
+		streamHub:  newConsoleStreamHub(),
+		handler: daemonruntime.NewHandler(daemonruntime.RoutesOptions{
+			Mode:          "console",
+			AgentName:     "BasePath Morph",
+			HealthEnabled: true,
+		}),
+	}
+	srv := &server{
+		cfg: serveConfig{
+			listen:     "127.0.0.1:0",
+			basePath:   "/console",
+			stateDir:   stateDir,
+			configPath: configPath,
+			sessionTTL: time.Hour,
+		},
+		sessions:      newSessionStore(stateDir),
+		streamTickets: newSessionStore(""),
+		localRuntime:  localRuntime,
+		endpoints: []runtimeEndpoint{
+			{Ref: consoleLocalEndpointRef, Name: "Console", URL: consoleLocalEndpointURL},
+		},
+		endpointByRef: map[string]runtimeEndpoint{
+			consoleLocalEndpointRef: {Ref: consoleLocalEndpointRef, Name: "Console", URL: consoleLocalEndpointURL},
+		},
+	}
+	t.Cleanup(func() {
+		srv.webSockets.CloseAndWait()
+		_ = srv.sessions.Close()
+		if srv.pairing != nil {
+			srv.pairing.Close()
+		}
+		if srv.relayTunnel != nil {
+			srv.relayTunnel.Close()
+		}
+	})
+
+	srv.relayTunnel = relaytunnel.NewSupervisor(srv.incomingRuntimeHandler(), srv.logger())
+	srv.syncRelayTunnel(reader)
+	srv.pairing = newConsolePairingManager(srv, relaytunnel.SupervisorOptions{
+		RetryMin: 20 * time.Millisecond,
+		RetryMax: 80 * time.Millisecond,
+	})
+	srv.pairing.lanBindHost = "127.0.0.1"
+	srv.syncPairing(reader)
+
+	deadline := time.Now().Add(4 * time.Second)
+	var st consolePairingStatus
+	for {
+		st = srv.pairing.Status()
+		if st.State == PairingStateConnectedRelay && st.LANPort > 0 && st.PairingURI != "" && srv.relayTunnel.Status().State == relaytunnel.StateConnected {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for relay+pairing ready: pairing=%+v relay=%+v", st, srv.relayTunnel.Status())
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	parsedURI, err := relaye2e.ParsePairingURI(st.PairingURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rid, _ := relaye2e.DeriveRoutingID(parsedURI.ConnectCode)
+
+	// 1. Direct Console GET /console/api/settings/console includes full pairing_uri.
+	directRec := httptest.NewRecorder()
+	srv.handler().ServeHTTP(directRec, httptest.NewRequest(http.MethodGet, "/console/api/settings/console", nil))
+	if directRec.Code != http.StatusOK || !strings.Contains(directRec.Body.String(), parsedURI.ConnectCode) {
+		t.Fatalf("direct Console /console/api/settings/console expected full pairing_uri, got %d %s", directRec.Code, directRec.Body.String())
+	}
+
+	// 2. Legacy /runtime (both mounted at /console/runtime/... and over outbound relay /e/ep_legacy_test/runtime/...):
+	// pairing-status/rotate/reconnect are NOT mounted (404), and GET+PUT /settings/console redact pairing_uri/connectCode!
+	for _, path := range []string{
+		"/settings/console/pairing-status",
+		"/settings/console/pairing/rotate",
+		"/settings/console/pairing/reconnect",
+	} {
+		method := http.MethodGet
+		if !strings.HasSuffix(path, "pairing-status") {
+			method = http.MethodPost
+		}
+		reqLocal := httptest.NewRequest(method, "/console/runtime"+path, nil)
+		reqLocal.Header.Set("Authorization", "Bearer legacy-runtime-secret")
+		recLocal := httptest.NewRecorder()
+		srv.handler().ServeHTTP(recLocal, reqLocal)
+		if recLocal.Code != http.StatusNotFound {
+			t.Fatalf("legacy /console/runtime%s = %d, want 404", path, recLocal.Code)
+		}
+
+		reqRelay, _ := http.NewRequest(method, relayHTTP.URL+"/e/ep_legacy_test/runtime"+path, nil)
+		reqRelay.Header.Set("Authorization", "Bearer legacy-runtime-secret")
+		respRelay, rErr := http.DefaultClient.Do(reqRelay)
+		if rErr != nil {
+			t.Fatal(rErr)
+		}
+		_ = respRelay.Body.Close()
+		if respRelay.StatusCode != http.StatusNotFound {
+			t.Fatalf("relay legacy /runtime%s = %d, want 404", path, respRelay.StatusCode)
+		}
+	}
+
+	reqRelaySettings, _ := http.NewRequest(http.MethodGet, relayHTTP.URL+"/e/ep_legacy_test/runtime/settings/console", nil)
+	reqRelaySettings.Header.Set("Authorization", "Bearer legacy-runtime-secret")
+	respRelaySettings, err := http.DefaultClient.Do(reqRelaySettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relaySettingsBytes, _ := io.ReadAll(respRelaySettings.Body)
+	_ = respRelaySettings.Body.Close()
+	if respRelaySettings.StatusCode != http.StatusOK {
+		t.Fatalf("relay GET /settings/console = %d: %s", respRelaySettings.StatusCode, string(relaySettingsBytes))
+	}
+	if strings.Contains(string(relaySettingsBytes), parsedURI.ConnectCode) || strings.Contains(string(relaySettingsBytes), "morph://connect") {
+		t.Fatalf("legacy relay /settings/console leaked pairing URI or connectCode: %s", string(relaySettingsBytes))
+	}
+
+	putRelaySettings, _ := http.NewRequest(http.MethodPut, relayHTTP.URL+"/e/ep_legacy_test/runtime/settings/console",
+		strings.NewReader(`{"config_changes":{"console.user_name":"Alice"}}`))
+	putRelaySettings.Header.Set("Authorization", "Bearer legacy-runtime-secret")
+	putRelaySettings.Header.Set("Content-Type", "application/json")
+	respPutRelay, err := http.DefaultClient.Do(putRelaySettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putRelayBytes, _ := io.ReadAll(respPutRelay.Body)
+	_ = respPutRelay.Body.Close()
+	if respPutRelay.StatusCode != http.StatusOK {
+		t.Fatalf("relay PUT /settings/console = %d: %s", respPutRelay.StatusCode, string(putRelayBytes))
+	}
+	if strings.Contains(string(putRelayBytes), parsedURI.ConnectCode) || strings.Contains(string(putRelayBytes), "morph://connect") {
+		t.Fatalf("legacy relay PUT /settings/console leaked pairing URI or connectCode: %s", string(putRelayBytes))
+	}
+
+	// 3. Paired client over LAN E2EE works seamlessly even with console.base_path = "/console",
+	// and disabling console.pairing.lan_direct immediately closes the open LAN E2EE WebSocket!
+	wsLAN, _, err := websocket.DefaultDialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d/__morph_e2e__?rid=%s", st.LANPort, rid), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lanConn, err := relaye2e.ClientHandshake(context.Background(), relaye2e.NewWSFrameConn(wsLAN, relaye2e.WSOptions{}), parsedURI.ConnectCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lanSess := relaye2e.NewClientSession(lanConn)
+	defer lanSess.Close()
+
+	cfgReq, _ := http.NewRequest(http.MethodGet, "http://morph.e2e/api/auth/config", nil)
+	cfgResp, err := lanSess.DoHTTP(cfgReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgBody, _ := io.ReadAll(cfgResp.Body)
+	_ = cfgResp.Body.Close()
+	if cfgResp.StatusCode != http.StatusOK || !strings.Contains(string(cfgBody), `"e2e_paired":true`) {
+		t.Fatalf("base_path=/console E2EE GET /api/auth/config = %d %s", cfgResp.StatusCode, string(cfgBody))
+	}
+
+	loginReq, _ := http.NewRequest(http.MethodPost, "http://morph.e2e/api/auth/login",
+		strings.NewReader(`{"device":{"id":"fedcba9876543210fedcba9876543210","name":"iPhone","platform":"ios"}}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginResp, err := lanSess.DoHTTP(loginReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loginOut struct {
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.NewDecoder(loginResp.Body).Decode(&loginOut)
+	_ = loginResp.Body.Close()
+	if loginResp.StatusCode != http.StatusOK || loginOut.AccessToken == "" {
+		t.Fatalf("base_path=/console E2EE POST /api/auth/login = %d", loginResp.StatusCode)
+	}
+
+	epReq, _ := http.NewRequest(http.MethodGet, "http://morph.e2e/api/endpoints", nil)
+	epReq.Header.Set("Authorization", "Bearer "+loginOut.AccessToken)
+	epResp, err := lanSess.DoHTTP(epReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(epResp.Body)
+	_ = epResp.Body.Close()
+	if epResp.StatusCode != http.StatusOK {
+		t.Fatalf("base_path=/console E2EE GET /api/endpoints = %d", epResp.StatusCode)
+	}
+
+	// Disable console.pairing.lan_direct -> open LAN E2EE session closes immediately!
+	disableLANRec := httptest.NewRecorder()
+	srv.handleConsoleSettings(disableLANRec, httptest.NewRequest(http.MethodPut, "/console/api/settings/console",
+		strings.NewReader(`{"config_changes":{"console.pairing.lan_direct":false}}`)))
+	if disableLANRec.Code != http.StatusOK {
+		t.Fatalf("disable lan_direct = %d: %s", disableLANRec.Code, disableLANRec.Body.String())
+	}
+	select {
+	case <-lanSess.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("disabling console.pairing.lan_direct did not close active LAN E2EE WebSocket")
 	}
 }
