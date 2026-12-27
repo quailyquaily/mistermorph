@@ -99,3 +99,10 @@ Installs: none (non-pinned).
 Tests: coder ran gofmt/vet/go test ./... PASS (183 packages), nsh check PASS, plugin-canvas 68/68, settings-plugins 11/11, topic-activity 23/23, insight_activity_poll_slow_answers 1/1. Manager re-ran gofmt, go vet and go test ./internal/plugins/ ./internal/daemonruntime/ with a throwaway HOME PASS (a run under the real HOME fails one unrelated daemonruntime test on a local database schema version).
 Not checked: live browser/native WebView rendering (headless nsh tests only). UI changed and was not looked at in a browser.
 Written outside worktree/$TMPDIR: /tmp/ft146-ship-tmp appeared during the coder call (not named after this item; likely another program's). Coder report named only its own harness transcript under ~/.gemini, no worktree-external writes.
+
+## factory · review · 2026-12-28 07:44
+head: e70f1038b66f8455a97e79212949eb647c75f712
+verdict: pass
+notes:
+- [P2] web/console-nsh/pages/chat/WorkspacePanel.tsx:622-629: chat-side CanvasPanel readStatus only checks loaded c.topics() and rawTopicActivity, so an existing zero-task topic beyond the loaded topic list (and absent from /topics/activity) is omitted instead of reporting idle; workbench/preview paginate via canvasSessionHost, chat pane still has this boundary. Existing-topic watch reporting should not depend on the loaded list page.
+Tests run by reviewer (Codex): gofmt/vet/go test ./... PASS (183 packages); nsh check PASS; node topic-activity 23/23; scripts/test.sh 15 targeted files 187/187 incl. plugin-canvas 68/68, settings-plugins 11/11. git diff --check origin/master...HEAD PASS. Previous review P1/P2/P3 all confirmed resolved (preview useTopicActivity via canvasSessionHost.ts:19, paginated known-topics, surface:null CanvasProblem canvas_claim.go:145, standalone task no_topic pluginCanvas.ts:783/828, EOF blank line). No live browser check. Installs: nsh auto-installed nsh-extra v0.10.1 / TypeScript 7.0.2 (routine). Outside worktree/$TMPDIR: none reported. Manager verified clean worktree, head e70f1038b, diff --check PASS, merge-tree vs origin/master clean.
