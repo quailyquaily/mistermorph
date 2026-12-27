@@ -71,6 +71,12 @@ type Skill struct {
 // HookTypeMCPTool is the type of a hook handler that calls an MCP tool, as Claude Code names it.
 const HookTypeMCPTool = "mcp_tool"
 
+// HookTypeJS is the type of a hook handler executed in-process by an embedded moejs module.
+const HookTypeJS = "js"
+
+// DefaultJSHookExport is the default function name called on a `js` hook handler's module.
+const DefaultJSHookExport = "onHook"
+
 // hookMCPServer is the plugin's MCP server a hook names: by its name, or as Claude Code scopes a
 // plugin's server (plugin:<plugin>:<server>). "" when the plugin has no such server.
 func (p *Plugin) hookMCPServer(name string) string {
@@ -88,16 +94,21 @@ func (p *Plugin) hookMCPServer(name string) string {
 	return ""
 }
 
-// Handler is one thing a hook does: a shell command, or a call of a tool of one of the plugin's
-// own MCP servers.
+// Handler is one thing a hook does: a shell command, a call of a tool of one of the plugin's
+// own MCP servers, or an in-process moejs JavaScript function call.
 type Handler struct {
-	// Command is the shell command; "" for a tool call.
+	// Type is "command" (or ""), HookTypeMCPTool ("mcp_tool"), or HookTypeJS ("js").
+	Type string
+	// Command is the shell command; "" for an MCP tool or JS handler.
 	Command string
 	// MCPServer and MCPTool name the tool a `mcp_tool` handler calls, and MCPInput its arguments,
 	// in which ${path} is filled in from the hook's input (${tool_input.file_path}).
 	MCPServer string
 	MCPTool   string
 	MCPInput  map[string]any
+	// Entry and Export name the relative ES module and exported function of a `js` handler.
+	Entry  string
+	Export string
 	// TimeoutSeconds is 0 for the default.
 	TimeoutSeconds float64
 	// Async commands are started and not waited for; their output is not read.
@@ -134,9 +145,10 @@ type Plugin struct {
 	Root    string
 	DataDir string
 	// StateDir is the state folder the plugin is installed in; empty for one loaded on its own.
-	StateDir string
-	Skills   []Skill
-	Hooks    map[string][]HookGroup
+	StateDir     string
+	Skills       []Skill
+	Hooks        map[string][]HookGroup
+	HookProblems []string
 	// Skipped names what the folder has that is not read (unsupported events, monitors, ...).
 	Skipped []string
 	// Native plugins have a manifest written for this runtime (.morph-plugin/plugin.json).
@@ -174,8 +186,17 @@ type Plugin struct {
 	MCPProblems []string
 	// Memory is the memory a native manifest says the plugin keeps (memory.go); MemoryProblem says
 	// why a declaration was left out.
-	Memory          *MemorySpec
-	MemoryProblem   string
+	Memory        *MemorySpec
+	MemoryProblem string
+	// Tools is the embedded JS tools module a native manifest declares (tools_spec.go);
+	// ToolsProblem says why a malformed `tools` block was left out.
+	Tools        *ToolsSpec
+	ToolsProblem string
+	// Service is the managed background JS service module a native manifest declares
+	// (service_spec.go); ServiceProblem says why a malformed `service` block was left out.
+	Service         *ServiceSpec
+	ServiceProblem  string
+	store           *Store
 	configHookEnv   map[string]string
 	configSharedEnv map[string]string
 
@@ -236,6 +257,10 @@ type manifest struct {
 	Channel json.RawMessage `json:"channel"`
 	// Memory is read from a native manifest only.
 	Memory json.RawMessage `json:"memory"`
+	// Tools is read from a native manifest only.
+	Tools json.RawMessage `json:"tools"`
+	// Service is read from a native manifest only.
+	Service json.RawMessage `json:"service"`
 	// Capabilities is read from a native manifest only.
 	Capabilities json.RawMessage `json:"capabilities"`
 	// Env is read from a native manifest only.
@@ -284,7 +309,7 @@ func readManifest(root string) (manifest, error) {
 				m.MCPServers = m.MCPServersCamel
 			}
 		} else {
-			m.Capabilities, m.Env, m.Canvas, m.Config, m.Files, m.Jobs, m.Channel, m.Memory = nil, nil, nil, nil, nil, nil, nil, nil
+			m.Capabilities, m.Env, m.Canvas, m.Config, m.Files, m.Jobs, m.Channel, m.Memory, m.Tools, m.Service = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 			m.ID, m.Title, m.Logo, m.MCPServers = "", "", "", m.MCPServersCamel
 		}
 		return m, nil
@@ -573,9 +598,11 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 	if err != nil {
 		return nil, err
 	}
-	if files, hasFiles, err := parseManifestFiles(m); err != nil {
+	files, hasFiles, err := parseManifestFiles(m)
+	if err != nil {
 		return nil, err
-	} else if hasFiles {
+	}
+	if hasFiles {
 		if err := verifyManifestFiles(root, m.file, files); err != nil {
 			return nil, err
 		}
@@ -615,7 +642,7 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 	}
 
 	p.readLogo(m)
-	p.readCanvas(m)
+	p.readCanvas(m, files, hasFiles)
 	if m.native && len(m.Config) > 0 {
 		if cfg, err := parseManifestConfig(m.file, m.Config, p.Env); err != nil {
 			p.ConfigProblem = err.Error()
@@ -665,6 +692,24 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		} else {
 			p.Memory = mem
 			p.sources = append(p.sources, sources...)
+		}
+	}
+	if m.native && len(m.Tools) > 0 && strings.TrimSpace(string(m.Tools)) != "null" {
+		toolsSpec, sources, err := parseManifestTools(root, m.file, m.Tools, files, hasFiles)
+		p.sources = append(p.sources, sources...)
+		if err != nil {
+			p.ToolsProblem = err.Error()
+		} else {
+			p.Tools = toolsSpec
+		}
+	}
+	if m.native && len(m.Service) > 0 && strings.TrimSpace(string(m.Service)) != "null" {
+		svcSpec, sources, err := parseManifestService(root, m.file, m.Service, files, hasFiles)
+		p.sources = append(p.sources, sources...)
+		if err != nil {
+			p.ServiceProblem = err.Error()
+		} else {
+			p.Service = svcSpec
 		}
 	}
 	p.readAgents(m)
@@ -738,12 +783,12 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		if err != nil {
 			continue
 		}
-		if err := p.addHooks(data, skipped); err != nil {
+		if err := p.addHooks(data, skipped, files, hasFiles); err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
 	}
 	if inline != nil {
-		if err := p.addHooks(inline, skipped); err != nil {
+		if err := p.addHooks(inline, skipped, files, hasFiles); err != nil {
 			return nil, fmt.Errorf("%s hooks: %w", m.file, err)
 		}
 	}
@@ -834,8 +879,8 @@ func childDirs(dir string) []string {
 	return out
 }
 
-// addHooks reads a hooks file: {"hooks": {"<Event>": [{"matcher", "hooks": [{"type": "command", ...}]}]}}.
-func (p *Plugin) addHooks(data []byte, skipped map[string]bool) error {
+// addHooks reads a hooks file: {"hooks": {"<Event>": [{"matcher", "hooks": [{"type": "command"|"mcp_tool"|"js", ...}]}]}}.
+func (p *Plugin) addHooks(data []byte, skipped map[string]bool, listedFiles []string, hasFiles bool) error {
 	var file struct {
 		Hooks map[string][]struct {
 			Matcher string `json:"matcher"`
@@ -845,6 +890,8 @@ func (p *Plugin) addHooks(data []byte, skipped map[string]bool) error {
 				Server  string         `json:"server"`
 				Tool    string         `json:"tool"`
 				Input   map[string]any `json:"input"`
+				Entry   string         `json:"entry"`
+				Export  string         `json:"export"`
 				Timeout float64        `json:"timeout"`
 				Async   bool           `json:"async"`
 			} `json:"hooks"`
@@ -853,7 +900,13 @@ func (p *Plugin) addHooks(data []byte, skipped map[string]bool) error {
 	if err := json.Unmarshal(data, &file); err != nil {
 		return err
 	}
-	for event, groups := range file.Hooks {
+	events := make([]string, 0, len(file.Hooks))
+	for event := range file.Hooks {
+		events = append(events, event)
+	}
+	sort.Strings(events)
+	for _, event := range events {
+		groups := file.Hooks[event]
 		if !supportedEvents[event] {
 			skipped["hook event "+event] = true
 			continue
@@ -864,7 +917,7 @@ func (p *Plugin) addHooks(data []byte, skipped map[string]bool) error {
 				switch kind := strings.TrimSpace(h.Type); kind {
 				case "", "command":
 					if strings.TrimSpace(h.Command) != "" {
-						out.Handlers = append(out.Handlers, Handler{Command: h.Command, TimeoutSeconds: h.Timeout, Async: h.Async})
+						out.Handlers = append(out.Handlers, Handler{Type: "command", Command: h.Command, TimeoutSeconds: h.Timeout, Async: h.Async})
 					}
 				case HookTypeMCPTool:
 					server, tool := p.hookMCPServer(h.Server), strings.TrimSpace(h.Tool)
@@ -872,7 +925,31 @@ func (p *Plugin) addHooks(data []byte, skipped map[string]bool) error {
 						skipped["hook "+HookTypeMCPTool+" "+strings.TrimSpace(h.Server)+"/"+tool+" (needs a tool of one of the plugin's own MCP servers)"] = true
 						continue
 					}
-					out.Handlers = append(out.Handlers, Handler{MCPServer: server, MCPTool: tool, MCPInput: h.Input, TimeoutSeconds: h.Timeout, Async: h.Async})
+					out.Handlers = append(out.Handlers, Handler{Type: HookTypeMCPTool, MCPServer: server, MCPTool: tool, MCPInput: h.Input, TimeoutSeconds: h.Timeout, Async: h.Async})
+				case HookTypeJS:
+					entryRel, candidateAbs, err := validateJSModuleEntry(p.Root, fmt.Sprintf("hooks: %s js entry", event), h.Entry, listedFiles, hasFiles)
+					if candidateAbs != "" {
+						p.sources = append(p.sources, candidateAbs)
+					}
+					if err != nil {
+						p.HookProblems = append(p.HookProblems, err.Error())
+						continue
+					}
+					exportName := strings.TrimSpace(h.Export)
+					if exportName == "" {
+						exportName = DefaultJSHookExport
+					}
+					if !validJSExportName(exportName) {
+						p.HookProblems = append(p.HookProblems, fmt.Sprintf("hooks: %s js export %q is not a valid JavaScript identifier", event, exportName))
+						continue
+					}
+					out.Handlers = append(out.Handlers, Handler{
+						Type:           HookTypeJS,
+						Entry:          entryRel,
+						Export:         exportName,
+						TimeoutSeconds: h.Timeout,
+						Async:          h.Async,
+					})
 				default:
 					skipped["hook type "+kind] = true
 				}

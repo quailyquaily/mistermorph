@@ -53,6 +53,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/personautil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/pluginservice"
+	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/promptprofile"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
@@ -814,6 +816,16 @@ func (r *consoleLocalRuntime) applyPreparedGenerationLocked(generation *consoleL
 	slog.SetDefault(r.currentLogger())
 	r.reloadAwarenessLoop()
 	r.reloadAgentLinkRunner()
+	if generation != nil {
+		if stateDir := strings.TrimSpace(generation.paths.StateDir); stateDir != "" {
+			if strings.TrimSpace(generation.paths.PluginsDir) != "" {
+				pluginservice.For(stateDir).Reconcile(context.Background(), r.currentLogger())
+			} else {
+				pluginservice.For(stateDir).Close()
+				plugintools.For(stateDir).Close()
+			}
+		}
+	}
 	if prevGeneration != nil {
 		prevGeneration.retire()
 	}
@@ -994,6 +1006,10 @@ func (r *consoleLocalRuntime) Close() {
 	}
 	r.stopAwarenessLoop()
 	r.stopAgentLinkRunner()
+	if stateDir := strings.TrimSpace(r.runtimePaths.StateDir); stateDir != "" {
+		pluginservice.For(stateDir).Close()
+		plugintools.For(stateDir).Close()
+	}
 	r.coderSessions.Close()
 	if r.bus != nil {
 		_ = r.bus.Close()

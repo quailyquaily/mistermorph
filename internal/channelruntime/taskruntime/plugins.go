@@ -11,6 +11,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/outputfmt"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/pluginservice"
+	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
 )
 
@@ -22,9 +24,15 @@ func (rt *Runtime) beginPlugins(ctx context.Context, logger *slog.Logger, req Ru
 		return nil
 	}
 	stateDir := strings.TrimSpace(rt.commonDeps.RuntimePaths.StateDir)
-	if stateDir == "" || rt.commonDeps.RuntimePaths.PluginsDir == "" {
+	if stateDir == "" {
 		return nil
 	}
+	if strings.TrimSpace(rt.commonDeps.RuntimePaths.PluginsDir) == "" {
+		pluginservice.For(stateDir).Close()
+		plugintools.For(stateDir).Close()
+		return nil
+	}
+	pluginservice.For(stateDir).Reconcile(ctx, logger)
 	key := strings.TrimSpace(req.SessionID)
 	if scope, ok := topiccontext.ScopeFromContext(ctx); ok {
 		key = scope.ConversationKey

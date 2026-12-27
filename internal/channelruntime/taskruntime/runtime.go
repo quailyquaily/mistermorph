@@ -852,6 +852,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		// run's registry here, and their on-demand servers are loaded like the configured ones.
 		mcpServers := rt.commonDeps.MCPServers
 		pluginMCP := AttachPluginMCP(ctx, rt.commonDeps.RuntimePaths, mcpServers, reg, logger)
+		AttachPluginTools(ctx, rt.commonDeps.RuntimePaths, req.SessionID, rt.commonDeps.DefaultWorkspaceDir, reg, logger)
 		pluginMCPServers := pluginMCP.Servers
 		mcpServers = append(append([]mcphost.ServerStatus(nil), mcpServers...), pluginMCPServers...)
 		registeredBefore := toolNameSet(reg)
@@ -879,7 +880,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 					foundTools = found
 				}
 			}
-			visible := append(append(newToolNames(reg, registeredBefore), foundTools...), explicitVisible...)
+			visible := append(append(append(newToolNames(reg, registeredBefore), foundTools...), explicitVisible...), ReferencedPluginTools(referenceText, reg)...)
 			option, closeSearch, searchErr := ToolSearchOption(reg, mcpServers, runtimeToolsConfig.ToolSearch, visible, logger)
 			if searchErr != nil {
 				return preparedRuntimeRun{}, searchErr

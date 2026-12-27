@@ -176,6 +176,7 @@ func (s *Store) Load(r Record) (*Plugin, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.store = s
 	s.populatePluginConfigEnv(p)
 	return p, nil
 }

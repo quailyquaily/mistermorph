@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/pluginjs/jsvm"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 )
 
@@ -385,6 +386,22 @@ func (p *Plugin) runHandler(ctx context.Context, log *slog.Logger, event string,
 	if handler.TimeoutSeconds > 0 {
 		timeout = time.Duration(handler.TimeoutSeconds * float64(time.Second))
 	}
+	if handler.Type == HookTypeJS {
+		if handler.Async {
+			if handler.TimeoutSeconds <= 0 {
+				timeout = asyncHookTimeout
+			}
+			go func() {
+				bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+				defer cancel()
+				p.runJSHandler(bg, log, event, session, handler, stdin)
+			}()
+			return Outcome{}
+		}
+		runCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return p.runJSHandler(runCtx, log, event, session, handler, stdin)
+	}
 	if handler.MCPTool != "" {
 		if handler.Async {
 			if handler.TimeoutSeconds <= 0 {
@@ -488,6 +505,153 @@ func (p *Plugin) runMCPHandler(ctx context.Context, log *slog.Logger, event stri
 		text = text[:limit]
 	}
 	return readHookOutcome(log, p.Name, event, 0, text, truncated, limit, "")
+}
+
+func (p *Plugin) effectiveStore() *Store {
+	if p != nil && p.store != nil {
+		return p.store
+	}
+	if p != nil && strings.TrimSpace(p.StateDir) != "" {
+		return NewStore(p.StateDir)
+	}
+	return nil
+}
+
+// runJSHandler executes an in-process moejs hook handler fn(host, input) in a short-lived VM.
+// Top-level module variables do not persist across hook invocations; persistent state uses
+// host.storage (js_hooks_state.json) or host.canvas.
+func (p *Plugin) runJSHandler(ctx context.Context, log *slog.Logger, event string, _ Session, handler Handler, stdin []byte) Outcome {
+	if log == nil {
+		log = slog.Default()
+	}
+	var input map[string]any
+	if err := json.Unmarshal(stdin, &input); err != nil {
+		log.Warn("plugin_hook_js_invalid_input", "plugin", p.Name, "event", event, "entry", handler.Entry, "error", err.Error())
+		return Outcome{}
+	}
+	values, secrets, _, cfgErr := p.effectiveStore().ResolveRuntimeConfig(ctx, p)
+	if cfgErr != nil {
+		log.Warn("plugin_hook_js_config_failed", "plugin", p.Name, "event", event, "entry", handler.Entry, "error", cfgErr.Error())
+		return Outcome{}
+	}
+	exportName := handler.Export
+	if exportName == "" {
+		exportName = DefaultJSHookExport
+	}
+	var canvasStatePath, canvasSeedPath string
+	if p.DataDir != "" {
+		canvasStatePath = p.canvasStatePath()
+	}
+	if p.Canvas != nil {
+		canvasSeedPath = p.canvasSeedPath()
+	}
+	started := time.Now()
+	host, err := jsvm.Start(ctx, jsvm.Options{
+		PluginName:      p.Name,
+		PluginRoot:      p.Root,
+		DataDir:         p.DataDir,
+		Entry:           handler.Entry,
+		RequiredHook:    exportName,
+		StateFile:       "js_hooks_state.json",
+		CanvasStatePath: canvasStatePath,
+		CanvasSeedPath:  canvasSeedPath,
+		Config:          values,
+		RedactSecrets:   secrets,
+		Logger:          log.With("plugin", p.Name, "event", event, "module", handler.Entry),
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			log.Warn("plugin_hook_timeout", "plugin", p.Name, "event", event, "entry", handler.Entry)
+		} else if ctx.Err() == nil {
+			log.Warn("plugin_hook_start_failed", "plugin", p.Name, "event", event, "entry", handler.Entry, "error", err.Error())
+		}
+		return Outcome{}
+	}
+	defer host.Close()
+
+	raw, err := host.CallHookRaw(ctx, exportName, input)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			log.Warn("plugin_hook_timeout", "plugin", p.Name, "event", event, "entry", handler.Entry)
+			return Outcome{}
+		}
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return Outcome{}
+		}
+		var jsThrow *jsvm.JSThrowError
+		if errors.As(err, &jsThrow) && (event == EventPreToolUse || event == EventStop) {
+			reason := strings.TrimSpace(jsThrow.Message)
+			if reason == "" {
+				reason = strings.TrimSpace(host.Redact(err.Error()))
+			}
+			if reason == "" {
+				reason = "a hook of the plugin " + p.Name + " blocked this"
+			}
+			return Outcome{Block: true, Reason: reason}
+		}
+		log.Warn("plugin_hook_failed", "plugin", p.Name, "event", event, "entry", handler.Entry, "error", host.Redact(err.Error()))
+		return Outcome{}
+	}
+	log.Debug("plugin_hook_done", "plugin", p.Name, "event", event, "entry", handler.Entry, "export", exportName, "duration_ms", time.Since(started).Milliseconds())
+	return interpretJSHookOutcome(log, p.Name, event, stdin, raw, host.Redact)
+}
+
+func interpretJSHookOutcome(log *slog.Logger, plugin, event string, stdin, raw []byte, redact func(string) string) Outcome {
+	if redact == nil {
+		redact = func(s string) string { return s }
+	}
+	redactOutcome := func(out Outcome) Outcome {
+		if out.Reason != "" {
+			out.Reason = redact(out.Reason)
+		}
+		if out.InvalidReason != "" {
+			out.InvalidReason = redact(out.InvalidReason)
+		}
+		for i := range out.Context {
+			out.Context[i] = redact(out.Context[i])
+		}
+		return out
+	}
+
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return Outcome{}
+	}
+	limit := hookStdoutLimit(event, len(stdin))
+	if trimmed[0] == '{' {
+		text := string(trimmed)
+		truncated := len(text) > limit
+		if truncated {
+			text = text[:limit]
+		}
+		return redactOutcome(readHookOutcome(log, plugin, event, 0, text, truncated, limit, ""))
+	}
+	if trimmed[0] == '"' {
+		var str string
+		if err := json.Unmarshal(trimmed, &str); err == nil {
+			str = strings.TrimSpace(str)
+			if str == "" {
+				return Outcome{}
+			}
+			if strings.HasPrefix(str, "{") && json.Valid([]byte(str)) {
+				truncated := len(str) > limit
+				text := str
+				if truncated {
+					text = text[:limit]
+				}
+				return redactOutcome(readHookOutcome(log, plugin, event, 0, text, truncated, limit, ""))
+			}
+			return Outcome{Context: []string{clip(redact(str), maxHookContext)}}
+		}
+	}
+	if event == EventPreToolUse {
+		return Outcome{
+			InvalidInput:  true,
+			InvalidReason: "JS hook must return an object, string, or null/undefined",
+		}
+	}
+	log.Warn("plugin_hook_js_unexpected_return", "plugin", plugin, "event", event)
+	return Outcome{}
 }
 
 var hookInputRefRE = regexp.MustCompile(`\$\{([A-Za-z0-9_.]+)\}`)

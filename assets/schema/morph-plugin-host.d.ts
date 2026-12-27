@@ -5,9 +5,11 @@
 // out) and setTimeout, clearTimeout, setInterval and clearInterval.
 
 /**
- * What the runtime gives a module to work with: a memory module (morph-plugin-memory.d.ts) and a
- * channel module (morph-plugin-channel.d.ts, which adds to it). There is no other network or
- * file access.
+ * What the runtime gives a module to work with: a memory module (morph-plugin-memory.d.ts), a
+ * hook module (morph-plugin-hooks.d.ts), a tools module (morph-plugin-tools.d.ts), a background
+ * service module (morph-plugin-service.d.ts), a Canvas action module, and a channel module
+ * (morph-plugin-channel.d.ts, which adds channel delivery helpers to it). There is no other
+ * network or file access.
  */
 export interface Host {
   /**
@@ -30,6 +32,17 @@ export interface Host {
     delete(key: string): Promise<void>;
     /** Every key with its value. */
     all(): Promise<Record<string, unknown>>;
+  };
+
+  /**
+   * Atomic bridge to the plugin's Console Canvas state (`<MORPH_PLUGIN_DATA>/state.json`, up to
+   * 256 KB). `readState()` falls back to the optional seed `state.json` beside `canvas.entry`, or
+   * `null` when neither exists; `writeState(value)` writes via temporary-file + atomic rename and
+   * returns the new SHA-256 `revision`.
+   */
+  readonly canvas: {
+    readState(): Promise<unknown>;
+    writeState(value: unknown): Promise<{ revision: string }>;
   };
 
   readonly crypto: {

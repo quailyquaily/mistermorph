@@ -2,10 +2,13 @@ package daemonruntime
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/pluginservice"
+	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 )
 
@@ -18,6 +21,17 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 		Workspace: PluginCanvasWorkspace(workspaceGet),
 		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 			return StartPluginCanvasTask(ctx, submit, task)
+		},
+		OnChange: func() {
+			if strings.TrimSpace(paths.StateDir) == "" {
+				return
+			}
+			if strings.TrimSpace(paths.PluginsDir) == "" {
+				pluginservice.For(paths.StateDir).Close()
+				plugintools.For(paths.StateDir).Close()
+				return
+			}
+			pluginservice.For(paths.StateDir).Reconcile(context.Background(), slog.Default())
 		},
 	})
 	for path, serve := range handler.Routes() {

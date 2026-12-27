@@ -244,8 +244,14 @@ func parseCanvasAction(raw any) (CanvasAction, error) {
 	}
 	for _, key := range []string{"exec", "script"} {
 		if fields[key] != nil {
-			return CanvasAction{}, fmt.Errorf("%s is not supported: name the action's `command`", key)
+			return CanvasAction{}, fmt.Errorf("%s is not supported: name the action's `command` or `entry`", key)
 		}
+	}
+	if fields["command"] != nil && fields["entry"] != nil {
+		return CanvasAction{}, fmt.Errorf("an action cannot have both `command` and `entry`")
+	}
+	if fields["export"] != nil && fields["entry"] == nil {
+		return CanvasAction{}, fmt.Errorf("export requires `entry`")
 	}
 	if fields["command"] != nil {
 		command, _ := fields["command"].(string)
@@ -256,13 +262,39 @@ func parseCanvasAction(raw any) (CanvasAction, error) {
 			return CanvasAction{}, fmt.Errorf("an action has a `command` or runs as a task, not both")
 		}
 		action.Command = command
-		if fields["timeout"] != nil {
-			seconds, ok := fields["timeout"].(float64)
-			if !ok || seconds <= 0 || seconds > maxCanvasCommandSeconds {
-				return CanvasAction{}, fmt.Errorf("timeout must be seconds, at most %d", maxCanvasCommandSeconds)
-			}
-			action.TimeoutSeconds = seconds
+	}
+	if fields["entry"] != nil {
+		rawEntry, ok := fields["entry"].(string)
+		trimmedEntry := strings.TrimPrefix(strings.TrimSpace(rawEntry), "./")
+		if !ok || trimmedEntry == "" {
+			return CanvasAction{}, fmt.Errorf("entry must be a relative .js or .mjs module path")
 		}
+		if fields["run"] != nil {
+			return CanvasAction{}, fmt.Errorf("an action has an `entry` or runs as a task, not both")
+		}
+		entryRel, err := validateManifestFilePath(trimmedEntry)
+		if err != nil {
+			return CanvasAction{}, fmt.Errorf("entry: %w", err)
+		}
+		if ext := strings.ToLower(path.Ext(entryRel)); ext != ".js" && ext != ".mjs" {
+			return CanvasAction{}, fmt.Errorf("entry %q must be a .js or .mjs module", entryRel)
+		}
+		action.Entry = entryRel
+		if fields["export"] != nil {
+			exp, ok := fields["export"].(string)
+			exp = strings.TrimSpace(exp)
+			if !ok || exp == "" || !validJSExportName(exp) {
+				return CanvasAction{}, fmt.Errorf("export must be a valid JavaScript identifier")
+			}
+			action.Export = exp
+		}
+	}
+	if fields["timeout"] != nil && (action.Command != "" || action.Entry != "") {
+		seconds, ok := fields["timeout"].(float64)
+		if !ok || seconds <= 0 || seconds > maxCanvasCommandSeconds {
+			return CanvasAction{}, fmt.Errorf("timeout must be seconds, at most %d", maxCanvasCommandSeconds)
+		}
+		action.TimeoutSeconds = seconds
 	}
 	if fields["schema"] != nil {
 		schema, ok := fields["schema"].(map[string]any)
