@@ -206,3 +206,12 @@ Decisions: field names `thrash_state`/`suspended_at_tokens`; metadata write-back
 Installs: none (pinned go1.27.5 toolchain/modules fetched into throwaway HOME under TMPDIR).
 
 Tests: factory test command passes (gofmt clean, `go vet ./...`, `go test ./...` exit 0), re-verified by manager in the worktree in a throwaway HOME; targeted suites also passed at -count=3 in coder run. Not checked: live upstream LLM tokenization / context-length responses (mock clients only). No UI changed.
+
+## factory · review · 2026-12-27 16:15
+head: 2b99611e119a6553b1235fd6f7fbf632f149e85c
+verdict: pass
+notes:
+- [P2] agent/context_compaction_gaps.go:595,671: near the 64KiB cap the first trimming pass is called without requiredFiles, so it can drop already-validated image references that later passes cannot restore; capacity trimming must always preserve required file references.
+- [P3] agent/context_compaction_archive.go:680,952: a JSON string containing only a long data URI plus surrounding whitespace is replaced whole after TrimSpace, losing the original whitespace and its escaping; only the binary content should be replaced.
+- [P3] agent/context_compaction_engine.go:232: float error makes 20000*(0.80-0.10) evaluate as 14000.000000000002, so usage exactly 14000 wrongly re-arms; the re-arm condition must stay strictly below the threshold.
+Tests: factory test command passed in coder review (179 packages ok, 21 no-test, 0 fail) and manager re-run in throwaway HOME (exit 0); targeted cross-turn/FileStore/mid-turn/archive/FT346 regressions passed at -count=3 (48/48). Prior P1s rechecked resolved: cross-turn anti-thrash/wireRatio persistence, history:v1:start expiry, embedded data-URI escape preservation, plus round-1 mid-turn survival, channel-JSON rule extraction, and lossless large-JSON archive. Installs: none. Not checked: live upstream tokenization/metering and context-overflow responses (mocks only); not all four re-arm conditions were re-verified via on-disk FileStore (strict JSON round-trip covered). No P0/P1; moved to ready/.
