@@ -1,29 +1,28 @@
 mistermorph - factory board
 ===========================
-8 at your gates | 3 with the agent | 344 done | 82 sent back
-Drawn Dec 27, 17:22 | https://github.com/quailyquaily/mistermorph
+10 at your gates | 1 with the agent | 344 done | 83 sent back
+Drawn Dec 27, 17:55 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (3)                                 never built
     FT351    1d  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
     FT352    1d  iOS share extension: receive URLs and text into a new topic or
                  Solo
-    FT359   20h  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
+    FT359   21h  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
 
-NEW (1)                                     avg stay 2h
-    FT366    2h  Skills: opt-in post-turn automatic skill extraction suggestion
-                 cards (`skills.auto_extract.enabled`) (round 2)
+NEW (0)                                     avg stay 2h
+    Nothing here
 
-REVIEW (2)                                  avg stay 33m
-    FT368   11m  Coder sessions: automatic idle CLI sleep to reclaim RAM and
+REVIEW (2) [!]                              avg stay 33m
+    FT366   22m  Skills: opt-in post-turn automatic skill extraction suggestion
+                 cards (`skills.auto_extract.enabled`) (round 3)
+  * FT368   11m  Coder sessions: automatic idle CLI sleep to reclaim RAM and
                  singleflight transparent wake-on-message (round 3)
-    FT363    9m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
-                 streaming runaway detector, normalized loop guard, active-wait
-                 clock, and MCP reconnect (round 4)
+                 > Decide: fix or take it
 
-READY (8) [!]                               avg stay 5h
-  * FT371    6h  Console Solo dashboard: the Working group defaults open, like
+READY (9) [!]                               avg stay 5h
+  * FT371    7h  Console Solo dashboard: the Working group defaults open, like
                  Wait for you
                  > Check, then ship
   * FT358    6h  GitHub Copilot CLI (`copilot`): fifth coder backend,
@@ -33,7 +32,7 @@ READY (8) [!]                               avg stay 5h
                  `$HC_TERMINAL_SOCKET` status signals, `OSC 7501` Program Status
                  Protocol, and `OSC 7577` Program Resume Protocol (round 2)
                  > Check, then ship
-  * FT365    2h  Relay & Remote Control: zero-knowledge E2EE
+  * FT365    3h  Relay & Remote Control: zero-knowledge E2EE
                  (`morph-relay-e2e/v1`), automatic LAN/Tailnet direct upgrade,
                  and Desktop/Mobile QR pairing loop (round 2)
                  > Check, then ship
@@ -43,12 +42,16 @@ READY (8) [!]                               avg stay 5h
                  output clearing, `wireRatio` anti-thrash, and identifier/rule
                  gap backstop (round 3)
                  > Check, then ship
-  * FT369   11m  Console & Solo: Away Recaps (inline timeline topic recaps and
+  * FT369   44m  Console & Solo: Away Recaps (inline timeline topic recaps and
                  Solo "while you were away" digest) (round 3)
                  > Check, then ship
-  * FT364    1m  LLM request resilience: fast-path context-length 400s, primary
+  * FT364   33m  LLM request resilience: fast-path context-length 400s, primary
                  429 `Retry-After` backoff, transient 400 NaN/param
                  self-healing, and lease `WithTaskTimeout` (round 3)
+                 > Check, then ship
+  * FT363    1m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
+                 streaming runaway detector, normalized loop guard, active-wait
+                 clock, and MCP reconnect (round 4)
                  > Check, then ship
 
 DONE (344)
@@ -59,7 +62,7 @@ DONE (344)
                  overflow spill, and `read_file` line pagination
     FT370    7h  agy stream-json: probe the effective model once when
                  `init.model` is empty so usage rows carry the real model ID
-    FT356   23h  Plugins: optional square logo field in
+    FT356    1d  Plugins: optional square logo field in
                  .morph-plugin/plugin.json, served via GET /plugins/logo and
                  shown in list, detail, and canvas header (round 2)
     ... 340 more in .factory/done/
