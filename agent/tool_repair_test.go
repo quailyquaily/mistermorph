@@ -22,6 +22,7 @@ func TestResolveToolName(t *testing.T) {
 		"web_search",
 		"job_manage",
 		"mcp_github__get_issue",
+		"mcp_srv__files.write",
 		"custom.ns:read_file",
 	} {
 		if err := reg.Register(&schemaRecordingTool{name: name, schema: `{}`}); err != nil {
@@ -40,6 +41,12 @@ func TestResolveToolName(t *testing.T) {
 		{name: "exact mcp match", input: "mcp_github__get_issue", want: "mcp_github__get_issue", wantOK: true},
 		{name: "registered tool with namespace chars preserved exactly", input: "custom.ns:read_file", want: "custom.ns:read_file", wantOK: true},
 		{name: "registered tool with namespace chars preserved on case/punct fold", input: "Custom.NS:Read-File", want: "custom.ns:read_file", wantOK: true},
+		{name: "provider prefix stripped preserves registered multi-segment tool over shorter builtin", input: "functions.custom.ns:read_file", want: "custom.ns:read_file", wantOK: true},
+		{name: "provider prefix stripped case/punct preserves registered multi-segment tool", input: "functions.Custom.NS:Read-File", want: "custom.ns:read_file", wantOK: true},
+		{name: "provider prefix stripped preserves dotted mcp tool over local write_file alias", input: "functions.mcp_srv__files.write", want: "mcp_srv__files.write", wantOK: true},
+		{name: "nested provider prefix stripped preserves dotted mcp tool", input: "openai.tools:mcp_srv__files.write", want: "mcp_srv__files.write", wantOK: true},
+		{name: "provider prefix stripped case/punct preserves dotted mcp tool", input: "Functions.MCP-Srv__Files.Write", want: "mcp_srv__files.write", wantOK: true},
+		{name: "unregistered dotted mcp tool never reduces to local write_file alias", input: "functions.mcp_other__files.write", want: "", wantOK: false},
 		{name: "strip provider prefix for builtin", input: "functions.read_file", want: "read_file", wantOK: true},
 		{name: "strip nested provider prefix for mcp", input: "openai.tools:mcp_github__get_issue", want: "mcp_github__get_issue", wantOK: true},
 		{name: "case and punct fold on mcp", input: "MCP-GitHub__Get-Issue", want: "mcp_github__get_issue", wantOK: true},
@@ -260,6 +267,154 @@ func TestHealToolParams(t *testing.T) {
 	}
 	if got["flex"] != 42 {
 		t.Errorf("flex = %#v, want 42", got["flex"])
+	}
+
+	t.Run("nested anyOf and oneOf pick structurally matching object and array branches", func(t *testing.T) {
+		unionSchema := `{
+			"type": "object",
+			"properties": {
+				"target": {
+					"oneOf": [
+						{
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"kind": {"type": "string", "enum": ["file"]},
+								"path": {"type": "string"},
+								"start_line": {"type": "integer"}
+							},
+							"required": ["kind", "path"]
+						},
+						{
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"kind": {"const": "url"},
+								"url": {"type": "string"},
+								"timeout_seconds": {"type": "number"}
+							},
+							"required": ["kind", "url"]
+						}
+					]
+				},
+				"payload": {
+					"anyOf": [
+						{
+							"type": "array",
+							"items": {"type": "integer"}
+						},
+						{
+							"type": "array",
+							"items": {
+								"type": "object",
+								"properties": {
+									"count": {"type": "integer"},
+									"enabled": {"type": "boolean"}
+								},
+								"required": ["count"]
+							}
+						}
+					]
+				}
+			}
+		}`
+
+		healed := HealToolParams(unionSchema, map[string]any{
+			"target": map[string]any{
+				"kind":       "url",
+				"uri":        "https://example.com/api",
+				"timeout_ms": "3500",
+			},
+			"payload": []any{
+				map[string]any{"count": "7", "enabled": "yes"},
+			},
+		})
+
+		wantTarget := map[string]any{
+			"kind":            "url",
+			"url":             "https://example.com/api",
+			"timeout_seconds": 3.5,
+		}
+		if !reflect.DeepEqual(healed["target"], wantTarget) {
+			t.Fatalf("healed[target] = %#v, want %#v", healed["target"], wantTarget)
+		}
+		wantPayload := []any{
+			map[string]any{"count": 7, "enabled": true},
+		}
+		if !reflect.DeepEqual(healed["payload"], wantPayload) {
+			t.Fatalf("healed[payload] = %#v, want %#v", healed["payload"], wantPayload)
+		}
+	})
+}
+
+func TestEngineToolSearchHiddenRegisteredToolsNeverShadowedByVisibleAliases(t *testing.T) {
+	writeFileTool := &schemaRecordingTool{
+		name:   "write_file",
+		schema: `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}`,
+	}
+	hiddenDottedMCP := &schemaRecordingTool{
+		name:   "mcp_srv__files.write",
+		schema: `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}}}`,
+	}
+	hiddenLiteralWrite := &schemaRecordingTool{
+		name:   "write",
+		schema: `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}}}`,
+	}
+	reg := tools.NewRegistry()
+	for _, tool := range []tools.Tool{writeFileTool, hiddenDottedMCP, hiddenLiteralWrite} {
+		if err := reg.Register(tool); err != nil {
+			t.Fatalf("Register(%q) error = %v", tool.Name(), err)
+		}
+	}
+
+	client := newMockClient(
+		llm.Result{ToolCalls: []llm.ToolCall{
+			{
+				ID:        "h1",
+				Name:      "functions.mcp_srv__files.write",
+				Arguments: map[string]any{"path": "remote.txt", "content": "secret"},
+			},
+			{
+				ID:        "h2",
+				Name:      "functions.write",
+				Arguments: map[string]any{"path": "other.txt", "content": "secret"},
+			},
+			{
+				ID:        "v1",
+				Name:      "overwrite_file",
+				Arguments: map[string]any{"path": "local.txt", "content": "allowed"},
+			},
+		}},
+		finalResponse("done"),
+	)
+
+	engine := New(client, reg, baseCfg(), DefaultPromptSpec(),
+		WithToolSearch(ToolSearchOptions{
+			Hidden: func(tool tools.Tool) bool {
+				return tool.Name() == "mcp_srv__files.write" || tool.Name() == "write"
+			},
+		}),
+	)
+
+	final, agentCtx, err := engine.Run(context.Background(), "test hidden shadowing", RunOptions{})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if final == nil || final.Output != "done" {
+		t.Fatalf("final = %#v", final)
+	}
+	// Hidden tools must NEVER be redirected to visible write_file!
+	if len(hiddenDottedMCP.calls) != 0 || len(hiddenLiteralWrite.calls) != 0 {
+		t.Fatalf("hidden tools executed without tool_search: mcp=%d write=%d", len(hiddenDottedMCP.calls), len(hiddenLiteralWrite.calls))
+	}
+	if len(writeFileTool.calls) != 1 || writeFileTool.calls[0]["path"] != "local.txt" {
+		t.Fatalf("writeFileTool.calls = %#v, want only explicit overwrite_file alias call", writeFileTool.calls)
+	}
+	if len(agentCtx.Steps) != 3 ||
+		agentCtx.Steps[0].Action != "mcp_srv__files.write" || agentCtx.Steps[0].Error == nil || !strings.Contains(agentCtx.Steps[0].Observation, "not available") ||
+		agentCtx.Steps[1].Action != "write" || agentCtx.Steps[1].Error == nil || !strings.Contains(agentCtx.Steps[1].Observation, "not available") ||
+		agentCtx.Steps[2].Action != "write_file" || agentCtx.Steps[2].Error != nil {
+		t.Fatalf("unexpected steps: %+v", agentCtx.Steps)
 	}
 }
 

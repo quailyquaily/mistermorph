@@ -231,18 +231,36 @@ func codeModeExcluded(name string, tool tools.Tool) bool {
 // eligible finds a tool the script may call: visible to the model, or selected by a search in
 // this script, and not excluded.
 func (h *codeModeHost) eligible(name string) (tools.Tool, string, string) {
-	resolvedName := h.e.resolveToolCallName(h.st, name)
-	tool, ok := h.e.registry.Get(resolvedName)
+	fullReg := h.e.registry
+	visReg := fullReg
+	if h.st != nil && h.st.search != nil {
+		visReg = h.e.visibleRegistry(h.st.search)
+	}
+	h.mu.Lock()
+	if len(h.selected) > 0 {
+		fullReg = fullReg.Clone()
+		visReg = visReg.Clone()
+		for _, sel := range h.selected {
+			if sel == nil {
+				continue
+			}
+			if _, exists := fullReg.Get(sel.Name()); !exists {
+				_ = fullReg.Register(sel)
+			}
+			if _, exists := visReg.Get(sel.Name()); !exists {
+				_ = visReg.Register(sel)
+			}
+		}
+	}
+	h.mu.Unlock()
+
+	resolvedName := strings.TrimSpace(name)
+	if canonical, ok := resolveToolNameWithVisibility(name, RegistryToolLookup(visReg), RegistryToolLookup(fullReg)); ok {
+		resolvedName = canonical
+	}
+	tool, ok := fullReg.Get(resolvedName)
 	if !ok {
-		h.mu.Lock()
-		tool, ok = h.selected[resolvedName]
-		if !ok {
-			tool, ok = h.selected[name]
-		}
-		h.mu.Unlock()
-		if !ok {
-			return nil, "", fmt.Sprintf("tool %q is not available; use searchTools to find tools", name)
-		}
+		return nil, "", fmt.Sprintf("tool %q is not available; use searchTools to find tools", name)
 	}
 	canonicalName := tool.Name()
 	if codeModeExcluded(canonicalName, tool) || codeModeExcluded(resolvedName, tool) {

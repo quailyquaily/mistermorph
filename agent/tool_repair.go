@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -19,8 +18,6 @@ var (
 	ErrForbiddenToolParamKey = errors.New("forbidden tool parameter key")
 	ErrInvalidToolJSON       = errors.New("tool arguments must be a JSON object")
 )
-
-var toolNamespacePrefixRE = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:[:.][A-Za-z0-9_-]+)*[:.]([A-Za-z0-9_-]+)$`)
 
 // ToolLookup provides exact lookup and enumeration of registered tools without coupling
 // tool-name normalization to a concrete registry implementation.
@@ -93,15 +90,34 @@ var toolNameAliases = map[string]string{
 }
 
 // ResolveToolName normalizes a model-emitted tool name only when an exact lookup misses.
-// It preserves valid registered MCP or custom names (including names containing ':' or '.')
-// whenever an exact or case/punctuation-insensitive full-name match exists, before stripping
-// provider namespace prefixes or consulting the built-in alias table.
+// Resolution strictly follows:
+//  1. Exact registered name
+//  2. Provider-prefix-stripped full registered name (peeling one leading namespace segment at
+//     a time from left to right, never chopping across an MCP "mcp_<server>__" prefix)
+//  3. Case/punctuation-insensitive registered name (full name first, then progressive stripped
+//     names, preserving internal ':' and '.' boundaries)
+//  4. Built-in alias table (only when no registered name matched and canonical tool is registered)
 func ResolveToolName(name string, lookup ToolLookup) (string, bool) {
-	if lookup.Get == nil {
+	return resolveToolNameWithVisibility(name, lookup, lookup)
+}
+
+// resolveToolNameWithVisibility resolves name against visibleLookup and fullLookup while
+// guaranteeing that a full or provider-prefix-stripped registered tool in fullLookup
+// (even when currently hidden behind tool_search) is never shadowed or rerouted by a
+// deeper prefix strip or a visible alias shortcut.
+func resolveToolNameWithVisibility(name string, visibleLookup, fullLookup ToolLookup) (string, bool) {
+	if fullLookup.Get == nil {
+		fullLookup = visibleLookup
+	}
+	if visibleLookup.Get == nil {
+		visibleLookup = fullLookup
+	}
+	if fullLookup.Get == nil {
 		return "", false
 	}
-	// Only normalize when exact lookup misses.
-	if t, ok := lookup.Get(name); ok && t != nil {
+
+	// 1. Exact full registered name.
+	if t, ok := fullLookup.Get(name); ok && t != nil {
 		return name, true
 	}
 	trimmed := strings.TrimSpace(name)
@@ -109,43 +125,101 @@ func ResolveToolName(name string, lookup ToolLookup) (string, bool) {
 		return "", false
 	}
 	if trimmed != name {
-		if t, ok := lookup.Get(trimmed); ok && t != nil {
+		if t, ok := fullLookup.Get(trimmed); ok && t != nil {
 			return trimmed, true
 		}
 	}
 
-	var registered []string
-	if lookup.Names != nil {
-		registered = lookup.Names()
+	var fullRegistered []string
+	if fullLookup.Names != nil {
+		fullRegistered = fullLookup.Names()
+	}
+	fullExact := make(map[string]bool, len(fullRegistered))
+	for _, n := range fullRegistered {
+		fullExact[n] = true
+	}
+	var visibleRegistered []string
+	if visibleLookup.Names != nil {
+		visibleRegistered = visibleLookup.Names()
 	}
 
-	// 1. Full-name case/punctuation-insensitive match (preserving ':' and '.' so registered
-	// namespaced tools such as "server:tool" or "server.tool" are never stripped into another tool).
-	if matched, ok := matchRegisteredFolded(trimmed, registered, true); ok {
-		return matched, true
-	}
+	stripped := toolNamespaceStripCandidates(trimmed)
 
-	// 2. Full-name alias table match (only if canonical tool is registered).
-	if matched, ok := matchToolAlias(trimmed, lookup); ok {
-		return matched, true
-	}
-
-	// 3. Strip namespace prefixes (e.g. "functions.read_file", "default_api:mcp_srv__tool")
-	// and re-run exact, case/punct-insensitive, and alias checks on the trailing identifier.
-	if sub := toolNamespacePrefixRE.FindStringSubmatch(trimmed); len(sub) == 2 {
-		stripped := sub[1]
-		if t, ok := lookup.Get(stripped); ok && t != nil {
+	// 2. Provider-prefix-stripped exact full registered name (shortest prefix stripped first).
+	for _, cand := range stripped {
+		if fullExact[cand] {
+			return cand, true
+		}
+		if t, ok := fullLookup.Get(cand); ok && t != nil {
 			return t.Name(), true
 		}
-		if matched, ok := matchRegisteredFolded(stripped, registered, false); ok {
+	}
+
+	// 3. Case/punctuation-insensitive registered name (full name first, then progressive
+	// prefix-stripped names, checking visible tools before hidden tools at the same prefix depth
+	// and preserving ':' and '.' so multi-segment names only match matching multi-segment tools).
+	allCandidates := make([]string, 0, 1+len(stripped))
+	allCandidates = append(allCandidates, trimmed)
+	allCandidates = append(allCandidates, stripped...)
+	for _, cand := range allCandidates {
+		if matched, ok := matchRegisteredFolded(cand, visibleRegistered, true); ok {
 			return matched, true
 		}
-		if matched, ok := matchToolAlias(stripped, lookup); ok {
+		if matched, ok := matchRegisteredFolded(cand, fullRegistered, true); ok {
+			return matched, true
+		}
+	}
+
+	// 4. Built-in alias table (only after all exact and folded registered tool checks miss).
+	for _, cand := range allCandidates {
+		if matched, ok := matchToolAlias(cand, visibleLookup); ok {
+			return matched, true
+		}
+		if matched, ok := matchToolAlias(cand, fullLookup); ok {
 			return matched, true
 		}
 	}
 
 	return "", false
+}
+
+// toolNamespaceStripCandidates returns progressive suffixes obtained by peeling one leading
+// provider-prefix segment ("<ident>:" or "<ident>.") at a time from left to right.
+// It stops before peeling any MCP namespaced segment ("mcp_<server>__...") so an MCP tool
+// whose tool name contains '.' or ':' (e.g. "mcp_srv__files.write") is never reduced to "write".
+func toolNamespaceStripCandidates(trimmed string) []string {
+	var out []string
+	rest := trimmed
+	for {
+		sepIdx := strings.IndexAny(rest, ":.")
+		if sepIdx <= 0 || sepIdx >= len(rest)-1 {
+			break
+		}
+		seg := rest[:sepIdx]
+		if !isToolNamespacePrefixSegment(seg) {
+			break
+		}
+		rest = rest[sepIdx+1:]
+		out = append(out, rest)
+	}
+	return out
+}
+
+func isToolNamespacePrefixSegment(seg string) bool {
+	if seg == "" {
+		return false
+	}
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	normalized := strings.ReplaceAll(strings.ToLower(seg), "-", "_")
+	if strings.Contains(seg, "__") || strings.HasPrefix(normalized, "mcp_") {
+		return false
+	}
+	return true
 }
 
 func matchRegisteredFolded(candidate string, registered []string, keepNamespaceSep bool) (string, bool) {
@@ -671,16 +745,17 @@ var paramAliasRules = []paramAliasRule{
 }
 
 type healSchemaNode struct {
-	types                []string
-	properties           map[string]*healSchemaNode
-	additionalProperties *healSchemaNode
-	required             map[string]bool
-	items                *healSchemaNode
-	tupleItems           []*healSchemaNode
-	enum                 []any
-	hasEnum              bool
-	anyOf                []*healSchemaNode
-	oneOf                []*healSchemaNode
+	types                   []string
+	properties              map[string]*healSchemaNode
+	additionalProperties    *healSchemaNode
+	disallowAdditionalProps bool
+	required                map[string]bool
+	items                   *healSchemaNode
+	tupleItems              []*healSchemaNode
+	enum                    []any
+	hasEnum                 bool
+	anyOf                   []*healSchemaNode
+	oneOf                   []*healSchemaNode
 }
 
 func parseHealSchema(schemaJSON string) *healSchemaNode {
@@ -724,8 +799,13 @@ func buildHealSchemaNode(raw map[string]any) *healSchemaNode {
 			}
 		}
 	}
-	if addl, ok := raw["additionalProperties"].(map[string]any); ok {
+	switch addl := raw["additionalProperties"].(type) {
+	case map[string]any:
 		node.additionalProperties = buildHealSchemaNode(addl)
+	case bool:
+		if !addl {
+			node.disallowAdditionalProps = true
+		}
 	}
 	if reqList, ok := raw["required"].([]any); ok && len(reqList) > 0 {
 		node.required = make(map[string]bool, len(reqList))
@@ -750,6 +830,9 @@ func buildHealSchemaNode(raw map[string]any) *healSchemaNode {
 	if enumList, ok := raw["enum"].([]any); ok {
 		node.hasEnum = true
 		node.enum = enumList
+	} else if constVal, hasConst := raw["const"]; hasConst {
+		node.hasEnum = true
+		node.enum = []any{constVal}
 	}
 	if anyOf, ok := raw["anyOf"].([]any); ok {
 		for _, elem := range anyOf {
@@ -907,9 +990,49 @@ func (n *healSchemaNode) valueMatchesWithoutCoercion(v any) bool {
 		}
 		return false
 	case map[string]any:
-		return n.acceptsType("object")
+		if !n.acceptsType("object") {
+			return false
+		}
+		for req := range n.required {
+			if _, ok := x[req]; !ok {
+				return false
+			}
+		}
+		if n.disallowAdditionalProps && len(n.properties) > 0 {
+			for k := range x {
+				if _, ok := n.properties[k]; !ok {
+					return false
+				}
+			}
+		}
+		for k, val := range x {
+			if propSchema, ok := n.properties[k]; ok {
+				if propSchema != nil && !propSchema.valueMatchesWithoutCoercion(val) {
+					return false
+				}
+			} else if n.additionalProperties != nil {
+				if !n.additionalProperties.valueMatchesWithoutCoercion(val) {
+					return false
+				}
+			}
+		}
+		return true
 	case []any:
-		return n.acceptsType("array")
+		if !n.acceptsType("array") {
+			return false
+		}
+		for i, elem := range x {
+			var elemSchema *healSchemaNode
+			if i < len(n.tupleItems) && n.tupleItems[i] != nil {
+				elemSchema = n.tupleItems[i]
+			} else {
+				elemSchema = n.items
+			}
+			if elemSchema != nil && !elemSchema.valueMatchesWithoutCoercion(elem) {
+				return false
+			}
+		}
+		return true
 	default:
 		return false
 	}
@@ -944,19 +1067,15 @@ func healSchemaObject(node *healSchemaNode, obj map[string]any) map[string]any {
 	}
 
 	// If top-level/nested object schema delegates purely to anyOf/oneOf without direct properties,
-	// pick the best matching object branch.
+	// pick the best matching object branch by structural validation and property/discriminator affinity.
 	if len(node.properties) == 0 && (len(node.anyOf) > 0 || len(node.oneOf) > 0) {
 		branches := append(append([]*healSchemaNode(nil), node.anyOf...), node.oneOf...)
-		for _, b := range branches {
-			if b != nil && len(b.properties) > 0 && b.objectHasAllRequired(obj) {
-				return healSchemaObject(b, obj)
+		if healed, ok := healUnionBranches(branches, obj); ok {
+			if healedObj, ok := healed.(map[string]any); ok {
+				return healedObj
 			}
 		}
-		for _, b := range branches {
-			if b != nil && len(b.properties) > 0 {
-				return healSchemaObject(b, obj)
-			}
-		}
+		return cloneToolParams(obj)
 	}
 
 	out := make(map[string]any, len(obj))
@@ -1036,6 +1155,181 @@ func (n *healSchemaNode) objectHasAllRequired(obj map[string]any) bool {
 	return true
 }
 
+func healUnionBranches(branches []*healSchemaNode, v any) (any, bool) {
+	// 1. Prefer branches where v already matches recursively without coercion,
+	// breaking ties among multiple matching branches by structural specificity.
+	var bestExact *healSchemaNode
+	bestExactScore := math.MinInt
+	for _, b := range branches {
+		if b == nil || !b.valueMatchesWithoutCoercion(v) {
+			continue
+		}
+		score := scoreUnionBranch(b, v)
+		if bestExact == nil || score > bestExactScore {
+			bestExact = b
+			bestExactScore = score
+		}
+	}
+	if bestExact != nil {
+		return healSchemaValue(bestExact, v), true
+	}
+
+	// 2. Try coercing against each non-null branch and pick the highest-scoring branch
+	// whose coerced output recursively satisfies that branch's schema.
+	var bestCoerced any
+	hasValidCoerced := false
+	bestCoercedScore := math.MinInt
+	for _, b := range branches {
+		if b == nil || b.isNullOnly() {
+			continue
+		}
+		coerced := healSchemaValue(b, v)
+		if !b.valueMatchesWithoutCoercion(coerced) {
+			continue
+		}
+		score := scoreUnionBranch(b, coerced)
+		if !hasValidCoerced || score > bestCoercedScore {
+			hasValidCoerced = true
+			bestCoerced = coerced
+			bestCoercedScore = score
+		}
+	}
+	if hasValidCoerced {
+		return bestCoerced, true
+	}
+
+	// 3. For object values that partially satisfy an object union (e.g. one required key omitted,
+	// while a discriminator enum/const or known properties uniquely identify a single branch),
+	// heal using that uniquely highest-affinity branch rather than picking the first object branch.
+	if obj, ok := v.(map[string]any); ok {
+		var bestPartial map[string]any
+		bestScore := 0
+		tied := false
+		for _, b := range branches {
+			if b == nil || len(b.properties) == 0 {
+				continue
+			}
+			healedObj := healSchemaObject(b, obj)
+			score := scoreObjectBranchAffinity(b, healedObj)
+			if score <= 0 {
+				continue
+			}
+			if score > bestScore {
+				bestScore = score
+				bestPartial = healedObj
+				tied = false
+			} else if score == bestScore {
+				tied = true
+			}
+		}
+		if bestScore > 0 && !tied && bestPartial != nil {
+			return bestPartial, true
+		}
+	}
+
+	return nil, false
+}
+
+func scoreUnionBranch(b *healSchemaNode, v any) int {
+	if b == nil {
+		return math.MinInt
+	}
+	if len(b.anyOf) > 0 || len(b.oneOf) > 0 {
+		subBranches := append(append([]*healSchemaNode(nil), b.anyOf...), b.oneOf...)
+		best := math.MinInt
+		for _, sb := range subBranches {
+			if sb != nil && sb.valueMatchesWithoutCoercion(v) {
+				if s := scoreUnionBranch(sb, v); s > best {
+					best = s
+				}
+			}
+		}
+		if best > math.MinInt {
+			return best
+		}
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		return scoreObjectBranchAffinity(b, x)
+	case []any:
+		score := 0
+		if b.items != nil || len(b.tupleItems) > 0 {
+			score += 5
+		}
+		for i, elem := range x {
+			var elemSchema *healSchemaNode
+			if i < len(b.tupleItems) && b.tupleItems[i] != nil {
+				elemSchema = b.tupleItems[i]
+			} else {
+				elemSchema = b.items
+			}
+			if elemSchema != nil {
+				elemScore := scoreUnionBranch(elemSchema, elem)
+				if elemScore > math.MinInt/4 {
+					score += elemScore
+				}
+			}
+		}
+		return score
+	default:
+		score := 0
+		if b.hasEnum {
+			score += 50
+		}
+		switch {
+		case b.acceptsType("integer"):
+			score += 12
+		case b.acceptsType("number"):
+			score += 10
+		case b.acceptsType("boolean"):
+			score += 8
+		case b.acceptsType("string"):
+			score += 2
+		}
+		return score
+	}
+}
+
+func scoreObjectBranchAffinity(b *healSchemaNode, obj map[string]any) int {
+	if b == nil {
+		return -1
+	}
+	score := 0
+	for k, propSchema := range b.properties {
+		val, present := obj[k]
+		if !present || propSchema == nil || !propSchema.hasEnum {
+			continue
+		}
+		matchedEnum := false
+		for _, item := range propSchema.enum {
+			if enumValuesEqual(val, item) {
+				matchedEnum = true
+				break
+			}
+		}
+		if !matchedEnum {
+			return -1
+		}
+		score += 100
+	}
+	for k, val := range obj {
+		if propSchema, declared := b.properties[k]; declared {
+			score += 10
+			if propSchema != nil && propSchema.valueMatchesWithoutCoercion(val) {
+				score += 4
+			}
+		} else if b.disallowAdditionalProps && len(b.properties) > 0 {
+			return -1
+		} else if b.additionalProperties == nil && len(b.properties) > 0 {
+			score -= 2
+		}
+	}
+	if len(b.required) > 0 && b.objectHasAllRequired(obj) {
+		score += 5 + len(b.required)
+	}
+	return score
+}
+
 func convertTimeoutMillisToSeconds(val any, targetSchema *healSchemaNode) (any, bool) {
 	var ms float64
 	switch x := val.(type) {
@@ -1097,22 +1391,15 @@ func healSchemaValue(node *healSchemaNode, v any) any {
 		return cloneToolValue(v)
 	}
 
-	// Handle union schemas (anyOf / oneOf): preserve already-valid branch first, else try coercion.
+	// Handle union schemas (anyOf / oneOf): preserve already-valid branch first, else pick the
+	// best matching coerced branch using full recursive validation and property/discriminator scoring.
 	if len(node.anyOf) > 0 || len(node.oneOf) > 0 {
 		branches := append(append([]*healSchemaNode(nil), node.anyOf...), node.oneOf...)
-		for _, b := range branches {
-			if b != nil && b.valueMatchesWithoutCoercion(v) {
-				return healSchemaValue(b, v)
-			}
+		if healed, ok := healUnionBranches(branches, v); ok {
+			return healed
 		}
-		for _, b := range branches {
-			if b == nil || b.isNullOnly() {
-				continue
-			}
-			coerced := healSchemaValue(b, v)
-			if b.valueMatchesWithoutCoercion(coerced) {
-				return coerced
-			}
+		if len(node.types) == 0 && len(node.properties) == 0 && node.items == nil && len(node.tupleItems) == 0 && !node.hasEnum {
+			return cloneToolValue(v)
 		}
 	}
 

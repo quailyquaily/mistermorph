@@ -118,6 +118,32 @@ func TestRunawayStreamDetector_PeriodBoundariesAndIntervals(t *testing.T) {
 		}
 	})
 
+	t.Run("single delta spanning multiple 1024-byte checkpoints catches early 16KiB periodic window", func(t *testing.T) {
+		d := NewRunawayStreamDetector()
+		prefix := `{"path":"big.txt","content":"` + strings.Repeat("header-non-periodic-", 15) // 329 bytes
+		periodic := strings.Repeat("ABCD", 4500)                                               // 18000 bytes (> 16384, crosses 17408 checkpoint)
+		nonPeriodicTail := strings.Repeat("tail-xyz-", 300) + `"}`
+		// Send the entire ~21 KiB buffer in ONE delta: the end of the delta is non-periodic,
+		// so only checking crossed checkpoints (17408) catches the runaway window!
+		err := d.Observe(llm.StreamEvent{
+			ToolCallDelta: &llm.StreamToolCallDelta{
+				Index:     0,
+				Name:      "write_file",
+				ArgsChunk: prefix + periodic + nonPeriodicTail,
+			},
+		})
+		var detected *RunawayStreamError
+		if !errors.As(err, &detected) {
+			t.Fatalf("Observe() error = %v, want *RunawayStreamError on intermediate checkpoint", err)
+		}
+		if detected.Period != 4 {
+			t.Fatalf("Period = %d, want 4", detected.Period)
+		}
+		if detected.Bytes != RunawayWindowBytes+RunawayCheckIntervalBytes {
+			t.Fatalf("Bytes = %d, want checkpoint %d", detected.Bytes, RunawayWindowBytes+RunawayCheckIntervalBytes)
+		}
+	})
+
 	t.Run("Done resets buffered state", func(t *testing.T) {
 		d := NewRunawayStreamDetector()
 		_ = d.Observe(llm.StreamEvent{

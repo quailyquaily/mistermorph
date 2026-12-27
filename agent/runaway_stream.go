@@ -112,16 +112,15 @@ func (d *RunawayStreamDetector) Observe(ev llm.StreamEvent) error {
 	}
 	st.buf = append(st.buf, delta.ArgsChunk...)
 
-	if len(st.buf) >= st.nextCheck {
-		for st.nextCheck <= len(st.buf) {
-			st.nextCheck += RunawayCheckIntervalBytes
-		}
-		if period := DetectTrailingPeriod(st.buf); period > 0 {
+	for len(st.buf) >= st.nextCheck {
+		checkEnd := st.nextCheck
+		st.nextCheck += RunawayCheckIntervalBytes
+		if period := DetectTrailingPeriod(st.buf[:checkEnd]); period > 0 {
 			return &RunawayStreamError{
 				ToolIndex: delta.Index,
 				ToolName:  st.name,
 				Period:    period,
-				Bytes:     len(st.buf),
+				Bytes:     checkEnd,
 			}
 		}
 	}
