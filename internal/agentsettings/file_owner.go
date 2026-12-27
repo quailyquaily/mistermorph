@@ -238,7 +238,7 @@ func (o *FileOwner) View(ctx context.Context) (AgentSettingsView, error) {
 			return AgentSettingsView{}, err
 		}
 	}
-	skills, err := buildAgentSkillsSettingsResponse(o.configPath, configValid, o.secretSource)
+	skills, err := buildAgentSkillsSettingsResponse(o.configPath, configValid, o.secretSource, o.runtimeFileStateDir())
 	if err != nil {
 		return AgentSettingsView{}, err
 	}
@@ -336,7 +336,7 @@ func (o *FileOwner) Update(ctx context.Context, update AgentSettingsUpdate) (Age
 	if err != nil {
 		return AgentSettingsView{}, err
 	}
-	if _, err := validateAgentConfigDocument(serialized, effectiveLLM, skillsLoadFromConfigFile(o.configPath)); err != nil {
+	if _, err := validateAgentConfigDocumentWithStateDir(serialized, effectiveLLM, skillsLoadFromConfigFile(o.configPath), o.runtimeFileStateDir()); err != nil {
 		return AgentSettingsView{}, &StatusError{Status: http.StatusBadRequest, Message: err.Error()}
 	}
 	if err := os.MkdirAll(filepath.Dir(o.configPath), 0o755); err != nil {
@@ -643,10 +643,23 @@ func osSecretIDFromYAML(node *yaml.Node, provider, field string) string {
 	return ""
 }
 
+func (o *FileOwner) runtimeFileStateDir() string {
+	if o == nil {
+		return ""
+	}
+	if r := o.CurrentReader(); r != nil {
+		return strings.TrimSpace(r.GetString("file_state_dir"))
+	}
+	return ""
+}
+
 func (o *FileOwner) persistedView(serialized []byte) (AgentSettingsView, error) {
 	expanded, err := readExpandedAgentSettingsConfigWithSource(o.configPath, o.secretSource)
 	if err != nil {
 		return AgentSettingsView{}, err
+	}
+	if stateDir := o.runtimeFileStateDir(); stateDir != "" {
+		expanded.SetDefault("file_state_dir", stateDir)
 	}
 	next, err := readAgentSettingsFromReader(expanded)
 	if err != nil {
@@ -1088,9 +1101,16 @@ func defaultAgentSettingsPayload() (FileSettings, error) {
 	return settings, nil
 }
 
-func buildAgentSkillsSettingsResponse(configPath string, configValid bool, source secref.Source) (SkillsSettingsPayload, error) {
+func buildAgentSkillsSettingsResponse(configPath string, configValid bool, source secref.Source, fallbackStateDir ...string) (SkillsSettingsPayload, error) {
 	reader := viper.New()
 	configdefaults.Apply(reader)
+	stateDir := ""
+	if len(fallbackStateDir) > 0 {
+		stateDir = strings.TrimSpace(fallbackStateDir[0])
+	}
+	if stateDir != "" {
+		reader.SetDefault("file_state_dir", stateDir)
+	}
 	if configValid {
 		if exists, err := configstore.Exists(configPath); err != nil {
 			return SkillsSettingsPayload{}, err
@@ -1100,6 +1120,9 @@ func buildAgentSkillsSettingsResponse(configPath string, configValid bool, sourc
 		expanded, err := readExpandedAgentSettingsConfigWithSource(configPath, source)
 		if err != nil {
 			return SkillsSettingsPayload{}, err
+		}
+		if stateDir != "" {
+			expanded.SetDefault("file_state_dir", stateDir)
 		}
 		reader = expanded
 	}
@@ -1113,7 +1136,11 @@ func buildAgentSkillsSettingsPayloadFromReader(reader Reader) (SkillsSettingsPay
 		return SkillsSettingsPayload{}, err
 	}
 	return SkillsSettingsPayload{
-		Enabled:   cfg.Enabled,
+		Enabled: cfg.Enabled,
+		AutoExtract: SkillsAutoExtractPayload{
+			Enabled:      cfg.AutoExtractEnabled,
+			MinToolCalls: cfg.AutoExtractMinToolCalls,
+		},
 		Load:      append([]string(nil), cfg.Requested...),
 		Loaded:    status.Loaded,
 		Available: status.Available,
@@ -1229,6 +1256,14 @@ func applyAgentSettingsUpdateDocument(doc *yaml.Node, current FileSettings, valu
 		skillsNode := configbootstrap.EnsureMappingValue(root, skillsSettingsKey)
 		if values.Skills.Enabled != nil {
 			configbootstrap.SetMappingBoolValue(skillsNode, "enabled", *values.Skills.Enabled)
+		}
+		if values.Skills.AutoExtract != nil {
+			if values.Skills.AutoExtract.Enabled != nil {
+				configbootstrap.SetMappingBoolPath(skillsNode, "auto_extract", "enabled", *values.Skills.AutoExtract.Enabled)
+			}
+			if values.Skills.AutoExtract.MinToolCalls != nil {
+				configbootstrap.SetMappingIntPath(skillsNode, "auto_extract", "min_tool_calls", configdefaults.ClampSkillsAutoExtractMinToolCalls(*values.Skills.AutoExtract.MinToolCalls))
+			}
 		}
 		if values.Skills.Load != nil {
 			load, err := normalizeSkillLoadSettings(*values.Skills.Load)
@@ -1478,8 +1513,15 @@ func setMCPServersNode(mcpNode *yaml.Node, servers []MCPServerSettings) error {
 // previousSkillsLoad is skills.load as it was before this save. Skills listed there are not required to exist, so a
 // skill removed from disk doesn't block saving unrelated settings; the runtime skips missing skills anyway.
 func validateAgentConfigDocument(data []byte, effectiveLLM LLMSettingsPayload, previousSkillsLoad []string) (*viper.Viper, error) {
+	return validateAgentConfigDocumentWithStateDir(data, effectiveLLM, previousSkillsLoad, "")
+}
+
+func validateAgentConfigDocumentWithStateDir(data []byte, effectiveLLM LLMSettingsPayload, previousSkillsLoad []string, fallbackStateDir string) (*viper.Viper, error) {
 	tmp := viper.New()
 	configdefaults.Apply(tmp)
+	if strings.TrimSpace(fallbackStateDir) != "" {
+		tmp.SetDefault("file_state_dir", strings.TrimSpace(fallbackStateDir))
+	}
 	tmp.SetConfigType("yaml")
 	if err := tmp.ReadConfig(bytes.NewReader(data)); err != nil {
 		return nil, fmt.Errorf("invalid config yaml: %w", err)

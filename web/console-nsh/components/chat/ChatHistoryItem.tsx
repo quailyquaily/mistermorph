@@ -51,6 +51,13 @@ import { ChatQuestionCard, type QuestionAnswer, type QuestionState } from "./Cha
 import { ChatRichContent } from "./ChatRichContent";
 import { ChatPluginInstallPreview } from "./ChatPluginInstallPreview";
 import { ChatSkillInstallPreview } from "./ChatSkillInstallPreview";
+import {
+  ChatSkillSuggestionCard,
+  type SkillSuggestionAcceptInput,
+  type SkillSuggestionDismissInput,
+  type SkillSuggestionItem,
+  type SkillSuggestionViewState,
+} from "./ChatSkillSuggestionCard";
 import { ChatSoloSources, type SoloSource } from "./ChatSoloSources";
 import {
   ChatSoloThread,
@@ -107,7 +114,11 @@ export interface ChatRowContext {
   receivedFiles: ReceivedFiles;
   questions: KeyedState<QuestionState>;
   elevations: KeyedState<ElevationState>;
+  skillSuggestions?: KeyedState<SkillSuggestionViewState>;
   folds: KeyedState<boolean>;
+  skillSuggestionsForTask?: (taskID: string) => SkillSuggestionItem[];
+  onAcceptSkillSuggestion?: (input: SkillSuggestionAcceptInput) => void;
+  onDismissSkillSuggestion?: (input: SkillSuggestionDismissInput) => void;
   onCopy: (item: HistoryItem) => void;
   /** Whether a sent message can be edited now (FT140: an idle topic of the person's own). */
   canEdit: (item: HistoryItem) => boolean;
@@ -724,6 +735,18 @@ export function ChatHistoryItem(props: {
             <CopyButton copied={copied()} copySeq={ctx.copySeq()} label={t("action_copy")} onPress={() => ctx.onCopy(item())} />
           </If>
         </View>
+      </If>
+      <If when={status() === "done" && ctx.skillSuggestions && (ctx.skillSuggestionsForTask?.(String(item()?.taskId ?? ""))?.length ?? 0) > 0}>
+        <Each of={ctx.skillSuggestionsForTask?.(String(item()?.taskId ?? "")) ?? []} key={(suggestion) => suggestion.id}>
+          {(suggestion) => (
+            <ChatSkillSuggestionCard
+              suggestion={suggestion()}
+              states={ctx.skillSuggestions!}
+              onAccept={(input) => ctx.onAcceptSkillSuggestion?.(input)}
+              onDismiss={(input) => ctx.onDismissSkillSuggestion?.(input)}
+            />
+          )}
+        </Each>
       </If>
     </View>
   );

@@ -56,6 +56,16 @@ func normalizeWarnings(warnings []string) []string {
 
 func (g *Guard) Enabled() bool { return g != nil && g.cfg.Enabled }
 
+// Redactor returns the Guard's configured Redactor (or nil when uninitialized), allowing callers
+// such as post-turn skill extraction to apply custom redaction patterns even when guard approvals
+// or output interception are disabled.
+func (g *Guard) Redactor() *Redactor {
+	if g == nil {
+		return nil
+	}
+	return g.redactor
+}
+
 // RedactString applies this Guard's configured redaction rules without writing
 // an audit event. It is intended for transient UI previews; guarded output
 // publication should continue to use Evaluate.

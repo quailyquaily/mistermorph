@@ -321,6 +321,27 @@ export const CHANNEL_TRIGGER_CONFIG_GROUPS = [
   channelTriggerFields("lark", "Lark"),
 ];
 
+export const SKILLS_CONFIG_GROUPS = [
+  {
+    id: "skills-auto-extract",
+    title: "Automatic skill extraction",
+    fields: [
+      {
+        path: "skills.auto_extract.enabled",
+        label: "Suggest reusable skills after complex tasks",
+        type: "bool",
+        dependsOn: "skills.enabled",
+      },
+      {
+        path: "skills.auto_extract.min_tool_calls",
+        label: "Minimum tool calls before suggesting",
+        type: "int",
+        dependsOn: "skills.auto_extract.enabled",
+      },
+    ],
+  },
+];
+
 // Heartbeat is a built-in cron task, so the scheduler switch comes first and gates it.
 export const AUTOMATION_CONFIG_GROUPS = [
   {

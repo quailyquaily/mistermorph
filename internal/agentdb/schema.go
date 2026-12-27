@@ -33,6 +33,7 @@ func migrations() []sqlitedb.Migration {
 		{Name: "give Console devices their trust", SQL: consoleDeviceTrustSQL},
 		{Name: "create Console E2EE pairing codes and mark paired devices", SQL: consolePairingSQL},
 		{Name: "create topic recaps", SQL: topicRecapsSQL},
+		{Name: "create skill suggestions and extraction state", SQL: skillSuggestionsSQL},
 	}
 }
 
@@ -561,4 +562,37 @@ ALTER TABLE roles ADD COLUMN tools TEXT NOT NULL DEFAULT '[]';
 
 const jobCoderSQL = `
 ALTER TABLE jobs ADD COLUMN coder TEXT NOT NULL DEFAULT '';
+`
+
+// skillSuggestionsSQL: post-turn skill extraction suggestion cards, per-topic cooldown/mute
+// tracking across /clear epochs, and global consecutive-dismissal backoff state.
+const skillSuggestionsSQL = `
+CREATE TABLE skill_suggestions (
+	id            TEXT PRIMARY KEY CHECK (id <> ''),
+	topic_id      TEXT NOT NULL CHECK (topic_id <> ''),
+	after_task_id TEXT NOT NULL DEFAULT '',
+	skill_id      TEXT NOT NULL CHECK (skill_id <> ''),
+	name          TEXT NOT NULL DEFAULT '',
+	description   TEXT NOT NULL DEFAULT '',
+	content       TEXT NOT NULL,
+	action        TEXT NOT NULL CHECK (action IN ('create', 'update')),
+	status        TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'dismissed')),
+	created_at    TEXT NOT NULL
+);
+CREATE INDEX skill_suggestions_by_topic ON skill_suggestions (topic_id, created_at);
+
+CREATE TABLE skill_extract_topics (
+	topic_id                 TEXT PRIMARY KEY CHECK (topic_id <> ''),
+	clear_epoch              TEXT NOT NULL DEFAULT '',
+	last_analyzed_tool_calls INTEGER NOT NULL DEFAULT 0,
+	muted                    INTEGER NOT NULL DEFAULT 0 CHECK (muted IN (0, 1)),
+	updated_at               TEXT NOT NULL
+);
+
+CREATE TABLE skill_extract_state (
+	id                     INTEGER PRIMARY KEY CHECK (id = 1),
+	consecutive_dismissals INTEGER NOT NULL DEFAULT 0,
+	backoff_until          TEXT NOT NULL DEFAULT '',
+	updated_at             TEXT NOT NULL
+);
 `

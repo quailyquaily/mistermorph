@@ -1756,6 +1756,8 @@ func (s *server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		status, raw, err = s.savedSharedGrok(proxyCtx, endpoint)
 	case r.Method == http.MethodPost && parsedURI.Path == coderusage.QuotaRefreshPath && (parsedURI.RawQuery == grokShareQuery || parsedURI.RawQuery == grokShareOnlyQuery) && len(body) == 0:
 		status, raw, err = s.refreshSharedGrok(proxyCtx, endpoint, parsedURI.RawQuery == grokShareOnlyQuery)
+	case endpoint.Ref == consoleLocalEndpointRef && isConsoleSkillSuggestionRoute(parsedURI.Path):
+		status, raw, err = s.serveLocalSkillSuggestionProxy(proxyCtx, r.Method, parsedURI.RequestURI(), body)
 	default:
 		status, raw, err = proxyEndpointRequest(proxyCtx, endpoint.Client, r, parsedURI.RequestURI(), body)
 	}

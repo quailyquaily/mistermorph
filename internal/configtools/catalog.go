@@ -316,7 +316,7 @@ var sectionDescriptions = map[string]string{
 	"memories":           "Memories the agent saves on purpose.",
 	"stats":              "Usage statistics retention.",
 	"tasks":              "Task projections and the task journal.",
-	"skills":             "Skills: folder, loading and the skill store.",
+	"skills":             "Skills: folder, loading, automatic extraction suggestions and the skill store.",
 	"server":             "Shared runtime API server settings.",
 	"console":            "The web Console: listen address, login, managed runtimes and away recaps.",
 	"console.away_recap": "Inline topic away recaps and the Solo away digest.",

@@ -30,11 +30,12 @@ const (
 // SkillCatalog is the Skills page's view of an agent's skills: every discovered skill with
 // the details the page shows, and whether each one is loaded.
 type SkillCatalog struct {
-	Enabled        bool     `json:"enabled"`
-	Load           []string `json:"load"`
-	Roots          []string `json:"roots"`
-	ReadOnly       bool     `json:"read_only"`
-	ReadOnlyReason string   `json:"read_only_reason,omitempty"`
+	Enabled        bool                     `json:"enabled"`
+	AutoExtract    SkillsAutoExtractPayload `json:"auto_extract"`
+	Load           []string                 `json:"load"`
+	Roots          []string                 `json:"roots"`
+	ReadOnly       bool                     `json:"read_only"`
+	ReadOnlyReason string                   `json:"read_only_reason,omitempty"`
 	// ConfigRevision lets the page save switches through the settings update without
 	// overwriting a newer config.
 	ConfigRevision string              `json:"config_revision"`
@@ -88,11 +89,16 @@ var (
 // BuildSkillCatalog lists the skills under roots. Loaded state comes from the settings view,
 // so the page and the agent agree on what is loaded.
 func BuildSkillCatalog(settings SkillsSettingsPayload, roots []string) (SkillCatalog, error) {
+	autoExtract := settings.AutoExtract
+	if autoExtract.MinToolCalls == 0 {
+		autoExtract.MinToolCalls = 5
+	}
 	catalog := SkillCatalog{
-		Enabled: settings.Enabled,
-		Load:    append([]string{}, settings.Load...),
-		Roots:   append([]string{}, roots...),
-		Skills:  []SkillCatalogEntry{},
+		Enabled:     settings.Enabled,
+		AutoExtract: autoExtract,
+		Load:        append([]string{}, settings.Load...),
+		Roots:       append([]string{}, roots...),
+		Skills:      []SkillCatalogEntry{},
 	}
 	discovered, err := discoverSkillsWithFrontmatter(roots)
 	if err != nil {

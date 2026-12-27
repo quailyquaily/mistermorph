@@ -125,6 +125,14 @@ import {
   spliceTopicRecaps,
 } from "../../lib/core/chat-away-recaps.js";
 import { awayRecapEnabled, noteAwayRecapResponseConfig } from "../../lib/awayRecapConfig";
+import { onSkillSuggestionNotification } from "../../lib/core/system-notifications.js";
+import {
+  normalizeSkillSuggestion,
+  type SkillSuggestionAcceptInput,
+  type SkillSuggestionDismissInput,
+  type SkillSuggestionItem,
+  type SkillSuggestionViewState,
+} from "../../components/chat/ChatSkillSuggestionCard";
 import { agentLinkProfileImageURL, agentLinkInstanceID } from "../../lib/core/agent-link-profile-image.js";
 import { pushNotice } from "../../lib/core/notices.js";
 import { createTopicRename, type TopicRenameSession } from "./topicRename";
@@ -662,6 +670,7 @@ export function createChatController() {
       closing: boolean;
       cancelFlush?: () => void;
       isDrainingDone?: () => boolean;
+      isAwaitingSkillExtract?: () => boolean;
     }
   >();
   const approvalDetailAttempts = new Set<string>();
@@ -3405,7 +3414,15 @@ export function createChatController() {
     let terminalDone = false;
     let terminalStatus = "";
     let finishTicks = 0;
+    let skillExtractWaiting = false;
+    let skillExtractTimer: ReturnType<typeof setTimeout> | undefined;
 
+    const clearSkillExtractTimer = () => {
+      if (skillExtractTimer !== undefined) {
+        clearTimeout(skillExtractTimer);
+        skillExtractTimer = undefined;
+      }
+    };
     const clearPaceTimer = () => {
       if (paceTimer !== undefined) {
         clearTimeout(paceTimer);
@@ -3418,18 +3435,35 @@ export function createChatController() {
         flushTimer = undefined;
       }
       clearPaceTimer();
+      clearSkillExtractTimer();
       pendingFrames = [];
       targetText = null;
       terminalDone = false;
+      skillExtractWaiting = false;
     };
     const isDrainingDone = () =>
       terminalDone && targetText !== null && shownText !== targetText;
+    const isAwaitingSkillExtract = () => skillExtractWaiting;
 
-    const entry = { socket, historyID, endpointRef, closing: false, cancelFlush, isDrainingDone };
+    const entry = { socket, historyID, endpointRef, closing: false, cancelFlush, isDrainingDone, isAwaitingSkillExtract };
     streamSockets.set(key, entry);
 
+    const armSkillExtractTimeout = () => {
+      if (skillExtractTimer === undefined) {
+        skillExtractTimer = setTimeout(() => {
+          skillExtractTimer = undefined;
+          skillExtractWaiting = false;
+          if (streamSockets.get(key) === entry) closeTaskStream(key);
+        }, 45000);
+      }
+    };
+
     const completeTerminalStream = () => {
-      closeTaskStream(key);
+      if (skillExtractWaiting) {
+        armSkillExtractTimeout();
+      } else {
+        closeTaskStream(key);
+      }
       if (viewActive && generation === pollGeneration && trackedTasks.has(key)) {
         scheduleTaskPoll(key, historyID, endpointRef, 0);
       }
@@ -3482,6 +3516,16 @@ export function createChatController() {
       let refreshActivity = false;
       let closeNow = false;
       for (const frame of batchFrames) {
+        if (frame.skill_suggestion && typeof frame.skill_suggestion === "object") {
+          upsertTopicSkillSuggestion(frame.skill_suggestion);
+        }
+        if (frame.skill_extract_pending === true) {
+          skillExtractWaiting = true;
+        }
+        if (frame.skill_extract_done === true) {
+          skillExtractWaiting = false;
+          clearSkillExtractTimer();
+        }
         if (typeof frame.user_reaction === "string" && frame.user_reaction.trim() !== "") {
           items = applyUserReaction(items, key, frame.user_reaction, endpointRef);
         }
@@ -3597,9 +3641,14 @@ export function createChatController() {
       if (items !== startItems) replaceHistoryItems(items);
       if (refreshActivity) void refreshTopicActivity();
       if (closeNow) {
-        closeTaskStream(key);
-        // The run ended: its snapshot goes at once.
+        // The run ended: its snapshot goes at once. Post-turn skill extraction (if armed) may
+        // still push a non-blocking suggestion card before closing the socket.
         saveShownLiveHistory();
+        if (skillExtractWaiting) {
+          armSkillExtractTimeout();
+        } else {
+          closeTaskStream(key);
+        }
       } else scheduleTextPace();
     };
 
@@ -3615,7 +3664,9 @@ export function createChatController() {
         Boolean(frame.error) ||
         Boolean(frame.questions) ||
         Boolean(frame.elevations) ||
-        Boolean(frame.attachments);
+        Boolean(frame.attachments) ||
+        Boolean(frame.skill_suggestion) ||
+        frame.skill_extract_done === true;
       const elapsed = Date.now() - lastFlushAt;
       if (immediate || (flushTimer === undefined && elapsed >= STREAM_COALESCE_MS)) {
         if (flushTimer !== undefined) {
@@ -3884,7 +3935,9 @@ export function createChatController() {
       if (isTerminalStatus(status)) {
         trackedTasks.delete(key);
         releaseStop(taskStopKey(endpointRef, key));
-        closeTaskStream(taskID);
+        if (!streamSockets.get(key)?.isAwaitingSkillExtract?.()) {
+          closeTaskStream(taskID);
+        }
         // No snapshot shows it under way again: its own conversation's (the page may show
         // another one by now), and the one on screen.
         sentTasks.delete(key);
@@ -4202,6 +4255,7 @@ export function createChatController() {
     if (!endpointRef) {
       applyComposerTopicLLMProfile("");
       batch(() => {
+        topicSkillSuggestions.set([]);
         replaceHistoryItems([]);
         historyItemsScope.set(scope);
         historyLoading.set(false);
@@ -4214,6 +4268,7 @@ export function createChatController() {
       if (untracked(consoleTopicsEnabled) && (untracked(creatingTopic) || !normalizeTopicID(untracked(selectedTopicID)))) {
         applyComposerTopicLLMProfile("");
         batch(() => {
+          topicSkillSuggestions.set([]);
           replaceHistoryItems([]);
           historyLoadError.set(null);
         });
@@ -4294,6 +4349,7 @@ export function createChatController() {
       // The list follows its end while it is there: moved away from it meanwhile, the user stays.
       if (!shownFromLastTime) scrollHistoryToBottom({ force: true });
       void loadApprovalDetails(endpointRef, version);
+      void loadTopicSkillSuggestions(endpointRef, normalizeTopicID(untracked(selectedTopicID)), version);
       followRunningTasks(endpointRef, false);
       return true;
     } catch (error) {
@@ -5851,6 +5907,140 @@ export function createChatController() {
   });
   cleanup(() => canvasVoice.dispose());
 
+  /* ---------- post-turn skill suggestions ---------- */
+
+  const topicSkillSuggestions = signal<SkillSuggestionItem[]>([]);
+
+  function interactiveSkillSuggestionsEligibleTopic(topicID: string) {
+    const id = normalizeTopicID(topicID);
+    if (!id) return false;
+    const lower = id.toLowerCase();
+    if (
+      lower === "_awareness" ||
+      lower.startsWith("cron:") ||
+      lower.startsWith("_cron_") ||
+      lower.startsWith("_agentlink_") ||
+      lower.startsWith("agentlink:")
+    ) {
+      return false;
+    }
+    const topic = untracked(topics).find((item) => normalizeTopicID(item?.id) === id);
+    if (topic?.incognito === true) return false;
+    return true;
+  }
+
+  function upsertTopicSkillSuggestion(raw: any) {
+    const parsed = normalizeSkillSuggestion(raw);
+    if (!parsed) return;
+    const activeTopic = normalizeTopicID(untracked(selectedTopicID));
+    if (parsed.topic_id && activeTopic && normalizeTopicID(parsed.topic_id) !== activeTopic) {
+      return;
+    }
+    topicSkillSuggestions.update((list) => {
+      const idx = list.findIndex((item) => item.id === parsed.id);
+      if (parsed.status === "dismissed") {
+        return idx < 0 ? list : list.filter((item) => item.id !== parsed.id);
+      }
+      if (idx < 0) return [...list, parsed];
+      const copy = list.slice();
+      copy[idx] = parsed;
+      return copy;
+    });
+  }
+
+  async function loadTopicSkillSuggestions(endpointRef: string, topicID: string, version: number) {
+    const id = normalizeTopicID(topicID);
+    if (!endpointRef || !interactiveSkillSuggestionsEligibleTopic(id)) {
+      topicSkillSuggestions.set([]);
+      return;
+    }
+    try {
+      const data: any = await endpointApiFetch(
+        endpointRef,
+        `/topics/${encodeURIComponent(id)}/skill-suggestions`,
+      );
+      if (!viewActive || version !== historyLoadVersion || normalizeTopicID(untracked(selectedTopicID)) !== id) {
+        return;
+      }
+      const list = (Array.isArray(data?.suggestions) ? data.suggestions : [])
+        .map(normalizeSkillSuggestion)
+        .filter((item: SkillSuggestionItem | null): item is SkillSuggestionItem => Boolean(item && item.status !== "dismissed"));
+      topicSkillSuggestions.set(list);
+    } catch {
+      // Runtimes or stubbed test harnesses without skill-suggestions return 404; treat as none.
+      if (viewActive && version === historyLoadVersion && normalizeTopicID(untracked(selectedTopicID)) === id) {
+        topicSkillSuggestions.set([]);
+      }
+    }
+  }
+
+  async function acceptSkillSuggestion(input: SkillSuggestionAcceptInput) {
+    const endpointRef = untracked(submitEndpointRef);
+    if (!endpointRef) {
+      input.done(false, t("msg_select_endpoint"));
+      return;
+    }
+    const body: Record<string, string> = {};
+    if (typeof input.content === "string") {
+      body.content = input.content;
+    }
+    if (typeof input.skillID === "string") {
+      body.skill_id = input.skillID.trim();
+    }
+    try {
+      const res: any = await endpointApiFetch(
+        endpointRef,
+        `/skill-suggestions/${encodeURIComponent(input.suggestion.id)}/accept`,
+        { method: "POST", body },
+      );
+      upsertTopicSkillSuggestion(res?.suggestion ?? { ...input.suggestion, ...body, status: "accepted" });
+      input.done(true);
+    } catch (error) {
+      input.done(false, errorMessage(error, t("msg_save_failed")));
+    }
+  }
+
+  async function dismissSkillSuggestion(input: SkillSuggestionDismissInput) {
+    const endpointRef = untracked(submitEndpointRef);
+    if (!endpointRef) {
+      input.done(false, t("msg_select_endpoint"));
+      return;
+    }
+    try {
+      await endpointApiFetch(
+        endpointRef,
+        `/skill-suggestions/${encodeURIComponent(input.suggestion.id)}/dismiss`,
+        { method: "POST", body: {} },
+      );
+      upsertTopicSkillSuggestion({ ...input.suggestion, status: "dismissed" });
+      input.done(true);
+    } catch (error) {
+      input.done(false, errorMessage(error, t("msg_save_failed")));
+    }
+  }
+
+  cleanup(
+    onSkillSuggestionNotification((event: any) => {
+      const activeTopic = normalizeTopicID(untracked(selectedTopicID));
+      const eventTopic = normalizeTopicID(event?.topic_id);
+      if (!viewActive || !activeTopic || eventTopic !== activeTopic) return;
+      void loadTopicSkillSuggestions(untracked(submitEndpointRef), activeTopic, historyLoadVersion);
+    }),
+  );
+
+  const skillSuggestionsByTask = computed(() => {
+    const map = new Map<string, SkillSuggestionItem[]>();
+    for (const item of topicSkillSuggestions()) {
+      if (item.status === "dismissed") continue;
+      const taskID = String(item.after_task_id || "").trim();
+      if (!taskID) continue;
+      const group = map.get(taskID);
+      if (group) group.push(item);
+      else map.set(taskID, [item]);
+    }
+    return map;
+  });
+
   /* ---------- the rows' shared state ---------- */
 
   const previews = createArtifactPreviews();
@@ -5868,7 +6058,11 @@ export function createChatController() {
     receivedFiles,
     questions: keyedState<QuestionState>(),
     elevations: keyedState<ElevationState>(),
+    skillSuggestions: keyedState<SkillSuggestionViewState>(),
     folds: keyedState<boolean>(),
+    skillSuggestionsForTask: (taskID) => skillSuggestionsByTask().get(String(taskID || "").trim()) ?? [],
+    onAcceptSkillSuggestion: (input) => void acceptSkillSuggestion(input),
+    onDismissSkillSuggestion: (input) => void dismissSkillSuggestion(input),
     onCopy: (item) => void copyHistoryItem(item),
     canEdit: canEditMessage,
     editingItemID: () => messageEdit()?.itemID ?? "",

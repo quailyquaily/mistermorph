@@ -55,9 +55,22 @@ func TestPublicFieldSetsHaveUniquePathsAndApplyModes(t *testing.T) {
 		"file_cache.max_total_bytes",
 		"tasks.persistence_targets",
 		"bus.max_inflight",
+		"skills.auto_extract.enabled",
+		"skills.auto_extract.min_tool_calls",
 	} {
 		if _, exists := seen[path]; !exists {
 			t.Errorf("public field %q is not registered", path)
+		}
+	}
+
+	for _, invalid := range []string{"1", "0", "-1", "101"} {
+		if _, err := Apply(nil, Update{Changes: map[string]json.RawMessage{"skills.auto_extract.min_tool_calls": json.RawMessage(invalid)}}, AgentFields()); err == nil {
+			t.Errorf("Apply(skills.auto_extract.min_tool_calls=%s) succeeded, want [2,100] bounds rejection", invalid)
+		}
+	}
+	for _, valid := range []string{"2", "5", "100"} {
+		if _, err := Apply(nil, Update{Changes: map[string]json.RawMessage{"skills.auto_extract.min_tool_calls": json.RawMessage(valid)}}, AgentFields()); err != nil {
+			t.Errorf("Apply(skills.auto_extract.min_tool_calls=%s) error = %v", valid, err)
 		}
 	}
 }

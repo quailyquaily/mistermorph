@@ -47,6 +47,9 @@ const (
 	DefaultConsoleAwayRecapQuietMinutes      = 5
 	MinConsoleAwayRecapQuietMinutes          = 1
 	MaxConsoleAwayRecapQuietMinutes          = 1440
+	DefaultSkillsAutoExtractMinToolCalls     = 5
+	MinSkillsAutoExtractMinToolCalls         = 2
+	MaxSkillsAutoExtractMinToolCalls         = 100
 )
 
 // ClampConsoleAwayRecapQuietMinutes clamps quietMinutes into [1, 1440].
@@ -58,6 +61,17 @@ func ClampConsoleAwayRecapQuietMinutes(quietMinutes int) int {
 		return MaxConsoleAwayRecapQuietMinutes
 	}
 	return quietMinutes
+}
+
+// ClampSkillsAutoExtractMinToolCalls clamps skills.auto_extract.min_tool_calls to [2, 100].
+func ClampSkillsAutoExtractMinToolCalls(n int) int {
+	if n < MinSkillsAutoExtractMinToolCalls {
+		return MinSkillsAutoExtractMinToolCalls
+	}
+	if n > MaxSkillsAutoExtractMinToolCalls {
+		return MaxSkillsAutoExtractMinToolCalls
+	}
+	return n
 }
 
 // Apply sets all shared defaults used by CLI and desktop console mode.
@@ -110,6 +124,8 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("logging.file.max_age", 7*24*time.Hour)
 
 	v.SetDefault("skills.enabled", true)
+	v.SetDefault("skills.auto_extract.enabled", false)
+	v.SetDefault("skills.auto_extract.min_tool_calls", DefaultSkillsAutoExtractMinToolCalls)
 	v.SetDefault("plugins.enabled", true)
 	v.SetDefault("skills.dir_name", "skills")
 	v.SetDefault("skills.store.index_url", "https://raw.githubusercontent.com/quailyquaily/morph-skill-store/master/index.json")

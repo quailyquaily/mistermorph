@@ -8,6 +8,8 @@ import (
 func AgentFields() []Field {
 	zero := 0.0
 	one := 1.0
+	two := 2.0
+	hundred := 100.0
 	return []Field{
 		{Path: "llm.inference_provider", Kind: KindString, ApplyMode: ApplyNextGeneration},
 		{Path: "llm.provider", Kind: KindString, ApplyMode: ApplyNextGeneration},
@@ -129,6 +131,8 @@ func AgentFields() []Field {
 		{Path: "skills.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "skills.load", Kind: KindStringList, ApplyMode: ApplyNextGeneration},
 		{Path: "skills.dir_name", Kind: KindString, ApplyMode: ApplyRuntimeRestart},
+		{Path: "skills.auto_extract.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
+		{Path: "skills.auto_extract.min_tool_calls", Kind: KindInt, ApplyMode: ApplyNextGeneration, Min: &two, Max: &hundred},
 		{Path: "plugins.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 		{Path: "mcp.servers", Kind: KindJSON, ApplyMode: ApplyNextGeneration, Default: []any{}},
 	}

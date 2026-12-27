@@ -14,10 +14,11 @@ import (
 // Topic events carry identifiers and status only, never task text or output.
 type consoleNotification struct {
 	*awarenessloop.CronNotification
-	ID      string `json:"id"`
-	Type    string `json:"type,omitempty"`
-	TopicID string `json:"topic_id,omitempty"`
-	Status  string `json:"status,omitempty"`
+	ID           string `json:"id"`
+	Type         string `json:"type,omitempty"`
+	TopicID      string `json:"topic_id,omitempty"`
+	Status       string `json:"status,omitempty"`
+	SuggestionID string `json:"suggestion_id,omitempty"`
 }
 
 type consoleNotificationHub struct {
@@ -62,6 +63,19 @@ func (h *consoleNotificationHub) Publish(notification awarenessloop.CronNotifica
 	notification.Title = strings.TrimSpace(notification.Title)
 	notification.Body = strings.TrimSpace(notification.Body)
 	h.publish(consoleNotification{ID: notification.ID, CronNotification: &notification})
+}
+
+func (h *consoleNotificationHub) PublishSkillSuggestion(topicID, suggestionID, status string) {
+	if h == nil || strings.TrimSpace(topicID) == "" || strings.TrimSpace(suggestionID) == "" {
+		return
+	}
+	h.publish(consoleNotification{
+		ID:           "skill-suggestion:" + strings.TrimSpace(suggestionID) + ":" + strings.TrimSpace(status),
+		Type:         "skill_suggestion_updated",
+		TopicID:      strings.TrimSpace(topicID),
+		SuggestionID: strings.TrimSpace(suggestionID),
+		Status:       strings.TrimSpace(status),
+	})
 }
 
 // PublishTaskCompletion tells of a task in a topic that finished; trigger is the one the task was

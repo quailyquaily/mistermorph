@@ -144,16 +144,28 @@ type ToolsSettingsUpdate struct {
 	AgentRoleSet *string `json:"agent_role_set,omitempty"`
 }
 
+type SkillsAutoExtractPayload struct {
+	Enabled      bool `json:"enabled"`
+	MinToolCalls int  `json:"min_tool_calls"`
+}
+
+type SkillsAutoExtractUpdate struct {
+	Enabled      *bool `json:"enabled,omitempty"`
+	MinToolCalls *int  `json:"min_tool_calls,omitempty"`
+}
+
 type SkillsSettingsPayload struct {
-	Enabled   bool                         `json:"enabled"`
-	Load      []string                     `json:"load"`
-	Loaded    []skillsutil.SkillStatusItem `json:"loaded"`
-	Available []skillsutil.SkillStatusItem `json:"available"`
+	Enabled     bool                         `json:"enabled"`
+	AutoExtract SkillsAutoExtractPayload     `json:"auto_extract"`
+	Load        []string                     `json:"load"`
+	Loaded      []skillsutil.SkillStatusItem `json:"loaded"`
+	Available   []skillsutil.SkillStatusItem `json:"available"`
 }
 
 type SkillsSettingsUpdate struct {
-	Enabled *bool     `json:"enabled,omitempty"`
-	Load    *[]string `json:"load,omitempty"`
+	Enabled     *bool                    `json:"enabled,omitempty"`
+	AutoExtract *SkillsAutoExtractUpdate `json:"auto_extract,omitempty"`
+	Load        *[]string                `json:"load,omitempty"`
 }
 
 type MCPServerSettings = mcphost.ServerConfig

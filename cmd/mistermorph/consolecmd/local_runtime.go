@@ -2983,7 +2983,14 @@ func (r *consoleLocalRuntime) handleTaskJob(workerCtx context.Context, conversat
 		streamTracker.LogSummary("failed")
 		return
 	}
+	skillExtractPrep, runSkillExtract := r.preparePostTurnSkillExtraction(job)
+	if runSkillExtract {
+		replySink.SetSkillExtractPending(true)
+	}
 	_ = replySink.Finalize(context.Background(), output)
+	if runSkillExtract {
+		r.launchPostTurnSkillExtraction(job, skillExtractPrep)
+	}
 	streamTracker.LogSummary("done")
 }
 
@@ -3126,6 +3133,7 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 			return nil, nil, err
 		}
 		r.clearTopicRecaps(job.TopicID)
+		r.resetTopicSkillExtractionOnClear(ctx, generation, job.TopicID, job.TaskID)
 		return &agent.Final{Output: "Session reset."}, nil, nil
 	}
 	projectGuide := command == "/init" || command == "/update"
