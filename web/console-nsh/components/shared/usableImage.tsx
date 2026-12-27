@@ -107,7 +107,7 @@ export function createImageUse(source: () => ImageSource | null | undefined, opt
  * keeps it so: `hidden`) and gone once it failed. A new source is a new view, so an event on its way
  * from the last one cannot be taken for the new one's.
  */
-export function ImageOf(props: { use: ImageUse; hidden?: boolean; class?: string; style?: StyleProp<ImageStyle>; accessibilityLabel?: string; opacity?: number }) {
+export function ImageOf(props: { use: ImageUse; hidden?: boolean; class?: string; style?: StyleProp<ImageStyle>; accessibilityLabel?: string; opacity?: number; testID?: string }) {
   const turns = computed(() => {
     const attempt = props.use.attempt();
     return attempt ? [attempt] : [];
@@ -119,6 +119,7 @@ export function ImageOf(props: { use: ImageUse; hidden?: boolean; class?: string
         return (
           <Image
             src={mine.src}
+            testID={props.testID}
             accessibilityLabel={props.accessibilityLabel}
             accessibilityElementsHidden={!props.accessibilityLabel}
             onLoad={(event) => props.use.loaded(mine, event.size)}

@@ -2562,6 +2562,15 @@ test("plugin logos render in TopicPluginsDialog and Canvas tabs with fallback, a
   expect(app.shows("id:chat-canvas-tab-board-idle")).toBe(true);
   await app.waitUntil(() => logoRequests.length === 1);
   expect(logoRequests).toEqual(["/plugins/logo?name=board&v=aabbccddeeff0011"]);
+  await app.waitFor("id:chat-canvas-tab-logo-board-image");
+  const tabPlate = app.layout("id:chat-canvas-tab-logo-board")!;
+  const tabImage = app.layout("id:chat-canvas-tab-logo-board-image")!;
+  expect({ x: tabImage.x, y: tabImage.y, width: tabImage.width, height: tabImage.height }).toEqual({
+    x: tabPlate.x,
+    y: tabPlate.y,
+    width: 20,
+    height: 20,
+  });
 
   // Open TopicPluginsDialog: both plugins show 32pt leading PluginLogo plates (board hits cache).
   await app.waitFor("id:chat-composer-add");

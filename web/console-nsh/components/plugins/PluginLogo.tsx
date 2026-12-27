@@ -111,8 +111,11 @@ export function PluginLogo(props: PluginLogoProps) {
   );
   const loaded = () => Boolean(image.usable());
   const dimension = () => props.size ?? 32;
-  const plateClass = () => `${cornersClass(fittingRadius(RADIUS.control, dimension()))} border border-line bg-logo overflow-hidden`;
+  const corners = () => cornersClass(fittingRadius(RADIUS.control, dimension()));
+  const fillClass = () => `${corners()} bg-logo overflow-hidden`;
+  const hairlineClass = () => `absolute left-0 top-0 ${corners()} border border-line`;
   const defaultFallbackSize = () => Math.max(12, Math.round(dimension() * 0.5));
+  const imageTestID = () => (props.testID ? `${props.testID}-image` : undefined);
 
   async function load(key: string, endpointRef: string, path: string, ticket: number) {
     const cached = downloaded.get(key);
@@ -160,10 +163,13 @@ export function PluginLogo(props: PluginLogoProps) {
       >
         <If when={!loaded()}>{props.fallback}</If>
         <View
-          class={loaded() ? plateClass() : "overflow-hidden"}
+          class={loaded() ? fillClass() : "overflow-hidden"}
           style={{ position: "absolute", left: 0, top: 0, width: dimension(), height: dimension(), pointerEvents: "none" }}
         >
-          <ImageOf use={image} class="absolute left-0 top-0" style={{ width: dimension(), height: dimension(), objectFit: "cover" }} />
+          <ImageOf use={image} testID={imageTestID()} class="absolute left-0 top-0" style={{ width: dimension(), height: dimension(), objectFit: "cover" }} />
+          <If when={loaded()}>
+            <View accessibilityElementsHidden class={hairlineClass()} style={{ width: dimension(), height: dimension(), pointerEvents: "none" }} />
+          </If>
         </View>
       </View>
     );
@@ -174,13 +180,14 @@ export function PluginLogo(props: PluginLogoProps) {
       testID={props.testID}
       accessibilityElementsHidden
       onLayout={props.onLayout}
-      class={`relative shrink-0 items-center justify-center ${plateClass()} ${props.class ?? ""}`}
+      class={`relative shrink-0 items-center justify-center ${fillClass()} ${props.class ?? ""}`}
       style={{ width: dimension(), height: dimension(), minWidth: dimension() }}
     >
       <If when={!loaded()}>
         <Icon name="PhPuzzlePiece" size={defaultFallbackSize()} color="logo-foreground" />
       </If>
-      <ImageOf use={image} class="absolute left-0 top-0" style={{ width: dimension(), height: dimension(), objectFit: "cover" }} />
+      <ImageOf use={image} testID={imageTestID()} class="absolute left-0 top-0" style={{ width: dimension(), height: dimension(), objectFit: "cover" }} />
+      <View accessibilityElementsHidden class={hairlineClass()} style={{ width: dimension(), height: dimension(), pointerEvents: "none" }} />
     </View>
   );
 }

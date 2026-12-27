@@ -708,12 +708,28 @@ test("Plugins: square logos render in list, detail, install preview, and Canvas 
   // Only the plugin with a valid logo_hash fetches /plugins/logo.
   await app.waitUntil(() => logoDownloads.length === 1);
   expect(logoDownloads).toEqual(["/plugins/logo?name=withlogo&v=0123456789abcdef"]);
+  await app.waitFor("id:plugins-list-logo-withlogo-image");
+  const listPlate = app.layout("id:plugins-list-logo-withlogo")!;
+  const listImage = app.layout("id:plugins-list-logo-withlogo-image")!;
+  expect({ x: listImage.x, y: listImage.y, width: listImage.width, height: listImage.height }).toEqual({
+    x: listPlate.x,
+    y: listPlate.y,
+    width: 32,
+    height: 32,
+  });
 
   // Opening detail shows the 44pt logo and reuses the module cache (no duplicate fetch).
   await app.press("label:withlogo");
   await app.waitFor("id:plugins-detail-logo");
-  expect(app.layout("id:plugins-detail-logo")?.width).toBe(44);
-  expect(app.layout("id:plugins-detail-logo")?.height).toBe(44);
+  await app.waitFor("id:plugins-detail-logo-image");
+  const detailPlate = app.layout("id:plugins-detail-logo")!;
+  const detailImage = app.layout("id:plugins-detail-logo-image")!;
+  expect({ x: detailImage.x, y: detailImage.y, width: detailImage.width, height: detailImage.height }).toEqual({
+    x: detailPlate.x,
+    y: detailPlate.y,
+    width: 44,
+    height: 44,
+  });
   expect(app.shows("id:plugins-logo-problem")).toBe(false);
   expect(logoDownloads.length).toBe(1);
 
@@ -721,8 +737,15 @@ test("Plugins: square logos render in list, detail, install preview, and Canvas 
   await app.press("id:plugins-canvas-open");
   await app.waitFor("id:plugins-canvas-dialog");
   await app.waitFor("id:plugins-canvas-dialog-logo");
-  expect(app.layout("id:plugins-canvas-dialog-logo")?.width).toBe(20);
-  expect(app.layout("id:plugins-canvas-dialog-logo")?.height).toBe(20);
+  await app.waitFor("id:plugins-canvas-dialog-logo-image");
+  const modalPlate = app.layout("id:plugins-canvas-dialog-logo")!;
+  const modalImage = app.layout("id:plugins-canvas-dialog-logo-image")!;
+  expect({ x: modalImage.x, y: modalImage.y, width: modalImage.width, height: modalImage.height }).toEqual({
+    x: modalPlate.x,
+    y: modalPlate.y,
+    width: 20,
+    height: 20,
+  });
   expect(app.shows("id:plugins-canvas-dialog >> text:Logo Deck")).toBe(true);
   await app.press("id:plugins-canvas-dialog-close");
   await app.waitFor("id:plugins-canvas-dialog", { state: "gone" });
