@@ -148,3 +148,8 @@ None.
 
 - The UI changed and was not looked at: nobody opened the dashboard in a running Console with a real thread at work.
 - The new default has no test in Chrome: the Solo dashboard tests are headless files, and the Chrome run covers only `tests/web/*` and the image-paste file. The item's "verified in the headless and Chrome runs" holds only as "the whole suite passes in both".
+
+## factory · review · 2026-12-27 10:31
+head: 4af06150dc8445372fda4473ace3b29139cfb0a1
+verdict: pass
+Tests: coder (Codex) ran the full Go gate (gofmt/vet/go test ./...) PASS, `nsh check` PASS, and `JOBS=16 scripts/test.sh` PASS (270 files, 0 failed; Solo dashboard 34/34); `git diff --check origin/master...HEAD` PASS and no never-path changed. Manager verified clean worktree at the same head, diff limited to the planned files plus chat-solo-columns/solo-overviews test fixes and a soloWorkStub comment, and a clean merge-tree against origin/master. Not checked: the UI was not looked at in a running Console with a real thread at work, and the predicate-reverted failure count was not reproduced. Installs: none.
