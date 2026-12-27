@@ -464,7 +464,9 @@ func (s *ConsoleFileStore) CreateTopicWithOptions(opts TopicCreateOptions) (Topi
 		}
 	}
 	if opts.Role != nil {
-		topic.Avatar = s.newExplicitRoleTopicAvatarLocked(opts.RoleSetID, *opts.Role)
+		avatar := s.newExplicitRoleTopicAvatarLocked(opts.RoleSetID, *opts.Role)
+		avatar.RoleGiven = true
+		topic.Avatar = avatar
 	} else {
 		topic.Avatar = s.newTopicAvatarLocked()
 	}
@@ -2029,10 +2031,13 @@ func (s *ConsoleFileStore) newExplicitRoleTopicAvatarLocked(setID string, role t
 // avatars on a role set the avatar takes that role, or the set's first when nobody chose one, and
 // goes by the role's name: "Builder", or "Builder-2" while another topic's Builder is at work.
 func (s *ConsoleFileStore) newTopicAvatarWithRoleLocked(roleID string) *TopicAvatar {
+	trimmedRoleID := strings.TrimSpace(roleID)
 	if s.avatarRoles != nil {
 		if set := s.avatarRoles(); set != nil {
-			if role, ok := set.Role(roleID); ok {
-				return s.newExplicitRoleTopicAvatarLocked(set.ID, role)
+			if role, ok := set.Role(trimmedRoleID); ok {
+				avatar := s.newExplicitRoleTopicAvatarLocked(set.ID, role)
+				avatar.RoleGiven = trimmedRoleID != "" && role.ID == trimmedRoleID
+				return avatar
 			}
 		}
 	}

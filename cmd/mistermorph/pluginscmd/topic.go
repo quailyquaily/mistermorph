@@ -91,12 +91,14 @@ func callTopicOrchestration(ctx context.Context, out io.Writer, method, route st
 		}
 		return fmt.Errorf("Console orchestration request failed (HTTP %d): %s", status, string(trimmed))
 	}
-	var compact bytes.Buffer
-	if len(trimmed) > 0 && json.Compact(&compact, trimmed) == nil {
-		_, err = fmt.Fprintln(out, compact.String())
-		return err
+	if len(trimmed) == 0 {
+		return errors.New("Console orchestration request returned an empty JSON response")
 	}
-	_, err = fmt.Fprintln(out, string(trimmed))
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, trimmed); err != nil {
+		return fmt.Errorf("Console orchestration request returned invalid JSON: %w", err)
+	}
+	_, err = fmt.Fprintln(out, compact.String())
 	return err
 }
 

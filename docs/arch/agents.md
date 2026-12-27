@@ -149,7 +149,7 @@ A role adds no tool: the call that starts the helper lists its tools, and a role
 
 - A `spawn` call that asks for a tool outside the role's `tools` is refused and told the list (`spawn` itself is a tool like any other here). The agent sees each role's list beside its "use when" line.
 - A role with `tools` cannot be given to a `coder`: a coding CLI's tools are its own and cannot be limited, so such roles are not offered to `coder`, and a call that names one fails. Start that helper with `spawn`.
-- An avatar (a topic's own agent, a work thread included) is not limited by its role's `tools`: it has the tools its topic has.
+- An unassigned avatar (a topic started without an explicit role choice, which takes the global set's first role for its name and prompt) is not limited by that role's `tools`: it keeps all the tools its topic has. When a topic or work thread is started with an explicit role, that role's `tools` allowlist restricts the run's available tools across every execution mode (and a role that limits tools cannot be assigned to a direct coding CLI).
 
 A name is only a name. "Orchestrator" is a role like any other if the owner adds it; the runtime gives no name a special meaning.
 

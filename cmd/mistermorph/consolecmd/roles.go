@@ -82,6 +82,20 @@ func (r *consoleLocalRuntime) topicRole(generation *consoleLocalRuntimeGeneratio
 	return role, strings.TrimSpace(topic.Avatar.Name), true
 }
 
+// topicExplicitRole is topicRole only for topics started with an explicit role assignment
+// (TopicAvatar.RoleGiven), excluding unassigned topics whose avatar took the global set's first
+// role by default. Only an explicitly assigned role restricts a topic's tool allowlist.
+func (r *consoleLocalRuntime) topicExplicitRole(generation *consoleLocalRuntimeGeneration, topicID string) (role rolesets.Role, name string, ok bool) {
+	if r == nil || r.store == nil || generation == nil || strings.TrimSpace(topicID) == "" {
+		return rolesets.Role{}, "", false
+	}
+	topic, found := r.store.GetTopic(topicID)
+	if !found || topic == nil || topic.Avatar == nil || !topic.Avatar.HasRole() || !topic.Avatar.RoleGiven {
+		return rolesets.Role{}, "", false
+	}
+	return r.topicRole(generation, topicID)
+}
+
 // topicRolePromptBlock is the prompt of the role of the topic's avatar, for every task in the
 // topic; empty without a role or a prompt.
 func (r *consoleLocalRuntime) topicRolePromptBlock(generation *consoleLocalRuntimeGeneration, topicID string) agent.PromptBlock {

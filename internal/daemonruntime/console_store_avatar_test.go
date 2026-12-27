@@ -142,7 +142,7 @@ func TestConsoleFileStoreAvatarsTakeRoles(t *testing.T) {
 	}
 
 	first := thread("builder")
-	if a := first.Avatar; a == nil || a.RoleSet != "engineering" || a.Role != "builder" || a.Name != "Builder" || a.NameSet != "" || a.NameIndex != nil || a.Prefix != "" ||
+	if a := first.Avatar; a == nil || a.RoleSet != "engineering" || a.Role != "builder" || a.Name != "Builder" || !a.RoleGiven || a.NameSet != "" || a.NameIndex != nil || a.Prefix != "" ||
 		!taskdomain.ValidTopicAvatar(a) || a.ProfileImageIndex < 0 || a.ProfileImageIndex >= taskdomain.AvatarProfileImageCount {
 		t.Fatalf("first avatar = %+v", first.Avatar)
 	}
@@ -152,23 +152,43 @@ func TestConsoleFileStoreAvatarsTakeRoles(t *testing.T) {
 	}
 	work(first.ID, "task_1")
 	second := thread("builder")
-	if second.Avatar.Name != "Builder-2" || second.Avatar.Role != "builder" {
+	if second.Avatar.Name != "Builder-2" || second.Avatar.Role != "builder" || !second.Avatar.RoleGiven {
 		t.Fatalf("second avatar = %+v", second.Avatar)
 	}
 	work(second.ID, "task_2")
 	if third := thread("builder"); third.Avatar.Name != "Builder-3" {
 		t.Fatalf("third avatar = %+v", third.Avatar)
 	}
-	if lead := thread("lead"); lead.Avatar.Name != "Lead" || lead.Avatar.Role != "lead" {
+	if lead := thread("lead"); lead.Avatar.Name != "Lead" || lead.Avatar.Role != "lead" || !lead.Avatar.RoleGiven {
 		t.Fatalf("lead avatar = %+v", lead.Avatar)
 	}
+	explicitOpt, err := store.CreateTopicWithOptions(TopicCreateOptions{
+		Title:     "Explicit Role Topic",
+		RoleSetID: "plugin:legion",
+		Role:      &taskdomain.AvatarRole{ID: "inspector", Name: "Inspector"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if explicitOpt.Avatar == nil || !explicitOpt.Avatar.RoleGiven || explicitOpt.Avatar.RoleSet != "plugin:legion" {
+		t.Fatalf("explicit CreateTopicWithOptions avatar = %+v", explicitOpt.Avatar)
+	}
+	unassignedOpt, err := store.CreateTopicWithOptions(TopicCreateOptions{
+		Title: "Unassigned Options Topic",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unassignedOpt.Avatar == nil || unassignedOpt.Avatar.Role != "lead" || unassignedOpt.Avatar.RoleGiven {
+		t.Fatalf("unassigned CreateTopicWithOptions avatar = %+v", unassignedOpt.Avatar)
+	}
 
-	// Nobody chose: a named topic, and a topic a job's run brings into being, take the first role.
+	// Nobody chose: a named topic, and a topic a job's run brings into being, take the first role without RoleGiven.
 	named, err := store.CreateNamedTopic("Trip plans")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if named.Avatar.Role != "lead" || named.Avatar.Name != "Lead" {
+	if named.Avatar.Role != "lead" || named.Avatar.Name != "Lead" || named.Avatar.RoleGiven {
 		t.Fatalf("named topic avatar = %+v", named.Avatar)
 	}
 	if err := store.UpsertWithTrigger(TaskInfo{ID: "run_1", Status: TaskQueued, Task: "backup", CreatedAt: time.Now().UTC(), TopicID: CronTopicID("job_1")},
@@ -176,20 +196,26 @@ func TestConsoleFileStoreAvatarsTakeRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	job, ok := store.GetTopic(CronTopicID("job_1"))
-	if !ok || job.Avatar == nil || job.Avatar.Role != "lead" || job.Avatar.RoleSet != "engineering" {
+	if !ok || job.Avatar == nil || job.Avatar.Role != "lead" || job.Avatar.RoleSet != "engineering" || job.Avatar.RoleGiven {
 		t.Fatalf("job topic avatar = %+v", job)
 	}
-	// An ID the set does not have gives the first role too.
-	if odd := thread("painter"); odd.Avatar.Role != "lead" {
+	// An ID the set does not have gives the first role too, and does not count as an explicit role match.
+	if odd := thread("painter"); odd.Avatar.Role != "lead" || odd.Avatar.RoleGiven {
 		t.Fatalf("avatar for an unknown role = %+v", odd.Avatar)
 	}
 
-	// Editing or deleting the set changes nothing a past avatar shows, and the record survives a
+	// Editing or deleting the set changes nothing a past avatar shows, and the record (including RoleGiven) survives a
 	// reload; with no role set, new avatars are named from the name set again.
 	roles = nil
 	store = open()
-	if got, ok := store.GetTopic(second.ID); !ok || got.Avatar == nil || got.Avatar.Name != "Builder-2" || got.Avatar.Role != "builder" || got.Avatar.RoleSet != "engineering" {
+	if got, ok := store.GetTopic(second.ID); !ok || got.Avatar == nil || got.Avatar.Name != "Builder-2" || got.Avatar.Role != "builder" || got.Avatar.RoleSet != "engineering" || !got.Avatar.RoleGiven {
 		t.Fatalf("reloaded avatar = %+v", got)
+	}
+	if gotNamed, ok := store.GetTopic(named.ID); !ok || gotNamed.Avatar == nil || gotNamed.Avatar.RoleGiven {
+		t.Fatalf("reloaded unassigned named avatar = %+v", gotNamed)
+	}
+	if gotExplicit, ok := store.GetTopic(explicitOpt.ID); !ok || gotExplicit.Avatar == nil || !gotExplicit.Avatar.RoleGiven {
+		t.Fatalf("reloaded explicit options avatar = %+v", gotExplicit)
 	}
 	plain, err := store.CreateThreadTopicWithRole("Plain", ConsoleSoloTopicID, "builder")
 	if err != nil {

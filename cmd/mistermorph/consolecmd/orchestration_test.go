@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pluginjs"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
@@ -145,6 +146,13 @@ func (p *orchTestLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case strings.Contains(userText, "ASK_QUESTION") && toolResults > 0:
 			output = `{"type":"final","output":"question answered","is_lightweight":false}`
 
+		case strings.Contains(userText, "FORCE_INSTALL_CALL") && toolResults == 0:
+			writeSoloToolCall(w, "plugin_install_preview", `{"source":"https://example.com/plugin"}`)
+			return
+
+		case strings.Contains(userText, "FORCE_INSTALL_CALL") && toolResults > 0:
+			output = fmt.Sprintf(`{"type":"final","output":%q,"is_lightweight":false}`, "after-install-attempt: "+string(rawMsgs))
+
 		default:
 			reply := "done: " + strings.TrimSpace(userText)
 			if customReply != "" {
@@ -232,6 +240,7 @@ func (c sharedTopicsHTTPClient) call(method, path string, body any) (int, string
 
 func newOrchHarness(t *testing.T, configure func(stateDir string, reader *viper.Viper)) orchHarness {
 	t.Helper()
+	t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
 	stateDir := t.TempDir()
 	cacheDir := t.TempDir()
 	wsDir := t.TempDir()
@@ -1150,4 +1159,420 @@ func TestOrchestrationTasklessOriginSessionPersistsWorkspaceAndAttachPluginsVeri
 	if !strings.Contains(lastPrompt, originWorkspace) || strings.Contains(lastPrompt, evalSymlinksOrClean(h.wsDir)) {
 		t.Fatalf("subsequent send did not run in originWorkspace %q (default=%q); prompt=%s", originWorkspace, h.wsDir, lastPrompt)
 	}
+}
+
+func TestRoleToolAllowlistScopesExplicitTopicsOnlyAndBlocksInstallOnlyBypass(t *testing.T) {
+	// Global avatars.role_set has a tool-limited role ("restricted-first", Tools: [Read]) FIRST so
+	// every unassigned/ordinary topic automatically takes it as its avatar role.
+	h := newOrchHarness(t, func(stateDir string, reader *viper.Viper) {
+		if _, err := rolesets.ForStateDir(stateDir).Replace(context.Background(), append(rolesets.Templates(), rolesets.Set{
+			ID: "crew", Name: "Crew", Roles: []rolesets.Role{
+				{
+					ID:      "restricted-first",
+					Name:    "Restricted First",
+					UseWhen: "First global role with a Read-only tool list.",
+					Prompt:  "FIRST-ROLE-PROMPT: global default avatar prompt.",
+					Tools:   []string{"Read"},
+				},
+				{
+					ID:      "auditor",
+					Name:    "Auditor",
+					UseWhen: "Explicit read-only auditor.",
+					Prompt:  "AUDITOR-PROMPT: explicit read-only auditor.",
+					Tools:   []string{"Read"},
+				},
+			},
+		})); err != nil {
+			t.Fatal(err)
+		}
+		reader.Set("avatars.role_set", "crew")
+
+		installTestPlugin(t, stateDir, "legion", `{"name":"legion","capabilities":["orchestration"]}`, map[string]string{
+			"agents/inspector.md":      "---\nname: Inspector\ntools: Read\n---\nINSPECTOR-PROMPT: read-only.\n",
+			"agents/install-helper.md": "---\nname: Install Helper\ntools: Read, plugin_install_preview\n---\nINSTALL-HELPER-PROMPT.\n",
+		})
+	})
+
+	lastTaskOfferedTools := func(t *testing.T, taskID string) ([]string, string) {
+		t.Helper()
+		h.provider.mu.Lock()
+		defer h.provider.mu.Unlock()
+		for i := len(h.provider.requests) - 1; i >= 0; i-- {
+			if strings.Contains(h.provider.requests[i], taskID) {
+				return append([]string(nil), h.provider.toolNames[i]...), h.provider.requests[i]
+			}
+		}
+		t.Fatalf("no recorded LLM request for task %s", taskID)
+		return nil, ""
+	}
+
+	// (a) Unassigned / ordinary topics take "restricted-first" for avatar name (and prompt on
+	// non-owner runs), with RoleGiven == false, and MUST keep all ordinary tools (bash, write_file,
+	// read_file, etc.) as well as install tools on $plugin_install_preview tasks.
+	var unassignedSubmit daemonruntime.SubmitTaskResponse
+	h.client.ok(http.MethodPost, "/tasks", daemonruntime.SubmitTaskRequest{
+		Task: "ordinary unassigned task",
+	}, &unassignedSubmit)
+	unassignedTask := waitConsoleTaskTerminal(t, h.client, unassignedSubmit.ID)
+	unassignedTopic, ok := h.rt.store.GetTopic(unassignedTask.TopicID)
+	if !ok || unassignedTopic == nil || unassignedTopic.Avatar == nil ||
+		unassignedTopic.Avatar.Role != "restricted-first" || unassignedTopic.Avatar.RoleGiven {
+		t.Fatalf("unassigned topic avatar = %+v, want role=restricted-first with RoleGiven=false", unassignedTopic)
+	}
+	offeredUnassigned, _ := lastTaskOfferedTools(t, unassignedSubmit.ID)
+	for _, wantTool := range []string{"read_file", "write_file", "bash"} {
+		if !slices.Contains(offeredUnassigned, wantTool) {
+			t.Fatalf("unassigned topic lost tool %q under tool-limited first global role; offered = %v", wantTool, offeredUnassigned)
+		}
+	}
+
+	// Unassigned topic created via POST /topics (no role) and taskless orchestration create (no role) also keep full tools.
+	var namedTopic daemonruntime.TopicInfo
+	h.client.ok(http.MethodPost, "/topics", daemonruntime.CreateTopicRequest{Title: "Ordinary Named"}, &namedTopic)
+	if namedTopic.Avatar == nil || namedTopic.Avatar.Role != "restricted-first" || namedTopic.Avatar.RoleGiven {
+		t.Fatalf("POST /topics unassigned avatar = %+v", namedTopic.Avatar)
+	}
+	var namedSubmit daemonruntime.SubmitTaskResponse
+	h.client.ok(http.MethodPost, "/tasks", daemonruntime.SubmitTaskRequest{
+		TopicID: namedTopic.ID,
+		Task:    "task in ordinary named topic",
+	}, &namedSubmit)
+	waitConsoleTaskTerminal(t, h.client, namedSubmit.ID)
+	offeredNamed, _ := lastTaskOfferedTools(t, namedSubmit.ID)
+	for _, wantTool := range []string{"read_file", "write_file", "bash"} {
+		if !slices.Contains(offeredNamed, wantTool) {
+			t.Fatalf("POST /topics unassigned topic lost tool %q; offered = %v", wantTool, offeredNamed)
+		}
+	}
+
+	var unassignedOrch plugins.OrchestrationCreateResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/topics", plugins.OrchestrationCreateRequest{
+		Plugin: "legion",
+		Title:  "Unassigned Orchestrated Worker",
+		Task:   "work without explicit role",
+	}, &unassignedOrch)
+	waitConsoleTaskTerminal(t, h.client, unassignedOrch.TaskID)
+	offeredUnassignedOrch, orchPrompt := lastTaskOfferedTools(t, unassignedOrch.TaskID)
+	for _, wantTool := range []string{"read_file", "write_file", "bash"} {
+		if !slices.Contains(offeredUnassignedOrch, wantTool) {
+			t.Fatalf("unassigned orchestrated topic lost tool %q; offered = %v", wantTool, offeredUnassignedOrch)
+		}
+	}
+	if !strings.Contains(orchPrompt, "FIRST-ROLE-PROMPT: global default avatar prompt.") {
+		t.Fatalf("unassigned non-owner topic should still read first role prompt; prompt = %s", orchPrompt)
+	}
+
+	// Unassigned topic running an installOnly ($plugin_install_preview) task keeps install tools.
+	var unassignedInstall daemonruntime.SubmitTaskResponse
+	h.client.ok(http.MethodPost, "/tasks", daemonruntime.SubmitTaskRequest{
+		TopicID: namedTopic.ID,
+		Task:    "check $plugin_install_preview without calling tools",
+	}, &unassignedInstall)
+	waitConsoleTaskTerminal(t, h.client, unassignedInstall.ID)
+	offeredUnassignedInstall, _ := lastTaskOfferedTools(t, unassignedInstall.ID)
+	if !slices.Contains(offeredUnassignedInstall, plugins.PreviewToolName) {
+		t.Fatalf("unassigned topic lost %s on installOnly run; offered = %v", plugins.PreviewToolName, offeredUnassignedInstall)
+	}
+
+	// (b) Explicitly assigned tool-limited roles (Tools: [Read]) set RoleGiven == true and enforce
+	// their allowlist across EVERY creation path AND across installOnly ($plugin_install_preview /
+	// $skill_install_preview) tasks.
+	var explicitOrch plugins.OrchestrationCreateResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/topics", plugins.OrchestrationCreateRequest{
+		Plugin: "legion",
+		Title:  "Explicit Read-Only Inspector",
+		Role:   "plugin:legion/inspector",
+		Task:   "normal audit turn",
+	}, &explicitOrch)
+	waitConsoleTaskTerminal(t, h.client, explicitOrch.TaskID)
+
+	var explicitDirectTopic daemonruntime.TopicInfo
+	h.client.ok(http.MethodPost, "/topics", daemonruntime.CreateTopicRequest{
+		Title: "Explicit First Role Topic",
+		Role:  "restricted-first",
+	}, &explicitDirectTopic)
+
+	var explicitTaskSubmit daemonruntime.SubmitTaskResponse
+	h.client.ok(http.MethodPost, "/tasks", daemonruntime.SubmitTaskRequest{
+		Task: "explicit task role turn",
+		Role: "auditor",
+	}, &explicitTaskSubmit)
+	explicitTaskDone := waitConsoleTaskTerminal(t, h.client, explicitTaskSubmit.ID)
+
+	startedThread, err := h.rt.startSoloThread(context.Background(), ownerToolsThreadReq("Explicit Work Thread", "thread audit turn", h.wsDir, "", "auditor", ""))
+	if err != nil {
+		t.Fatalf("startSoloThread(auditor): %v", err)
+	}
+	waitConsoleTaskTerminal(t, h.client, startedThread.TaskID)
+
+	explicitTopicIDs := []string{
+		explicitOrch.TopicID,
+		explicitDirectTopic.ID,
+		explicitTaskDone.TopicID,
+		startedThread.TopicID,
+	}
+	for _, topicID := range explicitTopicIDs {
+		tp, found := h.rt.store.GetTopic(topicID)
+		if !found || tp == nil || tp.Avatar == nil || !tp.Avatar.RoleGiven {
+			t.Fatalf("explicit topic %s missing RoleGiven=true: %+v", topicID, tp)
+		}
+
+		// Normal run on each explicit Read-only topic exposes ONLY read_file (plus codemode meta-wrapper when enabled).
+		var normalSub daemonruntime.SubmitTaskResponse
+		h.client.ok(http.MethodPost, "/tasks", daemonruntime.SubmitTaskRequest{
+			TopicID: topicID,
+			Task:    "verify normal read-only tools",
+		}, &normalSub)
+		waitConsoleTaskTerminal(t, h.client, normalSub.ID)
+		offeredNormal, _ := lastTaskOfferedTools(t, normalSub.ID)
+		nonMeta := slices.DeleteFunc(append([]string(nil), offeredNormal...), func(name string) bool {
+			return name == "codemode"
+		})
+		if !slices.Equal(nonMeta, []string{"read_file"}) {
+			t.Fatalf("explicit topic %s normal offered tools = %v, want only read_file (+ optional codemode)", topicID, offeredNormal)
+		}
+
+		// Install-only tasks ($plugin_install_preview and $skill_install_preview) MUST intersect with
+		// the explicit role's Tools=[Read], stripping ALL install tools (and non-install tools) AND
+		// rejecting any forced plugin_install_preview tool call from the model.
+		for _, installPrompt := range []string{
+			"FORCE_INSTALL_CALL with $plugin_install_preview",
+			"check $skill_install_preview",
+		} {
+			var installSub daemonruntime.SubmitTaskResponse
+			h.client.ok(http.MethodPost, "/tasks", daemonruntime.SubmitTaskRequest{
+				TopicID: topicID,
+				Task:    installPrompt,
+			}, &installSub)
+			doneInstall := waitConsoleTaskTerminal(t, h.client, installSub.ID)
+			if doneInstall.Status != daemonruntime.TaskDone {
+				t.Fatalf("explicit topic %s installOnly task failed unexpectedly: %+v", topicID, doneInstall)
+			}
+			offeredInstall, lastInstallReq := lastTaskOfferedTools(t, installSub.ID)
+			if len(offeredInstall) != 0 {
+				t.Fatalf("explicit Read-only topic %s offered tools %v on installOnly prompt %q, want [] (empty intersection)", topicID, offeredInstall, installPrompt)
+			}
+			if strings.Contains(installPrompt, "FORCE_INSTALL_CALL") && !strings.Contains(lastInstallReq, "tool 'plugin_install_preview' not found") {
+				t.Fatalf("expected forced plugin_install_preview call on Read-only topic %s to be rejected as not found; req=%s", topicID, lastInstallReq)
+			}
+		}
+	}
+
+	// Positive intersection check: an explicit role that explicitly includes plugin_install_preview
+	// keeps ONLY plugin_install_preview (not plugin_install, skill_install_*, bash, or read_file)
+	// on an installOnly run.
+	var helperOrch plugins.OrchestrationCreateResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/topics", plugins.OrchestrationCreateRequest{
+		Plugin: "legion",
+		Title:  "Explicit Preview-Allowed Helper",
+		Role:   "plugin:legion/install-helper",
+		Task:   "preview only via $plugin_install_preview",
+	}, &helperOrch)
+	waitConsoleTaskTerminal(t, h.client, helperOrch.TaskID)
+	offeredHelper, _ := lastTaskOfferedTools(t, helperOrch.TaskID)
+	if !slices.Equal(offeredHelper, []string{plugins.PreviewToolName}) {
+		t.Fatalf("explicit install-helper intersection offered = %v, want [%s]", offeredHelper, plugins.PreviewToolName)
+	}
+}
+
+func TestOrchestrationReadInterleavedOrderMultiPageUsageAndDoorbellConcurrency(t *testing.T) {
+	h := newOrchHarness(t, func(stateDir string, _ *viper.Viper) {
+		installTestPlugin(t, stateDir, "legion", `{"name":"legion","capabilities":["orchestration"]}`, nil)
+	})
+
+	// 1. Interleaved task timestamps: taskA starts earlier (T+0s) and finishes later (T+10s), while
+	// taskB starts at T+2s and finishes at T+4s. ReadMessages and Status.LastReply must order by
+	// message timestamp so limit=1 and last_reply both return taskA's newer reply.
+	var topic plugins.OrchestrationCreateResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/topics", plugins.OrchestrationCreateRequest{
+		Plugin: "legion",
+		Title:  "Interleaved & Long Usage Topic",
+	}, &topic)
+
+	base := time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
+	finA := base.Add(10 * time.Second)
+	finB := base.Add(4 * time.Second)
+	if err := h.rt.store.Upsert(daemonruntime.TaskInfo{
+		ID:         "task-a",
+		TopicID:    topic.TopicID,
+		Status:     daemonruntime.TaskDone,
+		Task:       "prompt-A",
+		Result:     "reply-A-newest",
+		CreatedAt:  base,
+		FinishedAt: &finA,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.store.Upsert(daemonruntime.TaskInfo{
+		ID:         "task-b",
+		TopicID:    topic.TopicID,
+		Status:     daemonruntime.TaskDone,
+		Task:       "prompt-B",
+		Result:     "reply-B-earlier",
+		CreatedAt:  base.Add(2 * time.Second),
+		FinishedAt: &finB,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var readOne plugins.OrchestrationReadResponse
+	h.client.ok(http.MethodGet, "/plugins/orchestration/messages?plugin=legion&session_id="+topic.SessionID+"&limit=1", nil, &readOne)
+	if len(readOne.Messages) != 1 || readOne.Messages[0].Text != "reply-A-newest" {
+		t.Fatalf("limit=1 messages = %+v, want newest reply-A-newest", readOne.Messages)
+	}
+
+	var readAll plugins.OrchestrationReadResponse
+	h.client.ok(http.MethodGet, "/plugins/orchestration/messages?plugin=legion&session_id="+topic.SessionID+"&limit=10", nil, &readAll)
+	gotTexts := make([]string, len(readAll.Messages))
+	for i, m := range readAll.Messages {
+		gotTexts[i] = m.Role + ":" + m.Text
+	}
+	wantTexts := []string{"user:prompt-A", "user:prompt-B", "assistant:reply-B-earlier", "assistant:reply-A-newest"}
+	if !slices.Equal(gotTexts, wantTexts) {
+		t.Fatalf("chronological messages = %v, want %v", gotTexts, wantTexts)
+	}
+
+	var stInterleaved plugins.OrchestrationStatusResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/status", plugins.OrchestrationStatusRequest{
+		Plugin:   "legion",
+		Sessions: []string{topic.SessionID},
+	}, &stInterleaved)
+	if stInterleaved.Sessions[topic.SessionID].LastReply != "reply-A-newest" {
+		t.Fatalf("last_reply = %q, want reply-A-newest", stInterleaved.Sessions[topic.SessionID].LastReply)
+	}
+
+	// 2. Multi-page usage (>201 tasks): insert 225 tasks + usage rows and verify Status sums all 225.
+	usageStore, err := llmstats.OpenUsageStore(context.Background(), h.rt.runtimePaths.UsageDBPath, llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatalf("OpenUsageStore: %v", err)
+	}
+	const totalPagedTasks = 225
+	for i := 0; i < totalPagedTasks; i++ {
+		runID := fmt.Sprintf("paged-run-%03d", i)
+		createdAt := base.Add(time.Duration(20+i) * time.Second)
+		finishedAt := createdAt.Add(500 * time.Millisecond)
+		if err := h.rt.store.Upsert(daemonruntime.TaskInfo{
+			ID:         runID,
+			TopicID:    topic.TopicID,
+			Status:     daemonruntime.TaskDone,
+			Task:       "turn",
+			Result:     "ok",
+			CreatedAt:  createdAt,
+			FinishedAt: &finishedAt,
+		}); err != nil {
+			_ = usageStore.Close()
+			t.Fatal(err)
+		}
+		if err := usageStore.AppendContext(context.Background(), llmstats.RequestRecord{
+			TS:           createdAt.Format(time.RFC3339),
+			RunID:        runID,
+			Provider:     "openai",
+			APIHost:      "api.openai.com",
+			Model:        "gpt-4o-mini",
+			InputTokens:  10,
+			OutputTokens: 5,
+			TotalTokens:  15,
+			CostCurrency: "USD",
+			TotalCost:    0.01,
+		}); err != nil {
+			_ = usageStore.Close()
+			t.Fatal(err)
+		}
+	}
+	_ = usageStore.Close()
+
+	var stPaged plugins.OrchestrationStatusResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/status", plugins.OrchestrationStatusRequest{
+		Plugin:   "legion",
+		Sessions: []string{topic.SessionID},
+	}, &stPaged)
+	gotUsage := stPaged.Sessions[topic.SessionID].Usage
+	if gotUsage == nil || gotUsage.InputTokens != totalPagedTasks*10 || gotUsage.OutputTokens != totalPagedTasks*5 || gotUsage.TotalTokens != totalPagedTasks*15 {
+		t.Fatalf("paged usage = %+v, want %d/%d/%d across %d tasks", gotUsage, totalPagedTasks*10, totalPagedTasks*5, totalPagedTasks*15, totalPagedTasks)
+	}
+
+	// 3. Doorbell approval-waiting refusal (TaskPending) and two concurrent doorbell sends.
+	var doorbellTopic plugins.OrchestrationCreateResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/topics", plugins.OrchestrationCreateRequest{
+		Plugin: "legion",
+		Title:  "Doorbell Approval & Concurrency Worker",
+	}, &doorbellTopic)
+
+	pendingAt := time.Now().UTC()
+	if err := h.rt.store.Upsert(daemonruntime.TaskInfo{
+		ID:        "approval-wait-task",
+		TopicID:   doorbellTopic.TopicID,
+		Status:    daemonruntime.TaskPending,
+		Task:      "needs guard approval",
+		CreatedAt: pendingAt,
+		PendingAt: &pendingAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var approvalBlocked plugins.OrchestrationSendResponse
+	h.client.ok(http.MethodPost, "/plugins/orchestration/send", plugins.OrchestrationSendRequest{
+		Plugin:       "legion",
+		SessionID:    doorbellTopic.SessionID,
+		Text:         "should not ring while waiting on approval",
+		OnlyIfIdleMS: 4000,
+	}, &approvalBlocked)
+	if approvalBlocked.Delivered || approvalBlocked.Reason != "waiting" || approvalBlocked.State != "waiting" {
+		t.Fatalf("approval-waiting doorbell = %+v, want delivered=false reason=waiting", approvalBlocked)
+	}
+
+	// Mark the approval task settled 10s in the past, then fire two concurrent doorbell sends.
+	settledPast := time.Now().UTC().Add(-10 * time.Second)
+	if err := h.rt.store.Upsert(daemonruntime.TaskInfo{
+		ID:         "approval-wait-task",
+		TopicID:    doorbellTopic.TopicID,
+		Status:     daemonruntime.TaskDone,
+		Task:       "needs guard approval",
+		Result:     "approved",
+		CreatedAt:  settledPast.Add(-time.Second),
+		FinishedAt: &settledPast,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.rt.settledMu.Lock()
+	h.rt.settledAtByTopic[doorbellTopic.TopicID] = settledPast
+	h.rt.settledMu.Unlock()
+
+	h.provider.resetLatch()
+	defer h.provider.releaseLatch()
+
+	startGate := make(chan struct{})
+	var wg sync.WaitGroup
+	results := make([]plugins.OrchestrationSendResponse, 2)
+	for idx := 0; idx < 2; idx++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-startGate
+			h.client.ok(http.MethodPost, "/plugins/orchestration/send", plugins.OrchestrationSendRequest{
+				Plugin:       "legion",
+				SessionID:    doorbellTopic.SessionID,
+				Text:         fmt.Sprintf("LATCH_BLOCK concurrent doorbell %d", i),
+				OnlyIfIdleMS: 4000,
+			}, &results[i])
+		}(idx)
+	}
+	close(startGate)
+	wg.Wait()
+
+	deliveredCount := 0
+	refusedRunning := 0
+	var winnerTaskID string
+	for _, res := range results {
+		if res.Delivered {
+			deliveredCount++
+			winnerTaskID = res.TaskID
+		} else if res.Reason == "running" {
+			refusedRunning++
+		}
+	}
+	if deliveredCount != 1 || refusedRunning != 1 {
+		t.Fatalf("concurrent doorbell sends = %+v, want exactly 1 delivered and 1 refused as running", results)
+	}
+	h.provider.releaseLatch()
+	waitConsoleTaskTerminal(t, h.client, winnerTaskID)
 }

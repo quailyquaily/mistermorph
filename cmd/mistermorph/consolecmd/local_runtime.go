@@ -3511,7 +3511,8 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		// No runtime tools (spawn, coder, images, plan, ...) and no engine subtasks either.
 		runReq.DisableRuntimeTools = true
 		runReq.EngineToolsConfig = &agent.EngineToolsConfig{}
-	} else if role, _, ok := r.topicRole(generation, job.TopicID); ok && len(role.Tools) > 0 {
+	}
+	if role, _, ok := r.topicExplicitRole(generation, job.TopicID); ok && len(role.Tools) > 0 {
 		runReq.AllowedTools = append([]string(nil), role.Tools...)
 	}
 	var result taskruntime.RunResult

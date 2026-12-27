@@ -17,6 +17,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
+	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
@@ -846,15 +847,30 @@ func (r *consoleLocalRuntime) latestTopicReply(topicID string) string {
 	if r == nil || r.store == nil {
 		return ""
 	}
-	for _, task := range r.store.List(daemonruntime.TaskListOptions{TopicID: topicID, Limit: 30}) {
-		if isSyntheticSoloRecordTask(task.ID) {
+	var (
+		latestReply string
+		latestAt    time.Time
+		hasLatest   bool
+	)
+	for _, task := range r.store.List(daemonruntime.TaskListOptions{TopicID: topicID, Limit: 50}) {
+		if isSyntheticSoloRecordTask(task.ID) || strings.TrimSpace(task.SteerTargetTaskID) != "" {
 			continue
 		}
-		if reply := strings.TrimSpace(chathistory.TaskReplyText(task)); reply != "" {
-			return reply
+		outbound, ok := chathistory.TaskOutbound(task)
+		if !ok {
+			continue
+		}
+		reply := strings.TrimSpace(outbound.Text)
+		if reply == "" {
+			continue
+		}
+		if !hasLatest || outbound.SentAt.After(latestAt) {
+			latestReply = reply
+			latestAt = outbound.SentAt
+			hasLatest = true
 		}
 	}
-	return ""
+	return latestReply
 }
 
 func (r *consoleLocalRuntime) loadTopicUsageByTopics(ctx context.Context, generation *consoleLocalRuntimeGeneration, topicIDs []string) map[string]*plugins.OrchestrationUsage {
@@ -875,20 +891,37 @@ func (r *consoleLocalRuntime) loadTopicUsageByTopics(ctx context.Context, genera
 		return nil
 	}
 
+	const usageTaskPageSize = 200
 	taskIDsByTopic := make(map[string][]string, len(topicIDs))
 	var allRunIDs []string
 	for _, topicID := range topicIDs {
-		tasks := r.store.List(daemonruntime.TaskListOptions{TopicID: topicID, Limit: 500})
-		for _, task := range tasks {
-			if isSyntheticSoloRecordTask(task.ID) {
-				continue
+		cursor := ""
+		for {
+			tasks := r.store.List(daemonruntime.TaskListOptions{
+				TopicID: topicID,
+				Limit:   usageTaskPageSize,
+				Cursor:  cursor,
+			})
+			for _, task := range tasks {
+				if isSyntheticSoloRecordTask(task.ID) {
+					continue
+				}
+				id := strings.TrimSpace(task.ID)
+				if id == "" {
+					continue
+				}
+				taskIDsByTopic[topicID] = append(taskIDsByTopic[topicID], id)
+				allRunIDs = append(allRunIDs, id)
 			}
-			id := strings.TrimSpace(task.ID)
-			if id == "" {
-				continue
+			if len(tasks) < usageTaskPageSize {
+				break
 			}
-			taskIDsByTopic[topicID] = append(taskIDsByTopic[topicID], id)
-			allRunIDs = append(allRunIDs, id)
+			last := tasks[len(tasks)-1]
+			next := pagination.EncodeKeysetCursor(last.CreatedAt, last.ID)
+			if next == "" || next == cursor {
+				break
+			}
+			cursor = next
 		}
 	}
 	if len(allRunIDs) == 0 {
@@ -1082,30 +1115,58 @@ func (r *consoleLocalRuntime) ReadMessages(ctx context.Context, req plugins.Orch
 		tasksNewestFirst[i], tasksNewestFirst[j] = tasksNewestFirst[j], tasksNewestFirst[i]
 	}
 
-	messages := make([]plugins.OrchestrationMessage, 0, min(len(tasksNewestFirst)*2, limit*2))
+	type timedMessage struct {
+		sentAt time.Time
+		msg    plugins.OrchestrationMessage
+	}
+	timed := make([]timedMessage, 0, min(len(tasksNewestFirst)*2, limit*2))
 	for _, task := range tasksNewestFirst {
 		if isSyntheticSoloRecordTask(task.ID) {
 			continue
 		}
 		if inbound := chathistory.TaskInbound(task); strings.TrimSpace(inbound.Text) != "" {
-			messages = append(messages, plugins.OrchestrationMessage{
-				Role:      "user",
-				Text:      r.sanitizeOrchestrationText(inbound.Text, generation, replacer, orchestrationMessageMaxRunes),
-				CreatedAt: inbound.SentAt.UTC().Format(time.RFC3339Nano),
+			timed = append(timed, timedMessage{
+				sentAt: inbound.SentAt,
+				msg: plugins.OrchestrationMessage{
+					Role:      "user",
+					Text:      r.sanitizeOrchestrationText(inbound.Text, generation, replacer, orchestrationMessageMaxRunes),
+					CreatedAt: inbound.SentAt.UTC().Format(time.RFC3339Nano),
+				},
 			})
 		}
 		if strings.TrimSpace(task.SteerTargetTaskID) == "" {
 			if outbound, hasOut := chathistory.TaskOutbound(task); hasOut && strings.TrimSpace(outbound.Text) != "" {
-				messages = append(messages, plugins.OrchestrationMessage{
-					Role:      "assistant",
-					Text:      r.sanitizeOrchestrationText(outbound.Text, generation, replacer, orchestrationMessageMaxRunes),
-					CreatedAt: outbound.SentAt.UTC().Format(time.RFC3339Nano),
+				timed = append(timed, timedMessage{
+					sentAt: outbound.SentAt,
+					msg: plugins.OrchestrationMessage{
+						Role:      "assistant",
+						Text:      r.sanitizeOrchestrationText(outbound.Text, generation, replacer, orchestrationMessageMaxRunes),
+						CreatedAt: outbound.SentAt.UTC().Format(time.RFC3339Nano),
+					},
 				})
 			}
 		}
 	}
-	if len(messages) > limit {
-		messages = messages[len(messages)-limit:]
+	sort.SliceStable(timed, func(left, right int) bool {
+		leftAt := timed[left].sentAt
+		rightAt := timed[right].sentAt
+		if leftAt.Equal(rightAt) {
+			return false
+		}
+		if leftAt.IsZero() {
+			return true
+		}
+		if rightAt.IsZero() {
+			return false
+		}
+		return leftAt.Before(rightAt)
+	})
+	if len(timed) > limit {
+		timed = timed[len(timed)-limit:]
+	}
+	messages := make([]plugins.OrchestrationMessage, len(timed))
+	for i, item := range timed {
+		messages[i] = item.msg
 	}
 	return plugins.OrchestrationReadResponse{
 		SessionID: sessionID,

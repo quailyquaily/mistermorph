@@ -74,6 +74,27 @@ func TestPluginsTopicCLIAgainstLocalConsoleServer(t *testing.T) {
 				})
 				return
 			}
+			switch r.URL.Query().Get("session_id") {
+			case "console:truncated":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"session_id":"console:truncated","messages":[{"role":"assistant","text":"incomplete`))
+				return
+			case "console:large":
+				msgs := make([]plugins.OrchestrationMessage, 100)
+				chunk := strings.Repeat("四字节🙂", 2500)
+				for i := range msgs {
+					msgs[i] = plugins.OrchestrationMessage{
+						Role:      "assistant",
+						Text:      chunk,
+						CreatedAt: "2026-12-28T00:00:00Z",
+					}
+				}
+				_ = json.NewEncoder(w).Encode(plugins.OrchestrationReadResponse{
+					SessionID: "console:large",
+					Messages:  msgs,
+				})
+				return
+			}
 			_ = json.NewEncoder(w).Encode(plugins.OrchestrationReadResponse{
 				SessionID: r.URL.Query().Get("session_id"),
 				Messages: []plugins.OrchestrationMessage{
@@ -163,5 +184,24 @@ func TestPluginsTopicCLIAgainstLocalConsoleServer(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), plugins.ErrCodeCapabilityNotDeclared) {
 		t.Fatalf("expected %q in error, got %v", plugins.ErrCodeCapabilityNotDeclared, err)
+	}
+
+	// Large >1.5 MiB 100-message read succeeds cleanly without 1 MiB truncation.
+	out, err = runCLI("read", "console:large", "--limit", "100")
+	if err != nil {
+		t.Fatalf("topic read >1 MiB failed: %v", err)
+	}
+	var largeRes plugins.OrchestrationReadResponse
+	if err := json.Unmarshal([]byte(out), &largeRes); err != nil || len(largeRes.Messages) != 100 {
+		t.Fatalf("large read unmarshal err = %v, len = %d", err, len(largeRes.Messages))
+	}
+
+	// Truncated / malformed JSON response fails visibly with clean empty stdout instead of exiting 0.
+	out, err = runCLI("read", "console:truncated", "--limit", "5")
+	if err == nil {
+		t.Fatal("expected error on truncated JSON response, got nil")
+	}
+	if out != "" {
+		t.Fatalf("expected empty stdout on truncated JSON error, got %q", out)
 	}
 }
