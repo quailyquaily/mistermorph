@@ -30,14 +30,37 @@ func TestLocalChatExecutesAndPersistsWithoutConsole(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
 	configdefaults.Apply(viper.GetViper())
-	requests := make(chan string, 2)
+	requests := make(chan string, 8)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		requests <- string(body)
+		select {
+		case requests <- string(body):
+		case <-r.Context().Done():
+			return
+		}
+		var req struct {
+			Stream bool `json:"stream"`
+		}
+		_ = json.Unmarshal(body, &req)
 		output := `{"type":"final","output":"local execution answer","is_lightweight":false}`
 		if strings.Contains(string(body), "simulate missing approval") {
 			output = `{"type":"final","output":{"status":"pending","approval_request_id":"missing"},"is_lightweight":false}`
 		}
+		if req.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			chunk, _ := json.Marshal(map[string]any{
+				"id":     "fake",
+				"object": "chat.completion.chunk",
+				"choices": []any{map[string]any{
+					"index":         0,
+					"delta":         map[string]string{"content": output},
+					"finish_reason": "stop",
+				}},
+			})
+			_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": output}, "finish_reason": "stop"}}})
 	}))
 	defer provider.Close()

@@ -178,6 +178,8 @@ func TestHealToolParams(t *testing.T) {
 			"elevated": {"type": "boolean"},
 			"method": {"type": "string", "enum": ["GET", "POST", "PUT"]},
 			"nullable_note": {"type": ["string", "null"]},
+			"optional_note": {"type": "string"},
+			"open_patch": {"type": "object"},
 			"tags": {"type": "array", "items": {"type": "string"}},
 			"filter": {
 				"type": "object",
@@ -209,7 +211,9 @@ func TestHealToolParams(t *testing.T) {
 		"elevated":          "YES",
 		"method":            "post",
 		"nullable_note":     nil, // allowed null -> preserved
-		"cwd_unused_nil":    nil, // non-required non-nullable -> stripped
+		"optional_note":     nil, // declared optional non-nullable -> stripped
+		"undeclared_nil":    nil, // undeclared open-object field -> preserved
+		"open_patch":        map[string]any{"remove_key": nil, "keep_key": "v"},
 		"tags":              `["alpha", 2, false]`,
 		"filter":            `{"limit":"5","active":"0"}`,
 		"flex":              "42",
@@ -256,8 +260,14 @@ func TestHealToolParams(t *testing.T) {
 	if val, exists := got["nullable_note"]; !exists || val != nil {
 		t.Errorf("nullable_note = %#v (exists=%v), want nil preserved", val, exists)
 	}
-	if _, exists := got["cwd_unused_nil"]; exists {
-		t.Errorf("non-required non-nullable nil key should be stripped")
+	if _, exists := got["optional_note"]; exists {
+		t.Errorf("declared optional non-nullable nil key optional_note should be stripped")
+	}
+	if val, exists := got["undeclared_nil"]; !exists || val != nil {
+		t.Errorf("undeclared open-object nil key undeclared_nil = %#v (exists=%v), want preserved", val, exists)
+	}
+	if !reflect.DeepEqual(got["open_patch"], map[string]any{"remove_key": nil, "keep_key": "v"}) {
+		t.Errorf("open_patch = %#v, want undeclared null field preserved", got["open_patch"])
 	}
 	if !reflect.DeepEqual(got["tags"], []any{"alpha", "2", "false"}) {
 		t.Errorf("tags = %#v", got["tags"])
@@ -343,6 +353,55 @@ func TestHealToolParams(t *testing.T) {
 		}
 		if !reflect.DeepEqual(healed["payload"], wantPayload) {
 			t.Fatalf("healed[payload] = %#v, want %#v", healed["payload"], wantPayload)
+		}
+	})
+
+	t.Run("reverse aliases heal path->file_path and cmd->command for MCP schemas when unambiguous", func(t *testing.T) {
+		mcpSchema := `{
+			"type": "object",
+			"properties": {
+				"file_path": {"type": "string"},
+				"command": {"type": "string"}
+			},
+			"required": ["file_path", "command"]
+		}`
+		healed := HealToolParams(mcpSchema, map[string]any{
+			"path": "src/app.go",
+			"cmd":  "gofmt -w src/app.go",
+		})
+		want := map[string]any{
+			"file_path": "src/app.go",
+			"command":   "gofmt -w src/app.go",
+		}
+		if !reflect.DeepEqual(healed, want) {
+			t.Fatalf("reverse alias heal = %#v, want %#v", healed, want)
+		}
+
+		// Do NOT rewrite when target key is already present or when schema declares both properties.
+		bothDeclaredSchema := `{
+			"type": "object",
+			"properties": {
+				"file_path": {"type": "string"},
+				"path": {"type": "string"}
+			}
+		}`
+		unchanged := HealToolParams(bothDeclaredSchema, map[string]any{"path": "keep.go"})
+		if !reflect.DeepEqual(unchanged, map[string]any{"path": "keep.go"}) {
+			t.Fatalf("both-declared schema healed unexpectedly: %#v", unchanged)
+		}
+
+		// Do NOT guess when schema declares another unpopulated sibling path property (e.g. target_path).
+		ambiguousSiblingSchema := `{
+			"type": "object",
+			"properties": {
+				"file_path": {"type": "string"},
+				"target_path": {"type": "string"}
+			},
+			"required": ["file_path", "target_path"]
+		}`
+		ambiguous := HealToolParams(ambiguousSiblingSchema, map[string]any{"path": "ambiguous.go"})
+		if !reflect.DeepEqual(ambiguous, map[string]any{"path": "ambiguous.go"}) {
+			t.Fatalf("ambiguous sibling schema healed unexpectedly: %#v", ambiguous)
 		}
 	})
 }
@@ -520,7 +579,7 @@ func TestEngineToolRepairNeverBypassesGuardOrHooks(t *testing.T) {
 func TestEngineToolRepairMCPInputSchemaWebSearchAndForbiddenMapKeys(t *testing.T) {
 	mcpTool := &schemaRecordingTool{
 		name:   "mcp_github__search_issues",
-		schema: `{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}`,
+		schema: `{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"},"cursor":{"type":"string"}},"required":["query"]}`,
 	}
 	webSearch := &schemaRecordingTool{
 		name:   "web_search",
@@ -531,11 +590,11 @@ func TestEngineToolRepairMCPInputSchemaWebSearchAndForbiddenMapKeys(t *testing.T
 	_ = reg.Register(webSearch)
 
 	client := newMockClient(
-		// 1. MCP tool called with provider prefix, hyphen/case mismatch, aliased key ("keyword"), and string integer.
+		// 1. MCP tool called with provider prefix, hyphen/case mismatch, aliased key ("keyword"), string integer, and declared optional null ("cursor").
 		llm.Result{ToolCalls: []llm.ToolCall{{
 			ID:        "m1",
 			Name:      "functions.MCP-GitHub__Search-Issues",
-			Arguments: map[string]any{"keyword": "reconnect bug", "limit": "15", "extra_nil": nil},
+			Arguments: map[string]any{"keyword": "reconnect bug", "limit": "15", "cursor": nil},
 		}}},
 		// 2. web_search called via "search_web" alias with "query" param (healed to canonical "q") + forbidden key in pre-parsed map (must be rejected!).
 		llm.Result{ToolCalls: []llm.ToolCall{

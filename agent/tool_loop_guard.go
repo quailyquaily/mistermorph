@@ -8,6 +8,7 @@ import (
 	"hash/fnv"
 	"io"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -184,35 +185,102 @@ func toolObservationHash(observation string) uint64 {
 }
 
 // normalizeObservationForLoopHash strips volatile timing/timestamp fields from JSON
-// observations recursively so polling endpoints that vary only by timestamps or durations
-// still trigger identicalOutputRunsBeforeBlock, while preserving genuine domain fields.
+// observations recursively and normalizes leading standalone RFC3339/Unix-ms timestamp
+// envelope lines on non-JSON outputs so polling endpoints that vary only by timestamps
+// or durations still trigger identicalOutputRunsBeforeBlock, while preserving genuine
+// domain values elsewhere.
 func normalizeObservationForLoopHash(observation string) string {
 	trimmed := strings.TrimSpace(observation)
 	if len(trimmed) < 2 {
 		return trimmed
 	}
+	if normalizedJSON, ok := normalizeJSONObservationForLoopHash(trimmed); ok {
+		return normalizedJSON
+	}
+	rest := trimmed
+	hadTimestampPrefix := false
+	for {
+		nl := strings.IndexByte(rest, '\n')
+		if nl < 0 {
+			break
+		}
+		firstLine := strings.TrimRight(rest[:nl], "\r")
+		if !isStandaloneTimestampLine(firstLine) {
+			break
+		}
+		after := strings.TrimLeft(rest[nl+1:], "\r\n")
+		if strings.TrimSpace(after) == "" {
+			break
+		}
+		hadTimestampPrefix = true
+		rest = after
+	}
+	if !hadTimestampPrefix {
+		return trimmed
+	}
+	if normalizedRest, ok := normalizeJSONObservationForLoopHash(rest); ok {
+		return "<ts>\n" + normalizedRest
+	}
+	return "<ts>\n" + rest
+}
+
+func normalizeJSONObservationForLoopHash(trimmed string) (string, bool) {
+	if len(trimmed) < 2 {
+		return "", false
+	}
 	first, last := trimmed[0], trimmed[len(trimmed)-1]
 	if !((first == '{' && last == '}') || (first == '[' && last == ']')) {
-		return trimmed
+		return "", false
 	}
 	dec := json.NewDecoder(strings.NewReader(trimmed))
 	dec.UseNumber()
 	var parsed any
 	if err := dec.Decode(&parsed); err != nil {
-		return trimmed
+		return "", false
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return trimmed
+		return "", false
 	}
 	cleaned := stripVolatileObservationValue(parsed)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(cleaned); err != nil {
-		return trimmed
+		return "", false
 	}
-	return strings.TrimSpace(buf.String())
+	return strings.TrimSpace(buf.String()), true
+}
+
+func isStandaloneTimestampLine(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" {
+		return false
+	}
+	if len(s) >= 2 && s[0] == '[' && s[len(s)-1] == ']' {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	if isUnixMillisLiteral(s) {
+		return true
+	}
+	if strings.ContainsAny(s, "Tt") {
+		if _, err := time.Parse(time.RFC3339Nano, s); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func isUnixMillisLiteral(s string) bool {
+	if len(s) != 13 || s[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func stripVolatileObservationValue(v any) any {

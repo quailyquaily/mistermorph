@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -305,6 +306,96 @@ func TestEngineRunawayStreamExhaustsParseRetriesIntoForceConclusion(t *testing.T
 		t.Fatalf("Metrics.ParseRetries = %d, want 1", agentCtx.Metrics.ParseRetries)
 	}
 	if final == nil || final.Output != "wrapped up after runaway" {
+		t.Fatalf("final = %#v", final)
+	}
+}
+
+func TestEngineRunawayStreamCancelsAttemptWithoutCallerOnStream(t *testing.T) {
+	writeTool := &schemaRecordingTool{
+		name:   "write_file",
+		schema: `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}`,
+	}
+	reg := tools.NewRegistry()
+	_ = reg.Register(writeTool)
+
+	parentCtx, parentCancel := context.WithCancel(context.Background())
+	defer parentCancel()
+
+	var attempts atomic.Int32
+	var attempt1CanceledEarly atomic.Bool
+	var retryPromptSeen atomic.Bool
+
+	client := funcLLMClient(func(ctx context.Context, req llm.Request) (llm.Result, error) {
+		n := attempts.Add(1)
+		switch n {
+		case 1:
+			if req.OnStream == nil {
+				t.Fatal("expected engine to install runaway detector OnStream even when RunOptions.OnStream is nil")
+			}
+			// Simulate a provider (e.g. codex/uniai under `morph run` with no caller OnStream)
+			// that streams degenerate periodic tool-argument deltas and blocks until ctx cancel.
+			chunk := strings.Repeat("loop-arg-", 128) // 9-byte period, 1152 bytes per chunk
+			for range 20 {
+				_ = req.OnStream(llm.StreamEvent{
+					ToolCallDelta: &llm.StreamToolCallDelta{
+						Index:     0,
+						ID:        "tc_runaway_nil_stream",
+						Name:      "write_file",
+						ArgsChunk: chunk,
+					},
+				})
+				if ctx.Err() != nil {
+					break
+				}
+			}
+			select {
+			case <-ctx.Done():
+				attempt1CanceledEarly.Store(true)
+				return llm.Result{}, ctx.Err()
+			case <-time.After(2 * time.Second):
+				t.Fatal("runaway stream attempt with nil caller OnStream blocked instead of canceling early")
+				return llm.Result{}, nil
+			}
+		case 2:
+			for _, m := range req.Messages {
+				if m.Role == "user" && strings.Contains(m.Content, "Runaway Tool Arguments") && strings.Contains(m.Content, "write_file") {
+					retryPromptSeen.Store(true)
+				}
+			}
+			return llm.Result{
+				ToolCalls: []llm.ToolCall{{
+					ID:        "tc_recovered",
+					Name:      "write_file",
+					Arguments: map[string]any{"path": "headless.txt", "content": "ok"},
+				}},
+			}, nil
+		default:
+			return finalResponse("headless recovered"), nil
+		}
+	})
+
+	engine := New(client, reg, Config{MaxSteps: 5, ParseRetries: 1}, DefaultPromptSpec())
+	// RunOptions.OnStream is intentionally nil (`morph run` path).
+	final, agentCtx, err := engine.Run(parentCtx, "write headless.txt", RunOptions{})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if parentCtx.Err() != nil {
+		t.Fatal("parent task context was canceled")
+	}
+	if !attempt1CanceledEarly.Load() {
+		t.Fatal("attempt 1 was not canceled early via attemptCtx")
+	}
+	if !retryPromptSeen.Load() {
+		t.Fatal("runaway retry prompt was not injected on retry attempt")
+	}
+	if agentCtx.Metrics.ParseRetries != 1 {
+		t.Fatalf("Metrics.ParseRetries = %d, want 1", agentCtx.Metrics.ParseRetries)
+	}
+	if len(writeTool.calls) != 1 || writeTool.calls[0]["path"] != "headless.txt" || writeTool.calls[0]["content"] != "ok" {
+		t.Fatalf("writeTool.calls = %#v", writeTool.calls)
+	}
+	if final == nil || final.Output != "headless recovered" {
 		t.Fatalf("final = %#v", final)
 	}
 }

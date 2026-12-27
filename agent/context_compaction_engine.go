@@ -237,24 +237,25 @@ func (e *Engine) chatMainAttempt(ctx context.Context, st *engineLoopState, reque
 	detector := NewRunawayStreamDetector()
 	var runawayErr *RunawayStreamError
 	baseStream := request.OnStream
-	if baseStream != nil {
-		streamOpen := false
-		request.OnStream = func(ev llm.StreamEvent) error {
-			if err := detector.Observe(ev); err != nil {
-				if errors.As(err, &runawayErr) {
-					cancelAttempt(runawayErr)
-				} else {
-					cancelAttempt(err)
-				}
-				if streamOpen {
-					_ = baseStream(llm.StreamEvent{Done: true})
-					streamOpen = false
-				}
-				return err
+	streamOpen := false
+	request.OnStream = func(ev llm.StreamEvent) error {
+		if err := detector.Observe(ev); err != nil {
+			if errors.As(err, &runawayErr) {
+				cancelAttempt(runawayErr)
+			} else {
+				cancelAttempt(err)
 			}
-			streamOpen = !ev.Done
-			return baseStream(ev)
+			if streamOpen && baseStream != nil {
+				_ = baseStream(llm.StreamEvent{Done: true})
+				streamOpen = false
+			}
+			return err
 		}
+		if baseStream == nil {
+			return nil
+		}
+		streamOpen = !ev.Done
+		return baseStream(ev)
 	}
 
 	result, err := e.client.Chat(llm.WithRequestLayout(attemptCtx, mainRequestLayout(st, request)), request)

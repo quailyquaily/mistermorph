@@ -727,13 +727,16 @@ func resolveToolCallParams(tc ToolCall) (map[string]any, error) {
 }
 
 type paramAliasRule struct {
-	canonical string
-	aliases   []string
+	canonical     string
+	aliases       []string
+	conflictGroup []string
 }
 
 var paramAliasRules = []paramAliasRule{
 	{canonical: "path", aliases: []string{"file_path", "filepath", "file", "filename", "target_file", "target_path"}},
+	{canonical: "file_path", aliases: []string{"path"}, conflictGroup: []string{"filepath", "file", "filename", "target_file", "target_path"}},
 	{canonical: "cmd", aliases: []string{"command", "shell_command", "bash_command", "script"}},
+	{canonical: "command", aliases: []string{"cmd"}, conflictGroup: []string{"shell_command", "bash_command", "script"}},
 	{canonical: "cwd", aliases: []string{"working_directory", "workdir", "dir", "directory"}},
 	{canonical: "timeout_seconds", aliases: []string{"timeout", "timeout_ms"}},
 	{canonical: "start_line", aliases: []string{"offset", "from_line"}},
@@ -891,6 +894,10 @@ func (n *healSchemaNode) enumAllStrings() bool {
 func (n *healSchemaNode) allowsNull() bool {
 	if n == nil {
 		return false
+	}
+	if len(n.types) == 0 && len(n.properties) == 0 && n.items == nil && len(n.tupleItems) == 0 &&
+		!n.hasEnum && len(n.anyOf) == 0 && len(n.oneOf) == 0 {
+		return true
 	}
 	if n.acceptsType("null") {
 		return true
@@ -1084,7 +1091,7 @@ func healSchemaObject(node *healSchemaNode, obj map[string]any) map[string]any {
 	}
 
 	// 1. Key aliases: only when canonical property exists in schema, is absent from params,
-	// and an alias (which is NOT itself a declared property of the schema) is present.
+	// and a single unambiguous alias (not itself declared in the schema) is present.
 	if len(node.properties) > 0 {
 		for _, rule := range paramAliasRules {
 			canonicalSchema, hasCanonicalProp := node.properties[rule.canonical]
@@ -1094,6 +1101,21 @@ func healSchemaObject(node *healSchemaNode, obj map[string]any) map[string]any {
 			if _, alreadyPresent := out[rule.canonical]; alreadyPresent {
 				continue
 			}
+			ambiguousSchema := false
+			for _, sibling := range rule.conflictGroup {
+				if _, siblingDeclared := node.properties[sibling]; siblingDeclared {
+					if _, siblingProvided := out[sibling]; !siblingProvided {
+						ambiguousSchema = true
+						break
+					}
+				}
+			}
+			if ambiguousSchema {
+				continue
+			}
+			matchedAlias := ""
+			var matchedVal any
+			matchedCount := 0
 			for _, alias := range rule.aliases {
 				if _, aliasDeclaredInSchema := node.properties[alias]; aliasDeclaredInSchema {
 					continue
@@ -1102,19 +1124,25 @@ func healSchemaObject(node *healSchemaNode, obj map[string]any) map[string]any {
 				if !hasAlias {
 					continue
 				}
-				if rule.canonical == "timeout_seconds" && alias == "timeout_ms" && val != nil {
-					if converted, ok := convertTimeoutMillisToSeconds(val, canonicalSchema); ok {
-						val = converted
-					}
-				}
-				out[rule.canonical] = val
-				delete(out, alias)
-				break
+				matchedAlias = alias
+				matchedVal = val
+				matchedCount++
 			}
+			if matchedCount != 1 {
+				continue
+			}
+			if rule.canonical == "timeout_seconds" && matchedAlias == "timeout_ms" && matchedVal != nil {
+				if converted, ok := convertTimeoutMillisToSeconds(matchedVal, canonicalSchema); ok {
+					matchedVal = converted
+				}
+			}
+			out[rule.canonical] = matchedVal
+			delete(out, matchedAlias)
 		}
 	}
 
-	// 2. Null-strip nil values for non-required properties whose schema does not allow null.
+	// 2. Null-strip nil values only for schema-declared optional properties whose schema disallows null.
+	// Undeclared fields inside open objects are preserved.
 	for k, v := range out {
 		if v != nil {
 			continue
@@ -1122,11 +1150,8 @@ func healSchemaObject(node *healSchemaNode, obj map[string]any) map[string]any {
 		if node.required[k] {
 			continue
 		}
-		propSchema := node.properties[k]
-		if propSchema == nil {
-			propSchema = node.additionalProperties
-		}
-		if propSchema != nil && propSchema.allowsNull() {
+		propSchema, declared := node.properties[k]
+		if !declared || propSchema == nil || propSchema.allowsNull() {
 			continue
 		}
 		delete(out, k)
