@@ -339,6 +339,53 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 	}
 	title := strings.TrimSpace(req.Title)
 	continued := topicID != ""
+	worktreeMode := strings.TrimSpace(req.Worktree)
+	switch worktreeMode {
+	case "", ownertools.WorktreeInherit:
+	case ownertools.WorktreeNew:
+		if continued {
+			return ownertools.ThreadStarted{}, fmt.Errorf("worktree=%q cannot be combined with topic_id; an existing thread keeps its workspace", ownertools.WorktreeNew)
+		}
+	default:
+		return ownertools.ThreadStarted{}, fmt.Errorf("unsupported worktree %q (must be %q or %q)", worktreeMode, ownertools.WorktreeInherit, ownertools.WorktreeNew)
+	}
+	if !continued && reqCoder == "" && reqModelProfile != "" {
+		if err := validateThreadModelProfile(generation, reqModelProfile); err != nil {
+			return ownertools.ThreadStarted{}, err
+		}
+	}
+	var createdWorktree workspace.ManagedWorktree
+	if worktreeMode == ownertools.WorktreeNew {
+		srcDir := strings.TrimSpace(req.WorkspaceDir)
+		if srcDir == "" {
+			defaultWS := ""
+			if generation.reader != nil {
+				defaultWS = strings.TrimSpace(generation.reader.GetString("workspace_dir"))
+			}
+			if res, wsErr := r.workspaceForTopic(ctx, originTopicID, defaultWS); wsErr == nil && strings.TrimSpace(res.WorkspaceDir) != "" {
+				srcDir = strings.TrimSpace(res.WorkspaceDir)
+			} else if defaultWS != "" {
+				srcDir = defaultWS
+			}
+		}
+		if srcDir == "" {
+			return ownertools.ThreadStarted{}, fmt.Errorf("worktree=new needs a git workspace")
+		}
+		wsStore := r.currentWorkspaceStore()
+		if wsStore == nil {
+			return ownertools.ThreadStarted{}, fmt.Errorf("workspace store is not configured")
+		}
+		wt, wtErr := wsStore.CreateWorktree(ctx, workspace.CreateWorktreeOptions{
+			SourceDir:   srcDir,
+			OriginScope: buildConsoleConversationKey(originTopicID),
+			Title:       title,
+		})
+		if wtErr != nil {
+			return ownertools.ThreadStarted{}, wtErr
+		}
+		createdWorktree = wt
+		req.WorkspaceDir = wt.WorkspaceDir
+	}
 	createdTopic := false
 	var avatar *daemonruntime.TopicAvatar
 	var threadCoder string
@@ -419,10 +466,24 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		avatar = topic.Avatar
 		isDirectCoder = false
 	}
+	if createdWorktree.ID != "" {
+		if wsStore := r.currentWorkspaceStore(); wsStore != nil {
+			if setErr := wsStore.SetWorktreeOriginScope(createdWorktree.ID, buildConsoleConversationKey(topicID)); setErr != nil {
+				r.currentLogger().Warn("console_worktree_scope_update_failed", "worktree_id", createdWorktree.ID, "topic_id", topicID, "error", setErr.Error())
+			}
+		}
+	}
 	originExists := false
 	if originTopicID != "" {
 		if origin, ok := r.store.GetTopic(originTopicID); ok && origin != nil && origin.DeletedAt == nil && origin.ID == originTopicID {
 			originExists = true
+		}
+	}
+	baseTask := req.Task
+	if createdWorktree.ID != "" {
+		worktreeNote := fmt.Sprintf("[Worktree: %s on branch %s]", createdWorktree.WorkspaceDir, createdWorktree.Branch)
+		if !strings.Contains(baseTask, worktreeNote) {
+			baseTask = worktreeNote + "\n\n" + strings.TrimLeft(baseTask, " \t\r\n")
 		}
 	}
 	var (
@@ -434,9 +495,9 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		// Pre-generate the task ID so weighted route selection and every admission input
 		// (profile, privacy flag, /think purpose) match acceptTaskWithOptions exactly.
 		// workThreadTaskWithOriginNote only appends a trailing note, so /think extraction
-		// on req.Task matches the admitted taskText whether or not inheritance succeeds.
+		// on baseTask matches the admitted taskText whether or not inheritance succeeds.
 		preTaskID = r.nextConsoleTaskID(time.Now().UTC())
-		threadRoute, threadModel, resolvedProfile, routeErr := r.resolveTaskAdmissionRoute(generation, req.Task, "", "", topicID, preTaskID)
+		threadRoute, threadModel, resolvedProfile, routeErr := r.resolveTaskAdmissionRoute(generation, baseTask, "", "", topicID, preTaskID)
 		if routeErr != nil {
 			r.currentLogger().Warn("console_work_thread_route_resolve_failed", "topic_id", topicID, "origin_topic_id", originTopicID, "error", routeErr.Error())
 		} else {
@@ -461,9 +522,9 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 			}
 		}
 	}
-	taskText := req.Task
+	taskText := baseTask
 	if !inherited {
-		taskText = workThreadTaskWithOriginNote(req.Task, originTopicID, req.OriginTaskID, originExists, !isDirectCoder)
+		taskText = workThreadTaskWithOriginNote(baseTask, originTopicID, req.OriginTaskID, originExists, !isDirectCoder)
 	}
 	trigger := daemonruntime.TaskTrigger{Source: "ui", Event: daemonruntime.SoloThreadTriggerEvent, Ref: consoleChatTriggerRef}
 	job, resp, _, err := r.acceptTaskWithOptions(generation, taskText, "", threadProfile, consoleDefaultTimeoutFromReader(generation.reader), topicID, "", req.WorkspaceDir, nil, trigger, acceptTaskOptions{taskID: preTaskID})
@@ -494,6 +555,8 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		Workspace:    display,
 		Continued:    continued,
 		ModelProfile: job.LLMProfile,
+		WorktreeDir:  createdWorktree.WorktreeDir,
+		Branch:       createdWorktree.Branch,
 	}
 	if avatar != nil && avatar.HasRole() {
 		started.Helper = avatar.Name

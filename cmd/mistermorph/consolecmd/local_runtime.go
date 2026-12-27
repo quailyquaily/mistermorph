@@ -295,6 +295,7 @@ func newConsoleLocalRuntimeWithContext(ctx context.Context, cfg serveConfig, rea
 	// Chat tasks ask their elevated commands on approval cards, so they need no desktop dialog.
 	elevate.OfferClientApprovals()
 	out.workspaceStore = workspace.NewStore(gen.paths.WorkspaceAttachmentsPath)
+	out.workspaceStore.ActiveWorktreeCheck = out.worktreeActive
 	// Each topic runs its tasks in order; independent topics share console.max_concurrency
 	// slots. The limiter outlives generations so a reload resizes it without dropping work.
 	out.taskLimiter = runtimecore.NewResizableLimiter(consoleMaxConcurrencyFromReader(gen.reader))
@@ -754,7 +755,16 @@ func (r *consoleLocalRuntime) currentWorkspaceStore() *workspace.Store {
 	}
 	r.generationMu.RLock()
 	store := r.workspaceStore
+	needHook := store != nil && store.ActiveWorktreeCheck == nil
 	r.generationMu.RUnlock()
+	if needHook {
+		r.generationMu.Lock()
+		if r.workspaceStore != nil && r.workspaceStore.ActiveWorktreeCheck == nil {
+			r.workspaceStore.ActiveWorktreeCheck = r.worktreeActive
+		}
+		store = r.workspaceStore
+		r.generationMu.Unlock()
+	}
 	return store
 }
 
@@ -799,6 +809,7 @@ func (r *consoleLocalRuntime) applyPreparedGenerationLocked(generation *consoleL
 	r.generation = generation
 	if r.workspaceStore == nil && generation != nil {
 		r.workspaceStore = workspace.NewStore(generation.paths.WorkspaceAttachmentsPath)
+		r.workspaceStore.ActiveWorktreeCheck = r.worktreeActive
 	}
 	r.generationMu.Unlock()
 	r.handlerMu.Lock()
@@ -1601,6 +1612,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			Forget: func(_ context.Context, dir string) (daemonruntime.KnownWorkspaceChange, error) {
 				return ownertools.ForgetWorkspace(r.knownWorkspaceDeps(generation), dir)
 			},
+			WorktreesList:   r.listManagedWorktrees,
+			WorktreesCreate: r.createManagedWorktree,
+			WorktreesRemove: r.removeManagedWorktree,
 		},
 		HealthEnabled:       true,
 		RuntimePaths:        paths,

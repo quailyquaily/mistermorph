@@ -274,12 +274,16 @@ func (t *workspaceUseTool) Execute(ctx context.Context, params map[string]any) (
 }
 
 // checkAllowedDir refuses a workspace that tools.read_file.deny_paths or the protected state files
-// deny, by its path or by where its symlinks lead, and the agent's state folder or a folder in it.
+// deny, by its path or by where its symlinks lead, and the agent's state folder or a folder in it
+// (except recorded managed worktrees under <stateDir>/worktrees/).
 func (d *Deps) checkAllowedDir(dir, real string) error {
 	for _, p := range []string{dir, real} {
 		if offending, denied := builtin.DeniedPath(p, d.DenyPaths); denied {
 			return fmt.Errorf("workspace %s is denied (matched %q; see tools.read_file.deny_paths)", dir, offending)
 		}
+	}
+	if d != nil && d.Workspaces != nil && (d.Workspaces.IsManagedWorktreeDir(dir) || d.Workspaces.IsManagedWorktreeDir(real)) {
+		return nil
 	}
 	if state := strings.TrimSpace(d.StateDir); state != "" {
 		stateAbs, err := filepath.Abs(pathutil.ExpandHomePath(state))
