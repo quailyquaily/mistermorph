@@ -129,3 +129,12 @@ Decisions: preserved FIFO socket ordering on `Close()` while bounding total `Clo
 Installs: none.
 Tests: `GOMAXPROCS=1 go test -count=50 ./internal/termstatus` (50/50 pass), `go test -race ./internal/termstatus ./cmd/mistermorph/runcmd ./cmd/mistermorph/chatcmd` (pass), `GOOS=windows go vet ./internal/termstatus` (pass), and `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` with throwaway `HOME` (exit 0).
 Not checked: live interactive PTY on physical Windows `CONOUT$`/named pipes and live GUI `herdr` / `herdr-core` binaries (covered by mock sockets, stalled-writer/stalled-pipe tests, and cross-OS vet). UI wiring in chat TUI was not visually inspected.
+
+## factory · review · 2026-12-27 14:10
+head: 4cb65cb689419a9683277aa0f2a0d97ba8bdb4a5
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/chatcmd/remote.go:775: a rejected submission (HTTP 403) returns terminal status to idle while the UI displays an authentication failure (reproduced with a temporary overlay probe). Explicit submission failures should report error, excluding cancellation.
+- [P3] cmd/mistermorph/chatcmd/termstatus_test.go:123: several assertions read asynchronous TTY output immediately after an update; the 2 ms fast-path wait does not guarantee delivery. Tests should synchronize before inspecting output. No failures observed in 500 repetitions.
+- [P3] internal/termstatus/herdr.go:149: the timeout bounds the worker's wait, but a Windows pipe operation that ignores cancellation can leave its goroutine blocked. The original worker-stall problem is resolved.
+Reviewer (Codex) verified all round-1 P1s resolved at 4cb65cb68: stalled-TTY non-blocking handling and mock-socket receipt synchronization (GOMAXPROCS=1 go test -count=50 ./internal/termstatus pass), remote first-turn failure reports error and persists across refresh (go test -count=500 for lifecycle/first-turn tests pass). Full test command `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass exit 0; go test -race ./internal/termstatus ./cmd/mistermorph/chatcmd ./cmd/mistermorph/runcmd pass; GOOS=windows go vet for those packages pass; git diff --check pass. No installs. Not checked: live Windows PTY and named pipes, real Herdr binaries, visual TUI rendering, unsupported baseline --json flag. No P0/P1 findings, so the item moves to ready/.
