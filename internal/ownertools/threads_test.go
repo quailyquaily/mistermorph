@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -823,5 +824,41 @@ func TestWorkThreadWorktreeParamAndManagedDirExemption(t *testing.T) {
 	deniedDeps.DenyPaths = []string{wt.WorktreeDir}
 	if err := deniedDeps.checkAllowedDir(wt.WorktreeDir, wt.WorktreeDir); err == nil {
 		t.Fatalf("checkAllowedDir should still enforce DenyPaths on managed worktree")
+	}
+
+	// Symlinks inside a managed worktree pointing to sibling state-dir folders (or stateDir itself)
+	// and backlinks inside other state-dir folders pointing into a managed worktree must NOT be exempted.
+	if runtime.GOOS != "windows" {
+		stateSkills := mustMkdir(t, filepath.Join(f.state, "skills"))
+		escapeToSkills := filepath.Join(wt.WorktreeDir, "escape_skills")
+		escapeToState := filepath.Join(wt.WorktreeDir, "escape_state")
+		escapeToUnrecorded := filepath.Join(wt.WorktreeDir, "escape_unrecorded")
+		backlinkInSkills := filepath.Join(stateSkills, "backlink_wt")
+		for link, target := range map[string]string{
+			escapeToSkills:     stateSkills,
+			escapeToState:      f.state,
+			escapeToUnrecorded: unrecorded,
+			backlinkInSkills:   wt.WorktreeDir,
+		} {
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.deps.UserText = strings.Join([]string{escapeToSkills, escapeToState, escapeToUnrecorded, backlinkInSkills}, " ")
+		f.build()
+		escapeTool := NewWorkThread(f.deps, starter)
+		for name, badPath := range map[string]string{
+			"escape to state/skills":     escapeToSkills,
+			"escape to state root":       escapeToState,
+			"escape to unrecorded wt":    escapeToUnrecorded,
+			"backlink from state/skills": backlinkInSkills,
+		} {
+			if _, err := f.call(ownerCtx(), WorkspaceUseName, map[string]any{"path": badPath}); err == nil || !strings.Contains(err.Error(), "state folder cannot be a workspace") {
+				t.Fatalf("%s workspace_use(%s) = %v, want state-folder refusal", name, badPath, err)
+			}
+			if _, err := callThread(t, escapeTool, ownerCtx(), map[string]any{"title": "Escape", "task": "do it", "workspace": badPath}); err == nil || !strings.Contains(err.Error(), "state folder cannot be a workspace") {
+				t.Fatalf("%s work_thread(%s) = %v, want state-folder refusal", name, badPath, err)
+			}
+		}
 	}
 }

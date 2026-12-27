@@ -50,41 +50,61 @@ func (r *consoleLocalRuntime) worktreeActive(worktreeDir string) bool {
 			return true
 		}
 	}
-	if gen := r.currentGeneration(); gen != nil && gen.bundle != nil && gen.bundle.taskRuntime != nil {
+	gen := r.currentGeneration()
+	if gen != nil && gen.bundle != nil && gen.bundle.taskRuntime != nil {
 		for _, cwd := range gen.bundle.taskRuntime.CoderSessions.ActiveCWDs() {
 			if withinWorktree(cwd) {
 				return true
 			}
 		}
 	}
+	for _, wsDir := range r.activeTaskWorkspaces() {
+		if withinWorktree(wsDir) {
+			return true
+		}
+	}
 
 	if r.store == nil {
 		return false
 	}
-	r.generationMu.RLock()
-	wsStore := r.workspaceStore
-	r.generationMu.RUnlock()
+	activeTasks, err := r.store.ActiveTasks()
+	if err != nil {
+		// Fail closed if the shared task store cannot be read.
+		return true
+	}
+	if len(activeTasks) == 0 {
+		return false
+	}
+
+	wsStore := r.currentWorkspaceStore()
+	defaultWorkspaceDir := ""
+	if gen != nil && gen.reader != nil {
+		defaultWorkspaceDir = strings.TrimSpace(gen.reader.GetString("workspace_dir"))
+	}
 
 	checkedTopics := map[string]bool{}
-	for _, status := range []daemonruntime.TaskStatus{
-		daemonruntime.TaskQueued,
-		daemonruntime.TaskRunning,
-		daemonruntime.TaskPending,
-	} {
-		for _, task := range r.store.List(daemonruntime.TaskListOptions{Status: status, AllTopics: true}) {
-			topicID := strings.TrimSpace(task.TopicID)
-			if topicID == "" || checkedTopics[topicID] {
-				continue
-			}
-			checkedTopics[topicID] = true
-			if coder := r.topicCoderOf(topicID); coder != nil && withinWorktree(coder.WorkspaceDir) {
+	for _, task := range activeTasks {
+		topicID := strings.TrimSpace(task.TopicID)
+		if topicID == "" {
+			if defaultWorkspaceDir != "" && withinWorktree(defaultWorkspaceDir) {
 				return true
 			}
-			if wsStore != nil {
-				if attached, err := workspace.LookupWorkspaceDir(wsStore, buildConsoleConversationKey(topicID)); err == nil && withinWorktree(attached) {
-					return true
-				}
+			continue
+		}
+		if checkedTopics[topicID] {
+			continue
+		}
+		checkedTopics[topicID] = true
+		if coder := r.topicCoderOf(topicID); coder != nil && withinWorktree(coder.WorkspaceDir) {
+			return true
+		}
+		if wsStore != nil {
+			if attached, lookErr := workspace.LookupWorkspaceDir(wsStore, buildConsoleConversationKey(topicID)); lookErr == nil && withinWorktree(attached) {
+				return true
 			}
+		}
+		if res, wsErr := r.workspaceForTopic(context.Background(), topicID, defaultWorkspaceDir); wsErr == nil && withinWorktree(res.WorkspaceDir) {
+			return true
 		}
 	}
 	return false

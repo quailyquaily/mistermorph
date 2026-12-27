@@ -355,6 +355,17 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		}
 	}
 	var createdWorktree workspace.ManagedWorktree
+	worktreeAdopted := false
+	defer func() {
+		if worktreeAdopted || createdWorktree.ID == "" {
+			return
+		}
+		if wsStore := r.currentWorkspaceStore(); wsStore != nil {
+			if rmErr := wsStore.RemoveWorktree(context.Background(), createdWorktree.ID, workspace.RemoveWorktreeOptions{Force: true}); rmErr != nil {
+				r.currentLogger().Warn("console_worktree_rollback_failed", "worktree_id", createdWorktree.ID, "error", rmErr.Error())
+			}
+		}
+	}()
 	if worktreeMode == ownertools.WorktreeNew {
 		srcDir := strings.TrimSpace(req.WorkspaceDir)
 		if srcDir == "" {
@@ -539,6 +550,7 @@ func (r *consoleLocalRuntime) startSoloThreadWithOrigin(ctx context.Context, req
 		}
 		return ownertools.ThreadStarted{}, err
 	}
+	worktreeAdopted = true
 	cardWorkspaceDir := ""
 	if strings.TrimSpace(req.WorkspaceDir) != "" || isDirectCoder {
 		cardWorkspaceDir = job.WorkspaceDir

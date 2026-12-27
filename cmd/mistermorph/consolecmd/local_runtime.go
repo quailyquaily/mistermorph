@@ -3158,6 +3158,8 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	} else {
 		ctx = pathroots.WithWorkspaceDir(ctx, job.WorkspaceDir)
 	}
+	untrackWorkspace := r.trackRunningWorkspace(job.TaskID, job.WorkspaceDir, workspaceSwitch)
+	defer untrackWorkspace()
 	fileCacheDir := consoleFileCacheDir(generation.reader)
 	validatedFileReferences, err := validateConsoleFileReferences(
 		job.FileReferences,
