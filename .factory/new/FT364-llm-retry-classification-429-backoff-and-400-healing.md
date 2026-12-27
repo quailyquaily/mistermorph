@@ -110,3 +110,17 @@ Installs: none.
 Tests: factory test command passes (gofmt clean, go vet ./..., go test ./...), manager re-ran it in the merged worktree; coder also ran go test -race on llm, providers, internal/llmutil, internal/runtimecontrol, cmd/mistermorph/runcmd — pass. New tests count real httptest hits without X-Should-Retry masking.
 
 Not checked: live external vendor endpoints (verified via httptest with real SDK/uniai transports). No Console files changed, so nsh check / Console tests do not apply; no UI changed.
+
+## factory · review · 2026-12-27 13:44
+head: 61ec509876ba2980c09513648a7bb49f808fc06a
+verdict: fix
+fix:
+- [P1] providers/uniai/transport.go:201: HTTPS interception runs during dialing. After `CountTokens` establishes a reusable HTTPS connection, Anthropic and Gemini chat requests reuse it without interception. Both made two requests for `Retry-After: 90` and returned without the reset-window note. Retry classification and wire-level healing must apply to every request regardless of connection reuse.
+- [P1] providers/uniai/param_heal.go:197: Bedrock header extraction occurs after the AWS SDK completes its internal retries. A local TLS reproduction of `ThrottlingException` with `Retry-After: 90` produced three HTTP requests despite `MaxRetries: 1`. The final error contained the correct reset window, but the retry budget had already been violated. Each outer attempt must issue exactly one provider request on this path.
+- [P1] llm/context_error.go:143: OpenAI and OpenAI Responses include the standard HTTP reason phrase `413 Request Entity Too Large` in their SDK errors even when the response body is empty. A four-character prompt was classified as context overflow and skipped its available fallback. Bare 413 responses must respect the strict 100,000-token threshold.
+notes:
+- [P2] internal/llmutil/retry_classify.go:47: Hard-quota detection examines only `err.Error()`. Gemini flattens the response to its message, discarding an `insufficient_quota` code that remains available in `HTTPErrorMeta.Body`. The reproduction issued two requests. Classification should retain structured quota signals.
+- [P2] providers/uniai/transport.go:618: Recursive cache-marker removal also deletes legitimate tool schema properties named `cache_control`. An Anthropic healing retry produced empty `properties` while retaining `required: ["cache_control"]`. Healing must preserve tool definitions and their user-defined fields.
+- [P2] providers/uniai/message.go:195: Rejecting `stream_options` disables streaming entirely on the healing retry and subsequent cache hits. The captured retry omitted both `stream_options` and `stream`. Removing an unsupported optional field should preserve requested streaming.
+- Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes in the review worktree (coder, isolated TMPDIR/HOME); also 5 touched packages re-ran uncached, pass. Findings above came from independent local HTTP/TLS reproductions against real SDK/library behaviour (reused-connection Anthropic/Gemini, Bedrock throttling, small empty 413, Gemini quota code, tool-schema cache_control, stream_options healing), with no worktree changes.
+- Installs: none. Not checked: live vendor endpoints, full -race run, UI interaction.
