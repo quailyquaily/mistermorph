@@ -286,7 +286,7 @@ func Apply(v *viper.Viper) {
 		v.SetDefault("tools.powershell.enabled", false)
 	}
 	v.SetDefault("tools.bash.timeout", time.Minute)
-	v.SetDefault("tools.bash.max_output_bytes", 256*1024)
+	v.SetDefault("tools.bash.max_output_bytes", 30000)
 	v.SetDefault("tools.bash.deny_paths", []string{"config.yaml", "config.yaml.imported", "agent.db"})
 	v.SetDefault("tools.bash.path_extra", []string{})
 	v.SetDefault("tools.bash.injected_env_vars", []string{})
@@ -300,7 +300,7 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.bash.elevation.approver", "auto")
 
 	v.SetDefault("tools.powershell.timeout", time.Minute)
-	v.SetDefault("tools.powershell.max_output_bytes", 256*1024)
+	v.SetDefault("tools.powershell.max_output_bytes", 30000)
 	v.SetDefault("tools.powershell.deny_paths", []string{"config.yaml", "config.yaml.imported", "agent.db"})
 	v.SetDefault("tools.powershell.injected_env_vars", []string{})
 	// A powershell command may run as administrator after the user approves the UAC prompt; Windows.
