@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -612,6 +614,14 @@ func TestAgyStreamCLIArgsAndResumeUsage(t *testing.T) {
 	req := fakeRequest(t, "agy", "ok")
 	req.BypassApprovals = false
 	req.Env = append(slices.Clone(req.Env), "MM_AGY_LOG="+logPath, "MM_AGY_NO_INIT_MODEL=1")
+	// The stream names no model, so the session asks the CLI for it: here the answer fails, so
+	// that nothing is launched for it (the launch log stays the stream's) and usage falls back to
+	// the backend's name.
+	var probes atomic.Int32
+	req.agyModelProbe = func(context.Context, string, []string) (string, error) {
+		probes.Add(1)
+		return "", errors.New("agy /model: unavailable")
+	}
 
 	var runs []coderusage.Run
 	req.Report = func(r coderusage.Run, _ *coderusage.Quota) {
@@ -665,6 +675,10 @@ func TestAgyStreamCLIArgsAndResumeUsage(t *testing.T) {
 		if r.Models[0].InputTokens != 100 || r.Models[0].CachedInputTokens != 20 || r.Models[0].OutputTokens != 10 || r.Models[0].ReasoningTokens != 3 {
 			t.Fatalf("run %d usage = %+v, want per-turn step usage (100/20/10/3)", i, r.Models[0])
 		}
+	}
+	// Each of the two processes asked once.
+	if got := probes.Load(); got != 2 {
+		t.Fatalf("model probes = %d, want one per process (2)", got)
 	}
 }
 
@@ -850,6 +864,280 @@ func TestAgyStreamEdgeCasesAndRetainedACP(t *testing.T) {
 		cancel()
 		if _, err := sessions.Run(cancelCtx, "agy-toggle", acpReq); !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancelled ACP err = %v, want context.Canceled", err)
+		}
+	})
+}
+
+// agyProbeRequest is a stream-json request whose process names no model in `init`, as real agy
+// does when started without --model, and whose model probe is the given stand-in.
+func agyProbeRequest(t *testing.T, task string, probe func(context.Context, string, []string) (string, error)) (Request, *[]coderusage.Run) {
+	t.Helper()
+	req := fakeRequest(t, "agy", task)
+	req.Env = append(slices.Clone(req.Env), "MM_AGY_NO_INIT_MODEL=1")
+	req.agyModelProbe = probe
+	runs := &[]coderusage.Run{}
+	req.Report = func(r coderusage.Run, _ *coderusage.Quota) { *runs = append(*runs, r) }
+	return req, runs
+}
+
+func agyRunModels(t *testing.T, runs []coderusage.Run) []string {
+	t.Helper()
+	var models []string
+	for i, r := range runs {
+		if len(r.Models) != 1 {
+			t.Fatalf("run %d models = %+v, want 1", i, r.Models)
+		}
+		models = append(models, r.Models[0].Model)
+	}
+	return models
+}
+
+func TestAgyStreamModelProbe(t *testing.T) {
+	const carbon = "gemini-4-carbon-medium"
+
+	t.Run("an unnamed model is asked once for the process and its usage goes under the answer", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		var probes atomic.Int32
+		var gotCommand string
+		var gotEnv []string
+		req, runs := agyProbeRequest(t, "ok", func(_ context.Context, command string, env []string) (string, error) {
+			probes.Add(1)
+			gotCommand, gotEnv = command, env
+			return carbon, nil
+		})
+		var pids []int
+		req.Process = func(pid int) { pids = append(pids, pid) }
+		// Several steps a task ("ok" runs a tool, then answers) and several tasks.
+		for _, task := range []string{"ok", "ok", "stream-rich", "ok"} {
+			req.Task = task
+			if _, err := sessions.Run(context.Background(), "agy-probe", req); err != nil {
+				t.Fatalf("task %q: %v", task, err)
+			}
+		}
+		if models := agyRunModels(t, *runs); !slices.Equal(models, []string{carbon, carbon, carbon, carbon}) {
+			t.Fatalf("models = %v, want the probed id on every run", models)
+		}
+		if (*runs)[0].Models[0].InputTokens != 100 || (*runs)[0].Models[0].OutputTokens != 10 {
+			t.Fatalf("usage = %+v, want the steps' own (100 in, 10 out)", (*runs)[0].Models[0])
+		}
+		if len(pids) != 4 || pids[0] != pids[3] {
+			t.Fatalf("pids = %v, want one process", pids)
+		}
+		if got := probes.Load(); got != 1 {
+			t.Fatalf("model probes = %d, want 1 for the whole process", got)
+		}
+		// The question goes to the session's own executable and environment.
+		if gotCommand != req.Command || !slices.Contains(gotEnv, "MM_AGY_NO_INIT_MODEL=1") {
+			t.Fatalf("probe command = %q, env has the session's = %v", gotCommand, slices.Contains(gotEnv, "MM_AGY_NO_INIT_MODEL=1"))
+		}
+	})
+
+	t.Run("usage read from the result alone goes under the answer too", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		var probes atomic.Int32
+		req, runs := agyProbeRequest(t, "empty", func(context.Context, string, []string) (string, error) {
+			probes.Add(1)
+			return carbon, nil
+		})
+		if _, err := sessions.Run(context.Background(), "agy-probe-result", req); err != nil {
+			t.Fatal(err)
+		}
+		if models := agyRunModels(t, *runs); !slices.Equal(models, []string{carbon}) || (*runs)[0].Models[0].InputTokens != 100 || probes.Load() != 1 {
+			t.Fatalf("models = %v usage = %+v probes = %d", models, (*runs)[0].Models, probes.Load())
+		}
+	})
+
+	t.Run("the stream goes on while the model is asked, and the usage waits for the answer", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		answered := make(chan struct{})
+		var answeredOnce sync.Once
+		req, runs := agyProbeRequest(t, "ok", func(ctx context.Context, _ string, _ []string) (string, error) {
+			// Answers only once the task's answer has come through the stream, and then not at once.
+			select {
+			case <-answered:
+			case <-time.After(20 * time.Second):
+				return "", errors.New("the stream waited for the probe")
+			}
+			time.Sleep(200 * time.Millisecond)
+			return carbon, nil
+		})
+		req.Stream = func(e Event) {
+			if e.Kind == EventTextDelta && strings.Contains(e.Text, "done") {
+				answeredOnce.Do(func() { close(answered) })
+			}
+		}
+		out, err := sessions.Run(context.Background(), "agy-probe-slow", req)
+		if err != nil || out != "done" {
+			t.Fatalf("out=%q err=%v", out, err)
+		}
+		if models := agyRunModels(t, *runs); !slices.Equal(models, []string{carbon}) {
+			t.Fatalf("models = %v, want the answer that came after the stream's last line", models)
+		}
+	})
+
+	t.Run("a model the stream names is not asked for", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		var probes atomic.Int32
+		req, runs := agyProbeRequest(t, "ok", func(context.Context, string, []string) (string, error) {
+			probes.Add(1)
+			return carbon, nil
+		})
+		req.Env = slices.DeleteFunc(slices.Clone(req.Env), func(entry string) bool { return entry == "MM_AGY_NO_INIT_MODEL=1" })
+		for _, task := range []string{"ok", "stream-rich", "ok"} {
+			req.Task = task
+			if _, err := sessions.Run(context.Background(), "agy-probe-named", req); err != nil {
+				t.Fatalf("task %q: %v", task, err)
+			}
+		}
+		if models := agyRunModels(t, *runs); !slices.Equal(models, []string{"gemini-3.8-flash-high", "gemini-3.8-flash-high", "gemini-3.8-flash-high"}) {
+			t.Fatalf("models = %v, want init.model", models)
+		}
+		if got := probes.Load(); got != 0 {
+			t.Fatalf("model probes = %d, want none", got)
+		}
+	})
+
+	for name, probe := range map[string]func() (string, error){
+		"a failed answer":        func() (string, error) { return "", coderusage.ErrAgySignIn },
+		"an empty answer":        func() (string, error) { return "  ", nil },
+		"an answer and an error": func() (string, error) { return carbon, errors.New("agy /model: exit status 1") },
+	} {
+		t.Run(name+" leaves the backend's name and is not asked again", func(t *testing.T) {
+			var sessions Sessions
+			defer sessions.Close()
+			var probes atomic.Int32
+			req, runs := agyProbeRequest(t, "ok", func(context.Context, string, []string) (string, error) {
+				probes.Add(1)
+				return probe()
+			})
+			var pids []int
+			req.Process = func(pid int) { pids = append(pids, pid) }
+			var notes []string
+			req.Note = func(n string) { notes = append(notes, n) }
+			for i := 0; i < 3; i++ {
+				out, err := sessions.Run(context.Background(), "agy-probe-fails", req)
+				if err != nil || out != "done" {
+					t.Fatalf("run %d: out=%q err=%v", i, out, err)
+				}
+			}
+			if models := agyRunModels(t, *runs); !slices.Equal(models, []string{"agy", "agy", "agy"}) {
+				t.Fatalf("models = %v, want the fallback", models)
+			}
+			if got := probes.Load(); got != 1 || pids[0] != pids[2] {
+				t.Fatalf("model probes = %d (pids %v), want 1 for the process", got, pids)
+			}
+			if len(notes) != 0 {
+				t.Fatalf("notes = %q, want the failure to stay out of the task", notes)
+			}
+		})
+	}
+
+	t.Run("a restarted process asks again", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		var probes atomic.Int32
+		req, runs := agyProbeRequest(t, "ok", func(context.Context, string, []string) (string, error) {
+			if probes.Add(1) == 1 {
+				return "", errors.New("agy /model: unavailable")
+			}
+			return carbon, nil
+		})
+		for _, bypass := range []bool{true, true, false, false} {
+			// A changed approval setting restarts the process, resuming its conversation.
+			req.BypassApprovals = bypass
+			if _, err := sessions.Run(context.Background(), "agy-probe-restart", req); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if models := agyRunModels(t, *runs); !slices.Equal(models, []string{"agy", "agy", carbon, carbon}) {
+			t.Fatalf("models = %v, want the first process's failure kept and the second's answer", models)
+		}
+		if got := probes.Load(); got != 2 {
+			t.Fatalf("model probes = %d, want one per process", got)
+		}
+	})
+
+	t.Run("an answer that comes after its process is gone is not the next one's", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		var probes atomic.Int32
+		release := make(chan struct{})
+		stale := make(chan struct{})
+		req, runs := agyProbeRequest(t, "fail", func(ctx context.Context, _ string, _ []string) (string, error) {
+			if probes.Add(1) == 1 {
+				// Outlives its process, whatever its context says, and answers late.
+				defer close(stale)
+				<-release
+				return "stale-model", nil
+			}
+			return carbon, nil
+		})
+		// The first task fails after `init`: its process is closed with the probe still asking.
+		if _, err := sessions.Run(context.Background(), "agy-probe-stale", req); err == nil {
+			t.Fatal("the failing task succeeded")
+		}
+		req.Task = "ok"
+		done := make(chan error, 1)
+		go func() {
+			_, err := sessions.Run(context.Background(), "agy-probe-stale", req)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("the new process's usage waited for the old process's probe")
+		}
+		close(release)
+		<-stale
+		req.Task = "ok"
+		if _, err := sessions.Run(context.Background(), "agy-probe-stale", req); err != nil {
+			t.Fatal(err)
+		}
+		models := agyRunModels(t, (*runs)[len(*runs)-2:])
+		if !slices.Equal(models, []string{carbon, carbon}) || probes.Load() != 2 {
+			t.Fatalf("models = %v probes = %d, want the new process's own answer", models, probes.Load())
+		}
+	})
+
+	t.Run("a stopped task does not wait for the answer", func(t *testing.T) {
+		var sessions Sessions
+		defer sessions.Close()
+		release := make(chan struct{})
+		defer close(release)
+		req, runs := agyProbeRequest(t, "ok", func(ctx context.Context, _ string, _ []string) (string, error) {
+			<-release
+			return carbon, nil
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		req.Stream = func(e Event) {
+			if e.Kind == EventTextDelta {
+				cancel()
+			}
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = sessions.Run(ctx, "agy-probe-stop", req)
+		}()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the stopped task waited for the probe")
+		}
+		for _, r := range *runs {
+			for _, m := range r.Models {
+				if m.Model != "agy" {
+					t.Fatalf("model = %q, want the fallback for a task stopped before the answer", m.Model)
+				}
+			}
 		}
 	})
 }
