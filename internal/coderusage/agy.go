@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // AgyReadTimeout bounds a quota read: the Antigravity CLI starting and answering /usage.
@@ -193,12 +194,86 @@ func agyGroupModels(description string) []string {
 // agy executable; env, when not nil, its environment. When the CLI is not signed in it prints a
 // sign-in prompt and would wait a minute: the read stops at the prompt with ErrAgySignIn.
 func ReadAgyQuota(ctx context.Context, command string, env []string) (Quota, error) {
+	out, err := readAgyCommand(ctx, command, env, "/usage")
+	if err != nil {
+		return Quota{}, err
+	}
+	return ParseAgyUsage(out, time.Now())
+}
+
+// agyModelEnvelope is the part of `agy -p /model --output-format json` read here: the model the
+// CLI's settings choose, by its ID (command.data.id) and by the name its picker shows
+// (command.data.label, not read: nothing prices a label).
+type agyModelEnvelope struct {
+	Status  string `json:"status"`
+	Error   string `json:"error"`
+	Command struct {
+		Name string          `json:"name"`
+		Data json.RawMessage `json:"data"`
+	} `json:"command"`
+}
+
+// ParseAgyModel reads the model's ID from the Antigravity CLI's /model JSON
+// ({"command":{"name":"model","data":{"id":"gemini-4-carbon-medium","label":"Gemini Carbon
+// (Medium)",…}}}). An answer without an ID is an error: the label is never returned in its place.
+func ParseAgyModel(data []byte) (string, error) {
+	var parsed agyModelEnvelope
+	if err := json.Unmarshal(bytes.TrimSpace(data), &parsed); err != nil {
+		return "", fmt.Errorf("agy /model: %w", err)
+	}
+	if status := strings.TrimSpace(parsed.Status); status != "" && status != "SUCCESS" {
+		if IsAgyAuthError(parsed.Error) {
+			return "", ErrAgySignIn
+		}
+		return "", fmt.Errorf("agy /model: %s", firstNonEmpty(firstLine(parsed.Error), status))
+	}
+	if name := strings.TrimSpace(parsed.Command.Name); name != "" && name != "model" {
+		return "", fmt.Errorf("agy /model: answered as %q", name)
+	}
+	// The ID is read on its own, so a data object of another shape fails here and not as a whole.
+	var model struct {
+		ID json.RawMessage `json:"id"`
+	}
+	if len(parsed.Command.Data) > 0 {
+		if err := json.Unmarshal(parsed.Command.Data, &model); err != nil {
+			return "", fmt.Errorf("agy /model: no model id reported")
+		}
+	}
+	var id string
+	if len(model.ID) == 0 || json.Unmarshal(model.ID, &id) != nil {
+		return "", fmt.Errorf("agy /model: no model id reported")
+	}
+	id = strings.TrimSpace(id)
+	// An ID is one word; anything with spaces in it is a name for people.
+	if id == "" || strings.ContainsFunc(id, unicode.IsSpace) {
+		return "", fmt.Errorf("agy /model: no model id reported")
+	}
+	return id, nil
+}
+
+// ReadAgyModel asks the Antigravity CLI which model its settings choose: `agy -p /model
+// --output-format json`, which the CLI answers itself (no model call, no tokens, no conversation
+// saved). A run started without --model does not say its model in its stream; this is where the
+// ID its usage is priced under comes from. command is the agy executable; env, when not nil, its
+// environment. The read is bounded and stops at a sign-in prompt, as ReadAgyQuota does.
+func ReadAgyModel(ctx context.Context, command string, env []string) (string, error) {
+	out, err := readAgyCommand(ctx, command, env, "/model")
+	if err != nil {
+		return "", err
+	}
+	return ParseAgyModel(out)
+}
+
+// readAgyCommand runs one of the Antigravity CLI's own commands headless (`agy -p <slash>
+// --output-format json`) and returns the JSON it printed. The run is bounded by AgyReadTimeout and
+// stops at the CLI's sign-in prompt with ErrAgySignIn.
+func readAgyCommand(ctx context.Context, command string, env []string, slash string) ([]byte, error) {
 	if strings.TrimSpace(command) == "" {
-		return Quota{}, fmt.Errorf("agy executable not found")
+		return nil, fmt.Errorf("agy executable not found")
 	}
 	ctx, cancel := context.WithTimeout(ctx, AgyReadTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, command, "-p", "/usage", "--output-format", "json")
+	cmd := exec.CommandContext(ctx, command, "-p", slash, "--output-format", "json")
 	if env != nil {
 		cmd.Env = env
 	}
@@ -218,22 +293,25 @@ func ReadAgyQuota(ctx context.Context, command string, env []string) (Quota, err
 	}}
 	err := cmd.Run()
 	if signIn.Load() {
-		return Quota{}, ErrAgySignIn
+		return nil, ErrAgySignIn
 	}
 	// A failed run still prints its envelope, with the reason.
 	if out := bytes.TrimSpace(stdout.Bytes()); len(out) > 0 && (err == nil || json.Valid(out)) {
-		return ParseAgyUsage(out, time.Now())
+		return out, nil
 	}
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return Quota{}, fmt.Errorf("agy /usage did not answer in %s", AgyReadTimeout)
+			return nil, fmt.Errorf("agy %s did not answer in %s", slash, AgyReadTimeout)
+		}
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("agy %s: %w", slash, ctx.Err())
 		}
 		if detail := strings.TrimSpace(stderr.String()); detail != "" {
-			return Quota{}, fmt.Errorf("agy /usage: %w: %s", err, detail)
+			return nil, fmt.Errorf("agy %s: %w: %s", slash, err, detail)
 		}
-		return Quota{}, fmt.Errorf("agy /usage: %w", err)
+		return nil, fmt.Errorf("agy %s: %w", slash, err)
 	}
-	return Quota{}, fmt.Errorf("agy /usage: no output")
+	return nil, fmt.Errorf("agy %s: no output", slash)
 }
 
 // agyAuthWatcher passes stderr on until the CLI's sign-in prompt, then calls found once and drops

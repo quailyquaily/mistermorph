@@ -254,3 +254,123 @@ func TestInstalledAgyUsage(t *testing.T) {
 	}
 	t.Log(q.Note(time.Now()))
 }
+
+func TestParseAgyModel(t *testing.T) {
+	// The answer of agy 1.6.4 to `agy -p /model --output-format json`.
+	real := `{"command":{"name":"model","data":{"id":"gemini-4-carbon-medium","label":"Gemini Carbon (Medium)","effort":"medium","is_default":false}}}`
+	if id, err := ParseAgyModel([]byte(real)); err != nil || id != "gemini-4-carbon-medium" {
+		t.Fatalf("id = %q, %v", id, err)
+	}
+	if id, err := ParseAgyModel([]byte(`{"status":"SUCCESS","command":{"data":{"id":" gemini-4-carbon-medium "}}}`)); err != nil || id != "gemini-4-carbon-medium" {
+		t.Fatalf("id = %q, %v", id, err)
+	}
+	for name, tc := range map[string]struct {
+		in, want string
+		signIn   bool
+	}{
+		"not JSON":          {in: `Gemini Carbon (Medium)`, want: "agy /model"},
+		"cut short":         {in: `{"command":{"name":"model","data":{"id":"gemini-4-car`, want: "agy /model"},
+		"empty object":      {in: `{}`, want: "no model id"},
+		"no data":           {in: `{"command":{"name":"model"}}`, want: "no model id"},
+		"null data":         {in: `{"command":{"name":"model","data":null}}`, want: "no model id"},
+		"data of a list":    {in: `{"command":{"name":"model","data":["gemini-4-carbon-medium"]}}`, want: "no model id"},
+		"data of a string":  {in: `{"command":{"name":"model","data":"gemini-4-carbon-medium"}}`, want: "no model id"},
+		"label only":        {in: `{"command":{"name":"model","data":{"label":"Gemini Carbon (Medium)"}}}`, want: "no model id"},
+		"empty id":          {in: `{"command":{"name":"model","data":{"id":"  ","label":"Gemini Carbon (Medium)"}}}`, want: "no model id"},
+		"null id":           {in: `{"command":{"name":"model","data":{"id":null,"label":"Gemini Carbon (Medium)"}}}`, want: "no model id"},
+		"id of a number":    {in: `{"command":{"name":"model","data":{"id":4,"label":"Gemini Carbon (Medium)"}}}`, want: "no model id"},
+		"a label as the id": {in: `{"command":{"name":"model","data":{"id":"Gemini Carbon (Medium)"}}}`, want: "no model id"},
+		"another command":   {in: `{"command":{"name":"usage","data":{"id":"gemini-weekly"}}}`, want: `answered as "usage"`},
+		"failed":            {in: `{"status":"ERROR","error":"model service down\nmore","command":{"name":"model","data":{"id":"gemini-4-carbon-medium"}}}`, want: "model service down"},
+		"failed, no reason": {in: `{"status":"ERROR"}`, want: "ERROR"},
+		"not signed in":     {in: `{"status":"ERROR","error":"authentication failed or timed out"}`, signIn: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, err := ParseAgyModel([]byte(tc.in))
+			if id != "" || err == nil {
+				t.Fatalf("id = %q, %v", id, err)
+			}
+			if tc.signIn != errors.Is(err, ErrAgySignIn) || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "Gemini Carbon") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestReadAgyModel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stand-in")
+	}
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	const answer = `{"command":{"name":"model","data":{"id":"gemini-4-carbon-medium","label":"Gemini Carbon (Medium)","effort":"medium","is_default":false}}}`
+
+	// Asked as `agy -p /model --output-format json`, with the environment given, from the home
+	// folder: the answer is the ID, not the label.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ok := write("agy", "[ \"$1\" = -p ] && [ \"$2\" = /model ] && [ \"$3\" = --output-format ] && [ \"$4\" = json ] && [ $# = 4 ] || exit 2\n"+
+		"[ \"$MM_PROBE\" = yes ] || exit 3\n[ \"$(pwd -P)\" = \"$(cd \"$HOME\" && pwd -P)\" ] || exit 4\nprintf '%s\\n' '"+answer+"'\n")
+	id, err := ReadAgyModel(context.Background(), ok, append(os.Environ(), "MM_PROBE=yes"))
+	if err != nil || id != "gemini-4-carbon-medium" {
+		t.Fatalf("id = %q, %v", id, err)
+	}
+
+	for name, tc := range map[string]struct{ body, want string }{
+		"the CLI fails":             {"echo 'jetski: backend unavailable' >&2\nexit 1\n", "backend unavailable"},
+		"a failed run's reason":     {"printf '%s\\n' '{\"status\":\"ERROR\",\"error\":\"model service down\"}'\nexit 1\n", "model service down"},
+		"nothing printed":           {"exit 0\n", "no output"},
+		"not JSON":                  {"echo 'Gemini Carbon (Medium)'\n", "agy /model"},
+		"cut short":                 {"printf '%s' '{\"command\":{\"name\":\"model\",\"data\":{\"id\":\"gemini-4-car'\n", "agy /model"},
+		"no id":                     {"printf '%s\\n' '{\"command\":{\"name\":\"model\",\"data\":{\"label\":\"Gemini Carbon (Medium)\"}}}'\n", "no model id"},
+		"empty id":                  {"printf '%s\\n' '{\"command\":{\"name\":\"model\",\"data\":{\"id\":\"\",\"label\":\"Gemini Carbon (Medium)\"}}}'\n", "no model id"},
+		"an answer, then a failure": {"printf '%s\\n' 'Gemini Carbon (Medium)'\nexit 1\n", "exit status 1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, err := ReadAgyModel(context.Background(), write("agy-case", tc.body), nil)
+			if id != "" || err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "Gemini Carbon") {
+				t.Fatalf("id = %q, error = %v", id, err)
+			}
+		})
+	}
+	if id, err := ReadAgyModel(context.Background(), "", nil); id != "" || err == nil {
+		t.Fatalf("read without an executable: %q, %v", id, err)
+	}
+
+	// Not signed in: the read stops at the sign-in prompt instead of waiting it out, and the
+	// sign-in link is not in the error.
+	prompt := write("agy-signin", "printf '%s\\n' 'Authentication required. Please visit the URL to log in:' '  https://accounts.example.test/auth?x=1' 'Waiting for authentication (timeout 60s)...' >&2\nsleep 30\n")
+	started := time.Now()
+	id, err = ReadAgyModel(context.Background(), prompt, nil)
+	if id != "" || !errors.Is(err, ErrAgySignIn) || strings.Contains(err.Error(), "example.test") {
+		t.Fatalf("id = %q, error = %v", id, err)
+	}
+	if elapsed := time.Since(started); elapsed > 10*time.Second {
+		t.Fatalf("waited %s at the sign-in prompt", elapsed)
+	}
+
+	// A CLI that does not answer is given up on when the caller's time is up, and one whose
+	// caller stops is stopped.
+	hangs := write("agy-hangs", "sleep 30\nprintf '%s\\n' '"+answer+"'\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	started = time.Now()
+	id, err = ReadAgyModel(ctx, hangs, nil)
+	if id != "" || err == nil || !strings.Contains(err.Error(), "did not answer") {
+		t.Fatalf("id = %q, error = %v", id, err)
+	}
+	if elapsed := time.Since(started); elapsed > 10*time.Second {
+		t.Fatalf("waited %s for a CLI that hangs", elapsed)
+	}
+	stopped, stop := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, stop)
+	if id, err = ReadAgyModel(stopped, hangs, nil); id != "" || !errors.Is(err, context.Canceled) {
+		t.Fatalf("id = %q, error = %v", id, err)
+	}
+}
