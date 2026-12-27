@@ -38,8 +38,10 @@ type session struct {
 	env            []string
 	bypass, busy   bool
 	useAgyACP      bool
-	cancel         context.CancelFunc
-	finished       chan struct{}
+	// agy stream-json: the model asked of the CLI when the stream names none (agy_stream.go).
+	agyModels agyModelProbes
+	cancel    context.CancelFunc
+	finished  chan struct{}
 	// Codex's usage reader survives a server restart and counts only new responses.
 	usage         *CodexUsageReader
 	protocolUsage bool
