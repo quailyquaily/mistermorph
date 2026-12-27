@@ -212,3 +212,67 @@ test("Solo away banner requires actual failed evidence, ignores post-return comp
   expect(app.count("id:solo-away-link-th-canceled")).toBe(0);
   expect(app.count("id:solo-away-link-th-post-return")).toBe(0);
 });
+
+test("phone Solo tracks lastSoloSeenAt before the SoloDashboard sheet is ever mounted, and excludes transitions occurring after returnedAt during a slow return refresh", async () => {
+  const w = world({
+    topics: [
+      thread("th-mobile-ask", "Mobile migration", 10),
+      thread("th-mobile-pre", "Already waiting on phone", 20),
+      thread("th-during-refresh", "Finishes during slow refresh", 12),
+      jobTopic("mobile-job", "Mobile sync", 15),
+    ],
+    activity: [
+      running("th-mobile-ask"),
+      approving("th-mobile-pre"),
+      running("th-during-refresh"),
+      running("_cron_mobile-job", { cron_running: 1 }),
+    ],
+    runs: [{ id: "mobile-job", run_id: "mrun-1", state: "running", started_at: new Date().toISOString() }],
+  });
+
+  const t0 = Date.now();
+  const { app } = await openSoloWork(w, { width: 390, height: 844, platform: "android" });
+  await app.waitFor("label:Solo dashboard");
+  // On a phone, SoloDashboard is inside a sheet and MUST NOT be mounted before pressing the button.
+  expect(app.count("id:chat-solo-dashboard")).toBe(0);
+
+  // Background the phone app for >= 5m without ever opening the SoloDashboard sheet!
+  await app.setLifecycle("background");
+  await app.clock!.runFor(5 * 60_000 + 5_000);
+
+  // Slow the return refresh by 2.5s; th-mobile-ask and mobile-job finished BEFORE return (returnedAt - 30s),
+  // while th-during-refresh finishes 1.5s AFTER return (returnedAt + 1.5s) while the 2.5s return refresh is in flight!
+  const approxReturnedAt = t0 + 800 + 5 * 60_000 + 5_000;
+  const beforeReturnISO = new Date(approxReturnedAt - 30_000).toISOString();
+  const afterReturnISO = new Date(approxReturnedAt + 1_500).toISOString();
+  w.topics = [
+    thread("th-mobile-ask", "Mobile migration", 10, { updated_at: beforeReturnISO }),
+    thread("th-mobile-pre", "Already waiting on phone", 20),
+    thread("th-during-refresh", "Finishes during slow refresh", 12, { updated_at: afterReturnISO }),
+    jobTopic("mobile-job", "Mobile sync", 15, { updated_at: beforeReturnISO }),
+  ];
+  w.activity = [
+    asking("th-mobile-ask"),
+    approving("th-mobile-pre"),
+    { ...idle("th-during-refresh"), latest_done_task_id: "late-done-1", latest_done_at: afterReturnISO },
+    idle("_cron_mobile-job"),
+  ];
+  w.runs = [];
+  w.finished = [{ id: "mobile-job", run_id: "mrun-1", status: "failed" }];
+  w.slow.set("/topics/activity", 2500);
+  w.slow.set("/topics", 2500);
+
+  // User brings the phone app back to the foreground at returnedAt; let the slow 2.5s return refresh finish before ever opening the sheet.
+  await app.setLifecycle("active");
+  await poll(app);
+  expect(app.count("id:chat-solo-dashboard")).toBe(0);
+  await app.press("label:Solo dashboard");
+  await settle(app);
+
+  await app.waitFor("id:solo-away-banner");
+  expect(app.count("text:2 waiting for you")).toBe(1);
+  expect(app.count("id:solo-away-link-th-mobile-ask")).toBe(1);
+  expect(app.count("id:solo-away-link-_cron_mobile-job")).toBe(1);
+  expect(app.count("id:solo-away-link-th-mobile-pre")).toBe(0);
+  expect(app.count("id:solo-away-link-th-during-refresh")).toBe(0);
+});

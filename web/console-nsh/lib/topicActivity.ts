@@ -19,6 +19,8 @@ const REFRESH_INTERVAL_MS = 5000;
 const tracker = createTopicActivityTracker();
 const current = signal<Map<string, any>>(new Map());
 let currentKey = "";
+const latestDoneTimestamps = new Map<string, number>();
+let serverClockOffsetMs = 0;
 const answered = signal(false);
 const failure = signal("");
 /** The views on screen that follow the activity, and what each says is being viewed. */
@@ -29,6 +31,10 @@ const followed = computed(() => viewers().length > 0);
 export const topicsEndpointRef = computed(() => String(todoTopicsEndpointRef(endpointState.selectedRef, runtimeEndpointByRef) || ""));
 /** Each topic's activity, by its ID (topic-activity.js `snapshot`). */
 export const topicActivity = () => current();
+/** Latest reported `latest_done_at` timestamp (ms) for `topicID`, or -Infinity when unknown. */
+export const topicLatestDoneAt = (topicID: string) => latestDoneTimestamps.get(String(topicID || "").trim()) ?? -Infinity;
+/** Estimated `serverNow - clientNow` offset (ms) from the latest `/topics/activity` response (0 when `now` is absent). */
+export const topicActivityServerClockOffset = () => serverClockOffsetMs;
 /** Whether this endpoint's activity has come at least once. */
 export const topicActivityLoaded = () => answered();
 /** Why the last look failed ("" when it did not): what it said before stays. */
@@ -57,6 +63,8 @@ function bind(ref: string) {
   if (ref === boundRef) return;
   boundRef = ref;
   tracker.setEndpoint(ref);
+  latestDoneTimestamps.clear();
+  serverClockOffsetMs = 0;
   answered.set(false);
   failure.set("");
   publish();
@@ -121,9 +129,22 @@ export async function refreshTopicActivity() {
     const elapsed = tracker.elapsed();
     const viewed = live ? await liveViewedTopicID() : cachedViewedTopicID();
     if (!here()) return;
+    const clientReceivedAt = Date.now();
     if (!tracker.apply(request, data?.topics, viewed, { serverNow: data?.now, elapsed })) {
       if (tracker.isLatest(request)) failure.set("-");
       return;
+    }
+    const parsedServerNow = Date.parse(String(data?.now || ""));
+    serverClockOffsetMs = Number.isFinite(parsedServerNow) ? parsedServerNow - clientReceivedAt : 0;
+    latestDoneTimestamps.clear();
+    if (Array.isArray(data?.topics)) {
+      for (const item of data.topics) {
+        const id = typeof item?.id === "string" ? item.id.trim() : "";
+        const doneAt = Date.parse(String(item?.latest_done_at || ""));
+        if (id && Number.isFinite(doneAt)) {
+          latestDoneTimestamps.set(id, doneAt);
+        }
+      }
     }
     answered.set(true);
     failure.set("");

@@ -284,3 +284,115 @@ test("running topic GETs existing recaps once and POSTs on settle (wantRecapOnSe
   expect(recapCalls(calls, "POST").length).toBe(1);
   expect(app.count("id:chat-away-recap-card")).toBe(2);
 });
+
+test("POST returning busy re-arms settle check while strictly obeying the 60s per-topic POST cap", async () => {
+  resetAwayRecapClientConfig();
+  let firstPostSeen = false;
+  let serverBusy = true;
+  let includeFinishedTaskInHistory = false;
+  const { app, calls } = await openConsole({
+    location: "/e/default/chat/busy-cap",
+    clock: true,
+    api: {
+      "GET /proxy:/topics": {
+        body: {
+          items: [{ id: "busy-cap", title: "Busy throttle test", created_at: "2026-12-26T12:00:00Z", updated_at: "2026-12-26T12:05:00Z" }],
+        },
+      },
+      "GET /proxy:/topics/activity": () => ({
+        body: {
+          topics: !firstPostSeen
+            ? [{ id: "busy-cap", status: "", running: 0, pending: 0 }]
+            : serverBusy
+              ? [{ id: "busy-cap", status: "running", running: 1, pending: 0 }]
+              : [{ id: "busy-cap", status: "", running: 0, pending: 0, latest_done_task_id: "b2", latest_done_at: "2026-12-26T12:06:00Z" }],
+        },
+      }),
+      "GET /proxy:/tasks": () => ({
+        body: {
+          items: [
+            ...(includeFinishedTaskInHistory
+              ? [
+                  {
+                    id: "b2",
+                    topic_id: "busy-cap",
+                    task: "Verify rollout",
+                    status: "done",
+                    created_at: "2026-12-26T12:05:00Z",
+                    finished_at: "2026-12-26T12:06:00Z",
+                    result: {
+                      final: { output: "Rollout verified." },
+                      activity: { history: [{ id: "ba2", kind: "tool", name: "bash", status: "done" }] },
+                    },
+                  },
+                ]
+              : []),
+            {
+              id: "b1",
+              topic_id: "busy-cap",
+              task: "Build rollout",
+              status: "done",
+              created_at: "2026-12-26T12:00:00Z",
+              finished_at: "2026-12-26T12:01:00Z",
+              result: {
+                final: { output: "Built." },
+                activity: { history: [{ id: "ba1", kind: "tool", name: "bash", status: "done" }] },
+              },
+            },
+          ],
+        },
+      }),
+      "POST /topics/busy-cap/recaps": () => {
+        firstPostSeen = true;
+        return serverBusy
+          ? {
+              body: {
+                enabled: true,
+                quiet_minutes: 5,
+                status: "skipped",
+                reason: "busy",
+                recaps: [],
+              },
+            }
+          : {
+              body: {
+                enabled: true,
+                quiet_minutes: 5,
+                status: "generated",
+                recaps: [
+                  {
+                    id: "recap-b2",
+                    topic_id: "busy-cap",
+                    after_task_id: "b2",
+                    ask: "Build rollout",
+                    recap: "I built and verified the rollout.",
+                    created_at: "2026-12-26T12:12:00Z",
+                  },
+                ],
+              },
+            };
+      },
+    },
+  });
+
+  // First POST fires at t ~ 0 and receives { status: "skipped", reason: "busy" }, arming wantRecapOnSettle.
+  await app.clock!.runFor(600);
+  expect(recapCalls(calls, "POST").length).toBe(1);
+
+  // Task settles at t ~ 10s (well within 60s of the first POST).
+  await app.clock!.runFor(9_400);
+  serverBusy = false;
+  includeFinishedTaskInHistory = true;
+  await app.host.send("morph.visibility", { visible: true, focused: false });
+  await app.clock!.runFor(200);
+  await app.host.send("morph.visibility", { visible: true, focused: true });
+  await app.clock!.runFor(6_000);
+
+  // At t ~ 16s (< 60s): MUST NEVER exceed 1 POST inside any 60s window!
+  expect(recapCalls(calls, "POST").length).toBe(1);
+
+  // Advance past the 60s throttle window: deferred settle timer fires cleanly once 60s has elapsed.
+  await app.clock!.runFor(50_000);
+  await app.waitFor("text:I built and verified the rollout.");
+  expect(recapCalls(calls, "POST").length).toBe(2);
+});

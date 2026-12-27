@@ -573,6 +573,8 @@ export async function refreshSoloWorkNow() {
 }
 
 const following = computed(() => users() > 0);
+/** Whether at least one mounted view (`SoloDashboard` or Solo overview page) is actively polling `useSoloWork`. */
+export const soloWorkActive = () => following();
 let boundRef = "";
 effect(() => {
   const ref = topicsEndpointRef();

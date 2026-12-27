@@ -9,9 +9,20 @@ import { clampAwayRecapQuietMinutes } from "../../lib/core/chat-away-recaps.js";
 import { isCronTopicID } from "../../lib/core/chat-cron-topics.js";
 import { normalizeTopicID } from "../../lib/core/chat-task-history.js";
 import { runtimeApiFetchForEndpoint } from "../../lib/core/context.js";
+import { soloJobRows, soloThreadRows, unlistedTopicIDs } from "../../lib/core/solo-overview.js";
+import { normalizeFinishedTodoRuns, todoRunList, TODO_RUN_RUNNING } from "../../lib/core/todo-runs.js";
+import { todoTopicID } from "../../lib/core/todo-topic.js";
+import { TOPIC_PAGE_LIMIT } from "../../lib/core/topic-metadata.js";
 import { hasFocus, isVisible, onVisibilityChange } from "../../lib/platform";
 import { SystemBackScope } from "../../lib/systemBack";
-import { refreshTopicActivity, topicsEndpointRef } from "../../lib/topicActivity";
+import {
+  refreshTopicActivity,
+  topicActivity,
+  topicActivityLoaded,
+  topicActivityServerClockOffset,
+  topicLatestDoneAt,
+  topicsEndpointRef,
+} from "../../lib/topicActivity";
 import {
   refreshSoloWorkNow,
   soloFinishedRuns,
@@ -22,6 +33,7 @@ import {
   soloThreads,
   soloThreadsPlaced,
   soloThreadsStatus,
+  soloWorkActive,
   type SoloJobRow,
   type SoloThreadRow,
 } from "./soloWork";
@@ -60,6 +72,11 @@ interface EndpointAwayState {
   lastSoloSeenAt: number | null;
   frozenBaseline: BaselineSnapshot;
   liveBaseline: BaselineSnapshot;
+  fallbackTopics: Map<string, any>;
+  fallbackRuns: any[];
+  fallbackFinishedByRun: Map<string, { id: string; status: string }>;
+  fallbackEndedByJob: Map<string, string>;
+  fallbackRunsLoaded: boolean;
 }
 
 interface ReturnWindow {
@@ -105,6 +122,7 @@ function cloneBaseline(src: BaselineSnapshot): BaselineSnapshot {
 }
 
 let returnSeq = 0;
+let activeTrackerCount = 0;
 const endpointStates = new Map<string, EndpointAwayState>();
 const activeWindow = signal<ReturnWindow | null>(null);
 
@@ -115,6 +133,11 @@ function stateForEndpoint(ref: string): EndpointAwayState {
       lastSoloSeenAt: null,
       frozenBaseline: emptyBaseline(),
       liveBaseline: emptyBaseline(),
+      fallbackTopics: new Map(),
+      fallbackRuns: [],
+      fallbackFinishedByRun: new Map(),
+      fallbackEndedByJob: new Map(),
+      fallbackRunsLoaded: false,
     };
     endpointStates.set(ref, st);
   }
@@ -126,9 +149,118 @@ function parseTimestamp(raw: unknown): number {
   return Number.isFinite(ms) ? ms : -Infinity;
 }
 
-function captureCurrentBaseline(): BaselineSnapshot {
-  const snap = emptyBaseline();
+function putFresherTopic(byID: Map<string, any>, id: string, topic: any) {
+  if (!id || !topic) return;
+  const prev = byID.get(id);
+  if (!prev) {
+    byID.set(id, topic);
+    return;
+  }
+  const prevTs = parseTimestamp(prev?.updated_at);
+  const nextTs = parseTimestamp(topic?.updated_at);
+  if (!Number.isFinite(prevTs) || (Number.isFinite(nextTs) && nextTs >= prevTs)) {
+    byID.set(id, topic);
+  }
+}
+
+function mergeKnownTopics(st: EndpointAwayState, extraTopics: any[]): any[] {
+  const byID = new Map<string, any>();
+  for (const topic of extraTopics || []) {
+    putFresherTopic(byID, normalizeTopicID(topic?.id), topic);
+  }
+  for (const [id, topic] of st.fallbackTopics) {
+    putFresherTopic(byID, id, topic);
+  }
   for (const row of soloThreads("all")) {
+    putFresherTopic(byID, row.id, row.topic);
+  }
+  for (const row of soloJobs("all")) {
+    putFresherTopic(byID, row.topicID, row.topic);
+  }
+  return [...byID.values()];
+}
+
+function currentThreadRows(st: EndpointAwayState, extraTopics: any[]): SoloThreadRow[] {
+  const merged = mergeKnownTopics(st, extraTopics);
+  return soloThreadRows(merged, topicActivity()) as SoloThreadRow[];
+}
+
+function currentJobRows(st: EndpointAwayState, extraTopics: any[]): {
+  rows: SoloJobRow[];
+  finishedRuns: Map<string, { id: string; status: string }>;
+  jobEnded: (jobID: string) => string;
+} {
+  if (soloWorkActive() && soloJobsPlaced()) {
+    return {
+      rows: soloJobs("all"),
+      finishedRuns: soloFinishedRuns(),
+      jobEnded: soloJobEnded,
+    };
+  }
+  const merged = mergeKnownTopics(st, extraTopics);
+  return {
+    rows: soloJobRows(merged, topicActivity(), st.fallbackRuns) as SoloJobRow[],
+    finishedRuns: st.fallbackFinishedByRun,
+    jobEnded: (jobID: string) => st.fallbackEndedByJob.get(jobID) || "",
+  };
+}
+
+async function syncFallbackSoloSnapshot(ref: string, st: EndpointAwayState, extraTopics: any[]) {
+  if (!ref) return;
+  await Promise.allSettled([
+    (async () => {
+      const data: any = await runtimeApiFetchForEndpoint(ref, `/topics?limit=${TOPIC_PAGE_LIMIT}`);
+      if (Array.isArray(data?.items)) {
+        const next = new Map(st.fallbackTopics);
+        for (const topic of data.items) {
+          const id = normalizeTopicID(topic?.id);
+          if (id) next.set(id, topic);
+        }
+        st.fallbackTopics = next;
+      }
+    })(),
+    (async () => {
+      try {
+        const data: any = await runtimeApiFetchForEndpoint(ref, "/todo/runs");
+        const list = todoRunList(data?.runs);
+        const normalizedFinished = normalizeFinishedTodoRuns(data?.finished) as Map<string, { id: string; status: string }>;
+        const ended = new Map<string, string>();
+        for (const entry of normalizedFinished.values()) {
+          if (entry.id) ended.set(entry.id, entry.status);
+        }
+        st.fallbackRuns = list;
+        st.fallbackFinishedByRun = normalizedFinished;
+        st.fallbackEndedByJob = ended;
+        st.fallbackRunsLoaded = true;
+      } catch {
+        st.fallbackRunsLoaded = true;
+      }
+    })(),
+  ]);
+  // Look up any active/waiting topic IDs reported by activity or running jobs not yet in fallbackTopics.
+  const knownSet = new Set<string>(mergeKnownTopics(st, extraTopics).map((t) => normalizeTopicID(t?.id)).filter(Boolean));
+  const missing = new Set<string>(unlistedTopicIDs(untracked(topicActivity), (id: string) => knownSet.has(id)) as string[]);
+  for (const run of st.fallbackRuns) {
+    if (run?.state === TODO_RUN_RUNNING && run.jobID) {
+      const tid = String(todoTopicID(run.jobID) || "");
+      if (tid && !knownSet.has(tid)) missing.add(tid);
+    }
+  }
+  if (missing.size > 0) {
+    await Promise.allSettled(
+      [...missing].map(async (id) => {
+        const topic: any = await runtimeApiFetchForEndpoint(ref, `/topics/${encodeURIComponent(id)}`);
+        if (normalizeTopicID(topic?.id) === id) {
+          st.fallbackTopics.set(id, topic);
+        }
+      }),
+    );
+  }
+}
+
+function captureCurrentBaseline(st: EndpointAwayState, extraTopics: any[]): BaselineSnapshot {
+  const snap = emptyBaseline();
+  for (const row of currentThreadRows(st, extraTopics)) {
     snap.knownThreads.add(row.id);
     if (row.state === "approval" || row.state === "pending" || row.state === "answer" || row.state === "done") {
       snap.threadWait.set(row.id, row.state);
@@ -141,16 +273,17 @@ function captureCurrentBaseline(): BaselineSnapshot {
       snap.failedThreads.set(row.id, String(row.topic?.updated_at || "failed"));
     }
   }
-  for (const row of soloJobs("all")) {
+  const jobInfo = currentJobRows(st, extraTopics);
+  for (const row of jobInfo.rows) {
     if (row.waiting) snap.jobWait.set(row.key, row.waiting);
     if (row.unread) snap.jobUnread.add(row.key);
     const updated = parseTimestamp(row.topic?.updated_at);
     if (Number.isFinite(updated)) snap.jobUpdatedAt.set(row.key, updated);
-    if (soloJobEnded(row.jobID) === "failed") {
+    if (jobInfo.jobEnded(row.jobID) === "failed") {
       snap.failedJobs.add(row.jobID);
     }
   }
-  for (const [runID, entry] of soloFinishedRuns()) {
+  for (const [runID, entry] of jobInfo.finishedRuns) {
     if (entry.status === "failed") {
       snap.failedRunIDs.add(runID);
       if (entry.id) snap.failedJobs.add(entry.id);
@@ -187,17 +320,17 @@ function stateNote(state: SoloAwayItem["state"]) {
 
 function isSettledThreadFailureCandidate(
   row: SoloThreadRow,
-  awaySince: number,
-  returnedAt: number,
+  awaySinceBound: number,
+  returnedBound: number,
   baseline: BaselineSnapshot,
 ): boolean {
   if (row.state !== "") return false;
   if (baseline.threadActive.has(row.id)) return true;
   const updated = parseTimestamp(row.topic?.updated_at);
   const prevUpdated = baseline.threadUpdatedAt.get(row.id) ?? -Infinity;
-  const updatedWhileAway = Number.isFinite(updated) && updated >= awaySince && updated <= returnedAt && updated > prevUpdated;
+  const updatedWhileAway = Number.isFinite(updated) && updated >= awaySinceBound && updated <= returnedBound && updated > prevUpdated;
   if (updatedWhileAway) return true;
-  if (!baseline.knownThreads.has(row.id) && Number.isFinite(updated) && updated >= awaySince && updated <= returnedAt) {
+  if (!baseline.knownThreads.has(row.id) && Number.isFinite(updated) && updated >= awaySinceBound && updated <= returnedBound) {
     return true;
   }
   return false;
@@ -205,17 +338,18 @@ function isSettledThreadFailureCandidate(
 
 async function probeFailedSettledThreads(
   endpointRef: string,
-  awaySince: number,
-  returnedAt: number,
+  rows: SoloThreadRow[],
+  awaySinceBound: number,
+  returnedBound: number,
   baseline: BaselineSnapshot,
 ): Promise<Map<string, { taskID: string; at: number }>> {
   const verified = new Map<string, { taskID: string; at: number }>();
-  const rows = untracked(() => soloThreads("all")).filter((row) =>
-    isSettledThreadFailureCandidate(row, awaySince, returnedAt, baseline),
+  const candidates = rows.filter((row) =>
+    isSettledThreadFailureCandidate(row, awaySinceBound, returnedBound, baseline),
   );
-  if (rows.length === 0) return verified;
+  if (candidates.length === 0) return verified;
   await Promise.allSettled(
-    rows.map(async (row) => {
+    candidates.map(async (row) => {
       const data: any = await runtimeApiFetchForEndpoint(
         endpointRef,
         `/tasks?topic_id=${encodeURIComponent(row.id)}&limit=1`,
@@ -233,16 +367,27 @@ async function probeFailedSettledThreads(
 
 function computeThreadTransition(
   row: SoloThreadRow,
-  awaySince: number,
-  returnedAt: number,
+  awaySinceBound: number,
+  returnedBound: number,
   baseline: BaselineSnapshot,
   failures: Map<string, { taskID: string; at: number }>,
 ): SoloAwayItem["state"] | null {
   const updated = parseTimestamp(row.topic?.updated_at);
   const prevUpdated = baseline.threadUpdatedAt.get(row.id) ?? -Infinity;
-  const updatedWhileAway = Number.isFinite(updated) && updated >= awaySince && updated <= returnedAt && updated > prevUpdated;
+  // Strictly enforce the [awaySince, returnedAt] upper bound even during the return refresh:
+  // any topic update or completion timestamp strictly after returnedBound occurred after return.
+  if (Number.isFinite(updated) && updated > returnedBound) {
+    return null;
+  }
+  const updatedWhileAway = Number.isFinite(updated) && updated >= awaySinceBound && updated <= returnedBound && updated > prevUpdated;
 
   if (row.state === "approval" || row.state === "pending" || row.state === "answer" || row.state === "done") {
+    if (row.state === "done") {
+      const doneAt = topicLatestDoneAt(row.id);
+      if (Number.isFinite(doneAt) && doneAt > returnedBound) {
+        return null;
+      }
+    }
     if (baseline.threadWait.get(row.id) !== row.state || updatedWhileAway) {
       return row.state;
     }
@@ -253,7 +398,7 @@ function computeThreadTransition(
     // since viewed done completions and canceled runs also settle to "").
     const failInfo = failures.get(row.id);
     if (failInfo && failInfo.taskID && failInfo.taskID !== baseline.failedThreads.get(row.id)) {
-      if (!Number.isFinite(failInfo.at) || failInfo.at <= returnedAt) {
+      if (!Number.isFinite(failInfo.at) || failInfo.at <= returnedBound) {
         return "failed";
       }
     }
@@ -261,7 +406,7 @@ function computeThreadTransition(
       String(row.topic?.last_task_status || row.topic?.last_run_status || "").trim().toLowerCase() === "failed";
     if (explicitFailed) {
       const marker = String(row.topic?.updated_at || "failed");
-      if (baseline.failedThreads.get(row.id) !== marker && (!Number.isFinite(updated) || updated <= returnedAt)) {
+      if (baseline.failedThreads.get(row.id) !== marker && (!Number.isFinite(updated) || updated <= returnedBound)) {
         return "failed";
       }
     }
@@ -271,14 +416,22 @@ function computeThreadTransition(
 
 function computeJobTransition(
   row: SoloJobRow,
-  awaySince: number,
-  returnedAt: number,
+  awaySinceBound: number,
+  returnedBound: number,
   baseline: BaselineSnapshot,
   finishedRuns: Map<string, { id: string; status: string }>,
+  jobEnded: (jobID: string) => string,
 ): SoloAwayItem["state"] | null {
   const updated = parseTimestamp(row.topic?.updated_at);
   const prevUpdated = baseline.jobUpdatedAt.get(row.key) ?? -Infinity;
-  const updatedWhileAway = Number.isFinite(updated) && updated >= awaySince && updated <= returnedAt && updated > prevUpdated;
+  if (Number.isFinite(updated) && updated > returnedBound) {
+    return null;
+  }
+  const startedAt = parseTimestamp(row.startedAt);
+  if (Number.isFinite(startedAt) && startedAt > returnedBound) {
+    return null;
+  }
+  const updatedWhileAway = Number.isFinite(updated) && updated >= awaySinceBound && updated <= returnedBound && updated > prevUpdated;
 
   if (row.waiting === "approval" || row.waiting === "answer") {
     if (baseline.jobWait.get(row.key) !== row.waiting || updatedWhileAway) {
@@ -289,7 +442,7 @@ function computeJobTransition(
   if (row.state === "running" || row.state === "queued") {
     return null;
   }
-  if (soloJobEnded(row.jobID) === "failed") {
+  if (jobEnded(row.jobID) === "failed") {
     let hasNewFailedRun = false;
     for (const [runID, entry] of finishedRuns) {
       if (entry.id === row.jobID && entry.status === "failed" && !baseline.failedRunIDs.has(runID)) {
@@ -302,6 +455,10 @@ function computeJobTransition(
     }
   }
   if (row.unread) {
+    const doneAt = row.topicID ? topicLatestDoneAt(row.topicID) : -Infinity;
+    if (Number.isFinite(doneAt) && doneAt > returnedBound) {
+      return null;
+    }
     if (!baseline.jobUnread.has(row.key) || updatedWhileAway) {
       return "done";
     }
@@ -310,8 +467,10 @@ function computeJobTransition(
 }
 
 function evaluateAwayDigest(
-  awaySince: number,
-  returnedAt: number,
+  st: EndpointAwayState,
+  extraTopics: any[],
+  awaySinceBound: number,
+  returnedBound: number,
   baseline: BaselineSnapshot,
   failures: Map<string, { taskID: string; at: number }>,
 ): SoloAwayDigest | null {
@@ -319,8 +478,8 @@ function evaluateAwayDigest(
   let threadCount = 0;
   let jobCount = 0;
 
-  for (const row of soloThreads("all")) {
-    const state = computeThreadTransition(row, awaySince, returnedAt, baseline, failures);
+  for (const row of currentThreadRows(st, extraTopics)) {
+    const state = computeThreadTransition(row, awaySinceBound, returnedBound, baseline, failures);
     if (!state) continue;
     threadCount += 1;
     items.push({
@@ -334,9 +493,9 @@ function evaluateAwayDigest(
     });
   }
 
-  const finishedRuns = soloFinishedRuns();
-  for (const row of soloJobs("all")) {
-    const state = computeJobTransition(row, awaySince, returnedAt, baseline, finishedRuns);
+  const jobInfo = currentJobRows(st, extraTopics);
+  for (const row of jobInfo.rows) {
+    const state = computeJobTransition(row, awaySinceBound, returnedBound, baseline, jobInfo.finishedRuns, jobInfo.jobEnded);
     if (!state) continue;
     jobCount += 1;
     items.push({
@@ -372,11 +531,20 @@ export function dismissSoloAwayDigest() {
   activeWindow.set({ ...current, dismissed: true });
 }
 
-export function useSoloAwayDigest() {
+/**
+ * Tracks Solo page presence and window visibility/focus independently of whether `SoloDashboard`
+ * (which on phones is a right-side sheet mounted only when opened) is currently mounted.
+ */
+export function useSoloAwayTracker(options: { active?: () => boolean; topics?: () => any[] } = {}) {
   const pageShown = SystemBackScope();
   const isPageActive = () => (pageShown ? pageShown() : true);
+  const isSoloActive = () => (options.active ? options.active() : true);
+  const readExtraTopics = () => (options.topics ? options.topics() : []);
   let wasSeeingSolo = false;
   let lastRef = untracked(topicsEndpointRef);
+  let fallbackSeededRef = "";
+
+  activeTrackerCount += 1;
 
   function markLeavingSolo(ref: string) {
     if (!ref) return;
@@ -386,16 +554,24 @@ export function useSoloAwayDigest() {
   }
 
   let sealingToken = 0;
-  function trySealReturnWindow() {
+  function trySealReturnWindow(token: number) {
     const win = untracked(activeWindow);
-    if (!win || win.sealed || !win.returnSynced || sealingToken === win.token) return;
-    if (!untracked(soloThreadsPlaced) || !untracked(soloJobsPlaced)) return;
-    if (untracked(() => soloThreadsStatus("waiting")) === "loading") return;
+    if (!win || win.token !== token || !win.returnSynced || win.sealed || sealingToken === win.token) return;
+    if (!untracked(topicActivityLoaded)) return;
+    if (untracked(soloJobsPlaced) && untracked(() => soloThreadsStatus("waiting")) === "loading") return;
     sealingToken = win.token;
-    void probeFailedSettledThreads(win.endpointRef, win.awaySince, win.returnedAt, win.baseline).then((failures) => {
+    const st = stateForEndpoint(win.endpointRef);
+    const extraTopics = untracked(readExtraTopics);
+    const offset = topicActivityServerClockOffset();
+    const awaySinceBound = win.awaySince + offset;
+    const returnedBound = win.returnedAt + offset;
+    const rows = untracked(() => currentThreadRows(st, extraTopics));
+    void probeFailedSettledThreads(win.endpointRef, rows, awaySinceBound, returnedBound, win.baseline).then((failures) => {
       const cur = untracked(activeWindow);
       if (!cur || cur.token !== win.token || cur.sealed) return;
-      const frozenDigest = untracked(() => evaluateAwayDigest(cur.awaySince, cur.returnedAt, cur.baseline, failures));
+      const frozenDigest = untracked(() =>
+        evaluateAwayDigest(st, readExtraTopics(), awaySinceBound, returnedBound, cur.baseline, failures),
+      );
       activeWindow.set({
         ...cur,
         sealed: true,
@@ -407,7 +583,21 @@ export function useSoloAwayDigest() {
   function markEnteringSolo(ref: string) {
     if (!ref) return;
     const st = stateForEndpoint(ref);
-    if (st.lastSoloSeenAt === null) return;
+    if (st.lastSoloSeenAt === null) {
+      if (!untracked(soloWorkActive) && fallbackSeededRef !== ref) {
+        queueMicrotask(() => {
+          if (!wasSeeingSolo || untracked(topicsEndpointRef) !== ref) return;
+          if (untracked(soloWorkActive) || fallbackSeededRef === ref) return;
+          fallbackSeededRef = ref;
+          void syncFallbackSoloSnapshot(ref, st, untracked(readExtraTopics)).then(() => {
+            if (wasSeeingSolo && untracked(topicsEndpointRef) === ref && untracked(topicActivityLoaded)) {
+              st.liveBaseline = captureCurrentBaseline(st, untracked(readExtraTopics));
+            }
+          });
+        });
+      }
+      return;
+    }
     const awaySince = st.lastSoloSeenAt;
     const returnedAt = Date.now();
     st.lastSoloSeenAt = null;
@@ -427,22 +617,26 @@ export function useSoloAwayDigest() {
       frozenDigest: null,
       dismissed: false,
     });
-    void Promise.allSettled([refreshTopicActivity(), refreshSoloWorkNow()]).then(() => {
+    const syncWork = untracked(soloWorkActive)
+      ? refreshSoloWorkNow()
+      : Promise.allSettled([refreshSoloWorkNow(), syncFallbackSoloSnapshot(ref, st, untracked(readExtraTopics))]);
+    void Promise.allSettled([refreshTopicActivity(), syncWork]).then(() => {
       const cur = untracked(activeWindow);
       if (!cur || cur.token !== token || cur.sealed) return;
       activeWindow.set({ ...cur, returnSynced: true });
-      trySealReturnWindow();
+      trySealReturnWindow(token);
     });
   }
 
   function syncAttention() {
     const ref = untracked(topicsEndpointRef);
-    const seeingNow = Boolean(ref) && untracked(isPageActive) && isVisible() && hasFocus();
+    const seeingNow = Boolean(ref) && untracked(isSoloActive) && untracked(isPageActive) && isVisible() && hasFocus();
     if (ref !== lastRef) {
       if (wasSeeingSolo && lastRef) {
         markLeavingSolo(lastRef);
       }
       lastRef = ref;
+      fallbackSeededRef = "";
       wasSeeingSolo = false;
     }
     if (seeingNow && !wasSeeingSolo) {
@@ -454,11 +648,15 @@ export function useSoloAwayDigest() {
     }
   }
 
-  // Keep live baseline current while the user is actively viewing Solo so items already waiting
-  // before they leave are not treated as new transitions when they come back.
+  // Keep live baseline current while the user is actively viewing Solo (including on phone before
+  // the SoloDashboard sheet is opened) so pre-existing waiting items are not counted on return.
   effect(() => {
     const ref = topicsEndpointRef();
+    void isSoloActive();
     void isPageActive();
+    const extraTopics = readExtraTopics();
+    void topicActivity();
+    void topicActivityLoaded();
     void soloThreadsPlaced();
     void soloJobsPlaced();
     void soloThreads("all");
@@ -467,10 +665,14 @@ export function useSoloAwayDigest() {
     void soloThreadsStatus("waiting");
     untracked(() => {
       syncAttention();
-      trySealReturnWindow();
+      const win = activeWindow();
+      if (win && win.returnSynced && !win.sealed) {
+        trySealReturnWindow(win.token);
+      }
       if (!ref || !wasSeeingSolo) return;
-      if (soloThreadsPlaced()) {
-        stateForEndpoint(ref).liveBaseline = captureCurrentBaseline();
+      if (topicActivityLoaded()) {
+        const st = stateForEndpoint(ref);
+        st.liveBaseline = captureCurrentBaseline(st, extraTopics);
       }
     });
   });
@@ -479,21 +681,30 @@ export function useSoloAwayDigest() {
     onVisibilityChange(() => {
       syncAttention();
       const ref = untracked(topicsEndpointRef);
-      if (ref && wasSeeingSolo && untracked(soloThreadsPlaced)) {
-        stateForEndpoint(ref).liveBaseline = captureCurrentBaseline();
+      if (ref && wasSeeingSolo && untracked(topicActivityLoaded)) {
+        const st = stateForEndpoint(ref);
+        st.liveBaseline = captureCurrentBaseline(st, untracked(readExtraTopics));
       }
     }),
   );
 
   cleanup(() => {
+    activeTrackerCount = Math.max(0, activeTrackerCount - 1);
     if (wasSeeingSolo && lastRef) {
-      if (untracked(soloThreadsPlaced)) {
-        stateForEndpoint(lastRef).liveBaseline = captureCurrentBaseline();
+      if (untracked(topicActivityLoaded)) {
+        const st = stateForEndpoint(lastRef);
+        st.liveBaseline = captureCurrentBaseline(st, untracked(readExtraTopics));
       }
       markLeavingSolo(lastRef);
       wasSeeingSolo = false;
     }
   });
+}
+
+export function useSoloAwayDigest() {
+  if (activeTrackerCount === 0) {
+    useSoloAwayTracker();
+  }
 
   const digest = computed((): SoloAwayDigest | null => {
     if (!awayRecapEnabled()) return null;

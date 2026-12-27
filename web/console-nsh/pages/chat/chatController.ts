@@ -5351,9 +5351,11 @@ export function createChatController() {
   function clearTopicRecapState(endpointRef: string, topicID: string) {
     const scopeKey = topicRecapScopeKey(endpointRef, topicID);
     if (!scopeKey) return;
+    clearDeferredRecapSettleTimer(scopeKey);
     recapFetchedScopes.delete(scopeKey);
     recapLastPostAt.delete(scopeKey);
     wantRecapOnSettle.delete(scopeKey);
+    recapBusySettleSnap.delete(scopeKey);
     setTopicRecapsForScope(scopeKey, []);
   }
 
@@ -5411,6 +5413,20 @@ export function createChatController() {
   }
 
   const recapBusySettleSnap = new Map<string, string>();
+  const recapDeferredSettleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  function clearDeferredRecapSettleTimer(scopeKey: string) {
+    const existing = recapDeferredSettleTimers.get(scopeKey);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      recapDeferredSettleTimers.delete(scopeKey);
+    }
+  }
+  cleanup(() => {
+    for (const timer of recapDeferredSettleTimers.values()) {
+      clearTimeout(timer);
+    }
+    recapDeferredSettleTimers.clear();
+  });
   function recapHistoryBusySig(items: HistoryItem[]) {
     const tail = items.at(-1);
     return `${items.length}:${String(tail?.id || "")}:${String((tail as any)?.status || "")}`;
@@ -5421,16 +5437,31 @@ export function createChatController() {
     return Number(item.running) > 0 && Number(item.waiting || 0) === 0 && item.status !== "waiting";
   }
 
-  async function requestTopicRecapsPost(endpointRef: string, topicID: string, scopeKey: string, fromBusySettle = false) {
+  async function requestTopicRecapsPost(
+    endpointRef: string,
+    topicID: string,
+    scopeKey: string,
+    retryAfterThrottle = false,
+  ) {
     if (!scopeKey || recapPostInFlight.has(scopeKey)) return;
     const now = Date.now();
     const lastAt = recapLastPostAt.get(scopeKey);
-    if (!fromBusySettle && lastAt !== undefined && now - lastAt < AWAY_RECAP_POST_THROTTLE_MS) {
+    if (lastAt !== undefined && now - lastAt < AWAY_RECAP_POST_THROTTLE_MS) {
       if (!recapFetchedScopes.has(scopeKey)) {
         void fetchTopicRecapsGet(endpointRef, topicID, scopeKey);
       }
+      if (retryAfterThrottle && !recapDeferredSettleTimers.has(scopeKey)) {
+        const remaining = Math.max(1, AWAY_RECAP_POST_THROTTLE_MS - (now - lastAt));
+        const timer = setTimeout(() => {
+          recapDeferredSettleTimers.delete(scopeKey);
+          if (!viewActive) return;
+          evaluateTopicAwayRecap(false);
+        }, remaining);
+        recapDeferredSettleTimers.set(scopeKey, timer);
+      }
       return;
     }
+    clearDeferredRecapSettleTimer(scopeKey);
     recapLastPostAt.set(scopeKey, now);
     recapPostInFlight.add(scopeKey);
     try {
@@ -5454,7 +5485,7 @@ export function createChatController() {
     }
   }
 
-  function evaluateTopicAwayRecap(fromBusySettle = false) {
+  function evaluateTopicAwayRecap(retryAfterThrottle = false) {
     if (!viewActive || !(isVisible() && hasFocus()) || !untracked(awayRecapEnabled)) return;
     const target = untracked(recapEligibleScope);
     if (!target) return;
@@ -5463,6 +5494,7 @@ export function createChatController() {
       hasOlder: Boolean(untracked(historyNextCursor)),
     });
     if (state.streamingOrRunning || isTopicBusyInActivity(target.topicID)) {
+      clearDeferredRecapSettleTimer(target.scopeKey);
       wantRecapOnSettle.add(target.scopeKey);
       if (!recapFetchedScopes.has(target.scopeKey)) {
         void fetchTopicRecapsGet(target.endpointRef, target.topicID, target.scopeKey);
@@ -5476,7 +5508,7 @@ export function createChatController() {
       }
       return;
     }
-    void requestTopicRecapsPost(target.endpointRef, target.topicID, target.scopeKey, fromBusySettle);
+    void requestTopicRecapsPost(target.endpointRef, target.topicID, target.scopeKey, retryAfterThrottle);
   }
 
   const messageEditReplaced = computed(() => editReplacedItemIDs(timelineHistoryItems(), messageEdit()), {
@@ -5937,7 +5969,7 @@ export function createChatController() {
           evaluateTopicAwayRecap(true);
           return;
         }
-        evaluateTopicAwayRecap();
+        evaluateTopicAwayRecap(true);
       }
     });
   });
