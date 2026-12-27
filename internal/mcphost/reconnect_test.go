@@ -155,6 +155,9 @@ func TestToolAdapterReconnectsHTTPAndSerializesConcurrentRecovery(t *testing.T) 
 	curHandler = newSwappableHTTPMCPHandler(gen, &toolCalls)
 	mu.Unlock()
 	srv.CloseClientConnections()
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
 
 	beforeCalls = toolCalls.Load()
 	beforeInits = initCount.Load()

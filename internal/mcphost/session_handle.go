@@ -28,6 +28,115 @@ const (
 	jsonrpcCodeTransportRejected = -32005
 )
 
+// managedSession tracks in-flight CallTool invocations on one *mcp.ClientSession so
+// retiring an HTTP session during reconnect does not abort sibling in-flight HTTP
+// RoundTrips before they finish reading their own responses (e.g. HTTP 404 ErrSessionMissing).
+// Stdio sessions and explicit Host.Close() calls close immediately.
+type managedSession struct {
+	handle  *serverHandle
+	session *mcp.ClientSession
+	abort   context.CancelFunc
+	isStdio bool
+
+	mu       sync.Mutex
+	inFlight int
+	retired  bool
+	closed   bool
+}
+
+func newManagedSession(handle *serverHandle, session *mcp.ClientSession, abort context.CancelFunc, isStdio bool) *managedSession {
+	if session == nil && abort == nil {
+		return nil
+	}
+	return &managedSession{
+		handle:  handle,
+		session: session,
+		abort:   abort,
+		isStdio: isStdio,
+	}
+}
+
+func (m *managedSession) acquire() bool {
+	if m == nil || m.session == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.retired || m.closed {
+		return false
+	}
+	m.inFlight++
+	return true
+}
+
+func (m *managedSession) release() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.inFlight > 0 {
+		m.inFlight--
+	}
+	shouldClose := m.retired && m.inFlight == 0 && !m.closed
+	if shouldClose {
+		m.closed = true
+	}
+	m.mu.Unlock()
+	if shouldClose {
+		_ = m.doClose(true)
+		if m.handle != nil {
+			m.handle.removeRetired(m)
+		}
+	}
+}
+
+func (m *managedSession) retire(forceNow bool) bool {
+	if m == nil {
+		return true
+	}
+	m.mu.Lock()
+	m.retired = true
+	shouldClose := (forceNow || m.isStdio || m.inFlight == 0) && !m.closed
+	if shouldClose {
+		m.closed = true
+	}
+	m.mu.Unlock()
+	if shouldClose {
+		_ = m.doClose(true)
+		return true
+	}
+	return false
+}
+
+func (m *managedSession) forceClose() error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	m.retired = true
+	if m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	m.closed = true
+	m.mu.Unlock()
+	return m.doClose(false)
+}
+
+func (m *managedSession) doClose(abortFirst bool) error {
+	if abortFirst && m.abort != nil {
+		m.abort()
+	}
+	var err error
+	if m.session != nil {
+		err = m.session.Close()
+	}
+	if !abortFirst && m.abort != nil {
+		m.abort()
+	}
+	return err
+}
+
 // serverHandle manages the reconnectable *mcp.ClientSession for a single configured MCP server.
 // Concurrent reconnect attempts on the same server are serialized by mu.
 type serverHandle struct {
@@ -38,8 +147,8 @@ type serverHandle struct {
 	logger         *slog.Logger
 
 	mu      sync.Mutex
-	session *mcp.ClientSession
-	abort   context.CancelFunc
+	current *managedSession
+	retired []*managedSession
 	closed  bool
 }
 
@@ -69,11 +178,11 @@ func newServerHandle(
 		headerBaseCtx:  headerBaseCtx,
 		connectTimeout: connectTimeout,
 		logger:         logger,
-		session:        session,
-		abort:          abort,
 	}
-	if session != nil {
-		go h.watchSession(session)
+	ms := newManagedSession(h, session, abort, h.isStdio())
+	h.current = ms
+	if ms != nil && ms.session != nil {
+		go h.watchSession(ms)
 	}
 	return h
 }
@@ -86,19 +195,33 @@ func (s *serverHandle) isStdio() bool {
 	return typ == "" || typ == "stdio"
 }
 
-// watchSession clears s.session as soon as an idle session disconnects or its stdio
-// child process exits, so the next tool call reconnects cleanly before dispatch.
-func (s *serverHandle) watchSession(watched *mcp.ClientSession) {
-	if s == nil || watched == nil {
+func (s *serverHandle) removeRetired(target *managedSession) {
+	if s == nil || target == nil {
 		return
 	}
-	_ = watched.Wait()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.session != watched {
+	for i, m := range s.retired {
+		if m == target {
+			s.retired = append(s.retired[:i], s.retired[i+1:]...)
+			return
+		}
+	}
+}
+
+// watchSession clears s.current as soon as an idle session disconnects or its stdio
+// child process exits, so the next tool call reconnects cleanly before dispatch.
+func (s *serverHandle) watchSession(watched *managedSession) {
+	if s == nil || watched == nil || watched.session == nil {
 		return
 	}
-	s.closeCurrentLocked()
+	_ = watched.session.Wait()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.current != watched {
+		return
+	}
+	s.retireCurrentLocked()
 }
 
 func (s *serverHandle) effectiveConnectTimeout() time.Duration {
@@ -115,9 +238,7 @@ func (s *serverHandle) log() *slog.Logger {
 	return slog.Default()
 }
 
-// currentSession returns the active session when connected, (nil, nil) when the handle is
-// open but currently disconnected after an earlier failed redial, or an error if closed/nil.
-func (s *serverHandle) currentSession() (*mcp.ClientSession, error) {
+func (s *serverHandle) acquireCurrent() (*managedSession, error) {
 	if s == nil {
 		return nil, errors.New("mcp server handle is nil")
 	}
@@ -126,15 +247,16 @@ func (s *serverHandle) currentSession() (*mcp.ClientSession, error) {
 	if s.closed {
 		return nil, fmt.Errorf("mcp server %q session is closed", s.cfg.Name)
 	}
-	return s.session, nil
+	if s.current != nil && s.current.acquire() {
+		return s.current, nil
+	}
+	return nil, nil
 }
 
-// sessionForCall returns a live session ready to dispatch a CallTool request, along with
-// whether a fresh reconnect just took place before dispatch. For stdio servers, a fast
-// side-effect-free Ping verifies that the child process did not die while idle right
-// before Execute was invoked, allowing safe pre-dispatch respawn without ever replaying
-// a CallTool whose outcome is unknown.
-func (s *serverHandle) sessionForCall(ctx context.Context) (*mcp.ClientSession, bool, error) {
+// acquireSessionForCall returns an acquired live managedSession ready to dispatch a CallTool
+// request, along with whether a fresh reconnect just took place before dispatch. The caller
+// MUST invoke ms.release() once CallTool returns.
+func (s *serverHandle) acquireSessionForCall(ctx context.Context) (*managedSession, bool, error) {
 	if s == nil {
 		return nil, false, errors.New("mcp server handle is nil")
 	}
@@ -143,37 +265,38 @@ func (s *serverHandle) sessionForCall(ctx context.Context) (*mcp.ClientSession, 
 			return nil, false, err
 		}
 	}
-	sess, err := s.currentSession()
+	ms, err := s.acquireCurrent()
 	if err != nil {
 		return nil, false, err
 	}
-	if sess == nil {
-		newSess, err := s.reconnectFrom(ctx, nil)
+	if ms == nil {
+		newMS, err := s.acquireReconnectedSession(ctx, nil)
 		if err != nil {
 			return nil, false, err
 		}
-		return newSess, true, nil
+		return newMS, true, nil
 	}
 	if !s.isStdio() {
-		return sess, false, nil
+		return ms, false, nil
 	}
 	pingTimeout := min(reconnectPingTimeout, s.effectiveConnectTimeout())
 	pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
-	pingErr := probeSessionAlive(pingCtx, sess)
+	pingErr := probeSessionAlive(pingCtx, ms.session)
 	cancel()
 	if pingErr == nil {
-		return sess, false, nil
+		return ms, false, nil
 	}
+	ms.release()
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
 	}
-	newSess, err := s.reconnectFrom(ctx, sess)
+	newMS, err := s.acquireReconnectedSession(ctx, ms)
 	if err != nil {
 		return nil, false, err
 	}
-	return newSess, true, nil
+	return newMS, true, nil
 }
 
 // probeSessionAlive performs a side-effect-free wire round-trip to verify that sess is
@@ -197,14 +320,15 @@ func probeSessionAlive(ctx context.Context, sess *mcp.ClientSession) error {
 }
 
 func (s *serverHandle) Ping(ctx context.Context) error {
-	sess, err := s.currentSession()
+	ms, err := s.acquireCurrent()
 	if err != nil {
 		return err
 	}
-	if sess == nil {
+	if ms == nil {
 		return fmt.Errorf("mcp server %q is not connected", s.cfg.Name)
 	}
-	return probeSessionAlive(ctx, sess)
+	defer ms.release()
+	return probeSessionAlive(ctx, ms.session)
 }
 
 // EnsureConnected verifies that the server's current session answers a liveness probe
@@ -222,9 +346,9 @@ func (s *serverHandle) EnsureConnected(ctx context.Context, pingTimeout time.Dur
 	if s.closed {
 		return fmt.Errorf("mcp server %q session is closed", s.cfg.Name)
 	}
-	if s.session != nil {
+	if s.current != nil && s.current.session != nil {
 		pingCtx, cancel := context.WithTimeout(ctx, min(pingTimeout, s.effectiveConnectTimeout()))
-		err := probeSessionAlive(pingCtx, s.session)
+		err := probeSessionAlive(pingCtx, s.current.session)
 		cancel()
 		if err == nil {
 			return nil
@@ -233,28 +357,24 @@ func (s *serverHandle) EnsureConnected(ctx context.Context, pingTimeout time.Dur
 			return ctx.Err()
 		}
 	}
-	s.closeCurrentLocked()
+	s.retireCurrentLocked()
 	newSess, newAbort, err := s.dialLocked(ctx)
 	if err != nil {
 		return err
 	}
-	s.session = newSess
-	s.abort = newAbort
-	go s.watchSession(newSess)
+	ms := newManagedSession(s, newSess, newAbort, s.isStdio())
+	s.current = ms
+	go s.watchSession(ms)
 	s.log().Info("mcp_server_reconnected", "server", s.cfg.Name)
 	return nil
 }
 
-// reconnect serializes session recovery for this server.
-func (s *serverHandle) reconnect(ctx context.Context) (*mcp.ClientSession, error) {
-	return s.reconnectFrom(ctx, nil)
-}
-
-// reconnectFrom serializes session recovery after failedSession encountered a transport failure.
+// acquireReconnectedSession serializes session recovery after failedMS encountered a transport
+// failure and returns an already-acquired managedSession (the caller MUST call release()).
 // When another goroutine has already swapped in a newer session (or, on HTTP, when the existing
-// session still answers Ping because only a single connection/stream blipped), that live session
-// is reused; otherwise the broken session is closed and redialed with connectTimeout.
-func (s *serverHandle) reconnectFrom(ctx context.Context, failedSession *mcp.ClientSession) (*mcp.ClientSession, error) {
+// session still answers a liveness probe because only a single connection/stream blipped), that
+// live session is reused; otherwise the broken session is retired and redialed with connectTimeout.
+func (s *serverHandle) acquireReconnectedSession(ctx context.Context, failedMS *managedSession) (*managedSession, error) {
 	if s == nil {
 		return nil, errors.New("mcp server handle is nil")
 	}
@@ -274,13 +394,13 @@ func (s *serverHandle) reconnectFrom(ctx context.Context, failedSession *mcp.Cli
 		}
 	}
 
-	if s.session != nil && (!s.isStdio() || failedSession == nil || s.session != failedSession) {
+	if s.current != nil && s.current.session != nil && (!s.isStdio() || failedMS == nil || s.current != failedMS) {
 		pingTimeout := min(reconnectPingTimeout, s.effectiveConnectTimeout())
 		pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
-		pingErr := probeSessionAlive(pingCtx, s.session)
+		pingErr := probeSessionAlive(pingCtx, s.current.session)
 		cancel()
-		if pingErr == nil {
-			return s.session, nil
+		if pingErr == nil && s.current.acquire() {
+			return s.current, nil
 		}
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
@@ -289,17 +409,18 @@ func (s *serverHandle) reconnectFrom(ctx context.Context, failedSession *mcp.Cli
 		}
 	}
 
-	s.closeCurrentLocked()
+	s.retireCurrentLocked()
 	newSess, newAbort, err := s.dialLocked(ctx)
 	if err != nil {
 		s.log().Warn("mcp_server_reconnect_failed", "server", s.cfg.Name, "err", err)
 		return nil, err
 	}
-	s.session = newSess
-	s.abort = newAbort
-	go s.watchSession(newSess)
+	ms := newManagedSession(s, newSess, newAbort, s.isStdio())
+	_ = ms.acquire()
+	s.current = ms
+	go s.watchSession(ms)
 	s.log().Info("mcp_server_reconnected", "server", s.cfg.Name)
-	return newSess, nil
+	return ms, nil
 }
 
 func (s *serverHandle) dialLocked(ctx context.Context) (*mcp.ClientSession, context.CancelFunc, error) {
@@ -338,16 +459,14 @@ func (s *serverHandle) dialLocked(ctx context.Context) (*mcp.ClientSession, cont
 	return session, abort, nil
 }
 
-func (s *serverHandle) closeCurrentLocked() {
-	abort := s.abort
-	s.abort = nil
-	sess := s.session
-	s.session = nil
-	if abort != nil {
-		abort()
+func (s *serverHandle) retireCurrentLocked() {
+	cur := s.current
+	s.current = nil
+	if cur == nil {
+		return
 	}
-	if sess != nil {
-		_ = sess.Close()
+	if !cur.retire(false) {
+		s.retired = append(s.retired, cur)
 	}
 }
 
@@ -356,18 +475,25 @@ func (s *serverHandle) Close() error {
 		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.closed = true
-	var err error
-	if s.session != nil {
-		err = s.session.Close()
-		s.session = nil
+	cur := s.current
+	s.current = nil
+	retired := s.retired
+	s.retired = nil
+	s.mu.Unlock()
+
+	var firstErr error
+	if cur != nil {
+		if err := cur.forceClose(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
-	if s.abort != nil {
-		s.abort()
-		s.abort = nil
+	for _, m := range retired {
+		if err := m.forceClose(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
-	return err
+	return firstErr
 }
 
 // isReconnectableCallError reports whether an MCP CallTool error represents a broken

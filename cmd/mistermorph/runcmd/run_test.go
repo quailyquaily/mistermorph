@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -198,6 +200,37 @@ func TestRunCommandAcceptsEmptyHeartbeatChecklist(t *testing.T) {
 	}
 }
 
+func writeFakeOpenAICompletion(w http.ResponseWriter, reqBody []byte, id, content string) {
+	var parsed struct {
+		Stream bool `json:"stream"`
+	}
+	_ = json.Unmarshal(reqBody, &parsed)
+	if parsed.Stream {
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{
+			"id":     id,
+			"object": "chat.completion.chunk",
+			"choices": []any{map[string]any{
+				"index":         0,
+				"delta":         map[string]string{"content": content},
+				"finish_reason": "stop",
+			}},
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id":     id,
+		"object": "chat.completion",
+		"choices": []any{map[string]any{
+			"index":         0,
+			"message":       map[string]string{"role": "assistant", "content": content},
+			"finish_reason": "stop",
+		}},
+	})
+}
+
 func TestRunCommandTimeoutUsesTaskTimeoutForDeadlineSummaryAndHonorsParentCancel(t *testing.T) {
 	t.Run("deadline triggers forceConclusion summary with live parent context", func(t *testing.T) {
 		var summaryCalls atomic.Int32
@@ -208,8 +241,7 @@ func TestRunCommandTimeoutUsesTaskTimeoutForDeadlineSummaryAndHonorsParentCancel
 				return
 			}
 			summaryCalls.Add(1)
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"cmpl-sum","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"type\":\"final\",\"output\":\"cli partial summary\"}"},"finish_reason":"stop"}]}`))
+			writeFakeOpenAICompletion(w, raw, "cmpl-sum", `{"type":"final","output":"cli partial summary"}`)
 		}))
 		defer server.Close()
 
@@ -286,8 +318,7 @@ func TestRunCommandTimeoutUsesTaskTimeoutForDeadlineSummaryAndHonorsParentCancel
 				http.Error(w, "unexpected deadline expiry with --timeout 0", http.StatusInternalServerError)
 				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"cmpl-ok","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"type\":\"final\",\"output\":\"done\"}"},"finish_reason":"stop"}]}`))
+			writeFakeOpenAICompletion(w, raw, "cmpl-ok", `{"type":"final","output":"done"}`)
 		}))
 		defer server.Close()
 

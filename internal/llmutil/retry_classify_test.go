@@ -8,8 +8,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -567,8 +569,26 @@ func TestOpaqueLarge400ReachesEngineContextCompactionWithoutFallbackSwallowing(t
 			_, _ = w.Write([]byte("400 Bad Request"))
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
 		httpPrimaryChatHits.Add(1)
+		var parsed struct {
+			Stream bool `json:"stream"`
+		}
+		_ = json.Unmarshal(body, &parsed)
+		if parsed.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			chunk, _ := json.Marshal(map[string]any{
+				"id":     "cmpl-ok",
+				"object": "chat.completion.chunk",
+				"choices": []any{map[string]any{
+					"index":         0,
+					"delta":         map[string]string{"content": `{"type":"final","output":"http-compacted-ok"}`},
+					"finish_reason": "stop",
+				}},
+			})
+			_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"cmpl-ok","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"type\":\"final\",\"output\":\"http-compacted-ok\"}"},"finish_reason":"stop"}]}`))
 	}))
 	defer primaryHTTP.Close()

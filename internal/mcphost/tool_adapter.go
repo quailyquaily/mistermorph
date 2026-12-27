@@ -56,7 +56,7 @@ func (t *ToolAdapter) ParameterSchema() string {
 }
 
 func (t *ToolAdapter) Execute(ctx context.Context, params map[string]any) (string, error) {
-	session, reconnected, err := t.handle.sessionForCall(ctx)
+	ms, reconnected, err := t.handle.acquireSessionForCall(ctx)
 	if err != nil {
 		return "", fmt.Errorf("mcp tool %q call failed: %w", t.Name(), err)
 	}
@@ -64,11 +64,15 @@ func (t *ToolAdapter) Execute(ctx context.Context, params map[string]any) (strin
 		Name:      t.originalName,
 		Arguments: params,
 	}
-	result, err := session.CallTool(ctx, callParams)
+	result, err := ms.session.CallTool(ctx, callParams)
+	ms.release()
 	if err != nil && !reconnected && isReconnectableCallError(ctx, err) {
-		newSession, recErr := t.handle.reconnectFrom(ctx, session)
-		if recErr == nil && newSession != nil && ctx.Err() == nil && isSafeToReplayCallError(ctx, err) {
-			result, err = newSession.CallTool(ctx, callParams)
+		newMS, recErr := t.handle.acquireReconnectedSession(ctx, ms)
+		if recErr == nil && newMS != nil {
+			if ctx.Err() == nil && isSafeToReplayCallError(ctx, err) {
+				result, err = newMS.session.CallTool(ctx, callParams)
+			}
+			newMS.release()
 		}
 	}
 	if err != nil {
