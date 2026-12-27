@@ -557,7 +557,8 @@ func TestAwayRecapDecisionEvaluateOnlyFallbackUsageSceneAndLifecyclePrune(t *tes
 		t.Fatalf("usage.db records = %+v, want 1 record with scene %q", records, awayRecapScene)
 	}
 
-	// Replace task m2 via store.ReplaceTopicTasks -> GET prunes/omits recap whose after_task_id no longer exists!
+	// Replace task m2 via store.ReplaceTopicTasks -> GET is pure read-only (filters out orphan m2
+	// in response while leaving DB rows untouched until a write path runs!).
 	t3At := env.now.Add(-10 * time.Minute)
 	t3Done := t3At.Add(time.Minute)
 	replacement := daemonruntime.TaskInfo{
@@ -575,13 +576,46 @@ func TestAwayRecapDecisionEvaluateOnlyFallbackUsageSceneAndLifecyclePrune(t *tes
 	}
 	afterReplace := env.callAPI(http.MethodGet, topic.ID)
 	if len(afterReplace.Recaps) != 0 {
-		t.Fatalf("recaps after replace = %+v, want empty (pruned)", afterReplace.Recaps)
+		t.Fatalf("recaps after replace = %+v, want empty (filtered on GET)", afterReplace.Recaps)
+	}
+	dbCheck, err := env.rt.openTopicRecapsDB(context.Background(), env.rt.generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBeforeWritePrune, err := dbCheck.ListTopicRecaps(context.Background(), topic.ID)
+	if err != nil || len(rawBeforeWritePrune) != 1 {
+		t.Fatalf("GET must not mutate DB: raw stored rows = %+v, err = %v; want 1", rawBeforeWritePrune, err)
+	}
+	// Explicit write-path prune (matching local_runtime_edit.go) removes the replaced task's recap from DB.
+	env.rt.pruneReplacedTopicRecaps(topic.ID, removed)
+	if rawAfterWritePrune, err := dbCheck.ListTopicRecaps(context.Background(), topic.ID); err != nil || len(rawAfterWritePrune) != 0 {
+		t.Fatalf("stored rows after pruneReplacedTopicRecaps = %+v, err = %v; want 0", rawAfterWritePrune, err)
 	}
 
-	// Generate a new recap at m2_edited, then clear on /clear and deleteTopic.
+	// Generate a new recap at m2_edited, then verify a refused/failed /clear does NOT truncate
+	// earlier tasks or delete stored recaps, whereas a finished (TaskDone) /clear does!
 	regen := env.callAPI(http.MethodPost, topic.ID)
 	if regen.Status != awayRecapStatusGenerated || len(regen.Recaps) != 1 || regen.Recaps[0].AfterTaskID != "m2_edited" {
 		t.Fatalf("regen after replace = %+v", regen)
+	}
+
+	failedClearAt := env.now.Add(-9*time.Minute - 30*time.Second)
+	if err := env.store.Upsert(daemonruntime.TaskInfo{
+		ID:         "clear-refused",
+		TopicID:    topic.ID,
+		Task:       "/clear",
+		Status:     daemonruntime.TaskFailed,
+		Error:      "clear refused while busy",
+		CreatedAt:  failedClearAt,
+		FinishedAt: &failedClearAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if afterFailedClear := env.callAPI(http.MethodGet, topic.ID); len(afterFailedClear.Recaps) != 1 || afterFailedClear.Recaps[0].AfterTaskID != "m2_edited" {
+		t.Fatalf("failed /clear hid earlier recap on GET: %+v", afterFailedClear)
+	}
+	if postAfterFailedClear := env.callAPI(http.MethodPost, topic.ID); postAfterFailedClear.Status != awayRecapStatusCached || len(postAfterFailedClear.Recaps) != 1 {
+		t.Fatalf("failed /clear altered recap state on POST: %+v", postAfterFailedClear)
 	}
 
 	clearAt := env.now.Add(-9 * time.Minute)
@@ -731,4 +765,115 @@ func countCJKRunes(s string) int {
 		}
 	}
 	return n
+}
+
+func TestAwayRecapGETReadOnlyAndComplexitySeparatedFromNewWork(t *testing.T) {
+	env := newAwayRecapTestEnv(t, false)
+	db, err := env.rt.openTopicRecapsDB(context.Background(), env.rt.generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Seed recaps directly in DB for an unknown topic and an incognito topic:
+	//    GET must return empty recaps WITHOUT deleting rows from agent.db.
+	if _, err := db.PutTopicRecap(context.Background(), agentdb.TopicRecap{
+		TopicID:     "unknown-topic",
+		AfterTaskID: "ghost-1",
+		Ask:         "Ghost",
+		Recap:       "I ran ghost work.",
+		CreatedAt:   agentdb.FormatTimePrecise(env.now.Add(-15 * time.Minute)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := env.store.ReserveIncognitoTopic("inc-readonly"); err != nil || !ok {
+		t.Fatalf("ReserveIncognitoTopic() = %v, %v", ok, err)
+	}
+	if _, err := db.PutTopicRecap(context.Background(), agentdb.TopicRecap{
+		TopicID:     "inc-readonly",
+		AfterTaskID: "inc-t1",
+		Ask:         "Private",
+		Recap:       "I ran private work.",
+		CreatedAt:   agentdb.FormatTimePrecise(env.now.Add(-15 * time.Minute)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := env.callAPI(http.MethodGet, "unknown-topic"); len(got.Recaps) != 0 {
+		t.Fatalf("GET unknown-topic = %+v, want empty", got)
+	}
+	if got := env.callAPI(http.MethodGet, "inc-readonly"); len(got.Recaps) != 0 {
+		t.Fatalf("GET inc-readonly = %+v, want empty", got)
+	}
+	for _, tid := range []string{"unknown-topic", "inc-readonly"} {
+		rows, listErr := db.ListTopicRecaps(context.Background(), tid)
+		if listErr != nil || len(rows) != 1 {
+			t.Fatalf("GET mutated DB for %s: rows=%+v err=%v, want 1 untouched row", tid, rows, listErr)
+		}
+	}
+
+	// 2. Two failed no-output requests (0 tools, nil Result) must NOT trigger LLM generation.
+	failTopic, err := env.store.CreateNamedTopic("Empty failures")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f1At := env.now.Add(-25 * time.Minute)
+	f2At := env.now.Add(-20 * time.Minute)
+	for _, ft := range []daemonruntime.TaskInfo{
+		{ID: "f1", TopicID: failTopic.ID, Task: "Try first request", Status: daemonruntime.TaskFailed, Error: "upstream timeout", CreatedAt: f1At, FinishedAt: &f1At},
+		{ID: "f2", TopicID: failTopic.ID, Task: "Try second request", Status: daemonruntime.TaskFailed, Error: "upstream timeout", CreatedAt: f2At, FinishedAt: &f2At},
+	} {
+		if err := env.store.Upsert(ft); err != nil {
+			t.Fatal(err)
+		}
+	}
+	postEmptyFails := env.callAPI(http.MethodPost, failTopic.ID)
+	if postEmptyFails.Status != awayRecapStatusSkipped || postEmptyFails.Reason != awayRecapReasonNoNewWork {
+		t.Fatalf("POST on 2 failed no-output turns = %+v, want skipped/no_new_work", postEmptyFails)
+	}
+	if env.decisionLLM.callCount()+env.mainLLM.callCount() != 0 {
+		t.Fatalf("LLM called on failed no-output turns: %d", env.decisionLLM.callCount()+env.mainLLM.callCount())
+	}
+
+	// 3. Multi-turn topic with an existing recap followed by ONE plain-text answer (0 tools):
+	//    topic complexity since /clear is >= 2 user turns (non-trivial), and newTasks has
+	//    new agent output, so POST MUST generate a new recap rather than skipping as trivial!
+	multiTopic, err := env.store.CreateNamedTopic("Multi-turn follow-up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u1At := env.now.Add(-40 * time.Minute)
+	u1Done := u1At.Add(time.Minute)
+	u2At := env.now.Add(-30 * time.Minute)
+	u2Done := u2At.Add(time.Minute)
+	for _, task := range []daemonruntime.TaskInfo{
+		{ID: "u1", TopicID: multiTopic.ID, Task: "Explain the auth flow", Status: daemonruntime.TaskDone, CreatedAt: u1At, FinishedAt: &u1Done, Result: plainResult("Auth uses bearer tokens.")},
+		{ID: "u2", TopicID: multiTopic.ID, Task: "Where are tokens validated?", Status: daemonruntime.TaskDone, CreatedAt: u2At, FinishedAt: &u2Done, Result: plainResult("Tokens are validated in middleware.go.")},
+	} {
+		if err := env.store.Upsert(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstRecap := env.callAPI(http.MethodPost, multiTopic.ID)
+	if firstRecap.Status != awayRecapStatusGenerated || len(firstRecap.Recaps) != 1 || firstRecap.Recaps[0].AfterTaskID != "u2" {
+		t.Fatalf("first multi-turn POST = %+v", firstRecap)
+	}
+
+	// Add 1 plain-text follow-up turn u3 (0 tools) and wait >= quiet_minutes.
+	u3At := env.now.Add(-8 * time.Minute)
+	u3Done := u3At.Add(30 * time.Second)
+	if err := env.store.Upsert(daemonruntime.TaskInfo{
+		ID:         "u3",
+		TopicID:    multiTopic.ID,
+		Task:       "How long do sessions last?",
+		Status:     daemonruntime.TaskDone,
+		CreatedAt:  u3At,
+		FinishedAt: &u3Done,
+		Result:     plainResult("Sessions last 24 hours by default."),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	secondRecap := env.callAPI(http.MethodPost, multiTopic.ID)
+	if secondRecap.Status != awayRecapStatusGenerated || len(secondRecap.Recaps) != 2 || secondRecap.Recaps[1].AfterTaskID != "u3" {
+		t.Fatalf("follow-up plain turn after earlier recap = %+v, want generated at u3", secondRecap)
+	}
 }

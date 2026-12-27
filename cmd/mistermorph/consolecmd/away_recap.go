@@ -360,7 +360,9 @@ func (r *consoleLocalRuntime) lookupRecapTopic(topicID string) (*daemonruntime.T
 }
 
 // loadRecapTasksSinceClear returns the topic's tasks since the latest finished /clear (oldest first),
-// excluding the /clear task itself, enriched with live awaiting_answer state.
+// excluding that finished /clear task itself, enriched with live awaiting_answer state.
+// Refused, failed, canceled, or still-pending /clear command tasks do not clear history or recaps,
+// matching chathistory.TasksSinceClear semantics.
 func (r *consoleLocalRuntime) loadRecapTasksSinceClear(topicID string) ([]daemonruntime.TaskInfo, map[string]bool) {
 	raw := chathistory.TasksSinceClear(func(cursor string, limit int) []daemonruntime.TaskInfo {
 		return r.store.List(daemonruntime.TaskListOptions{TopicID: topicID, Limit: limit, Cursor: cursor})
@@ -369,7 +371,7 @@ func (r *consoleLocalRuntime) loadRecapTasksSinceClear(topicID string) ([]daemon
 	var tasks []daemonruntime.TaskInfo
 	for i := len(raw) - 1; i >= 0; i-- {
 		task := raw[i]
-		if isClearCommandTask(task) {
+		if taskClearsRecapHistory(task) {
 			tasks = nil
 			clear(valid)
 			continue
@@ -378,7 +380,7 @@ func (r *consoleLocalRuntime) loadRecapTasksSinceClear(topicID string) ([]daemon
 			task.AwaitingAnswer = true
 		}
 		id := strings.TrimSpace(task.ID)
-		if id != "" {
+		if id != "" && !isClearCommandTask(task) {
 			valid[id] = true
 		}
 		tasks = append(tasks, task)
@@ -389,6 +391,10 @@ func (r *consoleLocalRuntime) loadRecapTasksSinceClear(topicID string) ([]daemon
 func isClearCommandTask(task daemonruntime.TaskInfo) bool {
 	word, _ := chatcommands.ParseCommand(strings.TrimSpace(task.Task))
 	return chatcommands.IsClearCommand(chatcommands.NormalizeCommand(word))
+}
+
+func taskClearsRecapHistory(task daemonruntime.TaskInfo) bool {
+	return isClearCommandTask(task) && task.Status == daemonruntime.TaskDone
 }
 
 func isNonConversationCommandTask(task daemonruntime.TaskInfo) bool {
@@ -402,15 +408,8 @@ func isNonConversationCommandTask(task daemonruntime.TaskInfo) bool {
 	return consoleCommandMessage(text)
 }
 
-func (r *consoleLocalRuntime) listValidTopicRecaps(ctx context.Context, generation *consoleLocalRuntimeGeneration, topicID string, validTaskIDs map[string]bool) ([]agentdb.TopicRecap, error) {
-	db, err := r.openTopicRecapsDB(ctx, generation)
-	if err != nil {
-		return []agentdb.TopicRecap{}, err
-	}
-	if db == nil {
-		return []agentdb.TopicRecap{}, nil
-	}
-	recaps, err := db.ListAndPruneTopicRecaps(ctx, topicID, func(afterTaskID string) bool {
+func (r *consoleLocalRuntime) recapAnchorKeepPredicate(topicID string, validTaskIDs map[string]bool) func(afterTaskID string) bool {
+	return func(afterTaskID string) bool {
 		afterTaskID = strings.TrimSpace(afterTaskID)
 		if afterTaskID == "" {
 			return false
@@ -420,7 +419,42 @@ func (r *consoleLocalRuntime) listValidTopicRecaps(ctx context.Context, generati
 		}
 		info, ok := r.store.Get(afterTaskID)
 		return ok && info != nil && strings.TrimSpace(info.TopicID) == topicID && !isClearCommandTask(*info)
-	})
+	}
+}
+
+// readValidTopicRecaps loads stored recaps without performing any database mutations (used by GET).
+func (r *consoleLocalRuntime) readValidTopicRecaps(ctx context.Context, generation *consoleLocalRuntimeGeneration, topicID string, validTaskIDs map[string]bool) ([]agentdb.TopicRecap, error) {
+	db, err := r.openTopicRecapsDB(ctx, generation)
+	if err != nil {
+		return []agentdb.TopicRecap{}, err
+	}
+	if db == nil {
+		return []agentdb.TopicRecap{}, nil
+	}
+	loaded, err := db.ListTopicRecaps(ctx, topicID)
+	if err != nil {
+		return []agentdb.TopicRecap{}, err
+	}
+	keep := r.recapAnchorKeepPredicate(topicID, validTaskIDs)
+	kept := make([]agentdb.TopicRecap, 0, len(loaded))
+	for _, item := range loaded {
+		if keep(item.AfterTaskID) {
+			kept = append(kept, item)
+		}
+	}
+	return kept, nil
+}
+
+// pruneAndListValidTopicRecaps lists valid recaps and persistently deletes stale/orphaned rows (used on POST write path).
+func (r *consoleLocalRuntime) pruneAndListValidTopicRecaps(ctx context.Context, generation *consoleLocalRuntimeGeneration, topicID string, validTaskIDs map[string]bool) ([]agentdb.TopicRecap, error) {
+	db, err := r.openTopicRecapsDB(ctx, generation)
+	if err != nil {
+		return []agentdb.TopicRecap{}, err
+	}
+	if db == nil {
+		return []agentdb.TopicRecap{}, nil
+	}
+	recaps, err := db.ListAndPruneTopicRecaps(ctx, topicID, r.recapAnchorKeepPredicate(topicID, validTaskIDs))
 	if err != nil {
 		return []agentdb.TopicRecap{}, err
 	}
@@ -434,9 +468,6 @@ func (r *consoleLocalRuntime) getTopicRecaps(ctx context.Context, generation *co
 	cfg := r.currentAwayRecapConfig(generation)
 	topic, ok := r.lookupRecapTopic(topicID)
 	if !ok || topic == nil || topic.DeletedAt != nil || topic.Incognito || r.store.TopicIncognito(topicID) {
-		if db, err := r.openTopicRecapsDB(ctx, generation); err == nil && db != nil {
-			_ = db.DeleteTopicRecaps(ctx, topicID)
-		}
 		return awayRecapResponse{
 			Enabled:      cfg.Enabled,
 			QuietMinutes: cfg.QuietMinutes,
@@ -444,7 +475,7 @@ func (r *consoleLocalRuntime) getTopicRecaps(ctx context.Context, generation *co
 		}, nil
 	}
 	_, valid := r.loadRecapTasksSinceClear(topicID)
-	recaps, err := r.listValidTopicRecaps(ctx, generation, topicID, valid)
+	recaps, err := r.readValidTopicRecaps(ctx, generation, topicID, valid)
 	if err != nil {
 		return awayRecapResponse{}, err
 	}
@@ -481,7 +512,7 @@ func (r *consoleLocalRuntime) planTopicRecap(ctx context.Context, generation *co
 	}
 
 	tasksSinceClear, valid := r.loadRecapTasksSinceClear(topicID)
-	recaps, err := r.listValidTopicRecaps(ctx, generation, topicID, valid)
+	recaps, err := r.pruneAndListValidTopicRecaps(ctx, generation, topicID, valid)
 	if err != nil {
 		return topicRecapPlan{}, err
 	}
@@ -615,6 +646,7 @@ func (r *consoleLocalRuntime) planTopicRecap(ctx context.Context, generation *co
 	}
 
 	var newTasks []daemonruntime.TaskInfo
+	hasNewAgentWork := false
 	for _, task := range candidateNew {
 		if isNonConversationCommandTask(task) {
 			continue
@@ -623,24 +655,34 @@ func (r *consoleLocalRuntime) planTopicRecap(ctx context.Context, generation *co
 			continue
 		}
 		newTasks = append(newTasks, task)
+		if r.hasTaskAgentOutputOrToolWork(task) {
+			hasNewAgentWork = true
+		}
 	}
-	if len(newTasks) == 0 {
+	if len(newTasks) == 0 || !hasNewAgentWork {
 		plan.Status = awayRecapStatusSkipped
 		plan.Reason = awayRecapReasonNoNewWork
 		return plan, nil
 	}
 	plan.NewTasks = newTasks
 
-	// Non-trivial check across new work: >= 2 user turns OR >= 1 tool/subagent/coder step.
-	userTurns := 0
-	toolSteps := 0
-	for _, task := range newTasks {
-		if hasUserTurnContent(task) {
-			userTurns++
+	// Topic non-triviality check across all conversational tasks since /clear:
+	// >= 2 user turns OR >= 1 tool/subagent/coder/blocked step.
+	topicUserTurns := 0
+	topicToolSteps := 0
+	for _, task := range tasksSinceClear {
+		if isNonConversationCommandTask(task) {
+			continue
 		}
-		toolSteps += r.countTaskToolOrWorkerSteps(task)
+		if isCronTopic && daemonruntime.IsQuietTask(task) {
+			continue
+		}
+		if hasUserTurnContent(task) {
+			topicUserTurns++
+		}
+		topicToolSteps += r.countTaskToolOrWorkerSteps(task)
 	}
-	if userTurns < 2 && toolSteps == 0 {
+	if topicUserTurns < 2 && topicToolSteps == 0 {
 		plan.Status = awayRecapStatusSkipped
 		plan.Reason = awayRecapReasonTrivial
 		return plan, nil
@@ -866,6 +908,24 @@ func (r *consoleLocalRuntime) mergedRecapTaskResult(task daemonruntime.TaskInfo)
 	return result
 }
 
+func (r *consoleLocalRuntime) hasTaskAgentOutputOrToolWork(task daemonruntime.TaskInfo) bool {
+	if r.countTaskToolOrWorkerSteps(task) > 0 {
+		return true
+	}
+	merged := r.mergedRecapTaskResult(task)
+	if strings.TrimSpace(chathistory.TaskResultOutput(merged)) != "" {
+		return true
+	}
+	if decoded, ok := decodeRecapTaskResult(merged); ok && len(decoded.Insights) > 0 {
+		for _, insight := range decoded.Insights {
+			if strings.TrimSpace(insight) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (r *consoleLocalRuntime) countTaskToolOrWorkerSteps(task daemonruntime.TaskInfo) int {
 	count := 0
 	if task.Status == daemonruntime.TaskPending || strings.TrimSpace(task.ApprovalRequestID) != "" {
@@ -972,7 +1032,7 @@ func (r *consoleLocalRuntime) postTopicRecaps(ctx context.Context, generation *c
 			return awayRecapResponse{}, genErr
 		}
 		_, valid := r.loadRecapTasksSinceClear(topicID)
-		recaps, listErr := r.listValidTopicRecaps(genCtx, activeGen, topicID, valid)
+		recaps, listErr := r.pruneAndListValidTopicRecaps(genCtx, activeGen, topicID, valid)
 		if listErr != nil {
 			recaps = append(plan.Recaps, generated)
 		}

@@ -104,7 +104,7 @@ const pagesError = signal("");
 let pageAt = 0;
 let pageAsOf = 0;
 /** The pages being read, and since when. */
-let reading: { since: number } | null = null;
+let reading: { since: number; promise: Promise<void> } | null = null;
 /** Whether the list read last (asked for at `pageAsOf`) leaves a topic out that it would have. */
 let leftOut: (id: string, entry: Known) => boolean = () => false;
 /** Which topics an answer said are not there any more, and when that was asked for. */
@@ -276,13 +276,20 @@ export function beginTopicsPage(endpointRef: string) {
   };
 }
 
-async function readPages(ref: string, full: boolean) {
+async function readPages(ref: string, full: boolean, force = false) {
   // One at a time, unless it has not come for long.
-  if (reading && Date.now() - reading.since < PAGE_WAIT_MS) return;
+  if (reading && Date.now() - reading.since < PAGE_WAIT_MS) {
+    await reading.promise;
+    return;
+  }
   const gen = generation;
   const pages = full ? Math.max(1, depth) : 1;
-  if (!full && Date.now() - pageAt < PAGE_FRESH_MS) return;
-  const mine = { since: Date.now() };
+  if (!force && !full && Date.now() - pageAt < PAGE_FRESH_MS) return;
+  let resolveMine = () => {};
+  const promise = new Promise<void>((resolve) => {
+    resolveMine = resolve;
+  });
+  const mine = { since: Date.now(), promise };
   reading = mine;
   const asOf = ++clock;
   const here = () => gen === generation && untracked(users) > 0;
@@ -329,6 +336,7 @@ async function readPages(ref: string, full: boolean) {
     if (here() && asOf > pageAsOf) pagesError.set(message(error));
   } finally {
     if (reading === mine) reading = null;
+    resolveMine();
   }
 }
 
@@ -552,11 +560,16 @@ export const soloJobsError = () => runsError() || topicActivityError() || pagesE
 
 /* ---------- following it ---------- */
 
-async function refresh(full: boolean) {
+async function refresh(full: boolean, force = false) {
   const ref = untracked(topicsEndpointRef);
   if (!ref || untracked(users) === 0 || !canRefreshWork()) return;
   look.update((count) => count + 1);
-  await Promise.all([readPages(ref, full), readRuns(ref)]);
+  await Promise.all([readPages(ref, full, force), readRuns(ref)]);
+}
+
+/** Triggers or awaits an immediate Solo topics + runs snapshot refresh on return to Solo. */
+export async function refreshSoloWorkNow() {
+  await refresh(false, true);
 }
 
 const following = computed(() => users() > 0);

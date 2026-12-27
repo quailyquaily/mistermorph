@@ -5360,7 +5360,7 @@ export function createChatController() {
   function pruneTopicRecapTasks(endpointRef: string, topicID: string, removedTaskIDs: string[]) {
     const scopeKey = topicRecapScopeKey(endpointRef, topicID);
     if (!scopeKey) return;
-    recapLastPostAt.delete(scopeKey);
+    // Keep recapLastPostAt intact so editing/replacing a message cannot bypass the 60s POST throttle.
     const drop = new Set((Array.isArray(removedTaskIDs) ? removedTaskIDs : []).map((id) => String(id || "").trim()).filter(Boolean));
     if (drop.size === 0) return;
     const had = untracked(topicRecapsByScope).get(scopeKey);
@@ -5410,11 +5410,22 @@ export function createChatController() {
     }
   }
 
-  async function requestTopicRecapsPost(endpointRef: string, topicID: string, scopeKey: string) {
+  const recapBusySettleSnap = new Map<string, string>();
+  function recapHistoryBusySig(items: HistoryItem[]) {
+    const tail = items.at(-1);
+    return `${items.length}:${String(tail?.id || "")}:${String((tail as any)?.status || "")}`;
+  }
+  function isTopicBusyInActivity(topicID: string) {
+    const item = untracked(topicActivity).get(normalizeTopicID(topicID));
+    if (!item) return false;
+    return Number(item.running) > 0 && Number(item.waiting || 0) === 0 && item.status !== "waiting";
+  }
+
+  async function requestTopicRecapsPost(endpointRef: string, topicID: string, scopeKey: string, fromBusySettle = false) {
     if (!scopeKey || recapPostInFlight.has(scopeKey)) return;
     const now = Date.now();
-    const lastAt = recapLastPostAt.get(scopeKey) ?? -Infinity;
-    if (now - lastAt < AWAY_RECAP_POST_THROTTLE_MS) {
+    const lastAt = recapLastPostAt.get(scopeKey);
+    if (!fromBusySettle && lastAt !== undefined && now - lastAt < AWAY_RECAP_POST_THROTTLE_MS) {
       if (!recapFetchedScopes.has(scopeKey)) {
         void fetchTopicRecapsGet(endpointRef, topicID, scopeKey);
       }
@@ -5429,6 +5440,12 @@ export function createChatController() {
       if (!viewActive) return;
       noteAwayRecapResponseConfig(data);
       recapFetchedScopes.add(scopeKey);
+      if (String(data?.status || "").trim() === "skipped" && String(data?.reason || "").trim() === "busy") {
+        wantRecapOnSettle.add(scopeKey);
+        recapBusySettleSnap.set(scopeKey, recapHistoryBusySig(untracked(chatHistoryItems)));
+      } else {
+        recapBusySettleSnap.delete(scopeKey);
+      }
       setTopicRecapsForScope(scopeKey, data?.enabled === false ? [] : normalizeTopicRecaps(data?.recaps));
     } catch {
       // Background away recap generation never interrupts or blocks chat loading.
@@ -5437,7 +5454,7 @@ export function createChatController() {
     }
   }
 
-  function evaluateTopicAwayRecap() {
+  function evaluateTopicAwayRecap(fromBusySettle = false) {
     if (!viewActive || !(isVisible() && hasFocus()) || !untracked(awayRecapEnabled)) return;
     const target = untracked(recapEligibleScope);
     if (!target) return;
@@ -5445,7 +5462,7 @@ export function createChatController() {
       sending: untracked(sending),
       hasOlder: Boolean(untracked(historyNextCursor)),
     });
-    if (state.streamingOrRunning) {
+    if (state.streamingOrRunning || isTopicBusyInActivity(target.topicID)) {
       wantRecapOnSettle.add(target.scopeKey);
       if (!recapFetchedScopes.has(target.scopeKey)) {
         void fetchTopicRecapsGet(target.endpointRef, target.topicID, target.scopeKey);
@@ -5459,7 +5476,7 @@ export function createChatController() {
       }
       return;
     }
-    void requestTopicRecapsPost(target.endpointRef, target.topicID, target.scopeKey);
+    void requestTopicRecapsPost(target.endpointRef, target.topicID, target.scopeKey, fromBusySettle);
   }
 
   const messageEditReplaced = computed(() => editReplacedItemIDs(timelineHistoryItems(), messageEdit()), {
@@ -5880,6 +5897,7 @@ export function createChatController() {
     void chatHistoryItems();
     void sending();
     void historyNextCursor();
+    void topicActivity();
     untracked(() => {
       if (!visibleChat) {
         lastEnteredRecapScope = "";
@@ -5896,13 +5914,30 @@ export function createChatController() {
         return;
       }
       if (wantRecapOnSettle.has(target.scopeKey) && isVisible() && hasFocus()) {
-        const state = classifyHistoryRecapState(chatHistoryItems(), {
+        const items = chatHistoryItems();
+        const state = classifyHistoryRecapState(items, {
           sending: sending(),
           hasOlder: Boolean(historyNextCursor()),
         });
-        if (!state.streamingOrRunning) {
-          evaluateTopicAwayRecap();
+        const activityBusy = isTopicBusyInActivity(target.topicID);
+        if (state.streamingOrRunning || activityBusy) {
+          // Once we actually observe the running task, clear any snapshot barrier so settling triggers immediately.
+          if (recapBusySettleSnap.has(target.scopeKey)) {
+            recapBusySettleSnap.set(target.scopeKey, "");
+          }
+          return;
         }
+        const snap = recapBusySettleSnap.get(target.scopeKey);
+        if (snap !== undefined) {
+          if (snap !== "" && snap === recapHistoryBusySig(items)) {
+            // Still waiting for history/activity to reflect the busy task or its completion.
+            return;
+          }
+          recapBusySettleSnap.delete(target.scopeKey);
+          evaluateTopicAwayRecap(true);
+          return;
+        }
+        evaluateTopicAwayRecap();
       }
     });
   });

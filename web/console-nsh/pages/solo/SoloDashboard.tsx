@@ -47,21 +47,16 @@ function SectionHead(props: { title: string; seeAll: string; mobile: boolean; on
   );
 }
 
-const SOLO_AWAY_BANNER_MAX_LINKS = 4;
-
 function AwayBanner(props: {
   digest: SoloAwayDigest;
   mobile: boolean;
   onOpenItem: (item: SoloAwayItem) => void;
-  onSeeAll: (page: "threads" | "jobs") => void;
   onDismiss: () => void;
 }) {
   const countText = () =>
     t(props.digest.total === 1 ? "solo_away_banner_count_one" : "solo_away_banner_count_many", {
       count: props.digest.total,
     });
-  const preview = () => props.digest.items.slice(0, SOLO_AWAY_BANNER_MAX_LINKS);
-  const morePage = (): "threads" | "jobs" => (props.digest.threads > 0 ? "threads" : "jobs");
   return (
     <View
       class={`mb-4 gap-2 ${CARD_CORNERS} border border-line-soft bg-float px-3 py-2.5`}
@@ -87,7 +82,7 @@ function AwayBanner(props: {
         />
       </View>
       <View class="gap-1">
-        <Each of={preview()} key={(item) => item.key}>
+        <Each of={props.digest.items} key={(item) => item.key}>
           {(item) => (
             <View
               role="button"
@@ -105,19 +100,6 @@ function AwayBanner(props: {
             </View>
           )}
         </Each>
-        <If when={props.digest.items.length > SOLO_AWAY_BANNER_MAX_LINKS}>
-          <View
-            role="button"
-            onPress={() => props.onSeeAll(morePage())}
-            accessibilityLabel={t("solo_see_all")}
-            testID="solo-away-see-all"
-            class={`${props.mobile ? "min-h-10" : "min-h-6"} flex-row items-center px-2 py-0.5 ${CONTROL_CORNERS} transition-colors duration-[180ms] hover:bg-hover-soft focus-visible:bg-hover`}
-          >
-            <Text class="text-xs text-(--text-xs) font-medium leading-(--leading-16) text-ink">
-              {t("solo_see_all")}
-            </Text>
-          </View>
-        </If>
       </View>
     </View>
   );
@@ -249,7 +231,6 @@ export function SoloDashboard(props: {
                   if (item.topicID) props.onOpenTopic(item.topicID, item.topic);
                   else props.onSeeAll(item.kind === "job" ? "jobs" : "threads");
                 }}
-                onSeeAll={(page) => props.onSeeAll(page)}
                 onDismiss={() => dismissSoloAwayDigest()}
               />
             )}
