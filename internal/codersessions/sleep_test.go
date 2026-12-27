@@ -952,6 +952,35 @@ func TestSweepIdleEarlySameInterpreterBlocksSleepAndRecognizesNativeLauncher(t *
 				{PID: serverPID + 2, PPID: serverPID + 1, Start: base.Add(4 * time.Second), Name: "node", Args: []string{"node", "server.js"}},
 			},
 		},
+		{
+			name: "user node assetsServer.js containing tsserver substring after lowercasing (outside startup window)",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex", Args: []string{"codex", "app-server"}},
+				{PID: serverPID + 1, PPID: serverPID, Start: base.Add(35 * time.Second), Name: "node", Args: []string{"node", "assetsServer.js"}},
+			},
+		},
+		{
+			name: "user node eventsServer.js containing tsserver substring after lowercasing (within startup window)",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex", Args: []string{"codex", "app-server"}},
+				{PID: serverPID + 1, PPID: serverPID, Start: base.Add(5 * time.Second), Name: "node", Args: []string{"node", "/workspace/app/eventsServer.js"}},
+			},
+		},
+		{
+			name: "user node paymentsServer.js and slangServer.js containing helper substrings",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex", Args: []string{"codex", "app-server"}},
+				{PID: serverPID + 1, PPID: serverPID, Start: base.Add(45 * time.Second), Name: "node", Args: []string{"node", "paymentsServer.js"}},
+				{PID: serverPID + 2, PPID: serverPID, Start: base.Add(45 * time.Second), Name: "node", Args: []string{"node", "slangServer.js"}},
+			},
+		},
+		{
+			name: "user binary cargopls containing gopls substring",
+			procs: []proctrack.Proc{
+				{PID: serverPID, PPID: 1, Start: base, Name: "codex", Args: []string{"codex", "app-server"}},
+				{PID: serverPID + 1, PPID: serverPID, Start: base.Add(45 * time.Second), Name: "cargopls", Args: []string{"/usr/local/bin/cargopls", "serve"}},
+			},
+		},
 	}
 
 	sweepAt := base.Add(35 * time.Minute)

@@ -251,7 +251,7 @@ func (s *session) isResumable(backend string) bool {
 			return s.acpCanReopen
 		}
 		return s.resumable
-	case "grok":
+	case "grok", "copilot":
 		return s.acpCanReopen
 	case "codex":
 		// Codex app-server reopens threads via thread/resume by non-empty thread ID.
@@ -506,7 +506,7 @@ func isStartupCoderHelper(p, rootProc proctrack.Proc, serverStart time.Time) boo
 	if strings.HasSuffix(exeBase, "-helper") || strings.HasSuffix(exeBase, "_helper") {
 		return true
 	}
-	for _, prefix := range []string{"codex-", "claude-", "agy-", "grok-"} {
+	for _, prefix := range []string{"codex-", "claude-", "agy-", "grok-", "copilot-"} {
 		if strings.HasPrefix(exeBase, prefix) {
 			return true
 		}
@@ -519,7 +519,7 @@ func isStartupCoderHelper(p, rootProc proctrack.Proc, serverStart time.Time) boo
 // exempting descendants merely because they share an interpreter or executable basename.
 func isLaunchedNativeCoderServer(exeBase string, p, rootProc proctrack.Proc) bool {
 	switch exeBase {
-	case "codex", "claude", "agy", "grok":
+	case "codex", "claude", "agy", "grok", "copilot":
 	default:
 		return false
 	}
@@ -623,6 +623,10 @@ func matchesCoderLauncherScript(target, backend string) bool {
 				if seg == "grok" {
 					return true
 				}
+			case "copilot":
+				if seg == "copilot" {
+					return true
+				}
 			}
 		}
 	}
@@ -636,6 +640,17 @@ func hasCoderServerModeArgs(backend string, args []string) bool {
 	case "grok":
 		pos := coderPositionals(args, 2, "-m", "--model", "-C", "--cd", "--cwd")
 		return len(pos) == 2 && pos[0] == "agent" && pos[1] == "stdio"
+	case "copilot":
+		for _, a := range args {
+			t := strings.TrimSpace(a)
+			if t == "--" {
+				break
+			}
+			if t == "--acp" {
+				return true
+			}
+		}
+		return false
 	case "agy":
 		if firstCoderPositional(args, "-m", "--model", "--cwd") == "acp" {
 			return true
@@ -890,28 +905,29 @@ func matchesHelperEntrypoint(target string) bool {
 }
 
 func matchesExplicitHelperServerName(lower string) bool {
-	for _, sub := range []string{
-		"mcp-server",
-		"mcp_server",
-		"modelcontextprotocol",
-		"language-server",
-		"language_server",
-		"languageserver",
-		"langserver",
-		"tsserver",
-		"gopls",
-		"rust-analyzer",
-		"clangd",
-		"pylsp",
-		"pyright",
-		"fsmonitor--daemon",
-		"gitstatusd",
-	} {
-		if strings.Contains(lower, sub) {
+	tokens := tokenizeAlnumSegments(lower)
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, tok := range tokens {
+		switch tok {
+		case "modelcontextprotocol",
+			"languageserver",
+			"langserver",
+			"tsserver",
+			"gopls",
+			"clangd",
+			"pylsp",
+			"pyright",
+			"gitstatusd",
+			"lsp":
 			return true
 		}
 	}
-	return hasExactTokenSegment(lower, "lsp")
+	return hasContiguousTokens(tokens, "mcp", "server") ||
+		hasContiguousTokens(tokens, "language", "server") ||
+		hasContiguousTokens(tokens, "rust", "analyzer") ||
+		hasContiguousTokens(tokens, "fsmonitor", "daemon")
 }
 
 func matchesHelperBinaryBase(exeBase string) bool {
@@ -924,7 +940,8 @@ func matchesHelperBinaryBase(exeBase string) bool {
 	return hasExactTokenSegment(exeBase, "mcp")
 }
 
-func hasExactTokenSegment(lower, want string) bool {
+func tokenizeAlnumSegments(lower string) []string {
+	var tokens []string
 	start := -1
 	for i := 0; i <= len(lower); i++ {
 		isAlnum := i < len(lower) && ((lower[i] >= 'a' && lower[i] <= 'z') || (lower[i] >= '0' && lower[i] <= '9'))
@@ -935,11 +952,26 @@ func hasExactTokenSegment(lower, want string) bool {
 			continue
 		}
 		if start >= 0 {
-			seg := lower[start:i]
+			tokens = append(tokens, lower[start:i])
 			start = -1
-			if seg == want {
-				return true
-			}
+		}
+	}
+	return tokens
+}
+
+func hasContiguousTokens(tokens []string, first, second string) bool {
+	for i := 0; i+1 < len(tokens); i++ {
+		if tokens[i] == first && tokens[i+1] == second {
+			return true
+		}
+	}
+	return false
+}
+
+func hasExactTokenSegment(lower, want string) bool {
+	for _, tok := range tokenizeAlnumSegments(lower) {
+		if tok == want {
+			return true
 		}
 	}
 	return false
