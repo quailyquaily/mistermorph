@@ -1271,3 +1271,92 @@ func TestCreateWorktreeFromManagedWorktreeRecordsMainRepo(t *testing.T) {
 		t.Fatalf("primary checkout harmed: %v", serr)
 	}
 }
+
+// Symlinks inside a directory copied by .worktreeinclude: links that stay inside the copied
+// directory are recreated as links; links that leave it, or cannot be resolved, are left out with
+// a warning and never followed.
+func TestWorktreeIncludeDirectorySymlinkContract(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink test requires non-windows")
+	}
+	repo := initTestGitRepo(t)
+	outsideDir := t.TempDir()
+	mustWriteFile(t, filepath.Join(outsideDir, "secret.txt"), "outside-secret", 0o600)
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), "deps/\nother/\n", 0o644)
+	mustWriteFile(t, filepath.Join(repo, ".worktreeinclude"), "deps/\n", 0o644)
+	mustGit(t, repo, "add", ".gitignore", ".worktreeinclude")
+	mustGit(t, repo, "commit", "-qm", "include deps")
+	mustWriteFile(t, filepath.Join(repo, "deps", "pkg", "tool.sh"), "#!/bin/sh\n", 0o755)
+	mustWriteFile(t, filepath.Join(repo, "other", "sibling.txt"), "sibling", 0o644)
+
+	links := []struct {
+		name, target string
+		kept         bool
+	}{
+		{"deps/.bin/tool", "../pkg/tool.sh", true},          // file inside the tree
+		{"deps/pkg-link", "pkg", true},                      // directory inside the tree
+		{"deps/chain", ".bin/tool", true},                   // link to a link, ending inside
+		{"deps/abs-inside", "", false},                      // absolute, even though inside (set below)
+		{"deps/abs-outside", outsideDir, false},             // absolute, outside
+		{"deps/rel-sibling", "../other/sibling.txt", false}, // relative, leaves the tree
+		{"deps/dangling", "pkg/missing.txt", false},         // stays inside as written, resolves nowhere
+		{"deps/loop-a", "loop-b", false},                    // loop
+		{"deps/loop-b", "loop-a", false},
+		{"deps/via-outside", "abs-outside/secret.txt", false}, // inside as written, outside once resolved
+	}
+	for i := range links {
+		if links[i].name == "deps/abs-inside" {
+			links[i].target = filepath.Join(repo, "deps", "pkg", "tool.sh")
+		}
+		link := filepath.Join(repo, filepath.FromSlash(links[i].name))
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(links[i].target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	store, _ := newTestWorkspaceStore(t)
+	wt, err := store.CreateWorktree(context.Background(), CreateWorktreeOptions{SourceDir: repo})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	warnings := strings.Join(wt.Warnings, "\n")
+	for _, l := range links {
+		t.Run(l.name, func(t *testing.T) {
+			copied := filepath.Join(wt.WorktreeDir, filepath.FromSlash(l.name))
+			info, lerr := os.Lstat(copied)
+			if !l.kept {
+				if !os.IsNotExist(lerr) {
+					t.Fatalf("%s was materialised (%v), want it left out", l.name, info)
+				}
+				if !strings.Contains(warnings, "skipped symlink "+l.name+" ") {
+					t.Fatalf("no warning for %s in:\n%s", l.name, warnings)
+				}
+				return
+			}
+			if lerr != nil || info.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("%s not recreated as a symlink: %v, %v", l.name, info, lerr)
+			}
+			if got, _ := os.Readlink(copied); got != l.target {
+				t.Fatalf("%s target = %q, want %q unchanged", l.name, got, l.target)
+			}
+			resolved, rerr := filepath.EvalSymlinks(copied)
+			wtReal, _ := filepath.EvalSymlinks(wt.WorktreeDir)
+			if rerr != nil || !strings.HasPrefix(resolved, filepath.Join(wtReal, "deps")+string(os.PathSeparator)) {
+				t.Fatalf("%s resolves to %q (%v), want inside the copied directory", l.name, resolved, rerr)
+			}
+			if strings.Contains(warnings, "symlink "+l.name+" ") {
+				t.Fatalf("unexpected warning for kept link %s:\n%s", l.name, warnings)
+			}
+		})
+	}
+	// Nothing from outside the copied directory came along.
+	_ = filepath.WalkDir(wt.WorktreeDir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && (d.Name() == "secret.txt" || d.Name() == "sibling.txt") {
+			t.Errorf("file from outside the copied directory was materialised: %s", p)
+		}
+		return nil
+	})
+}

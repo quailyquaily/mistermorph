@@ -99,6 +99,9 @@ type stagedIncludeEntry struct {
 // worktreeDir, preferring pure-Go Copy-on-Write (Clonefile/FICLONE) and falling back to a
 // budget-bounded plain copy. Both COW and plain-copy entries count against the shared entry budget
 // (COW charges 0 bytes). Non-fatal skips are returned as warnings.
+//
+// Symlinks are never followed. A matched symlink is skipped; inside a copied directory only
+// relative links that stay inside that directory are recreated (see checkInternalSymlink).
 func materializeWorktreeInclude(ctx context.Context, repoRoot, worktreeDir, worktreesRoot string, opts CreateWorktreeOptions) ([]string, error) {
 	includePath := filepath.Join(repoRoot, ".worktreeinclude")
 	info, err := os.Lstat(includePath)
@@ -708,6 +711,20 @@ func stageEntry(worktreeDir string, cand includeCandidate, useCOW bool, cloneCOW
 	}, nil
 }
 
+// checkInternalSymlink decides what happens to a symlink found inside a directory that
+// .worktreeinclude copies. The contract for symlinks is:
+//
+//   - A symlink that is itself a .worktreeinclude match, or a parent of one, is never materialised
+//     (see resolveIncludeCandidate): nothing is read through a link.
+//   - Inside a copied directory a symlink is never followed either. It is recreated as a link, with
+//     its target text unchanged, only when it is relative and provably stays inside the copied
+//     directory: both as written and after resolving every link on the way in the source. The copy
+//     then points at the copy's own files, as in node_modules/.bin.
+//   - Every other link is left out with a warning: absolute targets, targets that leave the copied
+//     directory, and targets that cannot be resolved (dangling, looping, unreadable), since those
+//     cannot be shown to stay inside.
+//
+// It returns the target to recreate, or ok=false with the warning.
 func checkInternalSymlink(treeRoot, treeReal, linkSrc, linkRel string) (string, bool, string) {
 	target, err := os.Readlink(linkSrc)
 	if err != nil {
@@ -720,11 +737,13 @@ func checkInternalSymlink(treeRoot, treeReal, linkSrc, linkRel string) (string, 
 	if resolvedLex != treeRoot && !pathutil.IsWithinDir(treeRoot, resolvedLex) {
 		return "", false, fmt.Sprintf(".worktreeinclude: skipped symlink %s escaping copied tree (%s)", filepath.ToSlash(linkRel), target)
 	}
-	if evalTarget, evalErr := filepath.EvalSymlinks(linkSrc); evalErr == nil {
-		evalClean := filepath.Clean(evalTarget)
-		if evalClean != treeReal && !pathutil.IsWithinDir(treeReal, evalClean) {
-			return "", false, fmt.Sprintf(".worktreeinclude: skipped symlink %s resolving outside copied tree (%s)", filepath.ToSlash(linkRel), target)
-		}
+	evalTarget, evalErr := filepath.EvalSymlinks(linkSrc)
+	if evalErr != nil {
+		return "", false, fmt.Sprintf(".worktreeinclude: skipped symlink %s that does not resolve (%s)", filepath.ToSlash(linkRel), target)
+	}
+	evalClean := filepath.Clean(evalTarget)
+	if evalClean != treeReal && !pathutil.IsWithinDir(treeReal, evalClean) {
+		return "", false, fmt.Sprintf(".worktreeinclude: skipped symlink %s resolving outside copied tree (%s)", filepath.ToSlash(linkRel), target)
 	}
 	return target, true, ""
 }
