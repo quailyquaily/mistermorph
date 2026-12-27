@@ -1,14 +1,14 @@
 mistermorph - factory board
 ===========================
-3 at your gates | 0 with the agent | 352 done | 84 sent back
-Drawn Dec 27, 18:23 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 0 with the agent | 355 done | 84 sent back
+Drawn Dec 27, 18:52 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (3)                                 never built
     FT351    1d  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
     FT352    1d  iOS share extension: receive URLs and text into a new topic or
                  Solo
-    FT359   21h  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
+    FT359   22h  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
 
 NEW (0)                                     avg stay 2h
@@ -17,31 +17,20 @@ NEW (0)                                     avg stay 2h
 REVIEW (0)                                  avg stay 33m
     Nothing here
 
-READY (3) [!]                               avg stay 5h
-  * FT363   28m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
+READY (0)                                   avg stay 5h
+    Nothing here
+
+DONE (355)
+    FT363    1m  Engine & MCP self-healing: zero-LLM tool-call schema repair,
                  streaming runaway detector, normalized loop guard, active-wait
                  clock, and MCP reconnect (round 4)
-                 > Check, then ship
-  * FT366   14m  Skills: opt-in post-turn automatic skill extraction suggestion
+    FT366    1m  Skills: opt-in post-turn automatic skill extraction suggestion
                  cards (`skills.auto_extract.enabled`) (round 3)
-                 > Check, then ship
-  * FT368    1m  Coder sessions: automatic idle CLI sleep to reclaim RAM and
+    FT368    1m  Coder sessions: automatic idle CLI sleep to reclaim RAM and
                  singleflight transparent wake-on-message (round 4)
-                 > Check, then ship
-
-DONE (352)
-    FT358   22m  GitHub Copilot CLI (`copilot`): fifth coder backend,
+    FT358   51m  GitHub Copilot CLI (`copilot`): fifth coder backend,
                  passthrough support, and usage/quota reads
-    FT362   22m  Context compaction: lossless Markdown archives, kept-tail tool
-                 output clearing, `wireRatio` anti-thrash, and identifier/rule
-                 gap backstop (round 3)
-    FT364   22m  LLM request resilience: fast-path context-length 400s, primary
-                 429 `Retry-After` backoff, transient 400 NaN/param
-                 self-healing, and lease `WithTaskTimeout` (round 3)
-    FT365   22m  Relay & Remote Control: zero-knowledge E2EE
-                 (`morph-relay-e2e/v1`), automatic LAN/Tailnet direct upgrade,
-                 and Desktop/Mobile QR pairing loop (round 2)
-    ... 348 more in .factory/done/
+    ... 351 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
