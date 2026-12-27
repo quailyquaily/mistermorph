@@ -138,3 +138,15 @@ Installs: none.
 Tests: coder ran `gofmt` check, `go vet ./...`, `go test -race -count=1 ./internal/codersessions`, and `go test ./...` in a throwaway HOME — all PASS. Manager re-ran gofmt check, `go vet ./...`, and `go test -count=1 ./internal/codersessions` in a throwaway HOME — PASS. Console sources unchanged this round, so `nsh check` / Console test script were not re-run.
 
 Not checked: live interactive end-to-end sleep/wake against real authenticated codex/claude/agy/grok providers over real 30m intervals, and macOS/Windows process-tree behaviour, were not done; covered deterministically with fake CLI servers, injectable clocks, and process snapshots.
+
+## factory · review · 2026-12-27 17:44
+head: 4bdc975d73280254d3cd96062161b17b928eb82e
+verdict: fix
+fix:
+- [P1] internal/codersessions/sleep.go:892-911: helper-name matching uses `strings.Contains`, so ordinary background work whose lowercased entrypoint contains a helper substring is exempted and can be slept/killed — reproduced live with `node assetsServer.js`, `node eventsServer.js`, and `node paymentsServer.js` (all contain `tsserver` after lowercasing; still reproduced when started 35s after server start, outside the startup window), while `node server.js`/`node assets-server.js` correctly blocked sleep. Only a descendant whose helper identity is positively confirmed may be exempted; a process whose name merely contains a helper substring must block sleep (sleepBusyUntil cooldown) like any other live user work.
+notes:
+- Round 2 P1s resolved: root-executable-basename startup exemption removed for ordinary work (the previous `node cli.js` -> `node server.js` case now blocks sleep), ACP sessions are gated on actual reopen capability (`session/resume` or `session/load`, so `MM_GROK_CAPS=none` is never slept), and idle sleep now closes zero-grace backends with the 3s EOF grace instead of immediate forced termination. The previous P2 (`node codex.js app-server` -> native `codex app-server` tree) also resolves.
+- Tests: coder ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` (179 packages pass), `go test -race -count=1 ./internal/codersessions` (pass), `nsh check` (pass), Console `scripts/test.sh` (270 files, 0 failed), config-field node tests (4/4 pass), and `git diff --check` (pass); the P1 above was reproduced with real Linux child processes and a temporary Go overlay probe (probe files removed, worktree clean). Manager re-ran gofmt check, `go vet ./internal/codersessions/`, and `go test -count=1 ./internal/codersessions/` in a throwaway HOME (pass).
+- Installs: none manually installed by the coder; `nsh` auto-downloaded `nsh-extra 0.10.1` and TypeScript 7.0.2 during Console checks.
+- Not checked: live end-to-end 30m idle sleep/wake against real authenticated codex/claude/agy/grok accounts, and macOS/Windows process-tree behaviour (covered deterministically with fake CLI servers, injectable clocks, and process snapshots).
+- Round is 3 of max_rounds 3, so this item stays in `review/` for the owner to decide.
