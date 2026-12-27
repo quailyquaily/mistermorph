@@ -49,7 +49,7 @@ func RoleProfileCoder(modelProfile string) (backend string, isCoder bool) {
 		return "", false
 	}
 	switch name := strings.TrimSpace(strings.TrimPrefix(value, RoleCoderPrefix)); name {
-	case coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok:
+	case coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok, coderBackendCopilot:
 		return name, true
 	}
 	return "", true
@@ -337,16 +337,16 @@ func RoleHelperName(name string, ordinal int) string {
 	return namesets.RoleHelperName(name, ordinal)
 }
 
-// resolveCoderWorkerBackend returns the coding CLI backend ("codex", "claude", "agy", "grok") a
-// `coder` tool call targets: the explicit `coder` parameter when given, else the worker role's
-// coding agent ("coder:<backend>"). Empty for non-coder tools or unrecognized backends.
+// resolveCoderWorkerBackend returns the coding CLI backend ("codex", "claude", "agy", "grok",
+// "copilot") a `coder` tool call targets: the explicit `coder` parameter when given, else the
+// worker role's coding agent ("coder:<backend>"). Empty for non-coder tools or unrecognized backends.
 func resolveCoderWorkerBackend(ctx context.Context, toolName string, params map[string]any) string {
 	if strings.TrimSpace(toolName) != "coder" {
 		return ""
 	}
 	if raw, _ := params["coder"].(string); strings.TrimSpace(raw) != "" {
 		switch b := strings.ToLower(strings.TrimSpace(raw)); b {
-		case coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok:
+		case coderBackendCodex, coderBackendClaude, coderBackendAgy, coderBackendGrok, coderBackendCopilot:
 			return b
 		default:
 			return ""

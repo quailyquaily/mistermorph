@@ -16,7 +16,7 @@ import (
 
 // findCoderCommand and readCoderQuota are the CLI lookups the quota routes use (tests replace
 // them): Codex's app server, Claude Code's /usage, the Antigravity CLI's /usage, Grok Build's
-// `grok usage --json`; none uses quota.
+// `grok usage --json`, GitHub Copilot CLI's `account.getQuota`; none uses quota.
 // The CLIs are found and started as the coder tool does it: in the bash tool's environment, with
 // the coder's PATH.
 var (
@@ -39,6 +39,8 @@ var (
 			return coderusage.ReadAgyQuota(ctx, command, env)
 		case coderusage.BackendGrok:
 			return coderusage.ReadGrokQuota(ctx, command, env)
+		case coderusage.BackendCopilot:
+			return coderusage.ReadCopilotQuota(ctx, command, env)
 		case coderusage.BackendCodex:
 			return coderusage.ReadCodexQuota(ctx, command, env)
 		}
@@ -52,7 +54,7 @@ type coderQuotaPayload = coderusage.QuotaPayload
 // registerCoderQuotaRoutes serves the local coding CLIs' subscription quotas: GET
 // /stats/coder/quota gives the last ones saved; POST /stats/coder/quota/refresh reads each
 // installed coder's first, at once (Codex's app server, Claude Code's /usage, the Antigravity
-// CLI's /usage, Grok Build's `grok usage --json`).
+// CLI's /usage, Grok Build's `grok usage --json`, GitHub Copilot CLI's `account.getQuota`).
 func registerCoderQuotaRoutes(mux *http.ServeMux, authToken string, openStore func(context.Context) (*llmstats.UsageStore, error), settings agentsettings.Reader, instanceID string) {
 	serve := func(w http.ResponseWriter, r *http.Request, refresh bool) {
 		if !checkAuth(r, authToken) {

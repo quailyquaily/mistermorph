@@ -266,6 +266,7 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tools.coder.bypass_approvals.claude", false)
 	v.SetDefault("tools.coder.bypass_approvals.agy", false)
 	v.SetDefault("tools.coder.bypass_approvals.grok", false)
+	v.SetDefault("tools.coder.bypass_approvals.copilot", false)
 	v.SetDefault("tools.agent_name_set", "scientists")
 	v.SetDefault("tools.agent_max_concurrency", DefaultAgentMaxConcurrency)
 	v.SetDefault("avatars.name_set", "rare")

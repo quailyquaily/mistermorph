@@ -120,7 +120,7 @@ type CoderQuota struct {
 
 // CoderTurnRequest configures one direct passthrough turn against a local coding CLI.
 type CoderTurnRequest struct {
-	// Backend selects the CLI: "codex", "claude", "agy", or "grok".
+	// Backend selects the CLI: "codex", "claude", "agy", "grok", or "copilot".
 	Backend string
 	// Prompt is the user prompt sent directly to the CLI.
 	Prompt string
@@ -183,7 +183,7 @@ func (rt *Runtime) ResetCoderSession(topicID string) {
 	rt.coderSessions.Reset(scope)
 }
 
-// RunCoderTurn drives a local coding CLI (codex, claude, agy, grok) directly without invoking
+// RunCoderTurn drives a local coding CLI (codex, claude, agy, grok, copilot) directly without invoking
 // agent.Engine or any outer LLM client, reusing the runtime's persistent sessions per (TopicID, Backend).
 func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (CoderTurnResult, error) {
 	if err := rt.Err(); err != nil {
@@ -194,7 +194,7 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 	}
 	backend := strings.ToLower(strings.TrimSpace(req.Backend))
 	switch backend {
-	case coderusage.BackendCodex, coderusage.BackendClaude, coderusage.BackendAgy, coderusage.BackendGrok:
+	case coderusage.BackendCodex, coderusage.BackendClaude, coderusage.BackendAgy, coderusage.BackendGrok, coderusage.BackendCopilot:
 	case "":
 		return CoderTurnResult{}, fmt.Errorf("coder backend is required")
 	default:
@@ -325,11 +325,18 @@ func (rt *Runtime) RunCoderTurn(ctx context.Context, req CoderTurnRequest) (Code
 		backendSessionID = rt.coderSessions.SessionID(scope, backend)
 	}
 	usageRun.Backend = backend
-	if turnRan && !rt.coderSessions.IsClosed() && usageQuota == nil && backend == coderusage.BackendAgy && !usageRun.NotSignedIn &&
+	if turnRan && !rt.coderSessions.IsClosed() && usageQuota == nil && !usageRun.NotSignedIn &&
 		ctx.Err() == nil && !errors.Is(runErr, context.Canceled) &&
 		!errors.Is(runErr, context.DeadlineExceeded) && !errors.Is(runErr, codersessions.ErrScopeBusy) {
-		if read, err := coderusage.ReadAgyQuota(context.WithoutCancel(ctx), command, env); err == nil {
-			usageQuota = &read
+		switch backend {
+		case coderusage.BackendAgy:
+			if read, err := coderusage.ReadAgyQuota(context.WithoutCancel(ctx), command, env); err == nil {
+				usageQuota = &read
+			}
+		case coderusage.BackendCopilot:
+			if read, err := coderusage.ReadCopilotQuota(context.WithoutCancel(ctx), command, env); err == nil {
+				usageQuota = &read
+			}
 		}
 	}
 	result.Output = output

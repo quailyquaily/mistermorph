@@ -38,6 +38,10 @@ func fakeServer() {
 		fakeGrok()
 		return
 	}
+	if isFakeCopilot(os.Args[1:]) {
+		fakeCopilot()
+		return
+	}
 	if isFakeAgyStream(os.Args[1:]) {
 		fakeAgyStream()
 		return

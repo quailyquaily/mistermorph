@@ -35,6 +35,8 @@ func TestHelperConsoleCoderCLI(t *testing.T) {
 		runFakeConsoleClaude(cliArgs)
 	case "codex":
 		runFakeConsoleCodex()
+	case "copilot":
+		runFakeConsoleCopilot(cliArgs)
 	default:
 		os.Exit(3)
 	}
@@ -263,7 +265,7 @@ func installFakeConsoleCoderCommand(t *testing.T) {
 		t.Fatalf("os.Executable() error = %v", err)
 	}
 	binDir := t.TempDir()
-	for _, backend := range []string{"claude", "codex"} {
+	for _, backend := range []string{"claude", "codex", "copilot"} {
 		wrapper := filepath.Join(binDir, backend)
 		script := fmt.Sprintf("#!/bin/sh\nMM_CONSOLE_CODER_HELPER=1 exec %q -test.run=^TestHelperConsoleCoderCLI$ -- %s \"$@\"\n", exe, backend)
 		if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
@@ -734,4 +736,84 @@ func TestDirectCoderTopicWithoutAChosenRolePromptIsUnchanged(t *testing.T) {
 		}
 		h.rt.soloSyncs.Wait()
 	})
+}
+
+func runFakeConsoleCopilot(args []string) {
+	if slices.Contains(args, "--headless") {
+		body := `{"jsonrpc":"2.0","id":1,"result":{"quotaSnapshots":{"premium_interactions":{"isUnlimitedEntitlement":false,"remainingPercentage":70,"resetDate":"2027-01-01T00:00:00.000Z","hasQuota":true}}}}`
+		fmt.Printf("Content-Length: %d\r\n\r\n%s", len(body), body)
+		return
+	}
+	write := func(v any) { b, _ := json.Marshal(v); fmt.Println(string(b)) }
+	reply := func(id json.RawMessage, v any) { write(map[string]any{"jsonrpc": "2.0", "id": id, "result": v}) }
+	notify := func(method string, p any) { write(map[string]any{"jsonrpc": "2.0", "method": method, "params": p}) }
+	sessionID := "copilot-console-sess-1"
+	scan := bufio.NewScanner(os.Stdin)
+	for scan.Scan() {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal(scan.Bytes(), &m) != nil {
+			continue
+		}
+		switch m.Method {
+		case "initialize":
+			reply(m.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true}})
+		case "session/new", "session/load":
+			reply(m.ID, map[string]any{"sessionId": sessionID, "models": map[string]any{"currentModelId": "gpt-5.2"}})
+		case "session/prompt":
+			var p struct {
+				Prompt []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			task := ""
+			if len(p.Prompt) > 0 {
+				task = p.Prompt[0].Text
+			}
+			notify("session/update", map[string]any{
+				"sessionId": sessionID,
+				"update": map[string]any{
+					"sessionUpdate": "agent_message_chunk",
+					"content":       map[string]any{"type": "text", "text": "copilot:" + task},
+				},
+			})
+			notify("github.com/copilot/sessionEvent", map[string]any{
+				"sessionId":    sessionID,
+				"type":         "assistant.usage",
+				"model":        "gpt-5.2",
+				"inputTokens":  90,
+				"outputTokens": 18,
+			})
+			reply(m.ID, map[string]any{"stopReason": "end_turn"})
+		}
+	}
+}
+
+func TestDirectCoderTopicCopilot(t *testing.T) {
+	installFakeConsoleCoderCommand(t)
+	h := startSoloHarness(t, t.TempDir(), t.TempDir(), t.TempDir(), nil)
+	var submitted daemonruntime.SubmitTaskResponse
+	h.client.ok("POST", "/tasks", daemonruntime.SubmitTaskRequest{
+		Task:    "hello-copilot",
+		Coder:   "copilot",
+		Trigger: &daemonruntime.TaskTrigger{Source: "ui", Event: "chat_submit", Ref: consoleChatTriggerRef},
+	}, &submitted)
+	done := waitConsoleTaskTerminal(t, h.client, submitted.ID)
+	if done.Status != daemonruntime.TaskDone {
+		t.Fatalf("copilot task failed: %+v", done)
+	}
+	if got := chathistory.TaskResultOutput(done.Result); got != "copilot:hello-copilot" {
+		t.Fatalf("output = %q, want copilot:hello-copilot", got)
+	}
+	topic, ok := h.rt.store.GetTopic(submitted.TopicID)
+	if !ok || topic.Coder == nil || topic.Coder.Backend != "copilot" || topic.Coder.SessionID != "copilot-console-sess-1" {
+		t.Fatalf("topic = %+v, coder = %+v", topic, topic.Coder)
+	}
+	if calls := h.provider.snapshot(); len(calls) != 0 {
+		t.Fatalf("outer LLM calls = %d, want 0", len(calls))
+	}
 }

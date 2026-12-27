@@ -123,7 +123,7 @@ export const WORKER_NAME_POOL_SIZE = WORKER_NAME_POOLS.en.length;
 // circle drawing in src/assets/worker-profile-images. The order is part of the recorded indices.
 export const WORKER_PROFILE_IMAGE_STYLES = Object.freeze(["aojashin", "night", "paper", "suimen", "rinko", "bunko", "denko"]);
 
-const CODER_BACKENDS = new Set(["codex", "claude", "agy", "grok"]);
+const CODER_BACKENDS = new Set(["codex", "claude", "agy", "grok", "copilot"]);
 
 export function normalizeWorkerCoder(value) {
   const backend = text(value).toLowerCase();

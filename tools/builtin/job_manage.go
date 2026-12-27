@@ -212,8 +212,8 @@ func (t *JobManageTool) ParameterSchema() string {
 			},
 			"coder": map[string]any{
 				"type":        "string",
-				"enum":        []string{"", "codex", "claude", "agy", "grok"},
-				"description": "Optional direct coding CLI to run this job unattended instead of Morph's LLM engine: codex, claude, agy, or grok. Omit or pass \"\" to run on Morph's LLM routes as usual. For update, \"\" clears it back to Morph's LLM routes.",
+				"enum":        []string{"", "codex", "claude", "agy", "grok", "copilot"},
+				"description": "Optional direct coding CLI to run this job unattended instead of Morph's LLM engine: codex, claude, agy, grok, or copilot. Omit or pass \"\" to run on Morph's LLM routes as usual. For update, \"\" clears it back to Morph's LLM routes.",
 			},
 			"chat_id": map[string]any{
 				"type":        "string",
