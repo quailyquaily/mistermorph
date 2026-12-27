@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 5 with the agent | 355 done | 85 sent back
-Drawn Dec 28, 05:55 | https://github.com/quailyquaily/mistermorph
+1 at your gates | 4 with the agent | 355 done | 85 sent back
+Drawn Dec 28, 06:01 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (8)                                 never built
     FT351    2d  iOS share extension: verify nsh embedding and App Group handoff
@@ -35,17 +35,18 @@ NEW (4)                                     avg stay 2h
     FT377    1h  Plugin Canvas: standalone workbench `surface` navigation,
                  `128`-session terminal-state `watch`, concurrent command
                  actions, and `1 MB` `state.json`
-    FT373   38m  Plugins: unified TurnEnd outcomes across direct coder topics,
+    FT373   45m  Plugins: unified TurnEnd outcomes across direct coder topics,
                  subagent lifecycle hooks, usage fields, and SessionStart
                  disabledTools (round 2)
 
-REVIEW (1)                                  avg stay 33m
-    FT374    1m  Plugins: embedded `moejs` in-process hooks, tools, and managed
-                 background `service` modules
-                 ! Check the file: text before the first section
-
-READY (0)                                   avg stay 5h
+REVIEW (0)                                  avg stay 33m
     Nothing here
+
+READY (1) [!]                               avg stay 5h
+  * FT374    1m  Plugins: embedded `moejs` in-process hooks, tools, and managed
+                 background `service` modules
+                 > Check, then ship
+                 ! Check the file: text before the first section
 
 DONE (355)
     FT363   11h  Engine & MCP self-healing: zero-LLM tool-call schema repair,
@@ -55,7 +56,7 @@ DONE (355)
                  cards (`skills.auto_extract.enabled`) (round 3)
     FT368   11h  Coder sessions: automatic idle CLI sleep to reclaim RAM and
                  singleflight transparent wake-on-message (round 4)
-    FT358   11h  GitHub Copilot CLI (`copilot`): fifth coder backend,
+    FT358   12h  GitHub Copilot CLI (`copilot`): fifth coder backend,
                  passthrough support, and usage/quota reads
     ... 351 more in .factory/done/
 
