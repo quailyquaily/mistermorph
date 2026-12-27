@@ -294,25 +294,78 @@ func TestToolAdapterReconnectsStdioSubprocessOnCrash(t *testing.T) {
 		t.Fatalf("expected fresh subprocess PID after crash recovery, got same %s", pid2)
 	}
 
-	// 2. Child killed between calls + EnsureConnected (idempotent Ping check before dispatch):
-	// heals the handle proactively so the next tool call succeeds on a fresh subprocess PID.
-	pid2Num, err := strconv.Atoi(strings.TrimPrefix(pid2, "pid="))
-	if err != nil {
-		t.Fatalf("parse %q: %v", pid2, err)
+	killPID := func(raw string) {
+		t.Helper()
+		pidNum, err := strconv.Atoi(strings.TrimPrefix(raw, "pid="))
+		if err != nil {
+			t.Fatalf("parse %q: %v", raw, err)
+		}
+		proc, err := os.FindProcess(pidNum)
+		if err != nil {
+			t.Fatalf("FindProcess(%d) error = %v", pidNum, err)
+		}
+		if err := proc.Kill(); err != nil {
+			t.Fatalf("Kill(%d) error = %v", pidNum, err)
+		}
 	}
-	if err := syscall.Kill(pid2Num, syscall.SIGKILL); err != nil {
-		t.Fatalf("Kill(%d) error = %v", pid2Num, err)
-	}
-	if err := host.EnsureConnected(context.Background(), 2*time.Second); err != nil {
-		t.Fatalf("EnsureConnected() after idle child kill error = %v", err)
-	}
-	out4, err := tool.Execute(context.Background(), map[string]any{"msg": "four"})
-	if err != nil || !strings.HasSuffix(out4, ":four") {
-		t.Fatalf("stdio call after EnsureConnected = %q, %v", out4, err)
+
+	// 2. Child killed between calls WITHOUT calling EnsureConnected first:
+	// calling tool.Execute directly right after SIGKILL must detect the dead idle session
+	// before dispatch, respawn the stdio server, and succeed on the very first Execute call
+	// (including under concurrent callers, spawning only one replacement child and running each call once).
+	killPID(pid2)
+	out4, err := tool.Execute(context.Background(), map[string]any{"msg": "four-direct"})
+	if err != nil || !strings.HasSuffix(out4, ":four-direct") {
+		t.Fatalf("direct stdio Execute() after idle child kill = %q, %v; want success without EnsureConnected", out4, err)
 	}
 	pid3 := strings.SplitN(out4, ":", 2)[0]
 	if pid3 == pid2 {
-		t.Fatalf("expected fresh subprocess PID after EnsureConnected, got same %s", pid3)
+		t.Fatalf("expected fresh subprocess PID after direct idle-kill recovery, got same %s", pid3)
+	}
+
+	// Kill again while idle, and fire 4 concurrent direct Execute calls:
+	// all 4 must succeed on a single respawned subprocess PID and each run once.
+	killPID(pid3)
+	const conc = 4
+	var cwg sync.WaitGroup
+	couts := make([]string, conc)
+	cerrs := make([]error, conc)
+	for i := range conc {
+		cwg.Add(1)
+		go func(idx int) {
+			defer cwg.Done()
+			couts[idx], cerrs[idx] = tool.Execute(context.Background(), map[string]any{"msg": fmt.Sprintf("conc-%d", idx)})
+		}(i)
+	}
+	cwg.Wait()
+	var pid4 string
+	for i := range conc {
+		if cerrs[i] != nil {
+			t.Fatalf("concurrent direct stdio Execute(%d) after idle kill error = %v", i, cerrs[i])
+		}
+		gotPID := strings.SplitN(couts[i], ":", 2)[0]
+		if gotPID == pid3 {
+			t.Fatalf("worker %d still used killed pid %s", i, pid3)
+		}
+		if pid4 == "" {
+			pid4 = gotPID
+		} else if gotPID != pid4 {
+			t.Fatalf("concurrent idle-kill recovery spawned multiple stdio PIDs: %s vs %s", pid4, gotPID)
+		}
+	}
+
+	// 3. EnsureConnected (proactive liveness check) also continues to heal idle-killed children.
+	killPID(pid4)
+	if err := host.EnsureConnected(context.Background(), 2*time.Second); err != nil {
+		t.Fatalf("EnsureConnected() after idle child kill error = %v", err)
+	}
+	out5, err := tool.Execute(context.Background(), map[string]any{"msg": "five"})
+	if err != nil || !strings.HasSuffix(out5, ":five") {
+		t.Fatalf("stdio call after EnsureConnected = %q, %v", out5, err)
+	}
+	pid5 := strings.SplitN(out5, ":", 2)[0]
+	if pid5 == pid4 {
+		t.Fatalf("expected fresh subprocess PID after EnsureConnected, got same %s", pid5)
 	}
 
 	// Once Host.Close() is called, further Execute calls must fail and NOT respawn.
@@ -509,12 +562,15 @@ func (w *truncateAfterHeaderWriter) Write(p []byte) (int, error) {
 func TestToolAdapterDoesNotReplayHTTPWhenResponseLostAfterExecution(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
+		http2        bool
 		jsonResponse bool
 		dropMidBody  bool
 	}{
-		{name: "hijack_after_handler_before_headers", jsonResponse: false, dropMidBody: false},
-		{name: "drop_mid_json_response_body", jsonResponse: true, dropMidBody: true},
-		{name: "drop_mid_sse_response_stream", jsonResponse: false, dropMidBody: true},
+		{name: "hijack_after_handler_before_headers", http2: false, jsonResponse: false, dropMidBody: false},
+		{name: "http2_rst_stream_after_handler_before_headers", http2: true, jsonResponse: true, dropMidBody: false},
+		{name: "http2_sse_rst_stream_after_handler_before_headers", http2: true, jsonResponse: false, dropMidBody: false},
+		{name: "drop_mid_json_response_body", http2: false, jsonResponse: true, dropMidBody: true},
+		{name: "drop_mid_sse_response_stream", http2: false, jsonResponse: false, dropMidBody: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var (
@@ -536,7 +592,7 @@ func TestToolAdapterDoesNotReplayHTTPWhenResponseLostAfterExecution(t *testing.T
 				&mcp.StreamableHTTPOptions{JSONResponse: tc.jsonResponse},
 			)
 
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handlerFn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				isToolCall := false
 				if r.Method == http.MethodPost && r.Body != nil {
 					body, _ := io.ReadAll(r.Body)
@@ -549,19 +605,34 @@ func TestToolAdapterDoesNotReplayHTTPWhenResponseLostAfterExecution(t *testing.T
 						return
 					}
 					// Execute the full handler into a recorder (mutating server state once),
-					// then close the TCP connection before any HTTP response reaches the client.
+					// then break the HTTP/1.1 connection or HTTP/2 stream before response headers.
 					rec := httptest.NewRecorder()
 					mcpHandler.ServeHTTP(rec, r)
+					if tc.http2 {
+						panic(http.ErrAbortHandler)
+					}
 					if hj, ok := w.(http.Hijacker); ok {
 						if conn, _, err := hj.Hijack(); err == nil {
 							_ = conn.Close()
 							return
 						}
 					}
-					return
+					panic(http.ErrAbortHandler)
 				}
 				mcpHandler.ServeHTTP(w, r)
-			}))
+			})
+
+			var srv *httptest.Server
+			if tc.http2 {
+				srv = httptest.NewUnstartedServer(handlerFn)
+				srv.EnableHTTP2 = true
+				srv.StartTLS()
+				prevTransport := http.DefaultTransport
+				http.DefaultTransport = srv.Client().Transport
+				t.Cleanup(func() { http.DefaultTransport = prevTransport })
+			} else {
+				srv = httptest.NewServer(handlerFn)
+			}
 			t.Cleanup(srv.Close)
 
 			host, err := Connect(context.Background(), []ServerConfig{httpServerConfig("mut", srv.URL)}, nil)
@@ -630,11 +701,22 @@ func TestCallErrorReplayAndReconnectClassification(t *testing.T) {
 			wantSafeToReplay:  true,
 		},
 		{
-			name:              "ErrRejected pre-dispatch transport rejection",
+			name:              "ErrRejected with unknown stream/transport failure is NOT replayable",
 			ctx:               ctx,
 			err:               fmt.Errorf("calling \"tools/call\": %w: write to closed stream", errRejected),
 			wantReconnectable: true,
-			wantSafeToReplay:  true,
+			wantSafeToReplay:  false,
+		},
+		{
+			name: "ErrRejected wrapping HTTP/2 stream reset is reconnectable but NOT replayable",
+			ctx:  ctx,
+			err: fmt.Errorf("calling \"tools/call\": sending \"tools/call\": %w: %w", errRejected, &url.Error{
+				Op:  "Post",
+				URL: "https://127.0.0.1:9999/mcp",
+				Err: errors.New("stream error: stream ID 3; INTERNAL_ERROR; received from peer"),
+			}),
+			wantReconnectable: true,
+			wantSafeToReplay:  false,
 		},
 		{
 			name: "ErrRejected wrapping TCP dial ECONNREFUSED before socket established",
@@ -646,6 +728,19 @@ func TestCallErrorReplayAndReconnectClassification(t *testing.T) {
 			}),
 			wantReconnectable: true,
 			wantSafeToReplay:  true,
+		},
+		{
+			name: "postDispatchTransportError blocks replay even if inner error wraps dial OpError",
+			ctx:  ctx,
+			err: fmt.Errorf("calling \"tools/call\": sending \"tools/call\": %w: %w", errRejected, &postDispatchTransportError{
+				err: &url.Error{
+					Op:  "Post",
+					URL: "http://127.0.0.1:9999",
+					Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
+				},
+			}),
+			wantReconnectable: true,
+			wantSafeToReplay:  false,
 		},
 		{
 			name: "ErrRejected wrapping post-send HTTP EOF is reconnectable but NOT replayable",

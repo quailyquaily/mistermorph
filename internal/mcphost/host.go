@@ -7,10 +7,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -184,6 +186,11 @@ func (h *Host) connectServer(
 	abortFn context.CancelFunc,
 	connectTimeout time.Duration,
 ) (*serverHandle, []tools.Tool, error) {
+	ownAbort := false
+	if abortCtx == nil {
+		abortCtx, abortFn = context.WithCancel(context.Background())
+		ownAbort = true
+	}
 	client := mcp.NewClient(
 		&mcp.Implementation{Name: "mistermorph", Version: "1.0"},
 		nil,
@@ -191,17 +198,26 @@ func (h *Host) connectServer(
 
 	transport, err := h.buildTransport(ctx, cfg, abortCtx)
 	if err != nil {
+		if ownAbort && abortFn != nil {
+			abortFn()
+		}
 		return nil, nil, err
 	}
 
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
+		if ownAbort && abortFn != nil {
+			abortFn()
+		}
 		return nil, nil, fmt.Errorf("connect: %w", err)
 	}
 
 	toolsList, err := session.ListTools(ctx, nil)
 	if err != nil {
 		_ = session.Close()
+		if ownAbort && abortFn != nil {
+			abortFn()
+		}
 		return nil, nil, fmt.Errorf("list tools: %w", err)
 	}
 
@@ -267,22 +283,81 @@ func (h *Host) buildHTTPTransport(ctx context.Context, cfg *ServerConfig, abort 
 		Endpoint: cfg.URL,
 	}
 
-	var roundTripper http.RoundTripper
+	var roundTripper http.RoundTripper = dynamicDefaultTransport{}
 	if len(cfg.Headers) > 0 {
-		roundTripper = newHeaderInjector(http.DefaultTransport, cfg.Headers, ctx)
+		roundTripper = newHeaderInjector(roundTripper, cfg.Headers, ctx)
 	}
 	if abort != nil {
-		base := roundTripper
-		if base == nil {
-			base = http.DefaultTransport
-		}
-		roundTripper = &abortableTransport{base: base, abort: abort}
+		roundTripper = &abortableTransport{base: roundTripper, abort: abort}
 	}
-	if roundTripper != nil {
-		transport.HTTPClient = &http.Client{Transport: roundTripper}
-	}
+	roundTripper = &dispatchTrackingTransport{base: roundTripper}
+	transport.HTTPClient = &http.Client{Transport: roundTripper}
 
 	return transport
+}
+
+// dynamicDefaultTransport delegates to the current http.DefaultTransport at RoundTrip time
+// so tests overriding http.DefaultTransport (for example, TLS/HTTP2 test servers) work cleanly.
+type dynamicDefaultTransport struct{}
+
+func (dynamicDefaultTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := http.DefaultTransport
+	if base == nil {
+		return nil, errors.New("http.DefaultTransport is nil")
+	}
+	return base.RoundTrip(req)
+}
+
+// preDispatchTransportError marks an HTTP RoundTrip failure where the complete HTTP request
+// (headers + JSON-RPC body) never finished writing to the transport stream (WroteRequest never
+// completed with Err == nil, and no response byte was received), so no JSON-RPC call could
+// have been decoded or dispatched by the server.
+type preDispatchTransportError struct {
+	err error
+}
+
+func (e *preDispatchTransportError) Error() string { return e.err.Error() }
+func (e *preDispatchTransportError) Unwrap() error { return e.err }
+
+// postDispatchTransportError marks an HTTP RoundTrip error that occurred after the full HTTP
+// request finished writing to the connection/stream (or after a response byte arrived),
+// making automatic replay unsafe for non-idempotent tool calls.
+type postDispatchTransportError struct {
+	err error
+}
+
+func (e *postDispatchTransportError) Error() string { return e.err.Error() }
+func (e *postDispatchTransportError) Unwrap() error { return e.err }
+
+// dispatchTrackingTransport uses net/http/httptrace to record whether the complete HTTP
+// request (headers and full JSON-RPC body) finished writing onto an HTTP/1.1 socket or
+// HTTP/2 stream before RoundTrip returned an error, without wrapping req.Body (preserving
+// *bytes.Reader optimizations in net/http).
+type dispatchTrackingTransport struct {
+	base http.RoundTripper
+}
+
+func (t *dispatchTrackingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	var wroteComplete atomic.Bool
+	var gotRespByte atomic.Bool
+	traceCtx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				wroteComplete.Store(true)
+			}
+		},
+		GotFirstResponseByte: func() {
+			gotRespByte.Store(true)
+		},
+	})
+	resp, err := t.base.RoundTrip(req.WithContext(traceCtx))
+	if err != nil {
+		if wroteComplete.Load() || gotRespByte.Load() {
+			return nil, &postDispatchTransportError{err: err}
+		}
+		return nil, &preDispatchTransportError{err: err}
+	}
+	return resp, nil
 }
 
 // abortableTransport ends every request, including one still reading its body, once abort is

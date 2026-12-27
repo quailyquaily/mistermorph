@@ -63,7 +63,7 @@ func newServerHandle(
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &serverHandle{
+	h := &serverHandle{
 		host:           host,
 		cfg:            cfg,
 		headerBaseCtx:  headerBaseCtx,
@@ -72,6 +72,33 @@ func newServerHandle(
 		session:        session,
 		abort:          abort,
 	}
+	if session != nil {
+		go h.watchSession(session)
+	}
+	return h
+}
+
+func (s *serverHandle) isStdio() bool {
+	if s == nil {
+		return false
+	}
+	typ := strings.ToLower(strings.TrimSpace(s.cfg.Type))
+	return typ == "" || typ == "stdio"
+}
+
+// watchSession clears s.session as soon as an idle session disconnects or its stdio
+// child process exits, so the next tool call reconnects cleanly before dispatch.
+func (s *serverHandle) watchSession(watched *mcp.ClientSession) {
+	if s == nil || watched == nil {
+		return
+	}
+	_ = watched.Wait()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.session != watched {
+		return
+	}
+	s.closeCurrentLocked()
 }
 
 func (s *serverHandle) effectiveConnectTimeout() time.Duration {
@@ -102,6 +129,73 @@ func (s *serverHandle) currentSession() (*mcp.ClientSession, error) {
 	return s.session, nil
 }
 
+// sessionForCall returns a live session ready to dispatch a CallTool request, along with
+// whether a fresh reconnect just took place before dispatch. For stdio servers, a fast
+// side-effect-free Ping verifies that the child process did not die while idle right
+// before Execute was invoked, allowing safe pre-dispatch respawn without ever replaying
+// a CallTool whose outcome is unknown.
+func (s *serverHandle) sessionForCall(ctx context.Context) (*mcp.ClientSession, bool, error) {
+	if s == nil {
+		return nil, false, errors.New("mcp server handle is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+	}
+	sess, err := s.currentSession()
+	if err != nil {
+		return nil, false, err
+	}
+	if sess == nil {
+		newSess, err := s.reconnectFrom(ctx, nil)
+		if err != nil {
+			return nil, false, err
+		}
+		return newSess, true, nil
+	}
+	if !s.isStdio() {
+		return sess, false, nil
+	}
+	pingTimeout := min(reconnectPingTimeout, s.effectiveConnectTimeout())
+	pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
+	pingErr := probeSessionAlive(pingCtx, sess)
+	cancel()
+	if pingErr == nil {
+		return sess, false, nil
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+	}
+	newSess, err := s.reconnectFrom(ctx, sess)
+	if err != nil {
+		return nil, false, err
+	}
+	return newSess, true, nil
+}
+
+// probeSessionAlive performs a side-effect-free wire round-trip to verify that sess is
+// still alive. In MCP protocol versions >= 2026-07-28, go-sdk's Ping returns a local
+// CodeMethodNotFound error without touching the transport, whereas Discover performs an
+// uncached wire round-trip; older protocol versions use Ping.
+func probeSessionAlive(ctx context.Context, sess *mcp.ClientSession) error {
+	if sess == nil {
+		return errors.New("mcp session is nil")
+	}
+	var err error
+	if initRes := sess.InitializeResult(); initRes != nil && initRes.ProtocolVersion >= "2026-07-28" {
+		_, err = sess.Discover(ctx, nil)
+	} else {
+		err = sess.Ping(ctx, nil)
+	}
+	if err == nil || hasJSONRPCProtocolError(err) {
+		return nil
+	}
+	return err
+}
+
 func (s *serverHandle) Ping(ctx context.Context) error {
 	sess, err := s.currentSession()
 	if err != nil {
@@ -110,12 +204,12 @@ func (s *serverHandle) Ping(ctx context.Context) error {
 	if sess == nil {
 		return fmt.Errorf("mcp server %q is not connected", s.cfg.Name)
 	}
-	return sess.Ping(ctx, nil)
+	return probeSessionAlive(ctx, sess)
 }
 
-// EnsureConnected verifies that the server's current session answers Ping within pingTimeout,
-// and otherwise reconnects in place under s.mu so existing ToolAdapter instances share the
-// new session.
+// EnsureConnected verifies that the server's current session answers a liveness probe
+// within pingTimeout, and otherwise reconnects in place under s.mu so existing ToolAdapter
+// instances share the new session.
 func (s *serverHandle) EnsureConnected(ctx context.Context, pingTimeout time.Duration) error {
 	if s == nil {
 		return errors.New("mcp server handle is nil")
@@ -130,7 +224,7 @@ func (s *serverHandle) EnsureConnected(ctx context.Context, pingTimeout time.Dur
 	}
 	if s.session != nil {
 		pingCtx, cancel := context.WithTimeout(ctx, min(pingTimeout, s.effectiveConnectTimeout()))
-		err := s.session.Ping(pingCtx, nil)
+		err := probeSessionAlive(pingCtx, s.session)
 		cancel()
 		if err == nil {
 			return nil
@@ -146,39 +240,52 @@ func (s *serverHandle) EnsureConnected(ctx context.Context, pingTimeout time.Dur
 	}
 	s.session = newSess
 	s.abort = newAbort
+	go s.watchSession(newSess)
 	s.log().Info("mcp_server_reconnected", "server", s.cfg.Name)
 	return nil
 }
 
-// reconnect serializes session recovery for this server: it Pings the existing session first
-// (reusing it if another goroutine already reconnected or if the session is still alive),
-// otherwise closes it, redials stdio/HTTP with connectTimeout, and swaps the active session.
+// reconnect serializes session recovery for this server.
 func (s *serverHandle) reconnect(ctx context.Context) (*mcp.ClientSession, error) {
+	return s.reconnectFrom(ctx, nil)
+}
+
+// reconnectFrom serializes session recovery after failedSession encountered a transport failure.
+// When another goroutine has already swapped in a newer session (or, on HTTP, when the existing
+// session still answers Ping because only a single connection/stream blipped), that live session
+// is reused; otherwise the broken session is closed and redialed with connectTimeout.
+func (s *serverHandle) reconnectFrom(ctx context.Context, failedSession *mcp.ClientSession) (*mcp.ClientSession, error) {
 	if s == nil {
 		return nil, errors.New("mcp server handle is nil")
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return nil, fmt.Errorf("mcp server %q session is closed", s.cfg.Name)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 
-	if s.session != nil {
+	if s.session != nil && (!s.isStdio() || failedSession == nil || s.session != failedSession) {
 		pingTimeout := min(reconnectPingTimeout, s.effectiveConnectTimeout())
 		pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
-		pingErr := s.session.Ping(pingCtx, nil)
+		pingErr := probeSessionAlive(pingCtx, s.session)
 		cancel()
 		if pingErr == nil {
 			return s.session, nil
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -190,6 +297,7 @@ func (s *serverHandle) reconnect(ctx context.Context) (*mcp.ClientSession, error
 	}
 	s.session = newSess
 	s.abort = newAbort
+	go s.watchSession(newSess)
 	s.log().Info("mcp_server_reconnected", "server", s.cfg.Name)
 	return newSess, nil
 }
@@ -231,13 +339,15 @@ func (s *serverHandle) dialLocked(ctx context.Context) (*mcp.ClientSession, cont
 }
 
 func (s *serverHandle) closeCurrentLocked() {
-	if s.session != nil {
-		_ = s.session.Close()
-		s.session = nil
+	abort := s.abort
+	s.abort = nil
+	sess := s.session
+	s.session = nil
+	if abort != nil {
+		abort()
 	}
-	if s.abort != nil {
-		s.abort()
-		s.abort = nil
+	if sess != nil {
+		_ = sess.Close()
 	}
 }
 
@@ -345,28 +455,48 @@ func isReconnectableCallError(ctx context.Context, err error) bool {
 }
 
 // isSafeToReplayCallError reports whether a failed CallTool is provably safe to replay
-// once after reconnecting because it failed before being dispatched to the tool handler:
-//   - HTTP 404 session missing (mcp.ErrSessionMissing): server rejected unknown session ID before dispatch.
-//   - Transport rejection sentinel (-32005 "rejected by transport") with no post-send/read ambiguity
-//     (e.g., pre-write transport rejection or dial failure before TCP connection establishment).
+// once after reconnecting because the request was definitely NOT dispatched to any tool handler.
 //
-// Ambiguous errors where the request may already have been sent and executed — including
-// io.EOF, ECONNRESET, lost HTTP responses (even when go-sdk wraps http.Client.Do errors with
-// ErrRejected), mcp.ErrConnectionClosed without ErrSessionMissing, and stdio pipe drops —
-// return false so non-idempotent tool calls are never re-executed automatically.
+// Only an explicit positive whitelist of provably pre-dispatch failures is eligible:
+//  1. HTTP 404 session missing (mcp.ErrSessionMissing): the HTTP MCP server rejected an unknown
+//     or expired Mcp-Session-Id before JSON-RPC method dispatch.
+//  2. Socket connection establishment failure (*net.OpError with Op == "dial").
+//  3. Traced HTTP pre-dispatch failure (*preDispatchTransportError): RoundTrip failed before
+//     WroteRequest completed with Err == nil (and before any response byte arrived), so no
+//     complete JSON-RPC request body was ever delivered to the HTTP server.
+//
+// Every other failure — including any HTTP/1.1 or HTTP/2 failure after WroteRequest completed
+// (RST_STREAM / StreamError / GOAWAY wrapped in go-sdk's ErrRejected -32005, EOF/ECONNRESET
+// while awaiting response headers), bare ErrRejected errors of unknown origin, response-body
+// read errors, mcp.ErrConnectionClosed without ErrSessionMissing, and post-dispatch stdio
+// errors — returns false so non-idempotent operations never run twice.
 func isSafeToReplayCallError(ctx context.Context, err error) bool {
 	if !isReconnectableCallError(ctx, err) {
+		return false
+	}
+	var postDispatch *postDispatchTransportError
+	if errors.As(err, &postDispatch) {
 		return false
 	}
 	if isHTTP404SessionMissingError(err) {
 		return true
 	}
-	if hasTransportRejectedSentinel(err) &&
-		!hasHTTPStatusRejection(err) &&
-		!hasAmbiguousPostSendError(err) {
+	if isPreConnectDialError(err) {
+		return true
+	}
+	var preDispatch *preDispatchTransportError
+	if errors.As(err, &preDispatch) {
 		return true
 	}
 	return false
+}
+
+func isPreConnectDialError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr != nil && strings.EqualFold(opErr.Op, "dial")
 }
 
 func isHTTP404SessionMissingError(err error) bool {
@@ -427,47 +557,6 @@ func hasHTTPStatusRejection(err error) bool {
 		http.StatusGatewayTimeout,
 	} {
 		if statusText := http.StatusText(code); statusText != "" && strings.HasSuffix(trimmed, ": "+statusText) {
-			return true
-		}
-	}
-	return false
-}
-
-// hasAmbiguousPostSendError reports whether err indicates the request may already have
-// been transmitted over an open connection before the response was lost or the peer reset.
-func hasAmbiguousPostSendError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, mcp.ErrConnectionClosed) ||
-		errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, io.ErrClosedPipe) ||
-		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.ECONNABORTED) ||
-		errors.Is(err, syscall.EPIPE) {
-		return true
-	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) && opErr != nil && !strings.EqualFold(opErr.Op, "dial") {
-		return true
-	}
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return true
-	}
-	msg := strings.ToLower(err.Error())
-	for _, needle := range []string{
-		"eof",
-		"connection reset",
-		"broken pipe",
-		"connection aborted",
-		"closed pipe",
-		"failed to read body",
-		"failed to decode",
-		"request terminated without response",
-	} {
-		if strings.Contains(msg, needle) {
 			return true
 		}
 	}
