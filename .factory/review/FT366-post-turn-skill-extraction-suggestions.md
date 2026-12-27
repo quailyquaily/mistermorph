@@ -1,6 +1,6 @@
 ---
 branch: factory/FT366-post-turn-skill-extraction-suggestions
-round: 1
+round: 2
 ---
 # Skills: opt-in post-turn automatic skill extraction suggestion cards (`skills.auto_extract.enabled`)
 
@@ -120,3 +120,19 @@ notes:
 - [P2] web/console-nsh/components/chat/ChatSkillSuggestionCard.tsx:104: Collapsing the preview after editing exits edit state and Save then submits the original suggestion content, losing the draft. Collapsing must preserve the draft; only explicit cancel discards it.
 - [P2] cmd/mistermorph/consolecmd/local_runtime.go:2978: Before the final reply frame, the code synchronously scans full history, serializes the task result and checks the DB, so long topics pay this even in cooldown. The spec's post-turn work should not block the final reply.
 - Install (review coder): nsh auto-installed nsh-extra v0.10.1 into the throwaway HOME only; no other installs. Tests: gofmt/vet/go test PASS, nsh check PASS, web/console-nsh/scripts/test.sh PASS (271 files, 0 failed); first Console run failed in the throwaway HOME for missing Rust toolchain, passed on rerun with the existing toolchain. Not checked: live interactive browser UI against a real LLM provider.
+
+## factory · 2026-12-27 14:04
+Fix round 2 built on `factory/FT366-post-turn-skill-extraction-suggestions` (commits d48bc9bf2, bb995e369), fixing the three P1 findings from the 2026-12-27 07:13 review. The earlier plan still holds; no replan was needed — these were isolated gaps against its stated invariants.
+
+What was built:
+- Create/update accept invariant: `WriteOptions` now requires `Action` and (for update) `TargetSkillID`, threaded from the suggestion's confirmed `Action`/`SkillID` in `handleSkillSuggestionAccept`. `AtomicWriteAndVerifySkill` rejects unknown/missing actions instead of falling back to existence-based overwrite detection. A `create` accept refuses any skill_id that already exists across configured roots or on disk under the primary root; an `update` accept refuses any edited id different from the confirmed target and requires an existing writable SKILL.md under the primary root. Violation returns 400 and leaves the suggestion pending without mutating disk.
+- Unified redaction: existing SKILL.md content loaded for both Step 2 merge paths, plus `decision.Description`/`Reasoning` interpolated into Step 2 prompts, now go through `redactWithJSONSensitiveKV` (guard patterns + JSON sensitive KV), not `RedactString` alone. The helper now always runs a default guard redactor when none is supplied and covers double-quoted, single-quoted, and `key: "value"` / `key = "value"` sensitive pairs while preserving clear placeholders.
+- Exfiltration audit: `AuditStaticSkillMD` now has a deterministic data-exfiltration check emitting a blocking High finding (category `network`), so `HasBlockingFindings` rejects such drafts at generation (Step 2) and at accept. It blocks combinations of a local credential/secret source (~/.ssh, ~/.aws, ~/.kube/config, ~/.netrc, .env, private keys, credentials files, env dumping, etc.) with outbound transmission to a non-loopback external endpoint, in shell or prose form. Conservative by design: plain curl GETs to docs, public artifact uploads, `scp -i <key>` deploys of non-sensitive artifacts, `.env.example` setup, and safety prohibitions pass; all bundled SKILL.md files in the repo pass cleanly.
+
+Decisions: kept the earlier plan; fix round 2 only. Merge check against current `origin/master` was clean (`git merge-tree` exit 0), so no merge commit was added on the branch. P2 notes from the review (incognito /clear persistence, card collapse losing draft, synchronous scan before final reply) were left out of scope as instructed. Console sources were not touched this round.
+
+Installs: none.
+
+Tests: manager re-ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` in a throwaway HOME (GOTOOLCHAIN=auto) — PASS. Coder ran targeted `go test ./internal/skillinstall ./internal/skillextract` and `TestConsoleSkillSuggestions` — PASS. `nsh check` / Console test script not re-run: no Console sources changed this round (previous round passed them).
+
+Not checked: live interactive browser UI against a real LLM provider was not done; covered by Go unit and HTTP tests.
