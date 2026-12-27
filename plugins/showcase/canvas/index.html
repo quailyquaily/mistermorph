@@ -6,287 +6,693 @@
 <title>Plugin Showcase</title>
 <style>
   :root {
-    --bg: #f6f7f9;
-    --card: #ffffff;
-    --subtle: #eef1f5;
-    --text: #141824;
-    --muted: #606878;
-    --line: #dfe3ec;
-    --accent: #0f62fe;
-    --accent-soft: #e6f0ff;
-    --ok: #137333;
-    --ok-soft: #e6f4ea;
-    --warn: #b06000;
-    --warn-soft: #fef7e0;
-    --err: #c5221f;
-    --err-soft: #fce8e6;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    --bg: #f3f7fb;
+    --card: #fcfcff;
+    --subtle: #eaf0f6;
+    --muted-bg: #e4ebf3;
+    --text: #17182b;
+    --subtle-ink: #2c435c;
+    --muted: #4d6683;
+    --line: rgba(57, 88, 123, 0.22);
+    --line-soft: rgba(57, 88, 123, 0.13);
+    --primary: #39587b;
+    --primary-hover: #2d4866;
+    --primary-fg: #ffffff;
+    --accent: #3f6793;
+    --accent-soft: rgba(57, 88, 123, 0.13);
+    --ok: #0f6b80;
+    --ok-soft: rgba(15, 107, 128, 0.12);
+    --warn: #a85e0e;
+    --warn-soft: #fff1e0;
+    --err: #b23b24;
+    --err-soft: rgba(178, 59, 36, 0.12);
+    --tip-bg: #17182b;
+    --tip-fg: #fcfcff;
+    --shadow-sm: 0 1px 2px rgba(24, 46, 72, 0.07);
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", Roboto, sans-serif;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0f1218;
-      --card: #171c26;
-      --subtle: #202736;
-      --text: #eef1f7;
-      --muted: #939db0;
-      --line: #283042;
-      --accent: #5899ff;
-      --accent-soft: #1a2d4d;
-      --ok: #5bb974;
-      --ok-soft: #173322;
-      --warn: #fbbc04;
-      --warn-soft: #362a10;
-      --err: #f28b82;
-      --err-soft: #3b1c1c;
+      --bg: #0f141c;
+      --card: #151c27;
+      --subtle: #1c2433;
+      --muted-bg: #232d40;
+      --text: #e6e9ef;
+      --subtle-ink: #c9cfd9;
+      --muted: #9aa3b2;
+      --line: rgba(255, 255, 255, 0.15);
+      --line-soft: rgba(255, 255, 255, 0.08);
+      --primary: #cfa35a;
+      --primary-hover: #ddb36b;
+      --primary-fg: #1a1408;
+      --accent: #cfa35a;
+      --accent-soft: rgba(207, 163, 90, 0.16);
+      --ok: #6fcf97;
+      --ok-soft: rgba(111, 207, 151, 0.14);
+      --warn: #f0c674;
+      --warn-soft: rgba(240, 198, 116, 0.15);
+      --err: #f4a097;
+      --err-soft: rgba(244, 160, 151, 0.15);
+      --tip-bg: #e6e9ef;
+      --tip-fg: #0f141c;
+      --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.32);
     }
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
     padding: 0;
-    height: 100%;
+    width: 100%;
+    max-width: 100%;
     background: var(--bg);
     color: var(--text);
-    font: 13px/1.45 var(--sans);
+    font: 12.5px/1.45 var(--sans);
     -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
   }
   .app {
     display: flex;
     flex-direction: column;
-    min-height: 100%;
-    padding: 12px 14px 20px;
-    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    padding: 10px 10px 16px;
+    gap: 8px;
   }
+  @media (min-width: 420px) {
+    .app { padding: 12px 14px 20px; gap: 10px; }
+  }
+
+  /* Header toolbar: narrow-first icon capsule + sync icon button */
   .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+  .tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    max-width: calc(100% - 36px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-sm);
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    appearance: none;
+    flex: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, transform 90ms ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  @media (min-width: 360px) {
+    .tab { width: 30px; height: 30px; }
+  }
+  .tab:hover {
+    color: var(--text);
+    background: var(--subtle);
+  }
+  .tab:active { transform: scale(0.94); }
+  .tab[aria-selected="true"] {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .tab:focus-visible, .ibtn:focus-visible, .chip:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .subbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 4px 8px;
+    padding: 0 2px;
+    min-width: 0;
+  }
+  .sec-title {
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    white-space: nowrap;
   }
   .badges {
-    display: flex;
+    display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
   }
   .pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 2px 8px;
+    gap: 4px;
+    max-width: 100%;
+    padding: 2px 7px;
     border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
+    font-size: 10.5px;
+    font-weight: 400;
     background: var(--subtle);
     color: var(--muted);
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-soft);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
+  .pill::before {
+    content: "";
+    display: none;
+    flex: none;
+    width: 5.5px;
+    height: 5.5px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .pill.dot::before { display: inline-block; }
   .pill.accent { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
   .pill.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
   .pill.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
   .pill.err { background: var(--err-soft); color: var(--err); border-color: transparent; }
+  .pill[hidden] { display: none !important; }
 
-  .tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    padding: 3px;
-    border-radius: 10px;
-    background: var(--subtle);
-    border: 1px solid var(--line);
-  }
-  .tab {
-    flex: 1 1 auto;
+  /* Pure icon buttons (no text label; accessible aria-label + edge-clamped tooltip) */
+  .ibtn {
     appearance: none;
-    border: 0;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--subtle-ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease, transform 90ms ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .ibtn.sm {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+  }
+  .ibtn.round { border-radius: 999px; }
+  .ibtn:hover:not(:disabled) {
+    background: var(--subtle);
+    color: var(--text);
+  }
+  .ibtn:active:not(:disabled) { transform: scale(0.94); }
+  .ibtn.primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-fg);
+  }
+  .ibtn.primary:hover:not(:disabled) {
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
+    color: var(--primary-fg);
+  }
+  .ibtn.danger {
+    background: transparent;
+    border-color: var(--line-soft);
+    color: var(--err);
+  }
+  .ibtn.danger:hover:not(:disabled) {
+    background: var(--err-soft);
+    border-color: transparent;
+  }
+  .ibtn.ghost {
+    border-color: transparent;
     background: transparent;
     color: var(--muted);
-    font: 600 12px/1.2 var(--sans);
-    padding: 7px 9px;
-    border-radius: 7px;
-    cursor: pointer;
-    text-align: center;
   }
-  .tab[aria-selected="true"] {
-    background: var(--card);
+  .ibtn.ghost:hover:not(:disabled) {
+    background: var(--muted-bg);
     color: var(--text);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+  .ibtn[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .ibtn.recording {
+    box-shadow: 0 0 0 3px var(--err-soft);
+    background: var(--err);
+    border-color: var(--err);
+    color: #ffffff;
+  }
+  .ibtn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+  svg.ico {
+    width: 14.5px;
+    height: 14.5px;
+    flex: none;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+  .ibtn.sm svg.ico {
+    width: 13px;
+    height: 13px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .ibtn.spinning svg.ico { animation: spin 720ms linear infinite; }
+
+  /* Compact mode chips */
+  .seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    max-width: 100%;
+    border-radius: 9px;
+    background: var(--subtle);
+    border: 1px solid var(--line-soft);
+  }
+  .chip {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 6px;
+    height: 25px;
+    padding: 0 8px;
+    font: 400 11px/1 var(--sans);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .chip:hover {
+    color: var(--text);
+    background: var(--card);
+  }
+  .chip[aria-pressed="true"] {
+    background: var(--warn-soft);
+    color: var(--warn);
+    border-color: rgba(168, 94, 14, 0.25);
   }
 
   .banner {
-    padding: 8px 10px;
-    border-radius: 8px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+    padding: 6px 6px 6px 10px;
+    border-radius: 9px;
     font-size: 12px;
     border: 1px solid var(--line);
     background: var(--card);
+  }
+  #feedback-text {
+    min-width: 0;
+    flex: 1 1 0;
+    padding-top: 3px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .banner.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
   .banner.err { background: var(--err-soft); color: var(--err); border-color: transparent; }
   .banner.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+  .banner .ibtn.ghost { color: currentColor; opacity: 0.78; }
+  .banner .ibtn.ghost:hover { opacity: 1; background: rgba(127, 127, 127, 0.14); }
   .banner[hidden], .pane[hidden] { display: none !important; }
 
-  .pane { display: flex; flex-direction: column; gap: 10px; }
-  .card {
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 11px 12px;
+  .pane {
     display: flex;
     flex-direction: column;
     gap: 8px;
+    min-width: 0;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line-soft);
+    border-radius: 11px;
+    padding: 10px;
+    min-width: 0;
+    max-width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    box-shadow: var(--shadow-sm);
+  }
+  @media (min-width: 420px) {
+    .pane { gap: 10px; }
+    .card { padding: 11px 12px; gap: 8px; }
   }
   .card-hdr {
     display: flex;
-    align-items: baseline;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 4px 8px;
+    min-width: 0;
+  }
+  .card-hdr-end {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
   }
   .card h3 {
     margin: 0;
-    font-size: 13px;
-    font-weight: 650;
+    min-width: 0;
+    font-size: 12.5px;
+    font-weight: 500;
     letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
   }
   .hint {
     margin: 0;
-    font-size: 12px;
+    min-width: 0;
+    font-size: 11.5px;
     color: var(--muted);
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .code {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: bottom;
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: 10.5px;
+    line-height: 1.35;
     background: var(--subtle);
+    color: var(--subtle-ink);
     padding: 1px 5px;
     border-radius: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   pre.block {
     margin: 0;
-    padding: 8px 10px;
-    border-radius: 7px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 7px 9px;
+    border-radius: 8px;
     background: var(--subtle);
-    border: 1px solid var(--line);
-    font: 11.5px/1.45 var(--mono);
-    overflow-x: auto;
+    border: 1px solid var(--line-soft);
+    font: 11px/1.45 var(--mono);
+    overflow-x: hidden;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
     word-break: break-word;
   }
 
   .stats {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
-    gap: 6px;
+    gap: 5px;
+    min-width: 0;
   }
   .stat {
+    min-width: 0;
+    overflow: hidden;
     background: var(--subtle);
     border-radius: 8px;
-    padding: 7px 8px;
+    padding: 6px 4px;
     text-align: center;
   }
   .stat b {
     display: block;
-    font-size: 17px;
+    font-size: 15px;
+    font-weight: 400;
     line-height: 1.15;
     font-variant-numeric: tabular-nums;
   }
   .stat span {
-    font-size: 10.5px;
+    display: block;
+    font-size: 9.5px;
+    font-weight: 400;
     color: var(--muted);
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.02em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
+  /* Narrow-first wrapping form & toolbar rows */
   .row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-  }
-  input[type="text"], select {
-    appearance: none;
-    background: var(--subtle);
-    color: var(--text);
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    padding: 6px 9px;
-    font: 12.5px/1.3 var(--sans);
     min-width: 0;
   }
-  input[type="text"] { flex: 1 1 160px; }
-  button.btn {
+  .form-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .form-row > select {
+    flex: 1 1 92px;
+    width: 0;
+    min-width: 84px;
+    max-width: 100%;
+  }
+  @media (min-width: 380px) {
+    .form-row > select.compact {
+      flex: 0 0 auto;
+      width: auto;
+    }
+  }
+  .input-grp {
+    display: flex;
+    align-items: center;
+    flex: none;
+    width: 100%;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .form-row > .input-grp {
+    width: auto;
+    flex: 999 1 165px;
+  }
+  .input-grp > input[type="text"] {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+  }
+  .btn-grp {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+  }
+
+  input[type="text"], select {
     appearance: none;
-    border: 1px solid var(--line);
+    height: 30px;
     background: var(--subtle);
     color: var(--text);
-    border-radius: 7px;
-    padding: 6px 10px;
-    font: 600 12px/1.2 var(--sans);
-    cursor: pointer;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0 8px;
+    font: 12px/1 var(--sans);
+    min-width: 0;
+    max-width: 100%;
   }
-  button.btn.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #ffffff;
-  }
-  button.btn.danger {
-    background: var(--err-soft);
-    border-color: transparent;
-    color: var(--err);
-  }
-  button.btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
+  select {
+    padding-right: 20px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 10px) 52%, calc(100% - 6px) 52%;
+    background-size: 4px 4px, 4px 4px;
+    background-repeat: no-repeat;
   }
 
   .list {
     display: flex;
     flex-direction: column;
     gap: 5px;
-    max-height: 220px;
+    min-width: 0;
+    max-height: 210px;
     overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+  }
+  .list.static {
+    max-height: none;
+    overflow: visible;
   }
   .item {
+    min-width: 0;
     padding: 6px 8px;
-    border-radius: 7px;
+    border-radius: 8px;
     background: var(--subtle);
-    font-size: 12px;
+    font-size: 11.5px;
     display: flex;
     flex-direction: column;
     gap: 2px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .item-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px 6px;
+    min-width: 0;
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .item-top.nowrap {
+    flex-wrap: nowrap;
+  }
+  .item-top.nowrap strong {
+    flex: 1 1 0;
+  }
+  .item-top strong {
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .item-meta {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .item-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    margin-left: auto;
+  }
+  .cmd-line {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+    min-width: 0;
+    font-family: var(--mono);
     font-size: 11px;
-    color: var(--muted);
+    color: var(--subtle-ink);
   }
-  .item-top strong { color: var(--text); font-family: var(--mono); }
+  .cmd-line span {
+    min-width: 0;
+    flex: 1 1 0;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
 
+  /* Narrow-first responsive Key-Value grid */
   .kv {
     display: grid;
-    grid-template-columns: 132px 1fr;
-    gap: 4px 10px;
-    font-size: 12px;
-    align-items: baseline;
+    grid-template-columns: minmax(76px, 34%) minmax(0, 1fr);
+    gap: 5px 8px;
+    min-width: 0;
+    font-size: 11.5px;
+    align-items: start;
   }
-  .kv dt { color: var(--muted); font-weight: 500; }
-  .kv dd { margin: 0; font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+  .kv dt {
+    min-width: 0;
+    color: var(--muted);
+    font-weight: 400;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .kv dd {
+    margin: 0;
+    min-width: 0;
+    font-family: var(--mono);
+    font-size: 11px;
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .kv dd > span {
+    min-width: 0;
+    flex: 1 1 0;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
 
   .meter-track {
-    height: 10px;
+    height: 7px;
     border-radius: 999px;
     background: var(--subtle);
     overflow: hidden;
-    border: 1px solid var(--line);
+    border: 1px solid var(--line-soft);
   }
   .meter-bar {
     height: 100%;
     width: 0%;
     background: var(--accent);
     transition: width 60ms linear;
+  }
+  audio.player {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    height: 32px;
+  }
+
+  /* Edge-clamped floating tooltip (wraps cleanly if viewport is very narrow) */
+  .tip {
+    position: fixed;
+    z-index: 50;
+    pointer-events: none;
+    max-width: calc(100vw - 16px);
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--tip-bg);
+    color: var(--tip-fg);
+    font: 400 11px/1.25 var(--sans);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+  }
+  .tip[hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    .tab, .ibtn, .chip, .meter-bar { transition: none; }
+    .ibtn.spinning svg.ico { animation: none; }
   }
 </style>
 </head>
@@ -295,32 +701,53 @@
      Communicates exclusively via window.nsh.postMessage(JSON.stringify(...)) under strict CSP. -->
 <div class="app">
   <div class="top">
+    <div class="tabs" role="tablist" aria-label="Showcase sections">
+      <button class="tab" role="tab" type="button" data-tab="hooks" aria-selected="true" aria-label="Hooks" data-tip="Hooks">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.2 1.5L3.5 9h4.1l-.8 5.5L12.5 7H8.4l.8-5.5Z"/></svg>
+      </button>
+      <button class="tab" role="tab" type="button" data-tab="memory" aria-selected="false" aria-label="Memory &amp; MCP" data-tip="Memory &amp; MCP">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v4.2c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8v4.2c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V8"/></svg>
+      </button>
+      <button class="tab" role="tab" type="button" data-tab="actions" aria-selected="false" aria-label="Actions &amp; Notify" data-tip="Actions &amp; Notify">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.2L6.3 8l-3.8 3.8"/><path d="M8.2 11.8h5.3"/></svg>
+      </button>
+      <button class="tab" role="tab" type="button" data-tab="workspace" aria-selected="false" aria-label="Workspace &amp; Sessions" data-tip="Workspace &amp; Sessions">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.3c0-.7.6-1.3 1.3-1.3h3l1.4 1.6h5c.7 0 1.3.6 1.3 1.3v6c0 .7-.6 1.3-1.3 1.3H3.3C2.6 13.2 2 12.6 2 11.9V4.3Z"/></svg>
+      </button>
+      <button class="tab" role="tab" type="button" data-tab="voice" aria-selected="false" aria-label="Voice &amp; Media" data-tip="Voice &amp; Media">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.8" y="2" width="4.4" height="7.2" rx="2.2"/><path d="M3.5 7.4a4.5 4.5 0 0 0 9 0"/><path d="M8 11.9v2.3M5.8 14.2h4.4"/></svg>
+      </button>
+      <button class="tab" role="tab" type="button" data-tab="channel" aria-selected="false" aria-label="Channel &amp; Config" data-tip="Channel &amp; Config">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11"/><circle cx="5.8" cy="4.5" r="1.7" fill="var(--card)"/><circle cx="10.4" cy="11.5" r="1.7" fill="var(--card)"/></svg>
+      </button>
+    </div>
+
+    <button class="ibtn round" type="button" id="btn-refresh" aria-label="Sync state" data-tip="Sync state">
+      <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.4 8a5.4 5.4 0 1 1-1.4-3.6"/><path d="M13.5 2.4v2.5H11"/></svg>
+    </button>
+  </div>
+
+  <div class="subbar">
+    <span class="sec-title" id="sec-title">Hooks</span>
     <div class="badges">
       <span class="pill accent" id="badge-label">SHOWCASE</span>
-      <span class="pill" id="chat-mode">Connecting…</span>
-      <span class="pill" id="armed-pill">Armed: none</span>
-    </div>
-    <div class="row">
-      <button class="btn" type="button" id="btn-refresh" title="Send {type:'refresh'} + sync_state">Sync</button>
+      <span class="pill dot" id="chat-mode">Connecting…</span>
+      <span class="pill warn" id="armed-pill" hidden>Armed: none</span>
     </div>
   </div>
 
-  <div class="tabs" role="tablist" aria-label="Showcase sections">
-    <button class="tab" role="tab" type="button" data-tab="hooks" aria-selected="true">Hooks</button>
-    <button class="tab" role="tab" type="button" data-tab="memory" aria-selected="false">Memory &amp; MCP</button>
-    <button class="tab" role="tab" type="button" data-tab="actions" aria-selected="false">Actions</button>
-    <button class="tab" role="tab" type="button" data-tab="workspace" aria-selected="false">Workspace</button>
-    <button class="tab" role="tab" type="button" data-tab="voice" aria-selected="false">Voice &amp; Media</button>
-    <button class="tab" role="tab" type="button" data-tab="channel" aria-selected="false">Channel &amp; Config</button>
+  <div class="banner" id="feedback" hidden>
+    <span id="feedback-text"></span>
+    <button class="ibtn sm ghost" type="button" id="btn-dismiss-feedback" aria-label="Dismiss notice" data-tip="Dismiss">
+      <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+    </button>
   </div>
-
-  <div class="banner" id="feedback" hidden></div>
 
   <!-- TAB 1: HOOKS -->
   <section class="pane" id="pane-hooks">
     <div class="card">
       <div class="card-hdr">
-        <h3>Lifecycle Hook Counters (All 7 Events)</h3>
+        <h3>Lifecycle Counters</h3>
         <span class="hint" id="updated-at">seed</span>
       </div>
       <div class="stats">
@@ -337,25 +764,34 @@
 
     <div class="card">
       <div class="card-hdr">
-        <h3>One-Shot Hook Demos (Opt-In Safe)</h3>
-        <span class="code">hooks/showcase.sh</span>
+        <h3>One-Shot Hook Arm</h3>
+        <span class="code">showcase.sh</span>
       </div>
       <p class="hint">
-        Hooks never interfere with normal work unless armed below for one event or triggered with
-        <span class="code">#showcase-rewrite</span>, <span class="code">#showcase-block</span>, or <span class="code">#showcase-stop</span>.
+        Arm for one event, or tag inline with
+        <span class="code">#showcase-rewrite</span>, <span class="code">#showcase-block</span>, <span class="code">#showcase-stop</span>.
       </p>
       <div class="row">
-        <button class="btn" type="button" data-arm="rewrite_once">Arm PreToolUse Rewrite</button>
-        <button class="btn" type="button" data-arm="block_once">Arm PreToolUse Block</button>
-        <button class="btn" type="button" data-arm="stop_once">Arm Stop Continuation</button>
-        <button class="btn" type="button" data-arm="clear">Disarm</button>
+        <div class="seg" role="group" aria-label="Arm one-shot hook">
+          <button class="chip" type="button" data-arm="rewrite_once" aria-pressed="false" data-tip="Arm PreToolUse updatedInput rewrite once">Rewrite</button>
+          <button class="chip" type="button" data-arm="block_once" aria-pressed="false" data-tip="Arm PreToolUse exit-2 block once">Block</button>
+          <button class="chip" type="button" data-arm="stop_once" aria-pressed="false" data-tip="Arm Stop continuation once">Stop ×2</button>
+        </div>
+        <button class="ibtn sm" type="button" id="btn-disarm" data-arm="clear" aria-label="Disarm one-shot hook" data-tip="Disarm" disabled>
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M4.2 11.8l7.6-7.6"/></svg>
+        </button>
       </div>
     </div>
 
     <div class="card">
       <div class="card-hdr">
-        <h3>Live Hook &amp; Action Stream (<span class="code">state.json</span>)</h3>
-        <button class="btn danger" type="button" id="btn-clear-events" title="Declares confirm: true to show the Console confirmation dialog">Clear (Confirm Dialog)</button>
+        <h3>Event Stream</h3>
+        <div class="card-hdr-end">
+          <span class="code">state.json</span>
+          <button class="ibtn sm danger" type="button" id="btn-clear-events" aria-label="Clear event log (confirm dialog)" data-tip="Clear log (confirm dialog)">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.3h10M6 4.3V2.9c0-.4.3-.7.7-.7h2.6c.4 0 .7.3.7.7v1.4M4.4 4.3l.6 8.5c0 .6.5 1 1.1 1h3.8c.6 0 1-.4 1.1-1l.6-8.5"/></svg>
+          </button>
+        </div>
       </div>
       <div class="list" id="events-list"></div>
     </div>
@@ -365,15 +801,12 @@
   <section class="pane" id="pane-memory" hidden>
     <div class="card">
       <div class="card-hdr">
-        <h3>Embedded <span class="code">moejs</span> Memory Module</h3>
-        <span class="code">memory/memory.js</span>
+        <h3>Embedded Memory</h3>
+        <span class="code">memory.js</span>
       </div>
       <p class="hint">
-        Implements <span class="code">search</span> (pre-turn recall + <span class="code">memory_search</span>),
-        <span class="code">add</span> (<span class="code">memory_save</span>),
-        <span class="code">forget</span> (<span class="code">memory_forget</span>), and
-        <span class="code">ingest</span> (async post-turn capture; auto-distills <span class="code">Remember: …</span> / <span class="code">记住：…</span> lines),
-        strictly isolated per <span class="code">scope</span> in <span class="code">memory_state.json</span>.
+        <span class="code">search</span>, <span class="code">add</span>, <span class="code">forget</span>, and post-turn <span class="code">ingest</span>
+        (<span class="code">Remember: …</span> / <span class="code">记住：…</span>) isolated per <span class="code">scope</span>.
       </p>
       <div class="stats">
         <div class="stat"><b id="mem-total">0</b><span>Memories</span></div>
@@ -389,7 +822,7 @@
 
     <div class="card">
       <div class="card-hdr">
-        <h3>Recent Background <span class="code">ingest()</span> Exchanges</h3>
+        <h3>Background Ingest</h3>
         <span class="code">capture / top_k</span>
       </div>
       <div class="list" id="mem-ingested"></div>
@@ -397,11 +830,11 @@
 
     <div class="card">
       <div class="card-hdr">
-        <h3>On-Demand <span class="code">stdio</span> MCP Server &amp; <span class="code">mcp_tool</span> Hook</h3>
-        <span class="code">mcp/server.sh</span>
+        <h3>On-Demand MCP</h3>
+        <span class="code">server.sh</span>
       </div>
       <p class="hint">
-        Mention <span class="code">$mcp_showcase</span> in chat to call <span class="code">mcp_showcase__echo_fact</span>, or finish any chat turn to trigger the async <span class="code">TurnEnd</span> <span class="code">mcp_tool</span> hook (<span class="code">record_audit</span>), then press <b>Sync</b>.
+        Invoke <span class="code">$mcp_showcase</span> (<span class="code">echo_fact</span>) or finish any chat turn to fire async <span class="code">TurnEnd</span> <span class="code">record_audit</span>.
       </p>
       <div class="list" id="mcp-calls"></div>
     </div>
@@ -411,12 +844,17 @@
   <section class="pane" id="pane-actions" hidden>
     <div class="card">
       <div class="card-hdr">
-        <h3>1. Command Action + JSON Schema</h3>
-        <span class="code">record_note</span>
+        <h3>Command + Schema</h3>
+        <div class="card-hdr-end">
+          <span class="code">record_note</span>
+          <button class="ibtn sm" type="button" id="btn-bad-schema" aria-label="Test invalid JSON Schema" data-tip="Send invalid {} payload (schema check)">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4L1.9 13.1h12.2L8 2.4Z"/><path d="M8 6.4v3.1M8 11.4h.01"/></svg>
+          </button>
+        </div>
       </div>
-      <p class="hint">Runs synchronously via <span class="code">bash</span> with no LLM turn and pushes updated <span class="code">state.json</span>.</p>
-      <div class="row">
-        <select id="note-category" aria-label="Category">
+      <p class="hint">Runs synchronously via <span class="code">bash</span> with no LLM turn.</p>
+      <div class="form-row">
+        <select class="compact" id="note-category" aria-label="Category">
           <option value="idea">idea</option>
           <option value="hook">hook</option>
           <option value="memory">memory</option>
@@ -424,21 +862,24 @@
           <option value="canvas">canvas</option>
           <option value="channel">channel</option>
         </select>
-        <input type="text" id="note-title" placeholder="Write a note to state.json…" maxlength="200">
-        <button class="btn primary" type="button" id="btn-add-note">Save Note</button>
-        <button class="btn" type="button" id="btn-bad-schema" title="Sends {} to demonstrate JSON Schema validation failure">Test Invalid Schema</button>
+        <div class="input-grp">
+          <input type="text" id="note-title" placeholder="Write a note…" maxlength="200">
+          <button class="ibtn primary" type="button" id="btn-add-note" aria-label="Save note" data-tip="Save note">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+          </button>
+        </div>
       </div>
       <div class="list" id="notes-list"></div>
     </div>
 
     <div class="card">
       <div class="card-hdr">
-        <h3>2. Task-Backed Chat Action (No <span class="code">command</span>)</h3>
+        <h3>Task-Backed Action</h3>
         <span class="code">ask_inspector</span>
       </div>
-      <p class="hint">Queues an agent turn in the adjacent Console chat guided by <span class="code">canvas.instructions</span>, then writes findings back here.</p>
-      <div class="row">
-        <select id="inspect-focus" aria-label="Focus">
+      <p class="hint">Queues an agent turn in the adjacent chat via <span class="code">canvas.instructions</span>.</p>
+      <div class="form-row">
+        <select class="compact" id="inspect-focus" aria-label="Focus">
           <option value="workspace">workspace</option>
           <option value="hooks">hooks</option>
           <option value="memory">memory</option>
@@ -446,26 +887,34 @@
           <option value="config">config</option>
           <option value="channel">channel</option>
         </select>
-        <input type="text" id="inspect-note" placeholder="Optional question for Inspector…" maxlength="240">
-        <button class="btn primary" type="button" id="btn-ask-inspector">Ask in Chat</button>
+        <div class="input-grp">
+          <input type="text" id="inspect-note" placeholder="Optional question…" maxlength="240">
+          <button class="ibtn primary" type="button" id="btn-ask-inspector" aria-label="Ask Inspector in chat" data-tip="Ask Inspector in chat">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.8 2.2L7.2 8.8"/><path d="M13.8 2.2l-4.2 11.6-2.4-5-5-2.4 11.6-4.2Z"/></svg>
+          </button>
+        </div>
       </div>
       <pre class="block" id="inspector-report"></pre>
     </div>
 
     <div class="card">
       <div class="card-hdr">
-        <h3>3. Detached Wakeup (<span class="code">morph plugins notify</span>)</h3>
-        <span class="code">fire_notify</span>
+        <h3>Detached Wakeup</h3>
+        <span class="code">plugins notify</span>
       </div>
-      <p class="hint">Spawns a background process that sleeps and injects a follow-up message into a Console session.</p>
-      <div class="row">
-        <select id="notify-delay" aria-label="Delay">
-          <option value="2">2s delay</option>
-          <option value="5">5s delay</option>
+      <p class="hint">Spawns a detached worker that sleeps and injects a follow-up turn.</p>
+      <div class="form-row">
+        <select class="compact" id="notify-delay" aria-label="Delay" style="min-width: 64px; flex: 0 0 auto; width: auto;">
+          <option value="2">2s</option>
+          <option value="5">5s</option>
         </select>
         <select id="notify-session" aria-label="Target Console Session"></select>
+      </div>
+      <div class="input-grp">
         <input type="text" id="notify-msg" value="Ping from detached Showcase notify worker!" maxlength="240">
-        <button class="btn" type="button" id="btn-fire-notify">Fire Async Notify</button>
+        <button class="ibtn primary" type="button" id="btn-fire-notify" aria-label="Send delayed notify" data-tip="Send delayed async notify">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2a3.8 3.8 0 0 0-3.8 3.8v2.5L2.9 10.6h10.2l-1.3-2.1V6A3.8 3.8 0 0 0 8 2.2Z"/><path d="M6.5 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+        </button>
       </div>
       <p class="hint" id="last-notify"></p>
     </div>
@@ -475,19 +924,19 @@
   <section class="pane" id="pane-workspace" hidden>
     <div class="card">
       <div class="card-hdr">
-        <h3>Adjacent Chat Workspace</h3>
-        <span class="code">"capabilities": ["workspace"]</span>
+        <h3>Chat Workspace</h3>
+        <span class="code">workspace</span>
       </div>
-      <p class="hint">Delivered on <span class="code">init</span> and updated live via <span class="code">context_changed</span> / <span class="code">context_error</span>.</p>
+      <p class="hint">Live workspace context from <span class="code">init</span> &amp; <span class="code">context_changed</span>.</p>
       <dl class="kv" id="ws-kv"></dl>
     </div>
 
     <div class="card">
       <div class="card-hdr">
-        <h3>Watched Sessions (<span class="code">watch</span> &amp; <span class="code">open_session</span>)</h3>
-        <span class="code">MISTERMORPH_SESSION_ID</span>
+        <h3>Watched Sessions</h3>
+        <span class="code">watch</span>
       </div>
-      <p class="hint">Subscribes up to 32 session IDs to track live <span class="code">running</span> / <span class="code">waiting</span> transitions and jump chats.</p>
+      <p class="hint">Tracks live <span class="code">running</span> / <span class="code">waiting</span> states (up to 32 sessions).</p>
       <div class="list" id="sessions-list"></div>
     </div>
   </section>
@@ -496,42 +945,58 @@
   <section class="pane" id="pane-voice" hidden>
     <div class="card">
       <div class="card-hdr">
-        <h3>Host-Proxied Voice Bridge</h3>
-        <span class="code">"capabilities": ["voice"]</span>
+        <h3>Voice Bridge</h3>
+        <span class="code">voice</span>
       </div>
-      <p class="hint">Microphone capture, pitch detection, transcription, and TTS run in the Console host—no API keys or raw audio enter the iframe.</p>
+      <p class="hint">Host-proxied mic, pitch, STT, and TTS—no keys or raw audio enter the frame.</p>
       <dl class="kv" id="voice-caps"></dl>
       <div class="meter-track"><div class="meter-bar" id="voice-bar"></div></div>
-      <div class="row">
-        <span class="pill" id="voice-state-pill">state: idle</span>
-        <span class="pill" id="voice-pitch-pill">pitch: —</span>
+      <div class="row" style="justify-content: space-between;">
+        <div class="btn-grp">
+          <button class="ibtn primary round" type="button" id="btn-voice-ptt" aria-label="Record voice turn" data-tip="Record voice turn">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.8" y="2" width="4.4" height="7.2" rx="2.2"/><path d="M3.5 7.4a4.5 4.5 0 0 0 9 0"/><path d="M8 11.9v2.3M5.8 14.2h4.4"/></svg>
+          </button>
+          <button class="ibtn round" type="button" id="btn-voice-meter" aria-label="Listen-only level &amp; pitch meter" aria-pressed="false" data-tip="Level &amp; pitch meter">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h2l1.6-4.5L8.2 13l2.1-7.2L11.8 8H14"/></svg>
+          </button>
+          <button class="ibtn round" type="button" id="btn-voice-stop-send" aria-label="Stop &amp; send voice turn" data-tip="Stop &amp; send">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.6"/></svg>
+          </button>
+          <button class="ibtn round" type="button" id="btn-voice-cancel" aria-label="Cancel voice" data-tip="Cancel">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>
+          </button>
+        </div>
+        <div class="badges">
+          <span class="pill" id="voice-state-pill">idle</span>
+          <span class="pill" id="voice-pitch-pill">— Hz</span>
+        </div>
       </div>
-      <div class="row">
-        <button class="btn" type="button" id="btn-voice-meter">Start Meter / Pitch</button>
-        <button class="btn primary" type="button" id="btn-voice-ptt">Record Voice Turn</button>
-        <button class="btn" type="button" id="btn-voice-stop-send">Stop &amp; Send</button>
-        <button class="btn" type="button" id="btn-voice-cancel">Cancel</button>
-      </div>
-      <div class="row">
-        <input type="text" id="tts-text" value="Showcase plugin voice bridge is connected." maxlength="600">
-        <button class="btn" type="button" id="btn-voice-speak">Speak (TTS)</button>
-        <button class="btn" type="button" id="btn-voice-shush">Shush</button>
+      <div class="input-grp">
+        <input type="text" id="tts-text" value="Showcase plugin voice bridge is connected." maxlength="600" aria-label="TTS phrase">
+        <button class="ibtn" type="button" id="btn-voice-speak" aria-label="Speak via TTS" data-tip="Speak (TTS)">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6.2h2.6L8.6 3v10L5.1 9.8H2.5V6.2Z"/><path d="M10.8 5.6a3.4 3.4 0 0 1 0 4.8M12.6 3.8a6 6 0 0 1 0 8.4"/></svg>
+        </button>
+        <button class="ibtn" type="button" id="btn-voice-shush" aria-label="Stop TTS playback" data-tip="Stop speaking">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6.2h2.6L8.6 3v10L5.1 9.8H2.5V6.2Z"/><path d="M10.8 6l3.2 4M14 6l-3.2 4"/></svg>
+        </button>
       </div>
       <pre class="block" id="voice-transcript">No voice turn yet.</pre>
     </div>
 
     <div class="card">
       <div class="card-hdr">
-        <h3>Sandboxed Audio &amp; <span class="code">canvas.media</span></h3>
-        <span class="code">media-src</span>
+        <h3>Sandboxed Audio</h3>
+        <div class="card-hdr-end">
+          <span class="code">media-src</span>
+          <button class="ibtn sm primary" type="button" id="btn-play-chime" aria-label="Synthesize &amp; play WAV blob chime" data-tip="Synthesize &amp; play WAV chime">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 12.2V3.8l6.8-1.3v8.2"/><circle cx="4.5" cy="12.2" r="1.7"/><circle cx="11.3" cy="10.7" r="1.7"/></svg>
+          </button>
+        </div>
       </div>
       <p class="hint">
-        Inline <span class="code">blob:</span> audio works offline; external <span class="code">&lt;audio&gt;</span> loads only from origins whitelisted in <span class="code">canvas.media</span> (including <span class="code">{"config": "media_origin"}</span>).
+        Offline <span class="code">blob:</span> WAV chime + origins whitelisted in <span class="code">canvas.media</span>.
       </p>
-      <div class="row">
-        <button class="btn" type="button" id="btn-play-chime">Synthesize &amp; Play Blob Chime</button>
-      </div>
-      <audio id="blob-audio" controls style="width: 100%; height: 32px;"></audio>
+      <audio class="player" id="blob-audio" controls></audio>
     </div>
   </section>
 
@@ -539,40 +1004,55 @@
   <section class="pane" id="pane-channel" hidden>
     <div class="card">
       <div class="card-hdr">
-        <h3>Embedded <span class="code">moejs</span> Loopback Channel</h3>
-        <span class="code">channel/channel.js</span>
+        <h3>Loopback Channel</h3>
+        <span class="pill" id="channel-status">idle</span>
       </div>
-      <p class="hint" id="channel-status">idle</p>
       <p class="hint">
-        Enable <b>Run in Console</b> under <b>Settings › Channels › Plugin Showcase</b> (or run <span class="code">morph plugins channel showcase</span>), then test <span class="code">channel_post</span> or <span class="code">contacts_send</span> (<span class="code">showcase:demo</span>) and press <b>Sync</b>.
+        Enable under Settings › Channels › Plugin Showcase, then test <span class="code">channel_post</span> or <span class="code">contacts_send</span> (<span class="code">showcase:demo</span>).
       </p>
       <div class="list" id="channel-outbox"></div>
     </div>
 
     <div class="card">
       <div class="card-hdr">
-        <h3>Effective Config &amp; Secret Redaction</h3>
-        <span class="code">config (all 7 field types)</span>
+        <h3>Effective Config</h3>
+        <span class="code">7 types</span>
       </div>
       <dl class="kv" id="config-kv"></dl>
     </div>
 
     <div class="card">
       <div class="card-hdr">
-        <h3>Helper Roles &amp; Offered Cron Jobs</h3>
-        <span class="code">agents/ + jobs</span>
+        <h3>Roles &amp; Offered Jobs</h3>
+        <span class="code">plugin:showcase</span>
       </div>
-      <pre class="block">Role set (Console › Persona): plugin:showcase
-  • inspector  (agents/inspector.md — Read, Bash -> read_file, bash)
-  • scribe     (agents/scribe.md — [read_file, write_file])
-
-Offered cron jobs (opt-in, never auto-scheduled):
-  morph plugins jobs showcase
-  morph plugins jobs add showcase daily-pulse
-  morph plugins jobs add showcase channel-digest</pre>
+      <div class="list static" id="roles-jobs-list">
+        <div class="item">
+          <div class="item-top"><strong>inspector</strong><span class="item-meta">read_file, bash</span></div>
+          <div>Read-only auditor · <span class="code">agents/inspector.md</span></div>
+        </div>
+        <div class="item">
+          <div class="item-top"><strong>scribe</strong><span class="item-meta">read_file, write_file</span></div>
+          <div>Technical note writer · <span class="code">agents/scribe.md</span></div>
+        </div>
+        <div class="item">
+          <div class="item-top"><strong>daily-pulse</strong><span class="item-meta">0 9 * * *</span></div>
+          <div class="cmd-line" data-cmd="morph plugins jobs add showcase daily-pulse">
+            <span>morph plugins jobs add showcase daily-pulse</span>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-top"><strong>channel-digest</strong><span class="item-meta">*/30 * * * * (off)</span></div>
+          <div class="cmd-line" data-cmd="morph plugins jobs add showcase channel-digest">
+            <span>morph plugins jobs add showcase channel-digest</span>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 </div>
+
+<div class="tip" id="tip" role="tooltip" hidden></div>
 
 <script>
 (() => {
@@ -580,6 +1060,14 @@ Offered cron jobs (opt-in, never auto-scheduled):
 
   const $ = (id) => document.getElementById(id);
   const TABS = ["hooks", "memory", "actions", "workspace", "voice", "channel"];
+  const TAB_TITLES = {
+    hooks: "Hooks",
+    memory: "Memory & MCP",
+    actions: "Actions & Notify",
+    workspace: "Workspace & Sessions",
+    voice: "Voice & Media",
+    channel: "Channel & Config",
+  };
   let inChat = false;
   let actionBusy = false;
   let currentTab = "hooks";
@@ -597,25 +1085,86 @@ Offered cron jobs (opt-in, never auto-scheduled):
     state: "idle",
   };
 
+  /* ---- Edge-clamped tooltip for icon buttons ---- */
+  const tipEl = $("tip");
+  let tipTarget = null;
+  function hideTip() {
+    tipTarget = null;
+    tipEl.hidden = true;
+  }
+  function showTipFor(node) {
+    const label = node && node.dataset ? node.dataset.tip : "";
+    if (!label || node.disabled) {
+      hideTip();
+      return;
+    }
+    tipTarget = node;
+    tipEl.textContent = label;
+    tipEl.style.left = "8px";
+    tipEl.style.top = "8px";
+    tipEl.hidden = false;
+    const r = node.getBoundingClientRect();
+    const tw = tipEl.offsetWidth;
+    const th = tipEl.offsetHeight;
+    let left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
+    let top = r.bottom + 6;
+    if (top + th > window.innerHeight - 8) top = Math.max(8, r.top - th - 6);
+    tipEl.style.left = Math.round(left) + "px";
+    tipEl.style.top = Math.round(top) + "px";
+  }
+  document.addEventListener("mouseover", (e) => {
+    const t = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+    if (t) showTipFor(t);
+    else if (tipTarget) hideTip();
+  });
+  document.addEventListener("focusin", (e) => {
+    const t = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+    if (t && t.matches(":focus-visible")) showTipFor(t);
+  });
+  document.addEventListener("focusout", hideTip);
+  document.addEventListener("pointerdown", hideTip);
+  window.addEventListener("scroll", hideTip, true);
+
+  function svgIcon(paths) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "ico");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    for (const d of paths) {
+      const p = document.createElementNS(ns, "path");
+      p.setAttribute("d", d);
+      svg.appendChild(p);
+    }
+    return svg;
+  }
+
   function post(payload) {
     if (window.nsh && typeof window.nsh.postMessage === "function") {
       window.nsh.postMessage(JSON.stringify(payload));
     }
   }
 
+  function setBusy(busy) {
+    actionBusy = busy;
+    $("btn-refresh").classList.toggle("spinning", busy);
+  }
+
   function showFeedback(text, kind = "ok") {
-    const el = $("feedback");
+    const box = $("feedback");
     if (!text) {
-      el.hidden = true;
+      box.hidden = true;
       return;
     }
-    el.className = "banner " + kind;
-    el.textContent = text;
-    el.hidden = false;
+    box.className = "banner " + kind;
+    $("feedback-text").textContent = text;
+    box.hidden = false;
   }
 
   function setTab(tab, persist = true) {
     currentTab = TABS.includes(tab) ? tab : "hooks";
+    $("sec-title").textContent = TAB_TITLES[currentTab] || currentTab;
     document.querySelectorAll(".tab").forEach((btn) => {
       const active = btn.dataset.tab === currentTab;
       btn.setAttribute("aria-selected", active ? "true" : "false");
@@ -634,8 +1183,8 @@ Offered cron jobs (opt-in, never auto-scheduled):
       showFeedback("Another Canvas action is already in flight.", "warn");
       return;
     }
-    actionBusy = true;
-    showFeedback("Running action “" + name + "”…", "warn");
+    setBusy(true);
+    showFeedback("Running “" + name + "”…", "warn");
     post({ action: name, args: args || {} });
   }
 
@@ -648,9 +1197,13 @@ Offered cron jobs (opt-in, never auto-scheduled):
 
   function renderKV(container, entries) {
     container.replaceChildren();
-    for (const [k, v] of entries) {
+    for (const [k, v, actionNode] of entries) {
       container.appendChild(el("dt", "", k));
-      container.appendChild(el("dd", "", v === undefined || v === null || v === "" ? "—" : String(v)));
+      const dd = el("dd", "");
+      const span = el("span", "", v === undefined || v === null || v === "" ? "—" : String(v));
+      dd.appendChild(span);
+      if (actionNode) dd.appendChild(actionNode);
+      container.appendChild(dd);
     }
   }
 
@@ -667,6 +1220,27 @@ Offered cron jobs (opt-in, never auto-scheduled):
     }
   }
 
+  function makeCopyButton(value, label) {
+    if (!value || !navigator.clipboard) return null;
+    const btn = el("button", "ibtn sm ghost");
+    btn.type = "button";
+    btn.setAttribute("aria-label", label);
+    btn.dataset.tip = label;
+    btn.appendChild(svgIcon(["M5.5 5.5h7v7h-7z", "M3.5 10.5v-7h7"]));
+    btn.addEventListener("click", () => {
+      navigator.clipboard.writeText(value).then(
+        () => showFeedback("Copied to clipboard.", "ok"),
+        () => {}
+      );
+    });
+    return btn;
+  }
+
+  document.querySelectorAll(".cmd-line[data-cmd]").forEach((row) => {
+    const copyBtn = makeCopyButton(row.dataset.cmd, "Copy command");
+    if (copyBtn) row.appendChild(copyBtn);
+  });
+
   function renderWorkspace() {
     const kv = $("ws-kv");
     if (wsError) {
@@ -680,21 +1254,21 @@ Offered cron jobs (opt-in, never auto-scheduled):
     const cmdWs = pluginState && pluginState.last_workspace ? pluginState.last_workspace : null;
     if (!ws) {
       renderKV(kv, [
-        ["chat attached", inChat ? "yes (no folder attached to this chat)" : "no (standalone preview dialog)"],
+        ["attached", inChat ? "yes (no folder)" : "no (standalone)"],
         ["git", "—"],
-        ["last command stdin", cmdWs && cmdWs.dir ? cmdWs.dir : "null"],
+        ["stdin", cmdWs && cmdWs.dir ? cmdWs.dir : "null"],
       ]);
       return;
     }
     const git = ws.git
-      ? `${ws.git.host}/${ws.git.repo}${ws.git.branch ? " @ " + ws.git.branch : " (detached HEAD)"}`
-      : "none (not a single-origin hosted Git checkout)";
+      ? `${ws.git.host}/${ws.git.repo}${ws.git.branch ? " @ " + ws.git.branch : " (detached)"}`
+      : "none";
     renderKV(kv, [
       ["name", ws.name],
-      ["dir", ws.dir],
+      ["dir", ws.dir, makeCopyButton(ws.dir, "Copy workspace path")],
       ["source", ws.source],
       ["git", git],
-      ["last command stdin", cmdWs && cmdWs.dir ? cmdWs.dir : "(press Sync to capture on stdin)"],
+      ["stdin", cmdWs && cmdWs.dir ? cmdWs.dir : "(press Sync)"],
     ]);
   }
 
@@ -707,7 +1281,7 @@ Offered cron jobs (opt-in, never auto-scheduled):
 
     const consoleSessions = watchedList.filter((s) => s.startsWith("console:"));
     if (consoleSessions.length === 0) {
-      const opt = el("option", "", "(auto: latest console session)");
+      const opt = el("option", "", "auto (latest session)");
       opt.value = "";
       select.appendChild(opt);
     } else {
@@ -720,46 +1294,53 @@ Offered cron jobs (opt-in, never auto-scheduled):
     }
 
     if (watchedList.length === 0) {
-      box.appendChild(el("div", "item", "No conversation sessions recorded yet. Send a chat message first."));
+      box.appendChild(el("div", "item", "No sessions recorded yet. Send a chat message first."));
       return;
     }
     for (const sid of watchedList) {
       const status = liveSessions[sid] || "idle";
       const row = el("div", "item");
-      const top = el("div", "item-top");
+      const top = el("div", "item-top nowrap");
       top.appendChild(el("strong", "", sid));
+      const right = el("div", "item-right");
       const badgeClass = status === "running" ? "pill accent" : status === "waiting" ? "pill warn" : "pill";
-      top.appendChild(el("span", badgeClass, status));
-      row.appendChild(top);
+      right.appendChild(el("span", badgeClass, status));
       if (inChat && sid.startsWith("console:")) {
-        const actions = el("div", "row");
-        const btn = el("button", "btn", "Open in Chat");
+        const btn = el("button", "ibtn sm ghost");
         btn.type = "button";
+        btn.setAttribute("aria-label", "Open " + sid + " in chat");
+        btn.dataset.tip = "Open in chat";
+        btn.appendChild(svgIcon(["M4.5 11.5l7-7", "M6 4.5h5.5V10"]));
         btn.addEventListener("click", () => post({ type: "open_session", session: sid }));
-        actions.appendChild(btn);
-        row.appendChild(actions);
+        right.appendChild(btn);
       }
+      top.appendChild(right);
+      row.appendChild(top);
       box.appendChild(row);
     }
   }
 
   function renderVoice() {
     renderKV($("voice-caps"), [
-      ["in chat", inChat ? "true" : "false (voice requires adjacent chat)"],
+      ["in chat", inChat ? "true" : "false (chat required)"],
       ["available", voiceCaps.available],
-      ["can_record", voiceCaps.can_record],
-      ["can_speak", voiceCaps.can_speak],
-      ["can_meter", voiceCaps.can_meter],
-      ["can_pitch", voiceCaps.can_pitch],
+      ["rec / tts", `${Boolean(voiceCaps.can_record)} / ${Boolean(voiceCaps.can_speak)}`],
+      ["meter / pitch", `${Boolean(voiceCaps.can_meter)} / ${Boolean(voiceCaps.can_pitch)}`],
     ]);
-    $("voice-state-pill").textContent = "state: " + (voiceCaps.state || "idle");
+    const st = voiceCaps.state || "idle";
+    const stPill = $("voice-state-pill");
+    stPill.textContent = st;
+    stPill.className = st === "recording" ? "pill err dot" : st === "speaking" || st === "listening" ? "pill accent dot" : "pill";
+
     const busyOrNoChat = !inChat;
     $("btn-voice-meter").disabled = busyOrNoChat || !voiceCaps.can_meter;
+    $("btn-voice-meter").setAttribute("aria-pressed", st === "listening" ? "true" : "false");
     $("btn-voice-ptt").disabled = busyOrNoChat || !voiceCaps.can_record;
-    $("btn-voice-stop-send").disabled = busyOrNoChat || voiceCaps.state !== "recording";
-    $("btn-voice-cancel").disabled = busyOrNoChat || voiceCaps.state === "idle";
+    $("btn-voice-ptt").classList.toggle("recording", st === "recording");
+    $("btn-voice-stop-send").disabled = busyOrNoChat || st !== "recording";
+    $("btn-voice-cancel").disabled = busyOrNoChat || st === "idle";
     $("btn-voice-speak").disabled = busyOrNoChat || !voiceCaps.can_speak;
-    $("btn-voice-shush").disabled = busyOrNoChat || voiceCaps.state !== "speaking";
+    $("btn-voice-shush").disabled = busyOrNoChat || st !== "speaking";
   }
 
   function renderMemoryAndMCP() {
@@ -772,19 +1353,19 @@ Offered cron jobs (opt-in, never auto-scheduled):
     $("mem-ingests").textContent = mem.ingests ?? 0;
     $("mem-last-query").textContent = mem.last_query
       ? `Last search (${mem.last_scope || "scope"}): “${mem.last_query}”`
-      : "Last search: — (ask the agent to save a memory or send “Remember: I prefer dark mode”, then press Sync)";
+      : "Last search: — (save a memory or send “Remember: …”, then Sync)";
 
     const memBox = $("mem-items");
     memBox.replaceChildren();
     const items = Array.isArray(mem.items) ? mem.items : [];
     if (items.length === 0) {
-      memBox.appendChild(el("div", "item", "No memories stored yet. Use memory_save or write “Remember: <fact>” in chat."));
+      memBox.appendChild(el("div", "item", "No memories stored yet. Use memory_save or write “Remember: <fact>”."));
     } else {
       for (const m of items) {
         const row = el("div", "item");
         const top = el("div", "item-top");
         top.appendChild(el("strong", "", `[${m.scope || "owner"}] ${m.id || ""}`));
-        top.appendChild(el("span", "", `${m.via || "add"} · ${m.ts || ""}`));
+        top.appendChild(el("span", "item-meta", `${m.via || "add"} · ${m.ts || ""}`));
         row.appendChild(top);
         row.appendChild(el("div", "", m.text || ""));
         memBox.appendChild(row);
@@ -800,8 +1381,8 @@ Offered cron jobs (opt-in, never auto-scheduled):
       for (const ex of ingested) {
         const row = el("div", "item");
         const top = el("div", "item-top");
-        top.appendChild(el("strong", "", `[${ex.scope || "owner"}] ${ex.turns || 0} msgs (distilled: ${ex.distilled || 0})`));
-        top.appendChild(el("span", "", ex.ts || ""));
+        top.appendChild(el("strong", "", `[${ex.scope || "owner"}] ${ex.turns || 0} msgs (+${ex.distilled || 0})`));
+        top.appendChild(el("span", "item-meta", ex.ts || ""));
         row.appendChild(top);
         row.appendChild(el("div", "", ex.preview || ""));
         ingBox.appendChild(row);
@@ -813,13 +1394,13 @@ Offered cron jobs (opt-in, never auto-scheduled):
     mcpBox.replaceChildren();
     const calls = Array.isArray(mcp.calls) ? mcp.calls : [];
     if (calls.length === 0) {
-      mcpBox.appendChild(el("div", "item", "No MCP calls recorded yet. Finish a chat turn (TurnEnd mcp_tool hook) or invoke $mcp_showcase."));
+      mcpBox.appendChild(el("div", "item", "No MCP calls yet. Finish a turn (TurnEnd mcp_tool) or use $mcp_showcase."));
     } else {
       for (const c of calls) {
         const row = el("div", "item");
         const top = el("div", "item-top");
-        top.appendChild(el("strong", "", `mcp_showcase__${c.tool || "tool"}`));
-        top.appendChild(el("span", "", c.ts || ""));
+        top.appendChild(el("strong", "", c.tool || "tool"));
+        top.appendChild(el("span", "item-meta", c.ts || ""));
         row.appendChild(top);
         row.appendChild(el("div", "", c.detail || ""));
         mcpBox.appendChild(row);
@@ -831,12 +1412,17 @@ Offered cron jobs (opt-in, never auto-scheduled):
     pluginState = next && typeof next === "object" ? next : {};
     const totals = pluginState.totals || {};
     $("badge-label").textContent = pluginState.badge_label || "SHOWCASE";
-    $("updated-at").textContent = pluginState.updated_at ? "updated " + pluginState.updated_at : "seed";
+    $("updated-at").textContent = pluginState.updated_at || "seed";
 
     const armed = pluginState.armed_mode || "none";
+    const isArmed = armed !== "none";
     const armedEl = $("armed-pill");
-    armedEl.textContent = "Armed: " + armed;
-    armedEl.className = armed === "none" ? "pill" : "pill warn";
+    armedEl.textContent = armed.replace(/_once$/, "");
+    armedEl.hidden = !isArmed;
+    document.querySelectorAll(".chip[data-arm]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", btn.dataset.arm === armed ? "true" : "false");
+    });
+    $("btn-disarm").disabled = !isArmed;
 
     $("st-sessions").textContent = totals.sessions ?? 0;
     $("st-prompts").textContent = totals.prompts ?? 0;
@@ -851,7 +1437,7 @@ Offered cron jobs (opt-in, never auto-scheduled):
       pluginState.inspector_report || "No inspector report yet.";
     $("last-notify").textContent = pluginState.last_notify
       ? "Last notify: " + pluginState.last_notify
-      : "Requires a recorded console:<topic> session on the local Console machine.";
+      : "Requires a recorded console:<topic> session.";
     $("btn-ask-inspector").disabled = !inChat;
 
     // Events list
@@ -865,7 +1451,8 @@ Offered cron jobs (opt-in, never auto-scheduled):
         const item = el("div", "item");
         const top = el("div", "item-top");
         top.appendChild(el("strong", "", ev.kind || "Event"));
-        top.appendChild(el("span", "", `${ev.session || ""} · ${ev.ts || ""}`));
+        const meta = [ev.session, ev.ts].filter(Boolean).join(" · ");
+        if (meta) top.appendChild(el("span", "item-meta", meta));
         item.appendChild(top);
         item.appendChild(el("div", "", ev.detail || ""));
         evBox.appendChild(item);
@@ -880,7 +1467,7 @@ Offered cron jobs (opt-in, never auto-scheduled):
       const item = el("div", "item");
       const top = el("div", "item-top");
       top.appendChild(el("strong", "", n.category || "note"));
-      top.appendChild(el("span", "", n.ts || ""));
+      top.appendChild(el("span", "item-meta", n.ts || ""));
       item.appendChild(top);
       item.appendChild(el("div", "", n.title || ""));
       notesBox.appendChild(item);
@@ -888,18 +1475,21 @@ Offered cron jobs (opt-in, never auto-scheduled):
 
     // Channel outbox
     const ch = pluginState.channel || {};
-    $("channel-status").textContent = "Status: " + (ch.status || "idle");
+    const chSt = ch.status || "idle";
+    const chPill = $("channel-status");
+    chPill.textContent = chSt;
+    chPill.className = chSt === "running" ? "pill ok dot" : "pill";
     const outBox = $("channel-outbox");
     outBox.replaceChildren();
     const outItems = Array.isArray(ch.outbox) ? ch.outbox : [];
     if (outItems.length === 0) {
-      outBox.appendChild(el("div", "item", "Outbox empty. Send via channel_post or contacts_send to showcase:demo, then press Sync."));
+      outBox.appendChild(el("div", "item", "Outbox empty. Send to showcase:demo, then Sync."));
     } else {
       for (const msg of outItems) {
         const item = el("div", "item");
         const top = el("div", "item-top");
         top.appendChild(el("strong", "", `${msg.kind || "msg"} → ${msg.target || ""}`));
-        top.appendChild(el("span", "", msg.ts || ""));
+        top.appendChild(el("span", "item-meta", msg.ts || ""));
         item.appendChild(top);
         item.appendChild(el("div", "", msg.text || ""));
         outBox.appendChild(item);
@@ -909,16 +1499,14 @@ Offered cron jobs (opt-in, never auto-scheduled):
     // Config view
     const cfg = pluginState.config_view || {};
     renderKV($("config-kv"), [
-      ["badge_label (string)", cfg.badge_label],
-      ["recall (memory bool)", cfg.recall],
-      ["capture (memory bool)", cfg.capture],
-      ["top_k (memory number)", cfg.top_k],
-      ["inject_context (bool)", cfg.inject_context],
-      ["verbosity (select)", cfg.verbosity],
-      ["max_events (number)", cfg.max_events],
-      ["scratch_dir (path)", cfg.scratch_dir],
-      ["media_origin (string)", cfg.media_origin || "(empty)"],
-      ["api_secret (secret)", cfg.secret_configured ? "configured (redacted by host)" : "not set"],
+      ["badge_label", cfg.badge_label],
+      ["memory", `recall=${Boolean(cfg.recall)}, capture=${Boolean(cfg.capture)}, k=${cfg.top_k ?? "—"}`],
+      ["inject", cfg.inject_context],
+      ["verbosity", cfg.verbosity],
+      ["max_events", cfg.max_events],
+      ["scratch_dir", cfg.scratch_dir],
+      ["media_origin", cfg.media_origin || "(empty)"],
+      ["api_secret", cfg.secret_configured ? "configured (redacted)" : "not set"],
     ]);
 
     renderMemoryAndMCP();
@@ -960,6 +1548,8 @@ Offered cron jobs (opt-in, never auto-scheduled):
     btn.addEventListener("click", () => setTab(btn.dataset.tab, true));
   });
 
+  $("btn-dismiss-feedback").addEventListener("click", () => showFeedback(""));
+
   $("btn-refresh").addEventListener("click", () => {
     post({ type: "refresh" });
     runAction("sync_state", {});
@@ -976,43 +1566,61 @@ Offered cron jobs (opt-in, never auto-scheduled):
     });
   });
 
-  $("btn-add-note").addEventListener("click", () => {
+  function submitNote() {
     const title = $("note-title").value.trim();
     const category = $("note-category").value;
     if (!title) {
-      showFeedback("Enter a note title first (or press Test Invalid Schema to test rejection).", "warn");
+      showFeedback("Enter a note title first (or press ! to test schema rejection).", "warn");
       return;
     }
     $("note-title").value = "";
     runAction("record_note", { title, category });
+  }
+  $("btn-add-note").addEventListener("click", submitNote);
+  $("note-title").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitNote(); }
   });
 
   $("btn-bad-schema").addEventListener("click", () => {
     runAction("record_note", {});
   });
 
-  $("btn-ask-inspector").addEventListener("click", () => {
+  function submitInspector() {
+    if ($("btn-ask-inspector").disabled) return;
     const focus = $("inspect-focus").value;
     const note = $("inspect-note").value.trim();
     const args = note ? { focus, note } : { focus };
     runAction("ask_inspector", args);
+  }
+  $("btn-ask-inspector").addEventListener("click", submitInspector);
+  $("inspect-note").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitInspector(); }
   });
 
-  $("btn-fire-notify").addEventListener("click", () => {
+  function submitNotify() {
     const delay_seconds = Number($("notify-delay").value) || 2;
     const message = $("notify-msg").value.trim() || "Hello from Showcase notify!";
     const session = $("notify-session").value;
     const args = session ? { message, delay_seconds, session } : { message, delay_seconds };
     runAction("fire_notify", args);
+  }
+  $("btn-fire-notify").addEventListener("click", submitNotify);
+  $("notify-msg").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitNotify(); }
   });
 
   $("btn-voice-meter").addEventListener("click", () => post({ type: "voice_start", meter: true }));
   $("btn-voice-ptt").addEventListener("click", () => post({ type: "voice_start" }));
   $("btn-voice-stop-send").addEventListener("click", () => post({ type: "voice_stop", send: true }));
   $("btn-voice-cancel").addEventListener("click", () => post({ type: "voice_cancel" }));
-  $("btn-voice-speak").addEventListener("click", () => {
+  function submitSpeak() {
+    if ($("btn-voice-speak").disabled) return;
     const text = $("tts-text").value.trim();
     if (text) post({ type: "voice_speak", text });
+  }
+  $("btn-voice-speak").addEventListener("click", submitSpeak);
+  $("tts-text").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitSpeak(); }
   });
   $("btn-voice-shush").addEventListener("click", () => post({ type: "voice_shush" }));
 
@@ -1035,8 +1643,8 @@ Offered cron jobs (opt-in, never auto-scheduled):
       case "init": {
         inChat = Boolean(msg.chat);
         const modeEl = $("chat-mode");
-        modeEl.textContent = inChat ? "Beside Chat" : "Standalone Dialog";
-        modeEl.className = inChat ? "pill ok" : "pill";
+        modeEl.textContent = inChat ? "Chat" : "Standalone";
+        modeEl.className = inChat ? "pill ok dot" : "pill dot";
 
         if (msg.ui_state && typeof msg.ui_state === "object" && msg.ui_state.tab) {
           setTab(String(msg.ui_state.tab), false);
@@ -1077,16 +1685,16 @@ Offered cron jobs (opt-in, never auto-scheduled):
         break;
 
       case "action": {
-        actionBusy = false;
+        setBusy(false);
         if (msg.ok) {
           if (msg.session) {
             syncWatchedSessions([msg.session, ...watchedList]);
             renderSessions();
           }
-          const suffix = msg.task_id ? ` (queued chat task ${msg.task_id})` : "";
-          showFeedback(`Action “${msg.action}” succeeded${suffix}.`, "ok");
+          const suffix = msg.task_id ? ` (task ${msg.task_id})` : "";
+          showFeedback(`“${msg.action}” completed${suffix}.`, "ok");
         } else {
-          showFeedback(`Action “${msg.action}” failed [${msg.code || "error"}]: ${msg.error || "declined"}`, "err");
+          showFeedback(`“${msg.action}” failed [${msg.code || "error"}]: ${msg.error || "declined"}`, "err");
         }
         break;
       }
@@ -1104,7 +1712,7 @@ Offered cron jobs (opt-in, never auto-scheduled):
         const pct = Math.max(0, Math.min(100, Math.round((Number(msg.level) || 0) * 100)));
         $("voice-bar").style.width = pct + "%";
         $("voice-pitch-pill").textContent =
-          msg.pitch && msg.pitch > 0 ? `pitch: ${ Number(msg.pitch).toFixed(1) } Hz` : "pitch: —";
+          msg.pitch && msg.pitch > 0 ? `${Number(msg.pitch).toFixed(1)} Hz` : "— Hz";
         if (msg.user_text || msg.agent_text || msg.empty) {
           const lines = [];
           if (msg.turn) lines.push(`Turn #${msg.turn}${msg.task_id ? " (" + msg.task_id + ")" : ""}`);

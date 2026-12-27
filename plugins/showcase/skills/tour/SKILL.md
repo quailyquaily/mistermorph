@@ -43,9 +43,9 @@ Offer or run any of these safe, self-contained demonstrations when requested:
 - **`PreToolUse` block (`exit 2`)**:
   Run `echo "blocked" #showcase-block` to show how a hook refuses a tool call before execution with a custom reason.
 - **`Stop` hook continuation (`exit 2`)**:
-  Tell the person they can include `#showcase-stop` in a message (or click **Arm Stop Continuation** in the Canvas) so the `Stop` hook sends the first draft back once for a one-line verification footer.
+  Tell the person they can include `#showcase-stop` in a message (or arm **Stop ×2** in the Canvas) so the `Stop` hook sends the first draft back once for a one-line verification footer.
 - **Asynchronous background callback (`morph plugins notify`)**:
-  In Console chats, run a detached helper with **`keep_running: true`** on the `bash` tool call (or click **Fire Async Notify** in the Canvas):
+  In Console chats, run a detached helper with **`keep_running: true`** on the `bash` tool call (or trigger the **Send delayed async notify** bell button in the Canvas):
   ```bash
   nohup bash "$SHOWCASE_PLUGIN_ROOT/hooks/showcase.sh" bg-notify 3 "Hello from a detached Showcase background worker!" >/dev/null 2>&1 &
   ```
