@@ -109,3 +109,16 @@ Decisions: treat any descendant with `len(Args) == 0` and any snapshot error on 
 Installs: none.
 Tests: `go test -race ./internal/codersessions ./internal/channelruntime/awareness ./internal/configsettings ./internal/configtools ./internal/configdefaults` (pass), `nsh check` in `web/console-nsh` (pass), and `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` with throwaway `HOME` (exit 0).
 Not checked: real-account end-to-end 30m idle sleep/wake against external authenticated `codex`/`claude`/`agy`/`grok` providers (covered deterministically with fake CLI servers, injectable clocks, and process snapshots).
+
+## factory · review · 2026-12-27 14:26
+head: d0a73fe84d572fbf5c9d6a358a0650408a22ca33
+verdict: fix
+fix:
+- [P1] internal/codersessions/sleep.go:502-504: matching the root executable basename still exempts ordinary work started within 30 seconds (reproduced with `node cli.js` spawning `node server.js`; SweepIdle slept the session and killed the server). Sharing an interpreter does not establish helper identity; live user work must block sleep regardless of startup time, so the startup window must not exempt a descendant merely because its executable matches the root's.
+- [P1] internal/codersessions/sleep.go:243-250: Grok sessions are treated as resumable solely because they have an ID. With `MM_GROK_CAPS=none` the sweep slept the session and the next turn issued `session/new`, losing conversation context (grok.go only reopens via session/resume or session/load when the advertised capabilities allow it). A session may be slept only when its backend can actually reopen it; ACP sessions must support reopening before automatic sleep is allowed.
+- [P1] internal/codersessions/sleep.go:378, internal/codersessions/rpc.go:266-272: automatic sleep immediately kills processes whose grace is zero, including Codex, Claude and headless Agy (an EOF-aware probe process was killed before completing cleanup; with a 500ms grace it exited normally). Idle sleep must allow graceful shutdown after stdin close before forced termination.
+notes:
+- [P2] internal/codersessions/sleep.go:495-513: a simulated `node codex.js app-server` -> native `codex app-server` tree blocks sleep indefinitely; the startup heuristic does not recognize this launcher relationship.
+- Round 1 P1s resolved: empty-Args panic fixed (unverifiable descendants block sleep with cooldown), helper-subtree traversal and MCP-path matching fixed, snapshot-error cooldown and awareness timeout wiring confirmed.
+- Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass (179 packages); targeted idle-sleep tests pass, including -race; `nsh check` pass; `web/console-nsh/scripts/test.sh` pass (270 files, 0 failed; one unrelated timing failure passed on retry); config-field node tests 4/4 pass. Manager re-ran gofmt check, go vet and go test for internal/codersessions with throwaway HOME (pass). The three P1 findings were reproduced with temporary Go overlay probes using fake CLI servers and process trees.
+- Not checked: real-account end-to-end 30m idle sleep/wake against external authenticated codex/claude/agy/grok providers (covered deterministically with fake servers, injectable clocks and process snapshots); macOS/Windows live behaviour.
