@@ -156,3 +156,13 @@ Decisions: defer initial phone fallback snapshot seeding by one microtask and ga
 Installs: none.
 Tests: `nsh check` in `web/console-nsh` (0 errors, 0 warnings), `node --test lib/core/topic-activity.test.mjs lib/core/chat-away-recaps.test.mjs` (pass), `web/console-nsh/scripts/test.sh` (272 files, 0 failed), `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` with throwaway `HOME` (exit 0), and `git diff --check origin/master...HEAD` (clean).
 Not checked: live visual inspection on physical desktop/mobile devices against an external LLM provider (covered by headless and Chrome test suites).
+
+## factory · review · 2026-12-27 17:10
+head: 58253df9b55cc227a7551d42251bd553c7ac5463
+verdict: pass
+notes:
+- [P2] web/console-nsh/pages/solo/soloAwayDigest.ts:391: after the user returns but before the refresh completes, a thread that was running at leave and just enters waiting-for-answer/approval can still be counted in the away digest: ordinary threads entering a waiting state do not synchronously update the topic's updated_at, so the state difference alone passes the check. The digest should count only state changes that occurred between leaving and returning; the added slow-refresh test covers only tasks completing after return.
+- [P2] web/console-nsh/pages/solo/soloAwayDigest.ts:384: when pending > 0 and approvals = 0, ordinary pending is still counted in the digest and shown at line 309 as waiting for approval. Follow Solo's own distinction: only `approval` means a user action is needed, plain `pending` does not.
+- [P3] cmd/mistermorph/consolecmd/away_recap.go:353: with only _solo tasks, a missing topic record, and Solo not yet initialized, GET calls ensureSoloTopic() and may write a topic log. GET should stay read-only and return an empty list when the topic is missing.
+Round 2 P1 (Solo presence tracked only while SoloDashboard mounted) resolved: page-level useSoloAwayTracker wired in ChatPage while soloMode is active, phone sheet stays lazy. Round 2 P2 busy-settle 60s throttle bypass resolved (deferred retry timer). Round 1 P1s remain resolved.
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` pass; `nsh check` pass; `web/console-nsh/scripts/test.sh` pass (272 files, 0 failed); `node --test lib/core/topic-activity.test.mjs lib/core/chat-away-recaps.test.mjs` pass (25); `git diff --check origin/master...HEAD` pass. Phone sheet-unmounted leave tracking and busy 60s-cap regression tests pass. 36 changed files, none in never paths; 6 commits are FT369 work and master merges only. Installs: TypeScript 7.0.2 auto-downloaded by nsh check; locked nsh-extra 0.10.1. Not checked: live LLM provider, visual/interaction on real desktop/mobile devices; 45s timeout verified by code only. No P0.
