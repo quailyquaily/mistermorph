@@ -184,14 +184,7 @@ func ClassifyQuestionWaitingKind(choicesOnly bool, options []string) string {
 }
 
 func redactWithGuard(g *guard.Guard, s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	if g != nil && g.Enabled() {
-		s, _ = g.RedactString(s)
-	}
-	return s
+	return plugins.RedactTurnText(g, s)
 }
 
 func resolvePluginTurnUsage(ctx context.Context, usageDBPath string, runCtx *agent.Context) *plugins.Usage {

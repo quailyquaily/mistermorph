@@ -544,7 +544,7 @@ mv "`+eventsDir+`/${ev}-${seq}.tmp" "`+eventsDir+`/${ev}-${seq}.json"
 					ID:   "call_ask_1",
 					Name: "ask_user",
 					Arguments: map[string]any{
-						"question": "Which branch should we inspect?\ntoken=sk_secret_ask_123456",
+						"question": "Which branch should we inspect?\ntoken=sk_secret_ask_123456\n{\"MISTER_MORPH_CONSOLE_PASSWORD\":\"horse+battery\"}\nexport \"MISTER_MORPH_CONSOLE_PASSWORD=correct staple+battery\"",
 						"options":  []any{"main", "release"},
 					},
 				}},
@@ -647,6 +647,12 @@ mv "`+eventsDir+`/${ev}-${seq}.tmp" "`+eventsDir+`/${ev}-${seq}.json"
 			askSum, _ := turns[0]["ask_summary"].(string)
 			if strings.Contains(askSum, "Which branch should we inspect?") && !strings.Contains(askSum, "sk_secret_ask_123456") {
 				sawWaitingDuringAsk = true
+			}
+			// Guard is on here: it takes the variable's name, and the value must still go.
+			for _, leak := range []string{"horse", "staple", "battery"} {
+				if strings.Contains(askSum, leak) {
+					t.Errorf("TurnEnd ask_summary leaked %q with Guard on: %q", leak, askSum)
+				}
 			}
 		}
 		return runtimecontrol.Answer{Option: 1, Text: "release"}, nil

@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/quailyquaily/mistermorph/guard"
 )
 
 func TestRedactHookText_ValueBoundaries(t *testing.T) {
@@ -182,7 +184,7 @@ var hookPlants = []hookPlant{
 }
 
 var (
-	hookPlantKeys     = []string{"PASSWORD", "API_KEY", "DB_PASSWORD", "CLIENT_SECRET", "ACCESS_TOKEN", "AWS_SECRET_ACCESS_KEY"}
+	hookPlantKeys     = []string{"PASSWORD", "API_KEY", "DB_PASSWORD", "CLIENT_SECRET", "ACCESS_TOKEN", "AWS_SECRET_ACCESS_KEY", "MISTER_MORPH_CONSOLE_PASSWORD", "MISTER_MORPH_LLM_API_KEY"}
 	hookPlantPrefixes = []string{"", "Allow command: ", "Don't run ", `He said "wait: `, "(y/n)? ", "$ ", "item/commandExecution/requestApproval\n  ", "error: exit 1: ", "it's 100% done) "}
 	hookPlantSuffixes = []string{"", "\nnext line", "\n  and 'more"}
 	hookPlantGlue     = []string{
@@ -237,6 +239,57 @@ func checkHookPlant(t *testing.T, p hookPlant, key, prefix, suffix, lead, glue s
 	if again := r.redactHookText(got); again != got {
 		t.Fatalf("%s: not stable on its own output\n input %q\n once %q\ntwice %q", p.name, input, got, again)
 	}
+	// The way a caller sends it: RedactTurnText with Guard on, then the hook's own redaction.
+	turn := RedactTurnText(hookTestGuard, input)
+	got = r.redactHookText(turn)
+	for _, chunk := range []string{hookPlantA, hookPlantB} {
+		if strings.Contains(turn, chunk) || strings.Contains(got, chunk) {
+			t.Fatalf("%s: leaked %q with Guard on\nsecret %q\n input %q\n turn %q\noutput %q", p.name, chunk, secret, input, turn, got)
+		}
+	}
+}
+
+var hookTestGuard = guard.New(guard.Config{Enabled: true}, nil, nil)
+
+// Guard replaces the name of a MISTER_MORPH_* variable. Where it ran first, the mark it left in
+// the key's place still names a credential.
+func TestRedactHookText_KeyNameAlreadyRedacted(t *testing.T) {
+	var r *Run
+	cases := []struct {
+		name  string
+		input string
+		gone  []string
+		want  string
+	}{
+		{"JSON key", `{"MISTER_MORPH_CONSOLE_PASSWORD":"horse+battery"}`, []string{"horse", "battery"}, `{"[redacted_env]":"[redacted]"}`},
+		{"nested JSON key with a blank in the value", `{"env":{"MISTER_MORPH_LLM_API_KEY":"sk-abc def"}}`, []string{"sk-abc", "def"}, `{"env":{"[redacted_env]":"[redacted]"}}`},
+		{"JSON inside a string", `said {\"MISTER_MORPH_CONSOLE_PASSWORD\":\"horse battery\"}`, []string{"horse", "battery"}, ""},
+		{"quoted assignment with a blank", `export "MISTER_MORPH_CONSOLE_PASSWORD=correct horse+battery" FOO=bar`, []string{"correct", "horse", "battery"}, ""},
+		{"colon form", `MISTER_MORPH_CONSOLE_PASSWORD: "correct horse"`, []string{"correct", "horse"}, ""},
+		{"a mark that is not a key stays", `upstream said [redacted]: 401 for [redacted_jwt]: retry later`, nil, `upstream said [redacted]: 401 for [redacted_jwt]: retry later`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// As callers send it, and with Guard having run first on its own.
+			guarded, _ := hookTestGuard.RedactString(tc.input)
+			for how, got := range map[string]string{
+				"turn text":   r.redactHookText(RedactTurnText(hookTestGuard, tc.input)),
+				"guard first": r.redactHookText(guarded),
+			} {
+				for _, gone := range tc.gone {
+					if strings.Contains(got, gone) {
+						t.Errorf("%s: %q survived in %q", how, gone, got)
+					}
+				}
+				if tc.want != "" && got != tc.want {
+					t.Errorf("%s: got %q, want %q", how, got, tc.want)
+				}
+				if strings.Contains(got, hookMarkedKeyName) {
+					t.Errorf("%s: the stand-in key name came out: %q", how, got)
+				}
+			}
+		})
+	}
 }
 
 func TestRedactHookText_PlantedSecretNeverSurvives(t *testing.T) {
@@ -270,6 +323,7 @@ func FuzzRedactHookTextPlantedSecret(f *testing.F) {
 	for i := range hookPlants {
 		f.Add(uint8(i), "", "&horse+", "Don't run ")
 		f.Add(uint8(i), `"`, `\" '`, "")
+		f.Add(uint8(i+6*len(hookPlants)), "", " horse+", "")
 	}
 	f.Fuzz(func(t *testing.T, tmpl uint8, lead, glue, prefix string) {
 		p := hookPlants[int(tmpl)%len(hookPlants)]
@@ -281,7 +335,7 @@ func FuzzRedactHookTextPlantedSecret(f *testing.F) {
 		if len(lead)+len(glue)+len(prefix) > 200 || !hookPlantUsable(p, prefix, lead, glue) || strings.ContainsAny(prefix, "\x00'\"\\") {
 			t.Skip()
 		}
-		checkHookPlant(t, p, "PASSWORD", prefix, "", lead, glue)
+		checkHookPlant(t, p, hookPlantKeys[int(tmpl)/len(hookPlants)%len(hookPlantKeys)], prefix, "", lead, glue)
 	})
 }
 

@@ -297,11 +297,48 @@ func clipHookRedactInput(s string) string {
 	return s[:cut]
 }
 
+// RedactTurnText prepares an ask summary or an error for TurnEnd: the credentials it names by key
+// go first, then Guard's own rules. The order matters. Guard replaces the name of a
+// MISTER_MORPH_* variable and the first word of a value, quote included, and after that the text
+// no longer says where the value ends (`"KEY=a b"` is left as `"[redacted_env]=[redacted] b"`).
+func RedactTurnText(g *guard.Guard, s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	s = redactHookSensitiveText(s)
+	if g != nil && g.Enabled() {
+		s, _ = g.RedactString(s)
+	}
+	return s
+}
+
 // redactHookSensitiveText redacts the credentials that s names by key.
 func redactHookSensitiveText(s string) string {
 	s = strings.ReplaceAll(clipHookRedactInput(s), hookOpenEnd, "\uFFFD")
-	return strings.ReplaceAll(redactHookLevel(s, 0), hookOpenEnd, "")
+	for _, re := range []*regexp.Regexp{hookMarkedKeyRe, hookMarkedEnvKeyRe} {
+		s = re.ReplaceAllString(s, hookMarkedKeyName+"${1}"+hookMarkedKeyEnd+"${2}")
+	}
+	s = strings.ReplaceAll(redactHookLevel(s, 0), hookOpenEnd, "")
+	return hookMarkedKeyNameRe.ReplaceAllString(s, "[redacted${1}]")
 }
+
+// A redactor that ran before this one may have replaced a key's name and left its value, or part
+// of it: Guard turns `{"MISTER_MORPH_X":"a b"}` into `{"[redacted_env]":"a b"}`. A redaction mark
+// where a key stands (`[redacted_env]=`, `"[redacted]":`) is a sensitive key. For the passes it is
+// written as a name they read as one, and written back after them.
+const (
+	hookMarkedKeyName = "MISTER_MORPH_HOOK_MARKED_KEY"
+	hookMarkedKeyEnd  = "_END"
+)
+
+var (
+	// `[redacted…]=` and `"[redacted…]":` for any mark; a bare `[redacted_env]:` too, since that
+	// mark only ever stands for a name. A bare `[redacted]:` is prose (`Bearer [redacted]: 401`).
+	hookMarkedKeyRe     = regexp.MustCompile(`\[redacted(_[a-z0-9_]{1,40})?\]((?:\\*["'])?[ \t]*=|\\*["'][ \t]*:)`)
+	hookMarkedEnvKeyRe  = regexp.MustCompile(`\[redacted(_env)\]([ \t]*:)`)
+	hookMarkedKeyNameRe = regexp.MustCompile(hookMarkedKeyName + `(_[a-z0-9_]{1,40})?` + hookMarkedKeyEnd)
+)
 
 func redactHookLevel(s string, depth int) string {
 	if s == "" {

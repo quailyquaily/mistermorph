@@ -555,10 +555,7 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 			if pluginRun.HasTurnEnd() {
 				dedupKey := directCoderAskDedupKey(askCtx, q)
 				if _, loaded := seenQuestions.LoadOrStore(dedupKey, true); !loaded {
-					askSummary := strings.TrimSpace(q.Text)
-					if outputGuard := approvalGuardForGeneration(generation); outputGuard != nil && outputGuard.Enabled() {
-						askSummary, _ = outputGuard.RedactString(askSummary)
-					}
+					askSummary := plugins.RedactTurnText(approvalGuardForGeneration(generation), q.Text)
 					waitingKind := taskruntime.ClassifyQuestionWaitingKind(q.ChoicesOnly, q.Options)
 					go pluginRun.TurnEndWith(context.WithoutCancel(askCtx), taskText, nil, "", plugins.TurnEndEvent{
 						Outcome:     plugins.TurnOutcomeWaiting,
@@ -618,9 +615,7 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 				if errSummary == "" {
 					errSummary = strings.TrimSpace(runErr.Error())
 				}
-				if outputGuard := approvalGuardForGeneration(generation); outputGuard != nil && outputGuard.Enabled() {
-					errSummary, _ = outputGuard.RedactString(errSummary)
-				}
+				errSummary = plugins.RedactTurnText(approvalGuardForGeneration(generation), errSummary)
 			}
 			go pluginRun.TurnEndWith(context.WithoutCancel(ctx), taskText, nil, "", plugins.TurnEndEvent{
 				Outcome:   outcome,
