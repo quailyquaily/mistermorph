@@ -44,6 +44,8 @@ When the file changed under the board (a `git pull`), it is read in before it is
 
 A file that is not valid JSON, such as one with merge conflict markers, or that is JSON but not a boards file through and through (no `boards` list, a board without a `cards` list, a card without an `id`, a field of the wrong kind, another `version`) is **left untouched** and nothing is read from it: no card is added, changed or removed here because of it. The board shows the problem, and reads and writes again after you fixed the file and pressed **Write project file now**.
 
+The same goes for a file that cannot be taken in whole. An id names one thing: a card id is in the file once, not once per board, and is not also a board's id; and a board or card of the file must not be something else on this machine already (a card of another board, a board of another workspace or one that is not shared). A file with more new cards or boards than there is room for (400 cards a board, 24 boards) is refused in the same way. So a file is read in with every board and card it has, or not at all.
+
 The file is written while the board's page is open, and a few seconds after any conversation's turn ends (a `TurnEnd` hook), whichever comes first.
 
 ## Issues from GitHub or Gitea

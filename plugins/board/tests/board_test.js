@@ -867,6 +867,114 @@ function testInvalidSharedFile() {
   check("and the next write has this machine's new card", state.outbox.jobs[key].text.includes("three") && state.outbox.jobs[key].seen === "8 8");
 }
 
+// A boards file that reads but cannot be taken in whole is refused whole too: an id is one thing
+// in the file and on this machine, so nothing of an accepted file is ever left out and then lost
+// with the next write.
+function testSharedConflict() {
+  group = "shared file conflict";
+  const ctx = makeCtx(Date.parse("2026-01-02T00:00:00Z"));
+  const { state, board } = newBoard(ctx, { parallel: 2, project_sync: true });
+  const second = B.saveBoard(state, { name: "Beta", workspace_dir: "/w/alpha", project_sync: true }, ctx);
+  const priv = B.saveBoard(state, { name: "Private", workspace_dir: "/w/alpha" }, ctx);
+  const far = B.saveBoard(state, { name: "Far", workspace_dir: "/w/far", project_sync: true }, ctx);
+  const one = add(state, board, ctx, "one");
+  const beta = add(state, second, ctx, "beta card");
+  const privCard = add(state, priv, ctx, "private card");
+  const farCard = add(state, far, ctx, "far card");
+  const key = "project-" + ctx.sha("/w/alpha").slice(0, 16);
+  const farKey = "project-" + ctx.sha("/w/far").slice(0, 16);
+  B.finalize(state, ctx);
+  state.inbox_0 = { job: key, kind: "synced", hash: state.outbox.jobs[key].hash, seen: "7 7" };
+  state.inbox_1 = { job: farKey, kind: "synced", hash: state.outbox.jobs[farKey].hash, seen: "9 9" };
+  B.drainInbox(state, ctx);
+  B.finalize(state, ctx);
+  eq("the boards are shared", [state.outbox.order, board.sync.seen, far.sync.seen], ["", "7 7", "9 9"]);
+
+  const card = (id, over) => Object.assign({ id, title: "card " + id, body: "", column: "todo", order: 1, coder: "", model_profile: "", created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-03-01T00:00:00.000Z" }, over);
+  const mine = (c, over) => Object.assign(Object.fromEntries(B.SHARED_CARD_FIELDS.map((f) => [f, c[f]])), over);
+  const file = (alpha, betaCards, more) => ({
+    version: 1,
+    boards: [{ id: board.id, name: "Alpha", cards: alpha }, { id: second.id, name: "Beta", cards: betaCards }].concat(more || []),
+  });
+  const cases = [
+    ["a new card in two boards", file([mine(one), card("c_dup")], [mine(beta), card("c_dup", { title: "the other" })]), "has the card c_dup twice"],
+    ["a card of one board also in the other", file([mine(one)], [mine(beta), mine(one, { title: "moved?" })]), "twice"],
+    ["a card in a board that is new here and in one that is not", file([mine(one), card("c_dup")], [mine(beta)], [{ id: "b_new", name: "New", cards: [card("c_dup")] }]), "has the card c_dup twice"],
+    ["an id that is a board and a card", file([mine(one), card("b_new")], [mine(beta)], [{ id: "b_new", name: "New", cards: [] }]), "for a board and for a card"],
+    ["a card that is here a card of the other board", file([mine(one), mine(beta)], []), "card of another board"],
+    ["a card that is here a card of a board that is not shared", file([mine(one), card(privCard.id)], [mine(beta)]), "card of another board"],
+    ["a card that is here a card of another workspace", file([mine(one)], [mine(beta), card(farCard.id)]), "card of another board"],
+    ["a card with the id of a board here", file([mine(one), card(far.id)], [mine(beta)]), "id of a board"],
+    ["a board that is here of another workspace", file([mine(one)], [mine(beta)], [{ id: far.id, name: "Far", cards: [card("c_x")] }]), "not shared in this folder"],
+    ["a board that is here not shared", file([mine(one)], [mine(beta)], [{ id: priv.id, name: "Private", cards: [] }]), "not shared in this folder"],
+    ["a board with the id of a card here", file([mine(one)], [mine(beta)], [{ id: farCard.id, name: "?", cards: [] }]), "id of a card"],
+  ];
+  const picture = () => JSON.stringify(state.boards.map((b) => [b.id, b.name, b.shared_ids, b.sync.seen, b.sync.hash, b.cards]));
+  const before = picture();
+  let n = 0;
+  for (const [name, data, part] of cases) {
+    // Handed back by the script twice, as two flushes would.
+    for (const round of [1, 2]) {
+      state["inbox_x" + ++n] = { job: key, kind: "pulled", seen: "66 " + n, data };
+      B.drainInbox(state, ctx);
+      B.finalize(state, ctx);
+      eq(name + ", " + round + ": no board, card or shared id changes, and the file does not count as seen", picture(), before);
+      check(name + ", " + round + ": the boards of the workspace say why", board.sync.error.includes(part) && second.sync.error.includes(part) && board.sync.error.includes("left as it is"), board.sync.error);
+      eq(name + ", " + round + ": nothing is asked to be written", state.outbox.order, "");
+    }
+    eq(name + ": boards of other folders say nothing", [far.sync.error, priv.sync.error], ["", ""]);
+  }
+  check("the first of these is a problem of the file itself", B.sharedProblem(cases[0][1]).includes("twice") && B.sharedProblem(cases[3][1]).includes("for a board and for a card"));
+  eq("the others read as a boards file", cases.slice(4).map((c) => B.sharedProblem(c[1])), cases.slice(4).map(() => ""));
+
+  // A later change here still names the file last taken in, so the refused one is not written over.
+  ctx.now += 1000;
+  add(state, board, ctx, "three");
+  B.finalize(state, ctx);
+  eq("a later write still names the file last taken in", [state.outbox.order, state.outbox.jobs[key].seen], [key, "7 7"]);
+  state.inbox_y1 = { job: key, kind: "pulled", seen: "66 1", data: cases[0][1] };
+  B.drainInbox(state, ctx);
+  B.finalize(state, ctx);
+  eq("handed back, it is refused again and not written", [state.outbox.order, board.sync.seen, board.cards.length, second.cards.length], ["", "7 7", 2, 1]);
+
+  // Fixed by its owner (the second card has an id of its own), the file is taken in whole.
+  state.inbox_y2 = { job: key, kind: "pulled", seen: "8 8", data: file([mine(one), card("c_dup")], [mine(beta), card("c_dup2", { title: "the other" })], [{ id: "b_new", name: "New", cards: [card("c_n1")] }]) };
+  B.drainInbox(state, ctx);
+  const fresh = B.findBoard(state, "b_new");
+  eq("every card of a file that is taken in is there", [board.cards.map((c) => c.id).includes("c_dup"), second.cards.map((c) => c.title), fresh && fresh.cards.map((c) => c.id), board.sync.seen, board.sync.error], [true, ["beta card", "the other"], ["c_n1"], "8 8", ""]);
+  B.finalize(state, ctx);
+  const text = state.outbox.jobs[key].text;
+  check("and in the next write, with this machine's new card", ["c_dup", "c_dup2", "c_n1", "three"].every((part) => text.includes(part)), text);
+
+  // A card this machine deleted is the one thing a file has that is not taken in: the next write
+  // deletes it there.
+  state.inbox_y3 = { job: key, kind: "synced", hash: state.outbox.jobs[key].hash, seen: "10 10" };
+  B.drainInbox(state, ctx);
+  B.deleteCard(state, { card_id: "c_dup2" });
+  B.finalize(state, ctx);
+  const theirs = JSON.parse(text);
+  state.inbox_y4 = { job: key, kind: "pulled", seen: "11 11", data: theirs };
+  B.drainInbox(state, ctx);
+  B.finalize(state, ctx);
+  eq("a card deleted here stays deleted, and the file is taken in", [B.findCard(state, "c_dup2"), board.sync.seen, board.sync.error, state.outbox.jobs[key].text.includes("c_dup2")], [null, "11 11", "", false]);
+
+  // No room: more cards or boards than a board or the state holds.
+  const full = newBoard(ctx, { parallel: 0, project_sync: true });
+  for (let i = 0; i < 399; i++) add(full.state, full.board, ctx, "local " + i);
+  const fullKey = "project-" + ctx.sha("/w/alpha").slice(0, 16);
+  const pull = (data, seen) => {
+    full.state.inbox_p = { job: fullKey, kind: "pulled", seen, data };
+    B.drainInbox(full.state, ctx);
+  };
+  pull({ boards: [{ id: full.board.id, name: "Alpha", cards: [card("c_a"), card("c_b")] }] }, "1 1");
+  eq("a file with more new cards than the board has room for is refused whole", [full.board.cards.length, full.board.sync.seen, full.board.sync.error.includes("more than 400 cards")], [399, "", true]);
+  pull({ boards: [{ id: full.board.id, name: "Alpha", cards: [card("c_a")] }] }, "2 2");
+  eq("one that fits is taken in", [full.board.cards.length, full.board.sync.seen, full.board.sync.error], [400, "2 2", ""]);
+  for (let i = 1; i < 24; i++) B.saveBoard(full.state, { name: "Board " + i }, ctx);
+  pull({ boards: [{ id: full.board.id, name: "Alpha", cards: [card("c_a")] }, { id: "b_extra", name: "Extra", cards: [card("c_e")] }] }, "3 3");
+  eq("a file with a board there is no room for is refused whole", [full.state.boards.length, B.findCard(full.state, "c_e"), full.board.sync.seen, full.board.sync.error.includes("room for 24 boards")], [24, null, "2 2", true]);
+}
+
 function testWorktrees() {
   group = "worktrees";
   const ctx = makeCtx();
@@ -1027,7 +1135,7 @@ async function testTick() {
 export async function runTests() {
   count = 0;
   failures = [];
-  const tests = [testShape, testPauseHours, testAutoRun, testStarting, testSettling, testFollowups, testMoves, testSharedFile, testMerge, testInvalidSharedFile, testIssues, testIssueIdentity, testWorktrees, testTools, testTick];
+  const tests = [testShape, testPauseHours, testAutoRun, testStarting, testSettling, testFollowups, testMoves, testSharedFile, testMerge, testInvalidSharedFile, testSharedConflict, testIssues, testIssueIdentity, testWorktrees, testTools, testTick];
   for (const test of tests) {
     try {
       await test();

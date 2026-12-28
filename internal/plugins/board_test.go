@@ -52,6 +52,7 @@ type boardState struct {
 		Worktree     bool   `json:"worktree"`
 		Sync         struct {
 			Hash  string `json:"hash"`
+			Seen  string `json:"seen"`
 			Error string `json:"error"`
 		} `json:"sync"`
 		Issues struct {
@@ -665,8 +666,14 @@ func TestBoardSharesItsCardsInTheProject(t *testing.T) {
 		{"a card that is no object", `{"boards":[{"id":"` + boardID + `","cards":["c_team"]}]}`, "card 1 of board 1 is not an object"},
 		{"a card with no valid id", `{"boards":[{"id":"` + boardID + `","cards":[{"id":"../x","title":"t"}]}]}`, "card 1 of board 1 has no valid id"},
 		{"a broken board behind a good one", `{"boards":[{"id":"` + boardID + `","cards":[]},{"id":"b_other","cards":null}]}`, "board 2 has no cards list"},
+		// An id is one thing in the whole file: the second card of that id would be left out, and
+		// gone with the next write.
+		{"a card in two boards", `{"version":1,"boards":[{"id":"` + boardID + `","name":"Alpha","cards":[{"id":"c_dup","title":"Dup of Alpha"}]},{"id":"b_other","name":"Other","cards":[{"id":"c_dup","title":"Dup of Other"}]}]}`, "has the card c_dup twice"},
+		{"an id for a board and a card", `{"boards":[{"id":"` + boardID + `","cards":[{"id":"b_other","title":"t"}]},{"id":"b_other","cards":[]}]}`, "for a board and for a card"},
 	} {
-		before := alphaCards(readBoardState(t, b.p))
+		beforeState := readBoardState(t, b.p)
+		seenBefore := beforeState.Boards[0].Sync.Seen
+		before := alphaCards(beforeState)
 		if len(before) < 4 {
 			t.Fatalf("%s: the board has only %v", tc.name, before)
 		}
@@ -689,6 +696,9 @@ func TestBoardSharesItsCardsInTheProject(t *testing.T) {
 			}
 			if len(st.Boards) != 1 {
 				t.Fatalf("%s: boards arrived from a refused file: %+v", tc.name, st.Boards)
+			}
+			if st.Boards[0].Sync.Seen != seenBefore || seenBefore == "" {
+				t.Fatalf("%s, flush %d: the refused file counts as seen: %q, before %q", tc.name, round, st.Boards[0].Sync.Seen, seenBefore)
 			}
 			if !strings.Contains(st.Boards[0].Sync.Error, tc.wantError) || !strings.Contains(st.Boards[0].Sync.Error, "left ") {
 				t.Fatalf("%s: sync error = %q", tc.name, st.Boards[0].Sync.Error)

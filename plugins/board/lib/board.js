@@ -739,12 +739,16 @@ const SHARED_TEXT_FIELDS = ["title", "body", "coder", "model_profile", "created_
  * file through and through: an object with a list of boards, each an object with an id and a list
  * of cards, each an object with an id and shared fields of the right kinds. A file this module
  * wrote always passes. Nothing is repaired or skipped here: one wrong entry fails the file.
+ *
+ * An id names one thing in the whole file, as it does in the state (findBoard and findCard look
+ * through every board): a card id is there once, not once per board, and is not a board's id.
  */
 export function sharedProblem(data) {
   if (!isObject(data) || !Array.isArray(data.boards)) return "has no boards list";
   if ("version" in data && data.version !== 1) return "is of a version this board does not read";
   if (data.boards.length > MAX.boards) return "has more than " + MAX.boards + " boards";
   const boardIds = new Set();
+  const cardIds = new Set();
   for (const [b, board] of data.boards.entries()) {
     const where = "board " + (b + 1);
     if (!isObject(board)) return where + " is not an object";
@@ -754,12 +758,11 @@ export function sharedProblem(data) {
     if ("name" in board && typeof board.name !== "string") return where + " has a name that is not text";
     if (!Array.isArray(board.cards)) return where + " has no cards list";
     if (board.cards.length > MAX.cards) return where + " has more than " + MAX.cards + " cards";
-    const cardIds = new Set();
     for (const [c, card] of board.cards.entries()) {
       const which = "card " + (c + 1) + " of " + where;
       if (!isObject(card)) return which + " is not an object";
       if (!validId(card.id)) return which + " has no valid id";
-      if (cardIds.has(card.id)) return where + " has the card " + card.id + " twice";
+      if (cardIds.has(card.id)) return "has the card " + card.id + " twice";
       cardIds.add(card.id);
       for (const field of SHARED_TEXT_FIELDS) {
         if (field in card && typeof card[field] !== "string") return which + " has a " + field + " that is not text";
@@ -767,6 +770,45 @@ export function sharedProblem(data) {
       if ("order" in card && !(typeof card.order === "number" && Number.isFinite(card.order))) return which + " has an order that is not a number";
       if ("column" in card && !COLUMNS.includes(card.column)) return which + " has an unknown column";
     }
+  }
+  for (const id of cardIds) {
+    if (boardIds.has(id)) return "has the id " + id + " for a board and for a card";
+  }
+  return "";
+}
+
+/**
+ * Says why a boards file that reads (sharedProblem) cannot be taken in whole beside what this
+ * machine already has, or "": an id of the file that is something else here (a board of another
+ * workspace or one that is not shared, a card of another board), or more boards or cards than
+ * there is room for. Taking in the rest and leaving that out would lose it without a word: the
+ * next write of the file is made from the state.
+ */
+function sharedConflict(state, local, data) {
+  let boards = state.boards.length;
+  for (const theirs of data.boards) {
+    const board = local.find((b) => b.id === theirs.id);
+    if (!board) {
+      if (findBoard(state, theirs.id)) return "has the board " + theirs.id + ", which on this machine is a board that is not shared in this folder";
+      if (findCard(state, theirs.id)) return "has the board " + theirs.id + ", which on this machine is the id of a card";
+      if (++boards > MAX.boards) return "has boards that are not on this machine yet, and there is room for " + MAX.boards + " boards only";
+    }
+    const known = new Set(board ? board.shared_ids : []);
+    const inFile = new Set(theirs.cards.map((c) => c.id));
+    // As mergeShared goes on to do: cards of the file come, cards deleted there go.
+    let cards = 0;
+    for (const card of board ? board.cards : []) {
+      if (inFile.has(card.id) || !known.has(card.id) || (card.column === "doing" && !card.remote)) cards++;
+    }
+    for (const id of inFile) {
+      if (board && board.cards.some((c) => c.id === id)) continue;
+      // Shared before and gone here: this machine deleted it, and the next write says so.
+      if (known.has(id)) continue;
+      if (findCard(state, id)) return "has the card " + id + " in the board " + theirs.id + ", which on this machine is a card of another board";
+      if (findBoard(state, id)) return "has the card " + id + ", which on this machine is the id of a board";
+      cards++;
+    }
+    if (cards > MAX.cards) return "would give the board " + theirs.id + " more than " + MAX.cards + " cards: delete finished ones first";
   }
   return "";
 }
@@ -782,11 +824,15 @@ export function sharedProblem(data) {
  * keeps handing the file back, and it is refused again, until its owner has fixed it. A card
  * missing from a list that did not read was not deleted by anyone.
  *
+ * The same goes for a file that reads and cannot be taken in whole (sharedConflict). So a file is
+ * taken in with every board and card it has, or not at all; what is left out below is only a
+ * card this machine deleted, which the next write deletes from the file.
+ *
  * Returns whether the file was taken in.
  */
 export function mergeShared(state, dir, data, ctx) {
   const local = state.boards.filter((b) => b.project_sync && b.workspace_dir === dir);
-  const problem = sharedProblem(data);
+  const problem = sharedProblem(data) || sharedConflict(state, local, data);
   if (problem) {
     // Reported, and the same text is not tried again until the owner asks or a card changes.
     const hash = local.length ? ctx.sha(sharedExport(local)) : "";
@@ -799,7 +845,6 @@ export function mergeShared(state, dir, data, ctx) {
   for (const theirs of data.boards) {
     let board = local.find((b) => b.id === theirs.id);
     if (!board) {
-      if (findBoard(state, theirs.id) || state.boards.length >= MAX.boards) continue;
       // A board from a teammate starts nothing here until its owner on this machine says so.
       board = normalizeBoard({ id: theirs.id, name: theirs.name, workspace_dir: dir, project_sync: true, parallel: 0 });
       state.boards.push(board);
@@ -812,7 +857,7 @@ export function mergeShared(state, dir, data, ctx) {
       const mine = board.cards.find((c) => c.id === shared.id);
       if (!mine) {
         // Shared before and gone here: this machine deleted it, and the next write says so.
-        if (known.has(shared.id) || findCard(state, shared.id) || board.cards.length >= MAX.cards) continue;
+        if (known.has(shared.id)) continue;
         const card = normalizeCard({ id: shared.id }, 0);
         for (const field of SHARED_CARD_FIELDS) card[field] = shared[field];
         card.remote = card.column === "doing";
