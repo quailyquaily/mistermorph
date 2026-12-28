@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprint</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f4f1; --panel: #ebe9e4; --card: #ffffff; --ink: #1f1e1c; --soft: #6b6862; --line: #d9d6cf;
+    --accent: #3b6fd4; --accent-ink: #ffffff; --accent-bg: #e4ecfb; --warn: #b4540a; --warn-bg: #fdf0df;
+    --bad: #b3261e; --bad-bg: #fbe9e7; --ok: #2f7d4f; --ok-bg: #e4f3ea; --user: #7a4bb5; --user-bg: #efe6fa;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1b1d; --panel: #232326; --card: #2c2c30; --ink: #ececec; --soft: #a3a1a8; --line: #3a3a40;
+      --accent: #7aa2f7; --accent-ink: #101014; --accent-bg: #23304d; --warn: #f0b36a; --warn-bg: #3a2c18;
+      --bad: #f28b82; --bad-bg: #3b1f1d; --ok: #8fd3a8; --ok-bg: #1d3327; --user: #c5a3f0; --user-bg: #33264a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
+  button, select, input { font: inherit; color: inherit; }
+  button { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px; cursor: pointer; min-height: 30px; }
+  button:hover { border-color: var(--soft); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.danger { color: var(--bad); }
+  button.small { min-height: 24px; padding: 1px 8px; font-size: 12px; }
+  select, input { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; }
+  input[type=number] { width: 92px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px 8px; }
+  header select { max-width: 60vw; font-weight: 600; }
+  header .grow { flex: 1 1 auto; }
+  header label { color: var(--soft); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
+  #strip { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 8px; align-items: center; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; border-radius: 99px; padding: 1px 9px; font-size: 12px; background: var(--panel); color: var(--soft); white-space: nowrap; }
+  .chip b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .chip.run { background: var(--accent-bg); color: var(--accent); }
+  .chip.needs { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+  .chip.bad { background: var(--bad-bg); color: var(--bad); }
+  .chip.ok { background: var(--ok-bg); color: var(--ok); }
+  .chip.user { background: var(--user-bg); color: var(--user); }
+  .meter { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .meter i { display: block; height: 100%; background: var(--accent); }
+  .meter.over i { background: var(--bad); }
+  #notes { padding: 0 12px; }
+  .note { margin-bottom: 8px; padding: 6px 10px; border-radius: 7px; background: var(--bad-bg); color: var(--bad); overflow-wrap: anywhere; }
+  .note.warn { background: var(--warn-bg); color: var(--warn); }
+  main { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 12px 16px; }
+  .empty { color: var(--soft); text-align: center; padding: 40px 16px; max-width: 560px; margin: 0 auto; }
+  .empty h2 { color: var(--ink); font-size: 16px; margin: 0 0 6px; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); margin: 18px 0 6px; }
+  .pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .soft { color: var(--soft); }
+
+  /* The phase timeline */
+  #phases { display: flex; align-items: stretch; gap: 0; margin: 4px 0 2px; overflow-x: auto; padding-bottom: 2px; }
+  .phase { flex: 1 1 0; min-width: 96px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-left-width: 0; position: relative; }
+  .phase:first-child { border-left-width: 1px; border-radius: 9px 0 0 9px; }
+  .phase:last-child { border-radius: 0 9px 9px 0; }
+  .phase .name { font-weight: 600; display: flex; gap: 6px; align-items: center; }
+  .phase .what { font-size: 12px; color: var(--soft); overflow-wrap: anywhere; }
+  .phase .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); flex: 0 0 auto; }
+  .phase.past .dot { background: var(--ok); }
+  .phase.now { background: var(--accent-bg); border-color: var(--accent); border-left-width: 1px; margin-left: -1px; z-index: 1; }
+  .phase.now .dot { background: var(--accent); }
+  .phase.now.held { background: var(--warn-bg); border-color: var(--warn); }
+  .phase.now.held .dot { background: var(--warn); }
+  .phase.now.failed { background: var(--bad-bg); border-color: var(--bad); }
+  .phase.now.failed .dot { background: var(--bad); }
+  .phase.now.going .dot { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .phase.now.going .dot { animation: none; } }
+  .loop { font-size: 12px; color: var(--soft); margin: 0 0 4px; }
+
+  /* Sprint cards and the score matrix */
+  .sprint { background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; margin-bottom: 10px; }
+  .sprint.current { border-color: var(--accent); }
+  .sprint > .head { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: baseline; }
+  .sprint > .head .title { font-weight: 600; font-size: 15px; }
+  .sprint > .desc { color: var(--soft); margin: 2px 0 8px; overflow-wrap: anywhere; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  thead th { border-top: 0; font-size: 12px; font-weight: 600; color: var(--soft); white-space: nowrap; }
+  th.num, td.num { text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.crit { min-width: 200px; overflow-wrap: anywhere; }
+  td.crit .id { font-weight: 600; }
+  .score { border: 0; border-radius: 6px; min-height: 26px; padding: 2px 8px; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .score.pass { background: var(--ok-bg); color: var(--ok); }
+  .score.fail { background: var(--bad-bg); color: var(--bad); }
+  .score[aria-expanded=true] { outline: 2px solid var(--accent); }
+  .score small { font-weight: 400; opacity: .8; }
+  tr.evidence td { background: var(--panel); border-top: 0; font-size: 13px; }
+  tr.total td { font-weight: 600; }
+  .feedback { margin-top: 8px; padding: 7px 10px; background: var(--panel); border-radius: 7px; }
+  .links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+  .live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--line); margin-right: 5px; vertical-align: 1px; }
+  .live.running { background: var(--accent); } .live.waiting { background: var(--warn); } .live.done { background: var(--ok); } .live.error, .live.missing { background: var(--bad); }
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 7px 11px; margin-bottom: 8px; }
+  details > summary { cursor: pointer; font-weight: 600; }
+  details .body { margin-top: 6px; max-height: 420px; overflow: auto; }
+  .log div { display: grid; grid-template-columns: max-content 1fr; gap: 0 10px; }
+  .log time { color: var(--soft); font-variant-numeric: tabular-nums; }
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0; }
+  .facts dt { color: var(--soft); } .facts dd { margin: 0; overflow-wrap: anywhere; }
+  @media (max-width: 560px) { td.crit { min-width: 150px; } .phase { min-width: 112px; padding: 6px 8px; } }
+</style>
+</head>
+<body>
+<header>
+  <select id="pick" aria-label="Mission" hidden></select>
+  <span id="status"></span>
+  <span class="grow"></span>
+  <span id="controls"></span>
+</header>
+<div id="strip"></div>
+<div id="notes"></div>
+<main id="main"></main>
+<script>
+(function () {
+  "use strict";
+  var state = null;          // the plugin's state.json
+  var live = {};             // session key -> state, from the Console's watch
+  var canOpen = false;
+  var ui = { mission: "", open: {} };
+  var notes = [];
+  var pending = {};
+  var nextReq = 1;
+  var watched = "";
+  var busy = false;
+  var PHASES = ["planning", "contract", "generating", "evaluating", "done"];
+  var PHASE_NAME = { planning: "Planning", contract: "Contract", generating: "Generating", evaluating: "Evaluating", done: "Done", failed: "Failed" };
+  var ROLE_NAME = { planner: "Planner", generator: "Generator", evaluator: "Evaluator" };
+  var REASON = {
+    user: "Paused by you", budget: "Budget spent", contract: "Contract waits for you", max_iterations: "Out of rounds",
+    evaluator: "Evaluator gave no evaluation", generator: "Generator failed", error: "Could not start a conversation",
+    conversation_missing: "Conversation is gone", evidence: "A passed sprint has no proof"
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(text) {
+    return String(text == null ? "" : text).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
+  }
+  function send(message) {
+    if (window.nsh && window.nsh.postMessage) window.nsh.postMessage(JSON.stringify(message));
+  }
+  function remember() { send({ type: "ui_state", value: { mission: ui.mission } }); }
+  function usd(n) { return "$" + (Math.round((Number(n) || 0) * 100) / 100).toFixed(2); }
+  function list(value) { return Array.isArray(value) ? value : []; }
+  function missions() {
+    var out = [];
+    var all = state && state.missions && typeof state.missions === "object" ? state.missions : {};
+    var order = list(state && state.order);
+    for (var i = order.length - 1; i >= 0; i--) if (all[order[i]] && typeof all[order[i]] === "object") out.push(all[order[i]]);
+    return out;
+  }
+  function current() {
+    var all = missions();
+    for (var i = 0; i < all.length; i++) if (all[i].id === ui.mission) return all[i];
+    return all[0] || null;
+  }
+  function act(name, args) {
+    if (busy) return;
+    var id = "r" + nextReq++;
+    pending[id] = name;
+    busy = true;
+    renderControls();
+    send({ action: name, args: args, req_id: id });
+  }
+  function clock(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + ":" + ("0" + d.getSeconds()).slice(-2);
+  }
+  function liveOf(session) {
+    if (!session) return "";
+    return live[session.session_id] || session.state || "";
+  }
+
+  function statusChip(m) {
+    var cls = "chip", text = m.status;
+    if (m.status === "running") { cls += " run"; text = "Running"; }
+    else if (m.status === "done") { cls += " ok"; text = "Done"; }
+    else if (m.status === "failed") { cls += " bad"; text = "Failed" + (REASON[m.reason] ? ": " + REASON[m.reason].toLowerCase() : ""); }
+    else if (m.status === "waiting_user") { cls += " needs"; text = REASON[m.reason] || "Waits for you"; }
+    else if (m.status === "paused") { cls += " needs"; text = "Paused" + (m.reason && m.reason !== "user" && REASON[m.reason] ? ": " + REASON[m.reason].toLowerCase() : ""); }
+    return '<span class="' + cls + '">' + esc(text) + "</span>";
+  }
+
+  function renderControls() {
+    var m = current();
+    var html = "";
+    if (m) {
+      var dis = busy ? " disabled" : "";
+      var waitsContract = m.status === "waiting_user" && m.reason === "contract";
+      if (waitsContract) html += '<button class="primary" data-act="confirm"' + dis + ">Confirm contract</button>";
+      if (m.status === "paused" || (m.status === "failed" && m.reason === "max_iterations")) {
+        if (m.reason === "budget") html += '<label>New budget (USD) <input id="extra" type="number" min="0" step="0.5" value="' + esc(Math.ceil(((Number(m.cumulative_cost_usd) || 0) + Math.max(1, Number(m.budget_usd) || 0)) * 2) / 2) + '"></label>';
+        if (m.reason === "max_iterations") html += '<label>Rounds <input id="extra" type="number" min="1" max="50" step="1" value="' + esc((Number(m.max_iterations) || 0) + 2) + '"></label>';
+        html += '<button class="primary" data-act="resume"' + dis + ">Resume</button>";
+      }
+      if (m.status === "running" || m.status === "waiting_user") html += '<button data-act="pause"' + dis + ">Pause</button>";
+      if (m.inflight && m.inflight.session_id && m.status !== "done" && m.status !== "failed") html += '<button class="danger" data-act="stop"' + dis + ' title="Pause the mission and stop the conversation that is running">Pause and stop</button>';
+      if (m.status !== "running" && !m.inflight) html += '<button class="danger" data-act="forget"' + dis + ">Forget</button>";
+    }
+    $("controls").innerHTML = html;
+  }
+
+  function renderHead() {
+    var all = missions();
+    var m = current();
+    var pick = $("pick");
+    pick.hidden = all.length < 2;
+    pick.innerHTML = all.map(function (x) {
+      return '<option value="' + esc(x.id) + '"' + (m && x.id === m.id ? " selected" : "") + ">" + esc(x.title || x.id) + "</option>";
+    }).join("");
+    $("status").innerHTML = m ? (all.length < 2 ? "<b>" + esc(m.title || m.id) + "</b> " : "") + statusChip(m) : "";
+    renderControls();
+    var strip = "";
+    if (m) {
+      var cost = Number(m.cumulative_cost_usd) || 0, budget = Number(m.budget_usd) || 0;
+      var over = budget > 0 && cost >= budget;
+      strip += '<span class="chip' + (over ? " bad" : "") + '" title="What the mission\'s conversations have cost">Spent <b>' + esc(usd(cost)) + "</b>" +
+        (budget > 0 ? " of " + esc(usd(budget)) + ' <span class="meter' + (over ? " over" : "") + '"><i style="width:' + Math.min(100, Math.round((cost / budget) * 100)) + '%"></i></span>' : " · no budget") + "</span>";
+      var sprints = list(m.sprints);
+      if (sprints.length) strip += '<span class="chip">Sprint <b>' + (Math.min(sprints.length, (Number(m.current_sprint) || 0) + 1)) + "</b> of " + sprints.length + "</span>";
+      if (m.iteration > 0) strip += '<span class="chip">Round <b>' + esc(m.iteration) + "</b> of at most " + esc(m.max_iterations) + "</span>";
+      if (m.inflight && m.inflight.role) strip += '<span class="chip run">' + esc(ROLE_NAME[m.inflight.role] || m.inflight.role) + " at work</span>";
+      if (m.confirm_contract) strip += '<span class="chip">Contracts are confirmed by you</span>';
+    }
+    $("strip").innerHTML = strip;
+    renderNotes();
+  }
+
+  function renderNotes() {
+    var m = current();
+    var out = notes.map(function (n) { return '<div class="note">' + esc(n) + "</div>"; });
+    if (state && state.service && state.service.error) out.push('<div class="note">' + esc(state.service.error) + "</div>");
+    if (m && m.error) out.push('<div class="note' + (m.status === "running" ? " warn" : "") + '">' + esc(m.error) + "</div>");
+    if (m && m.plan_error) out.push('<div class="note warn">' + esc(m.plan_error) + "</div>");
+    if (m && m.worktree_note) out.push('<div class="note warn">' + esc(m.worktree_note) + "</div>");
+    $("notes").innerHTML = out.join("");
+  }
+
+  function renderPhases(m) {
+    var at = m.phase === "failed" ? (m.inflight && m.inflight.role === "generator" ? "generating" : "evaluating") : m.phase;
+    var index = PHASES.indexOf(at);
+    var sprints = list(m.sprints);
+    var sprint = sprints[Number(m.current_sprint) || 0];
+    var what = {
+      planning: m.plan_source ? "Plan from: " + m.plan_source : "Specification and sprints",
+      contract: sprint ? (sprint.contract_status === "agreed" ? "Sprint " + sprint.n + " agreed" : "Sprint " + sprint.n + " criteria") : "Criteria are locked",
+      generating: m.iteration > 0 && sprint ? "Sprint " + sprint.n + " · round " + m.iteration : "Builds and tests",
+      evaluating: m.iteration > 0 && sprint ? "Sprint " + sprint.n + " · round " + m.iteration : "Blind, fresh every round",
+      done: sprints.length ? sprints.filter(function (s) { return s.status === "passed"; }).length + " of " + sprints.length + " sprints passed" : ""
+    };
+    var html = '<div id="phases" role="list" aria-label="Phases">';
+    for (var i = 0; i < PHASES.length; i++) {
+      var cls = "phase";
+      if (m.status === "done" || i < index) cls += " past";
+      else if (i === index) {
+        cls += " now";
+        if (m.status === "failed") cls += " failed";
+        else if (m.status !== "running") cls += " held";
+        else cls += " going";
+      }
+      html += '<div class="' + cls + '" role="listitem"' + (i === index && m.status !== "done" ? ' aria-current="step"' : "") + '><div class="name"><span class="dot"></span>' + PHASE_NAME[PHASES[i]] + '</div><div class="what">' + esc(what[PHASES[i]]) + "</div></div>";
+    }
+    html += "</div>";
+    html += '<p class="loop">Generating and evaluating repeat for a sprint until every criterion reaches its threshold, for at most ' + esc(m.max_iterations) + " rounds.</p>";
+    return html;
+  }
+
+  function sessionButton(m, s, label) {
+    var st = liveOf(s);
+    var dot = '<span class="live ' + esc(st) + '" title="' + esc(st) + '"></span>';
+    var cost = Number(s.cost_usd) > 0 ? " · " + usd(s.cost_usd) : "";
+    return '<button class="small" data-act="open" data-session="' + esc(s.session_id) + '"' + (canOpen ? "" : " disabled") + ' title="Open this conversation">' + dot + esc(label) + esc(cost) + "</button>";
+  }
+
+  function renderSprint(m, sprint, index) {
+    var isCurrent = index === (Number(m.current_sprint) || 0) && m.status !== "done";
+    var criteria = list(sprint.criteria);
+    var evals = sprint.evaluations && typeof sprint.evaluations === "object" ? sprint.evaluations : {};
+    var rounds = Object.keys(evals).map(Number).filter(function (n) { return n > 0 && evals[String(n)] && typeof evals[String(n)] === "object"; }).sort(function (a, b) { return a - b; });
+    var chip = { passed: '<span class="chip ok">Passed' + (sprint.passed_iteration ? " in round " + esc(sprint.passed_iteration) : "") + "</span>", failed: '<span class="chip bad">Failed</span>', active: '<span class="chip run">In progress</span>' }[sprint.status] || '<span class="chip">Pending</span>';
+    var contract = sprint.contract_status === "agreed"
+      ? '<span class="chip" title="' + esc(sprint.contract_agreed_at || "") + '">Contract agreed' + (sprint.contract_agreed_by === "user" ? " by you" : "") + "</span>"
+      : '<span class="chip' + (isCurrent && m.status === "waiting_user" ? " needs" : "") + '">Contract not agreed yet</span>';
+    var html = '<section class="sprint' + (isCurrent ? " current" : "") + '"><div class="head"><span class="title">Sprint ' + esc(sprint.n) + ": " + esc(sprint.title) + "</span>" + chip + contract + "</div>";
+    if (sprint.description) html += '<div class="desc">' + esc(sprint.description) + "</div>";
+
+    html += '<div class="scroll"><table><thead><tr><th>Criterion</th><th class="num">Threshold</th><th class="num">Weight</th>';
+    rounds.forEach(function (n) { html += '<th class="num">Round ' + n + "</th>"; });
+    if (!rounds.length) html += '<th class="num">Score</th>';
+    html += "</tr></thead><tbody>";
+    criteria.forEach(function (c) {
+      var badge = c.source === "user" ? '<span class="chip user" title="Your criterion">user</span>' : '<span class="chip" title="The Planner\'s criterion">planner</span>';
+      html += '<tr><td class="crit"><span class="id mono">' + esc(c.id) + "</span> " + badge + "<div>" + esc(c.description) + '</div></td><td class="num">' + esc(c.threshold) + '</td><td class="num">' + esc(c.weight) + "</td>";
+      var shown = [];
+      rounds.forEach(function (n) {
+        var grade = list(evals[String(n)].grades).filter(function (g) { return g && g.criterion_id === c.id; })[0];
+        if (!grade) { html += '<td class="num soft">–</td>'; return; }
+        var key = m.id + "/" + sprint.n + "/" + c.id + "/" + n;
+        var open = !!ui.open[key];
+        if (open) shown.push({ n: n, grade: grade });
+        html += '<td class="num"><button class="score ' + (grade.passed ? "pass" : "fail") + '" data-act="evidence" data-key="' + esc(key) + '" aria-expanded="' + open + '" title="Show the evidence">' + esc(grade.score) + "<small>/" + esc(grade.threshold) + "</small></button></td>";
+      });
+      if (!rounds.length) html += '<td class="num soft">–</td>';
+      html += "</tr>";
+      shown.forEach(function (x) {
+        html += '<tr class="evidence"><td colspan="' + (3 + Math.max(1, rounds.length)) + '"><b>Round ' + x.n + " · " + esc(c.id) + " · " + esc(x.grade.score) + "/" + esc(x.grade.threshold) + (x.grade.passed ? " passed" : " failed") + '</b><div class="pre">' + esc(x.grade.evidence) + "</div></td></tr>";
+      });
+    });
+    if (rounds.length) {
+      html += '<tr class="total"><td>Weighted score <span class="soft" style="font-weight:400">(for reading only: every criterion must pass)</span></td><td></td><td></td>';
+      rounds.forEach(function (n) {
+        var e = evals[String(n)];
+        html += '<td class="num"><span class="chip ' + (e.overall_passed ? "ok" : "bad") + '">' + esc(e.weighted_score) + (e.overall_passed ? " pass" : " fail") + "</span></td>";
+      });
+      html += "</tr>";
+    }
+    html += "</tbody></table></div>";
+
+    var lastRound = rounds.length ? evals[String(rounds[rounds.length - 1])] : null;
+    if (lastRound && lastRound.feedback_summary) html += '<div class="feedback"><b>Evaluator, round ' + esc(lastRound.iteration) + ':</b> <span class="pre">' + esc(lastRound.feedback_summary) + "</span></div>";
+
+    var sessions = list(m.sessions).filter(function (s) { return s && s.sprint === sprint.n && s.session_id; });
+    if (sessions.length) {
+      html += '<div class="links"><span class="soft">Conversations:</span>';
+      sessions.forEach(function (s) { html += sessionButton(m, s, (ROLE_NAME[s.role] || s.role) + " R" + s.iteration); });
+      html += "</div>";
+    }
+    return html + "</section>";
+  }
+
+  function render() {
+    renderHead();
+    var main = $("main");
+    var m = current();
+    if (!state) { main.innerHTML = ""; return; }
+    if (!m) {
+      main.innerHTML = '<div class="empty"><h2>No sprint mission yet</h2><p>Ask the agent to start one, for example: <br><code>Use $plugin_sprint to build a CLI that converts CSV to JSON, with tests.</code></p>' +
+        "<p>A Planner writes the specification and splits the goal into sprints with acceptance criteria. For each sprint a Generator builds, and a fresh Evaluator that sees none of its reasoning runs real checks and grades every criterion. The sprint passes when every criterion reaches its threshold.</p></div>";
+      watch([]);
+      return;
+    }
+    var html = renderPhases(m);
+    var sprints = list(m.sprints);
+    var planner = list(m.sessions).filter(function (s) { return s && s.role === "planner" && s.session_id; });
+
+    html += "<h3>Sprints</h3>";
+    if (!sprints.length) html += '<p class="soft">' + (m.phase === "planning" ? "The Planner is writing the specification and the sprints." : "There are no sprints.") + "</p>";
+    sprints.forEach(function (s, i) { html += renderSprint(m, s, i); });
+
+    html += "<h3>Mission</h3>";
+    if (planner.length) html += '<div class="links" style="margin:0 0 8px"><span class="soft">Conversations:</span>' + planner.map(function (s, i) { return sessionButton(m, s, "Planner" + (planner.length > 1 ? " " + (i + 1) : "")); }).join("") + "</div>";
+    html += '<details' + (sprints.length ? "" : " open") + '><summary>Goal and workspace</summary><div class="body"><dl class="facts"><dt>Goal</dt><dd class="pre">' + esc(m.goal) + "</dd><dt>Workspace</dt><dd class=\"mono\">" + esc(m.workspace_dir || "the default workspace") + "</dd>" +
+      (m.work_dir && m.work_dir !== m.workspace_dir ? '<dt>Built in</dt><dd class="mono">' + esc(m.work_dir) + "</dd>" : "") +
+      "<dt>Mission</dt><dd class=\"mono\">" + esc(m.id) + "</dd></dl>" +
+      "</div></details>";
+    if (m.spec) html += '<details><summary>Specification</summary><div class="body pre">' + esc(m.spec) + "</div></details>";
+    var log = list(m.log);
+    if (log.length) {
+      html += '<details><summary>Activity</summary><div class="body log">';
+      for (var i = log.length - 1; i >= 0; i--) html += "<div><time>" + esc(clock(log[i].at)) + "</time><span>" + esc(log[i].text) + "</span></div>";
+      html += "</div></details>";
+    }
+    var keep = {};
+    main.querySelectorAll("details").forEach(function (d) { var s = d.querySelector("summary"); if (s) keep[s.textContent] = d.open; });
+    var top = main.scrollTop;
+    main.innerHTML = html;
+    main.querySelectorAll("details").forEach(function (d) { var s = d.querySelector("summary"); if (s && s.textContent in keep) d.open = keep[s.textContent]; });
+    main.scrollTop = top;
+    watch(list(m.sessions).map(function (s) { return s && s.session_id; }).filter(Boolean).slice(-128));
+  }
+
+  function watch(keys) {
+    var sig = keys.join("\n");
+    if (sig === watched) return;
+    watched = sig;
+    send({ type: "watch", sessions: keys });
+  }
+
+  document.addEventListener("click", function (event) {
+    var el = event.target;
+    if (!(el instanceof Element)) return;
+    var button = el.closest("button[data-act]");
+    if (!button || button.disabled) return;
+    var m = current();
+    var kind = button.dataset.act;
+    if (kind === "open") { send({ type: "open_session", session: button.dataset.session }); return; }
+    if (kind === "evidence") { ui.open[button.dataset.key] = !ui.open[button.dataset.key]; render(); return; }
+    if (!m) return;
+    if (kind === "pause") act("pause", { mission: m.id });
+    else if (kind === "stop") act("pause", { mission: m.id, stop: true });
+    else if (kind === "confirm") act("confirm", { mission: m.id });
+    else if (kind === "forget") act("forget", { mission: m.id });
+    else if (kind === "resume") {
+      var args = { mission: m.id };
+      var extra = $("extra");
+      var value = extra ? Number(extra.value) : NaN;
+      if (extra && isFinite(value) && value >= 0) {
+        if (m.reason === "budget") args.budget_usd = value;
+        if (m.reason === "max_iterations" && value >= 1) args.max_iterations = Math.min(50, Math.floor(value));
+      }
+      act("resume", args);
+    }
+  });
+  document.addEventListener("change", function (event) {
+    var el = event.target;
+    if (el && el.id === "pick") { ui.mission = el.value; remember(); render(); }
+  });
+
+  window.addEventListener("message", function (event) {
+    var message;
+    try { message = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch (err) { return; }
+    if (!message || typeof message !== "object") return;
+    if (message.type === "init") {
+      state = message.state || {};
+      canOpen = message.can_open_session === true;
+      var saved = message.ui_state;
+      if (saved && typeof saved === "object" && typeof saved.mission === "string") ui.mission = saved.mission;
+      render();
+    } else if (message.type === "state") {
+      state = message.state || {};
+      render();
+    } else if (message.type === "sessions") {
+      live = message.sessions && typeof message.sessions === "object" ? message.sessions : {};
+      if (state) render();
+    } else if (message.type === "action") {
+      delete pending[message.req_id];
+      busy = false;
+      if (message.ok === false && message.code !== "cancelled") notes = [(message.error || message.code || "The action failed") + ""];
+      else if (message.ok) notes = [];
+      send({ type: "refresh" });
+      render();
+    }
+  });
+
+  send({ type: "ready" });
+})();
+</script>
+</body>
+</html>
