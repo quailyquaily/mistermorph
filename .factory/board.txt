@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 5 with the agent | 360 done | 93 sent back
-Drawn Dec 28, 14:29 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 6 with the agent | 360 done | 93 sent back
+Drawn Dec 28, 15:10 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (3)                                 never built
     FT351    2d  iOS share extension: verify nsh embedding and App Group handoff
@@ -11,21 +11,23 @@ BACKLOG (3)                                 never built
     FT359    1d  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
 
-NEW (5)                                     avg stay 2h
-    FT378    1m  Plugin (`plugins/rearview`): zero-privacy closed-vocabulary
-                 diagnostic ledger and freeze Canvas
-    FT379    1m  Plugin (`plugins/board`): 4-column Kanban task scheduler with
+NEW (6)                                     avg stay 2h
+    FT379   40m  Plugin (`plugins/board`): 4-column Kanban task scheduler with
                  CoW worktrees, `.mistermorph/boards.json` Git sharing, and
                  zero-token `gh`/`tea` Issue sync
-    FT380    1m  Plugin (`plugins/swarm`): zero-polling Doorbell & Park
+    FT380   40m  Plugin (`plugins/swarm`): zero-polling Doorbell & Park
                  blackboard (`board.jsonl`), `@mention` wakeup, and 3-minute
                  stall monitor
-    FT381    1m  Plugin (`plugins/sprint`): GAN-style Planner → Contract →
+    FT381   40m  Plugin (`plugins/sprint`): GAN-style Planner → Contract →
                  Generator ⇄ blind Evaluator sprint harness
-    FT382    1m  Plugin (`plugins/lead`): physical write-blocked Lead
+    FT382   40m  Plugin (`plugins/lead`): physical write-blocked Lead
                  coordinator, heterogeneous Legion squads, USD budget
                  circuit-breaker, human-only `Needs you` inbox, and 3-round PR
                  CI auto-fix
+    FT383   11m  Console chat mode switcher: the capsule trigger keeps its fill
+                 on hover, press and while open
+    FT378    1m  Plugin (`plugins/rearview`): zero-privacy closed-vocabulary
+                 diagnostic ledger and freeze Canvas
 
 REVIEW (0)                                  avg stay 33m
     Nothing here
@@ -34,7 +36,7 @@ READY (0)                                   avg stay 5h
     Nothing here
 
 DONE (360)
-    FT377   15m  Plugin Canvas: standalone workbench `surface` navigation,
+    FT377   55m  Plugin Canvas: standalone workbench `surface` navigation,
                  `128`-session terminal-state `watch`, concurrent command
                  actions, and `1 MB` `state.json` (round 3)
     FT374    1h  Plugins: embedded `moejs` in-process hooks, tools, and managed
@@ -43,7 +45,7 @@ DONE (360)
     FT376    1h  Plugins: `"orchestration"` capability, multi-topic host API
                  (`morph plugins topic` & `host.topics`), idle doorbell
                  delivery, and qualified plugin roles (round 3)
-    FT373    1h  Plugins: unified TurnEnd outcomes across direct coder topics,
+    FT373    2h  Plugins: unified TurnEnd outcomes across direct coder topics,
                  subagent lifecycle hooks, usage fields, and SessionStart
                  disabledTools (round 4)
     ... 356 more in .factory/done/
