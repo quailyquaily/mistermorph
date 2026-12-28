@@ -1,0 +1,114 @@
+# Console chat mode switcher: the capsule trigger keeps its fill on hover, press and while open
+
+## lyric · 2026-12-28 14:58
+
+Owner, in their words:
+
+> 「Morph Solo mode 的切换器，hover 上去会变成透明，不符合胶囊设计的行为吧？」
+>
+> 「加到 new/」
+
+## Current behaviour (read on `origin/master` `5064aa0a0`, not reproduced in a browser)
+
+The switcher is the chat mode menu's trigger, `ModeCapsuleTrigger` in
+`web/console-nsh/components/chat/ChatModeMenu.tsx` (lines 195-220): a 44pt
+icon-only capsule (the mode's icon and a rotating caret) that opens the two
+mode cards. It is mounted in three places:
+
+- `pages/chat/ChatPage.tsx:1000`: Solo's conversation on a wide window, an
+  island at the page's top left, over the scrolling conversation.
+- `pages/chat/TopicSidebar.tsx:615`: the topic sidebar's title.
+- `pages/chat/ChatPage.tsx:733`: the phone's glass bar (`glass`).
+
+Its box is `capsuleClass()` (`components/capsuleLook.ts:35-37`):
+`rounded-full border border-line-faint` with `bg-card` (or the glass fill
+`bg-card/78` on a phone). The trigger then puts the hover fill on that same
+box (`ChatModeMenu.tsx:199-201`):
+
+```
+${capsuleClass(props.glass)} transition-colors duration-[180ms] hover:bg-hover active:bg-press ${props.open() ? "bg-hover" : ""}
+```
+
+`hover` and `press` are translucent overlay colours meant to lie over a
+surface (`theme.json`: `hover` `#39587b12` light / `#ffffff0f` dark, `press`
+`#0000000d` / `#ffffff14`), while `card` is opaque (`#fcfcff` / `#151c27`).
+As a `background-color` on the capsule itself they replace the fill, so the
+capsule goes about 93% transparent:
+
+- on hover,
+- while pressed,
+- and for as long as the menu is open (`props.open()` keeps `bg-hover`).
+
+On the wide Solo page the conversation shows through the island. On a phone
+the glass capsule loses its `bg-card/78` tint while pressed and while the
+sheet is open.
+
+This came in with `30855c53f` (2026-12-25, "feat(console): unify capsule
+controls, focus halo, and showcase plugin UI"), which replaced the bare
+`MenuIconTrigger` with the new capsule and kept a bare button's hover
+classes (`circleButtonClass`'s plain look, `components/ui.tsx:705-706`). The
+comment at `ChatPage.tsx:994-996` says the island matches the toolbar pill
+(`bg-card`, no shadow), so the transparency is not intended.
+
+## How the other capsules do it
+
+The capsule's own fill never changes; the hover colour lies on something
+inside it:
+
+- `ToolbarPill`, `HeadTabs`, `CapsuleBar`: the container is `capsuleClass`
+  with no hover rule; the 38pt round buttons inside take `hover:bg-hover
+  active:bg-press` (`shared/ToolbarPill.tsx:31,60,87`,
+  `shared/HeadTabs.tsx:136`, `shared/CapsuleBar.tsx:432`).
+- `JumpToLatest`, the closest case (one pressable capsule): the face keeps
+  `capsuleClass(true)` (`chat/JumpToLatest.tsx:42`), and a separate
+  absolutely placed layer takes `group-hover:bg-hover group-active:bg-press
+  group-focus-visible:border-blue` (`:76`).
+
+## Required behaviour
+
+- The trigger's capsule keeps its fill (`bg-card`, or the glass fill and blur
+  on a phone) in every state: at rest, hovered, pressed, and while its menu
+  or sheet is open.
+- Hover, press and open still show: the capsule gets slightly deeper, as the
+  overlay colour over the unchanged fill. Open reads as the hover look, as
+  today's intent.
+- The trigger shows keyboard focus (today it has no `focus-visible` look at
+  all), in the way `JumpToLatest` does.
+- Nothing else about the trigger changes: its size, hairline, icons, caret
+  rotation, tooltip, test ids, and the popover and sheet it opens.
+
+Concretely, in `ModeCapsuleTrigger` only, following `JumpToLatest.tsx:71-76`:
+take `hover:bg-hover active:bg-press` and the open-state `bg-hover` off the
+capsule's class, make the capsule `group relative`, and add inside it one
+`absolute inset-0 rounded-full` layer with `pointerEvents: "none"` and the
+colour transition, carrying `group-hover:bg-hover group-active:bg-press`,
+`bg-hover` while open, and the focus ring. No new theme token, and no change
+to `capsuleClass`.
+
+Out of scope: `components/chat/ChatWorkerRoster.tsx:105` has the same shape
+(`bg-card ... hover:bg-hover` on one box) and likely the same fault; leave it
+unless the fix is the identical one-line pattern, and say so in the build
+note either way.
+
+## Acceptance
+
+- Wide Solo page, conversation scrolled under the island, light and dark
+  themes: hovering the trigger does not let the conversation show through;
+  the capsule is the card's colour, slightly deeper.
+- Pressed, and with the popover open: the same; after closing, the capsule
+  returns to its resting look.
+- Keyboard: tabbing to the trigger shows a visible focus look; Enter/Space
+  still opens the menu, and Up/Down/Enter in it work as today.
+- Phone glass bar: while pressed and while the sheet is open the capsule
+  keeps its glass tint and blur; no hover look is left behind after a touch.
+- Topic sidebar title and the mode cards (popover, sheet, Settings, Setup)
+  look as they did.
+- A test pins it: the capsule's class always holds its fill (`bg-card`, or
+  the glass fill when `glass`) and never `hover:bg-hover`, `active:bg-press`
+  or a bare `bg-hover`, at rest and while open; the overlay layer holds the
+  hover, press and open classes. Existing `tests/chat-solo-list.test.tsx` and
+  `tests/chat-solo-mode.test.tsx` pass unchanged (they assert only the
+  trigger's presence and icon today).
+- `nsh check` and `web/console-nsh/scripts/test.sh` pass. No server, config
+  or Go change. The look itself needs a person's eyes in a running Console;
+  the build note should say whether anybody looked.
