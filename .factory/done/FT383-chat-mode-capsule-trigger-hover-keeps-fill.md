@@ -145,3 +145,10 @@ head: 78cf63811439d36074a5f4efaca514d6b444a388
 verdict: pass
 notes:
 - [P3] web/console-nsh/tests/chat-mode-capsule.test.tsx:52: the test pins the MODE_TRIGGER_CLASS constant rather than the rendered trigger views; if a future change drops the constant from a mounted trigger view, the test could still pass while group-hover/group-press/group-focus-visible stop responding. The three mount sites must keep the actual interactive view carrying `group`.
+
+## factory · 2026-12-28 22:45
+Merged FT383 into master as 9dcee8b2983ab168ffedbab58edbc21fece783f9, tagged v0.3.224, and verified the push to origin (master head 9dcee8b2983ab168ffedbab58edbc21fece783f9). No linked issues or pull requests to close. The feature branch was retained.
+
+The merge was clean. nsh check passed and scripts/test.sh passed the 8 test files that touch the chat mode menu, including tests/chat-mode-capsule.test.tsx.
+
+On the merged tree with all six items of this ship, gofmt was clean, go vet passed and go test ./... passed (186 packages). Console nsh check passed and scripts/test.sh passed all 275 files (tests/local-cache.test.tsx on its second run by itself).

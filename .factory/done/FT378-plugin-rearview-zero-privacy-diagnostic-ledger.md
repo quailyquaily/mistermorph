@@ -93,3 +93,10 @@ notes:
 - [P3] plugins/rearview/README.md:29: the README says hand-edited invalid records are not shown. A simulated Canvas init message carrying `turn>private_name` still displayed the row, because canvas/index.html:195 only checks column count and the filter. Later actions clear the invalid record and freeze export rejects it. The doc should state the validation timing accurately.
 - [P3] plugins/rearview/hooks.js:535: retested the round-1 999,992-byte, 9,258-row ledger: after consecutive filter, ack_milestone and freeze it reaches 1,000,250 bytes with all rows kept, freeze returns empty text with `partial: true`, and the next append drops it to 900,179 bytes. This matches the replan's disclosed deviation, stays under the host 1 MiB limit, and does not block.
 Reviewer (Codex) ran the full factory test: gofmt and vet clean, `go test ./...` passes (186 packages), `plugins validate` passes, Rearview tests pass, and throwaway node probes confirmed legacy `recent` cleanup, post-clear residue-freedom, a 20-chain sweep landing in full, byte-cap filter/ack/freeze deleting no rows, and seq-based ack-since. No installs. Branch merges cleanly with master; no `never` path changed; reviewer made no changes. Both round-1 P1 findings and the P2/P3 notes are fixed at the root. Not checked in a real Console, desktop or mobile web view, no live provider run, no real concurrent hook writes.
+
+## factory · 2026-12-28 22:45
+Merged FT378 into master as a4422650cc7dbd75bc7d8c24af59de94ac138d01, tagged v0.3.224, and verified the push to origin (master head 9dcee8b2983ab168ffedbab58edbc21fece783f9). No linked issues or pull requests to close. The feature branch was retained.
+
+The merge was clean. Its package tests (go test ./internal/plugins/...) passed.
+
+On the merged tree with all six items of this ship, gofmt was clean, go vet passed and go test ./... passed (186 packages). Console nsh check passed and scripts/test.sh passed all 275 files (tests/local-cache.test.tsx on its second run by itself).

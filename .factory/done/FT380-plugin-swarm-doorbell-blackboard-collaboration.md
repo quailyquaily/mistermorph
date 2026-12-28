@@ -69,3 +69,10 @@ notes:
 - [P3] plugins/swarm/lib/swarm.js:1012: trimming a clipped transcript before measuring its length can hide truncation when character 4000 is whitespace.
 - Round-1 findings verified fixed: audience refusal in tools.js (all seven tools reject contact/group before state access), post-nudge reply relay including [done], swarm_read cursor only to last returned post, and coordinator/you-only swarm_plan writes; P2s also fixed (transcript-based reply relay with wake/duplicate checks, failed stop retains stop_pending, kill last worker by name/group settles, SKILL.md swarm_add before swarm_plan).
 - Tests: gofmt clean, go vet clean, `go test ./...` passes (186 packages), `morph plugins validate ./plugins/swarm` passes, JS model tests 467 checks pass, `git diff --check` clean. No installs. Not checked: live coding CLI / real LLM swarm, Canvas in real Console (stand-ins only); Console nsh not applicable (no Console sources changed). Branch merges cleanly with origin/master (no conflict fix needed).
+
+## factory · 2026-12-28 22:45
+Merged FT380 into master as 5dfadfab15ab072db903931b3bb48571df6edb2c, tagged v0.3.224, and verified the push to origin (master head 9dcee8b2983ab168ffedbab58edbc21fece783f9). No linked issues or pull requests to close. The feature branch was retained.
+
+The merge conflicted with master (FT378, FT379) in AGENTS.md and docs/plugins.md: the plugin list, and the host.topics sentence that named plugins/board on master and plugins/swarm here. Resolved in the ship worktree at the owner's request by keeping both (the sentence now names plugins/board and plugins/swarm). The pluginservice and local_runtime changes were identical to FT379's and merged without conflict. go build ./... and go test ./internal/plugins/... ./internal/pluginservice/... ./cmd/mistermorph/consolecmd/... passed.
+
+On the merged tree with all six items of this ship, gofmt was clean, go vet passed and go test ./... passed (186 packages). Console nsh check passed and scripts/test.sh passed all 275 files (tests/local-cache.test.tsx on its second run by itself).
