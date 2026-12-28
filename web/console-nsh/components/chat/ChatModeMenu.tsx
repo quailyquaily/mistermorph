@@ -191,14 +191,31 @@ export function ChatModeCards(props: {
   );
 }
 
+/** The class that makes a trigger the `group` its capsule's wash answers to: the view that is hovered, pressed and focused. */
+export const MODE_TRIGGER_CLASS = "group";
+
+/**
+ * The capsule trigger's classes. `box` is the capsule: its fill (the card's, or the glass one) is
+ * the same at rest, under the pointer, pressed and while the menu is open, so the page never shows
+ * through a capsule that floats over it. `wash` is a layer over that fill, under the icons, which
+ * shows those states (and the keyboard's focus, as a ring inside the pill, as JumpToLatest's).
+ */
+export function modeCapsuleLook(glass: boolean, open: boolean): { box: string; wash: string } {
+  return {
+    box: `relative flex-row items-center ${capsuleClass(glass)}`,
+    wash:
+      `absolute inset-0 rounded-full border-2 border-transparent transition-colors duration-[180ms] ` +
+      `group-hover:bg-hover group-active:bg-press group-focus-visible:border-blue${open ? " bg-hover" : ""}`,
+  };
+}
+
 /** The icon-only 44pt capsule trigger: the current mode's outline icon (concentric with the left semicircle) and a rotating caret. */
 function ModeCapsuleTrigger(props: { open: () => boolean; glass: boolean; id: () => string }) {
   const icon = () => chatModeIcon(currentChatMode().id);
+  const look = () => modeCapsuleLook(props.glass, props.open());
   return (
     <View
-      class={`flex-row items-center ${capsuleClass(props.glass)} transition-colors duration-[180ms] hover:bg-hover active:bg-press ${
-        props.open() ? "bg-hover" : ""
-      }`}
+      class={look().box}
       style={{
         ...capsuleStyle(props.glass),
         height: CAPSULE_HEIGHT,
@@ -207,6 +224,12 @@ function ModeCapsuleTrigger(props: { open: () => boolean; glass: boolean; id: ()
         gap: 6,
       }}
     >
+      <View
+        accessibilityElementsHidden
+        class={look().wash}
+        style={{ pointerEvents: "none" }}
+        testID={`${props.id()}-wash.${props.open() ? "open" : "rest"}`}
+      />
       <Icon name={icon()} size={BAR_ICON_SIZE} color="subtle" testID={`${props.id()}-icon.${icon()}`} />
       <Icon
         name="PhCaretDown"
@@ -331,6 +354,7 @@ export function ChatModeMenu(props: { testID?: string; glass?: boolean; trigger?
             role="button"
             accessibilityLabel={t("chat_mode_label")}
             accessibilityState={{ expanded: sheetOpen() }}
+            class={MODE_TRIGGER_CLASS}
             testID={`${id()}-trigger`}
             onPress={() => sheetOpen.set(!untracked(sheetOpen))}
           >
@@ -363,6 +387,7 @@ export function ChatModeMenu(props: { testID?: string; glass?: boolean; trigger?
               role="button"
               accessibilityLabel={t("chat_mode_label")}
               accessibilityState={{ expanded: menuOpen() }}
+              class={MODE_TRIGGER_CLASS}
               tooltip={<Tip text={`${t("chat_mode_label")}: ${currentChatMode().label}`} />}
               testID={`${id()}-trigger`}
             >
