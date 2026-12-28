@@ -110,6 +110,13 @@ export interface CanvasAction {
   name: string;
   confirm: boolean;
   has_command: boolean;
+  /** A JS `entry` action: like a command, the backend carries it out without a chat. */
+  has_entry: boolean;
+}
+
+/** An action with neither a command nor a JS entry starts a task, which needs a chat. */
+export function canvasActionNeedsChat(action: CanvasAction) {
+  return !action.has_command && !action.has_entry;
 }
 
 export interface CanvasState {
@@ -489,7 +496,8 @@ export function normalizeCanvas(data: any): Canvas {
     const name = text(item?.name);
     if (name) {
       const has_command = typeof item?.has_command === "boolean" ? item.has_command : Boolean(text(item?.command));
-      actions.push({ name, confirm: item?.confirm !== false, has_command });
+      const has_entry = typeof item?.has_entry === "boolean" ? item.has_entry : Boolean(text(item?.entry));
+      actions.push({ name, confirm: item?.confirm !== false, has_command, has_entry });
     }
   }
   const capabilities: string[] = [];
@@ -780,8 +788,9 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       send({ type: "action", action: name, ok: false, code, ...(error ? { error } : {}), ...reqField });
     const action = canvas.actions.find((item) => item.name === name);
     if (!action) return refuse("unknown_action");
-    if (options.chat === false && !action.has_command) return refuse("no_topic");
-    const exclusive = action.confirm || !action.has_command;
+    const task = canvasActionNeedsChat(action);
+    if (options.chat === false && task) return refuse("no_topic");
+    const exclusive = action.confirm || task;
     if (exclusive ? flights.size > 0 : hasExclusiveFlight() || flights.size >= CANVAS_CONCURRENT_COMMAND_ACTIONS_MAX) {
       return refuse("busy");
     }

@@ -69,7 +69,7 @@ export interface PluginItem {
   /** A preview names the roles by their agent files. */
   agents?: { id?: string; name?: string }[];
   /** The page the plugin's manifest claims; `canvas_problem` says why a claim does not read. */
-  canvas?: { entry: string; title: string; surface?: string; capabilities?: string[]; actions?: { name: string; command?: string; has_command?: boolean }[] };
+  canvas?: { entry: string; title: string; surface?: string; capabilities?: string[]; actions?: { name: string; command?: string; has_command?: boolean; entry?: string; has_entry?: boolean }[] };
   canvas_problem?: string;
   /** The JS channel adapter declared in .morph-plugin/plugin.json, if any. */
   channel?: {

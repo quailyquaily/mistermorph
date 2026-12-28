@@ -2635,10 +2635,10 @@ test("up to 8 confirm:false command actions run concurrently with echoed req_id 
   });
   expect(normalized.surface).toBe("both");
   expect(normalized.actions).toEqual([
-    { name: "fast_cmd", confirm: false, has_command: true },
-    { name: "legacy_cmd", confirm: false, has_command: true },
-    { name: "confirmed_cmd", confirm: true, has_command: true },
-    { name: "chat_task", confirm: false, has_command: false },
+    { name: "fast_cmd", confirm: false, has_command: true, has_entry: false },
+    { name: "legacy_cmd", confirm: false, has_command: true, has_entry: false },
+    { name: "confirmed_cmd", confirm: true, has_command: true, has_entry: false },
+    { name: "chat_task", confirm: false, has_command: false, has_entry: false },
   ]);
   expect(normalizeCanvas({ ...CANVAS, surface: "invalid" }).surface).toBe("topic");
 
@@ -3154,3 +3154,136 @@ test("workbench and Settings preview paginate zero-task topics beyond page 1, st
   expect(topicCursorsRequested).toEqual(["", "c2", "c3"]);
 });
 
+test("standalone canvas runs JS entry actions without a chat: only actions with neither command nor entry are refused no_topic", async () => {
+  // What the agent serves for `"entry": "canvas/pin.js"`: has_command is false, the entry is named.
+  const normalized = normalizeCanvas({
+    ...CANVAS,
+    actions: [
+      { name: "pin", confirm: false, has_command: false, entry: "canvas/pin.js", has_entry: true },
+      { name: "legacy_pin", confirm: false, has_command: false, entry: "canvas/pin.js" },
+      { name: "confirm_pin", confirm: true, has_command: false, has_entry: true },
+      { name: "chat_task", confirm: false, has_command: false, has_entry: false },
+    ],
+  });
+  expect(normalized.actions).toEqual([
+    { name: "pin", confirm: false, has_command: false, has_entry: true },
+    { name: "legacy_pin", confirm: false, has_command: false, has_entry: true },
+    { name: "confirm_pin", confirm: true, has_command: false, has_entry: true },
+    { name: "chat_task", confirm: false, has_command: false, has_entry: false },
+  ]);
+
+  const pending: { action: string; resolve: (v: any) => void }[] = [];
+  const s = session({
+    chat: false,
+    canvas: normalized,
+    sendAction: (action: string) => new Promise((resolve) => pending.push({ action, resolve })),
+  });
+  s.live.receive('{"type":"ready"}');
+
+  // Like commands, confirm:false entry actions are not single-flight: both are with the backend at once.
+  s.live.receive('{"action":"pin","args":{"id":1},"req_id":"p1"}');
+  s.live.receive('{"action":"legacy_pin","args":{"id":2},"req_id":"p2"}');
+  await tick();
+  expect(pending.map((item) => item.action)).toEqual(["pin", "legacy_pin"]);
+  expect(s.asked).toEqual([]);
+  // A true task still needs a chat, and a confirm:true entry action is still exclusive.
+  s.live.receive('{"action":"chat_task","args":{},"req_id":"t1"}');
+  s.live.receive('{"action":"confirm_pin","args":{},"req_id":"c1"}');
+  await tick();
+  expect(actionAnswers(s)).toEqual([
+    { type: "action", action: "chat_task", ok: false, code: "no_topic", req_id: "t1" },
+    { type: "action", action: "confirm_pin", ok: false, code: "busy", req_id: "c1" },
+  ]);
+  s.posted.length = 0;
+  for (const item of pending) item.resolve({ taskId: "", state: { state: { pinned: true }, revision: "s_pin", problem: "" } });
+  await tick();
+  expect(actionAnswers(s)).toEqual([
+    { type: "action", action: "pin", ok: true, task_id: "", req_id: "p1" },
+    { type: "action", action: "legacy_pin", ok: true, task_id: "", req_id: "p2" },
+  ]);
+  s.posted.length = 0;
+
+  s.live.receive('{"action":"confirm_pin","args":{"id":3},"req_id":"c2"}');
+  await tick();
+  expect(s.asked).toEqual(["confirm_pin"]);
+  expect(pending.map((item) => item.action)).toEqual(["pin", "legacy_pin", "confirm_pin"]);
+  pending[2].resolve({ taskId: "" });
+  await tick();
+  expect(actionAnswers(s)).toEqual([{ type: "action", action: "confirm_pin", ok: true, task_id: "", req_id: "c2" }]);
+  s.live.close();
+});
+
+test("a JS entry action posts to the agent from the Settings preview and from the workbench page", async () => {
+  // The manifest's action is `{"name":"pin","confirm":false,"entry":"canvas/pin.js"}`: no command.
+  const actions = [
+    { name: "pin", confirm: false, has_command: false, entry: "canvas/pin.js", has_entry: true },
+    { name: "ask_agent", confirm: false, has_command: false, has_entry: false },
+  ];
+  const wbPlugin = plugin("workbench", "Workbench", {
+    title: "Workbench",
+    skills: [],
+    hooks: [],
+    canvas: { entry: "canvas/index.html", title: "Ops Workbench", surface: "nav", actions },
+  });
+  const actionCalls: any[] = [];
+  const { app } = await openConsole({
+    location: "/e/default/settings/plugins",
+    width: 1400,
+    height: 800,
+    clock: true,
+    reducedMotion: true,
+    canvasProbe: true,
+    api: {
+      ...CHAT_API,
+      "GET /settings/plugins": plugins(wbPlugin),
+      "GET /settings/plugins/canvas": {
+        body: { ...CANVAS, id: "workbench", name: "Ops Workbench", surface: "nav", actions },
+      },
+      "POST /settings/plugins/canvas/action": (req: any) => {
+        actionCalls.push(req.json);
+        return { body: { ok: true, ran: true, canvas_state: { state: { pinned: true }, state_revision: "s_pin" } } };
+      },
+    },
+  });
+  const answer = (reqId: string) => canvasPosts(app).find((m) => m.type === "action" && m.req_id === reqId);
+  const say = (message: unknown) => app.host.send("morph.fixture.canvas.say", { message });
+
+  await app.waitFor("label:workbench");
+  await app.press("label:workbench");
+  await app.waitFor("id:plugins-canvas-open");
+  await app.press("id:plugins-canvas-open");
+  await app.waitFor("id:plugins-canvas-dialog");
+  await app.waitFor("id:plugin-canvas-web");
+  await say({ type: "ready" });
+  await app.waitUntil(() => canvasPosts(app).some((m) => m.type === "init"));
+  expect(canvasPosts(app).find((m) => m.type === "init")?.chat).toBe(false);
+
+  await say({ action: "pin", args: { card: "FT1" }, req_id: "preview-pin" });
+  await app.waitUntil(() => Boolean(answer("preview-pin")));
+  expect(answer("preview-pin")).toEqual({ type: "action", action: "pin", ok: true, task_id: "", req_id: "preview-pin" });
+  expect(actionCalls.length).toBe(1);
+  expect(actionCalls[0].action).toBe("pin");
+  expect(actionCalls[0].args).toEqual({ card: "FT1" });
+
+  await app.press("id:plugins-canvas-dialog-close");
+  await app.clock!.runFor(300);
+  await app.waitFor("id:plugins-canvas-dialog", { state: "gone" });
+
+  await app.host.send("morph.pop", { location: "/e/default/plugins/workbench" });
+  await app.waitFor("id:plugin-canvas-page");
+  await app.waitFor("id:plugin-canvas-web");
+  await say({ type: "ready" });
+  await app.waitUntil(() => canvasPosts(app).filter((m) => m.type === "init").length >= 2);
+
+  await say({ action: "pin", args: { card: "FT2" }, req_id: "workbench-pin" });
+  await app.waitUntil(() => Boolean(answer("workbench-pin")));
+  expect(answer("workbench-pin")).toEqual({ type: "action", action: "pin", ok: true, task_id: "", req_id: "workbench-pin" });
+  expect(actionCalls.length).toBe(2);
+  expect(actionCalls[1].args).toEqual({ card: "FT2" });
+
+  // An action with neither a command nor an entry is still a chat task: refused here, never posted.
+  await say({ action: "ask_agent", args: {}, req_id: "workbench-task" });
+  await app.waitUntil(() => Boolean(answer("workbench-task")));
+  expect(answer("workbench-task")).toEqual({ type: "action", action: "ask_agent", ok: false, code: "no_topic", req_id: "workbench-task" });
+  expect(actionCalls.length).toBe(2);
+});
