@@ -64,6 +64,7 @@ Ready-to-install plugins under [`plugins/`](https://github.com/quailyquaily/mist
 | `graphiti` | Memory plugin backed by a self-hosted [Graphiti](https://github.com/getzep/graphiti) MCP server over HTTP, isolating each audience as a Graphiti group. |
 | `zep` | Memory plugin backed by [Zep](https://www.getzep.com)'s hosted user-graph API. |
 | `nowledge-mem` | Owner-only (`"audiences": ["owner"]`) memory plugin backed by a local [Nowledge Mem](https://mem.nowledge.co) HTTP API; contacts and groups keep the built-in memory store. |
+| `sprint` | An adversarial build harness: a Planner conversation writes a specification and splits a goal into sprints with acceptance criteria, each sprint's criteria are locked in a contract, and a Generator builds while a fresh, blind Evaluator runs real checks and grades every criterion against its threshold, round after round. A zero-token background service starts each conversation (`plugin:sprint/{planner,generator,evaluator}` roles, a different coding CLI or model profile for each), stops at `max_iterations` rounds or a `budget_usd` ceiling, and a Console page shows the phases, the score matrix with evidence, and the cost. |
 
 ### In the Console
 

@@ -11,7 +11,7 @@
 - `skills/`: skill discovery, selection, and installation logic for `SKILL.md`.
 - `internal/plugins/`: Claude Code-format and `.morph-plugin` plugins (skills, hooks that run commands or call MCP tools, MCP servers, agent files as a role set, offered jobs, Console Canvas pages, embedded `moejs` JavaScript channel plugins, and memory modules); `docs/plugins.md` documents the contract.
 - `internal/pluginjs/` and `internal/pluginmemory/`: the `moejs` host a plugin's JavaScript module runs in, and the runtime of a plugin that keeps the agent's memories (its `memory` module: `search`, `add`, `ingest`, `forget`).
-- `plugins/`: installable plugins (`showcase`, `achievements`, `mem0`, `graphiti`, `zep`, `nowledge-mem`); `internal/plugins/builtin/` holds compiled-in plugins (`channel-discord`, `channel-x`).
+- `plugins/`: installable plugins (`showcase`, `achievements`, `sprint`, `mem0`, `graphiti`, `zep`, `nowledge-mem`); `internal/plugins/builtin/` holds compiled-in plugins (`channel-discord`, `channel-x`).
 - `internal/codersessions/` and `internal/coderusage/`: persistent stdio/ACP sessions and quota/usage readers for external coding CLIs (`codex`, `claude`, `agy`, `grok`, `copilot`).
 - `demo/`: embedding examples (`demo/embed-go/`, `demo/embed-cli/`, `demo/embed-console/`).
 - `docs/`: repository documentation (`docs/channels/`, `docs/console/`, `docs/arch/`, `docs/release/`), plus `web/vitepress/` for the public docs site (`docs.mistermorph.com`).

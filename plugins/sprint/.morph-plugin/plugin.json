@@ -1,0 +1,176 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "sprint",
+  "id": "com.mistermorph.sprint",
+  "title": "Sprint",
+  "version": "1.0.0",
+  "logo": "logo.png",
+  "description": "An adversarial build harness: a Planner writes a specification and splits a goal into sprints with acceptance criteria, each sprint's criteria are locked in a contract, and a Generator builds while a fresh, blind Evaluator runs real checks and grades every criterion, round after round until all pass or the rounds or the budget run out. Each role is a conversation of its own, started by a background service; tools to start, follow, pause and resume a mission, and a Console page with the phases, the sprints, the score matrix and the cost.",
+  "files": [
+    "README.md",
+    "logo.png",
+    "service.js",
+    "tools.js",
+    "lib/sprint.js",
+    "agents/planner.md",
+    "agents/generator.md",
+    "agents/evaluator.md",
+    "canvas/index.html",
+    "canvas/state.json",
+    "canvas/actions.js"
+  ],
+  "capabilities": [
+    "workspace",
+    "orchestration"
+  ],
+  "config": [
+    {
+      "key": "generator_coder",
+      "type": "string",
+      "label": "Generator coding CLI",
+      "description": "Run the Generator in an external coding CLI (codex, claude, agy, grok, copilot) instead of the agent's engine. Empty: the agent's engine.",
+      "placeholder": "codex"
+    },
+    {
+      "key": "generator_model_profile",
+      "type": "string",
+      "label": "Generator model profile",
+      "description": "LLM profile for the Generator on the agent's engine. Not used when a Generator coding CLI is set. Empty: the default profile."
+    },
+    {
+      "key": "evaluator_coder",
+      "type": "string",
+      "label": "Evaluator coding CLI",
+      "description": "Run the Evaluator in an external coding CLI. Pick a different backend or model from the Generator's so that the two do not share blind spots. A coding CLI has no plugin tools: its evaluation is read from its final reply.",
+      "placeholder": "claude"
+    },
+    {
+      "key": "evaluator_model_profile",
+      "type": "string",
+      "label": "Evaluator model profile",
+      "description": "LLM profile for the Evaluator on the agent's engine. Not used when an Evaluator coding CLI is set. Empty: the default profile."
+    },
+    {
+      "key": "planner_coder",
+      "type": "string",
+      "label": "Planner coding CLI",
+      "description": "Run the Planner in an external coding CLI. Empty: the agent's engine."
+    },
+    {
+      "key": "planner_model_profile",
+      "type": "string",
+      "label": "Planner model profile",
+      "description": "LLM profile for the Planner on the agent's engine. Empty: the default profile."
+    },
+    {
+      "key": "max_iterations",
+      "type": "number",
+      "label": "Rounds per sprint",
+      "description": "Most Generator rounds for one sprint before the mission fails.",
+      "default": 5,
+      "min": 1,
+      "max": 50,
+      "integer": true
+    },
+    {
+      "key": "budget_usd",
+      "type": "number",
+      "label": "Budget (USD)",
+      "description": "Pause a mission once its conversations have cost this much. 0: no limit.",
+      "default": 0,
+      "min": 0
+    },
+    {
+      "key": "confirm_contract",
+      "type": "boolean",
+      "label": "Confirm each contract",
+      "description": "Wait for the owner's confirmation of each sprint's criteria before the Generator starts.",
+      "default": false
+    },
+    {
+      "key": "worktree_new",
+      "type": "boolean",
+      "label": "Build in a new worktree",
+      "description": "Give each mission a fresh Git worktree of its workspace to build in. Off, or in a folder that is no Git repository: build in the workspace itself.",
+      "default": true
+    }
+  ],
+  "service": {
+    "entry": "service.js"
+  },
+  "tools": {
+    "entry": "tools.js",
+    "description": "Sprint missions: start a Planner → contract → Generator ⇄ blind Evaluator build loop for a goal, follow its sprints and scores, pause and resume it, and (for the mission's own Planner and Evaluator) record the specification, the sprint plan and an evaluation.",
+    "on_demand": true
+  },
+  "canvas": {
+    "entry": "canvas/index.html",
+    "surface": "both",
+    "start_expanded": true,
+    "actions": [
+      {
+        "name": "pause",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "mission": { "type": "string" },
+            "stop": { "type": "boolean" }
+          },
+          "additionalProperties": false,
+          "required": ["mission"]
+        }
+      },
+      {
+        "name": "resume",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "mission": { "type": "string" },
+            "budget_usd": { "type": "number", "minimum": 0 },
+            "max_iterations": { "type": "integer", "minimum": 1, "maximum": 50 }
+          },
+          "additionalProperties": false,
+          "required": ["mission"]
+        }
+      },
+      {
+        "name": "confirm",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "mission": { "type": "string" }
+          },
+          "additionalProperties": false,
+          "required": ["mission"]
+        }
+      },
+      {
+        "name": "forget",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "mission": { "type": "string" }
+          },
+          "additionalProperties": false,
+          "required": ["mission"]
+        }
+      }
+    ]
+  }
+}
