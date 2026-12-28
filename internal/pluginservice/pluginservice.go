@@ -255,6 +255,89 @@ type Manager struct {
 	holders int
 	workers map[string]*serviceWorker
 	failed  map[string]failedService
+
+	orchMu        sync.RWMutex
+	orchestration plugins.Orchestrator
+}
+
+// SetOrchestration binds (or, with nil, unbinds) the in-process topic orchestrator behind
+// host.topics for the service modules of this state folder. Running services see the change at
+// their next host.topics call and are not restarted; a call made while none is bound fails.
+func (m *Manager) SetOrchestration(orch plugins.Orchestrator) {
+	if m == nil {
+		return
+	}
+	m.orchMu.Lock()
+	m.orchestration = orch
+	m.orchMu.Unlock()
+}
+
+// ReleaseOrchestration unbinds orch when it is still the bound orchestrator, so a runtime that
+// closes after its successor started does not take the successor's binding away.
+func (m *Manager) ReleaseOrchestration(orch plugins.Orchestrator) {
+	if m == nil || orch == nil {
+		return
+	}
+	m.orchMu.Lock()
+	if m.orchestration == orch {
+		m.orchestration = nil
+	}
+	m.orchMu.Unlock()
+}
+
+// managerOrchestrator is the plugins.Orchestrator a service's host is started with: it hands each
+// call to whatever orchestrator the Manager has at that moment.
+type managerOrchestrator struct{ m *Manager }
+
+var errNoOrchestration = errors.New("topic orchestration is unavailable in this runtime")
+
+func (o managerOrchestrator) current() (plugins.Orchestrator, error) {
+	o.m.orchMu.RLock()
+	defer o.m.orchMu.RUnlock()
+	if o.m.orchestration == nil {
+		return nil, errNoOrchestration
+	}
+	return o.m.orchestration, nil
+}
+
+func (o managerOrchestrator) CreateTopic(ctx context.Context, req plugins.OrchestrationCreateRequest) (plugins.OrchestrationCreateResponse, error) {
+	orch, err := o.current()
+	if err != nil {
+		return plugins.OrchestrationCreateResponse{}, err
+	}
+	return orch.CreateTopic(ctx, req)
+}
+
+func (o managerOrchestrator) SendMessage(ctx context.Context, req plugins.OrchestrationSendRequest) (plugins.OrchestrationSendResponse, error) {
+	orch, err := o.current()
+	if err != nil {
+		return plugins.OrchestrationSendResponse{}, err
+	}
+	return orch.SendMessage(ctx, req)
+}
+
+func (o managerOrchestrator) Status(ctx context.Context, req plugins.OrchestrationStatusRequest) (plugins.OrchestrationStatusResponse, error) {
+	orch, err := o.current()
+	if err != nil {
+		return plugins.OrchestrationStatusResponse{}, err
+	}
+	return orch.Status(ctx, req)
+}
+
+func (o managerOrchestrator) ReadMessages(ctx context.Context, req plugins.OrchestrationReadRequest) (plugins.OrchestrationReadResponse, error) {
+	orch, err := o.current()
+	if err != nil {
+		return plugins.OrchestrationReadResponse{}, err
+	}
+	return orch.ReadMessages(ctx, req)
+}
+
+func (o managerOrchestrator) StopTopic(ctx context.Context, req plugins.OrchestrationStopRequest) (plugins.OrchestrationStopResponse, error) {
+	orch, err := o.current()
+	if err != nil {
+		return plugins.OrchestrationStopResponse{}, err
+	}
+	return orch.StopTopic(ctx, req)
 }
 
 var (
@@ -442,6 +525,7 @@ func (m *Manager) Reconcile(ctx context.Context, log *slog.Logger) {
 				Logger:        svcLogger,
 				InitContext:   wCtx,
 				InitTimeout:   ServiceInitTimeout,
+				Orchestration: managerOrchestrator{m},
 			})
 			return h, pluginjs.WatchedFiles(h, err, entryPathCopy), err
 		}
