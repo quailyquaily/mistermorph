@@ -264,8 +264,20 @@ function pluginInstallApproval(approval) {
       .filter((server) => server.name && server.command),
     // The module that keeps the agent's memories while the plugin is on, "" when it keeps none.
     memory: isPlainObject(preview.memory) ? String(preview.memory.entry || "").trim() : "",
+    memoryProblem: String(preview.memory_problem || "").trim(),
+    // Custom embedded JS tools module exposed while the plugin is on, "" when it declares none.
+    tools: isPlainObject(preview.tools) ? String(preview.tools.entry || "").trim() : "",
+    toolsProblem: String(preview.tools_problem || "").trim(),
+    // Background JS service module supervised automatically while the plugin is on, "" when it has none.
+    service: isPlainObject(preview.service) ? String(preview.service.entry || "").trim() : "",
+    serviceProblem: String(preview.service_problem || "").trim(),
     env: Object.entries(isPlainObject(preview.env) ? preview.env : {}).map(([name, value]) => ({ name, value: String(value ?? "") })),
-    skipped: [...textList(preview.skipped), ...textList(preview.mcp_problems), ...textList([preview.memory_problem])],
+    skipped: [
+      ...textList(preview.skipped),
+      ...textList(preview.hook_problems),
+      ...textList(preview.mcp_problems),
+      ...textList([preview.memory_problem, preview.tools_problem, preview.service_problem]),
+    ],
     // Capabilities the plugin requests at its root (falling back to legacy canvas.capabilities).
     capabilities: Array.from(
       new Set([
@@ -286,10 +298,18 @@ function pluginInstallApproval(approval) {
       required: field.required === true,
       env: String(field.env || "").trim(),
     })),
-    // The shell commands its page's actions run, as the hooks' are listed.
+    // The shell commands or JS modules its page's actions run, as the hooks' are listed.
     canvasCommands: (isPlainObject(preview.canvas) && Array.isArray(preview.canvas.actions) ? preview.canvas.actions : [])
-      .filter((action) => isPlainObject(action) && String(action.command || "").trim())
-      .map((action) => ({ name: String(action.name || "").trim(), command: String(action.command).trim() })),
+      .filter((action) => isPlainObject(action) && (String(action.command || "").trim() || String(action.entry || "").trim()))
+      .map((action) => {
+        const command = String(action.command || "").trim();
+        const entry = String(action.entry || "").trim();
+        const exp = String(action.export || "").trim();
+        return {
+          name: String(action.name || "").trim(),
+          command: command || (exp ? `JS module ${entry} (${exp})` : `JS module ${entry}`),
+        };
+      }),
   };
 }
 

@@ -2,15 +2,49 @@ package core
 
 import (
 	"context"
-	"github.com/quailyquaily/mistermorph/internal/rolesets"
+	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/codersessions"
+	"github.com/quailyquaily/mistermorph/internal/pluginservice"
+	"github.com/quailyquaily/mistermorph/internal/plugintools"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
+	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 )
+
+func acquireChannelPluginServices(ctx context.Context, paths runtimepaths.Paths, logger *slog.Logger) func() {
+	stateDir := strings.TrimSpace(paths.StateDir)
+	if stateDir == "" {
+		return func() {}
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return pluginservice.For(stateDir).Acquire(ctx, strings.TrimSpace(paths.PluginsDir) != "", logger, func() {
+		plugintools.For(stateDir).Close()
+	})
+}
+
+func syncChannelPluginServices(ctx context.Context, paths runtimepaths.Paths, logger *slog.Logger) {
+	stateDir := strings.TrimSpace(paths.StateDir)
+	if stateDir == "" {
+		return
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if strings.TrimSpace(paths.PluginsDir) == "" {
+		pluginservice.For(stateDir).Close()
+		plugintools.For(stateDir).Close()
+		return
+	}
+	pluginservice.For(stateDir).Reconcile(ctx, logger)
+}
 
 func BootstrapRuntimeGenerationManager(ctx context.Context, dependencies depsutil.CommonDependencies, opts ChannelBootstrapOptions) (*RuntimeGenerationManager, error) {
 	source := dependencies.RuntimeConfigSource
@@ -19,8 +53,13 @@ func BootstrapRuntimeGenerationManager(ctx context.Context, dependencies depsuti
 		if err != nil {
 			return nil, err
 		}
-		return NewStaticRuntimeGenerationManager(bundle, dependencies.AgentSettingsReader), nil
+		releasePlugins := acquireChannelPluginServices(ctx, dependencies.RuntimePaths, opts.Logger)
+		mgr := NewStaticRuntimeGenerationManager(bundle, dependencies.AgentSettingsReader)
+		mgr.onClose = releasePlugins
+		return mgr, nil
 	}
+	var releasePlugins func()
+	var acquireOnce sync.Once
 	build := func(buildCtx context.Context, reader agentsettings.Reader) (ChannelRuntimeBundle, error) {
 		generationDependencies, cleanupDependencies, err := depsutil.BuildGenerationDependencies(buildCtx, dependencies, reader)
 		if err != nil {
@@ -34,6 +73,14 @@ func BootstrapRuntimeGenerationManager(ctx context.Context, dependencies depsuti
 			cleanupDependencies()
 			return ChannelRuntimeBundle{}, err
 		}
+		placed := false
+		acquireOnce.Do(func() {
+			releasePlugins = acquireChannelPluginServices(buildCtx, generationDependencies.RuntimePaths, opts.Logger)
+			placed = true
+		})
+		if !placed {
+			syncChannelPluginServices(buildCtx, generationDependencies.RuntimePaths, opts.Logger)
+		}
 		cleanupBundle := bundle.Cleanup
 		var cleanupOnce sync.Once
 		bundle.Cleanup = func() {
@@ -46,11 +93,19 @@ func BootstrapRuntimeGenerationManager(ctx context.Context, dependencies depsuti
 		}
 		return bundle, nil
 	}
-	return NewRuntimeGenerationManager(ctx, RuntimeGenerationManagerOptions{
+	mgr, err := NewRuntimeGenerationManager(ctx, RuntimeGenerationManagerOptions{
 		Source: source,
 		Build:  build,
 		Logger: opts.Logger,
 	})
+	if err != nil {
+		if releasePlugins != nil {
+			releasePlugins()
+		}
+		return nil, err
+	}
+	mgr.onClose = releasePlugins
+	return mgr, nil
 }
 
 func engineToolsConfigFromReader(reader agentsettings.Reader, fallback *agent.EngineToolsConfig) agent.EngineToolsConfig {

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/pluginjs/jsvm"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 )
 
@@ -391,6 +392,22 @@ func (p *Plugin) runHandler(ctx context.Context, log *slog.Logger, event string,
 	if handler.TimeoutSeconds > 0 {
 		timeout = time.Duration(handler.TimeoutSeconds * float64(time.Second))
 	}
+	if handler.Type == HookTypeJS {
+		if handler.Async {
+			if handler.TimeoutSeconds <= 0 {
+				timeout = asyncHookTimeout
+			}
+			go func() {
+				bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+				defer cancel()
+				p.runJSHandler(bg, log, event, session, handler, stdin)
+			}()
+			return Outcome{}
+		}
+		runCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return p.runJSHandler(runCtx, log, event, session, handler, stdin)
+	}
 	if handler.MCPTool != "" {
 		if handler.Async {
 			if handler.TimeoutSeconds <= 0 {
@@ -496,6 +513,140 @@ func (p *Plugin) runMCPHandler(ctx context.Context, log *slog.Logger, event stri
 	return readHookOutcome(log, p.Name, event, 0, text, truncated, limit, "")
 }
 
+func (p *Plugin) effectiveStore() *Store {
+	if p != nil && p.store != nil {
+		return p.store
+	}
+	if p != nil && strings.TrimSpace(p.StateDir) != "" {
+		return NewStore(p.StateDir)
+	}
+	return nil
+}
+
+// runJSHandler executes an in-process moejs hook handler fn(host, input) in a short-lived VM.
+// Top-level module variables do not persist across hook invocations; persistent state uses
+// host.storage (js_hooks_state.json) or host.canvas.
+func (p *Plugin) runJSHandler(ctx context.Context, log *slog.Logger, event string, _ Session, handler Handler, stdin []byte) Outcome {
+	if log == nil {
+		log = slog.Default()
+	}
+	var input map[string]any
+	if err := json.Unmarshal(stdin, &input); err != nil {
+		log.Warn("plugin_hook_js_invalid_input", "plugin", p.Name, "event", event, "entry", handler.Entry, "error", err.Error())
+		return Outcome{}
+	}
+	values, secrets, _, cfgErr := p.effectiveStore().ResolveRuntimeConfig(ctx, p)
+	if cfgErr != nil {
+		log.Warn("plugin_hook_js_config_failed", "plugin", p.Name, "event", event, "entry", handler.Entry, "error", cfgErr.Error())
+		return Outcome{}
+	}
+	exportName := handler.Export
+	if exportName == "" {
+		exportName = DefaultJSHookExport
+	}
+	var canvasStatePath, canvasSeedPath string
+	if p.DataDir != "" {
+		canvasStatePath = p.canvasStatePath()
+	}
+	if p.Canvas != nil {
+		canvasSeedPath = p.canvasSeedPath()
+	}
+	started := time.Now()
+	host, err := jsvm.Start(ctx, jsvm.Options{
+		PluginName:      p.Name,
+		PluginRoot:      p.Root,
+		DataDir:         p.DataDir,
+		Entry:           handler.Entry,
+		RequiredHook:    exportName,
+		StateFile:       "js_hooks_state.json",
+		CanvasStatePath: canvasStatePath,
+		CanvasSeedPath:  canvasSeedPath,
+		Config:          values,
+		RedactSecrets:   secrets,
+		Logger:          log.With("plugin", p.Name, "event", event, "module", handler.Entry),
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			log.Warn("plugin_hook_timeout", "plugin", p.Name, "event", event, "entry", handler.Entry)
+		} else if ctx.Err() == nil {
+			log.Warn("plugin_hook_start_failed", "plugin", p.Name, "event", event, "entry", handler.Entry, "error", jsvm.RedactSecrets(secrets, err.Error()))
+		}
+		return Outcome{}
+	}
+	defer host.Close()
+
+	raw, err := host.CallHookRaw(ctx, exportName, input)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			log.Warn("plugin_hook_timeout", "plugin", p.Name, "event", event, "entry", handler.Entry)
+			return Outcome{}
+		}
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return Outcome{}
+		}
+		var jsThrow *jsvm.JSThrowError
+		if errors.As(err, &jsThrow) && (event == EventPreToolUse || event == EventStop) {
+			reason := strings.TrimSpace(jsThrow.Message)
+			if reason == "" {
+				reason = strings.TrimSpace(host.Redact(err.Error()))
+			}
+			if reason == "" {
+				reason = "a hook of the plugin " + p.Name + " blocked this"
+			}
+			return Outcome{Block: true, Reason: reason}
+		}
+		log.Warn("plugin_hook_failed", "plugin", p.Name, "event", event, "entry", handler.Entry, "error", host.Redact(err.Error()))
+		return Outcome{}
+	}
+	log.Debug("plugin_hook_done", "plugin", p.Name, "event", event, "entry", handler.Entry, "export", exportName, "duration_ms", time.Since(started).Milliseconds())
+	return interpretJSHookOutcome(log, p.Name, event, stdin, raw, host.Redact)
+}
+
+func interpretJSHookOutcome(log *slog.Logger, plugin, event string, stdin, raw []byte, redact func(string) string) Outcome {
+	if redact == nil {
+		redact = func(s string) string { return s }
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return Outcome{}
+	}
+	limit := hookStdoutLimit(event, len(stdin))
+	if trimmed[0] == '{' {
+		text := string(trimmed)
+		truncated := len(text) > limit
+		if truncated {
+			text = text[:limit]
+		}
+		return readHookOutcomeWithRedact(log, plugin, event, 0, text, truncated, limit, "", redact)
+	}
+	if trimmed[0] == '"' {
+		var str string
+		if err := json.Unmarshal(trimmed, &str); err == nil {
+			str = strings.TrimSpace(str)
+			if str == "" {
+				return Outcome{}
+			}
+			if strings.HasPrefix(str, "{") && json.Valid([]byte(str)) {
+				truncated := len(str) > limit
+				text := str
+				if truncated {
+					text = text[:limit]
+				}
+				return readHookOutcomeWithRedact(log, plugin, event, 0, text, truncated, limit, "", redact)
+			}
+			return Outcome{Context: []string{clip(redact(str), maxHookContext)}}
+		}
+	}
+	if event == EventPreToolUse {
+		return Outcome{
+			InvalidInput:  true,
+			InvalidReason: "JS hook must return an object, string, or null/undefined",
+		}
+	}
+	log.Warn("plugin_hook_js_unexpected_return", "plugin", plugin, "event", event)
+	return Outcome{}
+}
+
 var hookInputRefRE = regexp.MustCompile(`\$\{([A-Za-z0-9_.]+)\}`)
 
 // fillHookInput fills ${path} in the text values of a `mcp_tool` handler's arguments from the
@@ -559,19 +710,26 @@ func readOutcome(log *slog.Logger, plugin, event string, code int, stdout, stder
 }
 
 func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout string, stdoutTruncated bool, stdoutLimit int, stderr string) Outcome {
+	return readHookOutcomeWithRedact(log, plugin, event, code, stdout, stdoutTruncated, stdoutLimit, stderr, nil)
+}
+
+func readHookOutcomeWithRedact(log *slog.Logger, plugin, event string, code int, stdout string, stdoutTruncated bool, stdoutLimit int, stderr string, redact func(string) string) Outcome {
+	if redact == nil {
+		redact = func(s string) string { return s }
+	}
 	stdout, stderr = strings.TrimSpace(stdout), strings.TrimSpace(stderr)
 	switch {
 	case code == 2:
 		if event == EventSessionStart {
 			return Outcome{}
 		}
-		reason := stderr
+		reason := redact(stderr)
 		if reason == "" {
 			reason = "a hook of the plugin " + plugin + " blocked this"
 		}
 		return Outcome{Block: true, Reason: reason}
 	case code != 0:
-		log.Warn("plugin_hook_failed", "plugin", plugin, "event", event, "exit_code", code, "stderr", clip(stderr, 500))
+		log.Warn("plugin_hook_failed", "plugin", plugin, "event", event, "exit_code", code, "stderr", clip(redact(stderr), 500))
 		return Outcome{}
 	case stdoutTruncated && event == EventPreToolUse:
 		log.Warn("plugin_hook_output_truncated", "plugin", plugin, "event", event, "limit", stdoutLimit)
@@ -591,19 +749,20 @@ func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout st
 	var parsed hookOutput
 	if !strings.HasPrefix(stdout, "{") {
 		if event == EventSessionStart || event == EventUserPromptSubmit {
-			return Outcome{Context: []string{clip(stdout, maxHookContext)}}
+			return Outcome{Context: []string{clip(redact(stdout), maxHookContext)}}
 		}
 		return Outcome{}
 	}
 	if err := json.Unmarshal([]byte(stdout), &parsed); err != nil {
 		if event == EventSessionStart || event == EventUserPromptSubmit {
-			return Outcome{Context: []string{clip(stdout, maxHookContext)}}
+			return Outcome{Context: []string{clip(redact(stdout), maxHookContext)}}
 		}
 		if event == EventPreToolUse {
-			log.Warn("plugin_hook_invalid_json", "plugin", plugin, "event", event, "error", err.Error())
+			redactedErr := redact(err.Error())
+			log.Warn("plugin_hook_invalid_json", "plugin", plugin, "event", event, "error", redactedErr)
 			return Outcome{
 				InvalidInput:  true,
-				InvalidReason: fmt.Sprintf("malformed JSON hook output: %v", err),
+				InvalidReason: fmt.Sprintf("malformed JSON hook output: %s", redactedErr),
 			}
 		}
 		return Outcome{}
@@ -617,7 +776,7 @@ func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout st
 		if specRaw[0] != '{' {
 			specErr = errors.New("hookSpecificOutput must be a JSON object")
 		} else if err := json.Unmarshal(specRaw, &spec); err != nil {
-			specErr = fmt.Errorf("invalid hookSpecificOutput: %w", err)
+			specErr = fmt.Errorf("invalid hookSpecificOutput: %s", redact(err.Error()))
 		} else {
 			specValid = true
 		}
@@ -625,7 +784,7 @@ func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout st
 	var out Outcome
 	for _, text := range []string{spec.AdditionalContext, parsed.AdditionalContext, parsed.AdditionalSnake} {
 		if text = strings.TrimSpace(text); text != "" {
-			out.Context = append(out.Context, clip(text, maxHookContext))
+			out.Context = append(out.Context, clip(redact(text), maxHookContext))
 			break
 		}
 	}
@@ -641,13 +800,13 @@ func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout st
 	if event != EventSessionStart {
 		if msg := strings.TrimSpace(parsed.SystemMessage); msg != "" && event == EventStop {
 			// A stop hook's note for the user has no place to show here; the log keeps it.
-			log.Info("plugin_hook_message", "plugin", plugin, "event", event, "message", clip(msg, 500))
+			log.Info("plugin_hook_message", "plugin", plugin, "event", event, "message", clip(redact(msg), 500))
 		}
 		if strings.EqualFold(parsed.Decision, "block") {
-			out.Block, out.Reason = true, strings.TrimSpace(parsed.Reason)
+			out.Block, out.Reason = true, redact(strings.TrimSpace(parsed.Reason))
 		}
 		if event == EventPreToolUse && specValid && strings.EqualFold(spec.PermissionDecision, "deny") {
-			out.Block, out.Reason = true, strings.TrimSpace(spec.PermissionDecisionReason)
+			out.Block, out.Reason = true, redact(strings.TrimSpace(spec.PermissionDecisionReason))
 		}
 		if out.Block && out.Reason == "" {
 			out.Reason = "a hook of the plugin " + plugin + " blocked this"
@@ -655,7 +814,7 @@ func readHookOutcome(log *slog.Logger, plugin, event string, code int, stdout st
 		if event == EventPreToolUse && !out.Block {
 			if specPresent && !specValid {
 				out.InvalidInput = true
-				out.InvalidReason = specErr.Error()
+				out.InvalidReason = redact(specErr.Error())
 			} else if specValid {
 				eventName := strings.TrimSpace(spec.HookEventName)
 				if eventName == "" || strings.EqualFold(eventName, EventPreToolUse) {

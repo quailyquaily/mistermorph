@@ -114,13 +114,15 @@ func TestManifestSchemaMatchesTheLoader(t *testing.T) {
 		want []string
 	}{
 		{"config field", sortedKeysOf(schemaAt(t, schema, "$defs", "configField", "properties")), jsonFields(reflect.TypeOf(ConfigField{}))},
-		{"hook handler", sortedKeysOf(schemaAt(t, schema, "$defs", "hookGroups", "items", "properties", "hooks", "items", "properties")), []string{"async", "command", "input", "server", "timeout", "tool", "type"}},
-		{"hook handler type", schemaEnum(t, schema, "$defs", "hookGroups", "items", "properties", "hooks", "items", "properties", "type"), []string{"command", HookTypeMCPTool}},
+		{"hook handler", sortedKeysOf(schemaAt(t, schema, "$defs", "hookGroups", "items", "properties", "hooks", "items", "properties")), []string{"async", "command", "entry", "export", "input", "server", "timeout", "tool", "type"}},
+		{"hook handler type", schemaEnum(t, schema, "$defs", "hookGroups", "items", "properties", "hooks", "items", "properties", "type"), []string{"command", HookTypeJS, HookTypeMCPTool}},
 		{"config type", schemaEnum(t, schema, "$defs", "configField", "properties", "type"), []string{ConfigTypeString, ConfigTypeText, ConfigTypeNumber, ConfigTypeBoolean, ConfigTypeSelect, ConfigTypePath, ConfigTypeSecret}},
 		{"capability", schemaEnum(t, schema, "properties", "capabilities", "items"), []string{CapabilityVoice, CapabilityWorkspace}},
 		{"mcp server", sortedKeysOf(schemaAt(t, schema, "$defs", "mcpServer", "properties")), []string{"type", "command", "args", "env", "url", "headers", "description", "on_demand", "allowed_tools"}},
 		{"memory", sortedKeysOf(schemaAt(t, schema, "$defs", "memory", "properties")), jsonFields(reflect.TypeOf(MemorySpec{}))},
 		{"memory audience", schemaEnum(t, schema, "$defs", "memory", "properties", "audiences", "items"), sortedKeysOf(boolsAsAny(memoryAudienceKinds))},
+		{"tools", sortedKeysOf(schemaAt(t, schema, "$defs", "tools", "properties")), jsonFields(reflect.TypeOf(ToolsSpec{}))},
+		{"service", sortedKeysOf(schemaAt(t, schema, "$defs", "service", "properties")), jsonFields(reflect.TypeOf(ServiceSpec{}))},
 		{"channel capability", schemaEnum(t, schema, "$defs", "channel", "properties", "capabilities", "items"), sortedKeysOf(boolsAsAny(validChannelCapabilities))},
 		{"job", sortedKeysOf(schemaAt(t, schema, "$defs", "job", "properties")), []string{"name", "title", "description", "cron", "tz", "content", "file", "enabled"}},
 	} {
@@ -185,30 +187,38 @@ func TestManifestSchemaTakesTheRepositorysPlugins(t *testing.T) {
 	}
 
 	for name, manifest := range map[string]string{
-		"a name with a space":           `{"name":"my plugin"}`,
-		"an unknown config type":        `{"config":[{"key":"a","type":"password"}]}`,
-		"a config key in capitals":      `{"config":[{"key":"API_KEY","type":"secret"}]}`,
-		"a select without options":      `{"config":[{"key":"a","type":"select"}]}`,
-		"a secret with a default":       `{"config":[{"key":"a","type":"secret","default":"x"}]}`,
-		"an unknown capability":         `{"capabilities":["network"]}`,
-		"an MCP server with nothing":    `{"mcp_servers":{"notes":{"description":"Notes."}}}`,
-		"an sse MCP server":             `{"mcp_servers":{"notes":{"type":"sse","url":"https://example.com/sse"}}}`,
-		"an id that is not a domain":    `{"id":"Notes"}`,
-		"a title of two lines' length":  `{"title":"` + strings.Repeat("n", 65) + `"}`,
-		"a tool hook without a tool":    `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"mcp_tool","server":"notes"}]}]}}}`,
-		"a hook of an unknown type":     `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"prompt","command":"x"}]}]}}}`,
-		"a memory without a module":     `{"memory":{"audiences":["owner"]}}`,
-		"a memory that is not a module": `{"memory":{"entry":"memory.sh"}}`,
-		"an unknown audience":           `{"memory":{"entry":"memory.js","audiences":["everyone"]}}`,
-		"a job with two prompts":        `{"jobs":[{"name":"sweep","cron":"0 * * * *","content":"x","file":"sweep.md"}]}`,
-		"a job without a prompt":        `{"jobs":[{"name":"sweep","cron":"0 * * * *"}]}`,
-		"a channel without an entry":    `{"channel":{"id":"chat"}}`,
-		"a page without an entry":       `{"canvas":{"start_expanded":true}}`,
-		"a media origin as an object":   `{"canvas":{"entry":"index.html","media":[{"origin":"https://cdn.example.com"}]}}`,
-		"a hook without a command":      `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"command"}]}]}}}`,
-		"an svg logo":                   `{"logo":"logo.svg"}`,
-		"an absolute logo path":         `{"logo":"/logo.png"}`,
-		"a URL logo":                    `{"logo":"https://example.com/logo.png"}`,
+		"a name with a space":                `{"name":"my plugin"}`,
+		"an unknown config type":             `{"config":[{"key":"a","type":"password"}]}`,
+		"a config key in capitals":           `{"config":[{"key":"API_KEY","type":"secret"}]}`,
+		"a select without options":           `{"config":[{"key":"a","type":"select"}]}`,
+		"a secret with a default":            `{"config":[{"key":"a","type":"secret","default":"x"}]}`,
+		"an unknown capability":              `{"capabilities":["network"]}`,
+		"an MCP server with nothing":         `{"mcp_servers":{"notes":{"description":"Notes."}}}`,
+		"an sse MCP server":                  `{"mcp_servers":{"notes":{"type":"sse","url":"https://example.com/sse"}}}`,
+		"an id that is not a domain":         `{"id":"Notes"}`,
+		"a title of two lines' length":       `{"title":"` + strings.Repeat("n", 65) + `"}`,
+		"a tool hook without a tool":         `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"mcp_tool","server":"notes"}]}]}}}`,
+		"a hook of an unknown type":          `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"prompt","command":"x"}]}]}}}`,
+		"a memory without a module":          `{"memory":{"audiences":["owner"]}}`,
+		"a memory that is not a module":      `{"memory":{"entry":"memory.sh"}}`,
+		"an unknown audience":                `{"memory":{"entry":"memory.js","audiences":["everyone"]}}`,
+		"a job with two prompts":             `{"jobs":[{"name":"sweep","cron":"0 * * * *","content":"x","file":"sweep.md"}]}`,
+		"a job without a prompt":             `{"jobs":[{"name":"sweep","cron":"0 * * * *"}]}`,
+		"a channel without an entry":         `{"channel":{"id":"chat"}}`,
+		"a page without an entry":            `{"canvas":{"start_expanded":true}}`,
+		"a media origin as an object":        `{"canvas":{"entry":"index.html","media":[{"origin":"https://cdn.example.com"}]}}`,
+		"a hook without a command":           `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"command"}]}]}}}`,
+		"a js hook without an entry":         `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"js"}]}]}}}`,
+		"a js hook that is not a module":     `{"hooks":{"hooks":{"Stop":[{"hooks":[{"type":"js","entry":"hook.sh"}]}]}}}`,
+		"a tools block without an entry":     `{"tools":{"on_demand":true}}`,
+		"a tools block that is not a module": `{"tools":{"entry":"tools.py"}}`,
+		"a service without an entry":         `{"service":{}}`,
+		"a service that is not a module":     `{"service":{"entry":"service.sh"}}`,
+		"a canvas action with command+entry": `{"canvas":{"entry":"index.html","actions":[{"name":"pin","command":"echo 1","entry":"pin.js"}]}}`,
+		"a canvas action export sans entry":  `{"canvas":{"entry":"index.html","actions":[{"name":"pin","export":"onPin"}]}}`,
+		"an svg logo":                        `{"logo":"logo.svg"}`,
+		"an absolute logo path":              `{"logo":"/logo.png"}`,
+		"a URL logo":                         `{"logo":"https://example.com/logo.png"}`,
 	} {
 		var doc map[string]any
 		if err := json.Unmarshal([]byte(manifest), &doc); err != nil {
@@ -245,12 +255,16 @@ func TestManifestExampleLoads(t *testing.T) {
 		"skills/take-notes/SKILL.md": "---\nname: take-notes\ndescription: Takes notes.\n---\nTake notes.\n",
 		"agents/researcher.md":       "---\nname: researcher\ndescription: Looks things up.\n---\nLook things up.\n",
 		"hooks/on-message.sh":        "exit 0\n",
+		"hooks/on-hook.js":           "export function onHook(host, input) { return null; }\n",
 		"canvas/index.html":          "<!doctype html><title>Notes</title>",
 		"canvas/pin.sh":              "exit 0\n",
+		"canvas/unpin.js":            "export function onAction(host, input) { return null; }\n",
 		"jobs/weekly-review.md":      "Sum up the week's notes.\n",
 		"channel.js":                 "export async function run(host) {}\nexport async function sendText(host, req) {}\n",
 		"icon.svg":                   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>`,
 		"memory.js":                  "export function search(host, req) { return []; }\n",
+		"tools.js":                   "export const tools = [{ name: \"find_note\", description: \"Finds a note.\" }];\nexport function execute(host, req) { return []; }\n",
+		"service.js":                 "export async function run(host, signal) {}\n",
 	}
 	for path, body := range files {
 		writeFile(t, filepath.Join(root, filepath.FromSlash(path)), body)
@@ -277,7 +291,7 @@ func TestManifestExampleLoads(t *testing.T) {
 		t.Errorf("tool hook = %+v", tool)
 	}
 	if len(p.Skills) != 1 || len(p.Hooks) != 2 || len(p.Agents) != 1 || len(p.MCPServers) != 1 || len(p.Jobs) != 1 ||
-		p.Canvas == nil || p.Channel == nil || p.Memory == nil || len(p.Capabilities) != 1 || len(p.Env) != 1 {
+		p.Canvas == nil || p.Channel == nil || p.Memory == nil || p.Tools == nil || p.Service == nil || len(p.Capabilities) != 1 || len(p.Env) != 1 {
 		t.Errorf("the example loaded as %+v", p)
 	}
 	types := map[string]any{}

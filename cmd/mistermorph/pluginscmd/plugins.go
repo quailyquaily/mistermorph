@@ -93,6 +93,12 @@ func describe(store *plugins.Store, record plugins.Record) string {
 	if plugin.Memory != nil {
 		detail += "  memory=" + plugin.Memory.Entry
 	}
+	if plugin.Tools != nil {
+		detail += "  tools=" + plugin.Tools.Entry
+	}
+	if plugin.Service != nil {
+		detail += "  service=" + plugin.Service.Entry
+	}
 	if len(plugin.MCPServers) > 0 {
 		names := make([]string, 0, len(plugin.MCPServers))
 		for _, server := range plugin.MCPServers {
@@ -377,7 +383,26 @@ func printPreview(out io.Writer, p plugins.Preview) {
 	if p.MemoryProblem != "" {
 		fmt.Fprintf(out, "\n  Its memory does not read: %s\n", p.MemoryProblem)
 	}
-	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && len(p.MCPServers) == 0 && p.Channel == nil && p.Memory == nil && p.Canvas == nil {
+	if p.Tools != nil {
+		mode := ""
+		if p.Tools.Deferred() {
+			mode = ", on demand"
+		}
+		fmt.Fprintf(out, "\n  Adds JS tools (entry=%s%s): registered as plugin_%s__<tool>\n", p.Tools.Entry, mode, p.Name)
+	}
+	if p.ToolsProblem != "" {
+		fmt.Fprintf(out, "\n  Its tools do not read: %s\n", p.ToolsProblem)
+	}
+	if p.Service != nil {
+		fmt.Fprintf(out, "\n  Runs a background JS service (entry=%s) while enabled\n", p.Service.Entry)
+	}
+	if p.ServiceProblem != "" {
+		fmt.Fprintf(out, "\n  Its service does not read: %s\n", p.ServiceProblem)
+	}
+	for _, problem := range p.HookProblems {
+		fmt.Fprintf(out, "  %s\n", clifmt.Warn("Not used: "+problem))
+	}
+	if len(p.Skills) == 0 && len(p.Hooks) == 0 && len(p.Agents) == 0 && len(p.MCPServers) == 0 && p.Channel == nil && p.Memory == nil && p.Tools == nil && p.Service == nil && p.Canvas == nil {
 		fmt.Fprintln(out, "\n  It has no skills, no hooks and no roles.")
 	}
 	if len(p.Skipped) > 0 {

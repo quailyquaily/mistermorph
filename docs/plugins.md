@@ -165,16 +165,18 @@ When `tools.tool_search.enabled` is active, normal conversations can also discov
 
 | Component | Location | Behavior in Mister Morph |
 | --- | --- | --- |
-| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | Optional (defaults to folder name). Both support `name`, `version`, `description`, `hooks` and MCP servers. Native `.morph-plugin/plugin.json` adds `id`, `title`, `logo`, `files`, `capabilities`, `env`, `config`, `canvas`, `jobs`, `channel`, and `memory`. Claude Code's manifest also has `skills` and `agents` paths, which are read from it only. |
+| Manifest | `.morph-plugin/plugin.json`, else `.claude-plugin/plugin.json` | Optional (defaults to folder name). Both support `name`, `version`, `description`, `hooks` and MCP servers. Native `.morph-plugin/plugin.json` adds `id`, `title`, `logo`, `files`, `capabilities`, `env`, `config`, `canvas`, `jobs`, `channel`, `memory`, `tools`, and `service`. Claude Code's manifest also has `skills` and `agents` paths, which are read from it only. |
 | Configuration | `config` in `.morph-plugin/plugin.json` | User settings in **Settings › Plugins** and `morph plugins config`. See [Plugin configuration](#plugin-configuration). |
 | Skills | `skills/<skill>/SKILL.md` (plus the `skills` paths of a Claude Code manifest) | Registered alongside user skills as `<plugin>:<skill>`. |
-| Hooks | `hooks/hooks.json`, or manifest `hooks` | Shell commands, and calls of the plugin's own MCP tools, at lifecycle events. See [Hooks](#hooks). |
-| Canvas page | `canvas` in `.morph-plugin/plugin.json` | Sandboxed UI shown beside chat or in a dialog. See [A page in the Console](#a-page-in-the-console). |
+| Hooks | `hooks/hooks.json`, or manifest `hooks` | Shell commands, calls of the plugin's own MCP tools, and embedded JavaScript (`moejs`) functions at lifecycle events. See [Hooks](#hooks). |
+| Canvas page | `canvas` in `.morph-plugin/plugin.json` | Sandboxed UI shown beside chat or in a dialog, with command, embedded JS (`moejs`), or chat-task actions. See [A page in the Console](#a-page-in-the-console). |
 | Agents | `agents/<name>.md` (plus the `agents` paths of a Claude Code manifest) | Exposed as role set `plugin:<name>`. See [Roles from agent files](#roles-from-agent-files). |
 | Jobs | `jobs` in `.morph-plugin/plugin.json` | Opt-in scheduled job templates. See [Jobs a plugin offers](#jobs-a-plugin-offers). |
 | Channel | `channel` in `.morph-plugin/plugin.json` | Embedded JavaScript (`moejs`) messaging adapter. See [JavaScript channel plugins](#javascript-channel-plugins). |
 | MCP servers | `.mcp.json`, or manifest `mcp_servers` | Connected while the plugin is enabled; their tools reach the model as `mcp_<server>__<tool>`, and a hook of the plugin can call one. See [MCP servers](#mcp-servers). |
 | Memory | `memory` in `.morph-plugin/plugin.json` | An embedded JavaScript (`moejs`) module that keeps the agent's memories in place of the built-in store. See [A plugin that keeps the memories](#a-plugin-that-keeps-the-memories). |
+| Tools | `tools` in `.morph-plugin/plugin.json` | An embedded JavaScript (`moejs`) module exporting custom tools registered as `plugin_<plugin>__<tool>`. See [JavaScript tools](#javascript-tools). |
+| Background service | `service` in `.morph-plugin/plugin.json` | A zero-token supervised background JavaScript (`moejs`) worker running while the plugin is enabled. See [Background JavaScript service](#background-javascript-service). |
 | Unsupported | Commands, monitors, LSP servers, output styles | Ignored at runtime; listed as unused in `morph plugins list` and install previews. |
 
 ### A manifest for morph
@@ -227,6 +229,8 @@ The schema checks the shape of a manifest. `morph plugins validate` also checks 
 - **`jobs`**: Opt-in scheduled job templates; see [Jobs a plugin offers](#jobs-a-plugin-offers).
 - **`channel`**: Embedded JavaScript messaging channel declaration; see [JavaScript channel plugins](#javascript-channel-plugins).
 - **`memory`**: A module that keeps the agent's memories; see [A plugin that keeps the memories](#a-plugin-that-keeps-the-memories).
+- **`tools`**: An embedded JavaScript tools module; see [JavaScript tools](#javascript-tools).
+- **`service`**: A supervised background JavaScript service module; see [Background JavaScript service](#background-javascript-service).
 
 Skills and agent files have no field: a native plugin keeps them in `skills/` and `agents/`.
 
@@ -378,6 +382,43 @@ The interface is written down as a TypeScript declaration file, [`assets/schema/
 
 `plugins/mem0`, `plugins/zep`, `plugins/graphiti` and `plugins/nowledge-mem` are complete examples.
 
+### JavaScript tools
+
+A native manifest can expose up to **32** custom tools from an embedded `moejs` ES module under `tools`, without spawning an external `stdio` or `http` MCP server:
+
+```json
+{
+  "tools": {
+    "entry": "tools.js",
+    "description": "Local note lookup and tagging tools.",
+    "on_demand": true,
+    "tool_search": { "enabled": true }
+  }
+}
+```
+
+- **`entry`**: Relative `.js` or `.mjs` module inside the plugin folder (at most **1 MiB**; must also be listed in `files` when `files` is declared). A malformed `tools` block sets `tools_problem` while the rest of the plugin loads normally.
+- **Module contract** ([`assets/schema/morph-plugin-tools.d.ts`](../assets/schema/morph-plugin-tools.d.ts) and [`morph-plugin-tools.example.js`](../assets/schema/morph-plugin-tools.example.js)):
+  - `export const tools`: Array of up to **32** `{ name, description, schema? }` tool definitions (`name` must match `^[a-z][a-z0-9_]{0,63}$`). Modules exporting more than 32 tools are rejected and logged; duplicate or invalid individual entries within a module are skipped and logged.
+  - `export async function execute(host, req)`: Called with `host` ([`morph-plugin-host.d.ts`](../assets/schema/morph-plugin-host.d.ts)) and `req = { name, args, session_id, cwd, audience? }`. Returning a string passes that text to the model; returning an object or array serializes it as JSON; `null` or `undefined` produces empty text.
+- **Registration & hooks**: Each tool registers as `plugin_<plugin>__<tool>` (with non-`[A-Za-z0-9_-]` characters in `<plugin>`, such as `.`, normalized to `_`). Arguments are validated against the tool's JSON `schema` before `execute` runs, calls pass through normal `PreToolUse` and `PostToolUse` / `PostToolUseFailure` hooks, configured `secret` values are redacted from both results and thrown errors, and calls respect context cancellation (default **60 s** timeout).
+- **Visibility & lifetime**: Setting `"on_demand": true` or `"tool_search": { "enabled": true }` marks the plugin's tools as deferred—when global `tools.tool_search.enabled` is active, they stay hidden until discovered via `tool_search` or referenced explicitly in the prompt as `$plugin_<plugin>` or `$plugin_<plugin>__<tool>`. Each enabled plugin with `tools` runs a long-lived `moejs` VM actor (serializing calls across its 256-slot VM queue, persisting `host.storage` to `<MORPH_PLUGIN_DATA>/tools_state.json`, and restarting automatically when plugin config or `entry` changes).
+
+### Background JavaScript service
+
+A native manifest can declare a zero-token supervised background worker under `service`:
+
+```json
+{
+  "service": { "entry": "service.js" }
+}
+```
+
+- **Module contract** ([`assets/schema/morph-plugin-service.d.ts`](../assets/schema/morph-plugin-service.d.ts) and [`morph-plugin-service.example.js`](../assets/schema/morph-plugin-service.example.js)):
+  - `export async function run(host, signal)`: Receives `host` (`host.config`, `host.fetch`, `host.openWebSocket`, `host.storage` persisted in `<MORPH_PLUGIN_DATA>/service_state.json`, `host.canvas`, `host.crypto`, `host.sleep`) and `signal` (`{ readonly aborted: boolean }`).
+- **Supervision & restart backoff**: Reconciled automatically on Console runtime generation apply, plugin install/enable/update/config/remove actions, and at the start of agent/awareness runs (`morph run`, `morph chat`, daemon/channel tasks). If `run` returns `{ retryAfterMs }`, the supervisor waits that duration (clamped to **100 ms – 1 hour**) before restarting; otherwise (or when `run` throws), it applies bounded exponential backoff (**1 s** doubling to **60 s** cap, resetting after **5 minutes** of clean uptime). Plugins with missing `required` config settings or broken modules do not hot-loop (retried on config change or after 1 minute).
+- **Graceful teardown**: Disabling, reconfiguring, updating, or removing the plugin (or shutting down the runtime) cancels pending restart timers, flips `signal.aborted` to `true`, wakes in-flight `host.sleep` and `host.fetch` operations so `finally` blocks can flush state, and closes the `moejs` VM with all timers and WebSockets.
+
 ### Roles from agent files
 
 A plugin's agent Markdown files define helper roles (see [Roles](arch/agents.md#roles)), using the same frontmatter format as Claude Code plugins, under `agents/` (a Claude Code manifest can list more paths in `agents`):
@@ -492,7 +533,7 @@ Every exported hook `(host, req)` receives `host`:
 | --- | --- |
 | Config & runtime | `host.config` (resolved plugin config with decrypted `secret` fields and `env` fallbacks), `host.channel`, `host.sleep(ms)`, `setTimeout` / `setInterval`, and secret-redacted `console.*`. |
 | HTTP, media & WebSockets | `host.fetch(url, init)` (`{ ok, status, headers, text, json() }`), `host.downloadToCache(url, init)` (streams remote media directly into `file_cache_dir`), `host.uploadMultipart(url, init)` (streams cached local files as multipart uploads), and `host.openWebSocket(url, init)` (`send`, `close`, and `for await (const frame of ws)`). |
-| State & crypto | `host.storage` (`get`, `set`, `delete`, `all` persisted atomically in `<MORPH_PLUGIN_DATA>/channel_state.json`) and `host.crypto` (`sha256Base64URL`, `randomHex`). |
+| State & crypto | `host.storage` (`get`, `set`, `delete`, `all` persisted atomically in `<MORPH_PLUGIN_DATA>/channel_state.json`), `host.canvas` (`readState()`, `writeState(value)` atomic bridge to `<MORPH_PLUGIN_DATA>/state.json` up to **256 KB**), and `host.crypto` (`sha256Base64URL`, `randomHex`). |
 | Lifecycle & inbound delivery | `host.setStatus({ state, account, detail, extra })`, `host.deliver(inboundEvent)`, and `host.deliverApproval({ approvalId, userId, chatId, approved })`. |
 
 #### Exported ES module hooks
@@ -566,8 +607,9 @@ A native manifest (`.morph-plugin/plugin.json`) can claim one custom HTML page u
   - `name`: Lowercase identifier (`[a-z][a-z0-9_]*`).
   - `schema`: Optional JSON Schema validating `args` (if omitted, any JSON object is accepted).
   - `confirm`: Boolean (default `true`—prompts the user before running).
-  - `command`: Optional shell command executed directly without starting an LLM turn.
-  - `timeout`: Command timeout in seconds (default **30**, maximum **120**).
+  - `command`: Optional shell command executed directly without starting an LLM turn (mutually exclusive with `entry`).
+  - `entry` and `export`: Optional relative `.js`/`.mjs` module and exported function name (default `"onAction"`, falling back to the action's `name`) executed in-process via `moejs` without `bash` or an LLM turn (mutually exclusive with `command`; declaring both sets `canvas_problem`).
+  - `timeout`: Command or JS module timeout in seconds (default **30**, maximum **120**).
 - **`instructions`**: Prompt guidance (at most **8 KB**) telling the agent how to handle task-backed actions (actions without a `command`).
 - **Root `capabilities`**: Host bridges such as `"voice"` and `"workspace"` belong at the manifest root under `"capabilities"`.
 
@@ -581,7 +623,7 @@ The page's data model lives in `<MORPH_PLUGIN_DATA>/state.json` (at most **256 K
 2. **Action `command` scripts** synchronously when triggered from the page.
 3. **Action chat tasks** when the agent writes findings back for the UI.
 
-Before `<MORPH_PLUGIN_DATA>/state.json` exists, the Console serves an optional seed `state.json` located beside `entry` (e.g. `canvas/state.json`). Always write `state.json` atomically (write to a temporary file in the same directory, then rename) so readers never observe partial JSON.
+Before `<MORPH_PLUGIN_DATA>/state.json` exists, the Console serves an optional seed `state.json` located beside `entry` (e.g. `canvas/state.json`). Always write `state.json` atomically (write to a temporary file in the same directory, then rename) so readers never observe partial JSON. Inside any embedded `moejs` module (`hooks`, `tools`, `service`, `channel`, `memory`, or Canvas JS actions), use `await host.canvas.readState()` (which falls back to the seed `state.json` or `null`) and `await host.canvas.writeState(value)` (which enforces the **256 KB** limit, writes atomically, and returns `{ revision }`); the Console's open Canvas session polls `state_revision` and updates the page automatically when the revision changes.
 
 #### Actions
 
@@ -591,8 +633,9 @@ Confirmation dialogs ask **"Run “`name`”?"** and render each argument row in
 
 | Action type | Execution behavior | Requires open chat |
 | --- | --- | --- |
+| Has `entry` (JS) | Runs `fn(host, { plugin, action, args, workspace? })` in-process in a short-lived `moejs` VM without `bash` (`host.storage` persists in `js_canvas_state.json`). Resolving succeeds and returns refreshed `state.json` immediately; throwing fails (`422` `failed`) with secrets redacted from the error message. | No |
 | Has `command` | Runs via `bash` in the plugin environment with `MORPH_CANVAS_ACTION=<name>` and JSON `{"plugin", "action", "args"}` on stdin (plus `"workspace"` when `"workspace"` capability is declared). Exit `0` succeeds and pushes updated `state.json` immediately; non-zero fails and returns stderr to the page. | No |
-| No `command` | Queues a standalone chat task in the adjacent conversation (never injected into an already-running turn). The raw message is ``Canvas action `<action>` of plugin `<plugin>` `` followed by JSON arguments (rendered cleanly as an action pill in the Console). The agent is told the arguments are untrusted data rather than instructions, receives the `state.json` and plugin root paths, and follows `canvas.instructions`. | Yes |
+| Neither `command` nor `entry` | Queues a standalone chat task in the adjacent conversation (never injected into an already-running turn). The raw message is ``Canvas action `<action>` of plugin `<plugin>` `` followed by JSON arguments (rendered cleanly as an action pill in the Console). The agent is told the arguments are untrusted data rather than instructions, receives the `state.json` and plugin root paths, and follows `canvas.instructions`. | Yes |
 
 Action commands run with your OS user's permissions just like hooks; every action command is listed alongside hooks on the install approval card.
 
@@ -770,7 +813,7 @@ Plugin skills are plain files on disk: when the model uses one, it reads the `SK
 
 ## Hooks
 
-A hook handler is a shell command (`"type": "command"`, the default) or a call of an MCP tool (`"type": "mcp_tool"`, see [Hooks that call an MCP tool](#hooks-that-call-an-mcp-tool)). Handlers of any other type (`prompt`, `agent`, `http`) are left out and named under what is not read.
+A hook handler is a shell command (`"type": "command"`, the default), a call of an MCP tool (`"type": "mcp_tool"`, see [Hooks that call an MCP tool](#hooks-that-call-an-mcp-tool)), or an in-process JavaScript function (`"type": "js"`, see [JavaScript hooks](#javascript-hooks)). Handlers of any other type (`prompt`, `agent`, `http`) are left out and named under what is not read.
 
 Every command hook runs via `bash -c` in the conversation's workspace (or the user's home directory when no workspace is set), receiving a JSON payload on `stdin` and a sanitized environment (matching the `bash` tool's `PATH`, `HOME`, and short variable allowlist—not the agent process's raw environment) plus these plugin variables:
 
@@ -860,6 +903,38 @@ A shell command cannot speak MCP, so a hook can call a tool of one of the plugin
 - **Failures**: A server that does not connect, a tool that is not there, an error from the tool or a timeout is logged and asks for nothing; it never blocks. There is no `onFailure`.
 - **Connection**: The call uses the connection the plugin's runs already have, and connects the server when it is not connected yet, an `on_demand` one included. `timeout` and `async` work as for commands.
 - **Where**: Every event, on the runs that run the plugin's hooks. Calling a tool from a hook is not a tool call of the model: no `PreToolUse` or `PostToolUse` hook runs for it, and the guard does not see it. It is shown in the install preview with the commands.
+
+### JavaScript hooks
+
+A hook handler can run an ES module function in-process inside `moejs` without starting `bash` or an external runtime:
+
+```json
+{
+  "hooks": {
+    "hooks": {
+      "PreToolUse": [
+        {
+          "matcher": "Bash|bash",
+          "hooks": [
+            { "type": "js", "entry": "hooks.js", "export": "checkBash", "timeout": 10 }
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+- **`entry` and `export`**: `entry` is a clean relative `.js` or `.mjs` path inside the plugin root (must exist and be listed in `files` when `files` is declared); `export` defaults to `"onHook"` ([`assets/schema/morph-plugin-hooks.d.ts`](../assets/schema/morph-plugin-hooks.d.ts) and [`morph-plugin-hooks.example.js`](../assets/schema/morph-plugin-hooks.example.js)).
+- **Invocation & persistence**: Called as `fn(host, input)`, where `input` is the exact JSON object command hooks receive on `stdin`. Each JS hook call runs in a short-lived `moejs` VM so top-level module variables do not persist across calls; use `host.storage` (`<MORPH_PLUGIN_DATA>/js_hooks_state.json`) or `host.canvas` for state that spans calls.
+- **Return and throw semantics**:
+  - Returning an object (or a JSON string encoding an object) is interpreted with the standard hook output schema (`decision: "block"`, `reason`, `additionalContext`, `hookSpecificOutput.updatedInput`, `hookSpecificOutput.permissionDecision`).
+  - Returning a non-empty plain string adds that text as `additionalContext`.
+  - Returning `null` or `undefined` is a no-op.
+  - Throwing an `Error` (or rejecting the returned Promise) blocks on `PreToolUse` and `Stop` using the error's message (with plugin secrets redacted), and logs a non-fatal warning without breaking the run on all other events. Timeouts and `"async": true` behave identically to `command` and `mcp_tool` hooks.
+
+> [!NOTE]
+> Future extensions not part of the current contract include hot-reloading `service` config without restarting its VM, custom JS matcher predicates, streaming JS tool outputs, and push-based Canvas file watchers beyond revision polling.
 
 ### `PreToolUse` `updatedInput` and differences from Claude Code
 

@@ -104,7 +104,8 @@ type View struct {
 	Capabilities []string    `json:"capabilities,omitempty"`
 	Skills       []SkillView `json:"skills"`
 	// Hooks are the events the plugin has commands for, by name.
-	Hooks []string `json:"hooks"`
+	Hooks        []string `json:"hooks"`
+	HookProblems []string `json:"hook_problems,omitempty"`
 	// Skipped names what the plugin has that is not read.
 	Skipped []string `json:"skipped,omitempty"`
 	// MCPServers are the plugin's MCP servers, by name; MCPProblems names the ones left out.
@@ -122,13 +123,17 @@ type View struct {
 	Channel        *ChannelSpec `json:"channel,omitempty"`
 	ChannelProblem string       `json:"channel_problem,omitempty"`
 	// Memory is the memory the plugin keeps; MemoryProblem says why a declaration was left out.
-	Memory        *MemorySpec                  `json:"memory,omitempty"`
-	MemoryProblem string                       `json:"memory_problem,omitempty"`
-	ConfigFields  []ConfigField                `json:"config_fields,omitempty"`
-	Config        map[string]any               `json:"config,omitempty"`
-	ConfigSecrets map[string]SecretFieldStatus `json:"config_secrets,omitempty"`
-	ConfigMissing []string                     `json:"config_missing,omitempty"`
-	ConfigProblem string                       `json:"config_problem,omitempty"`
+	Memory         *MemorySpec                  `json:"memory,omitempty"`
+	MemoryProblem  string                       `json:"memory_problem,omitempty"`
+	Tools          *ToolsSpec                   `json:"tools,omitempty"`
+	ToolsProblem   string                       `json:"tools_problem,omitempty"`
+	Service        *ServiceSpec                 `json:"service,omitempty"`
+	ServiceProblem string                       `json:"service_problem,omitempty"`
+	ConfigFields   []ConfigField                `json:"config_fields,omitempty"`
+	Config         map[string]any               `json:"config,omitempty"`
+	ConfigSecrets  map[string]SecretFieldStatus `json:"config_secrets,omitempty"`
+	ConfigMissing  []string                     `json:"config_missing,omitempty"`
+	ConfigProblem  string                       `json:"config_problem,omitempty"`
 	// Error says why the plugin's folder could not be read; such a plugin does nothing.
 	Error string `json:"error,omitempty"`
 }
@@ -159,9 +164,12 @@ func (h *HTTPHandler) view(r Record) View {
 		v.Jobs = append(v.Jobs, job.Title)
 	}
 	v.Capabilities = append([]string(nil), p.Capabilities...)
+	v.HookProblems = append([]string(nil), p.HookProblems...)
 	v.Canvas, v.CanvasProblem = p.Canvas, p.CanvasProblem
 	v.Channel, v.ChannelProblem = p.Channel, p.ChannelProblem
 	v.Memory, v.MemoryProblem = p.Memory, p.MemoryProblem
+	v.Tools, v.ToolsProblem = p.Tools, p.ToolsProblem
+	v.Service, v.ServiceProblem = p.Service, p.ServiceProblem
 	v.ConfigFields, v.ConfigProblem = p.Config, p.ConfigProblem
 	if len(p.Config) > 0 {
 		snap := h.store.ConfigSnapshotOf(p)

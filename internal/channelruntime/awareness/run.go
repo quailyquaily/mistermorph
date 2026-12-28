@@ -32,6 +32,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/outputfmt"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/pluginservice"
+	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/promptprofile"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
@@ -820,6 +822,7 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 	// Heartbeat and cron tasks may load $mcp_<name> servers too, for this run only.
 	mcpServers := d.MCPServers
 	pluginMCPServers := taskruntime.AttachPluginMCP(runCtx, d.RuntimePaths, mcpServers, reg, opts.Logger).Servers
+	taskruntime.AttachPluginTools(runCtx, d.RuntimePaths, opts.ContextScope.ConversationKey, "", reg, opts.Logger)
 	mcpServers = append(append([]mcphost.ServerStatus(nil), mcpServers...), pluginMCPServers...)
 	registeredBefore := make(map[string]bool)
 	for _, tool := range reg.All() {
@@ -865,7 +868,7 @@ func runAwarenessTask(ctx context.Context, d Dependencies, opts awarenessTaskOpt
 		}
 	}
 	// Tool search applies here too; awareness runs have no conversation to remember finds.
-	referenced := append([]string(nil), explicitVisible...)
+	referenced := append(append([]string(nil), explicitVisible...), taskruntime.ReferencedPluginTools(task, reg)...)
 	for _, tool := range reg.All() {
 		if !registeredBefore[tool.Name()] {
 			referenced = append(referenced, tool.Name())
@@ -1102,9 +1105,15 @@ func awarenessPluginRunSource(behavior awarenessutil.Behavior) string {
 
 func beginAwarenessPlugins(d Dependencies, logger *slog.Logger, key, projectDir, runSource string) *plugins.Run {
 	stateDir := strings.TrimSpace(d.RuntimePaths.StateDir)
-	if stateDir == "" || strings.TrimSpace(d.RuntimePaths.PluginsDir) == "" {
+	if stateDir == "" {
 		return nil
 	}
+	if strings.TrimSpace(d.RuntimePaths.PluginsDir) == "" {
+		pluginservice.For(stateDir).Close()
+		plugintools.For(stateDir).Close()
+		return nil
+	}
+	pluginservice.For(stateDir).Reconcile(context.Background(), logger)
 	return plugins.For(stateDir).BeginWithSource(logger, key, projectDir, runSource)
 }
 

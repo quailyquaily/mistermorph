@@ -54,8 +54,9 @@ type Preview struct {
 	Source       PreviewSource `json:"source"`
 	Skills       []SkillView   `json:"skills"`
 	Capabilities []string      `json:"capabilities,omitempty"`
-	// Hooks are the shell commands the plugin runs by itself, outside the guard.
-	Hooks []HookView `json:"hooks"`
+	// Hooks are the shell commands, MCP calls, or JS modules the plugin runs by itself, outside the guard.
+	Hooks        []HookView `json:"hooks"`
+	HookProblems []string   `json:"hook_problems,omitempty"`
 	// MCPServers are the MCP servers the plugin starts or calls while it is switched on, outside
 	// the guard: a stdio server is a program run with the user's rights, like a hook.
 	// MCPProblems names the servers left out.
@@ -81,8 +82,12 @@ type Preview struct {
 	ChannelProblem string       `json:"channel_problem,omitempty"`
 	// Memory is the memory the plugin keeps in place of the built-in one; MemoryProblem says why
 	// a declaration was left out.
-	Memory        *MemorySpec `json:"memory,omitempty"`
-	MemoryProblem string      `json:"memory_problem,omitempty"`
+	Memory         *MemorySpec  `json:"memory,omitempty"`
+	MemoryProblem  string       `json:"memory_problem,omitempty"`
+	Tools          *ToolsSpec   `json:"tools,omitempty"`
+	ToolsProblem   string       `json:"tools_problem,omitempty"`
+	Service        *ServiceSpec `json:"service,omitempty"`
+	ServiceProblem string       `json:"service_problem,omitempty"`
 	// Installed is set when a plugin of this name is installed already: installing requires Replace.
 	Installed bool `json:"installed,omitempty"`
 	// Builtin is set when the installed plugin of this name comes inside the program and cannot be replaced.
@@ -354,6 +359,7 @@ func PreviewOf(p *Plugin) Preview {
 		Skills:         []SkillView{},
 		Capabilities:   append([]string(nil), p.Capabilities...),
 		Hooks:          []HookView{},
+		HookProblems:   append([]string(nil), p.HookProblems...),
 		MCPServers:     p.MCPServers,
 		MCPProblems:    p.MCPProblems,
 		Env:            p.Env,
@@ -370,6 +376,10 @@ func PreviewOf(p *Plugin) Preview {
 		ChannelProblem: p.ChannelProblem,
 		Memory:         p.Memory,
 		MemoryProblem:  p.MemoryProblem,
+		Tools:          p.Tools,
+		ToolsProblem:   p.ToolsProblem,
+		Service:        p.Service,
+		ServiceProblem: p.ServiceProblem,
 	}
 	if len(p.Agents) > 0 {
 		preview.RoleSet = RoleSetID(p.Name)
@@ -388,6 +398,8 @@ func PreviewOf(p *Plugin) Preview {
 				what := handler.Command
 				if handler.MCPTool != "" {
 					what = "MCP tool " + handler.MCPTool + " of the server " + handler.MCPServer
+				} else if handler.Type == HookTypeJS {
+					what = "JS module " + handler.Entry + " (" + handler.Export + ")"
 				}
 				preview.Hooks = append(preview.Hooks, HookView{Event: event, Matcher: group.Matcher, Command: what, Async: handler.Async})
 			}

@@ -13,6 +13,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/configsettings"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/pluginservice"
+	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 )
@@ -59,6 +61,14 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
 		}),
 		OnChange: func() {
+			if stateDir := strings.TrimSpace(s.cfg.stateDir); stateDir != "" {
+				if runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" {
+					pluginservice.For(stateDir).Reconcile(context.Background(), s.logger())
+				} else {
+					pluginservice.For(stateDir).Close()
+					plugintools.For(stateDir).Close()
+				}
+			}
 			go s.reloadManagedRuntimesForLogin()
 		},
 	})
