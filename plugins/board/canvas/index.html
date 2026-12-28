@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f4f1; --panel: #ebe9e4; --card: #ffffff; --ink: #1f1e1c; --soft: #6b6862; --line: #d9d6cf;
+    --accent: #3b6fd4; --accent-ink: #ffffff; --warn: #b4540a; --warn-bg: #fdf0df; --bad: #b3261e; --bad-bg: #fbe9e7;
+    --ok: #2f7d4f; --ok-bg: #e4f3ea; --shadow: 0 1px 2px rgba(0,0,0,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1b1d; --panel: #232326; --card: #2c2c30; --ink: #ececec; --soft: #a3a1a8; --line: #3a3a40;
+      --accent: #7aa2f7; --accent-ink: #101014; --warn: #f0b36a; --warn-bg: #3a2c18; --bad: #f28b82; --bad-bg: #3b1f1d;
+      --ok: #8fd3a8; --ok-bg: #1d3327; --shadow: 0 1px 2px rgba(0,0,0,.4);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px; cursor: pointer; min-height: 30px; }
+  button:hover { border-color: var(--soft); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.danger { color: var(--bad); }
+  button.icon { min-width: 30px; padding: 4px 6px; }
+  input[type=text], select, textarea { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; width: 100%; }
+  textarea { resize: vertical; min-height: 60px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  header select { width: auto; max-width: 46vw; font-weight: 600; }
+  .grow { flex: 1 1 auto; }
+  .auto { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 9px; padding: 2px 6px; background: var(--panel); }
+  .auto label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .auto .count { min-width: 1.4em; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .auto button { min-height: 24px; min-width: 24px; padding: 0 6px; }
+  .chip { display: inline-block; border-radius: 99px; padding: 1px 8px; font-size: 12px; background: var(--panel); color: var(--soft); white-space: nowrap; }
+  .chip.needs { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+  .chip.bad { background: var(--bad-bg); color: var(--bad); }
+  .chip.ok { background: var(--ok-bg); color: var(--ok); }
+  #notes { padding: 0 12px; }
+  .note { margin-top: 8px; padding: 6px 10px; border-radius: 7px; background: var(--bad-bg); color: var(--bad); }
+  .note.warn { background: var(--warn-bg); color: var(--warn); }
+  #tabs { display: none; gap: 4px; padding: 8px 12px 0; }
+  #tabs button { flex: 1 1 0; padding: 4px 2px; }
+  #tabs button[aria-selected=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  main { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 12px 14px; }
+  .cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; align-items: start; min-height: 100%; }
+  .col { background: var(--panel); border-radius: 10px; padding: 8px; min-height: 120px; }
+  .col.over { outline: 2px dashed var(--accent); }
+  .col h2 { margin: 0 2px 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--soft); display: flex; justify-content: space-between; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 8px 9px; margin-bottom: 8px; box-shadow: var(--shadow); }
+  .card.needs { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
+  .card h3 { margin: 0 0 4px; font-size: 14px; overflow-wrap: anywhere; }
+  .card .body { color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 6px; }
+  .card .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+  .card .ask, .card .err { border-radius: 6px; padding: 4px 7px; margin-bottom: 6px; overflow-wrap: anywhere; }
+  .card .ask { background: var(--warn-bg); color: var(--warn); }
+  .card .err { background: var(--bad-bg); color: var(--bad); }
+  .card details { margin-bottom: 6px; }
+  .card details summary { cursor: pointer; color: var(--soft); }
+  .card details div { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; margin-top: 4px; }
+  .card .row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .card .row button { padding: 3px 7px; min-height: 28px; }
+  .card .row button.icon { min-width: 26px; padding: 3px 4px; }
+  .card .follow { display: flex; gap: 4px; margin-bottom: 6px; align-items: flex-end; }
+  .card .follow textarea { min-height: 34px; height: 34px; }
+  .empty { color: var(--soft); text-align: center; padding: 14px 4px; font-size: 13px; }
+  .welcome { max-width: 460px; margin: 8vh auto; text-align: center; color: var(--soft); }
+  .welcome h1 { color: var(--ink); font-size: 20px; }
+  #overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: flex-start; justify-content: center; padding: 5vh 12px; overflow: auto; }
+  #overlay.open { display: flex; }
+  .dialog { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px; width: 100%; max-width: 520px; }
+  .dialog h2 { margin: 0 0 10px; font-size: 16px; }
+  .dialog label { display: block; margin-bottom: 9px; }
+  .dialog label > span { display: block; font-size: 12px; color: var(--soft); margin-bottom: 2px; }
+  .dialog label.check { display: flex; gap: 8px; align-items: flex-start; }
+  .dialog label.check > span { font-size: 14px; color: var(--ink); margin: 0; }
+  .dialog small { color: var(--soft); display: block; }
+  .dialog .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .dialog .buttons { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+  .dialog fieldset { border: 1px solid var(--line); border-radius: 9px; margin: 0 0 10px; padding: 8px 10px 2px; }
+  .dialog legend { font-size: 12px; color: var(--soft); padding: 0 4px; }
+  #toast { position: fixed; left: 12px; right: 12px; bottom: 12px; display: none; background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad); border-radius: 9px; padding: 8px 12px; }
+  @media (max-width: 760px) {
+    #tabs { display: flex; }
+    .cols { grid-template-columns: minmax(0, 1fr); }
+    .col { display: none; }
+    .col.active { display: block; }
+    .dialog .two { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header id="head"></header>
+<div id="notes"></div>
+<div id="tabs" role="tablist"></div>
+<main id="main"></main>
+<div id="overlay"></div>
+<div id="toast" role="alert"></div>
+<script>
+(function () {
+  "use strict";
+  var COLUMNS = ["todo", "doing", "review", "done"];
+  var NAMES = { todo: "To do", doing: "Doing", review: "Review", done: "Done" };
+  var MAX_PARALLEL = 12;
+
+  var state = { boards: [], outbox: { order: "", jobs: {} }, service: { error: "" } };
+  var host = { actions: [], chat: false, canOpen: false, workspace: null, ready: false };
+  var ui = { board: "", column: "todo", parallel: {} };
+  var drafts = {};        // card id -> follow-up text being typed
+  var pending = {};       // req_id -> resolve
+  var seq = 0;
+  var flushing = false;
+  var flushed = {};       // outbox signature -> times flushed
+  var dragging = "";
+
+  function $(id) { return document.getElementById(id); }
+  function esc(text) {
+    return String(text === null || text === undefined ? "" : text).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function post(message) {
+    if (window.nsh && window.nsh.postMessage) window.nsh.postMessage(JSON.stringify(message));
+  }
+  function can(action) { return host.actions.indexOf(action) >= 0; }
+
+  // act sends one action with a req_id of its own, so several may be in flight at once and each
+  // answer finds its caller. It resolves with the answer; a failure is also shown.
+  function act(action, args) {
+    return new Promise(function (resolve) {
+      var id = "r" + (++seq);
+      pending[id] = resolve;
+      post({ action: action, args: args || {}, req_id: id });
+    });
+  }
+  var toastTimer = 0;
+  function toast(text) {
+    var el = $("toast");
+    el.textContent = text;
+    el.style.display = "block";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.style.display = "none"; }, 7000);
+  }
+  function saveUI() { post({ type: "ui_state", value: ui }); }
+
+  function board() {
+    var boards = state.boards || [];
+    for (var i = 0; i < boards.length; i++) if (boards[i].id === ui.board) return boards[i];
+    return boards[0] || null;
+  }
+  function cardsOf(b, column) {
+    return (b.cards || []).filter(function (c) { return c.column === column; }).sort(function (x, y) {
+      return x.order - y.order || (x.id < y.id ? -1 : 1);
+    });
+  }
+  function findCard(id) {
+    var boards = state.boards || [];
+    for (var i = 0; i < boards.length; i++) {
+      var cards = boards[i].cards || [];
+      for (var j = 0; j < cards.length; j++) if (cards[j].id === id) return cards[j];
+    }
+    return null;
+  }
+
+  // ---- what the script has to do: the outbox -------------------------------------------------
+
+  // Whatever needs a file or a program waits in state.outbox; `flush` runs the script that does
+  // it, and `ingest` reads the script's answers. The same outbox is flushed twice at most, so a
+  // job that cannot be done does not spin.
+  function pump() {
+    if (flushing || !host.ready || !can("flush") || !can("ingest")) return;
+    var outbox = state.outbox || {};
+    var hasInbox = Object.keys(state).some(function (k) { return k.indexOf("inbox_") === 0; });
+    var order = outbox.order || "";
+    var sig = order + "|" + Object.keys(outbox.jobs || {}).map(function (k) {
+      var job = outbox.jobs[k] || {};
+      return (job.hash || "") + ":" + (job.seen || "");
+    }).join(",");
+    var due = order && (flushed[sig] || 0) < 2;
+    if (!due && !hasInbox) return;
+    flushing = true;
+    var done = function () { flushing = false; pump(); };
+    if (due) {
+      flushed[sig] = (flushed[sig] || 0) + 1;
+      act("flush").then(function () { return act("ingest"); }).then(done);
+    } else {
+      act("ingest").then(done);
+    }
+  }
+
+  // ---- rendering -----------------------------------------------------------------------------
+
+  function render() {
+    var active = document.activeElement;
+    var focusKey = active && active.getAttribute ? active.getAttribute("data-draft") : "";
+    var caret = focusKey ? [active.selectionStart, active.selectionEnd] : null;
+    var b = board();
+    renderHead(b);
+    renderNotes(b);
+    renderTabs(b);
+    renderMain(b);
+    if (focusKey) {
+      var again = document.querySelector('[data-draft="' + focusKey + '"]');
+      if (again) {
+        again.focus();
+        try { again.setSelectionRange(caret[0], caret[1]); } catch (e) {}
+      }
+    }
+  }
+
+  function renderHead(b) {
+    var html = "";
+    var boards = state.boards || [];
+    if (boards.length) {
+      html += '<select id="pick" aria-label="Board">' + boards.map(function (x) {
+        return '<option value="' + esc(x.id) + '"' + (b && x.id === b.id ? " selected" : "") + ">" + esc(x.name) + "</option>";
+      }).join("") + "</select>";
+    }
+    if (b) {
+      var on = b.parallel > 0;
+      html += '<div class="auto" title="How many cards the board keeps in Doing by itself">' +
+        '<label><input type="checkbox" id="auto"' + (on ? " checked" : "") + "> Auto-run</label>" +
+        '<button class="icon" data-step="-1" aria-label="Fewer at a time"' + (on && b.parallel > 1 ? "" : " disabled") + ">−</button>" +
+        '<span class="count" id="parallel">' + (on ? b.parallel : "off") + "</span>" +
+        '<button class="icon" data-step="1" aria-label="More at a time"' + (on && b.parallel < MAX_PARALLEL ? "" : " disabled") + ">+</button></div>";
+      if (b.pause_hours && !b.pause_error) html += '<span class="chip" title="No card is started by itself in these hours">Pause ' + esc(b.pause_hours) + "</span>";
+      if (b.project_sync) {
+        var sync = b.sync || {};
+        html += sync.error ? '<span class="chip bad">Not shared</span>'
+          : '<span class="chip ok" title=".mistermorph/boards.json">Shared in project</span>';
+      }
+      html += '<span class="grow"></span><button class="primary" id="add-card">+ Card</button><button id="settings">Settings</button>';
+    } else {
+      html += '<span class="grow"></span>';
+    }
+    html += '<button id="add-board">+ Board</button>';
+    $("head").innerHTML = html;
+  }
+
+  function renderNotes(b) {
+    var notes = [];
+    if (state.service && state.service.error) notes.push(["", state.service.error]);
+    if (b) {
+      if (b.pause_error) notes.push(["warn", b.pause_error]);
+      if (b.sync && b.sync.error) notes.push(["", "Share in project: " + b.sync.error]);
+      if (b.issues && b.issues.error) notes.push(["", "Issues: " + b.issues.error]);
+    }
+    $("notes").innerHTML = notes.map(function (n) { return '<div class="note ' + n[0] + '">' + esc(n[1]) + "</div>"; }).join("");
+  }
+
+  function renderTabs(b) {
+    if (!b) { $("tabs").innerHTML = ""; return; }
+    $("tabs").innerHTML = COLUMNS.map(function (column) {
+      var cards = cardsOf(b, column);
+      var needs = cards.filter(function (c) { return c.needs_you; }).length;
+      return '<button role="tab" data-tab="' + column + '" aria-selected="' + (ui.column === column) + '">' + NAMES[column] + " " + cards.length + (needs ? " ●" : "") + "</button>";
+    }).join("");
+  }
+
+  function renderMain(b) {
+    if (!b) {
+      $("main").innerHTML = '<div class="welcome"><h1>No board yet</h1><p>A board keeps cards in four columns. A card that enters <b>Doing</b> gets a conversation of its own; when its work settles the card moves to <b>Review</b>.</p><p><button class="primary" id="first-board">Create a board</button></p></div>';
+      return;
+    }
+    $("main").innerHTML = '<div class="cols">' + COLUMNS.map(function (column) {
+      var cards = cardsOf(b, column);
+      return '<section class="col' + (ui.column === column ? " active" : "") + '" data-col="' + column + '"><h2><span>' + NAMES[column] + "</span><span>" + cards.length + "</span></h2>" +
+        (cards.length ? cards.map(function (c, i) { return cardHTML(c, column, i, cards.length); }).join("") : '<div class="empty">' + emptyText(column, b) + "</div>") + "</section>";
+    }).join("") + "</div>";
+  }
+
+  function emptyText(column, b) {
+    if (column === "todo") return "Nothing waits.";
+    if (column === "doing") return b.parallel > 0 ? "Free: the top card of To do starts by itself." : "Move a card here to start it.";
+    if (column === "review") return "Settled work lands here.";
+    return "Nothing is done yet.";
+  }
+
+  function cardHTML(c, column, index, count) {
+    var at = COLUMNS.indexOf(column);
+    var chips = "";
+    if (c.needs_you) chips += '<span class="chip needs">Needs you</span>';
+    if (column === "doing") {
+      if (c.remote) chips += '<span class="chip">Doing elsewhere</span>';
+      else if (!c.session_id) chips += '<span class="chip">Starting…</span>';
+      else if (c.followup) chips += '<span class="chip">Sending follow-up…</span>';
+      else if (c.session_state === "running") chips += '<span class="chip ok">Running</span>';
+      else if (c.session_state === "done") chips += '<span class="chip">Settling…</span>';
+    }
+    if (c.issue) chips += '<span class="chip' + (c.issue.close_error ? " bad" : "") + '" title="' + esc(c.issue.close_error || c.issue.url) + '">#' + esc(c.issue.number) + (c.issue.closed ? " closed" : "") + "</span>";
+    if (c.coder || c.model_profile) chips += '<span class="chip">' + esc(c.coder || c.model_profile) + "</span>";
+    if (c.worktree_dir) chips += '<span class="chip" title="' + esc(c.worktree_dir) + '">worktree</span>';
+
+    var html = '<article class="card' + (c.needs_you ? " needs" : "") + '" draggable="true" data-card="' + esc(c.id) + '">';
+    html += "<h3>" + esc(c.title) + "</h3>";
+    if (chips) html += '<div class="chips">' + chips + "</div>";
+    if (c.needs_you && c.ask_summary) html += '<div class="ask">' + esc(c.ask_summary) + "</div>";
+    if (c.error) html += '<div class="err">' + esc(c.error) + "</div>";
+    if (c.body) html += '<div class="body">' + esc(c.body) + "</div>";
+    if (c.last_reply && (column === "review" || column === "done")) {
+      html += "<details" + (column === "review" ? " open" : "") + "><summary>Last reply</summary><div>" + esc(c.last_reply) + "</div></details>";
+    }
+    if (c.session_id && (column === "review" || column === "doing") && can("card_followup")) {
+      var draft = drafts[c.id] !== undefined ? drafts[c.id] : (c.unsent || "");
+      html += '<div class="follow"><textarea data-draft="' + esc(c.id) + '" placeholder="' + (column === "review" ? "Follow-up: sends it back to Doing" : "Message its conversation") + '" aria-label="Follow-up message">' + esc(draft) + '</textarea><button data-do="follow" class="primary">Send</button></div>';
+    }
+    html += '<div class="row">';
+    if (at > 0) html += '<button class="icon" data-do="left" title="Move to ' + NAMES[COLUMNS[at - 1]] + '" aria-label="Move to ' + NAMES[COLUMNS[at - 1]] + '">←</button>';
+    if (at < COLUMNS.length - 1) html += '<button class="icon" data-do="right" title="Move to ' + NAMES[COLUMNS[at + 1]] + '" aria-label="Move to ' + NAMES[COLUMNS[at + 1]] + '">→</button>';
+    html += '<button class="icon" data-do="up" title="Move up" aria-label="Move up"' + (index > 0 ? "" : " disabled") + ">↑</button>";
+    html += '<button class="icon" data-do="down" title="Move down" aria-label="Move down"' + (index < count - 1 ? "" : " disabled") + ">↓</button>";
+    html += '<span class="grow"></span>';
+    if (column === "doing" && c.remote) html += '<button data-do="take" title="Start a conversation for it on this machine">Take over</button>';
+    if (c.session_id && host.canOpen) html += '<button data-do="open" title="Open this card’s conversation">Open</button>';
+    if (column === "done" && c.worktree_dir && can("worktree_cleanup")) {
+      html += '<button data-do="' + (c.error ? "clean-force" : "clean") + '" class="danger">' + (c.error ? "Force remove worktree" : "Remove worktree") + "</button>";
+    }
+    html += '<button data-do="edit">Edit</button><button data-do="delete" class="danger icon" title="Delete card" aria-label="Delete card">✕</button>';
+    html += "</div></article>";
+    return html;
+  }
+
+  // ---- dialogs -------------------------------------------------------------------------------
+
+  function closeDialog() { $("overlay").className = ""; $("overlay").innerHTML = ""; }
+  function openDialog(html) { $("overlay").innerHTML = '<div class="dialog" role="dialog" aria-modal="true">' + html + "</div>"; $("overlay").className = "open"; var first = $("overlay").querySelector("input[type=text], textarea"); if (first) first.focus(); }
+  function val(id) { var el = $(id); return el ? (el.type === "checkbox" ? el.checked : el.value) : undefined; }
+
+  function cardDialog(c) {
+    var b = board();
+    if (!b) return;
+    openDialog("<h2>" + (c ? "Edit card" : "New card") + "</h2>" +
+      '<label><span>Title</span><input type="text" id="f-title" maxlength="200" value="' + esc(c ? c.title : "") + '"></label>' +
+      '<label><span>Task, as its worker should read it</span><textarea id="f-body" rows="7" maxlength="8000">' + esc(c ? c.body : "") + "</textarea></label>" +
+      '<div class="two"><label><span>Coding CLI (optional)</span><input type="text" id="f-coder" placeholder="' + esc(b.coder || "the board’s") + '" value="' + esc(c ? c.coder : "") + '"></label>' +
+      '<label><span>Model profile (optional)</span><input type="text" id="f-profile" placeholder="' + esc(b.model_profile || "the board’s") + '" value="' + esc(c ? c.model_profile : "") + '"></label></div>' +
+      (c ? "" : '<label class="check"><input type="checkbox" id="f-start"><span>Start it now (put it in Doing)</span></label>') +
+      '<div class="buttons"><button data-close>Cancel</button><button class="primary" id="f-save-card" data-id="' + esc(c ? c.id : "") + '">Save</button></div>');
+  }
+
+  function boardDialog(b) {
+    var ws = host.workspace;
+    var isNew = !b;
+    var d = b || {
+      name: ws ? ws.name : "", workspace_dir: ws ? ws.dir : "", worktree: !!(ws && ws.git), parallel: 3, pause_hours: "",
+      project_sync: false, coder: "", model_profile: "", issues: { provider: "", label: "", repo: "" },
+    };
+    var issues = d.issues || {};
+    openDialog("<h2>" + (isNew ? "New board" : "Board settings") + "</h2>" +
+      '<label><span>Name</span><input type="text" id="b-name" maxlength="80" value="' + esc(d.name) + '"></label>' +
+      '<label><span>Workspace folder its cards work in</span><input type="text" id="b-dir" placeholder="/path/to/project" value="' + esc(d.workspace_dir) + '"></label>' +
+      '<label class="check"><input type="checkbox" id="b-worktree"' + (d.worktree ? " checked" : "") + '><span>A new Git worktree for each card<small>Each card works in a copy of its own. The folder must be a Git repository.</small></span></label>' +
+      '<div class="two"><label><span>Cards at a time (0: start by hand)</span><input type="text" id="b-parallel" inputmode="numeric" value="' + esc(d.parallel) + '"></label>' +
+      '<label><span>Pause hours (local time)</span><input type="text" id="b-pause" placeholder="09:00-18:00" value="' + esc(d.pause_hours) + '"></label></div>' +
+      '<div class="two"><label><span>Coding CLI (optional)</span><input type="text" id="b-coder" placeholder="codex, claude, …" value="' + esc(d.coder) + '"></label>' +
+      '<label><span>Model profile (optional)</span><input type="text" id="b-profile" value="' + esc(d.model_profile) + '"></label></div>' +
+      '<label class="check"><input type="checkbox" id="b-share"' + (d.project_sync ? " checked" : "") + '><span>Share in project<small>Writes the cards (not this machine’s settings or conversations) to .mistermorph/boards.json in the workspace, for Git.</small></span></label>' +
+      "<fieldset><legend>Issues</legend>" +
+      '<div class="two"><label><span>Read with</span><select id="b-provider"><option value="">Off</option><option value="gh"' + (issues.provider === "gh" ? " selected" : "") + '>GitHub (gh)</option><option value="tea"' + (issues.provider === "tea" ? " selected" : "") + ">Gitea (tea)</option></select></label>" +
+      '<label><span>Only with label (optional)</span><input type="text" id="b-label" value="' + esc(issues.label) + '"></label></div>' +
+      '<label><span>Repository (optional; else the workspace’s)</span><input type="text" id="b-repo" placeholder="owner/name" value="' + esc(issues.repo) + '"></label>' +
+      "</fieldset>" +
+      '<div class="buttons">' +
+      (isNew ? "" : '<button class="danger" id="b-delete">Delete board</button>' +
+        (d.project_sync ? '<button id="b-sync">Write project file now</button>' : "") +
+        (issues.provider ? '<button id="b-issues">Import open issues</button>' : "")) +
+      '<span class="grow"></span><button data-close>Cancel</button><button class="primary" id="b-save" data-id="' + esc(isNew ? "" : d.id) + '">Save</button></div>');
+  }
+
+  function boardArgs() {
+    return {
+      name: val("b-name"), workspace_dir: val("b-dir"), worktree: val("b-worktree"),
+      parallel: Math.max(0, Math.min(MAX_PARALLEL, parseInt(val("b-parallel"), 10) || 0)),
+      pause_hours: val("b-pause"), coder: val("b-coder"), model_profile: val("b-profile"), project_sync: val("b-share"),
+      issues_provider: val("b-provider"), issues_label: val("b-label"), issues_repo: val("b-repo"),
+    };
+  }
+
+  // ---- events --------------------------------------------------------------------------------
+
+  function move(id, args) {
+    args.card_id = id;
+    return act("card_move", args);
+  }
+
+  document.addEventListener("click", function (event) {
+    var el = event.target.closest ? event.target.closest("button, [data-close]") : null;
+    if (!el) {
+      if (event.target === $("overlay")) closeDialog();
+      return;
+    }
+    var b = board();
+    if (el.hasAttribute("data-close")) return closeDialog();
+    if (el.id === "add-board" || el.id === "first-board") return boardDialog(null);
+    if (el.id === "settings") return boardDialog(b);
+    if (el.id === "add-card") return cardDialog(null);
+    if (el.hasAttribute("data-tab")) { ui.column = el.getAttribute("data-tab"); saveUI(); return render(); }
+    if (el.hasAttribute("data-step") && b) {
+      var next = Math.max(1, Math.min(MAX_PARALLEL, b.parallel + Number(el.getAttribute("data-step"))));
+      ui.parallel[b.id] = next;
+      saveUI();
+      return act("board_save", { id: b.id, parallel: next });
+    }
+    if (el.id === "f-save-card") {
+      var cid = el.getAttribute("data-id");
+      var cargs = { title: val("f-title"), body: val("f-body"), coder: val("f-coder"), model_profile: val("f-profile") };
+      if (cid) cargs.id = cid; else { cargs.board_id = b.id; if (val("f-start")) cargs.column = "doing"; }
+      return act("card_save", cargs).then(function (r) { if (r.ok) closeDialog(); });
+    }
+    if (el.id === "b-save") {
+      var args = boardArgs();
+      var bid = el.getAttribute("data-id");
+      if (bid) args.id = bid;
+      var known = (state.boards || []).map(function (x) { return x.id; });
+      return act("board_save", args).then(function (r) {
+        if (!r.ok) return;
+        closeDialog();
+        if (!bid) {
+          // Show the board that was just made.
+          var made = (state.boards || []).filter(function (x) { return known.indexOf(x.id) < 0; })[0];
+          if (made) { ui.board = made.id; saveUI(); render(); }
+        }
+      });
+    }
+    if (el.id === "b-delete" && b) return act("board_delete", { board_id: b.id }).then(function (r) { if (r.ok) closeDialog(); });
+    if (el.id === "b-sync" && b) return act("project_sync", { board_id: b.id }).then(function (r) { if (r.ok) { flushed = {}; closeDialog(); pump(); } });
+    if (el.id === "b-issues" && b) return act("issue_sync", { board_id: b.id }).then(function (r) { if (r.ok) { flushed = {}; closeDialog(); pump(); } });
+
+    var cardEl = el.closest(".card");
+    var what = el.getAttribute("data-do");
+    if (!cardEl || !what) return;
+    var id = cardEl.getAttribute("data-card");
+    var c = findCard(id);
+    if (!c) return;
+    var at = COLUMNS.indexOf(c.column);
+    if (what === "left") return move(id, { column: COLUMNS[at - 1] });
+    if (what === "right") return move(id, { column: COLUMNS[at + 1] });
+    if (what === "up" || what === "down") return move(id, { dir: what });
+    if (what === "take") return move(id, { column: "doing" });
+    if (what === "open") return post({ type: "open_session", session: c.session_id });
+    if (what === "edit") return cardDialog(c);
+    if (what === "delete") return act("card_delete", { card_id: id });
+    if (what === "clean" || what === "clean-force") {
+      return act("worktree_cleanup", { card_id: id, force: what === "clean-force" }).then(function (r) { if (r.ok) { flushed = {}; pump(); } });
+    }
+    if (what === "follow") {
+      var box = cardEl.querySelector("textarea");
+      var text = box ? box.value.trim() : "";
+      if (!text) return;
+      return act("card_followup", { card_id: id, text: text }).then(function (r) { if (r.ok) { delete drafts[id]; render(); } });
+    }
+  });
+
+  document.addEventListener("change", function (event) {
+    var el = event.target;
+    var b = board();
+    if (el.id === "pick") { ui.board = el.value; saveUI(); render(); }
+    if (el.id === "auto" && b) {
+      var next = el.checked ? (ui.parallel[b.id] || 3) : 0;
+      if (b.parallel > 0) { ui.parallel[b.id] = b.parallel; saveUI(); }
+      act("board_save", { id: b.id, parallel: next });
+    }
+  });
+  document.addEventListener("input", function (event) {
+    var key = event.target.getAttribute && event.target.getAttribute("data-draft");
+    if (key) drafts[key] = event.target.value;
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && $("overlay").className === "open") closeDialog();
+  });
+
+  // Dragging a card onto a column moves it there; onto a card, before that card.
+  document.addEventListener("dragstart", function (event) {
+    var cardEl = event.target.closest ? event.target.closest(".card") : null;
+    if (!cardEl || (event.target.tagName === "TEXTAREA")) return;
+    dragging = cardEl.getAttribute("data-card");
+    try { event.dataTransfer.setData("text/plain", dragging); event.dataTransfer.effectAllowed = "move"; } catch (e) {}
+  });
+  document.addEventListener("dragover", function (event) {
+    var col = event.target.closest ? event.target.closest(".col") : null;
+    if (!dragging || !col) return;
+    event.preventDefault();
+    var all = document.querySelectorAll(".col.over");
+    for (var i = 0; i < all.length; i++) if (all[i] !== col) all[i].classList.remove("over");
+    col.classList.add("over");
+  });
+  document.addEventListener("drop", function (event) {
+    var col = event.target.closest ? event.target.closest(".col") : null;
+    var id = dragging;
+    dragging = "";
+    if (!id || !col) return;
+    event.preventDefault();
+    col.classList.remove("over");
+    var onto = event.target.closest(".card");
+    var args = { column: col.getAttribute("data-col") };
+    if (onto && onto.getAttribute("data-card") !== id) args.before = onto.getAttribute("data-card");
+    move(id, args);
+  });
+  document.addEventListener("dragend", function () {
+    dragging = "";
+    var all = document.querySelectorAll(".col.over");
+    for (var i = 0; i < all.length; i++) all[i].classList.remove("over");
+  });
+
+  // ---- the Console's messages ----------------------------------------------------------------
+
+  function takeState(next) {
+    state = next && typeof next === "object" ? next : {};
+    if (!state.boards) state.boards = [];
+    render();
+    pump();
+  }
+
+  window.addEventListener("message", function (event) {
+    var message;
+    try { message = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch (e) { return; }
+    if (!message || typeof message !== "object") return;
+    if (message.type === "init") {
+      host.actions = message.actions || [];
+      host.chat = message.chat === true;
+      host.canOpen = message.can_open_session === true || message.chat === true;
+      host.workspace = message.context && message.context.workspace ? message.context.workspace : null;
+      host.ready = true;
+      var saved = message.ui_state;
+      if (saved && typeof saved === "object") {
+        if (typeof saved.board === "string") ui.board = saved.board;
+        if (COLUMNS.indexOf(saved.column) >= 0) ui.column = saved.column;
+        if (saved.parallel && typeof saved.parallel === "object") ui.parallel = saved.parallel;
+      }
+      // Beside a conversation, show the board of that conversation's workspace.
+      if (host.workspace && message.state && message.state.boards) {
+        var mine = message.state.boards.filter(function (x) { return x.workspace_dir === host.workspace.dir; })[0];
+        if (mine && !ui.board) ui.board = mine.id;
+      }
+      takeState(message.state);
+    } else if (message.type === "state") {
+      takeState(message.state);
+    } else if (message.type === "context_changed") {
+      host.workspace = message.context && message.context.workspace ? message.context.workspace : null;
+    } else if (message.type === "action") {
+      var resolve = pending[message.req_id];
+      delete pending[message.req_id];
+      if (message.ok === false && message.code !== "cancelled") toast(message.error || "The action failed (" + (message.code || "failed") + ").");
+      if (resolve) resolve(message);
+    }
+  });
+
+  render();
+  post({ type: "ready" });
+})();
+</script>
+</body>
+</html>

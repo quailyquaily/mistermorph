@@ -1,0 +1,340 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "board",
+  "id": "com.mistermorph.board",
+  "title": "Board",
+  "version": "1.0.0",
+  "logo": "logo.png",
+  "description": "A four-column Kanban board (todo, doing, review, done) that runs its cards as conversations of their own: a card that enters doing gets a topic, optionally in a new Git worktree; when its work settles the card moves to review. Runs outside the agent's turns, with no model tokens: a background service, tools for the model, a Console page, cards shared through .mistermorph/boards.json, and issues read with gh or tea.",
+  "files": [
+    "README.md",
+    "logo.png",
+    "service.js",
+    "tools.js",
+    "lib/board.js",
+    "canvas/index.html",
+    "canvas/state.json",
+    "canvas/actions.js",
+    "scripts/board.sh"
+  ],
+  "capabilities": [
+    "workspace",
+    "orchestration"
+  ],
+  "hooks": {
+    "hooks": {
+      "TurnEnd": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "bash \"${MORPH_PLUGIN_ROOT}/scripts/board.sh\" flush --settle",
+              "timeout": 150,
+              "async": true
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "service": {
+    "entry": "service.js"
+  },
+  "tools": {
+    "entry": "tools.js",
+    "description": "Kanban boards: list boards, show a board or a card, add a card, move a card between todo, doing, review and done, and send a follow-up to a card's conversation.",
+    "on_demand": true
+  },
+  "canvas": {
+    "entry": "canvas/index.html",
+    "surface": "both",
+    "start_expanded": true,
+    "actions": [
+      {
+        "name": "board_save",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "workspace_dir": {
+              "type": "string"
+            },
+            "worktree": {
+              "type": "boolean"
+            },
+            "parallel": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 12
+            },
+            "pause_hours": {
+              "type": "string"
+            },
+            "project_sync": {
+              "type": "boolean"
+            },
+            "coder": {
+              "type": "string"
+            },
+            "model_profile": {
+              "type": "string"
+            },
+            "issues_provider": {
+              "type": "string",
+              "enum": [
+                "",
+                "gh",
+                "tea"
+              ]
+            },
+            "issues_label": {
+              "type": "string"
+            },
+            "issues_repo": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "board_delete",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "board_id": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "board_id"
+          ]
+        }
+      },
+      {
+        "name": "card_save",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "board_id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "coder": {
+              "type": "string"
+            },
+            "model_profile": {
+              "type": "string"
+            },
+            "column": {
+              "type": "string",
+              "enum": [
+                "todo",
+                "doing",
+                "review",
+                "done"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "card_move",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "card_id": {
+              "type": "string"
+            },
+            "column": {
+              "type": "string",
+              "enum": [
+                "todo",
+                "doing",
+                "review",
+                "done"
+              ]
+            },
+            "dir": {
+              "type": "string",
+              "enum": [
+                "up",
+                "down"
+              ]
+            },
+            "before": {
+              "type": "string"
+            },
+            "position": {
+              "type": "string",
+              "enum": [
+                "top",
+                "bottom"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "card_id"
+          ]
+        }
+      },
+      {
+        "name": "card_delete",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "card_id": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "card_id"
+          ]
+        }
+      },
+      {
+        "name": "card_followup",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "card_id": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "card_id",
+            "text"
+          ]
+        }
+      },
+      {
+        "name": "issue_sync",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "board_id": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "board_id"
+          ]
+        }
+      },
+      {
+        "name": "project_sync",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "board_id": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "board_id"
+          ]
+        }
+      },
+      {
+        "name": "worktree_cleanup",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "card_id": {
+              "type": "string"
+            },
+            "force": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "card_id"
+          ]
+        }
+      },
+      {
+        "name": "ingest",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "flush",
+        "command": "bash \"${MORPH_PLUGIN_ROOT}/scripts/board.sh\" flush",
+        "confirm": false,
+        "timeout": 120,
+        "schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}
