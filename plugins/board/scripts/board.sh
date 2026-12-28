@@ -212,6 +212,85 @@ do_project() {
 
 # --- issues: gh / tea ------------------------------------------------------------------------
 
+# plain_repo <text>: whether the text is a repository as gh and tea take it after --repo:
+# owner/name, or host/owner/name.
+plain_repo() {
+  [[ "$1" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){1,2}$ ]]
+}
+
+# workspace_repo <provider> <dir> <file for errors>: prints the repository a workspace folder's
+# issues are of, for a board that names none. It is asked for once, before the list, and the list
+# is then read from the repository by its name: what the cards keep is what was listed, whatever
+# the folder or the program's defaults are later.
+#   gh   what gh itself takes the folder for (`gh repo view`): owner/name on github.com, and
+#        host/owner/name elsewhere, so that the name alone finds the issue again
+#   tea  owner/name of the folder's git remote: `origin`, or the only one there is
+workspace_repo() {
+  local provider=$1 dir=$2 err=$3 url remote remotes repo
+  case "$provider" in
+    gh)
+      url=$(cd "$dir" 2>"$err" && GH_PROMPT_DISABLED=1 NO_COLOR=1 gh repo view --json url --jq .url </dev/null 2>"$err") || return 1
+      url=${url%%[$'\r\n']*}
+      url=${url#http://}
+      url=${url#https://}
+      ;;
+    tea)
+      if ! command -v git >/dev/null 2>&1; then
+        printf 'git is not installed' >"$err"
+        return 1
+      fi
+      remotes=$(git -C "$dir" remote 2>"$err") || return 1
+      if printf '%s\n' "$remotes" | grep -Fxq origin; then
+        remote=origin
+      elif [ -n "$remotes" ] && [ "$(printf '%s\n' "$remotes" | wc -l | tr -d ' ')" = 1 ]; then
+        remote=$remotes
+      else
+        printf 'the folder has no git remote named origin, and not just one other' >"$err"
+        return 1
+      fi
+      url=$(git -C "$dir" remote get-url "$remote" 2>"$err") || return 1
+      # https://host/owner/name.git, ssh://git@host:22/owner/name.git, git@host:owner/name.git:
+      # what follows the host is the path, and its last two parts are the owner and the name. A
+      # remote that is a folder of this machine is no repository of a Gitea.
+      case "$url" in
+        *://*/*)
+          url=${url#*://}
+          url=${url#*/}
+          ;;
+        *://*) url="" ;;
+        *:*) url=${url#*:} ;;
+        *) url="" ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+  while [ "${url%/}" != "$url" ]; do url=${url%/}; done
+  url=${url%.git}
+  case "$provider" in
+    gh)
+      repo=$url
+      case "$repo" in
+        [Gg][Ii][Tt][Hh][Uu][Bb].[Cc][Oo][Mm]/*) repo=${repo#*/} ;;
+      esac
+      ;;
+    tea)
+      repo=""
+      case "$url" in
+        */*)
+          repo=${url##*/}
+          url=${url%/*}
+          repo="${url##*/}/$repo"
+          ;;
+      esac
+      ;;
+  esac
+  if ! plain_repo "$repo"; then
+    printf 'the answer does not read as owner/name' >"$err"
+    return 1
+  fi
+  printf '%s' "$repo"
+}
+
 do_issues() {
   local dir provider label repo repo_json out err items
   local -a cmd
@@ -221,24 +300,9 @@ do_issues() {
   repo=$(jf repo)
   out=$(temp)
   err=$(temp)
-  # The answer says which repository was listed: the cards keep it, and close their issues there.
-  repo_json=$(json_str "$repo")
-  if [ "$repo_json" != "\"$repo\"" ]; then
-    fail "The repository of this board's issues must be plain text such as owner/name."
-    return
-  fi
   case "$provider" in
-    gh)
-      cmd=(gh issue list --state open --limit 50 --json number,title,body,url
-        --jq '[.[] | {number, title, url, body: ((.body // "")[0:2000])}]')
-      [ -n "$label" ] && cmd+=(--label "$label")
-      [ -n "$repo" ] && cmd+=(--repo "$repo")
-      ;;
-    tea)
-      cmd=(tea issues list --state open --limit 50 --output json --fields index,title,body,url)
-      [ -n "$label" ] && cmd+=(--labels "$label")
-      [ -n "$repo" ] && cmd+=(--repo "$repo")
-      ;;
+    gh) cmd=(gh) ;;
+    tea) cmd=(tea) ;;
     *)
       fail "Unknown issue provider."
       return
@@ -248,6 +312,31 @@ do_issues() {
     fail "${cmd[0]} is not installed (or not on the agent's PATH)."
     return
   fi
+  # A card keeps the repository its issue is of, and closes it there. So the list is never read
+  # from "wherever this folder points": a board that names no repository has it looked up first,
+  # and no cards are made when that fails.
+  if [ -z "$repo" ] && ! repo=$(workspace_repo "$provider" "$dir" "$err"); then
+    fail "Could not tell which repository the issues of $dir are in ($(first_lines "$err")). Nothing was imported: name the repository in the board's settings."
+    return
+  fi
+  # The answer says which repository was listed.
+  repo_json=$(json_str "$repo")
+  if [ -z "$repo" ] || [ "$repo_json" != "\"$repo\"" ]; then
+    fail "The repository of this board's issues must be plain text such as owner/name."
+    return
+  fi
+  case "$provider" in
+    gh)
+      cmd=(gh issue list --state open --limit 50 --json number,title,body,url
+        --jq '[.[] | {number, title, url, body: ((.body // "")[0:2000])}]')
+      [ -n "$label" ] && cmd+=(--label "$label")
+      ;;
+    tea)
+      cmd=(tea issues list --state open --limit 50 --output json --fields index,title,body,url)
+      [ -n "$label" ] && cmd+=(--labels "$label")
+      ;;
+  esac
+  cmd+=(--repo "$repo")
   if ! (cd "$dir" 2>/dev/null && GH_PROMPT_DISABLED=1 NO_COLOR=1 "${cmd[@]}" </dev/null >"$out" 2>"$err"); then
     fail "${cmd[0]} could not list the issues: $(first_lines "$err")"
     return
@@ -272,6 +361,11 @@ do_close() {
     fail "The card's issue has no number."
     return
   }
+  # Never "the repository of this folder": the folder may be another one than at the import.
+  [ -n "$repo" ] || {
+    fail "The card does not say which repository issue #$number is in; it was not closed."
+    return
+  }
   case "$provider" in
     gh) cmd=(gh issue close "$number") ;;
     tea) cmd=(tea issues close "$number") ;;
@@ -280,7 +374,7 @@ do_close() {
       return
       ;;
   esac
-  [ -n "$repo" ] && cmd+=(--repo "$repo")
+  cmd+=(--repo "$repo")
   if ! command -v "${cmd[0]}" >/dev/null 2>&1; then
     fail "${cmd[0]} is not installed (or not on the agent's PATH)."
     return

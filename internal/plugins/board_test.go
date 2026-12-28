@@ -87,6 +87,7 @@ type boardCard struct {
 		Repo       string `json:"repo"`
 		Number     int    `json:"number"`
 		Closed     bool   `json:"closed"`
+		Failed     bool   `json:"close_failed"`
 		CloseError string `json:"close_error"`
 	} `json:"issue"`
 }
@@ -735,15 +736,21 @@ func sortedCopy(in []string) []string {
 }
 
 // fakeCLI puts a stand-in for gh or tea first on PATH: it writes down how it was called, and
-// answers `list` with the file list.json beside it and anything else with success. A file named
-// `fail` beside it makes it fail with that file's text.
+// answers `list` with the file <name>.list.json beside it, `repo view` with the file <name>.repo
+// (failing without one) and anything else with success. A file named `fail` beside it makes it
+// fail with that file's text.
 func fakeCLI(t *testing.T, dir, name string) {
 	t.Helper()
 	script := `#!/usr/bin/env bash
 here="$(cd "$(dirname "$0")" && pwd)"
 printf '%s|%s\n' "$PWD" "$*" >>"$here/` + name + `.log"
 if [ -f "$here/fail" ]; then cat "$here/fail" >&2; exit 1; fi
-case " $* " in *" list "*) cat "$here/` + name + `.list.json" ;; esac
+case " $* " in
+  *" repo view "*)
+    if [ ! -f "$here/` + name + `.repo" ]; then echo "no git remotes found" >&2; exit 1; fi
+    cat "$here/` + name + `.repo" ;;
+  *" list "*) cat "$here/` + name + `.list.json" ;;
+esac
 exit 0
 `
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
@@ -776,16 +783,40 @@ func TestBoardImportsAndClosesIssues(t *testing.T) {
 	boardID := readBoardState(t, b.p).Boards[0].ID
 	write("gh.list.json", `[{"number":7,"title":"Crash on \"start\"","body":"Steps:\n1. open — 起動","url":"https://github.com/me/alpha/issues/7"},
  {"number":9,"title":"Typo","body":"","url":"https://github.com/me/alpha/issues/9"}]`)
+
+	// The board names no repository: the script asks gh which one the folder is of before it
+	// lists anything. Without an answer nothing is listed and no card is made.
+	for name, answer := range map[string]string{"no answer": "", "an answer that is no repository": "Welcome to gh!\n", "an answer that is no name": "https://github.com/\n"} {
+		if answer == "" {
+			os.Remove(filepath.Join(bin, "gh.repo"))
+		} else {
+			write("gh.repo", answer)
+		}
+		b.must("issue_sync", map[string]any{"board_id": boardID})
+		st := b.sync()
+		if len(st.Boards[0].Cards) != 0 || !strings.Contains(st.Boards[0].Issues.Error, "Could not tell which repository") || st.Outbox.Order != "" {
+			t.Fatalf("%s: cards %+v, error %q, outbox %q", name, st.Boards[0].Cards, st.Boards[0].Issues.Error, st.Outbox.Order)
+		}
+		if got := calls("gh"); strings.Contains(got, "issue list") || !strings.Contains(got, workspace+"|repo view --json url --jq .url") {
+			t.Fatalf("%s: gh was called as:\n%s", name, got)
+		}
+	}
+
+	write("gh.repo", "https://github.com/me/alpha\n")
 	b.must("issue_sync", map[string]any{"board_id": boardID})
 	st := b.sync()
 	seven := st.card(`#7 Crash on "start"`)
 	if seven == nil || st.card("#9 Typo") == nil || seven.Column != "todo" || seven.Issue == nil || seven.Issue.Number != 7 || seven.Issue.Provider != "gh" {
 		t.Fatalf("imported cards = %+v", st.Boards[0].Cards)
 	}
+	if seven.Issue.Repo != "me/alpha" || st.Boards[0].Issues.Error != "" {
+		t.Fatalf("the card's repository = %q, want the one gh named; error %q", seven.Issue.Repo, st.Boards[0].Issues.Error)
+	}
 	if !strings.Contains(seven.Body, "1. open — 起動") || !strings.Contains(seven.Body, "https://github.com/me/alpha/issues/7") {
 		t.Fatalf("imported body = %q", seven.Body)
 	}
-	if got := calls("gh"); !strings.Contains(got, workspace+"|issue list --state open --limit 50 --json number,title,body,url") || !strings.Contains(got, "--label agent ready") {
+	// The list is read from the repository by its name, not from wherever the folder points.
+	if got := calls("gh"); !strings.Contains(got, workspace+"|issue list --state open --limit 50 --json number,title,body,url") || !strings.Contains(got, "--label agent ready --repo me/alpha\n") {
 		t.Fatalf("gh was called as:\n%s", got)
 	}
 	if st.Outbox.Order != "" {
@@ -798,14 +829,47 @@ func TestBoardImportsAndClosesIssues(t *testing.T) {
 		t.Fatalf("a second import left %d cards", len(st.Boards[0].Cards))
 	}
 
-	// The board reads another repository from now on; the cards keep the one they came from (here
-	// the workspace's own, which is closed without --repo).
+	// The board moves to another folder, of another repository: the same number there is another
+	// issue, and the cards keep the repository they came from.
+	elsewhere := filepath.Join(t.TempDir(), "beta")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.must("board_save", map[string]any{"id": boardID, "workspace_dir": elsewhere})
+	write("gh.repo", "https://github.com/me/beta\n")
+	write("gh.list.json", `[{"number":7,"title":"Seven of beta","body":"","url":"https://github.com/me/beta/issues/7"}]`)
+	b.must("issue_sync", map[string]any{"board_id": boardID})
+	st = b.sync()
+	other := st.card("#7 Seven of beta")
+	if other == nil || other.Issue.Repo != "me/beta" || len(st.Boards[0].Cards) != 3 || st.card(`#7 Crash on "start"`).Issue.Repo != "me/alpha" {
+		t.Fatalf("after the import from another folder: error %q, cards %+v", st.Boards[0].Issues.Error, st.Boards[0].Cards)
+	}
+	if got := calls("gh"); !strings.Contains(got, elsewhere+"|issue list") || !strings.Contains(got, "--repo me/beta\n") {
+		t.Fatalf("gh was called as:\n%s", got)
+	}
+	b.must("issue_sync", map[string]any{"board_id": boardID})
+	if st = b.sync(); len(st.Boards[0].Cards) != 3 {
+		t.Fatalf("a second import from the other folder left %d cards", len(st.Boards[0].Cards))
+	}
+	// Away from github.com the host is part of the name, so that the name alone finds the issue.
+	write("gh.repo", "https://GHE.example.com/me/alpha/\n")
+	write("gh.list.json", `[{"number":7,"title":"Seven of GHE","body":"","url":"https://ghe.example.com/me/alpha/issues/7"}]`)
+	b.must("issue_sync", map[string]any{"board_id": boardID})
+	st = b.sync()
+	if c := st.card("#7 Seven of GHE"); c == nil || c.Issue.Repo != "GHE.example.com/me/alpha" || !strings.Contains(calls("gh"), "--repo GHE.example.com/me/alpha\n") {
+		t.Fatalf("after the import from another host: error %q, cards %+v, gh:\n%s", st.Boards[0].Issues.Error, st.Boards[0].Cards, calls("gh"))
+	}
+	b.must("card_delete", map[string]any{"card_id": st.card("#7 Seven of GHE").ID})
+	write("gh.repo", "https://github.com/me/beta\n")
+
+	// The board reads another repository from now on, too; the cards keep the one they came from.
 	b.must("board_save", map[string]any{"id": boardID, "issues_repo": "other/repo"})
-	if c := readBoardState(t, b.p).card(`#7 Crash on "start"`); c.Issue.Repo != "" {
+	if c := readBoardState(t, b.p).card(`#7 Crash on "start"`); c.Issue.Repo != "me/alpha" {
 		t.Fatalf("the card's repository after the board's changed = %q", c.Issue.Repo)
 	}
 
-	// Done closes the issue; nothing else does.
+	// Done closes the issue; nothing else does. It is closed in its own repository, by name, from
+	// the folder the board has now.
 	b.must("card_move", map[string]any{"card_id": seven.ID, "column": "review"})
 	b.sync()
 	if strings.Contains(calls("gh"), "issue close") {
@@ -813,16 +877,22 @@ func TestBoardImportsAndClosesIssues(t *testing.T) {
 	}
 	b.must("card_move", map[string]any{"card_id": seven.ID, "column": "done"})
 	st = b.sync()
-	if got := calls("gh"); !strings.Contains(got, workspace+"|issue close 7\n") {
+	if got := calls("gh"); !strings.Contains(got, elsewhere+"|issue close 7 --repo me/alpha\n") || strings.Count(got, "issue close") != 1 {
 		t.Fatalf("gh was called as:\n%s", got)
 	}
-	if c := st.card(`#7 Crash on "start"`); !c.Issue.Closed || st.Outbox.Order != "" {
+	if c := st.card(`#7 Crash on "start"`); !c.Issue.Closed || st.Outbox.Order != "" || st.card("#7 Seven of beta").Issue.Closed {
 		t.Fatalf("closed card = %+v, outbox %q", c.Issue, st.Outbox.Order)
 	}
 	b.sync()
 	if strings.Count(calls("gh"), "issue close 7") != 1 {
 		t.Fatalf("the issue was closed more than once:\n%s", calls("gh"))
 	}
+	b.must("card_move", map[string]any{"card_id": other.ID, "column": "done"})
+	b.sync()
+	if got := calls("gh"); !strings.Contains(got, "|issue close 7 --repo me/beta\n") || strings.Contains(got, "close 7 --repo other/repo") {
+		t.Fatalf("gh was called as:\n%s", got)
+	}
+	b.must("board_save", map[string]any{"id": boardID, "workspace_dir": workspace, "issues_repo": ""})
 
 	// A CLI that fails is an error on the board; one that answers no JSON too.
 	write("fail", "gh: not logged in to any hosts\n")
@@ -880,7 +950,7 @@ func TestBoardImportsAndClosesIssues(t *testing.T) {
 		t.Fatalf("tea cards by repository after the board's repository changed = %v", byRepo)
 	}
 	b.must("issue_sync", map[string]any{"board_id": boardID})
-	if st = b.sync(); len(teaCards(st)) != 2 || len(st.Boards[0].Cards) != 4 {
+	if st = b.sync(); len(teaCards(st)) != 2 || len(st.Boards[0].Cards) != 5 {
 		t.Fatalf("a second import from the new repository left %+v", st.Boards[0].Cards)
 	}
 	b.must("board_save", map[string]any{"id": boardID, "issues_repo": "me/gamma"})
@@ -894,8 +964,153 @@ func TestBoardImportsAndClosesIssues(t *testing.T) {
 	b.must("board_save", map[string]any{"id": boardID, "issues_repo": "me/dépôt"})
 	b.must("issue_sync", map[string]any{"board_id": boardID})
 	st = b.sync()
-	if !strings.Contains(st.Boards[0].Issues.Error, "plain text") || len(st.Boards[0].Cards) != 4 || strings.Contains(calls("tea"), "dépôt") {
+	if !strings.Contains(st.Boards[0].Issues.Error, "plain text") || len(st.Boards[0].Cards) != 5 || strings.Contains(calls("tea"), "dépôt") {
 		t.Fatalf("issues error = %q, cards %d, tea:\n%s", st.Boards[0].Issues.Error, len(st.Boards[0].Cards), calls("tea"))
+	}
+}
+
+// A board that names no repository lists the one its workspace folder is of, and the script finds
+// out which that is before it lists: for tea from the folder's git remote.
+func TestBoardBindsTeaIssuesToTheWorkspaceRepository(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	b := newBoardScript(t)
+	workspace := filepath.Join(t.TempDir(), "alpha")
+	bin := t.TempDir()
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeCLI(t, bin, "gh")
+	fakeCLI(t, bin, "tea")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// The folder's own git settings only: no insteadOf rule of the machine rewrites the remotes.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", workspace}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	calls := func(name string) string {
+		raw, _ := os.ReadFile(filepath.Join(bin, name+".log"))
+		return string(raw)
+	}
+	list := func(number int, title string) {
+		t.Helper()
+		text := fmt.Sprintf(`[{"index":"%d","title":%q,"body":"","url":"https://git.example/x/issues/%d"}]`, number, title, number)
+		if err := os.WriteFile(filepath.Join(bin, "tea.list.json"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.must("board_save", map[string]any{"name": "Alpha", "workspace_dir": workspace, "parallel": 0, "issues_provider": "tea"})
+	boardID := readBoardState(t, b.p).Boards[0].ID
+	list(12, "Twelve")
+	refused := func(why string) {
+		t.Helper()
+		b.must("issue_sync", map[string]any{"board_id": boardID})
+		st := b.sync()
+		if len(st.Boards[0].Cards) != 0 || !strings.Contains(st.Boards[0].Issues.Error, "Could not tell which repository") || !strings.Contains(st.Boards[0].Issues.Error, "Nothing was imported") || st.Outbox.Order != "" {
+			t.Fatalf("%s: cards %+v, error %q, outbox %q", why, st.Boards[0].Cards, st.Boards[0].Issues.Error, st.Outbox.Order)
+		}
+		if strings.Contains(calls("tea"), "issues list") {
+			t.Fatalf("%s: tea listed issues of a repository nobody named:\n%s", why, calls("tea"))
+		}
+	}
+
+	refused("a folder that is no git repository")
+	git("init", "-q")
+	refused("a repository without a remote")
+	git("remote", "add", "one", "https://git.example/a/one.git")
+	git("remote", "add", "two", "https://git.example/a/two.git")
+	refused("two remotes, neither named origin")
+	git("remote", "add", "origin", "https://git.example/")
+	refused("a remote that names no repository")
+	for _, url := range []string{"https://git.example/onlyone", "https://git.example", "git@git.example:onlyone.git", "/srv/git/me/alpha.git", "https://git.example/me/al pha.git"} {
+		git("remote", "set-url", "origin", url)
+		refused("the remote " + url)
+	}
+
+	wantCards := 0
+	for _, tc := range []struct{ url, repo string }{
+		{"git@git.example:me/alpha.git", "me/alpha"},
+		{"ssh://git@git.example:2222/me/beta.git", "me/beta"},
+		{"https://git.example/gitea/Me/gamma/", "Me/gamma"},
+	} {
+		git("remote", "set-url", "origin", tc.url)
+		for round := 1; round <= 2; round++ {
+			b.must("issue_sync", map[string]any{"board_id": boardID})
+			st := b.sync()
+			if round == 1 {
+				wantCards++
+			}
+			// The same number of each repository is an issue of its own, imported once.
+			var got []string
+			for _, c := range st.Boards[0].Cards {
+				got = append(got, c.Issue.Repo)
+			}
+			if len(got) != wantCards || got[len(got)-1] != tc.repo || st.Boards[0].Issues.Error != "" {
+				t.Fatalf("%s, import %d: cards of %v, error %q", tc.url, round, got, st.Boards[0].Issues.Error)
+			}
+		}
+		if got := calls("tea"); !strings.Contains(got, workspace+"|issues list --state open --limit 50 --output json --fields index,title,body,url --repo "+tc.repo+"\n") {
+			t.Fatalf("%s: tea was called as:\n%s", tc.url, got)
+		}
+	}
+	git("remote", "remove", "origin")
+	git("remote", "remove", "two")
+	b.must("issue_sync", map[string]any{"board_id": boardID})
+	st := b.sync()
+	if c := st.Boards[0].Cards; len(c) != 4 || c[3].Issue.Repo != "a/one" {
+		t.Fatalf("with one remote of another name: error %q, cards %+v", st.Boards[0].Issues.Error, c)
+	}
+
+	// Done closes the first card's issue in the repository it was listed from, though the folder
+	// is of another one by now.
+	first := st.Boards[0].Cards[0]
+	b.must("card_move", map[string]any{"card_id": first.ID, "column": "done"})
+	st = b.sync()
+	if got := calls("tea"); !strings.Contains(got, workspace+"|issues close 12 --repo me/alpha\n") || strings.Count(got, "issues close") != 1 || !st.Boards[0].Cards[0].Issue.Closed {
+		t.Fatalf("tea was called as:\n%s", got)
+	}
+
+	// A card that does not say which repository its issue is in (state of before the cards kept
+	// it) closes nothing: neither the board nor, were it asked to, the script.
+	raw, err := os.ReadFile(b.p.canvasStatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	second := doc["boards"].([]any)[0].(map[string]any)["cards"].([]any)[1].(map[string]any)
+	second["issue"].(map[string]any)["repo"] = ""
+	second["issue"].(map[string]any)["url"] = ""
+	secondID := second["id"].(string)
+	doc["outbox"] = map[string]any{"order": "close-zz", "jobs": map[string]any{"close-zz": map[string]any{"kind": "close", "board": boardID, "card": secondID, "dir": workspace, "provider": "tea", "number": 12, "repo": ""}}}
+	raw, _ = json.Marshal(doc)
+	if err := os.WriteFile(b.p.canvasStatePath(), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.must("flush", map[string]any{})
+	if after, _ := os.ReadFile(b.p.canvasStatePath()); !bytes.Contains(after, []byte("does not say which repository issue #12 is in")) {
+		t.Fatalf("the script's answer to a close job of no repository:\n%s", after)
+	}
+	b.must("ingest", map[string]any{})
+	b.must("card_move", map[string]any{"card_id": secondID, "column": "done"})
+	st = b.sync()
+	if got := calls("tea"); strings.Count(got, "issues close") != 1 {
+		t.Fatalf("an issue of no known repository was closed:\n%s", got)
+	}
+	if c := st.Boards[0].Cards[1]; c.ID != secondID || c.Issue.Repo != "" || c.Issue.Closed || !c.Issue.Failed || !strings.Contains(c.Issue.CloseError, "which repository") || st.Outbox.Order != "" {
+		t.Fatalf("the card of no known repository = %+v, outbox %q", c.Issue, st.Outbox.Order)
+	}
+	// And the board's folder is of a/one now: its issue 12 has a card already, that one's.
+	b.must("issue_sync", map[string]any{"board_id": boardID})
+	if st = b.sync(); len(st.Boards[0].Cards) != 4 {
+		t.Fatalf("cards after one more import = %+v", st.Boards[0].Cards)
 	}
 }
 

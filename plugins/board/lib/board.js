@@ -99,9 +99,12 @@ function emptyState() {
 /**
  * The issue a card came from. An issue is one of a repository: `provider`, `repo` and `number`
  * together name it, and all three are written down when the card is imported and never follow the
- * board's settings afterwards. `repo` is what the import was run with: "" is the workspace's own
- * repository (no --repo). null is a card from before the repository was kept: bindLegacyIssues
- * gives it the board's.
+ * board's workspace or settings afterwards. `repo` is the repository that was listed, by name
+ * (owner/name, or host/owner/name): the script says which, also for a board that names none and
+ * reads its workspace's own (scripts/board.sh, workspace_repo).
+ *
+ * "" is an issue of no known repository, which state of before that rule can hold: see
+ * bindLegacyIssue. It is the same as no other issue, and it is never closed.
  */
 function normalizeIssue(raw) {
   if (!isObject(raw) || !ISSUE_PROVIDERS.includes(raw.provider) || !(num(raw.number, 0) > 0)) return null;
@@ -116,13 +119,9 @@ function normalizeIssue(raw) {
   };
 }
 
-/** The repository a card's issue is of: its own, or for a card that has none yet the board's. */
-function issueRepo(board, issue) {
-  return typeof issue.repo === "string" ? issue.repo : board.issues.repo;
-}
-
 /** Whether two issues are the same one. Owner and repository names do not differ by case. */
 function sameIssue(a, b) {
+  if (!a.repo || !b.repo) return false;
   return a.provider === b.provider && a.number === b.number && a.repo.toLowerCase() === b.repo.toLowerCase();
 }
 
@@ -133,20 +132,49 @@ function normalizeDismissed(raw) {
 }
 
 /**
- * State written before issues kept their repository names an issue by its number alone (a card's
- * issue without `repo`, a plain number in `dismissed`). Such an issue is bound, once, to the
- * provider and repository the board has when the state is next read: the best that is known of
- * where it came from. From then on it is as any other, and a change of the board's settings does
- * not move it. A dismissed number of a board with no provider stays a number, and holds back
- * nothing, until the board has one.
+ * The repository an issue's own link names: https://host/owner/name/issues/7 is of owner/name
+ * (for gh away from github.com of host/owner/name, as the script names it). "" when the link is
+ * not one of this issue.
+ */
+function repoOfIssueUrl(issue) {
+  const m = /^https?:\/\/([^\/?#]+)\/(?:[^?#]*\/)?([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/issues\/(\d+)\/?(?:[?#].*)?$/.exec(str(issue.url, 500));
+  if (!m || Number(m[4]) !== issue.number) return "";
+  const host = m[1].toLowerCase();
+  const name = m[2] + "/" + m[3];
+  return issue.provider === "gh" && host !== "github.com" && /^[a-z0-9.:-]+$/.test(host) ? host + "/" + name : name;
+}
+
+/**
+ * State written before every issue kept the repository it was listed from can hold a card's issue
+ * without one: `repo` missing (before repositories were kept at all) or "" (imported from "the
+ * workspace's own repository", by no name). Such an issue is bound, once, to what is known of
+ * where it came from:
+ *
+ *   1. the repository its own link names, which was written down at the import;
+ *   2. for an issue with no `repo` at all, the repository the board names, if it names one.
+ *
+ * It is never bound to whatever the board's workspace folder points at now: that may be another
+ * repository than at the import. With neither, the issue stays of no known repository (""): no
+ * list finds it again (its issue may be imported once more, as a second card), and reaching done
+ * does not close it; the card says so, and its owner closes the issue.
+ */
+function bindLegacyIssue(board, issue) {
+  if (!issue || issue.repo) return;
+  issue.repo = repoOfIssueUrl(issue) || (issue.repo === null ? board.issues.repo : "");
+}
+
+/**
+ * The same for `dismissed`: a plain number (state of before) is bound, once, to the provider and
+ * the repository the board names. On a board that names none it stays a number, and holds back
+ * nothing, until the board does. An entry of no known repository ("") holds back nothing either.
  */
 function bindLegacyIssues(board) {
-  for (const card of board.cards) {
-    if (card.issue && card.issue.repo === null) card.issue.repo = board.issues.repo;
-  }
-  if (!board.issues.provider) return;
+  for (const card of board.cards) bindLegacyIssue(board, card.issue);
+  if (!board.issues.provider || !board.issues.repo) return;
   board.issues.dismissed = board.issues.dismissed.map((d) => (typeof d === "number" ? { provider: board.issues.provider, repo: board.issues.repo, number: d } : d));
 }
+
+const UNBOUND_ISSUE = "This card does not say which repository its issue is in (it was imported before that was kept), so the issue was not closed. Close it yourself.";
 
 /** Ids are also keys of the outbox and words on the script's command lines: plain characters only. */
 function validId(value) {
@@ -430,7 +458,7 @@ export function saveCard(state, args, ctx) {
   if ("model_profile" in args) card.model_profile = trimmed(args.model_profile, MAX.short);
   if (isObject(args.issue)) {
     card.issue = normalizeIssue(args.issue);
-    if (card.issue && card.issue.repo === null) card.issue.repo = board.issues.repo;
+    bindLegacyIssue(board, card.issue);
   }
   // An edit is the owner's answer to a start that failed: the card may be started again.
   if (card.column === "todo") {
@@ -519,8 +547,8 @@ export function deleteCard(state, args) {
   const { board, card } = mustCard(state, args.card_id || args.id);
   board.cards = board.cards.filter((c) => c !== card);
   // An issue whose card the owner deleted is not brought back by the next import.
-  if (card.issue) {
-    const gone = { provider: card.issue.provider, repo: issueRepo(board, card.issue), number: card.issue.number };
+  if (card.issue && card.issue.repo) {
+    const gone = { provider: card.issue.provider, repo: card.issue.repo, number: card.issue.number };
     if (!isDismissed(board, gone)) board.issues.dismissed.push(gone);
     if (board.issues.dismissed.length > MAX.dismissed) board.issues.dismissed.splice(0, board.issues.dismissed.length - MAX.dismissed);
   }
@@ -678,6 +706,12 @@ export function finalize(state, ctx) {
     if (!board.workspace_dir) continue;
     for (const card of board.cards) {
       if (card.column !== "done" || !card.issue || card.issue.closed || card.issue.close_failed) continue;
+      if (!card.issue.repo) {
+        // Of no known repository: closing "the same number here" could close another issue.
+        card.issue.close_failed = true;
+        card.issue.close_error = UNBOUND_ISSUE;
+        continue;
+      }
       jobs["close-" + card.id] = {
         kind: "close",
         board: board.id,
@@ -686,7 +720,7 @@ export function finalize(state, ctx) {
         provider: card.issue.provider,
         number: card.issue.number,
         // The repository the card was imported from, not the one the board reads now.
-        repo: issueRepo(board, card.issue),
+        repo: card.issue.repo,
       };
     }
   }
@@ -696,13 +730,15 @@ export function finalize(state, ctx) {
 
 /**
  * Adds the open issues gh or tea listed as todo cards; one that already has a card is left.
- * `provider` and `repo` are what the list was read with ("" is the workspace's own repository):
- * they go on the card, and the same number of another repository or provider is another issue.
+ * `provider` and `repo` are what the list was read from: they go on the card, and the same number
+ * of another repository or provider is another issue. A list of no named repository makes no
+ * cards: their issues could not be told from another repository's later. Returns how many cards
+ * were added, or -1 for such a list.
  */
 export function importIssues(state, board, provider, repo, items, ctx) {
   let added = 0;
-  if (!ISSUE_PROVIDERS.includes(provider)) return added;
   repo = trimmed(repo, MAX.repo);
+  if (!ISSUE_PROVIDERS.includes(provider) || !repo) return -1;
   for (const item of Array.isArray(items) ? items : []) {
     if (!isObject(item)) continue;
     const number = Math.floor(num(item.number !== undefined ? item.number : item.index, 0));
@@ -710,7 +746,7 @@ export function importIssues(state, board, provider, repo, items, ctx) {
     if (!(number > 0) || !title) continue;
     const issue = { provider, repo, number };
     if (isDismissed(board, issue)) continue;
-    if (board.cards.some((c) => c.issue && sameIssue({ provider: c.issue.provider, repo: issueRepo(board, c.issue), number: c.issue.number }, issue))) continue;
+    if (board.cards.some((c) => c.issue && sameIssue(c.issue, issue))) continue;
     if (board.cards.length >= MAX.cards) break;
     const url = str(item.url || item.html_url, 500);
     const body = str(item.body, MAX.body - 600).trim();
@@ -940,10 +976,12 @@ export function drainInbox(state, ctx) {
     if (type === "issues" && board) {
       if (item.kind === "issues") {
         // The script says which repository it listed. An answer without one (a script of before)
-        // is of the job it answers, else of the board as it is now, when the cards are made.
-        const repo = typeof item.repo === "string" ? item.repo : isObject(asked) && typeof asked.repo === "string" ? asked.repo : board.issues.repo;
+        // is of the repository the job named, if it named one; never of the board as it is now.
+        const repo = trimmed(typeof item.repo === "string" ? item.repo : isObject(asked) ? asked.repo : "", MAX.repo);
         if (!ISSUE_PROVIDERS.includes(item.provider) || !Array.isArray(item.items)) {
           board.issues.error = "The list of issues did not read; nothing was imported.";
+        } else if (!repo) {
+          board.issues.error = "The list of issues does not say which repository it is of; nothing was imported. Name the repository in the board's settings.";
         } else {
           importIssues(state, board, item.provider, repo, item.items, ctx);
           board.issues.synced_at = iso(ctx.now);

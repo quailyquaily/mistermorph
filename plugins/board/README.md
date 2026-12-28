@@ -53,13 +53,15 @@ The file is written while the board's page is open, and a few seconds after any 
 In a board's settings choose **GitHub (gh)** or **Gitea (tea)**, optionally a label and a repository (else the workspace's own). **Import open issues** then runs, on the agent's machine and with your own sign-in:
 
 ```bash
-gh issue list --state open --limit 50 --json number,title,body,url [--label L] [--repo R]
-tea issues list --state open --limit 50 --output json --fields index,title,body,url [--labels L] [--repo R]
+gh issue list --state open --limit 50 --json number,title,body,url [--label L] --repo R
+tea issues list --state open --limit 50 --output json --fields index,title,body,url [--labels L] --repo R
 ```
 
-and adds a To do card for each issue that has none yet. When such a card reaches Done, `gh issue close <n>` or `tea issues close <n>` closes its issue. No model is involved in either. An issue whose card you deleted is not imported again.
+and adds a To do card for each issue that has none yet. When such a card reaches Done, `gh issue close <n> --repo R` or `tea issues close <n> --repo R` closes its issue. No model is involved in either. An issue whose card you deleted is not imported again.
 
-A card remembers the provider and repository its issue was imported from, and closes it there: changing the board's repository or provider later does not move the cards you already have, and the same number in another repository is another issue with a card of its own.
+`R` is always a repository by name. When the board names none, the script first asks which repository the workspace folder is of, and lists that one: `gh repo view --json url` for GitHub (`owner/name`, or `host/owner/name` away from github.com), and for Gitea the `owner/name` of the folder's git remote (`origin`, or the only remote there is). If that gives no repository, nothing is imported and the board says so; name the repository in the board's settings then.
+
+A card remembers the provider and repository its issue was imported from, and closes it there: changing the board's workspace folder, repository or provider later does not move the cards you already have, and the same number in another repository is another issue with a card of its own. A card from an earlier version of the plugin that does not say which repository its issue is in takes the one its issue link names; without a link its issue is not closed for you (the card's issue chip says so), and may be imported once more as a new card.
 
 ## Tools
 

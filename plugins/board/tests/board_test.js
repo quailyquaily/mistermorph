@@ -583,18 +583,18 @@ function testIssues() {
   check("the import is done", !(key in state.outbox.jobs));
   check("and dated", board.issues.synced_at !== "");
 
-  state.inbox_2 = { job: key, kind: "issues", provider: "gh", items: [{ number: 7, title: "Crash on start" }, { number: 12, title: "New" }] };
+  state.inbox_2 = { job: key, kind: "issues", provider: "gh", repo: "me/alpha", items: [{ number: 7, title: "Crash on start" }, { number: 12, title: "New" }] };
   B.drainInbox(state, ctx);
   eq("an issue that has a card is not added twice", columns(board).todo, ["#7 Crash on start", "#9 Typo", "#12 New"]);
 
   B.deleteCard(state, { card_id: board.cards[1].id });
-  state.inbox_3 = { job: key, kind: "issues", provider: "gh", items: [{ number: 9, title: "Typo" }] };
+  state.inbox_3 = { job: key, kind: "issues", provider: "gh", repo: "me/alpha", items: [{ number: 9, title: "Typo" }] };
   B.drainInbox(state, ctx);
   eq("an issue whose card was deleted stays away", columns(board).todo, ["#7 Crash on start", "#12 New"]);
 
   // tea names the number "index", and gives every field as text.
   B.saveBoard(state, { id: board.id, issues_provider: "tea" }, ctx);
-  state.inbox_4 = { job: key, kind: "issues", provider: "tea", items: [{ index: "7", title: "Gitea seven", body: "", url: "https://git.example/me/alpha/issues/7" }] };
+  state.inbox_4 = { job: key, kind: "issues", provider: "tea", repo: "me/alpha", items: [{ index: "7", title: "Gitea seven", body: "", url: "https://git.example/me/alpha/issues/7" }] };
   B.drainInbox(state, ctx);
   const tea = board.cards[board.cards.length - 1];
   eq("tea's issues are read too, apart from gh's of the same number", [tea.title, tea.issue.provider, tea.issue.number], ["#7 Gitea seven", "tea", 7]);
@@ -704,17 +704,80 @@ function testIssueIdentity() {
     ["#8 Eight of D", "gh", "org/D", 8],
   ]);
 
-  // The workspace's own repository ("") is a repository like any other.
+  // A board that names no repository reads its workspace's own. The script says which that is,
+  // and the cards keep it: from then on nothing follows the board's folder or settings.
   const own = newBoard(ctx, { parallel: 0, issues_provider: "gh" });
-  own.state.inbox_1 = { job: "issues-" + own.board.id, kind: "issues", provider: "gh", repo: "", items: [{ number: 3, title: "Three" }] };
-  B.drainInbox(own.state, ctx);
-  B.saveBoard(own.state, { id: own.board.id, issues_repo: "org/B" }, ctx);
-  B.moveCard(own.state, { card_id: own.board.cards[0].id, column: "done" }, ctx);
+  const ownKey = "issues-" + own.board.id;
+  const ownIssues = () => own.board.cards.map((c) => [c.title, c.issue.repo]);
+  const listed = (name, repo, items) => {
+    own.state["inbox_o" + ++n] = Object.assign({ job: ownKey, kind: "issues", provider: "gh", items }, repo === undefined ? {} : { repo });
+    B.drainInbox(own.state, ctx);
+    B.finalize(own.state, ctx);
+  };
+  B.requestIssueSync(own.state, { board_id: own.board.id });
+  eq("the job of a board that names no repository names none", own.state.outbox.jobs[ownKey].repo, "");
+  listed("A", "me/A", [{ number: 12, title: "Twelve of A", url: "https://github.com/me/A/issues/12" }]);
+  eq("the card keeps the repository the script says it listed", ownIssues(), [["#12 Twelve of A", "me/A"]]);
+  const a12 = own.board.cards[0];
+  // The board moves to another folder, whose repository is another one.
+  B.saveBoard(own.state, { id: own.board.id, workspace_dir: "/w/beta" }, ctx);
+  B.requestIssueSync(own.state, { board_id: own.board.id });
+  listed("B", "me/B", [{ number: 12, title: "Twelve of B", url: "https://github.com/me/B/issues/12" }]);
+  eq("the same number of the new folder's repository is another issue", ownIssues(), [
+    ["#12 Twelve of A", "me/A"],
+    ["#12 Twelve of B", "me/B"],
+  ]);
+  listed("B", "ME/b", [{ number: 12, title: "Twelve of B" }]);
+  listed("A", "me/A", [{ number: 12, title: "Twelve of A" }]);
+  eq("and each is imported once", ownIssues().length, 2);
+  B.moveCard(own.state, { card_id: a12.id, column: "done" }, ctx);
   B.finalize(own.state, ctx);
-  eq("an issue of the workspace's own repository is closed there", [own.board.cards[0].issue.repo, own.state.outbox.jobs["close-" + own.board.cards[0].id].repo], ["", ""]);
-  own.state.inbox_2 = { job: "issues-" + own.board.id, kind: "issues", provider: "gh", repo: "org/B", items: [{ number: 3, title: "Three of B" }] };
-  B.drainInbox(own.state, ctx);
-  eq("and is not the named repository's", own.board.cards.map((c) => c.issue.repo), ["", "org/B"]);
+  eq("done closes the first folder's issue in its own repository, from wherever the board is now", own.state.outbox.jobs["close-" + a12.id], {
+    kind: "close",
+    board: own.board.id,
+    card: a12.id,
+    dir: "/w/beta",
+    provider: "gh",
+    number: 12,
+    repo: "me/A",
+  });
+  eq("and no other", Object.keys(own.state.outbox.jobs), ["close-" + a12.id]);
+  B.saveBoard(own.state, { id: own.board.id, issues_repo: "me/C" }, ctx);
+  B.finalize(own.state, ctx);
+  eq("nor does naming a repository later move it", own.state.outbox.jobs["close-" + a12.id].repo, "me/A");
+  // A deleted card holds back its own repository's issue only.
+  B.deleteCard(own.state, { card_id: own.board.cards[1].id });
+  eq("a deleted card's issue is written down with the listed repository", own.board.issues.dismissed, [{ provider: "gh", repo: "me/B", number: 12 }]);
+  listed("B", "me/B", [{ number: 12, title: "Twelve of B" }]);
+  listed("D", "me/D", [{ number: 12, title: "Twelve of D" }]);
+  eq("it stays away, and the same number elsewhere does not", ownIssues(), [
+    ["#12 Twelve of A", "me/A"],
+    ["#12 Twelve of D", "me/D"],
+  ]);
+
+  // A list that does not say which repository it is of makes no cards.
+  const lost = newBoard(ctx, { parallel: 0, issues_provider: "gh" });
+  const lostKey = "issues-" + lost.board.id;
+  for (const [name, extra] of [
+    ["an empty repository", { repo: "" }],
+    ["a repository of spaces", { repo: "   " }],
+    ["no repository", {}],
+    ["a repository that is no text", { repo: 5 }],
+  ]) {
+    B.requestIssueSync(lost.state, { board_id: lost.board.id });
+    lost.state.inbox_1 = Object.assign({ job: lostKey, kind: "issues", provider: "gh", items: [{ number: 3, title: "Three" }] }, extra);
+    B.drainInbox(lost.state, ctx);
+    B.finalize(lost.state, ctx);
+    eq("a list with " + name + " makes no cards", [lost.board.cards.length, lost.board.issues.synced_at, lost.state.outbox.order], [0, "", ""]);
+    check("a list with " + name + " is an error on the board", lost.board.issues.error.includes("which repository"), lost.board.issues.error);
+  }
+  eq("importIssues itself makes no card of no repository", [B.importIssues(lost.state, lost.board, "gh", "", [{ number: 3, title: "Three" }], ctx), B.importIssues(lost.state, lost.board, "gh", undefined, [{ number: 3, title: "Three" }], ctx), lost.board.cards.length], [-1, -1, 0]);
+  // Not even of the repository the board names by then: the list was not read from it.
+  B.requestIssueSync(lost.state, { board_id: lost.board.id });
+  B.saveBoard(lost.state, { id: lost.board.id, issues_repo: "me/later" }, ctx);
+  lost.state.inbox_2 = { job: lostKey, kind: "issues", provider: "gh", items: [{ number: 3, title: "Three" }] };
+  B.drainInbox(lost.state, ctx);
+  eq("a list of no repository is not taken for the repository the board names later", lost.board.cards.length, 0);
 
   // An answer that is not a list of a known provider imports nothing.
   for (const [name, item] of [
@@ -734,7 +797,8 @@ function testIssueIdentity() {
   B.drainInbox(state, ctx);
   eq("an answer that is no object, or names no job, is dropped", [JSON.stringify(state.boards) === before, Object.keys(state).filter((k) => k.startsWith("inbox_"))], [true, []]);
 
-  // State of before issues kept their repository: bound once to what the board has, then fixed.
+  // State of before issues kept their repository: bound once to what is known of where the
+  // issue came from, then fixed.
   const old = B.normalize({
     boards: [
       {
@@ -742,13 +806,17 @@ function testIssueIdentity() {
         name: "Old",
         workspace_dir: "/w/old",
         issues: { provider: "gh", repo: "org/A", dismissed: [9, { provider: "tea", repo: "org/Z", number: 4 }, "junk", { number: 5 }] },
-        cards: [{ id: "c_old", title: "#7 Old seven", issue: { provider: "gh", number: 7 } }],
+        cards: [
+          { id: "c_old", title: "#7 Old seven", issue: { provider: "gh", number: 7 } },
+          { id: "c_url", title: "#8 Old eight", issue: { provider: "gh", number: 8, url: "https://github.com/org/Elsewhere/issues/8" } },
+        ],
       },
       { id: "b_off", name: "Off", issues: { dismissed: [9] } },
     ],
   });
   const ob = old.boards[0];
-  eq("an old card's issue takes the board's repository", ob.cards[0].issue.repo, "org/A");
+  eq("an old card's issue takes the repository the board names", ob.cards[0].issue.repo, "org/A");
+  eq("or rather the one its own link names", ob.cards[1].issue.repo, "org/Elsewhere");
   eq("an old dismissed number takes the board's provider and repository", ob.issues.dismissed, [
     { provider: "gh", repo: "org/A", number: 9 },
     { provider: "tea", repo: "org/Z", number: 4 },
@@ -759,10 +827,73 @@ function testIssueIdentity() {
   eq("and is fixed from then on", [again.boards[0].cards[0].issue.repo, again.boards[0].issues.dismissed[0].repo], ["org/A", "org/A"]);
   old.inbox_1 = { job: "issues-b_old", kind: "issues", provider: "gh", repo: "org/B", items: [{ number: 7, title: "Seven of B" }, { number: 9, title: "Nine of B" }] };
   B.drainInbox(old, ctx);
-  eq("so the other repository's issues are their own", ob.cards.map((c) => [c.title, c.issue.repo]), [["#7 Old seven", "org/A"], ["#7 Seven of B", "org/B"], ["#9 Nine of B", "org/B"]]);
+  eq("so the other repository's issues are their own", ob.cards.filter((c) => c.id !== "c_url").map((c) => [c.title, c.issue.repo]), [["#7 Old seven", "org/A"], ["#7 Seven of B", "org/B"], ["#9 Nine of B", "org/B"]]);
   B.moveCard(old, { card_id: "c_old", column: "done" }, ctx);
   B.finalize(old, ctx);
   eq("and the old card closes its issue where it was", old.outbox.jobs["close-c_old"].repo, "org/A");
+
+  // Cards imported from "the workspace's own repository" by no name (repo ""), on a board that
+  // names none: the link written down at the import says which it was. Without one the issue is
+  // of no known repository, and is never taken for the one the board reads now.
+  const legacyIssue = (id, number, extra) => ({ id, title: "#" + number + " " + id, issue: Object.assign({ provider: "gh", repo: "", number }, extra) });
+  const unbound = B.normalize({
+    boards: [
+      {
+        id: "b_own",
+        name: "Own",
+        workspace_dir: "/w/b-now",
+        issues: { provider: "gh", repo: "", dismissed: [5, { provider: "gh", repo: "", number: 6 }] },
+        cards: [
+          legacyIssue("c_link", 12, { url: "https://github.com/me/A/issues/12" }),
+          legacyIssue("c_ghe", 13, { url: "https://git.corp.example/me/A/issues/13" }),
+          legacyIssue("c_none", 14, {}),
+          legacyIssue("c_other", 15, { url: "https://github.com/me/A/issues/99" }),
+          legacyIssue("c_pull", 16, { url: "https://github.com/me/A/pull/16" }),
+          { id: "c_tea", title: "#17 tea", issue: { provider: "tea", repo: "", number: 17, url: "https://git.example/gitea/me/A/issues/17" } },
+          { id: "c_null", title: "#18 null", issue: { provider: "gh", number: 18 } },
+        ],
+      },
+    ],
+  });
+  const ub = unbound.boards[0];
+  const repos = (b) => Object.fromEntries(b.cards.map((c) => [c.id, c.issue.repo]));
+  eq("an issue of no named repository takes the one its link names, or none", repos(ub), {
+    c_link: "me/A",
+    c_ghe: "git.corp.example/me/A",
+    c_none: "",
+    c_other: "",
+    c_pull: "",
+    c_tea: "me/A",
+    c_null: "",
+  });
+  eq("an old dismissed number waits for a board that names a repository", ub.issues.dismissed, [5, { provider: "gh", repo: "", number: 6 }]);
+  // The board names a repository now, and another folder: nothing moves.
+  B.saveBoard(unbound, { id: "b_own", issues_repo: "me/B", workspace_dir: "/w/b-later" }, ctx);
+  const reread = B.normalize(JSON.parse(JSON.stringify(unbound))).boards[0];
+  eq("naming a repository later binds none of them to it", [repos(reread).c_none, repos(reread).c_other, repos(reread).c_null, repos(reread).c_link], ["", "", "", "me/A"]);
+  unbound.inbox_1 = { job: "issues-b_own", kind: "issues", provider: "gh", repo: "me/B", items: [12, 14, 5, 6].map((number) => ({ number, title: "of B" })) };
+  B.drainInbox(unbound, ctx);
+  eq("the same numbers of the repository the board reads now are issues of their own", ub.cards.slice(7).map((c) => [c.title, c.issue.repo]), [
+    ["#12 of B", "me/B"],
+    ["#14 of B", "me/B"],
+    ["#5 of B", "me/B"],
+    ["#6 of B", "me/B"],
+  ]);
+  unbound.inbox_2 = { job: "issues-b_own", kind: "issues", provider: "gh", repo: "ME/a", items: [{ number: 12, title: "of A" }] };
+  B.drainInbox(unbound, ctx);
+  eq("and the linked one is found again in its own", ub.cards.length, 11);
+  for (const id of ["c_link", "c_none", "c_other"]) B.moveCard(unbound, { card_id: id, column: "done" }, ctx);
+  B.finalize(unbound, ctx);
+  eq("done closes only an issue of a known repository, there", Object.keys(unbound.outbox.jobs).filter((k) => k.startsWith("close-")).map((k) => [k, unbound.outbox.jobs[k].repo]), [["close-c_link", "me/A"]]);
+  const none = B.findCard(unbound, "c_none").card;
+  check("the other cards say that their issue was not closed, and why", none.issue.close_failed && !none.issue.closed && none.issue.close_error.includes("which repository") && B.findCard(unbound, "c_other").card.issue.close_failed, JSON.stringify(none.issue));
+  B.moveCard(unbound, { card_id: "c_none", column: "review" }, ctx);
+  B.moveCard(unbound, { card_id: "c_none", column: "done" }, ctx);
+  B.finalize(unbound, ctx);
+  check("also when done again", !("close-c_none" in unbound.outbox.jobs) && none.issue.close_failed);
+  const dismissedBefore = ub.issues.dismissed.length;
+  B.deleteCard(unbound, { card_id: "c_none" });
+  eq("deleting such a card holds back no issue", ub.issues.dismissed.length, dismissedBefore);
 }
 
 // A .mistermorph/boards.json that is not a boards file through and through changes nothing here
