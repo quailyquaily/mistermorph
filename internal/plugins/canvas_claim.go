@@ -296,6 +296,7 @@ func parseCanvasAction(raw any) (CanvasAction, error) {
 			return CanvasAction{}, fmt.Errorf("entry %q must be a .js or .mjs module", entryRel)
 		}
 		action.Entry = entryRel
+		action.HasEntry = true
 		if fields["export"] != nil {
 			exp, ok := fields["export"].(string)
 			exp = strings.TrimSpace(exp)

@@ -64,10 +64,12 @@ type CanvasAction struct {
 	Schema  map[string]any `json:"schema,omitempty"`
 	Confirm bool           `json:"confirm"`
 	// Command is the shell command that carries the action out; Entry names a moejs ES module that
-	// carries it out without bash; without either, it starts a task.
+	// carries it out without bash; without either, it starts a task. HasCommand and HasEntry say
+	// which it is to a client that must not ask for a chat when the action needs none.
 	Command        string  `json:"command,omitempty"`
 	HasCommand     bool    `json:"has_command"`
 	Entry          string  `json:"entry,omitempty"`
+	HasEntry       bool    `json:"has_entry"`
 	Export         string  `json:"export,omitempty"`
 	TimeoutSeconds float64 `json:"-"`
 }

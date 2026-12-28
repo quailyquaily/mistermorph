@@ -679,11 +679,13 @@ func TestCanvasSurfaceAndActionHasCommand(t *testing.T) {
 					"entry":"canvas/index.html"`+tc.field+`,
 					"actions":[
 						{"name":"quick_cmd","confirm":false,"command":"true"},
-						{"name":"chat_task","confirm":true}
+						{"name":"chat_task","confirm":true},
+						{"name":"js_pin","confirm":false,"entry":"canvas/pin.js"}
 					]
 				}
 			}`)
 			writeFile(t, filepath.Join(root, "canvas", "index.html"), "<p>page</p>")
+			writeFile(t, filepath.Join(root, "canvas", "pin.js"), "export function onAction() {}\n")
 
 			p, err := Load(root, LoadOptions{})
 			if err != nil || p.Canvas == nil {
@@ -692,7 +694,11 @@ func TestCanvasSurfaceAndActionHasCommand(t *testing.T) {
 			if p.Canvas.Surface != tc.want {
 				t.Fatalf("Surface = %q, want %q", p.Canvas.Surface, tc.want)
 			}
-			if len(p.Canvas.Actions) != 2 || !p.Canvas.Actions[0].HasCommand || p.Canvas.Actions[1].HasCommand {
+			if len(p.Canvas.Actions) != 3 || !p.Canvas.Actions[0].HasCommand || p.Canvas.Actions[1].HasCommand || p.Canvas.Actions[2].HasCommand {
+				t.Fatalf("Actions = %+v", p.Canvas.Actions)
+			}
+			// A JS entry action is neither a command nor a task: has_entry tells it from a task.
+			if p.Canvas.Actions[0].HasEntry || p.Canvas.Actions[1].HasEntry || !p.Canvas.Actions[2].HasEntry {
 				t.Fatalf("Actions = %+v", p.Canvas.Actions)
 			}
 
@@ -735,8 +741,16 @@ func TestCanvasSurfaceAndActionHasCommand(t *testing.T) {
 			if viewBody.Surface != tc.want {
 				t.Fatalf("GET /settings/plugins/canvas surface = %q, want %q", viewBody.Surface, tc.want)
 			}
-			if len(viewBody.Actions) != 2 {
+			if len(viewBody.Actions) != 3 {
 				t.Fatalf("actions = %+v", viewBody.Actions)
+			}
+			for i, want := range []bool{false, false, true} {
+				if got, ok := viewBody.Actions[i]["has_entry"].(bool); !ok || got != want {
+					t.Fatalf("actions[%d].has_entry = %v (ok=%v), want %v", i, viewBody.Actions[i]["has_entry"], ok, want)
+				}
+			}
+			if viewBody.Actions[2]["has_command"] != false || viewBody.Actions[2]["entry"] != "canvas/pin.js" {
+				t.Fatalf("actions[2] = %+v, want a JS entry action without a command", viewBody.Actions[2])
 			}
 			if got, ok := viewBody.Actions[0]["has_command"].(bool); !ok || !got {
 				t.Fatalf("actions[0].has_command = %v (ok=%v), want true", viewBody.Actions[0]["has_command"], ok)

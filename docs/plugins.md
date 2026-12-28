@@ -617,7 +617,7 @@ A native manifest (`.morph-plugin/plugin.json`) can claim one custom HTML page u
   - `command`: Optional shell command executed directly without starting an LLM turn (mutually exclusive with `entry`).
   - `entry` and `export`: Optional relative `.js`/`.mjs` module and exported function name (default `"onAction"`, falling back to the action's `name`) executed in-process via `moejs` without `bash` or an LLM turn (mutually exclusive with `command`; declaring both sets `canvas_problem`).
   - `timeout`: Command or JS module timeout in seconds (default **30**, maximum **120**).
-- **`instructions`**: Prompt guidance (at most **8 KB**) telling the agent how to handle task-backed actions (actions without a `command`).
+- **`instructions`**: Prompt guidance (at most **8 KB**) telling the agent how to handle task-backed actions (actions with neither a `command` nor an `entry`).
 - **Root `capabilities`**: Host bridges such as `"voice"` and `"workspace"` belong at the manifest root under `"capabilities"`.
 
 If a `canvas` block is invalid (path outside plugin root, missing or non-HTML file, unknown capability, malformed action), the rest of the plugin still loads without a page and **Settings › Plugins** displays the reason.
@@ -634,7 +634,7 @@ Before `<MORPH_PLUGIN_DATA>/state.json` exists, the Console serves an optional s
 
 #### Actions
 
-When the page triggers a declared action with `args` (and an optional string or number `req_id`), the Console validates the action name, prompts for confirmation unless `confirm: false`, and forwards the request to the agent for JSON Schema validation. Task-backed actions (no `command`) and `confirm: true` actions are strictly single-flight exclusive (reserving the lock across the confirmation prompt; overlapping actions receive `busy`). Non-confirm command actions (`confirm: false` with a `command`) allow up to **8** concurrent calls in flight when no exclusive action is active. When `req_id` is provided as a string or number, every `{"type":"action",…}` reply for that call echoes `req_id`.
+When the page triggers a declared action with `args` (and an optional string or number `req_id`), the Console validates the action name, prompts for confirmation unless `confirm: false`, and forwards the request to the agent for JSON Schema validation. Task-backed actions (neither `command` nor `entry`) and `confirm: true` actions are strictly single-flight exclusive (reserving the lock across the confirmation prompt; overlapping actions receive `busy`). Non-confirm command and JS actions (`confirm: false` with a `command` or an `entry`) allow up to **8** concurrent calls in flight when no exclusive action is active. The agent's Canvas payloads mark each action with `has_command` and `has_entry` so the Console can tell the three kinds apart. When `req_id` is provided as a string or number, every `{"type":"action",…}` reply for that call echoes `req_id`.
 
 Confirmation dialogs ask **"Run “`name`”?"** and render each argument row in the page's order (key verbatim; string values verbatim, primitive arrays as items, nested structures as indented JSON), truncated at **600 characters** per value and rendered strictly as plain text (no Markdown or clickable links).
 
@@ -701,13 +701,13 @@ The page and Console communicate exclusively via JSON string messages:
 | `{"type":"state","state":…}` | Sent after `refresh` and whenever `state.json` changes. |
 | `{"type":"sessions","sessions":{key:"running"\|"waiting"\|"done"\|"error"\|"idle"}}` | Sent after `watch` and whenever a watched existing session changes state (`"running"`, `"waiting"`, `"done"`, `"error"`, or `"idle"`); nonexistent keys are omitted. |
 | `{"type":"action","action":…,"ok":true,"task_id":…,"session":…,"req_id"?:…}` | Action succeeded: `command` finished (`task_id` empty), or chat task queued in `session`. |
-| `{"type":"action","action":…,"ok":false,"code":…,"error":…,"req_id"?:…}` | Action failed. Codes: `unknown_action`, `invalid_args`, `no_topic` (task-backed action invoked standalone where `chat` is `false`), `busy` (an exclusive action is active or 8 concurrent `confirm: false` commands are already in flight), `cancelled` (user declined), `context_changed` (chat or workspace changed during confirmation/execution or before acknowledgement), `workspace_unavailable` (workspace unreadable for a `"workspace"` command), `failed` (`error` contains details). |
+| `{"type":"action","action":…,"ok":false,"code":…,"error":…,"req_id"?:…}` | Action failed. Codes: `unknown_action`, `invalid_args`, `no_topic` (task-backed action, one with neither `command` nor `entry`, invoked standalone where `chat` is `false`), `busy` (an exclusive action is active or 8 concurrent `confirm: false` `command` or `entry` actions are already in flight), `cancelled` (user declined), `context_changed` (chat or workspace changed during confirmation/execution or before acknowledgement), `workspace_unavailable` (workspace unreadable for a `"workspace"` command), `failed` (`error` contains details). |
 | `{"type":"context_changed","context":{"workspace":…}}` | `"workspace"` capability only: adjacent conversation or its workspace changed. |
 | `{"type":"context_error","code":"workspace_unavailable","error":…}` | `"workspace"` capability only: workspace metadata could not be read. |
 | `{"type":"voice","state":"idle"\|"recording"\|"transcribing"\|"thinking"\|"speaking","level":0..1,"pitch"?:Hz,…}` | Voice state, loudness level, optional pitch, and turn transcripts (see [Voice turns](#voice-turns)). |
 | `{"type":"voice_error","code":…,"error"?:…}` | Voice error. Codes: `capability_not_declared`, `no_topic`, `busy`, `unsupported`, `permission`, `transcribe_failed`, `send_failed`, `speech_failed`. |
 
-When opened standalone (`init.chat === false`), task-backed actions (no `command`) and `voice_*` messages fail (`no_topic`); `command` actions, `watch`, `refresh`, `ui_state`, and `open_session` (when `init.can_open_session === true`) remain available. Hide or disable chat-dependent controls when `init.chat === false`.
+When opened standalone (`init.chat === false`), task-backed actions (neither `command` nor `entry`) and `voice_*` messages fail (`no_topic`); `command` and JS `entry` actions, `watch`, `refresh`, `ui_state`, and `open_session` (when `init.can_open_session === true`) remain available. Hide or disable chat-dependent controls when `init.chat === false`.
 
 #### Voice turns
 
