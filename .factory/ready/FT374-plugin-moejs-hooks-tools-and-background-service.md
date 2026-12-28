@@ -123,3 +123,10 @@ notes:
 
 ## factory · 2026-12-28 12:51
 Ship aborted the merge into master at ccc936755dcb21e0cc7c37068e71e08855ca36ca due to conflicts in internal/channelruntime/taskruntime/plugins.go, internal/channelruntime/taskruntime/runtime.go. Merge the updated master into the branch, resolve the conflicts and review again.
+
+## factory · review · 2026-12-28 13:03
+head: c2b3ac38fe949257d41e2dbb0a2e386cb431a338
+verdict: pass
+notes:
+- Merged master 1e731902c into the branch and preserved the disabled-tool filter after adding plugin references. No P0/P1 findings. Go 1.27.5 formatting, vet and full tests passed (186 packages). Console nsh check and scripts/test.sh passed (274 files).
+- [P2] assets/schema/morph-plugin-hooks.d.ts:29 omits SubagentStart, SubagentEnd, TurnEnd outcome/usage/engine and disabledTools outputs. Runtime supports them but TypeScript rejects valid hook code. Prior nonblocking notes still apply.
