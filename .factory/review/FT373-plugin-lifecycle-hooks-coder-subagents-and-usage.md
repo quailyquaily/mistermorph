@@ -1,6 +1,6 @@
 ---
 branch: factory/FT373-plugin-lifecycle-hooks-coder-subagents-and-usage
-round: 3
+round: 4
 ---
 # Plugins: unified TurnEnd outcomes across direct coder topics, subagent lifecycle hooks, usage fields, and SessionStart disabledTools
 
@@ -106,3 +106,16 @@ notes:
 - Reviewer (Codex) ran the full test command with isolated HOME/TMPDIR: gofmt clean, go vet ./... pass, go test ./... 183 packages ok, 0 failures. No installs; working tree clean; never paths unchanged; no conflict with origin/master cec035697 (merge-tree clean).
 - Prior findings verified fixed and not regressed: round-1 empty-reply TurnEnd/ingest gate (native + direct coder), quoted/JSON KV redaction (API_KEY="...", {"token":"..."}); round-2 escaped-JSON PASSWORD="correct'horse+battery" and whole Bearer abcdefghijkl+SECRETSECONDPART/xyz= (incl. pre-halved Bearer); round-1 notes (prompt block omits hidden read_file/bash, stable ask-ID dedup, tool_search no longer exposes hidden MCP tools).
 - Manager independently reproduced the new P1 through redactHookText (overlay test, throwaway HOME): both examples above leak; the two round-2 examples redact fully. Round 3 is max_rounds (3), so the item stays in review/ for the owner to decide: add a note and move it to new/ to fix, or accept as-is.
+
+## factory · plan · 2026-12-28 09:12
+Replan (fix round 4). Root cause: unquoted sensitive key-value scanning (`scanHookUnquotedValueToken`, the shell-concatenation tail in `redactHookQuotedAndEscapedKV`, and the `Bearer` / `Authorization` token regexes) relied on a character allowlist (`isHookTokenChar`) and a 6-character length floor on `KEY=VALUE`, so any special character outside the allowlist (such as `#`, `$`, `?`, or `%`) stopped scanning mid-credential and either left a short prefix unredacted (`PASSWORD=abc#horse+battery ./deploy`) or leaked the suffix (`PASSWORD=correct#horse+battery`).
+Design: replace the character allowlist (`isHookTokenChar`, removed) with structural/whitespace delimiter scanning (`scanHookUnquotedValue`) across unquoted `KEY=VALUE` / `KEY: VALUE`, shell-concatenated segments (`PASSWORD='correct'#horse+battery`, `TOKEN=abc'horse#1'def`), and `Bearer` / `Authorization` headers (`[^\s"'\\,;)\[\]{}\x60<>]`). In `KEY=VALUE` assignments, consume printable credential bytes, balanced `{...}` / `[...]`, inline shell quotes, and backslash-escaped shell characters up to whitespace, control characters, enclosing argument quotes (`export "PASSWORD=..."`), or shell/JSON structural terminators (`;`, `` ` ``, `<`, `>`, `&`, `(`, `)`, `||`, trailing `,`), redacting every non-placeholder value (`minLen = 1` on `=`, preserving `${...}`, `<...>`, `[redacted]`, booleans/null, and numeric `*_tokens`).
+Scope: IN: `internal/plugins/runtime.go` and `internal/plugins/ft373_test.go`. OUT: `guard` detectors, schemas, docs, other packages.
+Checking: table and hook-integration tests covering `PASSWORD=abc#horse+battery ./deploy`, `PASSWORD=correct#horse+battery`, `#`/`$`/`?`/`%` inside JSON and escaped-JSON commands, mixed quoted+unquoted shell concatenations, quoted `export "PASSWORD=..."` sibling preservation, short `PASSWORD=p@ss!` and backslash-escaped `\#`/`\ ` values, `Bearer` and pre-halved `[redacted]#...` remainders, and `${...}` / `<...>` placeholder preservation, plus full `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`.
+
+## factory · 2026-12-28 09:12
+Fix round 4 built on `factory/FT373-plugin-lifecycle-hooks-coder-subagents-and-usage` at `0b05f8b59`, pushed. Tests pass: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` in a throwaway `HOME` under `TMPDIR` (all 183 test packages pass; zero new `/tmp` entries).
+
+What was fixed: replaced `isHookTokenChar` and `scanHookUnquotedValueToken` in `internal/plugins/runtime.go` with `scanHookUnquotedValue` (scanning unquoted credential values and shell-concatenated segments up to whitespace, enclosing quotes, or structural delimiters rather than an allowlist, and redacting non-placeholder `=` assignments without a 6-character floor), widened `hookBearerRe` / `hookAuthHeaderSchemeRe` to delimiter-bounded tokens, isolated `TestTurnEndWithAndSubagentHooksPayloadsRedactionAndCancellation` from host OS keyrings (`MISTER_MORPH_DISABLE_KEYRING=1`), and added regression cases in `internal/plugins/ft373_test.go`. Decisions: colon-separated prose values (`key: val`) redact at any length when containing digits/symbols and at length >= 8 for pure-alpha words so `Authorization: Bearer [redacted]` and short status prose remain intact. Installs: none.
+
+Not checked: live external coding CLIs against real provider accounts (verified via hermetic test harnesses); no paths written outside the worktree and `TMPDIR` other than shared Go caches.
