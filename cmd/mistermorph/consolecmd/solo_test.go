@@ -258,6 +258,28 @@ func (p *soloProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			args, _ := json.Marshal(map[string]any{"topic_id": id})
 			writeSoloToolCall(w, "topic_read", string(args))
 			return
+		case strings.Contains(userText, "thread-parallel-work") && toolResults == 0:
+			select {
+			case p.entered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-p.release:
+			case <-r.Context().Done():
+				return
+			}
+			tag := soloWordAfter(userText, "thread-parallel-work")
+			args, _ := json.Marshal(map[string]any{"path": "shared.txt", "content": tag + "-version"})
+			writeSoloToolCall(w, "write_file", string(args))
+			return
+		case strings.Contains(userText, "thread-parallel-work") && toolResults == 1:
+			writeSoloToolCall(w, "write_file", `{"path":"out.txt","content":"made by the thread"}`)
+			return
+		case strings.Contains(userText, "thread-parallel-work") && toolResults == 2:
+			writeSoloToolCall(w, "bash", `{"cmd":"pwd > pwd.txt"}`)
+			return
+		case strings.Contains(userText, "thread-parallel-work"):
+			output = `{"type":"final","output":"Parallel thread work done","is_lightweight":false}`
 		case strings.Contains(userText, "thread-work") && toolResults == 0:
 			writeSoloToolCall(w, "write_file", `{"path":"out.txt","content":"made by the thread"}`)
 			return

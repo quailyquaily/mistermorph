@@ -8,10 +8,16 @@ import (
 	"time"
 
 	runtimecore "github.com/quailyquaily/mistermorph/internal/channelruntime/core"
+	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 )
 
 var errConsoleExecutionClosed = errors.New("console execution state is closed")
+
+type runningTaskWorkspace struct {
+	workspaceDir string
+	sw           *pathroots.WorkspaceSwitch
+}
 
 // consoleExecutionState owns the resources used to admit, queue, resume, and
 // stop Console task executions. Its mutex makes ownership transfer atomic with
@@ -20,15 +26,16 @@ var errConsoleExecutionClosed = errors.New("console execution state is closed")
 type consoleExecutionState struct {
 	mu sync.Mutex
 
-	runner           *runtimecore.ConversationRunner[string, consoleLocalTaskJob]
-	pendingJobs      map[string]consoleLocalTaskJob
-	pendingApprovals *runtimecore.PendingApprovalRegistry[consoleLocalTaskJob]
-	runControl       *runtimecontrol.RunControl
-	workersCtx       context.Context
-	cancelWorkers    context.CancelFunc
-	onDrop           func(string, consoleLocalTaskJob)
-	onApprovalClose  func(string, consoleLocalTaskJob)
-	closed           bool
+	runner            *runtimecore.ConversationRunner[string, consoleLocalTaskJob]
+	pendingJobs       map[string]consoleLocalTaskJob
+	runningWorkspaces map[string]runningTaskWorkspace
+	pendingApprovals  *runtimecore.PendingApprovalRegistry[consoleLocalTaskJob]
+	runControl        *runtimecontrol.RunControl
+	workersCtx        context.Context
+	cancelWorkers     context.CancelFunc
+	onDrop            func(string, consoleLocalTaskJob)
+	onApprovalClose   func(string, consoleLocalTaskJob)
+	closed            bool
 }
 
 func newConsoleExecutionState(
@@ -37,13 +44,75 @@ func newConsoleExecutionState(
 ) *consoleExecutionState {
 	workersCtx, cancelWorkers := context.WithCancel(context.Background())
 	return &consoleExecutionState{
-		pendingJobs:      make(map[string]consoleLocalTaskJob),
-		pendingApprovals: runtimecore.NewPendingApprovalRegistry(onApprovalExpire),
-		runControl:       runtimecontrol.New(),
-		workersCtx:       workersCtx,
-		cancelWorkers:    cancelWorkers,
-		onApprovalClose:  onApprovalClose,
+		pendingJobs:       make(map[string]consoleLocalTaskJob),
+		runningWorkspaces: make(map[string]runningTaskWorkspace),
+		pendingApprovals:  runtimecore.NewPendingApprovalRegistry(onApprovalExpire),
+		runControl:        runtimecontrol.New(),
+		workersCtx:        workersCtx,
+		cancelWorkers:     cancelWorkers,
+		onApprovalClose:   onApprovalClose,
 	}
+}
+
+func (s *consoleExecutionState) trackRunningWorkspace(taskID, workspaceDir string, sw *pathroots.WorkspaceSwitch) func() {
+	if s == nil {
+		return func() {}
+	}
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return func() {}
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return func() {}
+	}
+	if s.runningWorkspaces == nil {
+		s.runningWorkspaces = make(map[string]runningTaskWorkspace)
+	}
+	s.runningWorkspaces[taskID] = runningTaskWorkspace{
+		workspaceDir: strings.TrimSpace(workspaceDir),
+		sw:           sw,
+	}
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		delete(s.runningWorkspaces, taskID)
+		s.mu.Unlock()
+	}
+}
+
+func (s *consoleExecutionState) activeTaskWorkspaces() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	var entries []runningTaskWorkspace
+	var out []string
+	for _, job := range s.pendingJobs {
+		if dir := strings.TrimSpace(job.WorkspaceDir); dir != "" {
+			out = append(out, dir)
+		}
+	}
+	for _, entry := range s.runningWorkspaces {
+		entries = append(entries, entry)
+	}
+	s.mu.Unlock()
+
+	for _, entry := range entries {
+		if entry.workspaceDir != "" {
+			out = append(out, entry.workspaceDir)
+		}
+		if entry.sw != nil {
+			if orig := strings.TrimSpace(entry.sw.Original()); orig != "" {
+				out = append(out, orig)
+			}
+			if cur := strings.TrimSpace(entry.sw.Current()); cur != "" {
+				out = append(out, cur)
+			}
+		}
+	}
+	return out
 }
 
 func (s *consoleExecutionState) addPendingJob(job consoleLocalTaskJob) error {
@@ -183,6 +252,7 @@ func (s *consoleExecutionState) close() bool {
 	runner := s.runner
 	pendingJobs := s.pendingJobs
 	s.pendingJobs = nil
+	s.runningWorkspaces = nil
 	pendingApprovals := s.pendingApprovals
 	s.mu.Unlock()
 

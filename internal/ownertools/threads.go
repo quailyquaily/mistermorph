@@ -17,6 +17,9 @@ import (
 const (
 	WorkThreadName = "work_thread"
 
+	WorktreeInherit = "inherit"
+	WorktreeNew     = "new"
+
 	threadTitleMaxRunes = 80
 	threadTaskMaxRunes  = 20000
 )
@@ -28,6 +31,9 @@ type ThreadRequest struct {
 	Title        string
 	Task         string
 	WorkspaceDir string
+	// Worktree selects whether a new thread runs directly in the target workspace ("", "inherit")
+	// or provisions an isolated managed git worktree from it ("new").
+	Worktree string
 	// OriginTaskID is the origin topic's task whose run starts or continues the thread.
 	OriginTaskID string
 	// OriginTopicID is the topic whose run starts or continues the thread (Solo "_solo" or an
@@ -54,6 +60,9 @@ type ThreadStarted struct {
 	Helper string
 	// ModelProfile is the model profile the thread runs on when one applies, else "".
 	ModelProfile string
+	// WorktreeDir and Branch report the managed git worktree provisioned when Worktree is "new".
+	WorktreeDir string
+	Branch      string
 }
 
 // ThreadStarter submits a work thread's task to the runtime's own task queue, records the thread's
@@ -103,6 +112,7 @@ func (t *WorkThreadTool) Description() string {
 		"A work thread is an avatar, you yourself at work in a topic of your own: work the user asks for \"in an avatar\" goes here (a subagent, for a piece of this run's work, is spawn). " +
 		"Use it for work with a goal of its own, work that needs its own project folder, or work that will take more than a short while (in Solo, including any single timed or slow command — such as a multi-second ping, watch/poll loop, benchmark, build, or download — or task that will block or wait more than ~15 seconds of wall-clock time). A new thread on the same model profile inherits this conversation's context; a thread on a different model profile, a direct coder thread, or a continued thread does not (it is told where it came from and can read that conversation with topic_read if needed). Either way, task must still clearly state what to do and report back. " +
 		"Pass workspace (from workspace_list, a folder inside one, or a folder the user named in this message) when the work belongs to a project folder — when project-folder work is ambiguous, ask the user instead of guessing; required for a new coding-CLI thread (coder). Omit workspace when the work does not belong to any project folder (such as network checks, system commands, web research, or writing), or when continuing an existing thread with topic_id. " +
+		"Pass worktree:\"new\" on a new thread to provision an isolated managed git worktree of the given (or caller's) workspace so parallel threads can edit without colliding. " +
 		"Pass topic_id (from an earlier work_thread or topic_search) to give an existing thread more work (not this topic). " +
 		"Pass model_profile (from list_model_profiles) to run a new thread on a different model, cheaper or stronger than this topic's: it holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own. Without it a new thread runs on its role's model profile, else on the one this run is on. " +
 		"It returns at once with the thread's topic and task IDs; the thread's card shows its state and its summary arrives in the calling topic when it ends, so do not wait for it. " +
@@ -121,6 +131,11 @@ func (t *WorkThreadTool) ParameterSchema() string {
 			"description": "Optional direct coding CLI ('codex', 'claude', 'agy', 'grok', or 'copilot') for a new thread when the user explicitly asks to run a dedicated coding-CLI session. A role that runs on a coding agent starts such a thread on it without this.",
 		},
 		"model_profile": prop("string", "Optional model profile name (from list_model_profiles) to run the whole thread on a different model, cheaper or stronger than this topic's. Holds for the thread's later tasks, cannot be combined with coder, and a thread continued with topic_id keeps its own. Omit it to run a new thread on its role's model profile, else on the one this run is on."),
+		"worktree": map[string]any{
+			"type":        "string",
+			"enum":        []string{WorktreeInherit, WorktreeNew},
+			"description": "Optional workspace isolation mode for a new thread: 'inherit' (default) runs directly in the workspace; 'new' provisions an isolated managed git worktree and morph/* branch of workspace (or this topic's workspace when workspace is omitted). Cannot be combined with topic_id.",
+		},
 	}
 	// With the avatars on a role set, a new non-coder thread takes a role. It is offered only then.
 	if roles := t.deps.threadRoles(); len(roles) > 0 {
@@ -141,7 +156,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	if _, ok := params["model"]; ok {
 		return "", fmt.Errorf("param model is not supported; use model_profile with a profile name, or omit it to use the thread's default model")
 	}
-	if err := rejectUnknown(params, "title", "task", "workspace", "topic_id", "role", "coder", "model_profile"); err != nil {
+	if err := rejectUnknown(params, "title", "task", "workspace", "topic_id", "role", "coder", "model_profile", "worktree"); err != nil {
 		return "", err
 	}
 	if t.start == nil {
@@ -161,6 +176,24 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	topicID := stringParam(params, "topic_id")
 	if topicID == "" && title == "" {
 		return "", fmt.Errorf("title is required for a new thread")
+	}
+	worktreeMode := ""
+	if rawWorktree, hasWorktree := params["worktree"]; hasWorktree && rawWorktree != nil {
+		wtStr, ok := rawWorktree.(string)
+		if !ok {
+			return "", fmt.Errorf("unsupported worktree %v (must be %q or %q)", rawWorktree, WorktreeInherit, WorktreeNew)
+		}
+		switch wtStr = strings.TrimSpace(wtStr); wtStr {
+		case "", WorktreeInherit:
+			worktreeMode = wtStr
+		case WorktreeNew:
+			worktreeMode = WorktreeNew
+		default:
+			return "", fmt.Errorf("unsupported worktree %q (must be %q or %q)", wtStr, WorktreeInherit, WorktreeNew)
+		}
+	}
+	if worktreeMode == WorktreeNew && topicID != "" {
+		return "", fmt.Errorf("worktree=%q cannot be combined with topic_id; an existing thread keeps its workspace", WorktreeNew)
 	}
 	coder := ""
 	if rawCoder := stringParam(params, "coder"); rawCoder != "" {
@@ -205,7 +238,13 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		err error
 	)
 	if rawWorkspace == "" {
-		if topicID == "" && coder != "" {
+		if worktreeMode == WorktreeNew {
+			dir, err = t.deps.callerWorkspace(ctx)
+			if err != nil {
+				return "", err
+			}
+		}
+		if dir == "" && topicID == "" && coder != "" {
 			return "", fmt.Errorf("workspace is required for a coding-CLI thread (%s): ask the user which project folder the work belongs to when it is not clear", coder)
 		}
 	} else {
@@ -228,6 +267,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		Title:         title,
 		Task:          task,
 		WorkspaceDir:  dir,
+		Worktree:      worktreeMode,
 		OriginTopicID: strings.TrimSpace(t.deps.CallerTopicID),
 		OriginTaskID:  strings.TrimSpace(t.deps.RunID),
 		Role:          roleID,
@@ -256,7 +296,33 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	if started.ModelProfile != "" {
 		out["model_profile"] = started.ModelProfile
 	}
+	if started.WorktreeDir != "" {
+		out["worktree_dir"] = started.WorktreeDir
+	}
+	if started.Branch != "" {
+		out["branch"] = started.Branch
+	}
 	return result(out)
+}
+
+func (d *Deps) callerWorkspace(ctx context.Context) (string, error) {
+	if d == nil {
+		return "", nil
+	}
+	if d.TopicWorkspace != nil {
+		caller := strings.TrimSpace(d.CallerTopicID)
+		if caller == "" {
+			caller = daemonruntime.ConsoleSoloTopicID
+		}
+		resolved, _, err := d.TopicWorkspace(ctx, caller)
+		if err != nil {
+			return "", err
+		}
+		if resolved = strings.TrimSpace(resolved); resolved != "" {
+			return resolved, nil
+		}
+	}
+	return strings.TrimSpace(d.DefaultWorkspaceDir), nil
 }
 
 // threadWorkspace checks a thread's workspace as workspace_use checks a switch: an existing folder
