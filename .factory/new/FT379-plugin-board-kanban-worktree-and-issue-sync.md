@@ -68,3 +68,21 @@ Decisions: sync.seen not updated for rejected files (owner fixes the file; "Writ
 Installs: none beyond pinned.
 Tests: manager-verified factory test passes (gofmt clean, go vet, go test ./... rc 0, 186 packages ok); plugins/board/tests/board_test.js 367 checks 0 failures (was 208) via internal/plugins board tests; internal/plugins board_test.go 14 invalid-file cases through real board.sh (file bytes unchanged over two flushes, state.json valid, cards unchanged, outbox empty) plus repo-switch cases; morph plugins validate ./plugins/board OK (coder). Not checked: real gh/tea (fakes only), Console Canvas in a real Console (canvas/index.html untouched), live LLM settlement.
 Written outside dir: /tmp/tmp.* scratch dirs from the coder run recorded in outside (TMPDIR was unset in the coder's shell; listed in the run's outside list), plus /home/morph/.claude/projects/-home-morph--factory-quailyquaily-mistermorph-build-clone/memory/ft379-board-plugin.md (coder memory note, already recorded).
+
+## factory · review · 2026-12-28 19:24
+head: bae2be76aec954d11d2c97ae494124e595ef695b
+verdict: fix
+fix:
+- [P1] plugins/board/lib/board.js:685,702-713,120-122: with no issues_repo set, a card stores an empty repo string, so its issue identity is not bound to the repository actually listed (reproduced: import #12 from workspace A, switch the workspace to B, B's #12 is wrongly deduped and the old card on done closes #12 in B); at import the listing repository must be resolved and stored, and dedupe, dismissed and close must never follow the board's later workspace or settings.
+- [P1] plugins/board/lib/board.js:757,815: card-id uniqueness is checked per board but mergeShared looks cards up globally by id, so the same card id on two boards in the shared file passes validation and the second card is silently skipped, then lost on the next write with no error and sync.seen advanced (reproduced over two syncs); uniqueness scope must match lookup scope, and a conflicting file must be rejected whole.
+notes:
+- [P2] plugins/board/scripts/board.sh:87: bash command substitution drops NUL bytes; valid JSON plus a trailing NUL was accepted, local cards deleted and the original file overwritten; validation must run on the raw bytes.
+- [P2] plugins/board/lib/board.js:764: shared text fields are checked for type only; an 8,001-character body was truncated to 8,000 and written back; out-of-limit shared data should be rejected, not silently cut.
+- [P2] plugins/board/scripts/board.sh:85: a 332,135-byte shared file the plugin itself wrote is rejected on the next sync for exceeding 300,000 bytes; read and write size limits must agree.
+- [P2] plugins/board/lib/board.js:986: a card another machine moved to doing can still be settled to review by a stale local session.
+- [P2] plugins/board/lib/board.js:989: a missing session auto-returns the card to todo, contrary to todo being user/tool-only outside creation failure.
+- [P2] plugins/board/lib/board.js:1009: Console cancellation maps to idle and clears needs_you, leaving the card occupying a doing slot with no prompt to the user.
+- [P2] plugins/board/scripts/board.sh:201: a symlinked .mistermorph directory is followed, writing the shared file outside the workspace.
+- [P3] plugins/board/scripts/board.sh:173: $(temp) updates TMPFILES in a subshell, so the parent cannot clean those files on exit.
+- [P3] cmd/mistermorph/consolecmd/local_runtime.go:354: the service starts before the orchestrator is bound, so a first create during startup can fail and the card then refuses auto-retry.
+- Tests: factory test passes (gofmt clean, go vet, go test ./...), morph plugins validate ./plugins/board passes, board tests pass on rerun; no base failures to separate. The two P1s were reproduced independently by the reviewer; explicit-repo switch, case, legacy-card, cross-provider, dismissed and close cases from round 1 now behave. No files changed by review; worktree clean. Not checked: real GitHub/Gitea/gh, browser Canvas interaction. Installs: none beyond pinned. Written outside dir: none.
