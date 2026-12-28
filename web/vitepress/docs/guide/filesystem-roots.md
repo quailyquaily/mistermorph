@@ -19,7 +19,7 @@ Keep them separate. The model behaves better when the project tree, temporary fi
 |---|---|---|---|
 | `workspace_dir` | The active project tree the agent treats as its working directory. Can be set globally via `workspace_dir` in config or overridden per topic, job, or CLI session. | source code, docs, config files, project notes | user-managed |
 | `file_cache_dir` | Rebuildable files created while the system runs | downloads, temporary conversions, fetched artifacts, generated media | safe to prune |
-| `file_state_dir` | Durable databases and files that preserve agent state across restarts | `agent.db`, `memory.db`, `usage.db`, `journal/journal.db`, skills, plugins, guard state | keep persistent |
+| `file_state_dir` | Durable databases and files that preserve agent state across restarts | `agent.db`, `memory.db`, `usage.db`, `journal/journal.db`, `worktrees/`, skills, plugins, guard state | keep persistent |
 
 By default:
 
@@ -75,6 +75,14 @@ Use them when you want to avoid ambiguity, especially in prompts, scripts, or to
 - When shell `cwd` is omitted and `workspace_dir` exists, the shell starts there by default.
 
 This is why `workspace_dir` matters even when you are not explicitly calling `read_file` or `write_file`.
+
+## Managed Git Worktrees
+
+To let parallel Console work threads, direct coding CLIs, or orchestration plugins edit the same Git repository without colliding, pass `worktree: "new"` to `work_thread` or `morph plugins topic create` (or call `POST /workspace/worktrees`):
+
+- **Location & branches**: Managed worktrees live under `file_state_dir/worktrees/<id>` on a fresh `morph/<suffix>` branch, tracked in `agent.db` with their resolved main repository root (`repo_root`) and optional monorepo subdirectory (`rel_subdir`).
+- **`.worktreeinclude` with pure-Go Copy-on-Write**: Gitignored files or directories listed in the repository's `.worktreeinclude` (such as `.env`, `node_modules`, or build caches) are materialized into the new worktree using native Copy-on-Write where supported (`Clonefile` on macOS APFS, `FICLONE` on Linux Btrfs/XFS) and fall back to bounded copying (`2 GiB` non-CoW byte budget and `50,000` shared entries; symlinks outside the repository are never followed).
+- **Inspection & fail-closed cleanup**: `GET /workspace/worktrees` inspects each worktree's dirty files, unpushed commits, commits behind base, Git lock status, and active sessions; `DELETE /workspace/worktrees/{id}[?force=true]` fails closed with HTTP `409 Conflict` when any blocker is present (`not_managed`, `git_locked`, `active_session`, `dirty`, `unpushed_commits`, `git_unknown`), and always refuses `not_managed` paths (such as primary checkouts) even with `force=true`.
 
 ## Practical Rules
 

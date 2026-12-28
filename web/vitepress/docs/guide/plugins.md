@@ -1,24 +1,27 @@
 ---
 title: Plugins
-description: Install plugins that add skills, hooks, MCP servers, memory backends, roles, scheduled jobs, settings, Console pages, and JavaScript channels.
+description: Install plugins that add skills, hooks, custom tools, background services, MCP servers, memory backends, roles, scheduled jobs, Console workbench pages, multi-topic orchestration, and JavaScript channels.
 ---
 
 # Plugins
 
-A plugin is a folder that extends an agent with skills, lifecycle hooks, MCP servers, memory backends, helper roles, scheduled jobs, Console pages, or messaging channels. Mister Morph reads both its native `.morph-plugin/plugin.json` manifest and the Claude Code plugin format (`.claude-plugin/plugin.json`), so a plugin published for Claude Code can be installed as it is.
+A plugin is a folder that extends an agent with skills, lifecycle hooks, custom tools, background services, MCP servers, memory backends, helper roles, scheduled jobs, Console pages, multi-topic orchestration, or messaging channels. Mister Morph reads both its native `.morph-plugin/plugin.json` manifest and the Claude Code plugin format (`.claude-plugin/plugin.json`), so a plugin published for Claude Code can be installed as it is.
 
 A standalone skill only adds instructions. A plugin can also act on its own, and can bring more:
 
 | Part | What it adds |
 | --- | --- |
 | Skills | Listed with the agent's other skills as `<plugin>:<skill>` |
-| Hooks | Shell commands or calls to the plugin's own MCP tools at session start, user messages, around tool calls, before finishing, and after a turn ends |
+| Hooks | Shell commands (`command`), calls to the plugin's own MCP tools (`mcp_tool`), or in-process `moejs` JavaScript (`js`) across session, prompt, tool, sub-agent, stop, and turn-end events |
+| JS tools | Up to 32 custom tools (`plugin_<plugin>__<tool>`) implemented in an embedded `moejs` ES module without running an external MCP server |
+| Background service | A zero-token supervised `moejs` worker (`service.entry`) that watches events, polls APIs, or coordinates topics with automatic restart backoff |
 | MCP servers | `stdio` and `http` MCP servers whose tools join the loop as `mcp_<server>__<tool>` |
 | Memory | An embedded JavaScript (`moejs`) module that replaces the built-in memory store for selected audiences |
-| Roles | The plugin's agent files, as one role set (`plugin:<name>`) for the agent's helpers |
+| Roles | The plugin's agent files, as a role set (`plugin:<name>`) selectable globally or referenced directly via qualified `<set>/<role>` |
 | Jobs | Scheduled jobs the plugin offers; the owner adds the ones they want |
 | Settings | Fields the owner fills in under **Settings › Plugins** or `morph plugins config` |
-| A page | One sandboxed HTML Canvas page shown in the Console beside a chat |
+| A page | One sandboxed HTML Canvas page shown beside a chat (`"topic"`), as a standalone top-level Console workbench (`"nav"`), or `"both"` |
+| Orchestration | Opt-in `"orchestration"` capability granting `morph plugins topic` and `host.topics` to create, wake, inspect, read, and stop Console conversations |
 | Channel | An embedded JavaScript (`moejs`) messaging channel adapter run via `morph plugins channel` or Console |
 
 ::: warning
@@ -38,13 +41,14 @@ morph plugins disable <name>
 morph plugins enable <name>
 morph plugins config <name> [set <key>=<value>...]
 morph plugins jobs [<name>]
+morph plugins topic create|send|status|read|stop ...
 morph plugins validate [<folder>]
 morph plugins remove <name>
 ```
 
-`install` fetches the plugin into staging and shows what it brings before anything is installed: its skills, every shell command or `mcp_tool` call its hooks run, every MCP server's command or URL, what it sets in the environment, its Canvas page and declared media origins, any JavaScript memory or channel module, and the jobs it offers. It installs only when you answer `y` (`--yes` skips the question; `--replace` replaces an existing plugin of the same name while keeping its data directory).
+`install` fetches the plugin into staging and shows what it brings before anything is installed: its skills, every shell command, `mcp_tool` call, or JS module its hooks run, every MCP server's command or URL, what it sets in the environment, its Canvas page (`surface`, actions, and declared media origins), any JavaScript tools, background service, memory, or channel module, requested host capabilities (including `"orchestration"`), and the jobs it offers. It installs only when you answer `y` (`--yes` skips the question; `--replace` replaces an existing plugin of the same name while keeping its data directory).
 
-Hook scripts can inspect JSON event fields on stdin with `"$MISTERMORPH_BIN" plugins field <name>` and post asynchronous notices back to a Console conversation with `"$MISTERMORPH_BIN" plugins notify`.
+Hook scripts can inspect JSON event fields on stdin with `"$MISTERMORPH_BIN" plugins field <name>`, post asynchronous notices back to a Console conversation with `"$MISTERMORPH_BIN" plugins notify`, and—when the plugin declares `"capabilities": ["orchestration"]`—manage worker conversations with `"$MISTERMORPH_BIN" plugins topic`.
 
 ### Official Plugins in This Repository
 
@@ -119,7 +123,8 @@ A plugin made for Mister Morph has `.morph-plugin/plugin.json`. When it is there
 - `id` is an optional lowercase reverse-domain identifier (`com.mistermorph.showcase`); an already-installed `id` cannot be installed a second time under a different `name`.
 - `logo` is an optional relative POSIX path inside the plugin folder to a static square PNG, WebP, or JPEG image (256×256 to 2048×2048 pixels, at most 2 MiB; no SVG or animated images), served via `GET /plugins/logo` and shown in Console plugin lists, detail views, install previews, and Canvas headers.
 - `files` is an optional explicit list of relative POSIX file paths in the plugin root (required for HTTP(S) manifest-directory installs without Git or `.zip`).
-- `capabilities` lists host bridges requested from the Console: `"voice"` for the Canvas voice bridge, `"workspace"` to pass the adjacent chat's workspace metadata to the Canvas page and action commands.
+- `capabilities` lists host bridges requested from the Console: `"voice"` for the Canvas voice bridge, `"workspace"` to pass the adjacent chat's workspace metadata to the Canvas page and action commands, and `"orchestration"` to allow creating, messaging, inspecting, reading, and stopping Console conversations via `morph plugins topic` and `host.topics`.
+- Optional embedded `moejs` runtime modules: `"tools"` (up to 32 custom tools), `"service"` (a supervised zero-token background worker), `"memory"` (audience-scoped memory replacement), and `"channel"` (messaging adapter).
 
 All plugin schemas and module interfaces live under [`assets/schema/`](https://github.com/quailyquaily/mistermorph/tree/master/assets/schema) with starter `*.example.*` templates beside them:
 
@@ -137,22 +142,45 @@ morph plugins validate ./plugins/showcase
 
 ## Hooks
 
-Hooks use Claude Code's `hooks.json` format (in `hooks/hooks.json`, or a path or inline object under manifest `hooks`). Each handler is either a shell command (`"type": "command"`, default) or an MCP tool call on one of the plugin's own MCP servers (`"type": "mcp_tool"`).
+Hooks use Claude Code's `hooks.json` format (in `hooks/hooks.json`, or a path or inline object under manifest `hooks`). Each handler is a shell command (`"type": "command"`, default), an MCP tool call on one of the plugin's own MCP servers (`"type": "mcp_tool"`), or an in-process `moejs` JavaScript function (`"type": "js"`, with `entry` and optional `export`).
 
 | Event | When |
 | --- | --- |
-| `SessionStart` | First run of a conversation (`source`: `"startup"`, `"cron"`, or `"poke"`); output appends to the system prompt |
+| `SessionStart` | First run of a conversation (`source`: `"startup"`, `"cron"`, or `"poke"`); output appends to the system prompt and may return `disabledTools` (top-level or under `hookSpecificOutput`) to hide tools from the model's schemas |
 | `UserPromptSubmit` | Each human chat message, including mid-run steer messages (`steer: true`); output prepends a note |
 | `PreToolUse` | Before each tool call; can block the call or replace arguments via `hookSpecificOutput.updatedInput` |
 | `PostToolUse`, `PostToolUseFailure` | After each tool call completes or fails; output appends context to the tool result |
+| `SubagentStart`, `SubagentEnd` | When an in-process `spawn` sub-agent starts or finishes (matcher: `agent_type`), carrying `agent_id`, `agent_type`, `task` / `outcome`, redacted `error`, and `usage` |
 | `Stop` | When a run is about to finish with a reply; blocking continues the run up to 3 times |
-| `TurnEnd` | Once in the background after an interactive `chat` turn's final reply is sent (`prompt`, `steers`, `last_assistant_message`) |
+| `TurnEnd` | In the background when a native (`chat`, `cron`, `poke`) or Console Direct Coder turn enters `waiting` (approval or question) or finishes (`done`, `error`, `cancelled`), carrying `outcome`, `run_source`, `engine`, optional `coder`, `waiting_kind`, redacted `ask_summary`/`error`, and `usage` |
 
 - **Audience isolation**: Interactive `chat` hook payloads include `audience` (`kind`: `"owner"`, `"contact"`, or `"conversation"`, plus `id`, `speaker`, and `speaker_is_owner` when applicable), resolved by the runtime so plugins never leak owner or private contact data into group conversations.
+- **Session-level tool hiding (`disabledTools`)**: `SessionStart` hooks can return `disabledTools` using native tool names (`write_file`, `bash`, `spawn`) or Claude Code aliases (`Write`, `Edit`, `Bash`, `Task`). Matching tools are unioned across the session and stripped from the model's offered schemas and system prompt while keeping guards and `PreToolUse` active.
+- **In-process JavaScript hooks (`"type": "js"`)**: Execute an exported ES module function `fn(host, payload)` inside `moejs` with zero shell overhead, receiving `host.config`, `host.fetch`, `host.storage`, `host.canvas`, `host.crypto`, `host.topics` (when `"orchestration"` is declared), and `host.sleep`.
 - **MCP tool hooks (`"type": "mcp_tool"`)**: Call a tool of one of the plugin's own MCP servers (`server`, `tool`, `input`) without spawning a shell script. String values in `input` interpolate hook payload fields such as `${prompt}`, `${tool_input.path}`, and `${audience.kind}`.
-- **Sub-agent coverage**: `PreToolUse`, `PostToolUse`, and `PostToolUseFailure` also wrap tool calls made by `spawn` sub-agents (adding `agent_id` and `agent_type`), so hook policies cannot be bypassed by delegating to a sub-agent.
-- A hook with `"async": true` is started in the background without waiting.
-- Scheduled jobs (`cron`) and `/poke` runs fire every event except `UserPromptSubmit` and `TurnEnd`; `heartbeat` runs execute no hooks.
+- **Sub-agent & Direct Coder coverage**: `PreToolUse`, `PostToolUse`, and `PostToolUseFailure` wrap `spawn` sub-agent tool calls (adding `agent_id` and `agent_type`), `SubagentStart`/`SubagentEnd` mark each sub-agent's lifecycle, and `TurnEnd` covers both native `agent.Engine` runs (including `cron` and `poke`) and Console Direct Coder topics (`codex`, `claude`, `agy`, `grok`, `copilot`). Memory plugin `ingest` remains strictly gated on finished interactive `chat` turns with a non-empty reply.
+- A hook with `"async": true` is started in the background without waiting. `heartbeat` runs execute no hooks.
+
+## JavaScript Tools & Background Services
+
+Besides `memory` and `channel` adapters, a native manifest can declare in-process `moejs` custom tools and a supervised background service—no external Node.js process or `stdio` MCP server required:
+
+```json
+{
+  "tools": {
+    "entry": "tools.js",
+    "description": "Local note lookup and tagging tools.",
+    "on_demand": true
+  },
+  "service": {
+    "entry": "service.js"
+  }
+}
+```
+
+- **Custom tools (`tools`)**: Export `tools` (up to **32** `{ name, description, schema? }` entries) and `async function execute(host, req)`. Tools register as `plugin_<plugin>__<tool>`, validate arguments against `schema`, pass through `PreToolUse`/`PostToolUse` hooks, redact plugin `secret` values, and stay hidden behind `tool_search` when `"on_demand": true` or `"tool_search": { "enabled": true }` (reachable via `$plugin_<plugin>` or `$plugin_<plugin>__<tool>`).
+- **Background service (`service`)**: Export `async function run(host, signal)` for zero-token watchers, schedulers, or topic coordinators. The runtime reconciles services automatically on start, config changes, and enable/disable, restarts them with custom `{ retryAfterMs }` or exponential backoff (1 s → 60 s, resetting after 5 minutes of uptime), and flips `signal.aborted` while waking `host.sleep`/`host.fetch` on graceful teardown.
+- **Shared `host` bridge**: Embedded modules receive `host.config`, `host.fetch`, `host.storage`, `host.canvas` (`readState()` / `writeState(value)` atomic bridge to `<MORPH_PLUGIN_DATA>/state.json` up to **1 MB**), `host.crypto`, `host.sleep`, and `host.topics` (when `"orchestration"` is declared); `service` and `channel` modules also get `host.openWebSocket`.
 
 ## MCP Servers
 
@@ -211,7 +239,40 @@ tools:
   agent_role_set: "plugin:showcase"
 ```
 
-A role's `tools` field restricts which tools a helper with that role may call (translating Claude Code tool names automatically), and `model_profile` selects its model profile or external `coder:<backend>`. See [Subagents](/guide/subagents).
+A role's `tools` field restricts which tools a helper or explicitly assigned topic with that role may call (translating Claude Code tool names automatically; roles that restrict `tools` cannot be assigned to a direct coding CLI), and `model_profile` selects its model profile or external `coder:<backend>`.
+
+- **Qualified cross-role-set references (`plugin:<plugin>/<role>`)**: Topic creation (`morph plugins topic create --role`, `host.topics.create`, `POST /topics`, `POST /tasks`, and `work_thread`) accepts a qualified `<set_id>/<role_id>` reference regardless of what `avatars.role_set` or `tools.agent_role_set` is globally set to. Unknown or disabled-plugin references fail with `400` and never fall back to the global set. See [Subagents](/guide/subagents).
+
+## Multi-Topic Orchestration
+
+A plugin that coordinates multiple worker conversations (Kanban boards, Swarm blackboards, Sprint harnesses, or Lead coordinators) declares `"capabilities": ["orchestration"]` at the root of `.morph-plugin/plugin.json`. Any call from a plugin that is missing, disabled, or lacks `"orchestration"` fails closed with HTTP `403` (`capability_not_declared`).
+
+Both the CLI (`morph plugins topic`, defaulting `--plugin` from `$MORPH_PLUGIN_NAME` exported to hooks and Canvas action commands) and embedded `moejs` modules (`host.topics`) expose the same five local Console runtime operations:
+
+```bash
+# Create a worker topic in a fresh isolated Git worktree with a qualified plugin role
+morph plugins topic create \
+  --title "Audit PR #42" \
+  --workspace /path/to/repo \
+  --worktree new \
+  --role plugin:showcase/inspector \
+  --task "Review the diff and summarize P0/P1 findings."
+
+# Atomic idle Doorbell wakeup (delivers only if not running/waiting and settled >= 4000ms)
+morph plugins topic send --session console:<topic_id> --only-if-idle-ms 4000 --text "Re-check comments."
+
+# Batch state, waiting prompts, last reply, workspace, and token spend (up to 128 sessions)
+morph plugins topic status console:<topic_id>
+
+# Bounded, secret-redacted transcript excerpt ({ session_id, messages }, default 20, max 100)
+morph plugins topic read console:<topic_id> --limit 20
+
+# Cancel an active native or direct-coder turn
+morph plugins topic stop console:<topic_id>
+```
+
+- **Atomic idle Doorbell (`only_if_idle_ms`)**: Checks state and submits under one runtime lock—if the topic is `running`, `waiting` on an approval/question, or settled fewer than `only_if_idle_ms` ms ago (`settling`), nothing is queued and the call returns `{ delivered: false, reason, state }`.
+- **Isolated worktrees (`worktree: "new"`)**: Provisions a managed Git worktree under `<file_state_dir>/worktrees/` with `.worktreeinclude` CoW materialization so parallel workers never step on each other's files. See [Filesystem Roots](/guide/filesystem-roots#managed-git-worktrees).
 
 ## Jobs
 
@@ -239,12 +300,12 @@ morph plugins config showcase set badge_label=DEMO
 
 ## A Page in the Console
 
-`canvas` claims one single-file HTML document (up to 1 MB) as the plugin's UI page, shown beside a chat (or expanded over the conversation column when `"start_expanded": true`) or previewed from **Settings › Plugins**.
+`canvas` claims one single-file HTML document (up to 1 MB) as the plugin's UI page, shown beside a chat (`"surface": "topic"`, default, or expanded over the conversation column when `"start_expanded": true`), as a standalone top-level workbench page in the Console sidebar at `/e/:endpoint/plugins/<plugin>` (`"surface": "nav"`), in `"both"` places, or previewed from **Settings › Plugins**.
 
 - **Strict sandbox**: The page runs in an isolated web view with no session token and a strict `Content-Security-Policy`—scripts, styles, images (`data:` / `blob:`), and fonts (`data:`) stay inline, and the page cannot `fetch`, open WebSockets, or navigate away. The Console container already clears mobile safe-area insets and strips `viewport-fit=cover` so status-bar and home-indicator padding are never doubled.
-- **Live state (`state.json`)**: The Console sends `<MORPH_PLUGIN_DATA>/state.json` (falling back to a seed `state.json` beside `entry`) on open and pushes updates whenever hooks, action commands, or tasks write the file.
-- **Actions**: Buttons trigger declared `actions` (with user confirmation by default unless `confirm: false`, plus JSON Schema validation). An action with a `command` executes immediately and returns the new state; one without starts a chat task guided by `canvas.instructions`.
-- **Workspace & session tracking**: With `"workspace"` in root `capabilities`, the page receives `{ workspace }` (directory and local Git `host`/`repo`/`branch`) on `init` and `context_changed` as you switch topics. Pages can also `watch` `MISTERMORPH_SESSION_ID` keys for live `"running"` / `"waiting"` badges and jump to a conversation with `open_session`.
+- **Live state (`state.json`, up to 1 MB)**: The Console sends `<MORPH_PLUGIN_DATA>/state.json` (falling back to a seed `state.json` beside `entry`) on open and pushes updates whenever hooks, action scripts, tasks, or embedded `moejs` modules (`host.canvas.writeState(...)`) write the file.
+- **Actions (`command`, JS `entry`, or chat task)**: Buttons trigger declared `actions` (with user confirmation by default unless `confirm: false`, plus JSON Schema validation and optional `req_id` correlation). An action with a `command` (shell) or an in-process `moejs` `entry` executes immediately without an LLM turn—allowing up to **8** concurrent `confirm: false` calls in flight—and returns refreshed `state.json`; an action with neither starts a chat task guided by `canvas.instructions`.
+- **Workspace & 128-session tracking**: With `"workspace"` in root `capabilities`, the page receives `{ workspace }` (directory and local Git `host`/`repo`/`branch`) on `init` and `context_changed` as you switch topics. Pages can `watch` up to **128** `MISTERMORPH_SESSION_ID` keys for live `"running"` / `"waiting"` / `"done"` / `"error"` / `"idle"` states and jump to any conversation with `open_session` (both beside a chat and from standalone `"nav"` workbench pages or Settings previews when `init.can_open_session` is `true`).
 
 ### Audio and video from elsewhere
 
