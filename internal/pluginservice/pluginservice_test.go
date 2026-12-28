@@ -400,3 +400,100 @@ export async function run(host, signal) {
 		}
 	}
 }
+
+type fakeOrchestrator struct {
+	plugins.Orchestrator
+	created chan plugins.OrchestrationCreateRequest
+}
+
+func (f *fakeOrchestrator) CreateTopic(_ context.Context, req plugins.OrchestrationCreateRequest) (plugins.OrchestrationCreateResponse, error) {
+	f.created <- req
+	return plugins.OrchestrationCreateResponse{TopicID: "t1", SessionID: "console:t1"}, nil
+}
+
+// A service module reaches host.topics through the orchestrator bound to its Manager: a call
+// fails while none is bound, and works, without a restart, once one is.
+func TestServiceTopicsUseTheBoundOrchestrator(t *testing.T) {
+	ctx := context.Background()
+	state := t.TempDir()
+	src := filepath.Join(t.TempDir(), "lead")
+	writeFile(t, filepath.Join(src, plugins.NativeManifest), `{
+  "name": "lead",
+  "capabilities": ["orchestration"],
+  "canvas": { "entry": "canvas/index.html" },
+  "service": { "entry": "service.js" }
+}`)
+	writeFile(t, filepath.Join(src, "canvas", "index.html"), "<!doctype html>")
+	writeFile(t, filepath.Join(src, "service.js"), `
+export async function run(host, signal) {
+  let failures = 0;
+  while (!signal.aborted) {
+    try {
+      const made = await host.topics.create({ title: "work" });
+      await host.canvas.writeState({ failures, session: made.session_id });
+      break;
+    } catch (err) {
+      failures += 1;
+      await host.canvas.writeState({ failures, error: String(err && err.message || err) });
+    }
+    await host.sleep(20);
+  }
+  while (!signal.aborted) await host.sleep(60000);
+}
+`)
+	store := plugins.NewStore(state)
+	if _, err := store.Install(ctx, plugins.InstallOptions{Source: src, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+	mgr := For(state)
+	t.Cleanup(mgr.Close)
+	mgr.Reconcile(ctx, slog.Default())
+
+	stateFile := filepath.Join(store.DataDir("lead"), plugins.CanvasStateFile)
+	type seen struct {
+		Failures int    `json:"failures"`
+		Error    string `json:"error"`
+		Session  string `json:"session"`
+	}
+	wait := func(ok func(seen) bool) seen {
+		t.Helper()
+		var last seen
+		for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+			raw, err := os.ReadFile(stateFile)
+			if err != nil {
+				continue
+			}
+			last = seen{}
+			if json.Unmarshal(raw, &last) == nil && ok(last) {
+				return last
+			}
+		}
+		t.Fatalf("timed out; last state %+v", last)
+		return last
+	}
+
+	unbound := wait(func(s seen) bool { return s.Failures > 0 })
+	if !strings.Contains(unbound.Error, "unavailable") {
+		t.Fatalf("error without an orchestrator = %q", unbound.Error)
+	}
+
+	orch := &fakeOrchestrator{created: make(chan plugins.OrchestrationCreateRequest, 4)}
+	mgr.SetOrchestration(orch)
+	bound := wait(func(s seen) bool { return s.Session != "" })
+	if bound.Session != "console:t1" {
+		t.Fatalf("session = %q", bound.Session)
+	}
+	if req := <-orch.created; req.Plugin != "lead" || req.Title != "work" {
+		t.Fatalf("create request = %+v", req)
+	}
+
+	// Releasing another orchestrator leaves the bound one; releasing the bound one unbinds it.
+	mgr.ReleaseOrchestration(&fakeOrchestrator{})
+	if _, err := (managerOrchestrator{mgr}).current(); err != nil {
+		t.Fatalf("binding lost: %v", err)
+	}
+	mgr.ReleaseOrchestration(orch)
+	if _, err := (managerOrchestrator{mgr}).current(); err == nil {
+		t.Fatal("binding kept after release")
+	}
+}
