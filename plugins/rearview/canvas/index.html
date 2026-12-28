@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rearview</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --paper: #fbfbfa;
+    --ink: #161616;
+    --dim: #6b6b68;
+    --line: #dcdcd8;
+    --fill: #efefec;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #141414; --ink: #ecece8; --dim: #9a9a95; --line: #333331; --fill: #1f1f1e; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--paper); color: var(--ink); }
+  body { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-width: 280px; }
+  main { max-width: 860px; margin: 0 auto; padding: 12px; }
+  h1 { font-size: 15px; margin: 0; letter-spacing: 0.02em; }
+  .sub { color: var(--dim); margin: 2px 0 12px; }
+  button, select { font: inherit; color: inherit; }
+  button { background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  button:hover { background: var(--fill); }
+  button:focus-visible, select:focus-visible, .row:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+  button[disabled] { opacity: 0.45; cursor: default; }
+  button.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .stat { text-align: left; padding: 8px 10px; }
+  .stat b { display: block; font: 600 18px/1.2 var(--mono); }
+  .stat span { color: var(--dim); font-size: 11px; }
+  .stat.on span { color: inherit; }
+  div.stat { border: 1px solid var(--line); border-radius: 6px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; align-items: center; }
+  .bar select { flex: 1 1 120px; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+  .note { color: var(--dim); font-size: 12px; margin: 6px 0; min-height: 1.45em; }
+  .note.err { color: var(--ink); font-weight: 600; }
+  .list { border-top: 1px solid var(--line); margin-top: 8px; }
+  .row { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; width: 100%; text-align: left; padding: 7px 2px;
+    border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; font-family: var(--mono); font-size: 12px; }
+  button.row { cursor: pointer; }
+  button.row:hover { background: var(--fill); }
+  .row .meta { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .chain { grid-column: 1; overflow-wrap: anywhere; }
+  .row .chain .bad { font-weight: 700; text-decoration: underline; }
+  .row .chain .unsure { color: var(--dim); }
+  .row .mark { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-weight: 700; font-size: 14px; width: 1.4em; text-align: center; }
+  .row .go { color: var(--dim); }
+  .empty { color: var(--dim); padding: 24px 2px; text-align: center; }
+  .more { width: 100%; margin-top: 10px; }
+  .veil { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: none; align-items: center; justify-content: center; padding: 10px; }
+  .veil.open { display: flex; }
+  .sheet { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; width: 100%; max-width: 760px; max-height: 100%;
+    display: flex; flex-direction: column; padding: 12px; gap: 8px; }
+  .sheet h2 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+  .sheet textarea { width: 100%; flex: 1 1 auto; min-height: 180px; height: 50vh; resize: none; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--fill); color: var(--ink); font: 11px/1.5 var(--mono); padding: 8px; white-space: pre; overflow: auto; }
+  .sheet .bar { margin: 0; }
+  @media (min-width: 520px) {
+    .stats { grid-template-columns: repeat(4, 1fr); }
+    .row { grid-template-columns: auto 1fr auto; }
+    .row .meta { grid-column: 1; grid-row: 1; align-self: center; }
+    .row .chain { grid-column: 2; grid-row: 1; }
+    .row .mark { grid-column: 3; grid-row: 1; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Rearview</h1>
+  <p class="sub">What ran, in fixed words only. No prompts, paths, arguments or names are kept.</p>
+
+  <div class="stats" id="stats">
+    <div class="stat"><b id="n-total">0</b><span id="cap-label">entries</span></div>
+    <button type="button" class="stat" data-mark="ok" aria-pressed="false"><b id="n-ok">0</b><span>&#10003; verified</span></button>
+    <button type="button" class="stat" data-mark="unconfirmed" aria-pressed="false"><b id="n-unconfirmed">0</b><span>? unconfirmed</span></button>
+    <button type="button" class="stat" data-mark="failed" aria-pressed="false"><b id="n-failed">0</b><span>! failed</span></button>
+  </div>
+
+  <div class="bar">
+    <select id="waypoint" aria-label="Filter by waypoint"></select>
+    <button type="button" id="freeze">Freeze &amp; Copy</button>
+    <button type="button" id="ack">Acknowledge</button>
+    <button type="button" id="clear">Clear</button>
+  </div>
+  <p class="note" id="note" role="status"></p>
+
+  <div class="list" id="list"></div>
+  <button type="button" class="more" id="more" hidden>Show more</button>
+</main>
+
+<div class="veil" id="veil" role="dialog" aria-modal="true" aria-labelledby="frozen-name">
+  <div class="sheet">
+    <h2 id="frozen-name">Frozen</h2>
+    <p class="note" id="frozen-meta"></p>
+    <textarea id="frozen-text" readonly spellcheck="false" aria-label="Frozen ledger text"></textarea>
+    <div class="bar">
+      <button type="button" id="copy">Copy</button>
+      <button type="button" id="close">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var WAYPOINTS = ["turn", "agent", "coder", "provider", "reference", "bash", "powershell", "read", "edit", "write", "glob", "grep",
+    "task", "skill", "websearch", "webfetch", "url_fetch", "codemode", "image", "todo", "contacts", "job", "mcp", "plugin_tool", "tool"];
+  var MARK_OF = { ok: "\u2713", unconfirmed: "?", failed: "!" };
+  var NAME_OF = { "\u2713": "ok", "?": "unconfirmed", "!": "failed" };
+  var PAGE = 200;
+
+  var state = {};
+  var view = { mark: "", waypoint: "" };
+  var touched = false;      // the person changed the filter here: the page's own choice wins
+  var shown = PAGE;
+  var canOpen = false;
+  var clearArmed = 0;
+  var reqSeq = 0;
+
+  function $(id) { return document.getElementById(id); }
+  function post(payload) {
+    if (window.nsh && typeof window.nsh.postMessage === "function") window.nsh.postMessage(JSON.stringify(payload));
+  }
+  function act(name, args) {
+    reqSeq += 1;
+    post({ action: name, args: args || {}, req_id: name + "-" + reqSeq });
+  }
+  function note(text, isError) {
+    var el = $("note");
+    el.textContent = text || "";
+    el.className = isError ? "note err" : "note";
+  }
+  function rowsOf() { return Array.isArray(state.rows) ? state.rows : []; }
+
+  function matches(cols) {
+    if (view.mark && cols[3] !== MARK_OF[view.mark]) return false;
+    if (view.waypoint) {
+      var words = cols[2].split(">");
+      for (var i = 0; i < words.length; i++) if (words[i].replace(/[?!]$/, "") === view.waypoint) return true;
+      return false;
+    }
+    return true;
+  }
+
+  function chainNode(chain) {
+    var box = document.createElement("span");
+    box.className = "chain";
+    var words = chain.split(">");
+    for (var i = 0; i < words.length; i++) {
+      if (i > 0) box.appendChild(document.createTextNode(">"));
+      var w = document.createElement("span");
+      var last = words[i].charAt(words[i].length - 1);
+      if (last === "!") w.className = "bad";
+      else if (last === "?") w.className = "unsure";
+      w.textContent = words[i];
+      box.appendChild(w);
+    }
+    return box;
+  }
+
+  function render() {
+    var rows = rowsOf();
+    var by = state.by_mark || {};
+    $("n-total").textContent = String(rows.length);
+    $("cap-label").textContent = state.cap ? "entries of " + state.cap : "entries";
+    $("n-ok").textContent = String(by.ok || 0);
+    $("n-unconfirmed").textContent = String(by.unconfirmed || 0);
+    $("n-failed").textContent = String(by.failed || 0);
+    var chips = document.querySelectorAll("#stats button[data-mark]");
+    for (var c = 0; c < chips.length; c++) {
+      var on = chips[c].dataset.mark === view.mark;
+      chips[c].className = on ? "stat on" : "stat";
+      chips[c].setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    $("waypoint").value = view.waypoint;
+    $("freeze").disabled = rows.length === 0;
+    $("clear").disabled = rows.length === 0 && !state.frozen && !state.ack;
+
+    var sx = Array.isArray(state.sx) ? state.sx : [];
+    var sessions = Array.isArray(state.sessions) ? state.sessions : [];
+    var list = $("list");
+    list.textContent = "";
+    var matched = 0;
+    var drawn = 0;
+    // Newest first.
+    for (var n = rows.length - 1; n >= 0; n--) {
+      var cols = String(rows[n]).split("  ");
+      if (cols.length !== 4 || !matches(cols)) continue;
+      matched += 1;
+      if (drawn >= shown) continue;
+      drawn += 1;
+      var session = sessions[sx[n]] || "";
+      var jump = canOpen && session.indexOf("console:") === 0;
+      var row = document.createElement(jump ? "button" : "div");
+      row.className = "row";
+      if (jump) {
+        row.type = "button";
+        row.dataset.session = session;
+        row.title = "Open this conversation";
+      }
+      var meta = document.createElement("span");
+      meta.className = "meta";
+      meta.textContent = cols[0] + "  " + cols[1];
+      if (jump) {
+        var go = document.createElement("span");
+        go.className = "go";
+        go.textContent = "  \u2197";
+        meta.appendChild(go);
+      }
+      var mark = document.createElement("span");
+      mark.className = "mark";
+      mark.textContent = cols[3];
+      mark.title = NAME_OF[cols[3]] || "";
+      row.appendChild(meta);
+      row.appendChild(chainNode(cols[2]));
+      row.appendChild(mark);
+      list.appendChild(row);
+    }
+    if (drawn === 0) {
+      var empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = rows.length === 0 ? "Nothing yet. Each turn and each sub-agent run adds one line here." : "No entry passes this filter.";
+      list.appendChild(empty);
+    }
+    var more = $("more");
+    more.hidden = matched <= drawn;
+    more.textContent = "Show more (" + (matched - drawn) + ")";
+
+    if (!$("note").textContent || $("note").dataset.kind === "ack") {
+      var a = state.ack;
+      if (a && a.count) {
+        var since = Math.max(0, rows.length - (a.total || 0));
+        note("Acknowledged " + a.count + (a.count === 1 ? " time" : " times") + ", last at " + a.at + ". " + since + " new since.");
+        $("note").dataset.kind = "ack";
+      } else if ($("note").dataset.kind === "ack") {
+        note("");
+      }
+    }
+    renderFrozen();
+  }
+
+  function renderFrozen() {
+    if (!$("veil").classList.contains("open")) return;
+    var f = state.frozen;
+    if (!f || typeof f.text !== "string") {
+      $("frozen-name").textContent = "Freezing\u2026";
+      $("frozen-meta").textContent = "";
+      $("frozen-text").value = "";
+      return;
+    }
+    $("frozen-name").textContent = f.name || "Frozen";
+    $("frozen-meta").textContent = f.count + (f.count === 1 ? " line" : " lines") + ", frozen at " + f.at + ": time, id, chain, mark." +
+      (f.partial ? " The newest " + f.count + " of " + f.total + " entries: all of them did not fit." : "");
+    if ($("frozen-text").value !== f.text) $("frozen-text").value = f.text;
+  }
+
+  function setView(next) {
+    view = next;
+    touched = true;
+    shown = PAGE;
+    render();
+    act("filter", { mark: view.mark, waypoint: view.waypoint });
+  }
+
+  function adopt(next) {
+    state = next && typeof next === "object" ? next : {};
+    if (!touched) {
+      var v = state.view || {};
+      view = { mark: NAME_OF[v.mark] || "", waypoint: WAYPOINTS.indexOf(v.waypoint) >= 0 ? v.waypoint : "" };
+    }
+    render();
+  }
+
+  function copyFrozen() {
+    var area = $("frozen-text");
+    var text = area.value;
+    function done(ok) {
+      $("frozen-meta").textContent = ok ? "Copied." : "Copying is not allowed here: the text is selected, copy it by hand.";
+    }
+    function byHand() {
+      area.focus();
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
+      done(ok);
+    }
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, byHand);
+    } else {
+      byHand();
+    }
+  }
+
+  var select = $("waypoint");
+  var any = document.createElement("option");
+  any.value = "";
+  any.textContent = "Any waypoint";
+  select.appendChild(any);
+  WAYPOINTS.forEach(function (w) {
+    var o = document.createElement("option");
+    o.value = w;
+    o.textContent = w;
+    select.appendChild(o);
+  });
+  select.addEventListener("change", function () { setView({ mark: view.mark, waypoint: select.value }); });
+
+  $("stats").addEventListener("click", function (event) {
+    var chip = event.target.closest ? event.target.closest("button[data-mark]") : null;
+    if (!chip) return;
+    setView({ mark: view.mark === chip.dataset.mark ? "" : chip.dataset.mark, waypoint: view.waypoint });
+  });
+  $("list").addEventListener("click", function (event) {
+    var row = event.target.closest ? event.target.closest("button[data-session]") : null;
+    if (row) post({ type: "open_session", session: row.dataset.session });
+  });
+  $("more").addEventListener("click", function () { shown += PAGE; render(); });
+  $("freeze").addEventListener("click", function () {
+    $("veil").classList.add("open");
+    state.frozen = null;
+    renderFrozen();
+    act("freeze");
+  });
+  $("ack").addEventListener("click", function () {
+    $("note").dataset.kind = "ack";
+    act("ack_milestone");
+  });
+  $("clear").addEventListener("click", function () {
+    var now = Date.now();
+    if (now - clearArmed > 4000) {
+      clearArmed = now;
+      $("note").dataset.kind = "";
+      note("Press Clear again to empty the ledger. This cannot be undone.");
+      return;
+    }
+    clearArmed = 0;
+    $("note").dataset.kind = "ack";
+    note("");
+    act("clear");
+  });
+  $("copy").addEventListener("click", copyFrozen);
+  $("close").addEventListener("click", function () { $("veil").classList.remove("open"); });
+  $("veil").addEventListener("click", function (event) { if (event.target === $("veil")) $("veil").classList.remove("open"); });
+  document.addEventListener("keydown", function (event) { if (event.key === "Escape") $("veil").classList.remove("open"); });
+
+  window.addEventListener("message", function (event) {
+    var msg = event.data;
+    if (typeof msg === "string") {
+      try { msg = JSON.parse(msg); } catch (_) { return; }
+    }
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "init") {
+      canOpen = msg.can_open_session === true || msg.chat === true;
+      adopt(msg.state);
+    } else if (msg.type === "state") {
+      adopt(msg.state);
+    } else if (msg.type === "action") {
+      if (msg.ok) {
+        post({ type: "refresh" });
+      } else {
+        if (msg.action === "freeze") $("veil").classList.remove("open");
+        $("note").dataset.kind = "";
+        note("\u201c" + String(msg.action) + "\u201d did not run: " + String(msg.error || msg.code || "refused"), true);
+      }
+    }
+  });
+
+  render();
+  post({ type: "ready" });
+})();
+</script>
+</body>
+</html>
