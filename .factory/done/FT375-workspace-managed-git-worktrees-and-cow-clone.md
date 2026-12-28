@@ -119,3 +119,6 @@ notes:
 - Verified fixed, not regressed: round-2 P1 dirty check now pins --untracked-files=all (local/worktree/global showUntrackedFiles=no still blocks plain removal); round-2 P1 read-only (0555) trees remove cleanly non-Force, refusals restore tree/row, dropped registration finishes removal with row deleted; all five round-1 P1s (COW entry budget, create-failure rollback, tracked-symlink-safe removal, ActiveTasks stealth/past-page coverage, real-path exemption) and round-1/2 P2s (relSubdir escape, repo_root base resolution, B-from-A main-repo root, internal symlink contract).
 - Tests: reviewer (Codex) ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` with isolated HOME/TMPDIR (go1.27.5): gofmt clean, vet pass, 183 packages ok, 21 no-test packages, 0 failures. No installs; working tree clean; never paths unchanged; merge-tree vs origin/master clean.
 - Not checked: native macOS Clonefile, Windows junctions, reflink-capable Linux filesystems (cross-compile / injected COW path only, as in prior rounds); no Console UI touched.
+
+## factory · 2026-12-28 12:51
+Merged into master at 1e731902cbb5350df9c975c30269c03243508f77 and tagged v0.3.222. Affected package tests and the full Go checks passed. No linked issues or PRs. Branch retained (clean disabled).

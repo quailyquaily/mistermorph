@@ -120,3 +120,6 @@ notes:
 - [P2] internal/pluginservice/pluginservice.go:426: when a config update coincides with first-init failure, Reconcile may hold m.mu while waiting for old.stop(), while the old worker waits for the same lock to record failure at line 288, deadlocking both sides. Waiting for a worker to exit must not hold a lock its exit path needs.
 - [P2] internal/pluginjs/jsvm/host.go:1821: Canvas writes and storage operations at line 2277 ignore the passed context; a write already submitted and waiting for a lock may run after cancellation. Cancellation should prevent writes that have not yet started.
 - [P3] internal/pluginservice/pluginservice_test.go:365: the backoff-reset test only requires a fourth run within three seconds, so it passes even without backoff reset; the test should distinguish reset from no-reset behaviour.
+
+## factory · 2026-12-28 12:51
+Ship aborted the merge into master at ccc936755dcb21e0cc7c37068e71e08855ca36ca due to conflicts in internal/channelruntime/taskruntime/plugins.go, internal/channelruntime/taskruntime/runtime.go. Merge the updated master into the branch, resolve the conflicts and review again.
