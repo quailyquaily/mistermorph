@@ -139,3 +139,9 @@ Decisions: focus look follows `JumpToLatest` (`border-2 border-transparent group
 Tests: new `web/console-nsh/tests/chat-mode-capsule.test.tsx` (3 tests) pins the box fill and the wash classes at rest/open, glass and not, and that the wash renders under the icons and flips to open on press, desktop and phone width. `nsh check` clean; `web/console-nsh/scripts/test.sh` 275 files, 0 failed; factory test `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed. Existing solo tests pass unchanged (in the full run).
 
 Not checked: nobody looked at the UI in a running Console — hover/press/open/focus appearance in light and dark still needs a person's eyes.
+
+## factory · review · 2026-12-28 18:33
+head: 78cf63811439d36074a5f4efaca514d6b444a388
+verdict: pass
+notes:
+- [P3] web/console-nsh/tests/chat-mode-capsule.test.tsx:52: the test pins the MODE_TRIGGER_CLASS constant rather than the rendered trigger views; if a future change drops the constant from a mounted trigger view, the test could still pass while group-hover/group-press/group-focus-visible stop responding. The three mount sites must keep the actual interactive view carrying `group`.
