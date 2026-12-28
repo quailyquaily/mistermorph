@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-Nothing at your gates | 1 with the agent | 359 done | 92 sent back
-Drawn Dec 28, 13:42 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 1 with the agent | 359 done | 93 sent back
+Drawn Dec 28, 13:53 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (8)                                 never built
     FT351    2d  iOS share extension: verify nsh embedding and App Group handoff
@@ -25,28 +25,28 @@ BACKLOG (8)                                 never built
                  circuit-breaker, human-only `Needs you` inbox, and 3-round PR
                  CI auto-fix
 
-NEW (1)                                     avg stay 2h
+NEW (0)                                     avg stay 2h
+    Nothing here
+
+REVIEW (1)                                  avg stay 33m
     FT377    1m  Plugin Canvas: standalone workbench `surface` navigation,
                  `128`-session terminal-state `watch`, concurrent command
-                 actions, and `1 MB` `state.json` (round 2)
-
-REVIEW (0)                                  avg stay 33m
-    Nothing here
+                 actions, and `1 MB` `state.json` (round 3)
 
 READY (0)                                   avg stay 5h
     Nothing here
 
 DONE (359)
-    FT374   20m  Plugins: embedded `moejs` in-process hooks, tools, and managed
+    FT374   31m  Plugins: embedded `moejs` in-process hooks, tools, and managed
                  background `service` modules
                  ! Check the file: text before the first section
-    FT376   20m  Plugins: `"orchestration"` capability, multi-topic host API
+    FT376   31m  Plugins: `"orchestration"` capability, multi-topic host API
                  (`morph plugins topic` & `host.topics`), idle doorbell
                  delivery, and qualified plugin roles (round 3)
-    FT373   51m  Plugins: unified TurnEnd outcomes across direct coder topics,
+    FT373    1h  Plugins: unified TurnEnd outcomes across direct coder topics,
                  subagent lifecycle hooks, usage fields, and SessionStart
                  disabledTools (round 4)
-    FT375   51m  Workspaces: managed parallel Git worktrees with pure-Go
+    FT375    1h  Workspaces: managed parallel Git worktrees with pure-Go
                  Copy-on-Write (`Clonefile` / `FICLONE`), `.worktreeinclude`,
                  and fail-closed cleanup (round 3)
     ... 355 more in .factory/done/
