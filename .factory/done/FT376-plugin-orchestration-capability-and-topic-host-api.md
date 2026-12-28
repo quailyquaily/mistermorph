@@ -159,3 +159,6 @@ verdict: pass
 notes:
 - Merged master 1e731902c and verified both role and session restrictions, managed work-thread setup and rollback, usage queries, and both test sets. No P0/P1 findings. Go 1.27.5 formatting, vet and full tests passed (184 packages). No Console source changes.
 - [P2] cmd/mistermorph/consolecmd/orchestration.go:302 creates detached worktrees outside the managed workspace store. Their topics can use them, but managed listing and removal omit them and workspace_use rejects their state-directory paths.
+
+## factory · 2026-12-28 13:22
+Merged into master at be93887671bd968137efbe3b1ef1151363f803c0 and tagged v0.3.223. Resolved conflicts with FT374 in the plugin CLI, tool filtering, JS host, plugin memory and schema tests. Verified host.topics capability checks and delegation. Affected package tests and full Go checks passed. No linked issues or PRs. Branch retained (clean disabled).

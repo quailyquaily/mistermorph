@@ -130,3 +130,6 @@ verdict: pass
 notes:
 - Merged master 1e731902c into the branch and preserved the disabled-tool filter after adding plugin references. No P0/P1 findings. Go 1.27.5 formatting, vet and full tests passed (186 packages). Console nsh check and scripts/test.sh passed (274 files).
 - [P2] assets/schema/morph-plugin-hooks.d.ts:29 omits SubagentStart, SubagentEnd, TurnEnd outcome/usage/engine and disabledTools outputs. Runtime supports them but TypeScript rejects valid hook code. Prior nonblocking notes still apply.
+
+## factory · 2026-12-28 13:22
+Merged into master at e6e2243e97b34681764416168dae138c5b6d36f8 and tagged v0.3.223. Console type checks and all 274 test files passed. Affected package tests and full Go checks passed. No linked issues or PRs. Branch retained (clean disabled).
