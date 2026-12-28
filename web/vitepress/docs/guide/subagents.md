@@ -15,13 +15,14 @@ Mister Morph provides three synchronous subtask mechanisms that keep noisy inter
 | `coder` | External coding CLI (`codex`, `claude`, `agy`, `grok`, `copilot`) | Repository coding, refactoring, and test-fix loops delegated to a local coding CLI | `SubtaskResult` JSON envelope |
 | `bash` (`run_in_subtask: true`) | Single isolated shell process | One noisy or slow shell command that needs no follow-up LLM reasoning | `SubtaskResult` JSON envelope |
 
-> For background tasks that run asynchronously in their own topic (and optional workspace) while you keep chatting, use the **`work_thread`** tool (always visible in Solo and ordinary Console owner topics) instead.
+> For background tasks that run asynchronously in their own topic (optionally in an isolated parallel Git worktree via `worktree: "new"` and with a qualified plugin role such as `plugin:<name>/<role>`) while you keep chatting, use the **`work_thread`** tool (always visible in Solo and ordinary Console owner topics) instead.
 
 ## Concurrency and Nesting
 
 - **Parallel fan-out**: when a top-level task (depth `0`) emits multiple `spawn` and/or `coder` calls in a single turn, they run concurrently up to `tools.agent_max_concurrency` (default `4`, shared across both tools; `1` runs sequentially). Calls targeting the same `(coder, cwd)` session serialize in call order so they share state safely.
 - **Nesting depth (`2`)**: `SubtaskMaxDepth` is `2`. If the parent includes `"spawn"` in a depth-1 `spawn` call's `tools` whitelist, that sub-agent can itself call `spawn` (sequentially) up to depth `2`. `coder` is never re-exposed inside child sub-agents.
 - **Live child steering**: in Web Console or terminal chat (`/agents`, `/steer <child-id> <message>`), users can send messages directly to a running `spawn` sub-agent without stopping the parent task.
+- **Plugin lifecycle hooks**: in-process `spawn` sub-agents fire plugin `SubagentStart` and `SubagentEnd` hooks (matched by `agent_type`, carrying `agent_id`, `outcome`, redacted `error`, and `usage`), in addition to wrapping every sub-agent tool call with `PreToolUse` / `PostToolUse` / `PostToolUseFailure`.
 - **Approvals**: `spawn` sub-agents cannot pause for Guard approvals — if a sub-agent hits a guarded tool call, it fails immediately and instructs the parent agent to invoke that tool directly.
 
 ## `spawn`
@@ -62,6 +63,13 @@ Session and environment rules:
 ## `bash` with `run_in_subtask: true`
 
 Runs a single shell command inside the subtask boundary without starting a second LLM loop (`output_schema: "subtask.bash.result.v1"`, `observe_profile: "long_shell"`). Works even when `tools.spawn.enabled: false`.
+
+## Background Work Threads (`work_thread`) and Git Worktrees
+
+In Console owner conversations (Solo and ordinary topics), `work_thread` starts an asynchronous background topic that reports back when finished:
+
+- **Isolated parallel Git worktrees (`worktree: "new"`)**: passing `worktree: "new"` provisions a managed Git worktree under `<file_state_dir>/worktrees/<id>` on a fresh `morph/<suffix>` branch—materializing `.worktreeinclude` entries via pure-Go Copy-on-Write (`Clonefile` on macOS APFS, `FICLONE` on Linux Btrfs/XFS, or a bounded copy fallback)—so multiple threads or direct coding CLIs can edit the same repository in parallel without colliding. See [Filesystem Roots](/guide/filesystem-roots#managed-git-worktrees).
+- **Qualified plugin roles (`plugin:<plugin>/<role>`)**: `work_thread` accepts qualified `<set>/<role>` references even when `avatars.role_set` is unset or points to another set, applying the role's prompt, `model_profile` (including `coder:<backend>`), and `tools` allowlist (roles that restrict `tools` cannot run on a direct coding CLI). See [Plugins](/guide/plugins#roles).
 
 ## `SubtaskResult` Envelope
 
