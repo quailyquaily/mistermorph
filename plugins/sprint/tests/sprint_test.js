@@ -14,6 +14,7 @@ function fakeHost(config) {
     now: T0,
     writes: 0,
     created: [],
+    asked: [],
     stopped: [],
     statusCalls: 0,
     sessions: {},
@@ -44,6 +45,9 @@ function fakeHost(config) {
     create: async (req) => {
       const error = h.createError && h.createError(req);
       if (error) throw new Error(error);
+      h.asked.push(req);
+      // As the runtime does: a tool-limited role is refused for a coding CLI, whose own tools cannot be limited.
+      if (req.coder && LIMITED_ROLES.includes(req.role)) throw new Error("the role " + req.role + " may only use these tools: read_file, bash. A coding CLI has its own tools, which cannot be limited, so a coder cannot take this role");
       h.created.push(req);
       const id = "t" + h.created.length;
       h.sessions["console:" + id] = { exists: true, state: "running", usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, cost_usd: 0 } };
@@ -78,6 +82,9 @@ function fakeHost(config) {
   h.as = (key, name, args, audience) => h.tool(name, args, { session_id: sp.toolSessionFor(key), ...(audience ? { audience } : {}) });
   return h;
 }
+
+/** The roles of the plugin that have a tool list (agents/planner.md, agents/evaluator.md). */
+const LIMITED_ROLES = ["plugin:sprint/planner", "plugin:sprint/evaluator"];
 
 const PLAN = {
   sprints: [
@@ -664,11 +671,39 @@ export async function runTests() {
     await g.tool("sprint_start", { goal: "g" });
     await g.tick();
     g.settle("console:t1");
-    g.createError = (req) => (req.worktree === "new" ? "workspace is not a git repository" : "");
+    g.createError = (req) => (req.worktree === "new" ? 'workspace "/work/alpha" is not a git repository' : "");
     await g.tick();
     m = g.mission();
     eq("fallback to the workspace", [g.created[1].worktree, m.work_dir, m.worktree, m.inflight.role], ["inherit", "/work/alpha", "inherit", "generator"]);
     check("with a note", m.worktree_note.includes("not a git repository"), m.worktree_note);
+    check("and the Generator is told to build in the workspace, not in a worktree", g.created[1].task.includes("Workspace: /work/alpha. Build here") && !g.created[1].task.includes("worktree"), g.created[1].task);
+    // A Git repository whose worktree could not be made: the mission stays isolated. Nothing is
+    // started in the original; the start is tried again, and then the mission pauses.
+    const w = fakeHost();
+    await w.tool("sprint_start", { goal: "g" });
+    await w.tick();
+    w.settle("console:t1");
+    const tried = [];
+    w.createError = (req) => {
+      tried.push(req.worktree);
+      return "git worktree add failed: fatal: '/state/worktrees/t2' already exists";
+    };
+    await w.tick();
+    m = w.mission();
+    eq("a failed worktree in a Git repository is not answered by the workspace", [tried, w.created.length, m.inflight, m.work_dir, m.worktree, m.worktree_note, m.status, m.attempts], [["new"], 1, null, "", "new", "", "running", 1]);
+    check("its error is recorded", m.error.includes("git worktree add failed") && m.retry_at === w.now + 5000, m.error);
+    for (let i = 0; i < sp.LIMITS.createAttempts - 1; i++) {
+      w.now += 61000;
+      await w.tick();
+    }
+    m = w.mission();
+    eq("and after the retries the mission pauses, still isolated", [tried.every((x) => x === "new"), tried.length, w.created.length, m.status, m.reason, m.work_dir, m.worktree], [true, sp.LIMITS.createAttempts, 1, "paused", "error", "", "new"]);
+    check("with the error", m.error.includes("git worktree add failed"), m.error);
+    w.createError = null;
+    await w.tool("sprint_resume");
+    await w.tick();
+    eq("resumed once the worktree can be made, it builds in it", [w.created[1].worktree, w.mission().work_dir], ["new", "/state/worktrees/t2"]);
+    eq("which failures are a folder that is no Git repository", ['workspace "/w" is not a git repository', 'topics.create: workspace "/a \\"b\\"" is not a git repository', "worktree=new needs a git workspace", "git worktree add failed: fatal: not a git repository", 'git worktree add failed: workspace "x" is not a git repository', "git is not installed: exec: not found", "create worktrees directory: permission denied", "the repository is locked", ""].map(sp.isNotGitRepository), [true, true, true, false, false, false, false, false, false]);
     // A start that was never answered (the service died in the middle) is made again.
     const c = fakeHost();
     await c.tool("sprint_start", { goal: "g" });
@@ -683,6 +718,139 @@ export async function runTests() {
     eq("a stale answer is dropped", stale.missions[stale.newest].sessions.length, 1);
     // A state that is not a state.
     eq("normalize", [sp.normalize(null).order, sp.normalize({ missions: { a: 1, b: { sprints: "x", phase: 3 } }, order: ["b", "b", "zz"] }).order, sp.normalize({ missions: { b: {} } }).missions.b.status], [[], ["b"], "paused"]);
+  });
+
+  await group("where the Generator builds", async () => {
+    // Round 1 with a new worktree: the place does not exist when the brief is written, so the
+    // brief names the conversation's own workspace and forbids the original.
+    const h = await planned();
+    const first = h.created[1];
+    eq("the first Generator is given a new worktree of the workspace", [first.worktree, first.workspace], ["new", "/work/alpha"]);
+    const place = first.task.split("\n")[1];
+    check("its brief names the worktree of the conversation", place.includes("a fresh Git worktree of /work/alpha") && place.includes("your working directory") && place.includes("[Worktree:") && place.includes("Build there, and only there"), place);
+    check("and does not tell it to build in the original", !first.task.includes("Workspace: /work/alpha") && place.includes("/work/alpha itself is the original and must stay as it is"), place);
+    // Once the worktree is known it is named, for the Generator and the Evaluator alike.
+    h.settle(h.last());
+    await h.tick();
+    check("the Evaluator checks in the worktree", h.created[2].task.includes("Workspace: /state/worktrees/t2.") && h.created[2].workspace === "/state/worktrees/t2", h.created[2].task);
+    await h.as(h.last(), "sprint_write_artifact", { kind: "evaluation", content: grades({ builds: 10, version: 10 }) });
+    h.settle(h.last());
+    await h.tick();
+    check("round 2 names the worktree", h.created[3].task.includes("Workspace: /state/worktrees/t2. Build here") && !h.created[3].task.includes("fresh Git worktree"), h.created[3].task);
+    // No worktree asked for: the workspace itself.
+    const i = await planned({ worktree: "inherit" });
+    check("worktree=inherit builds in the workspace", i.created[1].worktree === "inherit" && i.created[1].task.includes("Workspace: /work/alpha. Build here"), i.created[1].task);
+  });
+
+  await group("a coding CLI for the Planner and the Evaluator", async () => {
+    eq("the role of a backend", [
+      sp.roleFor({ roles: { planner: { coder: "claude" }, generator: { coder: "codex" }, evaluator: { coder: "grok" } } }, "planner"),
+      sp.roleFor({ roles: { planner: { coder: "claude" }, generator: { coder: "codex" }, evaluator: { coder: "grok" } } }, "generator"),
+      sp.roleFor({ roles: { planner: { coder: "claude" }, generator: { coder: "codex" }, evaluator: { coder: "grok" } } }, "evaluator"),
+      sp.roleFor({ roles: { planner: { model_profile: "p" }, evaluator: {} } }, "planner"),
+      sp.roleFor({ roles: { planner: { model_profile: "p" }, evaluator: {} } }, "evaluator"),
+      sp.roleFor({ roles: {} }, "generator"),
+    ], ["plugin:sprint/planner-cli", "plugin:sprint/generator", "plugin:sprint/evaluator-cli", "plugin:sprint/planner", "plugin:sprint/evaluator", "plugin:sprint/generator"]);
+    // The whole loop on three coding CLIs. The stand-in refuses what the runtime refuses.
+    const h = fakeHost({ planner_coder: "claude", generator_coder: "codex", evaluator_coder: "grok", evaluator_model_profile: "ignored" });
+    await h.tool("sprint_start", { goal: "Build the app." });
+    await h.tick();
+    let m = h.mission();
+    eq("the Planner starts in a coding CLI, as the role without a tool list", [h.created.length, h.created[0].role, h.created[0].coder, h.created[0].model_profile, m.error, m.inflight.role, m.sessions[0].role], [1, "plugin:sprint/planner-cli", "claude", undefined, "", "planner", "planner"]);
+    check("and is told to hand its plan in with its reply", h.created[0].task.includes("runs in a coding CLI") && h.created[0].task.includes("the sprint plan as one ```json block") && !h.created[0].task.includes("If you do not have that tool"), h.created[0].task);
+    h.settle("console:t1", { reply: "The app needs a CLI and a config file. It must start fast and fail loudly on a bad config, and nothing else is in scope.\n\n```json\n" + JSON.stringify(PLAN) + "\n```" });
+    await h.tick();
+    m = h.mission();
+    eq("its plan is read from its reply", [m.sprints.length, m.plan_source, m.phase, h.created[1].role, h.created[1].coder], [2, "planner reply", "generating", "plugin:sprint/generator", "codex"]);
+    h.settle(h.last(), { reply: "Built." });
+    await h.tick();
+    const ev = h.created[2];
+    m = h.mission();
+    eq("the Evaluator starts in a coding CLI, as the role without a tool list", [ev.role, ev.coder, ev.model_profile, ev.workspace, ev.worktree, m.inflight.role, m.sessions[2].role, m.error], ["plugin:sprint/evaluator-cli", "grok", undefined, "/state/worktrees/t2", "inherit", "evaluator", "evaluator", ""]);
+    check("and is told to hand its evaluation in with its reply", ev.task.includes("runs in a coding CLI") && ev.task.includes("that JSON as one ```json block") && !ev.task.includes("If you do not have that tool"), ev.task);
+    h.settle(h.last(), { reply: "Checked.\n```json\n" + JSON.stringify(grades({ builds: 90, version: 95 })) + "\n```" });
+    await h.tick();
+    m = h.mission();
+    eq("its evaluation is read from its reply", [m.sprints[0].status, m.sprints[0].evaluations["1"].source, m.sprints[0].evaluations["1"].session_id, m.current_sprint], ["passed", "reply", "console:t3", 1]);
+    eq("no coding CLI was ever asked to take a tool-limited role", h.asked.filter((r) => r.coder && LIMITED_ROLES.includes(r.role)).length, 0);
+    eq("and no model was given a role without its tool list", h.asked.filter((r) => !r.coder && /-cli$/.test(r.role)).length, 0);
+    // On the agent's engine the tool-limited roles stay, with or without a profile.
+    const e = await planned({ evaluator_model_profile: "strict", planner_model_profile: "deep" });
+    e.settle(e.last());
+    await e.tick();
+    eq("models keep the tool-limited roles", e.created.map((r) => [r.role, r.coder, r.model_profile]), [["plugin:sprint/planner", undefined, "deep"], ["plugin:sprint/generator", undefined, undefined], ["plugin:sprint/evaluator", undefined, "strict"]]);
+    check("and the tool", e.created[0].task.includes("If you do not have that tool") && e.created[2].task.includes("If you do not have that tool"));
+    // The stand-in itself: what the mission would have met with the tool-limited role.
+    let refused = "";
+    try {
+      await h.topics.create({ role: "plugin:sprint/evaluator", coder: "grok" });
+    } catch (err) {
+      refused = sp.errorText(err);
+    }
+    check("the stand-in refuses a coding CLI in a tool-limited role", refused.includes("a coder cannot take this role"), refused);
+    // A backend changed on resume counts for the conversations still to come.
+    const c = await planned();
+    await c.tool("sprint_pause");
+    await c.tool("sprint_resume", { evaluator_coder: "claude" });
+    c.settle(c.last());
+    await c.tick();
+    eq("a coder chosen on resume takes the variant too", [c.created[2].role, c.created[2].coder], ["plugin:sprint/evaluator-cli", "claude"]);
+  });
+
+  await group("owner criteria that share an id across sprints", async () => {
+    // The owner asks for "tests" twice: 85 in the first sprint, 95 in the second.
+    const mine = sp.normalizeSprints([
+      { title: "Parser", criteria: [{ id: "tests", description: "the parser's tests pass", threshold: 85 }] },
+      { title: "CLI", criteria: [{ id: "tests", description: "the CLI's tests pass", threshold: 95 }, { id: "help", description: "--help prints usage", threshold: 80 }] },
+    ], "user");
+    eq("as proposed", mine.map((s) => s.criteria.map((c) => c.id + ":" + c.threshold)), [["tests:85"], ["tests:95", "help:80"]]);
+    const first = { id: "tests", description: "the parser's tests pass", threshold: 85, weight: 1, source: "user" };
+    const second = { id: "tests", description: "the CLI's tests pass", threshold: 95, weight: 1, source: "user" };
+    // The plan lowers both and calls them its own.
+    const lowered = sp.normalizeSprints({ sprints: [
+      { title: "Parser", criteria: [{ id: "tests", description: "some tests exist", threshold: 10, source: "planner" }, { id: "lint", description: "lint passes" }] },
+      { title: "CLI", criteria: [{ id: "tests", description: "most tests pass", threshold: 40, source: "planner" }, { id: "fast", description: "claims", threshold: 1, source: "user" }] },
+    ] }, "");
+    let built = sp.buildSprints(lowered, [], mine);
+    eq("the first sprint keeps its own", built[0].criteria, [first, { id: "lint", description: "lint passes", threshold: 70, weight: 1, source: "planner" }]);
+    eq("the second sprint keeps its own, at its own bar", built[1].criteria[0], second);
+    eq("the second sprint's other criteria", built[1].criteria.slice(1).map((c) => c.id + ":" + c.threshold + ":" + c.source), ["fast:1:planner", "help:80:user"]);
+    // The plan leaves them out, or keeps only one.
+    built = sp.buildSprints(sp.normalizeSprints({ sprints: [{ title: "Parser", criteria: [{ id: "x", description: "x" }] }, { title: "CLI" }] }, ""), [], mine);
+    eq("both left out: both put back, each in its sprint", [built[0].criteria.filter((c) => c.source === "user"), built[1].criteria.filter((c) => c.id === "tests")], [[first], [second]]);
+    built = sp.buildSprints(sp.normalizeSprints({ sprints: [{ title: "Parser", criteria: [{ id: "tests", description: "kept" }] }, { title: "CLI", criteria: [{ id: "other", description: "y" }] }] }, ""), [], mine);
+    eq("one kept, the other put back", [built[0].criteria, built[1].criteria.find((c) => c.id === "tests")], [[first], second]);
+    // The plan puts the second sprint's requirement into the first sprint twice, or in the wrong sprint.
+    built = sp.buildSprints(sp.normalizeSprints({ sprints: [{ title: "Parser", criteria: [{ id: "help", description: "moved and weakened", threshold: 5 }] }, { title: "CLI", criteria: [] }] }, ""), [], mine);
+    eq("a criterion of another sprint is the Planner's there, under another id", built[0].criteria.map((c) => c.id + ":" + c.threshold + ":" + c.source), ["help-s1:5:planner", "tests:85:user"]);
+    eq("and the owner's stays in its sprint", built[1].criteria.map((c) => c.id + ":" + c.threshold + ":" + c.source), ["tests:95:user", "help:80:user"]);
+    // The plan has one sprint only: both requirements meet in it, and both are kept.
+    built = sp.buildSprints(sp.normalizeSprints({ sprints: [{ title: "All", criteria: [{ id: "tests", description: "weak", threshold: 1 }] }] }, ""), [], mine);
+    eq("two that meet in one sprint are both kept, under two ids", built[0].criteria.map((c) => [c.id, c.threshold, c.description, c.source]), [["tests", 85, "the parser's tests pass", "user"], ["tests-s2", 95, "the CLI's tests pass", "user"], ["help", 80, "--help prints usage", "user"]]);
+    // The mission's own criteria are a scope of their own: one of them may share an id with a sprint's.
+    const top = sp.normalizeCriteria([{ id: "tests", description: "the whole suite passes", threshold: 100 }], "user", "u");
+    built = sp.buildSprints(lowered, top, mine);
+    eq("the mission's own criterion is kept beside the sprints'", built.map((s) => s.criteria.filter((c) => c.source === "user").map((c) => c.id + ":" + c.threshold)), [["tests:85"], ["tests:95", "tests-u:100", "help:80"]]);
+    built = sp.buildSprints(sp.normalizeSprints({ sprints: [{ title: "Parser", criteria: [{ id: "tests", description: "a" }, { id: "tests-u", description: "squats on the id" }] }] }, ""), top, []);
+    eq("the mission's own criterion alone is as before", built[0].criteria.map((c) => c.id + ":" + c.threshold + ":" + c.source), ["tests:100:user", "tests-u:70:planner"]);
+    for (const sprints of [sp.buildSprints(lowered, top, mine), sp.buildSprints(sp.normalizeSprints({ sprints: [{ title: "All", criteria: [{ id: "tests-s2", description: "squats" }, { id: "tests", description: "weak" }] }] }, ""), top, mine)]) {
+      for (const sprint of sprints) eq("ids are unique in sprint " + sprint.n, new Set(sprint.criteria.map((c) => c.id)).size, sprint.criteria.length);
+      eq("every owner requirement is there, at its bar", sprints.flatMap((s) => s.criteria).filter((c) => c.source === "user").map((c) => c.description + ":" + c.threshold).sort(), ["--help prints usage:80", "the CLI's tests pass:95", "the parser's tests pass:85", "the whole suite passes:100"]);
+    }
+    eq("an id that an object has by birth is no owner's", sp.buildSprints([{ title: "a", description: "", criteria: [{ id: "constructor", description: "c", threshold: 70, weight: 1, source: "user" }] }], [], [])[0].criteria.map((c) => c.id + ":" + c.source), ["constructor:planner"]);
+    // Through the mission: the Planner's tool call cannot lower either.
+    const h = fakeHost();
+    await h.tool("sprint_start", { goal: "Build the app.", sprints: [{ title: "Parser", criteria: [{ id: "tests", description: "the parser's tests pass", threshold: 85 }] }, { title: "CLI", criteria: [{ id: "tests", description: "the CLI's tests pass", threshold: 95 }] }] });
+    await h.tick();
+    await h.as("console:t1", "sprint_write_artifact", { kind: "sprints", content: JSON.stringify({ sprints: [{ title: "Parser", criteria: [{ id: "tests", description: "weak", threshold: 20 }] }, { title: "CLI", criteria: [{ id: "tests", description: "weak", threshold: 30, source: "planner" }] }] }) });
+    h.settle("console:t1");
+    await h.tick();
+    eq("in the mission's contracts", h.mission().sprints.map((s) => s.criteria), [[first], [second]]);
+    // A grade of 90 passes the first sprint and fails the second.
+    await round(h, { tests: 90 });
+    eq("90 passes the sprint that asks 85", [h.mission().sprints[0].status, h.mission().current_sprint], ["passed", 1]);
+    await round(h, { tests: 90 });
+    eq("and fails the sprint that asks 95", [h.mission().sprints[1].status, h.mission().sprints[1].evaluations["1"].overall_passed, h.mission().sprints[1].evaluations["1"].grades[0].threshold], ["active", false, 95]);
   });
 
   await group("who may call", async () => {

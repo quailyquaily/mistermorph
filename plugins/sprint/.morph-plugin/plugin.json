@@ -13,8 +13,10 @@
     "tools.js",
     "lib/sprint.js",
     "agents/planner.md",
+    "agents/planner-cli.md",
     "agents/generator.md",
     "agents/evaluator.md",
+    "agents/evaluator-cli.md",
     "canvas/index.html",
     "canvas/state.json",
     "canvas/actions.js"
@@ -41,7 +43,7 @@
       "key": "evaluator_coder",
       "type": "string",
       "label": "Evaluator coding CLI",
-      "description": "Run the Evaluator in an external coding CLI. Pick a different backend or model from the Generator's so that the two do not share blind spots. A coding CLI has no plugin tools: its evaluation is read from its final reply.",
+      "description": "Run the Evaluator in an external coding CLI. Pick a different backend or model from the Generator's so that the two do not share blind spots. A coding CLI's own tools cannot be limited, so it takes the role plugin:sprint/evaluator-cli, which has no tool list: it is told to change nothing, but nothing enforces it, and its evaluation is read from its final reply. Empty: the agent's engine, with the tool-limited role plugin:sprint/evaluator.",
       "placeholder": "claude"
     },
     {
@@ -54,7 +56,7 @@
       "key": "planner_coder",
       "type": "string",
       "label": "Planner coding CLI",
-      "description": "Run the Planner in an external coding CLI. Empty: the agent's engine."
+      "description": "Run the Planner in an external coding CLI. A coding CLI's own tools cannot be limited, so it takes the role plugin:sprint/planner-cli, which has no tool list: it is told to read only, but nothing enforces it, and its plan is read from its final reply. Empty: the agent's engine, with the tool-limited role plugin:sprint/planner."
     },
     {
       "key": "planner_model_profile",
@@ -91,7 +93,7 @@
       "key": "worktree_new",
       "type": "boolean",
       "label": "Build in a new worktree",
-      "description": "Give each mission a fresh Git worktree of its workspace to build in. Off, or in a folder that is no Git repository: build in the workspace itself.",
+      "description": "Give each mission a fresh Git worktree of its workspace to build in. Off, or in a folder that is no Git repository: build in the workspace itself. In a Git repository whose worktree cannot be made, the mission pauses and does not build in the workspace.",
       "default": true
     }
   ],

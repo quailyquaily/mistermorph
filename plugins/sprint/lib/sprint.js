@@ -412,44 +412,71 @@ function newSprint(n, plan) {
   };
 }
 
+/** `id` with `suffix`, no longer than an id may be (a grade is matched to its criterion by that form). */
+function suffixed(id, suffix) {
+  return id.slice(0, Math.max(1, 40 - suffix.length)).replace(/-+$/, "") + suffix;
+}
+
+/** An id for an owner's criterion that no criterion of its sprint has yet: `id`, else `id` with `suffix`, else numbered. */
+function freeId(taken, id, suffix) {
+  if (!taken.has(id)) return id;
+  let next = suffixed(id, suffix);
+  for (let n = 2; taken.has(next); n++) next = suffixed(id, suffix + "-" + n);
+  return next;
+}
+
 /**
  * The sprints of a mission, from a plan. The owner's criteria (the mission's own, and those of the
  * sprints the owner proposed) stand as the owner wrote them, whatever the plan made of them: a
  * plan cannot lower their bar, a criterion that only claims to be the owner's is the Planner's,
  * and one the plan left out is put back (in the sprint the owner gave it, else in the last one).
+ *
+ * An owner's criterion is known by its id and by where the owner put it: the mission's own
+ * criteria are one scope, and each proposed sprint's criteria are a scope of their own, so two
+ * proposed sprints may use one id for two different requirements and both are kept. A criterion
+ * of the plan is the owner's only when the owner has one of that id for that very sprint, or one
+ * of the mission's own that is not placed yet. Ids stay unique in a sprint: of two owner criteria
+ * that meet in one sprint under one id, the later one gets a suffix and keeps everything else.
  * A sprint with no criterion gets one: that it is done as described.
  */
 export function buildSprints(plans, userCriteria, callerSprints) {
-  const mine = {};
-  for (const c of userCriteria) mine[c.id] = { criterion: c, home: -1 };
+  const last = plans.length - 1;
+  const owners = [];
+  for (const c of userCriteria || []) owners.push({ criterion: c, home: -1, suffix: "-u", placed: false });
   (callerSprints || []).forEach((sprint, i) => {
-    for (const c of sprint.criteria) if (!mine[c.id]) mine[c.id] = { criterion: c, home: i };
+    // A proposed sprint the plan does not have: its criteria go to the last sprint.
+    for (const c of sprint.criteria) owners.push({ criterion: c, home: Math.min(i, last), suffix: "-s" + (i + 1), placed: false });
   });
-  const placed = {};
+  const ownerIds = new Set(owners.map((o) => o.criterion.id));
+  const ownerFor = (id, i) => owners.find((o) => !o.placed && o.home === i && o.criterion.id === id) || owners.find((o) => !o.placed && o.home === -1 && o.criterion.id === id) || null;
   const sprints = plans.map((plan, i) => {
-    const seen = {};
+    const seen = new Set();
     const criteria = [];
     for (const c of plan.criteria) {
-      const user = mine[c.id];
+      const owner = ownerFor(c.id, i);
       let next;
-      if (user && !placed[c.id]) {
-        next = { ...user.criterion, source: "user" };
-        placed[c.id] = true;
+      if (owner) {
+        owner.placed = true;
+        next = { ...owner.criterion, source: "user" };
+        next.id = freeId(seen, next.id, owner.suffix);
       } else {
         next = { ...c, source: "planner" };
-        if (user) next.id = next.id + "-s" + (i + 1);
+        // The id of an owner's criterion that this one is not: it must not pass for it.
+        if (ownerIds.has(next.id)) next.id = suffixed(next.id, "-s" + (i + 1));
+        if (seen.has(next.id)) continue;
       }
-      if (seen[next.id]) continue;
-      seen[next.id] = true;
+      seen.add(next.id);
       criteria.push(next);
     }
     return newSprint(i + 1, { title: plan.title, description: plan.description, criteria });
   });
   if (!sprints.length) return sprints;
-  for (const id of Object.keys(mine)) {
-    if (placed[id]) continue;
-    const home = sprints[mine[id].home] || sprints[sprints.length - 1];
-    home.criteria.push({ ...mine[id].criterion, source: "user" });
+  for (const owner of owners) {
+    if (owner.placed) continue;
+    owner.placed = true;
+    const home = sprints[owner.home] || sprints[last];
+    const taken = new Set(home.criteria.map((c) => c.id));
+    home.criteria.push({ ...owner.criterion, source: "user", id: freeId(taken, owner.criterion.id, owner.suffix) });
   }
   for (const sprint of sprints) {
     if (!sprint.criteria.length) {
@@ -1077,7 +1104,36 @@ function specFor(mission) {
   return spec.length > LIMITS.specInBrief ? spec.slice(0, LIMITS.specInBrief) + "\n…(the specification is cut here)" : spec;
 }
 
-export function plannerBrief(mission) {
+/**
+ * How a Planner or an Evaluator hands its work in. On the agent's engine it has the plugin's tool.
+ * In a coding CLI (`viaReply`) it has not: what it found is read from the end of its final reply.
+ */
+function handIn(viaReply, what) {
+  return viaReply
+    ? "This conversation runs in a coding CLI, which does not have that tool: do not look for it. End your final reply with " + what + "."
+    : "If you do not have that tool, end your final reply with " + what + ".";
+}
+
+/**
+ * Where a Generator builds. Before the mission has a place of its own and a new worktree is asked
+ * for, the place does not exist yet: the runtime makes it for the conversation, so the brief names
+ * the conversation's own workspace and not the folder the worktree is made from.
+ */
+function buildPlace(mission) {
+  if (mission.work_dir) return "Workspace: " + mission.work_dir + ". Build here; the work of earlier sprints and rounds is in it.";
+  if (mission.worktree === "new") {
+    const from = mission.workspace_dir ? "of " + mission.workspace_dir : "of the mission's workspace";
+    return (
+      "Workspace: the workspace of this conversation, a fresh Git worktree " +
+      from +
+      " that the host made for this mission. It is your working directory (a [Worktree: …] note names it when there is one). Build there, and only there" +
+      (mission.workspace_dir ? ": " + mission.workspace_dir + " itself is the original and must stay as it is." : ".")
+    );
+  }
+  return "Workspace: " + (mission.workspace_dir || "(this conversation's workspace)") + ". Build here; the work of earlier sprints and rounds is in it.";
+}
+
+export function plannerBrief(mission, viaReply) {
   const lines = [
     'You are the Planner of the sprint mission "' + mission.title + '" (' + mission.id + ").",
     "Workspace: " + (mission.workspace_dir || "(this conversation's workspace)") + ". Read it; change nothing in it.",
@@ -1116,7 +1172,7 @@ export function plannerBrief(mission) {
     '{"sprints":[{"title":"…","description":"…","criteria":[{"id":"short-id","description":"what must be true, and how it is checked","threshold":70,"weight":1,"source":"planner"}]}]}',
     "",
     "A criterion's threshold is the score from 0 to 100 it must reach to pass (70 unless it should be stricter); its weight only orders what matters more.",
-    "If you do not have that tool, end your final reply with the specification, then the sprint plan as one ```json block.",
+    handIn(viaReply, "the specification, then the sprint plan as one ```json block"),
   );
   return lines.join("\n");
 }
@@ -1135,7 +1191,7 @@ function failedFeedback(sprint, evaluation) {
 export function generatorBrief(mission, sprint, iteration) {
   const lines = [
     'You are the Generator of the sprint mission "' + mission.title + '" (' + mission.id + "): sprint " + sprint.n + " of " + mission.sprints.length + ", round " + iteration + " of at most " + mission.max_iterations + ".",
-    "Workspace: " + (mission.work_dir || mission.workspace_dir || "(this conversation's workspace)") + ". Build here; the work of earlier sprints and rounds is in it.",
+    buildPlace(mission),
     "",
     "Build what this sprint's contract asks, and test it by running it. A separate Evaluator, who sees neither this conversation nor your reasoning, will then run its own checks in the workspace and grade every criterion from 0 to 100: only what is really there and really works counts.",
     "",
@@ -1156,7 +1212,7 @@ export function generatorBrief(mission, sprint, iteration) {
   return lines.join("\n");
 }
 
-export function evaluatorBrief(mission, sprint, iteration) {
+export function evaluatorBrief(mission, sprint, iteration, viaReply) {
   const ids = sprint.criteria.map((c) => c.id);
   return [
     'You are the Evaluator of the sprint mission "' + mission.title + '" (' + mission.id + "): sprint " + sprint.n + " of " + mission.sprints.length + ", round " + iteration + ".",
@@ -1183,19 +1239,38 @@ export function evaluatorBrief(mission, sprint, iteration) {
       ', "content": "<JSON as text>" } where the JSON is:',
     '{"grades":[{"criterion_id":"' + (ids[0] || "id") + '","score":0,"passed":false,"evidence":"…"}],"overall_passed":false,"feedback_summary":"what must change for the criteria that failed"}',
     "",
-    "If you do not have that tool, end your final reply with that JSON as one ```json block. Then end your turn.",
+    handIn(viaReply, "that JSON as one ```json block") + " Then end your turn.",
   ].join("\n");
 }
 
 const ROLE_TITLE = { planner: "Planner", generator: "Generator", evaluator: "Evaluator" };
 
+/**
+ * The role a conversation is started in. The Planner and the Evaluator are tool-limited roles, and
+ * the runtime refuses a tool-limited role for a coding CLI, whose own tools it cannot limit. So
+ * with a coding CLI they take the `-cli` variant of their role: the same instructions, no tool
+ * list. The Generator's role limits no tool and is the same on every backend.
+ */
+export function roleFor(mission, role) {
+  const choice = (mission.roles && mission.roles[role]) || {};
+  return "plugin:" + PLUGIN + "/" + role + (choice.coder && role !== "generator" ? "-cli" : "");
+}
+
+/** Whether a failed start says that the workspace is no Git repository, and nothing else: the one failure a mission answers by building in the workspace itself. */
+export function isNotGitRepository(error) {
+  const text = str(error);
+  if (/worktree add failed/i.test(text)) return false;
+  return /workspace\s+".*"\s+is not a git repository/i.test(text) || /worktree=new needs a git workspace/i.test(text);
+}
+
 /** The request that starts the conversation a mission needs next. */
 export function createRequest(mission, item) {
   const sprint = mission.sprints[item.sprint - 1];
   const choice = mission.roles[item.role] || {};
+  const viaReply = !!choice.coder;
   const req = {
     title: clip(mission.title, 60) + " · " + (item.role === "planner" ? "Planner" : "S" + item.sprint + " R" + item.iteration + " " + ROLE_TITLE[item.role]),
-    role: "plugin:" + PLUGIN + "/" + item.role,
+    role: roleFor(mission, item.role),
     worktree: "inherit",
     attach_plugins: [PLUGIN],
   };
@@ -1204,9 +1279,9 @@ export function createRequest(mission, item) {
   if (item.role === "generator" && !mission.work_dir && mission.worktree === "new") req.worktree = "new";
   if (choice.coder) req.coder = choice.coder;
   else if (choice.model_profile) req.model_profile = choice.model_profile;
-  if (item.role === "planner") req.task = plannerBrief(mission);
+  if (item.role === "planner") req.task = plannerBrief(mission, viaReply);
   else if (item.role === "generator") req.task = generatorBrief(mission, sprint, item.iteration);
-  else req.task = evaluatorBrief(mission, sprint, item.iteration);
+  else req.task = evaluatorBrief(mission, sprint, item.iteration, viaReply);
   return req;
 }
 
@@ -1659,10 +1734,13 @@ export async function tick(host, clock) {
       result = await host.topics.create(req);
     } catch (err) {
       error = errorText(err);
-      // A workspace that is no Git repository has no worktree to give: the Generator works in it.
-      if (req.worktree === "new" && /git|worktree|repository/i.test(error)) {
+      // A workspace that is no Git repository has no worktree to give: the Generator works in it,
+      // and is told so. Any other failure (a worktree that could not be added to a repository,
+      // Git missing, …) keeps the mission isolated: it is tried again and then paused, never
+      // answered by building in the original.
+      if (req.worktree === "new" && isNotGitRepository(error)) {
         try {
-          result = await host.topics.create({ ...req, worktree: "inherit" });
+          result = await host.topics.create(createRequest({ ...mission, worktree: "inherit" }, mission.inflight));
           item.note = "A new worktree could not be made (" + error + "): the Generator works in the mission's workspace.";
           error = "";
         } catch (again) {

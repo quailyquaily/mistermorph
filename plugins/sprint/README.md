@@ -18,10 +18,10 @@ Then ask the agent, in the Console, in a project's workspace:
 
 | Phase | Who | What |
 | --- | --- | --- |
-| **Planning** | Planner (`plugin:sprint/planner`, read-only) | Reads the workspace, writes the specification, and splits the goal into at most 12 sprints, each with up to 16 criteria `{ id, description, threshold, weight, source }`. |
+| **Planning** | Planner (`plugin:sprint/planner`, read-only; `plugin:sprint/planner-cli` in a coding CLI) | Reads the workspace, writes the specification, and splits the goal into at most 12 sprints, each with up to 16 criteria `{ id, description, threshold, weight, source }`. |
 | **Contract** | the harness | Locks the sprint's criteria (`contract_status: "agreed"`). With **Confirm each contract** on, the mission waits (`waiting_user`) until you confirm on the page or with `sprint_resume`. |
-| **Generating** | Generator (`plugin:sprint/generator`) | Builds and tests in the mission's workspace, or in a fresh Git worktree of it. From round 2 on it gets the failed criteria of the round before, with their scores and evidence. |
-| **Evaluating** | Evaluator (`plugin:sprint/evaluator`, cannot write files) | A new conversation every round, given the specification, the contract and the workspace, and nothing the Generator said. Runs real commands and records `grades[] { criterion_id, score, passed, evidence }`, `overall_passed` and `feedback_summary`. |
+| **Generating** | Generator (`plugin:sprint/generator`) | Builds and tests in a fresh Git worktree of the mission's workspace (its first conversation is given the worktree, and told to build there and not in the original), or in the workspace itself when no worktree is asked for. From round 2 on it gets the failed criteria of the round before, with their scores and evidence. |
+| **Evaluating** | Evaluator (`plugin:sprint/evaluator`, cannot write files; `plugin:sprint/evaluator-cli` in a coding CLI) | A new conversation every round, given the specification, the contract and the workspace, and nothing the Generator said. Runs real commands and records `grades[] { criterion_id, score, passed, evidence }`, `overall_passed` and `feedback_summary`. |
 
 Generating and evaluating repeat for a sprint for at most **Rounds per sprint** (default 5). Then the next sprint's contract is locked, and so on until every sprint has passed (`done`) or one runs out of rounds (`failed`; `sprint_resume` with a higher `max_iterations` goes on).
 
@@ -57,9 +57,11 @@ On demand (`$plugin_sprint`):
 | `max_iterations` | `5` | Rounds per sprint. |
 | `budget_usd` | `0` | Ceiling in USD; `0` is no limit. |
 | `confirm_contract` | off | Wait for your confirmation of each sprint's criteria. |
-| `worktree_new` | on | Build in a fresh Git worktree of the workspace. In a folder that is no Git repository the Generator builds in the workspace itself, and the page says so. |
+| `worktree_new` | on | Build in a fresh Git worktree of the workspace. In a folder that is no Git repository the Generator builds in the workspace itself, and the page says so. That is the only fallback: when the workspace is a Git repository and its worktree cannot be made, the start is tried again and the mission then pauses with the error, and nothing is built in the original. |
 
-Give the Generator and the Evaluator **different** backends or models, so that they do not share blind spots. A coding CLI gets no plugin tools: its plan or evaluation is read from the JSON at the end of its final reply instead.
+Give the Generator and the Evaluator **different** backends or models, so that they do not share blind spots.
+
+On the agent's engine, the Planner and the Evaluator are tool-limited roles (`agents/planner.md`, `agents/evaluator.md`): they can read and run commands, have no tool that writes a file, and record their work with `sprint_write_artifact`. A coding CLI runs its own tools, which the runtime cannot limit, and so it refuses a tool-limited role for one. With `planner_coder` or `evaluator_coder` set, that role therefore runs as its `-cli` variant (`agents/planner-cli.md`, `agents/evaluator-cli.md`): the same instructions with no tool list. For that variant "read only" and "fix nothing" are instructions to the CLI, not something the runtime enforces, and the CLI has no plugin tools: its plan or evaluation is read from the JSON at the end of its final reply. The Generator's role limits no tool and is the same on every backend.
 
 ## The page
 

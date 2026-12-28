@@ -181,8 +181,26 @@ func TestSprintPluginValidatesAndLoads(t *testing.T) {
 		t.Fatalf("canvas actions = %v", confirms)
 	}
 
-	// The three roles, as the role set plugin:sprint. The Generator may use any tool; the Planner
-	// and the Evaluator have no tool that writes a file, and both may record their artifact.
+	// The roles, as the role set plugin:sprint. The Generator may use any tool; the Planner and
+	// the Evaluator have no tool that writes a file, and both may record their artifact. A coding
+	// CLI cannot take a tool-limited role, so each of the two has a variant without a tool list,
+	// which differs from it in nothing but how the work is handed in.
+	prompts := map[string]string{}
+	for _, agent := range p.Agents {
+		prompts[agent.ID] = agent.Prompt
+	}
+	for _, base := range []string{"planner", "evaluator"} {
+		a, b := strings.Split(prompts[base], "\n"), strings.Split(prompts[base+"-cli"], "\n")
+		differ := 0
+		for i := range a {
+			if len(a) != len(b) || a[i] != b[i] {
+				differ++
+			}
+		}
+		if len(a) != len(b) || differ != 2 || !strings.Contains(prompts[base+"-cli"], "coding CLI") || !strings.Contains(prompts[base+"-cli"], "final reply") {
+			t.Errorf("role %s-cli differs from %s in %d of %d/%d lines", base, base, differ, len(a), len(b))
+		}
+	}
 	roles := map[string][]string{}
 	for _, agent := range p.Agents {
 		roles[agent.ID] = agent.Tools
@@ -192,9 +210,11 @@ func TestSprintPluginValidatesAndLoads(t *testing.T) {
 	}
 	const write = "plugin_sprint__sprint_write_artifact"
 	want := map[string][]string{
-		"planner":   {"read_file", "bash", "web_search", "url_fetch", write},
-		"generator": nil,
-		"evaluator": {"read_file", "bash", write},
+		"planner":       {"read_file", "bash", "web_search", "url_fetch", write},
+		"planner-cli":   nil,
+		"generator":     nil,
+		"evaluator":     {"read_file", "bash", write},
+		"evaluator-cli": nil,
 	}
 	if !reflect.DeepEqual(roles, want) {
 		t.Fatalf("roles = %v", roles)
@@ -327,15 +347,26 @@ func TestSprintModelUnitTests(t *testing.T) {
 // sprintTopics stands in for the Console runtime behind host.topics: conversations that run
 // until the test ends their turn, with a cost and a last reply.
 type sprintTopics struct {
-	mu       sync.Mutex
+	mu sync.Mutex
+	// limited holds the roles that have a tool list ("plugin:sprint/planner"), with the list.
+	limited  map[string][]string
+	refused  []map[string]any
 	created  []map[string]any
 	stopped  []string
 	sessions map[string]map[string]any
 	replies  map[string]string
 }
 
-func newSprintTopics() *sprintTopics {
-	return &sprintTopics{sessions: map[string]map[string]any{}, replies: map[string]string{}}
+// newSprintTopics takes the plugin as it was loaded: which of its roles limit tools is read from
+// its agent files, as the runtime reads it.
+func newSprintTopics(p *Plugin) *sprintTopics {
+	limited := map[string][]string{}
+	for _, agent := range p.Agents {
+		if len(agent.Tools) > 0 {
+			limited["plugin:"+p.Name+"/"+agent.ID] = agent.Tools
+		}
+	}
+	return &sprintTopics{limited: limited, sessions: map[string]map[string]any{}, replies: map[string]string{}}
 }
 
 func (f *sprintTopics) handle(_ context.Context, op string, raw json.RawMessage) (any, int, error) {
@@ -347,6 +378,16 @@ func (f *sprintTopics) handle(_ context.Context, op string, raw json.RawMessage)
 	}
 	switch op {
 	case "create":
+		// The runtime's rule (resolveExplicitTopicRole): a role's tool list is never dropped, and
+		// a coding CLI's own tools cannot be limited, so the two together are refused.
+		role, _ := req["role"].(string)
+		if coder, _ := req["coder"].(string); coder != "" && len(f.limited[role]) > 0 {
+			f.refused = append(f.refused, req)
+			return nil, 400, fmt.Errorf("the role %s may only use these tools: %s. A coding CLI has its own tools, which cannot be limited, so a coder cannot take this role", role, strings.Join(f.limited[role], ", "))
+		}
+		if _, known := f.limited[role]; !known && !strings.HasSuffix(role, "/generator") && !strings.HasSuffix(role, "-cli") {
+			return nil, 400, fmt.Errorf("role %q not found", role)
+		}
 		f.created = append(f.created, req)
 		id := fmt.Sprintf("t%d", len(f.created))
 		f.sessions["console:"+id] = map[string]any{"exists": true, "state": "running"}
@@ -552,7 +593,7 @@ func TestSprintServiceToolsAndPageShareOneState(t *testing.T) {
 	}
 
 	// The service starts the Planner: no model, no tool call.
-	topics := newSprintTopics()
+	topics := newSprintTopics(p)
 	service := start("service.js", "run", "service_state.json", topics.handle)
 	served := make(chan error, 1)
 	go func() { served <- service.RunService(ctx, nil) }()
@@ -743,11 +784,51 @@ func TestSprintServiceToolsAndPageShareOneState(t *testing.T) {
 	if m.Phase != "done" || m.Sprints[0].Status != "passed" || !m.Sprints[0].Evaluations["1"].OverallPassed || m.Inflight != nil {
 		t.Fatalf("done = %+v", m)
 	}
+
+	// A third mission with a coding CLI for every role. The Planner and the Evaluator take their
+	// variants without a tool list, since the runtime refuses a coding CLI in a tool-limited role;
+	// the plan and the evaluation are read from what they said last.
+	must(owner, "sprint_start", map[string]any{"goal": "Add a --help flag.", "confirm_contract": false, "worktree": "inherit", "planner_coder": "claude", "evaluator_coder": "grok"})
+	m = waitSprint(t, p, "the third Planner", func(m sprintMission) bool { return m.running("planner") })
+	if pl := topics.request(9); pl["role"] != "plugin:sprint/planner-cli" || pl["coder"] != "claude" || pl["model_profile"] != nil || !strings.Contains(pl["task"].(string), "runs in a coding CLI") {
+		t.Fatalf("the Planner in a coding CLI = %v", pl)
+	}
+	if m.Sessions[0].Role != "planner" || m.Error != "" {
+		t.Fatalf("the third mission = %+v", m)
+	}
+	topics.settle("console:t10", 0, "The flag prints the usage and exits with 0. Nothing else changes, and no other flag is in scope for this mission.\n\n```json\n"+`{"sprints":[{"title":"Help flag","description":"app --help prints the usage.","criteria":[{"id":"help","description":"app --help prints the usage","threshold":80}]}]}`+"\n```")
+	m = waitSprint(t, p, "the third Generator", func(m sprintMission) bool { return m.running("generator") })
+	if m.PlanSource != "planner reply" || len(m.Sprints) != 1 || len(m.Sprints[0].Criteria) != 1 {
+		t.Fatalf("the plan of a Planner in a coding CLI = %+v", m)
+	}
+	if g := topics.request(10); g["role"] != "plugin:sprint/generator" || g["coder"] != "codex" {
+		t.Fatalf("the third Generator = %v", g)
+	}
+	topics.settle("console:t11", 0, "Built.")
+	waitSprint(t, p, "the third Evaluator", func(m sprintMission) bool { return m.running("evaluator") })
+	if ev := topics.request(11); ev["role"] != "plugin:sprint/evaluator-cli" || ev["coder"] != "grok" || ev["model_profile"] != nil || ev["workspace"] != workspace || !strings.Contains(ev["task"].(string), "runs in a coding CLI") {
+		t.Fatalf("the Evaluator in a coding CLI = %v", ev)
+	}
+	topics.settle("console:t12", 0, "Checked.\n```json\n"+`{"grades":[{"criterion_id":"help","score":90,"evidence":"app --help prints the usage"}],"overall_passed":true}`+"\n```")
+	m = waitSprint(t, p, "the third mission to be done", func(m sprintMission) bool { return m.Status == "done" })
+	if e := m.Sprints[0].Evaluations["1"]; !e.OverallPassed || e.Source != "reply" || e.SessionID != "console:t12" {
+		t.Fatalf("the evaluation of an Evaluator in a coding CLI = %+v", e)
+	}
+
 	topics.mu.Lock()
 	stopped := len(topics.stopped)
+	refused := len(topics.refused)
+	for _, req := range topics.created {
+		role, _ := req["role"].(string)
+		if coder, _ := req["coder"].(string); coder != "" && len(topics.limited[role]) > 0 {
+			t.Errorf("a coding CLI was started in the tool-limited role %s", role)
+		} else if coder == "" && strings.HasSuffix(role, "-cli") {
+			t.Errorf("a model was started in the role %s, which has no tool list", role)
+		}
+	}
 	topics.mu.Unlock()
-	if stopped != 0 || topics.count() != 9 {
-		t.Fatalf("%d conversations started, %d stopped", topics.count(), stopped)
+	if stopped != 0 || refused != 0 || topics.count() != 12 {
+		t.Fatalf("%d conversations started, %d refused, %d stopped", topics.count(), refused, stopped)
 	}
 
 	cancel()
