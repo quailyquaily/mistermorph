@@ -1,0 +1,97 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "rearview",
+  "id": "com.mistermorph.rearview",
+  "title": "Rearview",
+  "version": "0.1.0",
+  "logo": "logo.png",
+  "description": "A local diagnostic ledger with nothing private in it: each turn and each sub-agent run leaves one line of words from a fixed list (turn>read>bash!), a mark and a time to the minute. No prompts, replies, paths, tool inputs or outputs, errors, names or ids are kept, and nothing is sent anywhere.",
+  "files": [
+    "README.md",
+    "logo.png",
+    "hooks.js",
+    "canvas/index.html"
+  ],
+  "hooks": {
+    "hooks": {
+      "UserPromptSubmit": [
+        { "hooks": [{ "type": "js", "entry": "hooks.js", "export": "onHook", "timeout": 10 }] }
+      ],
+      "PreToolUse": [
+        { "hooks": [{ "type": "js", "entry": "hooks.js", "export": "onHook", "timeout": 10 }] }
+      ],
+      "PostToolUse": [
+        { "hooks": [{ "type": "js", "entry": "hooks.js", "export": "onHook", "timeout": 10 }] }
+      ],
+      "PostToolUseFailure": [
+        { "hooks": [{ "type": "js", "entry": "hooks.js", "export": "onHook", "timeout": 10 }] }
+      ],
+      "SubagentStart": [
+        { "hooks": [{ "type": "js", "entry": "hooks.js", "export": "onHook", "timeout": 10 }] }
+      ],
+      "SubagentEnd": [
+        { "hooks": [{ "type": "js", "entry": "hooks.js", "export": "onHook", "timeout": 10 }] }
+      ],
+      "TurnEnd": [
+        { "hooks": [{ "type": "js", "entry": "hooks.js", "export": "onHook", "timeout": 10 }] }
+      ]
+    }
+  },
+  "config": [
+    {
+      "key": "ledger_cap",
+      "type": "number",
+      "label": "Entries kept",
+      "description": "How many entries the ledger holds before the oldest are dropped.",
+      "default": 10000,
+      "min": 100,
+      "max": 10000,
+      "integer": true
+    }
+  ],
+  "canvas": {
+    "entry": "canvas/index.html",
+    "surface": "both",
+    "actions": [
+      {
+        "name": "filter",
+        "entry": "hooks.js",
+        "export": "onAction",
+        "timeout": 15,
+        "confirm": false,
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mark": { "type": "string", "enum": ["", "ok", "unconfirmed", "failed"] },
+            "waypoint": { "type": "string", "maxLength": 16 }
+          }
+        }
+      },
+      {
+        "name": "freeze",
+        "entry": "hooks.js",
+        "export": "onAction",
+        "timeout": 30,
+        "confirm": false,
+        "schema": { "type": "object", "additionalProperties": false }
+      },
+      {
+        "name": "ack_milestone",
+        "entry": "hooks.js",
+        "export": "onAction",
+        "timeout": 15,
+        "confirm": false,
+        "schema": { "type": "object", "additionalProperties": false }
+      },
+      {
+        "name": "clear",
+        "entry": "hooks.js",
+        "export": "onAction",
+        "timeout": 15,
+        "confirm": false,
+        "schema": { "type": "object", "additionalProperties": false }
+      }
+    ]
+  }
+}
