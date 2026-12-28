@@ -405,10 +405,12 @@ func TestRedactHookText_TableCases(t *testing.T) {
 			mustContain:  []string{`Don't run`, `PASSWORD=\"[redacted]\"`, `./deploy`},
 		},
 		{
-			name:         "empty assignment before sibling field does not eat closing quote",
+			// `PASSWORD=","other…` reads the same whether the quote closed an empty string or
+			// opened a value that starts with `,`, so the line is given up from the key on.
+			name:         "empty assignment at the end of a string gives up the rest of its line",
 			input:        `{"command":"PASSWORD=","other":"keep_sibling"}`,
-			mustNotMatch: nil,
-			mustContain:  []string{`"command":"PASSWORD="`, `"other":"keep_sibling"`},
+			mustNotMatch: []string{"keep_sibling"},
+			mustContain:  []string{`{"command":"PASSWORD=[redacted]`},
 		},
 		{
 			name:         "bearer token with plus slash and padding consumed whole",
