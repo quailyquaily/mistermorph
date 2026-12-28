@@ -109,3 +109,14 @@ Tests run by reviewer (Codex): gofmt/vet/go test ./... PASS (183 packages); nsh 
 
 ## factory · 2026-12-28 12:51
 Ship reset master to 1e731902cbb5350df9c975c30269c03243508f77 after a Console failure. Go package tests and nsh check passed. scripts/test.sh failed 1 of 274 files, including an isolated retry. tests/ui-components.test.tsx:377:67 (the controls work on local state, the overlays open and close, and nothing is asked of the console): expected ["GET /settings/plugins"] to equal []. The file passed on master after removing FT377. Merge master into the branch and fix the failure before re-review.
+
+## factory · review · 2026-12-28 13:42
+head: e915bbfb9e286a8c50ec8658c7e9b924bd7059fe
+verdict: fix
+fix:
+- [P1] web/console-nsh/lib/pluginCanvas.ts:783: after merging master, a JS action declared with `entry: "canvas/pin.js"` is misjudged as a chat task on workbench and Settings preview pages and refused with `no_topic`; `normalizeCanvas()` drops `entry` and Go sets `has_command` only for shell commands. Reproduced against both versions: origin/master posts to the backend once, this head posts zero times. JS entry actions must keep executing standalone as on master; only actions with neither `command` nor `entry` require a chat context. Add a regression test for a JS entry action on a standalone page.
+notes:
+- [P2] web/console-nsh/pages/chat/WorkspacePanel.tsx:622-629: chat-side Canvas still only checks the loaded `c.topics()` list and activity records, so an existing zero-task topic beyond the loaded list is omitted instead of reporting `idle`; workbench/preview paginate via canvasSessionHost. Same boundary as the previous review, kept at P2.
+- [P2] web/console-nsh/components/plugins/canvasSessionHost.ts:50-59: standalone `knownTopics` only adds, never removes; a session cached at open and deleted by another client during the page's life still reports `idle` (line 150) after its activity record disappears, until the page is reopened or the endpoint changes.
+Tests run by reviewer (Codex): git diff --check origin/master...HEAD PASS; gofmt/vet/go test ./... PASS (186 packages, 21 no-test); nsh check PASS; node topic-activity 23/23; scripts/test.sh 7 targeted files 108/108 incl. plugin-canvas 68/68, settings-plugins 12/12, ui-components 19/19. Ship BOOT fix verified correct (legitimate boot preload; post-load request assertion unchanged). Prior preview-subscription, pagination, surface:null, true-task no_topic and EOF fixes still hold; merge kept master's JS/orchestration work, 1MB cap, surface and latest_outcome. No live browser check. Installs: routine nsh TypeScript 7.0.2 / nsh-extra cache. Outside worktree/$TMPDIR: none.
+Ship re-review: merged origin/master be9388767 (dc520f5bb; conflicts in canvas.go, canvas_claim.go, schema_test.go resolved keeping both sides) and fixed the ui-components BOOT failure (e915bbfb9), pushed e915bbfb9e286a8c50ec8658c7e9b924bd7059fe.
