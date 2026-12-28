@@ -26,6 +26,7 @@ The page is in the Console's navigation and beside a conversation (composer `+` 
 - Every MCP tool (`mcp_…`) is `mcp`, every plugin tool (`plugin_…`) is `plugin_tool`, every `skill_…`, `image_…`, `todo_…`, `contacts_…` and `job_…` tool is its family's word. Which server, plugin, skill or contact is not kept. A sub-agent's role is not kept either: its root is always `agent`.
 - `tool` is for the built-in tools with no word of their own (`plan_create`, `channel_post`, `agent_send`, `message_react`, `send_file`, `send_photo`, `send_voice`, `tool_search`, `workspace_use`, `workspace_list`, `memory_search`, `memory_save`, `memory_forget`).
 - Any other name is **dropped**: it leaves no trace at all. The lookup is an exact list, so `__proto__`, `constructor` and the like are dropped as any unknown name is.
+- The same list is asked on the way out. A line is read from the ledger, shown, counted or frozen only when its time is a minute, its id is an id, its mark is a mark, and its chain is 1 to 25 words that are each in the list. So a `state.json` changed by hand cannot make the page or a frozen text carry `turn>private_name`: the line is left out, and is gone from the file at the next write.
 - `provider` is written only when a turn or a sub-agent run ends with an error, as `provider!`.
 - `reference` is in the list and nothing writes it yet: no hook event stands for it.
 
@@ -51,7 +52,9 @@ How a chain closes:
 
 ## What is kept, and what never is
 
-Kept, per entry: `i` (random id), `t` (the minute the entry was written), `c` (the chain), `m` (the mark), and `x.session` when the conversation is a Console topic the page can open.
+Kept, per entry: `i` (random id), `t` (the minute the entry was written), `c` (the chain), `m` (the mark), and `x.session` when the conversation is a Console topic the page can open. A closed entry is in the ledger and nowhere else: **Clear** leaves no copy of it.
+
+While a chain is open, and only then, the hooks' store holds its id, its words so far, the millisecond it began (to find it stale after 60 minutes, and to drop it if the ledger is cleared meanwhile) and its Console session. When the chain closes all of that leaves the store; of the times, only the closing minute goes on, in the entry.
 
 Never read into anything kept: prompts, replies, file paths, commands, tool inputs and outputs, error messages, the names of MCP servers, plugins, skills and roles, user names, contact ids, conversation ids of chat channels. The hooks read from an event only its name, the tool's name (to map it to a word), the outcome, the engine, and the session and agent ids, which serve only to tell open chains apart and are kept as salted hashes while a chain is open, never in the ledger.
 
@@ -65,15 +68,16 @@ A plugin's JavaScript has no file access, only `host.storage` and `host.canvas`.
 
 | In the design | Where it is | Shape |
 | --- | --- | --- |
-| `ledger.jsonl` | `<MORPH_PLUGIN_DATA>/state.json` (`host.canvas`), which hooks and the page's actions both read | `rows`: the public lines, oldest first. `sx` and `sessions`: for row *n*, `sessions[sx[n]]` is its `x.session` (`sx[n]` 0: none). `total`, `by_mark`, `cap` |
+| `ledger.jsonl` | `<MORPH_PLUGIN_DATA>/state.json` (`host.canvas`), which hooks and the page's actions both read | `rows`: the public lines, oldest first. `sx` and `sessions`: for row *n*, `sessions[sx[n]]` is its `x.session` (`sx[n]` 0: none). `seq`: how many entries were added since the last clear, which goes on counting when the oldest rows are dropped. `total`, `by_mark`, `cap` |
 | `frozen/rearview-<YYYYMMDD-HHMM>.txt` | `frozen` in the same `state.json` | `name` (that file name), `at`, `count`, `total`, `partial`, `text` (the exact text) |
-| Open chains | `<MORPH_PLUGIN_DATA>/js_hooks_state.json` (`host.storage`), key `rearview` | `open`: chains not yet closed. `recent`: the last 16 closed entries, as `{"i","t","c","m","x":{"session"}}` |
+| Open chains | `<MORPH_PLUGIN_DATA>/js_hooks_state.json` (`host.storage`), key `rearview` | `salt` and `open`: the chains not yet closed. Nothing of a closed one |
 
 Limits that follow from this:
 
 - `state.json` holds 1 MB. The ledger keeps `ledger_cap` entries or what fits in 1,000,000 bytes, whichever is less, dropping the oldest. A typical line is about 60 bytes, so 10,000 entries fit; lines with long chains can bring the count down.
-- A frozen text shares that file with the ledger. When all lines do not fit beside it, the newest that fit are frozen and the page says so (`partial`). When a new entry needs the room, the frozen text is let go before any entry is.
-- Hooks of calls that run at the same moment each read and write these files with no lock between them, so one of two writes made in the same instant can be lost. A lost tool result leaves a `?`; a lost entry is put back by the next one that closes (`recent`).
+- Entries are dropped in one place only: when an entry is added. No action of the page but `clear` removes an entry, however full the file is. For that, adding an entry leaves 512 bytes free under the 1,000,000, which is the room a filter, an acknowledgement and the head of a frozen text take.
+- A frozen text shares that file with the ledger, and a freeze removes nothing to make room: when all lines do not fit beside the ledger, the newest that fit are frozen and the page says so (`partial`); when not one fits, the frozen text is empty and still says so. When a new entry needs the room, the frozen text is let go before any entry is (the page keeps showing the one it has open).
+- Hooks of calls that run at the same moment each read and write these files with no lock between them, so one of two writes made in the same instant can be lost. A lost tool result leaves a `?`. A lost entry stays lost: nothing keeps a second copy of a closed entry to put it back from, because such a copy would outlive `clear` (an earlier version kept the last 16 in the hooks' store, with their times to the millisecond; a store written by it is rewritten without them by the next hook).
 - The stale check runs with the hooks. An open chain is closed after 60 minutes the next time anything runs, not on a timer.
 
 ## The page's actions
@@ -83,9 +87,9 @@ All four run in-process (`hooks.js`, `onAction`), without a prompt, a shell or a
 | Action | Arguments | Does |
 | --- | --- | --- |
 | `filter` | `mark`: `ok`, `unconfirmed`, `failed` or `""`; `waypoint`: a word of the list | Records the filter and how many entries pass it (`view`). A word outside the list is ignored. Changes no entry |
-| `freeze` | none | Writes the ledger's four public columns, a line an entry (`t  i  c  m`, two spaces between), to `frozen`. No session is in it. The page shows the text and copies it |
-| `ack_milestone` | none | Notes that you have looked: a count, the minute, and the ledger's size then. Changes no entry and no mark |
-| `clear` | none | Empties the ledger, the frozen text, the filter and the acknowledgement. Chains open at that moment are dropped when they close. The page asks for a second press |
+| `freeze` | none | Writes the ledger's four public columns, a line an entry (`t  i  c  m`, two spaces between), to `frozen`. No session is in it. The page shows the text and copies it. Changes no entry; always leaves a `frozen`, with an empty `text` when the ledger is empty or no line fits |
+| `ack_milestone` | none | Notes that you have looked: a count, the minute, the ledger's size (`total`) and its `seq` then. The page shows how many entries came since as the ledger's `seq` less the acknowledgement's, which stays right when the ledger is at its cap. Changes no entry and no mark |
+| `clear` | none | Empties the ledger, the frozen text, the filter and the acknowledgement, and sets `seq` back to 0. Chains open at that moment are dropped when they close. The page asks for a second press |
 
 ## Setting
 

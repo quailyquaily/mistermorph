@@ -8,8 +8,11 @@
 // tool input or output, error text, role name, user or contact id.
 //
 // Where things are kept (the runtime gives a module no file access, only these two stores):
-// - host.storage (js_hooks_state.json): the chains still open, and the last few closed entries.
+// - host.storage (js_hooks_state.json): the chains still open, and nothing of a closed one.
 // - host.canvas (state.json): the ledger, which the page and the page's actions read.
+// A closed entry is in the ledger and nowhere else, so emptying the ledger leaves no copy of it.
+// What that costs: two hooks that write state.json in the same instant can lose one entry, and
+// nothing puts it back.
 // There is no network call anywhere in this file.
 
 /** @typedef {import("../../assets/schema/morph-plugin-hooks").Host} Host */
@@ -93,14 +96,21 @@ const MARK_NAMES = Object.freeze(["ok", "unconfirmed", "failed"]);
 const STALE_MS = 60 * 60 * 1000;
 const MAX_WAYPOINTS = WAYPOINTS.length;
 const MAX_OPEN = 256;
-const MAX_RECENT = 16;
 const CAP_DEFAULT = 10000;
 const CAP_MIN = 100;
 const CAP_MAX = 10000;
-/** state.json may hold 1 MiB; the ledger stays under this. */
+/** state.json may hold 1 MiB (the runtime's limit); what the plugin writes stays under this. */
 const STATE_BUDGET = 1000000;
+/**
+ * Adding entries fits the ledger this far under the budget, so that what the page's actions add
+ * later without removing anything (a filter, an acknowledgement, the head of a frozen text) still
+ * fits in it.
+ */
+const STATE_RESERVE = 512;
+/** Room kept for a frozen text's name, minute and counts; the text itself is measured. */
+const FROZEN_HEAD = 256;
 
-const ROW_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\dZ  rv_[0-9a-f]{8}  [a-z_]+[?!]?(?:>[a-z_]+[?!]?){0,24}  [\u2713?!]$/;
+const MINUTE_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\dZ$/;
 const ID_RE = /^rv_[0-9a-f]{8}$/;
 const SESSION_RE = /^console:[A-Za-z0-9_.-]{1,96}$/;
 
@@ -203,6 +213,36 @@ export function rowOf(entry) {
   return entry.t + "  " + entry.i + "  " + entry.c + "  " + entry.m;
 }
 
+/**
+ * Whether a chain column holds only words of the vocabulary: 1 to 25 words, each with at most one
+ * "?" or "!" after it. Each word is looked up, so a word that merely looks like one does not pass.
+ * @param {unknown} chain
+ */
+export function isPublicChain(chain) {
+  if (typeof chain !== "string" || chain.length === 0) return false;
+  const words = chain.split(">");
+  if (words.length > MAX_WAYPOINTS) return false;
+  for (const item of words) {
+    const last = item.charAt(item.length - 1);
+    const word = last === "?" || last === "!" ? item.slice(0, -1) : item;
+    if (!WAYPOINT_SET.has(word)) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether a line is a public line: a time to the minute, an id, a chain of words of the vocabulary
+ * and a mark, two spaces between. Every way into the ledger and out of it asks this, so a line
+ * from a state file changed by hand is neither kept, shown nor frozen.
+ * @param {unknown} row
+ */
+export function isPublicRow(row) {
+  if (typeof row !== "string" || row.length > 512) return false;
+  const cols = row.split("  ");
+  return cols.length === 4 && MINUTE_RE.test(cols[0]) && ID_RE.test(cols[1]) && isPublicChain(cols[2]) &&
+    cols[3].length === 1 && MARKS.indexOf(cols[3]) >= 0;
+}
+
 // ---- The open store (host.storage) ------------------------------------------------------------
 
 const STORE_KEY = "rearview";
@@ -211,9 +251,13 @@ function isObject(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
-/** Reads what the store holds, keeping only what is in the shapes above. */
+/**
+ * Reads what the store holds, keeping only the open chains in the shape above. Anything else in
+ * it is not read, and is gone at the next write: so are the closed entries ("recent") a version
+ * before this one kept there.
+ */
 export function readStore(raw) {
-  const store = { v: 1, salt: "", open: Object.create(null), recent: [] };
+  const store = { v: 1, salt: "", open: Object.create(null) };
   if (!isObject(raw)) return store;
   if (typeof raw.salt === "string" && /^[0-9a-f]{8,64}$/.test(raw.salt)) store.salt = raw.salt;
   if (isObject(raw.open)) {
@@ -233,24 +277,12 @@ export function readStore(raw) {
       store.open[key] = chain;
     }
   }
-  if (Array.isArray(raw.recent)) {
-    for (const item of raw.recent) {
-      if (!isObject(item) || !Number.isFinite(item.at) || !isObject(item.e)) continue;
-      const e = item.e;
-      if (typeof e.i !== "string" || typeof e.t !== "string" || typeof e.c !== "string" || typeof e.m !== "string") continue;
-      const entry = { i: e.i, t: e.t, c: e.c, m: e.m };
-      if (!ROW_RE.test(rowOf(entry))) continue;
-      if (isObject(e.x) && typeof e.x.session === "string" && SESSION_RE.test(e.x.session)) entry.x = { session: e.x.session };
-      store.recent.push({ at: item.at, s: Number.isFinite(item.s) ? item.s : item.at, e: entry });
-    }
-    store.recent = store.recent.slice(-MAX_RECENT);
-  }
   return store;
 }
 
 /**
- * Closes every chain open for more than an hour, with "?" (a "!" it has stays). Returns the
- * closed records.
+ * Closes every chain open for more than an hour, with "?" (a "!" it has stays). Returns a record
+ * for each of them, however many.
  * @param {ReturnType<typeof readStore>} store @param {number} now
  */
 export function sweepStale(store, now) {
@@ -268,52 +300,76 @@ export function sweepStale(store, now) {
   return closed;
 }
 
+/**
+ * Closes a chain: it leaves the store, and what is left of it is a record, {s, e}. s, the
+ * millisecond the chain began, is only compared with the ledger's last clear and is never written
+ * anywhere; e is the entry, with its time to the minute.
+ */
 function closeChain(store, key, how, now) {
   const chain = store.open[key];
   delete store.open[key];
   settleChain(chain, how);
-  const record = { at: now, s: chain.s, e: entryOf(chain, now) };
-  store.recent.push(record);
-  if (store.recent.length > MAX_RECENT) store.recent = store.recent.slice(-MAX_RECENT);
-  return record;
+  return { s: chain.s, e: entryOf(chain, now) };
+}
+
+/** Whether the store as it is on disk holds anything readStore does not keep. */
+function hasLeftovers(raw) {
+  if (!isObject(raw)) return false;
+  for (const key of Object.keys(raw)) {
+    if (key !== "v" && key !== "salt" && key !== "open") return true;
+  }
+  return false;
 }
 
 // ---- The ledger (host.canvas) -----------------------------------------------------------------
 
+const FROZEN_NAME_RE = /^rearview-\d{8}-\d{4}\.txt$/;
+
 /**
  * The ledger as state.json holds it: rows are the public lines, oldest first; sx[n] is the index
- * in sessions of row n's Console session (0: none).
+ * in sessions of row n's Console session (0: none); seq counts every entry added since the last
+ * clear, and goes on counting when the oldest rows are dropped. Only what is in these shapes is
+ * read: a row that is not a public line is left out, and so is a frozen text with any other line.
  */
 export function readLedger(raw) {
-  const state = { v: 1, rows: [], sx: [], sessions: [""], cap: CAP_DEFAULT, cleared_at: 0 };
+  const state = { v: 1, rows: [], sx: [], sessions: [""], cap: CAP_DEFAULT, cleared_at: 0, seq: 0 };
   if (!isObject(raw)) return state;
-  if (Array.isArray(raw.rows)) state.rows = raw.rows.filter((r) => typeof r === "string");
   if (Array.isArray(raw.sessions)) {
     const table = raw.sessions.filter((s, n) => n > 0 && typeof s === "string" && SESSION_RE.test(s));
     if (table.length === raw.sessions.length - 1) state.sessions = [""].concat(table);
   }
-  if (Array.isArray(raw.sx) && raw.sx.length === state.rows.length && raw.rows.length === state.rows.length) {
-    state.sx = raw.sx.map((n) => (Number.isInteger(n) && n > 0 && n < state.sessions.length ? n : 0));
-  } else {
-    state.sx = state.rows.map(() => 0);
+  if (Array.isArray(raw.rows)) {
+    const sx = Array.isArray(raw.sx) && raw.sx.length === raw.rows.length ? raw.sx : null;
+    for (let n = 0; n < raw.rows.length; n++) {
+      if (!isPublicRow(raw.rows[n])) continue;
+      const at = sx ? sx[n] : 0;
+      state.rows.push(raw.rows[n]);
+      state.sx.push(Number.isInteger(at) && at > 0 && at < state.sessions.length ? at : 0);
+    }
   }
   if (Number.isFinite(raw.cleared_at) && raw.cleared_at > 0) state.cleared_at = raw.cleared_at;
-  if (isObject(raw.ack) && Number.isInteger(raw.ack.count) && raw.ack.count > 0 && typeof raw.ack.at === "string") {
-    state.ack = { count: raw.ack.count, at: raw.ack.at.slice(0, 17), total: Math.max(0, Math.trunc(Number(raw.ack.total) || 0)) };
+  // A ledger written before seq was kept starts counting from its size.
+  state.seq = Number.isSafeInteger(raw.seq) && raw.seq >= 0 ? raw.seq : state.rows.length;
+  if (isObject(raw.ack) && Number.isSafeInteger(raw.ack.count) && raw.ack.count > 0 && typeof raw.ack.at === "string" && MINUTE_RE.test(raw.ack.at)) {
+    const total = Number.isSafeInteger(raw.ack.total) && raw.ack.total > 0 ? raw.ack.total : 0;
+    // An acknowledgement from before seq was kept: the ledger's size then stands for it.
+    const seq = Number.isSafeInteger(raw.ack.seq) && raw.ack.seq >= 0 ? raw.ack.seq : total;
+    state.ack = { count: raw.ack.count, at: raw.ack.at, total, seq: Math.min(seq, state.seq) };
   }
   if (isObject(raw.view)) {
     const view = cleanView(raw.view);
     if (view) state.view = view;
   }
-  if (isObject(raw.frozen) && typeof raw.frozen.text === "string" && typeof raw.frozen.name === "string") {
-    state.frozen = {
-      name: raw.frozen.name.slice(0, 40),
-      at: String(raw.frozen.at || "").slice(0, 17),
-      count: Math.max(0, Math.trunc(Number(raw.frozen.count) || 0)),
-      total: Math.max(0, Math.trunc(Number(raw.frozen.total) || 0)),
-      partial: raw.frozen.partial === true,
-      text: raw.frozen.text,
-    };
+  const f = raw.frozen;
+  if (isObject(f) && typeof f.text === "string" && typeof f.name === "string" && FROZEN_NAME_RE.test(f.name) &&
+    typeof f.at === "string" && MINUTE_RE.test(f.at)) {
+    const lines = f.text === "" ? [] : f.text.split("\n");
+    if (lines.length === 0 || lines.pop() === "") {
+      if (lines.every(isPublicRow)) {
+        const total = Number.isSafeInteger(f.total) && f.total >= lines.length ? f.total : lines.length;
+        state.frozen = { name: f.name, at: f.at, count: lines.length, total, partial: lines.length < total, text: f.text };
+      }
+    }
   }
   return state;
 }
@@ -346,6 +402,11 @@ function utf8Length(text) {
   return text.length + 2 * (text.split(MARKS[OK]).length - 1);
 }
 
+/** The size state.json will have, in bytes. */
+function sizeOf(state) {
+  return utf8Length(JSON.stringify(state));
+}
+
 function ledgerCap(host) {
   const n = Number(host && host.config ? host.config.ledger_cap : NaN);
   if (!Number.isFinite(n)) return CAP_DEFAULT;
@@ -375,31 +436,41 @@ function compactSessions(state) {
 }
 
 /**
- * Makes the ledger ready to write as state.json: within its entry cap and the byte budget, with
- * the counts the page shows. The oldest entries go first; a frozen text goes before any entry
- * does. Returns the size it will have, in bytes.
+ * Writes the counts the page shows into the state: total, by_mark, and how many rows pass the
+ * filter. It removes nothing and changes no row: this is all a page action that only looks (a
+ * filter, an acknowledgement) does to the ledger.
+ */
+export function computeCounts(state) {
+  const by = { ok: 0, unconfirmed: 0, failed: 0 };
+  for (const row of state.rows) {
+    const m = row.charAt(row.length - 1);
+    if (m === "!") by.failed++;
+    else if (m === "?") by.unconfirmed++;
+    else by.ok++;
+  }
+  state.total = state.rows.length;
+  state.by_mark = by;
+  if (state.view) {
+    let matched = 0;
+    for (const row of state.rows) if (rowMatches(row, state.view)) matched++;
+    state.view.matched = matched;
+  }
+}
+
+/**
+ * Makes room: brings the ledger within its entry cap and the byte budget, and writes its counts.
+ * The oldest entries go first; a frozen text goes before any entry does. This is the one place
+ * entries are removed, and only adding entries calls it. Returns the size the state will have, in
+ * bytes.
  */
 export function fitLedger(state, cap, budget) {
-  const limit = budget || STATE_BUDGET;
+  const limit = budget || STATE_BUDGET - STATE_RESERVE;
   state.cap = cap;
   dropOldest(state, state.rows.length - cap);
   for (;;) {
     if (state.sessions.length > 64) compactSessions(state);
-    const by = { ok: 0, unconfirmed: 0, failed: 0 };
-    for (const row of state.rows) {
-      const m = row.charAt(row.length - 1);
-      if (m === "!") by.failed++;
-      else if (m === "?") by.unconfirmed++;
-      else by.ok++;
-    }
-    state.total = state.rows.length;
-    state.by_mark = by;
-    if (state.view) {
-      let matched = 0;
-      for (const row of state.rows) if (rowMatches(row, state.view)) matched++;
-      state.view.matched = matched;
-    }
-    const size = utf8Length(JSON.stringify(state));
+    computeCounts(state);
+    const size = sizeOf(state);
     if (size <= limit || (state.rows.length === 0 && !state.frozen)) return size;
     if (state.frozen) {
       delete state.frozen;
@@ -409,35 +480,40 @@ export function fitLedger(state, cap, budget) {
   }
 }
 
-/** Adds closed records to the ledger, skipping any it already has and any from before a clear. */
+/**
+ * Adds the records of closed chains to the ledger: every one of them, but those of a chain begun
+ * before the last clear, and any whose entry is not a public line. Returns how many were added.
+ */
 export function appendRecords(state, records) {
   let added = 0;
-  const tail = state.rows.slice(-4 * MAX_RECENT).join("\n");
   for (const record of records) {
-    if (record.s < state.cleared_at) continue;
+    if (!isObject(record) || !isObject(record.e) || !Number.isFinite(record.s) || record.s < state.cleared_at) continue;
     const entry = record.e;
-    if (tail.indexOf("  " + entry.i + "  ") >= 0) continue;
+    const row = rowOf(entry);
+    if (!isPublicRow(row)) continue;
     let at = 0;
-    if (entry.x) {
+    if (isObject(entry.x) && typeof entry.x.session === "string" && SESSION_RE.test(entry.x.session)) {
       at = state.sessions.indexOf(entry.x.session);
       if (at < 1) {
         at = state.sessions.length;
         state.sessions.push(entry.x.session);
       }
     }
-    state.rows.push(rowOf(entry));
+    state.rows.push(row);
     state.sx.push(at);
+    state.seq++;
     added++;
   }
   return added;
 }
 
 /**
- * The frozen text: one public line per entry, each ended by a newline. Lines that are not in the
- * public shape are left out, so nothing else can pass even from a state file changed by hand.
+ * The frozen text: one public line per entry, each ended by a newline. A line that is not a
+ * public line, word by word, is left out, so nothing else can pass even from a state file changed
+ * by hand.
  */
 export function freezeText(rows) {
-  const lines = rows.filter((row) => typeof row === "string" && ROW_RE.test(row));
+  const lines = rows.filter(isPublicRow);
   return lines.length ? lines.join("\n") + "\n" : "";
 }
 
@@ -445,6 +521,37 @@ export function freezeText(rows) {
 export function freezeName(ms) {
   const t = formatMinute(ms);
   return "rearview-" + t.slice(0, 4) + t.slice(5, 7) + t.slice(8, 10) + "-" + t.slice(11, 13) + t.slice(14, 16) + ".txt";
+}
+
+/**
+ * Freezes the ledger: sets state.frozen to the text of as many of the newest lines as fit beside
+ * the ledger within the budget, all of them when they fit. It removes no entry to make room, and
+ * there is always an answer: when not one line fits, the text is empty and partial says so.
+ */
+export function freezeLedger(state, now, budget) {
+  delete state.frozen;
+  computeCounts(state);
+  // In JSON the text costs its bytes, two for each newline, and two quotes.
+  const room = (budget || STATE_BUDGET) - sizeOf(state) - FROZEN_HEAD - 2;
+  const all = state.rows.filter(isPublicRow);
+  let from = all.length;
+  let used = 0;
+  while (from > 0) {
+    const cost = utf8Length(all[from - 1]) + 2;
+    if (used + cost > room) break;
+    used += cost;
+    from--;
+  }
+  const count = all.length - from;
+  state.frozen = {
+    name: freezeName(now),
+    at: formatMinute(now),
+    count,
+    total: state.rows.length,
+    partial: count < state.rows.length,
+    text: freezeText(all.slice(from)),
+  };
+  return state.frozen;
 }
 
 // ---- Hooks ------------------------------------------------------------------------------------
@@ -538,14 +645,14 @@ export async function onHook(host, input) {
   try {
     if (!isObject(input)) return null;
     const now = Date.now();
-    const store = readStore(await host.storage.get(STORE_KEY));
+    const raw = await host.storage.get(STORE_KEY);
+    const store = readStore(raw);
     const { closed, changed } = applyEvent(host, store, input, now);
-    if (changed) await host.storage.set(STORE_KEY, store);
+    if (changed || hasLeftovers(raw)) await host.storage.set(STORE_KEY, store);
     if (closed.length > 0) {
+      // Every chain this event closed goes to the ledger, and from here on is nowhere else.
       const state = readLedger(await host.canvas.readState());
-      // The last few closed entries are offered again each time, so one that a concurrent write
-      // lost is put back by the next.
-      if (appendRecords(state, store.recent) > 0 || state.cap !== ledgerCap(host)) {
+      if (appendRecords(state, closed) > 0) {
         fitLedger(state, ledgerCap(host));
         await host.canvas.writeState(state);
       }
@@ -560,7 +667,8 @@ export async function onHook(host, input) {
 
 /**
  * The page's actions: filter, freeze, ack_milestone and clear. Each rewrites state.json, which is
- * what the page gets back.
+ * what the page gets back. None of them calls fitLedger: but for clear, an action leaves every
+ * row as it was.
  * @param {Host} host
  * @param {CanvasActionInput} input
  */
@@ -568,43 +676,34 @@ export async function onAction(host, input) {
   const action = isObject(input) ? input.action : "";
   const args = isObject(input) && isObject(input.args) ? input.args : {};
   const now = Date.now();
-  const cap = ledgerCap(host);
   let state = readLedger(await host.canvas.readState());
 
   if (action === "filter") {
     const view = cleanView(args);
     if (view) state.view = view;
     else delete state.view;
+    computeCounts(state);
   } else if (action === "freeze") {
-    delete state.frozen;
-    const base = fitLedger(state, cap);
-    // The newest lines that fit beside the ledger in state.json; all of them, when they fit.
-    let rows = state.rows;
-    let text = freezeText(rows);
-    const room = STATE_BUDGET - base - 256;
-    while (rows.length > 0 && utf8Length(JSON.stringify(text)) > room) {
-      rows = rows.slice(Math.max(1, Math.ceil(rows.length / 10)));
-      text = freezeText(rows);
-    }
-    const count = text === "" ? 0 : text.split("\n").length - 1;
-    state.frozen = { name: freezeName(now), at: formatMinute(now), count, total: state.rows.length, partial: count < state.rows.length, text };
+    freezeLedger(state, now);
   } else if (action === "ack_milestone") {
     // A note that the person has looked. It changes no entry and no mark.
     const count = (state.ack ? state.ack.count : 0) + 1;
-    state.ack = { count, at: formatMinute(now), total: state.rows.length };
+    state.ack = { count, at: formatMinute(now), total: state.rows.length, seq: state.seq };
+    computeCounts(state);
   } else if (action === "clear") {
     // Chains still open were started before now: they are dropped when they close.
     state = readLedger(null);
     state.cleared_at = now;
+    computeCounts(state);
   } else {
     throw new Error("unknown action");
   }
-  fitLedger(state, cap);
+  state.cap = ledgerCap(host);
   await host.canvas.writeState(state);
   return null;
 }
 
 /** What the unit tests call. */
 export const __test__ = Object.freeze({
-  WAYPOINTS, MARKS, STALE_MS, STATE_BUDGET, ROW_RE,
+  WAYPOINTS, MARKS, STALE_MS, STATE_BUDGET, STATE_RESERVE,
 });

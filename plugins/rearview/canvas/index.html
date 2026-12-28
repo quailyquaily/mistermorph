@@ -121,6 +121,9 @@
   var canOpen = false;
   var clearArmed = 0;
   var reqSeq = 0;
+  var freezing = false;     // a freeze was asked for and has not answered yet
+  var frozen = null;        // the frozen text the sheet shows: this freeze's, kept while it is open
+  var awaited = false;      // the freeze answered: the next state is its result
 
   function $(id) { return document.getElementById(id); }
   function post(payload) {
@@ -234,7 +237,10 @@
     if (!$("note").textContent || $("note").dataset.kind === "ack") {
       var a = state.ack;
       if (a && a.count) {
-        var since = Math.max(0, rows.length - (a.total || 0));
+        // Entries added since: by the ledger's running count, which goes on when the oldest rows
+        // are dropped. A state from before that count was kept has only the sizes to compare.
+        var counted = typeof state.seq === "number" && typeof a.seq === "number";
+        var since = Math.max(0, counted ? state.seq - a.seq : rows.length - (a.total || 0));
         note("Acknowledged " + a.count + (a.count === 1 ? " time" : " times") + ", last at " + a.at + ". " + since + " new since.");
         $("note").dataset.kind = "ack";
       } else if ($("note").dataset.kind === "ack") {
@@ -246,16 +252,35 @@
 
   function renderFrozen() {
     if (!$("veil").classList.contains("open")) return;
-    var f = state.frozen;
-    if (!f || typeof f.text !== "string") {
+    if (freezing) {
+      // What the state holds until the action answers is the freeze before this one.
       $("frozen-name").textContent = "Freezing\u2026";
       $("frozen-meta").textContent = "";
       $("frozen-text").value = "";
+      $("copy").disabled = true;
       return;
     }
+    // A new entry can take the frozen text's room in the state: the sheet keeps the one it has.
+    if (state.frozen && typeof state.frozen.text === "string") frozen = state.frozen;
+    var f = frozen;
+    if (!f) {
+      $("frozen-name").textContent = "Nothing frozen";
+      $("frozen-meta").textContent = "The freeze left no text. Close this and press Freeze again.";
+      $("frozen-text").value = "";
+      $("copy").disabled = true;
+      return;
+    }
+    var count = f.count || 0;
     $("frozen-name").textContent = f.name || "Frozen";
-    $("frozen-meta").textContent = f.count + (f.count === 1 ? " line" : " lines") + ", frozen at " + f.at + ": time, id, chain, mark." +
-      (f.partial ? " The newest " + f.count + " of " + f.total + " entries: all of them did not fit." : "");
+    if (count === 0 && f.partial) {
+      $("frozen-meta").textContent = "Nothing could be frozen: the ledger of " + f.total + " entries leaves no room beside it for the text.";
+    } else if (count === 0) {
+      $("frozen-meta").textContent = "The ledger is empty: there is nothing to freeze.";
+    } else {
+      $("frozen-meta").textContent = count + (count === 1 ? " line" : " lines") + ", frozen at " + f.at + ": time, id, chain, mark." +
+        (f.partial ? " The newest " + count + " of " + f.total + " entries: all of them did not fit." : "");
+    }
+    $("copy").disabled = count === 0;
     if ($("frozen-text").value !== f.text) $("frozen-text").value = f.text;
   }
 
@@ -321,6 +346,8 @@
   $("more").addEventListener("click", function () { shown += PAGE; render(); });
   $("freeze").addEventListener("click", function () {
     $("veil").classList.add("open");
+    freezing = true;
+    frozen = null;
     state.frozen = null;
     renderFrozen();
     act("freeze");
@@ -357,12 +384,32 @@
       canOpen = msg.can_open_session === true || msg.chat === true;
       adopt(msg.state);
     } else if (msg.type === "state") {
+      if (awaited) {
+        // The state asked for after the freeze answered: the one that holds its text.
+        awaited = false;
+        freezing = false;
+      }
       adopt(msg.state);
     } else if (msg.type === "action") {
+      var isFreeze = msg.action === "freeze" || String(msg.req_id || "").indexOf("freeze-") === 0;
       if (msg.ok) {
+        if (isFreeze && freezing) {
+          awaited = true;
+          // Should that state never come, the sheet still leaves "Freezing".
+          setTimeout(function () {
+            if (!awaited) return;
+            awaited = false;
+            freezing = false;
+            renderFrozen();
+          }, 3000);
+        }
         post({ type: "refresh" });
       } else {
-        if (msg.action === "freeze") $("veil").classList.remove("open");
+        if (isFreeze) {
+          freezing = false;
+          awaited = false;
+          $("veil").classList.remove("open");
+        }
         $("note").dataset.kind = "";
         note("\u201c" + String(msg.action) + "\u201d did not run: " + String(msg.error || msg.code || "refused"), true);
       }

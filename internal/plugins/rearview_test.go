@@ -28,6 +28,7 @@ type rearviewState struct {
 	Sessions []string `json:"sessions"`
 	Total    int      `json:"total"`
 	Cap      int      `json:"cap"`
+	Seq      int      `json:"seq"`
 	ByMark   struct {
 		OK          int `json:"ok"`
 		Unconfirmed int `json:"unconfirmed"`
@@ -42,6 +43,7 @@ type rearviewState struct {
 		Count int    `json:"count"`
 		At    string `json:"at"`
 		Total int    `json:"total"`
+		Seq   int    `json:"seq"`
 	} `json:"ack"`
 	Frozen *struct {
 		Name    string `json:"name"`
@@ -157,6 +159,84 @@ func (r *rearviewPlugin) everythingKept() string {
 		r.t.Fatal(err)
 	}
 	return all.String()
+}
+
+// hookStore is the hooks' store as it is on disk: the raw file, and the keys under "rearview".
+func (r *rearviewPlugin) hookStore() (string, map[string]json.RawMessage) {
+	r.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(r.data, "js_hooks_state.json"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var doc map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		r.t.Fatalf("js_hooks_state.json: %v\n%s", err, raw)
+	}
+	return string(raw), doc["rearview"]
+}
+
+// noClosedCopy fails when the hooks' store holds anything but the salt and the open chains: a
+// closed entry is in the ledger and nowhere else.
+func (r *rearviewPlugin) noClosedCopy(wantOpen int) {
+	r.t.Helper()
+	raw, store := r.hookStore()
+	var keys []string
+	for key := range store {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	if got := strings.Join(keys, " "); got != "open salt v" {
+		r.t.Fatalf("the hooks' store holds %q, want only open, salt and v:\n%s", got, raw)
+	}
+	var open map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(store["open"], &open); err != nil {
+		r.t.Fatal(err)
+	}
+	if len(open) != wantOpen {
+		r.t.Fatalf("open chains = %d, want %d:\n%s", len(open), wantOpen, raw)
+	}
+	ids := map[string]bool{}
+	for key, chain := range open {
+		var fields []string
+		for f := range chain {
+			if f != "x" {
+				fields = append(fields, f)
+			}
+		}
+		sort.Strings(fields)
+		if got := strings.Join(fields, " "); got != "i s w" {
+			r.t.Fatalf("open chain %s holds %q, want i, s, w (and x):\n%s", key, got, raw)
+		}
+		var id string
+		_ = json.Unmarshal(chain["i"], &id)
+		ids[id] = true
+	}
+	// Every id in the file is an open chain's, and no closed entry's time is there, to the minute
+	// or to the millisecond (the only numbers are the open chains' own).
+	for _, id := range regexp.MustCompile(`rv_[0-9a-f]{8}`).FindAllString(raw, -1) {
+		if !ids[id] {
+			r.t.Fatalf("the hooks' store holds %s, which is not an open chain:\n%s", id, raw)
+		}
+	}
+	for _, left := range []string{`"recent"`, `"at"`, `"e"`, `"t"`, `"c"`, `"m"`} {
+		if strings.Contains(raw, left) {
+			r.t.Fatalf("the hooks' store holds %s:\n%s", left, raw)
+		}
+	}
+	if wantOpen == 0 && (strings.Contains(raw, "console:") || regexp.MustCompile(`[:\[,]\s*\d{10,}`).MatchString(raw)) {
+		r.t.Fatalf("with no chain open the hooks' store still holds a session or a time:\n%s", raw)
+	}
+}
+
+// rowIDs are the ids of the ledger's rows.
+func rowIDs(rows []string) []string {
+	var ids []string
+	for _, row := range rows {
+		if cols := strings.Split(row, "  "); len(cols) == 4 {
+			ids = append(ids, cols[1])
+		}
+	}
+	return ids
 }
 
 // tool runs one tool call's hooks: before, and after with its result.
@@ -391,33 +471,11 @@ func TestRearviewLedgerKeepsOnlyTheClosedVocabulary(t *testing.T) {
 		}
 	}
 
-	// An entry as the hooks' store keeps the last few: {i, t, c, m} and x.session, nothing else.
-	var hookStore struct {
-		Rearview struct {
-			Open   map[string]json.RawMessage `json:"open"`
-			Recent []struct {
-				E map[string]any `json:"e"`
-			} `json:"recent"`
-		} `json:"rearview"`
-	}
-	raw, err := os.ReadFile(filepath.Join(rv.data, "js_hooks_state.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &hookStore); err != nil {
-		t.Fatal(err)
-	}
-	if len(hookStore.Rearview.Open) != 0 || len(hookStore.Rearview.Recent) != len(want) {
-		t.Fatalf("open = %d, recent = %d", len(hookStore.Rearview.Open), len(hookStore.Rearview.Recent))
-	}
-	last := hookStore.Rearview.Recent[len(want)-1].E
-	x, _ := last["x"].(map[string]any)
-	if len(last) != 5 || last["c"] != "coder>provider!" || last["m"] != "!" || last["i"] != strings.Split(st.Rows[len(want)-1], "  ")[1] ||
-		last["t"] != strings.Split(st.Rows[len(want)-1], "  ")[0] || len(x) != 1 || x["session"] != "console:topic9" {
-		t.Fatalf("last entry = %v", last)
-	}
-	if first := hookStore.Rearview.Recent[0].E; len(first) != 4 || first["x"] != nil {
-		t.Fatalf("first entry = %v, want only i, t, c, m", first)
+	// Nothing of a closed entry is in the hooks' store: no copy of it, no time of it to the
+	// millisecond, no session.
+	rv.noClosedCopy(0)
+	if st.Seq != len(want) {
+		t.Fatalf("seq = %d, want %d: one for each entry added", st.Seq, len(want))
 	}
 
 	// The page's actions change no entry.
@@ -449,7 +507,7 @@ func TestRearviewLedgerKeepsOnlyTheClosedVocabulary(t *testing.T) {
 	same("ack_milestone", st)
 	st = rv.action("ack_milestone", "")
 	same("ack_milestone", st)
-	if st.Ack == nil || st.Ack.Count != 2 || st.Ack.Total != len(want) || !regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\dZ$`).MatchString(st.Ack.At) {
+	if st.Ack == nil || st.Ack.Count != 2 || st.Ack.Total != len(want) || st.Ack.Seq != len(want) || !regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\dZ$`).MatchString(st.Ack.At) {
 		t.Fatalf("ack = %+v", st.Ack)
 	}
 
@@ -486,22 +544,93 @@ func TestRearviewLedgerKeepsOnlyTheClosedVocabulary(t *testing.T) {
 	}
 
 	// Clear empties the ledger; a chain that was open before it is dropped when it closes.
+	before := append(rowIDs(rv.state().Rows), "console:topic9")
 	run.PromptContext(ctx, prompt)
 	rearviewTool(t, ctx, run, "bash", map[string]any{"cmd": command}, nil)
+	_, store := rv.hookStore()
+	for _, id := range regexp.MustCompile(`rv_[0-9a-f]{8}`).FindAllString(string(store["open"]), -1) {
+		before = append(before, id)
+	}
+	if len(before) != len(want)+2 {
+		t.Fatalf("ids before the clear = %v", before)
+	}
 	st = rv.action("clear", "")
-	if len(st.Rows) != 0 || st.Total != 0 || st.Frozen != nil || st.Ack != nil || st.View != nil || len(st.Sessions) != 1 {
+	if len(st.Rows) != 0 || st.Total != 0 || st.Seq != 0 || st.Frozen != nil || st.Ack != nil || st.View != nil || len(st.Sessions) != 1 {
 		t.Fatalf("after clear = %+v", st)
 	}
+	// Nothing of a closed entry is left anywhere in the plugin's data: the ledger was its only copy.
+	residue := func(step string, ids []string) {
+		t.Helper()
+		kept := rv.everythingKept()
+		for _, id := range ids {
+			if strings.Contains(kept, id) {
+				t.Fatalf("%s: %s is still in the plugin's data folder:\n%s", step, id, kept)
+			}
+		}
+	}
+	residue("after clear", before[:len(want)+1])
+	rv.noClosedCopy(1)
 	run.TurnEnd(ctx, prompt, nil, reply)
 	if got := rv.chains(); len(got) != 0 {
 		t.Fatalf("a chain from before the clear was kept: %v", got)
 	}
+	// The next hooks bring nothing back, and the chain that was open is gone with the rest.
+	residue("after the chain from before the clear closed", before)
+	rv.noClosedCopy(0)
 	time.Sleep(2 * time.Millisecond)
 	run.PromptContext(ctx, prompt)
 	rearviewTool(t, ctx, run, "bash", map[string]any{"cmd": command}, nil)
 	run.TurnEnd(ctx, prompt, nil, reply)
 	if got := rv.chains(); len(got) != 1 || got[0] != "turn>bash ✓" {
 		t.Fatalf("after clear and one turn = %v", got)
+	}
+	residue("after clear and one turn", before)
+	rv.noClosedCopy(0)
+	if st = rv.state(); st.Seq != 1 {
+		t.Fatalf("seq after clear and one turn = %d", st.Seq)
+	}
+}
+
+// A store written by the version that kept the last closed entries there ("recent", with their
+// times to the millisecond and their sessions): the next hook writes it again without them, and
+// does not put them in the ledger.
+func TestRearviewDropsClosedEntriesAnOlderStoreKept(t *testing.T) {
+	ctx := context.Background()
+	rv := installRearview(t)
+	run := rv.begin("console:legacy")
+	run.PromptContext(ctx, "p")
+	run.TurnEnd(ctx, "p", nil, "r")
+	raw, _ := rv.hookStore()
+	var doc map[string]map[string]any
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["rearview"]["recent"] = []any{
+		map[string]any{"at": 1798419900123, "s": 1798419899456, "e": map[string]any{
+			"i": "rv_0badc0de", "t": "2026-12-28T01:05Z", "c": "coder>provider!", "m": "!", "x": map[string]any{"session": "console:oldtopic"},
+		}},
+	}
+	edited, _ := json.Marshal(doc)
+	storePath := filepath.Join(rv.data, "js_hooks_state.json")
+	if err := os.WriteFile(storePath, edited, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rv.action("clear", "")
+
+	// A hook that changes nothing in the store by itself: a tool whose name is not known.
+	next := rv.begin("console:legacy2")
+	rearviewTool(t, ctx, next, "evil_tool", map[string]any{}, nil)
+	rv.noClosedCopy(0)
+	kept := rv.everythingKept()
+	for _, left := range []string{"rv_0badc0de", "console:oldtopic", "1798419900123", "1798419899456", "recent"} {
+		if strings.Contains(kept, left) {
+			t.Fatalf("%q is still kept:\n%s", left, kept)
+		}
+	}
+	next.PromptContext(ctx, "p")
+	next.TurnEnd(ctx, "p", nil, "r")
+	if got := rv.chains(); len(got) != 1 || got[0] != "turn? ?" {
+		t.Fatalf("ledger = %v, want only the turn that ran after the clear", got)
 	}
 }
 
@@ -595,6 +724,292 @@ func TestRearviewClosesStaleChains(t *testing.T) {
 	}
 }
 
+// A sweep that closes many chains at once leaves a record for each of them.
+func TestRearviewSweepClosesEveryStaleChain(t *testing.T) {
+	ctx := context.Background()
+	rv := installRearview(t)
+	const stale = 20
+	for i := 0; i < stale; i++ {
+		run := rv.begin(fmt.Sprintf("console:stale%d", i))
+		run.PromptContext(ctx, "p")
+		if i%2 == 0 {
+			rearviewTool(t, ctx, run, "bash", map[string]any{"cmd": "false"}, errors.New("exit 1"))
+		}
+	}
+	storePath := filepath.Join(rv.data, "js_hooks_state.json")
+	var doc map[string]map[string]any
+	raw, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	open, _ := doc["rearview"]["open"].(map[string]any)
+	if len(open) != stale {
+		t.Fatalf("open chains = %d, want %d", len(open), stale)
+	}
+	var ids []string
+	for _, c := range open {
+		chain := c.(map[string]any)
+		chain["s"] = chain["s"].(float64) - 61*60*1000
+		ids = append(ids, chain["i"].(string))
+	}
+	raw, _ = json.Marshal(doc)
+	if err := os.WriteFile(storePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	other := rv.begin("console:sweeper")
+	other.PromptContext(ctx, "p")
+
+	st := rv.state()
+	if len(st.Rows) != stale || st.Total != stale || st.Seq != stale || st.ByMark.Failed != stale/2 || st.ByMark.Unconfirmed != stale/2 {
+		t.Fatalf("%d stale chains left %d rows (total %d, seq %d, %+v)", stale, len(st.Rows), st.Total, st.Seq, st.ByMark)
+	}
+	got := rowIDs(st.Rows)
+	sort.Strings(got)
+	sort.Strings(ids)
+	if strings.Join(got, " ") != strings.Join(ids, " ") {
+		t.Fatalf("swept ids = %v, want every chain that was open: %v", got, ids)
+	}
+	for _, c := range rv.chains() {
+		if c != "turn? ?" && c != "turn?>bash! !" {
+			t.Fatalf("swept chain = %q", c)
+		}
+	}
+	rv.noClosedCopy(1)
+}
+
+// rearviewFullState is a ledger as the plugin writes it, of rows of one length, as many as fit in
+// budget bytes, with sessions no row uses to bring state.json within a few bytes of it.
+func rearviewFullState(t *testing.T, budget int) ([]byte, []string) {
+	t.Helper()
+	type byMark struct {
+		OK          int `json:"ok"`
+		Unconfirmed int `json:"unconfirmed"`
+		Failed      int `json:"failed"`
+	}
+	type full struct {
+		V         int      `json:"v"`
+		Rows      []string `json:"rows"`
+		Sx        []int    `json:"sx"`
+		Sessions  []string `json:"sessions"`
+		Cap       int      `json:"cap"`
+		ClearedAt int      `json:"cleared_at"`
+		Seq       int      `json:"seq"`
+		Total     int      `json:"total"`
+		ByMark    byMark   `json:"by_mark"`
+	}
+	build := func(n int, pad ...string) ([]byte, []string) {
+		st := full{V: 1, Rows: make([]string, n), Sx: make([]int, n), Sessions: append([]string{""}, pad...), Cap: 10000, Seq: n, Total: n, ByMark: byMark{Failed: n}}
+		for i := range st.Rows {
+			st.Rows[i] = fmt.Sprintf("2026-12-28T01:05Z  rv_%08x  turn>read>bash!>edit>write>glob>grep>task>skill>websearch>webfetch>mcp>plugin_tool  !", i)
+		}
+		var buf strings.Builder
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(st); err != nil {
+			t.Fatal(err)
+		}
+		return []byte(strings.TrimSpace(buf.String())), st.Rows
+	}
+	one, _ := build(1)
+	two, _ := build(2)
+	n := (budget - len(one)) / (len(two) - len(one))
+	for {
+		raw, rows := build(n)
+		if len(raw) > budget {
+			n--
+			continue
+		}
+		// A session costs its name, two quotes and a comma.
+		var pad []string
+		for gap := budget - len(raw); gap >= 12; gap = budget - len(raw) {
+			pad = append(pad, "console:"+strings.Repeat(string(rune('a'+len(pad))), min(96, gap-11)))
+			raw, rows = build(n, pad...)
+		}
+		if len(raw) > budget || budget-len(raw) >= 12 || n >= 10000 {
+			t.Fatalf("the sample is %d bytes with %d rows, not just under %d", len(raw), n, budget)
+		}
+		return raw, rows
+	}
+}
+
+// At the byte budget, the actions that only look remove nothing, and a freeze answers even when
+// no line fits beside the ledger.
+func TestRearviewActionsAtTheByteBudgetRemoveNothing(t *testing.T) {
+	ctx := context.Background()
+	const budget = 1000000
+	statePath := ""
+	start := func(t *testing.T) (*rearviewPlugin, []string) {
+		t.Helper()
+		rv := installRearview(t)
+		raw, rows := rearviewFullState(t, budget)
+		statePath = filepath.Join(rv.data, CanvasStateFile)
+		if err := os.MkdirAll(rv.data, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(statePath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("sample: %d rows, %d bytes", len(rows), len(raw))
+		return rv, rows
+	}
+	same := func(t *testing.T, step string, st rearviewState, rows []string) {
+		t.Helper()
+		if len(st.Rows) != len(rows) || strings.Join(st.Rows, "\n") != strings.Join(rows, "\n") {
+			t.Fatalf("%s changed the ledger: %d rows, were %d", step, len(st.Rows), len(rows))
+		}
+		if st.Total != len(rows) || st.ByMark.Failed != len(rows) || st.Seq != len(rows) || len(st.Sx) != len(rows) {
+			t.Fatalf("%s: total %d, %+v, seq %d, sx %d; want %d", step, st.Total, st.ByMark, st.Seq, len(st.Sx), len(rows))
+		}
+		info, err := os.Stat(statePath)
+		if err != nil || info.Size() > MaxCanvasStateBytes {
+			t.Fatalf("%s: state.json = %d bytes, %v", step, info.Size(), err)
+		}
+	}
+
+	t.Run("filter", func(t *testing.T) {
+		rv, rows := start(t)
+		st := rv.action("filter", `{"mark":"failed","waypoint":"plugin_tool"}`)
+		same(t, "filter", st, rows)
+		if st.View == nil || st.View.Matched != len(rows) {
+			t.Fatalf("view = %+v", st.View)
+		}
+		same(t, "filter off", rv.action("filter", `{}`), rows)
+	})
+	t.Run("ack_milestone", func(t *testing.T) {
+		rv, rows := start(t)
+		st := rv.action("ack_milestone", "")
+		same(t, "ack_milestone", st, rows)
+		if st.Ack == nil || st.Ack.Count != 1 || st.Ack.Total != len(rows) || st.Ack.Seq != len(rows) {
+			t.Fatalf("ack = %+v", st.Ack)
+		}
+		same(t, "ack_milestone and filter", rv.action("filter", `{"mark":"ok"}`), rows)
+	})
+	t.Run("freeze", func(t *testing.T) {
+		rv, rows := start(t)
+		st := rv.action("freeze", "")
+		same(t, "freeze", st, rows)
+		// No line fits: the answer says so, it is not missing.
+		if st.Frozen == nil || st.Frozen.Text != "" || st.Frozen.Count != 0 || st.Frozen.Total != len(rows) || !st.Frozen.Partial ||
+			!regexp.MustCompile(`^rearview-\d{8}-\d{4}\.txt$`).MatchString(st.Frozen.Name) {
+			t.Fatalf("frozen = %+v", st.Frozen)
+		}
+		// It stays through the actions that only look.
+		st = rv.action("filter", `{"mark":"failed"}`)
+		same(t, "filter after freeze", st, rows)
+		if st.Frozen == nil || !st.Frozen.Partial {
+			t.Fatalf("frozen after a filter = %+v", st.Frozen)
+		}
+
+		// Adding an entry is what makes room: the oldest go, the newest stay, and from then on a
+		// freeze has room for lines.
+		run := rv.begin("console:budget")
+		run.PromptContext(ctx, "p")
+		run.TurnEnd(ctx, "p", nil, "r")
+		st = rv.state()
+		info, err := os.Stat(statePath)
+		if err != nil || info.Size() > budget {
+			t.Fatalf("after an entry state.json = %d bytes, %v", info.Size(), err)
+		}
+		n := len(st.Rows)
+		if n >= len(rows) || n < len(rows)*8/10 || st.Seq != len(rows)+1 || !strings.HasSuffix(st.Rows[n-1], "  turn?  ?") || st.Rows[n-2] != rows[len(rows)-1] {
+			t.Fatalf("after an entry: %d rows of %d, seq %d, last %q", n, len(rows), st.Seq, st.Rows[n-1])
+		}
+		kept := st.Rows
+		st = rv.action("freeze", "")
+		if strings.Join(st.Rows, "\n") != strings.Join(kept, "\n") {
+			t.Fatalf("freeze changed the ledger: %d rows, were %d", len(st.Rows), len(kept))
+		}
+		info, err = os.Stat(statePath)
+		if err != nil || info.Size() > budget {
+			t.Fatalf("after a freeze state.json = %d bytes, %v", info.Size(), err)
+		}
+		if st.Frozen == nil || st.Frozen.Count == 0 || !st.Frozen.Partial || st.Frozen.Total != n {
+			t.Fatalf("frozen = %+v", st.Frozen)
+		}
+		lines := strings.Split(strings.TrimSuffix(st.Frozen.Text, "\n"), "\n")
+		if len(lines) != st.Frozen.Count || lines[len(lines)-1] != st.Rows[n-1] || lines[0] != st.Rows[n-len(lines)] {
+			t.Fatalf("frozen: %d lines, count %d", len(lines), st.Frozen.Count)
+		}
+	})
+}
+
+// A state file changed by hand: a line with a word outside the vocabulary is not kept, not counted
+// and not frozen, though it has the shape of a public line.
+func TestRearviewFreezeKeepsToTheVocabulary(t *testing.T) {
+	rv := installRearview(t)
+	good := []string{
+		"2026-12-28T01:05Z  rv_00000001  turn>read>bash!  !",
+		"2026-12-28T01:06Z  rv_00000002  agent?  ?",
+		"2026-12-28T01:07Z  rv_00000003  coder>plugin_tool>url_fetch  ✓",
+	}
+	rows := []string{
+		good[0],
+		"2026-12-28T01:05Z  rv_0000000a  turn>constructor  !",
+		"2026-12-28T01:05Z  rv_0000000b  turn>__proto__  !",
+		"2026-12-28T01:05Z  rv_0000000c  turn>private_name  !",
+		good[1],
+		"2026-12-28T01:05Z  rv_0000000d  turn>read>to_string?  ?",
+		"2026-12-28T01:05Z  rv_0000000e  secret_project  ✓",
+		"2026-13-28T01:05Z  rv_0000000f  turn  ?",
+		"2026-12-28T24:05Z  rv_00000010  turn  ?",
+		"2026-12-28T01:05Z  rv_00000011  " + strings.Repeat("turn>", 25) + "turn  ?",
+		good[2],
+	}
+	sx := []int{1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1}
+	fixture := map[string]any{
+		"v": 1, "rows": rows, "sx": sx, "sessions": []string{"", "console:t1"}, "seq": 40,
+		"frozen": map[string]any{"name": "rearview-20261228-0105.txt", "at": "2026-12-28T01:05Z", "count": 1, "total": 1, "partial": false,
+			"text": "2026-12-28T01:05Z  rv_0000000a  turn>constructor  !\n"},
+		"ack": map[string]any{"count": 2, "at": "2026-12-28T01:05Z", "total": 3},
+	}
+	raw, _ := json.Marshal(fixture)
+	if err := os.MkdirAll(rv.data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rv.data, CanvasStateFile), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(step string, st rearviewState) {
+		t.Helper()
+		if strings.Join(st.Rows, "\n") != strings.Join(good, "\n") {
+			t.Fatalf("%s: rows =\n%s\nwant only the lines made of the vocabulary", step, strings.Join(st.Rows, "\n"))
+		}
+		if fmt.Sprint(st.Sx) != "[1 0 1]" || st.Total != 3 || st.ByMark.OK != 1 || st.ByMark.Unconfirmed != 1 || st.ByMark.Failed != 1 || st.Seq != 40 {
+			t.Fatalf("%s: sx %v, total %d, %+v, seq %d", step, st.Sx, st.Total, st.ByMark, st.Seq)
+		}
+		kept := rv.everythingKept()
+		for _, word := range []string{"constructor", "__proto__", "private_name", "to_string", "secret_project", "2026-13", "T24:"} {
+			if strings.Contains(kept, word) {
+				t.Fatalf("%s: %q is still kept:\n%s", step, word, kept)
+			}
+		}
+	}
+	st := rv.action("filter", `{"waypoint":"turn"}`)
+	check("filter", st)
+	// A frozen text with a line that is not public is not passed on either.
+	if st.Frozen != nil || st.View == nil || st.View.Matched != 1 {
+		t.Fatalf("after filter: frozen = %+v, view = %+v", st.Frozen, st.View)
+	}
+	// An acknowledgement from before seq was kept counts from the ledger's size then.
+	if st.Ack == nil || st.Ack.Count != 2 || st.Ack.Total != 3 || st.Ack.Seq != 3 {
+		t.Fatalf("ack = %+v", st.Ack)
+	}
+
+	if err := os.WriteFile(filepath.Join(rv.data, CanvasStateFile), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st = rv.action("freeze", "")
+	check("freeze", st)
+	if st.Frozen == nil || st.Frozen.Text != strings.Join(good, "\n")+"\n" || st.Frozen.Count != 3 || st.Frozen.Total != 3 || st.Frozen.Partial {
+		t.Fatalf("frozen = %+v", st.Frozen)
+	}
+}
+
 func TestRearviewLedgerCapAndSize(t *testing.T) {
 	ctx := context.Background()
 	rv := installRearview(t)
@@ -615,6 +1030,23 @@ func TestRearviewLedgerCapAndSize(t *testing.T) {
 		t.Fatalf("rows = %d, total = %d, cap = %d, sx = %d; want 100", len(st.Rows), st.Total, st.Cap, len(st.Sx))
 	}
 	firstKept := st.Rows[0]
+
+	// At the cap the ledger's size no longer grows, and seq still counts every entry: what is new
+	// since an acknowledgement is the difference of the two seq, which the page shows.
+	if st.Seq != 103 {
+		t.Fatalf("seq = %d after 103 entries", st.Seq)
+	}
+	st = rv.action("ack_milestone", "")
+	if st.Ack == nil || st.Ack.Total != 100 || st.Ack.Seq != 103 || len(st.Rows) != 100 {
+		t.Fatalf("ack at the cap = %+v, rows = %d", st.Ack, len(st.Rows))
+	}
+	turn()
+	turn()
+	st = rv.state()
+	if len(st.Rows) != 100 || st.Total != 100 || st.Seq != 105 || st.Ack == nil || st.Ack.Seq != 103 || st.Ack.Total != 100 {
+		t.Fatalf("two entries after an ack at the cap: rows %d, seq %d, ack %+v; want seq 105 and ack.seq 103", len(st.Rows), st.Seq, st.Ack)
+	}
+	firstKept = st.Rows[0]
 
 	// At the default cap, with a ledger already full: the newest stay, the file stays under 1 MB,
 	// and a freeze that cannot hold every line says so.
@@ -756,7 +1188,7 @@ export function unit() {
       "../escape": { i: "rv_0000000e", s: 1, w: [["turn", -1, 0]] },
       m_eeeeeeeeeeeeeeeeeeeeee: { i: "not an id", s: 1, w: [["turn", -1, 0]] },
     },
-    recent: [{ at: 5, e: { i: "rv_0000000f", t: "2026-12-28T01:05Z", c: "turn>/etc/passwd", m: "!" } }, "junk"],
+    recent: [{ at: 5, s: 4, e: { i: "rv_0000000f", t: "2026-12-28T01:05Z", c: "turn>read", m: "!", x: { session: "console:old" } } }, "junk"],
     extra: "secret",
   });
   out.store_read = JSON.stringify(store);
@@ -768,7 +1200,13 @@ export function unit() {
 
   // Events, through the same code the hooks run.
   const st = rv.readStore(null);
-  const ev = (input, now) => rv.applyEvent(fakeHost, st, Object.assign({ session_id: "s1" }, input), now).closed.map((r) => rv.rowOf(r.e).split("  ").slice(2).join(" "));
+  const closedShapes = new Set();
+  const closedEntries = [];
+  const ev = (input, now) => rv.applyEvent(fakeHost, st, Object.assign({ session_id: "s1" }, input), now).closed.map((r) => {
+    closedShapes.add(Object.keys(r).sort().join(","));
+    closedEntries.push(r.e);
+    return rv.rowOf(r.e).split("  ").slice(2).join(" ");
+  });
   const log = [];
   log.push(ev({ hook_event_name: "UserPromptSubmit", prompt: "SECRET" }, 0));
   log.push(ev({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "SECRET" } }, 1));
@@ -786,16 +1224,38 @@ export function unit() {
   log.push(ev({ hook_event_name: "TurnEnd", outcome: "done", engine: "coder", session_id: "console:t7" }, 13));
   out.events = log.map((l) => l.join(",")).join(" / ");
   out.events_store = JSON.stringify(st);
+  out.events_closed = [...closedShapes].join(" ") + " " + JSON.stringify(closedEntries[closedEntries.length - 1]);
+
+  // A sweep of many chains: a record for each, and each reaches the ledger.
+  const many = rv.readStore(null);
+  for (let n = 0; n < 20; n++) many.open["m_" + ("000000000000000000000" + n).slice(-22)] = rv.newChain("rv_" + ("0000000" + n.toString(16)).slice(-8), "turn", n);
+  const swept20 = rv.applyEvent(fakeHost, many, { hook_event_name: "PreToolUse", tool_name: "nope", session_id: "s9" }, hour + 100);
+  const ledger20 = rv.readLedger(null);
+  out.sweep_many = [swept20.closed.length, swept20.changed, Object.keys(many.open).length, rv.appendRecords(ledger20, swept20.closed), ledger20.rows.length, ledger20.seq, JSON.stringify(many).indexOf("rv_") < 0].join(" ");
 
   // The ledger: appending, the cap, the byte budget, the frozen text.
   const ledger = rv.readLedger({ rows: ["2026-12-28T01:05Z  rv_00000001  turn  ?", 7, null], sx: [0, 0, 0], sessions: ["", "telegram:42"], cleared_at: 100, frozen: { name: "x", text: "y" }, junk: "secret" });
   out.ledger_read = JSON.stringify(ledger);
-  const rec = (n, s, session) => ({ at: s, s, e: Object.assign({ i: "rv_" + ("0000000" + n).slice(-8), t: "2026-12-28T01:05Z", c: "turn>read", m: "\u2713" }, session ? { x: { session } } : {}) });
+  // A state changed by hand: only public lines, with their sessions, and a frozen text of public lines.
+  out.ledger_read_hostile = JSON.stringify(rv.readLedger({
+    rows: ["2026-12-28T01:05Z  rv_00000001  turn>constructor  ?", "2026-12-28T01:05Z  rv_00000002  turn>read  \u2713", "2026-12-28T01:05Z  rv_00000003  turn>__proto__  !", "2026-12-28T01:05Z  rv_00000004  agent?  ?"],
+    sx: [1, 2, 1, 7], sessions: ["", "console:a", "console:b"], seq: 9, cap: 3, total: 99,
+    ack: { count: 2, at: "2026-12-28T01:05:07.123Z", total: 4, seq: 4 },
+    view: { mark: "failed", waypoint: "private_name", matched: 5 },
+    frozen: { name: "rearview-20261228-0105.txt", at: "2026-12-28T01:05Z", count: 7, total: 1, partial: false, text: "2026-12-28T01:05Z  rv_00000002  turn>read  \u2713\n2026-12-28T01:05Z  rv_00000003  turn>private_name  !\n" },
+  }));
+  out.ledger_read_frozen = JSON.stringify(rv.readLedger({
+    rows: ["2026-12-28T01:05Z  rv_00000002  turn>read  \u2713"], seq: 2,
+    ack: { count: 2, at: "2026-12-28T01:05Z", total: 4, seq: 7 },
+    frozen: { name: "rearview-20261228-0105.txt", at: "2026-12-28T01:05Z", count: 7, total: 0, partial: false, text: "2026-12-28T01:05Z  rv_00000002  turn>read  \u2713\n" },
+  }));
+  const rec = (n, s, session, chain) => ({ s, e: Object.assign({ i: "rv_" + ("0000000" + n).slice(-8), t: "2026-12-28T01:05Z", c: chain || "turn>read", m: "\u2713" }, session ? { x: { session } } : {}) });
   const fresh = rv.readLedger(null);
   fresh.cleared_at = 100;
   out.appended = [
     rv.appendRecords(fresh, [rec(1, 99), rec(2, 100, "console:a"), rec(3, 101)]),
-    rv.appendRecords(fresh, [rec(2, 100, "console:a"), rec(3, 101), rec(4, 102, "console:a"), rec(5, 103, "console:b")]),
+    rv.appendRecords(fresh, [rec(4, 102, "console:a"), rec(6, 102, "", "turn>constructor"), rec(7, 102, "", "turn>private_name"), rec(8, 102, "", "turn>__proto__"), null, { s: 102 }, rec(5, 103, "console:b"), rec(9, 104, "telegram:42")]),
+    fresh.seq,
   ].join(" ");
   rv.fitLedger(fresh, 3);
   out.capped = JSON.stringify(fresh);
@@ -805,11 +1265,54 @@ export function unit() {
   const sizeWithFrozen = rv.fitLedger(big, 10000, 60000);
   const keptFrozen = Boolean(big.frozen) && big.rows.length === 500;
   const sizeTight = rv.fitLedger(big, 10000, 20000);
-  out.budget = [keptFrozen, sizeWithFrozen <= 60000, Boolean(big.frozen), sizeTight <= 20000, big.rows.length < 500 && big.rows.length > 100, big.rows.length === big.sx.length, big.total === big.rows.length, big.rows[big.rows.length - 1].indexOf("rv_00000499") > 0].join(" ");
+  out.budget = [keptFrozen, sizeWithFrozen <= 60000, Boolean(big.frozen), sizeTight <= 20000, big.rows.length < 500 && big.rows.length > 100, big.rows.length === big.sx.length, big.total === big.rows.length, big.rows[big.rows.length - 1].indexOf("rv_00000499") > 0, big.seq].join(" ");
+
+  // The counts remove nothing, whatever the size; a freeze removes nothing and always answers.
+  const bytes = (text) => text.length + 2 * (text.split("\u2713").length - 1);
+  const over = rv.readLedger(null);
+  for (let n = 0; n < 300; n++) rv.appendRecords(over, [rec(n, 1000 + n, n % 2 ? "console:a" : "")]);
+  over.view = { mark: "\u2713", waypoint: "read" };
+  const rowsBefore = JSON.stringify([over.rows, over.sx, over.sessions]);
+  rv.computeCounts(over);
+  const base = bytes(JSON.stringify(over));
+  out.counts = [JSON.stringify([over.rows, over.sx, over.sessions]) === rowsBefore, over.total, over.by_mark.ok, over.view.matched, over.seq, base > 12000].join(" ");
+  const lineCost = bytes(over.rows[0]) + 2;
+  const freeze = (budget) => {
+    const f = rv.freezeLedger(over, at, budget);
+    const size = bytes(JSON.stringify(over));
+    return [f === over.frozen, f.name, f.at, f.count, f.total, f.partial, f.text === rv.freezeText(over.rows.slice(300 - f.count)), JSON.stringify([over.rows, over.sx, over.sessions]) === rowsBefore,
+      budget ? size <= Math.max(budget, base + 256) : size <= rv.__test__.STATE_BUDGET].join(" ");
+  };
+  out.freeze_all = freeze(0);
+  out.freeze_some = freeze(base + 258 + 10 * lineCost + lineCost - 1);
+  out.freeze_none = freeze(base);
+  out.freeze_none_text = JSON.stringify(over.frozen.text);
+  // Fitting is what removes: here to a budget under the ledger's own size.
+  rv.fitLedger(over, 10000, 12000);
+  out.fit_removes = [over.rows.length < 300, Boolean(over.frozen), over.seq, over.total === over.rows.length].join(" ");
+
+  // A public line, word by word.
+  const head = "2026-12-28T01:05Z  rv_a1b2c3d4  ";
+  const lineCases = [
+    ["plain", head + "turn>read>bash!  !"], ["unsure", head + "agent?  ?"], ["all25", head + rv.__test__.WAYPOINTS.join(">") + "  \u2713"],
+    ["constructor", head + "turn>constructor  !"], ["proto", head + "turn>__proto__  !"], ["private", head + "turn>private_name  !"],
+    ["tostring", head + "turn>toString  !"], ["valueof", head + "valueOf  ?"], ["prefix", head + "turn>rea  ?"], ["two_marks", head + "turn>read?!  !"],
+    ["empty_word", head + "turn>>read  ?"], ["lead", head + ">turn  ?"], ["trail", head + "turn>  ?"], ["only_mark", head + "?  ?"], ["no_chain", head + "  ?"],
+    ["26", head + rv.__test__.WAYPOINTS.concat(["turn"]).join(">") + "  ?"], ["upper", head + "TURN  ?"], ["space", head + "turn >read  ?"],
+    ["seconds", "2026-12-28T01:05:07Z  rv_a1b2c3d4  turn  ?"], ["month", "2026-13-28T01:05Z  rv_a1b2c3d4  turn  ?"], ["hour", "2026-12-28T24:05Z  rv_a1b2c3d4  turn  ?"],
+    ["minute", "2026-12-28T01:60Z  rv_a1b2c3d4  turn  ?"], ["id_upper", "2026-12-28T01:05Z  rv_A1B2C3D4  turn  ?"], ["id_short", "2026-12-28T01:05Z  rv_a1b2c3  turn  ?"],
+    ["mark", head + "turn  x"], ["marks", head + "turn  ?!"], ["no_mark", head + "turn  "], ["extra", head + "turn  ?  console:t1"], ["newline", head + "turn  ?\nsecret"],
+    ["object", { toString() { return head + "turn  ?"; } }], ["null", null],
+  ];
+  out.public_lines = lineCases.filter((c) => rv.isPublicRow(c[1])).map((c) => c[0]).join(" ");
   out.frozen = rv.freezeText([
     "2026-12-28T01:05Z  rv_a1b2c3d4  turn>read>bash!  !",
     "2026-12-28T01:05Z  rv_a1b2c3d4  turn>read>bash!  !  console:t1",
     "2026-12-28T01:05Z  rv_a1b2c3d4  turn>/home/alice  !",
+    "2026-12-28T01:05Z  rv_a1b2c3d4  turn>constructor  !",
+    "2026-12-28T01:05Z  rv_a1b2c3d4  turn>__proto__  !",
+    "2026-12-28T01:05Z  rv_a1b2c3d4  turn>private_name  !",
+    "2026-12-28T01:05Z  rv_a1b2c3d4  private_name  ?",
     "2026-12-28T01:05:07Z  rv_a1b2c3d4  turn  ?",
     "2026-12-28T01:05Z  rv_A1B2C3D4  turn  ?",
     "2026-12-28T01:05Z  rv_a1b2c3d4  turn  ?\nsecret",
@@ -866,7 +1369,18 @@ func TestRearviewModuleUnits(t *testing.T) {
 		Then             string             `json:"then"`
 		Events           string             `json:"events"`
 		EventsStore      string             `json:"events_store"`
+		EventsClosed     string             `json:"events_closed"`
+		SweepMany        string             `json:"sweep_many"`
 		LedgerRead       string             `json:"ledger_read"`
+		LedgerReadBad    string             `json:"ledger_read_hostile"`
+		LedgerReadFrozen string             `json:"ledger_read_frozen"`
+		Counts           string             `json:"counts"`
+		FreezeAll        string             `json:"freeze_all"`
+		FreezeSome       string             `json:"freeze_some"`
+		FreezeNone       string             `json:"freeze_none"`
+		FreezeNoneText   string             `json:"freeze_none_text"`
+		FitRemoves       string             `json:"fit_removes"`
+		PublicLines      string             `json:"public_lines"`
 		Appended         string             `json:"appended"`
 		Capped           string             `json:"capped"`
 		Budget           string             `json:"budget"`
@@ -941,17 +1455,30 @@ func TestRearviewModuleUnits(t *testing.T) {
 		{"entry without a Console session", got.EntryBadSession, `{"i":"rv_a1b2c3d4","t":"2026-12-28T01:05Z","c":"turn?","m":"?"}`},
 		{"public row", got.Row, "2026-12-28T01:05Z  rv_a1b2c3d4  turn>read>bash!  !"},
 		// Only chains in the right shape are read back; words outside the vocabulary, notes, a
-		// session that is not a Console topic and the unknown key are gone.
-		{"store read", got.StoreRead, `{"v":1,"salt":"00112233","open":{"m_aaaaaaaaaaaaaaaaaaaaaa":{"i":"rv_0000000a","s":1000,"w":[["turn",-1,0],["bash",2,0],["read",0,0]]},"m_bbbbbbbbbbbbbbbbbbbbbb":{"i":"rv_0000000b","s":3601000,"w":[["turn",-1,0]]},"a_cccccccccccccccccccccc":{"i":"rv_0000000c","s":2000,"w":[["agent",-1,0],["read",0,1]]},"m_dddddddddddddddddddddd":{"i":"rv_0000000d","s":3000,"w":[["turn",-1,0],["grep",1,0]]}},"recent":[]}`},
+		// session that is not a Console topic, the unknown key and the closed entries an older
+		// version kept ("recent") are gone.
+		{"store read", got.StoreRead, `{"v":1,"salt":"00112233","open":{"m_aaaaaaaaaaaaaaaaaaaaaa":{"i":"rv_0000000a","s":1000,"w":[["turn",-1,0],["bash",2,0],["read",0,0]]},"m_bbbbbbbbbbbbbbbbbbbbbb":{"i":"rv_0000000b","s":3601000,"w":[["turn",-1,0]]},"a_cccccccccccccccccccccc":{"i":"rv_0000000c","s":2000,"w":[["agent",-1,0],["read",0,1]]},"m_dddddddddddddddddddddd":{"i":"rv_0000000d","s":3000,"w":[["turn",-1,0],["grep",1,0]]}}}`},
 		{"stale sweep closes with ?, keeps !", got.Swept, "1970-01-01T01:00Z  rv_0000000a  turn?>bash!>read  !"},
 		{"open after the sweep", got.StillOpen, "m_bbbbbbbbbbbbbbbbbbbbbb a_cccccccccccccccccccccc m_dddddddddddddddddddddd"},
 		{"an hour exactly is not stale: only the two older go", fmt.Sprint(got.NotYet), "2"},
 		{"a millisecond later it is", got.Then, "1970-01-01T02:00Z  rv_0000000b  turn?  ?"},
 		{"events", got.Events, " /  /  /  /  /  /  /  / turn?>bash! ! /  /  / agent>read? ? / turn? ? / coder? ?"},
-		{"ledger read", got.LedgerRead, `{"v":1,"rows":["2026-12-28T01:05Z  rv_00000001  turn  ?"],"sx":[0],"sessions":[""],"cap":10000,"cleared_at":100,"frozen":{"name":"x","at":"","count":0,"total":0,"partial":false,"text":"y"}}`},
-		{"append skips cleared and known entries", got.Appended, "2 2"},
-		{"cap drops the oldest", got.Capped, `{"v":1,"rows":["2026-12-28T01:05Z  rv_00000003  turn>read  ✓","2026-12-28T01:05Z  rv_00000004  turn>read  ✓","2026-12-28T01:05Z  rv_00000005  turn>read  ✓"],"sx":[0,1,2],"sessions":["","console:a","console:b"],"cap":3,"cleared_at":100,"total":3,"by_mark":{"ok":3,"unconfirmed":0,"failed":0}}`},
-		{"byte budget", got.Budget, "true true false true true true true true"},
+		{"a closed chain is a start and an entry, the entry with a Console session", got.EventsClosed, `e,s {"i":"rv_00000005","t":"1970-01-01T00:00Z","c":"coder?","m":"?","x":{"session":"console:t7"}}`},
+		{"a sweep of 20 chains gives 20 records and 20 rows", got.SweepMany, "20 true 0 20 20 20 true"},
+		{"ledger read", got.LedgerRead, `{"v":1,"rows":["2026-12-28T01:05Z  rv_00000001  turn  ?"],"sx":[0],"sessions":[""],"cap":10000,"cleared_at":100,"seq":1}`},
+		{"ledger read keeps only public lines", got.LedgerReadBad, `{"v":1,"rows":["2026-12-28T01:05Z  rv_00000002  turn>read  ✓","2026-12-28T01:05Z  rv_00000004  agent?  ?"],"sx":[2,0],"sessions":["","console:a","console:b"],"cap":10000,"cleared_at":0,"seq":9,"view":{"mark":"!"}}`},
+		{"ledger read keeps a frozen text of public lines, with its own count", got.LedgerReadFrozen, `{"v":1,"rows":["2026-12-28T01:05Z  rv_00000002  turn>read  ✓"],"sx":[0],"sessions":[""],"cap":10000,"cleared_at":0,"seq":2,"ack":{"count":2,"at":"2026-12-28T01:05Z","total":4,"seq":2},"frozen":{"name":"rearview-20261228-0105.txt","at":"2026-12-28T01:05Z","count":1,"total":1,"partial":false,"text":"2026-12-28T01:05Z  rv_00000002  turn>read  ✓\n"}}`},
+		// The last of them names a session that is not a Console topic: the entry is kept, without it.
+		{"append skips entries from before a clear and entries that are not public", got.Appended, "2 3 5"},
+		{"counts remove nothing", got.Counts, "true 300 300 300 300 true"},
+		{"freeze of all", got.FreezeAll, "true rearview-20261228-0105.txt 2026-12-28T01:05Z 300 300 false true true true"},
+		{"freeze of the newest that fit", got.FreezeSome, "true rearview-20261228-0105.txt 2026-12-28T01:05Z 10 300 true true true true"},
+		{"freeze with no room still answers", got.FreezeNone, "true rearview-20261228-0105.txt 2026-12-28T01:05Z 0 300 true true true true"},
+		{"freeze with no room: empty text", got.FreezeNoneText, `""`},
+		{"fitting removes the frozen text, then the oldest; seq stays", got.FitRemoves, "true false 300 true"},
+		{"public lines", got.PublicLines, "plain unsure all25"},
+		{"cap drops the oldest", got.Capped, `{"v":1,"rows":["2026-12-28T01:05Z  rv_00000004  turn>read  ✓","2026-12-28T01:05Z  rv_00000005  turn>read  ✓","2026-12-28T01:05Z  rv_00000009  turn>read  ✓"],"sx":[1,2,0],"sessions":["","console:a","console:b"],"cap":3,"cleared_at":100,"seq":5,"total":3,"by_mark":{"ok":3,"unconfirmed":0,"failed":0}}`},
+		{"byte budget", got.Budget, "true true false true true true true true 500"},
 		{"frozen text passes public lines only", got.Frozen, "2026-12-28T01:05Z  rv_a1b2c3d4  turn>read>bash!  !\n2026-12-28T01:06Z  rv_00000002  agent?  ?\n"},
 		{"frozen text of nothing", got.FrozenEmpty, `""`},
 		{"row filter", got.Matches, "true false false true true true false false"},
@@ -970,8 +1497,9 @@ func TestRearviewModuleUnits(t *testing.T) {
 				t.Errorf("%q is in the store after the events: %s", secret, got.EventsStore)
 			}
 		}
-		if !strings.Contains(got.EventsStore, `"x":{"session":"console:t7"}`) {
-			t.Errorf("the coder entry lost its Console session: %s", got.EventsStore)
+		// Every chain closed: the store is back to its salt.
+		if !regexp.MustCompile(`^\{"v":1,"salt":"[0-9a-f]+","open":\{\}\}$`).MatchString(got.EventsStore) {
+			t.Errorf("the store after the events = %s", got.EventsStore)
 		}
 	})
 }
