@@ -351,6 +351,7 @@ func newConsoleLocalRuntimeWithContext(ctx context.Context, cfg serveConfig, rea
 	}
 	if strings.TrimSpace(gen.paths.StateDir) != "" {
 		pluginmemory.For(gen.paths.StateDir).SetOrchestration(out)
+		pluginservice.For(gen.paths.StateDir).SetOrchestration(out)
 	}
 	return out, nil
 }
@@ -1051,6 +1052,7 @@ func (r *consoleLocalRuntime) Close() {
 	}
 	if strings.TrimSpace(r.runtimePaths.StateDir) != "" {
 		pluginmemory.For(r.runtimePaths.StateDir).SetOrchestration(nil)
+		pluginservice.For(r.runtimePaths.StateDir).ReleaseOrchestration(r)
 	}
 	if r.inspectors != nil {
 		_ = r.inspectors.Close()
