@@ -57,3 +57,6 @@ The first guess was that a config reload re-starts services without re-binding t
 - That a config reload loses the binding. Reading master says it does not; nothing was run.
 - That the start-up window (gap 1) can be hit in practice by the swarm service.
 - What the uncommitted changes in the build tree of the running binary were (`vcs.modified=true`).
+
+## lyric · 2026-12-29 00:46
+Parked in stop/ at the owner's request (2026-12-29 00:46 JST): do not build for now. A build run picked this item up at 00:45 JST and was canceled before committing anything; its worktree is clean at the base commit.
