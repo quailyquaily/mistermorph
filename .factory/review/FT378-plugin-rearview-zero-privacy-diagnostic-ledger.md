@@ -1,3 +1,7 @@
+---
+branch: factory/FT378-plugin-rearview-zero-privacy-diagnostic-ledger
+round: 1
+---
 # Plugin (`plugins/rearview`): zero-privacy closed-vocabulary diagnostic ledger and freeze Canvas
 
 ## lyric · 2026-12-28 01:05
@@ -34,3 +38,20 @@ Build an official installable plugin at `plugins/rearview/` implementing the **R
 - `logo.png` (validated square 256×256–512×512 PNG).
 - `canvas/index.html`: narrow-first (`280px+`), Aojashin/Midnight-aligned monochrome diagnostic viewer showing total entries, mark breakdown (`✓` / `?` / `!`), filter by mark or waypoint, clickable rows (`open_session` jump when `x.session` exists), and one-click **Freeze & Copy** preview modal showing the exact 4-column plaintext.
 - Validate with `morph plugins validate ./plugins/rearview` and add Go + JS unit tests verifying closed-vocabulary collapsing, monotonic mark downgrade, stale chain sweep, and zero-leak `freeze` output.
+
+## factory · plan · 2026-12-28 14:53
+
+Behaviour: UserPromptSubmit opens the main chain (root `turn`, `?`); a Direct Coder TurnEnd with no open chain creates and closes a `coder`-root chain. PreToolUse records the waypoint in flight, PostToolUse marks it verified, PostToolUseFailure marks it failed; SubagentStart/SubagentEnd open and close a separate `agent` chain keyed by agent_id, and tool calls carrying agent_id join that chain. TurnEnd closes the main chain (error adds `provider!`, waiting/cancelled close at least `?`, done keeps the chain as-is). Open chains older than 60 minutes are swept to `?` on the next hook. Empty ledger shows zeros; freeze of an empty ledger is empty text. Canvas actions: filter (mark/waypoint view, no ledger mutation), freeze (exact 4-column plaintext for copy), ack_milestone (records an ack count/minute/size; never alters marks), clear (empties the ledger). No hook ever returns context (no SessionStart/UserPromptSubmit injection) and no hook throws.
+
+Design: plugins/rearview/hooks.js holds the closed 25-waypoint vocabulary (explicit allowlist; mcp/plugin/skill families collapse; unrecognized, over-long, `__proto__`/`constructor` names dropped fail-closed), monotonic marks (a mark only worsens within a chain, so fail-then-retry keeps `!`), minute-precision timestamps, and entries of exactly `{i,t,c,m,x}` where `x.session` is the only local column. The moejs host has no filesystem and hooks/actions have separate host.storage files, so the ledger lives in canvas state.json (the one store both sides read; capped by ledger_cap and by 1,000,000 bytes), open chains live in hooks storage, and freeze/filter/clear act on the whole ledger. A frozen text that cannot fit whole is partial (newest fitting lines) and flagged as such.
+
+Scope: plugins/rearview/ plus one listing row each in plugins/README.md, docs/plugins.md, web/vitepress/docs/guide/plugins.md and AGENTS.md, and internal/plugins/rearview_test.go. No agent.Engine change, no network code.
+
+Decisions: the ledger is not a literal ledger.jsonl file and freeze does not write frozen/*.txt, because no moejs host API can write arbitrary plugin-data files (documented in the plugin README); x.session is set only for console:<topic_id> sessions, since a JS hook otherwise receives only a UUID session_id and making native turns clickable needs a host contract change; `reference` is reserved vocabulary and never emitted; `tool` covers built-ins with no waypoint of their own; `t` is the minute the entry closed.
+
+Checking: Go tests driving the installed plugin through the Store/Run APIs plus moejs-VM unit cases (vocabulary collapse, monotonic downgrade, stale sweep, cap/size, zero-leak freeze); `morph plugins validate ./plugins/rearview`; full factory test.
+
+## factory · 2026-12-28 14:53
+
+Built on `factory/FT378-plugin-rearview-zero-privacy-diagnostic-ledger` (round 1), commits `5338f8cfe` (plugin + tests) and `e45e9b42e` (docs). Two deviations from the plan, both recorded above: the ledger lives in canvas state.json because hooks and Canvas actions have separate host.storage files and JS has no filesystem (no code writes a literal ledger.jsonl or frozen/*.txt; the plugin README says so), and x.session is empty except for console:<topic_id> sessions. PreToolUse records a call in flight instead of visiting at `?`, so a later verified result can still land; a call with no result closes at `?`. Session/agent ids are kept only as salted hashes while a chain is open. Installs: none. Tests: gofmt clean, go vet clean, `go test ./...` passes (186 packages ok, gate exit 0), `morph plugins validate ./plugins/rearview` OK, and the new Rearview tests pass; the coder also ran mutation checks (seven deliberate breaks of hooks.js each failed the tests) and a headless-Chrome probe of the Canvas at 280px and 900px (list, filters, open_session rows, freeze modal, copy, two-press clear; no overflow or console errors) with a stubbed bridge. Not checked in a real Console/desktop/mobile web view, and no live provider run (hooks driven through the Go Run/Store APIs only). Outside the worktree the coder wrote the Go build cache (~/.cache/go-build) and one memory note under its own ~/.claude projects folder; no /tmp paths were named for this item.
+
