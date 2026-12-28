@@ -48,11 +48,19 @@ type CatalogServer struct {
 type ToolSearchOptions struct {
 	Catalog ToolCatalog
 	Hidden  func(tools.Tool) bool
+	// Allow, when non-nil, enforces a tool-level allowlist (such as a role's Tools allowlist) on
+	// every tool loaded from Catalog, surfaced by tool_search, or restored from visible/found
+	// state, so no deferred, resumed, or MCP search path can drop the role's allowlist.
+	Allow func(name string) bool
 	// Visible names hidden tools that are visible from the first request: always-loaded tools,
 	// tools found earlier in the conversation, and tools of servers the task referenced.
 	Visible []string
 	// MaxFound bounds the tools one run can find; zero uses DefaultMaxFoundTools.
 	MaxFound int
+}
+
+func (o *ToolSearchOptions) allowsTool(e *Engine, name string) bool {
+	return !e.isToolDisabled(name) && (o == nil || o.Allow == nil || o.Allow(name))
 }
 
 // WithToolSearch enables tool search. Without it every registered tool is visible, as before.
@@ -161,30 +169,43 @@ func (e *Engine) startToolSearch(ctx context.Context, names []string, found []st
 	search := &runToolSearch{opts: e.toolSearch, visible: make(map[string]bool)}
 	var missing []string
 	for _, name := range dedupeNames(names) {
+		if !e.toolSearch.allowsTool(e, name) {
+			continue
+		}
 		if _, ok := e.registry.Get(name); !ok {
 			missing = append(missing, name)
 		}
 	}
 	if len(missing) > 0 && e.toolSearch.Catalog != nil {
 		for _, tool := range e.toolSearch.Catalog.LoadTools(ctx, missing) {
+			if !e.toolSearch.allowsTool(e, tool.Name()) {
+				continue
+			}
 			if _, exists := e.registry.Get(tool.Name()); !exists {
 				_ = e.registry.Register(tool)
 			}
 		}
 	}
 	for _, tool := range e.registry.All() {
-		if !e.toolSearch.Hidden(tool) {
+		if !e.isToolDisabled(tool.Name()) && !e.toolSearch.Hidden(tool) {
 			search.visible[tool.Name()] = true
 		}
 	}
 	for _, name := range dedupeNames(names) {
+		if !e.toolSearch.allowsTool(e, name) {
+			continue
+		}
 		if _, ok := e.registry.Get(name); ok {
 			search.visible[name] = true
 		} else {
 			e.log.Info("tool_search_initial_tool_unavailable", "tool", name)
 		}
 	}
-	search.found = dedupeNames(found)
+	for _, name := range dedupeNames(found) {
+		if e.toolSearch.allowsTool(e, name) {
+			search.found = append(search.found, name)
+		}
+	}
 	return search
 }
 
@@ -252,6 +273,9 @@ func (e *Engine) unknownToolMessage(st *engineLoopState, name string) string {
 	if st == nil || st.search == nil {
 		return fmt.Sprintf("Error: tool '%s' not found. Available tools: %s", name, e.registry.ToolNames())
 	}
+	if e.isToolDisabled(toolSearchToolName) {
+		return fmt.Sprintf("Error: tool '%s' not found. Available tools: %s", name, e.visibleRegistry(st.search).ToolNames())
+	}
 	return fmt.Sprintf("Error: tool '%s' is not available. Available tools: %s. Use %s to find other tools; a found tool can be called from the next step.",
 		name, e.visibleRegistry(st.search).ToolNames(), toolSearchToolName)
 }
@@ -283,7 +307,7 @@ func (e *Engine) applyFoundTools(st *engineLoopState) {
 	added := make([]string, 0, len(pending)+len(search.handoff))
 	for _, tool := range search.handoff {
 		name := tool.Name()
-		if search.visible[name] {
+		if !search.opts.allowsTool(e, name) || search.visible[name] {
 			continue
 		}
 		if _, exists := e.registry.Get(name); !exists {
@@ -298,7 +322,7 @@ func (e *Engine) applyFoundTools(st *engineLoopState) {
 	search.handoff = nil
 	for _, tool := range pending {
 		name := tool.Name()
-		if search.visible[name] {
+		if !search.opts.allowsTool(e, name) || search.visible[name] {
 			continue
 		}
 		if _, exists := e.registry.Get(name); !exists {
@@ -427,13 +451,16 @@ func (t *toolSearchTool) Execute(ctx context.Context, params map[string]any) (st
 			return "", fmt.Errorf("%v (retrying may help if the server was briefly unreachable)", err)
 		}
 		for _, tool := range serverTools {
+			if !search.opts.allowsTool(t.engine, tool.Name()) {
+				continue
+			}
 			if m, ok := matchTool(query, tool); ok {
 				matches = append(matches, m)
 			}
 		}
 	} else {
 		for _, tool := range t.engine.registry.All() {
-			if !search.opts.Hidden(tool) {
+			if !search.opts.Hidden(tool) || !search.opts.allowsTool(t.engine, tool.Name()) {
 				continue
 			}
 			if m, ok := matchTool(query, tool); ok {

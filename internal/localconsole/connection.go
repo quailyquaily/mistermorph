@@ -132,6 +132,13 @@ func (c Connection) Call(ctx context.Context, method, route string, in any) (int
 		return 0, nil, errors.New("local Console is unavailable")
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return resp.StatusCode, data, err
+	const maxCallResponseBytes = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCallResponseBytes+1))
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	if len(data) > maxCallResponseBytes {
+		return resp.StatusCode, nil, errors.New("local Console response exceeded maximum size")
+	}
+	return resp.StatusCode, data, nil
 }

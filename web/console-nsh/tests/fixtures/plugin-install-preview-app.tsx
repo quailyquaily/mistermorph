@@ -21,12 +21,15 @@ const PREVIEW = {
   ],
   mcp_servers: [{ name: "notes", type: "stdio", command: "uvx", args: ["notes-mcp-server"] }],
   memory: { entry: "memory/notes.js" },
+  tools: { entry: "tools/notes.js" },
+  service: { entry: "service/worker.js" },
   env: { RYUGI_HOSTS_CONFIG: "${MORPH_PLUGIN_ROOT}/.morph-plugin/hosts.json" },
   skipped: ["monitors"],
 };
 
 const CASES: Record<string, { preview: Record<string, unknown> | null; commit?: string; replace?: boolean }> = {
   ready: { preview: PREVIEW },
+  service_error: { preview: { ...PREVIEW, service: undefined, service_problem: 'service.entry "service/worker.js" does not exist' } },
   replace: { preview: { ...PREVIEW, installed: true, installed_source: "https://github.com/Innei/artideck.git", installed_version: "1.135.0" }, replace: true },
   installed: { preview: { ...PREVIEW, installed: true } },
   builtin: { preview: { ...PREVIEW, installed: true, builtin: true }, replace: true },

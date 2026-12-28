@@ -125,7 +125,7 @@ All plugin schemas and module interfaces live under [`assets/schema/`](https://g
 
 - `morph-plugin.schema.json` (`morph-plugin.example.json`): full `.morph-plugin/plugin.json` JSON Schema.
 - `morph-plugin-hook-input.schema.json` & `morph-plugin-hook-output.schema.json`: JSON Schemas for hook stdin payloads and stdout responses.
-- `morph-plugin-memory.d.ts`, `morph-plugin-channel.d.ts`, and `morph-plugin-host.d.ts`: TypeScript declarations for `moejs` memory modules, channel modules, and their `host` runtime API.
+- `morph-plugin-hooks.d.ts`, `morph-plugin-tools.d.ts`, `morph-plugin-service.d.ts`, `morph-plugin-memory.d.ts`, `morph-plugin-channel.d.ts`, and `morph-plugin-host.d.ts`: TypeScript declarations (with `*.example.js` starter modules) for `moejs` hooks/Canvas actions, custom tools, background services, memory modules, channel modules, and their `host` runtime API.
 
 Check a folder locally without installing it:
 

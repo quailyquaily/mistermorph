@@ -57,10 +57,11 @@
       "items": {
         "type": "string",
         "enum": [
+          "orchestration",
           "voice",
           "workspace"
         ],
-        "description": "voice: the plugin's Console page may run voice turns (microphone, transcription, speech) through the host. workspace: the page and its action commands are told the workspace of the conversation they are open beside."
+        "description": "orchestration: the plugin may create, message, read and stop Console conversations through `morph plugins topic` and `host.topics`. voice: the plugin's Console page may run voice turns (microphone, transcription, speech) through the host. workspace: the page and its action commands are told the workspace of the conversation they are open beside."
       }
     },
     "hooks": {
@@ -124,6 +125,12 @@
     },
     "memory": {
       "$ref": "#/$defs/memory"
+    },
+    "tools": {
+      "$ref": "#/$defs/tools"
+    },
+    "service": {
+      "$ref": "#/$defs/service"
     }
   },
   "$defs": {
@@ -158,12 +165,20 @@
               "description": "After a tool call that failed. The matcher is tried against the tool's name.",
               "$ref": "#/$defs/hookGroups"
             },
+            "SubagentStart": {
+              "description": "When an in-process sub-agent (spawn) starts. The matcher is tried against agent_type when the sub-agent has a role. The hook's output is ignored.",
+              "$ref": "#/$defs/hookGroups"
+            },
+            "SubagentEnd": {
+              "description": "When an in-process sub-agent (spawn) finishes (done, error, or cancelled). The matcher is tried against agent_type when the sub-agent has a role. The hook's output is ignored.",
+              "$ref": "#/$defs/hookGroups"
+            },
             "Stop": {
               "description": "When the agent is about to give its reply. A hook can send it back to work.",
               "$ref": "#/$defs/hookGroups"
             },
             "TurnEnd": {
-              "description": "Once, in the background, after a chat run's reply is final. The hook's output is ignored.",
+              "description": "In the background when a native or Direct Coder turn transitions to waiting or finishes (done, error, or cancelled). The hook's output is ignored.",
               "$ref": "#/$defs/hookGroups"
             }
           },
@@ -187,7 +202,7 @@
           },
           "hooks": {
             "type": "array",
-            "description": "What to do, in order: shell commands, and calls of tools of the plugin's own MCP servers.",
+            "description": "What to do, in order: shell commands, calls of tools of the plugin's own MCP servers, and in-process moejs JavaScript functions.",
             "items": {
               "type": "object",
               "properties": {
@@ -195,9 +210,10 @@
                   "type": "string",
                   "enum": [
                     "command",
-                    "mcp_tool"
+                    "mcp_tool",
+                    "js"
                   ],
-                  "description": "command (the default) runs a shell command; mcp_tool calls a tool of one of the plugin's own MCP servers. Other types are left out."
+                  "description": "command (the default) runs a shell command; mcp_tool calls a tool of one of the plugin's own MCP servers; js runs an exported ES module function in the embedded moejs runtime. Other types are left out."
                 },
                 "command": {
                   "type": "string",
@@ -217,6 +233,16 @@
                 "input": {
                   "type": "object",
                   "description": "For mcp_tool: the tool's arguments. In a text value, ${path} is filled in from the event, for example ${prompt}, ${tool_input.file_path} or ${audience.kind}; a value that is one reference and nothing else keeps the event's own type. What the tool answers is read as a command's output is."
+                },
+                "entry": {
+                  "type": "string",
+                  "description": "For js: a relative .js or .mjs module inside the plugin's folder.",
+                  "pattern": "^[^/\\\\].*\\.m?js$"
+                },
+                "export": {
+                  "type": "string",
+                  "description": "For js: the exported function name called as fn(host, input). Defaults to onHook.",
+                  "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,127}$"
                 },
                 "timeout": {
                   "type": "number",
@@ -245,8 +271,42 @@
                       "server",
                       "tool"
                     ]
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "js"
+                      }
+                    }
                   },
-                  "else": {
+                  "then": {
+                    "required": [
+                      "entry"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "not": {
+                      "required": [
+                        "type"
+                      ],
+                      "properties": {
+                        "type": {
+                          "enum": [
+                            "mcp_tool",
+                            "js"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "then": {
                     "required": [
                       "command"
                     ]
@@ -530,16 +590,46 @@
               },
               "command": {
                 "type": "string",
-                "description": "A shell command the action runs, without a model turn. Without it, the action is a task for the agent, guided by instructions."
+                "description": "A shell command the action runs, without a model turn. Mutually exclusive with entry; without either, the action is a task for the agent, guided by instructions."
+              },
+              "entry": {
+                "type": "string",
+                "description": "A relative .js or .mjs module in the plugin's folder that runs the action in-process via moejs without bash or a model turn. Mutually exclusive with command.",
+                "pattern": "^[^/\\\\].*\\.m?js$"
+              },
+              "export": {
+                "type": "string",
+                "description": "For entry: the exported function name called as fn(host, {plugin, action, args, workspace}). Defaults to onAction (falling back to the action's name).",
+                "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,127}$"
               },
               "timeout": {
                 "type": "number",
                 "exclusiveMinimum": 0,
                 "maximum": 120,
                 "default": 30,
-                "description": "Seconds the command may run."
+                "description": "Seconds the command or JS module may run."
               }
-            }
+            },
+            "not": {
+              "required": [
+                "command",
+                "entry"
+              ]
+            },
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "export"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "entry"
+                  ]
+                }
+              }
+            ]
           }
         },
         "instructions": {
@@ -705,6 +795,53 @@
             ],
             "description": "owner: the owner's own conversations. contact: a conversation with one other person. conversation: a group."
           }
+        }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "description": "Custom tools implemented in an embedded moejs ES module, without starting an external MCP server. The module exports tools (an array of up to 32 {name, description, schema?} tool definitions) and execute(host, req), registered as plugin_<plugin>__<tool>.",
+      "required": [
+        "entry"
+      ],
+      "properties": {
+        "entry": {
+          "type": "string",
+          "description": "The module, a relative .js or .mjs file in the plugin's folder. It must export a tools array and execute(host, req).",
+          "pattern": "^[^/\\\\].*\\.m?js$"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "What these tools are for, used as fallback metadata when an exported tool omits its own description."
+        },
+        "on_demand": {
+          "type": "boolean",
+          "description": "Defer these tools behind tool_search (or explicit $plugin_<name> references) when tool search is active."
+        },
+        "tool_search": {
+          "type": "object",
+          "description": "Tool search visibility settings for this plugin's JS tools.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "When true, marks the plugin's JS tools as deferred so they stay hidden until discovered via tool_search or referenced with $plugin_<name>."
+            }
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "description": "A zero-token background worker implemented in an embedded moejs ES module. While the plugin is enabled, the runtime supervises run(host, signal) with bounded backoff and tears it down when the plugin is disabled, updated, reconfigured, or removed.",
+      "required": [
+        "entry"
+      ],
+      "properties": {
+        "entry": {
+          "type": "string",
+          "description": "The module, a relative .js or .mjs file in the plugin's folder. It must export run(host, signal).",
+          "pattern": "^[^/\\\\].*\\.m?js$"
         }
       }
     }

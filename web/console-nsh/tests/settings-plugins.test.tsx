@@ -771,3 +771,62 @@ test("Plugins: square logos render in list, detail, install preview, and Canvas 
   expect(app.layout("id:chat-plugin-preview-logo")?.height).toBe(36);
   await app.waitUntil(() => logoDownloads.includes("/plugins/logo?preview_id=pp_logo&v=fedcba9876543210"));
 });
+
+test("Plugins: service entry and service_problem render in Settings detail and install preview", async () => {
+  const WITH_SERVICE = {
+    name: "poller",
+    source: "https://github.com/acme/poller.git",
+    enabled: true,
+    version: "1.0.0",
+    skills: [],
+    hooks: [],
+    tools: { entry: "tools/query.js" },
+    service: { entry: "service/poller.js" },
+  };
+  const BROKEN_SERVICE = {
+    name: "broken-svc",
+    source: "https://github.com/acme/broken-svc.git",
+    enabled: true,
+    skills: [],
+    hooks: [],
+    service_problem: 'service.entry "missing.js" does not exist',
+  };
+  const SERVICE_PREVIEW = {
+    ...PREVIEW,
+    preview_id: "pp_svc",
+    name: "poller",
+    service: { entry: "service/poller.js" },
+  };
+  const { app } = await openFixture({
+    view: "plugins",
+    api: {
+      "GET /settings/plugins": list(WITH_SERVICE, BROKEN_SERVICE),
+      "POST /settings/plugins/preview": { status: 200, body: { ok: true, preview: SERVICE_PREVIEW } },
+    },
+  });
+
+  await app.waitFor("label:poller");
+  await app.press("label:poller");
+  await app.waitFor("id:plugins-service");
+  expect(app.shows("id:plugins-tools")).toBe(true);
+  expect(app.texts()).toContain("service/poller.js");
+  expect(app.texts()).toContain("tools/query.js");
+  expect(app.shows("id:plugins-service-problem")).toBe(false);
+
+  await app.press("id:plugins-pane-close");
+  await app.waitFor("id:plugins-pane", { state: "gone" });
+  await app.press("label:broken-svc");
+  await app.waitFor("id:plugins-service-problem");
+  expect(app.texts()).toContain('service.entry "missing.js" does not exist');
+  expect(app.shows("id:plugins-service")).toBe(false);
+
+  await app.press("id:plugins-pane-close");
+  await app.waitFor("id:plugins-pane", { state: "gone" });
+  await app.press("id:plugins-add");
+  await app.waitFor("id:plugins-source");
+  await app.type("id:plugins-source", "https://github.com/acme/poller");
+  await app.press("id:plugins-preview");
+  await app.waitFor("id:chat-plugin-preview");
+  expect(app.texts()).toContain("Service");
+  expect(app.texts()).toContain("service/poller.js");
+});

@@ -1574,6 +1574,9 @@ func (e *Engine) executeFoundToolWithMeta(ctx context.Context, st *engineLoopSta
 	if toolHooks := e.effectiveToolHooks(ctx); len(toolHooks) > 0 {
 		toolCtx = withInheritedToolHooks(toolCtx, toolHooks)
 	}
+	if subagentHooks := e.effectiveSubagentHooks(ctx); len(subagentHooks) > 0 {
+		toolCtx = withInheritedSubagentHooks(toolCtx, subagentHooks)
+	}
 
 	observation, toolErr := tool.Execute(toolCtx, cloneToolParams(tc.Params))
 	if toolErr != nil {

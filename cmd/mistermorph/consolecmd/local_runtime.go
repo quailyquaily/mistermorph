@@ -52,7 +52,10 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/personautil"
+	"github.com/quailyquaily/mistermorph/internal/pluginmemory"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/pluginservice"
+	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/promptprofile"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
@@ -177,6 +180,7 @@ type consoleLocalRuntime struct {
 	workspaceStore        *workspace.Store
 	runtimePaths          runtimepaths.Paths
 	runtimePathsSet       bool
+	releasePluginServices func()
 	taskPersistence       bool
 	handlerMu             sync.RWMutex
 	handler               http.Handler
@@ -194,9 +198,15 @@ type consoleLocalRuntime struct {
 	taskLimiter *runtimecore.ResizableLimiter
 	// soloMu keeps Solo's thread records (cards and summaries) written one at a time; soloSyncs
 	// counts the card updates under way (solo.go).
-	soloMu            sync.Mutex
-	soloSyncs         sync.WaitGroup
-	soloReady         atomic.Bool
+	soloMu    sync.Mutex
+	soloSyncs sync.WaitGroup
+	soloReady atomic.Bool
+	// orchestrationMu serializes idle-doorbell check-and-submit across orchestration callers so a
+	// doorbell check never races with another orchestration submission on the same runtime.
+	orchestrationMu   sync.Mutex
+	settledMu         sync.RWMutex
+	settledAtByTopic  map[string]time.Time
+	orchestrationNow  func() time.Time
 	coderSessions     codersessions.Sessions
 	awayRecapFlights  singleflight.Group
 	awayRecapNow      func() time.Time
@@ -243,6 +253,7 @@ func newConsoleLocalRuntimeWithContext(ctx context.Context, cfg serveConfig, rea
 	store, err := daemonruntime.NewConsoleFileStore(daemonruntime.ConsoleFileStoreOptions{
 		Context: ctx,
 		OnTaskUpdate: func(previous, next daemonruntime.TaskInfo, trigger daemonruntime.TaskTrigger) {
+			out.observeOrchestrationTaskSettled(previous, next)
 			out.notificationHub.PublishTaskCompletion(previous, next, trigger)
 			out.observeSoloThreadTask(previous, next, trigger)
 		},
@@ -295,6 +306,7 @@ func newConsoleLocalRuntimeWithContext(ctx context.Context, cfg serveConfig, rea
 	// Chat tasks ask their elevated commands on approval cards, so they need no desktop dialog.
 	elevate.OfferClientApprovals()
 	out.workspaceStore = workspace.NewStore(gen.paths.WorkspaceAttachmentsPath)
+	out.workspaceStore.ActiveWorktreeCheck = out.worktreeActive
 	// Each topic runs its tasks in order; independent topics share console.max_concurrency
 	// slots. The limiter outlives generations so a reload resizes it without dropping work.
 	out.taskLimiter = runtimecore.NewResizableLimiter(consoleMaxConcurrencyFromReader(gen.reader))
@@ -336,6 +348,9 @@ func newConsoleLocalRuntimeWithContext(ctx context.Context, cfg serveConfig, rea
 	// Incognito topics a stopped process left are gone from the store; so is the rest of them now.
 	for _, id := range store.LeftIncognitoTopicIDs() {
 		out.forgetTopicState(id)
+	}
+	if strings.TrimSpace(gen.paths.StateDir) != "" {
+		pluginmemory.For(gen.paths.StateDir).SetOrchestration(out)
 	}
 	return out, nil
 }
@@ -754,7 +769,16 @@ func (r *consoleLocalRuntime) currentWorkspaceStore() *workspace.Store {
 	}
 	r.generationMu.RLock()
 	store := r.workspaceStore
+	needHook := store != nil && store.ActiveWorktreeCheck == nil
 	r.generationMu.RUnlock()
+	if needHook {
+		r.generationMu.Lock()
+		if r.workspaceStore != nil && r.workspaceStore.ActiveWorktreeCheck == nil {
+			r.workspaceStore.ActiveWorktreeCheck = r.worktreeActive
+		}
+		store = r.workspaceStore
+		r.generationMu.Unlock()
+	}
 	return store
 }
 
@@ -799,6 +823,7 @@ func (r *consoleLocalRuntime) applyPreparedGenerationLocked(generation *consoleL
 	r.generation = generation
 	if r.workspaceStore == nil && generation != nil {
 		r.workspaceStore = workspace.NewStore(generation.paths.WorkspaceAttachmentsPath)
+		r.workspaceStore.ActiveWorktreeCheck = r.worktreeActive
 	}
 	r.generationMu.Unlock()
 	r.handlerMu.Lock()
@@ -814,6 +839,21 @@ func (r *consoleLocalRuntime) applyPreparedGenerationLocked(generation *consoleL
 	slog.SetDefault(r.currentLogger())
 	r.reloadAwarenessLoop()
 	r.reloadAgentLinkRunner()
+	if generation != nil {
+		if stateDir := strings.TrimSpace(generation.paths.StateDir); stateDir != "" {
+			pluginsActive := strings.TrimSpace(generation.paths.PluginsDir) != ""
+			if r.releasePluginServices == nil {
+				r.releasePluginServices = pluginservice.For(stateDir).Acquire(context.Background(), pluginsActive, r.currentLogger(), func() {
+					plugintools.For(stateDir).Close()
+				})
+			} else if pluginsActive {
+				pluginservice.For(stateDir).Reconcile(context.Background(), r.currentLogger())
+			} else {
+				pluginservice.For(stateDir).Close()
+				plugintools.For(stateDir).Close()
+			}
+		}
+	}
 	if prevGeneration != nil {
 		prevGeneration.retire()
 	}
@@ -994,6 +1034,13 @@ func (r *consoleLocalRuntime) Close() {
 	}
 	r.stopAwarenessLoop()
 	r.stopAgentLinkRunner()
+	if r.releasePluginServices != nil {
+		r.releasePluginServices()
+		r.releasePluginServices = nil
+	} else if stateDir := strings.TrimSpace(r.runtimePaths.StateDir); stateDir != "" {
+		pluginservice.For(stateDir).Close()
+		plugintools.For(stateDir).Close()
+	}
 	r.coderSessions.Close()
 	if r.bus != nil {
 		_ = r.bus.Close()
@@ -1001,6 +1048,9 @@ func (r *consoleLocalRuntime) Close() {
 	r.soloSyncs.Wait()
 	if r.store != nil {
 		_ = r.store.FlushSnapshot()
+	}
+	if strings.TrimSpace(r.runtimePaths.StateDir) != "" {
+		pluginmemory.For(r.runtimePaths.StateDir).SetOrchestration(nil)
 	}
 	if r.inspectors != nil {
 		_ = r.inspectors.Close()
@@ -1493,6 +1543,7 @@ func (r *consoleLocalRuntime) forgetTopicState(id string) {
 		}
 	}
 	r.clearTopicRecaps(id)
+	r.forgetTopicSettledAt(id)
 }
 
 func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.RoutesOptions {
@@ -1518,6 +1569,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			TopicDeleter: topicDeleterFunc(r.deleteTopic),
 			CreateTopic: func(title string) (daemonruntime.TopicInfo, error) {
 				return r.store.CreateNamedTopic(sanitizeConsoleTopicTitle(title))
+			},
+			CreateTopicWithRequest: func(ctx context.Context, req daemonruntime.CreateTopicRequest) (daemonruntime.TopicInfo, error) {
+				return r.createTopicWithRequest(ctx, generation, req)
 			},
 			SetTopicTags:     r.store.SetTopicTags,
 			SetTopicPlugins:  r.store.SetTopicPlugins,
@@ -1574,6 +1628,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			Approve: r.approveApproval,
 			Deny:    r.denyApproval,
 		},
+		Orchestration: r,
 		Workspace: daemonruntime.WorkspaceRoutes{
 			Get: func(ctx context.Context, topicID string) (daemonruntime.WorkspaceResolution, error) {
 				return r.workspaceForTopic(ctx, topicID, defaultWorkspaceDir)
@@ -1601,6 +1656,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			Forget: func(_ context.Context, dir string) (daemonruntime.KnownWorkspaceChange, error) {
 				return ownertools.ForgetWorkspace(r.knownWorkspaceDeps(generation), dir)
 			},
+			WorktreesList:   r.listManagedWorktrees,
+			WorktreesCreate: r.createManagedWorktree,
+			WorktreesRemove: r.removeManagedWorktree,
 		},
 		HealthEnabled:       true,
 		RuntimePaths:        paths,
@@ -1795,7 +1853,26 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 	}
 	reqCoder := strings.ToLower(strings.TrimSpace(req.Coder))
 	reqStartedFrom := strings.TrimSpace(req.StartedFrom)
+	reqRole := strings.TrimSpace(req.Role)
 	topicID := strings.TrimSpace(req.TopicID)
+	var resolvedCreationRole resolvedTopicCreationRole
+	if reqRole != "" {
+		if topicID != "" {
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("role is only valid when creating a new topic")
+		}
+		if req.Incognito {
+			return daemonruntime.SubmitTaskResponse{}, daemonruntime.BadRequest("an incognito topic cannot take an explicit role")
+		}
+		var roleErr error
+		resolvedCreationRole, roleErr = resolveExplicitTopicRole(ctx, generation, reqRole, reqCoder, req.LLMProfile)
+		if roleErr != nil {
+			return daemonruntime.SubmitTaskResponse{}, roleErr
+		}
+		reqCoder = resolvedCreationRole.Coder
+		if reqCoder == "" && strings.TrimSpace(req.LLMProfile) == "" && resolvedCreationRole.ModelProfile != "" {
+			req.LLMProfile = resolvedCreationRole.ModelProfile
+		}
+	}
 	if reqCoder != "" {
 		normalizedCoder, ok := taskdomain.ValidTopicCoderBackend(reqCoder)
 		if !ok {
@@ -1923,6 +2000,8 @@ func (r *consoleLocalRuntime) submitTaskWithGeneration(ctx context.Context, gene
 			coder:                reqCoder,
 			coderBypassApprovals: req.CoderBypassApprovals,
 			startedFrom:          reqStartedFrom,
+			roleSetID:            resolvedCreationRole.SetID,
+			avatarRole:           resolvedCreationRole.AvatarRole,
 		},
 	)
 	if ownershipTransferred {
@@ -3144,6 +3223,8 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 	} else {
 		ctx = pathroots.WithWorkspaceDir(ctx, job.WorkspaceDir)
 	}
+	untrackWorkspace := r.trackRunningWorkspace(job.TaskID, job.WorkspaceDir, workspaceSwitch)
+	defer untrackWorkspace()
 	fileCacheDir := consoleFileCacheDir(generation.reader)
 	validatedFileReferences, err := validateConsoleFileReferences(
 		job.FileReferences,
@@ -3471,6 +3552,9 @@ func (r *consoleLocalRuntime) runTask(ctx context.Context, conversationKey strin
 		// No runtime tools (spawn, coder, images, plan, ...) and no engine subtasks either.
 		runReq.DisableRuntimeTools = true
 		runReq.EngineToolsConfig = &agent.EngineToolsConfig{}
+	}
+	if role, _, ok := r.topicExplicitRole(generation, job.TopicID); ok && len(role.Tools) > 0 {
+		runReq.AllowedTools = append([]string(nil), role.Tools...)
 	}
 	var result taskruntime.RunResult
 	var runErr error

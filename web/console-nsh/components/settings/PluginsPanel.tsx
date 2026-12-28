@@ -53,6 +53,15 @@ export interface PluginItem {
   mcp_servers?: (string | { name?: string })[];
   /** The memory it keeps in place of the built-in one: its module, and whose memories (all when empty). */
   memory?: { entry?: string; audiences?: string[] };
+  memory_problem?: string;
+  /** Custom embedded JS tools module and any declaration problem. */
+  tools?: { entry?: string; description?: string; on_demand?: boolean };
+  tools_problem?: string;
+  /** Supervised background JS service module and any declaration problem. */
+  service?: { entry?: string };
+  service_problem?: string;
+  hook_problems?: string[];
+  mcp_problems?: string[];
   skipped?: string[];
   /** The roles its agent files make, and the scheduled jobs it offers (none added by installing). */
   roles?: string[];
@@ -518,12 +527,24 @@ export function PluginsPanel(props: PluginsPanelProps) {
         opened()?.hooks.length ||
         openedMCP().length ||
         opened()?.memory ||
+        opened()?.tools?.entry ||
+        opened()?.service?.entry ||
         openedRoles().length ||
         openedJobs().length ||
         opened()?.skipped?.length ||
         !opened()?.builtin,
     );
-  const hasProblems = () => Boolean(opened()?.error || opened()?.logo_problem || opened()?.config_problem || opened()?.canvas_problem);
+  const hasProblems = () =>
+    Boolean(
+      opened()?.error ||
+        opened()?.logo_problem ||
+        opened()?.config_problem ||
+        opened()?.canvas_problem ||
+        opened()?.memory_problem ||
+        opened()?.tools_problem ||
+        opened()?.service_problem ||
+        opened()?.channel_problem,
+    );
 
   const inTarget = () => !!props.paneTarget && !props.mobile;
 
@@ -757,6 +778,26 @@ export function PluginsPanel(props: PluginsPanelProps) {
                 {opened()?.canvas_problem ?? ""}
               </Text>
             </If>
+            <If when={opened()?.memory_problem}>
+              <Text role="alert" class="text-xs text-(--text-xs) leading-(--leading-18) text-danger" testID="plugins-memory-problem">
+                {opened()?.memory_problem ?? ""}
+              </Text>
+            </If>
+            <If when={opened()?.tools_problem}>
+              <Text role="alert" class="text-xs text-(--text-xs) leading-(--leading-18) text-danger" testID="plugins-tools-problem">
+                {opened()?.tools_problem ?? ""}
+              </Text>
+            </If>
+            <If when={opened()?.service_problem}>
+              <Text role="alert" class="text-xs text-(--text-xs) leading-(--leading-18) text-danger" testID="plugins-service-problem">
+                {opened()?.service_problem ?? ""}
+              </Text>
+            </If>
+            <If when={opened()?.channel_problem}>
+              <Text role="alert" class="text-xs text-(--text-xs) leading-(--leading-18) text-danger" testID="plugins-channel-problem">
+                {opened()?.channel_problem ?? ""}
+              </Text>
+            </If>
           </View>
         </If>
 
@@ -860,6 +901,22 @@ export function PluginsPanel(props: PluginsPanelProps) {
               <SpecRow label={t("nav_memories")} testID="plugins-memory">
                 <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
                   {[opened()?.memory?.entry, ...(opened()?.memory?.audiences ?? [])].filter(Boolean).join(", ")}
+                </Text>
+              </SpecRow>
+            </If>
+
+            <If when={opened()?.tools?.entry}>
+              <SpecRow label={t("settings_role_tools")} testID="plugins-tools">
+                <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                  {opened()?.tools?.entry ?? ""}
+                </Text>
+              </SpecRow>
+            </If>
+
+            <If when={opened()?.service?.entry}>
+              <SpecRow label={t("settings_plugins_service")} testID="plugins-service">
+                <Text class="text-xs text-(--text-xs) leading-(--leading-20) text-muted-foreground">
+                  {opened()?.service?.entry ?? ""}
                 </Text>
               </SpecRow>
             </If>

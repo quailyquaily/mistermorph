@@ -244,11 +244,16 @@ type Manager struct {
 
 	mu sync.Mutex
 	// signature is what the running module was started from; a change starts it again.
-	signature string
-	provider  *Provider
+	signature  string
+	files      []string
+	filesStamp string
+	provider   *Provider
 	// failed and failedAt are the signature a module did not start from, and when.
-	failed   string
-	failedAt time.Time
+	failed           string
+	failedFiles      []string
+	failedFilesStamp string
+	failedAt         time.Time
+	orchestration    plugins.Orchestrator
 }
 
 var (
@@ -266,6 +271,21 @@ func For(stateDir string) *Manager {
 		managers[stateDir] = m
 	}
 	return m
+}
+
+// SetOrchestration binds an in-process topic orchestrator for memory modules running in this
+// state folder. Changing the orchestrator restarts any active module on its next call.
+func (m *Manager) SetOrchestration(orch plugins.Orchestrator) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.orchestration == orch {
+		return
+	}
+	m.orchestration = orch
+	m.stopLocked()
 }
 
 // Active returns the provider that keeps the memories, starting its module when it is not
@@ -298,22 +318,23 @@ func (m *Manager) Active(ctx context.Context, log *slog.Logger) *Provider {
 	store := plugins.NewStore(m.stateDir)
 	// What the manifest says of the memory is part of it: a linked plugin's manifest is read
 	// again for each run, and an audience it stops naming must stop being served by the next one.
-	signature := store.Stamp() + "|" + plugin.Name + "|" + plugin.Root + "|" + specStamp(plugin.Memory) + "|" + fileStamp(filepath.Join(plugin.Root, filepath.FromSlash(plugin.Memory.Entry)))
-	if m.provider != nil && m.signature == signature {
+	entryPath := filepath.Join(plugin.Root, filepath.FromSlash(plugin.Memory.Entry))
+	signature := store.Stamp() + "|" + plugin.Name + "|" + plugin.Root + "|" + specStamp(plugin.Memory) + "|" + fileStamp(entryPath)
+	if m.provider != nil && m.signature == signature && pluginjs.FilesStamp(m.files) == m.filesStamp {
 		return m.provider
 	}
-	if m.failed == signature && time.Since(m.failedAt) < retryAfter {
+	if m.failed == signature && (len(m.failedFiles) == 0 || pluginjs.FilesStamp(m.failedFiles) == m.failedFilesStamp) && time.Since(m.failedAt) < retryAfter {
 		return nil
 	}
 	m.stopLocked()
-	provider, err := start(ctx, log, store, plugin)
+	provider, watched, err := start(ctx, log, store, plugin, m.orchestration)
 	if err != nil {
-		m.failed, m.failedAt = signature, time.Now()
+		m.failed, m.failedFiles, m.failedFilesStamp, m.failedAt = signature, watched, pluginjs.FilesStamp(watched), time.Now()
 		log.Warn("plugin_memory_not_started", "plugin", plugin.Name, "error", err.Error())
 		return nil
 	}
-	m.failed = ""
-	m.signature, m.provider = signature, provider
+	m.failed, m.failedFiles, m.failedFilesStamp = "", nil, ""
+	m.signature, m.files, m.filesStamp, m.provider = signature, watched, pluginjs.FilesStamp(watched), provider
 	log.Info("plugin_memory_started", "plugin", plugin.Name, "add", provider.ops[opAdd], "ingest", provider.ops[opIngest], "forget", provider.ops[opForget])
 	return provider
 }
@@ -333,7 +354,7 @@ func (m *Manager) stopLocked() {
 		// A call still running in the old module ends with an error.
 		go m.provider.host.Close()
 	}
-	m.provider, m.signature = nil, ""
+	m.provider, m.signature, m.files, m.filesStamp = nil, "", nil, ""
 }
 
 // specStamp is the manifest's memory as one string: the module and the audiences, in no order.
@@ -352,17 +373,18 @@ func fileStamp(path string) string {
 	return fmt.Sprintf("%d/%d", info.ModTime().UnixNano(), info.Size())
 }
 
-func start(ctx context.Context, log *slog.Logger, store *plugins.Store, plugin *plugins.Plugin) (*Provider, error) {
+func start(ctx context.Context, log *slog.Logger, store *plugins.Store, plugin *plugins.Plugin, orch plugins.Orchestrator) (*Provider, []string, error) {
+	entryPath := filepath.Join(plugin.Root, filepath.FromSlash(plugin.Memory.Entry))
 	// Settings that do not read would start the module without the ones it needs.
 	if plugin.ConfigProblem != "" {
-		return nil, fmt.Errorf("its settings do not read: %s", plugin.ConfigProblem)
+		return nil, []string{entryPath}, fmt.Errorf("its settings do not read: %s", plugin.ConfigProblem)
 	}
 	config, secrets, missing, err := store.ResolveRuntimeConfig(ctx, plugin)
 	if err != nil {
-		return nil, err
+		return nil, []string{entryPath}, err
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("settings not set: %s", strings.Join(missing, ", "))
+		return nil, []string{entryPath}, fmt.Errorf("settings not set: %s", strings.Join(missing, ", "))
 	}
 	// The module outlives the run that started it.
 	host, err := pluginjs.Start(context.WithoutCancel(ctx), pluginjs.Options{
@@ -374,9 +396,12 @@ func start(ctx context.Context, log *slog.Logger, store *plugins.Store, plugin *
 		RedactSecrets: secrets,
 		HTTPClient:    &http.Client{Timeout: ingestTimeout},
 		Logger:        log.With("plugin", plugin.Name, "module", "memory"),
+		InitContext:   ctx,
+		Orchestration: orch,
 	})
+	watched := pluginjs.WatchedFiles(host, err, entryPath)
 	if err != nil {
-		return nil, err
+		return nil, watched, err
 	}
 	p := &Provider{Plugin: plugin.Name, Recall: true, Capture: true, TopK: DefaultRecall, spec: plugin.Memory, host: host, ops: map[string]bool{opSearch: true}}
 	for _, op := range []string{opAdd, opIngest, opForget} {
@@ -399,5 +424,5 @@ func start(ctx context.Context, log *slog.Logger, store *plugins.Store, plugin *
 	if p.TopK <= 0 || p.TopK > MaxSearch {
 		p.TopK = DefaultRecall
 	}
-	return p, nil
+	return p, watched, nil
 }

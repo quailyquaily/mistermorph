@@ -42,6 +42,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
@@ -132,6 +133,57 @@ type WorkspaceKnownFunc func(ctx context.Context) ([]KnownWorkspace, error)
 // WorkspaceKnownChangeFunc adds a folder to the known workspaces, or forgets one's recent record.
 type WorkspaceKnownChangeFunc func(ctx context.Context, dir string) (KnownWorkspaceChange, error)
 
+// CreateWorktreeRequest is the JSON body of POST /workspace/worktrees.
+type CreateWorktreeRequest struct {
+	WorkspaceDir string `json:"workspace_dir"`
+	Title        string `json:"title,omitempty"`
+	BaseRef      string `json:"base_ref,omitempty"`
+}
+
+// WorktreeInspection mirrors workspace.WorktreeInspection for /workspace/worktrees responses.
+type WorktreeInspection struct {
+	ID              string   `json:"id"`
+	RepoRoot        string   `json:"repo_root,omitempty"`
+	WorktreeDir     string   `json:"worktree_dir"`
+	WorkspaceDir    string   `json:"workspace_dir"`
+	RelSubdir       string   `json:"rel_subdir,omitempty"`
+	Branch          string   `json:"branch"`
+	BaseRef         string   `json:"base_ref"`
+	BaseSHA         string   `json:"base_sha"`
+	OriginScope     string   `json:"origin_scope,omitempty"`
+	DirtyFiles      []string `json:"dirty_files"`
+	DirtyCount      int      `json:"dirty_count"`
+	UnpushedCount   int      `json:"unpushed_count"`
+	UnpushedCommits []string `json:"unpushed_commits"`
+	BehindBaseCount int      `json:"behind_base_count"`
+	BaseSubjects    []string `json:"base_subjects"`
+	GitLocked       bool     `json:"git_locked"`
+	Blockers        []string `json:"blockers"`
+	Warnings        []string `json:"warnings,omitempty"`
+}
+
+// ManagedWorktree describes a managed git worktree over the runtime HTTP API.
+type ManagedWorktree struct {
+	ID           string              `json:"id"`
+	RepoRoot     string              `json:"repo_root"`
+	WorktreeDir  string              `json:"worktree_dir"`
+	WorkspaceDir string              `json:"workspace_dir"`
+	RelSubdir    string              `json:"rel_subdir,omitempty"`
+	Branch       string              `json:"branch"`
+	BaseRef      string              `json:"base_ref"`
+	BaseSHA      string              `json:"base_sha"`
+	OriginScope  string              `json:"origin_scope,omitempty"`
+	CreatedAt    string              `json:"created_at"`
+	LastUsedAt   string              `json:"last_used_at"`
+	Blockers     []string            `json:"blockers,omitempty"`
+	Warnings     []string            `json:"warnings,omitempty"`
+	Inspection   *WorktreeInspection `json:"inspection,omitempty"`
+}
+
+type WorktreesListFunc func(ctx context.Context) ([]ManagedWorktree, error)
+type WorktreesCreateFunc func(ctx context.Context, req CreateWorktreeRequest) (ManagedWorktree, error)
+type WorktreesRemoveFunc func(ctx context.Context, id string, force bool) error
+
 type uploadedFile struct {
 	Name      string `json:"name"`
 	Path      string `json:"path"`
@@ -194,8 +246,11 @@ type TaskTopicRoutes struct {
 	// CreateTopic creates an empty topic, so a client can hold its ID before the first task;
 	// nil when the runtime creates topics only through task submission.
 	CreateTopic func(title string) (TopicInfo, error)
-	Submit      SubmitFunc
-	Stop        StopFunc
+	// CreateTopicWithRequest creates an empty topic with optional role/coder/model_profile/workspace;
+	// when set, POST /topics calls it instead of CreateTopic.
+	CreateTopicWithRequest func(ctx context.Context, req CreateTopicRequest) (TopicInfo, error)
+	Submit                 SubmitFunc
+	Stop                   StopFunc
 	// Replace edits a person's earlier message (POST /tasks/{id}/replace): the message and every
 	// task after it in its topic go, and the edited text runs in their place. Nil when the runtime
 	// does not edit messages; the route then answers 404, so an older client never mistakes an
@@ -263,14 +318,18 @@ type WorkspaceRoutes struct {
 	CreateDir WorkspaceCreateDirFunc
 	// Known lists the known workspaces; Remember adds one, without attaching it to a topic; Forget
 	// drops a recent record, and neither the folder, an attachment nor the default.
-	Known    WorkspaceKnownFunc
-	Remember WorkspaceKnownChangeFunc
-	Forget   WorkspaceKnownChangeFunc
+	Known           WorkspaceKnownFunc
+	Remember        WorkspaceKnownChangeFunc
+	Forget          WorkspaceKnownChangeFunc
+	WorktreesList   WorktreesListFunc
+	WorktreesCreate WorktreesCreateFunc
+	WorktreesRemove WorktreesRemoveFunc
 }
 
 var (
-	ErrPokeBusy = errors.New("poke already running")
-	ErrCronBusy = errors.New("cron task already running")
+	ErrPokeBusy        = errors.New("poke already running")
+	ErrCronBusy        = errors.New("cron task already running")
+	ErrWorktreeBlocked = errors.New("worktree removal blocked")
 )
 
 const runtimeAPIPath = "/runtime"
@@ -721,6 +780,7 @@ type RoutesOptions struct {
 	TaskTopic                TaskTopicRoutes
 	Approvals                ApprovalRoutes
 	Workspace                WorkspaceRoutes
+	Orchestration            plugins.Orchestrator
 	Overview                 OverviewFunc
 	Poke                     PokeFunc
 	CronRun                  CronRunFunc
@@ -927,6 +987,9 @@ func StartServer(ctx context.Context, logger *slog.Logger, opts ServerOptions) (
 		IdleTimeout:       serverpolicy.IdleTimeout,
 	}
 
+	releasePlugins := acquireRuntimePluginServices(ctx, logger, opts.Routes)
+	srv.RegisterOnShutdown(releasePlugins)
+
 	if opts.Relay.Enabled {
 		sup := relaytunnel.NewSupervisor(runtimeHandler, logger)
 		sup.Update(relaytunnel.Config{
@@ -934,13 +997,21 @@ func StartServer(ctx context.Context, logger *slog.Logger, opts ServerOptions) (
 			RelayURL:              opts.Relay.URL,
 			RelayToken:            opts.Relay.Token,
 			EndpointID:            opts.Relay.EndpointID,
-			DefaultEndpointID:     buildRuntimeInstanceID(opts.Routes.RuntimePaths.StateDir),
+			DefaultEndpointID:     buildRuntimeInstanceID(resolveRuntimePluginPaths(opts.Routes).StateDir),
 			RuntimeAuthConfigured: strings.TrimSpace(opts.Routes.AuthToken) != "",
 		})
 		srv.RegisterOnShutdown(sup.Close)
 		go func() {
 			<-ctx.Done()
 			sup.Close()
+			if ln == nil {
+				releasePlugins()
+			}
+		}()
+	} else if ln == nil {
+		go func() {
+			<-ctx.Done()
+			releasePlugins()
 		}()
 	}
 
@@ -950,6 +1021,7 @@ func StartServer(ctx context.Context, logger *slog.Logger, opts ServerOptions) (
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = srv.Shutdown(shutdownCtx)
 			cancel()
+			releasePlugins()
 		}()
 
 		go func() {

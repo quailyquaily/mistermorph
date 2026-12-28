@@ -277,3 +277,148 @@ func TestToolSearchOptionHidesDeferredTools(t *testing.T) {
 		t.Fatal("searchHidden must hide deferred tools only")
 	}
 }
+
+func TestRoleAllowlistFiltersMCPToolSearchCatalogAndDeferredLoadsAtToolLevel(t *testing.T) {
+	urlX, requestsX := localMCPServer(t, "read_one", "write_two", "delete_three")
+	urlY, requestsY := localMCPServer(t, "other_read")
+
+	role := agent.WorkerRole{Tools: []string{"mcp_serverX__read_one"}}
+	// 1. Direct catalog test WITHOUT server-level pre-filtering: proves correctness comes from
+	// tool-level filtering on ConnectServer and LoadTools.
+	servers := []mcphost.ServerStatus{
+		onDemandStatus("serverX", urlX, "Server X with read and write tools."),
+		onDemandStatus("serverY", urlY, "Server Y with other tools."),
+	}
+	catalog := newRunToolCatalogWithAllow(tools.NewRegistry(), servers, role.AllowsTool, nil)
+	defer catalog.Close()
+
+	connectedTools, err := catalog.ConnectServer(context.Background(), "serverX")
+	if err != nil {
+		t.Fatalf("ConnectServer(serverX): %v", err)
+	}
+	if len(connectedTools) != 1 || connectedTools[0].Name() != "mcp_serverX__read_one" {
+		t.Fatalf("ConnectServer(serverX) tools = %v, want only [mcp_serverX__read_one]", connectedTools)
+	}
+	loaded := catalog.LoadTools(context.Background(), []string{
+		"mcp_serverX__read_one",
+		"mcp_serverX__write_two",
+		"mcp_serverY__other_read",
+	})
+	if len(loaded) != 1 || loaded[0].Name() != "mcp_serverX__read_one" {
+		t.Fatalf("LoadTools = %v, want only [mcp_serverX__read_one]", loaded)
+	}
+	if requestsY.Load() != 0 {
+		t.Fatalf("LoadTools contacted disallowed serverY (%d requests), want 0", requestsY.Load())
+	}
+	if requestsX.Load() == 0 {
+		t.Fatal("expected serverX to have been connected")
+	}
+
+	// 2. Full Runtime.Run test with tool_search on, deferred non-MCP tools, and pre-seeded
+	// checkpoint foundTools containing disallowed tools from the same MCP server.
+	stateDir := t.TempDir()
+	route := llmutil.ResolvedRoute{ClientConfig: llmconfig.ClientConfig{Provider: "openai", Model: "gpt-5.2"}}
+	runToolsCfg := toolsutil.RuntimeToolsRegisterConfig{
+		ToolSearch: toolsutil.ToolSearchConfig{Enabled: true},
+	}
+	runToolsCfg.JobManage.Enabled = true
+	newRuntime := func(client *scriptedClient) *Runtime {
+		t.Helper()
+		rt, err := Bootstrap(depsutil.CommonDependencies{
+			Logger:          func() (*slog.Logger, error) { return slog.Default(), nil },
+			LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
+			ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return route, nil },
+			CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return client, nil },
+			Registry: func() *tools.Registry {
+				reg := tools.NewRegistry()
+				_ = reg.Register(namedTool{name: "read_file"})
+				_ = reg.Register(namedTool{name: "write_file"})
+				_ = reg.Register(deferredTool{namedTool{name: "secret_deferred"}})
+				return reg
+			},
+			MCPServers:         servers,
+			RuntimeToolsConfig: runToolsCfg,
+			RuntimePaths:       runtimepaths.Paths{CheckpointRoot: stateDir},
+			PromptSpec: func(_ context.Context, _ *slog.Logger, _ agent.LogOptions, _ string, _ llm.Client, _ string, _ []string) (agent.PromptSpec, []string, error) {
+				return agent.DefaultPromptSpec(), nil, nil
+			},
+		}, BootstrapOptions{AgentConfig: agent.Config{MaxSteps: 6}})
+		if err != nil {
+			t.Fatalf("Bootstrap: %v", err)
+		}
+		return rt
+	}
+
+	ctx := topiccontext.WithScope(context.Background(), topiccontext.Scope{Runtime: "test", ConversationKey: "console:role-mcp"})
+	searchClient := &scriptedClient{results: []llm.Result{
+		{ToolCalls: []llm.ToolCall{
+			{ID: "1", Name: "tool_search", Arguments: map[string]any{"query": "write_two", "server": "serverX"}},
+			{ID: "2", Name: "tool_search", Arguments: map[string]any{"query": "Tool", "server": "serverX"}},
+			{ID: "3", Name: "tool_search", Arguments: map[string]any{"query": "secret_deferred"}},
+		}},
+		{ToolCalls: []llm.ToolCall{
+			{ID: "4", Name: "mcp_serverX__read_one", Arguments: map[string]any{}},
+		}},
+	}}
+	if _, err := newRuntime(searchClient).Run(ctx, RunRequest{
+		Task:         "use serverX",
+		AllowedTools: []string{"read_file", "mcp_serverX__read_one"},
+	}); err != nil {
+		t.Fatalf("Run with tool_search and AllowedTools: %v", err)
+	}
+
+	if len(searchClient.requests) < 2 {
+		t.Fatalf("expected >= 2 LLM requests, got %d", len(searchClient.requests))
+	}
+	// Verify tool_search outputs in request[1] messages never surfaced write_two, delete_three, secret_deferred, or job_manage.
+	for _, msg := range searchClient.requests[1].Messages {
+		if msg.Role != "tool" {
+			continue
+		}
+		for _, forbidden := range []string{"mcp_serverX__write_two", "mcp_serverX__delete_three", `"name":"secret_deferred"`, `"name":"job_manage"`} {
+			if strings.Contains(msg.Content, forbidden) {
+				t.Fatalf("tool_search leaked forbidden tool %s in observation: %s", forbidden, msg.Content)
+			}
+		}
+	}
+	for i, req := range searchClient.requests {
+		offered := requestTools(req)
+		for _, forbidden := range []string{"write_file", "mcp_serverX__write_two", "mcp_serverX__delete_three", "mcp_serverY__other_read", "secret_deferred", "job_manage"} {
+			if strings.Contains(offered, forbidden) {
+				t.Fatalf("request[%d] offered forbidden tool %q in %q", i, forbidden, offered)
+			}
+		}
+	}
+	if got := requestTools(searchClient.requests[1]); !strings.Contains(got, "mcp_serverX__read_one") || !strings.Contains(got, "read_file") {
+		t.Fatalf("request[1] tools = %q, want read_file and mcp_serverX__read_one", got)
+	}
+
+	// 3. Deferred/resumed foundTools load path: pre-seed checkpoint found_tools with disallowed
+	// tools from serverX and deferred tools, then run with AllowedTools.
+	if err := contextcheckpoint.SaveFoundTools(stateDir, "console:role-mcp-resumed", []string{
+		"mcp_serverX__read_one",
+		"mcp_serverX__write_two",
+		"mcp_serverY__other_read",
+		"secret_deferred",
+		"job_manage",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	resumedCtx := topiccontext.WithScope(context.Background(), topiccontext.Scope{Runtime: "test", ConversationKey: "console:role-mcp-resumed"})
+	resumedClient := &scriptedClient{}
+	if _, err := newRuntime(resumedClient).Run(resumedCtx, RunRequest{
+		Task:         "follow up",
+		AllowedTools: []string{"mcp_serverX__read_one"},
+	}); err != nil {
+		t.Fatalf("resumed Run: %v", err)
+	}
+	offeredFirst := requestTools(resumedClient.requests[0])
+	if !strings.Contains(offeredFirst, "mcp_serverX__read_one") {
+		t.Fatalf("resumed first request tools = %q, want mcp_serverX__read_one", offeredFirst)
+	}
+	for _, forbidden := range []string{"read_file", "write_file", "mcp_serverX__write_two", "mcp_serverX__delete_three", "mcp_serverY__other_read", "secret_deferred", "job_manage"} {
+		if strings.Contains(offeredFirst, forbidden) {
+			t.Fatalf("resumed first request offered forbidden tool %q in %q", forbidden, offeredFirst)
+		}
+	}
+}

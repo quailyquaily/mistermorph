@@ -12,19 +12,24 @@
     "skills/take-notes/SKILL.md",
     "agents/researcher.md",
     "hooks/on-message.sh",
+    "hooks/on-hook.js",
     "canvas/index.html",
     "canvas/pin.sh",
+    "canvas/unpin.js",
     "jobs/weekly-review.md",
     "channel.js",
     "icon.svg",
-    "memory.js"
+    "memory.js",
+    "tools.js",
+    "service.js"
   ],
-  "capabilities": ["workspace"],
+  "capabilities": ["workspace", "orchestration"],
 
   "hooks": {
     "hooks": {
       "UserPromptSubmit": [
-        { "hooks": [{ "type": "command", "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/on-message.sh\"", "timeout": 10 }] }
+        { "hooks": [{ "type": "command", "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/on-message.sh\"", "timeout": 10 }] },
+        { "hooks": [{ "type": "js", "entry": "hooks/on-hook.js", "export": "onHook", "timeout": 10 }] }
       ],
       "PostToolUse": [
         { "matcher": "write_file", "hooks": [{ "type": "mcp_tool", "server": "notes", "tool": "index_file", "input": { "path": "${tool_input.path}" }, "timeout": 20, "async": true }] }
@@ -57,6 +62,15 @@
 
   "memory": { "entry": "memory.js", "audiences": ["owner", "contact"] },
 
+  "tools": {
+    "entry": "tools.js",
+    "description": "Quick local note lookup and tagging tools.",
+    "on_demand": true,
+    "tool_search": { "enabled": true }
+  },
+
+  "service": { "entry": "service.js" },
+
   "jobs": [
     { "name": "weekly-review", "title": "Weekly review", "description": "Sums up the week's notes.", "cron": "0 9 * * 1", "tz": "Asia/Tokyo", "file": "jobs/weekly-review.md", "enabled": false }
   ],
@@ -68,6 +82,7 @@
     "media": ["https://cdn.example.com", { "config": "server_url" }],
     "actions": [
       { "name": "pin", "command": "bash \"${MORPH_PLUGIN_ROOT}/canvas/pin.sh\"", "timeout": 20, "confirm": false, "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } },
+      { "name": "unpin", "entry": "canvas/unpin.js", "export": "onAction", "timeout": 15, "confirm": false, "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } },
       { "name": "summarize", "confirm": true }
     ],
     "instructions": "For summarize, write a short summary of the open note into state.json."

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -395,4 +396,119 @@ func ReadUsageRecords(ctx context.Context, path string) ([]RequestRecord, error)
 	}
 	defer func() { _ = store.Close() }()
 	return store.Records(ctx, 0)
+}
+
+// TotalsByRunIDs aggregates recorded llm_requests totals keyed by run_id for the requested runIDs.
+// Run IDs with no recorded requests are omitted from the returned map.
+func (s *UsageStore) TotalsByRunIDs(ctx context.Context, runIDs []string) (map[string]Totals, error) {
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("usage store is not open")
+	}
+	seen := make(map[string]bool, len(runIDs))
+	unique := make([]string, 0, len(runIDs))
+	for _, id := range runIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return map[string]Totals{}, nil
+	}
+	out := make(map[string]Totals, len(unique))
+	const batchSize = 400
+	if err := s.readSnapshot(ctx, func(tx *sql.Tx) error {
+		for start := 0; start < len(unique); start += batchSize {
+			end := start + batchSize
+			if end > len(unique) {
+				end = len(unique)
+			}
+			chunk := unique[start:end]
+			placeholders := strings.Repeat("?,", len(chunk))
+			placeholders = strings.TrimSuffix(placeholders, ",")
+			args := make([]any, len(chunk))
+			for i, id := range chunk {
+				args[i] = id
+			}
+			query := `SELECT run_id, ` + totalsColumns + ` FROM llm_requests WHERE run_id IN (` + placeholders + `) GROUP BY run_id`
+			if err := queryTotals(ctx, tx, query, 1, args, func(keys []string, t Totals) {
+				if len(keys) == 1 && keys[0] != "" && t.Requests > 0 {
+					out[keys[0]] = t
+				}
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RunUsage is the aggregated token and USD cost usage recorded for a single run_id.
+type RunUsage struct {
+	Requests     int64
+	InputTokens  int64
+	OutputTokens int64
+	TotalTokens  int64
+	CostUSD      float64
+}
+
+// UsageForRun aggregates all llm_requests rows recorded for runID. ok is false when no rows exist
+// for runID. Non-USD cost rows contribute tokens without adding non-USD amounts to CostUSD.
+func (s *UsageStore) UsageForRun(ctx context.Context, runID string) (RunUsage, bool, error) {
+	if s == nil || s.db == nil {
+		return RunUsage{}, false, fmt.Errorf("usage store is not open")
+	}
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return RunUsage{}, false, nil
+	}
+	var out RunUsage
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*),
+		COALESCE(SUM(input_tokens), 0),
+		COALESCE(SUM(output_tokens), 0),
+		COALESCE(SUM(total_tokens), 0),
+		COALESCE(SUM(CASE WHEN UPPER(TRIM(cost_currency)) IN ('', 'USD') THEN total_cost ELSE 0 END), 0)
+		FROM llm_requests WHERE run_id = ?`, runID).Scan(
+		&out.Requests, &out.InputTokens, &out.OutputTokens, &out.TotalTokens, &out.CostUSD,
+	)
+	if err != nil {
+		return RunUsage{}, false, err
+	}
+	if out.Requests <= 0 {
+		return RunUsage{}, false, nil
+	}
+	if out.TotalTokens <= 0 {
+		out.TotalTokens = out.InputTokens + out.OutputTokens
+	}
+	if out.CostUSD < 0 {
+		out.CostUSD = 0
+	}
+	return out, true, nil
+}
+
+// ReadRunUsage queries usage.db at path for runID without creating a new database file if path
+// does not exist yet.
+func ReadRunUsage(ctx context.Context, path, runID string) (RunUsage, bool, error) {
+	path = strings.TrimSpace(path)
+	runID = strings.TrimSpace(runID)
+	if path == "" || runID == "" {
+		return RunUsage{}, false, nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return RunUsage{}, false, nil
+		}
+		return RunUsage{}, false, err
+	}
+	store, err := OpenUsageStore(ctx, path, UsageStoreOptions{})
+	if err != nil {
+		return RunUsage{}, false, err
+	}
+	defer func() { _ = store.Close() }()
+	return store.UsageForRun(ctx, runID)
 }

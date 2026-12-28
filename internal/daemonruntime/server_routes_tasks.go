@@ -24,6 +24,7 @@ func (routes *routeRegistration) registerTaskRoutes() {
 	topicReader := opts.TopicReader
 	topicDeleter := opts.TopicDeleter
 	createTopic := opts.CreateTopic
+	createTopicWithReq := opts.CreateTopicWithRequest
 	submit := opts.Submit
 	stop := opts.Stop
 	replace := opts.Replace
@@ -155,7 +156,7 @@ func (routes *routeRegistration) registerTaskRoutes() {
 			_ = json.NewEncoder(w).Encode(page)
 			return
 		case http.MethodPost:
-			if createTopic == nil {
+			if createTopicWithReq == nil && createTopic == nil {
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 				return
 			}
@@ -164,7 +165,16 @@ func (routes *routeRegistration) registerTaskRoutes() {
 				http.Error(w, "invalid json", http.StatusBadRequest)
 				return
 			}
-			topic, err := createTopic(strings.TrimSpace(req.Title))
+			req.Title = strings.TrimSpace(req.Title)
+			var (
+				topic TopicInfo
+				err   error
+			)
+			if createTopicWithReq != nil {
+				topic, err = createTopicWithReq(r.Context(), req)
+			} else {
+				topic, err = createTopic(req.Title)
+			}
 			if err != nil {
 				if msg, ok := badRequestMessage(err); ok {
 					http.Error(w, msg, http.StatusBadRequest)

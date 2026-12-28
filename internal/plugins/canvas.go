@@ -3,8 +3,6 @@ package plugins
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +15,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/quailyquaily/mistermorph/internal/pluginjs/jsvm"
 )
 
 // A plugin's canvas is one page the plugin ships and its native manifest claims:
@@ -41,8 +41,10 @@ const (
 	// CanvasStateFile is the JSON file a plugin's canvas shows.
 	CanvasStateFile = "state.json"
 	// One page (at most 1 MB) and one state file (at most 1 MB).
-	maxCanvasHTMLBytes  = 1024 * 1024
-	maxCanvasStateBytes = 1024 * 1024
+	maxCanvasHTMLBytes = 1024 * 1024
+	// MaxCanvasStateBytes is the maximum byte size of a plugin's Canvas state.json (1 MB).
+	MaxCanvasStateBytes = jsvm.MaxCanvasStateBytes
+	maxCanvasStateBytes = MaxCanvasStateBytes
 	// CanvasSource is the "source" a plugin's canvas is served with.
 	CanvasSource = "plugin"
 	// CanvasTriggerSource and CanvasTriggerEvent mark a task an action started; CanvasRefPrefix
@@ -61,9 +63,12 @@ type CanvasAction struct {
 	Name    string         `json:"name"`
 	Schema  map[string]any `json:"schema,omitempty"`
 	Confirm bool           `json:"confirm"`
-	// Command is the shell command that carries the action out; without one it starts a task.
+	// Command is the shell command that carries the action out; Entry names a moejs ES module that
+	// carries it out without bash; without either, it starts a task.
 	Command        string  `json:"command,omitempty"`
 	HasCommand     bool    `json:"has_command"`
+	Entry          string  `json:"entry,omitempty"`
+	Export         string  `json:"export,omitempty"`
 	TimeoutSeconds float64 `json:"-"`
 }
 
@@ -113,7 +118,7 @@ func (c *Canvas) Action(name string) (CanvasAction, bool) {
 
 // readCanvas takes the manifest's claim. A claim that does not read leaves the plugin without a
 // canvas and says why.
-func (p *Plugin) readCanvas(m manifest) {
+func (p *Plugin) readCanvas(m manifest, listedFiles []string, hasFiles bool) {
 	if len(m.Canvas) == 0 || string(m.Canvas) == "null" {
 		return
 	}
@@ -136,6 +141,19 @@ func (p *Plugin) readCanvas(m manifest) {
 	if _, err := readCanvasFile(p.Root, file, maxCanvasHTMLBytes); err != nil {
 		p.CanvasProblem = "canvas.entry " + claim.Entry + " " + err.Error()
 		return
+	}
+	for i, action := range claim.Actions {
+		if action.Entry == "" {
+			continue
+		}
+		_, candidateAbs, err := validateJSModuleEntry(p.Root, fmt.Sprintf("canvas.actions[%d].entry", i), action.Entry, listedFiles, hasFiles)
+		if candidateAbs != "" {
+			p.sources = append(p.sources, candidateAbs)
+		}
+		if err != nil {
+			p.CanvasProblem = err.Error()
+			return
+		}
 	}
 	p.Canvas = &Canvas{Entry: claim.Entry, Title: p.DisplayTitle(), Surface: claim.Surface, Capabilities: append([]string(nil), p.Capabilities...), Instructions: claim.Instructions, Actions: claim.Actions, StartExpanded: claim.StartExpanded, Media: claim.Media}
 }
@@ -201,9 +219,13 @@ type CanvasView struct {
 	CanvasState
 }
 
+// CanvasRevision returns the SHA-256 hex digest of a Canvas state's trimmed JSON bytes.
+func CanvasRevision(data []byte) string {
+	return jsvm.CanvasRevision(data)
+}
+
 func canvasRevision(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return CanvasRevision(data)
 }
 
 // canvasError is a refusal with its HTTP status; code is a stable name for it, for the page.
@@ -351,6 +373,14 @@ func (p *Plugin) canvasState() CanvasState {
 // canvasStatePath is where the plugin keeps its canvas state.
 func (p *Plugin) canvasStatePath() string { return filepath.Join(p.DataDir, CanvasStateFile) }
 
+// canvasSeedPath is the optional seed state.json beside canvas.entry.
+func (p *Plugin) canvasSeedPath() string {
+	if p == nil || p.Canvas == nil {
+		return ""
+	}
+	return filepath.Join(p.Root, filepath.FromSlash(path.Dir(p.Canvas.Entry)), CanvasStateFile)
+}
+
 // prepareCanvasState makes the plugin's data folder, and starts the kept state from the one
 // beside the page when nothing was kept yet, so an action finds a file to change.
 func (p *Plugin) prepareCanvasState() error {
@@ -471,6 +501,21 @@ func (s *Store) CanvasActionIn(ctx context.Context, req CanvasActionRequest, sta
 	if err != nil {
 		return CanvasActionResult{}, err
 	}
+	if action.Entry != "" {
+		var beside *CanvasContext
+		if p.HasCapability(CapabilityWorkspace) {
+			read, err := canvasContext(ctx, find, req.TopicID)
+			if err != nil {
+				return CanvasActionResult{}, err
+			}
+			beside = &read
+		}
+		if err := s.runCanvasJS(ctx, p, action, args, beside); err != nil {
+			return CanvasActionResult{}, err
+		}
+		state := p.canvasState()
+		return CanvasActionResult{Action: action.Name, Ran: true, State: &state}, nil
+	}
 	if action.Command != "" {
 		var beside *CanvasContext
 		if p.HasCapability(CapabilityWorkspace) {
@@ -573,6 +618,98 @@ func (p *Plugin) runCanvasCommand(ctx context.Context, action CanvasAction, args
 	return nil
 }
 
+// runCanvasJS executes a Canvas action backed by an embedded moejs ES module (`entry` + optional
+// `export`) in a short-lived VM without invoking bash.
+func (s *Store) runCanvasJS(ctx context.Context, p *Plugin, action CanvasAction, args []byte, beside *CanvasContext) error {
+	canvasCommands.Lock()
+	defer canvasCommands.Unlock()
+	timeout := defaultCanvasCommandTimeout
+	if action.TimeoutSeconds > 0 {
+		timeout = time.Duration(action.TimeoutSeconds * float64(time.Second))
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var parsedArgs map[string]any
+	if err := json.Unmarshal(args, &parsedArgs); err != nil {
+		return err
+	}
+	input := map[string]any{
+		"plugin": p.Name,
+		"action": action.Name,
+		"args":   parsedArgs,
+	}
+	if beside != nil {
+		input["workspace"] = beside.Workspace
+	}
+
+	values, secrets, _, cfgErr := s.ResolveRuntimeConfig(runCtx, p)
+	if cfgErr != nil {
+		return &canvasError{http.StatusUnprocessableEntity, cfgErr.Error(), "failed"}
+	}
+
+	host, err := jsvm.Start(runCtx, jsvm.Options{
+		PluginName:      p.Name,
+		PluginRoot:      p.Root,
+		DataDir:         p.DataDir,
+		Entry:           action.Entry,
+		RequiredHook:    action.Export,
+		StateFile:       "js_canvas_state.json",
+		CanvasStatePath: p.canvasStatePath(),
+		CanvasSeedPath:  p.canvasSeedPath(),
+		Config:          values,
+		RedactSecrets:   secrets,
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return &canvasError{http.StatusGatewayTimeout, "the action's script took more than " + timeout.String(), "failed"}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		reason := strings.TrimSpace(jsvm.RedactSecrets(secrets, err.Error()))
+		if len(reason) > 500 {
+			reason = reason[:500]
+		}
+		return &canvasError{http.StatusUnprocessableEntity, reason, "failed"}
+	}
+	defer host.Close()
+
+	exportName := action.Export
+	if exportName == "" {
+		switch {
+		case host.HasHook(runCtx, "onAction"):
+			exportName = "onAction"
+		case host.HasHook(runCtx, action.Name):
+			exportName = action.Name
+		default:
+			return &canvasError{http.StatusUnprocessableEntity, fmt.Sprintf("%s must export onAction(host, input) or %s(host, input)", action.Entry, action.Name), "failed"}
+		}
+	}
+
+	if _, err := host.CallHookRaw(runCtx, exportName, input); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return &canvasError{http.StatusGatewayTimeout, "the action's script took more than " + timeout.String(), "failed"}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		reason := strings.TrimSpace(host.Redact(err.Error()))
+		var jsThrow *jsvm.JSThrowError
+		if errors.As(err, &jsThrow) && strings.TrimSpace(jsThrow.Message) != "" {
+			reason = strings.TrimSpace(jsThrow.Message)
+		}
+		if len(reason) > 500 {
+			reason = reason[:500]
+		}
+		if reason == "" {
+			reason = "action failed"
+		}
+		return &canvasError{http.StatusUnprocessableEntity, reason, "failed"}
+	}
+	return nil
+}
+
 // CanvasTaskPrompt is what the run of a canvas action's task is told, from the task's trigger ref
 // ("plugin:<name>#<action>"): that its message came from a page and holds data, where the page's
 // state is kept, and the canvas's own instructions. Empty when the ref names no such action.
@@ -590,7 +727,7 @@ func CanvasTaskPrompt(stateDir, triggerRef string) string {
 		return ""
 	}
 	action, ok := p.Canvas.Action(actionName)
-	if !ok || action.Command != "" {
+	if !ok || action.Command != "" || action.Entry != "" {
 		return ""
 	}
 	lines := []string{

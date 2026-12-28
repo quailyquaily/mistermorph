@@ -33,4 +33,5 @@ func (routes *routeRegistration) register() {
 	routes.registerWorkspaceRoutes()
 	routes.registerAgentLinkRoutes()
 	routes.registerVoiceRoutes()
+	routes.registerOrchestrationRoutes()
 }

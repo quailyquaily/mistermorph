@@ -395,6 +395,94 @@ func (s *ConsoleFileStore) EnsureSoloTopic() (TopicInfo, error) {
 	return topic, nil
 }
 
+// TopicCreateOptions configures explicit topic creation (including pre-allocated IDs for worktrees,
+// explicit qualified role avatars independent of global avatars.role_set, direct coder bindings,
+// assigned model profiles, and attached plugins).
+type TopicCreateOptions struct {
+	ID              string
+	Title           string
+	TitleCustomized bool
+	StartedFrom     string
+	ModelProfile    string
+	Coder           *TopicCoder
+	Plugins         []string
+	RoleSetID       string
+	Role            *taskdomain.AvatarRole
+}
+
+// CreateTopicWithOptions creates a topic with explicit metadata and avatar role assignment in one
+// journal event.
+func (s *ConsoleFileStore) CreateTopicWithOptions(opts TopicCreateOptions) (TopicInfo, error) {
+	if s == nil {
+		return TopicInfo{}, fmt.Errorf("console task store is nil")
+	}
+	now := time.Now().UTC()
+	id := strings.TrimSpace(opts.ID)
+	if id == "" {
+		id = buildConsoleTopicID()
+	} else if IsReservedTopicID(id) {
+		return TopicInfo{}, BadRequest("reserved topic id")
+	}
+	topic := TopicInfo{
+		ID:              id,
+		Title:           strings.TrimSpace(opts.Title),
+		TitleCustomized: opts.TitleCustomized,
+		StartedFrom:     strings.TrimSpace(opts.StartedFrom),
+		ModelProfile:    strings.TrimSpace(opts.ModelProfile),
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if opts.Coder != nil {
+		norm, err := taskdomain.NormalizeTopicCoder(opts.Coder)
+		if err != nil {
+			return TopicInfo{}, BadRequest(err.Error())
+		}
+		norm.RoleGiven = opts.Role != nil || norm.RoleGiven
+		topic.Coder = norm
+		topic.Icon = "code"
+		topic.ModelProfile = ""
+	}
+	if len(opts.Plugins) > 0 {
+		normalizedPlugins, err := taskdomain.NormalizeTopicPlugins(opts.Plugins)
+		if err != nil {
+			return TopicInfo{}, BadRequest(err.Error())
+		}
+		topic.Plugins = normalizedPlugins
+	}
+
+	unlock, err := s.lockShared()
+	if err != nil {
+		return TopicInfo{}, err
+	}
+	defer unlock()
+	if existing, exists := s.topics[topic.ID]; exists && !topicDeleted(existing) {
+		return TopicInfo{}, fmt.Errorf("topic %q already exists", topic.ID)
+	}
+	if topic.StartedFrom != "" {
+		if err := s.validThreadOriginLocked(topic.StartedFrom); err != nil {
+			return TopicInfo{}, err
+		}
+	}
+	if opts.Role != nil {
+		avatar := s.newExplicitRoleTopicAvatarLocked(opts.RoleSetID, *opts.Role)
+		avatar.RoleGiven = true
+		topic.Avatar = avatar
+	} else {
+		topic.Avatar = s.newTopicAvatarLocked()
+	}
+	cursor, err := s.appendTopicEventLocked(taskdomain.JournalTypeTopicUpsert, topic, now, TaskTrigger{})
+	if err != nil {
+		return TopicInfo{}, err
+	}
+	s.topics[topic.ID] = topic
+	s.orderedTopicIDs = upsertOrderedTopicID(s.orderedTopicIDs, s.topics, topic.ID)
+	s.projectionCursor = cursor
+	s.persistTopicsProjectionLocked(now)
+	cp := topic
+	cp.Coder = taskdomain.CloneTopicCoder(topic.Coder)
+	return cp, nil
+}
+
 func (s *ConsoleFileStore) createTopic(title string, customized bool) (TopicInfo, error) {
 	return s.createTopicInfo(TopicInfo{Title: strings.TrimSpace(title), TitleCustomized: customized})
 }
@@ -914,6 +1002,27 @@ func (s *ConsoleFileStore) List(opts TaskListOptions) []TaskInfo {
 		}
 	}
 	return out
+}
+
+// ActiveTasks returns every task currently in queued, running, or pending status across all topics
+// (including incognito/stealth, awareness, cron, and Agent Link topics) without pagination caps.
+func (s *ConsoleFileStore) ActiveTasks() ([]TaskInfo, error) {
+	if s == nil {
+		return nil, nil
+	}
+	unlock, err := s.lockShared()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	var out []TaskInfo
+	for _, item := range s.items {
+		switch item.Status {
+		case TaskQueued, TaskRunning, TaskPending:
+			out = append(out, item)
+		}
+	}
+	return out, nil
 }
 
 func (s *ConsoleFileStore) updateTaskOrderLocked(previous TaskInfo, existed bool, next TaskInfo) {
@@ -1918,27 +2027,38 @@ func (s *ConsoleFileStore) newTopicAvatarLocked() *TopicAvatar {
 	return s.newTopicAvatarWithRoleLocked("")
 }
 
+func (s *ConsoleFileStore) workingTopicAvatarsLocked() []TopicAvatar {
+	busy := map[string]bool{}
+	for _, item := range s.items {
+		if activeConsoleTask(item) {
+			busy[item.TopicID] = true
+		}
+	}
+	working := make([]TopicAvatar, 0, len(busy))
+	for id := range busy {
+		if topic, ok := s.topics[id]; ok && topic.Avatar != nil && !topicDeleted(topic) {
+			working = append(working, *topic.Avatar)
+		}
+	}
+	return working
+}
+
+func (s *ConsoleFileStore) newExplicitRoleTopicAvatarLocked(setID string, role taskdomain.AvatarRole) *TopicAvatar {
+	avatar := taskdomain.NewRoleTopicAvatar(s.workingTopicAvatarsLocked(), setID, role)
+	return &avatar
+}
+
 // newTopicAvatarWithRoleLocked is newTopicAvatarLocked with the role the avatar was given. With the
 // avatars on a role set the avatar takes that role, or the set's first when nobody chose one, and
 // goes by the role's name: "Builder", or "Builder-2" while another topic's Builder is at work.
 func (s *ConsoleFileStore) newTopicAvatarWithRoleLocked(roleID string) *TopicAvatar {
+	trimmedRoleID := strings.TrimSpace(roleID)
 	if s.avatarRoles != nil {
 		if set := s.avatarRoles(); set != nil {
-			if role, ok := set.Role(roleID); ok {
-				busy := map[string]bool{}
-				for _, item := range s.items {
-					if activeConsoleTask(item) {
-						busy[item.TopicID] = true
-					}
-				}
-				working := make([]TopicAvatar, 0, len(busy))
-				for id := range busy {
-					if topic, ok := s.topics[id]; ok && topic.Avatar != nil && !topicDeleted(topic) {
-						working = append(working, *topic.Avatar)
-					}
-				}
-				avatar := taskdomain.NewRoleTopicAvatar(working, set.ID, role)
-				return &avatar
+			if role, ok := set.Role(trimmedRoleID); ok {
+				avatar := s.newExplicitRoleTopicAvatarLocked(set.ID, role)
+				avatar.RoleGiven = trimmedRoleID != "" && role.ID == trimmedRoleID
+				return avatar
 			}
 		}
 	}

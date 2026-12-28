@@ -10,9 +10,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/spf13/viper"
 )
@@ -173,4 +176,79 @@ func TestRuntimePluginRoutesDecoupledFromAgentSettingsEnabled(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestStartServerStartsAndStopsPluginBackgroundServicesWithDaemonLifecycle(t *testing.T) {
+	stateDir := t.TempDir()
+	srcDir := filepath.Join(t.TempDir(), "daemon-svc")
+	if err := os.MkdirAll(filepath.Join(srcDir, ".morph-plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, ".morph-plugin", "plugin.json"), []byte(`{
+  "name": "daemon-svc",
+  "service": { "entry": "service.js" }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "service.js"), []byte(`
+export async function run(host, signal) {
+  await host.canvas.writeState({ booted: true });
+  while (!signal.aborted) {
+    await host.sleep(60000);
+  }
+  await host.storage.set("stopped_cleanly", signal.aborted);
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	store := plugins.NewStore(stateDir)
+	if _, err := store.Install(context.Background(), plugins.InstallOptions{Source: srcDir, FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pluginservice.For(stateDir).Close)
+
+	srvCtx, cancelSrv := context.WithCancel(context.Background())
+	defer cancelSrv()
+	_, err := StartServer(srvCtx, nil, ServerOptions{
+		Listen: "127.0.0.1:0",
+		Routes: RoutesOptions{
+			Mode:      "telegram",
+			AuthToken: "token",
+			RuntimePaths: runtimepaths.Paths{
+				StateDir:   stateDir,
+				PluginsDir: filepath.Join(stateDir, plugins.DirName),
+			},
+			HealthEnabled: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartServer: %v", err)
+	}
+
+	// Service must start automatically on server startup without any model task or HTTP call.
+	stateFile := filepath.Join(store.DataDir("daemon-svc"), plugins.CanvasStateFile)
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(15 * time.Millisecond) {
+		if b, err := os.ReadFile(stateFile); err == nil && strings.Contains(string(b), `"booted":true`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("background service did not start on standalone daemon server startup")
+		}
+	}
+
+	// Shutting down the server must stop the background service cleanly.
+	cancelSrv()
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(15 * time.Millisecond) {
+		if len(pluginservice.For(stateDir).Running()) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background service still running after daemon shutdown: %v", pluginservice.For(stateDir).Running())
+		}
+	}
+	storageBytes, err := os.ReadFile(filepath.Join(store.DataDir("daemon-svc"), "service_state.json"))
+	if err != nil || !strings.Contains(string(storageBytes), `"stopped_cleanly": true`) {
+		t.Fatalf("service_state.json after daemon shutdown = %q, %v", string(storageBytes), err)
+	}
 }

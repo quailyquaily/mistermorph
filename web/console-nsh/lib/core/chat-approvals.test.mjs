@@ -150,7 +150,14 @@ test("pluginInstallApproval reads the preview and refuses what the tool would re
     env: { A: "1" },
     mcp_servers: [{ name: "notes", type: "stdio", command: "uvx", args: ["notes-mcp"] }, { name: "remote", type: "http", url: "https://mcp.example.com" }, { name: "empty" }],
     memory: { entry: "memory.js" },
-    canvas: { entry: "canvas/index.html", title: "Deck", actions: [{ name: "pin", command: "run pin" }, { name: "ask" }], media: [{ origin: "https://cdn.example.com" }, { config: "service" }, {}, "x"] },
+    tools: { entry: "tools.js" },
+    service: { entry: "service.js" },
+    canvas: {
+      entry: "canvas/index.html",
+      title: "Deck",
+      actions: [{ name: "pin", command: "run pin" }, { name: "unpin", entry: "canvas/unpin.js", export: "onUnpin" }, { name: "ask" }],
+      media: [{ origin: "https://cdn.example.com" }, { config: "service" }, {}, "x"],
+    },
   };
   const toolParams = { preview_id: "pp_1", name: "adeck", source: preview.source.url, commit: preview.source.commit };
   assert.equal(pluginInstallApproval({ toolName: "skill_install", toolParams }), null);
@@ -163,10 +170,23 @@ test("pluginInstallApproval reads the preview and refuses what the tool would re
   assert.deepEqual(card.env, [{ name: "A", value: "1" }]);
   assert.deepEqual(card.mcpServers, [{ name: "notes", command: "uvx notes-mcp" }, { name: "remote", command: "https://mcp.example.com" }]);
   assert.equal(card.memory, "memory.js");
+  assert.equal(card.tools, "tools.js");
+  assert.equal(card.service, "service.js");
   assert.equal(pluginInstallApproval({ toolName: "plugin_install", toolParams, pluginPreview: { ...preview, memory: undefined, memory_problem: "memory.entry does not exist" } }).memory, "");
   assert.deepEqual(pluginInstallApproval({ toolName: "plugin_install", toolParams, pluginPreview: { ...preview, memory_problem: "memory.entry does not exist" } }).skipped, ["memory.entry does not exist"]);
+  const badServiceCard = pluginInstallApproval({
+    toolName: "plugin_install",
+    toolParams,
+    pluginPreview: { ...preview, service: undefined, service_problem: "service.entry does not exist" },
+  });
+  assert.equal(badServiceCard.service, "");
+  assert.equal(badServiceCard.serviceProblem, "service.entry does not exist");
+  assert.deepEqual(badServiceCard.skipped, ["service.entry does not exist"]);
   assert.equal(card.canvas, "canvas/index.html");
-  assert.deepEqual(card.canvasCommands, [{ name: "pin", command: "run pin" }]);
+  assert.deepEqual(card.canvasCommands, [
+    { name: "pin", command: "run pin" },
+    { name: "unpin", command: "JS module canvas/unpin.js (onUnpin)" },
+  ]);
   assert.deepEqual(card.canvasMedia, [{ origin: "https://cdn.example.com", config: "" }, { origin: "", config: "service" }]);
   assert.equal(pluginInstallApproval({ toolName: "plugin_install", toolParams, pluginPreview: { ...preview, canvas: undefined } }).canvas, "");
   assert.equal(pluginInstallApproval({ toolName: "plugin_install", toolParams: { ...toolParams, commit: "other" }, pluginPreview: preview }).canApprove, false);

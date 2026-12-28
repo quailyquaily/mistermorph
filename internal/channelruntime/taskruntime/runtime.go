@@ -163,20 +163,23 @@ type RunRequest struct {
 	// CoderCanAsk is set only by the local Console runtime, independently of question channels.
 	CoderCanAsk bool
 	// SessionID overrides the conversation scope used for provider caching.
-	SessionID                string
-	Task                     string
-	Model                    string
-	Route                    *llmutil.ResolvedRoute
-	LLMProfile               string
-	RoutePurpose             string
-	ReasoningEffortOverride  string
-	Scene                    string
-	StickySkills             []string
-	History                  []llm.Message
-	CurrentMessage           *llm.Message
-	Meta                     map[string]any
-	AfterHistoryNotes        []string
-	Registry                 *tools.Registry
+	SessionID               string
+	Task                    string
+	Model                   string
+	Route                   *llmutil.ResolvedRoute
+	LLMProfile              string
+	RoutePurpose            string
+	ReasoningEffortOverride string
+	Scene                   string
+	StickySkills            []string
+	History                 []llm.Message
+	CurrentMessage          *llm.Message
+	Meta                    map[string]any
+	AfterHistoryNotes       []string
+	Registry                *tools.Registry
+	// AllowedTools, when non-empty, restricts the run's available tools (including runtime, MCP, and
+	// engine tools such as spawn/coder) to only those matching this role allowlist.
+	AllowedTools             []string
 	ToolTriggers             map[string]bool
 	DisableRuntimeTools      bool
 	DisableTodoWorkflow      bool
@@ -410,6 +413,9 @@ type preparedRuntimeRun struct {
 	// keeps them.
 	pluginRun    *plugins.Run
 	pluginMemory *pluginMemory
+	askTracker   *askTurnEndTracker
+	usageDBPath  string
+	guard        *guard.Guard
 
 	task                string
 	model               string
@@ -526,6 +532,7 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 		}
 		defer steer.close()
 		steerRuns = steer
+		prepared.askTracker.setSteerRunner(steer)
 		onPrefix = func(prefix agent.RunPrefix) { steer.bind(binder, prefix) }
 	}
 	final, runCtx, err := prepared.engine.Run(ctx, prepared.task, agent.RunOptions{
@@ -550,7 +557,7 @@ func (rt *Runtime) Run(ctx context.Context, req RunRequest) (RunResult, error) {
 	rt.saveFoundTools(prepared, runCtx)
 	prepared.countMemoryTurn(final, err)
 	if !contextCompactionOnly {
-		prepared.turnEnd(ctx, steerRuns, final, err)
+		prepared.turnEndWithContext(ctx, steerRuns, runCtx, final, err)
 	}
 	if err != nil {
 		return RunResult{Final: final, Context: runCtx, LoadedSkills: prepared.loadedSkills}, err
@@ -583,7 +590,7 @@ func (rt *Runtime) Resume(ctx context.Context, approvalRequestID string, req Run
 	})
 	rt.saveFoundTools(prepared, runCtx)
 	prepared.countMemoryTurn(final, err)
-	prepared.turnEnd(ctx, nil, final, err)
+	prepared.turnEndWithContext(ctx, nil, runCtx, final, err)
 	if err != nil {
 		return RunResult{Final: final, Context: runCtx, LoadedSkills: prepared.loadedSkills}, err
 	}
@@ -743,6 +750,23 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	if req.CreateImageClient != nil {
 		imageClient = nil
 	}
+	askTracker := &askTurnEndTracker{
+		task:        task,
+		usageDBPath: rt.commonDeps.RuntimePaths.UsageDBPath,
+		guard:       rt.SharedGuard,
+	}
+	askUser := wrapAskUserTurnEnd(userQuestionsFromContext(ctx), askTracker)
+	pluginRun := rt.beginPlugins(ctx, logger, req)
+	var pluginPromptBlock string
+	var disabledTools []string
+	if pluginRun != nil {
+		askTracker.setPluginRun(pluginRun)
+		pluginPromptBlock = pluginRun.PromptBlock(ctx)
+		disabledTools = pluginRun.DisabledTools()
+	}
+	if len(disabledTools) > 0 {
+		RemoveDisabledTools(reg, disabledTools)
+	}
 	if !req.DisableRuntimeTools {
 		if rt.commonDeps.ToolTriggers != nil {
 			toolTriggers = rt.commonDeps.ToolTriggers(referenceText)
@@ -811,8 +835,8 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 			PersonaDir:       rt.commonDeps.RuntimePaths.PersonaDir,
 		})
 		// Only the task's own run talks to the person; subtasks report to the agent that started them.
-		if ask := userQuestionsFromContext(ctx); ask != nil && agent.SubtaskDepthFromContext(ctx) == 0 {
-			if err := reg.Replace(newAskUserTool(ask)); err != nil {
+		if askUser != nil && agent.SubtaskDepthFromContext(ctx) == 0 {
+			if err := reg.Replace(newAskUserTool(askUser)); err != nil {
 				return preparedRuntimeRun{}, err
 			}
 		}
@@ -852,6 +876,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		// run's registry here, and their on-demand servers are loaded like the configured ones.
 		mcpServers := rt.commonDeps.MCPServers
 		pluginMCP := AttachPluginMCP(ctx, rt.commonDeps.RuntimePaths, mcpServers, reg, logger)
+		AttachPluginTools(ctx, rt.commonDeps.RuntimePaths, req.SessionID, rt.commonDeps.DefaultWorkspaceDir, reg, logger)
 		pluginMCPServers := pluginMCP.Servers
 		mcpServers = append(append([]mcphost.ServerStatus(nil), mcpServers...), pluginMCPServers...)
 		registeredBefore := toolNameSet(reg)
@@ -868,6 +893,22 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		}
 		closeConfiguredMCP := closeTaskMCP
 		closeTaskMCP = func() error { return errors.Join(closePluginMCP(), closeConfiguredMCP()) }
+		var roleAllow func(string) bool
+		if len(req.AllowedTools) > 0 {
+			roleFilter := agent.WorkerRole{Tools: req.AllowedTools}
+			roleAllow = roleFilter.AllowsTool
+			restrictRegistryToRole(reg, roleFilter)
+			// Server-level filter avoids connecting servers with zero matching prefixed tools;
+			// tool-level correctness is enforced via roleAllow in ToolSearchOptionWithAllow.
+			mcpServers = filterMCPServersForRole(mcpServers, roleFilter)
+		}
+		if len(disabledTools) > 0 {
+			RemoveDisabledTools(reg, disabledTools)
+			for _, name := range disabledTools {
+				delete(toolTriggers, name)
+			}
+			explicitVisible = filterDisabledToolNames(explicitVisible, disabledTools)
+		}
 		// With tool search, MCP tools stay hidden until found, except the referenced servers'
 		// tools and the tools this conversation found before.
 		if runtimeToolsConfig.ToolSearch.Enabled {
@@ -876,17 +917,22 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 				if found, loadErr := contextcheckpoint.LoadFoundTools(rt.contextCheckpointRoot(), conversationKey); loadErr != nil {
 					logger.Warn("tool_search_found_tools_unreadable", "error", loadErr.Error())
 				} else {
-					foundTools = found
+					foundTools = filterToolNames(filterDisabledToolNames(found, disabledTools), roleAllow)
 				}
 			}
-			visible := append(append(newToolNames(reg, registeredBefore), foundTools...), explicitVisible...)
-			option, closeSearch, searchErr := ToolSearchOption(reg, mcpServers, runtimeToolsConfig.ToolSearch, visible, logger)
+			visible := append(append(append(newToolNames(reg, registeredBefore), foundTools...), explicitVisible...), ReferencedPluginTools(referenceText, reg)...)
+			visible = filterToolNames(filterDisabledToolNames(visible, disabledTools), roleAllow)
+			option, closeSearch, searchErr := ToolSearchOptionWithAllow(reg, mcpServers, runtimeToolsConfig.ToolSearch, visible, roleAllow, logger)
 			if searchErr != nil {
 				return preparedRuntimeRun{}, searchErr
 			}
 			closeToolSearch = closeSearch
 			toolSearchOption = option
 		}
+	}
+
+	if req.DisableRuntimeTools && len(req.AllowedTools) > 0 {
+		restrictRegistryToRole(reg, agent.WorkerRole{Tools: req.AllowedTools})
 	}
 
 	promptSpec, loadedSkills, err := rt.commonDeps.PromptSpec(ctx, logger, rt.LogOptions, referenceText, mainClient, model, req.StickySkills)
@@ -921,7 +967,6 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	}
 	promptprofile.AppendModelPromptPatches(&promptSpec, model)
 
-	pluginRun := rt.beginPlugins(ctx, logger, req)
 	if pluginRun != nil {
 		for _, skill := range pluginRun.Skills() {
 			desc := skill.Description
@@ -930,7 +975,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 			}
 			promptSpec.Skills = append(promptSpec.Skills, agent.PromptSkill{Name: skill.Name, FilePath: skill.File, Description: desc})
 		}
-		promptSpec.Blocks = append(promptSpec.Blocks, agent.PromptBlock{Content: pluginRun.PromptBlock(ctx)})
+		promptSpec.Blocks = append(promptSpec.Blocks, agent.PromptBlock{Content: pluginPromptBlock})
 	}
 
 	agentCfg := rt.AgentConfig
@@ -938,6 +983,26 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 	engineToolsConfig := rt.EngineToolsConfig
 	if req.EngineToolsConfig != nil {
 		engineToolsConfig = *req.EngineToolsConfig
+	}
+	if len(toolTriggers) > 0 {
+		clonedTriggers := make(map[string]bool, len(toolTriggers))
+		for k, v := range toolTriggers {
+			clonedTriggers[k] = v
+		}
+		toolTriggers = clonedTriggers
+	}
+	var roleToolFilter *agent.WorkerRole
+	if len(req.AllowedTools) > 0 {
+		f := agent.WorkerRole{Tools: req.AllowedTools}
+		roleToolFilter = &f
+		if !f.AllowsTool("spawn") {
+			engineToolsConfig.SpawnEnabled = false
+			delete(toolTriggers, "spawn")
+		}
+		if !f.AllowsTool("coder") {
+			engineToolsConfig.CoderEnabled = false
+			delete(toolTriggers, "coder")
+		}
 	}
 	engineToolsConfig.ToolTriggers = toolTriggers
 
@@ -947,7 +1012,7 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		agent.WithSubtaskRunner(boundSubtaskRunner{runtime: rt, route: mainRoute}),
 		agent.WithEngineToolsConfig(engineToolsConfig),
 	}
-	engineOpts = append(engineOpts, agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, userQuestionsFromContext(ctx))))
+	engineOpts = append(engineOpts, agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, askUser)))
 	// steerOpts are the options of the run's steer engine: what decides the tools the run has
 	// (the same registry and engine tools, so a steer run can call what it may), with the steer
 	// run's own default-deny hook first. It takes none of the run's hooks on steps and stops, its
@@ -961,13 +1026,14 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		agent.WithEngineToolsConfig(engineToolsConfig),
 		agent.WithToolHooks(steerToolHooks(hasWorkThreadTool(reg))),
 		// Kept for the same engine tools as the run's; a steer run may call none of them.
-		agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, userQuestionsFromContext(ctx))),
+		agent.WithCoderSessions(CoderSessionRunner(rt.coderSessions(), coderScope, req.CoderCanAsk, askUser)),
 	}
 
 	// modelProfiles is set when the engines register list_model_profiles.
 	modelProfiles := false
 	_, hasWorkThread := reg.Get("work_thread")
-	if engineToolsConfig.SpawnEnabled || engineToolsConfig.ToolTriggers["spawn"] || hasWorkThread {
+	if (engineToolsConfig.SpawnEnabled || engineToolsConfig.ToolTriggers["spawn"] || hasWorkThread) &&
+		(roleToolFilter == nil || roleToolFilter.AllowsTool("list_model_profiles")) {
 		if lister := ModelProfileLister(rt.commonDeps, mainRoute.Profile); lister != nil {
 			engineOpts = append(engineOpts, agent.WithModelProfiles(lister))
 			steerOpts = append(steerOpts, agent.WithModelProfiles(lister))
@@ -1001,10 +1067,13 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		steerOpts = append(steerOpts, agent.WithRunContext(note))
 	}
 	if pluginRun != nil {
-		engineOpts = append(engineOpts, pluginEngineOptions(pluginRun)...)
+		engineOpts = append(engineOpts, pluginEngineOptionsWithUsage(pluginRun, rt.commonDeps.RuntimePaths.UsageDBPath, rt.SharedGuard)...)
 		// A call the steer hook lets through still goes through the plugins' tool hooks; the steer
 		// hook then checks the input they leave it (agent.ToolHooks.Confine).
 		steerOpts = append(steerOpts, agent.WithToolEnv(pluginRun.Env()), agent.WithToolHooks(PluginToolHooks(pluginRun)))
+		if len(disabledTools) > 0 {
+			steerOpts = append(steerOpts, agent.WithDisabledTools(disabledTools))
+		}
 	}
 	if req.PlanStepUpdate != nil {
 		engineOpts = append(engineOpts, agent.WithPlanStepUpdate(req.PlanStepUpdate))
@@ -1071,7 +1140,10 @@ func (rt *Runtime) prepareRun(ctx context.Context, req RunRequest) (preparedRunt
 		newSteerEngine:      newSteerEngine,
 		pluginRun:           pluginRun,
 		pluginMemory:        pluginMem,
-		steerTools:          steerRunToolsOf(reg, toolSearchOption != nil, modelProfiles, memoriesReadOnly),
+		askTracker:          askTracker,
+		usageDBPath:         rt.commonDeps.RuntimePaths.UsageDBPath,
+		guard:               rt.SharedGuard,
+		steerTools:          steerRunToolsOf(reg, toolSearchOption != nil && !slicesContains(disabledTools, "tool_search"), modelProfiles && !slicesContains(disabledTools, "list_model_profiles"), memoriesReadOnly),
 	}, nil
 }
 
@@ -1091,6 +1163,47 @@ func hasWorkThreadTool(reg *tools.Registry) bool {
 		return cap.CanStartWorkThread()
 	}
 	return true
+}
+
+func restrictRegistryToRole(reg *tools.Registry, role agent.WorkerRole) {
+	if reg == nil || !role.LimitsTools() {
+		return
+	}
+	for _, t := range reg.All() {
+		if !role.AllowsTool(t.Name()) {
+			reg.Remove(t.Name())
+		}
+	}
+}
+
+func filterToolNames(names []string, allow func(string) bool) []string {
+	if allow == nil || len(names) == 0 {
+		return names
+	}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if allow(name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func filterMCPServersForRole(servers []mcphost.ServerStatus, role agent.WorkerRole) []mcphost.ServerStatus {
+	if !role.LimitsTools() || len(servers) == 0 {
+		return servers
+	}
+	out := make([]mcphost.ServerStatus, 0, len(servers))
+	for _, srv := range servers {
+		prefix := strings.ToLower("mcp_" + strings.TrimSpace(srv.Config.Name) + "__")
+		for _, allowed := range role.Tools {
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(allowed)), prefix) {
+				out = append(out, srv)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // searchableStaticToolTriggers adds, for a run with tool search on, the trigger that registers an
@@ -1222,6 +1335,15 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+func slicesContains(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
 func (rt *Runtime) ResolveMainRouteForRun(ctx context.Context) (llmutil.ResolvedRoute, error) {
 	return rt.ResolveRouteForRun(ctx, llmutil.RoutePurposeMainLoop)
 }
@@ -1326,18 +1448,31 @@ func (rt *Runtime) runSubtask(ctx context.Context, req agent.SubtaskRequest, rou
 	})
 	logger.Info("subtask_start", "task_id", taskID, "mode", mode, "output_schema", strings.TrimSpace(req.OutputSchema),
 		"model_profile", strings.TrimSpace(req.ModelProfile), "model", model)
+	agentType := agent.SubagentTypeOf(runCtx, req.Role)
+	if req.RunFunc == nil {
+		agent.NotifySubagentStart(ctx, nil, agent.SubagentStartInfo{
+			AgentID:   taskID,
+			AgentType: agentType,
+			Task:      task,
+		})
+	}
 
 	steerSource, finishSteer := agent.OpenSubtaskSteer(runCtx, taskID, meta, req)
-	var result *agent.SubtaskResult
+	var (
+		result       *agent.SubtaskResult
+		subRunResult RunResult
+		subErr       error
+	)
 	if req.RunFunc != nil {
 		directResult, err := req.RunFunc(runCtx)
+		subErr = err
 		if err != nil {
 			result = agent.FailedSubtaskResult(taskID, err)
 		} else {
 			result = agent.NormalizeDirectSubtaskResult(taskID, req.OutputSchema, directResult)
 		}
 	} else {
-		runResult, err := rt.Run(runCtx, RunRequest{
+		subRunResult, subErr = rt.Run(runCtx, RunRequest{
 			SessionID:           taskID,
 			Task:                agent.BuildSubtaskTask(task, req.OutputSchema),
 			Route:               route,
@@ -1357,10 +1492,10 @@ func (rt *Runtime) runSubtask(ctx context.Context, req agent.SubtaskRequest, rou
 			// Messages the person sends this subtask directly reach it at its next step.
 			SteerSource: steerSource,
 		})
-		if err != nil {
-			result = agent.FailedSubtaskResult(taskID, err)
+		if subErr != nil {
+			result = agent.FailedSubtaskResult(taskID, subErr)
 		} else {
-			result = agent.SubtaskResultFromFinal(taskID, req.OutputSchema, runResult.Final)
+			result = agent.SubtaskResultFromFinal(taskID, req.OutputSchema, subRunResult.Final)
 		}
 	}
 	finishSteer(result)
@@ -1375,6 +1510,20 @@ func (rt *Runtime) runSubtask(ctx context.Context, req agent.SubtaskRequest, rou
 		OutputKind: strings.TrimSpace(result.OutputKind),
 		Error:      strings.TrimSpace(result.Error),
 	})
+	if req.RunFunc == nil {
+		errText := strings.TrimSpace(result.Error)
+		if errText == "" && subErr != nil {
+			errText = strings.TrimSpace(subErr.Error())
+		}
+		agent.NotifySubagentEnd(ctx, nil, agent.SubagentEndInfo{
+			AgentID:     taskID,
+			AgentType:   agentType,
+			Outcome:     agent.SubagentOutcomeOf(runCtx, result, subErr),
+			LastMessage: agent.SubagentOutputText(result),
+			Error:       errText,
+			Usage:       agent.SubagentUsageFromContext(subRunResult.Context),
+		})
+	}
 	return result, nil
 }
 

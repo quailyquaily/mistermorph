@@ -15,6 +15,10 @@ const (
 	SubtaskStatusDone   = "done"
 	SubtaskStatusFailed = "failed"
 
+	SubagentOutcomeDone      = "done"
+	SubagentOutcomeError     = "error"
+	SubagentOutcomeCancelled = "cancelled"
+
 	SubtaskOutputKindText = "text"
 	SubtaskOutputKindJSON = "json"
 
@@ -67,6 +71,147 @@ type SubtaskRunner interface {
 }
 
 type SubtaskFunc func(ctx context.Context) (*SubtaskResult, error)
+
+// SubagentUsage reports token counts and USD cost for a finished in-process sub-agent.
+type SubagentUsage struct {
+	InputTokens  int64
+	OutputTokens int64
+	TotalTokens  int64
+	CostUSD      float64
+}
+
+// SubagentStartInfo describes an in-process sub-agent starting via spawn.
+type SubagentStartInfo struct {
+	AgentID   string
+	AgentType string
+	Task      string
+}
+
+// SubagentEndInfo describes an in-process sub-agent finishing via spawn.
+type SubagentEndInfo struct {
+	AgentID     string
+	AgentType   string
+	Outcome     string
+	LastMessage string
+	Error       string
+	Usage       *SubagentUsage
+}
+
+// SubagentHooks observe start and end boundaries of in-process sub-agents (spawn).
+type SubagentHooks struct {
+	OnStart func(ctx context.Context, info SubagentStartInfo)
+	OnEnd   func(ctx context.Context, info SubagentEndInfo)
+}
+
+type inheritedSubagentHooksKey struct{}
+
+type inheritedSubagentHooksHolder struct {
+	hooks []SubagentHooks
+}
+
+func withInheritedSubagentHooks(ctx context.Context, hooks []SubagentHooks) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, inheritedSubagentHooksKey{}, inheritedSubagentHooksHolder{
+		hooks: append([]SubagentHooks(nil), hooks...),
+	})
+}
+
+func inheritedSubagentHooks(ctx context.Context) ([]SubagentHooks, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	holder, ok := ctx.Value(inheritedSubagentHooksKey{}).(inheritedSubagentHooksHolder)
+	return holder.hooks, ok
+}
+
+// NotifySubagentStart invokes active SubagentHooks.OnStart callbacks from ctx (or fallback when ctx
+// carries no engine-inherited hooks).
+func NotifySubagentStart(ctx context.Context, fallback []SubagentHooks, info SubagentStartInfo) {
+	hooks, ok := inheritedSubagentHooks(ctx)
+	if !ok {
+		hooks = fallback
+	}
+	for _, h := range hooks {
+		if h.OnStart != nil {
+			h.OnStart(ctx, info)
+		}
+	}
+}
+
+// NotifySubagentEnd invokes active SubagentHooks.OnEnd callbacks from ctx (or fallback when ctx
+// carries no engine-inherited hooks).
+func NotifySubagentEnd(ctx context.Context, fallback []SubagentHooks, info SubagentEndInfo) {
+	hooks, ok := inheritedSubagentHooks(ctx)
+	if !ok {
+		hooks = fallback
+	}
+	for _, h := range hooks {
+		if h.OnEnd != nil {
+			h.OnEnd(ctx, info)
+		}
+	}
+}
+
+// SubagentTypeOf resolves the sub-agent's role identifier, when one is assigned.
+func SubagentTypeOf(runCtx context.Context, role *WorkerRole) string {
+	if worker := WorkerFromContext(runCtx); worker != nil {
+		if id := strings.TrimSpace(worker.Role); id != "" {
+			return id
+		}
+	}
+	if role != nil {
+		return strings.TrimSpace(role.ID)
+	}
+	return ""
+}
+
+// SubagentOutcomeOf classifies a finished sub-agent into "done", "error", or "cancelled".
+func SubagentOutcomeOf(ctx context.Context, result *SubtaskResult, runErr error) string {
+	if result != nil && strings.TrimSpace(result.Status) == SubtaskStatusDone && runErr == nil {
+		return SubagentOutcomeDone
+	}
+	if (ctx != nil && ctx.Err() != nil) || errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+		return SubagentOutcomeCancelled
+	}
+	return SubagentOutcomeError
+}
+
+// SubagentOutputText extracts the sub-agent's final assistant message for SubagentEnd hooks.
+func SubagentOutputText(result *SubtaskResult) string {
+	if result == nil || strings.TrimSpace(result.Status) != SubtaskStatusDone || result.Output == nil {
+		return ""
+	}
+	if s, ok := result.Output.(string); ok {
+		return strings.TrimSpace(s)
+	}
+	b, err := json.Marshal(result.Output)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// SubagentUsageFromContext converts an agent.Context's recorded LLM metrics into SubagentUsage, or
+// nil when no LLM rounds were recorded.
+func SubagentUsageFromContext(agentCtx *Context) *SubagentUsage {
+	if agentCtx == nil || agentCtx.Metrics == nil || agentCtx.Metrics.LLMRounds <= 0 {
+		return nil
+	}
+	in := int64(max(0, agentCtx.Metrics.InputTokens))
+	out := int64(max(0, agentCtx.Metrics.OutputTokens))
+	tot := int64(max(0, agentCtx.Metrics.TotalTokens))
+	if tot == 0 {
+		tot = in + out
+	}
+	return &SubagentUsage{
+		InputTokens:  in,
+		OutputTokens: out,
+		TotalTokens:  tot,
+		CostUSD:      max(0.0, agentCtx.Metrics.TotalCostUSD),
+	}
+}
 
 type subtaskRunnerContextKey struct{}
 type subtaskDepthContextKey struct{}

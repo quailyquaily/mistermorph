@@ -176,6 +176,20 @@ export function ChatPluginInstallPreview(props: { preview: any; endpointRef?: st
               <Code text={p().memory} />
             </View>
           </If>
+          {/* Its JS tools module runs in-process when its tools are called: listed with what runs. */}
+          <If when={p().tools}>
+            <View class="gap-1">
+              <Text class="font-mono text-xs text-(--text-xs) text-subtle">{t("settings_role_tools")}</Text>
+              <Code text={p().tools} />
+            </View>
+          </If>
+          {/* Its background service module runs automatically while the plugin is on: listed with what runs. */}
+          <If when={p().service}>
+            <View class="gap-1">
+              <Text class="font-mono text-xs text-(--text-xs) text-subtle">{t("settings_plugins_service")}</Text>
+              <Code text={p().service} />
+            </View>
+          </If>
           {/* A button of the plugin's page runs these: commands like the hooks', listed with them. */}
           <Each of={p().canvasCommands} key={(action: any) => action.name}>
             {(action: () => any) => (

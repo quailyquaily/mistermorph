@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/llm"
@@ -9,8 +10,11 @@ import (
 
 type Metrics struct {
 	LLMRounds    int
+	InputTokens  int
+	OutputTokens int
 	TotalTokens  int
 	TotalCost    float64
+	TotalCostUSD float64
 	StartTime    time.Time
 	ElapsedMs    int64
 	ToolCalls    int
@@ -18,6 +22,7 @@ type Metrics struct {
 }
 
 type Context struct {
+	RunID          string
 	Task           string
 	Steps          []Step
 	MaxSteps       int
@@ -46,13 +51,21 @@ func (c *Context) RecordStep(step Step) {
 
 func (c *Context) AddUsage(usage llm.Usage, dur time.Duration) {
 	c.Metrics.LLMRounds++
+	inTokens := max(0, usage.InputTokens)
+	outTokens := max(0, usage.OutputTokens)
+	c.Metrics.InputTokens += inTokens
+	c.Metrics.OutputTokens += outTokens
 	totalTokens := usage.TotalTokens
 	if totalTokens <= 0 {
-		totalTokens = usage.InputTokens + usage.OutputTokens
+		totalTokens = inTokens + outTokens
 	}
 	c.Metrics.TotalTokens += totalTokens
 	if usage.Cost != nil {
 		c.Metrics.TotalCost += usage.Cost.Total
+		cur := strings.ToUpper(strings.TrimSpace(usage.Cost.Currency))
+		if (cur == "" || cur == "USD") && usage.Cost.Total > 0 {
+			c.Metrics.TotalCostUSD += usage.Cost.Total
+		}
 	}
 	c.Metrics.ElapsedMs = time.Since(c.Metrics.StartTime).Milliseconds()
 	_ = dur

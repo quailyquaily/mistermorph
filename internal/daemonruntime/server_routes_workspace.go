@@ -204,6 +204,104 @@ func (routes *routeRegistration) registerWorkspaceRoutes() {
 		}
 	})
 
+	handleWorktreeRouteError := func(w http.ResponseWriter, err error) {
+		if err == nil {
+			return
+		}
+		if errors.Is(err, ErrWorktreeBlocked) {
+			http.Error(w, strings.TrimSpace(err.Error()), http.StatusConflict)
+			return
+		}
+		if msg, ok := badRequestMessage(err); ok {
+			http.Error(w, msg, http.StatusBadRequest)
+			return
+		}
+		http.Error(w, strings.TrimSpace(err.Error()), http.StatusServiceUnavailable)
+	}
+
+	mux.HandleFunc("/workspace/worktrees", func(w http.ResponseWriter, r *http.Request) {
+		if !checkAuth(r, authToken) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			if opts.WorktreesList == nil {
+				http.Error(w, "managed worktrees are unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			list, err := opts.WorktreesList(r.Context())
+			if err != nil {
+				handleWorktreeRouteError(w, err)
+				return
+			}
+			if list == nil {
+				list = []ManagedWorktree{}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"worktrees": list})
+
+		case http.MethodPost:
+			if opts.WorktreesCreate == nil {
+				http.Error(w, "managed worktrees are unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			var req CreateWorktreeRequest
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+				http.Error(w, "invalid json", http.StatusBadRequest)
+				return
+			}
+			req.WorkspaceDir = strings.TrimSpace(req.WorkspaceDir)
+			req.Title = strings.TrimSpace(req.Title)
+			req.BaseRef = strings.TrimSpace(req.BaseRef)
+			if req.WorkspaceDir == "" {
+				http.Error(w, "workspace_dir is required", http.StatusBadRequest)
+				return
+			}
+			created, err := opts.WorktreesCreate(r.Context(), req)
+			if err != nil {
+				handleWorktreeRouteError(w, err)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(created)
+
+		default:
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
+	mux.HandleFunc("/workspace/worktrees/", func(w http.ResponseWriter, r *http.Request) {
+		if !checkAuth(r, authToken) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodDelete {
+			w.Header().Set("Allow", "DELETE")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if opts.WorktreesRemove == nil {
+			http.Error(w, "managed worktrees are unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		id := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/workspace/worktrees/"))
+		if id == "" || strings.Contains(id, "/") {
+			http.Error(w, "worktree id is required", http.StatusBadRequest)
+			return
+		}
+		forceValue := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("force")))
+		force := forceValue == "1" || forceValue == "true" || forceValue == "yes" || forceValue == "on"
+		if err := opts.WorktreesRemove(r.Context(), id, force); err != nil {
+			handleWorktreeRouteError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id})
+	})
+
 	mux.HandleFunc("/workspace/tree", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")

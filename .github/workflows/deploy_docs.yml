@@ -67,6 +67,6 @@ jobs:
         with:
           apiToken: ${{ secrets.CF_WORKER_API_TOKEN }}
           accountId: ${{ secrets.CF_ACCOUNT_ID }}
-          wranglerVersion: 4.78.0
+          wranglerVersion: 4.177.0
           workingDirectory: web/vitepress
           command: deploy --config wrangler.generated.jsonc

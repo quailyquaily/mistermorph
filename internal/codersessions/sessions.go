@@ -100,6 +100,36 @@ func (m *Sessions) IsClosed() bool {
 	return closed
 }
 
+// ActiveCWDs returns the deduplicated, sorted working directories of currently busy sessions.
+func (m *Sessions) ActiveCWDs() []string {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen := map[string]bool{}
+	var out []string
+	add := func(s *session) {
+		if s == nil || !s.busy {
+			return
+		}
+		cwd := strings.TrimSpace(s.cwd)
+		if cwd == "" || seen[cwd] {
+			return
+		}
+		seen[cwd] = true
+		out = append(out, cwd)
+	}
+	for _, s := range m.items {
+		add(s)
+	}
+	for s := range m.draining {
+		add(s)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (m *Sessions) enterCallback() int64 {
 	gid := currentGoroutineID()
 	if gid == 0 {

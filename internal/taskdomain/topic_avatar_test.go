@@ -167,8 +167,8 @@ func TestRoleTopicAvatars(t *testing.T) {
 			t.Fatalf("record %s lacks %s", raw, want)
 		}
 	}
-	if strings.Contains(string(raw), "name_set") || strings.Contains(string(raw), "prefix") {
-		t.Fatalf("record %s carries a name set's fields", raw)
+	if strings.Contains(string(raw), "name_set") || strings.Contains(string(raw), "prefix") || strings.Contains(string(raw), "role_given") {
+		t.Fatalf("record %s carries unexpected fields", raw)
 	}
 	var back TopicAvatar
 	if err := json.Unmarshal(raw, &back); err != nil {
@@ -177,6 +177,25 @@ func TestRoleTopicAvatars(t *testing.T) {
 	normalized := NormalizeTopicAvatar("topic", &back)
 	if normalized == nil || *normalized != second || !SameTopicAvatar(*normalized, second) || SameTopicAvatar(second, builder) {
 		t.Fatalf("normalized = %+v, want %+v", normalized, second)
+	}
+
+	// Explicit RoleGiven round-trips through JSON and NormalizeTopicAvatar.
+	explicit := second
+	explicit.RoleGiven = true
+	explicitRaw, err := json.Marshal(explicit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(explicitRaw), `"role_given":true`) {
+		t.Fatalf("explicit record %s lacks role_given", explicitRaw)
+	}
+	var explicitBack TopicAvatar
+	if err := json.Unmarshal(explicitRaw, &explicitBack); err != nil {
+		t.Fatal(err)
+	}
+	normExplicit := NormalizeTopicAvatar("topic", &explicitBack)
+	if normExplicit == nil || !normExplicit.RoleGiven || *normExplicit != explicit || !SameTopicAvatar(*normExplicit, second) {
+		t.Fatalf("normalized explicit = %+v, want %+v", normExplicit, explicit)
 	}
 	// A role avatar is not a name avatar, and the other way round.
 	rare := DerivedTopicAvatar("topic")
