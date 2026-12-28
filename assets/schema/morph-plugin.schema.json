@@ -164,12 +164,20 @@
               "description": "After a tool call that failed. The matcher is tried against the tool's name.",
               "$ref": "#/$defs/hookGroups"
             },
+            "SubagentStart": {
+              "description": "When an in-process sub-agent (spawn) starts. The matcher is tried against agent_type when the sub-agent has a role. The hook's output is ignored.",
+              "$ref": "#/$defs/hookGroups"
+            },
+            "SubagentEnd": {
+              "description": "When an in-process sub-agent (spawn) finishes (done, error, or cancelled). The matcher is tried against agent_type when the sub-agent has a role. The hook's output is ignored.",
+              "$ref": "#/$defs/hookGroups"
+            },
             "Stop": {
               "description": "When the agent is about to give its reply. A hook can send it back to work.",
               "$ref": "#/$defs/hookGroups"
             },
             "TurnEnd": {
-              "description": "Once, in the background, after a chat run's reply is final. The hook's output is ignored.",
+              "description": "In the background when a native or Direct Coder turn transitions to waiting or finishes (done, error, or cancelled). The hook's output is ignored.",
               "$ref": "#/$defs/hookGroups"
             }
           },

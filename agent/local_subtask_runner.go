@@ -46,18 +46,31 @@ func (r *localSubtaskRunner) RunSubtask(ctx context.Context, req SubtaskRequest)
 		log.Info("subtask_start", "task_id", taskID, "mode", localSubtaskMode(req), "output_schema", strings.TrimSpace(req.OutputSchema),
 			"model_profile", strings.TrimSpace(req.ModelProfile), "model", target.Model)
 	}
+	agentType := SubagentTypeOf(runCtx, req.Role)
+	if req.RunFunc == nil {
+		NotifySubagentStart(ctx, r.engine.subagentHooks, SubagentStartInfo{
+			AgentID:   taskID,
+			AgentType: agentType,
+			Task:      strings.TrimSpace(req.Task),
+		})
+	}
 
 	steerSource, finishSteer := OpenSubtaskSteer(runCtx, taskID, meta, req)
-	var result *SubtaskResult
+	var (
+		result      *SubtaskResult
+		subAgentCtx *Context
+		subErr      error
+	)
 	if req.RunFunc != nil {
 		directResult, err := req.RunFunc(runCtx)
+		subErr = err
 		if err != nil {
 			result = FailedSubtaskResult(taskID, err)
 		} else {
 			result = NormalizeDirectSubtaskResult(taskID, req.OutputSchema, directResult)
 		}
 	} else {
-		result = r.runAgentSubtask(runCtx, meta, taskID, req, target, steerSource)
+		result, subAgentCtx, subErr = r.runAgentSubtask(runCtx, meta, taskID, req, target, steerSource)
 	}
 	finishSteer(result)
 
@@ -77,6 +90,23 @@ func (r *localSubtaskRunner) RunSubtask(ctx context.Context, req SubtaskRequest)
 			Summary:    strings.TrimSpace(result.Summary),
 			OutputKind: strings.TrimSpace(result.OutputKind),
 			Error:      strings.TrimSpace(result.Error),
+		})
+	}
+	if req.RunFunc == nil {
+		errText := ""
+		if result != nil {
+			errText = strings.TrimSpace(result.Error)
+		}
+		if errText == "" && subErr != nil {
+			errText = strings.TrimSpace(subErr.Error())
+		}
+		NotifySubagentEnd(ctx, r.engine.subagentHooks, SubagentEndInfo{
+			AgentID:     taskID,
+			AgentType:   agentType,
+			Outcome:     SubagentOutcomeOf(runCtx, result, subErr),
+			LastMessage: SubagentOutputText(result),
+			Error:       errText,
+			Usage:       SubagentUsageFromContext(subAgentCtx),
 		})
 	}
 	return result, nil
@@ -130,7 +160,7 @@ func (r *localSubtaskRunner) subtaskTarget(ctx context.Context, req SubtaskReque
 	return target, profile, nil
 }
 
-func (r *localSubtaskRunner) runAgentSubtask(ctx context.Context, meta map[string]any, taskID string, req SubtaskRequest, target SubtaskProfile, steerSource SteerSource) *SubtaskResult {
+func (r *localSubtaskRunner) runAgentSubtask(ctx context.Context, meta map[string]any, taskID string, req SubtaskRequest, target SubtaskProfile, steerSource SteerSource) (*SubtaskResult, *Context, error) {
 	subOpts := []Option{WithLogger(r.engine.log)}
 	if r.engine.guard != nil {
 		subOpts = append(subOpts, WithGuard(r.engine.guard))
@@ -173,7 +203,7 @@ func (r *localSubtaskRunner) runAgentSubtask(ctx context.Context, meta map[strin
 		AgentMaxConcurrency: r.engine.engineToolsConfig.AgentMaxConcurrency,
 	}))...)
 
-	final, _, err := subEngine.Run(ctx, BuildSubtaskTask(req.Task, req.OutputSchema), RunOptions{
+	final, subAgentCtx, err := subEngine.Run(ctx, BuildSubtaskTask(req.Task, req.OutputSchema), RunOptions{
 		SessionID: taskID,
 		Model:     target.Model,
 		Scene:     "spawn.subtask",
@@ -182,9 +212,9 @@ func (r *localSubtaskRunner) runAgentSubtask(ctx context.Context, meta map[strin
 		SteerSource: steerSource,
 	})
 	if err != nil {
-		return FailedSubtaskResult(taskID, err)
+		return FailedSubtaskResult(taskID, err), subAgentCtx, err
 	}
-	return SubtaskResultFromFinal(taskID, req.OutputSchema, final)
+	return SubtaskResultFromFinal(taskID, req.OutputSchema, final), subAgentCtx, nil
 }
 
 // currentModelProfileLister lists the parent's profiles for a subtask, with `current` on the

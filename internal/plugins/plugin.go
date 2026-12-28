@@ -31,9 +31,11 @@ const (
 	EventPreToolUse         = "PreToolUse"
 	EventPostToolUse        = "PostToolUse"
 	EventPostToolUseFailure = "PostToolUseFailure"
+	EventSubagentStart      = "SubagentStart"
+	EventSubagentEnd        = "SubagentEnd"
 	EventStop               = "Stop"
-	// EventTurnEnd fires once after a chat run's reply is final, with the whole exchange; its
-	// hooks run in the background and their output is not read.
+	// EventTurnEnd fires when a turn transitions to waiting or finishes (done, error, cancelled);
+	// its hooks run in the background and their output is not read.
 	EventTurnEnd = "TurnEnd"
 )
 
@@ -43,6 +45,8 @@ var supportedEvents = map[string]bool{
 	EventPreToolUse:         true,
 	EventPostToolUse:        true,
 	EventPostToolUseFailure: true,
+	EventSubagentStart:      true,
+	EventSubagentEnd:        true,
 	EventStop:               true,
 	EventTurnEnd:            true,
 }

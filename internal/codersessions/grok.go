@@ -169,11 +169,11 @@ func (s *session) grok(ctx context.Context, req Request) (string, coderusage.Run
 		)
 		switch method {
 		case "session/request_permission":
-			result, err = s.grokPermission(ctx, req, m.Params)
+			result, err = s.grokPermission(WithAskID(ctx, string(m.ID)), req, m.Params)
 		case grokAskUserQuestion:
-			result, err = s.grokQuestion(ctx, req, m.Params)
+			result, err = s.grokQuestion(WithAskID(ctx, string(m.ID)), req, m.Params)
 		case grokExitPlanMode:
-			result, err = s.grokPlan(ctx, req, m.Params)
+			result, err = s.grokPlan(WithAskID(ctx, string(m.ID)), req, m.Params)
 		default:
 			// Never a success for a request this host does not know (grok's fs, terminal and
 			// other extensions): grok is told so, and the task says which one it was.
@@ -455,7 +455,7 @@ func (s *session) grokQuestion(ctx context.Context, req Request, params json.Raw
 	}
 	answers := map[string][]string{}
 	annotations := map[string]any{}
-	for _, item := range p.Questions {
+	for idx, item := range p.Questions {
 		text := strings.TrimSpace(item.Question)
 		if text == "" {
 			continue
@@ -470,7 +470,7 @@ func (s *session) grokQuestion(ctx context.Context, req Request, params json.Raw
 				q.Text += "\n- " + o.Label + ": " + o.Description
 			}
 		}
-		a, err := ask(ctx, req, q)
+		a, err := ask(WithSubAskID(ctx, fmt.Sprint(idx)), req, q)
 		if err != nil {
 			return nil, err
 		}

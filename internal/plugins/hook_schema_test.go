@@ -61,22 +61,47 @@ func TestHookInputSchemaMatchesWhatHooksAreGiven(t *testing.T) {
 	chat.PromptBlock(ctx)
 	chat.PromptContext(ctx, "where do notes go?")
 	chat.SteerPromptContext(ctx, "and the tea?")
+	chat.SubagentStart(ctx, SubagentStartEvent{AgentID: "a1", AgentType: "researcher", Task: "find notes"})
 	sub := WithSubagent(ctx, Subagent{ID: "a1", Type: "researcher"})
 	args := map[string]any{"path": "notes.md", "content": "tea at four"}
 	chat.BeforeTool(sub, "write_file", "call-1", args)
 	chat.AfterTool(sub, "write_file", "call-1", args, "written", nil)
+	chat.SubagentEnd(ctx, SubagentEndEvent{
+		AgentID:     "a1",
+		AgentType:   "researcher",
+		Outcome:     TurnOutcomeDone,
+		LastMessage: "Notes saved.",
+		Usage:       &Usage{InputTokens: 10, OutputTokens: 5, TotalTokens: 15, CostUSD: 0.001},
+	})
+	chat.SubagentEnd(ctx, SubagentEndEvent{
+		AgentID: "a2",
+		Outcome: TurnOutcomeError,
+		Error:   "subtask timed out",
+	})
 	chat.BeforeTool(ctx, "bash", "", map[string]any{"cmd": "false"})
 	chat.AfterTool(ctx, "bash", "", map[string]any{"cmd": "false"}, "", errors.New("exit status 1"))
 	chat.BeforeTool(sub, "url_fetch", "call-2", map[string]any{"url": "https://example.com"})
 	chat.AfterTool(sub, "url_fetch", "call-2", map[string]any{"url": "https://example.com"}, "", errors.New("no answer"))
 	chat.Stop(ctx, "By DM.", false)
 	chat.TurnEnd(ctx, "where do notes go?", []Steer{{Prompt: "and the tea?", Reply: "At four."}}, "By DM.")
+	chat.TurnEndWith(ctx, "deploy?", nil, "", TurnEndEvent{
+		Outcome:     TurnOutcomeWaiting,
+		WaitingKind: TurnWaitingApproval,
+		AskSummary:  "Approve deploy?",
+	})
 	cron := rt.BeginWithSource(slog.Default(), "console:_cron_j1", "", RunSourceCron)
 	cron.PromptBlock(ctx)
 	cron.Stop(ctx, "Done.", true)
+	cron.TurnEndWith(ctx, "nightly", nil, "", TurnEndEvent{
+		Outcome: TurnOutcomeError,
+		Engine:  TurnEngineCoder,
+		Coder:   "claude",
+		Error:   "cli exited 1",
+		Usage:   &Usage{InputTokens: 40, OutputTokens: 12, TotalTokens: 52, CostUSD: 0.01},
+	})
 
-	// 2 session starts, 2 messages, 3 calls before and 3 after, 2 stops, 1 turn end.
-	const want = 13
+	// 2 session starts, 2 messages, 1 subagent start, 2 subagent ends, 3 calls before and 3 after, 2 stops, 3 turn ends.
+	const want = 18
 	dir := store.DataDir("keep")
 	var files []string
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -138,11 +163,14 @@ func TestHookInputSchemaMatchesWhatHooksAreGiven(t *testing.T) {
 	}
 
 	for name, bad := range map[string]string{
-		"an event that is not run":   `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"SessionEnd"}`,
-		"a message without its text": `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"UserPromptSubmit"}`,
-		"a tool call without a tool": `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"PreToolUse","tool_input":{}}`,
-		"an audience of no kind":     `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"","audience":{"id":"x"}}`,
-		"no session":                 `{"transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":""}`,
+		"an event that is not run":    `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"SessionEnd"}`,
+		"a message without its text":  `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"UserPromptSubmit"}`,
+		"a tool call without a tool":  `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"PreToolUse","tool_input":{}}`,
+		"an audience of no kind":      `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"","audience":{"id":"x"}}`,
+		"no session":                  `{"transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":""}`,
+		"subagent start without task": `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"SubagentStart","agent_id":"a1"}`,
+		"subagent end waiting":        `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"SubagentEnd","agent_id":"a1","outcome":"waiting"}`,
+		"turn end bad outcome":        `{"session_id":"s","transcript_path":"","cwd":"/","permission_mode":"default","hook_event_name":"TurnEnd","prompt":"p","steers":[],"last_assistant_message":"","outcome":"paused","run_source":"chat","engine":"morph"}`,
 	} {
 		var doc map[string]any
 		if err := json.Unmarshal([]byte(bad), &doc); err != nil {
@@ -181,6 +209,9 @@ func TestHookOutputSchemaMatchesWhatIsRead(t *testing.T) {
 		"context":                   {`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Tea at four."}}`, true},
 		"new arguments":             {`{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"echo safe"}}}`, true},
 		"a denial":                  {`{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"no"}}`, true},
+		"top-level disabled tools":  {`{"disabledTools":["Write","bash"]}`, true},
+		"specific disabled tools":   {`{"hookSpecificOutput":{"hookEventName":"SessionStart","disabledTools":["Task","Edit"]}}`, true},
+		"disabled tools as string":  {`{"disabledTools":"bash"}`, false},
 		"arguments in a list":       {`{"hookSpecificOutput":{"updatedInput":["echo"]}}`, false},
 		"an envelope of text":       {`{"hookSpecificOutput":"allow"}`, false},
 		"a reason that is a number": {`{"decision":"block","reason":3}`, false},

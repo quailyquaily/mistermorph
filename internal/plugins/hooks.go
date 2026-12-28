@@ -153,10 +153,14 @@ type Outcome struct {
 	// output or a non-object/invalid hookSpecificOutput.updatedInput; InvalidReason explains why.
 	InvalidInput  bool
 	InvalidReason string
+	// DisabledTools are tool names (or Claude Code aliases) SessionStart hooks asked to hide from
+	// the model's tool schemas for the session.
+	DisabledTools []string
 }
 
 func (o *Outcome) merge(other Outcome) {
 	o.Context = append(o.Context, other.Context...)
+	o.DisabledTools = append(o.DisabledTools, other.DisabledTools...)
 	if other.Block && !o.Block {
 		o.Block = true
 		o.Reason = other.Reason
@@ -171,6 +175,7 @@ type hookOutput struct {
 	// AdditionalContext is where hooks written for other hosts put their context.
 	AdditionalContext string          `json:"additionalContext"`
 	AdditionalSnake   string          `json:"additional_context"`
+	DisabledTools     []string        `json:"disabledTools"`
 	Specific          json.RawMessage `json:"hookSpecificOutput"`
 }
 
@@ -180,6 +185,7 @@ type hookSpecificOutput struct {
 	PermissionDecision       string          `json:"permissionDecision"`
 	PermissionDecisionReason string          `json:"permissionDecisionReason"`
 	UpdatedInput             json.RawMessage `json:"updatedInput"`
+	DisabledTools            []string        `json:"disabledTools"`
 }
 
 // run starts the event's matching hooks one after another and gathers what they ask for. A hook
@@ -780,6 +786,15 @@ func readHookOutcomeWithRedact(log *slog.Logger, plugin, event string, code int,
 		if text = strings.TrimSpace(text); text != "" {
 			out.Context = append(out.Context, clip(redact(text), maxHookContext))
 			break
+		}
+	}
+	if event == EventSessionStart {
+		out.DisabledTools = append(out.DisabledTools, parsed.DisabledTools...)
+		if specValid {
+			eventName := strings.TrimSpace(spec.HookEventName)
+			if eventName == "" || strings.EqualFold(eventName, EventSessionStart) {
+				out.DisabledTools = append(out.DisabledTools, spec.DisabledTools...)
+			}
 		}
 	}
 	if event != EventSessionStart {

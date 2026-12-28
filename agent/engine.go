@@ -179,6 +179,34 @@ func WithStopHook(h StopHook) Option {
 	}
 }
 
+// WithSubagentHooks registers start and end lifecycle hooks for in-process sub-agents (spawn),
+// inherited across nested sub-agent spawns.
+func WithSubagentHooks(h SubagentHooks) Option {
+	return func(e *Engine) {
+		if h.OnStart != nil || h.OnEnd != nil {
+			e.subagentHooks = append(e.subagentHooks, h)
+		}
+	}
+}
+
+// WithDisabledTools hides the named canonical tools from the engine's active registry, system
+// prompt, tool schemas, tool_search, and sub-agent tool lookup without affecting security guards or
+// PreToolUse hooks.
+func WithDisabledTools(names []string) Option {
+	return func(e *Engine) {
+		for _, raw := range names {
+			name := strings.TrimSpace(raw)
+			if name == "" {
+				continue
+			}
+			if e.disabledTools == nil {
+				e.disabledTools = make(map[string]bool)
+			}
+			e.disabledTools[name] = true
+		}
+	}
+}
+
 // WithToolEnv adds variables to the environment of the commands the run's shell tools start.
 func WithToolEnv(env map[string]string) Option {
 	return func(e *Engine) {
@@ -309,6 +337,8 @@ type Engine struct {
 	insightMax       int
 	toolHooks        []ToolHooks
 	stopHooks        []StopHook
+	subagentHooks    []SubagentHooks
+	disabledTools    map[string]bool
 	toolEnv          map[string]string
 
 	subtaskRunner          SubtaskRunner
@@ -349,10 +379,36 @@ func New(client llm.Client, registry *tools.Registry, cfg Config, spec PromptSpe
 			opt(e)
 		}
 	}
+	if len(e.disabledTools) > 0 {
+		for name := range e.disabledTools {
+			e.registry.Remove(name)
+		}
+		if e.disabledTools[codeModeToolName] {
+			e.codeMode = nil
+		}
+		if e.disabledTools[spawnToolName] || e.disabledTools[coderToolName] {
+			var clonedTriggers map[string]bool
+			if len(e.engineToolsConfig.ToolTriggers) > 0 {
+				clonedTriggers = make(map[string]bool, len(e.engineToolsConfig.ToolTriggers))
+				for k, v := range e.engineToolsConfig.ToolTriggers {
+					clonedTriggers[k] = v
+				}
+			}
+			if e.disabledTools[spawnToolName] {
+				e.engineToolsConfig.SpawnEnabled = false
+				delete(clonedTriggers, spawnToolName)
+			}
+			if e.disabledTools[coderToolName] {
+				e.engineToolsConfig.CoderEnabled = false
+				delete(clonedTriggers, coderToolName)
+			}
+			e.engineToolsConfig.ToolTriggers = clonedTriggers
+		}
+	}
 	if e.subtaskRunner == nil {
 		e.subtaskRunner = &localSubtaskRunner{engine: e}
 	}
-	if e.toolSearch != nil {
+	if e.toolSearch != nil && !e.isToolDisabled(toolSearchToolName) {
 		if err := e.registry.Register(&toolSearchTool{engine: e}); err != nil {
 			// The runtime refuses a registry with its own tool_search before getting here.
 			e.log.Warn("tool_search_disabled", "error", err.Error())
@@ -370,6 +426,10 @@ func New(client llm.Client, registry *tools.Registry, cfg Config, spec PromptSpe
 			e.spec.Blocks = append(e.spec.Blocks, PromptBlock{Content: codeModePromptBlock})
 		}
 	}
+	modelProfiles := e.modelProfiles
+	if e.isToolDisabled("list_model_profiles") {
+		modelProfiles = nil
+	}
 	blocks := registerEngineTools(
 		e.registry,
 		e.engineToolsConfig,
@@ -385,10 +445,34 @@ func New(client llm.Client, registry *tools.Registry, cfg Config, spec PromptSpe
 			ReadAgyQuota:     readAgyQuota,
 			ReadCopilotQuota: readCopilotQuota,
 		},
-		e.modelProfiles,
+		modelProfiles,
 	)
+	for name := range e.disabledTools {
+		e.registry.Remove(name)
+	}
 	e.spec.Blocks = append(e.spec.Blocks, blocks...)
 	return e
+}
+
+func (e *Engine) isToolDisabled(name string) bool {
+	if e == nil || len(e.disabledTools) == 0 {
+		return false
+	}
+	return e.disabledTools[strings.TrimSpace(name)]
+}
+
+func (e *Engine) effectiveSubagentHooks(ctx context.Context) []SubagentHooks {
+	var inherited []SubagentHooks
+	if SubtaskDepthFromContext(ctx) > 0 {
+		inherited, _ = inheritedSubagentHooks(ctx)
+	}
+	if len(inherited) == 0 && len(e.subagentHooks) == 0 {
+		return nil
+	}
+	out := make([]SubagentHooks, 0, len(inherited)+len(e.subagentHooks))
+	out = append(out, inherited...)
+	out = append(out, e.subagentHooks...)
+	return out
 }
 
 func (e *Engine) Run(ctx context.Context, task string, opts RunOptions) (*Final, *Context, error) {
@@ -438,6 +522,7 @@ func (e *Engine) run(ctx context.Context, task string, opts RunOptions) (*Final,
 	if runID == "" {
 		runID = newRunID()
 	}
+	agentCtx.RunID = runID
 	ctx = llmstats.WithRunID(ctx, runID)
 	proctrack.Attach(ctx, runID)
 	log := e.log.With("run_id", runID, "model", model)

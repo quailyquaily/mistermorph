@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin-hook-output.schema.json",
   "title": "Mister Morph plugin hook output",
-  "description": "What a plugin's hook may answer, as JSON: a command hook prints it on standard output and exits 0, and an mcp_tool hook's tool returns it as text. Every field is optional, and fields that are not listed are ignored. Output that is not JSON is added as context on SessionStart and UserPromptSubmit and ignored on the other events, except on PreToolUse, where malformed JSON refuses the tool call. A command hook can also block by exiting 2 with the reason on standard error. TurnEnd's output is not read.",
+  "description": "What a plugin's hook may answer, as JSON: a command hook prints it on standard output and exits 0, and an mcp_tool hook's tool returns it as text. Every field is optional, and fields that are not listed are ignored. Output that is not JSON is added as context on SessionStart and UserPromptSubmit and ignored on the other events, except on PreToolUse, where malformed JSON refuses the tool call. A command hook can also block by exiting 2 with the reason on standard error. SubagentStart, SubagentEnd and TurnEnd outputs are not read.",
   "type": "object",
   "properties": {
     "decision": {
@@ -25,13 +25,21 @@
       "type": "string",
       "description": "The same, in another spelling; read last."
     },
+    "disabledTools": {
+      "type": "array",
+      "description": "On SessionStart, tool names (native names such as write_file, bash, spawn, or Claude Code aliases such as Write, Edit, Bash, Task) to hide from the model's offered tool schemas for the session. Combined across all SessionStart hooks; ignored on other events.",
+      "items": {
+        "type": "string",
+        "description": "A tool name or Claude Code tool alias."
+      }
+    },
     "hookSpecificOutput": {
       "type": "object",
       "description": "Claude Code's envelope for what belongs to one event.",
       "properties": {
         "hookEventName": {
           "type": "string",
-          "description": "The event the output is for. updatedInput is read only when this is PreToolUse or absent."
+          "description": "The event the output is for. updatedInput is read only when this is PreToolUse or absent; disabledTools is read only when this is SessionStart or absent."
         },
         "additionalContext": {
           "type": "string",
@@ -48,6 +56,14 @@
         "updatedInput": {
           "type": "object",
           "description": "On PreToolUse, when no hook blocks: the tool's arguments, whole, in place of the model's. They are validated and guarded as the model's would be, and the tool's name cannot change."
+        },
+        "disabledTools": {
+          "type": "array",
+          "description": "On SessionStart, tool names or Claude Code aliases to hide from the model's offered tool schemas for the session. Combined with top-level disabledTools; ignored on other events.",
+          "items": {
+            "type": "string",
+            "description": "A tool name or Claude Code tool alias."
+          }
         }
       }
     }

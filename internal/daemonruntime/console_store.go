@@ -916,6 +916,27 @@ func (s *ConsoleFileStore) List(opts TaskListOptions) []TaskInfo {
 	return out
 }
 
+// ActiveTasks returns every task currently in queued, running, or pending status across all topics
+// (including incognito/stealth, awareness, cron, and Agent Link topics) without pagination caps.
+func (s *ConsoleFileStore) ActiveTasks() ([]TaskInfo, error) {
+	if s == nil {
+		return nil, nil
+	}
+	unlock, err := s.lockShared()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	var out []TaskInfo
+	for _, item := range s.items {
+		switch item.Status {
+		case TaskQueued, TaskRunning, TaskPending:
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
+
 func (s *ConsoleFileStore) updateTaskOrderLocked(previous TaskInfo, existed bool, next TaskInfo) {
 	orderChanged := !existed || taskOrderChanged(previous, next)
 	previousTopicID := strings.TrimSpace(previous.TopicID)

@@ -274,7 +274,9 @@ func (t *workspaceUseTool) Execute(ctx context.Context, params map[string]any) (
 }
 
 // checkAllowedDir refuses a workspace that tools.read_file.deny_paths or the protected state files
-// deny, by its path or by where its symlinks lead, and the agent's state folder or a folder in it.
+// deny, by its path or by where its symlinks lead, and the agent's state folder or a folder in it
+// (except recorded managed worktrees under <stateDir>/worktrees/ whose resolved real directory
+// remains inside that recorded managed worktree).
 func (d *Deps) checkAllowedDir(dir, real string) error {
 	for _, p := range []string{dir, real} {
 		if offending, denied := builtin.DeniedPath(p, d.DenyPaths); denied {
@@ -288,11 +290,14 @@ func (d *Deps) checkAllowedDir(dir, real string) error {
 			if err != nil {
 				stateReal = stateAbs
 			}
-			for _, p := range []string{dir, real} {
-				for _, s := range []string{stateAbs, stateReal} {
-					if withinOrSame(s, p) {
-						return fmt.Errorf("the agent's state folder cannot be a workspace: %s", dir)
-					}
+			realIsManaged := d != nil && d.Workspaces != nil && d.Workspaces.IsManagedWorktreeDir(real)
+			dirIsManaged := d != nil && d.Workspaces != nil && d.Workspaces.IsManagedWorktreeDir(dir)
+			for _, s := range []string{stateAbs, stateReal} {
+				if withinOrSame(s, real) && !realIsManaged {
+					return fmt.Errorf("the agent's state folder cannot be a workspace: %s", dir)
+				}
+				if withinOrSame(s, dir) && !(dirIsManaged && realIsManaged) {
+					return fmt.Errorf("the agent's state folder cannot be a workspace: %s", dir)
 				}
 			}
 		}
