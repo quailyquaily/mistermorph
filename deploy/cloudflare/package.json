@@ -11,6 +11,6 @@
     "@cloudflare/containers": "0.1.0"
   },
   "devDependencies": {
-    "wrangler": "4.65.0"
+    "wrangler": "4.177.0"
   }
 }

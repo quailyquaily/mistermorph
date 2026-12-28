@@ -105,6 +105,7 @@ func (e *Engine) resumeRun(ctx context.Context, approvalRequestID string, opts R
 	}
 
 	agentCtx := contextFromSnapshot(rs.AgentCtx)
+	agentCtx.RunID = rs.RunID
 	// Restore what was visible at the pause, not a fresh search; older records use the run's
 	// initial set.
 	var visibleNames []string

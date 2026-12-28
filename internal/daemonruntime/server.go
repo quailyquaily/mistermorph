@@ -133,6 +133,57 @@ type WorkspaceKnownFunc func(ctx context.Context) ([]KnownWorkspace, error)
 // WorkspaceKnownChangeFunc adds a folder to the known workspaces, or forgets one's recent record.
 type WorkspaceKnownChangeFunc func(ctx context.Context, dir string) (KnownWorkspaceChange, error)
 
+// CreateWorktreeRequest is the JSON body of POST /workspace/worktrees.
+type CreateWorktreeRequest struct {
+	WorkspaceDir string `json:"workspace_dir"`
+	Title        string `json:"title,omitempty"`
+	BaseRef      string `json:"base_ref,omitempty"`
+}
+
+// WorktreeInspection mirrors workspace.WorktreeInspection for /workspace/worktrees responses.
+type WorktreeInspection struct {
+	ID              string   `json:"id"`
+	RepoRoot        string   `json:"repo_root,omitempty"`
+	WorktreeDir     string   `json:"worktree_dir"`
+	WorkspaceDir    string   `json:"workspace_dir"`
+	RelSubdir       string   `json:"rel_subdir,omitempty"`
+	Branch          string   `json:"branch"`
+	BaseRef         string   `json:"base_ref"`
+	BaseSHA         string   `json:"base_sha"`
+	OriginScope     string   `json:"origin_scope,omitempty"`
+	DirtyFiles      []string `json:"dirty_files"`
+	DirtyCount      int      `json:"dirty_count"`
+	UnpushedCount   int      `json:"unpushed_count"`
+	UnpushedCommits []string `json:"unpushed_commits"`
+	BehindBaseCount int      `json:"behind_base_count"`
+	BaseSubjects    []string `json:"base_subjects"`
+	GitLocked       bool     `json:"git_locked"`
+	Blockers        []string `json:"blockers"`
+	Warnings        []string `json:"warnings,omitempty"`
+}
+
+// ManagedWorktree describes a managed git worktree over the runtime HTTP API.
+type ManagedWorktree struct {
+	ID           string              `json:"id"`
+	RepoRoot     string              `json:"repo_root"`
+	WorktreeDir  string              `json:"worktree_dir"`
+	WorkspaceDir string              `json:"workspace_dir"`
+	RelSubdir    string              `json:"rel_subdir,omitempty"`
+	Branch       string              `json:"branch"`
+	BaseRef      string              `json:"base_ref"`
+	BaseSHA      string              `json:"base_sha"`
+	OriginScope  string              `json:"origin_scope,omitempty"`
+	CreatedAt    string              `json:"created_at"`
+	LastUsedAt   string              `json:"last_used_at"`
+	Blockers     []string            `json:"blockers,omitempty"`
+	Warnings     []string            `json:"warnings,omitempty"`
+	Inspection   *WorktreeInspection `json:"inspection,omitempty"`
+}
+
+type WorktreesListFunc func(ctx context.Context) ([]ManagedWorktree, error)
+type WorktreesCreateFunc func(ctx context.Context, req CreateWorktreeRequest) (ManagedWorktree, error)
+type WorktreesRemoveFunc func(ctx context.Context, id string, force bool) error
+
 type uploadedFile struct {
 	Name      string `json:"name"`
 	Path      string `json:"path"`
@@ -267,14 +318,18 @@ type WorkspaceRoutes struct {
 	CreateDir WorkspaceCreateDirFunc
 	// Known lists the known workspaces; Remember adds one, without attaching it to a topic; Forget
 	// drops a recent record, and neither the folder, an attachment nor the default.
-	Known    WorkspaceKnownFunc
-	Remember WorkspaceKnownChangeFunc
-	Forget   WorkspaceKnownChangeFunc
+	Known           WorkspaceKnownFunc
+	Remember        WorkspaceKnownChangeFunc
+	Forget          WorkspaceKnownChangeFunc
+	WorktreesList   WorktreesListFunc
+	WorktreesCreate WorktreesCreateFunc
+	WorktreesRemove WorktreesRemoveFunc
 }
 
 var (
-	ErrPokeBusy = errors.New("poke already running")
-	ErrCronBusy = errors.New("cron task already running")
+	ErrPokeBusy        = errors.New("poke already running")
+	ErrCronBusy        = errors.New("cron task already running")
+	ErrWorktreeBlocked = errors.New("worktree removal blocked")
 )
 
 const runtimeAPIPath = "/runtime"

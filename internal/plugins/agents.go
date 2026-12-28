@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/quailyquaily/mistermorph/internal/jobconfig"
 	"github.com/quailyquaily/mistermorph/internal/markdown"
 )
 
@@ -49,18 +50,24 @@ const (
 	maxAgentIDLen       = 48
 )
 
-// toolNamesHere are this runtime's names for the tools agent files name as Claude Code does.
+// toolNamesHere are this runtime's names for the tools agent files and hook disabledTools name
+// natively or as Claude Code does.
 var toolNamesHere = map[string]string{
 	"bash":       "bash",
 	"powershell": "powershell",
 	"read":       "read_file",
+	"read_file":  "read_file",
 	"write":      "write_file",
 	"edit":       "write_file",
 	"multiedit":  "write_file",
+	"write_file": "write_file",
 	"webfetch":   "url_fetch",
+	"url_fetch":  "url_fetch",
 	"websearch":  "web_search",
+	"web_search": "web_search",
 	"task":       "spawn",
 	"agent":      "spawn",
+	"spawn":      "spawn",
 }
 
 // ToolNameHere is the name here of a tool an allowlist names: Claude Code's names become this
@@ -88,6 +95,39 @@ func NormalizeToolList(names []string) []string {
 		}
 		seen[name] = true
 		out = append(out, name)
+	}
+	return out
+}
+
+// NormalizeDisabledTools canonicalizes tool names returned by SessionStart disabledTools into
+// native registry tool names (mapping Claude Code aliases like Write, Edit, Bash, Task, legacy
+// tool names like todo_update, and Claude Code mcp__<server>__<tool> prefixes), deduplicated in
+// order.
+func NormalizeDisabledTools(names []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(n string) {
+		if n == "" || seen[n] {
+			return
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	for _, raw := range names {
+		name := ToolNameHere(raw)
+		if name == "" {
+			continue
+		}
+		if canonical := jobconfig.CanonicalToolName(name); canonical != "" {
+			name = canonical
+		}
+		add(name)
+		if strings.HasPrefix(name, "mcp__") {
+			rest := strings.TrimPrefix(name, "mcp__")
+			if rest != "" {
+				add("mcp_" + rest)
+			}
+		}
 	}
 	return out
 }
