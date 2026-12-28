@@ -87,3 +87,15 @@ Decisions: reports to the Lead are held during a pause too (same paid-turn root 
 Installs: none.
 Tests: manager-verified factory test passes (gofmt clean, go vet, go test ./... rc 0); morph plugins validate ./plugins/lead OK (coder); JS tests 350 checks 0 failures under node and in the plugin runtime; new gate/pause/helper tests fail on the old code (coder). Not checked: real pwsh (pure functions only), real GitHub CI/gh (fake gh), live Console/LLM Lead conversation, external coder CLIs, Windows execution.
 Written outside dir: /home/morph/.claude/projects/-home-morph--factory-quailyquaily-mistermorph-build-clone/memory/ft382-lead-plugin.md and MEMORY.md (coder memory notes, recorded in outside); a mistaken empty /tmp/tmp.4D3T5x3Jc3/gate_patch.py was removed by the coder.
+
+## factory · review · 2026-12-28 21:02
+head: a6269152e40af6a410a9e63e1f51748ca176dc86
+verdict: fix
+fix:
+- [P1] plugins/lead/lib/gate.js:513: with both fields present (`{"command":"git diff","cmd":"git diff > changes.patch"}`) the gate checks `command` and allows, but the executor runs `cmd` (tools/builtin/shell_runner.go:113), so a Lead creates/overwrites a file; healing keeps both fields when `cmd` is present and the hook payload lets an existing `command` shadow `cmd` (internal/plugins/plugins_test.go asserts that precedence). The gate must check the command that will execute, or refuse when `command` and `cmd` disagree; the same precedence in checkWorkerPush (hooks.js:85) lets a worker push to main the same way.
+notes:
+- [P2] plugins/lead/lib/gate.js:524: `VAR=1 git push origin HEAD:main` still passes `no_push_main`; env-assignment prefixes should be skipped when recognising the push.
+- [P2] plugins/lead/lib/lead.js:796: a CI failure recorded during a long pause is sent after resume without re-checking it is still <24h old.
+- [P2] plugins/lead/lib/lead.js:582: a relay successor queued before a rescan stays spawnable after the rescan revokes confirmation; re-check `confirm_brief` before creating the child session.
+- [P2] plugins/lead/hooks/lead_helper.py:398: a rescan keeps the old `objectives`, which `objectives_of` prefers over the new proposal, so a pre-confirmation debrief could run the previous plan's commands.
+Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages ok), `morph plugins validate ./plugins/lead` passes, 350 JS checks pass, `git diff --check origin/master...HEAD` clean, no `never` paths changed, trial merge with origin/master (98c07a07a) clean. All six round-1 P1 root causes verified fixed (gate operands/redirects/PowerShell, held(op) on every dispatch, lead_end refused while paused, CI new-SHA recheck and watcher state-lag tolerance) with tests on the real paths. Not checked: real PowerShell, real GitHub CI/`gh` logs, a live LLM Lead conversation, browser.
