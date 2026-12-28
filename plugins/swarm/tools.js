@@ -2,6 +2,10 @@
 // The swarm's tools, for the coordinator and for every worker that runs on the agent's own
 // engine. Each is one change to (or one reading of) the swarm state through lib/swarm.js. A tools
 // module has no host.topics: starting, ringing and stopping conversations is the service's work.
+//
+// The tools are the owner's. A swarm starts Console conversations that run with the owner's
+// rights, and its board holds what those conversations say, so a run that answers anyone else (a
+// contact's direct message, a group) gets none of them, whatever conversation it is.
 
 /** @typedef {import("../../assets/schema/morph-plugin-tools").Host} Host */
 /** @typedef {import("../../assets/schema/morph-plugin-tools").ToolDefinition} ToolDefinition */
@@ -55,7 +59,7 @@ export const tools = [
   },
   {
     name: "swarm_read",
-    description: "Reads the swarm's board: the posts after `since` (oldest first), or the newest posts without it. Marks what it returns as read by you.",
+    description: "Reads the swarm's board: the posts after `since` (oldest first), or the newest posts without it. Marks what it returns as read by you, and nothing else.",
     schema: {
       type: "object",
       properties: {
@@ -78,7 +82,7 @@ export const tools = [
   },
   {
     name: "swarm_plan",
-    description: "Reads the swarm's plan overview, or replaces it when `overview` is given. New workers get the plan with their brief, and the Console page shows it.",
+    description: "Reads the swarm's plan overview, or, from the coordinator, replaces it when `overview` is given (a worker reads it and posts what it would change to @coordinator). Workers added afterwards get the plan with their brief, and the Console page shows it.",
     schema: {
       type: "object",
       properties: { overview: { type: "string", description: "The plan, as plain text, at most " + swarm.LIMITS.plan + " characters." }, swarm: SWARM_ARG },
@@ -101,12 +105,12 @@ export const tools = [
   },
   {
     name: "swarm_kill",
-    description: "Coordinator only: stops a worker's conversation and takes it out of the swarm (a group name kills each of its workers). With `all`, kills every worker and settles the swarm.",
+    description: "Coordinator only: stops a worker's conversation and takes it out of the swarm (a group name kills each of its workers). With `all`, kills every worker. A swarm left with no live worker is settled.",
     schema: {
       type: "object",
       properties: {
         member: { type: "string", description: "Worker or group name." },
-        all: { type: "boolean", description: "Kill every worker and settle the swarm." },
+        all: { type: "boolean", description: "Kill every worker, which settles the swarm." },
         swarm: SWARM_ARG,
       },
       additionalProperties: false,
@@ -115,10 +119,26 @@ export const tools = [
 ];
 
 /**
+ * Throws unless the run answers the owner. The runtime sets `audience` from where the message
+ * came and the model cannot change it; a scheduled run (cron, poke) has none and is the owner's
+ * own. A group is not the owner even when the owner is the one speaking in it: the others there
+ * read the answer.
+ * @param {ToolExecuteRequest} req
+ */
+export function checkAudience(req) {
+  const audience = req.audience;
+  if (!audience) return;
+  if (audience.kind !== "owner") {
+    throw new Error("the swarm tools are for the owner only: this conversation answers " + (audience.kind === "conversation" ? "a group" : "a contact") + ", so " + req.name + " is not available here");
+  }
+}
+
+/**
  * @param {Host} host
  * @param {ToolExecuteRequest} req
  */
 export async function execute(host, req) {
+  checkAudience(req);
   const args = req.args || {};
   const session = req.session_id || "";
   const whoIn = (state) => {

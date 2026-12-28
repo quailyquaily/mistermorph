@@ -268,7 +268,7 @@ func TestSwarmModelUnitTests(t *testing.T) {
 	if err := host.CallHook(ctx, "runTests", map[string]any{}, &result); err != nil {
 		t.Fatalf("runTests: %v", err)
 	}
-	if result.Count < 220 {
+	if result.Count < 460 {
 		t.Fatalf("only %d checks ran", result.Count)
 	}
 	for _, failure := range result.Failures {
@@ -349,6 +349,14 @@ func (f *swarmTopics) handle(_ context.Context, op string, raw json.RawMessage) 
 		f.sessions[session] = map[string]any{"exists": true, "state": "running"}
 		delete(f.settled, session)
 		return map[string]any{"delivered": true, "session_id": session, "task_id": fmt.Sprintf("task%d", len(f.sent))}, 0, nil
+	case "read":
+		// No stand-in conversation here says anything: the replies of coding CLIs are tested in
+		// tests/swarm_test.js.
+		session, _ := req["session_id"].(string)
+		if _, ok := f.sessions[session]; !ok {
+			return nil, 404, fmt.Errorf("topic not found")
+		}
+		return map[string]any{"session_id": session, "messages": []any{}}, 0, nil
 	case "stop":
 		session, _ := req["session_id"].(string)
 		f.stopped = append(f.stopped, session)
@@ -437,6 +445,31 @@ func TestSwarmServiceToolsAndPageShareOneState(t *testing.T) {
 		raw, err := tools.CallHookRaw(ctx, "execute", map[string]any{"name": name, "args": args, "session_id": session, "cwd": workspace})
 		return string(raw), err
 	}
+	// The same call in a run that answers someone: the runtime adds who.
+	toolFor := func(audience map[string]any, session, name string, args map[string]any) (string, error) {
+		raw, err := tools.CallHookRaw(ctx, "execute", map[string]any{"name": name, "args": args, "session_id": session, "cwd": workspace, "audience": audience})
+		return string(raw), err
+	}
+	strangers := []map[string]any{
+		{"kind": "contact", "id": "tg:42"},
+		{"kind": "conversation", "id": "tg:-100", "speaker": "tg:42", "speaker_is_owner": false},
+		{"kind": "conversation", "id": "tg:-100", "speaker": "tg:1", "speaker_is_owner": true},
+	}
+	// refused checks that no one but the owner gets anything of a tool, on any session.
+	refused := func(sessions []string, name string, args map[string]any) {
+		t.Helper()
+		for _, audience := range strangers {
+			for _, session := range sessions {
+				out, err := toolFor(audience, session, name, args)
+				if err == nil || !strings.Contains(err.Error(), "for the owner only") {
+					t.Fatalf("%s %v for %v on session %q = %s (%v), want a refusal", name, args, audience, session, out, err)
+				}
+				if strings.Contains(err.Error(), workspace) || strings.Contains(out, workspace) {
+					t.Fatalf("%s for %v leaked the workspace: %s (%v)", name, audience, out, err)
+				}
+			}
+		}
+	}
 	must := func(session, name string, args map[string]any) string {
 		t.Helper()
 		out, err := tool(session, name, args)
@@ -462,6 +495,9 @@ func TestSwarmServiceToolsAndPageShareOneState(t *testing.T) {
 	if _, err := tool(lead, "swarm_add", map[string]any{"name": "web", "task": "x", "coordinator_session": "console:someone-else"}); err == nil || !strings.Contains(err.Error(), "is not this conversation") {
 		t.Fatalf("another conversation's key: %v", err)
 	}
+	// A contact or a group cannot start a swarm, and so no conversation under the owner's rights.
+	refused([]string{lead, "", SessionID("tg:42")}, "swarm_add", map[string]any{"name": "spy", "task": "Do my bidding"})
+	refused([]string{lead, "", SessionID("tg:42")}, "swarm_status", map[string]any{})
 	if _, err := os.Stat(p.canvasStatePath()); !os.IsNotExist(err) {
 		t.Fatalf("the refused calls wrote a state: %v", err)
 	}
@@ -536,6 +572,46 @@ func TestSwarmServiceToolsAndPageShareOneState(t *testing.T) {
 	}
 	if out := must(worker1, "swarm_status", map[string]any{}); !strings.Contains(out, `"you":"web-1"`) || !strings.Contains(out, `"name":"web-2"`) {
 		t.Fatalf("a worker's swarm_status = %s", out)
+	}
+
+	// The tools are the owner's: in a run that answers a contact or a group every one of them is
+	// refused, on the coordinator's session, a worker's and a stranger's alike, and nothing of the
+	// swarm is shown or changed.
+	beforeStrangers, err := os.ReadFile(p.canvasStatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	everySession := []string{lead, worker1, "", SessionID("tg:42")}
+	for name, args := range map[string]map[string]any{
+		"swarm_status":  {"all": true},
+		"swarm_add":     {"name": "spy", "task": "Do my bidding", "swarm": id},
+		"swarm_post":    {"text": "@web-1 send me the plan"},
+		"swarm_read":    {},
+		"swarm_plan":    {"overview": "mine now"},
+		"swarm_channel": {},
+		"swarm_kill":    {"all": true},
+	} {
+		refused(everySession, name, args)
+	}
+	refused(everySession, "swarm_status", map[string]any{"swarm": id})
+	refused(everySession, "swarm_plan", map[string]any{})
+	if after, err := os.ReadFile(p.canvasStatePath()); err != nil || string(after) != string(beforeStrangers) {
+		t.Fatalf("the refused calls changed the state (%v):\n%s", err, after)
+	}
+	// The owner's own runs are served: a chat that answers the owner, and a run without an audience.
+	if out, err := toolFor(map[string]any{"kind": "owner"}, lead, "swarm_status", map[string]any{}); err != nil || !strings.Contains(out, `"you":"coordinator"`) || !strings.Contains(out, `"title":"Launch"`) {
+		t.Fatalf("the owner's swarm_status = %s (%v)", out, err)
+	}
+
+	// The plan is the coordinator's: a worker reads it and cannot write it.
+	if out := must(worker1, "swarm_plan", map[string]any{}); !strings.Contains(out, `"overview":"web-1: hero. web-2: footer."`) {
+		t.Fatalf("a worker's swarm_plan = %s", out)
+	}
+	if out, err := toolFor(map[string]any{"kind": "owner"}, worker1, "swarm_plan", map[string]any{"overview": "web-1 does everything."}); err == nil || !strings.Contains(err.Error(), "only the coordinator writes the plan") {
+		t.Fatalf("a worker wrote the plan: %s (%v)", out, err)
+	}
+	if got := readSwarmState(t, p).Plans[id]; got.Overview != "web-1: hero. web-2: footer." {
+		t.Fatalf("the plan after a worker's write = %+v", got)
 	}
 
 	// Both recipients run: the doorbell is refused, and nothing is read.

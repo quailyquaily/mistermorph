@@ -10,6 +10,8 @@ morph plugins install ./plugins/swarm
 
 Then ask the agent, in the Console: `$swarm:swarm split this refactor among three workers`.
 
+The tools are the owner's: a swarm starts conversations that run with the owner's rights, and its board holds what they say. A run that answers a contact or a group (`audience.kind` other than `owner`) is refused by every swarm tool, whatever conversation it is; a scheduled run, which answers no one, is the owner's own.
+
 It needs the Console (`morph console`, or the desktop app): the service creates, wakes and stops Console topics. Under `morph run`, `morph chat` or a channel-only runtime the tools still write the board, but no conversation can be started: the worker is marked failed, and the reason is posted to `@coordinator`.
 
 ## What is in it
@@ -43,9 +45,9 @@ A post is `{seq, agent, text, time, to[], all, channel, kind}`; `kind` is `brief
 
 - When a member has unread posts for it, the service sends **one** message with up to the **8** newest (each cut at 4,000 characters; the rest is named with the `swarm_read` call that reads it), with `only_if_idle_ms: 4000`: the runtime delivers it only into a conversation that is not running, not waiting for the owner, and has been settled for four seconds.
 - Delivered: the member has read up to the newest of those posts. Not delivered (or the send failed): nothing is read, and the next sweep, three seconds later, tries again.
-- `swarm_read` marks what it returns as read, so a member that reads the board is not rung for it.
-- **Silent turn.** A worker whose turn ends, after a wake, without any post of its own is reminded once to post (`kind: "nudge"` on the board). There is at most one nudge per wake; the next doorbell starts a new cycle.
-- **Coding CLIs.** A worker started with `coder` has no swarm tools. Its final reply of each turn is posted to the board as its post (mentions and `[done]` count; a reply that names nobody goes to whoever added the worker). Only a turn with no reply at all is nudged.
+- `swarm_read` marks what it returns as read, so a member that reads the board is not rung for it. It marks nothing else: the member's cursor moves to the last post returned (never past the board's newest), and stays where it is when an unread post for the member lies before the first one returned.
+- **Silent turn.** A worker whose turn ends, after a wake, without any post of its own is reminded once to post (`kind: "nudge"` on the board). There is at most one nudge per wake (a delivered brief or doorbell). The reminder starts a turn like any other: what the worker posts in it counts, `[done]` included. A worker that is silent again is left to the stall monitor; the next doorbell starts anew.
+- **Coding CLIs.** A worker started with `coder` has no swarm tools. The reply that ends its turn is posted to the board as its post (mentions and `[done]` count; a reply that names nobody goes to whoever added the worker), after a brief, a doorbell and a nudge alike. The service reads it from the conversation (`host.topics.read`): it is the message the conversation ends with, so a turn that says nothing relays nothing (an earlier reply is never posted twice) and is nudged instead. The runtime hands out the first 4,000 characters of a message; a longer reply is posted with a note that it was cut (`cut` on the post), and mentions after the cut are not delivered.
 
 ## The stall monitor
 
@@ -56,7 +58,8 @@ A swarm is **stalled** when it is not settled, has a live worker, no member is r
 - `swarm_add` makes the swarm on its first call (workspace: the caller's, or `workspace_dir`) and queues the worker; the service starts its conversation within a sweep through `host.topics.create`, with `worktree` (`inherit`, or `new` for a Git worktree of its own), `coder` or `model_profile`, `role`, `attach_plugins: ["swarm"]`, and the coordinator's conversation as its origin when that is known.
 - A tool call carries a session UUID, not the conversation's key. The plugin derives the same UUID from the key of each conversation it started, which is how it tells which worker posts. The coordinator is the conversation that made the swarm.
 - **Waking the coordinator** needs its conversation key, which a tool call does not carry: the skill has the coordinator pass `coordinator_session` (the output of `echo $MISTERMORPH_SESSION_ID`) to `swarm_add`. Without it, posts to `@coordinator` and stalls are on the board and the page but ring nothing.
-- `swarm_kill` marks a worker killed; the service stops its conversation (`host.topics.stop`). Killing every worker settles the swarm.
+- `swarm_kill` marks a worker killed; the service stops its conversation (`host.topics.stop`), and tries again every sweep while the stop fails (until the conversation is gone). A swarm left with no live worker is settled, whether its last one was killed by name, by group or with `all`.
+- The plan (`swarm_plan`) is the coordinator's: every member reads it, only the coordinator writes it.
 
 ## The page
 
@@ -74,7 +77,7 @@ The swarm is kept in the plugin's Canvas state, `<MORPH_PLUGIN_DATA>/state.json`
 
 | Key | Holds |
 | --- | --- |
-| `swarms[id]` | the swarm: `id`, `title`, `workspace_dir`, `channels`, `members[]` (`name`, `role`, `session_id`, `coder`, `model_profile`, `parent`, `group`, `worktree_dir`, `brief_seq`, `last_read_seq`, `woke_at`, `nudged_at`, `done`, `killed`, …), `monitor`, `done`, `next_seq` |
+| `swarms[id]` | the swarm: `id`, `title`, `workspace_dir`, `channels`, `members[]` (`name`, `role`, `session_id`, `coder`, `model_profile`, `parent`, `group`, `worktree_dir`, `brief_seq`, `last_read_seq`, `woke_at`, `nudged_at`, `relayed_at`, `done`, `killed`, `stop_pending`, …), `monitor`, `done`, `next_seq` |
 | `posts[id]` | the board, one post per element, in order |
 | `plans[id]` | the plan overview |
 

@@ -30,6 +30,8 @@ export const LIMITS = {
   /** Posts one doorbell carries, and the characters of each it shows. */
   doorbellPosts: 8,
   doorbellText: 4000,
+  /** Code points of a conversation message the runtime hands out (host.topics.read cuts there). */
+  replyText: 4000,
   error: 400,
 };
 
@@ -404,6 +406,7 @@ export function appendPost(state, swarm, input, ctx) {
   };
   if (parsed.refs.length) post.refs = parsed.refs;
   if (input.relayed) post.relayed = true;
+  if (input.cut) post.cut = true;
   const posts = state.posts[swarm.id];
   posts.push(post);
   if (posts.length > LIMITS.posts) {
@@ -680,10 +683,15 @@ function postView(p) {
   if (p.to.length) view.to = p.to;
   if (p.all) view.all = true;
   if (p.channel) view.channel = p.channel;
+  if (p.cut) view.cut = true;
   return view;
 }
 
-/** swarm_read: the board after `since` (oldest first), or its newest posts. Marks them read. */
+/**
+ * swarm_read: the board after `since` (oldest first), or its newest posts. Marks read what it
+ * returns and nothing else: the caller's cursor moves to the last post returned, and only when no
+ * unread post for the caller lies before the first one returned.
+ */
 export function read(state, args, who) {
   const { swarm, member } = who;
   const all = state.posts[swarm.id];
@@ -697,9 +705,13 @@ export function read(state, args, who) {
     more = hasSince;
     posts = hasSince ? posts.slice(0, limit) : posts.slice(posts.length - limit);
   }
-  const last = posts.length ? posts[posts.length - 1].seq : since;
-  if (member && !channel && !more && last > (member.last_read_seq || 0)) member.last_read_seq = last;
-  const out = { swarm: swarm.id, posts: posts.map(postView), next_since: last, latest_seq: swarm.next_seq - 1 };
+  const latest = swarm.next_seq - 1;
+  const last = posts.length ? posts[posts.length - 1].seq : Math.min(since, latest);
+  if (member && !channel && posts.length && last > (member.last_read_seq || 0)) {
+    const first = posts[0].seq;
+    if (!unreadFor(state, swarm, member).some((p) => p.seq < first)) member.last_read_seq = last;
+  }
+  const out = { swarm: swarm.id, posts: posts.map(postView), next_since: last, latest_seq: latest };
   if (more) out.more = true;
   if (swarm.trimmed) out.oldest_dropped = swarm.trimmed;
   return out;
@@ -757,10 +769,14 @@ export function status(state, args, sessionId) {
   return { you: who.member.name, swarm: swarmView(state, who.swarm, true) };
 }
 
-/** swarm_plan: reads the swarm's overview, or writes it when `overview` is given. */
+/**
+ * swarm_plan: reads the swarm's overview, or writes it when `overview` is given. Every member
+ * reads it; the coordinator and the owner write it.
+ */
 export function plan(state, args, who, ctx) {
   const { swarm, member } = who;
   if (args.overview != null) {
+    if (member && member.role !== "coordinator") throw new Error("only the coordinator writes the plan: read it without overview, and post what you would change to @coordinator");
     const overview = str(args.overview).trim();
     if (overview.length > LIMITS.plan) throw new Error("the overview is longer than " + LIMITS.plan + " characters");
     state.plans[swarm.id] = { overview, updated_at: iso(ctx.now()), by: member ? member.name : "you" };
@@ -799,7 +815,8 @@ export function channel(state, args, who) {
 
 /**
  * swarm_kill and the page's kill: marks a worker (or a numbered group, or with `all` every
- * worker) killed. The service stops their conversations. Killing every worker settles the swarm.
+ * worker) killed. The service stops their conversations. A swarm left with no live worker is
+ * settled, whichever way its last one was killed.
  */
 export function kill(state, args, who, ctx) {
   const { swarm, member } = who;
@@ -825,7 +842,7 @@ export function kill(state, args, who, ctx) {
     if (target.session_id) target.stop_pending = true;
     killed.push(target.name);
   }
-  if (args.all && !swarm.done) {
+  if (!swarm.done && !workers(swarm).length) {
     swarm.done = true;
     swarm.done_at = ctx.now();
   }
@@ -958,36 +975,101 @@ function applyStatus(member, status) {
 }
 
 /**
- * The part of a round that only changes the state: writes down what the runtime says about the
- * members' conversations, relays a coding CLI's silent reply, posts a stall, and returns what is
- * to be asked of the runtime (`spawns`, `stops`, `doorbells`, `nudges`).
+ * True for a worker whose turn is over and left nothing on the board since it was woken. A wake
+ * is a delivered brief, doorbell or nudge: `woke_at` is its time (0 once its turn has been
+ * looked at and there is nothing more to do about it), `woke_seq` the board's top at the brief or
+ * doorbell, and `nudged_at` whether this wake has had its one reminder.
  */
-export function settle(state, statuses, statusOk, ctx) {
+function silentTurn(member, statuses) {
+  if (member.role !== "worker" || !canRing(member) || member.done || !member.woke_at) return false;
+  if ((member.last_post_seq || 0) > (member.woke_seq || 0)) return false;
+  return settledSince(statuses[member.session_id], member.woke_at);
+}
+
+/**
+ * The coding CLI workers whose reply the round needs: a coding CLI has no swarm tools, so the
+ * reply that ends its turn is its post.
+ */
+export function repliesToAsk(state, statuses) {
+  const out = [];
+  for (const id of state.order) {
+    const swarm = state.swarms[id];
+    if (swarm.done) continue;
+    for (const m of swarm.members) if (m.coder && silentTurn(m, statuses) && !out.includes(m.session_id)) out.push(m.session_id);
+  }
+  return out;
+}
+
+/**
+ * The reply of a member's current turn among the newest messages of its conversation (oldest
+ * first), or null. It is the message the conversation ends with, when that is the assistant's:
+ * a turn that said nothing ends with the message that woke it. A reply that was relayed before,
+ * or that is older than the wake, is not this turn's.
+ */
+export function turnReply(member, messages) {
+  const last = Array.isArray(messages) && messages.length ? messages[messages.length - 1] : null;
+  if (!last || last.role !== "assistant") return null;
+  const text = str(last.text).trim();
+  const createdAt = str(last.created_at);
+  if (!text || (createdAt && createdAt === member.relayed_at)) return null;
+  const at = parseTime(createdAt);
+  if (at && at < member.woke_at) return null;
+  return { text, created_at: createdAt };
+}
+
+const CUT_NOTE = "\n… (cut: the runtime hands out the first " + LIMITS.replyText + " characters of a reply; the rest is in this member's conversation)";
+
+function relayReply(state, swarm, member, reply, ctx) {
+  // The runtime cuts a message without a mark, so a reply of exactly the cap counts as cut.
+  const cut = Array.from(reply.text).length >= LIMITS.replyText;
+  appendPost(state, swarm, { agent: member.name, text: cut ? reply.text + CUT_NOTE : reply.text, kind: "post", relayed: true, cut }, ctx);
+  member.relayed_at = reply.created_at;
+  member.error = "";
+}
+
+/**
+ * The part of a round that only changes the state: writes down what the runtime says about the
+ * members' conversations, relays a coding CLI's reply (`replies`: by session, the newest messages
+ * of the conversations `repliesToAsk` named, or the error of reading them), posts a stall, and
+ * returns what is to be asked of the runtime (`spawns`, `stops`, `doorbells`, `nudges`).
+ */
+export function settle(state, statuses, statusOk, ctx, replies) {
   const todo = { spawns: [], stops: [], doorbells: [], nudges: [] };
   const now = ctx.now();
+  const read = replies || {};
   for (const id of state.order) {
     const swarm = state.swarms[id];
     for (const m of swarm.members) {
       if (m.session_id && statusOk) applyStatus(m, statuses[m.session_id]);
+      // A conversation that is gone has nothing left to stop.
+      if (m.stop_pending && m.missing) m.stop_pending = false;
       if (m.stop_pending && m.session_id) todo.stops.push({ swarm: id, member: m.name, session_id: m.session_id });
       if (m.spawn === "pending") todo.spawns.push({ swarm: id, member: m.name });
     }
     if (swarm.done) continue;
 
-    // A worker whose turn ended without a post since it was woken: once per wake.
+    // A worker whose turn ended without a post since it was woken.
     if (statusOk) {
       for (const m of swarm.members) {
-        if (m.role !== "worker" || !canRing(m) || m.done || !m.woke_at || m.nudged_at) continue;
-        if ((m.last_post_seq || 0) > (m.woke_seq || 0)) continue;
-        const st = statuses[m.session_id];
-        if (!settledSince(st, m.woke_at)) continue;
-        const reply = str(st.last_reply).trim();
-        if (m.coder && reply) {
-          // A coding CLI has no swarm tools: its reply is its post.
-          m.nudged_at = now;
-          appendPost(state, swarm, { agent: m.name, text: reply, kind: "post", relayed: true }, ctx);
+        if (!silentTurn(m, statuses)) continue;
+        if (m.coder) {
+          const got = read[m.session_id];
+          if (!got) continue; // Not read this round: the next one asks.
+          if (got.error) {
+            m.error = clip("reply: " + got.error, LIMITS.error);
+            continue;
+          }
+          const reply = turnReply(m, got.messages);
+          if (reply) {
+            relayReply(state, swarm, m, reply, ctx);
+            continue;
+          }
+        }
+        if (m.nudged_at) {
+          // Reminded once and silent again: this wake is over. The stall monitor takes it from here.
+          m.woke_at = 0;
         } else if (!unreadFor(state, swarm, m).length) {
-          // (Unread posts wake it anyway, and that wake starts a new cycle.)
+          // (Unread posts wake it anyway, and that wake starts anew.)
           todo.nudges.push({ swarm: id, member: m.name, session_id: m.session_id, text: nudgeText(swarm, m) });
         }
       }
@@ -1094,7 +1176,11 @@ export function applyNudge(state, item, result, error, ctx) {
     return;
   }
   if (!result || result.delivered !== true) return;
+  // The reminder starts a turn of its own, whose post (or a coding CLI's reply) counts like any
+  // other; `nudged_at` only says that this wake has had its reminder.
   member.nudged_at = ctx.now();
+  member.woke_at = member.nudged_at;
+  member.error = "";
   member.state = "running";
   appendPost(state, swarm, { agent: "monitor", text: "@" + member.name + " ended a turn without a post and was reminded to post.", kind: "nudge", to: [member.name] }, ctx);
 }
@@ -1102,8 +1188,13 @@ export function applyNudge(state, item, result, error, ctx) {
 export function applyStop(state, item, result, error) {
   const { member } = memberOf(state, item);
   if (!member) return;
+  // A stop that failed stays to be done: the next round tries again.
+  if (error) {
+    member.error = clip("stop: " + error, LIMITS.error);
+    return;
+  }
   member.stop_pending = false;
-  if (error) member.error = clip("stop: " + error, LIMITS.error);
+  if (/^stop: /.test(member.error || "")) member.error = "";
 }
 
 function sessionsToAsk(state) {
@@ -1114,6 +1205,10 @@ function sessionsToAsk(state) {
     if (swarm.done && !swarm.members.some((m) => !m.killed && (m.state === "running" || m.state === "waiting"))) continue;
     for (const m of swarm.members) if (m.session_id && !m.killed && !out.includes(m.session_id)) out.push(m.session_id);
   }
+  // A killed member's conversation is asked about while it is still to be stopped.
+  for (const id of state.order) {
+    for (const m of state.swarms[id].members) if (m.session_id && m.stop_pending && !out.includes(m.session_id)) out.push(m.session_id);
+  }
   return out;
 }
 
@@ -1121,7 +1216,8 @@ function sessionsToAsk(state) {
  * One round of the service. Asks the runtime about the members' conversations, then starts the
  * workers that wait for a conversation, stops the killed ones, rings each member that has unread
  * posts for it (one message, only in a conversation idle for four seconds; a doorbell that is not
- * delivered leaves the posts unread for the next round), and reminds a worker that went silent.
+ * delivered leaves the posts unread for the next round), relays the reply that ended a coding
+ * CLI's turn, and reminds a worker that went silent.
  * A call that fails is written on the member and the round goes on.
  */
 export async function tick(host, clock) {
@@ -1137,10 +1233,21 @@ export async function tick(host, clock) {
       break;
     }
   }
-  // Read after the question: a tool or the page may have written while it was asked.
+  const replies = {};
+  if (!statusError) {
+    for (const session of repliesToAsk(await load(host), statuses)) {
+      try {
+        const res = await host.topics.read({ session_id: session, limit: 2 });
+        replies[session] = { messages: (res && res.messages) || [] };
+      } catch (err) {
+        replies[session] = { error: errorText(err) };
+      }
+    }
+  }
+  // Read after the questions: a tool or the page may have written while they were asked.
   const todo = await mutate(host, (state, ctx) => {
     state.service.error = statusError ? clip("The swarm could not ask about its conversations: " + statusError, LIMITS.error) : "";
-    return settle(state, statuses, !statusError, ctx);
+    return settle(state, statuses, !statusError, ctx, replies);
   }, clock);
 
   for (const item of todo.stops) {

@@ -4,6 +4,7 @@
 // Not part of the installed plugin (it is not in the manifest's `files`).
 
 import * as sw from "../lib/swarm.js";
+import * as toolsModule from "../tools.js";
 
 const T0 = Date.UTC(2026, 11, 28, 9, 0, 0);
 
@@ -15,6 +16,11 @@ function fakeHost() {
     created: [],
     sent: [],
     stopped: [],
+    /** The conversations' messages, oldest first, as host.topics.read hands them out. */
+    messages: {},
+    reads: [],
+    readError: null,
+    stopError: null,
     sessions: { "console:lead": { exists: true, state: "idle" } },
     /** What a send answers: true delivers; a string is the reason it does not. */
     answer: () => true,
@@ -31,6 +37,9 @@ function fakeHost() {
     },
   };
   h.crypto = { randomHex: () => ("00000" + (++h.nextId).toString(16)).slice(-6) };
+  const say = (key, role, text) => {
+    (h.messages[key] = h.messages[key] || []).push({ role, text, created_at: new Date(h.now).toISOString() });
+  };
   h.topics = {
     status: async (req) => {
       const out = {};
@@ -43,6 +52,7 @@ function fakeHost() {
       h.created.push(req);
       const id = "t" + h.created.length;
       h.sessions["console:" + id] = { exists: true, state: "running" };
+      say("console:" + id, "user", req.task || "");
       return { topic_id: id, session_id: "console:" + id, workspace_dir: req.worktree === "new" ? "/state/worktrees/" + id : req.workspace || "" };
     },
     send: async (req) => {
@@ -50,17 +60,30 @@ function fakeHost() {
       h.sent.push({ ...req, delivered: answer === true });
       if (answer !== true) return { delivered: false, reason: answer, state: (h.sessions[req.session_id] || {}).state };
       h.sessions[req.session_id] = { exists: true, state: "running" };
+      say(req.session_id, "user", req.text);
       return { delivered: true, session_id: req.session_id, task_id: "task" + h.sent.length };
     },
+    read: async (req) => {
+      h.reads.push(req.session_id);
+      if (h.readError) throw new Error(h.readError);
+      const all = h.messages[req.session_id] || [];
+      return { session_id: req.session_id, messages: all.slice(-(req.limit || 20)) };
+    },
     stop: async (req) => {
+      if (h.stopError) throw new Error(h.stopError);
       h.stopped.push(req.session_id);
       return { stopped: true };
     },
   };
   h.state = () => sw.normalize(h.json ? JSON.parse(h.json) : null);
   h.tick = () => sw.tick(h, h.clock);
-  h.settle = (key, state) => {
-    h.sessions[key] = { exists: true, state: state || "done", settled_at: new Date(h.now).toISOString(), last_reply: "" };
+  // Ends the conversation's turn now, with `reply` as what it said (nothing by default). Like the
+  // runtime, last_reply stays the newest reply there ever was: the plugin must not take it for
+  // this turn's.
+  h.settle = (key, state, reply) => {
+    if (reply) say(key, "assistant", reply);
+    const said = (h.messages[key] || []).filter((m) => m.role === "assistant");
+    h.sessions[key] = { exists: true, state: state || "done", settled_at: new Date(h.now).toISOString(), last_reply: said.length ? said[said.length - 1].text.slice(0, 1500) : "" };
   };
   // The calls the tools make, as the conversation with the tool session `session`.
   const who = (state, args, session) => {
@@ -72,6 +95,13 @@ function fakeHost() {
   h.read = (args, session) => sw.mutate(h, (s) => sw.read(s, args, who(s, args, session || "")), h.clock);
   h.kill = (args, session) => sw.mutate(h, (s, ctx) => sw.kill(s, args, who(s, args, session || ""), ctx), h.clock);
   h.channel = (args, session) => sw.mutate(h, (s) => sw.channel(s, args, who(s, args, session || "")), h.clock);
+  h.plan = (args, session) => sw.mutate(h, (s, ctx) => sw.plan(s, args, who(s, args, session || ""), ctx), h.clock);
+  // A tool call as the runtime makes it, through tools.js.
+  h.tool = (name, args, session, audience) => {
+    const req = { name, args: args || {}, session_id: session || "", cwd: "/work/alpha" };
+    if (audience) req.audience = audience;
+    return toolsModule.execute(h, req);
+  };
   h.owner = (text, swarmId) => sw.mutate(h, (s, ctx) => sw.post(s, { text }, sw.ownerIn(s, swarmId), ctx), h.clock);
   return h;
 }
@@ -371,6 +401,7 @@ export async function runTests() {
     h.now += 20000;
     await h.tick();
     eq("at most once per wake", nudges().length, 1);
+    eq("the wake is over", member("web").woke_at, 0);
     eq("the nudge post rings nobody", h.sent.filter((s) => s.text.includes("doorbell")).length, 0);
 
     // A new wake is a new cycle: silent again, nudged again, once.
@@ -424,14 +455,15 @@ export async function runTests() {
     await h.add({ name: "doc", task: "Write the docs", coder: "claude" }, lead);
     await h.tick();
     h.now += 30000;
-    h.sessions["console:t1"] = { exists: true, state: "done", settled_at: new Date(h.now).toISOString(), last_reply: "[done] Fixed in parser.go. @doc please document the flag." };
-    h.sessions["console:t2"] = { exists: true, state: "done", settled_at: new Date(h.now).toISOString(), last_reply: "I need the flag's name first." };
+    h.settle("console:t1", "done", "[done] Fixed in parser.go. @doc please document the flag.");
+    h.settle("console:t2", "done", "I need the flag's name first.");
     await h.tick();
     const state = h.state();
     const posts = state.posts[id];
     eq("the replies are posts", posts.slice(2).map((p) => [p.agent, p.kind, p.to, !!p.relayed]), [["fix", "done", ["doc"], true], ["doc", "post", ["coordinator"], true]]);
     eq("done by its reply", sw.findMember(state.swarms[id], "fix").done, true);
     eq("no nudge was sent", h.sent.filter((s) => s.text.includes("nudge")).length, 0);
+    eq("read from the conversation, its end only", h.reads, ["console:t1", "console:t2"]);
     h.now += 30000;
     await h.tick();
     await h.tick();
@@ -444,6 +476,266 @@ export async function runTests() {
     await h.tick();
     const nudge = h.sent.filter((s) => s.text.includes("nudge for @ops"));
     check("a silent CLI is nudged without tool names", nudge.length === 1 && !nudge[0].text.includes("$plugin_") && other === id, nudge);
+  });
+
+  await group("a reply after the nudge reaches the board", async () => {
+    const h = fakeHost();
+    const lead = sessionOf("console:lead");
+    const { swarm: id } = await h.add({ name: "fix", task: "Fix the bug", coder: "codex" }, lead);
+    await h.add({ name: "web", task: "Build" }, lead);
+    await h.tick();
+    const member = (name) => sw.findMember(h.state().swarms[id], name);
+    const nudgesFor = (key) => h.sent.filter((s) => s.session_id === key && s.delivered && s.text.includes("nudge for @")).length;
+    // Both end their first turn with nothing: each is nudged.
+    h.now += 20000;
+    h.settle("console:t1");
+    h.settle("console:t2");
+    await h.tick();
+    eq("both nudged", [nudgesFor("console:t1"), nudgesFor("console:t2")], [1, 1]);
+    eq("the nudge is a wake of its own", [member("fix").woke_at, member("fix").nudged_at], [h.now, h.now]);
+    // The CLI answers the nudge with [done]: that reply is its post, and it is done.
+    h.now += 20000;
+    h.settle("console:t1", "done", "[done] The bug is fixed in parser.go.");
+    await h.tick();
+    const posts = () => h.state().posts[id];
+    const last = posts()[posts().length - 1];
+    eq("the reply to the nudge is relayed", [last.agent, last.kind, last.to, !!last.relayed, last.text], ["fix", "done", ["coordinator"], true, "[done] The bug is fixed in parser.go."]);
+    eq("and it counts", member("fix").done, true);
+    // The engine worker answers the nudge with its tool: it counts too, and nothing more is sent.
+    await h.post("[done] the page is built", sessionOf("console:t2"));
+    h.now += 20000;
+    h.settle("console:t2");
+    await h.tick();
+    await h.tick();
+    eq("done after the nudge", member("web").done, true);
+    eq("one nudge each", [nudgesFor("console:t1"), nudgesFor("console:t2")], [1, 1]);
+
+    // A reply to the nudge that is not [done] is relayed as well, once.
+    const g = fakeHost();
+    const { swarm: gid } = await g.add({ name: "fix", task: "Fix the bug", coder: "codex" }, lead);
+    await g.tick();
+    g.now += 20000;
+    g.settle("console:t1");
+    await g.tick();
+    g.now += 20000;
+    g.settle("console:t1", "done", "@coordinator I wait for the schema.");
+    await g.tick();
+    g.now += 20000;
+    await g.tick();
+    await g.tick();
+    eq("relayed once after the nudge", g.state().posts[gid].filter((p) => p.agent === "fix").map((p) => [p.text, p.to]), [["@coordinator I wait for the schema.", ["coordinator"]]]);
+    // Silent after the nudge too: the wake is over, and the conversation is not read every round.
+    const q = fakeHost();
+    const { swarm: qid } = await q.add({ name: "fix", task: "Fix the bug", coder: "codex" }, lead);
+    await q.tick();
+    q.now += 20000;
+    q.settle("console:t1");
+    await q.tick();
+    q.now += 20000;
+    q.settle("console:t1");
+    await q.tick();
+    const reads = q.reads.length;
+    q.now += 20000;
+    await q.tick();
+    await q.tick();
+    eq("silent again: no second nudge, no more reads", { nudges: q.sent.filter((s) => s.text.includes("nudge for @")).length, reads: q.reads.length - reads, woke: sw.findMember(q.state().swarms[qid], "fix").woke_at }, { nudges: 1, reads: 0, woke: 0 });
+  });
+
+  await group("a relayed reply is this turn's, and a cut is said", async () => {
+    const h = fakeHost();
+    const lead = sessionOf("console:lead");
+    const { swarm: id } = await h.add({ name: "fix", task: "Fix the bug", coder: "codex", coordinator_session: "console:lead" }, lead);
+    await h.tick();
+    const fixPosts = () => h.state().posts[id].filter((p) => p.agent === "fix");
+    h.now += 20000;
+    h.settle("console:t1", "done", "@coordinator which branch?");
+    await h.tick();
+    eq("the first reply", fixPosts().map((p) => p.text), ["@coordinator which branch?"]);
+    // Woken again, its turn ends with no output. The runtime's last_reply is still the old reply.
+    h.now += 20000;
+    await h.post("@fix the main branch", lead);
+    await h.tick();
+    h.now += 20000;
+    h.settle("console:t1");
+    eq("the runtime still shows the old reply", h.sessions["console:t1"].last_reply, "@coordinator which branch?");
+    await h.tick();
+    eq("a stale reply is not relayed again", fixPosts().length, 1);
+    eq("the silent turn is nudged instead", h.sent.filter((s) => s.delivered && s.text.includes("nudge for @fix")).length, 1);
+    // The same message is never a new reply, wherever the conversation ends.
+    const member = sw.findMember(h.state().swarms[id], "fix");
+    const old = h.messages["console:t1"].filter((m) => m.role === "assistant")[0];
+    eq("a message relayed before", sw.turnReply(member, [old]), null);
+    eq("a message older than the wake", sw.turnReply({ ...member, relayed_at: "" }, [{ role: "assistant", text: "old", created_at: new Date(member.woke_at - 1000).toISOString() }]), null);
+    eq("the wake's own message", sw.turnReply(member, [old, { role: "user", text: "nudge", created_at: new Date(h.now).toISOString() }]), null);
+    eq("no messages", [sw.turnReply(member, []), sw.turnReply(member, undefined)], [null, null]);
+
+    // A reply the runtime cut says so on the board; a short one does not.
+    h.now += 20000;
+    const long = "[done] " + "x".repeat(sw.LIMITS.replyText - 7);
+    h.settle("console:t1", "done", long);
+    await h.tick();
+    const cut = fixPosts()[1];
+    check("a cut reply is marked", cut && cut.cut === true && cut.kind === "done" && cut.text.startsWith(long) && cut.text.includes("(cut: the runtime hands out the first 4000 characters"), cut && cut.text.slice(-200));
+    eq("a whole reply is not", !!fixPosts()[0].cut, false);
+    eq("swarm_read shows the cut", (await h.read({ since: cut.seq - 1 }, lead)).posts[0].cut, true);
+
+    // A conversation that cannot be read: written on the member, tried again, nothing invented.
+    const f = fakeHost();
+    const { swarm: fid } = await f.add({ name: "fix", task: "Fix", coder: "codex" }, lead);
+    await f.tick();
+    f.now += 20000;
+    f.settle("console:t1", "done", "[done] fixed");
+    f.readError = "topic not found";
+    await f.tick();
+    eq("the failure is written down", { posts: f.state().posts[fid].length, error: sw.findMember(f.state().swarms[fid], "fix").error, nudges: f.sent.filter((s) => s.text.includes("nudge")).length }, { posts: 1, error: "reply: topic not found", nudges: 0 });
+    f.readError = null;
+    await f.tick();
+    eq("relayed at the next round", { posts: f.state().posts[fid].length, error: sw.findMember(f.state().swarms[fid], "fix").error }, { posts: 2, error: "" });
+  });
+
+  await group("swarm_read marks read only what it returns", async () => {
+    const h = fakeHost();
+    const lead = sessionOf("console:lead");
+    const { swarm: id } = await h.add({ name: "web", task: "Build" }, lead);
+    await h.tick();
+    const web = sessionOf("console:t1");
+    const cursor = () => sw.findMember(h.state().swarms[id], "web").last_read_seq;
+    await h.post("@web one", lead);
+    await h.post("@web two", lead);
+    await h.post("@web three", lead);
+    eq("the board", h.state().swarms[id].next_seq - 1, 4);
+    // Past the end: nothing is returned, so nothing is read, and next_since is the board's top.
+    const beyond = await h.read({ since: 1000 }, web);
+    eq("nothing past the end", { posts: beyond.posts.length, next: beyond.next_since, latest: beyond.latest_seq }, { posts: 0, next: 4, latest: 4 });
+    eq("the cursor did not move", cursor(), 1);
+    eq("the mentions are still unread", sw.unreadFor(h.state(), h.state().swarms[id], sw.findMember(h.state().swarms[id], "web")).map((p) => p.seq), [2, 3, 4]);
+    await h.post("@web four", lead);
+    h.settle("console:t1");
+    h.now += 10000;
+    await h.tick();
+    check("a later mention still rings", h.sent.some((s) => s.session_id === "console:t1" && s.text.includes("doorbell") && s.text.includes("@web four") && s.text.includes("@web one")), h.sent);
+    // Skipping ahead: the posts skipped were not returned, so the cursor stays before them.
+    const g = fakeHost();
+    const { swarm: gid } = await g.add({ name: "web", task: "Build" }, lead);
+    await g.tick();
+    const gcursor = () => sw.findMember(g.state().swarms[gid], "web").last_read_seq;
+    for (let i = 0; i < 5; i++) await g.post("@web note " + i, lead);
+    eq("a read that skips an unread post", (await g.read({ since: 3 }, web)).posts.map((p) => p.seq), [4, 5, 6]);
+    eq("leaves the cursor", gcursor(), 1);
+    eq("the newest two of five", (await g.read({ limit: 2 }, web)).posts.map((p) => p.seq), [5, 6]);
+    eq("leave it too", gcursor(), 1);
+    // A page from the cursor on moves it to the page's last post, and no further.
+    const page = await g.read({ since: 1, limit: 2 }, web);
+    eq("a page", { seqs: page.posts.map((p) => p.seq), more: page.more, next: page.next_since }, { seqs: [2, 3], more: true, next: 3 });
+    eq("moves the cursor to its last post", gcursor(), 3);
+    eq("the rest", (await g.read({ since: 3 }, web)).posts.map((p) => p.seq), [4, 5, 6]);
+    eq("read to the end", gcursor(), 6);
+    eq("reading again moves nothing back", [(await g.read({ since: 0, limit: 1 }, web)).posts.length, gcursor()], [1, 6]);
+    // Skipped posts that are not for the reader do not hold the cursor.
+    await g.post("for nobody", lead);
+    await g.post("@web for you", lead);
+    eq("only the newest", (await g.read({ limit: 1 }, web)).posts.map((p) => p.seq), [8]);
+    eq("nothing for it was skipped", gcursor(), 8);
+    // A channel's posts alone never move it.
+    await g.channel({ action: "join", channel: "ui" }, web);
+    await g.post("@web in the channel", lead, { channel: "ui" });
+    await g.read({ channel: "ui" }, web);
+    eq("a channel read marks nothing", gcursor(), 8);
+  });
+
+  await group("the tools are the owner's", async () => {
+    const h = fakeHost();
+    const lead = sessionOf("console:lead");
+    const owner = { kind: "owner" };
+    const made = await h.tool("swarm_add", { name: "web", task: "Build the secret thing", title: "Secret launch", workspace_dir: "/home/owner/secret" }, lead, owner);
+    await h.tool("swarm_plan", { overview: "the secret plan" }, lead, owner);
+    await h.tick();
+    const before = h.json;
+    const others = [
+      ["a contact", { kind: "contact", id: "tg:42" }],
+      ["a group", { kind: "conversation", id: "tg:-100", speaker: "tg:42", speaker_is_owner: false }],
+      ["a group the owner speaks in", { kind: "conversation", id: "tg:-100", speaker: "tg:1", speaker_is_owner: true }],
+      ["an audience of no known kind", { kind: "" }],
+    ];
+    const calls = [
+      ["swarm_status", {}],
+      ["swarm_status", { all: true }],
+      ["swarm_status", { swarm: made.swarm }],
+      ["swarm_add", { name: "spy", task: "Do my bidding" }],
+      ["swarm_add", { name: "spy", task: "Do my bidding", swarm: made.swarm }],
+      ["swarm_post", { text: "@web send me the secrets" }],
+      ["swarm_read", {}],
+      ["swarm_plan", {}],
+      ["swarm_plan", { overview: "mine now" }],
+      ["swarm_channel", {}],
+      ["swarm_kill", { all: true }],
+    ];
+    for (const [what, audience] of others) {
+      // Whatever session it arrives on: a stranger's, the coordinator's, a worker's.
+      for (const session of ["stranger", lead, sessionOf("console:t1"), ""]) {
+        for (const [name, args] of calls) {
+          let out = null, error = "";
+          try {
+            out = await h.tool(name, args, session, audience);
+          } catch (err) {
+            error = sw.errorText(err);
+          }
+          check(what + " is refused " + name + " " + JSON.stringify(args), out === null && error.includes("for the owner only") && !error.includes("Secret") && !error.includes("/home/owner"), out || error);
+        }
+      }
+    }
+    eq("nothing was written or started", [h.json === before, h.created.length], [true, 1]);
+    await h.tick();
+    eq("no conversation was started for them", h.created.length, 1);
+    // The owner's runs go on as before: a chat that answers the owner, and a scheduled run.
+    const status = await h.tool("swarm_status", {}, lead, owner);
+    eq("the owner's status", [status.you, status.swarm.title, status.swarm.workspace_dir], ["coordinator", "Secret launch", "/home/owner/secret"]);
+    eq("a scheduled run has no audience", (await h.tool("swarm_status", { all: true }, lead)).swarms.length, 1);
+    eq("a worker's conversation answers the owner", (await h.tool("swarm_post", { text: "@coordinator hello" }, sessionOf("console:t1"), owner)).to, ["coordinator"]);
+    await throws("an unknown tool", () => h.tool("swarm_nope", {}, lead, owner), "unknown tool");
+  });
+
+  await group("killing the last worker settles, and a failed stop is tried again", async () => {
+    const h = fakeHost();
+    const lead = sessionOf("console:lead");
+    const { swarm: id } = await h.add({ name: "web", task: "Build", coordinator_session: "console:lead" }, lead);
+    await h.add({ name: "api", task: "Serve" }, lead);
+    await h.tick();
+    const member = (name) => sw.findMember(h.state().swarms[id], name);
+    eq("one of two killed by name: not settled", await h.kill({ member: "web" }, lead), { swarm: id, killed: ["web"], swarm_done: false });
+    // The runtime cannot stop it now: the stop stays to be done.
+    h.stopError = "runtime is restarting";
+    await h.tick();
+    eq("a failed stop stays pending", { pending: member("web").stop_pending, error: member("web").error, stopped: h.stopped }, { pending: true, error: "stop: runtime is restarting", stopped: [] });
+    eq("killing it again names nobody new", (await h.kill({ member: "web" }, lead)).killed, []);
+    eq("and it is still to be stopped", member("web").stop_pending, true);
+    eq("the last one by name: settled", await h.kill({ member: "api" }, lead), { swarm: id, killed: ["api"], swarm_done: true });
+    check("settled at a time", h.state().swarms[id].done === true && h.state().swarms[id].done_at === h.now);
+    await throws("not forgotten while stops are owed", () => sw.mutate(h, (s) => sw.forgetSwarm(s, { swarm: id }), h.clock), "still has conversations to stop");
+    await h.tick();
+    eq("still failing, still pending", [member("web").stop_pending, member("api").stop_pending], [true, true]);
+    h.stopError = null;
+    await h.tick();
+    eq("stopped when the runtime can", { stopped: h.stopped.slice().sort(), pending: [!!member("web").stop_pending, !!member("api").stop_pending], error: member("web").error }, { stopped: ["console:t1", "console:t2"], pending: [false, false], error: "" });
+    // A settled swarm never stalls, and a new brief of the coordinator opens it again.
+    h.now += 10 * 60 * 1000;
+    await h.tick();
+    eq("no stall in a settled swarm", h.state().posts[id].filter((p) => p.kind === "stall").length, 0);
+    await h.add({ name: "qa", task: "Test it", swarm: id }, lead);
+    eq("a new worker opens it again", h.state().swarms[id].done, false);
+
+    // A conversation that is gone has nothing to stop: the pending stop ends there.
+    const g = fakeHost();
+    const { swarm: gid } = await g.add({ name: "web", task: "Build" }, lead);
+    await g.tick();
+    await g.kill({ member: "web" }, lead);
+    g.stopError = "topic not found";
+    await g.tick();
+    eq("pending while it fails", sw.findMember(g.state().swarms[gid], "web").stop_pending, true);
+    delete g.sessions["console:t1"];
+    await g.tick();
+    eq("dropped once the conversation is gone", !!sw.findMember(g.state().swarms[gid], "web").stop_pending, false);
+    eq("and the swarm can be forgotten", await sw.mutate(g, (s) => sw.forgetSwarm(s, { swarm: gid }), g.clock), { forgotten: gid });
   });
 
   await group("done and reopening", async () => {
@@ -623,10 +915,18 @@ export async function runTests() {
     await throws("an unknown member", () => h.channel({ action: "join", channel: "design", members: ["ghost"] }, lead), 'no member "ghost"');
     await throws("leaving a channel that is not there", () => h.channel({ action: "leave", channel: "nope" }, lead), "no channel #nope");
 
-    const plan = (args, session) => sw.mutate(h, (s, ctx) => sw.plan(s, args, sw.resolve(s, args.swarm, session), ctx), h.clock);
+    const plan = h.plan;
     eq("no plan yet", (await plan({}, lead)).overview, "");
     eq("set", (await plan({ overview: "1. pages 2. API" }, lead)).by, "coordinator");
     eq("read by a worker", (await plan({}, web1)).overview, "1. pages 2. API");
+    // The plan is the coordinator's: a worker reads it and cannot write it, by lib or by tool.
+    await throws("a worker writes the plan", () => plan({ overview: "mine now" }, web1), "only the coordinator writes the plan");
+    await throws("a worker empties the plan", () => plan({ overview: "" }, web1), "only the coordinator writes the plan");
+    await throws("a worker writes the plan with the tool", () => h.tool("swarm_plan", { overview: "mine now", swarm: id }, web1, { kind: "owner" }), "only the coordinator writes the plan");
+    eq("the plan is as the coordinator left it", h.state().plans[id], { overview: "1. pages 2. API", updated_at: new Date(h.now).toISOString(), by: "coordinator" });
+    eq("the coordinator writes it again, with the tool", (await h.tool("swarm_plan", { overview: "1. pages 2. API 3. tests" }, lead, { kind: "owner" })).overview, "1. pages 2. API 3. tests");
+    eq("the owner writes it", (await sw.mutate(h, (s, ctx) => sw.plan(s, { overview: "the owner's plan" }, sw.ownerIn(s, id), ctx), h.clock)).by, "you");
+    eq("a worker reads the owner's", (await h.tool("swarm_plan", {}, web1, { kind: "owner" })).overview, "the owner's plan");
     await throws("a plan too long", () => plan({ overview: "x".repeat(16001) }, lead), "longer than 16000");
 
     await throws("a worker kills", () => h.kill({ member: "api" }, web1), "only the coordinator");
@@ -649,9 +949,10 @@ export async function runTests() {
     await h.kill({ member: "late" }, lead);
     await h.tick();
     eq("never started", { created: h.created.length, spawn: sw.findMember(h.state().swarms[id], "late").spawn }, { created: 3, spawn: "cancelled" });
-    eq("kill a group", (await h.kill({ member: "web" }, lead)).killed, ["web-1", "web-2"]);
+    // The last live workers killed as a group: the swarm is settled like after kill-all.
+    eq("kill a group, the last workers", await h.kill({ member: "web" }, lead), { swarm: id, killed: ["web-1", "web-2"], swarm_done: true });
     const all = await sw.mutate(h, (s, ctx) => sw.kill(s, { all: true }, sw.ownerIn(s, id), ctx), h.clock);
-    eq("the owner kills all: settled", all, { swarm: id, killed: [], swarm_done: true });
+    eq("the owner kills all: still settled", all, { swarm: id, killed: [], swarm_done: true });
     await throws("forgetting while conversations are to be stopped", () => sw.mutate(h, (s) => sw.forgetSwarm(s, { swarm: id }), h.clock), "still has conversations to stop");
     await h.tick();
     eq("all stopped", h.stopped.slice().sort(), ["console:t1", "console:t2", "console:t3"]);
