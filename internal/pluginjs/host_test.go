@@ -159,7 +159,7 @@ export async function writeUndefined(host) {
 	default:
 	}
 
-	// 5. Oversize rejection (> 256 KB).
+	// 5. Oversize rejection (> 1 MB).
 	oversize := map[string]any{"big": strings.Repeat("a", MaxCanvasStateBytes+10)}
 	if err := host.CallHook(ctx, "write", oversize, nil); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("expected oversize write rejection, got: %v", err)

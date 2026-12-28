@@ -39,6 +39,10 @@ func TestCanvasClaim(t *testing.T) {
 		{name: "missing", manifest: NativeManifest, claim: `{"entry":"canvas/none.html"}`, problem: "is not there"},
 		{name: "start_expanded that is no switch", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","start_expanded":"yes"}`, problem: "canvas.start_expanded must be true or false"},
 		{name: "start_expanded that is a number", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","start_expanded":1}`, problem: "canvas.start_expanded must be true or false"},
+		{name: "an unknown surface", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","surface":"modal"}`, problem: `canvas.surface must be "topic", "nav" or "both"`},
+		{name: "an empty surface", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","surface":""}`, problem: `canvas.surface must be "topic", "nav" or "both"`},
+		{name: "a null surface", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","surface":null}`, problem: `canvas.surface must be "topic", "nav" or "both"`},
+		{name: "a surface that is no text", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","surface":1}`, problem: `canvas.surface must be "topic", "nav" or "both"`},
 		{name: "a bad action", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":[{"name":"Bad Name"}]}`, problem: "actions[0]"},
 		{name: "actions that are no list", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":"go"}`, problem: "must be a list"},
 		{name: "an action declared twice", manifest: NativeManifest, claim: `{"entry":"canvas/index.html","actions":[{"name":"go"},{"name":"go"}]}`, problem: "declared twice"},
@@ -492,15 +496,26 @@ func TestCanvasSizeLimitsAndCapabilities(t *testing.T) {
 		t.Fatalf("Load(legacy canvas.capabilities) = %+v, %v", legacyLoaded, err)
 	}
 
-	// state.json stays bounded at 256 KB.
-	tooBigState := `{"pad":"` + strings.Repeat("x", 260*1024) + `"}`
-	writeFile(t, filepath.Join(store.DataDir("rich"), CanvasStateFile), tooBigState)
+	// state.json accepts payloads above 256 KB up to 1 MB (1024 KB).
+	largeState := `{"pad":"` + strings.Repeat("x", 600*1024) + `"}`
+	writeFile(t, filepath.Join(store.DataDir("rich"), CanvasStateFile), largeState)
 	kept, err := store.CanvasState("rich")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(kept.Problem, "at most 256 KB") {
-		t.Fatalf("oversized state problem = %q, want 256 KB bound", kept.Problem)
+	if kept.Problem != "" || len(kept.State) != len(largeState) {
+		t.Fatalf("600 KB state failed: problem=%q len=%d", kept.Problem, len(kept.State))
+	}
+
+	// state.json stays bounded at 1024 KB.
+	tooBigState := `{"pad":"` + strings.Repeat("x", 1030*1024) + `"}`
+	writeFile(t, filepath.Join(store.DataDir("rich"), CanvasStateFile), tooBigState)
+	kept, err = store.CanvasState("rich")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(kept.Problem, "at most 1024 KB") {
+		t.Fatalf("oversized state problem = %q, want 1024 KB bound", kept.Problem)
 	}
 
 	// Entry over 1 MB is refused.
@@ -643,4 +658,106 @@ func TestCanvasMedia(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCanvasSurfaceAndActionHasCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		field string
+		want  string
+	}{
+		{name: "left out", want: CanvasSurfaceTopic},
+		{name: "topic", field: `,"surface":"topic"`, want: CanvasSurfaceTopic},
+		{name: "nav", field: `,"surface":"nav"`, want: CanvasSurfaceNav},
+		{name: "both", field: `,"surface":"both"`, want: CanvasSurfaceBoth},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "demo")
+			writeFile(t, filepath.Join(root, filepath.FromSlash(NativeManifest)), `{
+				"name":"demo",
+				"canvas":{
+					"entry":"canvas/index.html"`+tc.field+`,
+					"actions":[
+						{"name":"quick_cmd","confirm":false,"command":"true"},
+						{"name":"chat_task","confirm":true},
+						{"name":"js_pin","confirm":false,"entry":"canvas/pin.js"}
+					]
+				}
+			}`)
+			writeFile(t, filepath.Join(root, "canvas", "index.html"), "<p>page</p>")
+			writeFile(t, filepath.Join(root, "canvas", "pin.js"), "export function onAction() {}\n")
+
+			p, err := Load(root, LoadOptions{})
+			if err != nil || p.Canvas == nil {
+				t.Fatalf("Load = %+v, %v (problem=%q)", p, err, p.CanvasProblem)
+			}
+			if p.Canvas.Surface != tc.want {
+				t.Fatalf("Surface = %q, want %q", p.Canvas.Surface, tc.want)
+			}
+			if len(p.Canvas.Actions) != 3 || !p.Canvas.Actions[0].HasCommand || p.Canvas.Actions[1].HasCommand || p.Canvas.Actions[2].HasCommand {
+				t.Fatalf("Actions = %+v", p.Canvas.Actions)
+			}
+			// A JS entry action is neither a command nor a task: has_entry tells it from a task.
+			if p.Canvas.Actions[0].HasEntry || p.Canvas.Actions[1].HasEntry || !p.Canvas.Actions[2].HasEntry {
+				t.Fatalf("Actions = %+v", p.Canvas.Actions)
+			}
+
+			state := t.TempDir()
+			if _, err := NewStore(state).Install(context.Background(), InstallOptions{Source: root}); err != nil {
+				t.Fatal(err)
+			}
+			routes := NewHTTPHandler(HTTPHandlerOptions{StateDir: state}).Routes()
+
+			listRec := httptest.NewRecorder()
+			routes["/settings/plugins"](listRec, httptest.NewRequest(http.MethodGet, "/settings/plugins", nil))
+			if listRec.Code != http.StatusOK {
+				t.Fatalf("GET /settings/plugins = %d %s", listRec.Code, listRec.Body.String())
+			}
+			var listBody struct {
+				Items []struct {
+					Name   string         `json:"name"`
+					Canvas map[string]any `json:"canvas"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal(listRec.Body.Bytes(), &listBody); err != nil {
+				t.Fatal(err)
+			}
+			if len(listBody.Items) != 1 || listBody.Items[0].Canvas["surface"] != tc.want {
+				t.Fatalf("GET /settings/plugins canvas = %+v, want surface %q", listBody.Items, tc.want)
+			}
+
+			canvasRec := httptest.NewRecorder()
+			routes["/settings/plugins/canvas"](canvasRec, httptest.NewRequest(http.MethodGet, "/settings/plugins/canvas?name=demo", nil))
+			if canvasRec.Code != http.StatusOK {
+				t.Fatalf("GET /settings/plugins/canvas = %d %s", canvasRec.Code, canvasRec.Body.String())
+			}
+			var viewBody struct {
+				Surface string           `json:"surface"`
+				Actions []map[string]any `json:"actions"`
+			}
+			if err := json.Unmarshal(canvasRec.Body.Bytes(), &viewBody); err != nil {
+				t.Fatal(err)
+			}
+			if viewBody.Surface != tc.want {
+				t.Fatalf("GET /settings/plugins/canvas surface = %q, want %q", viewBody.Surface, tc.want)
+			}
+			if len(viewBody.Actions) != 3 {
+				t.Fatalf("actions = %+v", viewBody.Actions)
+			}
+			for i, want := range []bool{false, false, true} {
+				if got, ok := viewBody.Actions[i]["has_entry"].(bool); !ok || got != want {
+					t.Fatalf("actions[%d].has_entry = %v (ok=%v), want %v", i, viewBody.Actions[i]["has_entry"], ok, want)
+				}
+			}
+			if viewBody.Actions[2]["has_command"] != false || viewBody.Actions[2]["entry"] != "canvas/pin.js" {
+				t.Fatalf("actions[2] = %+v, want a JS entry action without a command", viewBody.Actions[2])
+			}
+			if got, ok := viewBody.Actions[0]["has_command"].(bool); !ok || !got {
+				t.Fatalf("actions[0].has_command = %v (ok=%v), want true", viewBody.Actions[0]["has_command"], ok)
+			}
+			if got, ok := viewBody.Actions[1]["has_command"].(bool); !ok || got {
+				t.Fatalf("actions[1].has_command = %v (ok=%v), want false", viewBody.Actions[1]["has_command"], ok)
+			}
+		})
+	}
 }

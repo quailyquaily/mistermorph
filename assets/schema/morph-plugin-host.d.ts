@@ -36,7 +36,7 @@ export interface Host {
 
   /**
    * Atomic bridge to the plugin's Console Canvas state (`<MORPH_PLUGIN_DATA>/state.json`, up to
-   * 256 KB). `readState()` falls back to the optional seed `state.json` beside `canvas.entry`, or
+   * 1 MB). `readState()` falls back to the optional seed `state.json` beside `canvas.entry`, or
    * `null` when neither exists; `writeState(value)` writes via temporary-file + atomic rename and
    * returns the new SHA-256 `revision`.
    */

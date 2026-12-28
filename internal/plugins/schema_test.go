@@ -124,6 +124,7 @@ func TestManifestSchemaMatchesTheLoader(t *testing.T) {
 		{"tools", sortedKeysOf(schemaAt(t, schema, "$defs", "tools", "properties")), jsonFields(reflect.TypeOf(ToolsSpec{}))},
 		{"service", sortedKeysOf(schemaAt(t, schema, "$defs", "service", "properties")), jsonFields(reflect.TypeOf(ServiceSpec{}))},
 		{"channel capability", schemaEnum(t, schema, "$defs", "channel", "properties", "capabilities", "items"), sortedKeysOf(boolsAsAny(validChannelCapabilities))},
+		{"canvas surface", schemaEnum(t, schema, "$defs", "canvas", "properties", "surface"), []string{CanvasSurfaceTopic, CanvasSurfaceNav, CanvasSurfaceBoth}},
 		{"job", sortedKeysOf(schemaAt(t, schema, "$defs", "job", "properties")), []string{"name", "title", "description", "cron", "tz", "content", "file", "enabled"}},
 	} {
 		sort.Strings(tc.want)
@@ -219,6 +220,8 @@ func TestManifestSchemaTakesTheRepositorysPlugins(t *testing.T) {
 		"an svg logo":                        `{"logo":"logo.svg"}`,
 		"an absolute logo path":              `{"logo":"/logo.png"}`,
 		"a URL logo":                         `{"logo":"https://example.com/logo.png"}`,
+		"an unknown canvas surface":          `{"canvas":{"entry":"index.html","surface":"modal"}}`,
+		"a null canvas surface":              `{"canvas":{"entry":"index.html","surface":null}}`,
 	} {
 		var doc map[string]any
 		if err := json.Unmarshal([]byte(manifest), &doc); err != nil {

@@ -780,10 +780,11 @@ func (routes *routeRegistration) registerTaskRoutes() {
 	})
 }
 
-// TopicActivity reports unfinished work and the latest successful completion. An empty status
-// means no unfinished work; the client decides whether that completion has been viewed. Status is
-// "pending" while a task waits on an approval, else "waiting" while a running task waits on the
-// answer to a question it asked, else "running" while a task is queued or runs.
+// TopicActivity reports unfinished work, the latest successful completion, and the latest terminal
+// task outcome ("done" or "error"). An empty status means no unfinished work; the client decides
+// whether a completion has been viewed. Status is "pending" while a task waits on an approval, else
+// "waiting" while a running task waits on the answer to a question it asked, else "running" while a
+// task is queued or runs.
 // CronRunning counts, apart from Running (which also counts queued tasks), the TODO items' runs
 // running now, whether their schedule or Run now started them. Waiting counts the running tasks
 // that wait on an answer; Running counts them too. Queued is how many of Running have not started
@@ -800,6 +801,7 @@ type TopicActivity struct {
 	CronRunning      int        `json:"cron_running,omitempty"`
 	LatestDoneTaskID string     `json:"latest_done_task_id,omitempty"`
 	LatestDoneAt     *time.Time `json:"latest_done_at,omitempty"`
+	LatestOutcome    string     `json:"latest_outcome,omitempty"`
 }
 
 // withLiveResult adds a running task's live entries to its result, keeping any the record has. A
@@ -837,7 +839,23 @@ func markAwaitingAnswer(items []TaskInfo, awaiting func(taskID string) bool) {
 }
 
 func topicActivity(reader TaskReader, awaiting func(taskID string) bool) []TopicActivity {
+	type latestTerminal struct {
+		at      time.Time
+		id      string
+		outcome string
+	}
 	byTopic := map[string]*TopicActivity{}
+	terminalByTopic := map[string]latestTerminal{}
+	recordTerminal := func(topicID string, task TaskInfo, outcome string) {
+		at := task.CreatedAt
+		if task.FinishedAt != nil {
+			at = *task.FinishedAt
+		}
+		prev, ok := terminalByTopic[topicID]
+		if !ok || at.After(prev.at) || (at.Equal(prev.at) && task.ID > prev.id) {
+			terminalByTopic[topicID] = latestTerminal{at: at, id: task.ID, outcome: outcome}
+		}
+	}
 	triggers, _ := reader.(taskdomain.TaskTriggerReader)
 	cursor := ""
 	for {
@@ -885,6 +903,9 @@ func topicActivity(reader TaskReader, awaiting func(taskID string) bool) []Topic
 					item.LatestDoneTaskID = task.ID
 					item.LatestDoneAt = &at
 				}
+				recordTerminal(id, task, "done")
+			case TaskFailed, TaskCanceled:
+				recordTerminal(id, task, "error")
 			}
 		}
 		if len(tasks) < taskListInternalMaxLimit {
@@ -905,6 +926,9 @@ func topicActivity(reader TaskReader, awaiting func(taskID string) bool) []Topic
 			item.Status = "waiting"
 		} else if item.Running > 0 {
 			item.Status = "running"
+		}
+		if term, ok := terminalByTopic[item.ID]; ok {
+			item.LatestOutcome = term.outcome
 		}
 		out = append(out, *item)
 	}

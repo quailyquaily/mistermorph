@@ -3,7 +3,7 @@
 // right edge, which folds it to its icons when dragged (or with the arrow keys while focused).
 import { cleanup, effect, keymap, PanResponder, signal, Text, token, View } from "nsh";
 import { EdgeScroll } from "../motion/ScrollEdges";
-import { translate } from "../../lib/core/context.js";
+import { endpointState, translate } from "../../lib/core/context.js";
 import {
   currentPath,
   isNavPathActive,
@@ -28,6 +28,7 @@ import { createSlidingSelection } from "../motion/SlidingSelection";
 import { BandEdge } from "../motion/Sag";
 import { RADIUS } from "../corners";
 import { Icon, Tip, TipButton, type IconName } from "../ui";
+import { PluginLogo } from "../plugins/PluginLogo";
 import defaultEndpointProfileImage from "../../assets/images/app_logo_current.svg";
 import { AgentSwitcher } from "./AgentSwitcher";
 import { usePersonaSummary } from "./personaSummary";
@@ -76,12 +77,33 @@ export function NavLink(props: {
       hoverStyle={{ transitionDelay: 60 }}
     >
       {/* The page's icon is filled, in its title's ink (as the phone bar's current slot is). */}
-      <Icon
-        name={props.item.icon as IconName}
-        size={props.mobile ? 16 : 14}
-        filled={active()}
-        color={props.mobile ? (active() ? "foreground" : "muted-foreground") : active() ? "mainnav-foreground" : "mainnav-muted"}
-      />
+      <If
+        when={props.item.plugin}
+        else={
+          <Icon
+            name={props.item.icon as IconName}
+            size={props.mobile ? 16 : 14}
+            filled={active()}
+            color={props.mobile ? (active() ? "foreground" : "muted-foreground") : active() ? "mainnav-foreground" : "mainnav-muted"}
+          />
+        }
+      >
+        <PluginLogo
+          endpointRef={String(endpointState.selectedRef || "")}
+          name={props.item.plugin}
+          logoHash={props.item.logoHash}
+          size={props.mobile ? 16 : 14}
+          testID={props.testID ? `${props.testID}-logo` : undefined}
+          fallback={
+            <Icon
+              name="PhPuzzlePiece"
+              size={props.mobile ? 16 : 14}
+              filled={active()}
+              color={props.mobile ? (active() ? "foreground" : "muted-foreground") : active() ? "mainnav-foreground" : "mainnav-muted"}
+            />
+          }
+        />
+      </If>
       <If when={!props.collapsed}>
         <Text
           // Regular weight in the sidebar, the page's row too (its filled icon and band mark it).
@@ -159,7 +181,7 @@ export function NavList(props: {
               mobile={props.mobile}
               onPress={() => props.onNavigate(item())}
               onLayout={track(item().id)}
-              testID={`${props.testPrefix ?? "nav"}-${item().pagePath.slice(1)}`}
+              testID={item().plugin ? `${props.testPrefix ?? "nav"}-plugin-${item().plugin}` : `${props.testPrefix ?? "nav"}-${item().pagePath.slice(1)}`}
             />
           </If>
         )}

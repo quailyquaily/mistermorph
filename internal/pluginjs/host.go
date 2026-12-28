@@ -22,7 +22,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 )
 
-// MaxCanvasStateBytes caps the size of a plugin's Canvas state.json (256 KB).
+// MaxCanvasStateBytes caps the size of a plugin's Canvas state.json (1 MB).
 const MaxCanvasStateBytes = jsvm.MaxCanvasStateBytes
 
 // CanvasRevision returns the SHA-256 hex digest of a Canvas state's trimmed JSON bytes.

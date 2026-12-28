@@ -516,7 +516,7 @@
     },
     "canvas": {
       "type": "object",
-      "description": "A page of the plugin in the Console, shown beside the chat in a sandbox. When the block does not read, the rest of the plugin still loads, without a page.",
+      "description": "A page of the plugin in the Console, shown beside the chat or as a top-level navigation page in a sandbox. When the block does not read, the rest of the plugin still loads, without a page.",
       "required": [
         "entry"
       ],
@@ -524,6 +524,16 @@
         "entry": {
           "type": "string",
           "description": "The page: an HTML file in the plugin's folder, at most 1 MB."
+        },
+        "surface": {
+          "type": "string",
+          "enum": [
+            "topic",
+            "nav",
+            "both"
+          ],
+          "default": "topic",
+          "description": "Where the page opens in the Console: topic (beside a conversation, the default), nav (a top-level navigation page), or both."
         },
         "start_expanded": {
           "type": "boolean",

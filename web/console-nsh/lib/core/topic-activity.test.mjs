@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  canvasTopicSessionStatus,
   shownConversationTopic,
   createTopicActivityTracker,
   cronRunningCount,
   normalizeTopicActivity,
+  rawTopicActivitySignature,
   topicActivitySignature,
   TOPIC_ACTIVITY_WAITING,
 } from "./topic-activity.js";
@@ -345,4 +347,33 @@ test("the TODO running count changes the activity signature, so the view republi
   const plain = normalizeTopicActivity([{ id: "_cron_a", status: "running", running: 1 }]);
   assert.notEqual(topicActivitySignature(one), topicActivitySignature(plain));
   assert.equal(one.get("_cron_a").cronRunning, 1);
+});
+
+test("latest_outcome flows through raw entries and canvasTopicSessionStatus without changing snapshot semantics", () => {
+  const state = tracker();
+  const rows = [
+    { id: "t_run", status: "running", running: 1, latest_outcome: "error" },
+    { id: "t_wait", status: "waiting", running: 1, waiting: 1, latest_outcome: "done" },
+    { id: "t_pend", status: "pending", pending: 1 },
+    { id: "t_done", status: "", latest_done_task_id: "d1", latest_done_at: "2026-11-05T09:00:00Z", latest_outcome: "done" },
+    { id: "t_err", status: "", latest_outcome: "error" },
+    { id: "t_quiet", status: "", latest_outcome: "ignored_unknown" },
+  ];
+  state.apply(state.beginRequest(), rows);
+  // First-look terminal topics do not become unread in snapshot().
+  assert.deepEqual([...state.snapshot().keys()].sort(), ["t_pend", "t_run", "t_wait"]);
+
+  const raw = state.entries();
+  assert.equal(canvasTopicSessionStatus(raw.get("t_run")), "running");
+  assert.equal(canvasTopicSessionStatus(raw.get("t_wait")), "waiting");
+  assert.equal(canvasTopicSessionStatus(raw.get("t_pend")), "waiting");
+  assert.equal(canvasTopicSessionStatus(raw.get("t_done")), "done");
+  assert.equal(canvasTopicSessionStatus(raw.get("t_err")), "error");
+  assert.equal(canvasTopicSessionStatus(raw.get("t_quiet")), "idle");
+  assert.equal(canvasTopicSessionStatus(raw.get("t_listed_empty"), true), "idle");
+  assert.equal(canvasTopicSessionStatus(raw.get("t_nonexistent"), false), "");
+
+  const nextErr = normalizeTopicActivity([{ id: "t_done", status: "", latest_outcome: "error" }]);
+  const nextDone = normalizeTopicActivity([{ id: "t_done", status: "", latest_outcome: "done" }]);
+  assert.notEqual(rawTopicActivitySignature(nextErr), rawTopicActivitySignature(nextDone));
 });

@@ -41,6 +41,7 @@ const BOOT = new Set([
   "GET /auth/me",
   "GET /setup/integrity",
   "GET /endpoints",
+  "GET /settings/plugins",
   "POST /stream/ticket",
   "GET /proxy:/state/files",
   "GET /proxy:/persona/identity",

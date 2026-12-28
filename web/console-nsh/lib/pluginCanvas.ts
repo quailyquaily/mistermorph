@@ -9,17 +9,17 @@
 //                                             (and, with the "workspace" capability, the context:
 //                                             "context_changed" or "context_error" when it differs)
 //     {"type":"ui_state","value":…}           keep this for the page's next opening (this device)
-//     {"type":"watch","sessions":[keys]}      follow whether these sessions are running or waiting
-//     {"type":"open_session","session":"…"}   open this session in the host beside the page
-//     {"action":"<name>","args":{…}}          ask for one of the declared actions
+//     {"type":"watch","sessions":[keys]}      follow these sessions (up to 128)
+//     {"type":"open_session","session":"…"}   open this session in the Console
+//     {"action":"<name>","args":{…},"req_id"?:…} ask for one of the declared actions
 //   Console → page, as JSON in a `message` event on `window`:
-//     {"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true}
+//     {"type":"init","actions":[names],"state":…,"ui_state":…,"chat":true,"can_open_session":true}
 //                                             ("chat" is false for a page open on its own, where
 //                                             an action that runs as a task is refused)
 //     {"type":"state","state":…}
-//     {"type":"sessions","sessions":{key:"running"|"waiting"}}
-//     {"type":"action","action":"<name>","ok":true,"task_id":…,"session":…}
-//     {"type":"action","action":"<name>","ok":false,"code":…,"error":…}
+//     {"type":"sessions","sessions":{key:"running"|"waiting"|"done"|"error"|"idle"}}
+//     {"type":"action","action":"<name>","ok":true,"task_id":…,"session":…,"req_id"?:…}
+//     {"type":"action","action":"<name>","ok":false,"code":…,"error":…,"req_id"?:…}
 //   and, only for a plugin whose manifest declares the "workspace" capability:
 //     "context":{"workspace":…} in "init"     the workspace of the chat beside the page (null
 //                                             when it has none), or "context_error":{code,error}
@@ -32,8 +32,9 @@
 //
 // An action is taken only when the manifest declares it; the agent checks it again, and its
 // arguments against the action's schema. One that has a command is run by the agent at once and
-// answers with the state it left; one without starts a task in the chat. One action is in flight
-// at a time, and a person confirms it first unless the manifest says `confirm: false`.
+// answers with the state it left; one without starts a task in the chat. Task-backed actions and
+// `confirm: true` actions are exclusive (one in flight at a time); `confirm: false` command
+// actions allow up to 8 concurrent flights.
 //
 // A reply opens a canvas with a block of its own, as it shows an artifact with one:
 //
@@ -43,7 +44,8 @@
 
 export const CANVAS_MESSAGE_MAX = 64 * 1024;
 export const CANVAS_UI_STATE_MAX = 16 * 1024;
-export const CANVAS_WATCH_SESSIONS_MAX = 32;
+export const CANVAS_WATCH_SESSIONS_MAX = 128;
+export const CANVAS_CONCURRENT_COMMAND_ACTIONS_MAX = 8;
 export const CANVAS_SESSION_MAX = 160;
 export const CANVAS_SPEAK_MAX = 600;
 export const CANVAS_CAPABILITY_VOICE = "voice";
@@ -101,9 +103,20 @@ export function canvasBase(endpointRef: string, plugin: string) {
   return `https://c${hash32(name, 2166136261)}${hash32(name, 3339675911)}.${CANVAS_HOST}/`;
 }
 
+export type CanvasSurface = "topic" | "nav" | "both";
+export type CanvasReqId = string | number;
+
 export interface CanvasAction {
   name: string;
   confirm: boolean;
+  has_command: boolean;
+  /** A JS `entry` action: like a command, the backend carries it out without a chat. */
+  has_entry: boolean;
+}
+
+/** An action with neither a command nor a JS entry starts a task, which needs a chat. */
+export function canvasActionNeedsChat(action: CanvasAction) {
+  return !action.has_command && !action.has_entry;
 }
 
 export interface CanvasState {
@@ -146,12 +159,13 @@ export interface Canvas extends CanvasState {
   /** The page's title. */
   name: string;
   entry: string;
+  surface: CanvasSurface;
   html: string;
   capabilities: string[];
   actions: CanvasAction[];
 }
 
-export type CanvasSessionStatus = "running" | "waiting";
+export type CanvasSessionStatus = "running" | "waiting" | "done" | "error" | "idle";
 
 export type CanvasVoiceState = "idle" | "recording" | "transcribing" | "thinking" | "speaking";
 
@@ -226,8 +240,8 @@ export type CanvasMessage =
   | { type: "ui_state"; value: unknown }
   | { type: "watch"; sessions: string[] }
   | { type: "open_session"; session: string }
-  | { type: "action"; action: string; args: Record<string, unknown> }
-  | { type: "refused"; action: string; code: "unknown_action" | "invalid_args" }
+  | { type: "action"; action: string; args: Record<string, unknown>; req_id?: CanvasReqId }
+  | { type: "refused"; action: string; code: "unknown_action" | "invalid_args"; req_id?: CanvasReqId }
   | { type: "voice_start"; meter: boolean }
   | { type: "voice_stop"; send: boolean }
   | { type: "voice_cancel" }
@@ -471,11 +485,20 @@ export function withoutViewportFitCover(html: string): string {
   return kept ? out + html.slice(kept) : html;
 }
 
+export function normalizeCanvasSurface(raw: unknown): CanvasSurface {
+  const value = text(raw);
+  return value === "nav" || value === "both" ? value : "topic";
+}
+
 export function normalizeCanvas(data: any): Canvas {
   const actions: CanvasAction[] = [];
   for (const item of Array.isArray(data?.actions) ? data.actions : []) {
     const name = text(item?.name);
-    if (name) actions.push({ name, confirm: item?.confirm !== false });
+    if (name) {
+      const has_command = typeof item?.has_command === "boolean" ? item.has_command : Boolean(text(item?.command));
+      const has_entry = typeof item?.has_entry === "boolean" ? item.has_entry : Boolean(text(item?.entry));
+      actions.push({ name, confirm: item?.confirm !== false, has_command, has_entry });
+    }
   }
   const capabilities: string[] = [];
   for (const item of Array.isArray(data?.capabilities) ? data.capabilities : []) {
@@ -486,11 +509,25 @@ export function normalizeCanvas(data: any): Canvas {
     id: text(data?.id),
     name: text(data?.name) || text(data?.id),
     entry: text(data?.entry),
+    surface: normalizeCanvasSurface(data?.surface),
     html: typeof data?.html === "string" ? withoutViewportFitCover(data.html) : "",
     capabilities,
     actions,
     ...normalizeCanvasState(data),
   };
+}
+
+/** Extracts the Console topic ID from a `console:<topic_id>` session key, or `""` when invalid. */
+export function topicFromCanvasSession(session: string): string {
+  if (typeof session !== "string" || !session.startsWith("console:")) return "";
+  const id = session.slice("console:".length).trim();
+  return id && !id.includes("/") ? id : "";
+}
+
+function cleanReqId(raw: unknown): CanvasReqId | undefined {
+  if (typeof raw === "string") return raw;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  return undefined;
 }
 
 function cleanSessionKey(raw: unknown): string | null {
@@ -512,11 +549,15 @@ export function readCanvasMessage(data: unknown, actions: CanvasAction[]): Canva
   if (!isObject(message)) return null;
   if (typeof message.action === "string") {
     const name = message.action;
+    const req_id = cleanReqId(message.req_id);
+    const reqField = req_id !== undefined ? { req_id } : {};
     // By its exact name: a declared action is never guessed from one that looks like it.
-    if (!actions.some((action) => action.name === name)) return { type: "refused", action: name.slice(0, 64), code: "unknown_action" };
+    if (!actions.some((action) => action.name === name)) {
+      return { type: "refused", action: name.slice(0, 64), code: "unknown_action", ...reqField };
+    }
     const args = message.args ?? {};
-    if (!isObject(args)) return { type: "refused", action: name, code: "invalid_args" };
-    return { type: "action", action: name, args };
+    if (!isObject(args)) return { type: "refused", action: name, code: "invalid_args", ...reqField };
+    return { type: "action", action: name, args, ...reqField };
   }
   switch (message.type) {
     case "ready":
@@ -609,7 +650,6 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   const hasVoice = canvas.capabilities.includes(CANVAS_CAPABILITY_VOICE);
   let post: ((message: string) => void) | null = null;
   let closed = false;
-  let busy = false;
   let revision = canvas.revision;
   // Only a plugin that declares the capability is ever told anything about the chat's workspace.
   const hasWorkspace = canvas.capabilities.includes(CANVAS_CAPABILITY_WORKSPACE);
@@ -626,8 +666,16 @@ export function openCanvasSession(options: CanvasSessionOptions) {
   // `init` sends the opening context). A "workspace" page acts only when all three are one.
   let contextGeneration = 0;
   let toldGeneration = -1;
-  // The binding the action now with the agent was sent under; null when none is.
-  let flight: number | null = null;
+  interface ActionFlight {
+    /** null while awaiting confirm(); set to the binding generation once sent to the agent. */
+    generation: number | null;
+    exclusive: boolean;
+  }
+  const flights = new Set<ActionFlight>();
+  const hasExclusiveFlight = () => {
+    for (const item of flights) if (item.exclusive) return true;
+    return false;
+  };
   let contextSeq = 0;
   let ready = false;
   // The page said `ready` while the context of the chat it is beside was still being read: its
@@ -657,12 +705,14 @@ export function openCanvasSession(options: CanvasSessionOptions) {
     run(options.voice);
   }
 
+  const VALID_SESSION_STATUSES = new Set<CanvasSessionStatus>(["running", "waiting", "done", "error", "idle"]);
+
   function pushSessions(always: boolean) {
     if (closed || (!always && !watchedSessions.length)) return;
     const sessions: Record<string, CanvasSessionStatus> = {};
     for (const key of watchedSessions) {
       const status = options.sessions?.status(key);
-      if (status === "running" || status === "waiting") sessions[key] = status;
+      if (status && VALID_SESSION_STATUSES.has(status)) sessions[key] = status;
     }
     const next = JSON.stringify(sessions);
     if (!always && next === lastSessionsJSON) return;
@@ -732,18 +782,24 @@ export function openCanvasSession(options: CanvasSessionOptions) {
     }, pollMs);
   }
 
-  /** The action with the agent was sent under a binding that is no longer the page's ("workspace" plugins only). */
-  const flightMoved = () => hasWorkspace && flight !== null && flight !== generation;
-
-  async function act(name: string, args: Record<string, unknown>) {
-    const refuse = (code: string, error = "") => send({ type: "action", action: name, ok: false, code, ...(error ? { error } : {}) });
+  async function act(name: string, args: Record<string, unknown>, reqId?: CanvasReqId) {
+    const reqField = reqId !== undefined ? { req_id: reqId } : {};
+    const refuse = (code: string, error = "") =>
+      send({ type: "action", action: name, ok: false, code, ...(error ? { error } : {}), ...reqField });
     const action = canvas.actions.find((item) => item.name === name);
     if (!action) return refuse("unknown_action");
-    if (busy) return refuse("busy");
+    const task = canvasActionNeedsChat(action);
+    if (options.chat === false && task) return refuse("no_topic");
+    const exclusive = action.confirm || task;
+    if (exclusive ? flights.size > 0 : hasExclusiveFlight() || flights.size >= CANVAS_CONCURRENT_COMMAND_ACTIONS_MAX) {
+      return refuse("busy");
+    }
     // A "workspace" page asks on the strength of the context it was told. It has not yet heard of
     // the chat (or workspace) it is beside now: what it asks is about the one before.
     if (hasWorkspace && toldGeneration !== generation) return refuse("context_changed");
-    busy = true;
+    const record: ActionFlight = { generation: null, exclusive };
+    flights.add(record);
+    const flightMoved = () => hasWorkspace && record.generation !== null && record.generation !== generation;
     try {
       const asked = generation;
       const at = topic;
@@ -752,7 +808,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       // The person said yes beside another chat (or, for a "workspace" plugin, another workspace)
       // than the one the action would now run in.
       if (asked !== generation) return refuse("context_changed");
-      flight = asked;
+      record.generation = asked;
       // A "workspace" plugin's action goes to the chat it was asked beside, by name.
       const started = await (hasWorkspace ? options.sendAction(name, args, at) : options.sendAction(name, args));
       if (closed) return;
@@ -766,6 +822,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
         ok: true,
         task_id: started.taskId,
         ...(started.session ? { session: started.session } : {}),
+        ...reqField,
       });
       if (started.state) {
         // It ran already: this is what it left.
@@ -776,11 +833,13 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       if (flightMoved()) refuse("context_changed");
       else {
         const code = text((error as { code?: unknown })?.code);
-        refuse(code === CANVAS_WORKSPACE_UNAVAILABLE ? CANVAS_WORKSPACE_UNAVAILABLE : "failed", (error as Error)?.message || "");
+        refuse(
+          code === CANVAS_WORKSPACE_UNAVAILABLE || code === "no_topic" ? code : "failed",
+          (error as Error)?.message || "",
+        );
       }
     } finally {
-      busy = false;
-      flight = null;
+      flights.delete(record);
     }
   }
 
@@ -793,6 +852,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       state: canvas.state,
       ui_state: options.uiState?.read() ?? null,
       chat: options.chat !== false,
+      can_open_session: typeof options.sessions?.open === "function",
       ...(hasWorkspace ? ("context" in context ? { context: context.context } : { context_error: context.failed }) : {}),
       ...(hasVoice
         ? {
@@ -855,10 +915,16 @@ export function openCanvasSession(options: CanvasSessionOptions) {
           options.sessions?.open?.(message.session);
           return;
         case "refused":
-          send({ type: "action", action: message.action, ok: false, code: message.code });
+          send({
+            type: "action",
+            action: message.action,
+            ok: false,
+            code: message.code,
+            ...(message.req_id !== undefined ? { req_id: message.req_id } : {}),
+          });
           return;
         case "action":
-          void act(message.action, message.args);
+          void act(message.action, message.args, message.req_id);
           return;
         case "voice_start":
           routeVoice((voice) => voice.start(message.meter));
@@ -893,7 +959,11 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       const before = generation;
       generation += 1;
       topic = options.chat === false ? "" : next;
-      if (continues && flight === before) flight = generation;
+      if (continues) {
+        for (const item of flights) {
+          if (item.generation === before) item.generation = generation;
+        }
+      }
       void loadContext(true);
     },
     /** The chat's workspace may have changed. Nothing to a plugin without the "workspace" capability. */
@@ -915,6 +985,7 @@ export function openCanvasSession(options: CanvasSessionOptions) {
       post = null;
       webErrorHandler = null;
       watchedSessions = [];
+      flights.clear();
       unsubscribeSessions?.();
       unsubscribeVoice?.();
       unsubscribeVoice = undefined;

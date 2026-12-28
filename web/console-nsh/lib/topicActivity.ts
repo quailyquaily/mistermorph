@@ -10,7 +10,8 @@
 import { cleanup, computed, effect, signal, untracked } from "nsh";
 import { endpointState, runtimeApiFetchForEndpoint, runtimeEndpointByRef } from "./core/context.js";
 import { todoTopicsEndpointRef } from "./core/todo-topic.js";
-import { createTopicActivityTracker, topicActivitySignature } from "./core/topic-activity.js";
+import { canvasTopicSessionStatus as mapCanvasTopicSessionStatus, createTopicActivityTracker, rawTopicActivitySignature, topicActivitySignature } from "./core/topic-activity.js";
+import type { CanvasSessionStatus } from "./pluginCanvas";
 import { canReadLiveWindowAttention, hasFocus, isDesktop, isVisible, onVisibilityChange, readLiveWindowAttention } from "./platform";
 import { authState } from "./stores/index.js";
 
@@ -19,6 +20,8 @@ const REFRESH_INTERVAL_MS = 5000;
 const tracker = createTopicActivityTracker();
 const current = signal<Map<string, any>>(new Map());
 let currentKey = "";
+const rawCurrent = signal<Map<string, any>>(new Map());
+let rawCurrentKey = "";
 const latestDoneTimestamps = new Map<string, number>();
 let serverClockOffsetMs = 0;
 const answered = signal(false);
@@ -31,6 +34,11 @@ const followed = computed(() => viewers().length > 0);
 export const topicsEndpointRef = computed(() => String(todoTopicsEndpointRef(endpointState.selectedRef, runtimeEndpointByRef) || ""));
 /** Each topic's activity, by its ID (topic-activity.js `snapshot`). */
 export const topicActivity = () => current();
+/** Every topic returned by `/topics/activity` (including idle/terminal topics omitted from `snapshot`). */
+export const rawTopicActivity = () => rawCurrent();
+/** Maps a raw `/topics/activity` entry (and optional topic-list existence flag) to a Canvas session status. */
+export const canvasTopicSessionStatus = (entry: any, exists = false): CanvasSessionStatus | "" =>
+  mapCanvasTopicSessionStatus(entry, exists) as CanvasSessionStatus | "";
 /** Latest reported `latest_done_at` timestamp (ms) for `topicID`, or -Infinity when unknown. */
 export const topicLatestDoneAt = (topicID: string) => latestDoneTimestamps.get(String(topicID || "").trim()) ?? -Infinity;
 /** Estimated `serverNow - clientNow` offset (ms) from the latest `/topics/activity` response (0 when `now` is absent). */
@@ -43,9 +51,16 @@ export const topicActivityError = () => failure();
 function publish() {
   const next = tracker.snapshot();
   const key = topicActivitySignature(next);
-  if (key === currentKey) return;
-  currentKey = key;
-  current.set(next);
+  if (key !== currentKey) {
+    currentKey = key;
+    current.set(next);
+  }
+  const rawNext = tracker.entries();
+  const rawKey = rawTopicActivitySignature(rawNext);
+  if (rawKey !== rawCurrentKey) {
+    rawCurrentKey = rawKey;
+    rawCurrent.set(rawNext);
+  }
 }
 
 /** The topic shown in the current conversation, independently of window attention. */

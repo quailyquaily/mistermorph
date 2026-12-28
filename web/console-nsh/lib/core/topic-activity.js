@@ -16,6 +16,7 @@ export function normalizeTopicActivity(raw) {
     const id = typeof item?.id === "string" ? item.id.trim() : "";
     const status = item?.status;
     if (!id || !["", TOPIC_ACTIVITY_RUNNING, TOPIC_ACTIVITY_PENDING, TOPIC_ACTIVITY_WAITING].includes(status)) continue;
+    const latestOutcome = item?.latest_outcome === "done" || item?.latest_outcome === "error" ? item.latest_outcome : undefined;
     activity.set(id, {
       status,
       running: Math.max(0, Number(item.running) || 0),
@@ -28,6 +29,7 @@ export function normalizeTopicActivity(raw) {
       // TODO items' runs running now, from their schedule or Run now; the server counts them apart
       // from queued ones.
       cronRunning: Math.max(0, Math.floor(Number(item.cron_running) || 0)),
+      ...(latestOutcome ? { latestOutcome } : {}),
     });
   }
   return activity;
@@ -38,6 +40,25 @@ export function topicActivitySignature(activity) {
     .map(([id, item]) => `${id}:${item.status}:${item.running}:${item.pending}:${item.waiting || 0}:${item.cronRunning || 0}${item.queued === undefined ? "" : `:q${item.queued}`}${item.approvals === undefined ? "" : `:a${item.approvals}`}`)
     .sort()
     .join("|");
+}
+
+export function rawTopicActivitySignature(activity) {
+  return [...activity.entries()]
+    .map(([id, item]) => `${id}:${item.status}:${item.running}:${item.pending}:${item.waiting || 0}:${item.cronRunning || 0}:${item.latestOutcome || ""}${item.queued === undefined ? "" : `:q${item.queued}`}${item.approvals === undefined ? "" : `:a${item.approvals}`}`)
+    .sort()
+    .join("|");
+}
+
+/**
+ * Maps a raw `/topics/activity` entry (and optional topic-list existence flag) to a Canvas
+ * `watch` session status (`"running" | "waiting" | "done" | "error" | "idle" | ""`).
+ */
+export function canvasTopicSessionStatus(entry, exists = false) {
+  if (entry?.status === TOPIC_ACTIVITY_RUNNING) return "running";
+  if (entry?.status === TOPIC_ACTIVITY_PENDING || entry?.status === TOPIC_ACTIVITY_WAITING) return "waiting";
+  if (entry?.latestOutcome === "done" || entry?.latestOutcome === "error") return entry.latestOutcome;
+  if (entry || exists) return "idle";
+  return "";
 }
 
 // The TODO runs running now across every topic in the activity, listed in the sidebar or not.
@@ -148,6 +169,9 @@ export function createTopicActivityTracker(now = Date.now) {
         if (!result.has(id)) result.set(id, { status: TOPIC_ACTIVITY_DONE, running: 0, pending: 0, waiting: 0, cronRunning: 0 });
       }
       return result;
+    },
+    entries() {
+      return new Map(activity);
     },
   };
 }

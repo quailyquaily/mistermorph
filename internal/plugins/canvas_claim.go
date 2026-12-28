@@ -27,6 +27,10 @@ const (
 	// CapabilityWorkspace tells a plugin's page and its actions' commands about the workspace of the
 	// chat the page is open beside (workspace.go).
 	CapabilityWorkspace = "workspace"
+	// Where the Console shows a plugin's canvas (`canvas.surface`).
+	CanvasSurfaceTopic = "topic"
+	CanvasSurfaceNav   = "nav"
+	CanvasSurfaceBoth  = "both"
 	// CapabilityOrchestration lets a plugin create, message, read and stop Console conversations
 	// through the host orchestration API.
 	CapabilityOrchestration = "orchestration"
@@ -121,6 +125,7 @@ func parseCanvasMedia(raw any) ([]CanvasMedia, error) {
 // canvasClaim is a manifest's `canvas` as written, before the page it names was looked at.
 type canvasClaim struct {
 	Entry        string
+	Surface      string
 	Instructions string
 	Media        []CanvasMedia
 	Actions      []CanvasAction
@@ -139,7 +144,14 @@ func parseCanvasClaim(raw any) (canvasClaim, error) {
 	if err != nil {
 		return canvasClaim{}, err
 	}
-	claim := canvasClaim{Entry: entry}
+	claim := canvasClaim{Entry: entry, Surface: CanvasSurfaceTopic}
+	if rawSurface, present := fields["surface"]; present {
+		surface, ok := rawSurface.(string)
+		if !ok || (surface != CanvasSurfaceTopic && surface != CanvasSurfaceNav && surface != CanvasSurfaceBoth) {
+			return canvasClaim{}, fmt.Errorf("canvas.surface must be %q, %q or %q", CanvasSurfaceTopic, CanvasSurfaceNav, CanvasSurfaceBoth)
+		}
+		claim.Surface = surface
+	}
 	if fields["instructions"] != nil {
 		text, ok := fields["instructions"].(string)
 		if !ok || len(text) > maxCanvasInstructionsBytes {
@@ -265,6 +277,7 @@ func parseCanvasAction(raw any) (CanvasAction, error) {
 			return CanvasAction{}, fmt.Errorf("an action has a `command` or runs as a task, not both")
 		}
 		action.Command = command
+		action.HasCommand = true
 	}
 	if fields["entry"] != nil {
 		rawEntry, ok := fields["entry"].(string)
@@ -283,6 +296,7 @@ func parseCanvasAction(raw any) (CanvasAction, error) {
 			return CanvasAction{}, fmt.Errorf("entry %q must be a .js or .mjs module", entryRel)
 		}
 		action.Entry = entryRel
+		action.HasEntry = true
 		if fields["export"] != nil {
 			exp, ok := fields["export"].(string)
 			exp = strings.TrimSpace(exp)

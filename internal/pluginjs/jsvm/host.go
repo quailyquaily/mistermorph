@@ -40,8 +40,8 @@ const (
 
 	// CanvasStateFile is the JSON file in a plugin's data folder that its Console Canvas reads.
 	CanvasStateFile = "state.json"
-	// MaxCanvasStateBytes caps the size of a plugin's Canvas state.json (256 KB).
-	MaxCanvasStateBytes = 256 * 1024
+	// MaxCanvasStateBytes caps the size of a plugin's Canvas state.json (1 MB).
+	MaxCanvasStateBytes = 1024 * 1024
 
 	maxCanceledCallTombstones = 8192
 )
