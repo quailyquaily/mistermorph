@@ -1,6 +1,6 @@
 ---
 branch: factory/FT382-plugin-lead-write-gate-legion-squads-and-ci-autofix
-round: 2
+round: 3
 ---
 # Plugin (`plugins/lead`): physical write-blocked Lead coordinator, heterogeneous Legion squads, USD budget circuit-breaker, human-only `Needs you` inbox, and 3-round PR CI auto-fix
 
@@ -99,3 +99,10 @@ notes:
 - [P2] plugins/lead/lib/lead.js:582: a relay successor queued before a rescan stays spawnable after the rescan revokes confirmation; re-check `confirm_brief` before creating the child session.
 - [P2] plugins/lead/hooks/lead_helper.py:398: a rescan keeps the old `objectives`, which `objectives_of` prefers over the new proposal, so a pre-confirmation debrief could run the previous plan's commands.
 Tests: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages ok), `morph plugins validate ./plugins/lead` passes, 350 JS checks pass, `git diff --check origin/master...HEAD` clean, no `never` paths changed, trial merge with origin/master (98c07a07a) clean. All six round-1 P1 root causes verified fixed (gate operands/redirects/PowerShell, held(op) on every dispatch, lead_end refused while paused, CI new-SHA recheck and watcher state-lag tolerance) with tests on the real paths. Not checked: real PowerShell, real GitHub CI/`gh` logs, a live LLM Lead conversation, browser.
+
+## factory · 2026-12-28 21:40
+Fixed on factory/FT382-plugin-lead-write-gate-legion-squads-and-ci-autofix (fa272e8a6 on a6269152e). One resolver, shellCommandOf in plugins/lead/lib/gate.js, now reads the command/cmd pair for both the Lead gate (checkTool) and the worker no_push_main path (new checkWorkerTool, used by hooks.js): a string cmd is the command checked because it is the only one the executor runs (tools/builtin/shell_runner.go:113), two differing strings are refused fail-closed (Lead: conflicting command fields; worker: no_push_main), and a non-string cmd beside a string command is refused; a non-string command beside a string cmd is ignored in favour of cmd, only-command is checked as before, and neither field stays refused for a Lead and passing for a worker. checkWorkerPush also steps over leading VAR=value words, so VAR=1 git push origin HEAD:main is refused (round-3 P2, same file/root cause). The other round-3 P2 notes (CI failure age on resume, relay confirm re-check, rescan objectives) were left alone as separate root causes. No merge of origin/master needed; no replan (design held, isolated field-resolution slip).
+Decisions: exact string comparison (trailing-space difference refuses); a worker call with differing fields is refused even when neither is a push; wrapper prefixes (env VAR=1 git push, sudo git push, command git push) still pass no_push_main and are out of this fix's scope.
+Installs: none.
+Tests: manager-verified factory test passes (gofmt clean, go vet, go test ./... rc 0, 186 packages); morph plugins validate ./plugins/lead OK; JS tests 530 checks 0 failures (go TestLeadModelUnitTests and node), new checks fail on the old gate/hooks (coder-verified); git diff --check clean; no never paths changed. Not checked: a real model sending a healed two-field call through the Go runtime end to end, real PowerShell, real GitHub CI/gh, live Console/LLM Lead conversation.
+Written outside dir: /tmp/claude-995/.../tasks/b8tvt5pkv.output (claude harness background-task log; recorded in outside).
