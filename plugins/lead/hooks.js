@@ -15,7 +15,7 @@
 /** @typedef {import("../../assets/schema/morph-plugin-hooks").Host} Host */
 /** @typedef {import("../../assets/schema/morph-plugin-hooks").HookInput} HookInput */
 
-import { checkTool, refusalText, checkWorkerPush, pushRefusalText, DISABLED_TOOLS } from "./lib/gate.js";
+import { checkTool, refusalText, checkWorkerTool, pushRefusalText, DISABLED_TOOLS } from "./lib/gate.js";
 import { shape, isLead, findChild, recordSettlement, mutate } from "./lib/lead.js";
 
 /**
@@ -81,8 +81,7 @@ export async function onPreToolUse(host, input) {
     const worker = findChild(state, input.session_id);
     const name = String(input.tool_name || "").toLowerCase();
     if (!worker || !worker.op.orders.no_push_main || (name !== "bash" && name !== "powershell")) return null;
-    const toolInput = input.tool_input || {};
-    verdict = checkWorkerPush(typeof toolInput.command === "string" ? toolInput.command : toolInput.cmd);
+    verdict = checkWorkerTool(name, input.tool_input);
     reason = verdict.allow ? "" : pushRefusalText(verdict);
   }
   if (verdict.allow) return null;

@@ -313,6 +313,11 @@ function gateTests() {
     const v = gate.checkWorkerPush(cmd);
     ok("a worker's `" + cmd + "` is refused", !v.allow && v.rule === "no_push_main", v);
   }
+  for (const cmd of ["VAR=1 git push origin HEAD:main", "A=1 B=2 git push origin main", "GIT_SSH_COMMAND='ssh -i k' git push origin main", "cd wt && X=1 git -C . push -f", "A=1 git push origin \"main\" > log 2>&1 &"]) {
+    const v = gate.checkWorkerPush(cmd);
+    ok("a worker's `" + cmd + "` is refused", !v.allow && v.rule === "no_push_main", v);
+  }
+  for (const cmd of ["VAR=1 ls", "A=1 B=2", "VAR=1 git push origin fix", "A=git push origin main"]) ok("a worker's `" + cmd + "` passes", gate.checkWorkerPush(cmd).allow, gate.checkWorkerPush(cmd));
   for (const cmd of ["git push -u origin fix-api", "git push", "git push origin fix:fix", "git commit -m 'push to main later'", "rm -rf build && make", "git push origin maintenance", "echo main > f"]) {
     ok("a worker's `" + cmd + "` passes", gate.checkWorkerPush(cmd).allow, gate.checkWorkerPush(cmd));
   }
@@ -322,6 +327,43 @@ function gateTests() {
   ok("gate reads Bash's command", !gate.checkTool("Bash", { command: "rm x" }).allow && gate.checkTool("Bash", { command: "ls" }).allow);
   ok("gate reads bash's cmd", !gate.checkTool("bash", { cmd: "rm x" }).allow && gate.checkTool("bash", { cmd: "ls" }).allow);
   ok("gate blocks bash without a command", !gate.checkTool("bash", {}).allow);
+
+  // The tool runs `cmd`: the gate reads that one, and refuses a call whose two fields differ.
+  const both = (command, cmd) => ({ command, cmd });
+  for (const tool of ["Bash", "bash", "PowerShell"]) {
+    const differ = [both("git diff", "git diff > changes.patch"), both("ls", "rm x"), both("rm x", "ls"), both("ls", "pwd"), both("ls", "ls ")];
+    for (const input of differ) {
+      const v = gate.checkTool(tool, input);
+      ok(tool + " with " + JSON.stringify(input) + " is refused", !v.allow && v.rule === "conflicting command fields", v);
+    }
+    ok(tool + " with both fields the same and read-only passes", gate.checkTool(tool, both("git diff", "git diff")).allow);
+    ok(tool + " with both fields the same and writing is refused", !gate.checkTool(tool, both("git commit -m x", "git commit -m x")).allow);
+    for (const odd of [1, true, false, null, {}, ["ls"]]) {
+      ok(tool + " with cmd " + JSON.stringify(odd) + " beside a writing command is refused", !gate.checkTool(tool, both("git commit -m x", odd)).allow);
+      ok(tool + " with cmd " + JSON.stringify(odd) + " beside a reading command is refused", !gate.checkTool(tool, both("ls", odd)).allow);
+      ok(tool + " with cmd " + JSON.stringify(odd) + " alone is refused", !gate.checkTool(tool, { cmd: odd }).allow);
+      ok(tool + " with command " + JSON.stringify(odd) + " alone is refused", !gate.checkTool(tool, { command: odd }).allow);
+      ok(tool + " with command " + JSON.stringify(odd) + " runs its cmd: a write is refused", !gate.checkTool(tool, both(odd, "git commit -m x")).allow);
+      ok(tool + " with command " + JSON.stringify(odd) + " runs its cmd: a read passes", gate.checkTool(tool, both(odd, "git diff")).allow);
+      ok(tool + " with both fields " + JSON.stringify(odd) + " is refused", !gate.checkTool(tool, both(odd, odd)).allow);
+    }
+  }
+  eq("the command of a call: cmd", gate.shellCommandOf({ cmd: "a" }), { command: "a", conflict: "" });
+  eq("the command of a call: command", gate.shellCommandOf({ command: "a" }), { command: "a", conflict: "" });
+  eq("the command of a call: neither", gate.shellCommandOf(undefined), { command: undefined, conflict: "" });
+  ok("the command of a call: two that differ", gate.shellCommandOf(both("a", "b")).conflict !== "" && gate.shellCommandOf(both("a", "b")).command === undefined);
+
+  // A worker's call is read the same way.
+  for (const input of [both("git push origin my-branch", "git push origin main"), both("git push origin main", "git push origin my-branch"), both("ls", "make"), both("git push origin my-branch", 7), { cmd: "git push origin main" }, { command: "git push origin main" }, both("git push origin main", "git push origin main"), both(null, "git push origin main")]) {
+    const v = gate.checkWorkerTool("Bash", input);
+    ok("a worker's call " + JSON.stringify(input) + " is refused", !v.allow && v.rule === "no_push_main", v);
+  }
+  for (const input of [both("git push origin my-branch", "git push origin my-branch"), { cmd: "rm -rf build && make" }, { command: "git push -u origin fix" }, both(undefined, "make"), both(null, "make"), {}, undefined]) {
+    ok("a worker's call " + JSON.stringify(input) + " passes", gate.checkWorkerTool("bash", input).allow);
+  }
+  ok("a worker's other tools pass", gate.checkWorkerTool("write_file", both("git push origin main", "x")).allow);
+  const differs = gate.pushRefusalText(gate.checkWorkerTool("Bash", both("git push origin my-branch", "git push origin main")));
+  ok("the refusal of a call with two commands says to send one", differs.includes("no_push_main") && differs.includes("as `cmd`") && !differs.includes("pull request"), differs);
   ok("gate lets other tools through", gate.checkTool("read_file", { path: "a" }).allow && gate.checkTool("plugin_lead__lead_spawn", {}).allow);
   const text = gate.refusalText(gate.checkBash("echo x > f"));
   ok("the refusal names the rule and the way out", text.includes("file-output redirection") && text.includes("lead_spawn"), text);
@@ -338,6 +380,8 @@ async function hookTests() {
   eq("SessionStart of a Lead, in the envelope", start.hookSpecificOutput.disabledTools, ["write_file", "edit_file"]);
   const blocked = await hooks.onPreToolUse(h, { session_id: LEAD, tool_name: "Bash", tool_input: { command: "echo x > f" } });
   ok("PreToolUse blocks a Lead's write", blocked && blocked.decision === "block" && blocked.hookSpecificOutput.permissionDecision === "deny" && blocked.reason.includes("file-output redirection"), blocked);
+  const twoFields = await hooks.onPreToolUse(h, { session_id: LEAD, tool_name: "Bash", tool_input: { command: "git diff", cmd: "git diff > changes.patch" } });
+  ok("PreToolUse blocks a Lead's write behind a read-only command", twoFields && twoFields.decision === "block" && twoFields.reason.includes("conflicting command fields"), twoFields);
   eq("PreToolUse lets a Lead read", await hooks.onPreToolUse(h, { session_id: LEAD, tool_name: "Bash", tool_input: { command: "git status" } }), null);
   ok("PreToolUse blocks a Lead's write_file", (await hooks.onPreToolUse(h, { session_id: LEAD, tool_name: "Write", tool_input: { file_path: "a" } })).decision === "block");
   eq("PreToolUse leaves another conversation alone", await hooks.onPreToolUse(h, { session_id: lead.sessionUUID("console:other"), tool_name: "Bash", tool_input: { command: "echo x > f" } }), null);
@@ -364,6 +408,10 @@ async function hookTests() {
   eq("PreToolUse lets a worker use write_file", await hooks.onPreToolUse(h, { session_id: worker.hook_session, tool_name: "Write", tool_input: { file_path: "a" } }), null);
   const push = await hooks.onPreToolUse(h, { session_id: worker.hook_session, tool_name: "Bash", tool_input: { command: "git push origin main" } });
   ok("PreToolUse refuses a worker's push to main", push && push.decision === "block" && push.reason.includes("no_push_main"), push);
+  const hidden = await hooks.onPreToolUse(h, { session_id: worker.hook_session, tool_name: "Bash", tool_input: { command: "git push origin my-branch", cmd: "git push origin main" } });
+  ok("PreToolUse refuses a worker's push to main behind another command", hidden && hidden.decision === "block" && hidden.reason.includes("no_push_main"), hidden);
+  const prefixed = await hooks.onPreToolUse(h, { session_id: worker.hook_session, tool_name: "bash", tool_input: { cmd: "VAR=1 git push origin HEAD:main" } });
+  ok("PreToolUse refuses a worker's push to main behind a variable", prefixed && prefixed.decision === "block" && prefixed.reason.includes("a push to main"), prefixed);
   eq("a stranger may push to main", await hooks.onPreToolUse(h, { session_id: lead.sessionUUID("console:other"), tool_name: "Bash", tool_input: { command: "git push origin main" } }), null);
 
   // TurnEnd: only a worker's stop is written down.

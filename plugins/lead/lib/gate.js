@@ -13,7 +13,11 @@
 // spelling the command takes it in: abbreviated (`--outp`), with its value (`--output=f`, `-of`)
 // and in a cluster of short options (`-uo`).
 //
-// Pure functions: no host, no state. hooks.js asks `checkTool` for the tool calls of a Lead.
+// A shell call's command is the one the tool runs: its `cmd`. A call that also carries a `command`
+// saying something else is refused (`shellCommandOf`).
+//
+// Pure functions: no host, no state. hooks.js asks `checkTool` for the tool calls of a Lead and
+// `checkWorkerTool` for those of a worker.
 
 /** @typedef {{ allow: boolean, rule: string, detail: string }} Verdict */
 
@@ -499,6 +503,32 @@ const FILE_WRITERS = new Set(["write_file", "edit_file", "write", "edit", "multi
 /** The tools a Lead is not offered at all. */
 export const DISABLED_TOOLS = ["write_file", "edit_file"];
 
+const FIELDS_DIFFER = "a shell call whose `command` and `cmd` differ";
+
+/**
+ * The command a shell tool call will run, out of the two fields it may come in.
+ *
+ * The tool runs `cmd` and nothing else; `command` is the name hooks know it by, filled in from
+ * `cmd` when the call has none. A call may carry both, so `cmd` is the one read, and a call whose
+ * two fields say different things is refused whatever each of them says: one of them is not what
+ * will run. So is a `command` beside a `cmd` that is not text (that call runs nothing). Every
+ * check of a shell call's command, the Lead's and a worker's, reads it through here.
+ * @param {unknown} toolInput
+ * @returns {{ command: string | undefined, conflict: string }} `conflict` is empty, or what is wrong with the pair.
+ */
+export function shellCommandOf(toolInput) {
+  const input = /** @type {Record<string, unknown>} */ (toolInput && typeof toolInput === "object" ? toolInput : {});
+  const { cmd, command } = input;
+  if (typeof cmd === "string") {
+    if (typeof command === "string" && command !== cmd) return { command: undefined, conflict: FIELDS_DIFFER };
+    return { command: cmd, conflict: "" };
+  }
+  if (cmd !== undefined) {
+    return { command: undefined, conflict: typeof command === "string" ? "a shell call whose `cmd` is not text beside a `command`" : "" };
+  }
+  return { command: typeof command === "string" ? command : undefined, conflict: "" };
+}
+
 /**
  * A tool call of a Lead conversation.
  * @param {string} toolName
@@ -509,16 +539,31 @@ export function checkTool(toolName, toolInput) {
   const name = String(toolName || "").toLowerCase();
   if (FILE_WRITERS.has(name)) return no("file-writing tool", toolName + " writes a file");
   if (name !== "bash" && name !== "powershell") return ok;
-  const input = toolInput && typeof toolInput === "object" ? toolInput : {};
-  const command = typeof input.command === "string" ? input.command : input.cmd;
+  const { command, conflict } = shellCommandOf(toolInput);
+  if (conflict) return no("conflicting command fields", conflict + " (send the command once, as `cmd`)");
   return name === "bash" ? checkBash(/** @type {string} */ (command)) : checkPowerShell(/** @type {string} */ (command));
+}
+
+/**
+ * A tool call of a worker held to Standing Order `no_push_main`: the push rule on the command the
+ * call will run. A call whose `command` and `cmd` differ is refused, as it is for a Lead.
+ * @param {string} toolName
+ * @param {Record<string, unknown> | undefined} toolInput
+ * @returns {Verdict}
+ */
+export function checkWorkerTool(toolName, toolInput) {
+  const name = String(toolName || "").toLowerCase();
+  if (name !== "bash" && name !== "powershell") return ok;
+  const { command, conflict } = shellCommandOf(toolInput);
+  if (conflict) return no("no_push_main", conflict);
+  return checkWorkerPush(command);
 }
 
 /**
  * Standing Order `no_push_main`, for a worker: a `git push` that names main or master as its
  * destination, pushes every branch, or forces, is refused. A push of the worker's own branch
  * passes. (A bare `git push` goes where the checked-out branch goes; a worker's worktree is not
- * on main.)
+ * on main.) Variables set in front of the command (`VAR=1 git push …`) are stepped over.
  * @returns {Verdict}
  */
 export function checkWorkerPush(command) {
@@ -533,8 +578,10 @@ export function checkWorkerPush(command) {
       })
     : read.segments;
   for (const words of parts) {
-    if (words[0] !== "git") continue;
-    let push = 1;
+    let git = 0;
+    while (git < words.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(words[git])) git++;
+    if (words[git] !== "git") continue;
+    let push = git + 1;
     while (push < words.length && words[push].startsWith("-")) push += words[push] === "-C" || words[push] === "-c" ? 2 : 1;
     if (words[push] !== "push") continue;
     const args = words.slice(push + 1);
@@ -553,6 +600,12 @@ export function checkWorkerPush(command) {
 
 /** What a worker's model is told when its push is refused. */
 export function pushRefusalText(verdict) {
+  if (verdict.detail.startsWith("a shell call whose ")) {
+    return (
+      "Lead Standing Order no_push_main: " + verdict.detail +
+      " is refused, because it cannot be told which of the two would run. Send the command once, as `cmd`."
+    );
+  }
   return (
     "Lead Standing Order no_push_main: " + verdict.detail +
     " is refused. Push your own branch (git push -u origin <your-branch>) and open a pull request instead."
