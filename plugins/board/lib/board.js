@@ -31,7 +31,7 @@ export const TOOL_NAMES = [
 /** The fields of a card that .mistermorph/boards.json shares; everything else stays on this machine. */
 export const SHARED_CARD_FIELDS = ["id", "title", "body", "column", "order", "coder", "model_profile", "created_at", "updated_at"];
 
-const MAX = { name: 80, title: 200, body: 8000, reply: 1500, ask: 600, error: 600, history: 12, boards: 24, cards: 400, dir: 1024, short: 120 };
+const MAX = { name: 80, title: 200, body: 8000, reply: 1500, ask: 600, error: 600, history: 12, boards: 24, cards: 400, dir: 1024, short: 120, repo: 200, dismissed: 500 };
 const ISSUE_PROVIDERS = ["gh", "tea"];
 
 // ---------------------------------------------------------------------------------------------
@@ -96,16 +96,56 @@ function emptyState() {
   return { version: 1, boards: [], outbox: { order: "", jobs: {} }, service: { error: "" } };
 }
 
+/**
+ * The issue a card came from. An issue is one of a repository: `provider`, `repo` and `number`
+ * together name it, and all three are written down when the card is imported and never follow the
+ * board's settings afterwards. `repo` is what the import was run with: "" is the workspace's own
+ * repository (no --repo). null is a card from before the repository was kept: bindLegacyIssues
+ * gives it the board's.
+ */
 function normalizeIssue(raw) {
   if (!isObject(raw) || !ISSUE_PROVIDERS.includes(raw.provider) || !(num(raw.number, 0) > 0)) return null;
   return {
     provider: raw.provider,
     number: Math.floor(num(raw.number, 0)),
+    repo: typeof raw.repo === "string" ? trimmed(raw.repo, MAX.repo) : null,
     url: str(raw.url, 500),
     closed: raw.closed === true,
     close_failed: raw.close_failed === true,
     close_error: str(raw.close_error, MAX.error),
   };
+}
+
+/** The repository a card's issue is of: its own, or for a card that has none yet the board's. */
+function issueRepo(board, issue) {
+  return typeof issue.repo === "string" ? issue.repo : board.issues.repo;
+}
+
+/** Whether two issues are the same one. Owner and repository names do not differ by case. */
+function sameIssue(a, b) {
+  return a.provider === b.provider && a.number === b.number && a.repo.toLowerCase() === b.repo.toLowerCase();
+}
+
+/** An issue whose card the owner deleted: the same three that name a card's issue. */
+function normalizeDismissed(raw) {
+  if (!isObject(raw) || !ISSUE_PROVIDERS.includes(raw.provider) || typeof raw.repo !== "string" || !(num(raw.number, 0) > 0)) return null;
+  return { provider: raw.provider, repo: trimmed(raw.repo, MAX.repo), number: Math.floor(num(raw.number, 0)) };
+}
+
+/**
+ * State written before issues kept their repository names an issue by its number alone (a card's
+ * issue without `repo`, a plain number in `dismissed`). Such an issue is bound, once, to the
+ * provider and repository the board has when the state is next read: the best that is known of
+ * where it came from. From then on it is as any other, and a change of the board's settings does
+ * not move it. A dismissed number of a board with no provider stays a number, and holds back
+ * nothing, until the board has one.
+ */
+function bindLegacyIssues(board) {
+  for (const card of board.cards) {
+    if (card.issue && card.issue.repo === null) card.issue.repo = board.issues.repo;
+  }
+  if (!board.issues.provider) return;
+  board.issues.dismissed = board.issues.dismissed.map((d) => (typeof d === "number" ? { provider: board.issues.provider, repo: board.issues.repo, number: d } : d));
 }
 
 /** Ids are also keys of the outbox and words on the script's command lines: plain characters only. */
@@ -163,7 +203,13 @@ function normalizeBoard(raw) {
     cards.push(card);
   }
   const pause = parsePauseHours(str(raw.pause_hours, 200));
-  return {
+  const dismissed = [];
+  for (const item of Array.isArray(issues.dismissed) ? issues.dismissed : []) {
+    const legacy = typeof item === "number" && item > 0 ? Math.floor(item) : 0;
+    const entry = legacy || normalizeDismissed(item);
+    if (entry) dismissed.push(entry);
+  }
+  const board = {
     id: raw.id,
     name: str(raw.name, MAX.name) || "Board",
     // Kept on this machine only:
@@ -178,10 +224,10 @@ function normalizeBoard(raw) {
     issues: {
       provider: ISSUE_PROVIDERS.includes(issues.provider) ? issues.provider : "",
       label: trimmed(issues.label, MAX.short),
-      repo: trimmed(issues.repo, 200),
+      repo: trimmed(issues.repo, MAX.repo),
       synced_at: str(issues.synced_at, 40),
       error: str(issues.error, MAX.error),
-      dismissed: Array.isArray(issues.dismissed) ? issues.dismissed.map((n) => Math.floor(num(n, 0))).filter((n) => n > 0).slice(-500) : [],
+      dismissed: dismissed.slice(-MAX.dismissed),
     },
     sync: {
       hash: str(sync.hash, 100),
@@ -193,6 +239,8 @@ function normalizeBoard(raw) {
     shared_ids: Array.isArray(raw.shared_ids) ? raw.shared_ids.map((id) => str(id, 64)).filter(Boolean).slice(0, MAX.cards * 2) : [],
     cards,
   };
+  bindLegacyIssues(board);
+  return board;
 }
 
 /** Reads whatever state.json holds into the shape the rest of this module works on. */
@@ -341,7 +389,7 @@ export function saveBoard(state, args, ctx) {
     board.issues.error = "";
   }
   if ("issues_label" in args) board.issues.label = trimmed(args.issues_label, MAX.short);
-  if ("issues_repo" in args) board.issues.repo = trimmed(args.issues_repo, 200);
+  if ("issues_repo" in args) board.issues.repo = trimmed(args.issues_repo, MAX.repo);
   return board;
 }
 
@@ -380,7 +428,10 @@ export function saveCard(state, args, ctx) {
   if ("body" in args) card.body = str(args.body, MAX.body);
   if ("coder" in args) card.coder = trimmed(args.coder, MAX.short);
   if ("model_profile" in args) card.model_profile = trimmed(args.model_profile, MAX.short);
-  if (isObject(args.issue)) card.issue = normalizeIssue(args.issue);
+  if (isObject(args.issue)) {
+    card.issue = normalizeIssue(args.issue);
+    if (card.issue && card.issue.repo === null) card.issue.repo = board.issues.repo;
+  }
   // An edit is the owner's answer to a start that failed: the card may be started again.
   if (card.column === "todo") {
     card.hold = false;
@@ -468,8 +519,16 @@ export function deleteCard(state, args) {
   const { board, card } = mustCard(state, args.card_id || args.id);
   board.cards = board.cards.filter((c) => c !== card);
   // An issue whose card the owner deleted is not brought back by the next import.
-  if (card.issue && !board.issues.dismissed.includes(card.issue.number)) board.issues.dismissed.push(card.issue.number);
+  if (card.issue) {
+    const gone = { provider: card.issue.provider, repo: issueRepo(board, card.issue), number: card.issue.number };
+    if (!isDismissed(board, gone)) board.issues.dismissed.push(gone);
+    if (board.issues.dismissed.length > MAX.dismissed) board.issues.dismissed.splice(0, board.issues.dismissed.length - MAX.dismissed);
+  }
   return { board, card };
+}
+
+function isDismissed(board, issue) {
+  return board.issues.dismissed.some((d) => isObject(d) && sameIssue(d, issue));
 }
 
 /** Leaves a message for the card's conversation; the service sends it and the card works again. */
@@ -626,7 +685,8 @@ export function finalize(state, ctx) {
         dir: board.workspace_dir,
         provider: card.issue.provider,
         number: card.issue.number,
-        repo: board.issues.repo,
+        // The repository the card was imported from, not the one the board reads now.
+        repo: issueRepo(board, card.issue),
       };
     }
   }
@@ -634,16 +694,23 @@ export function finalize(state, ctx) {
   return state;
 }
 
-/** Adds the open issues gh or tea listed as todo cards; one that already has a card is left. */
-export function importIssues(state, board, provider, items, ctx) {
+/**
+ * Adds the open issues gh or tea listed as todo cards; one that already has a card is left.
+ * `provider` and `repo` are what the list was read with ("" is the workspace's own repository):
+ * they go on the card, and the same number of another repository or provider is another issue.
+ */
+export function importIssues(state, board, provider, repo, items, ctx) {
   let added = 0;
+  if (!ISSUE_PROVIDERS.includes(provider)) return added;
+  repo = trimmed(repo, MAX.repo);
   for (const item of Array.isArray(items) ? items : []) {
     if (!isObject(item)) continue;
     const number = Math.floor(num(item.number !== undefined ? item.number : item.index, 0));
     const title = trimmed(item.title, MAX.title - 12);
     if (!(number > 0) || !title) continue;
-    if (board.issues.dismissed.includes(number)) continue;
-    if (board.cards.some((c) => c.issue && c.issue.provider === provider && c.issue.number === number)) continue;
+    const issue = { provider, repo, number };
+    if (isDismissed(board, issue)) continue;
+    if (board.cards.some((c) => c.issue && sameIssue({ provider: c.issue.provider, repo: issueRepo(board, c.issue), number: c.issue.number }, issue))) continue;
     if (board.cards.length >= MAX.cards) break;
     const url = str(item.url || item.html_url, 500);
     const body = str(item.body, MAX.body - 600).trim();
@@ -654,7 +721,7 @@ export function importIssues(state, board, provider, items, ctx) {
         body: (body ? body + "\n\n" : "") + "Issue #" + number + (url ? ": " + url : ""),
         order: edgeOrder(board, false),
         created_at: iso(ctx.now),
-        issue: { provider, number, url },
+        issue: { provider, repo, number, url },
       },
       0,
     );
@@ -665,24 +732,71 @@ export function importIssues(state, board, provider, items, ctx) {
   return added;
 }
 
+const SHARED_TEXT_FIELDS = ["title", "body", "coder", "model_profile", "created_at", "updated_at"];
+
+/**
+ * Says what is wrong with the content of a .mistermorph/boards.json, or "" when it is a boards
+ * file through and through: an object with a list of boards, each an object with an id and a list
+ * of cards, each an object with an id and shared fields of the right kinds. A file this module
+ * wrote always passes. Nothing is repaired or skipped here: one wrong entry fails the file.
+ */
+export function sharedProblem(data) {
+  if (!isObject(data) || !Array.isArray(data.boards)) return "has no boards list";
+  if ("version" in data && data.version !== 1) return "is of a version this board does not read";
+  if (data.boards.length > MAX.boards) return "has more than " + MAX.boards + " boards";
+  const boardIds = new Set();
+  for (const [b, board] of data.boards.entries()) {
+    const where = "board " + (b + 1);
+    if (!isObject(board)) return where + " is not an object";
+    if (!validId(board.id)) return where + " has no valid id";
+    if (boardIds.has(board.id)) return "has the board " + board.id + " twice";
+    boardIds.add(board.id);
+    if ("name" in board && typeof board.name !== "string") return where + " has a name that is not text";
+    if (!Array.isArray(board.cards)) return where + " has no cards list";
+    if (board.cards.length > MAX.cards) return where + " has more than " + MAX.cards + " cards";
+    const cardIds = new Set();
+    for (const [c, card] of board.cards.entries()) {
+      const which = "card " + (c + 1) + " of " + where;
+      if (!isObject(card)) return which + " is not an object";
+      if (!validId(card.id)) return which + " has no valid id";
+      if (cardIds.has(card.id)) return where + " has the card " + card.id + " twice";
+      cardIds.add(card.id);
+      for (const field of SHARED_TEXT_FIELDS) {
+        if (field in card && typeof card[field] !== "string") return which + " has a " + field + " that is not text";
+      }
+      if ("order" in card && !(typeof card.order === "number" && Number.isFinite(card.order))) return which + " has an order that is not a number";
+      if ("column" in card && !COLUMNS.includes(card.column)) return which + " has an unknown column";
+    }
+  }
+  return "";
+}
+
 /**
  * Takes in a .mistermorph/boards.json someone else changed (a `git pull`): of two versions of a
  * card the one changed last is kept; a card this machine never shared is kept; a card that was
  * shared and is gone from the file was deleted there, and is deleted here.
+ *
+ * The rule for a file that is not a boards file through and through (sharedProblem): it never
+ * changes anything here and is never written over. No board, card, column or shared_ids changes;
+ * the boards of the workspace show the error; and `sync.seen` is left as it was, so the script
+ * keeps handing the file back, and it is refused again, until its owner has fixed it. A card
+ * missing from a list that did not read was not deleted by anyone.
+ *
+ * Returns whether the file was taken in.
  */
 export function mergeShared(state, dir, data, ctx) {
   const local = state.boards.filter((b) => b.project_sync && b.workspace_dir === dir);
-  if (!isObject(data) || !Array.isArray(data.boards)) {
-    // Not a boards file: reported, and not written over until the owner asks or a card changes.
+  const problem = sharedProblem(data);
+  if (problem) {
+    // Reported, and the same text is not tried again until the owner asks or a card changes.
     const hash = local.length ? ctx.sha(sharedExport(local)) : "";
     for (const board of local) {
-      board.sync.error = ".mistermorph/boards.json has no boards list; it was left as it is.";
+      board.sync.error = str(".mistermorph/boards.json " + problem + "; it was left as it is, and nothing was read from it.", MAX.error);
       board.sync.failed_hash = hash;
     }
-    return;
+    return false;
   }
   for (const theirs of data.boards) {
-    if (!isObject(theirs) || !validId(theirs.id)) continue;
     let board = local.find((b) => b.id === theirs.id);
     if (!board) {
       if (findBoard(state, theirs.id) || state.boards.length >= MAX.boards) continue;
@@ -692,9 +806,8 @@ export function mergeShared(state, dir, data, ctx) {
     }
     const known = new Set(board.shared_ids);
     const inFile = new Set();
-    for (const [index, item] of (Array.isArray(theirs.cards) ? theirs.cards : []).entries()) {
+    for (const [index, item] of theirs.cards.entries()) {
       const shared = normalizeCard(item, index);
-      if (!shared || inFile.has(shared.id)) continue;
       inFile.add(shared.id);
       const mine = board.cards.find((c) => c.id === shared.id);
       if (!mine) {
@@ -727,6 +840,7 @@ export function mergeShared(state, dir, data, ctx) {
     });
     board.shared_ids = [...inFile];
   }
+  return true;
 }
 
 /**
@@ -759,11 +873,14 @@ export function drainInbox(state, ctx) {
           if (current) b.shared_ids = b.cards.map((c) => c.id);
         }
       } else if (item.kind === "pulled") {
-        for (const b of boards) {
-          b.sync.seen = str(item.seen, 40);
-          b.sync.error = "";
+        // Only a file that was taken in counts as seen: one that was refused is handed back, and
+        // refused, again rather than written over (see mergeShared).
+        if (boards.length && mergeShared(state, boards[0].workspace_dir, item.data, ctx)) {
+          for (const b of boards) {
+            b.sync.seen = str(item.seen, 40);
+            b.sync.error = "";
+          }
         }
-        if (boards.length) mergeShared(state, boards[0].workspace_dir, item.data, ctx);
       } else if (item.kind === "error") {
         for (const b of boards) {
           b.sync.error = message;
@@ -773,12 +890,20 @@ export function drainInbox(state, ctx) {
       continue;
     }
     // The other jobs are done once, whatever came of them.
+    const asked = state.outbox.jobs[job];
     delete state.outbox.jobs[job];
     if (type === "issues" && board) {
       if (item.kind === "issues") {
-        importIssues(state, board, str(item.provider), item.items, ctx);
-        board.issues.synced_at = iso(ctx.now);
-        board.issues.error = "";
+        // The script says which repository it listed. An answer without one (a script of before)
+        // is of the job it answers, else of the board as it is now, when the cards are made.
+        const repo = typeof item.repo === "string" ? item.repo : isObject(asked) && typeof asked.repo === "string" ? asked.repo : board.issues.repo;
+        if (!ISSUE_PROVIDERS.includes(item.provider) || !Array.isArray(item.items)) {
+          board.issues.error = "The list of issues did not read; nothing was imported.";
+        } else {
+          importIssues(state, board, item.provider, repo, item.items, ctx);
+          board.issues.synced_at = iso(ctx.now);
+          board.issues.error = "";
+        }
       } else if (item.kind === "error") {
         board.issues.error = message;
       }

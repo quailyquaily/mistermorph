@@ -42,7 +42,7 @@ Everything about *this machine* — the workspace folder, the number of slots, p
 
 When the file changed under the board (a `git pull`), it is read in before it is written: of two versions of a card the one changed last wins, cards the file adds are added, and a card that was shared and is gone from the file is removed. A card that is in Doing in the file but has no conversation here is shown as **Doing elsewhere** and starts nothing on this machine; a board that arrives through the file starts with Auto-run off.
 
-A file that is not valid JSON, such as one with merge conflict markers, is **left untouched**; the board shows the problem, and writes again after you fixed the file and pressed **Write project file now**.
+A file that is not valid JSON, such as one with merge conflict markers, or that is JSON but not a boards file through and through (no `boards` list, a board without a `cards` list, a card without an `id`, a field of the wrong kind, another `version`) is **left untouched** and nothing is read from it: no card is added, changed or removed here because of it. The board shows the problem, and reads and writes again after you fixed the file and pressed **Write project file now**.
 
 The file is written while the board's page is open, and a few seconds after any conversation's turn ends (a `TurnEnd` hook), whichever comes first.
 
@@ -56,6 +56,8 @@ tea issues list --state open --limit 50 --output json --fields index,title,body,
 ```
 
 and adds a To do card for each issue that has none yet. When such a card reaches Done, `gh issue close <n>` or `tea issues close <n>` closes its issue. No model is involved in either. An issue whose card you deleted is not imported again.
+
+A card remembers the provider and repository its issue was imported from, and closes it there: changing the board's repository or provider later does not move the cards you already have, and the same number in another repository is another issue with a card of its own.
 
 ## Tools
 

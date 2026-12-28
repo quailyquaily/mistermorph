@@ -625,6 +625,248 @@ function testIssues() {
   eq("a failed import is shown on the board", board.issues.error, "gh: not logged in");
 }
 
+// An issue is one of a repository: the board's settings may change after the import, the card's
+// issue may not.
+function testIssueIdentity() {
+  group = "issue identity";
+  const ctx = makeCtx();
+  const { state, board } = newBoard(ctx, { parallel: 0 });
+  const key = "issues-" + board.id;
+  let n = 0;
+  const answer = (item) => {
+    state["inbox_i" + ++n] = Object.assign({ job: key, kind: "issues" }, item);
+    B.drainInbox(state, ctx);
+    B.finalize(state, ctx);
+  };
+  const issues = () => board.cards.map((c) => [c.title, c.issue.provider, c.issue.repo, c.issue.number]);
+  B.saveBoard(state, { id: board.id, issues_provider: "gh", issues_repo: "org/A" }, ctx);
+  B.requestIssueSync(state, { board_id: board.id });
+  answer({ provider: "gh", repo: "org/A", items: [{ number: 7, title: "Seven of A", url: "https://github.com/org/A/issues/7" }] });
+  const a7 = board.cards[0];
+  eq("the card keeps the repository it was imported from", issues(), [["#7 Seven of A", "gh", "org/A", 7]]);
+
+  // The board now reads another repository.
+  B.saveBoard(state, { id: board.id, issues_repo: "org/B" }, ctx);
+  eq("a change of the board's repository does not move the card's issue", [a7.issue.repo, B.normalize(JSON.parse(JSON.stringify(state))).boards[0].cards[0].issue.repo], ["org/A", "org/A"]);
+  answer({ provider: "gh", repo: "org/A", items: [{ number: 7, title: "Seven of A" }] });
+  eq("a late list of the first repository still finds its card", issues().length, 1);
+  answer({ provider: "gh", repo: "ORG/a", items: [{ number: 7, title: "Seven of A" }] });
+  eq("whatever the case of the name", issues().length, 1);
+  B.requestIssueSync(state, { board_id: board.id });
+  eq("the next import asks for the new repository", state.outbox.jobs[key].repo, "org/B");
+  answer({ provider: "gh", repo: "org/B", items: [{ number: 7, title: "Seven of B", url: "https://github.com/org/B/issues/7" }] });
+  eq("the same number of the other repository is another issue", issues(), [
+    ["#7 Seven of A", "gh", "org/A", 7],
+    ["#7 Seven of B", "gh", "org/B", 7],
+  ]);
+  const b7 = board.cards[1];
+  answer({ provider: "gh", repo: "org/B", items: [{ number: 7, title: "Seven of B" }] });
+  eq("and is imported once", issues().length, 2);
+
+  // An answer of a script that names no repository is of the job it answers.
+  B.requestIssueSync(state, { board_id: board.id });
+  B.saveBoard(state, { id: board.id, issues_repo: "org/C" }, ctx);
+  answer({ provider: "gh", items: [{ number: 8, title: "Eight" }] });
+  eq("an answer without a repository is of the job that was asked", issues()[2], ["#8 Eight", "gh", "org/B", 8]);
+  B.deleteCard(state, { card_id: board.cards[2].id });
+  B.saveBoard(state, { id: board.id, issues_repo: "org/B" }, ctx);
+
+  // Done closes the issue of the card, where it came from.
+  B.moveCard(state, { card_id: a7.id, column: "done" }, ctx);
+  B.finalize(state, ctx);
+  eq("done closes the issue in the repository the card came from", state.outbox.jobs["close-" + a7.id], { kind: "close", board: board.id, card: a7.id, dir: "/w/alpha", provider: "gh", number: 7, repo: "org/A" });
+  check("and no other", !("close-" + b7.id in state.outbox.jobs), JSON.stringify(Object.keys(state.outbox.jobs)));
+  answer({ job: "close-" + a7.id, kind: "closed" });
+  eq("the other repository's issue stays open", [a7.issue.closed, b7.issue.closed], [true, false]);
+
+  // Another provider is another issue too, and a card keeps its own.
+  B.saveBoard(state, { id: board.id, issues_provider: "tea" }, ctx);
+  answer({ provider: "tea", repo: "org/B", items: [{ index: "7", title: "Seven of Gitea" }] });
+  eq("the same number of another provider is another issue", issues()[2], ["#7 Seven of Gitea", "tea", "org/B", 7]);
+  B.moveCard(state, { card_id: b7.id, column: "done" }, ctx);
+  B.finalize(state, ctx);
+  eq("a card closes its issue with the provider it came from", [state.outbox.jobs["close-" + b7.id].provider, state.outbox.jobs["close-" + b7.id].repo], ["gh", "org/B"]);
+  answer({ job: "close-" + b7.id, kind: "closed" });
+
+  // A deleted card holds back its own issue only.
+  const t7 = board.cards[2];
+  B.deleteCard(state, { card_id: t7.id });
+  eq("a deleted card's issue is written down with its repository", board.issues.dismissed, [
+    { provider: "gh", repo: "org/B", number: 8 },
+    { provider: "tea", repo: "org/B", number: 7 },
+  ]);
+  answer({ provider: "tea", repo: "org/B", items: [{ index: "7", title: "Seven of Gitea" }] });
+  eq("it stays away", issues().length, 2);
+  answer({ provider: "tea", repo: "org/D", items: [{ index: "7", title: "Seven of D" }] });
+  answer({ provider: "gh", repo: "org/D", items: [{ number: 8, title: "Eight of D" }] });
+  eq("the same numbers of another repository do not", issues().slice(2), [
+    ["#7 Seven of D", "tea", "org/D", 7],
+    ["#8 Eight of D", "gh", "org/D", 8],
+  ]);
+
+  // The workspace's own repository ("") is a repository like any other.
+  const own = newBoard(ctx, { parallel: 0, issues_provider: "gh" });
+  own.state.inbox_1 = { job: "issues-" + own.board.id, kind: "issues", provider: "gh", repo: "", items: [{ number: 3, title: "Three" }] };
+  B.drainInbox(own.state, ctx);
+  B.saveBoard(own.state, { id: own.board.id, issues_repo: "org/B" }, ctx);
+  B.moveCard(own.state, { card_id: own.board.cards[0].id, column: "done" }, ctx);
+  B.finalize(own.state, ctx);
+  eq("an issue of the workspace's own repository is closed there", [own.board.cards[0].issue.repo, own.state.outbox.jobs["close-" + own.board.cards[0].id].repo], ["", ""]);
+  own.state.inbox_2 = { job: "issues-" + own.board.id, kind: "issues", provider: "gh", repo: "org/B", items: [{ number: 3, title: "Three of B" }] };
+  B.drainInbox(own.state, ctx);
+  eq("and is not the named repository's", own.board.cards.map((c) => c.issue.repo), ["", "org/B"]);
+
+  // An answer that is not a list of a known provider imports nothing.
+  for (const [name, item] of [
+    ["an unknown provider", { provider: "hub", repo: "org/B", items: [{ number: 40, title: "x" }] }],
+    ["no provider", { repo: "org/B", items: [{ number: 41, title: "x" }] }],
+    ["items that are no list", { provider: "gh", repo: "org/B", items: { number: 42, title: "x" } }],
+    ["no items", { provider: "gh", repo: "org/B" }],
+  ]) {
+    const before = JSON.stringify(board.cards);
+    answer(item);
+    check("an answer with " + name + " imports nothing, and says so", JSON.stringify(board.cards) === before && board.issues.error.includes("did not read"), board.issues.error);
+  }
+  state.inbox_junk1 = "pulled";
+  state.inbox_junk2 = ["issues"];
+  state.inbox_junk3 = { kind: "issues", provider: "gh", items: [{ number: 43, title: "no job" }] };
+  const before = JSON.stringify(state.boards);
+  B.drainInbox(state, ctx);
+  eq("an answer that is no object, or names no job, is dropped", [JSON.stringify(state.boards) === before, Object.keys(state).filter((k) => k.startsWith("inbox_"))], [true, []]);
+
+  // State of before issues kept their repository: bound once to what the board has, then fixed.
+  const old = B.normalize({
+    boards: [
+      {
+        id: "b_old",
+        name: "Old",
+        workspace_dir: "/w/old",
+        issues: { provider: "gh", repo: "org/A", dismissed: [9, { provider: "tea", repo: "org/Z", number: 4 }, "junk", { number: 5 }] },
+        cards: [{ id: "c_old", title: "#7 Old seven", issue: { provider: "gh", number: 7 } }],
+      },
+      { id: "b_off", name: "Off", issues: { dismissed: [9] } },
+    ],
+  });
+  const ob = old.boards[0];
+  eq("an old card's issue takes the board's repository", ob.cards[0].issue.repo, "org/A");
+  eq("an old dismissed number takes the board's provider and repository", ob.issues.dismissed, [
+    { provider: "gh", repo: "org/A", number: 9 },
+    { provider: "tea", repo: "org/Z", number: 4 },
+  ]);
+  eq("on a board without a provider it waits", old.boards[1].issues.dismissed, [9]);
+  B.saveBoard(old, { id: "b_old", issues_repo: "org/B" }, ctx);
+  const again = B.normalize(JSON.parse(JSON.stringify(old)));
+  eq("and is fixed from then on", [again.boards[0].cards[0].issue.repo, again.boards[0].issues.dismissed[0].repo], ["org/A", "org/A"]);
+  old.inbox_1 = { job: "issues-b_old", kind: "issues", provider: "gh", repo: "org/B", items: [{ number: 7, title: "Seven of B" }, { number: 9, title: "Nine of B" }] };
+  B.drainInbox(old, ctx);
+  eq("so the other repository's issues are their own", ob.cards.map((c) => [c.title, c.issue.repo]), [["#7 Old seven", "org/A"], ["#7 Seven of B", "org/B"], ["#9 Nine of B", "org/B"]]);
+  B.moveCard(old, { card_id: "c_old", column: "done" }, ctx);
+  B.finalize(old, ctx);
+  eq("and the old card closes its issue where it was", old.outbox.jobs["close-c_old"].repo, "org/A");
+}
+
+// A .mistermorph/boards.json that is not a boards file through and through changes nothing here
+// and is never written over.
+function testInvalidSharedFile() {
+  group = "invalid shared file";
+  const ctx = makeCtx(Date.parse("2026-01-02T00:00:00Z"));
+  const { state, board } = newBoard(ctx, { parallel: 2, project_sync: true });
+  const second = B.saveBoard(state, { name: "Beta", workspace_dir: "/w/alpha", project_sync: true }, ctx);
+  const one = add(state, board, ctx, "one");
+  const two = add(state, board, ctx, "two", { column: "review" });
+  const beta = add(state, second, ctx, "beta card");
+  const key = "project-" + ctx.sha("/w/alpha").slice(0, 16);
+  B.finalize(state, ctx);
+  state.inbox_0 = { job: key, kind: "synced", hash: state.outbox.jobs[key].hash, seen: "7 7" };
+  B.drainInbox(state, ctx);
+  B.finalize(state, ctx);
+  eq("the boards are shared", [state.outbox.order, board.shared_ids.length, second.shared_ids.length, board.sync.seen], ["", 2, 1, "7 7"]);
+
+  const sharedCard = (card, over) => Object.assign(Object.fromEntries(B.SHARED_CARD_FIELDS.map((f) => [f, card[f]])), over);
+  const good = () => ({
+    version: 1,
+    boards: [
+      { id: board.id, name: "Alpha", cards: [sharedCard(one, { title: "one, edited", updated_at: "2026-02-01T00:00:00.000Z" })] },
+      { id: second.id, name: "Beta", cards: [sharedCard(beta, {})] },
+    ],
+  });
+  const doc = (change) => {
+    const d = good();
+    change(d);
+    return d;
+  };
+  const cases = [
+    ["a text", '{"boards":[]}', "no boards list"],
+    ["a list", [{ id: board.id, cards: [] }], "no boards list"],
+    ["null", null, "no boards list"],
+    ["nothing", undefined, "no boards list"],
+    ["boards: null", doc((d) => (d.boards = null)), "no boards list"],
+    ["boards that are an object", doc((d) => (d.boards = { 0: d.boards[0] })), "no boards list"],
+    ["boards that are a text", doc((d) => (d.boards = "[]")), "no boards list"],
+    ["another version", doc((d) => (d.version = 2)), "version"],
+    ["a version that is a text", doc((d) => (d.version = "1")), "version"],
+    ["cards: null", doc((d) => (d.boards[0].cards = null)), "board 1 has no cards list"],
+    ["a board without cards", doc((d) => delete d.boards[1].cards), "board 2 has no cards list"],
+    ["cards that are an object", doc((d) => (d.boards[0].cards = {})), "board 1 has no cards list"],
+    ["cards that are a text", doc((d) => (d.boards[0].cards = "[]")), "board 1 has no cards list"],
+    ["a board that is a text", doc((d) => (d.boards[1] = "b_x")), "board 2 is not an object"],
+    ["a board that is null", doc((d) => (d.boards[0] = null)), "board 1 is not an object"],
+    ["a board that is a list", doc((d) => (d.boards[0] = [])), "board 1 is not an object"],
+    ["a board without an id", doc((d) => delete d.boards[0].id), "board 1 has no valid id"],
+    ["a board with an id that is not one", doc((d) => (d.boards[1].id = "b x/../y")), "board 2 has no valid id"],
+    ["a board named by a number", doc((d) => (d.boards[0].name = 5)), "name that is not text"],
+    ["a board twice", doc((d) => d.boards.push({ id: board.id, cards: [] })), "twice"],
+    ["a card that is a text", doc((d) => d.boards[0].cards.push("c_x")), "card 2 of board 1 is not an object"],
+    ["a card that is null", doc((d) => (d.boards[0].cards[0] = null)), "card 1 of board 1 is not an object"],
+    ["a card without an id", doc((d) => delete d.boards[0].cards[0].id), "card 1 of board 1 has no valid id"],
+    ["a card with a number for an id", doc((d) => (d.boards[1].cards[0].id = 12)), "card 1 of board 2 has no valid id"],
+    ["a card twice", doc((d) => d.boards[0].cards.push(d.boards[0].cards[0])), "twice"],
+    ["a card with a title that is not text", doc((d) => (d.boards[0].cards[0].title = { a: 1 })), "title that is not text"],
+    ["a card with a date that is not text", doc((d) => (d.boards[0].cards[0].updated_at = 99999999999999)), "updated_at that is not text"],
+    ["a card with an order that is not a number", doc((d) => (d.boards[0].cards[0].order = "1")), "order that is not a number"],
+    ["a card in an unknown column", doc((d) => (d.boards[0].cards[0].column = "archive")), "unknown column"],
+    ["a valid board before a broken one", doc((d) => d.boards.push({ id: "b_new", name: "New", cards: [] }, { id: "b_bad", cards: null })), "board 4 has no cards list"],
+  ];
+  const picture = () => JSON.stringify(state.boards.map((b) => [b.id, b.name, b.shared_ids, b.sync.seen, b.sync.hash, b.cards]));
+  const before = picture();
+  let n = 0;
+  for (const [name, data, part] of cases) {
+    check("it is a problem: " + name, B.sharedProblem(data).includes(part), B.sharedProblem(data));
+    state["inbox_x" + ++n] = { job: key, kind: "pulled", seen: "66 " + n, data };
+    if (data === undefined) delete state["inbox_x" + n].data;
+    B.drainInbox(state, ctx);
+    B.finalize(state, ctx);
+    eq(name + ": no board, card, column or shared id changes, and the file does not count as seen", picture(), before);
+    check(name + ": both boards of the workspace say why", board.sync.error.includes(part) && second.sync.error.includes(part) && board.sync.error.includes("left as it is"), board.sync.error);
+    eq(name + ": nothing is asked to be written", state.outbox.order, "");
+  }
+  eq("the columns are as they were", [columns(board).todo, columns(board).review, columns(second).todo], [["one"], ["two"], ["beta card"]]);
+  eq("no board of a refused file arrived", state.boards.length, 2);
+
+  // A card changes: the script is asked again, and still with the file this machine last took in,
+  // so it hands the broken file back instead of writing over it.
+  ctx.now += 1000;
+  add(state, board, ctx, "three");
+  B.finalize(state, ctx);
+  eq("a later write still names the file last taken in", [state.outbox.order, state.outbox.jobs[key].seen], [key, "7 7"]);
+  state.inbox_y1 = { job: key, kind: "pulled", seen: "66 1", data: cases[9][1] };
+  B.drainInbox(state, ctx);
+  B.finalize(state, ctx);
+  eq("handed back, it is refused again and not written", [state.outbox.order, board.sync.seen, board.cards.length, board.sync.error.includes("no cards list")], ["", "7 7", 3, true]);
+  B.requestProjectSync(state, { board_id: board.id });
+  B.finalize(state, ctx);
+  eq("the owner asking does not make it seen either", state.outbox.jobs[key].seen, "7 7");
+
+  // Fixed by its owner, the file is taken in as ever.
+  eq("a file as this board writes it is no problem", [B.sharedProblem(good()), B.sharedProblem(JSON.parse(state.outbox.jobs[key].text)), B.sharedProblem({ boards: [] })], ["", "", ""]);
+  state.inbox_y2 = { job: key, kind: "pulled", seen: "8 8", data: good() };
+  B.drainInbox(state, ctx);
+  eq("a file that reads is taken in", [one.title, board.sync.seen, board.sync.error, second.sync.error], ["one, edited", "8 8", "", ""]);
+  eq("with its deletions", columns(board), { todo: ["one, edited", "three"], doing: [], review: [], done: [] });
+  B.finalize(state, ctx);
+  check("and the next write has this machine's new card", state.outbox.jobs[key].text.includes("three") && state.outbox.jobs[key].seen === "8 8");
+}
+
 function testWorktrees() {
   group = "worktrees";
   const ctx = makeCtx();
@@ -785,7 +1027,7 @@ async function testTick() {
 export async function runTests() {
   count = 0;
   failures = [];
-  const tests = [testShape, testPauseHours, testAutoRun, testStarting, testSettling, testFollowups, testMoves, testSharedFile, testMerge, testIssues, testWorktrees, testTools, testTick];
+  const tests = [testShape, testPauseHours, testAutoRun, testStarting, testSettling, testFollowups, testMoves, testSharedFile, testMerge, testInvalidSharedFile, testIssues, testIssueIdentity, testWorktrees, testTools, testTick];
   for (const test of tests) {
     try {
       await test();

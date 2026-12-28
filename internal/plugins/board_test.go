@@ -83,6 +83,7 @@ type boardCard struct {
 	Followup    string `json:"followup"`
 	Issue       *struct {
 		Provider   string `json:"provider"`
+		Repo       string `json:"repo"`
 		Number     int    `json:"number"`
 		Closed     bool   `json:"closed"`
 		CloseError string `json:"close_error"`
@@ -635,6 +636,68 @@ func TestBoardSharesItsCardsInTheProject(t *testing.T) {
 			t.Fatalf("%s: the malformed file was changed by a later flush", name)
 		}
 	}
+	// A file that is JSON and still no boards file is never read in and never written over: the
+	// script refuses what it can see, the board the rest, and state.json stays whole.
+	alphaCards := func(st boardState) []string {
+		var titles []string
+		for _, board := range st.Boards {
+			if board.ID == boardID {
+				for _, c := range board.Cards {
+					titles = append(titles, c.Title+"/"+c.Column)
+				}
+			}
+		}
+		sort.Strings(titles)
+		return titles
+	}
+	for _, tc := range []struct{ name, broken, wantError string }{
+		{"a text", `"{\"boards\":[]}"`, "left untouched"},
+		{"a text that opens like an object", `"{boards"`, "left untouched"},
+		{"a list", `[{"id":"` + boardID + `","cards":[]}]`, "left untouched"},
+		{"more members behind the object", `{"boards":[]},"v":"{\"job\":1"`, "left untouched"},
+		{"boards null", `{"version":1,"boards":null}`, "no boards list"},
+		{"boards an object", `{"version":1,"boards":{}}`, "no boards list"},
+		{"boards a text", `{"version":1,"boards":"[]"}`, "no boards list"},
+		{"cards null", `{"version":1,"boards":[{"id":"` + boardID + `","name":"Alpha","cards":null}]}`, "board 1 has no cards list"},
+		{"no cards", "{\n  \"boards\": [\n    {\"id\": \"" + boardID + "\", \"name\": \"Alpha\"}\n  ]\n}\n", "board 1 has no cards list"},
+		{"cards an object", `{"boards":[{"id":"` + boardID + `","cards":{}}]}`, "board 1 has no cards list"},
+		{"a board that is no object", `{"boards":["` + boardID + `"]}`, "board 1 is not an object"},
+		{"a card that is no object", `{"boards":[{"id":"` + boardID + `","cards":["c_team"]}]}`, "card 1 of board 1 is not an object"},
+		{"a card with no valid id", `{"boards":[{"id":"` + boardID + `","cards":[{"id":"../x","title":"t"}]}]}`, "card 1 of board 1 has no valid id"},
+		{"a broken board behind a good one", `{"boards":[{"id":"` + boardID + `","cards":[]},{"id":"b_other","cards":null}]}`, "board 2 has no cards list"},
+	} {
+		before := alphaCards(readBoardState(t, b.p))
+		if len(before) < 4 {
+			t.Fatalf("%s: the board has only %v", tc.name, before)
+		}
+		if err := os.WriteFile(shared, []byte(tc.broken), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		b.must("card_save", map[string]any{"board_id": boardID, "title": "Card after " + tc.name})
+		for round := 1; round <= 2; round++ {
+			b.must("flush", map[string]any{})
+			if raw, _ := os.ReadFile(b.p.canvasStatePath()); !json.Valid(raw) {
+				t.Fatalf("%s: the script left a state that is not JSON:\n%s", tc.name, raw)
+			}
+			b.must("ingest", map[string]any{})
+			st = readBoardState(t, b.p)
+			if after, _ := os.ReadFile(shared); string(after) != tc.broken {
+				t.Fatalf("%s, flush %d: the file was changed:\n%s", tc.name, round, after)
+			}
+			if got, want := alphaCards(st), append(append([]string{}, before...), "Card after "+tc.name+"/todo"); !reflect.DeepEqual(got, sortedCopy(want)) {
+				t.Fatalf("%s, flush %d: the cards are %v, want %v", tc.name, round, got, sortedCopy(want))
+			}
+			if len(st.Boards) != 1 {
+				t.Fatalf("%s: boards arrived from a refused file: %+v", tc.name, st.Boards)
+			}
+			if !strings.Contains(st.Boards[0].Sync.Error, tc.wantError) || !strings.Contains(st.Boards[0].Sync.Error, "left ") {
+				t.Fatalf("%s: sync error = %q", tc.name, st.Boards[0].Sync.Error)
+			}
+			if st.Outbox.Order != "" {
+				t.Fatalf("%s: the write is still asked for: %q", tc.name, st.Outbox.Order)
+			}
+		}
+	}
 	// Fixed by its owner, and asked for again: written.
 	if err := os.WriteFile(shared, merged, 0o644); err != nil {
 		t.Fatal(err)
@@ -643,7 +706,7 @@ func TestBoardSharesItsCardsInTheProject(t *testing.T) {
 	b.sync() // reads the fixed file in
 	st = b.sync()
 	fixed, _ := os.ReadFile(shared)
-	if !json.Valid(fixed) || !bytes.Contains(fixed, []byte("Card after conflict")) || st.Boards[0].Sync.Error != "" || st.Outbox.Order != "" {
+	if !json.Valid(fixed) || !bytes.Contains(fixed, []byte("Card after conflict")) || !bytes.Contains(fixed, []byte("Card after cards null")) || !bytes.Contains(fixed, []byte("Review the copy")) || st.Boards[0].Sync.Error != "" || st.Outbox.Order != "" {
 		t.Fatalf("after the fix: error %q, outbox %q, file:\n%s", st.Boards[0].Sync.Error, st.Outbox.Order, fixed)
 	}
 
@@ -653,6 +716,12 @@ func TestBoardSharesItsCardsInTheProject(t *testing.T) {
 	if !strings.Contains(st.Boards[0].Sync.Error, "is not there") {
 		t.Fatalf("sync error for a missing workspace = %q", st.Boards[0].Sync.Error)
 	}
+}
+
+func sortedCopy(in []string) []string {
+	out := append([]string{}, in...)
+	sort.Strings(out)
+	return out
 }
 
 // fakeCLI puts a stand-in for gh or tea first on PATH: it writes down how it was called, and
@@ -719,6 +788,13 @@ func TestBoardImportsAndClosesIssues(t *testing.T) {
 		t.Fatalf("a second import left %d cards", len(st.Boards[0].Cards))
 	}
 
+	// The board reads another repository from now on; the cards keep the one they came from (here
+	// the workspace's own, which is closed without --repo).
+	b.must("board_save", map[string]any{"id": boardID, "issues_repo": "other/repo"})
+	if c := readBoardState(t, b.p).card(`#7 Crash on "start"`); c.Issue.Repo != "" {
+		t.Fatalf("the card's repository after the board's changed = %q", c.Issue.Repo)
+	}
+
 	// Done closes the issue; nothing else does.
 	b.must("card_move", map[string]any{"card_id": seven.ID, "column": "review"})
 	b.sync()
@@ -774,6 +850,42 @@ func TestBoardImportsAndClosesIssues(t *testing.T) {
 	st = b.sync()
 	if got := calls("tea"); !strings.Contains(got, "|issues close 3 --repo me/alpha\n") || !st.card("#3 Tea issue").Issue.Closed {
 		t.Fatalf("tea was called as:\n%s", got)
+	}
+
+	// The same number of another repository is another issue, closed in its own repository.
+	teaCards := func(st boardState) map[string]string {
+		got := map[string]string{}
+		for _, c := range st.Boards[0].Cards {
+			if c.Issue != nil && c.Issue.Provider == "tea" {
+				got[c.Issue.Repo] = c.ID
+			}
+		}
+		return got
+	}
+	b.must("board_save", map[string]any{"id": boardID, "issues_repo": "me/beta"})
+	b.must("issue_sync", map[string]any{"board_id": boardID})
+	st = b.sync()
+	byRepo := teaCards(st)
+	if len(byRepo) != 2 || byRepo["me/alpha"] != tea.ID || byRepo["me/beta"] == "" {
+		t.Fatalf("tea cards by repository after the board's repository changed = %v", byRepo)
+	}
+	b.must("issue_sync", map[string]any{"board_id": boardID})
+	if st = b.sync(); len(teaCards(st)) != 2 || len(st.Boards[0].Cards) != 4 {
+		t.Fatalf("a second import from the new repository left %+v", st.Boards[0].Cards)
+	}
+	b.must("board_save", map[string]any{"id": boardID, "issues_repo": "me/gamma"})
+	b.must("card_move", map[string]any{"card_id": byRepo["me/beta"], "column": "done"})
+	b.sync()
+	if got := calls("tea"); !strings.Contains(got, "|issues close 3 --repo me/beta\n") || strings.Contains(got, "close 3 --repo me/gamma") || strings.Count(got, "issues close 3") != 2 {
+		t.Fatalf("tea was called as:\n%s", got)
+	}
+
+	// A repository name the script could not hand back as it is lists nothing.
+	b.must("board_save", map[string]any{"id": boardID, "issues_repo": "me/dépôt"})
+	b.must("issue_sync", map[string]any{"board_id": boardID})
+	st = b.sync()
+	if !strings.Contains(st.Boards[0].Issues.Error, "plain text") || len(st.Boards[0].Cards) != 4 || strings.Contains(calls("tea"), "dépôt") {
+		t.Fatalf("issues error = %q, cards %d, tea:\n%s", st.Boards[0].Issues.Error, len(st.Boards[0].Cards), calls("tea"))
 	}
 }
 

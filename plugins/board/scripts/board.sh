@@ -76,21 +76,41 @@ is_utf8() {
 }
 
 # json_value <file> <first character>: prints the file's JSON value when the file is one JSON
-# value of that kind ("{" or "[") and nothing else, in valid UTF-8, of a size the state can take.
+# value of that kind ("{" an object, "[" a list) and nothing else, in valid UTF-8, of a size the
+# state can take. What it prints is put into state.json as it is, so nothing else may pass: not a
+# string that only starts with the character, and not text that goes on after the value.
 json_value() {
-  local value size doc
+  local text value size doc
   size=$(wc -c <"$1" | tr -d ' ')
   [ "$size" -le "$MAX_PART" ] || return 1
   is_utf8 "$1" || return 1
-  # The value is put in the middle of an object: text after it would end that object early, and
-  # the member behind it would be missing.
-  doc=$(printf '{"v":%s,"end":"reached"}' "$(cat "$1")")
-  value=$(printf '%s' "$doc" | field v 2>/dev/null) || return 1
-  [ "$(printf '%s' "$doc" | field end 2>/dev/null)" = "reached" ] || return 1
-  case "$value" in
-    "$2"*) printf '%s' "$value" ;;
+  text=$(cat "$1")
+  text=${text#"${text%%[!$' \t\r\n']*}"}
+  text=${text%"${text##*[!$' \t\r\n']}"}
+  case "$text" in
+    "$2"*) ;;
     *) return 1 ;;
   esac
+  # `field` reads one member of an object, so the text is put in one. A string comes back without
+  # its quotes and anything else byte for byte: only when what comes back is the whole text was
+  # the text one value, and not a value with more members of this object written behind it.
+  doc=$(printf '{"v":%s,"end":"reached"}' "$text")
+  value=$(printf '%s' "$doc" | field v 2>/dev/null) || return 1
+  [ "$(printf '%s' "$doc" | field end 2>/dev/null)" = "reached" ] || return 1
+  [ "$value" = "$text" ] || return 1
+  printf '%s' "$value"
+}
+
+# has_boards_list <json object>: whether its `boards` is there and looks like a list. The board
+# itself checks every board and card of the file before it takes anything from it (sharedProblem
+# in lib/board.js); this is the part of that a shell can see.
+has_boards_list() {
+  local boards
+  boards=$(printf '%s' "$1" | field boards 2>/dev/null) || return 1
+  case "$boards" in
+    '['*']') return 0 ;;
+  esac
+  return 1
 }
 
 # append_inbox <json object>: adds the object to state.json under a new inbox_* key.
@@ -167,6 +187,11 @@ do_project() {
       fail ".mistermorph/boards.json is not valid JSON (an unresolved merge conflict?). It was left untouched: fix it, then sync again." ",\"hash\":\"$hash\""
       return
     fi
+    # Nor is a file that is JSON but not boards: it is neither read in nor written over.
+    if ! has_boards_list "$data"; then
+      fail ".mistermorph/boards.json has no boards list. It was left untouched: fix it, then sync again." ",\"hash\":\"$hash\""
+      return
+    fi
     # Changed by someone else since this machine last read or wrote it: read it in first.
     if [ "$(sum_of "$target")" != "$seen" ]; then
       ack pulled ",\"seen\":\"$(sum_of "$target")\",\"data\":$data"
@@ -188,7 +213,7 @@ do_project() {
 # --- issues: gh / tea ------------------------------------------------------------------------
 
 do_issues() {
-  local dir provider label repo out err items
+  local dir provider label repo repo_json out err items
   local -a cmd
   dir=$(jf dir)
   provider=$(jf provider)
@@ -196,6 +221,12 @@ do_issues() {
   repo=$(jf repo)
   out=$(temp)
   err=$(temp)
+  # The answer says which repository was listed: the cards keep it, and close their issues there.
+  repo_json=$(json_str "$repo")
+  if [ "$repo_json" != "\"$repo\"" ]; then
+    fail "The repository of this board's issues must be plain text such as owner/name."
+    return
+  fi
   case "$provider" in
     gh)
       cmd=(gh issue list --state open --limit 50 --json number,title,body,url
@@ -226,7 +257,7 @@ do_issues() {
     fail "${cmd[0]} did not answer with a JSON list of at most $((MAX_PART / 1000)) KB."
     return
   fi
-  ack issues ",\"provider\":\"$provider\",\"items\":$items"
+  ack issues ",\"provider\":\"$provider\",\"repo\":$repo_json,\"items\":$items"
 }
 
 do_close() {
