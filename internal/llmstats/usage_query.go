@@ -398,6 +398,56 @@ func ReadUsageRecords(ctx context.Context, path string) ([]RequestRecord, error)
 	return store.Records(ctx, 0)
 }
 
+// TotalsByRunIDs aggregates recorded llm_requests totals keyed by run_id for the requested runIDs.
+// Run IDs with no recorded requests are omitted from the returned map.
+func (s *UsageStore) TotalsByRunIDs(ctx context.Context, runIDs []string) (map[string]Totals, error) {
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("usage store is not open")
+	}
+	seen := make(map[string]bool, len(runIDs))
+	unique := make([]string, 0, len(runIDs))
+	for _, id := range runIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return map[string]Totals{}, nil
+	}
+	out := make(map[string]Totals, len(unique))
+	const batchSize = 400
+	if err := s.readSnapshot(ctx, func(tx *sql.Tx) error {
+		for start := 0; start < len(unique); start += batchSize {
+			end := start + batchSize
+			if end > len(unique) {
+				end = len(unique)
+			}
+			chunk := unique[start:end]
+			placeholders := strings.Repeat("?,", len(chunk))
+			placeholders = strings.TrimSuffix(placeholders, ",")
+			args := make([]any, len(chunk))
+			for i, id := range chunk {
+				args[i] = id
+			}
+			query := `SELECT run_id, ` + totalsColumns + ` FROM llm_requests WHERE run_id IN (` + placeholders + `) GROUP BY run_id`
+			if err := queryTotals(ctx, tx, query, 1, args, func(keys []string, t Totals) {
+				if len(keys) == 1 && keys[0] != "" && t.Requests > 0 {
+					out[keys[0]] = t
+				}
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RunUsage is the aggregated token and USD cost usage recorded for a single run_id.
 type RunUsage struct {
 	Requests     int64

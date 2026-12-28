@@ -15,8 +15,9 @@ import (
 // sent from chat attached to this runtime (--runtime-url): the places where a person watches the
 // task and can answer its questions and approval cards.
 const (
-	consoleChatTriggerRef    = "web/console/chat"
-	consoleCLIChatTriggerRef = "cli/chat"
+	consoleChatTriggerRef                  = "web/console/chat"
+	consoleCLIChatTriggerRef               = "cli/chat"
+	consolePluginOrchestrationTriggerEvent = "plugin_orchestration"
 )
 
 const (
@@ -56,9 +57,14 @@ func cloneConsoleQuestions(in []consoleQuestion) []consoleQuestion {
 }
 
 // consoleAsksUser reports whether a task may ask its person: questions (ask_user) and approval
-// cards for elevated commands. That is one sent from the Console chat or from chat.
+// cards for elevated commands. That is one sent from the Console chat, from chat, or from a
+// capability-authorized orchestration plugin driving a Console topic.
 func consoleAsksUser(trigger daemonruntime.TaskTrigger) bool {
-	if strings.TrimSpace(trigger.Source) != "ui" {
+	source := strings.TrimSpace(trigger.Source)
+	if source == "plugin" && strings.TrimSpace(trigger.Event) == consolePluginOrchestrationTriggerEvent {
+		return true
+	}
+	if source != "ui" {
 		return false
 	}
 	switch strings.TrimSpace(trigger.Ref) {

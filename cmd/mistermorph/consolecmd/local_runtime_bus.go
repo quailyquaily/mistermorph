@@ -32,6 +32,8 @@ type acceptTaskOptions struct {
 	coder                string
 	coderBypassApprovals *bool
 	startedFrom          string
+	roleSetID            string
+	avatarRole           *taskdomain.AvatarRole
 	replaceTaskID        string
 	taskID               string
 }
@@ -231,10 +233,47 @@ func (r *consoleLocalRuntime) acceptTaskWithOptions(generation *consoleLocalRunt
 			if opts.coderBypassApprovals != nil {
 				bypass = *opts.coderBypassApprovals
 			}
-			created, err := r.store.CreateCoderTopic(topicTitle, startedFrom, "", daemonruntime.TopicCoder{
-				Backend:         directCoderBackend,
-				WorkspaceDir:    resolvedWorkspaceDir,
-				BypassApprovals: bypass,
+			var (
+				created daemonruntime.TopicInfo
+				err     error
+			)
+			if opts.avatarRole != nil {
+				created, err = r.store.CreateTopicWithOptions(daemonruntime.TopicCreateOptions{
+					Title:           topicTitle,
+					TitleCustomized: explicitTopicTitle != "",
+					StartedFrom:     startedFrom,
+					RoleSetID:       opts.roleSetID,
+					Role:            opts.avatarRole,
+					Coder: &daemonruntime.TopicCoder{
+						Backend:         directCoderBackend,
+						WorkspaceDir:    resolvedWorkspaceDir,
+						BypassApprovals: bypass,
+						RoleGiven:       true,
+					},
+				})
+			} else {
+				created, err = r.store.CreateCoderTopic(topicTitle, startedFrom, "", daemonruntime.TopicCoder{
+					Backend:         directCoderBackend,
+					WorkspaceDir:    resolvedWorkspaceDir,
+					BypassApprovals: bypass,
+				})
+			}
+			if err != nil {
+				return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err
+			}
+			topicID = created.ID
+			createdTopic = true
+		} else if opts.avatarRole != nil {
+			if daemonruntime.IsSoloTopicID(startedFrom) {
+				r.ensureSoloTopic()
+			}
+			created, err := r.store.CreateTopicWithOptions(daemonruntime.TopicCreateOptions{
+				Title:           topicTitle,
+				TitleCustomized: explicitTopicTitle != "",
+				StartedFrom:     startedFrom,
+				ModelProfile:    llmProfile,
+				RoleSetID:       opts.roleSetID,
+				Role:            opts.avatarRole,
 			})
 			if err != nil {
 				return consoleLocalTaskJob{}, daemonruntime.SubmitTaskResponse{}, nil, err

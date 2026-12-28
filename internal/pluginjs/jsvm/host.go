@@ -146,6 +146,7 @@ const channelPreludeSource = `
     if (!parsed.ok) {
       const err = new Error(parsed.error || "host operation failed");
       if (parsed.status) err.status = parsed.status;
+      if (parsed.code) err.code = parsed.code;
       throw err;
     }
     return parsed.value;
@@ -219,6 +220,13 @@ const channelPreludeSource = `
           }
           return unwrap(N.canvasWriteState(callId, encoded));
         },
+      }),
+      topics: Object.freeze({
+        create: (req) => unwrap(N.topicsOp(callId, "create", JSON.stringify(req || {}))),
+        send: (req) => unwrap(N.topicsOp(callId, "send", JSON.stringify(req || {}))),
+        status: (arg) => unwrap(N.topicsOp(callId, "status", JSON.stringify(Array.isArray(arg) ? { sessions: arg } : (arg || {})))),
+        read: (arg, limit) => unwrap(N.topicsOp(callId, "read", JSON.stringify(typeof arg === "string" ? (limit === undefined ? { session_id: arg } : { session_id: arg, limit: Number(limit) }) : (arg || {})))),
+        stop: (arg) => unwrap(N.topicsOp(callId, "stop", JSON.stringify(typeof arg === "string" ? { session_id: arg } : (arg || {})))),
       }),
       crypto: cryptoObj,
       setStatus: (status) => {
@@ -387,24 +395,25 @@ func (w *wsSession) close(code int, reason string) {
 
 // Options configure a single-module moejs Host actor.
 type Options struct {
-	PluginName      string
-	PluginRoot      string
-	DataDir         string
-	Channel         *ChannelMeta
-	Entry           string
-	RequiredHook    string
-	StateFile       string
-	CanvasStatePath string
-	CanvasSeedPath  string
-	Config          map[string]any
-	RedactSecrets   []string
-	FileCacheDir    string
-	HTTPClient      *http.Client
-	WSDialer        *websocket.Dialer
-	Logger          *slog.Logger
-	OnDeliver       func(context.Context, InboundEvent) error
-	OnApprovalClick func(context.Context, ApprovalClickEvent) error
-	OnStatus        func(StatusReport)
+	PluginName        string
+	PluginRoot        string
+	DataDir           string
+	Channel           *ChannelMeta
+	Entry             string
+	RequiredHook      string
+	StateFile         string
+	CanvasStatePath   string
+	CanvasSeedPath    string
+	Config            map[string]any
+	RedactSecrets     []string
+	FileCacheDir      string
+	HTTPClient        *http.Client
+	WSDialer          *websocket.Dialer
+	Logger            *slog.Logger
+	OnDeliver         func(context.Context, InboundEvent) error
+	OnApprovalClick   func(context.Context, ApprovalClickEvent) error
+	OnStatus          func(StatusReport)
+	OrchestrationFunc func(context.Context, string, json.RawMessage) (any, int, error)
 	// InitContext bounds module compilation and loading without tying the Host's lifetime to a
 	// short-lived caller context; defaults to Start's parent context when nil.
 	InitContext context.Context
@@ -798,6 +807,7 @@ func (h *Host) initVM() error {
 		"wsClose":          rt.Function("wsClose", 4, h.nativeWSClose),
 		"wsNext":           rt.Function("wsNext", 2, h.nativeWSNext),
 		"storageOp":        rt.Function("storageOp", 4, h.nativeStorageOp),
+		"topicsOp":         rt.Function("topicsOp", 3, h.nativeTopicsOp),
 		"canvasReadState":  rt.Function("canvasReadState", 1, h.nativeCanvasReadState),
 		"canvasWriteState": rt.Function("canvasWriteState", 2, h.nativeCanvasWriteState),
 		"serviceAborted":   rt.Function("serviceAborted", 0, h.nativeServiceAborted),
@@ -1611,6 +1621,14 @@ func (h *Host) settleOnVM(callID uint64, fn func() error) {
 	_ = fn()
 }
 
+type httpStatusErr interface {
+	HTTPStatus() int
+}
+
+type codedHostErr interface {
+	ErrorCode() string
+}
+
 func (h *Host) asyncJSONPromiseForCall(callID uint64, work func(ctx context.Context) (any, int, error)) moejs.Value {
 	p, resolve, _ := h.rt.NewPromise()
 	callCtx, canceledErr := h.callContext(callID)
@@ -1624,9 +1642,27 @@ func (h *Host) asyncJSONPromiseForCall(callID uint64, work func(ctx context.Cont
 		}
 		var envelope map[string]any
 		if err != nil {
-			envelope = map[string]any{"ok": false, "error": h.Redact(err.Error())}
+			errText := err.Error()
+			var code string
+			var cErr codedHostErr
+			if errors.As(err, &cErr) {
+				code = strings.TrimSpace(cErr.ErrorCode())
+			}
+			if status <= 0 {
+				var sErr httpStatusErr
+				if errors.As(err, &sErr) {
+					status = sErr.HTTPStatus()
+				}
+			}
+			if code != "" && !strings.Contains(errText, code) {
+				errText = code + ": " + errText
+			}
+			envelope = map[string]any{"ok": false, "error": h.Redact(errText)}
 			if status > 0 {
 				envelope["status"] = status
+			}
+			if code != "" {
+				envelope["code"] = code
 			}
 		} else {
 			envelope = map[string]any{"ok": true, "value": val}
@@ -1646,6 +1682,28 @@ func (h *Host) asyncJSONPromiseForCall(callID uint64, work func(ctx context.Cont
 	}()
 	return p
 }
+
+func (h *Host) nativeTopicsOp(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+	op, err := h.stringArg(args, 1)
+	if err != nil {
+		return moejs.Value{}, err
+	}
+	raw, err := h.stringArg(args, 2)
+	if err != nil {
+		return moejs.Value{}, err
+	}
+	return h.asyncJSONPromiseForCall(h.uint64Arg(args, 0), func(ctx context.Context) (any, int, error) {
+		if h.opts.OrchestrationFunc == nil {
+			return nil, http.StatusForbidden, topicsDenied{}
+		}
+		return h.opts.OrchestrationFunc(ctx, op, json.RawMessage(raw))
+	}), nil
+}
+
+type topicsDenied struct{}
+
+func (topicsDenied) Error() string     { return "topic orchestration is not enabled for this plugin" }
+func (topicsDenied) ErrorCode() string { return "capability_not_declared" }
 
 func (h *Host) nativeActiveCallID(_ *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 	return h.rt.FromGo(float64(h.currentCallID.Load()))

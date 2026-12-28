@@ -27,6 +27,9 @@ const (
 	// CapabilityWorkspace tells a plugin's page and its actions' commands about the workspace of the
 	// chat the page is open beside (workspace.go).
 	CapabilityWorkspace = "workspace"
+	// CapabilityOrchestration lets a plugin create, message, read and stop Console conversations
+	// through the host orchestration API.
+	CapabilityOrchestration = "orchestration"
 )
 
 var canvasActionNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
@@ -191,7 +194,7 @@ func parseCapabilityList(raw any, field string) ([]string, error) {
 		if !ok || capName == "" {
 			return nil, fmt.Errorf("%s[%d]: capability must be a non-empty string", field, i)
 		}
-		if capName != CapabilityVoice && capName != CapabilityWorkspace {
+		if capName != CapabilityVoice && capName != CapabilityWorkspace && capName != CapabilityOrchestration {
 			return nil, fmt.Errorf("%s[%d]: unknown capability %q", field, i, capName)
 		}
 		if seenCaps[capName] {

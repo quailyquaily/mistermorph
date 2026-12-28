@@ -42,6 +42,8 @@ type ThreadRequest struct {
 	// Role is the ID of the role a new thread's avatar takes, with the avatars on a role set; ""
 	// otherwise, and for an existing thread, which keeps who it is.
 	Role string
+	// RoleSetID, when non-empty, names the explicit role set Role was resolved from (e.g. "plugin:showcase").
+	RoleSetID string
 	// Coder optionally starts a new thread directly as a coding-CLI session ("codex", "claude", "agy", "grok", "copilot").
 	Coder string
 	// ModelProfile optionally assigns one of llm.profiles (or "default") to a new thread; "" leaves
@@ -119,6 +121,10 @@ func (t *WorkThreadTool) Description() string {
 		"When workspace is given, the thread works in that workspace as its own, without a further approval for it: choosing the workspace is what authorizes it, so choose with care."
 }
 
+func (t *WorkThreadTool) supportsQualifiedRoles() bool {
+	return t != nil && t.deps != nil && t.deps.ResolveQualifiedRole != nil
+}
+
 func (t *WorkThreadTool) ParameterSchema() string {
 	properties := map[string]any{
 		"title":     prop("string", "The thread's title, a few words naming the work. Required for a new thread."),
@@ -137,8 +143,18 @@ func (t *WorkThreadTool) ParameterSchema() string {
 			"description": "Optional workspace isolation mode for a new thread: 'inherit' (default) runs directly in the workspace; 'new' provisions an isolated managed git worktree and morph/* branch of workspace (or this topic's workspace when workspace is omitted). Cannot be combined with topic_id.",
 		},
 	}
-	// With the avatars on a role set, a new non-coder thread takes a role. It is offered only then.
-	if roles := t.deps.threadRoles(); len(roles) > 0 {
+	roles := t.deps.threadRoles()
+	switch {
+	case t.supportsQualifiedRoles() && len(roles) > 0:
+		properties["role"] = prop("string", fmt.Sprintf(
+			"The role a new thread takes, chosen by what the work needs (either an active role ID listed below, or a qualified <set>/<role> reference such as plugin:<plugin>/<role>); it goes by the role's name and follows the role's own instructions. Roles: %s. Required for a new thread unless coder is set; a thread continued with topic_id keeps the role it has.",
+			agent.RoleList(roles),
+		))
+	case t.supportsQualifiedRoles():
+		properties["role"] = prop("string",
+			"Optional qualified role (<set>/<role>, such as plugin:<plugin>/<role>) for a new thread; the thread's avatar goes by the role's name and follows the role's own instructions. Omit to start a thread without a role, or when continuing a thread with topic_id.",
+		)
+	case len(roles) > 0:
 		role := agent.RoleParamSchema("a new thread", roles)
 		role["description"] = role["description"].(string) + " Required for a new thread unless coder is set; a thread continued with topic_id keeps the role it has."
 		properties["role"] = role
@@ -212,7 +228,31 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 	// who it is, with the avatars on a name set a role is not used, and a direct coder thread does
 	// not require an outer avatar role.
 	roleID := ""
-	if roles := t.deps.threadRoles(); len(roles) > 0 && topicID == "" && (coder == "" || stringParam(params, "role") != "") {
+	roleSetID := ""
+	rawRole := stringParam(params, "role")
+	if topicID == "" && (strings.Contains(rawRole, "/") || strings.HasPrefix(rawRole, "plugin:")) {
+		if !t.supportsQualifiedRoles() {
+			return "", fmt.Errorf("qualified role resolution is unavailable")
+		}
+		resolvedSetID, role, err := t.deps.ResolveQualifiedRole(ctx, rawRole)
+		if err != nil {
+			return "", err
+		}
+		roleSetID = resolvedSetID
+		roleID = role.ID
+		if coder == "" && modelProfile == "" {
+			if backend, isCoder := agent.RoleProfileCoder(role.ModelProfile); backend != "" {
+				coder = backend
+			} else if isCoder {
+				return "", fmt.Errorf("the role %s is set to run on %q, which is neither a model profile nor a coding agent this runtime knows: pass coder or model_profile, or pick another role",
+					rawRole, strings.TrimSpace(role.ModelProfile))
+			}
+		}
+		if coder != "" && role.LimitsTools() {
+			return "", fmt.Errorf("the role %s may only use these tools: %s. A coding CLI has its own tools, which cannot be limited, so a coder cannot take this role: omit coder (or pass model_profile) to run a model-backed thread, or pick another role",
+				rawRole, strings.Join(role.Tools, ", "))
+		}
+	} else if roles := t.deps.threadRoles(); len(roles) > 0 && topicID == "" && (coder == "" || rawRole != "") {
 		role, err := agent.PickRole(params, roles)
 		if err != nil {
 			return "", err
@@ -231,6 +271,12 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 					role.ID, strings.TrimSpace(role.ModelProfile))
 			}
 		}
+		if coder != "" && role.LimitsTools() {
+			return "", fmt.Errorf("the role %s may only use these tools: %s. A coding CLI has its own tools, which cannot be limited, so a coder cannot take this role: omit coder (or pass model_profile) to run a model-backed thread, or pick another role",
+				role.ID, strings.Join(role.Tools, ", "))
+		}
+	} else if topicID == "" && rawRole != "" && t.supportsQualifiedRoles() {
+		return "", fmt.Errorf("unknown role %q: no global role set is active; pass a qualified role <set>/<role> (such as plugin:<plugin>/<role>) or omit role", rawRole)
 	}
 	rawWorkspace := stringParam(params, "workspace")
 	var (
@@ -271,6 +317,7 @@ func (t *WorkThreadTool) Execute(ctx context.Context, params map[string]any) (st
 		OriginTopicID: strings.TrimSpace(t.deps.CallerTopicID),
 		OriginTaskID:  strings.TrimSpace(t.deps.RunID),
 		Role:          roleID,
+		RoleSetID:     roleSetID,
 		Coder:         coder,
 		ModelProfile:  modelProfile,
 	})

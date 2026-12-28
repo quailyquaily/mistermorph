@@ -21,14 +21,18 @@ import (
 // avatar with the role at work at one time), and none of the name set's fields. The record is what
 // the avatar shows from then on: editing or deleting the set changes nothing of it.
 type TopicAvatar struct {
-	NameSet           string `json:"name_set,omitempty"`
-	NameIndex         *int   `json:"name_index,omitempty"`
-	Prefix            string `json:"prefix,omitempty"`
-	Core              string `json:"core,omitempty"`
-	RoleSet           string `json:"role_set,omitempty"`
-	Role              string `json:"role,omitempty"`
-	Name              string `json:"name,omitempty"`
-	ProfileImageIndex int    `json:"profile_image_index"`
+	NameSet   string `json:"name_set,omitempty"`
+	NameIndex *int   `json:"name_index,omitempty"`
+	Prefix    string `json:"prefix,omitempty"`
+	Core      string `json:"core,omitempty"`
+	RoleSet   string `json:"role_set,omitempty"`
+	Role      string `json:"role,omitempty"`
+	Name      string `json:"name,omitempty"`
+	// RoleGiven says the topic was started with an explicit role assignment (rather than taking
+	// the global avatar role set's first role by default). Only an explicitly assigned role
+	// constrains the topic's tool allowlist.
+	RoleGiven         bool `json:"role_given,omitempty"`
+	ProfileImageIndex int  `json:"profile_image_index"`
 }
 
 // AvatarRole is a role an avatar can take: its ID and the name the avatar goes by.
@@ -196,6 +200,7 @@ func NormalizeTopicAvatar(topicID string, avatar *TopicAvatar) *TopicAvatar {
 				RoleSet:           strings.TrimSpace(avatar.RoleSet),
 				Role:              strings.TrimSpace(avatar.Role),
 				Name:              strings.TrimSpace(avatar.Name),
+				RoleGiven:         avatar.RoleGiven,
 				ProfileImageIndex: avatar.ProfileImageIndex,
 			}
 		}

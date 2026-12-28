@@ -23,7 +23,7 @@
     "tools.js",
     "service.js"
   ],
-  "capabilities": ["workspace"],
+  "capabilities": ["workspace", "orchestration"],
 
   "hooks": {
     "hooks": {

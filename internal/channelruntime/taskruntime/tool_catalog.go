@@ -44,6 +44,15 @@ func searchHidden(tool tools.Tool) bool {
 // referenced). It returns a nil option when tool search is off or nothing would
 // be hidden. The returned close function releases servers the run connected; it is never nil.
 func ToolSearchOption(reg *tools.Registry, servers []mcphost.ServerStatus, cfg toolsutil.ToolSearchConfig, visible []string, logger *slog.Logger) (agent.Option, func() error, error) {
+	return ToolSearchOptionWithAllow(reg, servers, cfg, visible, nil, logger)
+}
+
+// ToolSearchOptionWithAllow is ToolSearchOption with an optional tool-level allowlist predicate.
+//
+// Invariant: when allow is non-nil (for example, a role's tool allowlist), every catalog query,
+// on-demand server connection, tool_search match, and deferred/resumed tool load filters at
+// individual tool granularity; server-level filtering is only a connect-avoidance optimization.
+func ToolSearchOptionWithAllow(reg *tools.Registry, servers []mcphost.ServerStatus, cfg toolsutil.ToolSearchConfig, visible []string, allow func(string) bool, logger *slog.Logger) (agent.Option, func() error, error) {
 	noop := func() error { return nil }
 	if !cfg.Enabled || reg == nil {
 		return nil, noop, nil
@@ -51,14 +60,20 @@ func ToolSearchOption(reg *tools.Registry, servers []mcphost.ServerStatus, cfg t
 	if _, exists := reg.Get("tool_search"); exists {
 		return nil, noop, fmt.Errorf("a registered tool is named tool_search, which tool search needs; rename that tool or turn tools.tool_search off")
 	}
-	initial := append([]string(nil), visible...)
-	catalog := newRunToolCatalog(reg, servers, logger)
+	var initial []string
+	for _, name := range visible {
+		if allow == nil || allow(name) {
+			initial = append(initial, name)
+		}
+	}
+	catalog := newRunToolCatalogWithAllow(reg, servers, allow, logger)
 	if !catalog.hidesSomething(initial) {
 		return nil, noop, nil
 	}
 	return agent.WithToolSearch(agent.ToolSearchOptions{
 		Catalog: catalog,
 		Hidden:  searchHidden,
+		Allow:   allow,
 		Visible: initial,
 	}), catalog.Close, nil
 }
@@ -68,6 +83,7 @@ func ToolSearchOption(reg *tools.Registry, servers []mcphost.ServerStatus, cfg t
 type runToolCatalog struct {
 	reg     *tools.Registry
 	servers []mcphost.ServerStatus
+	allow   func(string) bool
 	logger  *slog.Logger
 
 	mu    sync.Mutex
@@ -76,10 +92,18 @@ type runToolCatalog struct {
 }
 
 func newRunToolCatalog(reg *tools.Registry, servers []mcphost.ServerStatus, logger *slog.Logger) *runToolCatalog {
+	return newRunToolCatalogWithAllow(reg, servers, nil, logger)
+}
+
+func newRunToolCatalogWithAllow(reg *tools.Registry, servers []mcphost.ServerStatus, allow func(string) bool, logger *slog.Logger) *runToolCatalog {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &runToolCatalog{reg: reg, servers: servers, logger: logger, hosts: map[string]*mcphost.Host{}, tools: map[string][]tools.Tool{}}
+	return &runToolCatalog{reg: reg, servers: servers, allow: allow, logger: logger, hosts: map[string]*mcphost.Host{}, tools: map[string][]tools.Tool{}}
+}
+
+func (c *runToolCatalog) allowsTool(name string) bool {
+	return c.allow == nil || c.allow(name)
 }
 
 // searchable reports whether search may report or connect a server: enabled, valid, and
@@ -115,7 +139,7 @@ func (c *runToolCatalog) registryTools(server string) []tools.Tool {
 	prefix := toolPrefix(server)
 	var out []tools.Tool
 	for _, tool := range c.reg.All() {
-		if mcphost.IsTool(tool) && strings.HasPrefix(tool.Name(), prefix) {
+		if mcphost.IsTool(tool) && strings.HasPrefix(tool.Name(), prefix) && c.allowsTool(tool.Name()) {
 			out = append(out, tool)
 		}
 	}
@@ -128,7 +152,7 @@ func (c *runToolCatalog) hidesSomething(visible []string) bool {
 		shown[name] = true
 	}
 	for _, tool := range c.reg.All() {
-		if searchHidden(tool) && !shown[tool.Name()] {
+		if searchHidden(tool) && c.allowsTool(tool.Name()) && !shown[tool.Name()] {
 			return true
 		}
 	}
@@ -183,9 +207,16 @@ func (c *runToolCatalog) ConnectServer(ctx context.Context, name string) ([]tool
 	if err != nil {
 		return nil, err
 	}
+	rawTools := host.Tools()
+	allowed := make([]tools.Tool, 0, len(rawTools))
+	for _, tool := range rawTools {
+		if c.allowsTool(tool.Name()) {
+			allowed = append(allowed, tool)
+		}
+	}
 	c.hosts[key] = host
-	c.tools[key] = host.Tools()
-	c.logger.Info("tool_search_server_connected", "server", status.Config.Name, "count", len(host.Tools()))
+	c.tools[key] = allowed
+	c.logger.Info("tool_search_server_connected", "server", status.Config.Name, "count", len(allowed))
 	return c.tools[key], nil
 }
 
@@ -193,6 +224,9 @@ func (c *runToolCatalog) LoadTools(ctx context.Context, names []string) []tools.
 	byServer := make(map[string][]string)
 	var order []string
 	for _, name := range names {
+		if !c.allowsTool(name) {
+			continue
+		}
 		server := c.ServerOfTool(name)
 		if server == "" {
 			continue
@@ -214,7 +248,7 @@ func (c *runToolCatalog) LoadTools(ctx context.Context, names []string) []tools.
 			wanted[name] = true
 		}
 		for _, tool := range serverTools {
-			if wanted[tool.Name()] {
+			if wanted[tool.Name()] && c.allowsTool(tool.Name()) {
 				out = append(out, tool)
 			}
 		}

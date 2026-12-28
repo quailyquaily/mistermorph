@@ -10,6 +10,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/ownertools"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
+	"github.com/quailyquaily/mistermorph/internal/rolesets"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/tools"
 )
@@ -74,6 +75,13 @@ func (r *consoleLocalRuntime) ownerToolDeps(generation *consoleLocalRuntimeGener
 	deps.UserText = job.Task
 	deps.ThreadRoles = func() *agent.WorkerRoleSet { return threadRoles(generation) }
 	deps.CheckThreadModelProfile = func(profile string) error { return validateThreadModelProfile(generation, profile) }
+	deps.ResolveQualifiedRole = func(ctx context.Context, ref string) (string, agent.WorkerRole, error) {
+		setID, role, err := rolesets.RequireQualifiedRole(ctx, generation.paths.StateDir, pluginsEnabledString(generation), ref)
+		if err != nil {
+			return "", agent.WorkerRole{}, err
+		}
+		return setID, rolesets.ToWorkerRole(role), nil
+	}
 	return deps
 }
 

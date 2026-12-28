@@ -57,10 +57,11 @@
       "items": {
         "type": "string",
         "enum": [
+          "orchestration",
           "voice",
           "workspace"
         ],
-        "description": "voice: the plugin's Console page may run voice turns (microphone, transcription, speech) through the host. workspace: the page and its action commands are told the workspace of the conversation they are open beside."
+        "description": "orchestration: the plugin may create, message, read and stop Console conversations through `morph plugins topic` and `host.topics`. voice: the plugin's Console page may run voice turns (microphone, transcription, speech) through the host. workspace: the page and its action commands are told the workspace of the conversation they are open beside."
       }
     },
     "hooks": {

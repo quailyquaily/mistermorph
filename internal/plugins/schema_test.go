@@ -117,7 +117,7 @@ func TestManifestSchemaMatchesTheLoader(t *testing.T) {
 		{"hook handler", sortedKeysOf(schemaAt(t, schema, "$defs", "hookGroups", "items", "properties", "hooks", "items", "properties")), []string{"async", "command", "entry", "export", "input", "server", "timeout", "tool", "type"}},
 		{"hook handler type", schemaEnum(t, schema, "$defs", "hookGroups", "items", "properties", "hooks", "items", "properties", "type"), []string{"command", HookTypeJS, HookTypeMCPTool}},
 		{"config type", schemaEnum(t, schema, "$defs", "configField", "properties", "type"), []string{ConfigTypeString, ConfigTypeText, ConfigTypeNumber, ConfigTypeBoolean, ConfigTypeSelect, ConfigTypePath, ConfigTypeSecret}},
-		{"capability", schemaEnum(t, schema, "properties", "capabilities", "items"), []string{CapabilityVoice, CapabilityWorkspace}},
+		{"capability", schemaEnum(t, schema, "properties", "capabilities", "items"), []string{CapabilityOrchestration, CapabilityVoice, CapabilityWorkspace}},
 		{"mcp server", sortedKeysOf(schemaAt(t, schema, "$defs", "mcpServer", "properties")), []string{"type", "command", "args", "env", "url", "headers", "description", "on_demand", "allowed_tools"}},
 		{"memory", sortedKeysOf(schemaAt(t, schema, "$defs", "memory", "properties")), jsonFields(reflect.TypeOf(MemorySpec{}))},
 		{"memory audience", schemaEnum(t, schema, "$defs", "memory", "properties", "audiences", "items"), sortedKeysOf(boolsAsAny(memoryAudienceKinds))},
@@ -291,7 +291,7 @@ func TestManifestExampleLoads(t *testing.T) {
 		t.Errorf("tool hook = %+v", tool)
 	}
 	if len(p.Skills) != 1 || len(p.Hooks) != 2 || len(p.Agents) != 1 || len(p.MCPServers) != 1 || len(p.Jobs) != 1 ||
-		p.Canvas == nil || p.Channel == nil || p.Memory == nil || p.Tools == nil || p.Service == nil || len(p.Capabilities) != 1 || len(p.Env) != 1 {
+		p.Canvas == nil || p.Channel == nil || p.Memory == nil || p.Tools == nil || p.Service == nil || len(p.Capabilities) != 2 || len(p.Env) != 1 {
 		t.Errorf("the example loaded as %+v", p)
 	}
 	types := map[string]any{}

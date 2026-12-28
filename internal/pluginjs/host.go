@@ -4,8 +4,11 @@
 package pluginjs
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -63,7 +66,15 @@ type Options struct {
 	OnStatus        func(StatusReport)
 	InitContext     context.Context
 	InitTimeout     time.Duration
+	// Orchestration provides in-process access to the host topic orchestration API for plugins
+	// declaring "capabilities": ["orchestration"]. OrchestrationFunc is an alternative raw callback.
+	Orchestration     plugins.Orchestrator
+	OrchestrationFunc OrchestrationFunc
 }
+
+// OrchestrationFunc handles a host.topics operation ("create", "send", "status", "read", "stop")
+// given the JSON-encoded request payload and returns the response value, optional HTTP status, and error.
+type OrchestrationFunc func(ctx context.Context, op string, payload json.RawMessage) (any, int, error)
 
 func Start(parent context.Context, opts Options) (*Host, error) {
 	if opts.Plugin == nil {
@@ -102,25 +113,122 @@ func Start(parent context.Context, opts Options) (*Host, error) {
 	}
 
 	return jsvm.Start(parent, jsvm.Options{
-		PluginName:      opts.Plugin.Name,
-		PluginRoot:      opts.Plugin.Root,
-		DataDir:         dataDir,
-		Channel:         channelMeta,
-		Entry:           entry,
-		RequiredHook:    required,
-		StateFile:       opts.StateFile,
-		CanvasStatePath: canvasStatePath,
-		CanvasSeedPath:  canvasSeedPath,
-		Config:          opts.Config,
-		RedactSecrets:   opts.RedactSecrets,
-		FileCacheDir:    opts.FileCacheDir,
-		HTTPClient:      opts.HTTPClient,
-		WSDialer:        opts.WSDialer,
-		Logger:          opts.Logger,
-		OnDeliver:       opts.OnDeliver,
-		OnApprovalClick: opts.OnApprovalClick,
-		OnStatus:        opts.OnStatus,
-		InitContext:     opts.InitContext,
-		InitTimeout:     opts.InitTimeout,
+		PluginName:        opts.Plugin.Name,
+		PluginRoot:        opts.Plugin.Root,
+		DataDir:           dataDir,
+		Channel:           channelMeta,
+		Entry:             entry,
+		RequiredHook:      required,
+		StateFile:         opts.StateFile,
+		CanvasStatePath:   canvasStatePath,
+		CanvasSeedPath:    canvasSeedPath,
+		Config:            opts.Config,
+		RedactSecrets:     opts.RedactSecrets,
+		FileCacheDir:      opts.FileCacheDir,
+		HTTPClient:        opts.HTTPClient,
+		WSDialer:          opts.WSDialer,
+		Logger:            opts.Logger,
+		OnDeliver:         opts.OnDeliver,
+		OnApprovalClick:   opts.OnApprovalClick,
+		OnStatus:          opts.OnStatus,
+		InitContext:       opts.InitContext,
+		InitTimeout:       opts.InitTimeout,
+		OrchestrationFunc: opts.topicsOp,
 	})
+}
+
+func (opts Options) topicsOp(ctx context.Context, op string, raw json.RawMessage) (any, int, error) {
+	if !opts.Plugin.HasCapability(plugins.CapabilityOrchestration) {
+		msg := fmt.Sprintf("plugin %q does not declare the %q capability", opts.Plugin.Name, plugins.CapabilityOrchestration)
+		capErr := plugins.NewCapabilityNotDeclaredError(msg)
+		return nil, capErr.HTTPStatus(), capErr
+	}
+	if stateDir := strings.TrimSpace(opts.Plugin.StateDir); stateDir != "" {
+		if _, checkErr := plugins.CheckOrchestrationCapability(stateDir, "", opts.Plugin.Name); checkErr != nil {
+			return nil, http.StatusForbidden, checkErr
+		}
+	}
+	if opts.Orchestration != nil {
+		return invokePluginOrchestrator(ctx, opts.Orchestration, opts.Plugin.Name, op, raw)
+	}
+	if opts.OrchestrationFunc != nil {
+		patched, patchErr := injectOrchestrationPluginName(raw, opts.Plugin.Name)
+		if patchErr != nil {
+			return nil, http.StatusBadRequest, patchErr
+		}
+		return opts.OrchestrationFunc(ctx, op, patched)
+	}
+	return nil, http.StatusServiceUnavailable, errors.New("topic orchestration is unavailable in this runtime")
+}
+
+func injectOrchestrationPluginName(raw []byte, pluginName string) (json.RawMessage, error) {
+	var m map[string]any
+	if len(bytes.TrimSpace(raw)) == 0 {
+		m = map[string]any{}
+	} else if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("invalid request object: %w", err)
+	}
+	if m == nil {
+		m = map[string]any{}
+	}
+	m["plugin"] = pluginName
+	out, err := json.Marshal(m)
+	return json.RawMessage(out), err
+}
+
+func invokePluginOrchestrator(ctx context.Context, orch plugins.Orchestrator, pluginName, op string, raw []byte) (any, int, error) {
+	switch strings.TrimSpace(op) {
+	case "create":
+		var req plugins.OrchestrationCreateRequest
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, http.StatusBadRequest, err
+			}
+		}
+		req.Plugin = pluginName
+		res, err := orch.CreateTopic(ctx, req)
+		return res, 0, err
+	case "send":
+		var req plugins.OrchestrationSendRequest
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, http.StatusBadRequest, err
+			}
+		}
+		req.Plugin = pluginName
+		res, err := orch.SendMessage(ctx, req)
+		return res, 0, err
+	case "status":
+		var req plugins.OrchestrationStatusRequest
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, http.StatusBadRequest, err
+			}
+		}
+		req.Plugin = pluginName
+		res, err := orch.Status(ctx, req)
+		return res, 0, err
+	case "read":
+		var req plugins.OrchestrationReadRequest
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, http.StatusBadRequest, err
+			}
+		}
+		req.Plugin = pluginName
+		res, err := orch.ReadMessages(ctx, req)
+		return res, 0, err
+	case "stop":
+		var req plugins.OrchestrationStopRequest
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, http.StatusBadRequest, err
+			}
+		}
+		req.Plugin = pluginName
+		res, err := orch.StopTopic(ctx, req)
+		return res, 0, err
+	default:
+		return nil, http.StatusBadRequest, fmt.Errorf("unknown topics operation %q", op)
+	}
 }

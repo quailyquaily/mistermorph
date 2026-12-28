@@ -42,6 +42,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/pagination"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
@@ -245,8 +246,11 @@ type TaskTopicRoutes struct {
 	// CreateTopic creates an empty topic, so a client can hold its ID before the first task;
 	// nil when the runtime creates topics only through task submission.
 	CreateTopic func(title string) (TopicInfo, error)
-	Submit      SubmitFunc
-	Stop        StopFunc
+	// CreateTopicWithRequest creates an empty topic with optional role/coder/model_profile/workspace;
+	// when set, POST /topics calls it instead of CreateTopic.
+	CreateTopicWithRequest func(ctx context.Context, req CreateTopicRequest) (TopicInfo, error)
+	Submit                 SubmitFunc
+	Stop                   StopFunc
 	// Replace edits a person's earlier message (POST /tasks/{id}/replace): the message and every
 	// task after it in its topic go, and the edited text runs in their place. Nil when the runtime
 	// does not edit messages; the route then answers 404, so an older client never mistakes an
@@ -776,6 +780,7 @@ type RoutesOptions struct {
 	TaskTopic                TaskTopicRoutes
 	Approvals                ApprovalRoutes
 	Workspace                WorkspaceRoutes
+	Orchestration            plugins.Orchestrator
 	Overview                 OverviewFunc
 	Poke                     PokeFunc
 	CronRun                  CronRunFunc

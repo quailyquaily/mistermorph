@@ -861,6 +861,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		OnDeliver:       onDeliver,
 		OnApprovalClick: onApprovalClick,
 		OnStatus:        setStatus,
+		Orchestration:   opts.Orchestration,
 	})
 	if err != nil {
 		return err

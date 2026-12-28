@@ -253,6 +253,7 @@ type Manager struct {
 	failedFiles      []string
 	failedFilesStamp string
 	failedAt         time.Time
+	orchestration    plugins.Orchestrator
 }
 
 var (
@@ -270,6 +271,21 @@ func For(stateDir string) *Manager {
 		managers[stateDir] = m
 	}
 	return m
+}
+
+// SetOrchestration binds an in-process topic orchestrator for memory modules running in this
+// state folder. Changing the orchestrator restarts any active module on its next call.
+func (m *Manager) SetOrchestration(orch plugins.Orchestrator) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.orchestration == orch {
+		return
+	}
+	m.orchestration = orch
+	m.stopLocked()
 }
 
 // Active returns the provider that keeps the memories, starting its module when it is not
@@ -311,7 +327,7 @@ func (m *Manager) Active(ctx context.Context, log *slog.Logger) *Provider {
 		return nil
 	}
 	m.stopLocked()
-	provider, watched, err := start(ctx, log, store, plugin)
+	provider, watched, err := start(ctx, log, store, plugin, m.orchestration)
 	if err != nil {
 		m.failed, m.failedFiles, m.failedFilesStamp, m.failedAt = signature, watched, pluginjs.FilesStamp(watched), time.Now()
 		log.Warn("plugin_memory_not_started", "plugin", plugin.Name, "error", err.Error())
@@ -357,7 +373,7 @@ func fileStamp(path string) string {
 	return fmt.Sprintf("%d/%d", info.ModTime().UnixNano(), info.Size())
 }
 
-func start(ctx context.Context, log *slog.Logger, store *plugins.Store, plugin *plugins.Plugin) (*Provider, []string, error) {
+func start(ctx context.Context, log *slog.Logger, store *plugins.Store, plugin *plugins.Plugin, orch plugins.Orchestrator) (*Provider, []string, error) {
 	entryPath := filepath.Join(plugin.Root, filepath.FromSlash(plugin.Memory.Entry))
 	// Settings that do not read would start the module without the ones it needs.
 	if plugin.ConfigProblem != "" {
@@ -381,6 +397,7 @@ func start(ctx context.Context, log *slog.Logger, store *plugins.Store, plugin *
 		HTTPClient:    &http.Client{Timeout: ingestTimeout},
 		Logger:        log.With("plugin", plugin.Name, "module", "memory"),
 		InitContext:   ctx,
+		Orchestration: orch,
 	})
 	watched := pluginjs.WatchedFiles(host, err, entryPath)
 	if err != nil {
