@@ -1,6 +1,6 @@
 ---
 branch: factory/FT377-plugin-canvas-workbench-surface-and-watch-scaling
-round: 2
+round: 3
 ---
 # Plugin Canvas: standalone workbench `surface` navigation, `128`-session terminal-state `watch`, concurrent command actions, and `1 MB` `state.json`
 
@@ -120,3 +120,12 @@ notes:
 - [P2] web/console-nsh/components/plugins/canvasSessionHost.ts:50-59: standalone `knownTopics` only adds, never removes; a session cached at open and deleted by another client during the page's life still reports `idle` (line 150) after its activity record disappears, until the page is reopened or the endpoint changes.
 Tests run by reviewer (Codex): git diff --check origin/master...HEAD PASS; gofmt/vet/go test ./... PASS (186 packages, 21 no-test); nsh check PASS; node topic-activity 23/23; scripts/test.sh 7 targeted files 108/108 incl. plugin-canvas 68/68, settings-plugins 12/12, ui-components 19/19. Ship BOOT fix verified correct (legitimate boot preload; post-load request assertion unchanged). Prior preview-subscription, pagination, surface:null, true-task no_topic and EOF fixes still hold; merge kept master's JS/orchestration work, 1MB cap, surface and latest_outcome. No live browser check. Installs: routine nsh TypeScript 7.0.2 / nsh-extra cache. Outside worktree/$TMPDIR: none.
 Ship re-review: merged origin/master be9388767 (dc520f5bb; conflicts in canvas.go, canvas_claim.go, schema_test.go resolved keeping both sides) and fixed the ui-components BOOT failure (e915bbfb9), pushed e915bbfb9e286a8c50ec8658c7e9b924bd7059fe.
+
+## factory · 2026-12-28 13:53
+Fix round 3 on factory/FT377-plugin-canvas-workbench-surface-and-watch-scaling (e34f51d23, 2e73a3e87; base origin/master be9388767 already merged, no re-merge needed). Fixes the latest review P1; earlier plan unchanged, no replan.
+Root cause: round 2 refused every !has_command action on standalone pages with no_topic, but master JS entry actions (entry: "canvas/pin.js", no command) run through the backend without a chat. Go now serializes has_entry on CanvasAction (mirrors has_command, additive; entry still served as on master). Console normalizeCanvas keeps has_entry (fallback non-empty entry); act() uses canvasActionNeedsChat() for both no_topic refusal and exclusivity: only actions with neither command nor entry require chat. Entry actions gate like commands (up to 8 concurrent non-confirm, confirm:true exclusive). docs/plugins.md task-backed definition and has_command/has_entry updated. The two P2 notes left (different root cause).
+Decisions: has_entry boolean; entry treated as non-task for flight; no plugin.json schema change (response field).
+Installs: none (non-pinned; nsh TypeScript 7.0.2 into throwaway HOME is routine).
+Tests: coder ran gofmt/vet/go test ./... PASS, nsh check PASS, plugin-canvas 70/70 (2 new incl. standalone entry regression), settings-plugins and ui-components 19/19 PASS; mutation check (revert helper) fails exactly the 2 new tests. Manager re-ran gofmt, go vet and go test ./internal/plugins/ ./internal/daemonruntime/ with throwaway HOME PASS.
+Not checked: live browser/native WebView rendering; end-to-end real moejs entry action against a live agent from a standalone page (Console tests stub backend); full Console suite skipped per rules. UI changed and was not looked at in a browser.
+Written outside worktree/$TMPDIR: none reported (routine caches only; no new /tmp paths).
