@@ -824,8 +824,8 @@ const (
 
 var (
 	hookQuerySensitiveKVRe = regexp.MustCompile(`([?&])([A-Za-z0-9_.-]{1,48})=([^&#\s"'\\,;)\]}]+)`)
-	hookBearerRe           = regexp.MustCompile(`(?i)\b(bearer)(\s+)(\[redacted\](?:[+~=/%:@!|*^][A-Za-z0-9._~+/=%:@!|*^-]*|[.-][A-Za-z0-9_~+/=%:@!|*^][A-Za-z0-9._~+/=%:@!|*^-]*)|[A-Za-z0-9._~+/=%:@!|*^-]{8,})`)
-	hookAuthHeaderSchemeRe = regexp.MustCompile(`(?i)\b(authorization)(\s*:\s*)(bearer|basic|token|api-key|apikey|digest)(\s+)(\[redacted\](?:[+~=/%:@!|*^][A-Za-z0-9._~+/=%:@!|*^-]*|[.-][A-Za-z0-9_~+/=%:@!|*^][A-Za-z0-9._~+/=%:@!|*^-]*)|[A-Za-z0-9._~+/=%:@!|*^-]{4,})`)
+	hookBearerRe           = regexp.MustCompile(`(?i)\b(bearer)(\s+)(\[redacted\][^\s"'\\,;)\]}\x60<>]+|[^\s"'\\,;)\[\]{}\x60<>]{8,})`)
+	hookAuthHeaderSchemeRe = regexp.MustCompile(`(?i)\b(authorization)(\s*:\s*)(bearer|basic|token|api-key|apikey|digest)(\s+)(\[redacted\][^\s"'\\,;)\]}\x60<>]+|[^\s"'\\,;)\[\]{}\x60<>]{4,})`)
 )
 
 func isHookKeyChar(c byte) bool {
@@ -833,13 +833,6 @@ func isHookKeyChar(c byte) bool {
 		(c >= 'a' && c <= 'z') ||
 		(c >= '0' && c <= '9') ||
 		c == '_' || c == '.' || c == '-'
-}
-
-func isHookTokenChar(c byte) bool {
-	return (c >= 'A' && c <= 'Z') ||
-		(c >= 'a' && c <= 'z') ||
-		(c >= '0' && c <= '9') ||
-		strings.IndexByte("._~+/=%:@!|*^-", c) >= 0
 }
 
 func isHookSensitiveKey(key string) bool {
@@ -1381,9 +1374,25 @@ func redactHookQuotedAndEscapedKV(s string, depth int) string {
 			combinedInner := innerVal
 			finalEnd := closeEnd
 			// Handle adjacent shell-concatenated segments in unquoted KEY=<val> assignments,
-			// such as PASSWORD='correct'"'"'horse+battery' or PASSWORD='correct'\''horse+battery'.
+			// such as PASSWORD='correct'"'"'horse+battery', PASSWORD='correct'\''horse+battery',
+			// or PASSWORD='correct'#horse+battery.
 			if !isQuotedKey && sepChar == '=' && sepPos == afterKey && valStart == sepPos+1 {
+				encQuote, encEsc := enclosingHookQuoteBefore(s, i)
 				for finalEnd < len(s) {
+					if encQuote != 0 {
+						if encEsc == 0 && s[finalEnd] == encQuote {
+							break
+						}
+						if encEsc > 0 && s[finalEnd] == '\\' {
+							q := finalEnd
+							for q < len(s) && s[q] == '\\' {
+								q++
+							}
+							if q < len(s) && s[q] == encQuote && (q-finalEnd) == encEsc {
+								break
+							}
+						}
+					}
 					if segInner, segEnd, _, _, _, segOK := scanHookQuotedValue(s, finalEnd); segOK {
 						combinedInner += segInner
 						finalEnd = segEnd
@@ -1393,18 +1402,14 @@ func redactHookQuotedAndEscapedKV(s string, depth int) string {
 					for bs < len(s) && s[bs] == '\\' {
 						bs++
 					}
-					if bs > finalEnd && bs+1 < len(s) && s[bs] == '\'' && (s[bs+1] == '\'' || isHookTokenChar(s[bs+1])) {
+					if bs > finalEnd && bs < len(s) && s[bs] == '\'' && (encQuote != '\'' || (bs-finalEnd) != encEsc) {
 						combinedInner += "'"
 						finalEnd = bs + 1
 						continue
 					}
-					tEnd := finalEnd
-					for tEnd < len(s) && isHookTokenChar(s[tEnd]) {
-						tEnd++
-					}
-					if tEnd > finalEnd {
-						combinedInner += s[finalEnd:tEnd]
-						finalEnd = tEnd
+					if segEnd, segRaw, segOK := scanHookUnquotedValue(s, finalEnd, true, encQuote, encEsc); segOK && segEnd > finalEnd {
+						combinedInner += segRaw
+						finalEnd = segEnd
 						continue
 					}
 					break
@@ -1431,9 +1436,9 @@ func redactHookQuotedAndEscapedKV(s string, depth int) string {
 			continue
 		}
 
-		// Sensitive quoted key with unquoted token value, e.g. "api_key": sk_live_123456.
+		// Sensitive quoted key with unquoted token value, e.g. "api_key": sk_live_123456 or "api_key": sk#123.
 		if isQuotedKey {
-			if end, rawVal, ok := scanHookUnquotedValueToken(s, valStart, false); ok && len(rawVal) >= 6 && !isHookPlaceholderOrSafeValue(key, rawVal) {
+			if end, rawVal, ok := scanHookUnquotedValue(s, valStart, false, 0, 0); ok && !isHookPlaceholderOrSafeValue(key, rawVal) {
 				b.WriteString(s[i:valStart])
 				b.WriteString("[redacted]")
 				i = end
@@ -1447,58 +1452,184 @@ func redactHookQuotedAndEscapedKV(s string, depth int) string {
 	return b.String()
 }
 
-func scanHookUnquotedValueToken(s string, valStart int, allowInternalQuote bool) (int, string, bool) {
+func enclosingHookQuoteBefore(s string, keyStart int) (byte, int) {
+	if keyStart > 0 && (s[keyStart-1] == '"' || s[keyStart-1] == '\'') {
+		return s[keyStart-1], backslashRunBefore(s, keyStart-1)
+	}
+	return 0, 0
+}
+
+func hookValueHasNonAlpha(val string) bool {
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+			return true
+		}
+	}
+	return false
+}
+
+func shouldRedactHookUnquotedValue(key, rawVal string, sep byte, tightEq bool) bool {
+	if rawVal == "" || isHookPlaceholderOrSafeValue(key, rawVal) {
+		return false
+	}
+	if tightEq || sep == '=' {
+		return true
+	}
+	// Colon-separated unquoted value in prose/logs (e.g. "password: ..."): redact any value with
+	// digits/symbols (such as "p@ss!" or "a#1") or length >= 8, while leaving short plain-English
+	// scheme/status words like "Authorization: Bearer [redacted]" or "token: valid" intact.
+	return len(rawVal) >= 8 || hookValueHasNonAlpha(rawVal)
+}
+
+// scanHookUnquotedValue scans an unquoted credential value up to whitespace or structural
+// delimiters rather than restricting characters to an allowlist, so special characters inside
+// unquoted shell or log assignments (such as '#', '$', '?', '%', non-ASCII bytes, or shell-escaped
+// characters) never truncate or skip redaction.
+func scanHookUnquotedValue(s string, valStart int, tightEq bool, enclosingQuote byte, enclosingEsc int) (int, string, bool) {
 	if valStart >= len(s) {
 		return 0, "", false
 	}
-	// Handle values already prefix-redacted by an upstream guard pass, e.g. [redacted]+SECRET/xyz=.
-	if len(s)-valStart > 10 && strings.EqualFold(s[valStart:valStart+10], "[redacted]") {
-		cPos := valStart + 10
-		c := s[cPos]
-		hasContinuation := strings.IndexByte("+~=/%:@!|*^", c) >= 0 ||
-			((c == '.' || c == '-') && cPos+1 < len(s) && isHookTokenChar(s[cPos+1]) && s[cPos+1] != '.')
-		if hasContinuation {
-			p := cPos
-			for {
-				for p < len(s) && isHookTokenChar(s[p]) {
-					p++
+	// Values that open with a quote or escaped quote belong to redactHookQuotedAndEscapedKV.
+	if s[valStart] == '"' || s[valStart] == '\'' {
+		return 0, "", false
+	}
+	if s[valStart] == '\\' {
+		q := valStart
+		for q < len(s) && s[q] == '\\' {
+			q++
+		}
+		if q < len(s) && (s[q] == '"' || s[q] == '\'') {
+			return 0, "", false
+		}
+	}
+	if s[valStart] == '<' {
+		q := valStart + 1
+		for q < len(s) && (isHookKeyChar(s[q]) || s[q] == ':') {
+			q++
+		}
+		if q > valStart+1 && q < len(s) && s[q] == '>' {
+			return q + 1, s[valStart : q+1], true
+		}
+		return 0, "", false
+	}
+
+	p := valStart
+	braceDepth := 0
+	bracketDepth := 0
+	for p < len(s) {
+		if p == valStart && len(s)-valStart >= 10 && strings.EqualFold(s[valStart:valStart+10], "[redacted]") {
+			p += 10
+			continue
+		}
+		c := s[p]
+		if c <= ' ' {
+			break
+		}
+		if enclosingQuote != 0 {
+			if enclosingEsc == 0 && c == enclosingQuote {
+				break
+			}
+			if enclosingEsc > 0 && c == '\\' {
+				q := p
+				for q < len(s) && s[q] == '\\' {
+					q++
 				}
-				if allowInternalQuote {
-					q := p
-					for q < len(s) && s[q] == '\\' {
-						q++
-					}
-					if q < len(s) && s[q] == '\'' && q+1 < len(s) && isHookTokenChar(s[q+1]) {
+				if q < len(s) && s[q] == enclosingQuote && (q-p) == enclosingEsc {
+					break
+				}
+			}
+		}
+		if c == '\\' {
+			q := p
+			for q < len(s) && s[q] == '\\' {
+				q++
+			}
+			if q >= len(s) {
+				break
+			}
+			next := s[q]
+			if next == 'n' || next == 'r' || next == 't' {
+				break
+			}
+			if next == '"' || next == '\'' {
+				if tightEq && enclosingQuote == 0 {
+					if (q-p) == 1 && next == '\'' {
 						p = q + 1
+						continue
+					}
+					if _, segEnd, _, _, _, segOK := scanHookQuotedValue(s, p); segOK {
+						p = segEnd
 						continue
 					}
 				}
 				break
 			}
-			return p, s[valStart:p], true
-		}
-		return 0, "", false
-	}
-
-	if !isHookTokenChar(s[valStart]) {
-		return 0, "", false
-	}
-	p := valStart
-	for {
-		for p < len(s) && isHookTokenChar(s[p]) {
-			p++
-		}
-		if allowInternalQuote {
-			q := p
-			for q < len(s) && s[q] == '\\' {
-				q++
-			}
-			if q < len(s) && s[q] == '\'' && q+1 < len(s) && isHookTokenChar(s[q+1]) {
+			if tightEq {
 				p = q + 1
 				continue
 			}
+			break
 		}
-		break
+		if c == '"' || c == '\'' {
+			if tightEq {
+				if _, segEnd, _, _, vEsc, segOK := scanHookQuotedValue(s, p); segOK && vEsc == 0 {
+					p = segEnd
+					continue
+				}
+				if c == '\'' {
+					p++
+					continue
+				}
+			}
+			break
+		}
+		switch c {
+		case ';', '`', '<', '>', '&', '(', ')':
+			return p, s[valStart:p], p > valStart
+		case '|':
+			if !tightEq || (p+1 < len(s) && s[p+1] == '|') {
+				return p, s[valStart:p], p > valStart
+			}
+			p++
+			continue
+		case '{':
+			if !tightEq {
+				return p, s[valStart:p], p > valStart
+			}
+			braceDepth++
+			p++
+			continue
+		case '}':
+			if braceDepth > 0 {
+				braceDepth--
+				p++
+				continue
+			}
+			return p, s[valStart:p], p > valStart
+		case '[':
+			if !tightEq {
+				return p, s[valStart:p], p > valStart
+			}
+			bracketDepth++
+			p++
+			continue
+		case ']':
+			if bracketDepth > 0 {
+				bracketDepth--
+				p++
+				continue
+			}
+			return p, s[valStart:p], p > valStart
+		case ',':
+			if !tightEq || p+1 >= len(s) || s[p+1] <= ' ' || s[p+1] == '"' || s[p+1] == '\'' || s[p+1] == '\\' {
+				return p, s[valStart:p], p > valStart
+			}
+			p++
+			continue
+		default:
+			p++
+		}
 	}
 	return p, s[valStart:p], p > valStart
 }
@@ -1546,11 +1677,8 @@ func redactHookUnquotedSensitiveKV(s string) string {
 		}
 		valStart := skipHookSepWS(s, sepPos+1, false)
 		tightEq := sepPos == kEnd && s[sepPos] == '=' && valStart == sepPos+1
-		minLen := 8
-		if tightEq {
-			minLen = 6
-		}
-		if valEnd, rawVal, ok := scanHookUnquotedValueToken(s, valStart, tightEq); ok && len(rawVal) >= minLen && !isHookPlaceholderOrSafeValue(key, rawVal) {
+		encQuote, encEsc := enclosingHookQuoteBefore(s, i)
+		if valEnd, rawVal, ok := scanHookUnquotedValue(s, valStart, tightEq, encQuote, encEsc); ok && shouldRedactHookUnquotedValue(key, rawVal, s[sepPos], tightEq) {
 			b.WriteString(s[i:valStart])
 			b.WriteString("[redacted]")
 			i = valEnd

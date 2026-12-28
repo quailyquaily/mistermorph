@@ -113,6 +113,7 @@ func TestTurnEndWithAndSubagentHooksPayloadsRedactionAndCancellation(t *testing.
 	if runtime.GOOS == "windows" {
 		t.Skip("hooks run with bash")
 	}
+	t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
 	stateDir := t.TempDir()
 	store := NewStore(stateDir)
 	ctx := context.Background()
@@ -432,6 +433,48 @@ func TestRedactHookText_TableCases(t *testing.T) {
 			input:        `API_KEY=abcdefghijkl+SECRETSECONDPART/xyz= mode=prod`,
 			mustNotMatch: []string{"abcdefghijkl", "SECRETSECONDPART", "xyz="},
 			mustContain:  []string{"API_KEY=[redacted]", "mode=prod"},
+		},
+		{
+			name:         "unquoted KV with short prefix before hash and plus in shell command",
+			input:        `PASSWORD=abc#horse+battery ./deploy`,
+			mustNotMatch: []string{"abc#horse+battery", "abc", "horse", "battery", "#horse"},
+			mustContain:  []string{"PASSWORD=[redacted] ./deploy"},
+		},
+		{
+			name:         "unquoted KV with longer prefix before hash and plus consumed whole",
+			input:        `PASSWORD=correct#horse+battery`,
+			mustNotMatch: []string{"correct#horse+battery", "correct", "horse", "battery", "#horse"},
+			mustContain:  []string{"PASSWORD=[redacted]"},
+		},
+		{
+			name:         "unquoted KV with hash dollar question percent inside JSON and escaped-JSON commands",
+			input:        `{"command":"PASSWORD=abc#horse$battery?v=1%20 ./deploy"} {\"command\":\"SECRET=xy#z$9 ./run\",\"safe\":\"keep_ok\"}`,
+			mustNotMatch: []string{"abc", "horse", "battery", "v=1%20", "xy#z$9", "xy", "z$9"},
+			mustContain:  []string{`"command":"PASSWORD=[redacted] ./deploy"`, `\"command\":\"SECRET=[redacted] ./run\"`, `\"safe\":\"keep_ok\"`},
+		},
+		{
+			name:         "quoted prefix concatenated with unquoted hash suffix and vice versa",
+			input:        `PASSWORD='correct'#horse+battery ./deploy TOKEN=abc'horse#1'def ./run`,
+			mustNotMatch: []string{"correct", "horse", "battery", "abc", "def"},
+			mustContain:  []string{`PASSWORD='[redacted]' ./deploy`, `TOKEN=[redacted] ./run`},
+		},
+		{
+			name:         "quoted whole KEY=VALUE shell export arguments preserve sibling quotes",
+			input:        `export "PASSWORD=abc#horse" "OTHER=keep" 'API_KEY=xy#12' 'SAFE=ok'`,
+			mustNotMatch: []string{"abc", "horse", "xy#12"},
+			mustContain:  []string{`"PASSWORD=[redacted]"`, `"OTHER=keep"`, `'API_KEY=[redacted]'`, `'SAFE=ok'`},
+		},
+		{
+			name:         "short unquoted credential and backslash-escaped shell characters redacted while env placeholders stay intact",
+			input:        `PASSWORD=p@ss! SECRET=my\ hash\#pass API_KEY=${OPENAI_API_KEY} TOKEN=<YOUR_TOKEN> ./deploy`,
+			mustNotMatch: []string{"p@ss!", "hash", "pass"},
+			mustContain:  []string{"PASSWORD=[redacted]", "SECRET=[redacted]", "API_KEY=${OPENAI_API_KEY}", "TOKEN=<YOUR_TOKEN>", "./deploy"},
+		},
+		{
+			name:         "bearer and pre-halved remainders with hash and dollar consumed whole",
+			input:        `Bearer abcdefgh#horse$battery API_KEY=[redacted]#TAIL$PART`,
+			mustNotMatch: []string{"abcdefgh", "horse", "battery", "TAIL", "PART"},
+			mustContain:  []string{"Bearer [redacted]", "API_KEY=[redacted]"},
 		},
 		{
 			name: "round-2 quoted JSON escaped auth-header URL-query and placeholders",
