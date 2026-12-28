@@ -64,6 +64,7 @@ Ready-to-install plugins under [`plugins/`](https://github.com/quailyquaily/mist
 | `graphiti` | Memory plugin backed by a self-hosted [Graphiti](https://github.com/getzep/graphiti) MCP server over HTTP, isolating each audience as a Graphiti group. |
 | `zep` | Memory plugin backed by [Zep](https://www.getzep.com)'s hosted user-graph API. |
 | `nowledge-mem` | Owner-only (`"audiences": ["owner"]`) memory plugin backed by a local [Nowledge Mem](https://mem.nowledge.co) HTTP API; contacts and groups keep the built-in memory store. |
+| `lead` | One brain, many hands: a conversation becomes a Lead that coordinates and cannot change files (a `PreToolUse` gate refuses its file-writing tools and every shell command that is not read-only), and hands the work to worker conversations in worktrees of their own, engineers and reviewers on different backends. A zero-token background service batches the workers' stops into one report per 8 seconds, lists what only the owner can answer (Needs you), stops the workers over a USD budget, and sends failed pull request checks back to their worker three times at most; the Console page scans the project into areas by 30 days of Git churn and runs the debrief by test exit codes. |
 
 ### In the Console
 
