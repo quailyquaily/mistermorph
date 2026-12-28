@@ -143,6 +143,22 @@ function gateTests() {
     "wc -l < go.mod",
     "git show HEAD:README.md | head -20; pwd",
     "git blame -L 1,5 main.go # who wrote it",
+    "echo x >&2",
+    "ls 2>&1 >/dev/null",
+    "ls >&- 2>&-",
+    "ls >& /dev/null",
+    "git log | uniq -c",
+    "uniq -f1 in.txt",
+    "sort in.txt | uniq -",
+    "sort -k2,2 -t, in.txt",
+    "sort -k1o in.txt",
+    "date -Iseconds",
+    "date -d yesterday +%s",
+    "git log -S output --oneline --output-indicator-new=+",
+    "git show 'stash@{0}'",
+    "git diff -- ./*.go",
+    "cat *.md | sort",
+    "find . -name '*.go' | sort",
   ];
   for (const cmd of allow) {
     const v = gate.checkBash(cmd);
@@ -194,6 +210,43 @@ function gateTests() {
     ["echo 'unclosed", "unparseable"],
     ["", "unparseable"],
     ["npm test", "non-read-only command"],
+    // Every form that names a file to write, as the shell hands the words on.
+    ["printf x | uniq - out.txt", "file-output redirection"],
+    ["uniq -- in out", "file-output redirection"],
+    ["uniq -c - out", "file-output redirection"],
+    ["uniq -- -in -out", "file-output redirection"],
+    ["uniq a*", "file-output redirection"],
+    ["uniq $FILES", "file-output redirection"],
+    ["echo x >&1.txt", "file-output redirection"],
+    ["echo x >&out.txt", "file-output redirection"],
+    ["echo x >& out.txt", "file-output redirection"],
+    ["echo x 2>&1x", "file-output redirection"],
+    ["echo x >&2>f", "file-output redirection"],
+    ["cat <> new.txt", "file-output redirection"],
+    ["sort --outp=out in", "non-read-only command"],
+    ["sort --ou out in", "non-read-only command"],
+    ["sort -Mo out in", "non-read-only command"],
+    ["sort -rno out in", "non-read-only command"],
+    ["sort \\-o out in", "non-read-only command"],
+    ["sort '-o' out in", "non-read-only command"],
+    ["sort {-o,out} in", "unparseable"],
+    ["sort -{o,x} in", "unparseable"],
+    ["sort $'-o' out in", "unparseable"],
+    ["sort * in", "non-read-only command"],
+    ["sort -[o] out in", "non-read-only command"],
+    ["sort ''* in", "non-read-only command"],
+    ["sort \"\"?o out in", "non-read-only command"],
+    ["date --se 2020-01-01", "non-read-only command"],
+    ["date -us 2020-01-01", "non-read-only command"],
+    ["file --comp -m magic", "non-read-only command"],
+    ["rg --hostname-bin ./x foo", "non-read-only command"],
+    ["git diff \"--output=file\"", "non-read-only command"],
+    ["git diff '--output' file", "non-read-only command"],
+    ["git diff --outp=file", "non-read-only command"],
+    ["git log --out file", "non-read-only command"],
+    ["git grep -nO x", "non-read-only command"],
+    ["git grep --open-files x", "non-read-only command"],
+    ["git diff *", "non-read-only command"],
   ];
   for (const [cmd, rule] of block) {
     const v = gate.checkBash(cmd);
@@ -201,13 +254,59 @@ function gateTests() {
   }
   ok("gate blocks a command that is no text", !gate.checkBash(undefined).allow);
 
-  for (const cmd of ["Get-Content a.txt | Select-String foo", "Get-ChildItem -Recurse", "git status", "gci | sort", "morph plugins topic status console:x"]) {
+  const words = gate.splitShell("sort -o 'a b' \"*.x\" *.y -$Z ./*.z");
+  eq("splitShell hands on the words and what the shell may make of them", [words.segments, words.marks], [[["sort", "-o", "a b", "*.x", "*.y", "-$Z", "./*.z"]], [[0, 0, 0, 0, 3, 1, 1]]]);
+  eq("splitPowerShell takes the quotes off", gate.splitPowerShell("git diff \"--output=f\" 'it''s' | Select-String \"a;b|c\" # no\nGet-Date").parts, [["git", "diff", "--output=f", "it's"], ["Select-String", "a;b|c"], ["Get-Date"]]);
+
+  for (const cmd of [
+    "Get-Content a.txt | Select-String foo",
+    "Get-ChildItem -Recurse",
+    "git status",
+    "gci | sort",
+    "morph plugins topic status console:x",
+    "Get-Content 'a (1).txt' | Select-String \"f(x)\"",
+    "git log \"--format=%H %s\" -n 5",
+    "Write-Output \"it's done\"",
+    "git diff --stat # what changed",
+  ]) {
     const v = gate.checkPowerShell(cmd);
     ok("powershell allows `" + cmd + "`", v.allow, v);
   }
   for (const cmd of ["Get-Content a > b", "Set-Content a.txt x", "Get-Content a | Out-File b", "New-Item x", "Remove-Item x", "& { ls }", "Get-Content $(Get-Date)", "Invoke-Expression 'x'", "Get-ChildItem | ForEach-Object { $_ }", "git commit -m x", "python x.py", "Add-Content a b"]) {
     ok("powershell blocks `" + cmd + "`", !gate.checkPowerShell(cmd).allow);
   }
+  // The same read-only rule as bash: nothing runs inside an argument, and an option is the
+  // option it is with its quotes taken off.
+  const psBlock = [
+    ["Write-Output (Remove-Item file)", "subshell"],
+    ["Write-Output (rm file)", "subshell"],
+    ["Get-Content a | Select-String (Set-Content b x)", "subshell"],
+    ["Get-ChildItem | Sort-Object Name).Delete(", "subshell"],
+    ["Write-Output [IO.File]::WriteAllText('f','x')", "subshell"],
+    ["git diff \"--output=file\"", "non-read-only command"],
+    ["git diff '--output=file'", "non-read-only command"],
+    ["git diff \"--output\" file", "non-read-only command"],
+    ["git diff --outp=file", "non-read-only command"],
+    ["git \"-c\" core.pager=evil log", "non-read-only command"],
+    ["\"git\" 'commit' -m x", "non-read-only command"],
+    ["Write-Output x | \"Out-File\" f", "file-output redirection"],
+    ["Get-Content a | 'Set-Content' b", "non-read-only command"],
+    ["Get-Date | \"Remove-Item\"", "non-read-only command"],
+    ["Get-Content a | sort -o b", "non-read-only command"],
+    ["Get-Content a | sort \"--output=b\"", "non-read-only command"],
+    ["Get-Content a -OutFile b", "file-output redirection"],
+    ["Get-Content a \u2014OutFile b", "file-output redirection"],
+    ["Write-Output \u201cx\u201d", "unparseable"],
+    ["Write-Output 'unclosed", "unparseable"],
+    ["Get-ChildItem | % Delete", "non-read-only command"],
+    ["   ", "unparseable"],
+  ];
+  for (const [cmd, rule] of psBlock) {
+    const v = gate.checkPowerShell(cmd);
+    ok("powershell blocks `" + cmd + "`", !v.allow && v.rule === rule, v);
+  }
+  ok("the gate reads PowerShell's command the same way", !gate.checkTool("PowerShell", { command: "Write-Output (Remove-Item file)" }).allow && !gate.checkTool("powershell", { cmd: 'git diff "--output=file"' }).allow && gate.checkTool("powershell", { command: "git diff" }).allow);
+  for (const cmd of ["printf x | uniq - out.txt", "echo x >&1.txt"]) ok("the gate refuses Bash `" + cmd + "`", !gate.checkTool("Bash", { command: cmd }).allow);
 
   // A worker's one rule: Standing Order no_push_main.
   for (const cmd of ["git push origin main", "git push origin HEAD:main", "git push -u origin fix:refs/heads/master", "git add -A && git commit -m x && git push --force origin fix", "git push -f", "git push origin --all", "git push --mirror origin", "cd wt; git push origin +fix:main", "git -C wt push origin main", "git push origin main > push.log 2>&1", "git push origin \"main\""]) {

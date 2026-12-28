@@ -28,13 +28,17 @@ The gate applies to a conversation from the moment it is a Lead (`lead_start`, o
 
 It is an allowlist and it fails closed. A command passes only when every part of it (each side of a pipe, each link of `&&`, `||`, `;`) starts with a command known to only read, in a form known to only read:
 
-- `ls`, `cat`, `head`, `tail`, `grep`, `rg` (without `--pre`), `find` (without `-delete`, `-exec`, `-execdir`, `-ok`, `-fprint*`, `-fls`), `wc`, `stat`, `file`, `pwd`, `date`, `ps`, `echo`, `printf`, `jq`, `cut`, `tr`, `sort` (without `-o`), `uniq`, `diff`, `du`, `df`, `cd` and a few like them;
+- `ls`, `cat`, `head`, `tail`, `grep`, `rg` (without `--pre`), `find` (without `-delete`, `-exec`, `-execdir`, `-ok`, `-fprint*`, `-fls`), `wc`, `stat`, `file`, `pwd`, `date`, `ps`, `echo`, `printf`, `jq`, `cut`, `tr`, `sort` (without `-o`), `uniq` (with one file at most: the second is its output), `diff`, `du`, `df`, `cd` and a few like them;
 - `git` with `log`, `status`, `diff`, `show`, `blame`, `rev-parse`, `ls-files`, `grep`, `rev-list`, `describe`, `ls-tree`, `cat-file`, `merge-base`, the listing forms of `branch`, `tag` and `remote`, `worktree list`, `stash list` (and `-C <dir>`, never `-c`);
 - `sed` only as one print or substitute command without `-i`;
 - `morph plugins topic status|read`, `morph plugins list|validate`;
 - `gh pr view|checks|status|list|diff`, `gh issue view|list|status`, `gh run view|list`.
 
-Refused whatever the command: a redirection into a file (`>`, `>>`; `2>&1` and `> /dev/null` pass), `tee`, `sed -i`, a command substitution (`$( … )`, backticks, also inside double quotes), a process substitution, a subshell, a `{ … }` script block, a here-document, a background `&`, a variable assignment before a command, a command given by path, and every command not on the list (`awk`, `xargs`, `python`, `rm`, `npm`, …). The refusal names the rule and tells the Lead to use `lead_spawn`.
+The gate reads a command's words as the shell hands them on, not as they are typed. Quotes are taken off first (`"--output=f"` is `--output=f`); an option counts in every spelling the command takes it in (`--outp=f`, `-of`, `-uo`); a brace expansion and `$'…'` are refused; and for the commands with an option that writes (`sort`, `find`, `date`, `file`, `rg`, `git`) and for `uniq`, an unquoted pattern that could turn into such an option or into a second file (`sort *`, `uniq a*`) is refused too: quote it or begin it with `./`.
+
+PowerShell commands go by the same rule with PowerShell's words (`Get-…`, `Select-String`, `Sort-Object`, …, and `git`, `gh`, `morph` as above): quotes are taken off the same way, and a parenthesised expression is refused wherever it stands, because it runs what is inside it.
+
+Refused whatever the command: a redirection into a file (`>`, `>>`, `>&file`; `2>&1`, `>&2` and `> /dev/null` pass), `tee`, `sed -i`, a command substitution (`$( … )`, backticks, also inside double quotes), a process substitution, a subshell, a `{ … }` script block, a here-document, a background `&`, a variable assignment before a command, a command given by path, and every command not on the list (`awk`, `xargs`, `python`, `rm`, `npm`, …). The refusal names the rule and tells the Lead to use `lead_spawn`.
 
 **A limit, by design.** The runtime decides which tools a conversation is offered when its session starts. A conversation that becomes a Lead while it runs keeps `write_file` in its list until its next session start (an agent restart, a plugin reload, a settings change); the gate refuses the call all the same, at once. The gate is the enforcement; the shorter tool list is a courtesy to the model.
 

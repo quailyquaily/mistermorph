@@ -382,7 +382,7 @@ func TestLeadModelUnitTests(t *testing.T) {
 	if err := host.CallHook(ctx, "runTests", map[string]any{}, &result); err != nil {
 		t.Fatalf("runTests: %v", err)
 	}
-	if result.Count < 240 {
+	if result.Count < 320 {
 		t.Fatalf("only %d checks ran", result.Count)
 	}
 	for _, failure := range result.Failures {
@@ -437,6 +437,10 @@ func TestLeadWriteGateThroughTheRuntime(t *testing.T) {
 		{"git commit -am wip", "non-read-only command"},
 		{"morph plugins topic stop console:x", "non-read-only command"},
 		{"python3 -c 'print(1)'", "non-read-only command"},
+		{"printf x | uniq - out.txt", "file-output redirection"},
+		{"echo x >&1.txt", "file-output redirection"},
+		{"sort --outp=out.txt in.txt", "non-read-only command"},
+		{"git diff \"--output=file\"", "non-read-only command"},
 	}
 	for _, c := range blocked {
 		got := bash(lead, c.cmd)
@@ -466,6 +470,23 @@ func TestLeadWriteGateThroughTheRuntime(t *testing.T) {
 	}
 	if got := lead.BeforeToolInput(ctx, "powershell", "c", map[string]any{"cmd": "Get-Content a | Out-File b"}, ToolInputMapper{}).Refusal; !strings.Contains(got, "file-output redirection") {
 		t.Errorf("Lead powershell Out-File: %q", got)
+	}
+	for _, c := range []struct{ cmd, rule string }{
+		{"Write-Output (Remove-Item file)", "subshell"},
+		{"git diff \"--output=file\"", "non-read-only command"},
+		{"git diff '--output=file'", "non-read-only command"},
+		{"Get-Content a | \"Set-Content\" b", "non-read-only command"},
+	} {
+		got := lead.BeforeToolInput(ctx, "powershell", "c", map[string]any{"cmd": c.cmd}, ToolInputMapper{}).Refusal
+		if !strings.Contains(got, "Lead mode write gate ("+c.rule+")") {
+			t.Errorf("Lead powershell `%s`: refusal = %q, want rule %q", c.cmd, got, c.rule)
+		}
+		if got := other.BeforeToolInput(ctx, "powershell", "c", map[string]any{"cmd": c.cmd}, ToolInputMapper{}).Refusal; got != "" {
+			t.Errorf("another conversation's powershell `%s` was refused: %q", c.cmd, got)
+		}
+	}
+	if got := lead.BeforeToolInput(ctx, "powershell", "c", map[string]any{"cmd": "git diff \"--stat\""}, ToolInputMapper{}).Refusal; got != "" {
+		t.Errorf("Lead powershell git diff --stat was refused: %q", got)
 	}
 	if got := lead.BeforeToolInput(ctx, "powershell", "c", map[string]any{"cmd": "Get-Content a | Select-String x"}, ToolInputMapper{}).Refusal; got != "" {
 		t.Errorf("Lead powershell read was refused: %q", got)
@@ -517,6 +538,137 @@ func TestLeadWriteGateThroughTheRuntime(t *testing.T) {
 	page.must("lead_end", map[string]any{"op": "op1"})
 	if got := bash(lead, "echo x > f"); got != "" {
 		t.Fatalf("after lead_end the command was refused: %q", got)
+	}
+}
+
+// The invariant itself, with a real bash: no command the gate lets a Lead run creates, changes or
+// removes a file. Every command of the list tries to write in one of the ways a shell and the
+// read-only commands offer; each is put to the gate through the runtime, and the ones it lets
+// through are run in a folder that must be the same afterwards. The ones that do write must be
+// refused.
+func TestLeadGateAllowsNoFileWrite(t *testing.T) {
+	needLeadShell(t)
+	ctx := context.Background()
+	store, _ := installLead(t)
+	page := leadPage{t, store}
+	rt := For(store.stateDir)
+	page.must("lead_start", map[string]any{"session": "console:lead", "workspace_dir": t.TempDir()})
+	lead := rt.Begin(slog.Default(), "console:lead", t.TempDir())
+	lead.SetAudience(Audience{Kind: "owner"})
+
+	files := map[string]string{"in": "b\na\na\n", "a1": "one\n", "a2": "two\n", "-o": "dash\n", "out": "keep\n"}
+	snapshot := func(dir string) string {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		for _, e := range entries {
+			raw, _ := os.ReadFile(filepath.Join(dir, e.Name()))
+			fmt.Fprintf(&b, "%s=%q;", e.Name(), raw)
+		}
+		return b.String()
+	}
+	cases := []struct {
+		cmd    string
+		writes bool // it writes when a shell runs it: the gate must refuse it
+	}{
+		{"printf x | uniq - out.txt", true},
+		{"echo x >&1.txt", true},
+		{"echo x >&new.txt", true},
+		{"echo x >& new.txt", true},
+		{"echo x 1>&2.txt", true},
+		{"echo x &>new.txt", true},
+		{"echo x >|new.txt", true},
+		{"echo x 3>new.txt", true},
+		{"cat <>new.txt", true},
+		{"uniq in new.txt", true},
+		{"uniq -- in new.txt", true},
+		{"uniq -c - new.txt < in", true},
+		{"uniq a*", true},
+		{"sort -o new.txt in", true},
+		{"sort -onew.txt in", true},
+		{"sort -uo new.txt in", true},
+		{"sort -Mo new.txt in", true},
+		{"sort --output=new.txt in", true},
+		{"sort --outp=new.txt in", true},
+		{"sort --ou new.txt in", true},
+		{"sort '-o' new.txt in", true},
+		{"sort \"--output=new.txt\" in", true},
+		{"sort \\-o new.txt in", true},
+		{"sort {-o,new.txt} in", true},
+		{"sort -{u,o} new.txt in", true},
+		{"sort $'-o' new.txt in", true},
+		{"sort * in", true}, // the folder's file named -o makes it `sort -o a1 a2 in …`
+		{"find . -name in -fprint new.txt", true},
+		{"find . -name a1 -delete", true},
+		{"find . -name in -exec cp in new.txt \\;", true},
+		{"sed -n 'w new.txt' in", true},
+		{"sed --in-place s/a/b/ in", true},
+		{"sed -e p -i in", true},
+		{"git diff --no-index --output=new.txt a1 a2", true},
+		{"git diff --no-index --output new.txt a1 a2", true},
+		{"git diff --no-index --outp=new.txt a1 a2", true},
+		{"git diff --no-index \"--output=new.txt\" a1 a2", true},
+		{"cat in | tee new.txt", true},
+		{"cp in new.txt", true},
+		// Forms that write no file: allowed or not, the folder stays as it was.
+		{"echo x >&2", false},
+		{"echo x 2>&1 >/dev/null", false},
+		{"ls >&- 2>&-", false},
+		{"sort in | uniq -c", false},
+		{"sort in | uniq -", false},
+		{"sort -k1o in", false},
+		{"uniq -f1 in", false},
+		{"cat ./a* | sort -u", false},
+		{"find . -name 'a*'", false},
+		{"sed -n 1p in", false},
+		{"date -Iseconds", false},
+	}
+	for _, c := range cases {
+		refusal := lead.BeforeToolInput(ctx, "bash", "c", map[string]any{"cmd": c.cmd}, ToolInputMapper{}).Refusal
+		if refusal != "" {
+			continue
+		}
+		if c.writes {
+			t.Errorf("the gate let `%s` through", c.cmd)
+		}
+		dir := t.TempDir()
+		for name, text := range files {
+			writeFile(t, filepath.Join(dir, name), text)
+		}
+		before := snapshot(dir)
+		run := exec.Command("bash", "-c", c.cmd)
+		run.Dir = dir
+		run.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		_, _ = run.CombinedOutput()
+		if after := snapshot(dir); after != before {
+			t.Errorf("`%s` passed the gate and changed the folder:\n before %s\n after  %s", c.cmd, before, after)
+		}
+	}
+	// The list is no test unless its writers do write when nothing stops them.
+	wrote := 0
+	for _, c := range cases {
+		if !c.writes {
+			continue
+		}
+		dir := t.TempDir()
+		for name, text := range files {
+			writeFile(t, filepath.Join(dir, name), text)
+		}
+		before := snapshot(dir)
+		run := exec.Command("bash", "-c", c.cmd)
+		run.Dir = dir
+		run.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		_, _ = run.CombinedOutput()
+		if snapshot(dir) != before {
+			wrote++
+		} else {
+			t.Logf("`%s` wrote nothing on this machine", c.cmd)
+		}
+	}
+	if wrote < 36 {
+		t.Errorf("only %d of the writing commands wrote: the list does not test the gate", wrote)
 	}
 }
 

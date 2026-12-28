@@ -7,6 +7,12 @@
 // substitution, a subshell, a script block, a here-document, a redirection into a file) is
 // refused, as is every command it does not know.
 //
+// The gate reads the words as the shell hands them to the command, not as they are typed: quotes
+// are taken off, and a word the shell would turn into other words (a brace expansion, a pattern
+// that can match an option's name) is refused where the words decide. An option is known in every
+// spelling the command takes it in: abbreviated (`--outp`), with its value (`--output=f`, `-of`)
+// and in a cluster of short options (`-uo`).
+//
 // Pure functions: no host, no state. hooks.js asks `checkTool` for the tool calls of a Lead.
 
 /** @typedef {{ allow: boolean, rule: string, detail: string }} Verdict */
@@ -25,13 +31,14 @@ const READ_ONLY = new Set([
   "whoami", "uname", "id", "true", "false", "test", "[", "diff", "cmp", "column", "sleep", "cd",
 ]);
 
-// Commands that only read unless one of these options is given.
+// Commands that only read unless one of these options is given. `values` are the command's short
+// options that take a value: what follows one in a cluster (-k2o) is its value, not an option.
 const READ_UNLESS = {
-  find: ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"],
-  sort: ["-o", "--output", "--compress-program"],
-  date: ["-s", "--set"],
-  file: ["-C", "--compile"],
-  rg: ["--pre"],
+  find: { banned: ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"], values: "" },
+  sort: { banned: ["-o", "--output", "--compress-program"], values: "ktST" },
+  date: { banned: ["-s", "--set"], values: "dfrI" },
+  file: { banned: ["-C", "--compile"], values: "meFfP" },
+  rg: { banned: ["--pre", "--hostname-bin"], values: "" },
 };
 
 const GIT_READ = new Set([
@@ -57,38 +64,86 @@ const MORPH_READ = {
   topic: ["status", "read"],
 };
 
-/** An option given as `--name`, `--name=value` or (for a short one) glued to its value. */
-function hasOption(args, options) {
+/**
+ * The banned option the arguments give, in any spelling the command reads it in:
+ * - a long option whole, with `=value`, or shortened (GNU commands and git take any unambiguous
+ *   beginning: `--outp=f` is `--output=f`), so every beginning of a banned name is banned;
+ * - a short option alone, glued to its value (-ofile) or anywhere in a cluster (-uo), up to the
+ *   first short option that takes a value;
+ * - an option of several letters behind one dash (find's -delete), as written.
+ */
+function bannedOption(args, banned, values = "") {
   for (const arg of args) {
-    for (const option of options) {
-      if (arg === option) return option;
-      if (option.startsWith("--") && arg.startsWith(option + "=")) return option;
-      // A short option may be glued to its value (-ofile) or sit in a cluster (-uo).
-      if (option.length === 2 && !arg.startsWith("--") && new RegExp("^-[a-z]*" + option[1]).test(arg)) return option;
+    if (!arg.startsWith("-") || arg === "-" || arg === "--") continue;
+    const long = arg.startsWith("--");
+    const name = long ? arg.split("=")[0] : arg;
+    for (const option of banned) {
+      if (option.startsWith("--")) {
+        if (long && option.startsWith(name)) return option;
+      } else if (option.length > 2) {
+        if (arg === option) return option;
+      } else if (!long) {
+        for (const ch of arg.slice(1)) {
+          if (ch === option[1]) return option;
+          if (values.includes(ch)) break;
+        }
+      }
     }
   }
   return "";
 }
 
+// What the shell may make of a word before the command sees it.
+const WILD = 1; // an unquoted pattern (* ? [) or variable: it may become other words, or several
+const WILD_START = 2; // it begins with an unquoted pattern: a file's name it matches may begin with -
+
+/** A word that may reach the command as an option the gate did not read. */
+function mayBecomeOption(word, mark) {
+  return !!(mark & WILD_START) || (!!(mark & WILD) && word.startsWith("-"));
+}
+
+const QUOTE_IT = " (quote it, or begin it with ./, so that it cannot turn into an option)";
+
 /**
  * Takes a bash command apart into the words of each of its parts.
- * @returns {{ segments: string[][], error?: Verdict }}
+ * `marks` says of each word what the shell may still make of it (WILD, WILD_START).
+ * @returns {{ segments: string[][], marks: number[][], error?: Verdict }}
  */
 export function splitShell(command) {
   const text = String(command);
   /** @type {string[][]} */
   const segments = [[]];
+  /** @type {number[][]} */
+  const marks = [[]];
   /** @type {string | null} */
   let word = null;
-  const push = () => {
-    if (word !== null) segments[segments.length - 1].push(word);
+  let mark = 0;
+  let braces = false;
+  /** @type {Verdict | null} */
+  let late = null;
+  const drop = () => {
     word = null;
+    mark = 0;
+    braces = false;
+  };
+  const push = () => {
+    if (word !== null) {
+      // An unquoted brace in a word is a brace expansion: `sort {-o,out} in` is `sort -o out in`.
+      // Alone ({ } {}) it is none; a `{` or `}` alone is refused as a script block below.
+      if (braces && word !== "{" && word !== "}" && word !== "{}" && !late) {
+        late = no("unparseable", "a brace expansion in " + word + " (quote a brace that is meant as text)");
+      }
+      segments[segments.length - 1].push(word);
+      marks[marks.length - 1].push(mark);
+    }
+    drop();
   };
   const cut = () => {
     push();
     segments.push([]);
+    marks.push([]);
   };
-  const fail = (rule, detail) => ({ segments, error: no(rule, detail) });
+  const fail = (rule, detail) => ({ segments, marks, error: no(rule, detail) });
   const add = (ch) => {
     word = (word === null ? "" : word) + ch;
   };
@@ -126,6 +181,8 @@ export function splitShell(command) {
     if (ch === "`") return fail("command substitution", "a backtick command substitution");
     if (ch === "$") {
       if (next === "(") return fail("command substitution", "a $( … ) command substitution");
+      if (next === "'" || next === '"') return fail("unparseable", "a $'…' or $\"…\" quoted string");
+      mark |= WILD;
       if (next === "{") {
         const end = text.indexOf("}", i);
         const name = end < 0 ? "" : text.slice(i + 2, end);
@@ -145,22 +202,20 @@ export function splitShell(command) {
     }
     if (ch === ">" || (ch === "&" && next === ">")) {
       // The only redirections that write no file: onto another descriptor, and into /dev/null.
+      // The whole word after the operator is the target: `>&2` is descriptor 2, `>&2.txt` and
+      // `>&out` are files.
       if (ch === "&" || (word !== null && !/^\d+$/.test(word))) push();
-      else word = null;
+      else drop();
       let j = ch === "&" ? i + 2 : i + 1;
       if (text[j] === ">") return fail("file-output redirection", "an appending redirection (>>)");
-      if (ch === ">" && text[j] === "&" && /\d/.test(text[j + 1] || "")) {
-        j += 1;
-        while (/\d/.test(text[j + 1] || "")) j++;
-        i = j;
-        continue;
-      }
       if (text[j] === "(") return fail("process substitution", "a >( … ) process substitution");
-      if (text[j] === "|") j++;
+      const dup = ch === ">" && text[j] === "&";
+      if (dup || text[j] === "|") j++;
       while (text[j] === " " || text[j] === "\t") j++;
       let target = "";
       while (j < text.length && !/[\s;|&<>()]/.test(text[j])) target += text[j++];
-      if (target !== "/dev/null") return fail("file-output redirection", "a redirection into " + (target || "a file"));
+      const writesNoFile = target === "/dev/null" || (dup && /^(\d+-?|-)$/.test(target));
+      if (!writesNoFile) return fail("file-output redirection", "a redirection into " + (target || "a file"));
       i = j - 1;
       continue;
     }
@@ -190,14 +245,19 @@ export function splitShell(command) {
       push();
       continue;
     }
+    if (ch === "*" || ch === "?" || ch === "[") mark |= word === null || word === "" ? WILD | WILD_START : WILD;
+    if (ch === "{" || ch === "}") braces = true;
     add(ch);
   }
   push();
-  return { segments };
+  return late ? { segments, marks, error: late } : { segments, marks };
 }
 
 /** @returns {Verdict} */
-function checkGit(args) {
+function checkGit(args, marks = []) {
+  for (let k = 0; k < args.length; k++) {
+    if (mayBecomeOption(args[k], marks[k] || 0)) return no("non-read-only command", "git with the unquoted pattern " + args[k] + QUOTE_IT);
+  }
   let i = 0;
   // Options before the subcommand: only those that say where the repository is.
   for (; i < args.length && args[i].startsWith("-"); i++) {
@@ -208,7 +268,7 @@ function checkGit(args) {
   }
   const sub = args[i] || "";
   const rest = args.slice(i + 1);
-  const banned = hasOption(rest, GIT_BANNED_OPTIONS);
+  const banned = bannedOption(rest, GIT_BANNED_OPTIONS);
   if (banned) return no("non-read-only command", "git " + sub + " " + banned);
   if (GIT_READ.has(sub)) return ok;
   if (sub === "worktree" || sub === "stash") {
@@ -267,26 +327,37 @@ function checkGh(args) {
 /**
  * One part of a command line: its first word must be a command that only reads.
  * @param {string[]} words
+ * @param {number[]} [marks] what the shell may make of each word (splitShell)
  * @returns {Verdict}
  */
-export function checkSegment(words) {
+export function checkSegment(words, marks = []) {
   if (!words.length) return no("unparseable", "an empty command");
   const head = words[0];
   const args = words.slice(1);
+  const argMarks = marks.slice(1);
   if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(head)) return no("non-read-only command", "a variable assignment before the command");
   if (head === "{" || head === "}" || words.includes("{") || words.includes("}")) return no("script block", "a { … } script block");
   if (head === "$MISTERMORPH_BIN" || head === "${MISTERMORPH_BIN}" || head === "morph" || head === "mistermorph") return checkMorph(args);
   if (head.includes("/") || head.includes("$")) return no("non-read-only command", head + " (a command given by path or by variable)");
-  if (head === "git") return checkGit(args);
+  if (head === "git") return checkGit(args, argMarks);
   if (head === "sed") return checkSed(args);
   if (head === "gh") return checkGh(args);
   if (head === "tee") return no("file-output redirection", "tee writes its input to a file");
   if (head === "uniq") {
-    return args.filter((a) => !a.startsWith("-")).length > 1 ? no("file-output redirection", "uniq with an output file") : ok;
+    // uniq writes into its second operand. An operand is every argument that is no option: `-`
+    // (the standard input) is one, and so is everything after `--`. A word the shell may turn
+    // into several (a pattern, a variable) cannot be counted.
+    if (argMarks.some((m) => m & WILD)) return no("file-output redirection", "uniq with a pattern or variable that may name an output file");
+    const end = args.indexOf("--");
+    const operands = args.filter((a, i) => (end >= 0 && i > end) || (a !== "--" && (a === "-" || !a.startsWith("-"))));
+    return operands.length > 1 ? no("file-output redirection", "uniq with an output file") : ok;
   }
   if (Object.prototype.hasOwnProperty.call(READ_UNLESS, head)) {
-    const banned = hasOption(args, READ_UNLESS[head]);
-    return banned ? no("non-read-only command", head + " " + banned) : ok;
+    const spec = READ_UNLESS[head];
+    const banned = bannedOption(args, spec.banned, spec.values);
+    if (banned) return no("non-read-only command", head + " " + banned);
+    const wild = args.find((a, i) => mayBecomeOption(a, argMarks[i] || 0));
+    return wild === undefined ? ok : no("non-read-only command", head + " with the unquoted pattern " + wild + QUOTE_IT);
   }
   if (READ_ONLY.has(head)) return ok;
   if ((head === "perl" || head === "ruby") && args.some((a) => /^-[a-zA-Z]*i/.test(a))) return no("in-place edit", head + " -i editing a file in place");
@@ -299,15 +370,17 @@ export function checkSegment(words) {
  */
 export function checkBash(command) {
   if (typeof command !== "string" || !command.trim()) return no("unparseable", "no command to read");
-  const { segments, error } = splitShell(command);
+  const { segments, marks, error } = splitShell(command);
   if (error) return error;
-  const parts = segments.filter((words, i) => words.length > 0 || i < segments.length - 1);
-  if (!parts.length) return no("unparseable", "no command to read");
-  for (const words of parts) {
-    const verdict = checkSegment(words);
+  let any = false;
+  for (let i = 0; i < segments.length; i++) {
+    // The empty part after a closing `;` or newline is no command; any other empty part is refused.
+    if (!segments[i].length && i === segments.length - 1) continue;
+    any = true;
+    const verdict = checkSegment(segments[i], marks[i]);
     if (!verdict.allow) return verdict;
   }
-  return ok;
+  return any ? ok : no("unparseable", "no command to read");
 }
 
 const PS_WRITERS = [
@@ -322,6 +395,64 @@ const PS_READERS = new Set([
 ]);
 
 /**
+ * Takes a PowerShell command line apart into the words of each statement and pipeline part, as
+ * PowerShell hands them on: quotes are taken off, so `"--output=f"` is the option it is for the
+ * command that gets it. Anything that runs inside an argument is refused: a parenthesised
+ * expression runs its command wherever it stands (`Write-Output (Remove-Item f)`).
+ * @returns {{ parts: string[][], error?: Verdict }}
+ */
+export function splitPowerShell(command) {
+  const text = String(command);
+  /** @type {string[][]} */
+  const parts = [[]];
+  /** @type {string | null} */
+  let word = null;
+  const push = () => {
+    if (word !== null) parts[parts.length - 1].push(word);
+    word = null;
+  };
+  const fail = (rule, detail) => ({ parts, error: no(rule, detail) });
+  // PowerShell reads the typographic quotes as quotes too; the gate does not guess which.
+  if (/[\u2018-\u201f]/.test(text)) return fail("unparseable", "a typographic quote");
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "'" || ch === '"') {
+      // Inside quotes the quote itself is written twice.
+      let j = i + 1;
+      let inner = "";
+      for (; j < text.length; j++) {
+        if (text[j] !== ch) inner += text[j];
+        else if (text[j + 1] === ch) inner += text[j++];
+        else break;
+      }
+      if (j >= text.length) return fail("unparseable", "an unclosed quote");
+      word = (word === null ? "" : word) + inner;
+      i = j;
+      continue;
+    }
+    if (ch === "(" || ch === ")") return fail("subshell", "a ( … ) expression, which runs what is inside it");
+    if (ch === "#" && word === null) {
+      const end = text.indexOf("\n", i);
+      if (end < 0) break;
+      i = end - 1;
+      continue;
+    }
+    if (ch === "|" || ch === ";" || ch === "\n") {
+      push();
+      parts.push([]);
+      continue;
+    }
+    if (ch === " " || ch === "\t" || ch === "\r") {
+      push();
+      continue;
+    }
+    word = (word === null ? "" : word) + ch;
+  }
+  push();
+  return { parts };
+}
+
+/**
  * A PowerShell command line: the same rule with PowerShell's words.
  * @returns {Verdict}
  */
@@ -333,34 +464,33 @@ export function checkPowerShell(command) {
   if (text.includes("{") || text.includes("}")) return no("script block", "a { … } script block");
   if (text.includes("`")) return no("unparseable", "a backtick escape");
   if (text.includes("&")) return no("non-read-only command", "the call operator &");
-  for (const part of text.split(/[|;\n]/)) {
-    const words = part.trim().split(/\s+/).filter(Boolean);
+  const { parts, error } = splitPowerShell(text);
+  if (error) return error;
+  let any = false;
+  for (const words of parts) {
     if (!words.length) continue;
-    const head = words[0].replace(/^["']|["']$/g, "").toLowerCase();
+    any = true;
+    const head = words[0].toLowerCase();
     for (const word of words) {
-      const w = word.toLowerCase();
+      // A parameter's dash may be typed as an en dash, an em dash or a horizontal bar.
+      const w = word.toLowerCase().replace(/^[\u2013\u2014\u2015]/, "-");
       if (PS_WRITERS.includes(w)) return no(w === "out-file" || w === "tee-object" || w === "tee" ? "file-output redirection" : "non-read-only command", word + " writes");
-      if (w === "-outfile") return no("file-output redirection", word);
+      if (/^-outf/.test(w)) return no("file-output redirection", word);
+    }
+    const args = words.slice(1);
+    // Where PowerShell has no alias of the name (not on Windows), `sort` is the program.
+    if (Object.prototype.hasOwnProperty.call(READ_UNLESS, head)) {
+      const banned = bannedOption(args, READ_UNLESS[head].banned, READ_UNLESS[head].values);
+      if (banned) return no("non-read-only command", head + " " + banned);
     }
     if (/^get-[a-z]+$/.test(head) || PS_READERS.has(head)) continue;
-    if (head === "git") {
-      const verdict = checkGit(words.slice(1));
-      if (!verdict.allow) return verdict;
-      continue;
-    }
-    if (head === "morph" || head === "mistermorph" || head === "$env:mistermorph_bin") {
-      const verdict = checkMorph(words.slice(1));
-      if (!verdict.allow) return verdict;
-      continue;
-    }
-    if (head === "gh") {
-      const verdict = checkGh(words.slice(1));
-      if (!verdict.allow) return verdict;
-      continue;
-    }
-    return no("non-read-only command", words[0] + " is not on the Lead's list of read-only commands");
+    let verdict = no("non-read-only command", words[0] + " is not on the Lead's list of read-only commands");
+    if (head === "git") verdict = checkGit(args);
+    else if (head === "morph" || head === "mistermorph" || head === "$env:mistermorph_bin") verdict = checkMorph(args);
+    else if (head === "gh") verdict = checkGh(args);
+    if (!verdict.allow) return verdict;
   }
-  return ok;
+  return any ? ok : no("unparseable", "no command to read");
 }
 
 // Tool names as hooks see them (Claude Code's spelling) and as the runtime names them.
