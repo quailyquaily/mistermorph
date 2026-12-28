@@ -21,6 +21,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/coderusage"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
+	"github.com/quailyquaily/mistermorph/internal/outputfmt"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/proctrack"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
@@ -205,6 +207,24 @@ func newDirectCoderQuestionID() string {
 	return "q_" + hex.EncodeToString(raw[:])
 }
 
+func directCoderAskDedupKey(ctx context.Context, q codersessions.Question) string {
+	if id := codersessions.AskIDFromContext(ctx); id != "" {
+		return "id:" + id
+	}
+	var b strings.Builder
+	if q.ChoicesOnly {
+		b.WriteString("q:1\x00")
+	} else {
+		b.WriteString("q:0\x00")
+	}
+	b.WriteString(strings.TrimSpace(q.Text))
+	for _, opt := range q.Options {
+		b.WriteByte('\x00')
+		b.WriteString(strings.TrimSpace(opt))
+	}
+	return b.String()
+}
+
 func formatDirectCoderPromptWithFiles(prompt string, references []daemonruntime.FileReference, workspaceDir string, fileCacheDir string) (string, error) {
 	prompt = strings.TrimSpace(prompt)
 	if len(references) == 0 {
@@ -333,6 +353,16 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	eventSink, _ := agent.EventSinkFromContext(ctx)
 	scope := directCoderTopicScope(job.TopicID)
 	canAsk := askUser != nil
+
+	var pluginRun *plugins.Run
+	if stateDir := strings.TrimSpace(generation.paths.StateDir); stateDir != "" && strings.TrimSpace(generation.paths.PluginsDir) != "" {
+		sessionKey := buildConsoleConversationKey(job.TopicID)
+		pluginRun = plugins.For(stateDir).Begin(generation.logger, sessionKey, cwd)
+		if pluginRun != nil {
+			pluginRun.SetSessionID(sessionKey)
+			pluginRun.SetAudience(plugins.Audience{Kind: "owner"})
+		}
+	}
 
 	var (
 		streamMu         sync.Mutex
@@ -507,6 +537,7 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	}
 
 	if canAsk {
+		var seenQuestions sync.Map
 		sessReq.Ask = func(askCtx context.Context, q codersessions.Question) (codersessions.Answer, error) {
 			waitCtx := askCtx
 			if userwait.TrackerFromContext(waitCtx) == nil {
@@ -520,6 +551,21 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 			}
 			for _, option := range q.Options {
 				question.Options = append(question.Options, taskruntime.UserQuestionOption{Label: option})
+			}
+			if pluginRun.HasTurnEnd() {
+				dedupKey := directCoderAskDedupKey(askCtx, q)
+				if _, loaded := seenQuestions.LoadOrStore(dedupKey, true); !loaded {
+					askSummary := plugins.RedactTurnText(approvalGuardForGeneration(generation), q.Text)
+					waitingKind := taskruntime.ClassifyQuestionWaitingKind(q.ChoicesOnly, q.Options)
+					go pluginRun.TurnEndWith(context.WithoutCancel(askCtx), taskText, nil, "", plugins.TurnEndEvent{
+						Outcome:     plugins.TurnOutcomeWaiting,
+						RunSource:   plugins.RunSourceChat,
+						Engine:      plugins.TurnEngineCoder,
+						Coder:       backend,
+						WaitingKind: waitingKind,
+						AskSummary:  askSummary,
+					})
+				}
 			}
 			ans, askErr := askUser(askCtx, question)
 			return codersessions.Answer{Option: ans.Option, Text: ans.Text}, askErr
@@ -547,7 +593,39 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	}
 	recordDirectCoderUsage(ctx, generation.paths.UsageDBPath, generation.logger, usageRun, usageQuota)
 
+	var turnUsage *plugins.Usage
+	if !usageRun.Empty() {
+		totals := usageRun.Total()
+		turnUsage = &plugins.Usage{
+			InputTokens:  totals.InputTokens,
+			OutputTokens: totals.OutputTokens,
+			TotalTokens:  totals.InputTokens + totals.OutputTokens,
+			CostUSD:      usageRun.Cost(),
+		}
+	}
+
 	if runErr != nil {
+		if pluginRun.HasTurnEnd() {
+			outcome := plugins.TurnOutcomeError
+			errSummary := ""
+			if taskdomain.EndedByCancellation(ctx, runErr) {
+				outcome = plugins.TurnOutcomeCancelled
+			} else {
+				errSummary = strings.TrimSpace(outputfmt.FormatErrorForDisplay(runErr))
+				if errSummary == "" {
+					errSummary = strings.TrimSpace(runErr.Error())
+				}
+				errSummary = plugins.RedactTurnText(approvalGuardForGeneration(generation), errSummary)
+			}
+			go pluginRun.TurnEndWith(context.WithoutCancel(ctx), taskText, nil, "", plugins.TurnEndEvent{
+				Outcome:   outcome,
+				RunSource: plugins.RunSourceChat,
+				Engine:    plugins.TurnEngineCoder,
+				Coder:     backend,
+				Error:     errSummary,
+				Usage:     turnUsage,
+			})
+		}
 		return nil, agentCtx, runErr
 	}
 
@@ -561,10 +639,20 @@ func (r *consoleLocalRuntime) runDirectCoderTask(
 	if outputGuard := approvalGuardForGeneration(generation); outputGuard != nil && outputGuard.Enabled() {
 		finalText, _ = outputGuard.RedactString(finalText)
 	}
-	return &agent.Final{
+	final := &agent.Final{
 		Output: finalText,
 		Plan:   finalPlan,
-	}, agentCtx, nil
+	}
+	if reply := outputfmt.FormatFinalOutput(final); reply != "" && pluginRun.HasTurnEnd() {
+		go pluginRun.TurnEndWith(context.WithoutCancel(ctx), taskText, nil, reply, plugins.TurnEndEvent{
+			Outcome:   plugins.TurnOutcomeDone,
+			RunSource: plugins.RunSourceChat,
+			Engine:    plugins.TurnEngineCoder,
+			Coder:     backend,
+			Usage:     turnUsage,
+		})
+	}
+	return final, agentCtx, nil
 }
 
 func recordDirectCoderUsage(ctx context.Context, usageDBPath string, logger *slog.Logger, run coderusage.Run, quota *coderusage.Quota) {

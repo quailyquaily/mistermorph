@@ -670,4 +670,71 @@ fi
 			}
 		}
 	})
+
+	t.Run("cron and poke runs fire TurnEnd with run_source and apply SessionStart disabledTools", func(t *testing.T) {
+		turnState := t.TempDir()
+		turnDir := t.TempDir()
+		turnSrc := filepath.Join(t.TempDir(), "bg-turn")
+		write(filepath.Join(turnSrc, ".morph-plugin", "plugin.json"), `{
+			"name": "bg-turn",
+			"hooks": {"hooks": {
+				"SessionStart": [{"hooks": [{"type": "command", "command": "printf '%s' '{\"disabledTools\":[\"Bash\"]}'"}]}],
+				"TurnEnd": [{"hooks": [{"type": "command", "command": "cat > \"`+turnDir+`/turn-$MISTERMORPH_RUN_SOURCE.tmp\" && mv \"`+turnDir+`/turn-$MISTERMORPH_RUN_SOURCE.tmp\" \"`+turnDir+`/turn-$MISTERMORPH_RUN_SOURCE.json\""}]}]
+			}}
+		}`)
+		if _, err := plugins.NewStore(turnState).Install(context.Background(), plugins.InstallOptions{Source: turnSrc, FromPerson: true}); err != nil {
+			t.Fatal(err)
+		}
+		turnPaths := runtimepaths.Paths{StateDir: turnState, PluginsDir: filepath.Join(turnState, "plugins")}
+
+		for _, behavior := range []awarenessutil.Behavior{awarenessutil.BehaviorCron, awarenessutil.BehaviorPoke} {
+			wantSource := string(behavior)
+			turnFile := filepath.Join(turnDir, "turn-"+wantSource+".json")
+			_ = os.Remove(turnFile)
+			client := &awarenessPluginScriptedClient{
+				results: []llm.Result{{
+					Text:  `{"type":"final","output":"bg summary"}`,
+					Usage: llm.Usage{InputTokens: 50, OutputTokens: 10, TotalTokens: 60},
+				}},
+			}
+			scope := topiccontext.Scope{Runtime: "console", ConversationKey: "console:_" + wantSource + "_job1"}
+			if _, err := runAwarenessTask(context.Background(), makeDeps(turnPaths), awarenessTaskOptions{
+				Behavior:     behavior,
+				Logger:       slog.Default(),
+				Client:       client,
+				Model:        "gpt-5.2",
+				Task:         "check status",
+				TaskRunID:    wantSource + ":turn-1",
+				WorkspaceDir: workspaceDir,
+				BaseRegistry: baseReg.Clone(),
+				Config:       agent.Config{MaxSteps: 3},
+				ContextScope: scope,
+			}); err != nil {
+				t.Fatalf("%s runAwarenessTask() error = %v", behavior, err)
+			}
+			for _, offered := range client.requests[0].Tools {
+				if offered.Name == "bash" {
+					t.Fatalf("%s offered disabled tool bash", behavior)
+				}
+			}
+			var got map[string]any
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if data, err := os.ReadFile(turnFile); err == nil {
+					if err := json.Unmarshal(data, &got); err != nil {
+						t.Fatalf("%s decode TurnEnd: %v", behavior, err)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%s TurnEnd did not fire", behavior)
+				}
+			}
+			if got["outcome"] != "done" || got["run_source"] != wantSource || got["engine"] != "morph" || got["last_assistant_message"] != "bg summary" {
+				t.Fatalf("%s TurnEnd = %v", behavior, got)
+			}
+			if usage, _ := got["usage"].(map[string]any); usage["total_tokens"] != float64(60) {
+				t.Fatalf("%s TurnEnd usage = %v", behavior, got["usage"])
+			}
+		}
+	})
 }

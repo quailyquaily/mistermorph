@@ -470,9 +470,10 @@ func (h *codeModeHost) search(ctx context.Context, op codemode.Op) (string, erro
 		limit = toolSearchMaxSize
 	}
 	search := h.st.search
+	canSearchHidden := search != nil && !h.e.isToolDisabled(toolSearchToolName)
 	var matches []toolSearchMatch
 	if op.Server != "" {
-		if search == nil || search.opts.Catalog == nil {
+		if !canSearchHidden || search.opts.Catalog == nil {
 			return "", fmt.Errorf("no servers can be searched in this run")
 		}
 		serverTools, err := search.opts.Catalog.ConnectServer(ctx, op.Server)
@@ -480,23 +481,26 @@ func (h *codeModeHost) search(ctx context.Context, op codemode.Op) (string, erro
 			return "", err
 		}
 		for _, tool := range serverTools {
+			if h.e.isToolDisabled(tool.Name()) {
+				continue
+			}
 			if m, ok := matchTool(query, tool); ok && !codeModeExcluded(tool.Name(), tool) {
 				matches = append(matches, m)
 			}
 		}
 	} else {
 		for _, tool := range h.e.registry.All() {
-			if codeModeExcluded(tool.Name(), tool) {
+			if h.e.isToolDisabled(tool.Name()) || codeModeExcluded(tool.Name(), tool) {
 				continue
 			}
-			if _, visible := h.e.lookupTool(h.st, tool.Name()); !visible && (search == nil || !search.opts.Hidden(tool)) {
+			if _, visible := h.e.lookupTool(h.st, tool.Name()); !visible && (!canSearchHidden || !search.opts.Hidden(tool)) {
 				continue
 			}
 			if m, ok := matchTool(query, tool); ok {
 				matches = append(matches, m)
 			}
 		}
-		if search != nil {
+		if canSearchHidden {
 			matches = append(matches, matchServers(search.opts.Catalog, query)...)
 		}
 	}

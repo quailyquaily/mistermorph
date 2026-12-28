@@ -716,6 +716,7 @@ func (t *claudeTask) finish(p map[string]any) {
 // control answers a request Claude Code puts to its host. The one it is started to send is
 // can_use_tool: a permission prompt, or its own question to the user (the AskUserQuestion tool).
 func (t *claudeTask) control(ctx context.Context, p map[string]any) error {
+	ctx = WithAskID(ctx, claudeString(p, "request_id"))
 	t.assistantTextComplete = false
 	clear(t.blockSentText)
 	clear(t.blockSentThinking)
@@ -775,7 +776,7 @@ func (t *claudeTask) respond(ctx context.Context, p map[string]any, response map
 func (t *claudeTask) questions(ctx context.Context, input map[string]any) (map[string]string, error) {
 	list, _ := input["questions"].([]any)
 	answers := map[string]string{}
-	for _, value := range list {
+	for idx, value := range list {
 		item, _ := value.(map[string]any)
 		text := claudeString(item, "question")
 		if text == "" {
@@ -798,7 +799,7 @@ func (t *claudeTask) questions(ctx context.Context, input map[string]any) (map[s
 			}
 		}
 		t.setStep(claudeStepQuestion)
-		a, err := ask(ctx, t.req, q)
+		a, err := ask(WithSubAskID(ctx, fmt.Sprint(idx)), t.req, q)
 		if err != nil {
 			return nil, err
 		}

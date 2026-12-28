@@ -161,23 +161,32 @@ func (e *Engine) startToolSearch(ctx context.Context, names []string, found []st
 	search := &runToolSearch{opts: e.toolSearch, visible: make(map[string]bool)}
 	var missing []string
 	for _, name := range dedupeNames(names) {
+		if e.isToolDisabled(name) {
+			continue
+		}
 		if _, ok := e.registry.Get(name); !ok {
 			missing = append(missing, name)
 		}
 	}
 	if len(missing) > 0 && e.toolSearch.Catalog != nil {
 		for _, tool := range e.toolSearch.Catalog.LoadTools(ctx, missing) {
+			if e.isToolDisabled(tool.Name()) {
+				continue
+			}
 			if _, exists := e.registry.Get(tool.Name()); !exists {
 				_ = e.registry.Register(tool)
 			}
 		}
 	}
 	for _, tool := range e.registry.All() {
-		if !e.toolSearch.Hidden(tool) {
+		if !e.isToolDisabled(tool.Name()) && !e.toolSearch.Hidden(tool) {
 			search.visible[tool.Name()] = true
 		}
 	}
 	for _, name := range dedupeNames(names) {
+		if e.isToolDisabled(name) {
+			continue
+		}
 		if _, ok := e.registry.Get(name); ok {
 			search.visible[name] = true
 		} else {
@@ -252,6 +261,9 @@ func (e *Engine) unknownToolMessage(st *engineLoopState, name string) string {
 	if st == nil || st.search == nil {
 		return fmt.Sprintf("Error: tool '%s' not found. Available tools: %s", name, e.registry.ToolNames())
 	}
+	if e.isToolDisabled(toolSearchToolName) {
+		return fmt.Sprintf("Error: tool '%s' not found. Available tools: %s", name, e.visibleRegistry(st.search).ToolNames())
+	}
 	return fmt.Sprintf("Error: tool '%s' is not available. Available tools: %s. Use %s to find other tools; a found tool can be called from the next step.",
 		name, e.visibleRegistry(st.search).ToolNames(), toolSearchToolName)
 }
@@ -283,7 +295,7 @@ func (e *Engine) applyFoundTools(st *engineLoopState) {
 	added := make([]string, 0, len(pending)+len(search.handoff))
 	for _, tool := range search.handoff {
 		name := tool.Name()
-		if search.visible[name] {
+		if e.isToolDisabled(name) || search.visible[name] {
 			continue
 		}
 		if _, exists := e.registry.Get(name); !exists {
@@ -298,7 +310,7 @@ func (e *Engine) applyFoundTools(st *engineLoopState) {
 	search.handoff = nil
 	for _, tool := range pending {
 		name := tool.Name()
-		if search.visible[name] {
+		if e.isToolDisabled(name) || search.visible[name] {
 			continue
 		}
 		if _, exists := e.registry.Get(name); !exists {
@@ -427,6 +439,9 @@ func (t *toolSearchTool) Execute(ctx context.Context, params map[string]any) (st
 			return "", fmt.Errorf("%v (retrying may help if the server was briefly unreachable)", err)
 		}
 		for _, tool := range serverTools {
+			if t.engine.isToolDisabled(tool.Name()) {
+				continue
+			}
 			if m, ok := matchTool(query, tool); ok {
 				matches = append(matches, m)
 			}

@@ -456,6 +456,7 @@ func (s *session) codex(ctx context.Context, req Request) (output string, run co
 	return
 }
 func (s *session) codexQuestion(ctx context.Context, req Request, m message) error {
+	ctx = WithAskID(ctx, string(m.ID))
 	if m.Method == "item/tool/requestUserInput" {
 		var p struct {
 			Questions []struct {
@@ -470,12 +471,16 @@ func (s *session) codexQuestion(ctx context.Context, req Request, m message) err
 			return err
 		}
 		answers := map[string]any{}
-		for _, q := range p.Questions {
+		for idx, q := range p.Questions {
 			question := Question{Text: q.Question}
 			for _, o := range q.Options {
 				question.Options = append(question.Options, o.Label)
 			}
-			a, err := ask(ctx, req, question)
+			subID := strings.TrimSpace(q.ID)
+			if subID == "" {
+				subID = fmt.Sprint(idx)
+			}
+			a, err := ask(WithSubAskID(ctx, subID), req, question)
 			if err != nil {
 				if ctx.Err() != nil {
 					stopCtx, cancel := context.WithTimeout(context.Background(), cancelGraceWindow)
