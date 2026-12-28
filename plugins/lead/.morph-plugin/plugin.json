@@ -1,0 +1,201 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "lead",
+  "id": "com.mistermorph.lead",
+  "title": "Lead",
+  "version": "1.0.0",
+  "description": "One brain, many hands: a conversation becomes a Lead that plans and coordinates but is physically unable to change files (write tools are taken away and every shell command must be read-only), and hands the work to squads of worker conversations, each in a Git worktree of its own, on the agent's engine or on different coding CLIs. Workers' stops reach the Lead as one batched report; what a worker asks is the owner's to answer (Needs you). A scan of the project's packages, test commands and 30 days of Git churn proposes the areas and their objectives; Standing Orders hold a USD budget with a circuit-breaker, a plan the owner confirms, and an objective debrief by test exit codes; failed pull request checks go back to their worker three times at most.",
+  "files": [
+    "README.md",
+    "hooks.js",
+    "tools.js",
+    "service.js",
+    "lib/lead.js",
+    "lib/gate.js",
+    "hooks/hooks.json",
+    "hooks/lead.sh",
+    "hooks/lead_helper.py",
+    "canvas/index.html",
+    "canvas/state.json",
+    "canvas/actions.js",
+    "skills/lead/SKILL.md"
+  ],
+  "capabilities": ["workspace", "orchestration"],
+  "hooks": "./hooks/hooks.json",
+  "config": [
+    {
+      "key": "budget_usd",
+      "type": "number",
+      "label": "Budget (USD)",
+      "description": "Standing Order: what a Lead and all its workers may cost. Over it, running workers are stopped and the operation waits for you to raise the budget or end it. 0: no limit.",
+      "default": 20,
+      "min": 0
+    },
+    {
+      "key": "confirm_brief",
+      "type": "boolean",
+      "label": "Confirm the plan",
+      "description": "Standing Order: no worker starts until you click Confirm Plan on the Lead page.",
+      "default": true
+    },
+    {
+      "key": "fix_ci",
+      "type": "boolean",
+      "label": "CI auto-fix",
+      "description": "Send a worker the failed checks of its pull request (read with your local gh), three times at most; then it is yours.",
+      "default": true
+    },
+    {
+      "key": "engineer_coder",
+      "type": "string",
+      "label": "Engineer coding CLI",
+      "description": "Run engineers in an external coding CLI (claude, codex, agy, grok, copilot) unless the Lead names another. Empty: the agent's engine.",
+      "placeholder": "codex"
+    },
+    {
+      "key": "reviewer_coder",
+      "type": "string",
+      "label": "Reviewer coding CLI",
+      "description": "Run reviewers in this coding CLI. Pick another backend than the engineers' so the two do not share blind spots. Empty: the first installed CLI that differs from Engineer #1's, else the agent's engine.",
+      "placeholder": "claude"
+    },
+    {
+      "key": "reviewer_model_profile",
+      "type": "string",
+      "label": "Reviewer model profile",
+      "description": "LLM profile for reviewers on the agent's engine, when no reviewer coding CLI is set and it differs from Engineer #1's backend."
+    },
+    {
+      "key": "objective_timeout_s",
+      "type": "number",
+      "label": "Objective time limit (seconds)",
+      "description": "How long one objective's test command may run in a debrief.",
+      "default": 600,
+      "min": 10,
+      "max": 7200,
+      "integer": true
+    }
+  ],
+  "service": {
+    "entry": "service.js"
+  },
+  "tools": {
+    "entry": "tools.js",
+    "description": "Lead mode: make this conversation a write-blocked coordinator, propose a plan, start worker conversations in worktrees of their own (engineers and reviewers on different backends), read bounded excerpts of them, see the board, the spend and what waits for the owner, ask for the objective debrief and for a look at CI.",
+    "on_demand": true
+  },
+  "canvas": {
+    "entry": "canvas/index.html",
+    "surface": "both",
+    "start_expanded": false,
+    "instructions": "lead_enter: the owner switched this conversation to Lead mode on the Lead page. Call plugin_lead__lead_status; if it says this conversation is not a Lead, run `echo $MISTERMORPH_SESSION_ID` and call plugin_lead__lead_start with that output as `session`. Then follow the skill $lead:lead and tell the owner in two sentences what you will do next. Change no file.",
+    "actions": [
+      { "name": "lead_enter", "confirm": false, "schema": { "type": "object", "properties": {}, "additionalProperties": false } },
+      {
+        "name": "lead_start",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "session": { "type": "string", "maxLength": 200 },
+            "workspace_dir": { "type": "string", "maxLength": 1024 },
+            "title": { "type": "string", "maxLength": 120 }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "lead_end",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "timeout": 20,
+        "schema": { "type": "object", "properties": { "op": { "type": "string" } }, "additionalProperties": false }
+      },
+      {
+        "name": "end_operation",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "timeout": 20,
+        "schema": { "type": "object", "properties": { "op": { "type": "string" } }, "additionalProperties": false }
+      },
+      {
+        "name": "confirm_plan",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "timeout": 20,
+        "schema": { "type": "object", "properties": { "op": { "type": "string" } }, "additionalProperties": false }
+      },
+      {
+        "name": "raise_budget",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "required": ["amount"],
+          "properties": { "op": { "type": "string" }, "amount": { "type": "number", "exclusiveMinimum": 0 } },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "set_orders",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "op": { "type": "string" },
+            "budget_usd": { "type": "number", "minimum": 0 },
+            "worktrees": { "type": "boolean" },
+            "confirm_brief": { "type": "boolean" },
+            "fix_ci": { "type": "boolean" },
+            "formation": { "type": "string", "enum": ["pincer", "relay", "race"] }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "scaffold",
+        "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/lead.sh\" scaffold",
+        "confirm": false,
+        "timeout": 90,
+        "schema": {
+          "type": "object",
+          "properties": { "op": { "type": "string" }, "workspace_dir": { "type": "string", "maxLength": 1024 } },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "debrief",
+        "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/lead.sh\" debrief",
+        "confirm": true,
+        "timeout": 30,
+        "schema": {
+          "type": "object",
+          "properties": { "op": { "type": "string" }, "child": { "type": "string" } },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "check_ci",
+        "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/lead.sh\" check-ci",
+        "confirm": false,
+        "timeout": 120,
+        "schema": {
+          "type": "object",
+          "properties": { "op": { "type": "string" }, "child": { "type": "string" } },
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

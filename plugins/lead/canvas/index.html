@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lead</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f5f3; --panel: #e9ebe7; --card: #ffffff; --ink: #1d1f1c; --soft: #666b63; --line: #d5d9d1;
+    --accent: #2f6f5e; --accent-ink: #ffffff; --accent-bg: #dff0ea; --warn: #a85a08; --warn-bg: #fcefd9;
+    --bad: #b3261e; --bad-bg: #fbe9e7; --ok: #2c7a4b; --ok-bg: #e2f3e8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1a; --panel: #222524; --card: #2a2e2c; --ink: #e9ece9; --soft: #9da39e; --line: #383d3a;
+      --accent: #7fcdb6; --accent-ink: #0f1513; --accent-bg: #1d3a32; --warn: #f0b467; --warn-bg: #3a2c17;
+      --bad: #f28b82; --bad-bg: #3b1f1d; --ok: #8fd3a8; --ok-bg: #1d3327;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 10px 12px 24px; }
+  button, select, input { font: inherit; color: inherit; }
+  button { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px; cursor: pointer; min-height: 30px; white-space: nowrap; }
+  button:hover { border-color: var(--soft); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.danger { color: var(--bad); }
+  button.small { min-height: 24px; padding: 1px 8px; font-size: 12px; }
+  select, input { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; }
+  input[type=number] { width: 84px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  header h1 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+  .grow { flex: 1 1 auto; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); margin: 0 0 6px; }
+  section { margin-top: 16px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; border-radius: 99px; padding: 1px 9px; font-size: 12px; background: var(--panel); color: var(--soft); white-space: nowrap; }
+  .chip b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .chip.run { background: var(--accent-bg); color: var(--accent); }
+  .chip.wait { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+  .chip.bad { background: var(--bad-bg); color: var(--bad); }
+  .chip.ok { background: var(--ok-bg); color: var(--ok); }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .note { margin-bottom: 8px; padding: 6px 10px; border-radius: 7px; background: var(--bad-bg); color: var(--bad); overflow-wrap: anywhere; }
+  .soft { color: var(--soft); }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+  .empty { color: var(--soft); text-align: center; padding: 32px 12px; max-width: 560px; margin: 0 auto; }
+  .empty h3 { color: var(--ink); font-size: 16px; margin: 0 0 6px; }
+  #needs { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; }
+  #needs h2 { margin: 0 0 6px; color: var(--warn); }
+  .need { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+  .need:first-of-type { border-top: 0; }
+  .need p { margin: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--soft); font-weight: 600; padding: 3px 6px; }
+  td { padding: 5px 6px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .scroll { overflow-x: auto; }
+  .meter { display: inline-block; width: 110px; height: 7px; border-radius: 4px; background: var(--line); overflow: hidden; vertical-align: middle; }
+  .meter i { display: block; height: 100%; background: var(--accent); }
+  .meter.over i { background: var(--bad); }
+  details pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; background: var(--panel); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+  label.opt { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="notes"></div>
+<div id="app"></div>
+<script>
+(function () {
+  "use strict";
+  var state = null;
+  var init = { actions: [], chat: false, can_open_session: false, context: null };
+  var live = {};
+  var picked = "";
+  var errors = [];
+  var busy = {};
+  var seq = 0;
+  var pending = {};
+  var watched = "";
+
+  function post(message) {
+    if (window.nsh && window.nsh.postMessage) window.nsh.postMessage(JSON.stringify(message));
+  }
+
+  // Elements are built with text nodes only: nothing from the state is ever parsed as HTML.
+  function h(tag, attrs) {
+    var el = document.createElement(tag);
+    for (var key in attrs || {}) {
+      var value = attrs[key];
+      if (value == null || value === false) continue;
+      if (key === "class") el.className = value;
+      else if (key === "onclick") el.addEventListener("click", value);
+      else if (key === "onchange") el.addEventListener("change", value);
+      else if (key === "style") el.style.cssText = value;
+      else if (key in el && key !== "list") el[key] = value;
+      else el.setAttribute(key, value);
+    }
+    for (var i = 2; i < arguments.length; i++) {
+      var child = arguments[i];
+      if (child == null || child === false) continue;
+      if (Array.isArray(child)) child.forEach(function (c) { if (c != null && c !== false) el.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+      else el.appendChild(typeof child === "string" || typeof child === "number" ? document.createTextNode(String(child)) : child);
+    }
+    return el;
+  }
+
+  function act(name, args, then) {
+    var id = "a" + ++seq;
+    busy[name] = true;
+    if (then) pending[id] = then;
+    post({ action: name, args: args || {}, req_id: id });
+    render();
+  }
+
+  function money(n) {
+    return "$" + (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
+  }
+
+  function ops() {
+    if (!state || !state.ops) return [];
+    return (state.order || []).map(function (id) { return state.ops[id]; }).filter(function (op) { return op && op.phase !== "ended"; });
+  }
+
+  function current() {
+    var all = ops();
+    return all.filter(function (op) { return op.id === picked; })[0] || all[all.length - 1] || null;
+  }
+
+  function workspaceDir() {
+    return init.context && init.context.workspace ? init.context.workspace.dir : "";
+  }
+
+  // Lead mode on: beside a conversation, a chat task tells the page the conversation's key (and
+  // tells the agent), and the key makes that conversation the Lead at once.
+  function enter() {
+    if (init.chat && init.actions.indexOf("lead_enter") >= 0) {
+      act("lead_enter", {}, function (reply) {
+        if (reply.ok && reply.session) act("lead_start", { session: reply.session, workspace_dir: workspaceDir() });
+      });
+    } else {
+      act("lead_start", { workspace_dir: workspaceDir() });
+    }
+  }
+
+  function stateOf(child) {
+    return (child.session_id && live[child.session_id]) || child.state || "queued";
+  }
+
+  function stateChip(s) {
+    var cls = s === "running" ? "run" : s === "waiting" ? "wait" : s === "error" || s === "gone" ? "bad" : s === "done" ? "ok" : "";
+    return h("span", { class: "chip " + cls }, s);
+  }
+
+  function openButton(session, label) {
+    if (!session || !init.can_open_session) return null;
+    return h("button", { class: "small", "data-act": "open_session", onclick: function () { post({ type: "open_session", session: session }); } }, label || "Open");
+  }
+
+  function needsView(op) {
+    var list = ((state && state.needs_you) || []).filter(function (n) { return n.op === op.id; });
+    if (!list.length) return null;
+    var box = h("section", { id: "needs" }, h("h2", null, "Needs you (" + list.length + ")"));
+    list.forEach(function (n) {
+      var row = h("div", { class: "need", "data-kind": n.kind },
+        h("span", { class: "chip wait" }, (n.n ? "#" + n.n + " · " : "") + String(n.kind).replace("_", " ")),
+        h("p", null, n.summary || ""));
+      if (n.kind === "budget") {
+        var amount = h("input", { type: "number", min: "1", step: "1", value: String(Math.max(5, Math.round(Number(op.orders.budget_usd) || 20))), "aria-label": "Amount to add in USD" });
+        row.appendChild(amount);
+        row.appendChild(h("button", { class: "primary", onclick: function () { act("raise_budget", { op: op.id, amount: Number(amount.value) }); } }, "Raise budget"));
+        row.appendChild(h("button", { class: "danger", onclick: function () { act("end_operation", { op: op.id }); } }, "End"));
+      } else if (n.kind === "confirm_plan") {
+        row.appendChild(h("button", { class: "primary", onclick: function () { act("confirm_plan", { op: op.id }); } }, "Confirm Plan"));
+      } else if (n.kind === "debrief") {
+        row.appendChild(h("button", { class: "primary", onclick: function () { act("debrief", { op: op.id }); } }, "Run debrief"));
+      } else {
+        // A worker's question or approval is answered in its own conversation, by you.
+        var open = openButton(n.session_id, "Open conversation");
+        if (open) row.appendChild(open);
+      }
+      box.appendChild(row);
+    });
+    return box;
+  }
+
+  function ordersView(op) {
+    var o = op.orders || {};
+    var spend = Number(op.spend_usd) || 0;
+    var budget = Number(o.budget_usd) || 0;
+    var pct = budget > 0 ? Math.min(100, Math.round((spend / budget) * 100)) : 0;
+    var budgetInput = h("input", { type: "number", min: "0", step: "1", value: String(budget), "aria-label": "Budget in USD" });
+    function toggle(key, label) {
+      return h("label", { class: "opt" }, h("input", { type: "checkbox", checked: !!o[key], onchange: function (e) { var a = { op: op.id }; a[key] = e.target.checked; act("set_orders", a); } }), label);
+    }
+    var formation = h("select", { "aria-label": "Formation", onchange: function (e) { act("set_orders", { op: op.id, formation: e.target.value }); } },
+      ["pincer", "relay", "race"].map(function (f) { return h("option", { value: f, selected: o.formation === f }, f); }));
+    return h("section", null,
+      h("h2", null, "Standing Orders"),
+      h("div", { class: "card" },
+        h("div", { class: "row" },
+          h("span", null, "Spent ", h("b", null, money(spend)), budget > 0 ? " of " + money(budget) : " (no limit)"),
+          h("span", { class: "meter" + (op.paused ? " over" : "") }, h("i", { style: "width:" + pct + "%" })),
+          op.paused ? h("span", { class: "chip bad" }, "paused: budget") : null,
+          h("span", { class: "grow" }),
+          budgetInput,
+          h("button", { class: "small", onclick: function () { act("set_orders", { op: op.id, budget_usd: Number(budgetInput.value) }); } }, "Set budget")),
+        h("div", { class: "row", style: "margin-top:6px" },
+          toggle("worktrees", "A worktree per worker"),
+          toggle("confirm_brief", "I confirm the plan"),
+          toggle("fix_ci", "CI auto-fix (3 tries)"),
+          h("label", { class: "opt" }, h("input", { type: "checkbox", checked: true, disabled: true }), "Never push to main"),
+          h("label", { class: "opt" }, "Formation ", formation))));
+  }
+
+  function planView(op) {
+    var p = op.proposal;
+    var head = h("div", { class: "row" },
+      h("h2", { style: "margin:0" }, "Plan"),
+      op.plan_confirmed ? h("span", { class: "chip ok" }, "confirmed") : h("span", { class: "chip wait" }, "not confirmed"),
+      p ? h("span", { class: "chip" }, p.source === "scan" ? "scanned · " + (p.commits || 0) + " commits in " + (p.window_days || 30) + " days" : "proposed by the Lead") : null,
+      p ? h("span", { class: "chip" }, "formation ", h("b", null, p.formation || "pincer")) : null,
+      h("span", { class: "grow" }),
+      h("button", { class: "small", "data-act": "scaffold", disabled: !!busy.scaffold, onclick: function () { act("scaffold", { op: op.id }); } }, busy.scaffold ? "Scanning…" : "Scan project"),
+      !op.plan_confirmed ? h("button", { class: "small primary", "data-act": "confirm_plan", onclick: function () { act("confirm_plan", { op: op.id }); } }, "Confirm Plan") : null);
+    var body;
+    if (!p || !(p.areas || []).length) {
+      body = h("p", { class: "soft" }, "No plan yet. Scan the project for its packages, test commands and the last 30 days of Git churn, or let the Lead propose one.");
+    } else {
+      var rows = p.areas.map(function (a) {
+        return h("tr", null,
+          h("td", null, h("b", null, a.name), a.brief ? h("div", { class: "soft" }, a.brief) : null,
+            (a.hot_files || []).length ? h("div", { class: "soft mono" }, a.hot_files.slice(0, 3).join(", ")) : null),
+          h("td", { class: "num" }, a.churn_files == null ? "—" : a.churn_files + (a.churn_files === 1 ? " file" : " files")),
+          h("td", null, a.objective ? h("code", null, a.objective.cmd) : h("span", { class: "soft" }, "none"), a.objective && a.objective.dir !== "." ? h("div", { class: "soft" }, "in " + a.objective.dir) : null),
+          h("td", null, (a.overlaps || []).length ? h("span", { class: "chip wait", title: "Changed in the same commits" }, "overlaps " + a.overlaps.join(", ")) : h("span", { class: "soft" }, "—")),
+          h("td", null, a.formation || ""));
+      });
+      body = h("div", { class: "scroll" }, h("table", { id: "plan" },
+        h("thead", null, h("tr", null, h("th", null, "Area"), h("th", null, "Churn (30 d)"), h("th", null, "Objective"), h("th", null, "Conflict"), h("th", null, "Formation"))),
+        h("tbody", null, rows)));
+    }
+    var pair = null;
+    if (p && p.pairing) {
+      var name = function (b) { return b.coder ? b.coder : b.model_profile ? "profile " + b.model_profile : "agent engine"; };
+      pair = h("p", { class: "soft", id: "pairing" }, "Pairing: engineers on ", h("b", null, name(p.pairing.engineer)), ", reviewer on ", h("b", null, name(p.pairing.reviewer)),
+        p.pairing.heterogeneous ? "" : " (no second backend found: set one in the plugin's settings)",
+        (p.backends || []).length ? " · coding CLIs found: " + p.backends.join(", ") : "");
+    }
+    var notes = p && (p.notes || []).length ? h("p", { class: "soft" }, p.notes.join(" ")) : null;
+    return h("section", null, head, h("div", { class: "card", style: "margin-top:6px" }, body, pair, notes));
+  }
+
+  function workersView(op) {
+    var children = op.children || [];
+    if (!children.length) {
+      return h("section", null, h("h2", null, "Workers"), h("p", { class: "soft" }, op.orders.confirm_brief && !op.plan_confirmed ? "Workers are blocked until you confirm the plan." : "No worker yet: the Lead starts them."));
+    }
+    var rows = children.map(function (c) {
+      var s = stateOf(c);
+      var ci = c.ci || null;
+      return h("tr", { "data-child": String(c.n) },
+        h("td", { class: "num" }, "#" + c.n),
+        h("td", null, c.kind, c.kind === "reviewer" && c.paired === false ? h("div", { class: "soft" }, "same backend") : null),
+        h("td", null, c.coder || (c.model_profile ? "profile " + c.model_profile : "agent engine")),
+        h("td", null, c.area || h("span", { class: "soft" }, "—"), h("div", { class: "soft" }, c.title || "")),
+        h("td", null, stateChip(s), s === "waiting" && c.ask_summary ? h("div", { class: "soft" }, c.ask_summary) : null, c.error ? h("div", { class: "soft" }, c.error) : null),
+        h("td", { class: "num" }, money(c.cost_usd)),
+        h("td", null, ci ? h("span", { class: "chip " + (ci.escalated ? "bad" : ci.status === "passed" ? "ok" : ci.status === "fixing" || ci.status === "failed" ? "wait" : "") }, (ci.escalated ? "ci failed" : ci.status || "—") + " · " + (ci.tries || 0) + "/3") : h("span", { class: "soft" }, "—")),
+        h("td", null, openButton(c.session_id, "Open")));
+    });
+    return h("section", null,
+      h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Workers"), h("span", { class: "grow" }),
+        h("button", { class: "small", "data-act": "check_ci", disabled: !!busy.check_ci, onclick: function () { act("check_ci", { op: op.id }); } }, busy.check_ci ? "Checking…" : "Check CI")),
+      h("div", { class: "card scroll", style: "margin-top:6px" }, h("table", { id: "workers" },
+        h("thead", null, h("tr", null, ["#", "Kind", "Backend", "Area", "State", "Spend", "CI", ""].map(function (t) { return h("th", null, t); }))),
+        h("tbody", null, rows))));
+  }
+
+  function debriefView(op) {
+    var d = op.debrief;
+    var objectives = (op.objectives || []).length ? op.objectives : ((op.proposal && op.proposal.areas) || []).map(function (a) { return a.objective; }).filter(Boolean);
+    var head = h("div", { class: "row" },
+      h("h2", { style: "margin:0" }, "Objectives & debrief"),
+      d && d.running ? h("span", { class: "chip run" }, "running…") : d && d.at ? h("span", { class: "chip " + (d.ok ? "ok" : "bad") }, d.ok ? "all pass" : "not passing") : null,
+      d && d.target ? h("span", { class: "chip" }, "in #" + d.target + "'s worktree") : null,
+      h("span", { class: "grow" }),
+      h("button", { class: "small", "data-act": "debrief", disabled: !objectives.length || (d && d.running), onclick: function () { act("debrief", { op: op.id }); } }, "Run debrief"));
+    var body;
+    if (d && (d.results || []).length) {
+      body = d.results.map(function (r) {
+        return h("details", { "data-ok": String(!!r.ok) }, h("summary", null, h("span", { class: "chip " + (r.ok ? "ok" : "bad") }, r.ok ? "PASS" : "FAIL " + r.exit), " ", h("code", null, r.cmd), r.dir && r.dir !== "." ? " in " + r.dir : ""), h("pre", null, r.tail || "(no output)"));
+      });
+    } else if (objectives.length) {
+      body = objectives.map(function (o) { return h("div", null, h("code", null, o.cmd), o.dir && o.dir !== "." ? h("span", { class: "soft" }, " in " + o.dir) : null); });
+    } else {
+      body = h("p", { class: "soft" }, "No objective yet: an area's test command, from the scan or from the Lead's plan.");
+    }
+    return h("section", null, head, h("div", { class: "card", style: "margin-top:6px" }, body,
+      h("p", { class: "soft", style: "margin:6px 0 0" }, "Only the commands' exit codes decide whether the operation is won.")));
+  }
+
+  function render() {
+    var notes = document.getElementById("notes");
+    notes.textContent = "";
+    errors.slice(-3).forEach(function (e) { notes.appendChild(h("div", { class: "note" }, e)); });
+    if (state && state.service && state.service.error) notes.appendChild(h("div", { class: "note" }, "Background service: " + state.service.error));
+
+    var app = document.getElementById("app");
+    app.textContent = "";
+    var all = ops();
+    var op = current();
+    if (!op) {
+      app.appendChild(h("div", { class: "empty" },
+        h("h3", null, "One brain, many hands"),
+        h("p", null, "A Lead conversation plans and coordinates; it cannot change a file itself. Workers, each in a worktree of its own, make the changes and report back."),
+        h("button", { class: "primary", id: "enter", onclick: enter }, "Enter Lead mode"),
+        !init.chat ? h("p", { class: "soft" }, "Open this page beside a conversation to make that conversation the Lead, or ask the agent to “start Lead mode”.") : null));
+      return;
+    }
+    var phaseClass = op.phase === "won" ? "ok" : op.phase === "debrief_failed" ? "bad" : op.phase === "briefing" ? "wait" : "run";
+    app.appendChild(h("header", null,
+      all.length > 1
+        ? h("select", { "aria-label": "Operation", onchange: function (e) { picked = e.target.value; post({ type: "ui_state", value: { op: picked } }); render(); } }, all.map(function (o) { return h("option", { value: o.id, selected: o.id === op.id }, o.title); }))
+        : h("h1", null, op.title),
+      h("span", { class: "chip " + phaseClass, id: "phase" }, String(op.phase).replace("_", " ")),
+      op.lead_uuid ? h("span", { class: "chip run", id: "lead-on" }, "Lead mode on · writes blocked") : h("span", { class: "chip wait" }, "no Lead yet"),
+      op.lead_key ? openButton(op.lead_key, "Lead") : null,
+      h("span", { class: "grow" }),
+      !op.lead_uuid ? h("button", { class: "small primary", id: "enter", onclick: enter }, "Enter Lead mode") : null,
+      h("button", { class: "small danger", onclick: function () { act("lead_end", { op: op.id }); } }, op.lead_uuid ? "End Lead mode" : "Discard")));
+    [needsView(op), ordersView(op), planView(op), workersView(op), debriefView(op)].forEach(function (el) { if (el) app.appendChild(el); });
+
+    // Follow the workers live.
+    var keys = [];
+    all.forEach(function (o) { (o.children || []).forEach(function (c) { if (c.session_id) keys.push(c.session_id); }); if (o.lead_key) keys.push(o.lead_key); });
+    keys = keys.slice(0, 128);
+    if (keys.join("\n") !== watched) {
+      watched = keys.join("\n");
+      post({ type: "watch", sessions: keys });
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    var msg;
+    try { msg = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch (e) { return; }
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "init") {
+      init = { actions: msg.actions || [], chat: !!msg.chat, can_open_session: !!msg.can_open_session, context: msg.context || null };
+      state = msg.state || null;
+      if (msg.ui_state && msg.ui_state.op) picked = msg.ui_state.op;
+    } else if (msg.type === "state") {
+      state = msg.state || null;
+    } else if (msg.type === "sessions") {
+      live = msg.sessions || {};
+    } else if (msg.type === "context_changed") {
+      init.context = msg.context || null;
+    } else if (msg.type === "action") {
+      delete busy[msg.action];
+      if (!msg.ok && msg.code !== "cancelled") errors.push(msg.action + ": " + (msg.error || msg.code || "failed"));
+      var then = pending[msg.req_id];
+      delete pending[msg.req_id];
+      if (then) then(msg);
+    } else {
+      return;
+    }
+    render();
+  });
+
+  render();
+  post({ type: "ready" });
+})();
+</script>
+</body>
+</html>

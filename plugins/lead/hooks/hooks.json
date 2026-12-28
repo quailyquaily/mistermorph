@@ -1,0 +1,23 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [{ "type": "js", "entry": "hooks.js", "export": "onSessionStart", "timeout": 10 }]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|bash|powershell|write_file|edit_file",
+        "hooks": [{ "type": "js", "entry": "hooks.js", "export": "onPreToolUse", "timeout": 10 }]
+      }
+    ],
+    "TurnEnd": [
+      {
+        "hooks": [
+          { "type": "js", "entry": "hooks.js", "export": "onTurnEnd", "timeout": 10 },
+          { "type": "command", "command": "bash \"${MORPH_PLUGIN_ROOT}/hooks/lead.sh\" turn-end", "timeout": 120, "async": true }
+        ]
+      }
+    ]
+  }
+}
