@@ -1,0 +1,63 @@
+---
+branch: factory/FT382-plugin-lead-write-gate-legion-squads-and-ci-autofix
+round: 1
+---
+# Plugin (`plugins/lead`): physical write-blocked Lead coordinator, heterogeneous Legion squads, USD budget circuit-breaker, human-only `Needs you` inbox, and 3-round PR CI auto-fix
+
+## lyric · 2026-12-28 01:05
+
+Depends on Wave-1 upgrades: `FT373`, `FT374`, `FT375`, `FT376`, and `FT377`. Keep in `backlog/` until Wave 1 merges into `master`, then move to `new/`.
+
+### Goal
+
+Build an official installable plugin at `plugins/lead/` unifying **Lead** ("one brain, many hands" write-blocked coordinator) and **Legion** (engineering-first heterogeneous squads—skipping gamified ranks/hex-maps while keeping 100% of the engineering core: 30-day Git churn area scanning, heterogeneous Engineer/Reviewer pairing, Standing Orders, 30s real-time USD budget circuit-breaker, unified human-only `Needs you` cards, objective test debriefs, and 3-round PR CI auto-fix).
+
+### Required behaviour
+
+1. **Physical Write-Blocking Gate for Lead Topics (`hooks.js`)**:
+   - When a conversation enters Lead mode (`lead_start` tool or Canvas toggle):
+     - `SessionStart` returns `disabledTools: ["write_file", "edit_file"]` so write tools vanish from the Lead's schema.
+     - `PreToolUse` enforces a strict physical gate on `bash`/`powershell`: when `$MISTERMORPH_SESSION_ID` is an active Lead, reject (`decision: "block"`) any shell command with file-output redirection, `sed -i`, subshells/script blocks, or non-read-only commands (allowing only read/inspection filters and `morph plugins topic` queries), forcing the Lead to delegate all code mutations to child worker topics!
+2. **Context-by-Reference, 8-Second Batched Child Reports & Human-Only `Needs you` (`service.js` + `tools.js`)**:
+   - Lead spawns child worker topics (`#1`, `#2`, ...) via `lead_spawn` (`host.topics.create` with `worktree: "new"` by default, supporting native roles and `coder:claude|codex|agy|grok|copilot`), holding lightweight references rather than copying full transcripts (`lead_read` fetches bounded excerpts on demand).
+   - **8-second batched settlement digest**: `service.js` watches child `TurnEnd` / `status` transitions; child stops (`done`, `waiting`, `error`) occurring within an 8-second window are coalesced into **one** head+tail clipped report (`<= 3000` chars) delivered to the Lead via `host.topics.send({ only_if_idle_ms: 2000 })`.
+   - **Human-only `Needs you` aggregation**: child sessions with `state == "waiting"` (`waiting_kind`, `ask_summary`) surface in a unified **Needs you** banner in the Lead Canvas (with one-click `open_session` to answer directly). **Deliberately provide NO `lead_answer` tool to the Lead model**, so the coordinator can never auto-approve permissions on the human's behalf!
+3. **Engineering Core of Legion Squads (`scaffold`, Standing Orders, 30s Budget Breaker, Objective Debrief)**:
+   - **One-click `scaffold` action**: scans the attached Git repository's top-level packages/directories, test commands (`go test`, `npm test`, `pytest`, `cargo test`), and **last 30 days of Git file churn (`git log --since='30 days ago' --name-only`)** to propose conflict-aware worker areas + objective verification commands (`objectives[]: { cmd, dir }`), automatically pairing **Reviewer** on a different `coder` / `model_profile` from **Engineer #1** when multiple backends/profiles are available, and supporting formations (`pincer` parallel by area, `relay` sequential, `race` N worktrees on same brief).
+   - **Standing Orders & 30s USD Budget Circuit-Breaker**: enforces `budget_usd` (default `$20`), `worktrees: true`, `no_push_main: true`, and `confirm_brief: true` (blocking engineer spawns during `briefing` until the user clicks **Confirm Plan** in Canvas). Every 30s, `service.js` sums `usage.cost_usd` across the Lead and all child topics via `host.topics.status`; exceeding `budget_usd` calls `host.topics.stop` on running children, pauses the operation, and raises a budget decision card (`Raise budget` / `End`).
+   - **Objective `debrief` & 3-round PR CI auto-return**:
+     - `debrief` runs all `objectives` test commands in their relative directories (rejecting `..` traversal) to verify objective pass/fail before marking an operation `won`.
+     - Optional PR CI watcher (`fix_ci: true`): checks child PR status via local `gh pr checks`; if checks finish with a fresh (<24h) failure, automatically sends the failed check summary + 150-line log tail back to that child topic to fix—**at most 3 tries** (stopping immediately if the child stops without creating a new commit SHA), escalating to `ci_failed` (`Needs you`) thereafter.
+4. **Validation & Tests**:
+   - Validate with `morph plugins validate ./plugins/lead` and add thorough tests covering the `PreToolUse` shell write-gate, 8s report coalescing, 30s budget circuit-breaker, 30-day churn scaffold, and 3-round PR CI retry cap.
+
+## factory · plan · 2026-12-28 17:17
+
+**Behaviour**
+1. Install `./plugins/lead` validates clean; capabilities `workspace` + `orchestration`; no required config.
+2. `lead_start` (tool or Canvas) records the Lead session and Standing Orders (budget_usd default 20, worktrees true, no_push_main true, confirm_brief true, fix_ci true). `SessionStart` hides `write_file`/`edit_file` from a Lead; `PreToolUse` blocks mutating tools and any non-read-only `bash`/`powershell` command (fail-closed allowlist) for Lead sessions only, including mid-session. Tools already offered are removed only on the next SessionStart; the PreToolUse gate enforces blocking immediately.
+3. `lead_spawn` is refused while `briefing` is unconfirmed (Confirm Plan is a human Canvas click; no tool can confirm, and there is deliberately no `lead_answer` tool). Otherwise it creates a worker topic (`worktree: "new"` by default) with a folded context footer and records a lightweight reference; `lead_read` fetches bounded excerpts on demand.
+4. Worker stops within an 8-second window coalesce into one <=3000-char head+tail report sent to the Lead with `only_if_idle_ms: 2000`; undelivered digests are kept, never dropped silently. Waiting children surface as human-only Needs you cards with `open_session`.
+5. Every 30s the service sums `usage.cost_usd` over Lead + children; over budget it stops running children once, pauses, and raises a budget card (Raise budget / End, human Canvas actions only).
+6. Canvas `scaffold` (shell helper) scans packages, test commands and 30-day Git churn into conflict-aware areas with `objectives[] {cmd, dir}` and formations; `debrief` runs objectives only inside the workspace (rejects `..`/absolute/symlink escapes) before `won`. `check_ci` records fresh (<24h) `gh pr checks` failures + log tail; the service sends them to the child at most 3 times, stopping immediately when the child settles without a new commit SHA, then escalates to `ci_failed` (Needs you).
+
+**Design**
+- moejs has no shell exec and, on master, only memory/channel modules have `host.topics`. So JS (hooks/tools/service/Canvas JS actions) owns the state machine and writes requests into Canvas state; the service makes every `host.topics` call (tools wait up to 15s for its answer). All shell work (git churn, objective runs, `gh`) is in `hooks/lead.sh` + `hooks/lead_helper.py`, called only by Canvas command actions and the TurnEnd command hook. This build cherry-picks the service-`host.topics` host patch (`3afbf7f7e`, same patch FT379-FT381 branches carry) without which the service cannot start a worker.
+- Shared bus is Canvas `state.json` (one writer-lockfree file, five writers): each writes a mark, re-reads, and redoes its change if the mark is gone; the service replays critical patches next round. Invariants: gate fails closed (unknown command heads block; unreadable state keeps a known Lead gated); no plugin surface answers a waiting child; spawn blocked until human Confirm Plan; budget crossing stops children exactly once; CI tries capped at 3 per child; objectives never escape the workspace.
+
+**Scope**
+In: `plugins/lead/` (manifest, hooks.js + lib/gate.js, tools.js, service.js + lib/lead.js, lead.sh/lead_helper.py, Canvas, skill, README), `internal/plugins/lead_test.go`, docs rows, and the cherry-picked host patch. Out: Engine changes beyond that patch, moejs shell exec, gamified Legion features, PR creation/merge, auto-answering approvals.
+
+**Decisions**
+- Gate: `awk` excluded (writes from inside quotes); `-i` refused for sed/perl only so `grep -i` works; `2>&1` and `> /dev/null` pass; `git -c`/`--output` refused; only `morph plugins topic status|read` pass.
+- Reviewer pairing: first backend differing from Engineer #1 among reviewer settings, installed coding CLIs found by the scan, then the agent engine; never blind-pick an uninstalled CLI (board says "same backend" if none differs).
+- Relay formation continues in the previous worker's folder (`worktree: "inherit"`) once it is done; debrief runs detached (Canvas actions cap at 120s) and writes results back to state.
+- Lead session key: hooks/tools see a UUID, `host.topics` needs `console:<topic>`; `lead_start` takes `session` from `$MISTERMORPH_SESSION_ID` and checks it. Without it the gate is on but reports cannot be delivered.
+
+**Checking**
+- `morph plugins validate ./plugins/lead` zero problems; gate/8s coalescing/budget/scaffold/debrief-rejections/CI-cap tests (Go + moejs + stub `gh`); full `gofmt`/`go vet`/`go test ./...`.
+
+## factory · 2026-12-28 17:17
+
+Built `plugins/lead/` on `factory/FT382-plugin-lead-write-gate-legion-squads-and-ci-autofix`: commits `3afbf7f7e` (cherry-picked host patch giving service modules `host.topics`), `ce117048a` (plugin + tests), `79b15d9fc` (docs rows). Hooks gate, tools, service (8s batched reports, Needs you, 30s budget breaker, 3-try CI sends), Canvas (scaffold/debrief/check_ci via shell helper, Confirm Plan / Raise budget / End as human JS actions), skill and README are in place. No installs beyond routine Go module downloads.
+Tests pass: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` (186 packages ok), validate clean, 251 JS checks, live keyless console check created a real topic/worktree and recorded TurnEnd. Not checked in a browser/real Console: the `lead_enter` session-reply flow and confirmation dialogs, a real LLM Lead conversation, real `gh` PR checks/log tails, coder-CLI workers, and PowerShell on Windows (gate tested as string rules only).
