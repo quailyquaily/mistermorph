@@ -605,15 +605,23 @@ async function budgetTests() {
   // The check is every thirty seconds, not every round.
   await lead.tick(h, t0 + 10000);
   eq("before thirty seconds: no check", [h.stopped.length, h.state().ops.op1.paused], [0, false]);
+  const sentAtTrip = h.sent.length;
   await lead.tick(h, t0 + 30000);
   const op = () => h.state().ops.op1;
   eq("over the budget: running workers are stopped", h.stopped, [kids[0].session_id, kids[1].session_id]);
   eq("the operation is paused with a decision for the owner", [op().paused, op().spend_usd, op().budget_decision.spend, op().budget_decision.budget, op().budget_decision.stopped], [true, 5.1, 5.1, 5, [1, 2]]);
   ok("the budget is on Needs you", h.state().needs_you.some((n) => n.kind === "budget" && n.summary.includes("$5.10")), h.state().needs_you);
   await throws("no worker starts while paused", () => call(h, "lead_spawn", { brief: "more", wait_ms: 0 }), "paused");
+  // The Lead cannot end a paused operation: that would clear the owner's decision and lift the gate.
+  await throws("lead_end is refused while paused", () => call(h, "lead_end", {}), "Only the owner");
+  eq("after the refused lead_end the pause holds", [op().phase, op().paused, !!op().budget_decision, lead.isLead(h.state(), LEAD), h.state().needs_you.some((n) => n.kind === "budget")], ["active", true, true, true, true]);
+  ok("and the write gate holds", (await hooks.onPreToolUse(h, { session_id: LEAD, tool_name: "Bash", tool_input: { command: "echo x > f" } })) !== null);
   await lead.tick(h, t0 + 60000);
   await lead.tick(h, t0 + 90000);
   eq("the breaker trips once per crossing", h.stopped.length, 2);
+  // While paused nothing is sent by itself: not the report of the stopped workers to the Lead
+  // (its turn costs too), and it is kept for later.
+  eq("no report goes out while paused", [h.sent.slice(sentAtTrip).length, op().digest_held], [0, "paused"]);
 
   // Only the owner's click goes on.
   await throws("raising by nothing", () => onAction(h, { plugin: "lead", action: "raise_budget", args: { amount: 0 } }), "above 0");
@@ -623,15 +631,78 @@ async function budgetTests() {
   eq("raised", [op().orders.budget_usd, op().paused, op().budget_decision, op().resume_pending], [15, false, null, [1, 2]]);
   const before = h.sent.length;
   await lead.tick(h, t0 + 100000);
-  const resumed = h.sent.slice(before).filter((s) => s.text.includes("raised the budget"));
+  const resumed = h.sent.slice(before).filter((s) => s.session_id !== LEAD_KEY && s.text.includes("raised the budget"));
   eq("the stopped workers are told to go on", [resumed.map((s) => s.session_id), resumed.map((s) => s.only_if_idle_ms), op().resume_pending], [[kids[0].session_id, kids[1].session_id], [2000, 2000], []]);
   ok("Needs you has no budget card any more", !h.state().needs_you.some((n) => n.kind === "budget"));
+  await lead.tick(h, t0 + 110000);
+  const report = h.sent.slice(before).filter((s) => s.session_id === LEAD_KEY);
+  ok("the held report reaches the Lead once the owner decided", report.length === 1 && report[0].text.includes("Budget breaker") && report[0].text.includes("raised the budget"), report);
   // A second crossing trips again.
   h.statuses[kids[0].session_id] = { exists: true, state: "running", usage: { cost_usd: 14 } };
   await lead.tick(h, t0 + 130000);
   eq("a second crossing", [op().paused, h.stopped.length], [true, 3]);
   await onAction(h, { plugin: "lead", action: "end_operation", args: {} });
   eq("End: the operation is over and nobody is a Lead", [op().phase, lead.isLead(h.state(), LEAD), h.state().needs_you.length], ["ended", false, 0]);
+
+  // A pending CI failure of an idle worker is not sent while the pause holds (the fix would
+  // spend on), and a worker the breaker stopped in the middle of a fix has not given up.
+  const c = fakeHost({ budget_usd: 5 });
+  await operation(c, 2, t0);
+  const [idle, fixing] = c.state().ops.op1.children.map((k) => k.session_id);
+  const ciOf = (n) => c.state().ops.op1.children[n].ci;
+  const setCi = (n, fields) => {
+    const st = c.state();
+    st.ops.op1.children[n].ci = { ...(st.ops.op1.children[n].ci || {}), ...fields };
+    c.store = JSON.stringify(st);
+  };
+  const fail = (sha) => ({ key: sha + "|1", sha, summary: "FAILED build: FAILURE", log_tail: "boom", at: 1 });
+  const ciSent = (session) => c.sent.filter((s) => s.session_id === session && s.text.includes("CI auto-fix")).length;
+  // #2 gets its first failure and works on the fix.
+  c.clock = t0;
+  settle(c, fixing, "done");
+  setCi(1, { head_sha: "bbb", head_at: t0, failure: fail("bbb") });
+  await lead.tick(c, t0 + 1000);
+  eq("before the pause a failure is sent", [ciSent(fixing), ciOf(1).awaiting], [1, true]);
+  c.statuses[fixing] = { exists: true, state: "running", usage: { cost_usd: 6 } };
+  // #1 is idle with a failure that was not sent yet when the breaker trips.
+  c.clock = t0 + 29000;
+  settle(c, idle, "done");
+  setCi(0, { head_sha: "aaa", head_at: t0 + 29000, failure: fail("aaa") });
+  await lead.tick(c, t0 + 30000);
+  eq("the breaker trips in the round the failure was due in", [c.state().ops.op1.paused, c.stopped, ciSent(idle)], [true, [fixing], 0]);
+  eq("ciStep says nothing while paused", lead.ciStep(c.state().ops.op1, c.state().ops.op1.children[0], t0 + 30000), null);
+  // The breaker's stop ends #2's turn on the commit the failure was sent for.
+  c.clock = t0 + 31000;
+  settle(c, fixing, "error", { usage: { cost_usd: 6 } });
+  setCi(1, { head_sha: "bbb", head_at: t0 + 31500 });
+  for (const at of [31000, 40000, 60000, 90000, 200000]) await lead.tick(c, t0 + at);
+  eq("paused: no fix task is sent, nothing is escalated, nothing reaches anybody", [ciSent(idle), ciOf(0).tries || 0, !!ciOf(1).escalated, c.sent.length], [0, 0, false, 1]);
+  await throws("lead_end stays refused", () => call(c, "lead_end", {}), "paused");
+  // The owner raises the budget: #2 is told to go on, #1 gets its failure.
+  await onAction(c, { plugin: "lead", action: "raise_budget", args: { amount: 20 } });
+  await lead.tick(c, t0 + 201000);
+  eq("after Raise budget the failure is sent and the stopped worker goes on", [ciSent(idle), ciOf(0).tries, c.sent.filter((s) => s.session_id === fixing && s.text.includes("raised the budget")).length, !!ciOf(1).escalated, ciOf(1).awaiting], [1, 1, 1, false, true]);
+  await lead.tick(c, t0 + 202000);
+  eq("the breaker's stop is not the worker giving up", !!ciOf(1).escalated, false);
+  // It works on, and stops again on the same commit: now it has given up.
+  c.statuses[fixing] = { exists: true, state: "running", usage: { cost_usd: 6 } };
+  await lead.tick(c, t0 + 203000);
+  c.clock = t0 + 210000;
+  settle(c, fixing, "done", { usage: { cost_usd: 6 } });
+  setCi(1, { head_sha: "bbb", head_at: t0 + 210500 });
+  await lead.tick(c, t0 + 211000);
+  eq("a stop of its own on the same commit is escalated", [ciOf(1).escalated, ciOf(1).escalated_reason], [true, "it stopped without a new commit"]);
+  // End is the owner's too, and the page's End works while paused.
+  const e = fakeHost({ budget_usd: 1 });
+  await operation(e, 1, t0);
+  e.statuses["console:t1"] = { exists: true, state: "running", usage: { cost_usd: 2 } };
+  await lead.tick(e, t0 + 30000);
+  await throws("lead_end while paused", () => call(e, "lead_end", {}), "paused");
+  await onAction(e, { plugin: "lead", action: "end_operation", args: {} });
+  eq("the owner's End ends a paused operation", [e.state().ops.op1.phase, lead.isLead(e.state(), LEAD)], ["ended", false]);
+  const plain = fakeHost();
+  await operation(plain, 1, t0);
+  eq("lead_end of an operation that is not paused", (await call(plain, "lead_end", {})).phase, "ended");
 
   // No limit.
   const free = fakeHost({ budget_usd: 0 });

@@ -8,7 +8,8 @@
 // - no tool answers a worker's question or approval (there is no lead_answer): a waiting worker
 //   is the owner's to answer, in that worker's conversation;
 // - no tool confirms the plan, raises the budget, or runs a command: those are the owner's
-//   clicks on the Lead page.
+//   clicks on the Lead page. While the budget pause holds, lead_end is refused too: ending a
+//   paused operation is the owner's decision.
 
 /** @typedef {import("../../assets/schema/morph-plugin-tools").Host} Host */
 /** @typedef {import("../../assets/schema/morph-plugin-tools").ToolDefinition} ToolDefinition */
@@ -122,7 +123,7 @@ export const tools = [
   },
   {
     name: "lead_end",
-    description: "Ends the operation and Lead mode: this conversation can change files again, and workers that still run are stopped.",
+    description: "Ends the operation and Lead mode: this conversation can change files again, and workers that still run are stopped. Refused while the budget pause holds: then only the owner can end the operation, on the Lead page.",
     schema: { type: "object", properties: {}, additionalProperties: false },
   },
 ];
@@ -193,7 +194,7 @@ export async function execute(host, req) {
     case "lead_end":
       return lead.mutate(host, (state, ctx) => {
         const op = need(state, req);
-        lead.endOp(state, op, ctx);
+        lead.endByLead(state, op, ctx);
         return { op: op.id, phase: op.phase, lead_mode: "off" };
       });
 

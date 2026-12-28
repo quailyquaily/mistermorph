@@ -1102,6 +1102,39 @@ func TestLeadBudgetBreaker(t *testing.T) {
 	if _, err := m.call(leadKey, "lead_spawn", map[string]any{"brief": "three", "wait_ms": 0}, workspace); err == nil || !strings.Contains(err.Error(), "paused") {
 		t.Fatalf("lead_spawn while paused: %v", err)
 	}
+	// The Lead cannot end the paused operation: End is the owner's click, and the gate stays.
+	if _, err := m.call(leadKey, "lead_end", map[string]any{}, workspace); err == nil || !strings.Contains(err.Error(), "Only the owner") {
+		t.Fatalf("lead_end while paused: %v", err)
+	}
+	st = readLeadState(t, p)
+	if op := st.Ops["op1"]; op.Phase == "ended" || !op.Paused || op.BudgetDecision == nil || st.Leads[SessionID(leadKey)] != "op1" {
+		t.Fatalf("after the refused lead_end: %+v leads=%v", op, st.Leads)
+	}
+	gated := For(store.stateDir).Begin(slog.Default(), leadKey, workspace)
+	if got := gated.BeforeToolInput(ctx, "bash", "c", map[string]any{"cmd": "echo x > f"}, ToolInputMapper{}).Refusal; !strings.Contains(got, "Lead mode write gate") {
+		t.Fatalf("the write gate of a paused Lead: %q", got)
+	}
+	// A stopped worker is idle with a failed check that was not sent: while the pause holds no
+	// fix task goes to it, and nothing goes to the Lead.
+	stoppedAt := time.UnixMilli(t0 + 30_500).UTC().Format(time.RFC3339Nano)
+	topics.set("console:t1", map[string]any{"state": "error", "settled_at": stoppedAt, "usage": usage(1.2)})
+	writeLeadState(t, p, func(st map[string]any) {
+		child := st["ops"].(map[string]any)["op1"].(map[string]any)["children"].([]any)[0].(map[string]any)
+		child["ci"] = map[string]any{"head_sha": "abc", "head_at": t0 + 30_600, "status": "failed", "checks": "failed",
+			"failure": map[string]any{"key": "abc|1", "sha": "abc", "summary": "FAILED build: FAILURE", "log_tail": "boom", "at": t0}}
+	})
+	for _, at := range []int64{91_000, 92_000, 95_000, 99_000} {
+		tick(t0 + at)
+	}
+	topics.mu.Lock()
+	sentWhilePaused := len(topics.sent)
+	topics.mu.Unlock()
+	if sentWhilePaused != 0 {
+		t.Fatalf("%d message(s) were sent while the operation was paused: %v", sentWhilePaused, topics.sentTo("console:t1"))
+	}
+	if c := readLeadState(t, p).Ops["op1"].Children[0]; c.CI == nil || c.CI.Tries != 0 || c.CI.Awaiting || c.CI.Escalated {
+		t.Fatalf("the CI try of a paused operation: %+v", c.CI)
+	}
 
 	// The owner's click, and only that, goes on.
 	settled := time.UnixMilli(t0 + 31_000).UTC().Format(time.RFC3339Nano)
@@ -1117,6 +1150,45 @@ func TestLeadBudgetBreaker(t *testing.T) {
 		if got := topics.sentTo(session); len(got) != 1 || !strings.Contains(got[0], "raised the budget") {
 			t.Fatalf("%s was sent %q", session, got)
 		}
+	}
+	// The failure that waited out the pause is sent once the owner decided.
+	tick(t0 + 101_000)
+	if got := topics.sentTo("console:t1"); len(got) != 2 || !strings.Contains(got[1], "CI auto-fix · try 1 of 3") {
+		t.Fatalf("after Raise budget the waiting failure: %q", got)
+	}
+	if _, err := m.call(leadKey, "lead_end", map[string]any{}, workspace); err != nil {
+		t.Fatalf("lead_end of an operation that is not paused: %v", err)
+	}
+	if st := readLeadState(t, p); st.Ops["op1"].Phase != "ended" || len(st.Leads) != 0 {
+		t.Fatalf("after lead_end: %+v leads=%v", st.Ops["op1"], st.Leads)
+	}
+}
+
+// End from the page ends a paused operation: that click is the owner's.
+func TestLeadOwnerEndsPausedOperation(t *testing.T) {
+	store, p := installLead(t)
+	ctx := context.Background()
+	workspace := t.TempDir()
+	m := newLeadModules(t, ctx, p, map[string]any{"budget_usd": 1, "confirm_brief": false})
+	page := leadPage{t, store}
+	topics := newLeadTopics()
+	service := m.start("service.js", "run", "service_state.json", topics.handle)
+	const leadKey = "console:lead"
+	m.must(leadKey, "lead_start", map[string]any{"session": leadKey}, workspace)
+	m.must(leadKey, "lead_spawn", map[string]any{"brief": "one", "wait_ms": 0}, workspace)
+	for _, now := range []int64{1_000_000, 1_030_000} {
+		if now > 1_000_000 {
+			topics.set("console:t1", map[string]any{"state": "running", "usage": map[string]any{"cost_usd": 2.0}})
+		}
+		if _, err := service.CallHookRaw(ctx, "tick", now); err != nil {
+			t.Fatalf("tick: %v", err)
+		}
+	}
+	if st := readLeadState(t, p); !st.Ops["op1"].Paused {
+		t.Fatalf("not paused: %+v", st.Ops["op1"])
+	}
+	if _, err := m.call(leadKey, "lead_end", map[string]any{}, workspace); err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Fatalf("lead_end while paused: %v", err)
 	}
 	// End from the page.
 	page.must("end_operation", map[string]any{"op": "op1"})

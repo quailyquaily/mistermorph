@@ -365,6 +365,26 @@ export function setOrders(state, op, args, ctx) {
   return op;
 }
 
+/**
+ * While the budget pause holds, the operation waits for its owner: nothing is started, nothing
+ * is sent to a worker or to the Lead, and only the owner's click on the Lead page (Raise budget
+ * or End) goes on. Every automatic dispatch of the service asks here first.
+ */
+export function held(op) {
+  return !!op && (!!op.paused || !!op.budget_decision);
+}
+
+/**
+ * The Lead's own `lead_end`. Refused while the budget pause holds: ending would clear the
+ * owner's decision and lift the write gate, and that decision is the owner's alone.
+ */
+export function endByLead(state, op, ctx) {
+  if (held(op)) {
+    throw new Error("the operation is paused: its budget is spent. Only the owner can raise the budget or end it, on the Lead page. Tell the owner and wait.");
+  }
+  return endOp(state, op, ctx);
+}
+
 /** Ends an operation: its Lead is an ordinary conversation again and its workers are stopped. */
 export function endOp(state, op, ctx) {
   op.phase = "ended";
@@ -494,7 +514,7 @@ export function requestSpawn(state, op, args, ctx) {
         "Propose the plan with lead_plan, tell the owner what you propose, and wait: no tool can confirm it.",
     );
   }
-  if (op.paused) throw new Error("the operation is paused: its budget is spent. Only the owner can raise the budget or end it, on the Lead page.");
+  if (held(op)) throw new Error("the operation is paused: its budget is spent. Only the owner can raise the budget or end it, on the Lead page.");
   if (op.phase === "briefing") op.phase = "active";
   const brief = str(args.brief);
   if (!brief) throw new Error("a worker needs a brief");
@@ -561,7 +581,7 @@ export function taskFor(op, child) {
 /** The `host.topics.create` request of a queued worker; null while it must wait. */
 export function spawnRequest(op, child) {
   if (child.state !== "queued" || child.session_id) return null;
-  if (!live(op) || op.paused) return null;
+  if (!live(op) || held(op)) return null;
   const req = {
     title: clip("#" + child.n + " " + child.kind + (child.area ? " · " + child.area : "") + " — " + child.title, 120),
     task: taskFor(op, child),
@@ -733,7 +753,9 @@ export function raiseBudget(state, op, amount, ctx) {
   if (!(add > 0)) throw new Error("the amount to add must be above 0");
   op.orders.budget_usd = Math.round((num(op.orders.budget_usd, 0) + add) * 100) / 100;
   if (op.paused) {
-    op.resume_pending = (op.budget_decision && op.budget_decision.stopped) || [];
+    // Workers an earlier pause stopped and that were not told to go on yet are still owed it.
+    const stopped = (op.budget_decision && op.budget_decision.stopped) || [];
+    op.resume_pending = (op.resume_pending || []).filter((n) => !stopped.includes(n)).concat(stopped);
     note(op, "The owner raised the budget to " + money(op.orders.budget_usd) + ": the operation goes on.", ctx.now);
   }
   op.paused = false;
@@ -753,10 +775,14 @@ export function raiseBudget(state, op, amount, ctx) {
  * - "escalate": the worker stopped after a failure was sent without making a new commit, or a
  *   failure remains after three were sent. It goes to the owner (Needs you) and nothing more is sent.
  * - "progress": the worker made a new commit after the last one sent; its checks decide what next.
+ *
+ * Nothing while the budget pause holds, and nothing for a worker the pause stopped until it was
+ * told to go on: the breaker's stop is not the worker giving up.
  */
 export function ciStep(op, child, now) {
   const ci = child.ci;
   if (!ci || !op.orders.fix_ci || ci.escalated || !live(op)) return null;
+  if (held(op) || (op.resume_pending || []).includes(child.n)) return null;
   if (ci.awaiting) {
     const stopped = child.state === "done" || child.state === "error";
     const settled = ms(child.settled_at);
@@ -1028,19 +1054,30 @@ export async function tick(host, now = Date.now()) {
       }
 
       // Workers the breaker stopped go on once the owner raised the budget.
-      for (const n of (op.resume_pending || []).slice()) {
+      const resumed = new Set();
+      for (const n of held(op) ? [] : (op.resume_pending || []).slice()) {
         const child = op.children.find((c) => c.n === n);
         let done = !child || !child.session_id;
         if (!done) {
           const sent = await host.topics.send({ session_id: child.session_id, text: "[Lead] The owner raised the budget. Continue your brief where you stopped.", only_if_idle_ms: LIMITS.idleMs });
           done = !!sent.delivered || sent.reason === "running";
         }
-        if (done) onOp(opId, (o) => (o.resume_pending = (o.resume_pending || []).filter((x) => x !== n)));
+        if (done) {
+          resumed.add(n);
+          onOp(opId, (o) => {
+            o.resume_pending = (o.resume_pending || []).filter((x) => x !== n);
+            // A CI fix the breaker cut short starts over from here: the stop before this moment
+            // is the breaker's, not the worker's answer to the failure it was sent.
+            const c = o.children.find((x) => x.n === n);
+            if (c && c.ci && c.ci.awaiting && (c.ci.sent_at || 0) < now) c.ci.sent_at = now;
+          });
+        }
       }
 
       // CI failures back to their workers, three at most.
       for (const child of op.children.slice()) {
-        const step = ciStep(op, child, now);
+        // A worker told to go on in this round has its turn first.
+        const step = resumed.has(child.n) ? null : ciStep(op, child, now);
         if (step === "send") {
           const failureNow = child.ci.failure;
           const attempt = (child.ci.tries || 0) + 1;
@@ -1088,7 +1125,10 @@ export async function tick(host, now = Date.now()) {
       // One report of everything that stopped in the window.
       const events = state.pending_settlements;
       const report = pendingReport(op, events, now);
-      if (report.due) {
+      if (report.due && held(op)) {
+        // The Lead's turn costs too: the report waits for the owner's decision.
+        onOp(opId, (o) => (o.digest_held = "paused"));
+      } else if (report.due) {
         if (leadGone) {
           onOp(opId, (o, s) => {
             if (o.dropped_at === now) return;
