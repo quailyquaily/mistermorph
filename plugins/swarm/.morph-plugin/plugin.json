@@ -1,0 +1,106 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "swarm",
+  "id": "com.mistermorph.swarm",
+  "title": "Swarm",
+  "version": "1.0.0",
+  "logo": "logo.png",
+  "description": "Flat multi-agent collaboration over an append-only blackboard, with no polling: workers are conversations of their own that park idle and are woken by a doorbell when a post @mentions them. A background service rings the doorbells, reminds a worker whose turn ended without a post, and posts a stall when nobody has moved for three minutes. Tools for the coordinator and the workers, and a Console page with the board, the members and the mention graph.",
+  "files": [
+    "README.md",
+    "logo.png",
+    "service.js",
+    "tools.js",
+    "lib/swarm.js",
+    "canvas/index.html",
+    "canvas/state.json",
+    "canvas/actions.js",
+    "skills/swarm/SKILL.md"
+  ],
+  "capabilities": [
+    "workspace",
+    "orchestration"
+  ],
+  "service": {
+    "entry": "service.js"
+  },
+  "tools": {
+    "entry": "tools.js",
+    "description": "Swarms: add parallel workers that run as conversations of their own, post to and read the shared board with @mentions, see who is doing what, keep a plan, subscribe to channels, and kill a worker.",
+    "on_demand": true
+  },
+  "canvas": {
+    "entry": "canvas/index.html",
+    "surface": "both",
+    "actions": [
+      {
+        "name": "post",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": false,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "swarm": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            },
+            "channel": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "swarm",
+            "text"
+          ]
+        }
+      },
+      {
+        "name": "kill",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "swarm": {
+              "type": "string"
+            },
+            "member": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "swarm"
+          ]
+        }
+      },
+      {
+        "name": "forget",
+        "entry": "canvas/actions.js",
+        "export": "onAction",
+        "confirm": true,
+        "timeout": 20,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "swarm": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "swarm"
+          ]
+        }
+      }
+    ]
+  }
+}

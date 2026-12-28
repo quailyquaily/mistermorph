@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swarm</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f4f1; --panel: #ebe9e4; --card: #ffffff; --ink: #1f1e1c; --soft: #6b6862; --line: #d9d6cf;
+    --accent: #3b6fd4; --accent-ink: #ffffff; --accent-bg: #e4ecfb; --warn: #b4540a; --warn-bg: #fdf0df;
+    --bad: #b3261e; --bad-bg: #fbe9e7; --ok: #2f7d4f; --ok-bg: #e4f3ea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1b1d; --panel: #232326; --card: #2c2c30; --ink: #ececec; --soft: #a3a1a8; --line: #3a3a40;
+      --accent: #7aa2f7; --accent-ink: #101014; --accent-bg: #23304d; --warn: #f0b36a; --warn-bg: #3a2c18;
+      --bad: #f28b82; --bad-bg: #3b1f1d; --ok: #8fd3a8; --ok-bg: #1d3327;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
+  button, select, textarea { font: inherit; color: inherit; }
+  button { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px; cursor: pointer; min-height: 30px; }
+  button:hover { border-color: var(--soft); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.danger { color: var(--bad); }
+  button.small { min-height: 24px; padding: 1px 8px; font-size: 12px; }
+  select, textarea { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px 8px; }
+  header select { max-width: 60vw; font-weight: 600; }
+  #strip { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; border-radius: 99px; padding: 1px 9px; font-size: 12px; background: var(--panel); color: var(--soft); white-space: nowrap; }
+  .chip b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .chip.run { background: var(--accent-bg); color: var(--accent); }
+  .chip.needs { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+  .chip.bad { background: var(--bad-bg); color: var(--bad); }
+  .chip.ok { background: var(--ok-bg); color: var(--ok); }
+  #tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line); }
+  #tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 6px 10px; color: var(--soft); }
+  #tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  #notes { padding: 0 12px; }
+  .note { margin-top: 8px; padding: 6px 10px; border-radius: 7px; background: var(--bad-bg); color: var(--bad); overflow-wrap: anywhere; }
+  main { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px; }
+  .empty { color: var(--soft); text-align: center; padding: 40px 16px; max-width: 520px; margin: 0 auto; }
+  .empty h2 { color: var(--ink); font-size: 16px; margin: 0 0 6px; }
+  .empty code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--soft); margin: 16px 0 6px; }
+  h3:first-child { margin-top: 0; }
+  .box { background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; }
+  .pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; }
+  .facts dt { color: var(--soft); } .facts dd { margin: 0; overflow-wrap: anywhere; }
+  .post { background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; margin-bottom: 7px; }
+  .post.monitor { background: var(--panel); border-style: dashed; }
+  .post.done { border-color: var(--ok); }
+  .post.stall { border-color: var(--warn); }
+  .post.foryou { box-shadow: inset 3px 0 0 var(--warn); }
+  .post.flash { outline: 2px solid var(--accent); }
+  .post .head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; font-size: 12px; color: var(--soft); margin-bottom: 2px; }
+  .post .head .who { color: var(--ink); font-weight: 600; font-size: 13px; }
+  .post .head .seq { font-variant-numeric: tabular-nums; }
+  .at { color: var(--accent); font-weight: 600; }
+  a.ref { color: var(--accent); cursor: pointer; text-decoration: none; }
+  #boardbar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  #composer { display: none; gap: 8px; align-items: flex-end; padding: 8px 12px 10px; border-top: 1px solid var(--line); background: var(--bg); }
+  #composer textarea { flex: 1 1 auto; resize: none; height: 54px; }
+  #composer .as { color: var(--soft); font-size: 12px; padding-bottom: 8px; white-space: nowrap; }
+  .member { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  .member .name { font-weight: 600; }
+  .member .sub { color: var(--soft); font-size: 12px; flex-basis: 100%; overflow-wrap: anywhere; }
+  .member .grow { flex: 1 1 auto; }
+  .branch { color: var(--line); font-family: ui-monospace, monospace; white-space: pre; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--soft); flex: none; display: inline-block; }
+  .dot.running { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  .dot.waiting { background: var(--warn); }
+  .dot.done { background: var(--ok); }
+  .dot.error, .dot.failed, .dot.missing { background: var(--bad); }
+  .dot.killed { background: none; border: 2px solid var(--line); }
+  .dot.starting { background: none; border: 2px solid var(--accent); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .dot.running { animation: none; } }
+  svg { width: 100%; height: auto; max-height: 70vh; display: block; }
+  svg text { fill: var(--ink); font-size: 13px; }
+  svg .edge { stroke: var(--soft); fill: none; opacity: .75; }
+  svg .count { fill: var(--soft); font-size: 11px; }
+  svg .node { stroke: var(--bg); stroke-width: 2; fill: var(--soft); }
+  svg .node.running { fill: var(--accent); } svg .node.waiting { fill: var(--warn); } svg .node.done { fill: var(--ok); }
+  svg .node.error, svg .node.failed, svg .node.missing { fill: var(--bad); } svg .node.killed { fill: var(--line); }
+  svg .node.you { fill: var(--ink); } svg .node.monitor { fill: var(--panel); stroke: var(--soft); }
+  svg .arrow { fill: var(--soft); }
+</style>
+</head>
+<body>
+<header>
+  <select id="pick" aria-label="Swarm" hidden></select>
+  <span id="title" style="font-weight:600"></span>
+</header>
+<div id="strip"></div>
+<div id="tabs" role="tablist" hidden>
+  <button role="tab" data-tab="overview">Overview</button>
+  <button role="tab" data-tab="board">Board</button>
+  <button role="tab" data-tab="members">Members</button>
+  <button role="tab" data-tab="graph">Graph</button>
+</div>
+<div id="notes"></div>
+<main id="main"></main>
+<div id="composer">
+  <span class="as" id="as">as @you</span>
+  <textarea id="text" aria-label="Post to the board" placeholder="Post to the board. @name wakes a member, @all everyone."></textarea>
+  <button class="primary" id="send">Post</button>
+</div>
+<script>
+(function () {
+  "use strict";
+  var state = null;          // state.json
+  var live = {};             // session key -> state, from the Console's watch
+  var canOpen = false;
+  var ui = { swarm: "", tab: "overview", channel: "" };
+  var notes = [];            // failures of actions
+  var pending = {};          // req_id -> what was asked
+  var nextReq = 1;
+  var watched = "";
+  var beside = "";           // the workspace of the conversation the page is open beside
+  var chosen = false;        // the owner picked a swarm on this device
+  var $ = function (id) { return document.getElementById(id); };
+
+  function send(message) {
+    if (window.nsh && window.nsh.postMessage) window.nsh.postMessage(JSON.stringify(message));
+  }
+  function esc(text) {
+    return String(text == null ? "" : text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function swarms() {
+    if (!state || !state.swarms || !Array.isArray(state.order)) return [];
+    return state.order.map(function (id) { return state.swarms[id]; }).filter(Boolean).reverse();
+  }
+  function current() {
+    var all = swarms(), i;
+    if (chosen) for (i = 0; i < all.length; i++) if (all[i].id === ui.swarm) return all[i];
+    // Beside a conversation, the newest swarm of its workspace comes first.
+    if (beside) for (i = 0; i < all.length; i++) if (all[i].workspace_dir === beside) return all[i];
+    for (i = 0; i < all.length; i++) if (all[i].id === ui.swarm) return all[i];
+    return all[0] || null;
+  }
+  function setContext(context) {
+    beside = (context && context.workspace && typeof context.workspace.dir === "string" && context.workspace.dir) || "";
+  }
+  function postsOf(swarm) {
+    return (state.posts && Array.isArray(state.posts[swarm.id]) && state.posts[swarm.id]) || [];
+  }
+  function membersOf(swarm) { return Array.isArray(swarm.members) ? swarm.members : []; }
+  function stateOf(m) {
+    if (m.killed) return "killed";
+    if (m.spawn === "pending") return "starting";
+    if (m.spawn === "failed") return "failed";
+    if (m.spawn === "cancelled") return "killed";
+    if (m.missing) return "missing";
+    if (m.session_id && live[m.session_id]) return live[m.session_id];
+    return m.state || "idle";
+  }
+  function clock(time) {
+    var d = new Date(time);
+    if (isNaN(d.getTime())) return "";
+    var two = function (n) { return (n < 10 ? "0" : "") + n; };
+    var day = d.toDateString() === new Date().toDateString() ? "" : (d.getMonth() + 1) + "/" + d.getDate() + " ";
+    return day + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  function forYou(swarm) {
+    var posts = postsOf(swarm), last = 0, n = 0;
+    posts.forEach(function (p) { if (p.agent === "you") last = p.seq; });
+    posts.forEach(function (p) { if (p.seq > last && Array.isArray(p.to) && p.to.indexOf("you") >= 0) n++; });
+    return n;
+  }
+  function isForYou(p) { return Array.isArray(p.to) && p.to.indexOf("you") >= 0; }
+
+  // ------------------------------------------------------------------------------------------
+  function renderHead(swarm) {
+    var all = swarms(), pick = $("pick");
+    pick.hidden = all.length < 2;
+    $("title").textContent = all.length === 1 ? swarm.title : "";
+    if (all.length >= 2) {
+      pick.innerHTML = all.map(function (s) {
+        return '<option value="' + esc(s.id) + '"' + (s.id === swarm.id ? " selected" : "") + ">" + esc(s.title) + (s.done ? " (settled)" : "") + "</option>";
+      }).join("");
+    }
+    var ms = membersOf(swarm).filter(function (m) { return m.role === "worker"; });
+    var alive = ms.filter(function (m) { return !m.killed && m.spawn !== "failed" && m.spawn !== "cancelled"; });
+    var count = function (s) { return alive.filter(function (m) { return stateOf(m) === s; }).length; };
+    var running = count("running") + count("starting"), waiting = count("waiting");
+    var done = alive.filter(function (m) { return m.done; }).length;
+    var you = forYou(swarm), stalls = (swarm.monitor && swarm.monitor.stalls) || 0;
+    var chips = [];
+    chips.push(swarm.done ? '<span class="chip ok">Settled</span>' : running ? '<span class="chip run"><span class="dot running"></span>Working</span>' : '<span class="chip">Parked</span>');
+    chips.push('<span class="chip"><b>' + alive.length + "</b> worker" + (alive.length === 1 ? "" : "s") + "</span>");
+    if (running) chips.push('<span class="chip run"><b>' + running + "</b> running</span>");
+    if (waiting) chips.push('<span class="chip needs">' + waiting + " waiting for you</span>");
+    chips.push('<span class="chip"><b>' + done + "/" + alive.length + "</b> done</span>");
+    chips.push('<span class="chip"><b>' + postsOf(swarm).length + "</b> posts</span>");
+    if (you) chips.push('<span class="chip needs">' + you + " for @you</span>");
+    if (stalls && !swarm.done) chips.push('<span class="chip bad">stalled ×' + stalls + "</span>");
+    $("strip").innerHTML = chips.join("");
+    var tabs = $("tabs").querySelectorAll("button");
+    for (var i = 0; i < tabs.length; i++) tabs[i].setAttribute("aria-selected", tabs[i].dataset.tab === ui.tab ? "true" : "false");
+  }
+
+  function renderNotes() {
+    var out = notes.map(function (n) { return '<div class="note">' + esc(n) + "</div>"; });
+    if (state && state.service && state.service.error) out.unshift('<div class="note">' + esc(state.service.error) + "</div>");
+    $("notes").innerHTML = out.join("");
+  }
+
+  function rich(text) {
+    return esc(text)
+      .replace(/(^|[^A-Za-z0-9_@#.\/-])(@#?[A-Za-z0-9][A-Za-z0-9_-]*)/g, '$1<span class="at">$2</span>')
+      .replace(/(^|[^A-Za-z0-9_@#&\/])#(\d{1,9})(?![A-Za-z0-9_])/g, '$1<a class="ref" data-ref="$2">#$2</a>');
+  }
+  function postHtml(p) {
+    var cls = "post" + (p.agent === "monitor" ? " monitor" : "") + (p.kind === "done" ? " done" : "") + (p.kind === "stall" ? " stall" : "") + (isForYou(p) ? " foryou" : "");
+    var to = (p.all ? ["all"] : []).concat(Array.isArray(p.to) ? p.to : []);
+    var head = '<span class="seq">#' + p.seq + '</span><span class="who">@' + esc(p.agent) + "</span>";
+    if (p.kind && p.kind !== "post") head += '<span class="chip' + (p.kind === "done" ? " ok" : p.kind === "stall" ? " needs" : "") + '">' + esc(p.kind) + "</span>";
+    if (p.channel) head += '<span class="chip">#' + esc(p.channel) + "</span>";
+    if (p.relayed) head += '<span class="chip">reply</span>';
+    if (to.length) head += "<span>→ " + esc(to.map(function (n) { return "@" + n; }).join(" ")) + "</span>";
+    head += "<span>" + esc(clock(p.time)) + "</span>";
+    return '<div class="' + cls + '" data-seq="' + p.seq + '"><div class="head">' + head + '</div><div class="pre">' + rich(p.text) + "</div></div>";
+  }
+
+  function renderOverview(swarm) {
+    var plan = state.plans && state.plans[swarm.id];
+    var posts = postsOf(swarm);
+    var html = "<h3>Plan</h3>";
+    html += plan && plan.overview
+      ? '<div class="box pre">' + esc(plan.overview) + "</div>"
+      : '<div class="box" style="color:var(--soft)">No plan yet. The coordinator writes one with <span class="mono">swarm_plan</span>.</div>';
+    var mine = posts.filter(isForYou).slice(-3);
+    if (mine.length) html += "<h3>For @you</h3>" + mine.map(postHtml).join("");
+    var stalls = posts.filter(function (p) { return p.kind === "stall"; });
+    html += "<h3>Swarm</h3><dl class=\"box facts\">";
+    html += "<dt>Title</dt><dd>" + esc(swarm.title) + "</dd>";
+    html += "<dt>Id</dt><dd class=\"mono\">" + esc(swarm.id) + "</dd>";
+    html += "<dt>Workspace</dt><dd class=\"mono\">" + esc(swarm.workspace_dir || "none") + "</dd>";
+    html += "<dt>State</dt><dd>" + (swarm.done ? "Settled: no doorbells ring until you or the coordinator post again." : "Open") + "</dd>";
+    var chans = Object.keys(swarm.channels || {});
+    html += "<dt>Channels</dt><dd>" + (chans.length ? esc(chans.map(function (c) { return "#" + c + " (" + swarm.channels[c].length + ")"; }).join(", ")) : "none") + "</dd>";
+    html += "<dt>Last post</dt><dd>" + (posts.length ? "#" + posts[posts.length - 1].seq + " by @" + esc(posts[posts.length - 1].agent) + ", " + esc(clock(posts[posts.length - 1].time)) : "none") + "</dd>";
+    if (stalls.length) html += "<dt>Last stall</dt><dd>#" + stalls[stalls.length - 1].seq + ", " + esc(clock(stalls[stalls.length - 1].time)) + "</dd>";
+    if (swarm.trimmed) html += "<dt>Dropped</dt><dd>The " + swarm.trimmed + " oldest posts were dropped to keep the board within its size.</dd>";
+    html += "</dl>";
+    if (swarm.done) html += '<p><button class="danger" data-act="forget">Forget this swarm</button></p>';
+    return html;
+  }
+
+  function renderBoard(swarm) {
+    var chans = Object.keys(swarm.channels || {});
+    if (ui.channel && ui.channel !== "@you" && chans.indexOf(ui.channel) < 0) ui.channel = "";
+    var posts = postsOf(swarm).filter(function (p) {
+      if (!ui.channel) return true;
+      return ui.channel === "@you" ? isForYou(p) || p.agent === "you" : p.channel === ui.channel;
+    });
+    var html = '<div id="boardbar"><select id="chan" aria-label="Channel">';
+    html += '<option value="">All posts</option><option value="@you"' + (ui.channel === "@you" ? " selected" : "") + ">For @you</option>";
+    chans.forEach(function (c) { html += '<option value="' + esc(c) + '"' + (ui.channel === c ? " selected" : "") + ">#" + esc(c) + "</option>"; });
+    html += "</select><span style=\"color:var(--soft)\">" + posts.length + " post" + (posts.length === 1 ? "" : "s") + "</span></div>";
+    if (swarm.trimmed && !ui.channel) html += '<div class="empty" style="padding:6px">The ' + swarm.trimmed + " oldest posts were dropped.</div>";
+    if (!posts.length) html += '<div class="empty">' + (ui.channel ? "No posts here yet." : "The board is empty.") + "</div>";
+    // The page shows the newest 300; the tools read all of it.
+    if (posts.length > 300) html += '<div class="empty" style="padding:6px">' + (posts.length - 300) + " earlier posts are not shown.</div>";
+    return html + posts.slice(-300).map(postHtml).join("");
+  }
+
+  function renderMembers(swarm) {
+    var ms = membersOf(swarm), html = "";
+    var kids = {};
+    ms.forEach(function (m) { var p = m.role === "coordinator" ? "" : (m.parent || "coordinator"); (kids[p] = kids[p] || []).push(m); });
+    var seen = {};
+    function row(m, depth) {
+      if (seen[m.name]) return;
+      seen[m.name] = true;
+      var s = stateOf(m);
+      var line = '<div class="member"><span class="branch">' + (depth ? new Array(depth).join("   ") + "└ " : "") + '</span><span class="dot ' + esc(s) + '" title="' + esc(s) + '"></span>';
+      line += '<span class="name">@' + esc(m.name) + "</span>";
+      line += '<span class="chip">' + esc(m.role === "coordinator" ? "coordinator" : s) + "</span>";
+      if (m.done) line += '<span class="chip ok">done</span>';
+      if (m.coder) line += '<span class="chip">' + esc(m.coder) + "</span>";
+      if (m.model_profile) line += '<span class="chip">' + esc(m.model_profile) + "</span>";
+      if (m.group) line += '<span class="chip">@' + esc(m.group) + "</span>";
+      if (s === "waiting") line += '<span class="chip needs">waits for you</span>';
+      line += '<span class="grow"></span>';
+      if (m.session_id && canOpen && !m.missing) line += '<button class="small" data-act="open" data-session="' + esc(m.session_id) + '">Open</button>';
+      if (m.role === "worker" && !m.killed && m.spawn !== "failed") line += '<button class="small danger" data-act="kill" data-member="' + esc(m.name) + '">Kill</button>';
+      var sub = [];
+      if (s === "waiting" && m.ask_summary) sub.push("Asks: " + m.ask_summary);
+      if (m.error) sub.push(m.error);
+      if (m.role === "coordinator" && !m.session_id) sub.push("No wake session: posts to @coordinator do not wake its conversation.");
+      if (m.worktree_dir) sub.push("Worktree: " + m.worktree_dir);
+      if (typeof m.tokens === "number" && m.tokens > 0) sub.push(m.tokens.toLocaleString() + " tokens");
+      if (sub.length) line += '<span class="sub">' + esc(sub.join(" · ")) + "</span>";
+      html += line + "</div>";
+      (kids[m.name] || []).forEach(function (k) { row(k, depth + 1); });
+    }
+    (kids[""] || []).forEach(function (m) { row(m, 0); });
+    ms.forEach(function (m) { row(m, 1); });
+    var killable = ms.some(function (m) { return m.role === "worker" && !m.killed; });
+    if (killable) html += '<p><button class="danger" data-act="kill" data-member="">Kill all workers and settle</button></p>';
+    return html;
+  }
+
+  function renderGraph(swarm) {
+    var counts = {}, names = [], states = {};
+    membersOf(swarm).forEach(function (m) { names.push(m.name); states[m.name] = stateOf(m); });
+    var add = function (n) { if (names.indexOf(n) < 0) names.push(n); };
+    postsOf(swarm).forEach(function (p) {
+      if (p.kind === "nudge" || !Array.isArray(p.to)) return;
+      p.to.forEach(function (t) {
+        if (t === p.agent) return;
+        add(p.agent); add(t);
+        counts[p.agent + ">" + t] = (counts[p.agent + ">" + t] || 0) + 1;
+      });
+    });
+    var keys = Object.keys(counts);
+    if (!keys.length) return '<div class="empty">No mentions yet. An arrow appears here for every post that names a member.</div>';
+    var W = 640, H = 440, cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 70, pos = {};
+    names.forEach(function (n, i) {
+      var a = -Math.PI / 2 + (2 * Math.PI * i) / names.length;
+      pos[n] = names.length === 1 ? [cx, cy] : [cx + R * Math.cos(a), cy + R * Math.sin(a)];
+    });
+    var max = Math.max.apply(null, keys.map(function (k) { return counts[k]; }));
+    var svg = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Who mentioned whom"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="arrow" d="M0,0L10,5L0,10z"></path></marker></defs>';
+    keys.forEach(function (k) {
+      var ab = k.split(">"), a = pos[ab[0]], b = pos[ab[1]];
+      var dx = b[0] - a[0], dy = b[1] - a[1], len = Math.sqrt(dx * dx + dy * dy) || 1;
+      var ux = dx / len, uy = dy / len, bend = 22;
+      var sx = a[0] + ux * 16, sy = a[1] + uy * 16, ex = b[0] - ux * 18, ey = b[1] - uy * 18;
+      var mx = (sx + ex) / 2 - uy * bend, my = (sy + ey) / 2 + ux * bend;
+      var w = 1 + (3 * counts[k]) / max;
+      svg += '<path class="edge" marker-end="url(#arr)" stroke-width="' + w.toFixed(1) + '" d="M' + sx.toFixed(1) + "," + sy.toFixed(1) + " Q" + mx.toFixed(1) + "," + my.toFixed(1) + " " + ex.toFixed(1) + "," + ey.toFixed(1) + '"><title>@' + esc(ab[0]) + " → @" + esc(ab[1]) + ": " + counts[k] + "</title></path>";
+      svg += '<text class="count" text-anchor="middle" x="' + ((sx + ex) / 2 - uy * (bend / 2 + 8)).toFixed(1) + '" y="' + ((sy + ey) / 2 + ux * (bend / 2 + 8) + 4).toFixed(1) + '">' + counts[k] + "</text>";
+    });
+    names.forEach(function (n) {
+      var p = pos[n], cls = n === "you" ? "you" : n === "monitor" ? "monitor" : states[n] || "";
+      svg += '<circle class="node ' + esc(cls) + '" cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="13"></circle>';
+      svg += '<text text-anchor="middle" x="' + p[0].toFixed(1) + '" y="' + (p[1] + (p[1] < cy ? -20 : 30)).toFixed(1) + '">@' + esc(n) + "</text>";
+    });
+    return svg + '</svg><p style="color:var(--soft);text-align:center;font-size:12px">An arrow goes from a post\'s author to each member it names; the number is how many posts. Posts to @all are not drawn.</p>';
+  }
+
+  function render() {
+    renderNotes();
+    var main = $("main"), swarm = state ? current() : null;
+    if (!swarm) {
+      $("pick").hidden = true; $("tabs").hidden = true; $("composer").style.display = "none";
+      $("strip").innerHTML = ""; $("title").textContent = "Swarm";
+      main.innerHTML = state
+        ? '<div class="empty"><h2>No swarm yet</h2><p>Ask the agent to run a piece of work as a swarm, for example: <code>$swarm:swarm split this refactor among three workers</code>. Its workers, their posts and who mentioned whom show up here.</p></div>'
+        : '<div class="empty">Loading…</div>';
+      watch([]);
+      return;
+    }
+    ui.swarm = swarm.id;
+    $("tabs").hidden = false;
+    renderHead(swarm);
+    var atEnd = main.scrollHeight - main.scrollTop - main.clientHeight < 40;
+    var top = main.scrollTop, was = main.dataset.view;
+    var view = ui.tab + "|" + swarm.id + "|" + ui.channel;
+    main.innerHTML = ui.tab === "board" ? renderBoard(swarm) : ui.tab === "members" ? renderMembers(swarm) : ui.tab === "graph" ? renderGraph(swarm) : renderOverview(swarm);
+    main.dataset.view = view;
+    $("composer").style.display = ui.tab === "board" ? "flex" : "none";
+    $("as").textContent = "as @you" + (ui.channel && ui.channel !== "@you" ? " in #" + ui.channel : "");
+    if (ui.tab === "board" && (atEnd || was !== view)) main.scrollTop = main.scrollHeight;
+    else main.scrollTop = was === view ? top : 0;
+    watch(membersOf(swarm).map(function (m) { return m.session_id; }).filter(Boolean));
+  }
+
+  function watch(keys) {
+    var list = keys.slice(0, 128), sig = list.join(" ");
+    if (sig === watched) return;
+    watched = sig;
+    send({ type: "watch", sessions: list });
+  }
+  function remember() { send({ type: "ui_state", value: ui }); }
+  function act(action, args) {
+    var id = nextReq++;
+    pending[id] = action;
+    send({ action: action, args: args, req_id: id });
+    return id;
+  }
+
+  // ------------------------------------------------------------------------------------------
+  function post() {
+    var swarm = current(), box = $("text"), text = box.value.trim();
+    if (!swarm || !text) return;
+    var args = { swarm: swarm.id, text: text };
+    if (ui.channel && ui.channel !== "@you") args.channel = ui.channel;
+    $("send").disabled = true;
+    pending[act("post", args)] = "post:" + text;
+    box.value = "";
+  }
+  document.addEventListener("click", function (event) {
+    var el = event.target;
+    if (!(el instanceof Element)) return;
+    var tab = el.closest("#tabs button");
+    if (tab) { ui.tab = tab.dataset.tab; remember(); render(); return; }
+    if (el.id === "send") { post(); return; }
+    var ref = el.closest("a.ref");
+    if (ref) {
+      var target = $("main").querySelector('.post[data-seq="' + ref.dataset.ref + '"]');
+      if (target) {
+        target.scrollIntoView({ block: "center" });
+        target.classList.add("flash");
+        setTimeout(function () { target.classList.remove("flash"); }, 1200);
+      }
+      return;
+    }
+    var button = el.closest("button[data-act]");
+    if (!button) return;
+    var swarm = current();
+    if (button.dataset.act === "open") send({ type: "open_session", session: button.dataset.session });
+    else if (swarm && button.dataset.act === "kill") act("kill", button.dataset.member ? { swarm: swarm.id, member: button.dataset.member } : { swarm: swarm.id });
+    else if (swarm && button.dataset.act === "forget") act("forget", { swarm: swarm.id });
+  });
+  document.addEventListener("change", function (event) {
+    var el = event.target;
+    if (el.id === "pick") { ui.swarm = el.value; ui.channel = ""; chosen = true; remember(); render(); }
+    if (el.id === "chan") { ui.channel = el.value; remember(); render(); }
+  });
+  $("text").addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); post(); }
+  });
+
+  window.addEventListener("message", function (event) {
+    var message;
+    try { message = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch (err) { return; }
+    if (!message || typeof message !== "object") return;
+    if (message.type === "init") {
+      state = message.state || {};
+      canOpen = message.can_open_session === true;
+      setContext(message.context);
+      var saved = message.ui_state;
+      if (saved && typeof saved === "object") {
+        if (typeof saved.swarm === "string") ui.swarm = saved.swarm;
+        if (["overview", "board", "members", "graph"].indexOf(saved.tab) >= 0) ui.tab = saved.tab;
+        if (typeof saved.channel === "string") ui.channel = saved.channel;
+      }
+      render();
+    } else if (message.type === "state") {
+      state = message.state || {};
+      render();
+    } else if (message.type === "context_changed") {
+      setContext(message.context);
+      chosen = false;
+      if (state) render();
+    } else if (message.type === "sessions") {
+      live = message.sessions && typeof message.sessions === "object" ? message.sessions : {};
+      if (state) render();
+    } else if (message.type === "action") {
+      var asked = pending[message.req_id];
+      delete pending[message.req_id];
+      if (message.action === "post") $("send").disabled = false;
+      if (message.ok === false && message.code !== "cancelled") {
+        // A post that was refused comes back to the box: nothing typed is lost.
+        if (typeof asked === "string" && asked.indexOf("post:") === 0 && !$("text").value) $("text").value = asked.slice(5);
+        notes = [(message.error || message.code || "The action failed") + ""].concat(notes).slice(0, 3);
+      } else if (message.ok) {
+        notes = [];
+      }
+      send({ type: "refresh" });
+      renderNotes();
+    }
+  });
+
+  render();
+  send({ type: "ready" });
+})();
+</script>
+</body>
+</html>
