@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
 Nothing at your gates | 6 with the agent | 360 done | 93 sent back
-Drawn Dec 28, 16:20 | https://github.com/quailyquaily/mistermorph
+Drawn Dec 28, 17:02 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (3)                                 never built
     FT351    2d  iOS share extension: verify nsh embedding and App Group handoff
@@ -12,24 +12,24 @@ BACKLOG (3)                                 never built
                  execution path
 
 NEW (5)                                     avg stay 2h
-    FT381    1h  Plugin (`plugins/sprint`): GAN-style Planner → Contract →
-                 Generator ⇄ blind Evaluator sprint harness
-    FT382    1h  Plugin (`plugins/lead`): physical write-blocked Lead
+    FT382    2h  Plugin (`plugins/lead`): physical write-blocked Lead
                  coordinator, heterogeneous Legion squads, USD budget
                  circuit-breaker, human-only `Needs you` inbox, and 3-round PR
                  CI auto-fix
-    FT383    1h  Console chat mode switcher: the capsule trigger keeps its fill
+    FT383    2h  Console chat mode switcher: the capsule trigger keeps its fill
                  on hover, press and while open
     FT378    1h  Plugin (`plugins/rearview`): zero-privacy closed-vocabulary
                  diagnostic ledger and freeze Canvas
-    FT379   33m  Plugin (`plugins/board`): 4-column Kanban task scheduler with
+    FT379    1h  Plugin (`plugins/board`): 4-column Kanban task scheduler with
                  CoW worktrees, `.mistermorph/boards.json` Git sharing, and
                  zero-token `gh`/`tea` Issue sync
-
-REVIEW (1)                                  avg stay 33m
-    FT380    1m  Plugin (`plugins/swarm`): zero-polling Doorbell & Park
+    FT380   35m  Plugin (`plugins/swarm`): zero-polling Doorbell & Park
                  blackboard (`board.jsonl`), `@mention` wakeup, and 3-minute
                  stall monitor
+
+REVIEW (1)                                  avg stay 33m
+    FT381    1m  Plugin (`plugins/sprint`): GAN-style Planner → Contract →
+                 Generator ⇄ blind Evaluator sprint harness
 
 READY (0)                                   avg stay 5h
     Nothing here
@@ -38,13 +38,13 @@ DONE (360)
     FT377    2h  Plugin Canvas: standalone workbench `surface` navigation,
                  `128`-session terminal-state `watch`, concurrent command
                  actions, and `1 MB` `state.json` (round 3)
-    FT374    2h  Plugins: embedded `moejs` in-process hooks, tools, and managed
+    FT374    3h  Plugins: embedded `moejs` in-process hooks, tools, and managed
                  background `service` modules
                  ! Check the file: text before the first section
-    FT376    2h  Plugins: `"orchestration"` capability, multi-topic host API
+    FT376    3h  Plugins: `"orchestration"` capability, multi-topic host API
                  (`morph plugins topic` & `host.topics`), idle doorbell
                  delivery, and qualified plugin roles (round 3)
-    FT373    3h  Plugins: unified TurnEnd outcomes across direct coder topics,
+    FT373    4h  Plugins: unified TurnEnd outcomes across direct coder topics,
                  subagent lifecycle hooks, usage fields, and SessionStart
                  disabledTools (round 4)
     ... 356 more in .factory/done/
