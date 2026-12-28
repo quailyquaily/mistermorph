@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-4 at your gates | 1 with the agent | 355 done | 92 sent back
-Drawn Dec 28, 09:12 | https://github.com/quailyquaily/mistermorph
+5 at your gates | 0 with the agent | 355 done | 92 sent back
+Drawn Dec 28, 09:20 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (8)                                 never built
     FT351    2d  iOS share extension: verify nsh embedding and App Group handoff
@@ -28,10 +28,11 @@ BACKLOG (8)                                 never built
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (1)                                  avg stay 32m
-    FT373    1h  Plugins: unified TurnEnd outcomes across direct coder topics,
+REVIEW (1) [!]                              avg stay 32m
+  * FT373    1m  Plugins: unified TurnEnd outcomes across direct coder topics,
                  subagent lifecycle hooks, usage fields, and SessionStart
                  disabledTools (round 4)
+                 > Decide: fix or take it
 
 READY (4) [!]                               avg stay 5h
   * FT374    3h  Plugins: embedded `moejs` in-process hooks, tools, and managed
@@ -42,11 +43,11 @@ READY (4) [!]                               avg stay 5h
                  `128`-session terminal-state `watch`, concurrent command
                  actions, and `1 MB` `state.json` (round 2)
                  > Check, then ship
-  * FT375   46m  Workspaces: managed parallel Git worktrees with pure-Go
+  * FT375   55m  Workspaces: managed parallel Git worktrees with pure-Go
                  Copy-on-Write (`Clonefile` / `FICLONE`), `.worktreeinclude`,
                  and fail-closed cleanup (round 3)
                  > Check, then ship
-  * FT376   22m  Plugins: `"orchestration"` capability, multi-topic host API
+  * FT376   31m  Plugins: `"orchestration"` capability, multi-topic host API
                  (`morph plugins topic` & `host.topics`), idle doorbell
                  delivery, and qualified plugin roles (round 3)
                  > Check, then ship
