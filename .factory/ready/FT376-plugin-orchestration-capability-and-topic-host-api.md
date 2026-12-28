@@ -152,3 +152,10 @@ notes:
 
 ## factory · 2026-12-28 12:51
 Ship aborted the merge into master at 1e731902cbb5350df9c975c30269c03243508f77 due to conflicts in agent/tool_search.go, cmd/mistermorph/consolecmd/solo.go, internal/channelruntime/taskruntime/runtime.go, internal/llmstats/usage_query.go, internal/ownertools/threads_test.go. Merge the updated master into the branch, resolve the conflicts and review again.
+
+## factory · review · 2026-12-28 13:17
+head: 529e7a08d0e2291f51866c16b2d562495aefab6b
+verdict: pass
+notes:
+- Merged master 1e731902c and verified both role and session restrictions, managed work-thread setup and rollback, usage queries, and both test sets. No P0/P1 findings. Go 1.27.5 formatting, vet and full tests passed (184 packages). No Console source changes.
+- [P2] cmd/mistermorph/consolecmd/orchestration.go:302 creates detached worktrees outside the managed workspace store. Their topics can use them, but managed listing and removal omit them and workspace_use rejects their state-directory paths.
