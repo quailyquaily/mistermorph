@@ -29,6 +29,8 @@ TAIL_LINES = 50
 CI_LOG_LINES = 150
 CI_FRESH_SECONDS = 24 * 3600
 CI_HOOK_GAP_MS = 60 * 1000
+CI_WATCH_SECONDS = 40 * 60
+CI_HANDOVER_SECONDS = 5.0
 STATE_LIMIT = 1024 * 1024
 LANG_EXT = {
     "npm test": (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"),
@@ -555,7 +557,11 @@ def read_checks(workspace, sha, sent_key=""):
         if current:
             return {"status": "stale_failure", "failure": None}
         pending = any(str(c.get("bucket") or "").lower() == "pending" for c in checks)
-        return {"status": "pending" if pending else "passed", "failure": None}
+        # The same holds for checks that passed: when every one of them ended before this commit
+        # was made, they are the commit before's and this one's are still to come.
+        ended = [parse_time(c.get("completedAt")) for c in checks]
+        before = bool(ended) and all(0 < t <= committed for t in ended)
+        return {"status": "pending" if pending or before else "passed", "failure": None}
     summary = "\n".join(
         "FAILED %s%s: %s %s" % (c.get("name") or "?", " (%s)" % c["workflow"] if c.get("workflow") else "", c.get("state") or "", c.get("link") or "")
         for c in fresh[:20]
@@ -603,6 +609,7 @@ def check_child(op_id, n, with_checks):
         ci["head_at"] = now_ms()
         if seen is not None:
             ci["checked_at"] = now_ms()
+            ci["checked_sha"] = sha
             ci.pop("check_requested", None)
             ci["failure"] = seen["failure"]
             ci["error"] = seen.get("error", "")
@@ -639,24 +646,68 @@ def pid_alive(pid):
         return False
 
 
+def read_pid(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return int(f.read().strip() or "0")
+    except (OSError, ValueError):
+        return 0
+
+
+def take_watch(lock):
+    """Makes this process the one watcher of a worker; False when another stays.
+
+    A watcher that is about to leave is waited for a moment, so that the turn that ended just
+    then is not left without one; a watcher that stays sees `ci.watch_wanted` and looks again.
+    """
+    end = time.time() + CI_HANDOVER_SECONDS
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            holder = read_pid(lock)
+            try:
+                age = time.time() - os.stat(lock).st_mtime
+            except OSError:
+                continue  # it left this moment
+            # A mark without a living process: its watcher died (or never wrote its number).
+            if (holder and not pid_alive(holder)) or (not holder and age > 10):
+                try:
+                    if read_pid(lock) == holder:
+                        os.unlink(lock)
+                except OSError:
+                    pass
+                continue
+            if time.time() >= end:
+                return False
+            time.sleep(0.2)
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+        return True
+
+
 def watch_ci(op_id, n):
-    """Follows one worker's pull request checks until they are no longer pending.
+    """Follows one worker's pull request checks until they have an outcome for its commit.
 
     Checks take minutes and nothing calls the plugin when they end, so after a worker's turn one
     watcher per worker looks again every `LEAD_CI_POLL_S` seconds (45), for forty minutes at most.
+
+    The watcher goes by what `gh` and `git` say, never by the worker's recorded state: that is
+    written by the service's next round and is still the turn before's when the turn has just
+    ended. A worker that works on is followed all the same (its new commit is read with every
+    look), and a turn that ends while the watcher looks asks for one more look (`watch_wanted`).
+    Right after a push the checks of the new commit may not be listed yet: "no checks" counts as
+    an outcome only after `LEAD_CI_SETTLE_S` seconds (300).
     """
     lock = os.path.join(DATA, "ci-watch-%s-%s.pid" % (op_id, n))
+    if not take_watch(lock):
+        return
     try:
-        with open(lock, "r", encoding="utf-8") as f:
-            if pid_alive(int(f.read().strip() or "0")):
-                return
-    except (OSError, ValueError):
-        pass
-    with open(lock, "w", encoding="utf-8") as f:
-        f.write(str(os.getpid()))
-    try:
-        poll = max(1.0, float(os.environ.get("LEAD_CI_POLL_S") or 45))
-        deadline = time.time() + 40 * 60
+        poll = max(0.2, float(os.environ.get("LEAD_CI_POLL_S") or 45))
+        settle = max(0.0, float(os.environ.get("LEAD_CI_SETTLE_S") or 300))
+        started = time.time()
+        deadline = started + CI_WATCH_SECONDS
         while time.time() < deadline:
             state = read_state()
             op = state["ops"].get(op_id) or {}
@@ -664,26 +715,56 @@ def watch_ci(op_id, n):
             ci = (child or {}).get("ci") or {}
             if not child or op.get("phase") == "ended" or not (op.get("orders") or {}).get("fix_ci") or ci.get("escalated"):
                 return
-            if child.get("state") == "running":
-                return  # it works again: its next stop starts a new watch
+            began = now_ms()
             check_child(op_id, n, True)
-            seen = ((child_of(read_state()["ops"].get(op_id) or {}, n) or {}).get("ci") or {}).get("checks")
-            if seen != "pending":
+            ci = (child_of(read_state()["ops"].get(op_id) or {}, n) or {}).get("ci") or {}
+            seen = ci.get("checks")
+            wanted = int(ci.get("watch_wanted") or 0)
+            if wanted >= began:
+                pass  # a turn ended during this look: look once more
+            elif seen == "pending":
+                pass
+            elif seen == "none" and time.time() - max(started, wanted / 1000.0) < settle:
+                pass
+            else:
                 return
             time.sleep(poll)
     finally:
         try:
-            os.unlink(lock)
+            if read_pid(lock) == os.getpid():
+                os.unlink(lock)
         except OSError:
             pass
 
 
 def start_watch(op_id, n):
+    def change(fresh):
+        cur = child_of(fresh["ops"].get(op_id) or {}, n)
+        if cur is not None:
+            ci = cur.get("ci") if isinstance(cur.get("ci"), dict) else {}
+            cur["ci"] = ci
+            ci["watch_wanted"] = now_ms()
+
+    update(change)
     log = open(os.path.join(DATA, "ci-watch.log"), "ab")
     subprocess.Popen(
         [sys.executable, os.path.abspath(__file__), "watch-ci", op_id, str(n)],
         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=DATA,
     )
+
+
+def checks_due(ci, sha):
+    """Whether a worker's turn end reads its pull request's checks.
+
+    At most once a minute for the same commit. A commit the checks were not read for is always
+    read: after a failure was sent, the fix is a new commit, and waiting out the minute would
+    leave its checks to nobody.
+    """
+    if ci.get("check_requested"):
+        return True
+    if sha and sha != str(ci.get("checked_sha") or ""):
+        return True
+    return now_ms() - int(ci.get("checked_at") or 0) > CI_HOOK_GAP_MS
 
 
 def turn_end():
@@ -696,12 +777,13 @@ def turn_end():
             if child.get("session_id") != sid:
                 continue
             ci = child.get("ci") or {}
-            due = now_ms() - int(ci.get("checked_at") or 0) > CI_HOOK_GAP_MS or ci.get("check_requested")
-            # The commit it stopped at is always noted; the checks are read at most once a minute.
-            check_child(op["id"], child["n"], fix_ci and bool(due))
+            due = fix_ci and checks_due(ci, head_sha(child.get("workspace_dir") or ""))
+            # The commit it stopped at is always noted.
+            check_child(op["id"], child["n"], due)
             if fix_ci and shutil.which("gh"):
-                now = child_of(read_state()["ops"].get(op["id"]) or {}, child["n"]) or {}
-                if ((now.get("ci") or {}).get("checks")) == "pending":
+                now = (child_of(read_state()["ops"].get(op["id"]) or {}, child["n"]) or {}).get("ci") or {}
+                # Checks without an outcome for this commit are followed until they have one.
+                if not now.get("escalated") and now.get("checks") in ("pending", "none"):
                     start_watch(op["id"], child["n"])
         if op.get("lead_key") == sid:
             for child in op.get("children", []):

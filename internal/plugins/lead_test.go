@@ -1723,10 +1723,16 @@ func TestLeadCIWatcherFollowsPendingChecks(t *testing.T) {
 	page.must("lead_start", map[string]any{"session": "console:lead", "workspace_dir": worktree})
 	writeLeadState(t, p, func(st map[string]any) {
 		op := st["ops"].(map[string]any)["op1"].(map[string]any)
-		op["children"] = []any{map[string]any{"n": 1, "kind": "engineer", "state": "done", "session_id": "console:t1", "workspace_dir": worktree}}
+		// The worker's turn has just ended, and the state still says what the service's last round
+		// saw: "running". The watcher starts at that moment and must not go by it.
+		op["children"] = []any{map[string]any{"n": 1, "kind": "engineer", "state": "running", "session_id": "console:t1", "workspace_dir": worktree}}
 	})
-	cmd := exec.Command("bash", filepath.Join(leadRoot(t), "hooks", "lead.sh"), "watch-ci", "op1", "1")
-	cmd.Env = append(os.Environ(), "MORPH_PLUGIN_DATA="+p.DataDir, "LEAD_CI_POLL_S=1", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	watcher := func() *exec.Cmd {
+		cmd := exec.Command("bash", filepath.Join(leadRoot(t), "hooks", "lead.sh"), "watch-ci", "op1", "1")
+		cmd.Env = append(os.Environ(), "MORPH_PLUGIN_DATA="+p.DataDir, "LEAD_CI_POLL_S=1", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		return cmd
+	}
+	cmd := watcher()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -1744,8 +1750,29 @@ func TestLeadCIWatcherFollowsPendingChecks(t *testing.T) {
 		t.Fatalf("the watcher left while the checks were pending: %v %s", err, stderr.String())
 	case <-time.After(1500 * time.Millisecond):
 	}
-	if _, err := os.Stat(filepath.Join(p.DataDir, "ci-watch-op1-1.pid")); err != nil {
-		t.Fatalf("no watcher mark: %v", err)
+	mark, err := os.ReadFile(filepath.Join(p.DataDir, "ci-watch-op1-1.pid"))
+	if err != nil || strings.TrimSpace(string(mark)) == "" {
+		t.Fatalf("no watcher mark: %v %q", err, mark)
+	}
+	if st := readLeadState(t, p); ci(st).State != "running" {
+		t.Fatalf("the worker's recorded state changed under the test: %q", ci(st).State)
+	}
+	// One watcher per worker: a second one waits a moment for the first, then leaves it to it.
+	second := watcher()
+	began := time.Now()
+	if out, err := second.CombinedOutput(); err != nil {
+		t.Fatalf("a second watcher: %v %s", err, out)
+	}
+	if took := time.Since(began); took < 3*time.Second || took > 20*time.Second {
+		t.Fatalf("a second watcher left after %s", took)
+	}
+	if now, err := os.ReadFile(filepath.Join(p.DataDir, "ci-watch-op1-1.pid")); err != nil || string(now) != string(mark) {
+		t.Fatalf("the second watcher touched the first's mark: %v %q, was %q", err, now, mark)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the first watcher left: %v %s", err, stderr.String())
+	default:
 	}
 	time.Sleep(1100 * time.Millisecond)
 	writeFile(t, checks, fmt.Sprintf(`[{"name":"build","state":"FAILURE","bucket":"fail","completedAt":%q,"link":"","workflow":"CI"}]`, time.Now().UTC().Format(time.RFC3339)))
@@ -1764,5 +1791,170 @@ func TestLeadCIWatcherFollowsPendingChecks(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(p.DataDir, "ci-watch-op1-1.pid")); !os.IsNotExist(err) {
 		t.Fatalf("the watcher left its mark: %v", err)
+	}
+}
+
+// A worker that was sent a failure fixes it and commits within the minute of the last look at
+// its checks. Its turn end (the real TurnEnd hook) must read the checks again for the new commit
+// (the minute's gap is for the same commit only) and leave a watcher behind, although the state
+// still records the worker as running; the failure of the new commit is then written down for
+// the service to send.
+func TestLeadTurnEndFollowsANewCommit(t *testing.T) {
+	needLeadShell(t)
+	store, p := installLead(t)
+	ctx := context.Background()
+	page := leadPage{t, store}
+	worktree := filepath.Join(t.TempDir(), "wt")
+	writeFile(t, filepath.Join(worktree, "a.txt"), "1\n")
+	leadGit(t, worktree, nil, "init", "-q", "-b", "fix")
+	leadGit(t, worktree, nil, "add", "-A")
+	leadGit(t, worktree, nil, "commit", "-q", "-m", "one")
+	sha1 := leadGit(t, worktree, nil, "rev-parse", "HEAD")
+
+	bin := t.TempDir()
+	checks := filepath.Join(bin, "checks.json")
+	calls := filepath.Join(bin, "calls.log")
+	writeFile(t, filepath.Join(bin, "gh"), "#!/usr/bin/env bash\necho \"$*\" >> \""+calls+"\"\nif [ \"$1 $2\" = \"pr checks\" ]; then cat \""+checks+"\"; exit 1; fi\nexit 2\n")
+	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A hook's command gets the runtime's environment, not this test's: the watcher's pace
+	// (LEAD_CI_POLL_S) reaches the helper through the python3 the hook finds.
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(bin, "python3"), "#!/usr/bin/env bash\nexport LEAD_CI_POLL_S=1\nexec \""+python+"\" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "python3"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	setChecks := func(state, bucket string, completed time.Time) {
+		writeFile(t, checks, fmt.Sprintf(`[{"name":"build","state":%q,"bucket":%q,"completedAt":%q,"link":"","workflow":"CI"}]`, state, bucket, completed.UTC().Format(time.RFC3339)))
+	}
+	prChecks := func() int {
+		raw, _ := os.ReadFile(calls)
+		return strings.Count(string(raw), "pr checks")
+	}
+	lock := filepath.Join(p.DataDir, "ci-watch-op1-1.pid")
+	noWatcher := func(when string) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			if _, err := os.Stat(lock); os.IsNotExist(err) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("a watcher is still there %s", when)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+
+	page.must("lead_start", map[string]any{"session": "console:lead", "workspace_dir": worktree})
+	writeLeadState(t, p, func(st map[string]any) {
+		op := st["ops"].(map[string]any)["op1"].(map[string]any)
+		op["orders"].(map[string]any)["fix_ci"] = true
+		op["children"] = []any{map[string]any{"n": 1, "kind": "engineer", "state": "running", "session_id": "console:t1", "hook_session": SessionID("console:t1"), "workspace_dir": worktree}}
+	})
+	child := func(st leadState) *leadChild { return st.Ops["op1"].Children[0] }
+	rt := For(store.stateDir)
+	worker := rt.Begin(slog.Default(), "console:t1", worktree)
+	turnEnds := func() {
+		worker.TurnEndWith(ctx, "the brief", nil, "done", TurnEndEvent{Outcome: "done"})
+	}
+
+	// Its first turn ends with a failed check of its commit.
+	time.Sleep(1100 * time.Millisecond) // the checks' times have whole seconds
+	setChecks("FAILURE", "fail", time.Now())
+	turnEnds()
+	st := waitLead(t, p, "the first failure", 20*time.Second, func(st leadState) bool {
+		c := child(st)
+		return c.CI != nil && c.CI.Failure != nil
+	})
+	first := child(st).CI
+	if first.Status != "failed" || first.Checks != "failed" || first.Failure.SHA != sha1 || first.HeadSHA != sha1 {
+		t.Fatalf("the first failure: %+v %+v", first, first.Failure)
+	}
+	noWatcher("after checks that have failed")
+	// The service sent it (try 1) and the worker works on the fix.
+	writeLeadState(t, p, func(st map[string]any) {
+		ci := st["ops"].(map[string]any)["op1"].(map[string]any)["children"].([]any)[0].(map[string]any)["ci"].(map[string]any)
+		ci["tries"] = 1
+		ci["sent_key"] = first.Failure.Key
+		ci["sent_at"] = time.Now().UnixMilli()
+		ci["sha_at_send"] = sha1
+		ci["awaiting"] = true
+		ci["status"] = "fixing"
+	})
+
+	// Seconds later it has committed the fix and its turn ends: well within the minute of the
+	// last look, with the pull request still showing the failure of the commit before, and with
+	// the state still saying "running".
+	time.Sleep(1100 * time.Millisecond)
+	writeFile(t, filepath.Join(worktree, "a.txt"), "2\n")
+	leadGit(t, worktree, nil, "commit", "-q", "-am", "fix")
+	sha2 := leadGit(t, worktree, nil, "rev-parse", "HEAD")
+	looks := prChecks()
+	turnEnds()
+	st = waitLead(t, p, "the look at the new commit's checks", 20*time.Second, func(st leadState) bool {
+		c := child(st)
+		return c.CI.HeadSHA == sha2 && c.CI.Checks == "pending"
+	})
+	if c := child(st); c.State != "running" || c.CI.Failure != nil || c.CI.Status != "fixing" || !c.CI.Awaiting {
+		t.Fatalf("after the fix's turn: state %q, ci %+v", c.State, c.CI)
+	}
+	if prChecks() <= looks {
+		t.Fatalf("the checks were not read again for the new commit within the minute")
+	}
+	// The watcher follows the new commit's checks, whatever the recorded state says.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if raw, err := os.ReadFile(lock); err == nil && strings.TrimSpace(string(raw)) != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no watcher was left behind for the new commit's checks")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	looks = prChecks()
+	time.Sleep(2500 * time.Millisecond)
+	if _, err := os.Stat(lock); err != nil {
+		t.Fatalf("the watcher left while the worker was recorded as running: %v", err)
+	}
+	if prChecks() <= looks {
+		t.Fatal("the watcher did not look again")
+	}
+	if st := readLeadState(t, p); child(st).State != "running" {
+		t.Fatalf("the recorded state changed under the test: %q", child(st).State)
+	}
+
+	// The new commit's checks fail: written down as a failure the worker was not sent.
+	setChecks("FAILURE", "fail", time.Now().Add(time.Second))
+	st = waitLead(t, p, "the failure of the new commit", 20*time.Second, func(st leadState) bool { return child(st).CI.Failure != nil })
+	if c := child(st); c.CI.Failure.SHA != sha2 || c.CI.Failure.Key == first.Failure.Key || !strings.HasPrefix(c.CI.Failure.Key, sha2+"|") || c.CI.Checks != "failed" {
+		t.Fatalf("the failure of the new commit: %+v %+v", c.CI, c.CI.Failure)
+	}
+	noWatcher("after the new commit's checks failed")
+
+	// The same commit within the minute is not read twice by a turn's end.
+	looks = prChecks()
+	turnEnds()
+	time.Sleep(1500 * time.Millisecond)
+	if got := prChecks(); got != looks {
+		t.Fatalf("the same commit's checks were read again within the minute (%d more)", got-looks)
+	}
+
+	// Checks that all passed before the commit was made are the commit before's: pending.
+	setChecks("SUCCESS", "pass", time.Now().Add(-time.Hour))
+	page.must("check_ci", map[string]any{"op": "op1", "child": "#1"})
+	if c := child(readLeadState(t, p)); c.CI.Checks != "pending" || c.CI.Failure != nil {
+		t.Fatalf("passed checks older than the commit: %+v", c.CI)
+	}
+	setChecks("SUCCESS", "pass", time.Now().Add(time.Second))
+	page.must("check_ci", map[string]any{"op": "op1", "child": "#1"})
+	if c := child(readLeadState(t, p)); c.CI.Checks != "passed" {
+		t.Fatalf("passed checks of the commit: %+v", c.CI)
 	}
 }
