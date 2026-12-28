@@ -1,3 +1,7 @@
+---
+branch: factory/FT383-chat-mode-capsule-trigger-hover-keeps-fill
+round: 1
+---
 # Console chat mode switcher: the capsule trigger keeps its fill on hover, press and while open
 
 ## lyric · 2026-12-28 14:58
@@ -112,3 +116,26 @@ note either way.
 - `nsh check` and `web/console-nsh/scripts/test.sh` pass. No server, config
   or Go change. The look itself needs a person's eyes in a running Console;
   the build note should say whether anybody looked.
+
+## factory · plan · 2026-12-28 18:20
+
+Behaviour: ModeCapsuleTrigger capsule keeps bg-card (or glass bg-card/78 + blur) at rest, hover, press, open. Hover/press/open show as translucent overlay over unchanged fill. Keyboard focus-visible shows. Size/hairline/icons/caret/tooltip/testids/popover/sheet unchanged. Err/empty: glass and non-glass both keep fill.
+
+Design: Only ModeCapsuleTrigger in web/console-nsh/components/chat/ChatModeMenu.tsx changes, following JumpToLatest.tsx:71-76. Take hover:bg-hover active:bg-press and open bg-hover off capsule box; make capsule `group relative`; insert one absolute inset-0 rounded-full pointerEvents:none overlay layer with colour transition, group-hover:bg-hover group-active:bg-press, bg-hover while open, and focus ring (group-focus-visible... pattern from JumpToLatest). Capsule fill from capsuleClass(props.glass) unchanged. No new theme token, no capsuleClass change. Overlay must not intercept presses; icons stay above? Ensure overlay is behind icons (render first) or pointerEvents none suffices and visual stacking correct.
+
+Scope: ChatModeMenu.tsx only, plus a pinning test. Out of scope: ChatWorkerRoster.tsx:105 same shape — leave unless identical one-line pattern, and say so in build note. No server/config/Go changes.
+
+Decisions: Focus look follows JumpToLatest (border-blue via group-focus-visible) — verify exact classes used in codebase for a capsule trigger that is itself the button. Note parent is the pressable; ModeCapsuleTrigger is inner View, so group must be on a container that is inside/around the button so group-hover/focus-visible trigger. Check how ChatModeMenu mounts trigger.
+
+Checking: New test pins capsule class always holds fill and never hover:bg-hover/active:bg-press/bare bg-hover at rest and open; overlay holds hover/press/open classes. Existing tests/chat-solo-list.test.tsx and chat-solo-mode.test.tsx pass. nsh check, web/console-nsh/scripts/test.sh, and go test command from factory.toml. UI look not checked in browser — say so.
+
+## factory · 2026-12-28 18:27
+Built on `factory/FT383-chat-mode-capsule-trigger-hover-keeps-fill` (78cf63811), pushed.
+
+Changed: `ModeCapsuleTrigger` in `web/console-nsh/components/chat/ChatModeMenu.tsx` — the capsule box now always carries `capsuleClass(glass)` (`bg-card`, or the glass fill) with `relative`, and one `absolute inset-0 rounded-full` wash layer under the icons (`pointerEvents: "none"`, `accessibilityElementsHidden`, testID `<id>-wash.rest|open`) carries `group-hover:bg-hover group-active:bg-press`, `bg-hover` while open, and `group-focus-visible:border-blue` with `border-2 border-transparent`. The two trigger views (popover and sheet) carry `group` (`MODE_TRIGGER_CLASS`), so the wash answers to the view that is hovered, pressed and focused, as in `JumpToLatest`. `modeCapsuleLook(glass, open)` returns `{box, wash}` so the test can pin it headlessly. No new theme token, no `capsuleClass` change; size, hairline, icons, caret, tooltip, test ids and the popover/sheet it opens are unchanged.
+
+Decisions: focus look follows `JumpToLatest` (`border-2 border-transparent group-focus-visible:border-blue` inside the pill) — the capsule had no focus-visible look before. Out-of-scope `ChatWorkerRoster.tsx:105` left unchanged (not the identical pattern: it has no open state or focus requirement here); noted per the item.
+
+Tests: new `web/console-nsh/tests/chat-mode-capsule.test.tsx` (3 tests) pins the box fill and the wash classes at rest/open, glass and not, and that the wash renders under the icons and flips to open on press, desktop and phone width. `nsh check` clean; `web/console-nsh/scripts/test.sh` 275 files, 0 failed; factory test `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passed. Existing solo tests pass unchanged (in the full run).
+
+Not checked: nobody looked at the UI in a running Console — hover/press/open/focus appearance in light and dark still needs a person's eyes.
