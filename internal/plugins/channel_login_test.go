@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,9 @@ import (
 
 const loginTestSecret = "tok_live_9f8e7d6c5b4a"
 
+// loginTestStateKey is a string of the sign-in's state that reads differently inside an address.
+const loginTestStateKey = "sk live/2+x"
+
 // loginTestModule is a channel whose sign-in goes wait -> scanned -> need_code -> confirmed. What
 // it confirms with is chosen by the config field `confirm_with`, so a test can make it misbehave.
 const loginTestModule = `
@@ -25,21 +29,31 @@ export async function sendText(host, req) { return {}; }
 export function loginStart(host) {
   const kind = String(host.config.confirm_with || "");
   if (kind === "start_throws") throw new Error("the service is down");
+  if (kind === "start_throws_token") throw new Error("the service refused the token " + host.config.bot_token);
   if (kind === "start_empty") return { state: { step: 0 } };
   if (kind === "start_bad_url") return { authUrl: "javascript:alert(1)", userCode: "AB-12" };
   if (kind === "start_code") return { state: { step: 2, ticket: "ticket-internal-1" }, authUrl: "https://login.example/device", userCode: "AB-12", expiresInSec: 99999 };
   return {
-    state: { step: 0, ticket: "ticket-internal-1" },
+    state: { step: 0, ticket: "ticket-internal-1", key: "` + loginTestStateKey + `", nested: { ids: ["device-internal-9"] } },
     qrText: "https://login.example/qr/abc",
     message: "Scan with the app",
     expiresInSec: 120,
   };
 }
 
-export function loginPoll(host, req) {
+export async function loginPoll(host, req) {
   const kind = String(host.config.confirm_with || "");
   const state = req.state || {};
   if (state.ticket !== "ticket-internal-1") throw new Error("the state was lost");
+  const address = String(host.config.server_url || "") + "/poll?ticket=" + state.ticket + "&key=" + encodeURIComponent(state.key);
+  if (kind === "poll_throws") {
+    throw new Error("no answer from " + address + " for " + state.key + " on " + state.nested.ids[0] + " with " + host.config.bot_token);
+  }
+  if (kind === "poll_throws_text") throw "no answer for " + state.ticket + " with " + host.config.bot_token;
+  if (kind === "poll_fetch_fails") await host.fetch(address);
+  if (kind === "poll_state_as_key") return { status: "confirmed", values: { [state.ticket]: "x" }, secrets: { bot_token: "tok_new_1" } };
+  if (kind === "poll_state_as_secret_key") return { status: "confirmed", secrets: { [state.key]: "x", bot_token: "tok_new_1" } };
+  if (kind === "poll_code_echo") throw new Error("the code " + req.verifyCode + " was refused");
   const step = Number(state.step || 0);
   if (step === 0) return { status: "wait", state: Object.assign({}, state, { step: 1 }) };
   if (step === 1) return { status: "scanned", state: Object.assign({}, state, { step: 2 }) };
@@ -66,6 +80,7 @@ export function loginPoll(host, req) {
 export async function loginLogout(host) {
   await host.storage.set("signed_out_with", String(host.config.bot_token || ""));
   if (String(host.config.confirm_with || "") === "logout_throws") throw new Error("the service refused");
+  if (String(host.config.confirm_with || "") === "logout_throws_token") throw new Error("the service refused " + host.config.bot_token);
 }
 `
 
@@ -127,14 +142,25 @@ func (h *loginHarness) call(path string, body any) (int, map[string]any) {
 	if strings.Contains(h.lastBody, loginTestSecret) {
 		h.t.Fatalf("%s answered with the secret: %s", path, h.lastBody)
 	}
-	if strings.Contains(h.lastBody, "ticket-internal-1") {
-		h.t.Fatalf("%s answered with the login's state: %s", path, h.lastBody)
+	if leak := loginLeak(h.lastBody); leak != "" {
+		h.t.Fatalf("%s answered with %q of the login's state: %s", path, leak, h.lastBody)
 	}
 	var out map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		h.t.Fatalf("%s: %v: %s", path, err, h.lastBody)
 	}
 	return rec.Code, out
+}
+
+// loginLeak is the string of the test sign-in's state that text holds, in any of the forms a failed
+// call may word it in; "" when it holds none.
+func loginLeak(text string) string {
+	for _, part := range []string{"ticket-internal-1", "device-internal-9", loginTestStateKey, "sk%20live%2F2%2Bx", "sk+live%2F2%2Bx", "sk%20live", "2+x"} {
+		if strings.Contains(text, part) {
+			return part
+		}
+	}
+	return ""
 }
 
 func (h *loginHarness) set(key, value string) {
@@ -568,6 +594,157 @@ func TestChannelLoginRefusals(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A login function that fails says why in its own words, or in those of the host call that failed
+// (a fetch names the address it could not reach). Neither the state the function was given nor a
+// secret is among the words that reach the browser or the command.
+func TestChannelLoginErrorsHideStateAndSecrets(t *testing.T) {
+	// An address nothing listens at.
+	closed := httptest.NewServer(http.NotFoundHandler())
+	address := closed.URL
+	closed.Close()
+
+	signedIn := func(t *testing.T, kind string) *loginHarness {
+		h := newLoginHarness(t, loginTestManifest)
+		if err := h.store.SetConfig(context.Background(), "qr-chat", ConfigUpdate{
+			Values:  map[string]any{"server_url": address},
+			Secrets: map[string]string{"bot_token": loginTestSecret},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	clean := func(t *testing.T, what, text string) {
+		t.Helper()
+		if leak := loginLeak(text); leak != "" {
+			t.Errorf("%s says %q of the login's state: %s", what, leak, text)
+		}
+		if strings.Contains(text, loginTestSecret) {
+			t.Errorf("%s says the secret: %s", what, text)
+		}
+	}
+
+	for _, tc := range []struct {
+		kind string
+		code string
+		// want is what the error still says.
+		want   string
+		status int
+	}{
+		{kind: "poll_throws", want: "no answer from " + address + "/poll?ticket=[REDACTED]&key=[REDACTED] for [REDACTED] on [REDACTED] with [REDACTED]", status: http.StatusUnprocessableEntity},
+		{kind: "poll_throws_text", want: "no answer for [REDACTED] with [REDACTED]", status: http.StatusUnprocessableEntity},
+		{kind: "poll_fetch_fails", want: "[REDACTED]", status: http.StatusUnprocessableEntity},
+		{kind: "poll_state_as_key", want: `the value "[REDACTED]", which is not a field`, status: http.StatusUnprocessableEntity},
+		{kind: "poll_state_as_secret_key", want: `the secret "[REDACTED]", which is not a field`, status: http.StatusUnprocessableEntity},
+		{kind: "poll_code_echo", code: "135790", want: "the code [REDACTED] was refused", status: http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			h := signedIn(t, tc.kind)
+			session := h.start()
+			h.set("confirm_with", tc.kind)
+			body := map[string]any{"name": "qr-chat", "session_id": session}
+			if tc.code != "" {
+				body["verify_code"] = tc.code
+			}
+			code, out := h.call("/settings/plugins/login/poll", body)
+			said, _ := out["error"].(string)
+			if code != tc.status || out["ok"] != false || !strings.Contains(said, tc.want) {
+				t.Fatalf("poll = %d %s, want %d with %s", code, h.lastBody, tc.status, tc.want)
+			}
+			clean(t, "the answer", h.lastBody)
+			if tc.code != "" && strings.Contains(h.lastBody, tc.code) {
+				t.Errorf("the answer says the verification code: %s", h.lastBody)
+			}
+
+			// The same step as the command runs it, holding the state itself.
+			start, err := h.store.LoginStart(context.Background(), "qr-chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = h.store.LoginPoll(context.Background(), "qr-chat", start.State, tc.code)
+			if err == nil || !strings.Contains(err.Error(), "[REDACTED]") {
+				t.Fatalf("LoginPoll = %v, want a refusal with what is hidden taken out", err)
+			}
+			clean(t, "LoginPoll's error", err.Error())
+		})
+	}
+
+	t.Run("loginStart", func(t *testing.T) {
+		h := signedIn(t, "start_throws_token")
+		h.set("confirm_with", "start_throws_token")
+		code, _ := h.call("/settings/plugins/login/start", map[string]any{"name": "qr-chat"})
+		if code != http.StatusUnprocessableEntity || !strings.Contains(h.lastBody, "the service refused the token [REDACTED]") {
+			t.Fatalf("start = %d %s", code, h.lastBody)
+		}
+		clean(t, "the answer", h.lastBody)
+		if _, err := h.store.LoginStart(context.Background(), "qr-chat"); err == nil {
+			t.Fatal("LoginStart did not fail")
+		} else {
+			clean(t, "LoginStart's error", err.Error())
+		}
+	})
+
+	t.Run("loginLogout", func(t *testing.T) {
+		h := signedIn(t, "logout_throws_token")
+		h.set("confirm_with", "logout_throws_token")
+		p, err := h.store.loginPlugin("qr-chat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// What LoginLogout logs, and would say if it ever passed it on.
+		_, _, exported, err := h.store.runLoginHook(context.Background(), p, "loginLogout", nil, false, loginLogoutTimeout, nil)
+		if !exported || err == nil || !strings.Contains(err.Error(), "the service refused [REDACTED]") {
+			t.Fatalf("loginLogout: exported = %v, err = %v", exported, err)
+		}
+		clean(t, "loginLogout's error", err.Error())
+		// The sign-out itself goes through all the same.
+		code, _ := h.call("/settings/plugins/login/logout", map[string]any{"name": "qr-chat"})
+		if code != http.StatusOK || h.secretConfigured() {
+			t.Fatalf("logout = %d %s", code, h.lastBody)
+		}
+	})
+}
+
+func TestLoginHidden(t *testing.T) {
+	hidden := &loginHidden{}
+	if got := hidden.text("nothing is hidden yet"); got != "nothing is hidden yet" {
+		t.Fatalf("text = %q", got)
+	}
+	given, err := loginArgStrings(map[string]any{
+		"state":      json.RawMessage(`{"ticket":"abc def","n":12,"deep":[{"id":"x\"y"},"abc"],"blank":" ","none":null}`),
+		"verifyCode": "4321",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden.hide(given...)
+	hidden.hide("tok-1")
+	for in, want := range map[string]string{
+		`Get "https://x.example/p?t=abc+def": refused`:  `Get "https://x.example/p?t=[REDACTED]": refused`,
+		`https://x.example/p/abc%20def`:                 `https://x.example/p/[REDACTED]`,
+		`ticket abc def, then abc, then 4321 and tok-1`: `ticket [REDACTED], then [REDACTED], then [REDACTED] and [REDACTED]`,
+		`quoted "x\"y" and plain x"y`:                   `quoted "[REDACTED]" and plain [REDACTED]`,
+		`a b c 12`:                                      `a b c 12`,
+	} {
+		if got := hidden.text(in); got != want {
+			t.Errorf("text(%q) = %q, want %q", in, got, want)
+		}
+	}
+	refusal := &loginError{status: http.StatusTeapot, message: "lost abc def", final: true}
+	var cleaned *loginError
+	if err := hidden.err(refusal); !errors.As(err, &cleaned) || cleaned.message != "lost [REDACTED]" || cleaned.status != http.StatusTeapot || !cleaned.final {
+		t.Errorf("err = %#v", err)
+	}
+	if refusal.message != "lost abc def" {
+		t.Error("the error given was changed")
+	}
+	if err := hidden.err(context.Canceled); err != context.Canceled {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := loginArgStrings(map[string]any{"state": json.RawMessage(`{"a":`)}); err == nil {
+		t.Error("a state that does not read was taken")
+	}
 }
 
 // The same sign-in without the routes, as `morph plugins login` runs it: the caller holds the state.

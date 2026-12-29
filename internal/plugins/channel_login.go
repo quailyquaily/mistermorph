@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -134,35 +135,159 @@ func (s *Store) loginPlugin(name string) (*Plugin, error) {
 	return p, nil
 }
 
+// loginHidden is what an error of a login step never says: the configured secrets, and every string
+// the login function was given (the sign-in's state and the verification code, which stay on this
+// side). A login function's failure is worded by the plugin or by a failed host call (a fetch that
+// names the address it could not reach), and either may quote what the function held.
+type loginHidden struct {
+	forms    map[string]bool
+	replacer *strings.Replacer
+}
+
+// hide adds values to what is hidden. A value is hidden as it is and as it reads inside an address
+// or a quoted string, which is how a failed host call words it.
+func (h *loginHidden) hide(values ...string) {
+	if h.forms == nil {
+		h.forms = map[string]bool{}
+	}
+	before := len(h.forms)
+	add := func(form string) {
+		if strings.TrimSpace(form) != "" {
+			h.forms[form] = true
+		}
+	}
+	for _, value := range values {
+		add(value)
+		add(strings.TrimSpace(value))
+		add(url.QueryEscape(value))
+		add(url.PathEscape(value))
+		add(strings.ReplaceAll(url.QueryEscape(value), "+", "%20"))
+		if quoted, err := json.Marshal(value); err == nil && len(quoted) >= 2 {
+			add(string(quoted[1 : len(quoted)-1]))
+		}
+		if quoted := strconv.Quote(value); len(quoted) >= 2 {
+			add(quoted[1 : len(quoted)-1])
+		}
+	}
+	if len(h.forms) == before {
+		return
+	}
+	forms := make([]string, 0, len(h.forms))
+	for form := range h.forms {
+		forms = append(forms, form)
+	}
+	// The longest first: a value that holds another is taken out whole.
+	sort.Slice(forms, func(i, j int) bool {
+		if len(forms[i]) != len(forms[j]) {
+			return len(forms[i]) > len(forms[j])
+		}
+		return forms[i] < forms[j]
+	})
+	pairs := make([]string, 0, len(forms)*2)
+	for _, form := range forms {
+		pairs = append(pairs, form, "[REDACTED]")
+	}
+	h.replacer = strings.NewReplacer(pairs...)
+}
+
+// text is s without anything hidden.
+func (h *loginHidden) text(s string) string {
+	if h == nil || h.replacer == nil || s == "" {
+		return s
+	}
+	return h.replacer.Replace(s)
+}
+
+// err is e with nothing hidden in its message. Every error a login step returns after its function
+// ran goes through here; an error that is not a refusal (a cancelled context, a failed read of the
+// store) is worded by this program and passes as it is.
+func (h *loginHidden) err(e error) error {
+	var refusal *loginError
+	if e == nil || !errors.As(e, &refusal) {
+		return e
+	}
+	clean := *refusal
+	clean.message = clipChars(strings.TrimSpace(h.text(refusal.message)), maxLoginMessageChars)
+	return &clean
+}
+
+// loginArgStrings are the strings in arg, what a login function is called with, at any depth.
+func loginArgStrings(arg any) ([]string, error) {
+	if arg == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(arg)
+	if err != nil {
+		return nil, err
+	}
+	var value any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&value); err != nil {
+		return nil, err
+	}
+	var out []string
+	var walk func(any)
+	walk = func(v any) {
+		switch typed := v.(type) {
+		case string:
+			out = append(out, typed)
+		case []any:
+			for _, item := range typed {
+				walk(item)
+			}
+		case map[string]any:
+			for _, item := range typed {
+				walk(item)
+			}
+		}
+	}
+	walk(value)
+	return out, nil
+}
+
 // runLoginHook calls one login function of p's channel module in a host of its own. exported is
 // false, with no error, when required is false and the module does not export the function.
-func (s *Store) runLoginHook(ctx context.Context, p *Plugin, hook string, arg any, required bool, timeout time.Duration) (raw []byte, secrets []string, exported bool, err error) {
+//
+// hidden is what no error of this step may say; it comes back holding the configured secrets and
+// the strings of arg as well, and the error returned here has been through it already.
+func (s *Store) runLoginHook(ctx context.Context, p *Plugin, hook string, arg any, required bool, timeout time.Duration, hidden *loginHidden) (raw []byte, secrets []string, exported bool, err error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if hidden == nil {
+		hidden = &loginHidden{}
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	given, argErr := loginArgStrings(arg)
+	if argErr != nil {
+		// The reason is not passed on: it may quote the state.
+		return nil, nil, false, loginRefusal(http.StatusBadRequest, "%s was given a state that does not read", hook)
+	}
+	hidden.hide(given...)
 	values, secrets, _, cfgErr := s.ResolveRuntimeConfig(runCtx, p)
 	if cfgErr != nil {
-		return nil, nil, false, loginRefusal(http.StatusUnprocessableEntity, "%s", cfgErr.Error())
+		return nil, nil, false, hidden.err(loginRefusal(http.StatusUnprocessableEntity, "%s", cfgErr.Error()))
 	}
-	refuse := func(err error, redact func(string) string) error {
+	hidden.hide(secrets...)
+	refuse := func(err error) error {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return loginRefusal(http.StatusGatewayTimeout, "%s took more than %s", hook, timeout)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		reason := strings.TrimSpace(redact(err.Error()))
+		reason := strings.TrimSpace(err.Error())
 		var jsThrow *jsvm.JSThrowError
 		if errors.As(err, &jsThrow) && strings.TrimSpace(jsThrow.Message) != "" {
 			reason = strings.TrimSpace(jsThrow.Message)
 		}
-		if reason == "" {
+		if reason = strings.TrimSpace(hidden.text(reason)); reason == "" {
 			reason = hook + " failed"
 		}
-		return loginRefusal(http.StatusUnprocessableEntity, "%s", clipChars(reason, maxLoginMessageChars))
+		return hidden.err(loginRefusal(http.StatusUnprocessableEntity, "%s", reason))
 	}
 
 	host, err := jsvm.Start(runCtx, jsvm.Options{
@@ -182,14 +307,14 @@ func (s *Store) runLoginHook(ctx context.Context, p *Plugin, hook string, arg an
 		RedactSecrets: secrets,
 	})
 	if err != nil {
-		return nil, secrets, false, refuse(err, func(text string) string { return jsvm.RedactSecrets(secrets, text) })
+		return nil, secrets, false, refuse(err)
 	}
 	defer host.Close()
 
 	if !host.HasHook(runCtx, hook) {
 		// HasHook answers false for a context that ended, too.
 		if runErr := runCtx.Err(); runErr != nil {
-			return nil, secrets, false, refuse(runErr, host.Redact)
+			return nil, secrets, false, refuse(runErr)
 		}
 		if !required {
 			return nil, secrets, false, nil
@@ -198,7 +323,7 @@ func (s *Store) runLoginHook(ctx context.Context, p *Plugin, hook string, arg an
 	}
 	raw, err = host.CallHookRaw(runCtx, hook, arg)
 	if err != nil {
-		return nil, secrets, true, refuse(err, host.Redact)
+		return nil, secrets, true, refuse(err)
 	}
 	return raw, secrets, true, nil
 }
@@ -209,11 +334,13 @@ func (s *Store) LoginStart(ctx context.Context, name string) (LoginStart, error)
 	if err != nil {
 		return LoginStart{}, err
 	}
-	raw, secrets, _, err := s.runLoginHook(ctx, p, "loginStart", nil, true, loginCallTimeout)
+	hidden := &loginHidden{}
+	raw, secrets, _, err := s.runLoginHook(ctx, p, "loginStart", nil, true, loginCallTimeout, hidden)
 	if err != nil {
 		return LoginStart{}, err
 	}
-	return parseLoginStart(p.Channel.Login.Mode, raw, secrets)
+	start, err := parseLoginStart(p.Channel.Login.Mode, raw, secrets)
+	return start, hidden.err(err)
 }
 
 func parseLoginStart(mode string, raw []byte, secrets []string) (LoginStart, error) {
@@ -317,6 +444,14 @@ func (s *Store) LoginPoll(ctx context.Context, name string, state json.RawMessag
 // loginPoll is LoginPoll; save, when given, runs the change of the settings (the Console's routes
 // hold their own lock around it).
 func (s *Store) loginPoll(ctx context.Context, name string, state json.RawMessage, verifyCode string, save func(func() error) error) (LoginPoll, error) {
+	// Whatever this step is refused with, its words go through hidden: the state it was given and
+	// the secrets, saved or just handed over, are not among them.
+	hidden := &loginHidden{}
+	result, err := s.loginPollStep(ctx, name, state, verifyCode, save, hidden)
+	return result, hidden.err(err)
+}
+
+func (s *Store) loginPollStep(ctx context.Context, name string, state json.RawMessage, verifyCode string, save func(func() error) error, hidden *loginHidden) (LoginPoll, error) {
 	p, err := s.loginPlugin(name)
 	if err != nil {
 		return LoginPoll{}, err
@@ -332,7 +467,7 @@ func (s *Store) loginPoll(ctx context.Context, name string, state json.RawMessag
 	if verifyCode != "" {
 		req["verifyCode"] = verifyCode
 	}
-	raw, secrets, _, err := s.runLoginHook(ctx, p, "loginPoll", req, true, loginCallTimeout)
+	raw, secrets, _, err := s.runLoginHook(ctx, p, "loginPoll", req, true, loginCallTimeout, hidden)
 	if err != nil {
 		return LoginPoll{}, err
 	}
@@ -360,6 +495,7 @@ func (s *Store) loginPoll(ctx context.Context, name string, state json.RawMessag
 			secrets = append(secrets, strings.TrimSpace(secret))
 		}
 	}
+	hidden.hide(secrets...)
 	result := LoginPoll{
 		Status:  strings.ToLower(strings.TrimSpace(out.Status)),
 		Message: clipChars(strings.TrimSpace(jsvm.RedactSecrets(secrets, out.Message)), maxLoginMessageChars),
@@ -473,7 +609,7 @@ func (s *Store) loginLogout(ctx context.Context, name string, save func(func() e
 	if err != nil {
 		return err
 	}
-	if _, _, _, hookErr := s.runLoginHook(ctx, p, "loginLogout", nil, false, loginLogoutTimeout); hookErr != nil {
+	if _, _, _, hookErr := s.runLoginHook(ctx, p, "loginLogout", nil, false, loginLogoutTimeout, nil); hookErr != nil {
 		if ctx != nil && ctx.Err() != nil {
 			return ctx.Err()
 		}
