@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +40,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/todo"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
+	"github.com/quailyquaily/mistermorph/internal/voiceinput"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -66,6 +69,8 @@ type pluginJob struct {
 	ReplyTo          string
 	SenderID         string
 	SenderName       string
+	SenderUsername   string // without "@", in lower case
+	SenderIsBot      bool
 	Text             string
 	ThreadContext    []string
 	InteractionToken string
@@ -277,6 +282,79 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	hasSendProactive := false
 	hasNotifyTargets := false
 	hasCreatePost := false
+	hasSendQuestion := false
+	hasUpdateQuestion := false
+
+	// The transcription client is made when the first voice message comes in. Without the
+	// llm.routes.transcription route there is none, and voice messages stay attached files.
+	var transcriberOnce sync.Once
+	var transcriber llm.TranscriptionClient
+	voiceTranscriber := func() llm.TranscriptionClient {
+		transcriberOnce.Do(func() {
+			client, tErr := d.TranscriptionClient()
+			if tErr != nil {
+				logger.Warn("plugin_channel_transcription_unavailable", "error", tErr.Error())
+				return
+			}
+			if client == nil {
+				logger.Warn("plugin_channel_transcription_unconfigured", "detail", "llm.routes.transcription is not set; voice messages are passed on as files")
+				return
+			}
+			transcriber = client
+		})
+		return transcriber
+	}
+
+	// The chat each open question was asked in, by question ID: a button pressed in another chat
+	// does not answer it.
+	var questionChats sync.Map
+	showQuestion := func(j pluginJob) taskruntime.ShowUserQuestionFunc {
+		return func(qCtx context.Context, q taskruntime.UserQuestion) (func(context.Context, *runtimecontrol.Answer), error) {
+			req := QuestionPromptRequest{
+				ChatID:      j.ChatID,
+				ReplyTo:     j.MessageID,
+				QuestionID:  q.ID,
+				Text:        strings.TrimSpace(q.Text),
+				ChoicesOnly: q.ChoicesOnly,
+			}
+			for i, option := range q.Options {
+				req.Options = append(req.Options, QuestionOption{Index: i, Label: option.Label, Description: option.Description})
+			}
+			questionChats.Store(q.ID, j.ChatID)
+			var res SendTextResult
+			if err := host.CallHook(qCtx, "sendQuestion", req, &res); err != nil {
+				questionChats.Delete(q.ID)
+				return nil, err
+			}
+			messageID := strings.TrimSpace(res.MessageID)
+			return func(sCtx context.Context, answer *runtimecontrol.Answer) {
+				questionChats.Delete(q.ID)
+				if messageID == "" {
+					return
+				}
+				outcome := taskruntime.UserQuestionAnswerLabel(answer)
+				var err error
+				switch {
+				case hasUpdateQuestion:
+					update := QuestionUpdateRequest{ChatID: j.ChatID, MessageID: messageID, QuestionID: q.ID, Outcome: outcome}
+					if answer != nil {
+						update.Answered = true
+						update.AnswerText = answer.Text
+						if !answer.Typed() {
+							selected := answer.Option
+							update.SelectedIndex = &selected
+						}
+					}
+					err = host.CallHook(sCtx, "updateQuestion", update, nil)
+				case hasEdit && spec.HasCapability(plugins.ChannelCapEdit):
+					err = host.CallHook(sCtx, "editText", EditTextRequest{ChatID: j.ChatID, MessageID: messageID, Text: req.Text + "\n\n" + outcome}, nil)
+				}
+				if err != nil {
+					logger.Warn("plugin_channel_question_settle_error", "question_id", q.ID, "chat_id", j.ChatID, "error", err.Error())
+				}
+			}, nil
+		}
+	}
 
 	approvals = newApprovalManager(
 		channelID,
@@ -356,6 +434,10 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 				_, sErr := sendSplitText(notifyCtx, j.ChatID, text, "", "")
 				return sErr
 			})
+			// ask_user only where one person answers: a direct message from a person.
+			if j.ChatType == "dm" && !j.SenderIsBot && hasSendQuestion && spec.HasCapability(plugins.ChannelCapQuestions) {
+				runCtx = taskruntime.WithUserQuestions(runCtx, taskruntime.LeaseUserQuestions(lease, logger, showQuestion(j)))
+			}
 		}
 
 		stopTyping := func() {}
@@ -409,6 +491,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			onStream,
 			hasEdit && spec.HasCapability(plugins.ChannelCapEdit) && !isMention,
 			hasSendFile && spec.HasCapability(plugins.ChannelCapFiles) && !isMention,
+			hasSendFile && spec.HasCapability(plugins.ChannelCapPhotos) && !isMention,
+			hasSendFile && spec.HasCapability(plugins.ChannelCapVoice) && !isMention,
 			hasAddReaction && spec.HasCapability(plugins.ChannelCapReactions) && !isMention,
 			sendSplitText,
 			logger,
@@ -530,13 +614,13 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 				break
 			}
 		}
-		_, _ = contactsService.UpsertContact(deliverCtx, contacts.Contact{
-			ContactID:         userProto + ":" + ev.SenderID,
-			Kind:              contacts.KindHuman,
-			Channel:           channelID,
-			ContactNickname:   firstNonEmpty(ev.SenderName, ev.SenderID),
-			LastInteractionAt: &sentAt,
-		}, sentAt)
+		senderKind := contacts.KindHuman
+		if ev.SenderIsBot {
+			senderKind = contacts.KindAgent
+		}
+		ev.SenderUsername = contacts.NormalizePluginChannelUsername(ev.SenderUsername)
+		sender := contacts.InboundSender{Channel: channelID, UserID: ev.SenderID, Username: ev.SenderUsername}
+		_, _ = contactsService.ObservePluginChannelSender(deliverCtx, sender, senderKind, firstNonEmpty(ev.SenderName, ev.SenderUsername, ev.SenderID), sentAt)
 
 		text := strings.TrimSpace(ev.Text)
 		conversationKey := channelID + ":" + ev.ChatID
@@ -651,8 +735,10 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 				}
 			}
 
-			// Steer active run in this conversation if one is already executing:
-			if !chatcommands.IsContextCompactCommand(text) && text != "" {
+			// Steer the active run of this conversation, if one is executing, with a message that is
+			// text alone: this is also how a typed answer reaches an open question. A message with
+			// attachments is queued as a turn of its own, so that they are not lost.
+			if !chatcommands.IsContextCompactCommand(text) && text != "" && len(ev.Media) == 0 {
 				if steerRes := runControl.SteerForReply(channelID, conversationKey, text); steerRes.Found {
 					return steerReplies.Respond(steerRes, func(rCtx context.Context, sr runtimecontrol.SteerReply) error {
 						_, sErr := sendSplitText(rCtx, ev.ChatID, sr.Text, ev.MessageID, ev.InteractionToken)
@@ -670,11 +756,23 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			if hasFetchMedia && withinLimit {
 				var dl DownloadedMedia
 				if fErr := host.CallHook(deliverCtx, "fetchMedia", item, &dl); fErr == nil && strings.TrimSpace(dl.Path) != "" {
-					if strings.HasPrefix(strings.ToLower(dl.MIMEType), "image/") || item.Kind == "image" {
+					isVoice := item.Kind == "voice" || item.Kind == "audio"
+					if !isVoice && (strings.HasPrefix(strings.ToLower(dl.MIMEType), "image/") || item.Kind == "image") {
 						imagePaths = append(imagePaths, dl.Path)
 						continue
 					}
 					fileNotes = append(fileNotes, fmt.Sprintf("[attached file: %s (%s)]", firstNonEmpty(dl.FileName, item.Name), dl.Path))
+					if isVoice {
+						mimeType := voiceMIMEType(dl.MIMEType, item.MIMEType, dl.Path)
+						if client := voiceTranscriber(); client != nil && voiceinput.Transcribable(mimeType, dl.Path) {
+							transcript, tErr := voiceinput.TranscribeFile(deliverCtx, client, dl.Path, mimeType, voiceinput.SceneChannel)
+							if tErr != nil {
+								logger.Warn("plugin_channel_voice_transcription_failed", "id", item.ID, "message_id", ev.MessageID, "error", tErr.Error())
+							} else {
+								fileNotes = append(fileNotes, voiceinput.Note(transcript))
+							}
+						}
+					}
 					continue
 				} else if fErr != nil {
 					logger.Warn("fetch_media_failed", "id", item.ID, "error", fErr.Error())
@@ -725,7 +823,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		taskAud := audience.Resolve(deliverCtx, contactsService, audience.Input{
 			ConversationKey: conversationKey,
 			Group:           ev.ChatType == "group" || ev.Mode == "mention",
-			Sender:          contacts.InboundSender{Channel: channelID, UserID: ev.SenderID},
+			Sender:          sender,
 		})
 		if ev.ChatType != "group" && ev.Mode != "mention" && isConfiguredOwnerSender(opts.Config, ev.SenderID) {
 			taskAud = audience.Owner()
@@ -747,6 +845,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 				ReplyTo:          ev.ReplyTo,
 				SenderID:         ev.SenderID,
 				SenderName:       ev.SenderName,
+				SenderUsername:   ev.SenderUsername,
+				SenderIsBot:      ev.SenderIsBot,
 				Text:             text,
 				ThreadContext:    append([]string(nil), ev.ThreadContext...),
 				InteractionToken: ev.InteractionToken,
@@ -851,6 +951,22 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		return err
 	}
 
+	// A press of a question's button answers the question while it is open, in the chat it was
+	// asked in. A press on a closed question, or from another chat, answers nothing.
+	onQuestionClick := func(_ context.Context, ev QuestionClickEvent) (QuestionClickResult, error) {
+		questionID := strings.TrimSpace(ev.QuestionID)
+		askedIn, open := questionChats.Load(questionID)
+		if !open {
+			return QuestionClickResult{}, nil
+		}
+		if chatID := strings.TrimSpace(ev.ChatID); chatID != "" && chatID != askedIn.(string) {
+			logger.Warn("plugin_channel_question_click_ignored", "question_id", questionID, "chat_id", chatID, "reason", "another chat")
+			return QuestionClickResult{}, nil
+		}
+		_, chosen := runControl.Choose(channelID, questionID, ev.OptionIndex)
+		return QuestionClickResult{Answered: chosen}, nil
+	}
+
 	host, err = startJSHost(ctx, jsHostOptions{
 		Plugin:          opts.Plugin,
 		Config:          opts.Config,
@@ -860,6 +976,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		Logger:          logger,
 		OnDeliver:       onDeliver,
 		OnApprovalClick: onApprovalClick,
+		OnQuestionClick: onQuestionClick,
 		OnStatus:        setStatus,
 		Orchestration:   opts.Orchestration,
 	})
@@ -880,6 +997,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	hasSendProactive = host.HasHook(ctx, "sendProactive")
 	hasNotifyTargets = host.HasHook(ctx, "notifyTargets")
 	hasCreatePost = host.HasHook(ctx, "createPost")
+	hasSendQuestion = host.HasHook(ctx, "sendQuestion")
+	hasUpdateQuestion = host.HasHook(ctx, "updateQuestion")
 
 	// Register live sender so contacts_send, cron, and heartbeat can send out through this plugin!
 	unregisterLive := livesend.Register(channelID, &pluginLiveSender{
@@ -1027,6 +1146,8 @@ func executePluginTask(
 	onStream llm.StreamHandler,
 	canEditPlan bool,
 	canSendFile bool,
+	canSendPhoto bool,
+	canSendVoice bool,
 	canReact bool,
 	sendSplitText func(ctx context.Context, chatID, text, replyTo, interactionToken string) (string, error),
 	logger *slog.Logger,
@@ -1035,6 +1156,9 @@ func executePluginTask(
 	ctx = topiccontext.WithScope(ctx, topiccontext.Scope{Runtime: j.ChannelID, ConversationKey: j.ConversationKey, TopicID: j.ChatID})
 	ctx = pathroots.WithWorkspaceDir(ctx, j.WorkspaceDir)
 	forbidden := []string{j.userContactID(spec.ContactProtocols), spec.ContactProtocols[0] + ":" + j.ChatID}
+	if alias := contacts.PluginChannelUsernameContactID(j.ChannelID, j.SenderUsername); alias != "" {
+		forbidden = append(forbidden, alias)
+	}
 	ctx = builtin.WithContactsSendRuntimeContext(ctx, builtin.ContactsSendRuntimeContext{ForbiddenTargetIDs: forbidden})
 
 	taskText := strings.TrimSpace(j.Text)
@@ -1141,16 +1265,27 @@ func executePluginTask(
 	}
 
 	registry := rt.BaseRegistry.Clone()
-	if canSendFile && spec.MaxFileBytes > 0 && strings.TrimSpace(j.FileCacheDir) != "" {
-		sendFn := func(sCtx context.Context, filePath, fileName, caption string) error {
-			return host.CallHook(sCtx, "sendFile", SendFileRequest{
-				ChatID:  j.ChatID,
-				Path:    filePath,
-				Name:    fileName,
-				Caption: caption,
-			}, nil)
+	if spec.MaxFileBytes > 0 && strings.TrimSpace(j.FileCacheDir) != "" {
+		sendAs := func(as string) dmtools.SendFunc {
+			return func(sCtx context.Context, filePath, fileName, caption string) error {
+				return host.CallHook(sCtx, "sendFile", SendFileRequest{
+					ChatID:  j.ChatID,
+					Path:    filePath,
+					Name:    fileName,
+					Caption: caption,
+					As:      as,
+				}, nil)
+			}
 		}
-		_ = registry.Replace(dmtools.NewSendFileTool(spec.Title, sendFn, j.FileCacheDir, spec.MaxFileBytes))
+		if canSendFile {
+			_ = registry.Replace(dmtools.NewSendFileTool(spec.Title, sendAs(SendAsFile), j.FileCacheDir, spec.MaxFileBytes))
+		}
+		if canSendPhoto {
+			_ = registry.Replace(newSendPhotoTool(spec.Title, sendAs(SendAsPhoto), j.FileCacheDir, spec.MaxFileBytes))
+		}
+		if canSendVoice {
+			_ = registry.Replace(newSendVoiceTool(spec.Title, sendAs(SendAsVoice), j.FileCacheDir, spec.MaxFileBytes))
+		}
 	}
 	if canReact {
 		_ = registry.Replace(newReactTool(spec.Title, j.ChatID, j.MessageID, func(rCtx context.Context, req ReactionRequest) error {
@@ -1438,6 +1573,7 @@ func (l *pluginLiveSender) SendFile(ctx context.Context, target, filePath, filen
 		Path:     filePath,
 		Name:     filename,
 		Caption:  caption,
+		As:       SendAsFile,
 	}, nil)
 }
 
@@ -1593,6 +1729,22 @@ func dispatchPluginCommand(
 		return strings.TrimSpace(result.Reply), true
 	}
 	return "", true
+}
+
+// voiceMIMEType is the type to transcribe a voice message or audio file as: the one the download
+// or the channel gave, else the one its file name says, else Ogg, which is what the services send
+// voice notes as, often without saying so.
+func voiceMIMEType(downloaded, declared, path string) string {
+	for _, raw := range []string{downloaded, declared, mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))} {
+		base := strings.ToLower(strings.TrimSpace(strings.SplitN(raw, ";", 2)[0]))
+		switch {
+		case base == "application/ogg":
+			return "audio/ogg"
+		case strings.HasPrefix(base, "audio/"), strings.HasPrefix(base, "video/"):
+			return base
+		}
+	}
+	return "audio/ogg"
 }
 
 func parseApprovalTextCommand(text string) (id string, approved bool, ok bool) {

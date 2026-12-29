@@ -528,9 +528,29 @@ A native manifest can declare a `channel` adapter backed by an ES module executi
 - **Name**: The channel is shown under the manifest's root `title` (else its `id`).
 - **`icon`**: Optional relative path inside the plugin root to an `.svg`, `.png`, or `.webp` icon (at most **64 KiB**; active SVG tags and event attributes are rejected). Shown on the **Settings › Channels** tile (falling back to the puzzle icon). Installed channel plugins appear directly in **Settings › Channels** with an auto-generated configuration drawer and a **Run in Console** toggle (`plugin:<id>` in `console.managed_runtimes`).
 - **`max_text_length`**, **`max_file_bytes`**, **`stream_min_interval_ms`**, **`group_trigger_default`**: Channel transport limits, streaming throttle, and default group trigger policy.
-- **`capabilities`**: Subset of `dm`, `group`, `files`, `typing`, `edit`, `delete`, `stream`, `reactions`, `approvals`, `mentions`, and `posts`:
+- **`capabilities`**: Subset of `dm`, `group`, `files`, `photos`, `voice`, `typing`, `edit`, `delete`, `stream`, `reactions`, `approvals`, `questions`, `mentions`, and `posts`:
   - Declaring `stream` + `edit` enables kernel-side live reply streaming (`FinalOutputStreamer` drives `sendText`, throttled `editText`, and `deleteMessage` retraction on tool calls without passing raw token deltas into JS).
   - Declaring `posts` and exporting `createPost(host, req)` exposes the `channel_post` tool and `<prefix>:timeline` virtual delivery target exclusively to owner conversations and scheduled cron/heartbeat runs.
+  - Declaring `files`, `photos`, or `voice` and exporting `sendFile(host, req)` gives the agent the `send_file`, `send_photo`, or `send_voice` tool (each needs `max_file_bytes` and takes files under `file_cache_dir` only). All three call `sendFile`; `req.as` is `"file"`, `"photo"`, or `"voice"` (a module that reads no `as` sends a document).
+  - Declaring `questions` and exporting `sendQuestion(host, req)` gives the agent the `ask_user` tool in direct messages with a person (never in groups, public mentions, or for a bot sender). See [Questions](#questions).
+
+#### Inbound events
+
+`host.deliver(event)` hands over one message. Besides the chat, message, and sender IDs:
+
+- **`senderUsername`**: The sender's username on the service, with or without `@`. The sender is recorded as the contact `<user prefix>:<senderId>`. A contact the owner wrote beforehand as `<user prefix>:@<username>` (lower case) is taken for the sender the first time they write, provided no contact has their ID yet: it records the ID (`plugin_user_id`) and keeps its kind, nickname, and owner mark. From then on only that ID matches it, so a username that changes hands does not reach another person's contact. A contact with the sender's ID always wins over one with their username.
+- **`senderIsBot`**: Records the sender as an agent contact instead of a human one, and keeps `ask_user` away from it.
+- **`media[].kind`**: `"image"` attachments (and any download with an `image/*` type, such as a `.webp` sticker) are given to the model as pictures. `"voice"` and `"audio"` attachments are saved as files and, when `llm.routes.transcription` is configured, transcribed: the transcript is added to the message, so a voice message with no text is answered too. Without that route a warning is logged once and the message carries the attached file alone. `"file"` (the default) is saved and its path given to the agent.
+
+A text message that arrives while a run of the same conversation is working steers that run. A message with attachments is queued as a turn of its own, so the attachments are not lost.
+
+#### Questions
+
+With the `questions` capability and `sendQuestion`, an `ask_user` call reaches the module as `sendQuestion(host, { chatId, replyTo, questionId, text, choicesOnly, options: [{ index, label, description }] })`: send the text with a button per option, and return `{ messageId }`.
+
+- **A button press**: call `await host.deliverQuestion({ questionId, optionIndex, userId, chatId })`. It resolves to `{ answered }`: `false` when the question is closed (answered, expired, or its run ended), has no such option, or was asked in another chat than `chatId`. Show "This question is closed." for a stale button.
+- **A typed answer**: a message in the same direct message answers an open question, unless `choicesOnly` is set.
+- **Settling**: when the question closes, `updateQuestion(host, { chatId, messageId, questionId, answered, selectedIndex, answerText, outcome })` is called, if exported: take the buttons away and show `outcome` ("Answer: ..." or "No answer."). Without it, a channel with `edit` gets `editText` with the question's text followed by the outcome.
 
 #### `host` runtime API
 
@@ -541,14 +561,14 @@ Every exported hook `(host, req)` receives `host`:
 | Config & runtime | `host.config` (resolved plugin config with decrypted `secret` fields and `env` fallbacks), `host.channel`, `host.sleep(ms)`, `setTimeout` / `setInterval`, and secret-redacted `console.*`. |
 | HTTP, media & WebSockets | `host.fetch(url, init)` (`{ ok, status, headers, text, json() }`), `host.downloadToCache(url, init)` (streams remote media directly into `file_cache_dir`), `host.uploadMultipart(url, init)` (streams cached local files as multipart uploads), and `host.openWebSocket(url, init)` (`send`, `close`, and `for await (const frame of ws)`). |
 | State & crypto | `host.storage` (`get`, `set`, `delete`, `all` persisted atomically in `<MORPH_PLUGIN_DATA>/channel_state.json`), `host.canvas` (`readState()`, `writeState(value)` atomic bridge to `<MORPH_PLUGIN_DATA>/state.json` up to **1 MB**), and `host.crypto` (`sha256Base64URL`, `randomHex`). |
-| Lifecycle & inbound delivery | `host.setStatus({ state, account, detail, extra })`, `host.deliver(inboundEvent)`, and `host.deliverApproval({ approvalId, userId, chatId, approved })`. |
+| Lifecycle & inbound delivery | `host.setStatus({ state, account, detail, extra })`, `host.deliver(inboundEvent)`, `host.deliverApproval({ approvalId, userId, chatId, approved })`, and `host.deliverQuestion({ questionId, optionIndex, userId, chatId })` (resolves to `{ answered }`). |
 
 #### Exported ES module hooks
 
 - **Required**:
   - `run(host)`: Main receive loop; may return `{ retryAfterMs }` for custom reconnect backoff.
   - `sendText(host, req)`: Outbound text sender (required unless `mentions`-only with `replyMention`).
-- **Optional**: `editText`, `deleteMessage`, `sendFile`, `sendTyping`, `addReaction`, `fetchMedia`, `replyMention`, `sendProactive`, `notifyTargets`, `sendApproval`, `updateApproval`, and `createPost`.
+- **Optional**: `editText`, `deleteMessage`, `sendFile`, `sendTyping`, `addReaction`, `fetchMedia`, `replyMention`, `sendProactive`, `notifyTargets`, `sendApproval`, `updateApproval`, `sendQuestion`, `updateQuestion`, and `createPost`.
 
 #### Running and testing a channel plugin
 

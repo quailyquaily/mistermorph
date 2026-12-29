@@ -137,35 +137,79 @@ func ResolvePluginChannelTarget(channelID string, contact Contact, chatIDHint, c
 	return "", fmt.Errorf("%s target is unavailable for contact_id=%s", channelID, contact.ContactID)
 }
 
-// PluginChannelSenderContactIDs returns candidate contact IDs for an inbound sender on a plugin
-// channel, preferring "*_user" protocols first so audience lookup matches the recorded user contact.
-func PluginChannelSenderContactIDs(channelID, userID string) []string {
+// pluginChannelProtocols returns the contact protocols of a plugin channel, as registered.
+func pluginChannelProtocols(channelID string) []string {
 	channelID = strings.ToLower(strings.TrimSpace(channelID))
-	userID = strings.TrimSpace(userID)
-	if channelID == "" || userID == "" {
+	if channelID == "" {
 		return nil
 	}
 	pluginChannelsMu.RLock()
+	defer pluginChannelsMu.RUnlock()
 	entry := pluginChannels[channelID]
 	if entry == nil {
 		entry = defaultPluginChannels[channelID]
 	}
-	var protocols []string
-	if entry != nil {
-		protocols = append(protocols, entry.protocols...)
-	}
-	pluginChannelsMu.RUnlock()
-	if len(protocols) == 0 {
+	if entry == nil {
 		return nil
 	}
-	var ids []string
+	return append([]string(nil), entry.protocols...)
+}
+
+// PluginChannelUserProtocol is the protocol a plugin channel's users are recorded under: its
+// "*_user" protocol, else its first.
+func PluginChannelUserProtocol(channelID string) string {
+	protocols := pluginChannelProtocols(channelID)
 	for _, p := range protocols {
 		if strings.HasSuffix(p, "_user") {
+			return p
+		}
+	}
+	if len(protocols) > 0 {
+		return protocols[0]
+	}
+	return ""
+}
+
+// NormalizePluginChannelUsername is a sender's username as a contact ID has it: without "@", in
+// lower case.
+func NormalizePluginChannelUsername(username string) string {
+	return strings.ToLower(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(username), "@")))
+}
+
+// PluginChannelUsernameContactID is the contact ID a person may write a contact under before the
+// service's ID of the user is known: "<user protocol>:@<username>". It is empty without a username.
+func PluginChannelUsernameContactID(channelID, username string) string {
+	protocol := PluginChannelUserProtocol(channelID)
+	username = NormalizePluginChannelUsername(username)
+	if protocol == "" || username == "" {
+		return ""
+	}
+	return protocol + ":@" + username
+}
+
+// PluginChannelSenderContactIDs returns candidate contact IDs for an inbound sender on a plugin
+// channel: "<user protocol>:<userID>" first, so audience lookup matches the recorded user contact,
+// then "<user protocol>:@<username>" when the sender has a username, then the channel's other
+// protocols with the user ID. The ID comes before the username because a username can change
+// hands and an ID cannot.
+func PluginChannelSenderContactIDs(channelID, userID, username string) []string {
+	userID = strings.TrimSpace(userID)
+	protocols := pluginChannelProtocols(channelID)
+	if userID == "" || len(protocols) == 0 {
+		return nil
+	}
+	userProtocol := PluginChannelUserProtocol(channelID)
+	ids := []string{userProtocol + ":" + userID}
+	if alias := PluginChannelUsernameContactID(channelID, username); alias != "" && alias != ids[0] {
+		ids = append(ids, alias)
+	}
+	for _, p := range protocols {
+		if p != userProtocol && strings.HasSuffix(p, "_user") {
 			ids = append(ids, p+":"+userID)
 		}
 	}
 	for _, p := range protocols {
-		if !strings.HasSuffix(p, "_user") {
+		if p != userProtocol && !strings.HasSuffix(p, "_user") {
 			ids = append(ids, p+":"+userID)
 		}
 	}

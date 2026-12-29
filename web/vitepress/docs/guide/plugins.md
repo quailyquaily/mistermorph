@@ -347,6 +347,18 @@ morph plugins channel ./my-channel-plugin
 
 In Console (**Settings › Channels**), built-in and installed channel plugins appear alongside Go channels and can be supervised via `console.managed_runtimes: ["plugin:<channel_id>"]`.
 
+A channel declares what it can do in `channel.capabilities`. Beyond text, typing, editing, streaming, reactions, and approvals:
+
+| Capability | Module export | What the agent gets |
+| --- | --- | --- |
+| `files`, `photos`, `voice` | `sendFile(host, req)` | The `send_file`, `send_photo`, and `send_voice` tools. `req.as` is `"file"` (the default), `"photo"`, or `"voice"`. |
+| `questions` | `sendQuestion(host, req)`, optional `updateQuestion(host, req)` | The `ask_user` tool in direct messages with a person. The module reports a button press with `host.deliverQuestion({ questionId, optionIndex, userId, chatId })`, which resolves to `{ answered }` (`false` for a closed question). A typed reply answers too. |
+
+Inbound events given to `host.deliver`:
+
+- `media[].kind` is `"image"`, `"voice"`, `"audio"`, or `"file"`. Voice messages and audio files are transcribed when `llm.routes.transcription` is configured, so a voice message without text still gets an answer; otherwise they reach the agent as attached files.
+- `senderUsername` is the sender's username on the service. A contact written beforehand as `<prefix>:@<username>` is taken for that sender the first time they write and is bound to their ID from then on, so a username that changes hands does not reach someone else's contact.
+
 ## Config
 
 ```yaml

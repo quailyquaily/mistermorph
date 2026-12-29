@@ -13,7 +13,7 @@ type ChannelMeta struct {
 type MediaItem struct {
 	ID       string         `json:"id,omitempty"`
 	URL      string         `json:"url,omitempty"`
-	Kind     string         `json:"kind,omitempty"` // "image" | "file"
+	Kind     string         `json:"kind,omitempty"` // "image" | "voice" | "audio" | "file"
 	Name     string         `json:"name,omitempty"`
 	MIMEType string         `json:"mimeType,omitempty"`
 	Size     int64          `json:"size,omitempty"`
@@ -30,6 +30,7 @@ type InboundEvent struct {
 	ReplyTo          string      `json:"replyTo,omitempty"`
 	SenderID         string      `json:"senderId"`
 	SenderName       string      `json:"senderName,omitempty"`
+	SenderUsername   string      `json:"senderUsername,omitempty"` // the service's handle, with or without "@"
 	SenderIsBot      bool        `json:"senderIsBot,omitempty"`
 	Text             string      `json:"text"`
 	ThreadContext    []string    `json:"threadContext,omitempty"`
@@ -47,6 +48,20 @@ type ApprovalClickEvent struct {
 	UserID     string `json:"userId"`
 	ChatID     string `json:"chatId,omitempty"`
 	Approved   bool   `json:"approved"`
+}
+
+// QuestionClickEvent is a press of a question's choice button reported via host.deliverQuestion(ev).
+type QuestionClickEvent struct {
+	QuestionID  string `json:"questionId"`
+	OptionIndex int    `json:"optionIndex"`
+	UserID      string `json:"userId"`
+	ChatID      string `json:"chatId,omitempty"`
+}
+
+// QuestionClickResult is what host.deliverQuestion resolves to. Answered is false for a button of
+// a question that is closed, so the module can say so.
+type QuestionClickResult struct {
+	Answered bool `json:"answered"`
 }
 
 // StatusReport is the live channel status reported via host.setStatus(st).

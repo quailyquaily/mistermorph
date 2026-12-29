@@ -63,6 +63,7 @@ type Options struct {
 	Logger          *slog.Logger
 	OnDeliver       func(context.Context, InboundEvent) error
 	OnApprovalClick func(context.Context, ApprovalClickEvent) error
+	OnQuestionClick func(context.Context, QuestionClickEvent) (QuestionClickResult, error)
 	OnStatus        func(StatusReport)
 	InitContext     context.Context
 	InitTimeout     time.Duration
@@ -130,6 +131,7 @@ func Start(parent context.Context, opts Options) (*Host, error) {
 		Logger:            opts.Logger,
 		OnDeliver:         opts.OnDeliver,
 		OnApprovalClick:   opts.OnApprovalClick,
+		OnQuestionClick:   opts.OnQuestionClick,
 		OnStatus:          opts.OnStatus,
 		InitContext:       opts.InitContext,
 		InitTimeout:       opts.InitTimeout,

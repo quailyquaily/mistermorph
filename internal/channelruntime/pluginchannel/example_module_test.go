@@ -19,7 +19,7 @@ import (
 // The functions the runtime calls on a channel module. A function added to the runtime is added
 // to the declaration file (assets/schema/morph-plugin-channel.d.ts) too.
 var channelModuleFunctions = []string{"run", "sendText", "editText", "deleteMessage", "sendFile", "sendTyping", "addReaction",
-	"fetchMedia", "replyMention", "sendProactive", "notifyTargets", "sendApproval", "updateApproval", "createPost"}
+	"fetchMedia", "replyMention", "sendProactive", "notifyTargets", "sendApproval", "updateApproval", "sendQuestion", "updateQuestion", "createPost"}
 
 // The declaration file names every function the runtime calls and no other, and the module to
 // start from (morph-plugin-channel.example.js) runs as it is written: it hands over the messages
@@ -83,7 +83,7 @@ func TestChannelExampleModule(t *testing.T) {
 		case r.URL.Path == "/me":
 			_, _ = io.WriteString(w, `{"name":"notes-bot"}`)
 		case r.URL.Path == "/updates" && r.URL.Query().Get("after") == "":
-			_, _ = io.WriteString(w, `{"messages":[{"id":7,"chat":"c1","from":"u1","name":"Ada","text":"hello"},{"id":8,"chat":"g1","group":true,"from":"u2","text":"@bot hi","mentions_me":true}]}`)
+			_, _ = io.WriteString(w, `{"messages":[{"id":7,"chat":"c1","from":"u1","name":"Ada","username":"ada","text":"hello"},{"id":8,"chat":"g1","group":true,"from":"u2","text":"@bot hi","mentions_me":true},{"id":9,"chat":"c1","from":"u1","pressed":"q0:1"}]}`)
 		case r.URL.Path == "/updates":
 			_, _ = io.WriteString(w, `{"messages":[]}`)
 		case r.URL.Path == "/messages":
@@ -95,10 +95,11 @@ func TestChannelExampleModule(t *testing.T) {
 	defer server.Close()
 
 	plugin, _ := writeTestPlugin(t, `{"name":"notes","title":"Notes Chat",
-  "channel":{"id":"notes_chat","entry":"channel.js","contact_prefixes":["noteschat:"],"max_text_length":4000,"capabilities":["dm","group","edit","typing"]},
+  "channel":{"id":"notes_chat","entry":"channel.js","contact_prefixes":["noteschat:"],"max_text_length":4000,"capabilities":["dm","group","edit","typing","questions"]},
   "config":[{"key":"server_url","type":"string","required":true},{"key":"bot_token","type":"secret","required":true}]}`,
 		map[string]string{"channel.js": string(module)})
 
+	clicks := make(chan QuestionClickEvent, 8)
 	start := func(t *testing.T) (*jsHost, chan InboundEvent, chan StatusReport) {
 		t.Helper()
 		events, statuses := make(chan InboundEvent, 8), make(chan StatusReport, 8)
@@ -111,6 +112,11 @@ func TestChannelExampleModule(t *testing.T) {
 			OnDeliver: func(_ context.Context, ev InboundEvent) error {
 				events <- ev
 				return nil
+			},
+			// The question the button belongs to is closed.
+			OnQuestionClick: func(_ context.Context, ev QuestionClickEvent) (QuestionClickResult, error) {
+				clicks <- ev
+				return QuestionClickResult{Answered: false}, nil
 			},
 			OnStatus: func(st StatusReport) { statuses <- st },
 		})
@@ -131,7 +137,7 @@ func TestChannelExampleModule(t *testing.T) {
 	}
 
 	host, events, statuses := start(t)
-	for _, name := range []string{"run", "sendText", "editText", "sendTyping", "notifyTargets"} {
+	for _, name := range []string{"run", "sendText", "editText", "sendTyping", "sendQuestion", "updateQuestion", "notifyTargets"} {
 		if !host.HasHook(context.Background(), name) {
 			t.Errorf("the example does not export %s", name)
 		}
@@ -143,11 +149,20 @@ func TestChannelExampleModule(t *testing.T) {
 		_ = host.CallHook(runCtx, "run", nil, nil)
 	}()
 	first, second := next(t, events), next(t, events)
-	if first.ChatID != "c1" || first.ChatType != "dm" || first.MessageID != "7" || first.SenderID != "u1" || first.SenderName != "Ada" || first.Text != "hello" || first.MentionedSelf {
+	if first.ChatID != "c1" || first.ChatType != "dm" || first.MessageID != "7" || first.SenderID != "u1" || first.SenderName != "Ada" || first.SenderUsername != "ada" || first.Text != "hello" || first.MentionedSelf {
 		t.Errorf("first message = %+v", first)
 	}
 	if second.ChatID != "g1" || second.ChatType != "group" || second.MessageID != "8" || !second.MentionedSelf {
 		t.Errorf("second message = %+v", second)
+	}
+	// A press of a button is handed over as one, and a press on a closed question is told so.
+	select {
+	case click := <-clicks:
+		if click.QuestionID != "q0" || click.OptionIndex != 1 || click.UserID != "u1" || click.ChatID != "c1" {
+			t.Errorf("press = %+v", click)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no press was handed over")
 	}
 	if st := <-statuses; st.State != "connecting" {
 		t.Errorf("first status = %+v", st)
@@ -168,6 +183,16 @@ func TestChannelExampleModule(t *testing.T) {
 	if err := host.CallHook(ctx, "sendTyping", TypingRequest{ChatID: "c1"}, nil); err != nil {
 		t.Fatal(err)
 	}
+	var asked SendTextResult
+	if err := host.CallHook(ctx, "sendQuestion", QuestionPromptRequest{ChatID: "c1", ReplyTo: "7", QuestionID: "q1", Text: "Tea or coffee?",
+		Options: []QuestionOption{{Index: 0, Label: "Tea"}, {Index: 1, Label: "Coffee"}}}, &asked); err != nil || asked.MessageID != "m1" {
+		t.Fatalf("sendQuestion = %+v, %v", asked, err)
+	}
+	chosen := 1
+	if err := host.CallHook(ctx, "updateQuestion", QuestionUpdateRequest{ChatID: "c1", MessageID: "m1", QuestionID: "q1", Answered: true,
+		SelectedIndex: &chosen, AnswerText: "Coffee", Outcome: "Answer: Coffee"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	var targets []string
 	if err := host.CallHook(ctx, "notifyTargets", nil, &targets); err != nil || !reflect.DeepEqual(targets, []string{"notes_chat:c1"}) {
 		t.Fatalf("notifyTargets = %v, %v", targets, err)
@@ -177,18 +202,34 @@ func TestChannelExampleModule(t *testing.T) {
 	<-done
 
 	mu.Lock()
-	var sends []sent
+	var sends, notices []sent
 	for _, r := range requests {
 		if r.Auth != "Bearer nt_123" {
 			t.Errorf("%s %s was sent with %q", r.Method, r.Path, r.Auth)
 		}
-		if r.Method != http.MethodGet {
+		switch {
+		case r.Path == "/notices":
+			notices = append(notices, r)
+		case r.Method != http.MethodGet:
 			sends = append(sends, r)
 		}
 	}
 	requests = nil
 	mu.Unlock()
-	if len(sends) != 3 || sends[0].Path != "/messages" || sends[0].Body["chat"] != "c1" || sends[0].Body["text"] != "hi Ada" || sends[0].Body["reply_to"] != "7" ||
+	if len(notices) != 1 || notices[0].Body["chat"] != "c1" || notices[0].Body["text"] != "This question is closed." {
+		t.Errorf("notices = %+v", notices)
+	}
+	if len(sends) == 5 {
+		buttons, _ := sends[3].Body["buttons"].([]any)
+		second, _ := buttons[len(buttons)-1].(map[string]any)
+		if sends[3].Path != "/messages" || sends[3].Body["text"] != "Tea or coffee?" || len(buttons) != 2 || second["text"] != "Coffee" || second["data"] != "q1:1" {
+			t.Errorf("question = %+v", sends[3])
+		}
+		if left, _ := sends[4].Body["buttons"].([]any); sends[4].Method != http.MethodPatch || sends[4].Path != "/messages/m1" || sends[4].Body["text"] != "Answer: Coffee" || len(left) != 0 {
+			t.Errorf("settled question = %+v", sends[4])
+		}
+	}
+	if len(sends) != 5 || sends[0].Path != "/messages" || sends[0].Body["chat"] != "c1" || sends[0].Body["text"] != "hi Ada" || sends[0].Body["reply_to"] != "7" ||
 		sends[1].Method != http.MethodPatch || sends[1].Path != "/messages/m1" || sends[1].Body["text"] != "hi, Ada" || sends[2].Path != "/typing" {
 		t.Errorf("sent = %+v", sends)
 	}
@@ -211,7 +252,7 @@ func TestChannelExampleModule(t *testing.T) {
 		}
 		mu.Unlock()
 		if asked != "" {
-			if asked != "/updates?after=8" {
+			if asked != "/updates?after=9" {
 				t.Errorf("after a restart it asked for %s", asked)
 			}
 			break

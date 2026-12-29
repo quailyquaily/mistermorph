@@ -67,6 +67,11 @@ const (
 	ChannelCapApprovals = "approvals"
 	ChannelCapMentions  = "mentions"
 	ChannelCapPosts     = "posts"
+	// ChannelCapPhotos and ChannelCapVoice let sendFile send a file as a photo or as a voice
+	// message (SendFileRequest.as); ChannelCapQuestions is questions with a button for each choice.
+	ChannelCapPhotos    = "photos"
+	ChannelCapVoice     = "voice"
+	ChannelCapQuestions = "questions"
 )
 
 var validChannelCapabilities = map[string]bool{
@@ -81,6 +86,9 @@ var validChannelCapabilities = map[string]bool{
 	ChannelCapApprovals: true,
 	ChannelCapMentions:  true,
 	ChannelCapPosts:     true,
+	ChannelCapPhotos:    true,
+	ChannelCapVoice:     true,
+	ChannelCapQuestions: true,
 }
 
 var reservedBuiltInChannelIDs = map[string]bool{
