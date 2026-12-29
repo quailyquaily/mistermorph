@@ -276,7 +276,7 @@ export interface LoginStartResult {
   authUrl?: string;
   /** The code to type at authUrl. */
   userCode?: string;
-  /** A line shown with the code. */
+  /** A line shown with the code. A secret setting of the plugin it quotes is replaced by [REDACTED], as in qrText, authUrl and userCode. */
   message?: string;
   /** How long the sign-in can be finished, in seconds: ten minutes when left out, and at most. */
   expiresInSec?: number;
@@ -298,9 +298,16 @@ export interface LoginPollResult {
   status: "wait" | "scanned" | "need_code" | "confirmed" | "expired" | "error";
   /** Replaces the state kept so far (with `wait`, `scanned` and `need_code`). */
   state?: Record<string, unknown>;
-  /** A line shown to the person. */
+  /**
+   * A line shown to the person. Every string of the `state` the call was given, the verification
+   * code and the plugin's secrets (the ones this result hands over too) are replaced by [REDACTED]
+   * in it, at every status, as they are in the message of an error the function throws.
+   */
   message?: string;
-  /** With `confirmed`: the name of the account. Saved as the manifest's `login.account_key`. */
+  /**
+   * With `confirmed`: the name of the account. Saved as the manifest's `login.account_key`. The
+   * same strings are replaced in it as in `message`: do not keep the account's name in `state`.
+   */
   account?: string;
   /**
    * With `confirmed`: settings to save, by the key of a field of the manifest's `config` that is

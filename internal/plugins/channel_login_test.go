@@ -32,6 +32,16 @@ export function loginStart(host) {
   if (kind === "start_throws_token") throw new Error("the service refused the token " + host.config.bot_token);
   if (kind === "start_empty") return { state: { step: 0 } };
   if (kind === "start_bad_url") return { authUrl: "javascript:alert(1)", userCode: "AB-12" };
+  if (kind === "start_says_secret") {
+    const token = String(host.config.bot_token);
+    return {
+      state: { step: 0, ticket: "ticket-internal-1" },
+      qrText: "https://login.example/qr?t=" + encodeURIComponent(token),
+      authUrl: "https://login.example/device?t=" + token,
+      userCode: token,
+      message: "Scan to renew " + token,
+    };
+  }
   if (kind === "start_code") return { state: { step: 2, ticket: "ticket-internal-1" }, authUrl: "https://login.example/device", userCode: "AB-12", expiresInSec: 99999 };
   return {
     state: { step: 0, ticket: "ticket-internal-1", key: "` + loginTestStateKey + `", nested: { ids: ["device-internal-9"] } },
@@ -53,6 +63,18 @@ export async function loginPoll(host, req) {
   if (kind === "poll_fetch_fails") await host.fetch(address);
   if (kind === "poll_state_as_key") return { status: "confirmed", values: { [state.ticket]: "x" }, secrets: { bot_token: "tok_new_1" } };
   if (kind === "poll_state_as_secret_key") return { status: "confirmed", secrets: { [state.key]: "x", bot_token: "tok_new_1" } };
+  if (kind.startsWith("poll_says_")) {
+    // What a module does with a failed call: it words the failure itself, and returns it.
+    let said = "at " + address + " for " + state.key + " on " + state.nested.ids[0] + " with " + host.config.bot_token + " and " + JSON.stringify(state.key);
+    if (req.verifyCode) said += " code " + req.verifyCode;
+    const result = { status: kind.slice("poll_says_".length), message: said, account: "bot " + state.ticket + " " + host.config.bot_token };
+    if (result.status === "confirmed") {
+      result.secrets = { bot_token: "tok_new_2b" };
+      result.message += " new tok_new_2b";
+      result.account += " tok_new_2b";
+    }
+    return result;
+  }
   if (kind === "poll_code_echo") throw new Error("the code " + req.verifyCode + " was refused");
   const step = Number(state.step || 0);
   if (step === 0) return { status: "wait", state: Object.assign({}, state, { step: 1 }) };
@@ -708,6 +730,101 @@ func TestChannelLoginErrorsHideStateAndSecrets(t *testing.T) {
 	})
 }
 
+// What a login function returns to be shown is worded by the plugin as its errors are, often out of
+// a failed call: the message and the account of a loginPoll, whatever its status, and what a
+// loginStart shows, say neither the state the function was given, nor the verification code, nor a
+// secret, saved or just handed over.
+func TestChannelLoginResultsHideStateAndSecrets(t *testing.T) {
+	const address = "https://chat.example"
+	const typed = "135790"
+	signedIn := func(t *testing.T) *loginHarness {
+		h := newLoginHarness(t, loginTestManifest)
+		if err := h.store.SetConfig(context.Background(), "qr-chat", ConfigUpdate{
+			Values:  map[string]any{"server_url": address},
+			Secrets: map[string]string{"bot_token": loginTestSecret},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	clean := func(t *testing.T, what, text string) {
+		t.Helper()
+		if leak := loginLeak(text); leak != "" {
+			t.Errorf("%s says %q of the login's state: %s", what, leak, text)
+		}
+		for name, part := range map[string]string{"the saved secret": loginTestSecret, "the new secret": "tok_new_2b", "the verification code": typed} {
+			if strings.Contains(text, part) {
+				t.Errorf("%s says %s: %s", what, name, text)
+			}
+		}
+	}
+	const wantMessage = "at " + address + "/poll?ticket=[REDACTED]&key=[REDACTED] for [REDACTED] on [REDACTED] with [REDACTED] and \"[REDACTED]\" code [REDACTED]"
+
+	for _, status := range []string{LoginStatusWait, LoginStatusScanned, LoginStatusNeedCode, LoginStatusError, LoginStatusExpired, LoginStatusConfirmed} {
+		t.Run("loginPoll "+status, func(t *testing.T) {
+			h := signedIn(t)
+			session := h.start()
+			h.set("confirm_with", "poll_says_"+status)
+			code, out := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session, "verify_code": typed})
+			said, _ := out["message"].(string)
+			if code != http.StatusOK || out["status"] != status || !strings.HasPrefix(said, wantMessage) {
+				t.Fatalf("poll = %d %s, want status %s with the message %s", code, h.lastBody, status, wantMessage)
+			}
+			clean(t, "the answer", h.lastBody)
+			if status == LoginStatusConfirmed {
+				if out["account"] != "bot [REDACTED] [REDACTED] [REDACTED]" || !strings.HasSuffix(said, " new [REDACTED]") {
+					t.Errorf("the answer = %s", h.lastBody)
+				}
+				// The account is saved as it is shown.
+				clean(t, "the saved settings", mustJSON(h.view()))
+			} else if _, has := out["account"]; has {
+				t.Errorf("an account before the sign-in was confirmed: %s", h.lastBody)
+			}
+
+			// The same step as the command runs it, holding the state itself.
+			h.set("confirm_with", "")
+			start, err := h.store.LoginStart(context.Background(), "qr-chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.set("confirm_with", "poll_says_"+status)
+			result, err := h.store.LoginPoll(context.Background(), "qr-chat", start.State, typed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Status != status || !strings.HasPrefix(result.Message, wantMessage) {
+				t.Errorf("LoginPoll = %+v", result)
+			}
+			clean(t, "LoginPoll's message", result.Message)
+			clean(t, "LoginPoll's account", result.Account)
+		})
+	}
+
+	// loginStart is given no state. What it shows is the text of the code, the link and the code,
+	// passed on as they are; a saved secret is taken out of them all the same.
+	t.Run("loginStart", func(t *testing.T) {
+		h := signedIn(t)
+		h.set("confirm_with", "start_says_secret")
+		code, out := h.call("/settings/plugins/login/start", map[string]any{"name": "qr-chat"})
+		if code != http.StatusOK || out["qr_text"] != "https://login.example/qr?t=[REDACTED]" || out["auth_url"] != "https://login.example/device?t=[REDACTED]" ||
+			out["user_code"] != "[REDACTED]" || out["message"] != "Scan to renew [REDACTED]" {
+			t.Fatalf("start = %d %s", code, h.lastBody)
+		}
+		clean(t, "the answer", h.lastBody)
+		start, err := h.store.LoginStart(context.Background(), "qr-chat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		clean(t, "LoginStart", start.QRText+" "+start.AuthURL+" "+start.UserCode+" "+start.Message)
+
+		// What a sign-in shows of its own is not touched.
+		h.set("confirm_with", "")
+		if _, out = h.call("/settings/plugins/login/start", map[string]any{"name": "qr-chat"}); out["qr_text"] != "https://login.example/qr/abc" || out["message"] != "Scan with the app" {
+			t.Fatalf("start = %s", h.lastBody)
+		}
+	})
+}
+
 func TestLoginHidden(t *testing.T) {
 	hidden := &loginHidden{}
 	if got := hidden.text("nothing is hidden yet"); got != "nothing is hidden yet" {
@@ -732,6 +849,15 @@ func TestLoginHidden(t *testing.T) {
 		if got := hidden.text(in); got != want {
 			t.Errorf("text(%q) = %q, want %q", in, got, want)
 		}
+	}
+	if got := hidden.shown("  kept abc def\n", 0); got != "kept [REDACTED]" {
+		t.Errorf("shown = %q", got)
+	}
+	if got := hidden.shown("ab tok-1 cd", 6); got != "ab [RE" {
+		t.Errorf("shown, cut = %q", got)
+	}
+	if got := (*loginHidden)(nil).shown(" as it is ", 0); got != "as it is" {
+		t.Errorf("shown with nothing hidden = %q", got)
 	}
 	refusal := &loginError{status: http.StatusTeapot, message: "lost abc def", final: true}
 	var cleaned *loginError

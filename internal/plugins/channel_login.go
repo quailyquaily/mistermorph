@@ -135,10 +135,16 @@ func (s *Store) loginPlugin(name string) (*Plugin, error) {
 	return p, nil
 }
 
-// loginHidden is what an error of a login step never says: the configured secrets, and every string
-// the login function was given (the sign-in's state and the verification code, which stay on this
-// side). A login function's failure is worded by the plugin or by a failed host call (a fetch that
-// names the address it could not reach), and either may quote what the function held.
+// loginHidden is what a login step never says, in an error or in what its function returned to be
+// shown: the configured secrets, the secrets a sign-in just handed over, and every string the login
+// function was given (the sign-in's state and the verification code, which stay on this side). A
+// login function's failure is worded by the plugin or by a failed host call (a fetch that names the
+// address it could not reach), and what it returns is worded by the plugin (often out of such a
+// failure): either may quote what the function held.
+//
+// Every string of a login function that leaves this file goes through shown (what it returned) or
+// err (what it failed with); nothing a function worded is put into a LoginStart, a LoginPoll or an
+// error any other way.
 type loginHidden struct {
 	forms    map[string]bool
 	replacer *strings.Replacer
@@ -196,6 +202,17 @@ func (h *loginHidden) text(s string) string {
 		return s
 	}
 	return h.replacer.Replace(s)
+}
+
+// shown is a string a login function returned for the person (a message, an account's name, the
+// text of a QR code, a link, a code) as it leaves this side: without anything hidden, trimmed, and
+// cut at max characters when max is above zero.
+func (h *loginHidden) shown(s string, max int) string {
+	s = strings.TrimSpace(h.text(s))
+	if max > 0 {
+		s = clipChars(s, max)
+	}
+	return s
 }
 
 // err is e with nothing hidden in its message. Every error a login step returns after its function
@@ -335,15 +352,18 @@ func (s *Store) LoginStart(ctx context.Context, name string) (LoginStart, error)
 		return LoginStart{}, err
 	}
 	hidden := &loginHidden{}
-	raw, secrets, _, err := s.runLoginHook(ctx, p, "loginStart", nil, true, loginCallTimeout, hidden)
+	raw, _, _, err := s.runLoginHook(ctx, p, "loginStart", nil, true, loginCallTimeout, hidden)
 	if err != nil {
 		return LoginStart{}, err
 	}
-	start, err := parseLoginStart(p.Channel.Login.Mode, raw, secrets)
+	start, err := parseLoginStart(p.Channel.Login.Mode, raw, hidden)
 	return start, hidden.err(err)
 }
 
-func parseLoginStart(mode string, raw []byte, secrets []string) (LoginStart, error) {
+// parseLoginStart checks what loginStart returned. What is shown of it goes through hidden: the
+// text of the QR code, the link and the code are what the function means the person to see, and
+// are passed on as they are unless they hold something hidden (a saved secret), which is taken out.
+func parseLoginStart(mode string, raw []byte, hidden *loginHidden) (LoginStart, error) {
 	if isJSONNothing(raw) {
 		return LoginStart{}, loginRefusal(http.StatusUnprocessableEntity, "loginStart returned nothing")
 	}
@@ -364,10 +384,10 @@ func parseLoginStart(mode string, raw []byte, secrets []string) (LoginStart, err
 	}
 	start := LoginStart{
 		Mode:     mode,
-		QRText:   strings.TrimSpace(out.QRText),
-		AuthURL:  strings.TrimSpace(out.AuthURL),
-		UserCode: strings.TrimSpace(out.UserCode),
-		Message:  clipChars(strings.TrimSpace(jsvm.RedactSecrets(secrets, out.Message)), maxLoginMessageChars),
+		QRText:   hidden.shown(out.QRText, 0),
+		AuthURL:  hidden.shown(out.AuthURL, 0),
+		UserCode: hidden.shown(out.UserCode, 0),
+		Message:  hidden.shown(out.Message, maxLoginMessageChars),
 		State:    state,
 	}
 	switch {
@@ -467,7 +487,7 @@ func (s *Store) loginPollStep(ctx context.Context, name string, state json.RawMe
 	if verifyCode != "" {
 		req["verifyCode"] = verifyCode
 	}
-	raw, secrets, _, err := s.runLoginHook(ctx, p, "loginPoll", req, true, loginCallTimeout, hidden)
+	raw, _, _, err := s.runLoginHook(ctx, p, "loginPoll", req, true, loginCallTimeout, hidden)
 	if err != nil {
 		return LoginPoll{}, err
 	}
@@ -488,17 +508,14 @@ func (s *Store) loginPollStep(ctx context.Context, name string, state json.RawMe
 		// The error of the decoder is not passed on: it may quote what was returned.
 		return LoginPoll{}, &loginError{status: http.StatusUnprocessableEntity, message: "loginPoll returned a value that is not a LoginPollResult", final: true}
 	}
-	// What the function says is shown to the person: the secrets it just gave are taken out of it,
-	// with the saved ones.
+	// What the function says is shown to the person, whatever the status: the secrets it just gave
+	// are taken out of it, with the saved ones, the state it was given and the verification code.
 	for _, secret := range out.Secrets {
-		if strings.TrimSpace(secret) != "" {
-			secrets = append(secrets, strings.TrimSpace(secret))
-		}
+		hidden.hide(secret)
 	}
-	hidden.hide(secrets...)
 	result := LoginPoll{
 		Status:  strings.ToLower(strings.TrimSpace(out.Status)),
-		Message: clipChars(strings.TrimSpace(jsvm.RedactSecrets(secrets, out.Message)), maxLoginMessageChars),
+		Message: hidden.shown(out.Message, maxLoginMessageChars),
 	}
 	switch result.Status {
 	case LoginStatusWait, LoginStatusScanned, LoginStatusNeedCode:
@@ -514,7 +531,7 @@ func (s *Store) loginPollStep(ctx context.Context, name string, state json.RawMe
 		return LoginPoll{Status: LoginStatusError, Done: true, Message: "loginPoll returned an unknown status"}, nil
 	}
 
-	account := clipChars(strings.TrimSpace(jsvm.RedactSecrets(secrets, out.Account)), maxLoginAccountChars)
+	account := hidden.shown(out.Account, maxLoginAccountChars)
 	update, err := loginConfirmUpdate(p, account, out.Values, out.Secrets)
 	if err != nil {
 		return LoginPoll{}, err
@@ -527,7 +544,7 @@ func (s *Store) loginPollStep(ctx context.Context, name string, state json.RawMe
 			err = change()
 		}
 		if err != nil {
-			return LoginPoll{}, &loginError{status: http.StatusUnprocessableEntity, message: "the sign-in was confirmed but its credentials were not saved: " + jsvm.RedactSecrets(secrets, err.Error()), final: true}
+			return LoginPoll{}, &loginError{status: http.StatusUnprocessableEntity, message: "the sign-in was confirmed but its credentials were not saved: " + hidden.text(err.Error()), final: true}
 		}
 	}
 	result.Done, result.Connected, result.Account = true, true, account
