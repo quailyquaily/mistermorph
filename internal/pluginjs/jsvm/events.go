@@ -63,6 +63,9 @@ type DownloadedMedia struct {
 	FileName string `json:"fileName,omitempty"`
 	MIMEType string `json:"mimeType,omitempty"`
 	Size     int64  `json:"size,omitempty"`
+	// SHA256 and MD5 are the digests of the bytes that were written, in lower-case hex.
+	SHA256 string `json:"sha256,omitempty"`
+	MD5    string `json:"md5,omitempty"`
 }
 
 // JSThrowError represents an exception thrown or promise rejected by JavaScript code,

@@ -6,6 +6,7 @@ package jsvm
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -184,10 +185,20 @@ const channelPreludeSource = `
         res.json = () => JSON.parse(res.text);
         return res;
       },
+      uploadFile: async (url, init = {}) => {
+        const res = await unwrap(N.uploadFile(callId, JSON.stringify({ url: String(url), ...init })));
+        res.json = () => JSON.parse(res.text);
+        return res;
+      },
       openWebSocket: async (url, init = {}) => {
-        const { id } = await unwrap(N.wsConnect(callId, JSON.stringify({ url: String(url), ...init })));
+        const { id, protocol } = await unwrap(N.wsConnect(callId, JSON.stringify({ url: String(url), ...init })));
         return Object.freeze({
+          protocol: typeof protocol === "string" ? protocol : "",
           send: (data) => unwrap(N.wsSend(callId, id, typeof data === "string" ? data : JSON.stringify(data))),
+          sendBinary: async (dataBase64) => {
+            if (typeof dataBase64 !== "string") throw new TypeError("sendBinary takes the bytes as a base64 string");
+            await unwrap(N.wsSendBinary(callId, id, dataBase64));
+          },
           close: (code = 1000, reason = "") => unwrap(N.wsClose(callId, id, Number(code) || 1000, String(reason || ""))),
           nextFrame: () => unwrap(N.wsNext(callId, id)),
           [Symbol.asyncIterator]() {
@@ -195,6 +206,7 @@ const channelPreludeSource = `
               async next() {
                 const frame = await unwrap(N.wsNext(callId, id));
                 if (frame.done) return { value: undefined, done: true };
+                if (frame.binary) return { value: { binary: true, dataBase64: frame.dataBase64 }, done: false };
                 return { value: frame.data, done: false };
               },
               async return() {
@@ -373,10 +385,15 @@ type wsSession struct {
 	closeOnce sync.Once
 }
 
+// wsFrame is one message read from a WebSocket. A text message is kept in data; a binary one in
+// payload, as the bytes that came: making a string of them would spoil every byte that is not
+// UTF-8 on the way to JavaScript.
 type wsFrame struct {
-	data   string
-	closed bool
-	err    error
+	data    string
+	payload []byte
+	binary  bool
+	closed  bool
+	err     error
 }
 
 func (w *wsSession) close(code int, reason string) {
@@ -803,7 +820,9 @@ func (h *Host) initVM() error {
 		"downloadToCache":  rt.Function("downloadToCache", 2, h.nativeDownloadToCache),
 		"uploadMultipart":  rt.Function("uploadMultipart", 2, h.nativeUploadMultipart),
 		"wsConnect":        rt.Function("wsConnect", 2, h.nativeWSConnect),
+		"uploadFile":       rt.Function("uploadFile", 2, h.nativeUploadFile),
 		"wsSend":           rt.Function("wsSend", 3, h.nativeWSSend),
+		"wsSendBinary":     rt.Function("wsSendBinary", 3, h.nativeWSSendBinary),
 		"wsClose":          rt.Function("wsClose", 4, h.nativeWSClose),
 		"wsNext":           rt.Function("wsNext", 2, h.nativeWSNext),
 		"storageOp":        rt.Function("storageOp", 4, h.nativeStorageOp),
@@ -2002,6 +2021,9 @@ func (h *Host) nativeDownloadToCache(_ *moejs.Realm, _ moejs.Value, args []moejs
 		Headers  map[string]string `json:"headers"`
 		FileName string            `json:"fileName"`
 		MaxBytes int64             `json:"maxBytes"`
+		// The digests the file must have, in hex of either case.
+		ExpectedSHA256 string `json:"expectedSha256"`
+		ExpectedMD5    string `json:"expectedMd5"`
 	}
 	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
 		return moejs.Value{}, err
@@ -2009,6 +2031,15 @@ func (h *Host) nativeDownloadToCache(_ *moejs.Realm, _ moejs.Value, args []moejs
 	return h.asyncJSONPromiseForCall(callID, func(ctx context.Context) (any, int, error) {
 		if h.channel == nil {
 			return nil, 0, errors.New("downloadToCache is available to channel modules only")
+		}
+		// A digest that cannot be one is refused before anything is fetched: it could never match.
+		wantSHA256, err := expectedDigest("expectedSha256", spec.ExpectedSHA256, sha256.Size)
+		if err != nil {
+			return nil, 0, err
+		}
+		wantMD5, err := expectedDigest("expectedMd5", spec.ExpectedMD5, md5.Size)
+		if err != nil {
+			return nil, 0, err
 		}
 		cacheRoot := strings.TrimSpace(h.opts.FileCacheDir)
 		if cacheRoot == "" {
@@ -2050,7 +2081,9 @@ func (h *Host) nativeDownloadToCache(_ *moejs.Realm, _ moejs.Value, args []moejs
 		if err != nil {
 			return nil, 0, err
 		}
-		written, copyErr := io.Copy(f, io.LimitReader(resp.Body, maxBytes+1))
+		sha256Hash := sha256.New()
+		md5Hash := md5.New()
+		written, copyErr := io.Copy(io.MultiWriter(f, sha256Hash, md5Hash), io.LimitReader(resp.Body, maxBytes+1))
 		closeErr := f.Close()
 		if copyErr != nil || closeErr != nil {
 			_ = os.Remove(targetPath)
@@ -2063,6 +2096,16 @@ func (h *Host) nativeDownloadToCache(_ *moejs.Realm, _ moejs.Value, args []moejs
 			_ = os.Remove(targetPath)
 			return nil, 0, fmt.Errorf("downloaded file exceeds %d bytes", maxBytes)
 		}
+		gotSHA256 := hex.EncodeToString(sha256Hash.Sum(nil))
+		gotMD5 := hex.EncodeToString(md5Hash.Sum(nil))
+		if wantSHA256 != "" && wantSHA256 != gotSHA256 {
+			_ = os.Remove(targetPath)
+			return nil, 0, fmt.Errorf("downloaded file failed its integrity check: sha256 mismatch (expected %s, got %s)", wantSHA256, gotSHA256)
+		}
+		if wantMD5 != "" && wantMD5 != gotMD5 {
+			_ = os.Remove(targetPath)
+			return nil, 0, fmt.Errorf("downloaded file failed its integrity check: md5 mismatch (expected %s, got %s)", wantMD5, gotMD5)
+		}
 		mimeType := strings.TrimSpace(resp.Header.Get("Content-Type"))
 		if mediaType, _, parseErr := mime.ParseMediaType(mimeType); parseErr == nil {
 			mimeType = mediaType
@@ -2072,8 +2115,23 @@ func (h *Host) nativeDownloadToCache(_ *moejs.Realm, _ moejs.Value, args []moejs
 			FileName: fileName,
 			MIMEType: mimeType,
 			Size:     written,
+			SHA256:   gotSHA256,
+			MD5:      gotMD5,
 		}, resp.StatusCode, nil
 	}), nil
+}
+
+// expectedDigest reads a digest a module expects of a download: hex of either case, size bytes
+// long. It returns it in lower case, or "" when none was given.
+func expectedDigest(field, value string, size int) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return "", nil
+	}
+	if raw, err := hex.DecodeString(value); err != nil || len(raw) != size {
+		return "", fmt.Errorf("%s must be %d hex characters", field, size*2)
+	}
+	return value, nil
 }
 
 func (h *Host) nativeUploadMultipart(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
@@ -2183,6 +2241,115 @@ func (h *Host) nativeUploadMultipart(_ *moejs.Realm, _ moejs.Value, args []moejs
 	}), nil
 }
 
+// nativeUploadFile sends a file of the file cache as a request's whole body, read from the disk
+// as it goes out.
+func (h *Host) nativeUploadFile(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+	callID := h.uint64Arg(args, 0)
+	raw, err := h.stringArg(args, 1)
+	if err != nil {
+		return moejs.Value{}, err
+	}
+	var spec struct {
+		URL         string            `json:"url"`
+		Method      string            `json:"method"`
+		Headers     map[string]string `json:"headers"`
+		FilePath    string            `json:"filePath"`
+		ContentType string            `json:"contentType"`
+		TimeoutMS   int               `json:"timeoutMs"`
+	}
+	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
+		return moejs.Value{}, err
+	}
+	return h.asyncJSONPromiseForCall(callID, func(ctx context.Context) (any, int, error) {
+		if h.channel == nil {
+			return nil, 0, errors.New("uploadFile is available to channel modules only")
+		}
+		cacheRoot := strings.TrimSpace(h.opts.FileCacheDir)
+		if cacheRoot == "" {
+			return nil, 0, errors.New("file_cache_dir is not configured")
+		}
+		resolvedPath, err := filecache.ResolveFile(cacheRoot, strings.TrimSpace(spec.FilePath), h.channel.MaxFileBytes)
+		if err != nil {
+			return nil, 0, err
+		}
+		file, err := os.Open(resolvedPath)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer file.Close()
+		// The size is that of the file that was opened, so the length sent is the length read.
+		stat, err := file.Stat()
+		if err != nil {
+			return nil, 0, err
+		}
+		if !stat.Mode().IsRegular() {
+			return nil, 0, errors.New("filePath is not a regular file")
+		}
+		if h.channel.MaxFileBytes > 0 && stat.Size() > h.channel.MaxFileBytes {
+			return nil, 0, fmt.Errorf("file exceeds %d bytes", h.channel.MaxFileBytes)
+		}
+
+		method := strings.ToUpper(strings.TrimSpace(spec.Method))
+		if method == "" {
+			method = http.MethodPost
+		}
+		reqCtx := ctx
+		if spec.TimeoutMS > 0 {
+			var cancel context.CancelFunc
+			reqCtx, cancel = context.WithTimeout(ctx, time.Duration(spec.TimeoutMS)*time.Millisecond)
+			defer cancel()
+		}
+		req, err := http.NewRequestWithContext(reqCtx, method, spec.URL, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		if size := stat.Size(); size > 0 {
+			// Not a NopCloser: the transport may then hand the file to the socket itself.
+			req.Body = file
+			req.ContentLength = size
+			// A redirect that keeps the method and body (307, 308) reads the file again.
+			req.GetBody = func() (io.ReadCloser, error) {
+				return os.Open(resolvedPath)
+			}
+		} else {
+			req.Body = http.NoBody
+			req.GetBody = func() (io.ReadCloser, error) { return http.NoBody, nil }
+		}
+		for k, v := range spec.Headers {
+			req.Header.Set(k, v)
+		}
+		if contentType := strings.TrimSpace(spec.ContentType); contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		} else if req.Header.Get("Content-Type") == "" {
+			req.Header.Set("Content-Type", "application/octet-stream")
+		}
+		resp, err := h.httpClient.Do(req)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchResponseBytes+1))
+		if err != nil {
+			return nil, resp.StatusCode, err
+		}
+		if len(data) > maxFetchResponseBytes {
+			return nil, resp.StatusCode, fmt.Errorf("response exceeds %d bytes", maxFetchResponseBytes)
+		}
+		headers := make(map[string]string, len(resp.Header))
+		for k, vals := range resp.Header {
+			if len(vals) > 0 {
+				headers[strings.ToLower(k)] = vals[0]
+			}
+		}
+		return map[string]any{
+			"ok":      resp.StatusCode >= 200 && resp.StatusCode < 300,
+			"status":  resp.StatusCode,
+			"headers": headers,
+			"text":    string(data),
+		}, resp.StatusCode, nil
+	}), nil
+}
+
 func (h *Host) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 	callID := h.uint64Arg(args, 0)
 	raw, err := h.stringArg(args, 1)
@@ -2190,8 +2357,12 @@ func (h *Host) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Value
 		return moejs.Value{}, err
 	}
 	var spec struct {
-		URL     string            `json:"url"`
-		Headers map[string]string `json:"headers"`
+		URL       string            `json:"url"`
+		Headers   map[string]string `json:"headers"`
+		Protocols []string          `json:"protocols"`
+		// BinaryFrames is read by the prelude's contract only ("object", the one way binary frames
+		// are given); it changes nothing here.
+		BinaryFrames string `json:"binaryFrames"`
 	}
 	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
 		return moejs.Value{}, err
@@ -2201,8 +2372,19 @@ func (h *Host) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Value
 		for k, v := range spec.Headers {
 			hdr.Set(k, v)
 		}
+		// The subprotocols go on a copy of the dialer made for this dial: the host's dialer is
+		// shared by every connection, and may be the process-wide default.
+		dialer := *h.wsDialer
+		dialer.Subprotocols = nil
+		for _, p := range spec.Protocols {
+			p = strings.TrimSpace(p)
+			if p == "" {
+				return nil, 0, errors.New("openWebSocket: protocols must not hold an empty name")
+			}
+			dialer.Subprotocols = append(dialer.Subprotocols, p)
+		}
 		dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		conn, resp, err := h.wsDialer.DialContext(dialCtx, spec.URL, hdr)
+		conn, resp, err := dialer.DialContext(dialCtx, spec.URL, hdr)
 		cancel()
 		if err != nil {
 			code := 0
@@ -2234,7 +2416,7 @@ func (h *Host) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Value
 				close(sess.frames)
 			}()
 			for {
-				_, msg, readErr := conn.ReadMessage()
+				msgType, msg, readErr := conn.ReadMessage()
 				if readErr != nil {
 					if websocket.IsCloseError(readErr, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 						sess.frames <- wsFrame{closed: true}
@@ -2243,14 +2425,21 @@ func (h *Host) nativeWSConnect(_ *moejs.Realm, _ moejs.Value, args []moejs.Value
 					}
 					return
 				}
+				frame := wsFrame{}
+				if msgType == websocket.BinaryMessage {
+					frame.binary = true
+					frame.payload = msg
+				} else {
+					frame.data = string(msg)
+				}
 				select {
-				case sess.frames <- wsFrame{data: string(msg)}:
+				case sess.frames <- frame:
 				case <-h.ctx.Done():
 					return
 				}
 			}
 		}()
-		return map[string]any{"id": id}, http.StatusSwitchingProtocols, nil
+		return map[string]any{"id": id, "protocol": conn.Subprotocol()}, http.StatusSwitchingProtocols, nil
 	}), nil
 }
 
@@ -2278,6 +2467,48 @@ func (h *Host) nativeWSSend(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (
 		sess.writeMu.Unlock()
 		return true, 0, wErr
 	}), nil
+}
+
+func (h *Host) nativeWSSendBinary(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+	callID := h.uint64Arg(args, 0)
+	idInt, err := h.intArg(args, 1)
+	if err != nil {
+		return moejs.Value{}, err
+	}
+	encoded, err := h.stringArg(args, 2)
+	if err != nil {
+		return moejs.Value{}, err
+	}
+	id := int64(idInt)
+	return h.asyncJSONPromiseForCall(callID, func(_ context.Context) (any, int, error) {
+		payload, err := decodeAnyBase64(encoded)
+		if err != nil {
+			return nil, 0, fmt.Errorf("sendBinary: the data is not base64: %w", err)
+		}
+		h.wsMu.Lock()
+		sess := h.conns[id]
+		h.wsMu.Unlock()
+		if sess == nil {
+			return nil, 0, errors.New("websocket is closed")
+		}
+		sess.writeMu.Lock()
+		_ = sess.conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		wErr := sess.conn.WriteMessage(websocket.BinaryMessage, payload)
+		sess.writeMu.Unlock()
+		return true, 0, wErr
+	}), nil
+}
+
+// decodeAnyBase64 reads base64 in the standard or the URL-safe alphabet, padded or not.
+func decodeAnyBase64(encoded string) ([]byte, error) {
+	encoded = strings.TrimRight(strings.TrimSpace(encoded), "=")
+	if strings.ContainsAny(encoded, "-_") {
+		if strings.ContainsAny(encoded, "+/") {
+			return nil, errors.New("it mixes the standard and the URL-safe alphabet")
+		}
+		return base64.RawURLEncoding.DecodeString(encoded)
+	}
+	return base64.RawStdEncoding.DecodeString(encoded)
 }
 
 func (h *Host) nativeWSClose(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
@@ -2320,7 +2551,14 @@ func (h *Host) nativeWSNext(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (
 				}
 				return map[string]any{"done": true}, 0, nil
 			}
-			return map[string]any{"done": false, "data": frame.data}, 0, nil
+			if frame.binary {
+				return map[string]any{
+					"done":       false,
+					"binary":     true,
+					"dataBase64": base64.StdEncoding.EncodeToString(frame.payload),
+				}, 0, nil
+			}
+			return map[string]any{"done": false, "data": frame.data, "binary": false}, 0, nil
 		case <-ctx.Done():
 			return map[string]any{"done": true}, 0, nil
 		}

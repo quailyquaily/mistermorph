@@ -347,6 +347,12 @@ morph plugins channel ./my-channel-plugin
 
 In Console (**Settings › Channels**), built-in and installed channel plugins appear alongside Go channels and can be supervised via `console.managed_runtimes: ["plugin:<channel_id>"]`.
 
+Beyond the shared `host` bridge, a channel module gets transport helpers for media and realtime APIs:
+
+- **`host.openWebSocket(url, { headers, protocols })`**: Offers WebSocket subprotocols and reports the negotiated one as `ws.protocol`. Text frames arrive as strings in `for await (const frame of ws)`; binary frames arrive intact as `{ binary: true, dataBase64 }` (and as `{ done: false, binary: true, dataBase64 }` from `ws.nextFrame()`). `ws.sendBinary(dataBase64)` writes a binary frame from standard or URL-safe base64.
+- **`host.uploadFile(url, { method, headers, filePath, contentType, timeoutMs })`**: Streams one file from `file_cache_dir` as the raw request body with its `Content-Length` (default `POST`; use `"PUT"` for pre-signed upload URLs) and resolves to `{ ok, status, headers, text, json() }`. `host.uploadMultipart` remains the multipart form variant.
+- **`host.downloadToCache(url, { expectedSha256, expectedMd5 })`**: Streams media into `file_cache_dir` and returns its `sha256` and `md5` (lowercase hex). When an expected digest is given and does not match, the file is deleted and the call rejects.
+
 ## Config
 
 ```yaml
