@@ -3,6 +3,7 @@ package pluginscmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/secref"
+	"github.com/spf13/viper"
 )
 
 // loginKeyring is a keyring in memory, so that a test never touches the machine's.
@@ -51,12 +53,14 @@ const loginCLIModule = `
 export async function run(host) {}
 export async function sendText(host, req) { return {}; }
 export function loginStart(host) {
-  const short = String(host.config.outcome || "") === "short";
+  const short = ["short", "late"].includes(String(host.config.outcome || ""));
   return { state: { step: 0 }, authUrl: "https://login.example/device", userCode: "AB-12", message: "Use the phone app.", expiresInSec: short ? 1 : 60 };
 }
-export function loginPoll(host, req) {
+export async function loginPoll(host, req) {
   const outcome = String(host.config.outcome || "");
   const step = Number(req.state.step || 0);
+  await host.storage.set("polls", Number((await host.storage.get("polls")) || 0) + 1);
+  if (outcome === "late" && step === 1) return { status: "confirmed", account: "bot-late", secrets: { bot_token: "` + loginCLISecret + `" } };
   if (step === 0) return { status: "wait", state: { step: 1 } };
   if (step === 1) return { status: "scanned", state: { step: 2 } };
   if (outcome === "expired") return { status: "expired" };
@@ -160,6 +164,39 @@ func loginCLISignedIn(t *testing.T, store *plugins.Store) (bool, any) {
 	return false, nil
 }
 
+// loginCLIPolls is how many times code-chat's loginPoll ran: the module counts in its storage.
+func loginCLIPolls(t *testing.T, store *plugins.Store) int {
+	t.Helper()
+	records, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range records {
+		if rec.Name != "code-chat" {
+			continue
+		}
+		p, err := store.Load(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(p.DataDir, "channel_login_state.json"))
+		if os.IsNotExist(err) {
+			return 0
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kept map[string]any
+		if err := json.Unmarshal(raw, &kept); err != nil {
+			t.Fatalf("%v: %s", err, raw)
+		}
+		polls, _ := kept["polls"].(float64)
+		return int(polls)
+	}
+	t.Fatal("code-chat is not installed")
+	return 0
+}
+
 func TestPluginsLogin(t *testing.T) {
 	t.Run("signs in by the channel's ID, asks for the code, saves, and signs out", func(t *testing.T) {
 		store, keyring := setupLoginCLI(t)
@@ -251,6 +288,58 @@ func TestPluginsLogin(t *testing.T) {
 			}
 		})
 	}
+
+	// The sign-in lasts one second and the wait between two polls is longer: the poll that would
+	// come after it, and would be confirmed, is not made.
+	t.Run("no poll is made past the sign-in's time", func(t *testing.T) {
+		store, keyring := setupLoginCLI(t)
+		loginPollEvery = 1500 * time.Millisecond
+		if err := store.SetConfig(context.Background(), "code-chat", plugins.ConfigUpdate{Values: map[string]any{"outcome": "late"}}); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runLoginCLI(t, "", "code-chat")
+		if err == nil || ExitCode(err) != 1 || err.Error() != "the sign-in expired: start again" {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+		if strings.Contains(out, "Signed in") {
+			t.Errorf("signed in:\n%s", out)
+		}
+		if signedIn, account := loginCLISignedIn(t, store); signedIn || account != nil || len(keyring.entries) != 0 {
+			t.Errorf("signed in past the sign-in's time: account = %v, keyring = %d", account, len(keyring.entries))
+		}
+		if polls := loginCLIPolls(t, store); polls != 1 {
+			t.Errorf("loginPoll ran %d times, want once: before the sign-in's time was up", polls)
+		}
+	})
+
+	// As the Console's routes: with plugins.enabled false a sign-in does not start, a sign-out
+	// still clears what is saved.
+	t.Run("with plugins switched off", func(t *testing.T) {
+		store, keyring := setupLoginCLI(t)
+		if out, err := runLoginCLI(t, "246810\n", "code-chat"); err != nil {
+			t.Fatalf("login: %v\n%s", err, out)
+		}
+		before := loginCLIPolls(t, store)
+		viper.Set("plugins.enabled", false)
+		t.Cleanup(func() { viper.Set("plugins.enabled", nil) })
+		out, err := runLoginCLI(t, "246810\n", "code-chat")
+		if err == nil || !strings.Contains(err.Error(), "plugins are switched off") || strings.Contains(out, "Open:") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+		if polls := loginCLIPolls(t, store); polls != before {
+			t.Errorf("loginPoll ran with plugins switched off: %d -> %d", before, polls)
+		}
+		if out, err = runLoginCLI(t, "", "code-chat", "--logout"); err != nil || !strings.Contains(out, "Signed out of code-chat.") {
+			t.Fatalf("logout: %v\n%s", err, out)
+		}
+		if signedIn, _ := loginCLISignedIn(t, store); signedIn || len(keyring.entries) != 0 {
+			t.Errorf("after the logout: signed in = %v, keyring = %d", signedIn, len(keyring.entries))
+		}
+		viper.Set("plugins.enabled", nil)
+		if pluginsSwitchedOff() {
+			t.Error("plugins read as switched off with the setting left out")
+		}
+	})
 
 	t.Run("targets without a login", func(t *testing.T) {
 		setupLoginCLI(t)

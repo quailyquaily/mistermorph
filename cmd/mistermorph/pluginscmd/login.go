@@ -11,6 +11,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 )
 
 // loginPollEvery is the wait between two polls of a sign-in; newLoginStore the store a sign-in
@@ -19,6 +20,12 @@ var (
 	loginPollEvery = 2 * time.Second
 	newLoginStore  = func() *plugins.Store { return plugins.NewStore(stateDir()) }
 )
+
+// pluginsSwitchedOff says the plugins.enabled setting is false: no run uses a plugin then, and the
+// Console's sign-in routes refuse to start or go on with a sign-in.
+func pluginsSwitchedOff() bool {
+	return strings.EqualFold(strings.TrimSpace(viper.GetString("plugins.enabled")), "false")
+}
 
 func newLoginCmd() *cobra.Command {
 	var logout bool
@@ -45,6 +52,11 @@ func newLoginCmd() *cobra.Command {
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "Signed out of %s.\n", plugin.Name)
 				return nil
+			}
+			// As the Console's routes do: with plugins off a sign-in neither starts nor goes on,
+			// while a sign-out, which only clears what is saved, still runs.
+			if pluginsSwitchedOff() {
+				return errors.New("plugins are switched off (plugins.enabled is false): switch them on to sign a channel plugin in")
 			}
 			return runLogin(cmd.Context(), store, plugin, cmd.InOrStdin(), cmd.OutOrStdout())
 		},
@@ -135,6 +147,14 @@ func runLogin(ctx context.Context, store *plugins.Store, plugin *plugins.Plugin,
 	state := start.State
 	code, lastSaid := "", ""
 	for {
+		// Before every poll, the one that carries a typed code too: past the deadline the sign-in
+		// is over, and what a late poll confirmed would be saved after it.
+		if !time.Now().Before(deadline) {
+			return &exitError{code: 1, msg: "the sign-in expired: start again"}
+		}
+		if pluginsSwitchedOff() {
+			return errors.New("plugins were switched off (plugins.enabled is false): the sign-in was stopped")
+		}
 		poll, err := store.LoginPoll(ctx, plugin.Name, state, code)
 		if err != nil {
 			return err
@@ -189,9 +209,6 @@ func runLogin(ctx context.Context, store *plugins.Store, plugin *plugins.Plugin,
 			}
 		}
 		lastSaid = said
-		if !time.Now().Before(deadline) {
-			return &exitError{code: 1, msg: "the sign-in expired: start again"}
-		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
