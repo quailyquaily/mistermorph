@@ -360,6 +360,12 @@ Inbound events given to `host.deliver`:
 - `media[].kind` is `"image"`, `"voice"`, `"audio"`, or `"file"`. Voice messages and audio files are transcribed when `llm.routes.transcription` is configured, so a voice message without text still gets an answer; otherwise they reach the agent as attached files.
 - `senderUsername` is the sender's username on the service. A contact written beforehand as `<prefix>:@<username>` is taken for that sender the first time they write and is bound to their ID from then on, so a username that changes hands does not reach someone else's contact.
 
+Beyond the shared `host` bridge, a channel module gets transport helpers for media and realtime APIs:
+
+- **`host.openWebSocket(url, { headers, protocols })`**: Offers WebSocket subprotocols and reports the negotiated one as `ws.protocol`. Text frames arrive as strings in `for await (const frame of ws)`; binary frames arrive intact as `{ binary: true, dataBase64 }` (and as `{ done: false, binary: true, dataBase64 }` from `ws.nextFrame()`). `ws.sendBinary(dataBase64)` writes a binary frame from standard or URL-safe base64.
+- **`host.uploadFile(url, { method, headers, filePath, contentType, timeoutMs })`**: Streams one file from `file_cache_dir` as the raw request body with its `Content-Length` (default `POST`; use `"PUT"` for pre-signed upload URLs) and resolves to `{ ok, status, headers, text, json() }`. `host.uploadMultipart` remains the multipart form variant.
+- **`host.downloadToCache(url, { expectedSha256, expectedMd5 })`**: Streams media into `file_cache_dir` and returns its `sha256` and `md5` (lowercase hex). When an expected digest is given and does not match, the file is deleted and the call rejects. An expected digest that is given but is not 64 (SHA-256) or 32 (MD5) hex characters, an empty or blank string and `null` included, rejects before anything is fetched; leave the field out to ask for no check.
+
 ## Config
 
 ```yaml

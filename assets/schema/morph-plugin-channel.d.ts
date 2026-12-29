@@ -371,6 +371,10 @@ export interface DownloadedMedia {
   fileName?: string;
   mimeType?: string;
   size?: number;
+  /** The SHA-256 of the file's bytes, in lower-case hex. host.downloadToCache always gives it. */
+  sha256?: string;
+  /** The MD5 of the file's bytes, in lower-case hex. host.downloadToCache always gives it. */
+  md5?: string;
 }
 
 /** A press of an approval button, given to host.deliverApproval. */
@@ -438,14 +442,27 @@ export interface ChannelHost extends Host {
   /** Says what state the channel is in. */
   setStatus(status: StatusReport): void;
 
-  /** Downloads a file from the service into the agent's file cache, without holding it in memory. */
+  /**
+   * Downloads a file from the service into the agent's file cache, without holding it in memory,
+   * and says what its SHA-256 and MD5 are. With `expectedSha256` or `expectedMd5`, a file whose
+   * digest is another is deleted and the download rejects. An expected digest that is given but is
+   * not one (an empty or blank string and `null` too) rejects before anything is fetched; leave the
+   * field out, or `undefined`, to ask for no check.
+   */
   downloadToCache(url: string, init?: DownloadInit): Promise<DownloadedMedia>;
 
   /** Sends a file of this machine to the service as a multipart form, without holding it in memory. */
   uploadMultipart(url: string, init: UploadInit): Promise<Omit<FetchResponse, "headers">>;
 
+  /**
+   * Sends a file of this machine to the service as the whole body of a request (an upload URL of
+   * S3 or Slack, say), without a multipart form around it and without holding it in memory. The
+   * request carries the file's size as its Content-Length.
+   */
+  uploadFile(url: string, init: RawUploadInit): Promise<FetchResponse>;
+
   /** Opens a WebSocket. A connection that cannot be opened rejects. */
-  openWebSocket(url: string, init?: { headers?: Record<string, string> }): Promise<WebSocketConnection>;
+  openWebSocket(url: string, init?: WebSocketInit): Promise<WebSocketConnection>;
 }
 
 export interface DownloadInit {
@@ -454,6 +471,10 @@ export interface DownloadInit {
   fileName?: string;
   /** The largest file to take, in bytes. */
   maxBytes?: number;
+  /** The SHA-256 the file must have: 64 hex characters, in either case. */
+  expectedSha256?: string;
+  /** The MD5 the file must have: 32 hex characters, in either case. */
+  expectedMd5?: string;
 }
 
 export interface UploadInit {
@@ -470,11 +491,54 @@ export interface UploadInit {
   fields?: Record<string, string>;
 }
 
-/** An open WebSocket. `for await (const text of ws)` reads its frames until it closes. */
-export interface WebSocketConnection extends AsyncIterable<string> {
-  /** Sends a frame: text as it is, anything else as JSON. */
+export interface RawUploadInit {
+  /** POST unless given; an upload URL that wants PUT says so. */
+  method?: string;
+  headers?: Record<string, string>;
+  /** Where the file is on this machine, in the agent's file cache: a SendFileRequest's `path`. */
+  filePath: string;
+  /** The Content-Type header. Without it, the one in `headers`, or application/octet-stream. */
+  contentType?: string;
+  /** How long the request may take, in milliseconds. */
+  timeoutMs?: number;
+}
+
+export interface WebSocketInit {
+  headers?: Record<string, string>;
+  /** The subprotocols to offer (Sec-WebSocket-Protocol), the one preferred first. */
+  protocols?: string[];
+  /**
+   * How a binary frame is given: "object", as a WebSocketBinaryFrame. It is the one way there is,
+   * and the way without it too; a module that reads binary frames says so with it.
+   */
+  binaryFrames?: "object";
+}
+
+/** A binary frame as `for await` gives it. A text frame is given as its string. */
+export interface WebSocketBinaryFrame {
+  binary: true;
+  /** The frame's bytes, in standard base64 with padding. */
+  dataBase64: string;
+}
+
+/** What nextFrame gives: a text frame, a binary frame, or `done` when the connection is closed. */
+export type WebSocketFrame =
+  | { done: false; binary: false; data: string }
+  | { done: false; binary: true; dataBase64: string }
+  | { done: true };
+
+/**
+ * An open WebSocket. `for await (const frame of ws)` reads its frames until it closes: a text
+ * frame as a string, a binary frame as a WebSocketBinaryFrame.
+ */
+export interface WebSocketConnection extends AsyncIterable<string | WebSocketBinaryFrame> {
+  /** The subprotocol the service chose of those offered, or "" when it chose none. */
+  readonly protocol: string;
+  /** Sends a text frame: text as it is, anything else as JSON. */
   send(data: unknown): Promise<void>;
+  /** Sends a binary frame of the bytes given in base64 (standard or URL-safe, padded or not). */
+  sendBinary(dataBase64: string): Promise<void>;
   close(code?: number, reason?: string): Promise<void>;
-  /** The next frame's text, or `done` when the connection is closed. */
-  nextFrame(): Promise<{ done: boolean; data?: string }>;
+  /** The next frame, or `done` when the connection is closed. */
+  nextFrame(): Promise<WebSocketFrame>;
 }
