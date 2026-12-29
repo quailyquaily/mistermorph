@@ -60,11 +60,15 @@ type ProcessedCacheFile struct {
 	SHA256Hex string `json:"sha256Hex"`
 }
 
-// decodeFlexibleBase64 decodes standard or URL-safe base64, with or without padding.
+// decodeFlexibleBase64 decodes standard or URL-safe base64, with its padding or with none. Padding
+// that is there must be right: "QQ==" and "QQ" are the same byte, "QQ=" and "===" are not base64.
 func decodeFlexibleBase64(value string) ([]byte, error) {
-	value = strings.TrimRight(strings.TrimSpace(value), "=")
-	value = strings.NewReplacer("-", "+", "_", "/").Replace(value)
-	decoded, err := base64.RawStdEncoding.DecodeString(value)
+	value = strings.NewReplacer("-", "+", "_", "/").Replace(strings.TrimSpace(value))
+	encoding := base64.RawStdEncoding
+	if strings.Contains(value, "=") {
+		encoding = base64.StdEncoding
+	}
+	decoded, err := encoding.DecodeString(value)
 	if err != nil {
 		return nil, errors.New("invalid base64")
 	}
@@ -393,10 +397,13 @@ func aesEncryptBuffer(p *aesParams, plain []byte) ([]byte, error) {
 	return append(out, padded...), nil
 }
 
+// aesDecryptBuffer decrypts in memory. The data may be longer than maxCryptoBufferBytes by what
+// encryption adds (an IV, padding or a tag); the plaintext may not be.
 func aesDecryptBuffer(p *aesParams, data []byte) ([]byte, error) {
 	if len(data) > maxCryptoBufferBytes+aes.BlockSize+gcmTagSize {
 		return nil, fmt.Errorf("data exceeds %d bytes", maxCryptoBufferBytes)
 	}
+	errPlainTooLong := fmt.Errorf("decrypted data exceeds %d bytes", maxCryptoBufferBytes)
 	iv := p.iv
 	if iv == nil && p.mode != aesModeECB {
 		size := aes.BlockSize
@@ -412,6 +419,9 @@ func aesDecryptBuffer(p *aesParams, data []byte) ([]byte, error) {
 		if len(data) < gcmTagSize {
 			return nil, errors.New("ciphertext is too short")
 		}
+		if len(data)-gcmTagSize > maxCryptoBufferBytes {
+			return nil, errPlainTooLong
+		}
 		aead, err := cipher.NewGCM(p.block)
 		if err != nil {
 			return nil, err
@@ -425,9 +435,20 @@ func aesDecryptBuffer(p *aesParams, data []byte) ([]byte, error) {
 	if len(data) == 0 || len(data)%aes.BlockSize != 0 {
 		return nil, errors.New("ciphertext is not a whole number of 16-byte blocks")
 	}
+	// Padding is at least one byte, so data of more than a block over the limit cannot fit.
+	if len(data) > maxCryptoBufferBytes+aes.BlockSize {
+		return nil, errPlainTooLong
+	}
 	plain := make([]byte, len(data))
 	p.crypter(iv, true).CryptBlocks(plain, data)
-	return pkcs7Unpad(plain)
+	plain, err := pkcs7Unpad(plain)
+	if err != nil {
+		return nil, err
+	}
+	if len(plain) > maxCryptoBufferBytes {
+		return nil, errPlainTooLong
+	}
+	return plain, nil
 }
 
 func (h *Host) nativeAESBuffer(decrypt bool) moejs.NativeFunc {
@@ -717,6 +738,78 @@ func decryptGCMStream(p *aesParams, dst io.Writer, src io.Reader) error {
 
 var cachePrefixPattern = regexp.MustCompile(`^[0-9a-f]{12}_`)
 
+// openCacheOutput makes a new 0600 file named by a random prefix and fileName in the channel's
+// folder of the cache, and returns it with its absolute path and a function that removes it.
+//
+// The folder and the file are opened under an os.Root of the cache, which follows no symlink out
+// of it: a <cache>/<channel> that is a link to somewhere else gets no file written through it.
+func openCacheOutput(cacheRoot, channelID, fileName string) (*os.File, string, func(), error) {
+	cacheAbs, err := filepath.Abs(cacheRoot)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if channelID == "" || !filepath.IsLocal(channelID) {
+		return nil, "", nil, fmt.Errorf("channel id %q does not name a folder of file_cache_dir", channelID)
+	}
+	root, err := os.OpenRoot(cacheAbs)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(channelID, 0o700); err != nil {
+		return nil, "", nil, cacheOutputError(cacheAbs, channelID, err)
+	}
+	// Say so plainly when the folder is a link out of the cache; the root is what enforces it.
+	if err := checkInsideCache(cacheAbs, filepath.Join(cacheAbs, channelID)); err != nil {
+		return nil, "", nil, err
+	}
+	prefix, err := randomBytes(6)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	rel := filepath.Join(channelID, hex.EncodeToString(prefix)+"_"+fileName)
+	out, err := root.OpenFile(rel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, "", nil, cacheOutputError(cacheAbs, channelID, err)
+	}
+	targetPath := filepath.Join(cacheAbs, rel)
+	// The file is removed by its path under a root of its own, opened when it is needed: this
+	// one is closed by then.
+	remove := func() {
+		if root, err := os.OpenRoot(cacheAbs); err == nil {
+			_ = root.Remove(rel)
+			_ = root.Close()
+		}
+	}
+	return out, targetPath, remove, nil
+}
+
+func cacheOutputError(cacheAbs, channelID string, err error) error {
+	if insideErr := checkInsideCache(cacheAbs, filepath.Join(cacheAbs, channelID)); insideErr != nil {
+		return insideErr
+	}
+	return err
+}
+
+// checkInsideCache fails when path, with its symlinks followed, is not inside the cache with its
+// symlinks followed. A path that does not exist, or cannot be followed, passes: the caller's
+// own step fails on it.
+func checkInsideCache(cacheAbs, path string) error {
+	cacheResolved, err := filepath.EvalSymlinks(cacheAbs)
+	if err != nil {
+		return nil
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil
+	}
+	rel, err := filepath.Rel(cacheResolved, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("refusing to write a file outside file_cache_dir: the channel's folder %s leads to %s", path, resolved)
+	}
+	return nil
+}
+
 // aesCacheFile encrypts or decrypts the cache file at inputPath into a new file of the channel's
 // folder in the cache, reading and writing a block at a time. No output is left behind when it fails.
 func aesCacheFile(ctx context.Context, cacheRoot, channelID string, limit int64, p *aesParams, inputPath, fileName string, decrypt bool) (ProcessedCacheFile, error) {
@@ -740,16 +833,7 @@ func aesCacheFile(ctx context.Context, cacheRoot, channelID string, limit int64,
 	}
 	fileName = filecache.SanitizeFilename(fileName)
 
-	dir := filepath.Join(cacheRoot, channelID)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return none, err
-	}
-	prefix, err := randomBytes(6)
-	if err != nil {
-		return none, err
-	}
-	targetPath := filepath.Join(dir, hex.EncodeToString(prefix)+"_"+fileName)
-	out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	out, targetPath, removeOutput, err := openCacheOutput(cacheRoot, channelID, fileName)
 	if err != nil {
 		return none, err
 	}
@@ -774,7 +858,7 @@ func aesCacheFile(ctx context.Context, cacheRoot, channelID string, limit int64,
 		err = ctx.Err()
 	}
 	if err != nil {
-		_ = os.Remove(targetPath)
+		removeOutput()
 		return none, err
 	}
 	return ProcessedCacheFile{
@@ -877,6 +961,8 @@ func ed25519PrivateToX25519(key ed25519.PrivateKey) []byte {
 }
 
 // ed25519PublicToX25519 maps an Edwards point to its Montgomery u coordinate, (1 + y) / (1 - y).
+// The eight points of small order are refused: the identity (y = 1) has no u at all, and the
+// rest map to the u values X25519 gives an all-zero secret for, so none is a public key.
 func ed25519PublicToX25519(public []byte) ([]byte, error) {
 	if len(public) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf("publicKeyBase64 must be a 32-byte Ed25519 public key, got %d bytes", len(public))
@@ -884,6 +970,9 @@ func ed25519PublicToX25519(public []byte) ([]byte, error) {
 	point, err := new(edwards25519.Point).SetBytes(public)
 	if err != nil {
 		return nil, errors.New("publicKeyBase64 is not a point on the Ed25519 curve")
+	}
+	if new(edwards25519.Point).MultByCofactor(point).Equal(edwards25519.NewIdentityPoint()) == 1 {
+		return nil, errors.New("publicKeyBase64 is a low-order point, which has no usable X25519 public key")
 	}
 	return point.BytesMontgomery(), nil
 }

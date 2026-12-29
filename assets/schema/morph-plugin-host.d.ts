@@ -123,8 +123,10 @@ export interface HostCrypto {
   aesEncryptBase64(req: AESBufferRequest): string;
   /**
    * Decrypts what `aesEncryptBase64` returned and returns the plain bytes as base64. With no
-   * `ivBase64`, CBC and GCM read the IV from the start of the data. Throws on a wrong key, bad
-   * padding, or a GCM tag that does not match.
+   * `ivBase64`, CBC and GCM read the IV from the start of the data. Throws when the plain bytes
+   * come to more than 8 MB. Only GCM checks the data: it throws on a wrong key, IV or AAD and
+   * on data that was changed. ECB and CBC throw only on a length that is not whole blocks or on
+   * bad padding, which a wrong key usually but not always gives; they may return wrong bytes.
    */
   aesDecryptBase64(req: AESBufferRequest): string;
 
@@ -143,8 +145,10 @@ export interface HostCrypto {
   /**
    * Channel modules only, with `file_cache_dir` set. Decrypts a file of the cache into a new
    * file of the cache, as `aesEncryptCacheFile` encrypts one. With no `ivBase64`, CBC reads the
-   * IV from the start of the file. Rejects, leaving no file, on a wrong key, bad padding, or a
-   * file that was changed or cut short.
+   * IV from the start of the file. Only GCM checks the file: it rejects, leaving no file, on a
+   * wrong key or AAD and on a file that was changed or cut short. ECB and CBC reject only on a
+   * length that is not whole blocks or on bad padding, which a wrong key usually but not always
+   * gives; for a changed file they may write wrong bytes.
    */
   aesDecryptCacheFile(req: AESCacheFileRequest): Promise<ProcessedCacheFile>;
 
@@ -158,7 +162,10 @@ export interface HostCrypto {
    * first half of the SHA-512 of its seed, clamped.
    */
   ed25519PrivateToX25519Base64(privateKeyBase64: string): string;
-  /** The X25519 public key of a 32-byte Ed25519 public key; throws when it is not on the curve. */
+  /**
+   * The X25519 public key of a 32-byte Ed25519 public key; throws when it is not on the curve or
+   * is a low-order point, which has no usable X25519 key.
+   */
   ed25519PublicToX25519Base64(publicKeyBase64: string): string;
   /** The 32-byte secret two parties share: X25519 of one's private key and the other's public key. */
   x25519SharedKeyBase64(req: X25519SharedKeyRequest): string;

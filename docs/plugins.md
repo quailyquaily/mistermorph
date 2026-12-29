@@ -545,7 +545,7 @@ Every exported hook `(host, req)` receives `host`:
 
 #### `host.crypto`
 
-Every embedded module gets `host.crypto`. Its methods return at once and throw an `Error` on input they cannot use (a key of the wrong size, text that is not base64, a failed check); none returns a partial result. Bytes go in as a `CryptoInput`: a string stands for its UTF-8 bytes, and `{ base64: "..." }` for the bytes it encodes. Base64 arguments may be standard or URL-safe, with or without padding; results are standard base64 with padding unless noted.
+Every embedded module gets `host.crypto`. Its methods return at once and throw an `Error` on input they cannot use (a key of the wrong size, text that is not base64, a failed check); none returns a partial result. Bytes go in as a `CryptoInput`: a string stands for its UTF-8 bytes, and `{ base64: "..." }` for the bytes it encodes. Base64 arguments may be standard or URL-safe, with correct padding or with none (wrong padding, such as `QQ=`, is rejected); results are standard base64 with padding unless noted.
 
 | Methods | What they do |
 | --- | --- |
@@ -553,16 +553,17 @@ Every embedded module gets `host.crypto`. Its methods return at once and throw a
 | `sha256Hex(data)`, `md5Hex(data)` | Digests as lower-case hex. |
 | `hmacSha256Hex(key, data)`, `hmacSha256Base64(key, data)` | HMAC-SHA256 as hex, or as padded standard base64 (the form of webhook headers such as `X-Line-Signature`). |
 | `gzipBase64(data)`, `gunzipBase64(base64, maxBytes?)`, `gunzipText(base64, maxBytes?)` | Gzip up to **8 MB**; gunzip to base64 or to UTF-8 text. Decompression throws when the output passes `maxBytes` (default and ceiling **8 MB**), so a small frame cannot exhaust memory. |
-| `aesEncryptBase64(req)`, `aesDecryptBase64(req)` | AES over up to **8 MB** in memory. `req` is `{ algorithm, keyBase64, ivBase64?, aadBase64?, data }` with `algorithm` one of `aes-128-ecb`, `aes-256-ecb`, `aes-128-cbc`, `aes-256-cbc`, `aes-128-gcm`, `aes-256-gcm`. |
+| `aesEncryptBase64(req)`, `aesDecryptBase64(req)` | AES over up to **8 MB** in memory; decryption also throws when the plaintext passes **8 MB**. `req` is `{ algorithm, keyBase64, ivBase64?, aadBase64?, data }` with `algorithm` one of `aes-128-ecb`, `aes-256-ecb`, `aes-128-cbc`, `aes-256-cbc`, `aes-128-gcm`, `aes-256-gcm`. |
 | `aesEncryptCacheFile(req)`, `aesDecryptCacheFile(req)` | Channel modules only: AES from one `file_cache_dir` file into a new one, streamed. `req` is `{ algorithm, keyBase64, ivBase64?, aadBase64?, inputPath, fileName? }`; resolves to `{ path, fileName, size, md5Hex, sha256Hex }`. |
 | `ed25519SignBase64({ privateKeyBase64, data, urlSafe? })` | Ed25519 signature from a 32-byte seed or 64-byte private key; `urlSafe: true` returns unpadded base64url, ready for an EdDSA JWT. |
-| `ed25519PrivateToX25519Base64(privateKeyBase64)`, `ed25519PublicToX25519Base64(publicKeyBase64)`, `x25519SharedKeyBase64({ privateKeyBase64, publicKeyBase64 })` | Ed25519-to-X25519 key conversion (an invalid curve point throws) and the 32-byte X25519 shared secret. |
+| `ed25519PrivateToX25519Base64(privateKeyBase64)`, `ed25519PublicToX25519Base64(publicKeyBase64)`, `x25519SharedKeyBase64({ privateKeyBase64, publicKeyBase64 })` | Ed25519-to-X25519 key conversion (a point off the curve or of low order throws) and the 32-byte X25519 shared secret. |
 
 AES rules:
 
 - ECB and CBC pad with PKCS#7. ECB takes no `ivBase64`; `aadBase64` is for GCM only. A GCM result ends with its 16-byte tag.
+- Only GCM detects a wrong key or changed data. ECB and CBC decryption fails only on a length that is not whole blocks or on bad padding, so it can return wrong bytes without an error.
 - Buffers: when `ivBase64` is left out, CBC and GCM make a random IV and put it **before** the ciphertext (16 bytes for CBC, 12 for GCM), and decryption reads it from there. When `ivBase64` is given, the result is the ciphertext alone and decryption needs the same IV.
-- Cache files: the methods return promises and need `file_cache_dir`. `inputPath` must resolve, symlinks included, to a file inside `file_cache_dir` no larger than the channel's `max_file_bytes`. The output is a new `0600` file in `<file_cache_dir>/<channel_id>/` named with a random hex prefix and the sanitized `fileName` (the input's name by default); `size` and the digests are of that file. A failed call leaves no file.
+- Cache files: the methods return promises and need `file_cache_dir`. `inputPath` must resolve, symlinks included, to a file inside `file_cache_dir` no larger than the channel's `max_file_bytes`. The output is a new `0600` file in `<file_cache_dir>/<channel_id>/` named with a random hex prefix and the sanitized `fileName` (the input's name by default), and `path` is absolute even when `file_cache_dir` is relative. A `<channel_id>` folder that is a symlink out of `file_cache_dir` is refused. `size` and the digests are of that file. A failed call leaves no file.
 - ECB and CBC cache files hold the same bytes `aesEncryptBase64` would return. GCM cache files use a chunked format of their own, read only by `aesDecryptCacheFile`: the 12-byte nonce, then records of a 4-byte big-endian length and the ciphertext with tag for up to 64 KiB of plaintext each. Each record is sealed with its number and a last-record flag, so a changed, reordered, or cut-short file is rejected.
 
 ```js

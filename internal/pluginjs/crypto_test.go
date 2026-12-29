@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ed25519"
 	"crypto/md5"
 	"crypto/rand"
@@ -38,6 +40,8 @@ type cryptoHostOptions struct {
 	channel      bool
 	maxFileBytes int64
 	noCacheDir   bool
+	// cacheDir is the file cache folder to give the host as it is, in place of a new one.
+	cacheDir string
 }
 
 // startCryptoHost starts a module whose call hook runs one host.crypto method, and returns the
@@ -55,8 +59,8 @@ func startCryptoHost(t *testing.T, o cryptoHostOptions) (*Host, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cacheDir := ""
-	if !o.noCacheDir {
+	cacheDir := o.cacheDir
+	if !o.noCacheDir && cacheDir == "" {
 		// The cache is reached through a symlink, as on a machine whose temporary folder is one.
 		realCache := filepath.Join(t.TempDir(), "real-cache")
 		if err := os.MkdirAll(realCache, 0o700); err != nil {
@@ -196,6 +200,11 @@ func TestHostCryptoDigestsAndHMAC(t *testing.T) {
 		{"sha256 utf-8 text", "sha256Hex", []any{"héllo ✓"}, hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte("héllo ✓")); return s[:] }())},
 		{"sha256 binary", "sha256Hex", []any{b64Input(binary)}, hex.EncodeToString(binarySHA[:])},
 		{"sha256 binary, base64url without padding", "sha256Hex", []any{map[string]any{"base64": base64.RawURLEncoding.EncodeToString(binary)}}, hex.EncodeToString(binarySHA[:])},
+		{"sha256 of padded base64", "sha256Hex", []any{map[string]any{"base64": "YWJj"}}, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+		{"sha256 of one byte, padded", "sha256Hex", []any{map[string]any{"base64": "+w=="}}, hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte{0xfb}); return s[:] }())},
+		{"sha256 of one byte, unpadded", "sha256Hex", []any{map[string]any{"base64": "+w"}}, hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte{0xfb}); return s[:] }())},
+		{"sha256 of one byte, base64url padded", "sha256Hex", []any{map[string]any{"base64": " -w== "}}, hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte{0xfb}); return s[:] }())},
+		{"sha256 of two bytes, padded", "sha256Hex", []any{map[string]any{"base64": "YWI="}}, hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte("ab")); return s[:] }())},
 		{"md5 abc", "md5Hex", []any{"abc"}, "900150983cd24fb0d6963f7d28e17f72"},
 		{"md5 empty", "md5Hex", []any{""}, "d41d8cd98f00b204e9800998ecf8427e"},
 		{"md5 binary", "md5Hex", []any{b64Input(binary)}, hex.EncodeToString(binaryMD5[:])},
@@ -238,6 +247,13 @@ func TestHostCryptoDigestsAndHMAC(t *testing.T) {
 		{"missing", "md5Hex", nil, "data must be a string or { base64 }"},
 		{"object without base64", "sha256Hex", []any{map[string]any{"hex": "00"}}, "data must be a string or { base64 }"},
 		{"bad base64", "sha256Hex", []any{map[string]any{"base64": "!!!"}}, "data is not valid base64"},
+		{"padding alone", "sha256Hex", []any{map[string]any{"base64": "==="}}, "data is not valid base64"},
+		{"one pad alone", "sha256Hex", []any{map[string]any{"base64": "="}}, "data is not valid base64"},
+		{"too little padding", "sha256Hex", []any{map[string]any{"base64": "+w="}}, "data is not valid base64"},
+		{"too much padding", "sha256Hex", []any{map[string]any{"base64": "YWI=="}}, "data is not valid base64"},
+		{"padding on whole groups", "sha256Hex", []any{map[string]any{"base64": "YWJj="}}, "data is not valid base64"},
+		{"padding inside", "md5Hex", []any{map[string]any{"base64": "YW=I"}}, "data is not valid base64"},
+		{"hmac key of padding alone", "hmacSha256Hex", []any{map[string]any{"base64": "=="}, "x"}, "key is not valid base64"},
 		{"hmac without key", "hmacSha256Hex", []any{nil, "x"}, "key must be a string or { base64 }"},
 		{"hmac bad key", "hmacSha256Base64", []any{map[string]any{"base64": "a"}, "x"}, "key is not valid base64"},
 	}
@@ -465,6 +481,8 @@ func TestHostCryptoAESBuffers(t *testing.T) {
 		{"gcm missing aad", "aesDecryptBase64", aesReq("aes-128-gcm", key16, map[string]any{"ivBase64": b64(nonce), "data": map[string]any{"base64": gcmSealed}}), "authentication failed"},
 		{"gcm wrong key", "aesDecryptBase64", aesReq("aes-128-gcm", iv16, map[string]any{"ivBase64": b64(nonce), "aadBase64": b64(aad), "data": map[string]any{"base64": gcmSealed}}), "authentication failed"},
 		{"gcm wrong nonce", "aesDecryptBase64", aesReq("aes-128-gcm", key16, map[string]any{"ivBase64": b64(iv16[:12]), "aadBase64": b64(aad), "data": map[string]any{"base64": gcmSealed}}), "authentication failed"},
+		{"bad data padding", "aesDecryptBase64", aesReq("aes-128-ecb", key16, map[string]any{"data": map[string]any{"base64": "==="}}), "data is not valid base64"},
+		{"bad key padding", "aesEncryptBase64", map[string]any{"algorithm": "aes-128-ecb", "keyBase64": b64(key16) + "=", "data": "x"}, "keyBase64 is not valid base64"},
 		{"data over 8 MB", "aesEncryptBase64", aesReq("aes-128-ecb", key16, map[string]any{"data": strings.Repeat("x", (8<<20)+1)}), "data exceeds 8388608 bytes"},
 	}
 	for _, tc := range errorCases {
@@ -472,6 +490,61 @@ func TestHostCryptoAESBuffers(t *testing.T) {
 			wantCryptoError(t, host, tc.want, tc.method, tc.req)
 		})
 	}
+	// Ciphertext made elsewhere may be within the size the data is held to and still hold more
+	// than 8 MB of plaintext, when the caller gives the IV apart: the plaintext is what is capped.
+	t.Run("rejects plaintext over 8 MB", func(t *testing.T) {
+		over := bytes.Repeat([]byte("z"), (8<<20)+1)
+		block, err := aes.NewCipher(key32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aead, err := cipher.NewGCM(block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gcmOver := aead.Seal(nil, nonce, over, nil)
+		wantCryptoError(t, host, "decrypted data exceeds 8388608 bytes", "aesDecryptBase64",
+			aesReq("aes-256-gcm", key32, map[string]any{"ivBase64": b64(nonce), "data": b64Input(gcmOver)}))
+		// The same with the nonce in front, and for as much over as the data's own limit lets in.
+		gcmOver16 := aead.Seal(append([]byte(nil), nonce...), nonce, append(over, make([]byte, 3)...), nil)
+		wantCryptoError(t, host, "decrypted data exceeds 8388608 bytes", "aesDecryptBase64",
+			aesReq("aes-256-gcm", key32, map[string]any{"data": b64Input(gcmOver16)}))
+
+		padded := append(append([]byte(nil), over...), bytes.Repeat([]byte{15}, 15)...)
+		cbcOver := make([]byte, len(padded))
+		cipher.NewCBCEncrypter(block, iv16).CryptBlocks(cbcOver, padded)
+		wantCryptoError(t, host, "decrypted data exceeds 8388608 bytes", "aesDecryptBase64",
+			aesReq("aes-256-cbc", key32, map[string]any{"ivBase64": b64(iv16), "data": b64Input(cbcOver)}))
+		ecbOver := make([]byte, len(padded))
+		for i := 0; i < len(padded); i += 16 {
+			block.Encrypt(ecbOver[i:i+16], padded[i:i+16])
+		}
+		wantCryptoError(t, host, "decrypted data exceeds 8388608 bytes", "aesDecryptBase64",
+			aesReq("aes-256-ecb", key32, map[string]any{"data": b64Input(ecbOver)}))
+
+		// Exactly 8 MB with the IV given apart still goes through, in every mode.
+		exact := strings.Repeat("y", 8<<20)
+		for _, tc := range []struct {
+			algorithm string
+			extra     map[string]any
+		}{
+			{"aes-256-gcm", map[string]any{"ivBase64": b64(nonce)}},
+			{"aes-256-cbc", map[string]any{"ivBase64": b64(iv16)}},
+			{"aes-256-cbc", map[string]any{}},
+			{"aes-256-ecb", map[string]any{}},
+		} {
+			enc := aesReq(tc.algorithm, key32, map[string]any{"data": exact})
+			dec := aesReq(tc.algorithm, key32, nil)
+			for k, v := range tc.extra {
+				enc[k], dec[k] = v, v
+			}
+			dec["data"] = map[string]any{"base64": mustCryptoString(t, host, "aesEncryptBase64", enc)}
+			if got := mustCryptoString(t, host, "aesDecryptBase64", dec); got != b64([]byte(exact)) {
+				t.Errorf("%s: 8 MB round trip differs", tc.algorithm)
+			}
+		}
+	})
+
 	// Exactly 8 MB goes through, and so does its ciphertext on the way back.
 	big := strings.Repeat("y", 8<<20)
 	sealedBig := mustCryptoString(t, host, "aesEncryptBase64", aesReq("aes-256-gcm", key32, map[string]any{"data": big}))
@@ -785,6 +858,117 @@ func TestHostCryptoAESCacheFiles(t *testing.T) {
 	})
 }
 
+// The channel's folder of the cache may already be there as a symlink. One that leads out of the
+// cache gets nothing written through it: not ciphertext, and not the plaintext of a decryption.
+func TestHostCryptoCacheFileOutputStaysInTheCache(t *testing.T) {
+	key16 := mustHex(t, "000102030405060708090a0b0c0d0e0f")
+	plain := []byte("what the file holds once it is decrypted")
+
+	for _, method := range []string{"aesEncryptCacheFile", "aesDecryptCacheFile"} {
+		t.Run(method+" with the channel folder linked outside", func(t *testing.T) {
+			host, cacheDir := startCryptoHost(t, cryptoHostOptions{channel: true, maxFileBytes: 1 << 20})
+			outside := filepath.Join(t.TempDir(), "outside")
+			if err := os.MkdirAll(outside, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(cacheDir, "crypto_chan")); err != nil {
+				t.Fatal(err)
+			}
+			// The input is a file of the cache proper; only the output folder is the link.
+			data := plain
+			if method == "aesDecryptCacheFile" {
+				data = mustB64(t, mustCryptoString(t, host, "aesEncryptBase64", aesReq("aes-128-ecb", key16, map[string]any{"data": string(plain)})))
+			}
+			input := filepath.Join(cacheDir, "input.bin")
+			if err := os.WriteFile(input, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			wantCryptoError(t, host, "outside file_cache_dir", method, aesReq("aes-128-ecb", key16, map[string]any{"inputPath": input}))
+			if got := listDir(t, outside); len(got) != 0 {
+				t.Fatalf("files were written outside the cache: %v", got)
+			}
+			if got := listDir(t, cacheDir); strings.Join(got, ",") != "crypto_chan,input.bin" {
+				t.Fatalf("cache folder = %v, want it unchanged", got)
+			}
+		})
+	}
+
+	t.Run("a dangling link is not followed", func(t *testing.T) {
+		host, cacheDir := startCryptoHost(t, cryptoHostOptions{channel: true, maxFileBytes: 1 << 20})
+		outside := filepath.Join(t.TempDir(), "not-there")
+		if err := os.Symlink(outside, filepath.Join(cacheDir, "crypto_chan")); err != nil {
+			t.Fatal(err)
+		}
+		input := filepath.Join(cacheDir, "input.bin")
+		if err := os.WriteFile(input, plain, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out any
+		if err := cryptoCall(host, &out, "aesEncryptCacheFile", aesReq("aes-128-ecb", key16, map[string]any{"inputPath": input})); err == nil {
+			t.Fatalf("aesEncryptCacheFile = %v, want an error", out)
+		}
+		if _, err := os.Lstat(outside); !os.IsNotExist(err) {
+			t.Fatalf("the link's target was made outside the cache: %v", err)
+		}
+	})
+
+	t.Run("a link to a folder inside the cache is used", func(t *testing.T) {
+		host, cacheDir := startCryptoHost(t, cryptoHostOptions{channel: true, maxFileBytes: 1 << 20})
+		if err := os.MkdirAll(filepath.Join(cacheDir, "elsewhere"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("elsewhere", filepath.Join(cacheDir, "crypto_chan")); err != nil {
+			t.Fatal(err)
+		}
+		input := filepath.Join(cacheDir, "input.bin")
+		if err := os.WriteFile(input, plain, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var res processedFile
+		if err := cryptoCall(host, &res, "aesEncryptCacheFile", aesReq("aes-128-ecb", key16, map[string]any{"inputPath": input})); err != nil {
+			t.Fatal(err)
+		}
+		checkProcessedFile(t, cacheDir, res, "input.bin")
+		if got := listDir(t, filepath.Join(cacheDir, "elsewhere")); len(got) != 1 || got[0] != filepath.Base(res.Path) {
+			t.Fatalf("linked folder = %v, want the output %q", got, filepath.Base(res.Path))
+		}
+	})
+}
+
+// With a relative file_cache_dir the path a cache-file method returns is absolute all the same:
+// given back as inputPath, a relative one would be joined to the cache a second time.
+func TestHostCryptoCacheFileRelativeCacheDir(t *testing.T) {
+	work := t.TempDir()
+	t.Chdir(work)
+	if err := os.MkdirAll(filepath.Join(work, "rel-cache"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	host, _ := startCryptoHost(t, cryptoHostOptions{channel: true, maxFileBytes: 1 << 20, cacheDir: "rel-cache"})
+	key16 := mustHex(t, "000102030405060708090a0b0c0d0e0f")
+	plain := []byte("round trip through a relative cache")
+	if err := os.WriteFile(filepath.Join(work, "rel-cache", "in.bin"), plain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var sealed processedFile
+	if err := cryptoCall(host, &sealed, "aesEncryptCacheFile", aesReq("aes-128-gcm", key16, map[string]any{"inputPath": "in.bin"})); err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(sealed.Path) {
+		t.Fatalf("path = %q, want an absolute path", sealed.Path)
+	}
+	checkProcessedFile(t, filepath.Join(work, "rel-cache"), sealed, "in.bin")
+
+	// The returned path is the next call's input.
+	var opened processedFile
+	if err := cryptoCall(host, &opened, "aesDecryptCacheFile", aesReq("aes-128-gcm", key16, map[string]any{"inputPath": sealed.Path, "fileName": "out.bin"})); err != nil {
+		t.Fatalf("decrypting the returned path: %v", err)
+	}
+	if got := checkProcessedFile(t, filepath.Join(work, "rel-cache"), opened, "out.bin"); !bytes.Equal(got, plain) {
+		t.Fatalf("round trip = %q, want %q", got, plain)
+	}
+}
+
 func TestHostCryptoCacheFilesNeedAChannelAndACache(t *testing.T) {
 	key := b64(make([]byte, 16))
 	req := map[string]any{"algorithm": "aes-128-ecb", "keyBase64": key, "inputPath": "x.bin"}
@@ -925,6 +1109,23 @@ func TestHostCryptoEd25519AndX25519(t *testing.T) {
 	// y = 2 is on no point of the curve.
 	offCurve := make([]byte, 32)
 	offCurve[0] = 2
+	// The points of small order. The identity is y = 1, for which (1 + y) / (1 - y) divides by
+	// zero; the others map to the u values X25519 refuses.
+	lowOrder := map[string]string{
+		"the identity":                 "0100000000000000000000000000000000000000000000000000000000000000",
+		"the identity, y not reduced":  "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"the identity with a set sign": "0100000000000000000000000000000000000000000000000000000000000080",
+		"the point of order 2":         "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+		"a point of order 4":           "0000000000000000000000000000000000000000000000000000000000000000",
+		"the other point of order 4":   "0000000000000000000000000000000000000000000000000000000000000080",
+		"a point of order 8":           "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+		"another point of order 8":     "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+	}
+	for name, encoded := range lowOrder {
+		t.Run("rejects public conversion of "+name, func(t *testing.T) {
+			wantCryptoError(t, host, "low-order point", "ed25519PublicToX25519Base64", b64(mustHex(t, encoded)))
+		})
+	}
 	errorCases := []struct {
 		name   string
 		method string
@@ -941,6 +1142,7 @@ func TestHostCryptoEd25519AndX25519(t *testing.T) {
 		{"private conversion of nothing", "ed25519PrivateToX25519Base64", []any{""}, "privateKeyBase64 is required"},
 		{"public conversion of a short key", "ed25519PublicToX25519Base64", []any{b64(make([]byte, 31))}, "must be a 32-byte Ed25519 public key, got 31 bytes"},
 		{"public conversion off the curve", "ed25519PublicToX25519Base64", []any{b64(offCurve)}, "not a point on the Ed25519 curve"},
+		{"public conversion with bad padding", "ed25519PublicToX25519Base64", []any{b64(alicePublic) + "="}, "publicKeyBase64 is not valid base64"},
 		{"public conversion of nothing", "ed25519PublicToX25519Base64", []any{""}, "publicKeyBase64 is required"},
 		{"shared key without a request", "x25519SharedKeyBase64", nil, "takes a request object"},
 		{"shared key with a short private key", "x25519SharedKeyBase64", []any{map[string]any{"privateKeyBase64": b64(make([]byte, 16)), "publicKeyBase64": bobCurvePublic}}, "privateKeyBase64 must be a 32-byte X25519 private key, got 16 bytes"},
