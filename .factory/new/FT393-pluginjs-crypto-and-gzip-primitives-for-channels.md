@@ -68,3 +68,15 @@ Installs: `filippo.io/edwards25519 v1.1.1` via `go get` (from the local module c
 Tests: full gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages ok per coder run; manager re-verified gofmt, `go vet ./internal/pluginjs/...`, `go test ./internal/pluginjs/... ./internal/mixinapi/...` and full `go test ./...`, exit 0). No forbidden path changed.
 
 Not checked: cancelling a call mid cache-file cipher (context is checked per read, no test); the 0600 assertion is insensitive under this machine's umask 077 (verified separately under umask 022); private-key conversion cross-checked against a recomputation of `mixinapi`'s unexported `curveKeyPair`, not the function itself; no real LINE/WeChat/Mixin plugin run; vitepress site not built. UI: no Console UI changed (vitepress markdown only).
+
+## factory · review · 2026-12-30 01:57
+head: 547c4c05e4b2ffdc83590785a4270d26dc2c6eca
+verdict: fix
+fix:
+- [P1] internal/pluginjs/jsvm/crypto.go:743: when `</var/cache/morph_nest>/<channel_id>` is already a symlink pointing outside the cache, `MkdirAll` and `OpenFile` follow it and create the output file (including decrypted plaintext) outside `/var/cache/morph_nest`; the output directory must be re-checked after resolving symlinks so it still satisfies the cache containment invariant, as `filecache.ResolveFile` does for input (existing tests only cover input traversal).
+notes:
+- [P2] internal/pluginjs/jsvm/crypto.go:397: buffer decrypt caps ciphertext at 8 MiB + 32 but does not cap the resulting plaintext; with externally produced valid GCM ciphertext and an explicitly supplied nonce, plaintext can exceed 8 MiB. Cap plaintext while allowing ciphertext overhead.
+- [P2] internal/pluginjs/jsvm/crypto.go:884: the Ed25519 identity encoding (`01` followed by 31 zero bytes) passes `SetBytes`, but the conversion denominator is zero and `BytesMontgomery` returns an all-zero public key instead of rejecting it. Reject inputs that cannot yield a valid X25519 public key.
+- [P2] internal/pluginjs/jsvm/crypto.go:65: `TrimRight(..., "=")` accepts any number of trailing `=`, so `{base64: "==="}` is treated as empty input. Accept valid padded/unpadded forms and reject bad padding.
+- [P2] internal/pluginjs/jsvm/crypto.go:751: with a relative cache dir (`cache`), the returned `path` is also relative (`cache/<channel_id>/...`), so feeding it back as `inputPath` double-joins the cache root. Return an absolute path as the type promises.
+- [P3] assets/schema/morph-plugin-host.d.ts:146: the comment promises decryption rejects wrong keys or tampered files in general; ECB/CBC only check length and padding. Limit the integrity promise to GCM.
