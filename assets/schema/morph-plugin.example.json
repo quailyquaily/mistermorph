@@ -97,6 +97,6 @@
     "max_file_bytes": 10485760,
     "stream_min_interval_ms": 500,
     "group_trigger_default": "strict",
-    "capabilities": ["dm", "group", "files", "edit", "stream"]
+    "capabilities": ["dm", "group", "files", "photos", "voice", "edit", "stream", "questions"]
   }
 }

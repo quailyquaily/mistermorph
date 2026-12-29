@@ -80,7 +80,16 @@ type SendFileRequest struct {
 	MIMEType string `json:"mimeType,omitempty"`
 	Caption  string `json:"caption,omitempty"`
 	ReplyTo  string `json:"replyTo,omitempty"`
+	// As is how to send the file: "file" (also when empty), "photo" or "voice".
+	As string `json:"as,omitempty"`
 }
+
+// The ways a file is sent (SendFileRequest.As).
+const (
+	SendAsFile  = "file"
+	SendAsPhoto = "photo"
+	SendAsVoice = "voice"
+)
 
 type TypingRequest struct {
 	ChatID string `json:"chatId"`
@@ -110,6 +119,32 @@ type ApprovalUpdateRequest struct {
 	Outcome    string `json:"outcome"`
 }
 
+// QuestionOption is one choice of a question; Index is what host.deliverQuestion gives back.
+type QuestionOption struct {
+	Index       int    `json:"index"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+type QuestionPromptRequest struct {
+	ChatID      string           `json:"chatId"`
+	ReplyTo     string           `json:"replyTo,omitempty"`
+	QuestionID  string           `json:"questionId"`
+	Text        string           `json:"text"`
+	ChoicesOnly bool             `json:"choicesOnly,omitempty"`
+	Options     []QuestionOption `json:"options,omitempty"`
+}
+
+type QuestionUpdateRequest struct {
+	ChatID        string `json:"chatId"`
+	MessageID     string `json:"messageId"`
+	QuestionID    string `json:"questionId"`
+	Answered      bool   `json:"answered"`
+	SelectedIndex *int   `json:"selectedIndex,omitempty"`
+	AnswerText    string `json:"answerText,omitempty"`
+	Outcome       string `json:"outcome"`
+}
+
 type MentionReplyRequest struct {
 	ChatID  string `json:"chatId"`
 	ReplyTo string `json:"replyTo"`
@@ -132,11 +167,13 @@ type RunHookResult struct {
 
 // The events a channel module sends to its host are the host's own types (internal/pluginjs).
 type (
-	DownloadedMedia    = pluginjs.DownloadedMedia
-	MediaItem          = pluginjs.MediaItem
-	InboundEvent       = pluginjs.InboundEvent
-	ApprovalClickEvent = pluginjs.ApprovalClickEvent
-	StatusReport       = pluginjs.StatusReport
+	DownloadedMedia     = pluginjs.DownloadedMedia
+	MediaItem           = pluginjs.MediaItem
+	InboundEvent        = pluginjs.InboundEvent
+	ApprovalClickEvent  = pluginjs.ApprovalClickEvent
+	QuestionClickEvent  = pluginjs.QuestionClickEvent
+	QuestionClickResult = pluginjs.QuestionClickResult
+	StatusReport        = pluginjs.StatusReport
 
 	jsHost        = pluginjs.Host
 	jsHostOptions = pluginjs.Options

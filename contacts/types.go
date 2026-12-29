@@ -41,29 +41,33 @@ type Contact struct {
 	Paired    bool   `json:"paired,omitempty"`
 	// Owner marks a contact of the person who runs this agent. Only the owner sets it, by editing
 	// the contact in the Console; nothing a contact sends can set or clear it.
-	Owner               bool       `json:"owner,omitempty"`
-	Channel             string     `json:"channel"`
-	ContactNickname     string     `json:"nickname,omitempty"`
-	TGUsername          string     `json:"tg_username,omitempty"`
-	TGUserID            int64      `json:"tg_user_id,omitempty"`
-	TGPrivateChatID     int64      `json:"tg_private_chat_id,omitempty"`
-	TGGroupChatIDs      []int64    `json:"tg_group_chat_ids,omitempty"`
-	LineUserID          string     `json:"line_user_id,omitempty"`
-	LineChatIDs         []string   `json:"line_chat_ids,omitempty"`
-	LarkOpenID          string     `json:"lark_open_id,omitempty"`
-	LarkChatIDs         []string   `json:"lark_chat_ids,omitempty"`
-	MixinUserID         string     `json:"mixin_user_id,omitempty"`
-	MixinIdentityNumber string     `json:"mixin_identity_number,omitempty"`
-	MixinChatIDs        []string   `json:"mixin_chat_ids,omitempty"`
-	WeChatUserID        string     `json:"wechat_user_id,omitempty"`
-	WhatsAppUserID      string     `json:"whatsapp_user_id,omitempty"`
-	BlueskyUserID       string     `json:"bluesky_user_id,omitempty"`
-	SlackTeamID         string     `json:"slack_team_id,omitempty"`
-	SlackUserID         string     `json:"slack_user_id,omitempty"`
-	SlackDMChannelID    string     `json:"slack_dm_channel_id,omitempty"`
-	SlackChannelIDs     []string   `json:"slack_channel_ids,omitempty"`
-	CooldownUntil       *time.Time `json:"cooldown_until,omitempty"`
-	LastInteractionAt   *time.Time `json:"last_interaction_at,omitempty"`
+	Owner               bool     `json:"owner,omitempty"`
+	Channel             string   `json:"channel"`
+	ContactNickname     string   `json:"nickname,omitempty"`
+	TGUsername          string   `json:"tg_username,omitempty"`
+	TGUserID            int64    `json:"tg_user_id,omitempty"`
+	TGPrivateChatID     int64    `json:"tg_private_chat_id,omitempty"`
+	TGGroupChatIDs      []int64  `json:"tg_group_chat_ids,omitempty"`
+	LineUserID          string   `json:"line_user_id,omitempty"`
+	LineChatIDs         []string `json:"line_chat_ids,omitempty"`
+	LarkOpenID          string   `json:"lark_open_id,omitempty"`
+	LarkChatIDs         []string `json:"lark_chat_ids,omitempty"`
+	MixinUserID         string   `json:"mixin_user_id,omitempty"`
+	MixinIdentityNumber string   `json:"mixin_identity_number,omitempty"`
+	MixinChatIDs        []string `json:"mixin_chat_ids,omitempty"`
+	WeChatUserID        string   `json:"wechat_user_id,omitempty"`
+	WhatsAppUserID      string   `json:"whatsapp_user_id,omitempty"`
+	BlueskyUserID       string   `json:"bluesky_user_id,omitempty"`
+	// PluginUserID is, on a plugin channel's "<protocol>:@<username>" contact, the service's ID of
+	// the user who holds that username: set when the user first writes, and from then on only that
+	// user is this contact (LookupSender).
+	PluginUserID      string     `json:"plugin_user_id,omitempty"`
+	SlackTeamID       string     `json:"slack_team_id,omitempty"`
+	SlackUserID       string     `json:"slack_user_id,omitempty"`
+	SlackDMChannelID  string     `json:"slack_dm_channel_id,omitempty"`
+	SlackChannelIDs   []string   `json:"slack_channel_ids,omitempty"`
+	CooldownUntil     *time.Time `json:"cooldown_until,omitempty"`
+	LastInteractionAt *time.Time `json:"last_interaction_at,omitempty"`
 	// legacy is persona_brief and topic_preferences from before they became memories. The store
 	// keeps them in the file until they are moved (TakeLegacyProfiles); nothing else reads them.
 	legacy legacyProfile

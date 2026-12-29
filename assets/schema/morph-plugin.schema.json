@@ -750,7 +750,7 @@
         },
         "capabilities": {
           "type": "array",
-          "description": "What the channel can do. stream with edit shows a reply as it is written; posts with an exported createPost gives the owner the channel_post tool.",
+          "description": "What the channel can do. stream with edit shows a reply as it is written; posts with an exported createPost gives the owner the channel_post tool; files, photos and voice with an exported sendFile give the agent send_file, send_photo and send_voice; questions with an exported sendQuestion gives it ask_user in direct messages.",
           "items": {
             "type": "string",
             "enum": [
@@ -764,7 +764,10 @@
               "reactions",
               "approvals",
               "mentions",
-              "posts"
+              "posts",
+              "photos",
+              "voice",
+              "questions"
             ]
           }
         }

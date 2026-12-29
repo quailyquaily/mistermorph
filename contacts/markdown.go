@@ -43,6 +43,7 @@ type contactProfileSection struct {
 	WeChatUserID        string   `yaml:"wechat_user_id,omitempty"`
 	WhatsAppUserID      string   `yaml:"whatsapp_user_id,omitempty"`
 	BlueskyUserID       string   `yaml:"bluesky_user_id,omitempty"`
+	PluginUserID        string   `yaml:"plugin_user_id,omitempty"`
 	SlackTeamID         string   `yaml:"slack_team_id"`
 	SlackUserID         string   `yaml:"slack_user_id"`
 	SlackDMChannelID    string   `yaml:"slack_dm_channel_id"`
@@ -176,6 +177,7 @@ func contactFromProfileSection(title string, profile contactProfileSection) (Con
 		WeChatUserID:        refid.NormalizeWeChatID(profile.WeChatUserID),
 		WhatsAppUserID:      refid.NormalizeWhatsAppID(profile.WhatsAppUserID),
 		BlueskyUserID:       refid.NormalizeBlueskyID(profile.BlueskyUserID),
+		PluginUserID:        strings.TrimSpace(profile.PluginUserID),
 		SlackTeamID:         strings.TrimSpace(profile.SlackTeamID),
 		SlackUserID:         strings.TrimSpace(profile.SlackUserID),
 		SlackDMChannelID:    strings.TrimSpace(profile.SlackDMChannelID),
@@ -283,6 +285,7 @@ func profileSectionFromContact(contact Contact) (contactProfileSection, string) 
 		WeChatUserID:        refid.NormalizeWeChatID(contact.WeChatUserID),
 		WhatsAppUserID:      refid.NormalizeWhatsAppID(contact.WhatsAppUserID),
 		BlueskyUserID:       refid.NormalizeBlueskyID(contact.BlueskyUserID),
+		PluginUserID:        strings.TrimSpace(contact.PluginUserID),
 		SlackTeamID:         strings.TrimSpace(contact.SlackTeamID),
 		SlackUserID:         strings.TrimSpace(contact.SlackUserID),
 		SlackDMChannelID:    strings.TrimSpace(contact.SlackDMChannelID),
@@ -507,6 +510,7 @@ func normalizeContact(c Contact, now time.Time) Contact {
 	c.WeChatUserID = refid.NormalizeWeChatID(c.WeChatUserID)
 	c.WhatsAppUserID = refid.NormalizeWhatsAppID(c.WhatsAppUserID)
 	c.BlueskyUserID = refid.NormalizeBlueskyID(c.BlueskyUserID)
+	c.PluginUserID = strings.TrimSpace(c.PluginUserID)
 	for i := range c.LarkChatIDs {
 		c.LarkChatIDs[i] = refid.NormalizeLarkID(c.LarkChatIDs[i])
 	}

@@ -267,6 +267,9 @@ func (s *Service) upsertContact(ctx context.Context, contact Contact, now time.T
 		if contact.BlueskyUserID == "" && existing.BlueskyUserID != "" {
 			contact.BlueskyUserID = existing.BlueskyUserID
 		}
+		if contact.PluginUserID == "" && existing.PluginUserID != "" {
+			contact.PluginUserID = existing.PluginUserID
+		}
 		if strings.TrimSpace(contact.SlackTeamID) == "" && strings.TrimSpace(existing.SlackTeamID) != "" {
 			contact.SlackTeamID = existing.SlackTeamID
 		}

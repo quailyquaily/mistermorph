@@ -235,6 +235,7 @@ const channelPreludeSource = `
       },
       deliver: (event) => unwrap(N.deliver(callId, JSON.stringify(event || {}))),
       deliverApproval: (event) => unwrap(N.deliverApproval(callId, JSON.stringify(event || {}))),
+      deliverQuestion: (event) => unwrap(N.deliverQuestion(callId, JSON.stringify(event || {}))),
     });
   }
 
@@ -412,6 +413,7 @@ type Options struct {
 	Logger            *slog.Logger
 	OnDeliver         func(context.Context, InboundEvent) error
 	OnApprovalClick   func(context.Context, ApprovalClickEvent) error
+	OnQuestionClick   func(context.Context, QuestionClickEvent) (QuestionClickResult, error)
 	OnStatus          func(StatusReport)
 	OrchestrationFunc func(context.Context, string, json.RawMessage) (any, int, error)
 	// InitContext bounds module compilation and loading without tying the Host's lifetime to a
@@ -816,6 +818,7 @@ func (h *Host) initVM() error {
 		"setStatus":        rt.Function("setStatus", 1, h.nativeSetStatus),
 		"deliver":          rt.Function("deliver", 2, h.nativeDeliver),
 		"deliverApproval":  rt.Function("deliverApproval", 2, h.nativeDeliverApproval),
+		"deliverQuestion":  rt.Function("deliverQuestion", 2, h.nativeDeliverQuestion),
 	}
 
 	hostScript, err := moejs.CompileScriptWith("get_host.js", "const __h = globalThis.__morphChannelHost; delete globalThis.__morphChannelHost; __h;", moejs.CompileOptions{Context: initCtx})
@@ -2451,6 +2454,28 @@ func (h *Host) nativeDeliverApproval(_ *moejs.Realm, _ moejs.Value, args []moejs
 			return nil, 0, err
 		}
 		return true, 0, nil
+	}), nil
+}
+
+func (h *Host) nativeDeliverQuestion(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+	callID := h.uint64Arg(args, 0)
+	raw, err := h.stringArg(args, 1)
+	if err != nil {
+		return moejs.Value{}, err
+	}
+	var ev QuestionClickEvent
+	if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+		return moejs.Value{}, err
+	}
+	return h.asyncJSONPromiseForCall(callID, func(ctx context.Context) (any, int, error) {
+		if h.opts.OnQuestionClick == nil {
+			return QuestionClickResult{}, 0, nil
+		}
+		res, err := h.opts.OnQuestionClick(ctx, ev)
+		if err != nil {
+			return nil, 0, err
+		}
+		return res, 0, nil
 	}), nil
 }
 

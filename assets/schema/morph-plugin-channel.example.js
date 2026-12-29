@@ -1,5 +1,5 @@
 // @ts-check
-// A channel module to start from: the two required functions and three common optional ones of
+// A channel module to start from: the two required functions and the common optional ones of
 // the interface (morph-plugin-channel.d.ts), against a made-up HTTP messaging service that is
 // asked for new messages again and again. Copy it to your plugin as channel.js, declare it in
 // the manifest, and put your service's requests in place of these:
@@ -9,7 +9,7 @@
 //     "entry": "channel.js",
 //     "contact_prefixes": ["noteschat:"],
 //     "max_text_length": 4000,
-//     "capabilities": ["dm", "group", "edit", "typing"]
+//     "capabilities": ["dm", "group", "edit", "typing", "questions"]
 //   },
 //   "config": [
 //     { "key": "server_url", "type": "string", "required": true },
@@ -22,6 +22,8 @@
 /** @typedef {import("./morph-plugin-channel").SendTextRequest} SendTextRequest */
 /** @typedef {import("./morph-plugin-channel").EditTextRequest} EditTextRequest */
 /** @typedef {import("./morph-plugin-channel").TypingRequest} TypingRequest */
+/** @typedef {import("./morph-plugin-channel").QuestionPromptRequest} QuestionPromptRequest */
+/** @typedef {import("./morph-plugin-channel").QuestionUpdateRequest} QuestionUpdateRequest */
 
 /**
  * One request to the service. A status outside 200-299 is an error.
@@ -58,16 +60,25 @@ export async function run(host) {
     const data = await call(host, "GET", "/updates?after=" + encodeURIComponent(after));
     const messages = (data && data.messages) || [];
     for (const m of messages) {
-      await host.deliver({
-        chatId: String(m.chat),
-        chatType: m.group ? "group" : "dm",
-        messageId: String(m.id),
-        senderId: String(m.from),
-        senderName: String(m.name || ""),
-        text: String(m.text || ""),
-        // In a group the agent answers only when it is addressed: say when it is.
-        mentionedSelf: Boolean(m.mentions_me),
-      });
+      if (m.pressed) {
+        // A press of a button sendQuestion made: "<questionId>:<index of the choice>".
+        const [questionId, index] = String(m.pressed).split(":");
+        const res = await host.deliverQuestion({ questionId, optionIndex: Number(index), userId: String(m.from), chatId: String(m.chat) });
+        if (!res.answered) await call(host, "POST", "/notices", { chat: m.chat, to: m.from, text: "This question is closed." });
+      } else {
+        await host.deliver({
+          chatId: String(m.chat),
+          chatType: m.group ? "group" : "dm",
+          messageId: String(m.id),
+          senderId: String(m.from),
+          senderName: String(m.name || ""),
+          // The service's handle, when it has such a thing: contacts can be written by it.
+          senderUsername: String(m.username || ""),
+          text: String(m.text || ""),
+          // In a group the agent answers only when it is addressed: say when it is.
+          mentionedSelf: Boolean(m.mentions_me),
+        });
+      }
       after = String(m.id);
       await host.storage.set("after", after);
     }
@@ -101,6 +112,27 @@ export async function editText(host, req) {
  */
 export async function sendTyping(host, req) {
   await call(host, "POST", "/typing", { chat: req.chatId });
+}
+
+/**
+ * Optional (capability "questions"). A question of the agent's, with a button for each choice.
+ * Leave it out and the agent asks in its reply instead.
+ * @param {ChannelHost} host
+ * @param {QuestionPromptRequest} req
+ */
+export async function sendQuestion(host, req) {
+  const buttons = (req.options || []).map((o) => ({ text: o.label, data: req.questionId + ":" + o.index }));
+  const data = await call(host, "POST", "/messages", { chat: req.chatId, text: req.text, reply_to: req.replyTo || null, buttons });
+  return { messageId: String(data.id) };
+}
+
+/**
+ * Optional (capability "questions"). Takes the buttons away and says how the question ended.
+ * @param {ChannelHost} host
+ * @param {QuestionUpdateRequest} req
+ */
+export async function updateQuestion(host, req) {
+  await call(host, "PATCH", "/messages/" + encodeURIComponent(req.messageId), { chat: req.chatId, text: req.outcome, buttons: [] });
 }
 
 /**

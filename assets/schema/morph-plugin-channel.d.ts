@@ -47,8 +47,9 @@ export function editText(host: ChannelHost, req: EditTextRequest): MaybePromise<
 export function deleteMessage(host: ChannelHost, req: DeleteMessageRequest): MaybePromise<void>;
 
 /**
- * Optional (capability `files`). Sends a file that is on this machine: upload it with
- * host.uploadMultipart.
+ * Optional (capability `files`, `photos` or `voice`). Sends a file that is on this machine: upload
+ * it with host.uploadMultipart. `req.as` says how: with `files` the agent has the send_file tool
+ * ("file"), with `photos` send_photo ("photo"), with `voice` send_voice ("voice").
  */
 export function sendFile(host: ChannelHost, req: SendFileRequest): MaybePromise<void>;
 
@@ -101,6 +102,21 @@ export function sendApproval(host: ChannelHost, req: ApprovalPromptRequest): May
  * editText, if the channel can edit.
  */
 export function updateApproval(host: ChannelHost, req: ApprovalUpdateRequest): MaybePromise<void>;
+
+/**
+ * Optional (capability `questions`). Puts a question of the agent's to a chat, with a button for
+ * each choice. When someone presses one, the module calls host.deliverQuestion. With this function
+ * the agent has the ask_user tool in direct messages with a person. An answer typed in the chat
+ * counts as well, unless `choicesOnly` is set. Return the message's id so that it can be updated.
+ */
+export function sendQuestion(host: ChannelHost, req: QuestionPromptRequest): MaybePromise<SendTextResult | void>;
+
+/**
+ * Optional (capability `questions`). Shows how a question ended on the message that asked: takes
+ * the buttons away and says the answer, or that none came. Without it the message is edited with
+ * editText, if the channel can edit.
+ */
+export function updateQuestion(host: ChannelHost, req: QuestionUpdateRequest): MaybePromise<void>;
 
 /**
  * Optional (capability `posts`). Publishes a public post, or a thread of them. With it the agent
@@ -159,6 +175,11 @@ export interface SendFileRequest {
   mimeType?: string;
   caption?: string;
   replyTo?: string;
+  /**
+   * How to send it: as a document ("file", also when left out), as a picture shown in the chat
+   * ("photo", capability `photos`) or as a voice message ("voice", capability `voice`).
+   */
+  as?: "file" | "photo" | "voice";
 }
 
 export interface TypingRequest {
@@ -219,6 +240,44 @@ export interface ApprovalUpdateRequest {
   outcome: string;
 }
 
+export interface QuestionPromptRequest {
+  chatId: string;
+  /** The id of the message the question follows from. */
+  replyTo?: string;
+  /** Names the question; short and safe in a URL. Give it back in host.deliverQuestion. */
+  questionId: string;
+  /** What is asked, to show above the buttons. */
+  text: string;
+  /** True when only a button answers: a typed message does not. */
+  choicesOnly?: boolean;
+  /** The choices, a button each. Without them the question is answered by typing. */
+  options?: QuestionOption[];
+}
+
+export interface QuestionOption {
+  /** The choice's place in the list, from 0. Give it back as `optionIndex`. */
+  index: number;
+  /** The button's text. */
+  label: string;
+  /** More about the choice, to show in the message. */
+  description?: string;
+}
+
+export interface QuestionUpdateRequest {
+  chatId: string;
+  /** The id sendQuestion returned. */
+  messageId: string;
+  questionId: string;
+  /** False when the question ran out, or its run ended, without an answer. */
+  answered: boolean;
+  /** The `index` of the choice that was taken; absent for a typed answer. */
+  selectedIndex?: number;
+  /** The answer: the choice's label, or what was typed. */
+  answerText?: string;
+  /** How it ended, in words, to show in place of the buttons. */
+  outcome: string;
+}
+
 export interface PostRequest {
   /** The post's text; empty when `thread` is given. */
   text?: string;
@@ -261,6 +320,12 @@ export interface InboundEvent {
   /** Who sent it. With the channel's prefix it is the sender's contact id. */
   senderId: string;
   senderName?: string;
+  /**
+   * The sender's username on the service, with or without "@", when it has such a thing. A contact
+   * written beforehand as "<prefix>:@<username>" becomes this sender's the first time they write,
+   * and stays theirs: a username that later changes hands does not reach it.
+   */
+  senderUsername?: string;
   /** True when another bot sent it. */
   senderIsBot?: boolean;
   text: string;
@@ -284,7 +349,13 @@ export interface InboundEvent {
 export interface MediaItem {
   id?: string;
   url?: string;
-  kind?: "image" | "file";
+  /**
+   * "image": given to the model as a picture. "voice" (a voice message) and "audio" (an audio
+   * file): saved as a file and, when llm.routes.transcription is set, transcribed, so a voice
+   * message without text is answered too. "file" (also when left out): saved, and its path given
+   * to the agent.
+   */
+  kind?: "image" | "voice" | "audio" | "file";
   name?: string;
   mimeType?: string;
   /** In bytes. One larger than the manifest's `max_file_bytes` is not fetched. */
@@ -310,6 +381,23 @@ export interface ApprovalClickEvent {
   userId: string;
   chatId?: string;
   approved: boolean;
+}
+
+/** A press of a question's button, given to host.deliverQuestion. */
+export interface QuestionClickEvent {
+  /** The `questionId` sendQuestion was given. */
+  questionId: string;
+  /** The `index` of the choice that was pressed. */
+  optionIndex: number;
+  /** Who pressed, as a `senderId`. */
+  userId: string;
+  /** The chat the button is in. When given, a press in another chat than the question's does nothing. */
+  chatId?: string;
+}
+
+export interface QuestionClickResult {
+  /** False when the question is closed: say so to whoever pressed ("This question is closed."). */
+  answered: boolean;
 }
 
 /** The channel's state, given to host.setStatus and shown in the Console's channel settings. */
@@ -343,6 +431,9 @@ export interface ChannelHost extends Host {
 
   /** Hands the runtime a press of an approval button. */
   deliverApproval(event: ApprovalClickEvent): Promise<void>;
+
+  /** Hands the runtime a press of a question's button, and learns whether it answered the question. */
+  deliverQuestion(event: QuestionClickEvent): Promise<QuestionClickResult>;
 
   /** Says what state the channel is in. */
   setStatus(status: StatusReport): void;
