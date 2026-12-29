@@ -1,6 +1,6 @@
 ---
 branch: factory/FT393-pluginjs-crypto-and-gzip-primitives-for-channels
-round: 1
+round: 2
 ---
 # Extend pluginjs host.crypto with HMAC, digests, bounded Gzip, AES buffer/cache-file ciphers, Ed25519, and X25519
 
@@ -80,3 +80,14 @@ notes:
 - [P2] internal/pluginjs/jsvm/crypto.go:65: `TrimRight(..., "=")` accepts any number of trailing `=`, so `{base64: "==="}` is treated as empty input. Accept valid padded/unpadded forms and reject bad padding.
 - [P2] internal/pluginjs/jsvm/crypto.go:751: with a relative cache dir (`cache`), the returned `path` is also relative (`cache/<channel_id>/...`), so feeding it back as `inputPath` double-joins the cache root. Return an absolute path as the type promises.
 - [P3] assets/schema/morph-plugin-host.d.ts:146: the comment promises decryption rejects wrong keys or tampered files in general; ECB/CBC only check length and padding. Limit the integrity promise to GCM.
+
+## factory · 2026-12-30 03:41
+Fix round 2 built on `factory/FT393-pluginjs-crypto-and-gzip-primitives-for-channels` at `5bbb08ac3`: fixed all six findings from the 2026-12-30 01:57 review. P1: cache-file output now goes through an `os.Root` on `/var/cache/morph_nest`, so a `</var/cache/morph_nest>/<channel_id>` symlink pointing outside is refused and nothing is written there; cleanup uses the same root. P2s: buffer decrypt now caps plaintext at 8 MiB (ciphertext overhead still allowed); `ed25519PublicToX25519Base64` rejects all eight small-order/invalid X25519-yielding encodings; base64 padding is optional but must be correct (`===`, `QQ=`, `YWJj=` rejected); returned cache-file `path` is always absolute. P3: host declaration and `docs/plugins.md` now limit wrong-key/tamper detection to GCM and note ECB/CBC can return wrong bytes without error.
+
+Decisions taken: an in-cache channel symlink is still accepted (matching `filecache.ResolveFile` for input, covered by a test); returned path is built from the absolute cache dir without resolving symlinks; output step also refuses empty/non-local channel id; unpadded non-zero trailing bits remain lenient (finding was padding only).
+
+Installs: none outside the pinned set (Go 1.27.5 toolchain/modules from local cache into a throwaway HOME under TMPDIR).
+
+Tests: full gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages ok per coder; manager re-verified gofmt, `go vet ./internal/pluginjs/...`, `go test ./internal/pluginjs/... ./internal/mixinapi/...` and full `go test ./...`, exit 0). New regression tests in `internal/pluginjs/crypto_test.go` cover symlinked-output escape (encrypt+decrypt+dangling), plaintext cap in GCM/CBC/ECB with exactly 8 MiB round-tripping, eight low-order public keys, bad padding on data/keys, and relative-cache absolute path fed back as input; coder confirmed they fail against the old code (except a padding-inside case already rejected). No forbidden path changed.
+
+Not checked: Windows/macOS `os.Root` behaviour (Linux only); mid-call channel-folder swap has no test (relies on `os.Root`); Console/vitepress not built (vitepress line still accurate). UI: no Console UI changed.
