@@ -72,6 +72,7 @@ const (
 	ChannelCapPhotos    = "photos"
 	ChannelCapVoice     = "voice"
 	ChannelCapQuestions = "questions"
+	ChannelCapWebhook   = "webhook"
 )
 
 var validChannelCapabilities = map[string]bool{
@@ -89,6 +90,7 @@ var validChannelCapabilities = map[string]bool{
 	ChannelCapPhotos:    true,
 	ChannelCapVoice:     true,
 	ChannelCapQuestions: true,
+	ChannelCapWebhook:   true,
 }
 
 var reservedBuiltInChannelIDs = map[string]bool{

@@ -750,7 +750,7 @@
         },
         "capabilities": {
           "type": "array",
-          "description": "What the channel can do. stream with edit shows a reply as it is written; posts with an exported createPost gives the owner the channel_post tool; files, photos and voice with an exported sendFile give the agent send_file, send_photo and send_voice; questions with an exported sendQuestion gives it ask_user in direct messages.",
+          "description": "What the channel can do. stream with edit shows a reply as it is written; posts with an exported createPost gives the owner the channel_post tool; files, photos and voice with an exported sendFile give the agent send_file, send_photo and send_voice; questions with an exported sendQuestion gives it ask_user in direct messages; webhook with an exported onWebhook takes HTTP requests at /webhooks/channel/<id>, and lets the module leave run out.",
           "items": {
             "type": "string",
             "enum": [
@@ -767,7 +767,8 @@
               "posts",
               "photos",
               "voice",
-              "questions"
+              "questions",
+              "webhook"
             ]
           }
         }

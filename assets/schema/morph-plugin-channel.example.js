@@ -24,6 +24,7 @@
 /** @typedef {import("./morph-plugin-channel").TypingRequest} TypingRequest */
 /** @typedef {import("./morph-plugin-channel").QuestionPromptRequest} QuestionPromptRequest */
 /** @typedef {import("./morph-plugin-channel").QuestionUpdateRequest} QuestionUpdateRequest */
+/** @typedef {import("./morph-plugin-channel").WebhookRequest} WebhookRequest */
 
 /**
  * One request to the service. A status outside 200-299 is an error.
@@ -142,4 +143,28 @@ export async function updateQuestion(host, req) {
 export async function notifyTargets(host) {
   const owner = String(host.config.owner_chat || "").trim();
   return owner ? [host.channel.id + ":" + owner] : [];
+}
+
+/**
+ * Optional (capability "webhook", which the manifest above does not declare: add it to take
+ * requests). Answers what the service sends to /webhooks/channel/notes_chat. Nobody has checked
+ * who sent it, so check before believing it: a real service signs the body, and the signature is
+ * verified over req.bodyBase64. This made-up one sends the bot's token back.
+ * @param {ChannelHost} host
+ * @param {WebhookRequest} req
+ */
+export async function onWebhook(host, req) {
+  if (req.headers["x-notes-token"] !== String(host.config.bot_token || "")) return { status: 401, body: "bad token" };
+  if (req.method !== "POST") return { status: 405, body: "POST only" };
+  const m = JSON.parse(req.body);
+  await host.deliver({
+    chatId: String(m.chat),
+    chatType: m.group ? "group" : "dm",
+    messageId: String(m.id),
+    senderId: String(m.from),
+    senderName: String(m.name || ""),
+    text: String(m.text || ""),
+    mentionedSelf: Boolean(m.mentions_me),
+  });
+  // Returning nothing answers 200 with "{}".
 }

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,6 +41,7 @@ func newChannelCmd(d ChannelDependencies) *cobra.Command {
 		taskTimeout       time.Duration
 		maxConcurrency    int
 		serverListen      string
+		webhookListen     string
 		recordUntriggered bool
 		inspectPrompt     bool
 		inspectRequest    bool
@@ -136,6 +140,14 @@ func newChannelCmd(d ChannelDependencies) *cobra.Command {
 				InspectRequest:                inspectRequest,
 			}
 
+			if addr := strings.TrimSpace(webhookListen); addr != "" {
+				stopWebhooks, err := serveChannelWebhooks(addr)
+				if err != nil {
+					return err
+				}
+				defer stopWebhooks()
+			}
+
 			awarenessEnabled := (hbCfg.Enabled && hbCfg.Interval > 0) || cronCfg.Enabled
 			if !awarenessEnabled {
 				return pluginchannel.Run(ctx, deps, runOpts)
@@ -201,9 +213,35 @@ func newChannelCmd(d ChannelDependencies) *cobra.Command {
 	cmd.Flags().DurationVar(&taskTimeout, "task-timeout", 0, "Per-message agent timeout (0 uses global timeout).")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", configdefaults.DefaultChannelMaxConcurrency, "Max conversations processed concurrently.")
 	cmd.Flags().StringVar(&serverListen, "server-listen", "", "Optional /runtime daemon HTTP listen address (e.g. 127.0.0.1:8787).")
+	cmd.Flags().StringVar(&webhookListen, "webhook-listen", "", "Optional HTTP listen address for the channel's webhook, served at /webhooks/channel/<id> (e.g. 127.0.0.1:8788).")
 	cmd.Flags().BoolVar(&inspectPrompt, "inspect-prompt", false, "Dump prompts (messages) to ./dump/.")
 	cmd.Flags().BoolVar(&inspectRequest, "inspect-request", false, "Dump LLM request/response payloads to ./dump/.")
 	return cmd
+}
+
+// serveChannelWebhooks serves /webhooks/channel/<id> on addr for the channel this process runs:
+// requests reach the plugin's onWebhook once the channel is up, and are answered 404 before.
+// The returned function stops the server.
+func serveChannelWebhooks(addr string) (stop func(), err error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("--webhook-listen %s: %w", addr, err)
+	}
+	srv := &http.Server{
+		Handler:           pluginchannel.WebhookHTTPHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       time.Minute,
+		IdleTimeout:       2 * time.Minute,
+	}
+	go func() { _ = srv.Serve(ln) }()
+	slog.Default().Info("plugin_channel_webhook_listen", "addr", ln.Addr().String(), "path", pluginchannel.WebhookPathPrefix)
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if srv.Shutdown(ctx) != nil {
+			_ = srv.Close()
+		}
+	}, nil
 }
 
 type pluginLiveNotifier struct {

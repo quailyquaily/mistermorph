@@ -39,12 +39,13 @@ var WatchedFiles = jsvm.WatchedFiles
 type Host = jsvm.Host
 
 // Options start a Host. With the plugin's channel declaration alone, the module is its channel
-// entry and must export run(host). Entry names another module of the plugin to run in its place.
+// entry and must export run(host), unless the channel declares the "webhook" capability. Entry names another module of the plugin to run in its place.
 type Options struct {
 	Plugin *plugins.Plugin
 	// Entry is the module to run, relative to the plugin's folder; empty: the channel's entry.
 	Entry string
-	// RequiredHook is a function the module must export; empty: "run" for a channel, none otherwise.
+	// RequiredHook is a function the module must export; empty: "run" for a channel that does not
+	// declare the "webhook" capability, none otherwise.
 	RequiredHook string
 	// StateFile is the file in the plugin's data folder that host.storage keeps; empty:
 	// "channel_state.json".
@@ -89,7 +90,9 @@ func Start(parent context.Context, opts Options) (*Host, error) {
 			return nil, errors.New("plugin has no channel specification")
 		}
 		entry = opts.Plugin.Channel.Entry
-		if required == "" {
+		// A channel that takes webhook requests may have nothing to stay connected to: its runtime
+		// decides whether what the module exports is enough.
+		if required == "" && !opts.Plugin.Channel.HasCapability(plugins.ChannelCapWebhook) {
 			required = "run"
 		}
 		channelMeta = &jsvm.ChannelMeta{

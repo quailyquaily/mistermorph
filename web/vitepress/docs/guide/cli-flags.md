@@ -106,7 +106,7 @@ Manage Claude Code and `.morph-plugin` extensions:
 - `morph plugins config <name> [set k=v...]` (`--unset`)
 - `morph plugins validate [folder]` (`--json`)
 - `morph plugins jobs [plugin]` (`--json`) / `jobs add <plugin> <job>` (`--chat-id`, `--tz`, `--cron`, `--workspace`, `--disabled`)
-- `morph plugins channel <plugin-name|channel-id|folder>` (`--set`, `--group-trigger-mode`, `--task-timeout`, `--max-concurrency`, `--serve-listen`, `--record-untriggered`, `--inspect-prompt`, `--inspect-request`)
+- `morph plugins channel <plugin-name|channel-id|folder>` (`--set`, `--group-trigger-mode`, `--task-timeout`, `--max-concurrency`, `--serve-listen`, `--webhook-listen`, `--record-untriggered`, `--inspect-prompt`, `--inspect-request`)
 - `morph plugins field <name>` / `notify [text]` (helpers for hook scripts)
 
 ## `skills`
@@ -140,7 +140,7 @@ All channel commands support `--inspect-prompt` and `--inspect-request`:
 - **`wechat`**: `--wechat-bot-token`, `--wechat-task-timeout`, `--wechat-max-concurrency`; subcommands `wechat login` and `wechat logout`.
 - **`whatsapp`**: `--whatsapp-api-token`, `--whatsapp-task-timeout`, `--whatsapp-max-concurrency`.
 - **`bluesky`**: `--bluesky-identifier`, `--bluesky-app-password`, `--bluesky-task-timeout`, `--bluesky-max-concurrency`.
-- **`plugins channel <name|id|folder>`**: runs built-in (`discord`, `x`) and installed JavaScript channel plugins (`--set key=value`, `--task-timeout`, `--max-concurrency`, `--serve-listen`).
+- **`plugins channel <name|id|folder>`**: runs built-in (`discord`, `x`) and installed JavaScript channel plugins (`--set key=value`, `--task-timeout`, `--max-concurrency`, `--serve-listen`, `--webhook-listen`).
 
 ## Utility Commands
 

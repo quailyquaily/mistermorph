@@ -23,7 +23,9 @@ type MaybePromise<T> = T | Promise<T>;
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Required. Connects to the service and stays there, receiving: it calls host.deliver for each
+ * Required, unless the channel has the `webhook` capability and exports onWebhook: such a channel
+ * may leave run out, and is then "online" for as long as it runs.
+ * Connects to the service and stays there, receiving: it calls host.deliver for each
  * message that comes in and host.setStatus as the connection changes. It is not meant to return.
  * When it returns or throws, the runtime calls it again after a wait that grows from one second
  * to two minutes; return `retryAfterMs` to say how long to wait instead.
@@ -123,6 +125,17 @@ export function updateQuestion(host: ChannelHost, req: QuestionUpdateRequest): M
  * has the channel_post tool, in the owner's conversations and scheduled runs only.
  */
 export function createPost(host: ChannelHost, req: PostRequest): MaybePromise<PostResult>;
+
+/**
+ * Optional (capability `webhook`). Answers an HTTP request the service sent to
+ * /webhooks/channel/<channel id>, or a path below it, on the Console's address or on that of
+ * `morph plugins channel --webhook-listen`. Any method is passed on. Nobody has checked who sent
+ * it: verify the service's signature here, over `bodyBase64`, before believing a word, and call
+ * host.deliver for a message it carries. It has 30 seconds; when it throws or runs out of time
+ * the sender is answered 500. A body over 1 MiB is answered 413 and never gets here, and a
+ * channel that is not running is answered 404.
+ */
+export function onWebhook(host: ChannelHost, req: WebhookRequest): MaybePromise<WebhookResponse | void>;
 
 // ---------------------------------------------------------------------------------------------
 // Requests and results
@@ -287,6 +300,34 @@ export interface PostRequest {
   replyToId?: string;
   /** The id of a post to quote. */
   quotePostId?: string;
+}
+
+export interface WebhookRequest {
+  /** "GET", "POST", ... */
+  method: string;
+  /** What follows /webhooks/channel/<channel id>: "" or, say, "/events". */
+  path: string;
+  /** The query string as it was sent, without the "?". */
+  query: string;
+  /** Names are in lower case. A header sent more than once has its values joined with ", ". */
+  headers: Record<string, string>;
+  /** The body as UTF-8 text. */
+  body: string;
+  /** The body's exact bytes, in standard base64: what a signature is checked over. */
+  bodyBase64: string;
+}
+
+/** What onWebhook answers with. Returning nothing answers 200 with "{}". */
+export interface WebhookResponse {
+  /** 200 unless given; 200 to 599. */
+  status?: number;
+  /**
+   * Without a content-type, a body that is JSON is sent as "application/json" and any other as
+   * "text/plain; charset=utf-8".
+   */
+  headers?: Record<string, string>;
+  /** Left out, it is "{}" for a status from 200 to 299 and empty for any other. 204 and 304 send none. */
+  body?: string;
 }
 
 export interface PostResult {

@@ -366,6 +366,17 @@ Beyond the shared `host` bridge, a channel module gets transport helpers for med
 - **`host.uploadFile(url, { method, headers, filePath, contentType, timeoutMs })`**: Streams one file from `file_cache_dir` as the raw request body with its `Content-Length` (default `POST`; use `"PUT"` for pre-signed upload URLs) and resolves to `{ ok, status, headers, text, json() }`. `host.uploadMultipart` remains the multipart form variant.
 - **`host.downloadToCache(url, { expectedSha256, expectedMd5 })`**: Streams media into `file_cache_dir` and returns its `sha256` and `md5` (lowercase hex). When an expected digest is given and does not match, the file is deleted and the call rejects. An expected digest that is given but is not 64 (SHA-256) or 32 (MD5) hex characters, an empty or blank string and `null` included, rejects before anything is fetched; leave the field out to ask for no check.
 
+### Inbound webhooks
+
+A channel whose service calls an HTTP address declares the `"webhook"` capability and exports `onWebhook(host, req)`. While the channel runs, requests to `/webhooks/channel/<channel_id>` (and any path below it, with any method) reach that function:
+
+- **Where**: on the Console's address (under its base path, without a Console session) for a channel run in Console, or on `morph plugins channel <plugin> --webhook-listen 127.0.0.1:8788` for a channel run on its own.
+- **Request**: `req` has `method`, `path` (what follows the channel id), `query`, `headers` (lower-case names), `body` (text), and `bodyBase64` (the exact bytes).
+- **Response**: return `{ status?, headers?, body? }`. Returning nothing answers `200` with `{}`; a JSON body is sent as `application/json`, any other as plain text.
+- **Limits**: a body over 1 MiB is answered `413`; a channel that is not running, does not declare `"webhook"`, or does not export `onWebhook` is answered `404`; an `onWebhook` that throws or takes more than 30 seconds is answered `500`.
+- **Signatures**: nobody checks who sent the request. `onWebhook` must verify the service's signature over `bodyBase64` itself and answer `401` when it does not match.
+- **Webhook-only channels**: such a channel may leave `run(host)` out; it is then `online` for as long as it runs.
+
 ## Config
 
 ```yaml

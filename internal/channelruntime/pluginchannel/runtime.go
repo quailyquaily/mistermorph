@@ -1012,6 +1012,23 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	})
 	defer unregisterLive()
 
+	// A channel that declares "webhook" and exports onWebhook takes HTTP requests at
+	// /webhooks/channel/<id> while it runs: the Console and `plugins channel --webhook-listen`
+	// serve them from this registration.
+	takesWebhooks := spec.HasCapability(plugins.ChannelCapWebhook) && host.HasHook(ctx, "onWebhook")
+	if takesWebhooks {
+		defer RegisterWebhookHandler(channelID, newWebhookHandler(host, logger))()
+	}
+	// Without the "webhook" capability the host has already refused a module with no run.
+	hasRun := host.HasHook(ctx, "run")
+	if ctx.Err() != nil {
+		// Stopped while starting: HasHook answers false then, which says nothing of the module.
+		return nil
+	}
+	if !hasRun && !takesWebhooks {
+		return fmt.Errorf("%s must export a run(host) or an onWebhook(host, req) function", spec.Entry)
+	}
+
 	// Optional daemon /runtime server.
 	var daemonServer *http.Server
 	var stopAgentLink func()
@@ -1083,6 +1100,13 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 
 	if onHostReady != nil {
 		onHostReady()
+	}
+
+	if !hasRun {
+		// Webhook-only: there is nothing to stay connected to. The channel is up while it runs.
+		setStatus(StatusReport{State: "online"})
+		<-ctx.Done()
+		return nil
 	}
 
 	// Supervise exported run(host) with exponential backoff on unexpected disconnects.
