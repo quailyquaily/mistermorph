@@ -528,9 +528,10 @@ A native manifest can declare a `channel` adapter backed by an ES module executi
 - **Name**: The channel is shown under the manifest's root `title` (else its `id`).
 - **`icon`**: Optional relative path inside the plugin root to an `.svg`, `.png`, or `.webp` icon (at most **64 KiB**; active SVG tags and event attributes are rejected). Shown on the **Settings › Channels** tile (falling back to the puzzle icon). Installed channel plugins appear directly in **Settings › Channels** with an auto-generated configuration drawer and a **Run in Console** toggle (`plugin:<id>` in `console.managed_runtimes`).
 - **`max_text_length`**, **`max_file_bytes`**, **`stream_min_interval_ms`**, **`group_trigger_default`**: Channel transport limits, streaming throttle, and default group trigger policy.
-- **`capabilities`**: Subset of `dm`, `group`, `files`, `typing`, `edit`, `delete`, `stream`, `reactions`, `approvals`, `mentions`, and `posts`:
+- **`capabilities`**: Subset of `dm`, `group`, `files`, `typing`, `edit`, `delete`, `stream`, `reactions`, `approvals`, `mentions`, `posts`, and `webhook`:
   - Declaring `stream` + `edit` enables kernel-side live reply streaming (`FinalOutputStreamer` drives `sendText`, throttled `editText`, and `deleteMessage` retraction on tool calls without passing raw token deltas into JS).
   - Declaring `posts` and exporting `createPost(host, req)` exposes the `channel_post` tool and `<prefix>:timeline` virtual delivery target exclusively to owner conversations and scheduled cron/heartbeat runs.
+  - Declaring `webhook` and exporting `onWebhook(host, req)` gives the channel an HTTP address the messaging service can call, and makes `run(host)` optional (see [Inbound webhooks](#inbound-webhooks)).
 
 #### `host` runtime API
 
@@ -546,9 +547,40 @@ Every exported hook `(host, req)` receives `host`:
 #### Exported ES module hooks
 
 - **Required**:
-  - `run(host)`: Main receive loop; may return `{ retryAfterMs }` for custom reconnect backoff.
+  - `run(host)`: Main receive loop; may return `{ retryAfterMs }` for custom reconnect backoff. A channel that declares `webhook` and exports `onWebhook` may leave it out.
   - `sendText(host, req)`: Outbound text sender (required unless `mentions`-only with `replyMention`).
-- **Optional**: `editText`, `deleteMessage`, `sendFile`, `sendTyping`, `addReaction`, `fetchMedia`, `replyMention`, `sendProactive`, `notifyTargets`, `sendApproval`, `updateApproval`, and `createPost`.
+- **Optional**: `editText`, `deleteMessage`, `sendFile`, `sendTyping`, `addReaction`, `fetchMedia`, `replyMention`, `sendProactive`, `notifyTargets`, `sendApproval`, `updateApproval`, `createPost`, and `onWebhook`.
+
+#### Inbound webhooks
+
+A service that delivers messages by calling an HTTP address (rather than over a connection the module opens) reaches a channel that declares the `webhook` capability and exports `onWebhook(host, req)`:
+
+- **Address**: `/webhooks/channel/<channel id>` and every path below it (`/webhooks/channel/<channel id>/events`), with any HTTP method. Two servers answer it:
+  - The Console, for a channel it runs (**Run in Console**), under the Console's base path. The route takes no Console session or password: the sender is the messaging service.
+  - `morph plugins channel <plugin> --webhook-listen 127.0.0.1:8788`, for a channel run on its own. The `--server-listen` `/runtime` server does not serve webhooks.
+- **Request** (`req`): `method`; `path` (what follows the channel id: `""` or `"/events"`); `query` (the raw query string, without `?`); `headers` (lower-case names; a header sent more than once has its values joined with `", "`; `host` is included); `body` (the body as UTF-8 text); `bodyBase64` (the body's exact bytes in standard base64).
+- **Response**: `onWebhook` returns `{ status?, headers?, body? }` or nothing.
+  - `status` defaults to `200` and must be between `200` and `599`.
+  - `body` is a string. Left out, it is `{}` for a `2xx` status and empty for any other; `204` and `304` never send one.
+  - Without a `content-type` in `headers`, a body that parses as JSON is sent as `application/json` and any other as `text/plain; charset=utf-8`. `content-length`, `transfer-encoding`, and `connection` in `headers` are ignored.
+- **Limits and errors**:
+  - `404`: no running channel has that id, or the channel does not declare `webhook` or does not export `onWebhook`. The address exists only while the channel runs.
+  - `413`: the request body is larger than **1 MiB**; `onWebhook` is not called.
+  - `500` (plain text, without the error's message, which is logged): `onWebhook` threw, returned something that is not a response, or took longer than **30 seconds**.
+- **Verifying the sender is the module's job.** Anyone who can reach the address can call it, so `onWebhook` must check the service's signature (usually an HMAC or a public-key signature over the raw body: use `bodyBase64`, not `body`) before it believes the request, and answer `401` otherwise. `host.crypto` offers `sha256Base64URL` and `randomHex` today; any other primitive is the module's own JavaScript.
+- **Delivering**: `onWebhook` calls `host.deliver(event)` for a message the request carries, exactly as `run` would; an `interactionToken` on the event comes back in `sendText`'s request.
+- **Webhook-only channels**: without an exported `run`, the runtime reports the channel `online` once the module is loaded and keeps it up until it is stopped. With `run`, both work side by side and `run` is supervised as usual.
+
+```js
+export async function onWebhook(host, req) {
+  if (!signatureIsValid(host.config.signing_secret, req.headers["x-signature"], req.bodyBase64)) {
+    return { status: 401, body: "bad signature" };
+  }
+  const event = JSON.parse(req.body);
+  await host.deliver({ chatId: event.chat, messageId: event.id, senderId: event.from, text: event.text });
+  // Returning nothing answers 200 with {}.
+}
+```
 
 #### Running and testing a channel plugin
 
@@ -560,6 +592,9 @@ morph plugins channel x
 # Validate and test a local channel plugin folder during development:
 morph plugins validate ./my-channel-plugin
 morph plugins channel ./my-channel-plugin --set bot_token="..."
+
+# Serve the channel's webhook at http://127.0.0.1:8788/webhooks/channel/<channel id>:
+morph plugins channel ./my-channel-plugin --webhook-listen 127.0.0.1:8788
 ```
 
 The interface is written down as a TypeScript declaration file, [`assets/schema/morph-plugin-channel.d.ts`](../assets/schema/morph-plugin-channel.d.ts): every function the runtime calls with its request and result, the events a module hands to `host.deliver`, and the channel's `host`, each with what it is for. [`assets/schema/morph-plugin-channel.example.js`](../assets/schema/morph-plugin-channel.example.js) beside it is a module to start from, against a made-up HTTP service; it shows how a module names the declaration file so that an editor checks it.

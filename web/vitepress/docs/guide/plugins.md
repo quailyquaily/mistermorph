@@ -347,6 +347,17 @@ morph plugins channel ./my-channel-plugin
 
 In Console (**Settings › Channels**), built-in and installed channel plugins appear alongside Go channels and can be supervised via `console.managed_runtimes: ["plugin:<channel_id>"]`.
 
+### Inbound webhooks
+
+A channel whose service calls an HTTP address declares the `"webhook"` capability and exports `onWebhook(host, req)`. While the channel runs, requests to `/webhooks/channel/<channel_id>` (and any path below it, with any method) reach that function:
+
+- **Where**: on the Console's address (under its base path, without a Console session) for a channel run in Console, or on `morph plugins channel <plugin> --webhook-listen 127.0.0.1:8788` for a channel run on its own.
+- **Request**: `req` has `method`, `path` (what follows the channel id), `query`, `headers` (lower-case names), `body` (text), and `bodyBase64` (the exact bytes).
+- **Response**: return `{ status?, headers?, body? }`. Returning nothing answers `200` with `{}`; a JSON body is sent as `application/json`, any other as plain text.
+- **Limits**: a body over 1 MiB is answered `413`; a channel that is not running, does not declare `"webhook"`, or does not export `onWebhook` is answered `404`; an `onWebhook` that throws or takes more than 30 seconds is answered `500`.
+- **Signatures**: nobody checks who sent the request. `onWebhook` must verify the service's signature over `bodyBase64` itself and answer `401` when it does not match.
+- **Webhook-only channels**: such a channel may leave `run(host)` out; it is then `online` for as long as it runs.
+
 ## Config
 
 ```yaml

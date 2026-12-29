@@ -59,7 +59,7 @@ The Console is a TSX app on nsh (`0.10.1`). The web Console, the desktop app (`d
 ## Engine Hooks & HTTP Endpoints
 
 - `agent.Engine` itself has no HTTP server; it supports per-step hooks via `agent.Hook` + `agent.WithHook(...)`, tool hooks via `agent.WithToolHooks(...)`, and stop hooks via `agent.WithStopHook(...)`.
-- Inbound HTTP/WebSocket surfaces live in runtime layers: `morph console` (`cmd/mistermorph/consolecmd`), the `/runtime` control API and `POST /poke` triggers (`internal/daemonruntime`), `morph relay serve` (`internal/relaytunnel`), and `morph line` (`internal/channelruntime/line`).
+- Inbound HTTP/WebSocket surfaces live in runtime layers: `morph console` (`cmd/mistermorph/consolecmd`), the `/runtime` control API and `POST /poke` triggers (`internal/daemonruntime`), `morph relay serve` (`internal/relaytunnel`), `morph line` (`internal/channelruntime/line`), and the webhooks of JavaScript channel plugins at `/webhooks/channel/<id>` (`internal/channelruntime/pluginchannel`; served by the Console without a session and by `morph plugins channel --webhook-listen`).
 - Built-in `url_fetch` supports `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, and `DELETE` with optional headers, body, and `auth_profile`.
 
 ## Security & Configuration Tips
