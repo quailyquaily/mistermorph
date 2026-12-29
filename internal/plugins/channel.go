@@ -67,6 +67,7 @@ const (
 	ChannelCapApprovals = "approvals"
 	ChannelCapMentions  = "mentions"
 	ChannelCapPosts     = "posts"
+	ChannelCapWebhook   = "webhook"
 )
 
 var validChannelCapabilities = map[string]bool{
@@ -81,6 +82,7 @@ var validChannelCapabilities = map[string]bool{
 	ChannelCapApprovals: true,
 	ChannelCapMentions:  true,
 	ChannelCapPosts:     true,
+	ChannelCapWebhook:   true,
 }
 
 var reservedBuiltInChannelIDs = map[string]bool{

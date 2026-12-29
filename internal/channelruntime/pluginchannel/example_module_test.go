@@ -19,7 +19,7 @@ import (
 // The functions the runtime calls on a channel module. A function added to the runtime is added
 // to the declaration file (assets/schema/morph-plugin-channel.d.ts) too.
 var channelModuleFunctions = []string{"run", "sendText", "editText", "deleteMessage", "sendFile", "sendTyping", "addReaction",
-	"fetchMedia", "replyMention", "sendProactive", "notifyTargets", "sendApproval", "updateApproval", "createPost"}
+	"fetchMedia", "replyMention", "sendProactive", "notifyTargets", "sendApproval", "updateApproval", "createPost", "onWebhook"}
 
 // The declaration file names every function the runtime calls and no other, and the module to
 // start from (morph-plugin-channel.example.js) runs as it is written: it hands over the messages
@@ -131,7 +131,7 @@ func TestChannelExampleModule(t *testing.T) {
 	}
 
 	host, events, statuses := start(t)
-	for _, name := range []string{"run", "sendText", "editText", "sendTyping", "notifyTargets"} {
+	for _, name := range []string{"run", "sendText", "editText", "sendTyping", "notifyTargets", "onWebhook"} {
 		if !host.HasHook(context.Background(), name) {
 			t.Errorf("the example does not export %s", name)
 		}
@@ -171,6 +171,19 @@ func TestChannelExampleModule(t *testing.T) {
 	var targets []string
 	if err := host.CallHook(ctx, "notifyTargets", nil, &targets); err != nil || !reflect.DeepEqual(targets, []string{"notes_chat:c1"}) {
 		t.Fatalf("notifyTargets = %v, %v", targets, err)
+	}
+	// With the "webhook" capability its onWebhook would be given the service's requests.
+	var refused, taken WebhookResponse
+	hook := WebhookRequest{Method: http.MethodPost, Headers: map[string]string{"x-notes-token": "wrong"}, Body: `{"id":9,"chat":"c1","from":"u1","text":"by webhook"}`}
+	if err := host.CallHook(ctx, "onWebhook", hook, &refused); err != nil || refused.Status != http.StatusUnauthorized {
+		t.Fatalf("onWebhook with a wrong token = %+v, %v", refused, err)
+	}
+	hook.Headers["x-notes-token"] = "nt_123"
+	if err := host.CallHook(ctx, "onWebhook", hook, &taken); err != nil || taken.Status != 0 || taken.Body != nil {
+		t.Fatalf("onWebhook = %+v, %v", taken, err)
+	}
+	if ev := next(t, events); ev.MessageID != "9" || ev.ChatID != "c1" || ev.Text != "by webhook" {
+		t.Errorf("message by webhook = %+v", ev)
 	}
 	stopRun()
 	host.Close()

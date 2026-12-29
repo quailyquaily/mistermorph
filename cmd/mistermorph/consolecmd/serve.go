@@ -753,6 +753,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc(apiPrefix+"/notifications/events", s.withAuth(s.handleNotificationEvents))
 	mux.HandleFunc(apiPrefix+"/pwa/manifest.webmanifest", s.handlePWAManifest)
 	mux.HandleFunc(apiPrefix+"/pwa/icon", s.handlePWAIcon)
+	// A channel plugin's webhook is called by the messaging service, which has no Console session:
+	// it is outside withAuth, and the plugin's onWebhook checks the service's signature itself.
+	mux.HandleFunc(joinBasePath(s.cfg.basePath, pluginWebhookPath), s.handlePluginWebhook)
 
 	if s.localRuntime != nil {
 		runtimePrefix := joinBasePath(s.cfg.basePath, consoleRuntimeAPIPath)
