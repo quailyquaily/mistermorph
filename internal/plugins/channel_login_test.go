@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +25,16 @@ const loginTestStateKey = "sk live/2+x"
 // and escape each write differently from Go's url.QueryEscape and url.PathEscape: they leave ! ' ( ) *
 // as they are.
 const loginTestStatePass = "zq!vx/7 (it's)*~"
+
+// loginTestStatePlus is a string of the sign-in's state with spaces in it, which url.QueryEscape and a
+// form write as +: a + that an address encoded again writes as %2B. loginTestPlusSecret is a secret
+// of the same kind.
+const (
+	loginTestStatePlus  = "sk live/2 x"
+	loginTestPlusSecret = "demo secret/42"
+	// loginTestPlusRepro holds both, written so that reading it as an address twice gives them back.
+	loginTestPlusRepro = "k%3Dsk%2Blive%252F2%252Bx%26s%3Ddemo%2Bsecret%252F42"
+)
 
 // loginTestModule is a channel whose sign-in goes wait -> scanned -> need_code -> confirmed. What
 // it confirms with is chosen by the config field `confirm_with`, so a test can make it misbehave.
@@ -49,7 +60,7 @@ export function loginStart(host) {
   }
   if (kind === "start_code") return { state: { step: 2, ticket: "ticket-internal-1" }, authUrl: "https://login.example/device", userCode: "AB-12", expiresInSec: 99999 };
   return {
-    state: { step: 0, ticket: "ticket-internal-1", key: "` + loginTestStateKey + `", pass: "` + loginTestStatePass + `", nested: { ids: ["device-internal-9"] } },
+    state: { step: 0, ticket: "ticket-internal-1", key: "` + loginTestStateKey + `", pass: "` + loginTestStatePass + `", plus: "` + loginTestStatePlus + `", nested: { ids: ["device-internal-9"] } },
     qrText: "https://login.example/qr/abc",
     message: "Scan with the app",
     expiresInSec: 120,
@@ -74,6 +85,18 @@ export async function loginPoll(host, req) {
     if (kind === "poll_encoded_throws") throw new Error("no answer from " + forms);
     if (kind === "poll_encoded_fetch_fails") await host.fetch(once);
     if (kind === "poll_encoded_says") return { status: "error", message: "no answer from " + forms };
+  }
+  if (kind.startsWith("poll_plus_")) {
+    // A value written as a form writes it (a space is a +), inside an address that was encoded again.
+    const q = (v) => encodeURIComponent(v).replace(/%20/g, "+");
+    const pair = "k=" + q(state.plus) + "&s=" + q(String(host.config.bot_token));
+    const once = encodeURIComponent(pair);
+    const forms = ["` + loginTestPlusRepro + `", once, once.replace(/%2B/g, "%2b"), encodeURIComponent(once), encodeURIComponent(encodeURIComponent(once)),
+      "k%3dsk%2blive%252f2%252Bx%26s%3Ddemo%25252bsecret%2F42"];
+    const plus = String(host.config.server_url || "") + "/cb?next=" + forms.join("&next=");
+    if (kind === "poll_plus_throws") throw new Error("no answer from " + plus);
+    if (kind === "poll_plus_fetch_fails") await host.fetch(plus);
+    if (kind === "poll_plus_says") return { status: "error", message: "no answer from " + plus };
   }
   if (kind === "poll_state_as_key") return { status: "confirmed", values: { [state.ticket]: "x" }, secrets: { bot_token: "tok_new_1" } };
   if (kind === "poll_state_as_secret_key") return { status: "confirmed", secrets: { [state.key]: "x", bot_token: "tok_new_1" } };
@@ -907,6 +930,173 @@ func TestChannelLoginHidesJSEncodedState(t *testing.T) {
 				t.Errorf("LoginPoll says %q of the login's state: %s", leak, text)
 			}
 		})
+	}
+}
+
+// loginPlusLeak is what text still holds of loginTestStatePlus or loginTestPlusSecret, however many
+// times over it was written for an address; "" when it holds none. The text is read as an address
+// again and again, and looked at each time as it is and with its + read as spaces.
+func loginPlusLeak(text string) string {
+	for round := 0; round <= 12; round++ {
+		for _, read := range []string{text, strings.ReplaceAll(text, "+", " ")} {
+			lower := strings.ToLower(read)
+			for _, part := range []string{loginTestStatePlus, loginTestPlusSecret, "sk live", "live/2", "demo secret", "secret/42"} {
+				if strings.Contains(lower, part) {
+					return fmt.Sprintf("%s (read %d times over)", part, round)
+				}
+			}
+		}
+		// Every %XX that reads is read; what does not read stays.
+		var b strings.Builder
+		for i := 0; i < len(text); i++ {
+			if text[i] == '%' && i+2 < len(text) && unhexDigit(text[i+1]) >= 0 && unhexDigit(text[i+2]) >= 0 {
+				b.WriteByte(byte(unhexDigit(text[i+1])<<4 | unhexDigit(text[i+2])))
+				i += 2
+				continue
+			}
+			b.WriteByte(text[i])
+		}
+		if b.String() == text {
+			break
+		}
+		text = b.String()
+	}
+	return ""
+}
+
+// A space that url.QueryEscape or a form wrote as + is %2B once the address is encoded again, and
+// %252B after that: reading such a text twice gives the value back. A state string and a secret are
+// taken out of it in what a login function throws, in what a failed fetch says and in what the
+// function returns, on the routes and for the command.
+func TestChannelLoginHidesPlusEncodedAgain(t *testing.T) {
+	// An address nothing listens at.
+	closed := httptest.NewServer(http.NotFoundHandler())
+	address := closed.URL
+	closed.Close()
+
+	// The test's own check reads what it is given: it finds both values in the text as it was.
+	for _, text := range []string{"?next=" + loginTestPlusRepro, "sk%25252Blive", "demo%2bsecret", "secret%25252f42"} {
+		if loginPlusLeak(text) == "" {
+			t.Fatalf("loginPlusLeak finds nothing in %s", text)
+		}
+	}
+
+	for _, tc := range []struct {
+		kind   string
+		status int
+		field  string
+	}{
+		{kind: "poll_plus_throws", status: http.StatusUnprocessableEntity, field: "error"},
+		{kind: "poll_plus_fetch_fails", status: http.StatusUnprocessableEntity, field: "error"},
+		{kind: "poll_plus_says", status: http.StatusOK, field: "message"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			h := newLoginHarness(t, loginTestManifest)
+			if err := h.store.SetConfig(context.Background(), "qr-chat", ConfigUpdate{
+				Values:  map[string]any{"server_url": address},
+				Secrets: map[string]string{"bot_token": loginTestPlusSecret},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			const first = "/cb?next=k%3D[REDACTED]%26s%3D[REDACTED]&next=k%3D[REDACTED]%26s%3D[REDACTED]&next="
+			session := h.start()
+			h.set("confirm_with", tc.kind)
+			code, out := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session})
+			said, _ := out[tc.field].(string)
+			if code != tc.status || !strings.Contains(said, address+first) {
+				t.Errorf("poll = %d %s, want %d with %s", code, h.lastBody, tc.status, first)
+			}
+			if tc.field == "message" && out["status"] != LoginStatusError {
+				t.Errorf("poll = %s, want the status error", h.lastBody)
+			}
+			for what, text := range map[string]string{"the answer": h.lastBody, "the answer's " + tc.field: said} {
+				if leak := loginPlusLeak(text); leak != "" {
+					t.Errorf("%s says %q: %s", what, leak, text)
+				}
+			}
+
+			// The same step as the command runs it, holding the state itself.
+			h.set("confirm_with", "")
+			start, err := h.store.LoginStart(context.Background(), "qr-chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.set("confirm_with", tc.kind)
+			result, err := h.store.LoginPoll(context.Background(), "qr-chat", start.State, "")
+			text := result.Message
+			if tc.field == "error" {
+				if err == nil {
+					t.Fatalf("LoginPoll = %+v, want a refusal", result)
+				}
+				text = err.Error()
+			} else if err != nil || result.Status != LoginStatusError {
+				t.Fatalf("LoginPoll = %+v, %v", result, err)
+			}
+			if !strings.Contains(text, address+first) {
+				t.Errorf("LoginPoll says %s, want %s in it", text, first)
+			}
+			if leak := loginPlusLeak(text + " " + result.Account); leak != "" {
+				t.Errorf("LoginPoll says %q: %s", leak, text)
+			}
+		})
+	}
+}
+
+// The + that stands for a space is taken out however the address it is in was encoded again, and
+// values that overlap are taken out together.
+func TestLoginHiddenPlusAndOverlaps(t *testing.T) {
+	hidden := &loginHidden{}
+	hidden.hide(loginTestStatePlus, loginTestPlusSecret)
+	for in, want := range map[string]string{
+		"?next=" + loginTestPlusRepro: "?next=k%3D[REDACTED]%26s%3D[REDACTED]",
+		// The + written once, in either case of the digits.
+		`sk%2Blive/2%2bx and sk%2blive%2f2%2Bx`: `[REDACTED] and [REDACTED]`,
+		// Twice, three times and more, and each space its own way.
+		`sk%252Blive%252F2%252Bx`:                                        `[REDACTED]`,
+		`sk%25252Blive/2%2525252bx`:                                      `[REDACTED]`,
+		`sk+live/2%20x sk%2520live/2%252bx`:                              `[REDACTED] [REDACTED]`,
+		`demo%2Bsecret/42 demo%2520secret%2F42`:                          `[REDACTED] [REDACTED]`,
+		`s=demo%25252bsecret%2F42&n=1`:                                   `s=[REDACTED]&n=1`,
+		`sk%` + strings.Repeat("25", maxLoginEncodings-1) + `2Blive/2 x`: `[REDACTED]`,
+		// What only looks alike stays.
+		`sk%2Clive/2 x sk%2Glive/2 x sk%2`: `sk%2Clive/2 x sk%2Glive/2 x sk%2`,
+		`demo-secret/42 demo%2B%2Bsecret`:  `demo-secret/42 demo%2B%2Bsecret`,
+	} {
+		if got := hidden.text(in); got != want {
+			t.Errorf("text(%q) = %q, want %q", in, got, want)
+		}
+		if leak := loginPlusLeak(hidden.text(in)); leak != "" && want != in {
+			t.Errorf("text(%q) still says %q", in, leak)
+		}
+	}
+
+	// A hidden + is not a space: a value with a + in it is found by its +, written either way.
+	hidden = &loginHidden{}
+	hidden.hide("a+b")
+	for in, want := range map[string]string{
+		`a+b a%2Bb a%252bb`: `[REDACTED] [REDACTED] [REDACTED]`,
+		`a b a%20b`:         `a b a%20b`,
+	} {
+		if got := hidden.text(in); got != want {
+			t.Errorf("text(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	hidden = &loginHidden{}
+	hidden.hide("abc", "bcdef", "fgh", "x y", "y z")
+	for in, want := range map[string]string{
+		`abcdef`:              `[REDACTED]`,
+		`<abcdef>`:            `<[REDACTED]>`,
+		`<abcdefgh>`:          `<[REDACTED]>`,
+		`<ab%63d%2565fgh>`:    `<[REDACTED]>`,
+		`<x%2By+z>`:           `<[REDACTED]>`,
+		`<abc bcdef>`:         `<[REDACTED] [REDACTED]>`,
+		`<abcabc> <abcfgh>`:   `<[REDACTED][REDACTED]> <[REDACTED][REDACTED]>`,
+		`<abcde> <bcde> <fg>`: `<[REDACTED]de> <bcde> <fg>`,
+	} {
+		if got := hidden.text(in); got != want {
+			t.Errorf("text(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

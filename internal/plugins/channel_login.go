@@ -192,14 +192,16 @@ func (h *loginHidden) hide(values ...string) {
 // An address writes a byte as it is or as %XX, in either case of the digits; which bytes it writes
 // which way depends on what encoded it (Go's url.QueryEscape and url.PathEscape, JavaScript's
 // encodeURIComponent, encodeURI and escape all differ: only the first two write ! ' ( ) * as %XX),
-// so every byte is looked for both ways. A space may be a +. What was encoded again has its % as
-// %25, up to maxLoginEncodings times over (a bound, so that a long run of %2525… costs no more to
-// read than any other text).
+// so every byte is looked for both ways. A space has a second spelling, the + of url.QueryEscape
+// and of a form, and that + is a byte an address writes like any other: as it is or as %2B. What
+// was encoded again has its % as %25, up to maxLoginEncodings times over (a bound, so that a long
+// run of %2525… costs no more to read than any other text), whichever spelling it was: a space is
+// also %2B, %252B and %25252b, as it is %20, %2520 and %252520.
 func loginWrittenByte(ends []int, s string, i int, c byte) []int {
 	if i >= len(s) {
 		return ends
 	}
-	if s[i] == c || (c == ' ' && s[i] == '+') {
+	if loginSpells(s[i], c) {
 		ends = append(ends, i+1)
 	}
 	if s[i] != '%' {
@@ -211,7 +213,7 @@ func loginWrittenByte(ends []int, s string, i int, c byte) []int {
 			break
 		}
 		written := byte(hi<<4 | lo)
-		if written == c {
+		if loginSpells(written, c) {
 			ends = append(ends, j+2)
 		}
 		// %25 is a %: what follows may be the two digits it was written before.
@@ -220,6 +222,12 @@ func loginWrittenByte(ends []int, s string, i int, c byte) []int {
 		}
 	}
 	return ends
+}
+
+// loginSpells says that the byte b, once every %XX around it is read, spells the byte c: it is c,
+// or it is the + that stands for a space.
+func loginSpells(b, c byte) bool {
+	return b == c || (c == ' ' && b == '+')
 }
 
 func unhexDigit(c byte) int {
@@ -260,8 +268,29 @@ func loginWrittenForm(s string, i int, form string, at, next []int) (end int, _,
 	return end, at, next
 }
 
+// loginWrittenAny is where the longest writing of any hidden form that starts at s[i] ends; -1 when
+// none starts there.
+func (h *loginHidden) loginWrittenAny(s string, i int, starts, at, next []int) (longest int, _, _, _ []int) {
+	longest = -1
+	// The forms that may start here are those whose first byte s writes here.
+	for _, c := range h.firsts {
+		if starts = loginWrittenByte(starts[:0], s, i, c); len(starts) == 0 {
+			continue
+		}
+		for _, form := range h.byFirst[c] {
+			var end int
+			if end, at, next = loginWrittenForm(s, i, form, at, next); end > longest {
+				longest = end
+			}
+		}
+	}
+	return longest, starts, at, next
+}
+
 // text is s without anything hidden: at each place the longest writing of a hidden form that starts
-// there is taken out, so a value that holds another goes whole.
+// there is taken out, so a value that holds another goes whole, and with it every writing of a
+// hidden form that starts inside what is taken out and ends after it, so two values that overlap
+// (abc and bcdef, in abcdef) go together.
 func (h *loginHidden) text(s string) string {
 	if h == nil || len(h.forms) == 0 || s == "" {
 		return s
@@ -273,26 +302,20 @@ func (h *loginHidden) text(s string) string {
 		kept     = 0
 	)
 	for i := 0; i < len(s); {
-		longest := -1
-		// The forms that may start here are those whose first byte s writes here.
-		for _, c := range h.firsts {
-			if starts = loginWrittenByte(starts[:0], s, i, c); len(starts) == 0 {
-				continue
-			}
-			for _, form := range h.byFirst[c] {
-				var end int
-				if end, at, next = loginWrittenForm(s, i, form, at, next); end > longest {
-					longest = end
-				}
-			}
-		}
-		if longest <= i {
+		var end int
+		if end, starts, at, next = h.loginWrittenAny(s, i, starts, at, next); end <= i {
 			i++
 			continue
 		}
+		for j := i + 1; j < end; j++ {
+			var further int
+			if further, starts, at, next = h.loginWrittenAny(s, j, starts, at, next); further > end {
+				end = further
+			}
+		}
 		out.WriteString(s[kept:i])
 		out.WriteString(loginHiddenMark)
-		i, kept = longest, longest
+		i, kept = end, end
 	}
 	if kept == 0 {
 		return s
