@@ -1,0 +1,39 @@
+# Add generic interactive QR and verification-code login flow for channel plugins
+
+## factory · 2026-12-30 00:48
+Add a reusable interactive login protocol (`channel.login` + `loginStart` / `loginPoll` / `loginLogout`) across `internal/plugins`, `cmd/mistermorph/consolecmd`, `cmd/mistermorph/pluginscmd`, and `web/console-nsh` so channel plugins requiring QR scanning, verification codes, or device-code sign-in (such as WeChat iLink and future QR/OAuth channels) can bind and save secret credentials without hardcoded per-channel Go endpoints or bespoke Console login panels.
+
+### 1. Manifest Schema & JS Channel Login Contract
+- Extend `"channel"` in `internal/plugins/channel.go`, `assets/schema/morph-plugin.schema.json`, and `assets/schema/morph-plugin.example.json` with an optional `"login"` object:
+  - `mode`: `"qr" | "code"` (required when `login` is present; `"qr"` renders a QR code from `qrText`, `"code"` renders `authUrl` / `userCode`).
+  - `account_key`?: `string` (optional config field key in `config[]`, e.g. `"bot_id"` or `"account"`, displaying the currently bound account identifier in Settings).
+  - `secret_key`?: `string` (optional primary secret config key in `config[]`, e.g. `"bot_token"`, whose configured status indicates whether the plugin is currently signed in).
+  - `title`?: `string` and `description`?: `string` (optional short UI guidance).
+- Extend `assets/schema/morph-plugin-channel.d.ts` and `assets/schema/morph-plugin-channel.example.js` with optional module exports (invoked in a short-lived `jsvm` host instance with the plugin's current resolved `host.config`, `host.fetch`, `host.storage`, and `host.crypto`):
+  - `loginStart(host: Host): MaybePromise<LoginStartResult>`
+    - `LoginStartResult`: `{ state?: Record<string, unknown>; qrText?: string; authUrl?: string; userCode?: string; message?: string; expiresInSec?: number }`.
+  - `loginPoll(host: Host, req: LoginPollRequest): MaybePromise<LoginPollResult>`
+    - `LoginPollRequest`: `{ state: Record<string, unknown>; verifyCode?: string }`.
+    - `LoginPollResult`: `{ status: "wait" | "scanned" | "need_code" | "confirmed" | "expired" | "error"; state?: Record<string, unknown>; message?: string; account?: string; values?: Record<string, string | number | boolean>; secrets?: Record<string, string> }`.
+  - `loginLogout(host: Host): MaybePromise<void>` (optional remote sign-out hook before clearing credentials).
+
+### 2. Server-Side Login Session Store & Secret Persistence (Zero Token Exposure to Browser)
+- In `cmd/mistermorph/consolecmd/` (and shared helper in `internal/plugins/`):
+  - Expose authenticated Console API routes (and support endpoint proxying under `/api/e/{ref}/...` just like `/api/plugins`):
+    - `POST /api/plugins/{name}/login/start` -> runs `loginStart`, stores `state` in an in-memory TTL session store (10 min max, pruned automatically, capped active sessions), and returns `{ ok: true, session_id, mode, qr_text, auth_url, user_code, message, expires_in_sec }` (`state` stays server-side).
+    - `POST /api/plugins/{name}/login/poll` (`{ session_id, verify_code? }`) -> runs `loginPoll` with stored `state` (updating `state` if returned). When `status === "confirmed"`, validates `values` and `secrets` against the plugin's declared `config[]` fields, atomically saves them via `plugins.Store` (encrypting secrets through the configured secret store / keyring just like `PUT /api/plugins/{name}/config`), deletes the login session, reloads managed runtimes if this channel is enabled, and returns `{ ok: true, status: "confirmed", done: true, connected: true, account, message }` **without sending raw `secrets` back in the HTTP response**.
+    - `POST /api/plugins/{name}/login/logout` -> calls `loginLogout` best-effort if exported, clears `login.secret_key` (and `login.account_key` if set, or keys returned/declared for login) in `plugins.Store`, reloads managed runtimes if active, and returns `{ ok: true }`.
+  - Expose `login` metadata (`mode`, `account_key`, `secret_key`, `title`, `description`) on plugin list/detail JSON payloads returned by `/api/plugins`.
+
+### 3. CLI Command `morph plugins login`
+- Add `morph plugins login <plugin-name | channel-id>` (with `--logout`) in `cmd/mistermorph/pluginscmd/`:
+  - Calls `loginStart`, prints `authUrl` / `userCode` and renders `qrText` in the terminal (or prints the link/QR payload clearly), polls `loginPoll` until terminal status, prompts on stdin when `status === "need_code"`, and persists `values` + `secrets` into `plugins.Store`.
+
+### 4. Generic Console UI Panel (`web/console-nsh`)
+- Create a reusable `PluginLoginPanel` component in `web/console-nsh/components/settings/` (reusing `lib/vendor/qrcode.js` dark-on-light `<Canvas>` QR rendering from `ChannelLoginPanels.tsx`):
+  - Automatically render `PluginLoginPanel` above `PluginConfigSection` whenever an installed/built-in channel plugin has `channel.login` metadata (both in `Settings › Channels` plugin drawer and `Settings › Plugins` detail view).
+  - Show bound status (`account_key` value or configured `secret_key` status) with **Rebind** and **Sign Out** buttons when already signed in; otherwise show **Sign In / Scan QR**, live polling status (`wait`, `scanned`, `expired`, `error`), verification-code `<TextField>` + submit button on `need_code`, and refresh parent plugin config state once `confirmed`.
+
+### 5. Tests & Documentation
+- Update `docs/plugins.md` and `web/vitepress/docs/guide/plugins.md`.
+- Add Go tests in `internal/plugins/` and `cmd/mistermorph/consolecmd/` testing the full `start -> poll (wait -> need_code -> confirmed) -> secret saved without leaking in HTTP response -> logout` lifecycle, plus `web/console-nsh` tests (`nsh check` and `web/console-nsh/scripts/test.sh`) covering `PluginLoginPanel` QR/code rendering and state transitions.

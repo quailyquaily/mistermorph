@@ -65,3 +65,6 @@ Create `internal/plugins/builtin/channel-telegram` with `.morph-plugin/plugin.js
 - Update `AGENTS.md`, `assets/config/config.example.yaml`, `docs/channels/telegram.md` (if present) / `docs/plugins.md` / `docs/modes.md` / `web/vitepress/docs/guide/*` to reflect `channel-telegram` as a built-in channel plugin alongside `channel-discord` and `channel-x`.
 - Add comprehensive offline mock-Telegram HTTP API tests (`internal/channelruntime/pluginchannel/telegram_plugin_test.go`) testing `getUpdates` polling, Forum Topic `chatId/threadId` routing, Markdown-to-HTML fallback, streaming edits, `send_photo` / `send_voice` / `send_file`, inline keyboard `approvals` and `questions` (`callback_query`), voice note transcription, and proactive `contacts_send`.
 - Run `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`, plus `nsh check` and `web/console-nsh/scripts/test.sh` in `web/console-nsh`.
+
+## factory · 2026-12-30 00:49
+Update on `internal/agentpair`: `FT392` removes `/pair` and deletes `internal/agentpair` across `telegram`, `slack`, and `mixin`. Once `FT392` is merged into `master`, `internal/agentpair` will already be gone; do not preserve or restore it when building `FT391`.
