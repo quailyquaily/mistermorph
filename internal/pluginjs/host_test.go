@@ -180,7 +180,15 @@ func TestHostServiceSignalAndHostContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"readonly config:", "fetch(", "readonly storage:", "readonly canvas:", "readState():", "writeState(", "readonly crypto:", "sleep("} {
+	for _, want := range []string{
+		"readonly config:", "fetch(", "readonly storage:", "readonly canvas:", "readState():", "writeState(", "readonly crypto:", "sleep(",
+		"sha256Base64URL(", "randomHex(", "sha256Hex(", "md5Hex(", "hmacSha256Hex(", "hmacSha256Base64(",
+		"gzipBase64(", "gunzipBase64(", "gunzipText(", "aesEncryptBase64(", "aesDecryptBase64(",
+		"aesEncryptCacheFile(", "aesDecryptCacheFile(", "ed25519SignBase64(", "ed25519PrivateToX25519Base64(",
+		"ed25519PublicToX25519Base64(", "x25519SharedKeyBase64(",
+		"export type CryptoInput", "export type AESAlgorithm", "export interface AESBufferRequest",
+		"export interface AESCacheFileRequest", "export interface ProcessedCacheFile",
+	} {
 		if !strings.Contains(string(hostDTS), want) {
 			t.Errorf("morph-plugin-host.d.ts missing %q", want)
 		}
