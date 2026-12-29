@@ -1,5 +1,4 @@
 import {
-  ADMIN_PLATFORM_OPTIONS,
   AWS_REGION_OPTIONS,
   CACHE_TTL_OPTIONS,
   HEARTBEAT_INTERVAL_OPTIONS,
@@ -392,23 +391,6 @@ export const SECURITY_CONFIG_GROUPS = [
       { path: "guard.redaction.patterns", label: "Additional redaction patterns", type: "json", wide: true, editor: "rows", rows: "patterns", addLabel: "Add pattern" },
       { path: "guard.audit.jsonl_path", label: "Audit JSONL path", type: "string", wide: true, placeholder: "<state directory>/<guard directory>/audit/guard_audit.jsonl" },
       { path: "guard.audit.rotate_max_bytes", label: "Audit rotation size", type: "int", editor: "bytes" },
-    ],
-  },
-  {
-    id: "administrators",
-    title: "Administrators",
-    fields: [
-      {
-        path: "admins",
-        label: "Admin identities",
-        type: "string_list",
-        wide: true,
-        editor: "rows",
-        rows: "identities",
-        platforms: ADMIN_PLATFORM_OPTIONS,
-        addLabel: "Add admin",
-        note: "People allowed to start Agent pairing in a private chat. Telegram usernames must already be in Contacts.",
-      },
     ],
   },
   {

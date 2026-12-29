@@ -6,7 +6,6 @@ import type { JSX, ViewRef } from "nsh";
 import { cleanup, keymap, mount, signal, Text, View, Scroll } from "nsh";
 import { configureApiBase, endpointState, localeState } from "../../lib/core/context.js";
 import {
-  ADMIN_PLATFORM_OPTIONS,
   CACHE_TTL_OPTIONS,
   HEARTBEAT_INTERVAL_OPTIONS,
   LOGGING_LEVEL_OPTIONS,
@@ -64,7 +63,6 @@ function Fields() {
   const list = signal("~/.ssh\n/etc");
   const map = signal('{\n  "X-Token": "a"\n}');
   const unreadable = signal('{"a": 1}');
-  const identities = signal("tg:42");
   const patterns = signal("[]");
   const disabled = signal(false);
   return (
@@ -104,8 +102,6 @@ function Fields() {
           label="Odd"
           fallback={<Text testID="rows-fallback">raw editor</Text>}
         />
-        <SettingRows value={identities()} onChange={(v) => identities.set(v)} mode="identities" platforms={ADMIN_PLATFORM_OPTIONS} addLabel="Add admin" label="Admins" testID="rows-identities" />
-        <Out name="rows-identities" value={identities()} />
         <SettingRows value={patterns()} onChange={(v) => patterns.set(v)} mode="patterns" addLabel="Add pattern" label="Patterns" testID="rows-patterns" />
         <Out name="rows-patterns" value={patterns()} />
       </View>
