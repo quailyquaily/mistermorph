@@ -8,6 +8,7 @@ import { boot, hasFeature } from "../../lib/platform";
 import { Button, ConfirmHost, NoticeHost } from "../../components/ui";
 import { CodexAuthDialog, useXAIAuthFlow, XAIAuthDialog } from "../../components/settings/AuthDialogs";
 import { WeChatLoginPanel } from "../../components/settings/ChannelLoginPanels";
+import { PluginLoginPanel } from "../../components/settings/PluginLoginPanel";
 import { MCPSettingsPanel, type MCPServer } from "../../components/settings/MCPSettingsPanel";
 import { PluginsPanel } from "../../components/settings/PluginsPanel";
 import { ConsoleEndpointsPanel, type ConsoleEndpointConfig } from "../../components/settings/ConsoleEndpointsPanel";
@@ -90,6 +91,40 @@ function ChannelsScenario() {
         onChanged={() => {
           report("wechat.changed");
           configured.set(!untracked(configured));
+        }}
+      />
+    </View>
+  );
+}
+
+/**
+ * A channel plugin's sign-in panel on its own. `bound` and `account` are the plugin's settings up
+ * front; each change the panel reports flips them, as reading the plugin again would.
+ */
+function PluginLoginScenario() {
+  const bound = signal(option("bound", false));
+  const login = {
+    mode: option("mode", "qr"),
+    account_key: option("accountKey", "account"),
+    secret_key: option("secretKey", "bot_token"),
+    title: option("title", ""),
+    description: option("description", ""),
+  };
+  const account = option("account", "bot-7");
+  return (
+    <View class="gap-6 p-4">
+      <PluginLoginPanel
+        request={endpointApiFetch}
+        endpointRef={LOCAL}
+        pluginName="qr-chat"
+        login={login}
+        values={bound() ? { account } : {}}
+        secrets={{ bot_token: { configured: bound() } }}
+        disabled={option("disabled", false)}
+        pollMs={option("pollMs", 20)}
+        onChanged={() => {
+          report("plugin-login.changed");
+          bound.set(!untracked(bound));
         }}
       />
     </View>
@@ -348,6 +383,7 @@ const SCENARIOS: Record<string, () => JSX.Element> = {
   ),
   auth: AuthScenario,
   channels: ChannelsScenario,
+  "plugin-login": PluginLoginScenario,
   mcp: () => (
     <WithPaneSaves>
       <MCPScenario />

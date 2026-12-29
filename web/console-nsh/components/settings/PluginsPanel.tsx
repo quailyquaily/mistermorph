@@ -24,6 +24,7 @@ import { pluginInstallApproval } from "../../lib/core/chat-approvals.js";
 import { WorkspaceDirPickerDialog } from "../shared/WorkspaceDirPickerDialog";
 import { SettingSwitch, SettingsCard } from "../settings-page/parts";
 import { PluginConfigSection, type PluginConfigField, type PluginConfigSavePayload } from "./PluginConfigSection";
+import { PluginLoginPanel, type PluginLoginSpec } from "./PluginLoginPanel";
 import type { SecretStatus } from "./SecretInput";
 import { t } from "./DialogShell";
 import { type PaneTarget, SettingsPane, usePaneSave, usePaneTarget } from "./PaneTarget";
@@ -80,6 +81,8 @@ export interface PluginItem {
     icon_data_url?: string;
     contact_protocols?: string[];
     capabilities?: string[];
+    /** The channel's interactive sign-in (QR code, or link and code), if it has one. */
+    login?: PluginLoginSpec;
   };
   channel_problem?: string;
   config_fields?: PluginConfigField[];
@@ -219,6 +222,18 @@ export function PluginsPanel(props: PluginsPanelProps) {
     const ref = props.endpointRef;
     untracked(() => void load(ref));
   });
+
+  /** Reads the list again and leaves the open pane as it is: after a channel's sign-in or sign-out. */
+  async function refresh() {
+    const ref = props.endpointRef;
+    const seq = ++loadSeq;
+    try {
+      const payload = await endpointApiFetch(ref, "/settings/plugins");
+      if (seq === loadSeq && ref === props.endpointRef) apply(payload, ref);
+    } catch {
+      // The pane keeps what it shows; the next load says what is wrong.
+    }
+  }
 
   /** One structural change; true when the agent took it. Its error shows in the pane when one is open. */
   async function change(kind: string, path: string, body: Record<string, unknown>) {
@@ -799,6 +814,24 @@ export function PluginsPanel(props: PluginsPanelProps) {
               </Text>
             </If>
           </View>
+        </If>
+
+        {/* A channel's sign-in, above the settings it fills */}
+        <If when={opened()?.channel?.login}>
+          {(login) => (
+            <View class={opened()?.config_fields?.length || hasSpecs() ? "border-b border-line-faint pb-4" : ""}>
+              <PluginLoginPanel
+                request={endpointApiFetch as any}
+                endpointRef={props.endpointRef}
+                pluginName={opened()?.name ?? ""}
+                login={login()}
+                values={opened()?.config}
+                secrets={opened()?.config_secrets}
+                disabled={busy()}
+                onChanged={() => void refresh()}
+              />
+            </View>
+          )}
         </If>
 
         {/* Auto-saved configuration section */}

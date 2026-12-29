@@ -18,6 +18,7 @@ import {
 } from "../../../components/settings/ConfigSettingsPanel";
 import { EnvManagedField } from "../../../components/settings/EnvManagedField";
 import { PluginConfigSection } from "../../../components/settings/PluginConfigSection";
+import { PluginLoginPanel } from "../../../components/settings/PluginLoginPanel";
 import { InSidePane } from "../../../components/settings/SettingFields";
 import { SecretInput } from "../../../components/settings/SecretInput";
 import { WeChatLoginPanel } from "../../../components/settings/ChannelLoginPanels";
@@ -835,6 +836,20 @@ function ChannelPaneBody(props: { s: SettingsStore; wecomConfig: WeComConfigStat
       <If when={pluginItem()}>
         {(plugin) => (
           <View class="gap-4" testID={`settings-channel-plugin-${plugin().channel?.id || plugin().name}`}>
+            <If when={plugin().channel?.login}>
+              {(login) => (
+                <PluginLoginPanel
+                  request={endpointApiFetch as any}
+                  endpointRef={s.settingsEndpointRef()}
+                  pluginName={plugin().name}
+                  login={login()}
+                  values={plugin().config}
+                  secrets={plugin().config_secrets}
+                  disabled={s.pluginChannelWorking() || s.consoleLoading() || s.consoleSaving()}
+                  onChanged={() => void s.loadChannelPlugins()}
+                />
+              )}
+            </If>
             <If when={(plugin().config_fields?.length || 0) > 0}>
               <PluginConfigSection
                 pluginName={plugin().name}

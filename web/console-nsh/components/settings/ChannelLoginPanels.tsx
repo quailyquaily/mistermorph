@@ -34,20 +34,20 @@ function qrModules(text: string): { size: number; dark: (row: number, col: numbe
     const { size, data } = qr.modules;
     return { size, dark: (row, col) => Boolean(data[row * size + col]) };
   } catch (error) {
-    console.warn("could not draw the WeChat QR code:", (error as Error)?.message || error);
+    console.warn("could not draw the QR code:", (error as Error)?.message || error);
     return null;
   }
 }
 
 /** A QR code drawn dark on light in both themes, so a phone can read it. */
-function QRCode(props: { text: string; size?: number; label?: string }) {
+export function QRCode(props: { text: string; size?: number; label?: string; testID?: string }) {
   const modules = computed(() => (props.text ? qrModules(props.text) : null));
   return (
     <View
       class="items-center justify-center bg-primary-foreground p-2"
       accessibilityLabel={props.label}
       role="image"
-      testID="wechat-login-qr"
+      testID={props.testID ?? "wechat-login-qr"}
       style={{ width: props.size ?? 196, height: props.size ?? 196 }}
     >
       <Canvas
@@ -76,7 +76,7 @@ function QRCode(props: { text: string; size?: number; label?: string }) {
 }
 
 /** The bound account row: its label and id, and the panel's actions. */
-function BoundRow(props: { label: string; id: string; children?: JSX.Element }) {
+export function BoundRow(props: { label: string; id: string; children?: JSX.Element }) {
   return (
     <View class={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 ${CARD_CORNERS} border border-line-faint py-1.5 pl-3 pr-1.5`}>
       <View class="shrink gap-0.5">
@@ -92,7 +92,7 @@ function BoundRow(props: { label: string; id: string; children?: JSX.Element }) 
   );
 }
 
-function Messages(props: { notice: string; error: string }) {
+export function Messages(props: { notice: string; error: string }) {
   return (
     <>
       <If when={props.notice}>
@@ -110,7 +110,7 @@ function Messages(props: { notice: string; error: string }) {
 }
 
 /** A second press within 4 seconds confirms (the panels' unbind and logout). */
-function useConfirmPress() {
+export function useConfirmPress() {
   const confirming = signal(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
   const clear = () => {

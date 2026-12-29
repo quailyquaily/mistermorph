@@ -43,6 +43,7 @@ morph plugins config <name> [set <key>=<value>...]
 morph plugins jobs [<name>]
 morph plugins topic create|send|status|read|stop ...
 morph plugins validate [<folder>]
+morph plugins login <name|channel-id> [--logout]
 morph plugins remove <name>
 ```
 
@@ -346,6 +347,29 @@ morph plugins channel ./my-channel-plugin
 ```
 
 In Console (**Settings › Channels**), built-in and installed channel plugins appear alongside Go channels and can be supervised via `console.managed_runtimes: ["plugin:<channel_id>"]`.
+
+### Interactive sign-in
+
+A channel whose service gives out its token after a QR scan, a verification code, or a device-code page declares `channel.login` and exports `loginStart` and `loginPoll` (and optionally `loginLogout`):
+
+```json
+{
+  "channel": {
+    "id": "qr_chat",
+    "entry": "channel.js",
+    "login": { "mode": "qr", "secret_key": "bot_token", "account_key": "account" }
+  },
+  "config": [
+    { "key": "bot_token", "type": "secret" },
+    { "key": "account", "type": "string" }
+  ]
+}
+```
+
+- `mode` is `"qr"` (a QR code drawn from the `qrText` that `loginStart` returns) or `"code"` (its `authUrl` and `userCode`).
+- `loginPoll` is called until it returns `confirmed`, `expired`, or `error`; `need_code` asks the person for a verification code. With `confirmed` it returns `values` and `secrets`, which are checked against the plugin's `config` fields and saved like settings typed in the Console: secrets go to the system keyring and never reach the browser.
+- Console shows the sign-in above the plugin's settings in **Settings › Channels** and **Settings › Plugins**, with **Rebind** and **Sign out** once signed in.
+- In a terminal: `morph plugins login <plugin-name | channel-id>` (and `--logout`).
 
 ## Config
 
