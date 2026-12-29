@@ -65,3 +65,9 @@ Installs: none reported by the coder.
 Tests: coder ran web/console-nsh/scripts/test.sh - 277 files, 0 failed (279s), incl. plugin-nav and plugin-canvas; manager re-ran `nsh check` (no type errors) and the repo test command `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` - pass.
 Not checked: UI was not looked at visually (tests assert layout, ids, order and tooltips); no /tmp paths outside the run tmp were found by the manager snapshot.
 
+## factory · review · 2026-12-30 00:29
+head: d148d5e084c89ef77d2175556f71a6bd32d77a26
+verdict: pass
+notes:
+- [P3] Go test first run: TestChannelExampleModule and TestJournalCompactWriteLockDoesNotScaleWithPayloadSize failed once, passed on rerun of the full repo test command; no causal link to this diff.
+- [P3] First console run in a throwaway HOME failed to find the Rust default toolchain; with the existing toolchain, nsh check and scripts/test.sh passed (277 files, 0 failed). Manager verified worktree clean, MobileBottomNav.tsx and never paths untouched, diff limited to the 8 planned files, branch merges cleanly with origin/master.
