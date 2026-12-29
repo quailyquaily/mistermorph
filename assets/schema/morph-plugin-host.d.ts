@@ -45,12 +45,11 @@ export interface Host {
     writeState(value: unknown): Promise<{ revision: string }>;
   };
 
-  readonly crypto: {
-    /** The SHA-256 of a text, in base64url without padding. */
-    sha256Base64URL(text: string): string;
-    /** Random bytes as hex: 16 bytes unless told otherwise. */
-    randomHex(bytes?: number): string;
-  };
+  /**
+   * Digests, HMAC, gzip, AES, Ed25519 and X25519, done by the runtime: what a channel needs to
+   * check a webhook's signature, read a compressed frame, or encrypt and decrypt media.
+   */
+  readonly crypto: HostCrypto;
 
   /**
    * Multi-topic Console conversation orchestration. Resolves only when the calling plugin declares
@@ -61,6 +60,173 @@ export interface Host {
 
   /** Waits for a number of milliseconds. */
   sleep(ms: number): Promise<void>;
+}
+
+/**
+ * Bytes given to a `host.crypto` method: a string stands for its UTF-8 bytes, and
+ * `{ base64 }` for the bytes it encodes (standard or URL-safe base64, with or without padding).
+ */
+export type CryptoInput = string | { base64: string };
+
+/**
+ * An AES cipher by key size and mode. ECB and CBC pad with PKCS#7. GCM puts its 16-byte tag
+ * after the ciphertext.
+ */
+export type AESAlgorithm =
+  | "aes-128-ecb"
+  | "aes-256-ecb"
+  | "aes-128-cbc"
+  | "aes-256-cbc"
+  | "aes-128-gcm"
+  | "aes-256-gcm";
+
+/**
+ * Every method but the two cache-file ones returns at once, and throws an Error when it is given
+ * something it cannot use (a key of the wrong size, text that is not base64, data that fails its
+ * check): none returns a partial result. Keys, IVs and binary results are base64; a base64
+ * argument may be standard or URL-safe, with or without padding, and a result is standard base64
+ * with padding unless said otherwise.
+ */
+export interface HostCrypto {
+  /** The SHA-256 of a text, in base64url without padding. */
+  sha256Base64URL(text: string): string;
+  /** Random bytes as hex: 16 bytes unless told otherwise. */
+  randomHex(bytes?: number): string;
+
+  /** The SHA-256 of the data, as lower-case hex. */
+  sha256Hex(data: CryptoInput): string;
+  /** The MD5 of the data, as lower-case hex. For protocols that ask for it; not for security. */
+  md5Hex(data: CryptoInput): string;
+  /** The HMAC-SHA256 of the data under a key, as lower-case hex. */
+  hmacSha256Hex(key: CryptoInput, data: CryptoInput): string;
+  /**
+   * The HMAC-SHA256 of the data under a key, as standard base64 with padding: the form of a
+   * webhook signature header such as `X-Line-Signature`.
+   */
+  hmacSha256Base64(key: CryptoInput, data: CryptoInput): string;
+
+  /** Gzips the data (up to 8 MB) and returns the result as base64. */
+  gzipBase64(data: CryptoInput): string;
+  /**
+   * Decompresses gzip data given as base64 and returns the bytes as base64. Throws when they
+   * come to more than `maxBytes`: 8 MB (8388608) unless given, and never more than that.
+   */
+  gunzipBase64(base64: string, maxBytes?: number): string;
+  /** As `gunzipBase64`, returning the bytes as UTF-8 text; throws when they are not UTF-8. */
+  gunzipText(base64: string, maxBytes?: number): string;
+
+  /**
+   * Encrypts up to 8 MB of data in memory and returns the ciphertext as base64. With no
+   * `ivBase64`, CBC and GCM make a random IV and put it before the ciphertext (16 bytes for
+   * CBC, 12 for GCM); with one, the result is the ciphertext alone.
+   */
+  aesEncryptBase64(req: AESBufferRequest): string;
+  /**
+   * Decrypts what `aesEncryptBase64` returned and returns the plain bytes as base64. With no
+   * `ivBase64`, CBC and GCM read the IV from the start of the data. Throws when the plain bytes
+   * come to more than 8 MB. Only GCM checks the data: it throws on a wrong key, IV or AAD and
+   * on data that was changed. ECB and CBC throw only on a length that is not whole blocks or on
+   * bad padding, which a wrong key usually but not always gives; they may return wrong bytes.
+   */
+  aesDecryptBase64(req: AESBufferRequest): string;
+
+  /**
+   * Channel modules only, with `file_cache_dir` set. Encrypts a file of the cache into a new
+   * file of the cache, a block at a time, so the file's bytes never enter the module's memory.
+   * The input may be as large as the channel's `max_file_bytes`. Rejects, leaving no file, when
+   * `inputPath` is not a file inside the cache or the cipher fails.
+   *
+   * The file ECB and CBC write is what `aesEncryptBase64` returns for the same bytes. The file
+   * GCM writes is in a format of its own, which only `aesDecryptCacheFile` reads: the 12-byte
+   * nonce, then the file in chunks of up to 64 KiB of plaintext, each a 4-byte big-endian length
+   * followed by its ciphertext and tag, sealed with its number and whether it is the last.
+   */
+  aesEncryptCacheFile(req: AESCacheFileRequest): Promise<ProcessedCacheFile>;
+  /**
+   * Channel modules only, with `file_cache_dir` set. Decrypts a file of the cache into a new
+   * file of the cache, as `aesEncryptCacheFile` encrypts one. With no `ivBase64`, CBC reads the
+   * IV from the start of the file. Only GCM checks the file: it rejects, leaving no file, on a
+   * wrong key or AAD and on a file that was changed or cut short. ECB and CBC reject only on a
+   * length that is not whole blocks or on bad padding, which a wrong key usually but not always
+   * gives; for a changed file they may write wrong bytes.
+   */
+  aesDecryptCacheFile(req: AESCacheFileRequest): Promise<ProcessedCacheFile>;
+
+  /**
+   * Signs the data with an Ed25519 key and returns the 64-byte signature as base64, or as
+   * base64url without padding with `urlSafe`: the third part of an EdDSA JWT.
+   */
+  ed25519SignBase64(req: Ed25519SignRequest): string;
+  /**
+   * The X25519 private key of an Ed25519 key (a 32-byte seed or the 64-byte private key): the
+   * first half of the SHA-512 of its seed, clamped.
+   */
+  ed25519PrivateToX25519Base64(privateKeyBase64: string): string;
+  /**
+   * The X25519 public key of a 32-byte Ed25519 public key; throws when it is not on the curve or
+   * is a low-order point, which has no usable X25519 key.
+   */
+  ed25519PublicToX25519Base64(publicKeyBase64: string): string;
+  /** The 32-byte secret two parties share: X25519 of one's private key and the other's public key. */
+  x25519SharedKeyBase64(req: X25519SharedKeyRequest): string;
+}
+
+export interface AESBufferRequest {
+  algorithm: AESAlgorithm;
+  /** 16 bytes for an aes-128 algorithm, 32 for an aes-256 one. */
+  keyBase64: string;
+  /** CBC: 16 bytes. GCM: the 12-byte nonce. Not for ECB. */
+  ivBase64?: string;
+  /** GCM only: data the tag covers besides the ciphertext. */
+  aadBase64?: string;
+  /** What to encrypt, or the ciphertext to decrypt. */
+  data: CryptoInput;
+}
+
+export interface AESCacheFileRequest {
+  algorithm: AESAlgorithm;
+  /** 16 bytes for an aes-128 algorithm, 32 for an aes-256 one. */
+  keyBase64: string;
+  /**
+   * CBC: 16 bytes; a file encrypted with one has no IV at its start. GCM: the 12-byte nonce to
+   * encrypt with; the encrypted file always starts with its nonce. Not for ECB.
+   */
+  ivBase64?: string;
+  /** GCM only: data the tags cover besides the ciphertext. */
+  aadBase64?: string;
+  /** A file in `file_cache_dir`: an absolute path, or one relative to that folder. */
+  inputPath: string;
+  /** A name for the new file; the input's name unless given. */
+  fileName?: string;
+}
+
+/** The file an AES cache-file method wrote, in the channel's folder of `file_cache_dir`. */
+export interface ProcessedCacheFile {
+  /** The absolute path of the new file: a random prefix and `fileName`. */
+  path: string;
+  /** The file's name, made safe, without the prefix. */
+  fileName: string;
+  /** The size of the new file, in bytes. */
+  size: number;
+  /** The MD5 of the new file, as lower-case hex. */
+  md5Hex: string;
+  /** The SHA-256 of the new file, as lower-case hex. */
+  sha256Hex: string;
+}
+
+export interface Ed25519SignRequest {
+  /** A 32-byte seed or the 64-byte private key. */
+  privateKeyBase64: string;
+  data: CryptoInput;
+  /** Return the signature as base64url without padding. */
+  urlSafe?: boolean;
+}
+
+export interface X25519SharedKeyRequest {
+  /** A 32-byte X25519 private key. */
+  privateKeyBase64: string;
+  /** The other party's 32-byte X25519 public key. */
+  publicKeyBase64: string;
 }
 
 export interface FetchInit {

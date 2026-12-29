@@ -160,10 +160,46 @@ const channelPreludeSource = `
 
   const configObj = deepFreeze(JSON.parse(N.configJSON()));
   const channelMeta = deepFreeze(JSON.parse(N.channelJSON()));
-  const cryptoObj = Object.freeze({
+  // A CryptoInput goes to the host as one string: "s" and the text, or "b" and the base64.
+  function cryptoInput(v, name) {
+    if (typeof v === "string") return "s" + v;
+    if (v && typeof v === "object" && typeof v.base64 === "string") return "b" + v.base64;
+    throw new TypeError(name + " must be a string or { base64 }");
+  }
+  function cryptoRequest(req, name) {
+    if (!req || typeof req !== "object") throw new TypeError(name + " takes a request object");
+    return req;
+  }
+  function cryptoDataRequest(req, name) {
+    return JSON.stringify({ ...cryptoRequest(req, name), data: cryptoInput(req.data, "data") });
+  }
+  const cryptoSync = {
     sha256Base64URL: (text) => N.sha256Base64URL(String(text)),
     randomHex: (bytes = 16) => N.randomHex(Number(bytes) || 16),
-  });
+    sha256Hex: (data) => N.sha256Hex(cryptoInput(data, "data")),
+    md5Hex: (data) => N.md5Hex(cryptoInput(data, "data")),
+    hmacSha256Hex: (key, data) => N.hmacSha256Hex(cryptoInput(key, "key"), cryptoInput(data, "data")),
+    hmacSha256Base64: (key, data) => N.hmacSha256Base64(cryptoInput(key, "key"), cryptoInput(data, "data")),
+    gzipBase64: (data) => N.gzipBase64(cryptoInput(data, "data")),
+    gunzipBase64: (base64, maxBytes) => N.gunzipBase64(String(base64), Number(maxBytes) || 0),
+    gunzipText: (base64, maxBytes) => N.gunzipText(String(base64), Number(maxBytes) || 0),
+    aesEncryptBase64: (req) => N.aesEncryptBase64(cryptoDataRequest(req, "aesEncryptBase64")),
+    aesDecryptBase64: (req) => N.aesDecryptBase64(cryptoDataRequest(req, "aesDecryptBase64")),
+    ed25519SignBase64: (req) => N.ed25519Sign(cryptoDataRequest(req, "ed25519SignBase64")),
+    ed25519PrivateToX25519Base64: (privateKeyBase64) => N.ed25519PrivateToX25519(String(privateKeyBase64)),
+    ed25519PublicToX25519Base64: (publicKeyBase64) => N.ed25519PublicToX25519(String(publicKeyBase64)),
+    x25519SharedKeyBase64: (req) => N.x25519SharedKey(JSON.stringify(cryptoRequest(req, "x25519SharedKeyBase64"))),
+  };
+  // The cache-file ciphers run off the VM and belong to the call that started them.
+  function makeCrypto(callId) {
+    const cacheFile = (op, name) => async (req) =>
+      unwrap(N.aesCacheFile(callId, op, JSON.stringify(cryptoRequest(req, name))));
+    return Object.freeze({
+      ...cryptoSync,
+      aesEncryptCacheFile: cacheFile("encrypt", "aesEncryptCacheFile"),
+      aesDecryptCacheFile: cacheFile("decrypt", "aesDecryptCacheFile"),
+    });
+  }
 
   function makeHost(callId) {
     return Object.freeze({
@@ -228,7 +264,7 @@ const channelPreludeSource = `
         read: (arg, limit) => unwrap(N.topicsOp(callId, "read", JSON.stringify(typeof arg === "string" ? (limit === undefined ? { session_id: arg } : { session_id: arg, limit: Number(limit) }) : (arg || {})))),
         stop: (arg) => unwrap(N.topicsOp(callId, "stop", JSON.stringify(typeof arg === "string" ? { session_id: arg } : (arg || {})))),
       }),
-      crypto: cryptoObj,
+      crypto: makeCrypto(callId),
       setStatus: (status) => {
         if (callId > 0 && N.callCanceled(callId)) return;
         N.setStatus(JSON.stringify(status || {}));
@@ -819,6 +855,9 @@ func (h *Host) initVM() error {
 		"deliver":          rt.Function("deliver", 2, h.nativeDeliver),
 		"deliverApproval":  rt.Function("deliverApproval", 2, h.nativeDeliverApproval),
 		"deliverQuestion":  rt.Function("deliverQuestion", 2, h.nativeDeliverQuestion),
+	}
+	for name, fn := range h.cryptoNatives(rt) {
+		native[name] = fn
 	}
 
 	hostScript, err := moejs.CompileScriptWith("get_host.js", "const __h = globalThis.__morphChannelHost; delete globalThis.__morphChannelHost; __h;", moejs.CompileOptions{Context: initCtx})
