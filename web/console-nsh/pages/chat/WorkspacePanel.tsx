@@ -15,7 +15,7 @@ import { PluginCanvasView } from "../../components/plugins/PluginCanvasView";
 import { PluginLogo } from "../../components/plugins/PluginLogo";
 import { topicFromCanvasSession, type CanvasSessionHost, type CanvasSessionStatus } from "../../lib/pluginCanvas";
 import { canvasTopicSessionStatus, rawTopicActivity, refreshTopicActivity, topicsEndpointRef } from "../../lib/topicActivity";
-import { HEAD_TAB_ICON, HEAD_TAB_SIZE, HEAD_TAB_TOUCH, type HeadTab, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
+import { HEAD_TAB_SIZE, HEAD_TAB_TOUCH, type HeadTab, HeadTabs, HeadTabsRule } from "../../components/shared/HeadTabs";
 import type { PartLayoutListener } from "../../components/shared/partProbe";
 import { CHROME_BAR_HEIGHT } from "../../components/frame/metrics";
 import { TopicTagsEditor } from "../../components/chat/TopicTagsEditor";
@@ -445,7 +445,12 @@ export interface WorkspacePanelTab {
   label: string;
   icon?: IconName;
   renderIcon?: HeadTab["renderIcon"];
+  /** The tab's state on its circle's ring alone (`HeadTab.ringOnly`): a Canvas tab, filled by its plugin's logo. */
+  ringOnly?: HeadTab["ringOnly"];
 }
+
+/** A Canvas tab's logo: what the tab's 38pt circle leaves inside its 2pt ring. */
+export const CANVAS_TAB_LOGO_SIZE = 34;
 
 /** The tab row beside the conversation: as tall as a page's head, its 44pt circles 6pt down, centred on the toolbar pill's buttons' line (28pt down). */
 const PANEL_TABS_HEIGHT = 57;
@@ -505,7 +510,7 @@ export function WorkspacePanelTabs(props: {
       testID="chat-workspace-tabs"
     >
       <HeadTabs
-        tabs={props.tabs.map((tab) => ({ id: tab.id, label: tab.label, icon: tab.icon ?? "PhInfo", renderIcon: tab.renderIcon }))}
+        tabs={props.tabs.map((tab) => ({ id: tab.id, label: tab.label, icon: tab.icon ?? "PhInfo", renderIcon: tab.renderIcon, ringOnly: tab.ringOnly }))}
         value={props.value}
         onChange={(id) => props.onChange(id)}
         mobile={props.phone}
@@ -651,21 +656,19 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
           id: plugin.name,
           label: plugin.title,
           icon: "PhPuzzlePiece" as const,
-          renderIcon: ({ selected, onLayout }) => (
+          // The logo fills the tab's circle: a 34pt disc inside the 38pt circle's 2pt ring, which
+          // tells the tab's state. Without a logo, and until one decodes, the same disc with a glyph.
+          ringOnly: true,
+          renderIcon: ({ onLayout }) => (
             <PluginLogo
               endpointRef={c.submitEndpointRef()}
               name={plugin.name}
               logoHash={plugin.logoHash}
-              size={20}
+              shape="circle"
+              size={CANVAS_TAB_LOGO_SIZE}
               onLayout={onLayout}
               testID={`chat-canvas-tab-logo-${plugin.name}`}
-              fallback={
-                <Icon
-                  name="PhPuzzlePiece"
-                  size={BAR_ICON_SIZE}
-                  color={selected() ? HEAD_TAB_ICON.selected : HEAD_TAB_ICON.idle}
-                />
-              }
+              fallback={<Icon name="PhPuzzlePiece" size={BAR_ICON_SIZE} color="logo-foreground" />}
             />
           ),
         }))}

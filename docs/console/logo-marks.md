@@ -19,3 +19,14 @@ Console, on a filled plate with a hairline.
    compatible ones and its models. `anthropic.png` (near black on cream) is not shown.
 
 `tests/logo-marks.test.tsx` checks this.
+
+## Plugin logos
+
+A plugin's logo (`components/plugins/PluginLogo.tsx`) is round in a Canvas tab and a rounded square
+everywhere else. In a Canvas tab it fills the tab's circle: a 34pt disc inside the 38pt circle's
+2pt ring, on the same light `logo` plate, which a transparent logo shows through. A plugin without
+a logo, and any logo until its image decodes, shows that disc with a 16pt puzzle piece in
+`logo-foreground`. The ring tells the tab's state: none at rest, a line under the pointer and
+pressed, blue while selected, the foreground's colour while the keyboard is on the tab.
+
+`tests/canvas-tab-logo.test.tsx` and `tests/plugin-canvas.test.tsx` check this.

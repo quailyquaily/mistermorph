@@ -1,4 +1,5 @@
-// PluginLogo renders a plugin's validated square logo fetched from GET /plugins/logo through the
+// PluginLogo renders a plugin's validated square logo (a rounded square, or a circle where the
+// caller asks for one: a Canvas tab) fetched from GET /plugins/logo through the
 // Console's authenticated download proxy, with a bounded LRU cache cleared on logout and a
 // PhPuzzlePiece fallback shown until the image decodes (or whenever it is absent or fails).
 import { Buffer } from "buffer";
@@ -21,15 +22,32 @@ export interface PluginLogoProps {
   /** Side length in points (default 32). */
   size?: number;
   /**
-   * Optional caller-controlled fallback element (for example a bare 16pt PhPuzzlePiece inside a
-   * Canvas HeadTab circle). When provided, the rounded-square plate (`bg-logo border border-line`)
-   * appears only once the image is usable.
+   * The plate's shape: a rounded square (the default, everywhere but a Canvas tab) or a circle (a
+   * Canvas tab, whose circle the logo fills).
+   */
+  shape?: PluginLogoShape;
+  /**
+   * Optional caller-controlled fallback element. On a square, the plate (`bg-logo border
+   * border-line`) appears only once the image is usable, so the fallback stands bare until then. On
+   * a circle the round `bg-logo` plate is always there, under the fallback (a Canvas tab's 16pt
+   * PhPuzzlePiece in `logo-foreground`) and then under the image: nothing changes shape when the
+   * image arrives.
    */
   fallback?: JSX.Element;
   /** Optional layout callback for parent layout probes (e.g. HeadTabs). */
   onLayout?: (event: any) => void;
   class?: string;
   testID?: string;
+}
+
+export type PluginLogoShape = "square" | "circle";
+
+/**
+ * The corners of a logo's plate, image clip and hairline: a circle's are fully round (and not a
+ * squircle's), a square's the control radius fitted to its side.
+ */
+export function pluginLogoCornersClass(shape: PluginLogoShape | undefined, size: number): string {
+  return shape === "circle" ? "rounded-full" : cornersClass(fittingRadius(RADIUS.control, size));
 }
 
 const CACHE_LIMIT = 200;
@@ -111,7 +129,8 @@ export function PluginLogo(props: PluginLogoProps) {
   );
   const loaded = () => Boolean(image.usable());
   const dimension = () => props.size ?? 32;
-  const corners = () => cornersClass(fittingRadius(RADIUS.control, dimension()));
+  const circle = () => props.shape === "circle";
+  const corners = () => pluginLogoCornersClass(props.shape, dimension());
   const fillClass = () => `${corners()} bg-logo overflow-hidden`;
   const hairlineClass = () => `absolute left-0 top-0 ${corners()} border border-line`;
   const defaultFallbackSize = () => Math.max(12, Math.round(dimension() * 0.5));
@@ -158,12 +177,13 @@ export function PluginLogo(props: PluginLogoProps) {
         testID={props.testID}
         accessibilityElementsHidden
         onLayout={props.onLayout}
-        class={`relative shrink-0 items-center justify-center ${props.class ?? ""}`}
+        // A circle's plate is the container's own, so the fallback sits on it and the image over it.
+        class={`relative shrink-0 items-center justify-center ${circle() ? fillClass() : ""} ${props.class ?? ""}`}
         style={{ width: dimension(), height: dimension(), minWidth: dimension() }}
       >
         <If when={!loaded()}>{props.fallback}</If>
         <View
-          class={loaded() ? fillClass() : "overflow-hidden"}
+          class={circle() ? `${corners()} overflow-hidden` : loaded() ? fillClass() : "overflow-hidden"}
           style={{ position: "absolute", left: 0, top: 0, width: dimension(), height: dimension(), pointerEvents: "none" }}
         >
           <ImageOf use={image} testID={imageTestID()} class="absolute left-0 top-0" style={{ width: dimension(), height: dimension(), objectFit: "cover" }} />

@@ -2566,14 +2566,19 @@ test("plugin logos render in TopicPluginsDialog and Canvas tabs with fallback, a
     },
   });
 
-  // Open the Canvas sidebar: both tabs render 20pt PluginLogo containers inside their 38pt tabs.
+  // Open the Canvas sidebar: both tabs render 34pt round PluginLogo plates, each filling its 38pt tab's
+  // circle inside the 2pt ring (centred in it); the tab and its circle stay 38pt.
   await app.waitFor("id:chat-canvas-toggle");
   await app.press("id:chat-canvas-toggle");
   await app.waitFor("id:chat-canvas-tab-logo-board");
   await app.waitFor("id:chat-canvas-tab-logo-notes");
-  expect(app.layout("id:chat-canvas-tab-logo-board")?.width).toBe(20);
-  expect(app.layout("id:chat-canvas-tab-logo-board")?.height).toBe(20);
-  expect(app.layout("id:chat-canvas-tab-logo-notes")?.width).toBe(20);
+  for (const name of ["board", "notes"]) {
+    const logo = app.layout(`id:chat-canvas-tab-logo-${name}`)!;
+    const tab = app.layout(`id:chat-canvas-tab-${name}`)!;
+    expect([name, logo.width, logo.height]).toEqual([name, 34, 34]);
+    expect([name, tab.width, tab.height]).toEqual([name, 38, 38]);
+    expect([name, logo.x - tab.x, logo.y - tab.y]).toEqual([name, 2, 2]);
+  }
   expect(app.shows("id:chat-canvas-tab-notes-selected")).toBe(true);
   expect(app.shows("id:chat-canvas-tab-board-idle")).toBe(true);
   await app.waitUntil(() => logoRequests.length === 1);
@@ -2584,8 +2589,8 @@ test("plugin logos render in TopicPluginsDialog and Canvas tabs with fallback, a
   expect({ x: tabImage.x, y: tabImage.y, width: tabImage.width, height: tabImage.height }).toEqual({
     x: tabPlate.x,
     y: tabPlate.y,
-    width: 20,
-    height: 20,
+    width: 34,
+    height: 34,
   });
 
   // Open TopicPluginsDialog: both plugins show 32pt leading PluginLogo plates (board hits cache).
