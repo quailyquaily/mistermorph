@@ -1,6 +1,6 @@
 ---
 branch: factory/FT394-pluginchannel-binary-ws-raw-upload-and-download-digests
-round: 1
+round: 2
 ---
 # Add binary WebSocket frames, subprotocols, streaming raw uploadFile, and downloadToCache digests to ChannelHost
 
@@ -67,3 +67,14 @@ notes:
 - [P2] internal/pluginjs/jsvm/host.go:2504: TrimRight(..., "=") strips any number of padding characters, so sendBinary("====") sends an empty frame and sendBinary("YQ===") sends 0x61; decode padded and unpadded forms separately and reject wrong padding while keeping a legitimately empty string valid.
 - [P3] internal/channelruntime/pluginchannel/transport_test.go:263: upload tests assert content/length/307 resend but cannot catch a regression to whole-file buffering; 308, timeout, response cap, and contentType-vs-header precedence have no direct assertions (review probes for the latter four passed).
 - [P3] internal/channelruntime/pluginchannel/transport_test.go:438: digest tests lack a maxBytes boundary assertion (review probe: 4-byte file passes at limit 4, rejects and cleans at limit 3).
+
+## factory · 2026-12-30 03:53
+Fix round 2 built on `factory/FT394-pluginchannel-binary-ws-raw-upload-and-download-digests` at `811208b25`: fixes the review P1 at its root — `downloadToCache` keeps `expectedSha256`/`expectedMd5` as raw JSON so an absent field is told apart from an explicitly given empty/blank/null/non-string value; only an absent (or `undefined`, dropped by JSON.stringify) field means no check, anything else must be 64/32 hex chars or it rejects before the cache directory is made or any request is sent. New test cases cover empty SHA-256, blank MD5, empty MD5 beside a correct SHA-256, null SHA-256 and numeric MD5 (each rejects, leaves no file, sends no request) plus both fields undefined downloading normally. Docs updated in `morph-plugin-channel.d.ts`, `docs/plugins.md`, `web/vitepress/docs/guide/plugins.md`.
+
+Decisions: fail closed on `null` too — only absent/`undefined` means no check; non-string values get the same "must be N hex characters" error instead of a raw JSON error; surrounding whitespace around a valid digest is still trimmed. No replan: the round-1 design held, this was an isolated present-vs-absent distinction bug.
+
+Installs: none beyond what the repo pins (Go modules into a throwaway HOME under TMPDIR).
+
+Tests: full gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages ok per coder; manager re-verified gofmt, `go vet ./...` and `go test ./internal/pluginjs/... ./internal/channelruntime/pluginchannel/...`). No `never` path changed; paths appearing in `/tmp` during the run (`/tmp/ft8-diff-review.txt`, `/tmp/ft8-mergetree-review.txt`) recorded in `outside`, not named after this item.
+
+Not checked: no real service run (Mixin Blaze, S3/Slack upload URLs, WhatsApp media); `.d.ts` not type-checked with `tsc`; Console/vitepress builds not run (one Markdown sentence there). UI: no Console UI changed.
