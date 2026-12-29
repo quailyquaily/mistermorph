@@ -229,3 +229,9 @@ notes:
 - Tests: factory test (gofmt clean, go vet ./..., go test ./...) passes; `nsh check` passes (nsh 0.10.1, its TypeScript download is routine, no other install); `web/console-nsh/scripts/test.sh` passes (276 files, 0 failed, including plugin-canvas's 70 cases). A first Console run in the review copy stopped on a missing testdata file (internal/relaye2e/testdata/vectors.json) and passed in full on rerun with it present: a review-environment issue, not a branch failure.
 - Not checked: nobody looked in a running Console — light/dark, full-bleed, transparent and no-logo logos, live ring states — nor on desktop/Android for the round clip. That still needs a person's eyes before ship.
 Moved to ready/.
+
+## factory · 2026-12-29 12:26
+Shipped in v0.3.225. Merge commit 2e41488cac369862c5867de89b9929f6237917e2 (into master 9c95dcb63e23a2b39ae458dc89607c9551e5f534, pushed). No linked issue/PR to close: no source header and no owner Closes/Fixes/Resolves link. Branch factory/FT385-canvas-tab-plugin-logo-fills-circle kept: factory.toml has no ship clean action.
+Tests on merged base: factory test pass (gofmt clean, go vet ./..., go test ./... with GOTOOLCHAIN=go1.27.5); nsh check pass; console scripts/test.sh pass (277 files, 0 failed).
+Review leftovers (P2/P3, not blocking): [P2] hovering the selected tab lets line cover the selected blue ring; [P3] shape/ring tests check helpers/constants rather than the Canvas call site; [P3] plugin-canvas mock pins layout only. No person has looked at the UI in a running Console (light/dark, full-bleed/transparent/no-logo, desktop/Android) — still needs eyes.
+Moved to done/.
