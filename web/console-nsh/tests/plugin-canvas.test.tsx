@@ -2581,6 +2581,9 @@ test("plugin logos render in TopicPluginsDialog and Canvas tabs with fallback, a
   }
   expect(app.shows("id:chat-canvas-tab-notes-selected")).toBe(true);
   expect(app.shows("id:chat-canvas-tab-board-idle")).toBe(true);
+  // The logo tells the selected tab: full strength, the other faded (and gray), glyph or image.
+  const logoOpacity = (name: string) => Math.round((app.viewStyle(`id:chat-canvas-tab-logo-${name}`)?.opacity ?? -1) * 100) / 100;
+  expect([logoOpacity("notes"), logoOpacity("board")]).toEqual([1, 0.6]);
   await app.waitUntil(() => logoRequests.length === 1);
   expect(logoRequests).toEqual(["/plugins/logo?name=board&v=aabbccddeeff0011"]);
   await app.waitFor("id:chat-canvas-tab-logo-board-image");
@@ -2592,6 +2595,13 @@ test("plugin logos render in TopicPluginsDialog and Canvas tabs with fallback, a
     width: 34,
     height: 34,
   });
+  // Choosing the other tab swaps them, and back.
+  await app.press("id:chat-canvas-tab-board");
+  await app.waitFor("id:chat-canvas-tab-board-selected");
+  expect([logoOpacity("notes"), logoOpacity("board")]).toEqual([0.6, 1]);
+  await app.press("id:chat-canvas-tab-notes");
+  await app.waitFor("id:chat-canvas-tab-notes-selected");
+  expect([logoOpacity("notes"), logoOpacity("board")]).toEqual([1, 0.6]);
 
   // Open TopicPluginsDialog: both plugins show 32pt leading PluginLogo plates (board hits cache).
   await app.waitFor("id:chat-composer-add");

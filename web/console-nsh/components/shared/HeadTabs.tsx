@@ -33,8 +33,10 @@ export interface HeadTab<T extends string = string> {
   /** Optional custom icon renderer inside the 38pt circular tab (preserves selection tint and focus ring). */
   renderIcon?: (opts: { selected: () => boolean; onLayout: (event: any) => void }) => JSX.Element;
   /**
-   * The tab's state is told by its circle's 2pt ring alone, with no tint or fill (a Canvas tab,
-   * whose 34pt logo fills the circle inside the ring): see `HEAD_TAB_RING_CIRCLE_CLASS`.
+   * The tab's circle takes no tint or fill, only its 2pt ring under the pointer, pressed and under
+   * the keyboard (a Canvas tab, whose 34pt logo fills the circle inside the ring). What the tab
+   * shows tells whether it is selected (`renderIcon`'s `selected`): the circle draws nothing for
+   * that. See `HEAD_TAB_RING_CIRCLE_CLASS`.
    */
   ringOnly?: boolean;
 }
@@ -56,18 +58,18 @@ const headTabCircleClass = (size: "lg" | "md" = "md", ringOnly = false) =>
     ? `${circleButtonClass({ size })
         .split(/\s+/)
         .filter((cls) => !/^(hover|active):/.test(cls))
-        .join(" ")} border-2 border-transparent group-hover:border-line group-active:border-line group-selected:border-blue group-focus-visible:border-foreground`
+        .join(" ")} border-2 border-transparent group-hover:border-line group-active:border-line group-focus-visible:border-blue`
     : `${circleButtonClass({ size })
         .split(/\s+/)
         .map((cls) => (/^(hover|active):/.test(cls) ? `group-${cls}` : cls))
         .join(" ")} border-2 border-transparent group-selected:${CIRCLE_BUTTON_ON_FILL} group-focus-visible:border-blue`;
 export const HEAD_TAB_CIRCLE_CLASS = headTabCircleClass("md");
 /**
- * A ring-only tab's circle (`HeadTab.ringOnly`): the same 38pt circle, whose 2pt ring alone tells
- * the tab's state, round the 34pt that is left for what the tab shows. No ring at rest, a line
- * under the pointer and pressed, blue while the tab is selected, and the foreground's colour while
- * the keyboard is on it (the last, so that a focused selected tab is told from a selected one). No
- * tint and no hover or press fill: they would lie under what fills the circle.
+ * A ring-only tab's circle (`HeadTab.ringOnly`): the same 38pt circle, with a 2pt ring round the
+ * 34pt that is left for what the tab shows. No ring at rest, selected or not (what the tab shows
+ * tells the selected tab), a line under the pointer and pressed, and blue while the keyboard is on
+ * it, as on every other head tab. No tint and no hover or press fill: they would lie under what
+ * fills the circle.
  */
 export const HEAD_TAB_RING_CIRCLE_CLASS = headTabCircleClass("md", true);
 

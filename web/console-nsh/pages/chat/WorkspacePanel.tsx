@@ -445,12 +445,20 @@ export interface WorkspacePanelTab {
   label: string;
   icon?: IconName;
   renderIcon?: HeadTab["renderIcon"];
-  /** The tab's state on its circle's ring alone (`HeadTab.ringOnly`): a Canvas tab, filled by its plugin's logo. */
+  /** No tint or fill on the tab's circle (`HeadTab.ringOnly`): a Canvas tab, filled by its plugin's logo, which tells the selected tab itself. */
   ringOnly?: HeadTab["ringOnly"];
 }
 
 /** A Canvas tab's logo: what the tab's 38pt circle leaves inside its 2pt ring. */
 export const CANVAS_TAB_LOGO_SIZE = 34;
+
+/**
+ * How a Canvas tab's logo tells the selected tab: the selected one in its own colours, the others
+ * gray and faded (the image and the fallback glyph alike). Nothing else marks the selected tab.
+ */
+export function canvasTabLogoStyle(selected: boolean): { filter: string | undefined; opacity: number } {
+  return selected ? { filter: undefined, opacity: 1 } : { filter: "grayscale(1)", opacity: 0.6 };
+}
 
 /** The tab row beside the conversation: as tall as a page's head, its 44pt circles 6pt down, centred on the toolbar pill's buttons' line (28pt down). */
 const PANEL_TABS_HEIGHT = 57;
@@ -656,10 +664,12 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
           id: plugin.name,
           label: plugin.title,
           icon: "PhPuzzlePiece" as const,
-          // The logo fills the tab's circle: a 34pt disc inside the 38pt circle's 2pt ring, which
-          // tells the tab's state. Without a logo, and until one decodes, the same disc with a glyph.
+          // The logo fills the tab's circle: a 34pt disc inside the 38pt circle's 2pt ring (drawn
+          // under the pointer, pressed and under the keyboard only). The selected tab's logo keeps
+          // its colours and the others are gray and faded. Without a logo, and until one decodes,
+          // the same disc with a glyph, quieted the same way.
           ringOnly: true,
-          renderIcon: ({ onLayout }) => (
+          renderIcon: ({ selected, onLayout }) => (
             <PluginLogo
               endpointRef={c.submitEndpointRef()}
               name={plugin.name}
@@ -667,6 +677,7 @@ export function CanvasPanel(props: { c: ChatController; trailing?: any; phone?: 
               shape="circle"
               size={CANVAS_TAB_LOGO_SIZE}
               onLayout={onLayout}
+              style={canvasTabLogoStyle(selected())}
               testID={`chat-canvas-tab-logo-${plugin.name}`}
               fallback={<Icon name="PhPuzzlePiece" size={BAR_ICON_SIZE} color="logo-foreground" />}
             />

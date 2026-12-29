@@ -1,5 +1,6 @@
 // A Canvas tab's plugin logo fills the tab's circle (pages/chat/WorkspacePanel.tsx's CanvasPanel): a
-// 34pt round plate inside the 38pt circle's 2pt ring, and the ring alone tells the tab's state.
+// 34pt round plate inside the 38pt circle's 2pt ring. The ring is for the pointer and the keyboard
+// only: the logo tells the selected tab, in its own colours while the others are gray and faded.
 // Headless runs read neither a corner nor a border's colour, so these are the classes the two are
 // drawn with: the logo's corners by shape (`pluginLogoCornersClass`), and a ring-only tab's circle
 // (`HEAD_TAB_RING_CIRCLE_CLASS`) beside every other head tab's (`HEAD_TAB_CIRCLE_CLASS`). Where the
@@ -9,7 +10,7 @@ import { cornersClass, fittingRadius, RADIUS } from "../components/corners";
 import { pluginLogoCornersClass } from "../components/plugins/PluginLogo";
 import { HEAD_TAB_CIRCLE_CLASS, HEAD_TAB_RING_CIRCLE_CLASS, HEAD_TAB_SMALL_SIZE } from "../components/shared/HeadTabs";
 import { CIRCLE_BUTTON_ON_FILL } from "../components/ui";
-import { CANVAS_TAB_LOGO_SIZE } from "../pages/chat/WorkspacePanel";
+import { CANVAS_TAB_LOGO_SIZE, canvasTabLogoStyle } from "../pages/chat/WorkspacePanel";
 
 test("a circle logo is fully round and no squircle; a square one keeps its fitted control radius at every size", () => {
   expect(pluginLogoCornersClass("circle", 34)).toBe("rounded-full");
@@ -30,7 +31,7 @@ test("a Canvas tab's logo is what the 38pt circle leaves inside its 2pt ring", (
   expect(HEAD_TAB_RING_CIRCLE_CLASS.split(/\s+/).includes("border-2")).toBe(true);
 });
 
-test("a ring-only tab's circle tells its state by the ring alone: no tint, no hover or press fill", () => {
+test("a ring-only tab's circle has no ring or tint for the selected tab, and no hover or press fill", () => {
   const classes = HEAD_TAB_RING_CIRCLE_CLASS.split(/\s+/);
   // The same 38pt round box as every head tab's.
   for (const cls of ["relative", "size-[38px]", "rounded-full", "items-center", "justify-center", "border-2", "border-transparent"]) {
@@ -39,16 +40,24 @@ test("a ring-only tab's circle tells its state by the ring alone: no tint, no ho
   // Nothing fills it, in any state: the logo's plate does.
   expect(classes.filter((cls) => /(^|:)bg-/.test(cls))).toEqual([]);
   expect(classes.includes(`group-selected:${CIRCLE_BUTTON_ON_FILL}`)).toBe(false);
-  // The ring: none at rest, a line under the pointer and pressed, blue selected, the foreground's for the keyboard.
+  // The ring: none at rest, a line under the pointer and pressed, blue for the keyboard.
   expect(classes.filter((cls) => /(^|:)border-(?!2$)/.test(cls))).toEqual([
     "border-transparent",
     "group-hover:border-line",
     "group-active:border-line",
-    "group-selected:border-blue",
-    "group-focus-visible:border-foreground",
+    "group-focus-visible:border-blue",
   ]);
-  // The keyboard's ring is the last, so a focused selected tab is told from a selected one.
-  expect(classes[classes.length - 1]).toBe("group-focus-visible:border-foreground");
+  // Being selected draws nothing on the circle: no ring, no tint.
+  expect(classes.filter((cls) => /(^|:)group-selected:/.test(cls))).toEqual([]);
+  expect(classes.includes("group-selected:border-blue")).toBe(false);
+  expect(classes.includes("group-selected:bg-blue/12")).toBe(false);
+  // The keyboard's ring is the last, over the pointer's line.
+  expect(classes[classes.length - 1]).toBe("group-focus-visible:border-blue");
+});
+
+test("a Canvas tab's logo tells the selected tab: its own colours, the others gray and faded", () => {
+  expect(canvasTabLogoStyle(true)).toEqual({ filter: undefined, opacity: 1 });
+  expect(canvasTabLogoStyle(false)).toEqual({ filter: "grayscale(1)", opacity: 0.6 });
 });
 
 test("every other head tab keeps its circle: the blue tint while selected, the fills, a blue ring for the keyboard", () => {
@@ -66,7 +75,7 @@ test("every other head tab keeps its circle: the blue tint while selected, the f
   ]) {
     expect([cls, classes.includes(cls)]).toEqual([cls, true]);
   }
-  for (const cls of ["group-hover:border-line", "group-active:border-line", "group-selected:border-blue", "group-focus-visible:border-foreground"]) {
+  for (const cls of ["group-hover:border-line", "group-active:border-line", "group-selected:border-blue"]) {
     expect([cls, classes.includes(cls)]).toEqual([cls, false]);
   }
   expect(HEAD_TAB_CIRCLE_CLASS).not.toBe(HEAD_TAB_RING_CIRCLE_CLASS);
