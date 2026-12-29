@@ -36,6 +36,11 @@ export interface PluginLogoProps {
   fallback?: JSX.Element;
   /** Optional layout callback for parent layout probes (e.g. HeadTabs). */
   onLayout?: (event: any) => void;
+  /**
+   * Extra style for the logo's root view, over its size: how a caller quiets the whole logo, its
+   * fallback glyph included (an unselected Canvas tab's grayscale and opacity).
+   */
+  style?: Record<string, unknown>;
   class?: string;
   testID?: string;
 }
@@ -179,7 +184,7 @@ export function PluginLogo(props: PluginLogoProps) {
         onLayout={props.onLayout}
         // A circle's plate is the container's own, so the fallback sits on it and the image over it.
         class={`relative shrink-0 items-center justify-center ${circle() ? fillClass() : ""} ${props.class ?? ""}`}
-        style={{ width: dimension(), height: dimension(), minWidth: dimension() }}
+        style={{ width: dimension(), height: dimension(), minWidth: dimension(), ...(props.style ?? {}) }}
       >
         <If when={!loaded()}>{props.fallback}</If>
         <View
@@ -201,7 +206,7 @@ export function PluginLogo(props: PluginLogoProps) {
       accessibilityElementsHidden
       onLayout={props.onLayout}
       class={`relative shrink-0 items-center justify-center ${fillClass()} ${props.class ?? ""}`}
-      style={{ width: dimension(), height: dimension(), minWidth: dimension() }}
+      style={{ width: dimension(), height: dimension(), minWidth: dimension(), ...(props.style ?? {}) }}
     >
       <If when={!loaded()}>
         <Icon name="PhPuzzlePiece" size={defaultFallbackSize()} color="logo-foreground" />
