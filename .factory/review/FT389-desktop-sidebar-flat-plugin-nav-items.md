@@ -1,3 +1,7 @@
+---
+branch: factory/FT389-desktop-sidebar-flat-plugin-nav-items
+round: 1
+---
 # Console desktop sidebar: render plugin nav items flat without a Plugins header or collapse
 
 ## factory · 2026-12-29 23:54
@@ -43,3 +47,21 @@ Requested by the owner after trying `FT386`:
      - Phone `Plugins` bottom-bar slot and sheet tests continue to pass unchanged.
    - Update the wide-window sidebar description in `docs/plugins.md` and `web/vitepress/docs/guide/plugins.md` to reflect flat plugin rows between two dividers in the sidebar (while keeping the phone `Plugins` slot + sheet description).
    - Run `nsh check` and `web/console-nsh/scripts/test.sh` in `web/console-nsh`, plus the repository's `test` command.
+
+## factory · plan · 2026-12-30 00:18
+Behaviour: desktop sidebar (expanded and 52pt folded rail) renders enabled nav/both plugin pages as flat NavLink rows between primary pages and system pages, separated by nav-plugins-separator below Memories and nav-separator above Usage/Settings; no PLUGINS header, count, caret, popover rail, or group folding. Zero nav/both plugins: nav-plugins-separator absent and items unchanged. Phone MobileBottomNav untouched.
+Design: NavList owns ordering; activeId matches the active row directly (plugin row or non-separator item) so highlight/BandEdge track it in both collapsed states. Keep PluginNavLogo, alphabetical ordering, splitNavItems, navMotion ordering. Dead sidebarPluginsCollapsed state removed from lib/shell.ts; nav_manage_plugins kept for the phone.
+Scope: Sidebar.tsx, shell.ts dead code, plugin-nav/plugin-canvas tests, docs/plugins.md, vitepress plugins guide (plus comment-only wording updates in PluginNavLogo.tsx and mobile-bottom-nav docs). MobileBottomNav.tsx excluded on purpose.
+Decisions: followed the item spec verbatim for testids and layout; adapted activeId only to existing helpers with the same semantics.
+Checking: update plugin-nav tests for flat expanded/folded/empty layouts and gone header/rail ids; run nsh check, console test.sh, and the repo test command.
+
+## factory · 2026-12-30 00:18
+Built on `factory/FT389-desktop-sidebar-flat-plugin-nav-items` (02dbea8a1, d148d5e08 from origin/master 19f4f9bc1):
+- Sidebar.tsx: removed PluginsGroupHeader, PluginsRail, NAV_PLUGIN_CHIP, PLUGINS_GROUP_ROW, PLUGINS_RAIL_ROW, MANAGE_PLUGINS_VALUE and unused PopoverPicker/trackPopup/navigate imports; NavList renders [...primary, plugins-separator, ...plugins(), ...separator, ...system] when plugins exist in both expanded and folded states, props.items unchanged when none; activeId simplified to the active row directly.
+- lib/shell.ts: removed SIDEBAR_PLUGINS_COLLAPSED_STORAGE_KEY, sidebarPluginsCollapsed, setSidebarPluginsCollapsed, loadSidebarPluginsCollapsed and its startShell call; nav_manage_plugins kept for MobileBottomNav (unchanged).
+- Tests/docs: plugin-nav.test.tsx asserts flat rows between the two separators, folded-rail rows directly clickable, no separator with zero plugins, and gone header/caret/count/popover ids even with a stale mistermorph.sidebarPluginsCollapsed=1 kv; plugin-canvas.test.tsx ordering assertion updated to the separator; docs/plugins.md, vitepress guide, and comment wording in PluginNavLogo.tsx / mobile-bottom-nav.md updated.
+Decisions: as in the plan; comment-only cleanups beyond the named docs files.
+Installs: none reported by the coder.
+Tests: coder ran web/console-nsh/scripts/test.sh - 277 files, 0 failed (279s), incl. plugin-nav and plugin-canvas; manager re-ran `nsh check` (no type errors) and the repo test command `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` - pass.
+Not checked: UI was not looked at visually (tests assert layout, ids, order and tooltips); no /tmp paths outside the run tmp were found by the manager snapshot.
+
