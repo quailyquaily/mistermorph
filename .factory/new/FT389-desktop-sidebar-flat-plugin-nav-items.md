@@ -1,0 +1,45 @@
+# Console desktop sidebar: render plugin nav items flat without a Plugins header or collapse
+
+## factory · 2026-12-29 23:54
+
+Requested by the owner after trying `FT386`:
+
+- On the **desktop sidebar**, the dedicated `PLUGINS` group title, count badge, collapse caret (`PluginsGroupHeader`), and folded-rail single-button `PopoverPicker` (`PluginsRail`) are unnecessary and overly complex.
+- Instead, render enabled `"nav"` and `"both"` plugin pages directly as **flat navigation items** in the middle section between the primary workspace pages (`Topics`/`Solo`, `Jobs`, `Contacts`, `Memories`) and the system pages (`Usage`, `Settings`), separated by the top and bottom hairline dividers, with no section header and no group folding — both when the desktop sidebar is expanded and when it is folded to the `52pt` icon rail.
+- Leave the **phone** navigation (`MobileBottomNav.tsx`'s dedicated `Plugins` bottom-capsule slot and `BottomSheet`) untouched.
+
+### Current behaviour on `origin/master` (`19f4f9bc1`)
+
+1. `web/console-nsh/components/frame/Sidebar.tsx`:
+   - `PluginsGroupHeader` (`:151-219`) renders a `PLUGINS` header row (`nav-plugins-group`) with `nav-plugins-count`, an active-plugin summary chip when folded, and a rotating `PhCaretDown` (`nav-plugins-caret.{folded|open}`) toggling `sidebarPluginsCollapsed`.
+   - `PluginsRail` (`:225-305`) collapses all workbench plugins into a single `nav-plugins-rail` `PopoverPicker` trigger whenever the sidebar itself is folded to its `52pt` icon rail (`props.collapsed === true`).
+   - `NavList` (`:313-416`) builds `[...primary, plugins-separator, plugins-group | plugins-rail, ...(collapsed || sidebarPluginsCollapsed ? [] : plugins), ...separator, ...system]` and routes `activeId` to `PLUGINS_RAIL_ROW` or `PLUGINS_GROUP_ROW` whenever the plugin rows are hidden.
+   - Meanwhile, `NavLink` (`:58-140`) already renders `PluginNavLogo` (`18pt` logo or monogram) cleanly in both expanded mode (`-mx-0.5` aligned with page icons + title) and collapsed `52pt` icon-rail mode (`justify-center px-0` + right-side `<Tip text={props.item.title} placement="right" />`).
+2. `web/console-nsh/lib/shell.ts:66-86,598`:
+   - Persists `mistermorph.sidebarPluginsCollapsed` (`sidebarPluginsCollapsed`, `setSidebarPluginsCollapsed`, `loadSidebarPluginsCollapsed`), which is only used by `PluginsGroupHeader` in `Sidebar.tsx`.
+3. `docs/plugins.md` and `web/vitepress/docs/guide/plugins.md`:
+   - Describe the wide-window sidebar as having a collapsible `Plugins` header and a single-button popover when folded to icons.
+
+### What to build
+
+1. **Flatten plugin rows in `web/console-nsh/components/frame/Sidebar.tsx`**:
+   - Remove `PluginsGroupHeader`, `PluginsRail`, `NAV_PLUGIN_CHIP`, `PLUGINS_GROUP_ROW`, `PLUGINS_RAIL_ROW`, `MANAGE_PLUGINS_VALUE`, and unused `PopoverPicker` / `trackPopup` / `navigate` imports from `Sidebar.tsx`.
+   - In `NavList`:
+     - When `plugins().length === 0`: render `props.items` unchanged (`primary`, `nav-separator`, `system`).
+     - When `plugins().length > 0`: render `[...primary, plugins-separator, ...plugins(), ...separator, ...system]` as flat `NavLink` rows in **both** expanded (`props.collapsed === false`) and folded-rail (`props.collapsed === true`) sidebar states.
+     - Simplify `activeId` to match the active row directly (`plugins().find(isNavItemActive)?.id ?? props.items.find((item) => !item.separator && isNavItemActive(item))?.id ?? null`) so the gliding highlight and `BandEdge` track the active plugin's own row in both expanded and `52pt` rail modes.
+   - Keep `PluginNavLogo` (`18pt` logo or title monogram), alphabetical plugin ordering, `splitNavItems`, and `navMotion.ts` page transition ordering unchanged.
+
+2. **Clean up unused collapse state in `web/console-nsh/lib/shell.ts` (keep phone `MobileBottomNav` intact)**:
+   - Remove `SIDEBAR_PLUGINS_COLLAPSED_STORAGE_KEY`, `sidebarPluginsCollapsed`, `setSidebarPluginsCollapsed`, and `loadSidebarPluginsCollapsed` from `lib/shell.ts` if nothing else references them.
+   - Keep `nav_manage_plugins` in `web/console-nsh/lib/i18n/index.js` because `MobileBottomNav.tsx` still uses it in the phone's `Plugins` sheet.
+   - Do **not** change `MobileBottomNav.tsx`.
+
+3. **Update tests and documentation**:
+   - Update `web/console-nsh/tests/plugin-nav.test.tsx` to assert the flat desktop sidebar layout:
+     - With enabled `"nav"` / `"both"` plugins: flat `nav-plugin-<name>` rows appear in alphabetical order between `nav-plugins-separator` (below `Memories`) and `nav-separator` (above `Usage` and `Settings`), with no `nav-plugins-group` header, count badge, or caret.
+     - With the desktop sidebar folded (`setSidebarCollapsed(true)`): each plugin row remains directly clickable on the `52pt` icon rail (`nav-plugin-<name>`) with its `PluginNavLogo` and tooltip rather than a `nav-plugins-rail` popover.
+     - With zero `"nav"` / `"both"` plugins: `nav-plugins-separator` is absent.
+     - Phone `Plugins` bottom-bar slot and sheet tests continue to pass unchanged.
+   - Update the wide-window sidebar description in `docs/plugins.md` and `web/vitepress/docs/guide/plugins.md` to reflect flat plugin rows between two dividers in the sidebar (while keeping the phone `Plugins` slot + sheet description).
+   - Run `nsh check` and `web/console-nsh/scripts/test.sh` in `web/console-nsh`, plus the repository's `test` command.
