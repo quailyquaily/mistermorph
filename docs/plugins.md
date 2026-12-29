@@ -757,7 +757,7 @@ Every hook and shell command in a conversation (including scheduled jobs recorde
 
 A plugin's Canvas page is served only while the plugin is enabled, and can be opened in four ways:
 
-1. **Top-level workbench navigation (`"surface": "nav"` or `"both"`)**: Appears in the Console navigation's **Plugins** group (the sidebar's section, the phone's **Plugins** slot and sheet) at `/e/:endpoint/plugins/<plugin>` (`chat: false`, `can_open_session: true`).
+1. **Top-level workbench navigation (`"surface": "nav"` or `"both"`)**: Appears in the Console navigation (the sidebar's plugin rows, the phone's **Plugins** slot and sheet) at `/e/:endpoint/plugins/<plugin>` (`chat: false`, `can_open_session: true`).
 2. **Settings › Plugins › `<plugin>` › Open**: Opens in a standalone preview dialog (`chat: false`, `can_open_session: true`).
 3. **Agent reply block**: A skill can instruct the agent to append a fenced `canvas` block:
 
@@ -772,14 +772,14 @@ A plugin's Canvas page is served only while the plugin is enabled, and can be op
 
 #### Where a workbench plugin shows in the navigation
 
-Enabled plugins whose `canvas.surface` is `"nav"` or `"both"` are one group of the Console navigation, in name order, apart from the Console's own pages. An agent without such a plugin has no group: the navigation is then the Console's own pages only.
+Enabled plugins whose `canvas.surface` is `"nav"` or `"both"` are listed together in the Console navigation, in name order, apart from the Console's own pages. An agent without such a plugin has no such list: the navigation is then the Console's own pages only.
 
-- **Sidebar (wide windows)**: a **Plugins** section between **Memories** and the line above **Usage** and **Settings**, under a line of its own, so **Settings** stays the last row. Its header shows the number of plugins and folds the section to that one row (the choice is remembered on the device); while the section is folded and a plugin's page is open, the header shows that plugin's logo and title and carries the selection. With the sidebar folded to its icons, the section is a single button that lists the plugins in a popover (with a filter above eight plugins) and ends with **Manage plugins**, which opens **Settings › Plugins**.
+- **Sidebar (wide windows)**: each plugin is a navigation row of its own, like the Console's pages, with its logo and title. The rows sit between **Memories** and **Usage**, with a divider line above the first and below the last, so **Settings** stays the last row. There is no section header and the rows cannot be folded away. With the sidebar folded to its icons, each plugin keeps its own button on the rail: its logo, with the title as a tooltip. The open plugin's row carries the selection in both states.
 - **Phones**: a **Plugins** slot in the bottom capsule, between **Jobs** and **More**. It opens a sheet listing the plugins, ending with **Manage plugins**. While a plugin's page is open the slot is the selected one and shows that plugin's logo and title. **More** lists the Console's own pages only (**Contacts**, **Memories**, **Usage**, **Settings**).
 - **Logo**: the plugin's `logo` at 18pt in the sidebar, 20pt on the phone's sheet and 22pt in the phone's slot. A plugin without a logo shows a monogram instead: the first letter or digit of its title, in capitals, on the logos' rounded-square plate.
 - **Page order**: a plugin's page counts as a page between **Memories** and **Usage** for the direction of page transitions, and two plugins' pages follow each other in name order.
 
-No manifest field or migration is involved: installed `"nav"` and `"both"` plugins move to the group as they are, and `"topic"` plugins are not listed there.
+No manifest field or migration is involved: installed `"nav"` and `"both"` plugins are listed as they are, and `"topic"` plugins are not listed there.
 
 Opening a plugin's page in a chat—via a `canvas` block, a `$<plugin>:<skill>` mention, or the composer toggle—attaches the plugin to that topic (`PUT /topics/<id>/plugins` with `{"plugins": [...]}`, returned in topic payloads as `plugins`). Attached plugins keep a persistent tab in the Canvas sidebar and a toggle in the chat toolbar regardless of transcript length. Right-clicking a tab (long-pressing on touch screens) offers **Remove from this topic**, matching the composer switch. Older topics created before per-topic plugin lists infer pages from loaded messages until the list is first modified.
 

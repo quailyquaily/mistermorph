@@ -94,7 +94,7 @@ slot is not there and the capsule is the four slots it always was.
   (`navPosition` gives it 3.5, `lib/navMotion.ts`), and two plugins' pages follow each other by
   name, so the tiles move the way the slots read.
 
-On wide windows the same plugins are the sidebar's Plugins section (`components/frame/Sidebar.tsx`,
+On wide windows the same plugins are rows of the sidebar (`components/frame/Sidebar.tsx`,
 `docs/plugins.md`).
 
 ## Under Solo: one panel that sinks and grows (FT210)
@@ -167,7 +167,7 @@ switched on part-way, the panel and its content are there at once, after the pag
 
 - `web/console-nsh/tests/plugin-nav.test.tsx`: the Plugins slot's place among the five at 390 and
   320pt, its sheet and Manage plugins, More's four pages, the current slot's logo, monogram and
-  caption, and the four slots without a workbench plugin (with the sidebar's Plugins section).
+  caption, and the four slots without a workbench plugin (with the sidebar's plugin rows).
 
 - `web/console-nsh/tests/mobile-nav-morph.test.tsx`: the panel's outline, the order from another page
   (also with slides a minute long, a slow guard, loading, empty and failed conversations, a compact
