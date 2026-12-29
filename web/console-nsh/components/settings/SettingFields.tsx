@@ -1112,7 +1112,7 @@ export function SettingChoices(props: SettingChoicesProps) {
 
 /* ---------- SettingRows ---------- */
 
-export type SettingRowsMode = "list" | "map" | "env" | "patterns" | "identities";
+export type SettingRowsMode = "list" | "map" | "env" | "patterns";
 
 export interface SettingRowsProps {
   value: string;
@@ -1122,8 +1122,6 @@ export interface SettingRowsProps {
   label?: string;
   placeholder?: string;
   addLabel?: string;
-  /** identities mode: [{ title, value, placeholder }]. */
-  platforms?: SettingOption[];
   /** Shown instead of the rows when the stored text is JSON the rows cannot show (the Vue `fallback` slot). */
   fallback?: JSX.Element;
   testID?: string;
@@ -1135,7 +1133,6 @@ interface RowColumn {
   placeholder?: string;
   secret?: boolean;
   mono?: boolean;
-  select?: boolean;
 }
 
 let rowSeq = 0;
@@ -1162,7 +1159,7 @@ export function SettingRows(props: SettingRowsProps) {
     const mode = spec();
     untracked(() => {
       if (value === mode.serialize(rows())) return;
-      const parsed = mode.parse(value, props.platforms || []);
+      const parsed = mode.parse(value);
       const bad = parsed === null || parsed === undefined;
       batch(() => {
         unreadable.set(bad);
@@ -1182,7 +1179,7 @@ export function SettingRows(props: SettingRowsProps) {
   const blankRow = (): Row => {
     const row: Record<string, string> = {};
     for (const column of columns()) {
-      row[column.key] = column.select ? props.platforms?.[0]?.value || "" : "";
+      row[column.key] = "";
     }
     return { ...row, _id: `row-${++rowSeq}` } as Row;
   };
@@ -1198,12 +1195,7 @@ export function SettingRows(props: SettingRowsProps) {
     rows.set(next);
     emitRows(next);
   };
-  const platformItem = (value: string): SettingOption =>
-    (props.platforms || []).find((item) => item.value === value) || { title: value || "Other", value };
-  const cellPlaceholder = (row: Row, column: RowColumn) => {
-    if (props.mode === "identities") return platformItem(row.platform).placeholder || "";
-    return column.placeholder || props.placeholder || "";
-  };
+  const cellPlaceholder = (column: RowColumn) => column.placeholder || props.placeholder || "";
   const rowError = (row: Row): string => (spec().rowError ? spec().rowError(row) : "");
   const prefix = () => (props.label ? `${props.label}: ` : "");
 
@@ -1220,47 +1212,27 @@ export function SettingRows(props: SettingRowsProps) {
                       <If when={columnIndex() > 0}>
                         <Sep />
                       </If>
-                      <If
-                        when={column().select}
-                        else={
-                          <Input
-                            ref={(node: InputRef) => {
-                              if (columnIndex() === 0 || (columns()[0]?.select && columnIndex() === 1)) {
-                                if (focusRow === row()._id) {
-                                  focusRow = "";
-                                  queueMicrotask(() => node.focus());
-                                }
-                              }
-                            }}
-                            value={row()[column().key] ?? ""}
-                            masked={column().secret}
-                            placeholder={cellPlaceholder(row(), column()) || undefined}
-                            readonly={props.disabled}
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                            accessibilityLabel={`${prefix()}${column().placeholder || column().key} ${index() + 1}`}
-                            onChange={({ value }) => updateCell(row()._id, column().key, value)}
-                            class={`${INPUT_CLASS} ${
-                              column().mono || props.mode === "list" || props.mode === "env" || !props.mode ? "font-mono" : ""
-                            }`}
-                          />
-                        }
-                      >
-                        <SettingMenu
-                          items={props.platforms || []}
-                          selected={row()[column().key]}
-                          label={props.label ? `${props.label} platform` : "Platform"}
-                          accessibilityLabel={`${prefix()}platform, ${platformItem(row()[column().key]).title}`}
-                          disabled={props.disabled}
-                          onSelect={(item) => updateCell(row()._id, column().key, item.value)}
-                          trigger={(open) => (
-                            <View class="flex-row items-center gap-1.5 px-3 hover:bg-hover">
-                              <Text class="text-sm text-(--text-sm) text-foreground">{platformItem(row()[column().key]).title}</Text>
-                              <MenuCaret open={open()} />
-                            </View>
-                          )}
-                        />
-                      </If>
+                      <Input
+                        ref={(node: InputRef) => {
+                          if (columnIndex() === 0) {
+                            if (focusRow === row()._id) {
+                              focusRow = "";
+                              queueMicrotask(() => node.focus());
+                            }
+                          }
+                        }}
+                        value={row()[column().key] ?? ""}
+                        masked={column().secret}
+                        placeholder={cellPlaceholder(column()) || undefined}
+                        readonly={props.disabled}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        accessibilityLabel={`${prefix()}${column().placeholder || column().key} ${index() + 1}`}
+                        onChange={({ value }) => updateCell(row()._id, column().key, value)}
+                        class={`${INPUT_CLASS} ${
+                          column().mono || props.mode === "list" || props.mode === "env" || !props.mode ? "font-mono" : ""
+                        }`}
+                      />
                     </>
                   )}
                 </Each>

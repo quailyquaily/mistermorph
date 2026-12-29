@@ -2,15 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createConfigDraft, isListenAddress } from "./config-fields.js";
-import { ADMIN_PLATFORM_OPTIONS } from "./config-options.js";
 import { ROW_MODES } from "./setting-rows.js";
 
 // Opening an editor and saving without edits must reproduce the draft text exactly, or the
 // field would show as changed.
-function roundTrip(mode, value, type, platforms = []) {
+function roundTrip(mode, value, type) {
   const field = { path: "x", type };
   const draft = createConfigDraft({ x: value }, [field]).x;
-  const rows = ROW_MODES[mode].parse(draft, platforms);
+  const rows = ROW_MODES[mode].parse(draft);
   assert.ok(Array.isArray(rows), `${mode} parses ${draft}`);
   assert.equal(ROW_MODES[mode].serialize(rows), draft, mode);
   return rows;
@@ -24,13 +23,6 @@ test("row editors round-trip the draft text unchanged", () => {
   roundTrip("env", ["OPENAI_API_BASE", { name: "MY_FIXED_TOKEN", value: "abc" }], "json");
   roundTrip("env", [], "json");
   roundTrip("patterns", [{ name: "jwt", re: "eyJ[a-zA-Z0-9_-]+" }], "json");
-  const rows = roundTrip(
-    "identities",
-    ["tg:@admin", "slack:T123:U234", "mixin:773e5e77-4107-45c2-b648-8fc722ed77f5"],
-    "string_list",
-    ADMIN_PLATFORM_OPTIONS,
-  );
-  assert.deepEqual(rows[1], { platform: "slack", id: "T123:U234" });
 });
 
 test("row editors drop blank rows and keep env values only when set", () => {
@@ -40,7 +32,6 @@ test("row editors drop blank rows and keep env values only when set", () => {
     JSON.stringify(["A", { name: "B", value: "1" }], null, 2),
   );
   assert.equal(ROW_MODES.map.serialize([{ name: "", value: "ignored" }]), "{}");
-  assert.equal(ROW_MODES.identities.serialize([{ platform: "tg", id: " @me " }, { platform: "tg", id: "" }]), "tg:@me");
 });
 
 test("row editors leave unreadable JSON to the raw editor", () => {

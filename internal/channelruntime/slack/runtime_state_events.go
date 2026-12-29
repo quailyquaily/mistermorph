@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/contacts"
-	"github.com/quailyquaily/mistermorph/internal/agentpair"
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
 	slackbus "github.com/quailyquaily/mistermorph/internal/bus/adapters/slack"
@@ -446,77 +445,9 @@ func (s *slackRuntimeState) handleSocketEnvelope(ctx context.Context, envelope s
 	)
 	isGroup := isSlackGroupChat(event.ChatType)
 	normalizedCommandText := normalizeSlackCommandText(event.Text, s.botUserID)
-	commandWord, commandArgs := chatcommands.ParseCommand(normalizedCommandText)
-	normalizedCommand := chatcommands.NormalizeCommand(commandWord)
-	if agentpair.IsControlMessage(event.Text) {
-		if s.pairManager == nil || isGroup || !event.IsAgent {
-			s.logger.Warn("agent_pair_failed",
-				"channel", "slack",
-				"team_id", event.TeamID,
-				"channel_id", event.ChannelID,
-				"message_ts", event.MessageTS,
-				"reason", "invalid_control_sender_or_scope",
-			)
-			return nil
-		}
-		identity, resolveErr := s.resolveAgentIdentity(ctx, event.TeamID, event.BotID)
-		if resolveErr != nil {
-			s.logger.Warn("agent_pair_failed", "channel", "slack", "team_id", event.TeamID, "channel_id", event.ChannelID, "message_ts", event.MessageTS, "reason", "sender_identity_failed", "error", resolveErr.Error())
-			return nil
-		}
-		peer := slackInboundAgentPeer(event.TeamID, identity.UserID, identity.Username, identity.DisplayName, event.ChannelID)
-		_, handled, pairErr := s.pairManager.Handle(ctx, peer, event.Text)
-		if pairErr != nil {
-			s.logger.Warn("agent_pair_failed", "channel", "slack", "team_id", event.TeamID, "channel_id", event.ChannelID, "message_ts", event.MessageTS, "peer_agent_id", peer.ID, "reason", "offer_rejected", "error", pairErr.Error())
-		}
-		if handled {
-			return nil
-		}
-	}
-	if normalizedCommand == "/pair" {
-		if isGroup || event.IsAgent || s.pairManager == nil {
-			s.logger.Warn("agent_pair_failed",
-				"channel", "slack",
-				"team_id", event.TeamID,
-				"channel_id", event.ChannelID,
-				"message_ts", event.MessageTS,
-				"reason", "pair_command_requires_private_human_sender",
-			)
-			return nil
-		}
-		target, targetErr := slackPairTarget(commandArgs, event.TeamID)
-		var status agentpair.Status
-		if targetErr == nil {
-			adminID := "slack:" + strings.TrimSpace(event.TeamID) + ":" + strings.TrimSpace(event.UserID)
-			status, targetErr = s.pairManager.Start(ctx, adminID, target, "")
-		} else {
-			s.logger.Warn("agent_pair_failed", "channel", "slack", "team_id", event.TeamID, "channel_id", event.ChannelID, "message_ts", event.MessageTS, "reason", "invalid_target", "error", targetErr.Error())
-		}
-		sendSlackPairReply(ctx, s.api, event.ChannelID, status, targetErr)
-		return nil
-	}
-	pairedAgent := false
-	agentIdentityResolved := false
-	agentUsername := ""
-	agentDisplayName := ""
-	if event.IsAgent && !isGroup && s.pairManager != nil {
-		identity, resolveErr := s.resolveAgentIdentity(ctx, event.TeamID, event.BotID)
-		if resolveErr != nil {
-			s.logger.Warn("slack_sender_identity_enrichment_failed", "team_id", event.TeamID, "channel_id", event.ChannelID, "bot_id", event.BotID, "error", resolveErr.Error())
-			return nil
-		}
-		event.UserID = identity.UserID
-		agentUsername = identity.Username
-		agentDisplayName = identity.DisplayName
-		agentIdentityResolved = true
-		peer := slackInboundAgentPeer(event.TeamID, identity.UserID, identity.Username, identity.DisplayName, event.ChannelID)
-		pairedAgent, err = s.pairManager.IsPaired(ctx, peer)
-		if err != nil {
-			s.logger.Warn("slack_agent_pair_lookup_failed", "team_id", event.TeamID, "channel_id", event.ChannelID, "message_ts", event.MessageTS, "peer_agent_id", peer.ID, "error", err.Error())
-			pairedAgent = false
-		}
-	}
-	if !slackChatAuthorized(s.allowedTeams, s.allowedChannels, event.TeamID, event.ChannelID, event.ChatType, event.IsAgent, pairedAgent) {
+	teamAllowed := len(s.allowedTeams) == 0 || s.allowedTeams[strings.TrimSpace(event.TeamID)]
+	channelAllowed := len(s.allowedChannels) == 0 || s.allowedChannels[strings.TrimSpace(event.ChannelID)]
+	if !teamAllowed || !channelAllowed {
 		return nil
 	}
 	conversationKey, err := buildSlackConversationKey(event.TeamID, event.ChannelID)
@@ -556,10 +487,7 @@ func (s *slackRuntimeState) handleSocketEnvelope(ctx context.Context, envelope s
 	}
 	var username, displayName string
 	var identityErr error
-	if agentIdentityResolved {
-		username = agentUsername
-		displayName = agentDisplayName
-	} else if event.IsAgent {
+	if event.IsAgent {
 		identity, resolveErr := s.resolveAgentIdentity(ctx, event.TeamID, event.BotID)
 		identityErr = resolveErr
 		if resolveErr == nil {

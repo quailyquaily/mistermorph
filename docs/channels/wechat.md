@@ -96,11 +96,6 @@ WeChat only accepts a message that carries the context of the user's latest mess
 
 WeChat users are stored as `wechat_user:<user_id>`; conversations are keyed `wechat:<bot_id>:<user_id>`.
 
-```yaml
-admins:
-  - wechat_user:o9cq80...@im.wechat
-```
-
 ## Current limits
 
 - Private chats only; no groups.

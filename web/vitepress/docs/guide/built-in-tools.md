@@ -78,7 +78,7 @@ Read-only static tool (formerly `todo_list`; legacy alias `todo_list` remains ac
 
 Deferred tools (found via `tool_search`) that inspect or update the agent's own configuration:
 - `config_get`: returns config sections, values (with all secrets masked as `"********"`), defaults, and apply modes.
-- `config_set`: available **only** to the owner in a private conversation; every call forces an explicit user approval card showing old and new values, and security-critical keys (`guard`, `secrets`, `auth_profiles`, `mcp`, `owners`, `admins`, `deny_paths`, `workspace_dir`, etc.) remain user-only.
+- `config_set`: available **only** to the owner in a private conversation; every call forces an explicit user approval card showing old and new values, and security-critical keys (`guard`, `secrets`, `auth_profiles`, `mcp`, `owners`, `deny_paths`, `workspace_dir`, etc.) remain user-only.
 
 ## Engine Tools
 

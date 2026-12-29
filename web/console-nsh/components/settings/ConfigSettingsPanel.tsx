@@ -52,7 +52,6 @@ export interface ConfigField {
   zeroLabel?: string;
   defaultLimit?: string;
   rows?: string;
-  platforms?: any[];
   addLabel?: string;
   [key: string]: unknown;
 }
@@ -369,7 +368,6 @@ export function ConfigSettingsPanel(props: ConfigSettingsPanelProps) {
           <SettingRows
             value={text()}
             mode={(field.rows || "list") as SettingRowsMode}
-            platforms={field.platforms || []}
             label={field.label}
             placeholder={field.placeholder || ""}
             addLabel={field.addLabel || "Add"}

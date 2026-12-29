@@ -56,12 +56,3 @@ export const AWS_REGION_OPTIONS = [
 ].map((region) => ({ title: region, value: region }));
 AWS_REGION_OPTIONS.unshift({ title: "Not set", value: "" });
 
-// Admin identity prefixes accepted by internal/agentpair.ParseAdmins.
-export const ADMIN_PLATFORM_OPTIONS = [
-  { title: "Telegram", value: "tg", placeholder: "@username or chat ID" },
-  { title: "Slack", value: "slack", placeholder: "T123:U234" },
-  { title: "LINE", value: "line_user", placeholder: "User ID" },
-  { title: "Lark", value: "lark_user", placeholder: "User ID" },
-  { title: "Mixin", value: "mixin", placeholder: "User UUID" },
-  { title: "Discord", value: "discord_user", placeholder: "User ID" },
-];

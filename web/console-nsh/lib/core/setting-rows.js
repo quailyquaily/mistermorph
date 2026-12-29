@@ -78,26 +78,6 @@ export const ROW_MODES = {
       }
     },
   },
-  // string_list of "<platform>:<id>" identities; the platform is picked from `platforms`.
-  identities: {
-    columns: [{ key: "platform", select: true }, { key: "id" }],
-    parse(text, platforms) {
-      return String(text ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
-        const index = line.indexOf(":");
-        const prefix = index > 0 ? line.slice(0, index).toLowerCase() : "";
-        if (platforms.some((item) => item.value === prefix)) {
-          return { platform: prefix, id: line.slice(index + 1) };
-        }
-        return { platform: "", id: line };
-      });
-    },
-    serialize(rows) {
-      return rows
-        .filter((row) => row.id.trim())
-        .map((row) => (row.platform ? `${row.platform}:${row.id.trim()}` : row.id.trim()))
-        .join("\n");
-    },
-  },
 };
 
 function parseJSON(text) {

@@ -144,14 +144,6 @@ test("map rows write a JSON object, and JSON they cannot show goes to the fallba
   expect(app.shows("id:rows-fallback")).toBe(true);
 });
 
-test("identity rows pick their platform from the list", async () => {
-  const { app } = await openFixture("/fields");
-  await app.waitFor("label:Admins: platform, Telegram");
-  await app.press("label:Admins: platform, Telegram");
-  await app.press("text:Slack");
-  await app.waitUntil(() => out(app, "rows-identities") === "slack:42");
-});
-
 test("a pattern row says when its expression is not valid", async () => {
   const { app } = await openFixture("/fields");
   await app.waitFor("label:Add pattern");

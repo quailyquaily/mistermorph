@@ -135,7 +135,6 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("tasks.persistence_targets", []string{"console"})
 
 	v.SetDefault("bus.max_inflight", DefaultBusMaxInFlight)
-	v.SetDefault("admins", []string{})
 
 	v.SetDefault("contacts.dir_name", "contacts")
 	v.SetDefault("contacts.proactive.failure_cooldown", 72*time.Hour)

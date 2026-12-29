@@ -13,7 +13,6 @@ import (
 
 	"github.com/quailyquaily/mistermorph/contacts"
 	"github.com/quailyquaily/mistermorph/guard"
-	"github.com/quailyquaily/mistermorph/internal/agentpair"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
 	slackbus "github.com/quailyquaily/mistermorph/internal/bus/adapters/slack"
 	agentlinkruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/agentlink"
@@ -41,7 +40,6 @@ type slackRuntimeStateConfig struct {
 	inprocBus             *busruntime.Inproc
 	contactsService       *contacts.Service
 	profileImageRefresher *contacts.ContactProfileImageRefresher
-	pairManager           *agentpair.Manager
 	workspaceStore        *workspace.Store
 	inboundAdapter        *slackbus.InboundAdapter
 	deliveryAdapter       *slackbus.DeliveryAdapter
@@ -81,7 +79,6 @@ type slackRuntimeState struct {
 	availableEmojiList            string
 	contactsService               *contacts.Service
 	profileImageRefresher         *contacts.ContactProfileImageRefresher
-	pairManager                   *agentpair.Manager
 	workspaceStore                *workspace.Store
 	inboundAdapter                *slackbus.InboundAdapter
 	deliveryAdapter               *slackbus.DeliveryAdapter
@@ -159,7 +156,6 @@ func newSlackRuntimeState(config slackRuntimeStateConfig) (*slackRuntimeState, e
 		availableEmojiList:            strings.Join(config.availableEmojiNames, ","),
 		contactsService:               config.contactsService,
 		profileImageRefresher:         config.profileImageRefresher,
-		pairManager:                   config.pairManager,
 		workspaceStore:                config.workspaceStore,
 		inboundAdapter:                config.inboundAdapter,
 		deliveryAdapter:               config.deliveryAdapter,

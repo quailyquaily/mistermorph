@@ -70,11 +70,6 @@ To expose the standard Runtime API, set `bluesky.serve_listen` and `server.auth_
 - Cron tasks may target `chat_id: bluesky:<did>`.
 - Heartbeat notifications go to `owners` by direct message.
 
-```yaml
-admins:
-  - bluesky_user:did.plc.abc123
-```
-
 ## Current limits
 
 - No group conversations.

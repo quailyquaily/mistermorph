@@ -184,7 +184,6 @@ func ConsoleFields() []Field {
 		{Path: "guard.audit.rotate_max_bytes", Kind: KindInt, ApplyMode: ApplyRuntimeRestart, Min: &zero},
 		{Path: "guard.approvals.enabled", Kind: KindBool, ApplyMode: ApplyNextGeneration},
 
-		{Path: "admins", Kind: KindStringList, ApplyMode: ApplyRuntimeRestart},
 		{Path: "secrets.allow_profiles", Kind: KindStringList, ApplyMode: ApplyNextGeneration},
 		{Path: "secrets.aws_secrets_manager.region", Kind: KindString, ApplyMode: ApplyNextGeneration},
 		{Path: "secrets.aws_secrets_manager.profile", Kind: KindString, ApplyMode: ApplyNextGeneration},

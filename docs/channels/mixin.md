@@ -112,20 +112,11 @@ When a tool needs approval, the bot sends the reason, the complete tool paramete
 
 In a group, include the bot mention before either command.
 
-## Contacts and Agent pairing
+## Contacts
 
 Mixin users are stored as `mixin:<user_uuid>`. Conversations are referenced as `mixin:<conversation_uuid>`. A user's public Mixin ID is kept for display and group mentions, but UUIDs remain the canonical identifiers.
 
 The ingress user lookup already returns `avatar_url`. Morph reuses that result to refresh the Contact profile image asynchronously; it does not make a second user lookup or store the remote URL in Contact YAML.
-
-An administrator can pair two Morph Agents through their existing private conversations. Configure the administrator with a Mixin user UUID:
-
-```yaml
-admins:
-  - mixin:773e5e77-4107-45c2-b648-8fc722ed77f5
-```
-
-The target must already be an active Agent in Contacts. After pairing, private Agent messages may bypass `allowed_conversation_ids`, matching the behavior of the other channel runtimes.
 
 ## Current limits
 
