@@ -32,6 +32,11 @@ export interface HeadTab<T extends string = string> {
   label: string;
   /** Optional custom icon renderer inside the 38pt circular tab (preserves selection tint and focus ring). */
   renderIcon?: (opts: { selected: () => boolean; onLayout: (event: any) => void }) => JSX.Element;
+  /**
+   * The tab's state is told by its circle's 2pt ring alone, with no tint or fill (a Canvas tab,
+   * whose 34pt logo fills the circle inside the ring): see `HEAD_TAB_RING_CIRCLE_CLASS`.
+   */
+  ringOnly?: boolean;
 }
 
 /** The capsule strip's height (44pt, matching `ToolbarPill`), and each tab's press target. */
@@ -46,12 +51,25 @@ export const HEAD_TAB_SMALL_SIZE = CIRCLE_BUTTON_SIZES.md;
  * icon in the middle, the blue tint while its tab is selected, and a ring while the keyboard is on
  * the tab.
  */
-const headTabCircleClass = (size: "lg" | "md" = "md") =>
-  `${circleButtonClass({ size })
-    .split(/\s+/)
-    .map((cls) => (/^(hover|active):/.test(cls) ? `group-${cls}` : cls))
-    .join(" ")} border-2 border-transparent group-selected:${CIRCLE_BUTTON_ON_FILL} group-focus-visible:border-blue`;
+const headTabCircleClass = (size: "lg" | "md" = "md", ringOnly = false) =>
+  ringOnly
+    ? `${circleButtonClass({ size })
+        .split(/\s+/)
+        .filter((cls) => !/^(hover|active):/.test(cls))
+        .join(" ")} border-2 border-transparent group-hover:border-line group-active:border-line group-selected:border-blue group-focus-visible:border-foreground`
+    : `${circleButtonClass({ size })
+        .split(/\s+/)
+        .map((cls) => (/^(hover|active):/.test(cls) ? `group-${cls}` : cls))
+        .join(" ")} border-2 border-transparent group-selected:${CIRCLE_BUTTON_ON_FILL} group-focus-visible:border-blue`;
 export const HEAD_TAB_CIRCLE_CLASS = headTabCircleClass("md");
+/**
+ * A ring-only tab's circle (`HeadTab.ringOnly`): the same 38pt circle, whose 2pt ring alone tells
+ * the tab's state, round the 34pt that is left for what the tab shows. No ring at rest, a line
+ * under the pointer and pressed, blue while the tab is selected, and the foreground's colour while
+ * the keyboard is on it (the last, so that a focused selected tab is told from a selected one). No
+ * tint and no hover or press fill: they would lie under what fills the circle.
+ */
+export const HEAD_TAB_RING_CIRCLE_CLASS = headTabCircleClass("md", true);
 
 /** The icons' colours: the current tab blue, the others quiet. */
 export const HEAD_TAB_ICON = { selected: "blue", idle: "subtle" } as const;
@@ -176,7 +194,7 @@ export function HeadTabs<T extends string>(props: {
                 class="group size-[38px] items-center justify-center rounded-full"
               >
                 <View
-                  class={HEAD_TAB_CIRCLE_CLASS}
+                  class={tab().ringOnly ? HEAD_TAB_RING_CIRCLE_CLASS : HEAD_TAB_CIRCLE_CLASS}
                   onLayout={(event) => {
                     box = boundsFrame(event);
                     report();
