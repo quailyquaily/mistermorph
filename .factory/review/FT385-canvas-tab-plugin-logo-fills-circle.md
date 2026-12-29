@@ -1,3 +1,7 @@
+---
+branch: factory/FT385-canvas-tab-plugin-logo-fills-circle
+round: 1
+---
 # Console Canvas tabs: a plugin's logo fills the tab's circle
 
 ## lyric · 2026-12-29 11:00
@@ -131,3 +135,85 @@ the crop.
   a full-bleed logo, a transparent one and a plugin without a logo; and one
   look on the desktop app and Android that the round clip holds there. The
   build note should say whether anybody looked.
+
+## factory · plan · 2026-12-29 11:02
+
+Behaviour: Canvas tabs only. A plugin logo becomes a 34pt circle filling the
+38pt tab's content box (2pt ring inside the 38pt circle, capsule geometry
+unchanged at 44pt). A plugin without a logo, and any logo before its image
+decodes, shows the same 34pt round `bg-logo` plate with a 16pt `PhPuzzlePiece`
+in `logo-foreground`; nothing changes shape when the image arrives. The ring
+carries tab state on Canvas tabs: transparent at rest, `line` on hover/press,
+`blue` when selected, `foreground` on keyboard focus. Every other PluginLogo
+and every other head tab is unchanged.
+
+Design: `PluginLogo` gains `shape?: "square" | "circle"` (default `"square"`,
+exported helper `pluginLogoCornersClass(shape, size)` so tests can pin it:
+circle is `rounded-full` with no `corner-squircle`, square keeps
+`cornersClass(fittingRadius(RADIUS.control, size))`). In the caller-fallback
+branch, shape `"circle"` puts the round `bg-logo` plate (and its hairline once
+loaded, as today) on the container itself so the fallback glyph sits on the
+plate instead of being covered by the absolute overlay; the image still
+`cover`s the full side. `HeadTab` gains an opt-in `ringOnly?: boolean` beside
+`renderIcon`, threaded through `WorkspacePanelTab`/`WorkspacePanelTabs` which
+currently map tabs explicitly. HeadTabs builds the ring-only circle class in
+`headTabCircleClass(size, ringOnly)`, exported as
+`HEAD_TAB_RING_CIRCLE_CLASS`: `border-2 border-transparent`, no `bg-blue/12`,
+no hover/press fills; instead `group-hover:border-line`,
+`group-active:border-line`, `group-selected:border-blue`,
+`group-focus-visible:border-foreground` (last, so a focused selected tab is
+told apart from selected). Default tabs keep `HEAD_TAB_CIRCLE_CLASS` exactly.
+
+Scope: `PluginLogo.tsx`, `HeadTabs.tsx`, `WorkspacePanel.tsx` (CanvasPanel
+tabs only: `shape="circle"`, `size={34}`, `ringOnly`, 16pt
+`logo-foreground` fallback), `tests/plugin-canvas.test.tsx` (20pt to 34pt),
+a shape/ring pin test, and the three docs named in the item. No Go, no
+validation, no manifest, no other PluginLogo call site, no capsule geometry.
+
+Decisions: the fallback plate lives in PluginLogo's circle branch rather
+than in WorkspacePanel's fallback element, so "same disc before and after
+decode" holds for any circle caller and the glyph cannot be painted over.
+Ring colour names are the existing tokens (`line`, `blue`, `foreground`).
+
+Checking: `nsh check`, `web/console-nsh/scripts/test.sh`, and the factory
+`test` command. Update the pinned 20pt layout assertions to 34pt; add pins
+that the circle plate is `rounded-full` (square elsewhere unchanged) and
+that the ring-only class has no blue tint/fill while the default keeps it.
+No person looked at the UI in a running Console; light/dark, transparent and
+no-logo logos, and desktop/Android still need eyes (see the item).
+
+## factory · 2026-12-29 11:36
+
+Built on `factory/FT385-canvas-tab-plugin-logo-fills-circle` at `0d265623a`:
+`PluginLogo` gains `shape="circle"` (`rounded-full`, no squircle, image still
+`cover`); Canvas tabs pass `shape="circle"` at 34pt (exported
+`CANVAS_TAB_LOGO_SIZE`) with a 16pt `PhPuzzlePiece` in `logo-foreground` on
+the same round `bg-logo` plate before decode and when there is no logo.
+`HeadTab.ringOnly` (threaded through `WorkspacePanelTab`) gives Canvas tabs
+`HEAD_TAB_RING_CIRCLE_CLASS`: transparent at rest, `line` on hover/press,
+`blue` selected, `foreground` on keyboard focus, no tint or fill. Default
+head tabs keep `HEAD_TAB_CIRCLE_CLASS` unchanged. Docs updated in
+`docs/plugins.md`, `web/vitepress/docs/guide/plugins.md` and
+`docs/console/logo-marks.md`. Tests: `tests/plugin-canvas.test.tsx` pins
+34x34 for both logo and no-logo tabs (image frame equals container, 2pt
+inside the unchanged 38pt tab); new `tests/canvas-tab-logo.test.tsx` pins
+the circle/square corners and the ring classes.
+
+Decisions: fallback plate lives in PluginLogo's circle branch (glyph sits
+on the plate, nothing changes shape on decode); `CANVAS_TAB_LOGO_SIZE`
+exported so the test pins 34 as 38 minus the 2pt ring on both sides; the
+hairline appears on load as before.
+
+Installs: none.
+
+Tests: `nsh check` passes; `web/console-nsh/scripts/test.sh` passes
+(276 files, 0 failed); factory test
+(`gofmt` clean, `go vet ./...`, `go test ./...`) passes, verified again by
+the manager after the coder returned.
+
+Not checked: nobody looked at the UI in a running Console. Light and dark
+themes, a full-bleed logo, a transparent one and a plugin without a logo,
+the ring colours live, and one look on desktop and Android still need a
+person's eyes. Headless tests pin shape and ring through the exported
+class strings only, and whether the focus class wins over selected in a
+browser is unverified.
