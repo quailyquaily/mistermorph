@@ -18,7 +18,13 @@ export type PageMotion = "none" | "fade" | "forward" | "back" | "tab-forward" | 
 
 export { NAV_TAB_PATHS };
 
-/** Where a page sits: its bottom-navigation page (-1 for none), how deep below it, and its frame. */
+/** Where the plugins' workbench pages sit in the navigation's order: between Memories (3) and Usage (4). */
+export const PLUGIN_TAB = 3.5;
+
+/**
+ * Where a page sits: its bottom-navigation page (-1 for none; PLUGIN_TAB for a plugin's workbench,
+ * which is no entry of NAV_TAB_PATHS), how deep below it, and its frame.
+ */
 export interface NavPosition {
   tab: number;
   depth: number;
@@ -65,6 +71,8 @@ export function navPosition(path: string): NavPosition {
       return { tab: NAV_TAB_PATHS.indexOf(child.tab), depth: child.depth, frame };
     }
   }
+  // A plugin's workbench (`/plugins/<name>`): every plugin sits at the same place of the order.
+  if (parts[0] === "plugins" && parts.length >= 2) return { tab: PLUGIN_TAB, depth: Math.max(0, parts.length - 2), frame };
   const tab = NAV_TAB_PATHS.findIndex((root) => page === root || page.startsWith(`${root}/`));
   if (tab < 0) return { tab: -1, depth: 0, frame };
   const rootParts = NAV_TAB_PATHS[tab].split("/").filter(Boolean).length;
@@ -88,6 +96,11 @@ export function classifyPageMotion(from: string | null | undefined, to: string, 
   const tabs = a.tab >= 0 && b.tab >= 0;
   const byTab = (): PageMotion => (b.tab > a.tab ? "tab-forward" : "tab-back");
   if (options.tab && tabs && a.tab !== b.tab) return byTab();
+  // Two plugins' workbenches are pages side by side, in the order the navigation lists them (by name).
+  if (a.tab === PLUGIN_TAB && b.tab === PLUGIN_TAB && a.depth === 0 && b.depth === 0) {
+    const [fromPage, toPage] = [pagePathOf(from), pagePathOf(to)];
+    if (fromPage !== toPage) return toPage > fromPage ? "tab-forward" : "tab-back";
+  }
   if (tabs && a.tab === b.tab) {
     if (b.depth > a.depth) return "forward";
     if (b.depth < a.depth) return "back";

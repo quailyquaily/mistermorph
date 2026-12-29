@@ -29,6 +29,33 @@ test("pages sit in the navigation's order, deeper pages below their page", () =>
   expect(navPosition(`${E}/troubleshooting`).frame).toBe("shellless");
 });
 
+test("a plugin's workbench sits between Memories and Usage, and two plugins side by side by name", () => {
+  // No entry of the navigation's own pages: their places stay 0..5.
+  expect(NAV_TAB_PATHS.indexOf("/memories")).toBe(3);
+  expect(NAV_TAB_PATHS.indexOf("/stats")).toBe(4);
+  expect(navPosition(`${E}/plugins/board`)).toEqual({ tab: 3.5, depth: 0, frame: "shell" });
+  expect(navPosition("/plugins/board")).toEqual({ tab: 3.5, depth: 0, frame: "shell" });
+  expect(navPosition(`${E}/plugins/board/item`)).toEqual({ tab: 3.5, depth: 1, frame: "shell" });
+  // `/plugins` alone is no page.
+  expect(navPosition(`${E}/plugins`).tab).toBe(-1);
+  // From and to the navigation's pages, whoever asks: after Memories, before Usage and Settings.
+  for (const options of [{ tab: true }, {}]) {
+    expect(classifyPageMotion(`${E}/chat`, `${E}/plugins/board`, options)).toBe("tab-forward");
+    expect(classifyPageMotion(`${E}/memories`, `${E}/plugins/board`, options)).toBe("tab-forward");
+    expect(classifyPageMotion(`${E}/plugins/board`, `${E}/memories`, options)).toBe("tab-back");
+    expect(classifyPageMotion(`${E}/plugins/board`, `${E}/stats`, options)).toBe("tab-forward");
+    expect(classifyPageMotion(`${E}/settings`, `${E}/plugins/board`, options)).toBe("tab-back");
+    // Two plugins: by name, as the navigation lists them.
+    expect(classifyPageMotion(`${E}/plugins/board`, `${E}/plugins/swarm`, options)).toBe("tab-forward");
+    expect(classifyPageMotion(`${E}/plugins/swarm`, `${E}/plugins/board`, options)).toBe("tab-back");
+  }
+  expect(classifyPageMotion(`${E}/plugins/board`, `${E}/plugins/board`)).toBe("none");
+  // Settings → Plugins from a plugin's page (the lists' last row): the navigation's own step.
+  expect(classifyPageMotion(`${E}/plugins/board`, `${E}/settings/plugins`, { tab: true })).toBe("tab-forward");
+  // The motion that undoes one (a history step back).
+  expect(reversePageMotion(classifyPageMotion(`${E}/plugins/board`, `${E}/plugins/swarm`))).toBe("tab-back");
+});
+
 test("the navigation's groups: the pages, a separator, then Usage and Settings together", () => {
   expect(NAV_ITEMS_META.map((item) => ("separator" in item ? "-" : item.id))).toEqual([
     "/chat",

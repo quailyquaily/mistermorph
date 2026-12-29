@@ -1,9 +1,11 @@
 // The sidebar of wide windows (the Vue console's AppSidebar, AppSidebarControls and AppNavList):
 // the agent switcher, the workspace navigation, the runtime extension slot at its foot, and its
 // right edge, which folds it to its icons when dragged (or with the arrow keys while focused).
-import { cleanup, effect, keymap, PanResponder, signal, Text, token, View } from "nsh";
+import { cleanup, computed, effect, keymap, PanResponder, signal, Text, token, View } from "nsh";
 import { EdgeScroll } from "../motion/ScrollEdges";
 import { endpointState, translate } from "../../lib/core/context.js";
+import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
+import { navigate } from "../../lib/router";
 import {
   currentPath,
   isNavPathActive,
@@ -13,10 +15,14 @@ import {
   goTo,
   moveSidebarDrag,
   navItems,
+  pluginNavItems,
   selectedEndpointItem,
   setSidebarCollapsed,
+  setSidebarPluginsCollapsed,
   sidebarCollapsed,
   sidebarDragWidth,
+  sidebarPluginsCollapsed,
+  splitNavItems,
   sidebarShowsCollapsed,
   SIDEBAR_WIDTH,
   sidebarWidth,
@@ -27,10 +33,11 @@ import {
 import { createSlidingSelection } from "../motion/SlidingSelection";
 import { BandEdge } from "../motion/Sag";
 import { RADIUS } from "../corners";
-import { Icon, Tip, TipButton, type IconName } from "../ui";
-import { PluginLogo } from "../plugins/PluginLogo";
+import { Icon, Tip, TipButton, trackPopup, type IconName } from "../ui";
+import { PluginNavLogo } from "../plugins/PluginNavLogo";
+import { PopoverPicker, type PickerItem } from "../shared/PopoverPicker";
 import defaultEndpointProfileImage from "../../assets/images/app_logo_current.svg";
-import { AgentSwitcher } from "./AgentSwitcher";
+import { AGENT_PICKER_GAP, AgentSwitcher } from "./AgentSwitcher";
 import { usePersonaSummary } from "./personaSummary";
 import { uiSlots } from "./slots";
 import { SHORTCUT_ACTIONS, shortcutLabel } from "../../lib/shortcuts";
@@ -41,6 +48,12 @@ const t = translate as (key: string, vars?: Record<string, unknown>) => string;
 export function isNavItemActive(item: NavItem) {
   return isNavPathActive(item, currentPath());
 }
+
+/** A plugin's logo (or monogram) in the sidebar's rows, its rail and the rail's list; and in the phone's Plugins sheet. */
+export const NAV_PLUGIN_LOGO = 18;
+export const NAV_PLUGIN_LOGO_PHONE = 20;
+/** The active plugin's, beside its title in the folded Plugins group's header. */
+const NAV_PLUGIN_CHIP = 14;
 
 /** One link of the navigation; folded, its icon with the title as a tooltip. */
 export function NavLink(props: {
@@ -88,20 +101,17 @@ export function NavLink(props: {
           />
         }
       >
-        <PluginLogo
+        {/* A plugin's logo, larger than the pages' icons so its artwork reads (18pt; 20pt on the
+            phone's sheet), or its monogram. In the sidebar it stands 2pt out on either side, on the
+            icons' column, so its title starts where the pages' do. */}
+        <PluginNavLogo
           endpointRef={String(endpointState.selectedRef || "")}
           name={props.item.plugin}
+          title={props.item.title}
           logoHash={props.item.logoHash}
-          size={props.mobile ? 16 : 14}
+          size={props.mobile ? NAV_PLUGIN_LOGO_PHONE : NAV_PLUGIN_LOGO}
+          class={props.mobile || props.collapsed ? undefined : "-mx-0.5"}
           testID={props.testID ? `${props.testID}-logo` : undefined}
-          fallback={
-            <Icon
-              name="PhPuzzlePiece"
-              size={props.mobile ? 16 : 14}
-              filled={active()}
-              color={props.mobile ? (active() ? "foreground" : "muted-foreground") : active() ? "mainnav-foreground" : "mainnav-muted"}
-            />
-          }
         />
       </If>
       <If when={!props.collapsed}>
@@ -119,9 +129,189 @@ export function NavLink(props: {
   );
 }
 
-/** The workspace navigation, with the extension slot before Settings; the page you are on is marked by one highlight that glides between rows. */
+// The sidebar's rows that are no page: the hairline over the Plugins group, the group's header
+// (the unfolded sidebar) and its one button on the rail (the folded one).
+type NavRowPart = "plugins-separator" | "plugins-group" | "plugins-rail";
+type NavRow = NavItem & { part?: NavRowPart };
+const PLUGINS_SEPARATOR_ROW = "__sep_plugins";
+const PLUGINS_GROUP_ROW = "__plugins_group";
+const PLUGINS_RAIL_ROW = "__plugins_rail";
+const partRow = (id: string, part: NavRowPart): NavRow => ({ id, pagePath: "", title: "", icon: "", part });
+/** The value of the rail list's last row, which opens Settings → Plugins (no plugin's address: those start with a slash). */
+const MANAGE_PLUGINS_VALUE = " manage";
+
+type RowLayout = (event: { bounds: { origin: { x: number; y: number }; size: { width: number; height: number } } }) => void;
+
+/**
+ * The Plugins group's header in the unfolded sidebar: its name, how many plugins it holds, and a
+ * caret; a press folds the group to this row or opens it again (lib/shell.ts remembers which).
+ * Folded while one of its plugins is the page shown, it is that page's row: as tall as one, in
+ * the page's ink, with the plugin's mark and title before the caret, and the sidebar's band on it.
+ */
+function PluginsGroupHeader(props: { count: number; active: NavItem | null; onLayout?: RowLayout }) {
+  const folded = () => sidebarPluginsCollapsed();
+  const current = () => folded() && props.active !== null;
+  return (
+    <View
+      role="button"
+      accessibilityLabel={t("settings_plugins_title")}
+      accessibilityState={{ expanded: !folded() }}
+      onPress={() => setSidebarPluginsCollapsed(!sidebarPluginsCollapsed())}
+      onLayout={props.onLayout}
+      testID="nav-plugins-group"
+      class={`flex-row items-center gap-2 px-3.5 ${
+        current() ? "min-h-[42px] hover:bg-transparent focus:bg-transparent" : "min-h-8 hover:bg-mainnav-hover focus-visible:bg-mainnav-hover"
+      }`}
+      style={{ transitionProperty: "colors", transitionDuration: 160, transitionTimingFunction: "ease" }}
+      hoverStyle={{ transitionDelay: 60 }}
+    >
+      <Text
+        class={`font-mono text-(--text-11) font-medium uppercase leading-(--leading-14) tracking-[0.11em] ${current() ? "text-mainnav-foreground" : "text-mainnav-muted"}`}
+        style={{ numberOfLines: 1 }}
+      >
+        {t("settings_plugins_title")}
+      </Text>
+      <View class="rounded-full bg-mainnav-hover px-1.5" testID="nav-plugins-count">
+        <Text class="font-mono text-(--text-10) leading-(--leading-14) text-mainnav-muted">{String(props.count)}</Text>
+      </View>
+      <View class="min-w-0 flex-1 flex-row items-center justify-end gap-1.5">
+        <If when={current()}>
+          <PluginNavLogo
+            endpointRef={String(endpointState.selectedRef || "")}
+            name={props.active?.plugin}
+            title={props.active?.title ?? ""}
+            logoHash={props.active?.logoHash}
+            size={NAV_PLUGIN_CHIP}
+            testID="nav-plugins-group-logo"
+          />
+          <Text
+            class="shrink text-sm text-(--text-sm) font-normal leading-(--leading-16-8) text-mainnav-foreground"
+            style={{ numberOfLines: 1 }}
+            testID="nav-plugins-group-title"
+          >
+            {props.active?.title ?? ""}
+          </Text>
+        </If>
+      </View>
+      <View
+        testID={`nav-plugins-caret.${folded() ? "folded" : "open"}`}
+        style={{
+          rotate: folded() ? "-90deg" : "0deg",
+          transitionProperty: "transform",
+          transitionDuration: 180,
+          transitionTimingFunction: "cubic-bezier(0.65, 0, 0.35, 1)",
+        }}
+      >
+        <Icon name="PhCaretDown" size={12} color={current() ? "mainnav-foreground" : "mainnav-muted"} />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * The plugins on the folded sidebar's rail: one button, whatever their number, which opens them
+ * in the agent switcher's bubble (PopoverPicker), with a last row to Settings → Plugins. While a
+ * plugin is the page shown the button is that page's: the plugin's mark, and the sidebar's band.
+ */
+function PluginsRail(props: { plugins: NavItem[]; active: NavItem | null; onNavigate: (item: NavItem) => void; onLayout?: RowLayout }) {
+  const open = signal(false);
+  trackPopup(open);
+  const label = () => (props.active ? `${props.active.title} · ${t("settings_plugins_title")}` : t("settings_plugins_title"));
+  const rows = (): PickerItem[] =>
+    props.plugins.map((item) => ({
+      value: item.id,
+      title: item.title,
+      keywords: item.plugin,
+      testID: `nav-plugins-option-${item.plugin}`,
+      icon: (
+        <PluginNavLogo
+          endpointRef={String(endpointState.selectedRef || "")}
+          name={item.plugin}
+          title={item.title}
+          logoHash={item.logoHash}
+          size={NAV_PLUGIN_LOGO}
+          testID={`nav-plugins-option-${item.plugin}-logo`}
+        />
+      ),
+    }));
+  const manage = (): PickerItem => ({
+    value: MANAGE_PLUGINS_VALUE,
+    title: t("nav_manage_plugins"),
+    testID: "nav-plugins-manage",
+    icon: (
+      <View class="items-center" style={{ width: NAV_PLUGIN_LOGO }}>
+        <Icon name="PhGearSix" size={15} color="muted-foreground" />
+      </View>
+    ),
+    trailing: <Icon name="PhCaretRight" size={14} color="muted-foreground" />,
+  });
+  const choose = (value: string) => {
+    if (value === MANAGE_PLUGINS_VALUE) {
+      void navigate(endpointRoutePath(String(endpointState.selectedRef || "").trim(), "/settings/plugins"), { tab: true });
+      return;
+    }
+    const item = props.plugins.find((entry) => entry.id === value);
+    if (item) props.onNavigate(item);
+  };
+  return (
+    // The row itself, in the list: it reports where it is (the band's place).
+    <View onLayout={props.onLayout}>
+      <PopoverPicker
+        items={rows()}
+        footer={[manage()]}
+        value={props.active?.id ?? ""}
+        onChange={choose}
+        trigger={() => (
+          <View
+            accessibilityState={{ selected: props.active !== null }}
+            testID={`nav-plugins-rail-face.${props.active ? "current" : "idle"}`}
+            // The page's button takes no fill of its own (the sidebar's band is under it); else the
+            // rows' hover, held while its list is open.
+            class={`min-h-[42px] items-center justify-center ${props.active ? "" : open() ? "bg-mainnav-hover" : "hover:bg-mainnav-hover"}`}
+            style={{ transitionProperty: "colors", transitionDuration: 160, transitionTimingFunction: "ease" }}
+          >
+            <If when={props.active} else={<Icon name="PhPuzzlePiece" size={14} color="mainnav-muted" testID="nav-plugins-rail-icon" />}>
+              <PluginNavLogo
+                endpointRef={String(endpointState.selectedRef || "")}
+                name={props.active?.plugin}
+                title={props.active?.title ?? ""}
+                logoHash={props.active?.logoHash}
+                size={NAV_PLUGIN_LOGO}
+                testID="nav-plugins-rail-logo"
+              />
+            </If>
+          </View>
+        )}
+        accessibilityLabel={label()}
+        // No tooltip over its own open list.
+        tooltip={open() ? false : <Tip text={label()} placement="right" />}
+        label={t("settings_plugins_title")}
+        filterPlaceholder={props.plugins.length > 8 ? t("contacts_filter_placeholder") : undefined}
+        emptyText={t("chat_composer_suggestions_empty")}
+        placement="bottom"
+        align="start"
+        gap={AGENT_PICKER_GAP}
+        widthClass="w-68"
+        open={open()}
+        onOpenChange={(next) => open.set(next)}
+        testID="nav-plugins-rail"
+        partID="nav-plugins-popover"
+      />
+    </View>
+  );
+}
+
+/**
+ * The workspace navigation, with the extension slot before Settings; the page you are on is marked by one highlight that glides between rows.
+ * With `plugins` (the sidebar, when the agent has any), they are a group of their own between the
+ * pages and the line above Usage, under a line of its own: a header and their rows, the header
+ * alone while the group is folded, or one button on the folded sidebar's rail. Without any the
+ * list is the pages', as it was.
+ */
 export function NavList(props: {
   items: NavItem[];
+  /** The agent's workbench plugins, as a group in the middle of the list (the sidebar). */
+  plugins?: NavItem[];
   collapsed?: boolean;
   mobile?: boolean;
   onNavigate: (item: NavItem) => void;
@@ -132,7 +322,30 @@ export function NavList(props: {
   noHighlight?: boolean;
 }) {
   const BeforeRuntime = uiSlots["sidebar.before_runtime"];
-  const activeId = () => props.items.find((item) => !item.separator && isNavItemActive(item))?.id ?? null;
+  const plugins = () => props.plugins ?? [];
+  const activePlugin = computed(() => plugins().find((item) => isNavItemActive(item)) ?? null);
+  const rows = computed<NavRow[]>(() => {
+    if (plugins().length === 0) return props.items;
+    const { primary, system } = splitNavItems(props.items);
+    const separator = props.items.filter((item) => item.separator).slice(0, 1);
+    return [
+      ...primary,
+      partRow(PLUGINS_SEPARATOR_ROW, "plugins-separator"),
+      props.collapsed ? partRow(PLUGINS_RAIL_ROW, "plugins-rail") : partRow(PLUGINS_GROUP_ROW, "plugins-group"),
+      ...(props.collapsed || sidebarPluginsCollapsed() ? [] : plugins()),
+      ...separator,
+      ...system,
+    ];
+  });
+  // The page's row: a plugin's own, or what stands for the plugins while their rows are away.
+  const activeId = () => {
+    const plugin = activePlugin();
+    if (plugin) return props.collapsed ? PLUGINS_RAIL_ROW : sidebarPluginsCollapsed() ? PLUGINS_GROUP_ROW : plugin.id;
+    return props.items.find((item) => !item.separator && isNavItemActive(item))?.id ?? null;
+  };
+  // A straight line. In the sidebar it stops at the edge's line (the list's right side is the
+  // sidebar's), so where they meet the translucent line is painted once.
+  const lineClass = () => `h-px ${props.mobile ? "bg-line-soft my-2" : `bg-mainnav-line my-3 mr-px ${props.collapsed ? "ml-2.5" : "ml-3.5"}`}`;
   const selection = createSlidingSelection(activeId);
   const centers = signal<Record<string, number>>({});
   const track = (id: string) => {
@@ -154,17 +367,25 @@ export function NavList(props: {
       <If when={!props.noHighlight}>
         <selection.Highlight class="bg-selection" testID={`${props.testPrefix ?? "nav"}-selection`} />
       </If>
-      <Each of={props.items} key={(item) => item.id}>
+      <Each of={rows()} key={(item) => item.id}>
         {(item) => (
           <If
-            when={!item().separator}
+            when={!item().separator && !item().part}
             else={
-              // A straight line. In the sidebar it stops at the edge's line (the list's right side is
-              // the sidebar's), so where they meet the translucent line is painted once.
-              <View
-                class={`h-px ${props.mobile ? "bg-line-soft my-2" : `bg-mainnav-line my-3 mr-px ${props.collapsed ? "ml-2.5" : "ml-3.5"}`}`}
-                testID={`${props.testPrefix ?? "nav"}-separator`}
-              />
+              <If
+                when={item().part}
+                else={<View class={lineClass()} testID={`${props.testPrefix ?? "nav"}-separator`} />}
+              >
+                <If when={item().part === "plugins-separator"}>
+                  <View class={lineClass()} testID={`${props.testPrefix ?? "nav"}-plugins-separator`} />
+                </If>
+                <If when={item().part === "plugins-group"}>
+                  <PluginsGroupHeader count={plugins().length} active={activePlugin()} onLayout={track(PLUGINS_GROUP_ROW)} />
+                </If>
+                <If when={item().part === "plugins-rail"}>
+                  <PluginsRail plugins={plugins()} active={activePlugin()} onNavigate={props.onNavigate} onLayout={track(PLUGINS_RAIL_ROW)} />
+                </If>
+              </If>
             }
           >
             <If when={BeforeRuntime && !props.collapsed && item().pagePath === "/settings"}>
@@ -293,6 +514,15 @@ export function Sidebar() {
         cap={{ size: SWITCHER_TRIGGER, color: String(token("mainnav-hover")), lit: switcherLit }}
         testID="sidebar-edge-drawing"
       />
+      {/* Where the band is (its centre), for tests: the drawing itself says nothing of it. */}
+      <If when={edgeCenter() !== null}>
+        <View
+          accessibilityElementsHidden
+          testID="sidebar-band-center"
+          class="absolute left-0 h-px w-px"
+          style={{ top: edgeCenter() ?? 0, pointerEvents: "none" }}
+        />
+      </If>
       <AgentSwitcher
         items={endpointItems()}
         selectedItem={selectedEndpointItem()}
@@ -320,6 +550,7 @@ export function Sidebar() {
         >
           <NavList
             items={navItems()}
+            plugins={pluginNavItems()}
             collapsed={collapsed()}
             onNavigate={(item) => goTo(item)}
             onActiveCenter={(y) => rowCenter.set(y)}

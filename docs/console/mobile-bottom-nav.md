@@ -1,7 +1,7 @@
 # Phone bottom navigation: expanded and compact
 
-On a phone, the navigation's root pages (Topics, TODO, and More's pages: Contacts, Memories,
-Usage, Settings) show the floating capsule at the foot of the window
+On a phone, the navigation's root pages (Topics, TODO, a plugin's workbench, and More's pages:
+Contacts, Memories, Usage, Settings) show the floating capsule at the foot of the window
 (`web/console-nsh/components/frame/MobileBottomNav.tsx`, drawn by the shared `CapsuleNav` of
 `web/console-nsh/components/shared/CapsuleBar.tsx` with its `expansion`). It has two sizes (FT172):
 
@@ -64,6 +64,38 @@ tests drive).
   a destination, and the portrait is its name (its accessible name stays "Agent: …").
 - The labels are hidden from assistive technology; each slot's accessible name is its button's
   own, as before, so nothing is read twice.
+
+## The Plugins slot (FT386)
+
+The capsule has four slots (Topics or Solo, Jobs, More, the agent) and, on demand, a fifth:
+**Plugins**, between Jobs and More, while the selected agent has at least one enabled workbench
+plugin (`canvas.surface` `"nav"` or `"both"`; `pluginNavItems` in `lib/shell.ts`). Without one the
+slot is not there and the capsule is the four slots it always was.
+
+- **The slot.** At rest it is a puzzle piece captioned "Plugins". While a plugin's workbench
+  (`/e/<ref>/plugins/<name>`) is the page shown it is the current slot: the plugin's logo, 22pt in
+  the icons' 24pt box, over the plugin's title, and its accessible name is "<title> · Plugins". A
+  plugin without a logo shows its monogram (the first letter or digit of its title on the logos'
+  plate, `components/plugins/PluginNavLogo.tsx`). `CapsuleNav` draws a slot's own glyph over its
+  caption when it has both; a glyph without a caption (the agent's portrait) is still the whole
+  slot.
+- **Its sheet.** A press opens the Plugins sheet (`mobile-plugins`), the same floating paper as
+  More's and the agent's: the plugins in name order with 20pt logos, then **Manage plugins**, which
+  opens Settings › Plugins. One sheet at a time: opening More, Plugins or the agent's closes the
+  other two, and any navigation closes all three. The sheet also closes when the window is no
+  longer a phone's or the last workbench plugin goes.
+- **More.** More lists the navigation's own four pages only (Contacts, Memories, Usage,
+  Settings); it never names a plugin or shows the puzzle piece.
+- **Widths.** Five slots share the row as any number does (`mobileNavSlots`): 69pt each expanded
+  and 60pt compact on a 390pt window, 63pt and 60pt at 360pt, 55pt at 320pt, never under a 44pt
+  press target. A long plugin title is cut to one line under its logo (drawn as large as fits
+  when the text is enlarged).
+- **Page order.** A plugin's workbench sits between Memories and Usage in the pages' order
+  (`navPosition` gives it 3.5, `lib/navMotion.ts`), and two plugins' pages follow each other by
+  name, so the tiles move the way the slots read.
+
+On wide windows the same plugins are the sidebar's Plugins section (`components/frame/Sidebar.tsx`,
+`docs/plugins.md`).
 
 ## Under Solo: one panel that sinks and grows (FT210)
 
@@ -132,6 +164,10 @@ switched on part-way, the panel and its content are there at once, after the pag
   change places.
 
 ## Tests
+
+- `web/console-nsh/tests/plugin-nav.test.tsx`: the Plugins slot's place among the five at 390 and
+  320pt, its sheet and Manage plugins, More's four pages, the current slot's logo, monogram and
+  caption, and the four slots without a workbench plugin (with the sidebar's Plugins section).
 
 - `web/console-nsh/tests/mobile-nav-morph.test.tsx`: the panel's outline, the order from another page
   (also with slides a minute long, a slow guard, loading, empty and failed conversations, a compact
