@@ -2739,7 +2739,7 @@ test("up to 8 confirm:false command actions run concurrently with echoed req_id 
   s.live.close();
 });
 
-test("workbench surface nav|both appears in the sidebar's Plugins group and the phone's Plugins sheet, watches 128 sessions with done/error/idle states, and navigates via open_session", async () => {
+test("workbench surface nav|both appears in the sidebar's plugin rows and the phone's Plugins sheet, watches 128 sessions with done/error/idle states, and navigates via open_session", async () => {
   expect(CANVAS_WATCH_SESSIONS_MAX).toBe(128);
   const keys128 = Array.from({ length: 128 }, (_, i) => `console:t_${i}`);
   expect(readCanvasMessage(JSON.stringify({ type: "watch", sessions: keys128 }), ACTIONS)).toEqual({
@@ -2836,10 +2836,10 @@ test("workbench surface nav|both appears in the sidebar's Plugins group and the 
   // Desktop sidebar lists enabled nav and both plugins, and omits topic-only and disabled plugins.
   await app.waitFor("id:nav-plugin-workbench");
   await app.waitFor("id:nav-plugin-hybrid");
-  // In the Plugins group (FT386): under Memories, over the line above Usage.
+  // Rows of their own (FT389): under Memories and their line, over the line above Usage.
   const navTop = (id: string) => app.layout(`id:${id}`)!.y;
-  expect(navTop("nav-plugins-group")).toBeGreaterThan(navTop("nav-memories"));
-  expect(navTop("nav-plugin-hybrid")).toBeGreaterThan(navTop("nav-plugins-group"));
+  expect(navTop("nav-plugins-separator")).toBeGreaterThan(navTop("nav-memories"));
+  expect(navTop("nav-plugin-hybrid")).toBeGreaterThan(navTop("nav-plugins-separator"));
   expect(navTop("nav-plugin-workbench")).toBeLessThan(navTop("nav-separator"));
   expect(navTop("nav-settings")).toBeGreaterThan(navTop("nav-plugin-workbench"));
   expect(app.shows("id:nav-plugin-notes")).toBe(false);
@@ -2849,7 +2849,7 @@ test("workbench surface nav|both appears in the sidebar's Plugins group and the 
   // Per-topic composer Plugins dialog includes topic and both, and excludes nav-only.
   await app.waitFor("id:chat-composer-add");
   await app.press("id:chat-composer-add");
-  // By its text: the sidebar's Plugins group is named "Plugins" too (and reads "PLUGINS").
+  // By its text, exactly: other controls have "Plugins" in their names.
   await app.press("text:/^Plugins$/");
   await app.waitFor("id:chat-topic-plugin-switch-notes");
   expect(app.shows("id:chat-topic-plugin-switch-hybrid")).toBe(true);

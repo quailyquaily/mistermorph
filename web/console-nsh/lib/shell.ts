@@ -61,24 +61,6 @@ export function loadSidebarCollapsed() {
   collapsed.set(localStore.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "1");
 }
 
-// The sidebar's Plugins group (components/frame/Sidebar.tsx) folds to its header, the plugins'
-// rows gone until it is opened again; the choice is remembered, as the sidebar's own fold is.
-const SIDEBAR_PLUGINS_COLLAPSED_STORAGE_KEY = "mistermorph.sidebarPluginsCollapsed";
-const pluginsCollapsed = signal(false);
-/** Whether the sidebar's Plugins group shows its header alone. */
-export const sidebarPluginsCollapsed = () => pluginsCollapsed();
-export function setSidebarPluginsCollapsed(next: boolean) {
-  // The rows under the group ease to their new place (as the sidebar's fold: 200 ms).
-  if (untracked(() => pluginsCollapsed()) !== Boolean(next) && !reduceMotion()) {
-    LayoutAnimation.configureNext({ duration: 200, update: { type: "easeInEaseOut" } });
-  }
-  pluginsCollapsed.set(Boolean(next));
-  localStore.setItem(SIDEBAR_PLUGINS_COLLAPSED_STORAGE_KEY, next ? "1" : "0");
-}
-export function loadSidebarPluginsCollapsed() {
-  pluginsCollapsed.set(localStore.getItem(SIDEBAR_PLUGINS_COLLAPSED_STORAGE_KEY) === "1");
-}
-
 let dragStartWidth = SIDEBAR_WIDTH;
 /** The edge drag began. */
 export function startSidebarDrag() {
@@ -433,7 +415,7 @@ export const navItems = computed<NavItem[]>(() => {
 
 /**
  * The selected agent's workbench plugins (enabled, `surface: "nav" | "both"`), by name as the
- * runtime lists them: the sidebar's Plugins group and the phone's Plugins slot and sheet.
+ * runtime lists them: the sidebar's plugin rows and the phone's Plugins slot and sheet.
  */
 export const pluginNavItems = computed<NavItem[]>(() => {
   const selectedRef = String(endpointState.selectedRef || "").trim();
@@ -595,7 +577,6 @@ async function refreshEndpointsAndPreload() {
 /** Keeps the shared data fresh as the route and the endpoint change. Call once in the shell. */
 export function startShell() {
   loadSidebarCollapsed();
-  loadSidebarPluginsCollapsed();
   effect(() => {
     void route()?.fullPath;
     untracked(() => {

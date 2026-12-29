@@ -1,4 +1,4 @@
-// A plugin's mark in the navigation (the sidebar's Plugins group and its rail, the phone's Plugins
+// A plugin's mark in the navigation (the sidebar's plugin rows and its rail, the phone's Plugins
 // sheet and slot): its logo (PluginLogo), and until that shows, or for a plugin that ships none,
 // its monogram: the first letter or digit of its title, in capitals, on the logos' rounded-square
 // plate. Several plugins without a logo are then told apart at a glance, which a puzzle piece each

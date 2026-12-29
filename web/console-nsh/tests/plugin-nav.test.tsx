@@ -1,8 +1,8 @@
-// The navigation's plugins (FT386): an agent's enabled workbench plugins (`canvas.surface` "nav"
-// or "both") are a group of their own. In the sidebar, between the pages and the line above Usage:
-// a header that folds them away (remembered), their rows with 18pt logos or monograms, and on the
-// folded sidebar one button that lists them in a bubble. On a phone, a Plugins slot between Jobs
-// and More that opens their sheet; More keeps the navigation's own four pages. Without such a
+// The navigation's plugins (FT386, FT389): an agent's enabled workbench plugins (`canvas.surface`
+// "nav" or "both") have places of their own. In the sidebar, rows as the pages' between the pages
+// and the line above Usage, under a line of their own, with 18pt logos or monograms: no header, no
+// folding, and on the folded sidebar's rail each its own button. On a phone, a Plugins slot between
+// Jobs and More that opens their sheet; More keeps the navigation's own four pages. Without such a
 // plugin neither is there. Where their pages sit in the navigation's order: tests/nav-motion.test.tsx.
 import type { App } from "nsh/test";
 import { expect, test } from "nsh/test";
@@ -38,11 +38,9 @@ const api = (items: unknown[]) => ({
   "GET /settings/plugins/canvas/state": { body: { state: {}, state_revision: "s1" } },
 });
 
-const COLLAPSED_KEY = "mistermorph.sidebarPluginsCollapsed";
-function savedValue(app: App, key: string): string | null | undefined {
-  const writes = app.host.calls().filter((call) => call.name === "morph.kv.set" && (call.data as any)?.key === key);
-  return writes.length ? ((writes.at(-1)!.data as any).value as string | null) : undefined;
-}
+// What the sidebar had before FT389 and has no more: the Plugins header (its count and caret) and the rail's one button.
+const GONE = ["nav-plugins-group", "nav-plugins-count", "nav-plugins-caret.open", "nav-plugins-caret.folded", "nav-plugins-rail", "nav-plugins-popover-list"];
+const noneOf = (app: App, ids: string[]) => ids.map((id) => app.count(`id:${id}`)).every((count) => count === 0);
 function lastLocation(app: App) {
   const history = app.host.calls().filter((call) => call.name === "morph.history");
   return String((history.at(-1)?.data as { url?: string })?.url || "");
@@ -78,30 +76,32 @@ test("a monogram is the title's first letter or digit, in capitals", () => {
   expect(pluginMonogram("")).toBe("");
 });
 
-test("the sidebar lists the workbench plugins as a group between Memories and the line above Usage, with 18pt logos and monograms", async () => {
+test("the sidebar lists the workbench plugins as flat rows between two lines, under Memories and over Usage, with 18pt logos and monograms", async () => {
   const { app } = await openDesktop();
   await app.waitFor("id:nav-plugin-workbench");
   // Enabled "nav" and "both" plugins, by name; a topic-only or disabled one is none of the navigation's.
   expect(app.count("id:nav-plugin-hybrid")).toBe(1);
   expect(app.count("id:nav-plugin-notes")).toBe(0);
   expect(app.count("id:nav-plugin-disabled_wb")).toBe(0);
-  const order = ["nav-memories", "nav-plugins-separator", "nav-plugins-group", "nav-plugin-hybrid", "nav-plugin-workbench", "nav-separator", "nav-stats", "nav-settings"];
+  const order = ["nav-chat", "nav-todo", "nav-memories", "nav-plugins-separator", "nav-plugin-hybrid", "nav-plugin-workbench", "nav-separator", "nav-stats", "nav-settings"];
   const tops = order.map((id) => top(app, id));
   expect([...tops].sort((a, b) => a - b)).toEqual(tops);
   expect(new Set(tops).size).toBe(order.length);
-  // One line above the group, of the same geometry as the one above Usage; no rail button unfolded.
+  // One line above the plugins, of the same geometry as the one under them (above Usage).
   expect(app.count("id:nav-plugins-separator")).toBe(1);
   expect(app.count("id:nav-separator")).toBe(1);
   expect([box(app, "nav-plugins-separator").x, ...size(app, "nav-plugins-separator")]).toEqual([box(app, "nav-separator").x, ...size(app, "nav-separator")]);
-  expect(app.count("id:nav-plugins-rail")).toBe(0);
-  // The header: the group's name, how many it holds, open.
-  expect(app.accessibility("id:nav-plugins-group")).toMatchObject({ role: "button", label: "Plugins" });
-  expect(app.shows("id:nav-plugins-group >> text:PLUGINS")).toBe(true);
-  expect(app.shows("id:nav-plugins-count >> text:/^2$/")).toBe(true);
-  expect(app.count("id:nav-plugins-caret.open")).toBe(1);
-  expect(box(app, "nav-plugins-group").height).toBe(32);
-  // Rows as tall as the pages', with an 18pt mark: the logo, or the title's initial on a plate.
+  // No header, count or caret, and no rail button: the rows start right under their line (12pt, as
+  // Usage under its own), one after the other, and the second line is 12pt under the last.
+  expect(noneOf(app, GONE)).toBe(true);
+  expect(app.count("id:sidebar >> text:PLUGINS")).toBe(0);
+  expect(top(app, "nav-plugin-hybrid") - top(app, "nav-plugins-separator")).toBe(top(app, "nav-stats") - top(app, "nav-separator"));
+  expect(top(app, "nav-plugin-workbench") - top(app, "nav-plugin-hybrid")).toBe(42);
+  expect(top(app, "nav-separator") - (top(app, "nav-plugin-workbench") + 42)).toBe(12);
+  // Rows as the pages': as tall and as wide, named by their titles, with an 18pt mark: the logo, or the title's initial on a plate.
+  expect(size(app, "nav-plugin-workbench")).toEqual(size(app, "nav-memories"));
   expect(box(app, "nav-plugin-workbench").height).toBe(42);
+  expect(app.accessibility("id:nav-plugin-workbench")).toMatchObject({ role: "button", label: "Ops Workbench" });
   expect(size(app, "nav-plugin-workbench-logo")).toEqual([18, 18]);
   expect(size(app, "nav-plugin-hybrid-logo")).toEqual([18, 18]);
   expect(size(app, "nav-plugin-hybrid-logo-monogram")).toEqual([18, 18]);
@@ -112,123 +112,106 @@ test("the sidebar lists the workbench plugins as a group between Memories and th
   expect(titleLeft("nav-plugin-workbench", "Ops Workbench")).toBe(titleLeft("nav-memories", "Memories"));
 });
 
-test("the group folds to its header and back, remembered; folded, the header is the open plugin's row and carries the band", async () => {
+test("a plugin's row opens its page and carries the band, which goes on to the next page's row", async () => {
   const { app } = await openDesktop();
   await app.waitFor("id:nav-plugin-workbench");
-  expect(savedValue(app, COLLAPSED_KEY)).toBe(undefined);
-  // The page is a topic: the band is on Topics, and the folded header names no plugin.
+  // The page is a topic: the band is on Topics.
   await app.waitUntil(() => bandOn(app, "nav-chat"));
-  await app.press("id:nav-plugins-group");
-  await app.waitFor("id:nav-plugin-workbench", { state: "gone" });
-  expect(app.count("id:nav-plugin-hybrid")).toBe(0);
-  expect(savedValue(app, COLLAPSED_KEY)).toBe("1");
-  expect(app.count("id:nav-plugins-caret.folded")).toBe(1);
-  expect(box(app, "nav-plugins-group").height).toBe(32);
-  expect(app.count("id:nav-plugins-group-title")).toBe(0);
-  // Usage and Settings come up under it.
-  expect(top(app, "nav-separator")).toBeGreaterThan(top(app, "nav-plugins-group"));
-  expect(top(app, "nav-separator") - (top(app, "nav-plugins-group") + 32)).toBe(12);
-  await app.press("id:nav-plugins-group");
-  await app.waitFor("id:nav-plugin-workbench");
-  expect(savedValue(app, COLLAPSED_KEY)).toBe("0");
-
-  // A plugin's page: its row carries the band.
   await app.press("id:nav-plugin-workbench");
   await app.waitFor("id:plugin-canvas-page");
   expect(lastLocation(app).endsWith("/e/default/plugins/workbench")).toBe(true);
   await app.waitUntil(() => bandOn(app, "nav-plugin-workbench"));
-  // Folded now, the header stands for it: a row's height, the plugin's mark (14pt) and title, the band on it.
-  await app.press("id:nav-plugins-group");
-  await app.waitFor("id:nav-plugins-group-title");
-  expect(app.count("id:nav-plugin-workbench")).toBe(0);
-  expect(box(app, "nav-plugins-group").height).toBe(42);
-  expect(app.shows("id:nav-plugins-group >> text:Ops Workbench")).toBe(true);
-  expect(size(app, "nav-plugins-group-logo")).toEqual([14, 14]);
-  await app.waitUntil(() => bandOn(app, "nav-plugins-group"));
-  // Another page: the header is a header again, and the band is that page's.
+  expect(app.accessibility("id:nav-plugin-workbench")).toMatchObject({ selected: true });
+  expect(app.accessibility("id:nav-plugin-hybrid")).toMatchObject({ selected: false });
+  // Another plugin, then a page of the Console's own.
+  await app.press("id:nav-plugin-hybrid");
+  await app.waitUntil(() => lastLocation(app).endsWith("/e/default/plugins/hybrid"));
+  await app.waitUntil(() => bandOn(app, "nav-plugin-hybrid"));
   await app.press("id:nav-memories");
-  await app.waitFor("id:nav-plugins-group-title", { state: "gone" });
-  expect(box(app, "nav-plugins-group").height).toBe(32);
   await app.waitUntil(() => bandOn(app, "nav-memories"));
+  // The rows stayed, and nothing folded them away.
+  expect(app.count("id:nav-plugin-workbench")).toBe(1);
+  expect(app.count("id:nav-plugin-hybrid")).toBe(1);
+  expect(noneOf(app, GONE)).toBe(true);
 });
 
-test("a group saved folded opens folded", async () => {
-  const { app } = await openDesktop({ kv: { [COLLAPSED_KEY]: "1" } });
-  await app.waitFor("id:nav-plugins-group");
-  await app.waitFor("id:nav-plugins-caret.folded");
-  expect(app.count("id:nav-plugin-workbench")).toBe(0);
-  expect(app.count("id:nav-plugin-hybrid")).toBe(0);
-  expect(app.accessibility("id:nav-plugins-group")).toMatchObject({ role: "button", label: "Plugins" });
+test("a fold of the old Plugins group saved on the device hides no row", async () => {
+  // Before FT389 the group could be folded, and the choice was kept under this key.
+  const { app } = await openDesktop({ kv: { "mistermorph.sidebarPluginsCollapsed": "1" } });
+  await app.waitFor("id:nav-plugin-workbench");
+  expect(app.count("id:nav-plugin-hybrid")).toBe(1);
+  expect(noneOf(app, GONE)).toBe(true);
 });
 
-test("the folded sidebar has one Plugins button, which lists them in a bubble with a way to Settings", async () => {
+test("the folded sidebar keeps each plugin's own button on its rail, its mark with the title as a tooltip", async () => {
   const { app } = await openDesktop({ kv: { "mistermorph.sidebarCollapsed": "1" } });
-  await app.waitFor("id:nav-plugins-rail");
+  await app.waitFor("id:nav-plugin-workbench");
   await app.waitUntil(() => app.layout("id:sidebar")?.width === 52);
-  // One button between two lines, whatever the plugins' number: no rows, no header.
-  expect(app.count("id:nav-plugins-rail")).toBe(1);
-  expect(app.count("id:nav-plugin-workbench")).toBe(0);
-  expect(app.count("id:nav-plugin-hybrid")).toBe(0);
-  expect(app.count("id:nav-plugins-group")).toBe(0);
-  const order = ["nav-memories", "nav-plugins-separator", "nav-plugins-rail", "nav-separator", "nav-stats", "nav-settings"];
+  // The same rows between the same two lines: no single Plugins button, no bubble.
+  expect(noneOf(app, GONE)).toBe(true);
+  const order = ["nav-memories", "nav-plugins-separator", "nav-plugin-hybrid", "nav-plugin-workbench", "nav-separator", "nav-stats", "nav-settings"];
   const tops = order.map((id) => top(app, id));
   expect([...tops].sort((a, b) => a - b)).toEqual(tops);
-  expect(size(app, "nav-plugins-rail")).toEqual([52, 42]);
-  // No plugin is the page: the puzzle piece, named for the group.
-  expect(app.count("id:nav-plugins-rail-face.idle")).toBe(1);
-  expect(app.count("id:nav-plugins-rail-icon")).toBe(1);
-  expect(app.accessibility("id:nav-plugins-rail")).toMatchObject({ role: "button", label: "Plugins" });
+  expect(new Set(tops).size).toBe(order.length);
+  expect(app.count("id:nav-plugins-separator")).toBe(1);
+  expect([box(app, "nav-plugins-separator").x, ...size(app, "nav-plugins-separator")]).toEqual([box(app, "nav-separator").x, ...size(app, "nav-separator")]);
+  // Each a button of the rail, as the pages': 52 by 42, its 18pt mark in the middle, no title beside it.
+  for (const name of ["hybrid", "workbench"]) {
+    expect(size(app, `nav-plugin-${name}`)).toEqual([52, 42]);
+    expect(size(app, `nav-plugin-${name}`)).toEqual(size(app, "nav-memories"));
+    expect(size(app, `nav-plugin-${name}-logo`)).toEqual([18, 18]);
+    const row = box(app, `nav-plugin-${name}`);
+    const logo = box(app, `nav-plugin-${name}-logo`);
+    expect(logo.x + logo.width / 2).toBe(row.x + row.width / 2);
+    expect(logo.y + logo.height / 2).toBe(row.y + row.height / 2);
+  }
+  expect(app.shows("id:nav-plugin-hybrid-logo-monogram >> text:/^H$/")).toBe(true);
+  expect(app.count("id:nav-plugin-workbench >> text:Ops Workbench")).toBe(0);
+  expect(app.accessibility("id:nav-plugin-workbench")).toMatchObject({ role: "button", label: "Ops Workbench" });
+  expect(app.accessibility("id:nav-plugin-hybrid")).toMatchObject({ role: "button", label: "hybrid board" });
+  // The title is the button's tooltip.
+  expect(app.count("text:Ops Workbench")).toBe(0);
+  await app.hover("id:nav-plugin-workbench");
+  await app.waitFor("text:Ops Workbench");
 
-  // Its list: the plugins by name with their 18pt marks, then Manage plugins.
-  await app.press("id:nav-plugins-rail");
-  await app.waitFor("id:nav-plugins-popover-list");
-  expect(app.shows("id:nav-plugins-popover-list >> text:PLUGINS")).toBe(true);
-  expect(top(app, "nav-plugins-option-hybrid")).toBeLessThan(top(app, "nav-plugins-option-workbench"));
-  expect(top(app, "nav-plugins-option-workbench")).toBeLessThan(top(app, "nav-plugins-manage"));
-  expect(size(app, "nav-plugins-option-workbench-logo")).toEqual([18, 18]);
-  expect(app.shows("id:nav-plugins-option-hybrid-logo-monogram >> text:/^H$/")).toBe(true);
-  expect(app.shows("id:nav-plugins-manage >> text:Manage plugins")).toBe(true);
-  // Two plugins: no filter (more than eight get one).
-  expect(app.count("id:nav-plugins-popover-filter")).toBe(0);
-  await app.press("id:nav-plugins-option-hybrid");
+  // A press opens the plugin's page at once, and the band is on its button.
+  await app.press("id:nav-plugin-hybrid");
   await app.waitFor("id:plugin-canvas-page");
   expect(lastLocation(app).endsWith("/e/default/plugins/hybrid")).toBe(true);
-  await app.waitFor("id:nav-plugins-popover-list", { state: "gone" });
-  // The button is the page's now: the plugin's mark, its name with the group's, the band on it.
-  await app.waitFor("id:nav-plugins-rail-face.current");
-  expect(size(app, "nav-plugins-rail-logo")).toEqual([18, 18]);
-  expect(app.shows("id:nav-plugins-rail-logo-monogram >> text:/^H$/")).toBe(true);
-  expect(app.accessibility("id:nav-plugins-rail")).toMatchObject({ role: "button", label: "hybrid board · Plugins" });
-  await app.waitUntil(() => bandOn(app, "nav-plugins-rail"));
-
-  // The last row opens Settings → Plugins.
-  await app.press("id:nav-plugins-rail");
-  await app.waitFor("id:nav-plugins-manage");
-  await app.press("id:nav-plugins-manage");
-  await app.waitUntil(() => lastLocation(app).endsWith("/e/default/settings/plugins"));
-  await app.waitFor("id:nav-plugins-rail-face.idle");
+  await app.waitUntil(() => bandOn(app, "nav-plugin-hybrid"));
+  expect(app.accessibility("id:nav-plugin-hybrid")).toMatchObject({ selected: true });
+  await app.press("id:nav-plugin-workbench");
+  await app.waitUntil(() => lastLocation(app).endsWith("/e/default/plugins/workbench"));
+  await app.waitUntil(() => bandOn(app, "nav-plugin-workbench"));
+  // Unfolded with a plugin's page open: the band stays on its row.
+  await app.keyboard.press("ctrl+\\");
+  await app.waitUntil(() => app.layout("id:sidebar")?.width !== 52);
+  await app.waitUntil(() => app.shows("id:nav-plugin-workbench >> text:Ops Workbench"));
+  await app.waitUntil(() => bandOn(app, "nav-plugin-workbench"));
 });
 
-test("more than eight plugins get a filter in the rail's list", async () => {
+test("many plugins are as many rows, folded too", async () => {
   const many = Array.from({ length: 9 }, (_, index) => plugin(`p${index}`, `Plugin ${index}`, "nav"));
   const { app } = await openDesktop({ kv: { "mistermorph.sidebarCollapsed": "1" }, items: many });
-  await app.waitFor("id:nav-plugins-rail");
-  await app.press("id:nav-plugins-rail");
-  await app.waitFor("id:nav-plugins-popover-list");
-  expect(app.count("id:nav-plugins-popover-filter")).toBe(1);
-  expect(app.count("id:nav-plugins-option-p8")).toBe(1);
+  await app.waitFor("id:nav-plugin-p8");
+  const ids = many.map((item) => `nav-plugin-${item.name}`);
+  expect(ids.map((id) => app.count(`id:${id}`))).toEqual(ids.map(() => 1));
+  const tops = ids.map((id) => top(app, id));
+  expect(tops.map((y) => y - tops[0])).toEqual(ids.map((_, index) => index * 42));
+  expect(noneOf(app, GONE)).toBe(true);
+  expect(top(app, "nav-separator")).toBeGreaterThan(top(app, "nav-plugin-p8"));
 });
 
 test("without a workbench plugin the sidebar and the phone's bar are the navigation's own", async () => {
   const { app } = await openDesktop({ items: [plugin("notes", "Topic Notes", "topic"), plugin("disabled_wb", "Disabled WB", "nav", { enabled: false })] });
-  for (const id of ["nav-plugins-group", "nav-plugins-separator", "nav-plugins-rail"]) expect(app.count(`id:${id}`)).toBe(0);
+  expect(noneOf(app, ["nav-plugins-separator", ...GONE])).toBe(true);
   // The pages, the line, Usage and Settings, at the places they always had: 42pt rows, the line 12pt under them.
   expect(top(app, "nav-todo") - top(app, "nav-chat")).toBe(42);
   expect(top(app, "nav-separator") - (top(app, "nav-memories") + 42)).toBe(12);
   expect(top(app, "nav-stats") - top(app, "nav-separator")).toBe(13);
   await app.keyboard.press("ctrl+\\");
   await app.waitUntil(() => app.layout("id:sidebar")?.width === 52);
-  for (const id of ["nav-plugins-group", "nav-plugins-separator", "nav-plugins-rail"]) expect(app.count(`id:${id}`)).toBe(0);
+  expect(noneOf(app, ["nav-plugins-separator", ...GONE])).toBe(true);
   // A phone: four slots.
   await app.setViewport(390, 844);
   await app.host.send("morph.pop", { location: "/e/default/contacts" });
