@@ -91,3 +91,10 @@ Installs: none outside the pinned set (Go 1.27.5 toolchain/modules from local ca
 Tests: full gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages ok per coder; manager re-verified gofmt, `go vet ./internal/pluginjs/...`, `go test ./internal/pluginjs/... ./internal/mixinapi/...` and full `go test ./...`, exit 0). New regression tests in `internal/pluginjs/crypto_test.go` cover symlinked-output escape (encrypt+decrypt+dangling), plaintext cap in GCM/CBC/ECB with exactly 8 MiB round-tripping, eight low-order public keys, bad padding on data/keys, and relative-cache absolute path fed back as input; coder confirmed they fail against the old code (except a padding-inside case already rejected). No forbidden path changed.
 
 Not checked: Windows/macOS `os.Root` behaviour (Linux only); mid-call channel-folder swap has no test (relies on `os.Root`); Console/vitepress not built (vitepress line still accurate). UI: no Console UI changed.
+
+## factory · review · 2026-12-30 03:48
+head: 5bbb08ac32cce739db61c10dcfeaaaf1be338e9b
+verdict: pass
+notes:
+- [P2] internal/pluginjs/jsvm/crypto.go:759: an absolute channel-directory symlink pointing inside the cache is rejected because `os.Root` refuses absolute symlink targets, while relative in-cache symlinks work; the compatibility with `filecache.ResolveFile` claimed for in-cache symlinks is therefore narrower. Cache containment remains intact. The invariant for any follow-up: cache-file output must stay inside the cache root (external targets stay refused) without claiming absolute in-cache symlinks are accepted.
+- [P3] docs/plugins.md:571: the webhook example computes `ok` but proceeds to download and decrypt even when verification fails; an example demonstrating signature verification should stop processing on mismatch.
