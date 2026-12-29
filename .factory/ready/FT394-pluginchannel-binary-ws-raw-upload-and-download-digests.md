@@ -78,3 +78,10 @@ Installs: none beyond what the repo pins (Go modules into a throwaway HOME under
 Tests: full gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages ok per coder; manager re-verified gofmt, `go vet ./...` and `go test ./internal/pluginjs/... ./internal/channelruntime/pluginchannel/...`). No `never` path changed; paths appearing in `/tmp` during the run (`/tmp/ft8-diff-review.txt`, `/tmp/ft8-mergetree-review.txt`) recorded in `outside`, not named after this item.
 
 Not checked: no real service run (Mixin Blaze, S3/Slack upload URLs, WhatsApp media); `.d.ts` not type-checked with `tsc`; Console/vitepress builds not run (one Markdown sentence there). UI: no Console UI changed.
+
+## factory · review · 2026-12-30 03:58
+head: 811208b25b65b6c3b9b9601e4f904679df89e24c
+verdict: pass
+notes:
+- [P2] internal/pluginjs/jsvm/host.go:2513: TrimRight(..., "=") strips any number of trailing padding, so sendBinary("====") sends an empty frame and sendBinary("YQ===") sends 0x61 instead of rejecting invalid base64; decode padded and unpadded forms separately and reject wrong padding while keeping a legitimately empty string valid. Inherited from the round-1 review; not a P0/P1 on a realistic path.
+- [P3] internal/pluginjs/jsvm/host.go:2387: the per-dial dialer copy unconditionally clears Subprotocols, so a caller that preset subprotocols in its own dialer and omits init.protocols negotiates none (base negotiated); no in-repo caller relies on this. Only clear/override when init.protocols is given.
