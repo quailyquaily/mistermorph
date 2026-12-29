@@ -217,3 +217,15 @@ the ring colours live, and one look on desktop and Android still need a
 person's eyes. Headless tests pin shape and ring through the exported
 class strings only, and whether the focus class wins over selected in a
 browser is unverified.
+
+## factory · review · 2026-12-29 11:29
+head: 0d265623a036fbfc5b3bce3677641c23e73c07e4
+verdict: pass
+notes:
+- [P2] web/console-nsh/components/shared/HeadTabs.tsx:59: hovering the selected tab lets `line` cover the selected `blue` ring (nsh resolves selected < hover < focus-visible < active, so class order cannot change it). The ring is the Canvas tab's only selected marker, so it should stay recognisable on hover; keyboard focus covering selected is intended.
+- [P3] web/console-nsh/tests/canvas-tab-logo.test.tsx:12: the shape/ring tests check helper functions and exported constants; removing `shape="circle"` or `ringOnly: true` at the Canvas call site could still pass them. The acceptance asks to cover the actual call site.
+- [P3] web/console-nsh/tests/plugin-canvas.test.tsx:2564: the mock image returns "logo-png-bytes", so it pins layout only, not the real decoded image's round crop or the placeholder switch.
+- Geometry verified: 34pt logo centred in the 38pt tab (2pt ring each side), 44pt capsule and gaps unchanged; no-logo and pre-decode use the same round plate with the 16pt glyph; other PluginLogo and HeadTabs callers unchanged; the three docs match the code. 8 files changed, no Go, manifest, validation or protected-path changes.
+- Tests: factory test (gofmt clean, go vet ./..., go test ./...) passes; `nsh check` passes (nsh 0.10.1, its TypeScript download is routine, no other install); `web/console-nsh/scripts/test.sh` passes (276 files, 0 failed, including plugin-canvas's 70 cases). A first Console run in the review copy stopped on a missing testdata file (internal/relaye2e/testdata/vectors.json) and passed in full on rerun with it present: a review-environment issue, not a branch failure.
+- Not checked: nobody looked in a running Console — light/dark, full-bleed, transparent and no-logo logos, live ring states — nor on desktop/Android for the round clip. That still needs a person's eyes before ship.
+Moved to ready/.
