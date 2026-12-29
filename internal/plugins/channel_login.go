@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,28 +147,38 @@ func (s *Store) loginPlugin(name string) (*Plugin, error) {
 // err (what it failed with); nothing a function worded is put into a LoginStart, a LoginPoll or an
 // error any other way.
 type loginHidden struct {
-	forms    map[string]bool
-	replacer *strings.Replacer
+	forms map[string]bool
+	// byFirst are the forms by their first byte, which is where a search for them starts; firsts
+	// are the bytes that have any.
+	byFirst [256][]string
+	firsts  []byte
 }
 
-// hide adds values to what is hidden. A value is hidden as it is and as it reads inside an address
-// or a quoted string, which is how a failed host call words it.
+const (
+	loginHiddenMark = "[REDACTED]"
+	// maxLoginEncodings is how many times over an encoded hidden value is still recognised.
+	maxLoginEncodings = 8
+)
+
+// hide adds values to what is hidden. A value is hidden as it is and as it reads inside a quoted
+// string, and each of those in whatever way an address may write it (see loginWrittenByte), which
+// is how a failed host call, or a module that built an address out of it, words it.
 func (h *loginHidden) hide(values ...string) {
 	if h.forms == nil {
 		h.forms = map[string]bool{}
 	}
-	before := len(h.forms)
 	add := func(form string) {
-		if strings.TrimSpace(form) != "" {
+		if strings.TrimSpace(form) != "" && !h.forms[form] {
 			h.forms[form] = true
+			if len(h.byFirst[form[0]]) == 0 {
+				h.firsts = append(h.firsts, form[0])
+			}
+			h.byFirst[form[0]] = append(h.byFirst[form[0]], form)
 		}
 	}
 	for _, value := range values {
 		add(value)
 		add(strings.TrimSpace(value))
-		add(url.QueryEscape(value))
-		add(url.PathEscape(value))
-		add(strings.ReplaceAll(url.QueryEscape(value), "+", "%20"))
 		if quoted, err := json.Marshal(value); err == nil && len(quoted) >= 2 {
 			add(string(quoted[1 : len(quoted)-1]))
 		}
@@ -175,33 +186,119 @@ func (h *loginHidden) hide(values ...string) {
 			add(quoted[1 : len(quoted)-1])
 		}
 	}
-	if len(h.forms) == before {
-		return
-	}
-	forms := make([]string, 0, len(h.forms))
-	for form := range h.forms {
-		forms = append(forms, form)
-	}
-	// The longest first: a value that holds another is taken out whole.
-	sort.Slice(forms, func(i, j int) bool {
-		if len(forms[i]) != len(forms[j]) {
-			return len(forms[i]) > len(forms[j])
-		}
-		return forms[i] < forms[j]
-	})
-	pairs := make([]string, 0, len(forms)*2)
-	for _, form := range forms {
-		pairs = append(pairs, form, "[REDACTED]")
-	}
-	h.replacer = strings.NewReplacer(pairs...)
 }
 
-// text is s without anything hidden.
+// loginWrittenByte is where s goes on after each way it writes the byte c at i, appended to ends.
+// An address writes a byte as it is or as %XX, in either case of the digits; which bytes it writes
+// which way depends on what encoded it (Go's url.QueryEscape and url.PathEscape, JavaScript's
+// encodeURIComponent, encodeURI and escape all differ: only the first two write ! ' ( ) * as %XX),
+// so every byte is looked for both ways. A space may be a +. What was encoded again has its % as
+// %25, up to maxLoginEncodings times over (a bound, so that a long run of %2525… costs no more to
+// read than any other text).
+func loginWrittenByte(ends []int, s string, i int, c byte) []int {
+	if i >= len(s) {
+		return ends
+	}
+	if s[i] == c || (c == ' ' && s[i] == '+') {
+		ends = append(ends, i+1)
+	}
+	if s[i] != '%' {
+		return ends
+	}
+	for j, times := i+1, 0; j+2 <= len(s) && times < maxLoginEncodings; j, times = j+2, times+1 {
+		hi, lo := unhexDigit(s[j]), unhexDigit(s[j+1])
+		if hi < 0 || lo < 0 {
+			break
+		}
+		written := byte(hi<<4 | lo)
+		if written == c {
+			ends = append(ends, j+2)
+		}
+		// %25 is a %: what follows may be the two digits it was written before.
+		if written != '%' {
+			break
+		}
+	}
+	return ends
+}
+
+func unhexDigit(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	case c >= 'A' && c <= 'F':
+		return int(c-'A') + 10
+	}
+	return -1
+}
+
+// loginWrittenForm is where the longest writing of form that starts at s[i] ends; -1 when s does
+// not write form there. The places s may have got to are followed together, form's byte by byte,
+// since one text can be read more than one way (%2541 is %41 encoded, and A encoded twice).
+func loginWrittenForm(s string, i int, form string, at, next []int) (end int, _, _ []int) {
+	at = append(at[:0], i)
+	for k := 0; k < len(form) && len(at) > 0; k++ {
+		next = next[:0]
+		for _, pos := range at {
+			next = loginWrittenByte(next, s, pos, form[k])
+		}
+		// The ends of one byte's writings from one place rise; from several places they may repeat.
+		if len(next) > 1 {
+			slices.Sort(next)
+			next = slices.Compact(next)
+		}
+		at, next = next, at
+	}
+	end = -1
+	for _, pos := range at {
+		if pos > end {
+			end = pos
+		}
+	}
+	return end, at, next
+}
+
+// text is s without anything hidden: at each place the longest writing of a hidden form that starts
+// there is taken out, so a value that holds another goes whole.
 func (h *loginHidden) text(s string) string {
-	if h == nil || h.replacer == nil || s == "" {
+	if h == nil || len(h.forms) == 0 || s == "" {
 		return s
 	}
-	return h.replacer.Replace(s)
+	var (
+		out      strings.Builder
+		starts   []int
+		at, next []int
+		kept     = 0
+	)
+	for i := 0; i < len(s); {
+		longest := -1
+		// The forms that may start here are those whose first byte s writes here.
+		for _, c := range h.firsts {
+			if starts = loginWrittenByte(starts[:0], s, i, c); len(starts) == 0 {
+				continue
+			}
+			for _, form := range h.byFirst[c] {
+				var end int
+				if end, at, next = loginWrittenForm(s, i, form, at, next); end > longest {
+					longest = end
+				}
+			}
+		}
+		if longest <= i {
+			i++
+			continue
+		}
+		out.WriteString(s[kept:i])
+		out.WriteString(loginHiddenMark)
+		i, kept = longest, longest
+	}
+	if kept == 0 {
+		return s
+	}
+	out.WriteString(s[kept:])
+	return out.String()
 }
 
 // shown is a string a login function returned for the person (a message, an account's name, the

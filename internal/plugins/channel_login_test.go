@@ -20,6 +20,11 @@ const loginTestSecret = "tok_live_9f8e7d6c5b4a"
 // loginTestStateKey is a string of the sign-in's state that reads differently inside an address.
 const loginTestStateKey = "sk live/2+x"
 
+// loginTestStatePass is a string of the sign-in's state that JavaScript's encodeURIComponent, encodeURI
+// and escape each write differently from Go's url.QueryEscape and url.PathEscape: they leave ! ' ( ) *
+// as they are.
+const loginTestStatePass = "zq!vx/7 (it's)*~"
+
 // loginTestModule is a channel whose sign-in goes wait -> scanned -> need_code -> confirmed. What
 // it confirms with is chosen by the config field `confirm_with`, so a test can make it misbehave.
 const loginTestModule = `
@@ -44,7 +49,7 @@ export function loginStart(host) {
   }
   if (kind === "start_code") return { state: { step: 2, ticket: "ticket-internal-1" }, authUrl: "https://login.example/device", userCode: "AB-12", expiresInSec: 99999 };
   return {
-    state: { step: 0, ticket: "ticket-internal-1", key: "` + loginTestStateKey + `", nested: { ids: ["device-internal-9"] } },
+    state: { step: 0, ticket: "ticket-internal-1", key: "` + loginTestStateKey + `", pass: "` + loginTestStatePass + `", nested: { ids: ["device-internal-9"] } },
     qrText: "https://login.example/qr/abc",
     message: "Scan with the app",
     expiresInSec: 120,
@@ -61,6 +66,15 @@ export async function loginPoll(host, req) {
   }
   if (kind === "poll_throws_text") throw "no answer for " + state.ticket + " with " + host.config.bot_token;
   if (kind === "poll_fetch_fails") await host.fetch(address);
+  if (kind.startsWith("poll_encoded_")) {
+    // An address as a module builds it, and the other forms JavaScript can put a value into.
+    const once = String(host.config.server_url || "") + "/poll/" + encodeURIComponent(state.pass) + "?pass=" + encodeURIComponent(state.pass);
+    const forms = [once, encodeURI(state.pass), escape(state.pass), encodeURIComponent(encodeURIComponent(state.pass)),
+      encodeURIComponent(state.pass).toLowerCase(), encodeURIComponent(JSON.stringify({ pass: state.pass }))].join(" or ");
+    if (kind === "poll_encoded_throws") throw new Error("no answer from " + forms);
+    if (kind === "poll_encoded_fetch_fails") await host.fetch(once);
+    if (kind === "poll_encoded_says") return { status: "error", message: "no answer from " + forms };
+  }
   if (kind === "poll_state_as_key") return { status: "confirmed", values: { [state.ticket]: "x" }, secrets: { bot_token: "tok_new_1" } };
   if (kind === "poll_state_as_secret_key") return { status: "confirmed", secrets: { [state.key]: "x", bot_token: "tok_new_1" } };
   if (kind.startsWith("poll_says_")) {
@@ -823,6 +837,130 @@ func TestChannelLoginResultsHideStateAndSecrets(t *testing.T) {
 			t.Fatalf("start = %s", h.lastBody)
 		}
 	})
+}
+
+// loginPassLeak is what text still holds of loginTestStatePass, however it was encoded; "" when it
+// holds none. No other word of these tests has "zq" or "vx" in it.
+func loginPassLeak(text string) string {
+	lower := strings.ToLower(text)
+	for _, part := range []string{"zq", "vx", "%2f7", "/7", "it's", "it%27s", "(it", "%28it"} {
+		if strings.Contains(lower, part) {
+			return part
+		}
+	}
+	return ""
+}
+
+// A module builds its addresses with encodeURIComponent, which does not write a value as Go's
+// url.QueryEscape or url.PathEscape does (it leaves ! ' ( ) * as they are). A state string is taken
+// out of what a login function fails with or returns in every form an address can hold it in.
+func TestChannelLoginHidesJSEncodedState(t *testing.T) {
+	// An address nothing listens at.
+	closed := httptest.NewServer(http.NotFoundHandler())
+	address := closed.URL
+	closed.Close()
+
+	for _, tc := range []struct {
+		kind   string
+		status int
+		field  string
+	}{
+		{kind: "poll_encoded_throws", status: http.StatusUnprocessableEntity, field: "error"},
+		{kind: "poll_encoded_fetch_fails", status: http.StatusUnprocessableEntity, field: "error"},
+		{kind: "poll_encoded_says", status: http.StatusOK, field: "message"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			h := newLoginHarness(t, loginTestManifest)
+			if err := h.store.SetConfig(context.Background(), "qr-chat", ConfigUpdate{
+				Values:  map[string]any{"server_url": address},
+				Secrets: map[string]string{"bot_token": loginTestSecret},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			session := h.start()
+			h.set("confirm_with", tc.kind)
+			code, out := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session})
+			said, _ := out[tc.field].(string)
+			if code != tc.status || !strings.Contains(said, "[REDACTED]") {
+				t.Fatalf("poll = %d %s, want %d with what is hidden taken out", code, h.lastBody, tc.status)
+			}
+			if leak := loginPassLeak(h.lastBody); leak != "" {
+				t.Errorf("the answer says %q of the login's state: %s", leak, h.lastBody)
+			}
+
+			// The same step as the command runs it, holding the state itself.
+			h.set("confirm_with", "")
+			start, err := h.store.LoginStart(context.Background(), "qr-chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.set("confirm_with", tc.kind)
+			result, err := h.store.LoginPoll(context.Background(), "qr-chat", start.State, "")
+			text := result.Message
+			if err != nil {
+				text = err.Error()
+			}
+			if !strings.Contains(text, "[REDACTED]") {
+				t.Fatalf("LoginPoll = %+v, %v", result, err)
+			}
+			if leak := loginPassLeak(text); leak != "" {
+				t.Errorf("LoginPoll says %q of the login's state: %s", leak, text)
+			}
+		})
+	}
+}
+
+// A hidden value is taken out in every form an address can hold it in: any of its bytes may be
+// written %XX, in either case of the digits, a space may be a +, and the whole may be encoded again.
+func TestLoginHiddenURLEncodings(t *testing.T) {
+	hidden := &loginHidden{}
+	hidden.hide("abc!def/123", "it's (a) *star* ~ 100%", "naïve/雪")
+	for in, want := range map[string]string{
+		// encodeURIComponent, encodeURI, escape: ! ' ( ) * are left as they are.
+		`Get "https://x.example/poll?ticket=abc!def%2F123": refused`: `Get "https://x.example/poll?ticket=[REDACTED]": refused`,
+		`t=it's%20(a)%20*star*%20~%20100%25&n=1`:                     `t=[REDACTED]&n=1`,
+		`t=it's%20(a)%20*star*%20~%20100%25 end`:                     `t=[REDACTED] end`,
+		`t=it%27s%20%28a%29%20*star*%20%7E%20100%25 end`:             `t=[REDACTED] end`,
+		// url.QueryEscape and url.PathEscape.
+		`t=abc%21def%2F123&u=it%27s+%28a%29+%2Astar%2A+~+100%25 end`: `t=[REDACTED]&u=[REDACTED] end`,
+		`/p/abc%21def%2F123/q`: `/p/[REDACTED]/q`,
+		// Lower-case digits, a mix of written and plain bytes, and every byte written.
+		`abc%21def%2f123 abc!def/123 %61%62%63%21%64%65%66%2F%31%32%33`: `[REDACTED] [REDACTED] [REDACTED]`,
+		// Encoded twice, and three times.
+		`abc!def%252F123 abc%2521def%25252f123`:          `[REDACTED] [REDACTED]`,
+		`it's%2520(a)%2520*star*%2520~%2520100%2525 end`: `[REDACTED] end`,
+		// Not ASCII.
+		`na%C3%AFve%2F%E9%9B%AA and naïve/%e9%9b%aa`: `[REDACTED] and [REDACTED]`,
+		// What only looks alike stays.
+		`abc!def%2G123 abc!def%2`: `abc!def%2G123 abc!def%2`,
+		`100%25 of abc def 123`:   `100%25 of abc def 123`,
+	} {
+		if got := hidden.text(in); got != want {
+			t.Errorf("text(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	// A long run of %25 is read in no more time than any other text.
+	long := strings.Repeat("%25", 200_000) + "2F"
+	began := time.Now()
+	if got := hidden.text(long); got != long {
+		t.Errorf("a run of %%25 was changed (%d bytes left)", len(got))
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("a run of %%25 took %s", took)
+	}
+
+	// A value that is itself written for an address is found as it is and encoded again.
+	hidden = &loginHidden{}
+	hidden.hide("a%2Fb%zz", "%")
+	for in, want := range map[string]string{
+		`x a%2Fb%zz y a%252Fb%25zz y a%25252Fb%2525zz`: `x [REDACTED] y [REDACTED] y [REDACTED]`,
+		`50%25`: `50[REDACTED]`,
+	} {
+		if got := hidden.text(in); got != want {
+			t.Errorf("text(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
 
 func TestLoginHidden(t *testing.T) {
