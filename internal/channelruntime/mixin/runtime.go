@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/contacts"
-	"github.com/quailyquaily/mistermorph/internal/agentpair"
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
 	mixinbus "github.com/quailyquaily/mistermorph/internal/bus/adapters/mixin"
@@ -126,32 +125,6 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	}
 	chatInfoStore := chatinfo.NewStore(d.RuntimePaths.ContactsDir)
 	var savedChatProfiles sync.Map
-	adminValues := []string(nil)
-	if d.AgentSettingsReader != nil {
-		adminValues = d.AgentSettingsReader.GetStringSlice("admins")
-	}
-	admins, err := agentpair.ParseAdmins(adminValues)
-	if err != nil {
-		return err
-	}
-	pairManager, err := agentpair.New(agentpair.Options{
-		Context: ctx, Self: mixinInboundAgentPeer(bot, ""), Admins: admins, Contacts: contactsService,
-		JournalDir: d.RuntimePaths.JournalDir, Logger: logger,
-		Send: func(sendCtx context.Context, target agentpair.Peer, body string) error {
-			userID, targetErr := mixinPairSendUserID(target)
-			if targetErr != nil {
-				return targetErr
-			}
-			conversation, targetErr := api.CreateContactConversation(sendCtx, userID)
-			if targetErr != nil {
-				return targetErr
-			}
-			return sendMixinDirectText(sendCtx, api, conversation.ConversationID, userID, body, "")
-		},
-	})
-	if err != nil {
-		return err
-	}
 	workspaceStore := workspace.NewStore(d.RuntimePaths.WorkspaceAttachmentsPath)
 	inboundAdapter, err := mixinbus.NewInboundAdapter(mixinbus.InboundAdapterOptions{Bus: bus, Store: contactsStore})
 	if err != nil {
@@ -390,22 +363,10 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		ingress.transcriber = transcriber
 	}
 	ingress.authorize = func(messageCtx context.Context, inbound mixinbus.InboundMessage) (bool, error) {
-		isGroup := isMixinGroup(inbound.ChatType)
 		if mixinBypassesAllowlist(inbound.Text) {
 			return true, nil
 		}
-		pairedAgent := false
-		if !isGroup {
-			peer := mixinInboundAgentPeer(mixinapi.User{
-				UserID: inbound.FromUserID, IdentityNumber: inbound.IdentityNumber, FullName: inbound.DisplayName, AppID: "agent",
-			}, inbound.ConversationID)
-			var pairLookupErr error
-			pairedAgent, pairLookupErr = pairManager.IsPaired(messageCtx, peer)
-			if pairLookupErr != nil {
-				logger.Warn("mixin_agent_pair_lookup_failed", "conversation_id", inbound.ConversationID, "message_id", inbound.MessageID, "peer_agent_id", peer.ID, "error", pairLookupErr.Error())
-			}
-		}
-		authorized := mixinConversationAuthorized(allowedConversations, inbound.ConversationID, isGroup, pairedAgent)
+		authorized := len(allowedConversations) == 0 || allowedConversations[strings.TrimSpace(inbound.ConversationID)]
 		if !authorized {
 			logger.Debug("mixin_unauthorized_conversation", "conversation_id", inbound.ConversationID, "message_id", inbound.MessageID, "from_user_id", inbound.FromUserID, "from_is_agent", inbound.FromIsAgent)
 		}
@@ -623,43 +584,6 @@ func runMixinLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		if !publish {
 			return nil
 		}
-		isGroup := isMixinGroup(inbound.ChatType)
-		if agentpair.IsControlMessage(inbound.Text) {
-			if isGroup || !inbound.FromIsAgent {
-				logger.Warn("agent_pair_failed", "channel", "mixin", "conversation_id", inbound.ConversationID, "message_id", inbound.MessageID, "reason", "invalid_control_sender_or_scope")
-				return nil
-			}
-			peer := mixinInboundAgentPeer(mixinapi.User{
-				UserID: inbound.FromUserID, IdentityNumber: inbound.IdentityNumber, FullName: inbound.DisplayName, AppID: "agent",
-			}, inbound.ConversationID)
-			_, handled, pairErr := pairManager.Handle(messageCtx, peer, inbound.Text)
-			if pairErr != nil {
-				logger.Warn("agent_pair_failed", "channel", "mixin", "conversation_id", inbound.ConversationID, "message_id", inbound.MessageID, "peer_agent_id", peer.ID, "reason", "offer_rejected", "error", pairErr.Error())
-			}
-			if handled {
-				return nil
-			}
-		}
-		command, args := chatcommands.ParseCommand(inbound.Text)
-		if chatcommands.NormalizeCommand(command) == "/pair" {
-			if isGroup || inbound.FromIsAgent {
-				logger.Warn("agent_pair_failed", "channel", "mixin", "conversation_id", inbound.ConversationID, "message_id", inbound.MessageID, "reason", "pair_command_requires_private_human_sender")
-				return nil
-			}
-			target, pairErr := mixinPairTarget(messageCtx, contactsService, args)
-			var status agentpair.Status
-			if pairErr == nil {
-				adminReference := ""
-				if inbound.IdentityNumber != "" {
-					adminReference = "mixin:@" + inbound.IdentityNumber
-				}
-				status, pairErr = pairManager.Start(messageCtx, "mixin:"+inbound.FromUserID, target, adminReference)
-			}
-			if sendErr := sendMixinDirectText(messageCtx, api, inbound.ConversationID, inbound.FromUserID, mixinPairReplyText(status, pairErr), inbound.MessageID); sendErr != nil {
-				return sendErr
-			}
-			return nil
-		}
 		if _, loaded := savedChatProfiles.LoadOrStore(inbound.ConversationID, true); !loaded {
 			profileType := strings.ToLower(strings.TrimSpace(inbound.ChatType))
 			if profileErr := chatInfoStore.Put(messageCtx, chatinfo.Info{
@@ -800,16 +724,8 @@ func mixinAllowlist(items []string) (map[string]bool, error) {
 }
 
 func mixinBypassesAllowlist(text string) bool {
-	if agentpair.IsControlMessage(text) {
-		return true
-	}
 	command, _ := chatcommands.ParseCommand(text)
-	switch chatcommands.NormalizeCommand(command) {
-	case "/id", "/pair":
-		return true
-	default:
-		return false
-	}
+	return chatcommands.NormalizeCommand(command) == "/id"
 }
 
 func mixinTaskID(conversationID, messageID string) string {

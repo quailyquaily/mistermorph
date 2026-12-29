@@ -14,7 +14,6 @@ import (
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/contacts"
-	"github.com/quailyquaily/mistermorph/internal/agentpair"
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
 	telegrambus "github.com/quailyquaily/mistermorph/internal/bus/adapters/telegram"
@@ -180,32 +179,6 @@ func bootstrapTelegramRuntimeState(ctx context.Context, d Dependencies, opts Run
 			allowedChatIDs[id] = true
 		}
 	}
-	adminValues := []string(nil)
-	if d.AgentSettingsReader != nil {
-		adminValues = d.AgentSettingsReader.GetStringSlice("admins")
-	}
-	admins, err := agentpair.ParseAdmins(adminValues)
-	if err != nil {
-		return nil, err
-	}
-	pairManager, err := agentpair.New(agentpair.Options{
-		Context:    ctx,
-		Self:       telegramInboundAgentPeer(me.ID, me.Username, telegramDisplayName(me), 0),
-		Admins:     admins,
-		Contacts:   contactsService,
-		JournalDir: d.RuntimePaths.JournalDir,
-		Logger:     logger,
-		Send: func(sendCtx context.Context, target agentpair.Peer, body string) error {
-			chatTarget, targetErr := telegramPairSendTarget(target)
-			if targetErr != nil {
-				return targetErr
-			}
-			return api.sendDirectText(sendCtx, chatTarget, body)
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
 	state, err := newTelegramRuntimeState(telegramRuntimeStateConfig{
 		ctx:                   ctx,
 		logger:                logger,
@@ -220,7 +193,6 @@ func bootstrapTelegramRuntimeState(ctx context.Context, d Dependencies, opts Run
 		runtimeGenerations:    runtimeGenerations,
 		contactsService:       contactsService,
 		profileImageRefresher: profileImageRefresher,
-		pairManager:           pairManager,
 		workspaceStore:        workspaceStore,
 		inboundAdapter:        inboundAdapter,
 	})
@@ -850,58 +822,6 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 	s.options.JobTriggers.HandleAsync(telegramJobTriggerMessage(message, conversationKey, fromUserID, fromDisplay, fromUsername, fromIsAgent, text, messageSentAt))
 	commandWord, commandArgs := chatcommands.ParseCommand(text)
 	normalizedCommand := chatcommands.NormalizeCommand(commandWord)
-	if agentpair.IsControlMessage(rawText) {
-		if s.pairManager == nil || isGroup || !fromIsAgent {
-			s.logger.Warn("agent_pair_failed",
-				"channel", "telegram",
-				"chat_id", chatID,
-				"message_id", message.MessageID,
-				"reason", "invalid_control_sender_or_scope",
-			)
-			return
-		}
-		peer := telegramInboundAgentPeer(fromUserID, fromUsername, fromDisplay, chatID)
-		_, handled, pairErr := s.pairManager.Handle(context.Background(), peer, rawText)
-		if pairErr != nil {
-			s.logger.Warn("agent_pair_failed", "channel", "telegram", "chat_id", chatID, "message_id", message.MessageID, "peer_agent_id", peer.ID, "reason", "offer_rejected", "error", pairErr.Error())
-		}
-		if handled {
-			return
-		}
-	}
-	if normalizedCommand == "/pair" {
-		if isGroup || fromIsAgent || s.pairManager == nil {
-			s.logger.Warn("agent_pair_failed",
-				"channel", "telegram",
-				"chat_id", chatID,
-				"message_id", message.MessageID,
-				"reason", "pair_command_requires_private_human_sender",
-			)
-			return
-		}
-		target, targetErr := telegramPairTarget(commandArgs)
-		var status agentpair.Status
-		if targetErr == nil {
-			adminReference := ""
-			if fromUsername != "" {
-				adminReference = "tg:@" + fromUsername
-			}
-			status, targetErr = s.pairManager.Start(context.Background(), "tg:"+strconv.FormatInt(fromUserID, 10), target, adminReference)
-		} else {
-			s.logger.Warn("agent_pair_failed", "channel", "telegram", "chat_id", chatID, "message_id", message.MessageID, "reason", "invalid_target", "error", targetErr.Error())
-		}
-		sendTelegramPairReply(context.Background(), s.api, chatID, messageThreadID, status, targetErr)
-		return
-	}
-	pairedAgent := false
-	if fromIsAgent && !isGroup && s.pairManager != nil {
-		peer := telegramInboundAgentPeer(fromUserID, fromUsername, fromDisplay, chatID)
-		pairedAgent, err = s.pairManager.IsPaired(context.Background(), peer)
-		if err != nil {
-			s.logger.Warn("telegram_agent_pair_lookup_failed", "chat_id", chatID, "message_id", message.MessageID, "peer_agent_id", peer.ID, "error", err.Error())
-			pairedAgent = false
-		}
-	}
 	if fromIsAgent && !isGroup {
 		s.logger.Debug("telegram_private_agent_message_received",
 			"chat_id", chatID,
@@ -909,7 +829,7 @@ func (s *telegramRuntimeState) handleUpdate(update telegramUpdate) {
 			"text", rawText,
 		)
 	}
-	chatAuthorized := telegramChatAuthorized(s.allowedChatIDs, chatID, isGroup, fromIsAgent, pairedAgent)
+	chatAuthorized := len(s.allowedChatIDs) == 0 || s.allowedChatIDs[chatID]
 	if fromIsAgent && !chatAuthorized {
 		s.logger.Warn("telegram_unauthorized_chat",
 			"chat_id", chatID,

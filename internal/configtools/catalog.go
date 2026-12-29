@@ -311,7 +311,6 @@ var sectionDescriptions = map[string]string{
 	"tools":              "Built-in tools: which are on, and their limits.",
 	"mcp":                "MCP (Model Context Protocol) tool servers.",
 	"bus":                "The in-process message bus.",
-	"admins":             "Platform identities allowed to start Agent pairing.",
 	"contacts":           "Contacts storage, proactive sends and Agent Link.",
 	"memories":           "Memories the agent saves on purpose.",
 	"stats":              "Usage statistics retention.",

@@ -77,11 +77,6 @@ Messages sent outside a reply go through the runtime in the same process (`morph
 
 WhatsApp users are stored as `whatsapp_user:<user_id>`; conversations are keyed `whatsapp:<agent_id>:<user_id>`. Send `/id` to see the IDs.
 
-```yaml
-admins:
-  - whatsapp_user:1234567890
-```
-
 ## Current limits
 
 - One private chat with the agent's creator; no groups.

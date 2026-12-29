@@ -90,7 +90,7 @@ func TestMixinAllowlistBypassCommands(t *testing.T) {
 	}{
 		{text: "/id", want: true},
 		{text: "/id@7000123456", want: true},
-		{text: "/pair @7000765432", want: true},
+		{text: "/pair @7000765432", want: false},
 		{text: "/help", want: false},
 		{text: "hello", want: false},
 	} {

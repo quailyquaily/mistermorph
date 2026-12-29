@@ -13,7 +13,6 @@ import (
 
 	"github.com/quailyquaily/mistermorph/contacts"
 	"github.com/quailyquaily/mistermorph/guard"
-	"github.com/quailyquaily/mistermorph/internal/agentpair"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
 	telegrambus "github.com/quailyquaily/mistermorph/internal/bus/adapters/telegram"
 	agentlinkruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/agentlink"
@@ -43,7 +42,6 @@ type telegramRuntimeStateConfig struct {
 	runtimeGenerations    *runtimecore.RuntimeGenerationManager
 	contactsService       *contacts.Service
 	profileImageRefresher *contacts.ContactProfileImageRefresher
-	pairManager           *agentpair.Manager
 	workspaceStore        *workspace.Store
 	inboundAdapter        *telegrambus.InboundAdapter
 }
@@ -86,7 +84,6 @@ type telegramRuntimeState struct {
 	deliveryAdapter       *telegrambus.DeliveryAdapter
 	contactsService       *contacts.Service
 	profileImageRefresher *contacts.ContactProfileImageRefresher
-	pairManager           *agentpair.Manager
 	workspaceStore        *workspace.Store
 	runControl            *runtimecontrol.RunControl
 	steerReplies          *runtimecontrol.SteerResponder
@@ -165,7 +162,6 @@ func newTelegramRuntimeState(config telegramRuntimeStateConfig) (*telegramRuntim
 		inboundAdapter:        config.inboundAdapter,
 		contactsService:       config.contactsService,
 		profileImageRefresher: config.profileImageRefresher,
-		pairManager:           config.pairManager,
 		workspaceStore:        config.workspaceStore,
 		runControl:            runtimecontrol.New(),
 		steerReplies:          runtimecore.NewGenerationSteerResponder(workersCtx, config.runtimeGenerations, logger),

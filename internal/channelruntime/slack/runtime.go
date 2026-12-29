@@ -13,7 +13,6 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/contacts"
 	"github.com/quailyquaily/mistermorph/guard"
-	"github.com/quailyquaily/mistermorph/internal/agentpair"
 	"github.com/quailyquaily/mistermorph/internal/audience"
 	busruntime "github.com/quailyquaily/mistermorph/internal/bus"
 	slackbus "github.com/quailyquaily/mistermorph/internal/bus/adapters/slack"
@@ -289,32 +288,6 @@ func runSlackLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 	if len(allowedTeams) == 0 && strings.TrimSpace(auth.TeamID) != "" {
 		allowedTeams[strings.TrimSpace(auth.TeamID)] = true
 	}
-	adminValues := []string(nil)
-	if d.AgentSettingsReader != nil {
-		adminValues = d.AgentSettingsReader.GetStringSlice("admins")
-	}
-	admins, err := agentpair.ParseAdmins(adminValues)
-	if err != nil {
-		return err
-	}
-	pairManager, err := agentpair.New(agentpair.Options{
-		Context:    ctx,
-		Self:       slackInboundAgentPeer(auth.TeamID, botUserID, auth.User, auth.User, ""),
-		Admins:     admins,
-		Contacts:   contactsSvc,
-		JournalDir: d.RuntimePaths.JournalDir,
-		Logger:     logger,
-		Send: func(sendCtx context.Context, target agentpair.Peer, body string) error {
-			userID, targetErr := slackPairSendUserID(target)
-			if targetErr != nil {
-				return targetErr
-			}
-			return api.postDirectMessage(sendCtx, userID, body)
-		},
-	})
-	if err != nil {
-		return err
-	}
 	emojiLookupCtx, cancelEmojiLookup := context.WithTimeout(ctx, 8*time.Second)
 	availableEmojiNames, emojiErr := api.listEmojiNames(emojiLookupCtx)
 	cancelEmojiLookup()
@@ -378,7 +351,6 @@ func runSlackLoop(ctx context.Context, d Dependencies, opts RunOptions) error {
 		inprocBus:             inprocBus,
 		contactsService:       contactsSvc,
 		profileImageRefresher: profileImageRefresher,
-		pairManager:           pairManager,
 		workspaceStore:        workspaceStore,
 		inboundAdapter:        slackInboundAdapter,
 		deliveryAdapter:       slackDeliveryAdapter,

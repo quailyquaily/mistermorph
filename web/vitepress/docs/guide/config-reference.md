@@ -200,7 +200,6 @@ Shell defaults are platform-specific:
 ## Bus, Contacts, Avatars, Tasks, Memories, Stats, Skills, Plugins
 
 - `bus.max_inflight`
-- `admins` (platform identities allowed to initiate Agent pairing in private chat)
 - `contacts.dir_name`
 - `contacts.proactive.failure_cooldown`
 - `contacts.agent_send.cooldown`

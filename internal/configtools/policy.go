@@ -49,7 +49,6 @@ var denyRules = []denyRule{
 	{"llm.profiles", "profiles hold endpoints and credentials"},
 	{"llm.headers", "request headers often carry credentials"},
 	{"mcp", "MCP server definitions run commands and hold credentials"},
-	{"admins", "it decides who may pair agents"},
 	{"*.owners", "it decides who is the owner"},
 	{"tools.*.deny_paths", "it protects files from the agent"},
 	{"tools.*.injected_env_vars", "it hands environment variables, often credentials, to commands"},
