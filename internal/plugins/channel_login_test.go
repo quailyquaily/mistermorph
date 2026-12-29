@@ -259,6 +259,8 @@ func TestManifestChannelLogin(t *testing.T) {
 		{"no mode", `{}`, "channel.login.mode is required"},
 		{"unknown mode", `{"mode":"password"}`, `channel.login.mode "password" must be qr or code`},
 		{"not an object", `"qr"`, "channel.login must be an object"},
+		{"null", `null`, "channel.login must be an object"},
+		{"a list", `[{"mode":"qr"}]`, "channel.login must be an object"},
 		{"unknown account key", `{"mode":"qr","account_key":"who"}`, "channel.login.account_key \"who\" is not a `string` field"},
 		{"account key of another type", `{"mode":"qr","account_key":"retries"}`, "channel.login.account_key \"retries\" is not a `string` field"},
 		{"secret account key", `{"mode":"qr","account_key":"bot_token"}`, "channel.login.account_key \"bot_token\" is not a `string` field"},

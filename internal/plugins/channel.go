@@ -166,8 +166,13 @@ type ChannelLoginSpec struct {
 // parseManifestChannelLogin reads the `login` object of a channel against the plugin's settings.
 func parseManifestChannelLogin(manifestFile string, raw json.RawMessage, config []ConfigField) (*ChannelLoginSpec, error) {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+	if len(trimmed) == 0 {
 		return nil, nil
+	}
+	// The schema says an object: a channel without a sign-in leaves `login` out. null is refused
+	// like any other value that is not one (json.Unmarshal would take it for an empty object).
+	if trimmed[0] != '{' {
+		return nil, fmt.Errorf("%s: channel.login must be an object", manifestFile)
 	}
 	var in struct {
 		Mode        string `json:"mode"`
