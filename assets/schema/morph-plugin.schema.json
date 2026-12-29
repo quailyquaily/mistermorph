@@ -767,6 +767,41 @@
               "posts"
             ]
           }
+        },
+        "login": {
+          "type": "object",
+          "description": "Says the channel is signed in to interactively: by scanning a QR code, or by opening a link and typing a code. The module exports loginStart and loginPoll (and may export loginLogout); Settings shows the sign-in above the channel's settings, and morph plugins login runs it in a terminal. What a confirmed sign-in gives is saved as the plugin's settings.",
+          "required": [
+            "mode"
+          ],
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "qr",
+                "code"
+              ],
+              "description": "How the sign-in is shown: qr draws a QR code from the qrText loginStart returns, code shows its authUrl and userCode."
+            },
+            "account_key": {
+              "type": "string",
+              "description": "The key of the `string` setting in config that holds the signed-in account's name. It is shown as the bound account, set from the account a confirmed sign-in returns, and cleared on sign-out."
+            },
+            "secret_key": {
+              "type": "string",
+              "description": "The key of the `secret` setting in config that the sign-in fills. The channel counts as signed in while it is set; a confirmed sign-in must return it, and sign-out clears it."
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 80,
+              "description": "A short heading for the sign-in."
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 400,
+              "description": "A line or two telling the person what to do, for example which app to scan the code with."
+            }
+          }
         }
       }
     },

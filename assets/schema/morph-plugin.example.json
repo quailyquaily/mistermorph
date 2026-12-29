@@ -46,7 +46,8 @@
     { "key": "top_k", "type": "number", "label": "Notes recalled per message", "default": 5, "min": 1, "max": 20, "integer": true },
     { "key": "recall", "type": "boolean", "label": "Recall notes before answering", "default": true },
     { "key": "export_dir", "type": "path", "label": "Export folder", "placeholder": "~/notes" },
-    { "key": "instructions", "type": "text", "label": "What to keep" }
+    { "key": "instructions", "type": "text", "label": "What to keep" },
+    { "key": "account", "type": "string", "label": "Signed-in account" }
   ],
 
   "mcp_servers": {
@@ -97,6 +98,7 @@
     "max_file_bytes": 10485760,
     "stream_min_interval_ms": 500,
     "group_trigger_default": "strict",
-    "capabilities": ["dm", "group", "files", "edit", "stream"]
+    "capabilities": ["dm", "group", "files", "edit", "stream"],
+    "login": { "mode": "code", "account_key": "account", "secret_key": "api_key", "title": "Sign in to Notes", "description": "Open the link and type the code." }
   }
 }

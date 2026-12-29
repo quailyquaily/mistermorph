@@ -135,6 +135,91 @@ type ChannelSpec struct {
 	StreamMinIntervalMS int      `json:"stream_min_interval_ms,omitempty"`
 	GroupTriggerDefault string   `json:"group_trigger_default,omitempty"`
 	Capabilities        []string `json:"capabilities,omitempty"`
+	// Login says the channel is signed in to interactively (channel_login.go); nil when it is not.
+	Login *ChannelLoginSpec `json:"login,omitempty"`
+}
+
+// Ways a channel's interactive sign-in shows itself.
+const (
+	ChannelLoginModeQR   = "qr"
+	ChannelLoginModeCode = "code"
+)
+
+const (
+	maxChannelLoginTitleChars       = 80
+	maxChannelLoginDescriptionChars = 400
+)
+
+// ChannelLoginSpec is the `login` object of a manifest's channel: the channel's module exports
+// loginStart and loginPoll, and Settings and `morph plugins login` run them to sign the channel in.
+type ChannelLoginSpec struct {
+	// Mode is "qr" (a QR code drawn from the text loginStart gives) or "code" (a link and a code).
+	Mode string `json:"mode"`
+	// AccountKey names the `string` config field that holds the signed-in account's name.
+	AccountKey string `json:"account_key,omitempty"`
+	// SecretKey names the `secret` config field whose being set means the channel is signed in.
+	SecretKey   string `json:"secret_key,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// parseManifestChannelLogin reads the `login` object of a channel against the plugin's settings.
+func parseManifestChannelLogin(manifestFile string, raw json.RawMessage, config []ConfigField) (*ChannelLoginSpec, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	var in struct {
+		Mode        string `json:"mode"`
+		AccountKey  string `json:"account_key"`
+		SecretKey   string `json:"secret_key"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(trimmed, &in); err != nil {
+		return nil, fmt.Errorf("%s: channel.login must be an object: %w", manifestFile, err)
+	}
+	spec := &ChannelLoginSpec{
+		Mode:        strings.ToLower(strings.TrimSpace(in.Mode)),
+		AccountKey:  strings.TrimSpace(in.AccountKey),
+		SecretKey:   strings.TrimSpace(in.SecretKey),
+		Title:       strings.TrimSpace(in.Title),
+		Description: strings.TrimSpace(in.Description),
+	}
+	switch spec.Mode {
+	case ChannelLoginModeQR, ChannelLoginModeCode:
+	case "":
+		return nil, fmt.Errorf("%s: channel.login.mode is required (qr or code)", manifestFile)
+	default:
+		return nil, fmt.Errorf("%s: channel.login.mode %q must be qr or code", manifestFile, in.Mode)
+	}
+	fieldType := func(key string) (string, bool) {
+		for _, field := range config {
+			if field.Key == key {
+				return field.Type, true
+			}
+		}
+		return "", false
+	}
+	if spec.AccountKey != "" {
+		kind, ok := fieldType(spec.AccountKey)
+		if !ok || kind != ConfigTypeString {
+			return nil, fmt.Errorf("%s: channel.login.account_key %q is not a `string` field of this plugin's config", manifestFile, spec.AccountKey)
+		}
+	}
+	if spec.SecretKey != "" {
+		kind, ok := fieldType(spec.SecretKey)
+		if !ok || kind != ConfigTypeSecret {
+			return nil, fmt.Errorf("%s: channel.login.secret_key %q is not a `secret` field of this plugin's config", manifestFile, spec.SecretKey)
+		}
+	}
+	if utf8.RuneCountInString(spec.Title) > maxChannelLoginTitleChars {
+		return nil, fmt.Errorf("%s: channel.login.title is longer than %d characters", manifestFile, maxChannelLoginTitleChars)
+	}
+	if utf8.RuneCountInString(spec.Description) > maxChannelLoginDescriptionChars {
+		return nil, fmt.Errorf("%s: channel.login.description is longer than %d characters", manifestFile, maxChannelLoginDescriptionChars)
+	}
+	return spec, nil
 }
 
 // HasCapability reports whether the channel declares cap.
@@ -150,18 +235,20 @@ func (c *ChannelSpec) HasCapability(cap string) bool {
 	return false
 }
 
-// title is the plugin's title, which the channel is shown under; without one, its ID is.
-func parseManifestChannel(root, manifestFile string, raw json.RawMessage, title string) (*ChannelSpec, []string, error) {
+// title is the plugin's title, which the channel is shown under; without one, its ID is. config
+// are the plugin's settings, which the channel's `login` names its fields from.
+func parseManifestChannel(root, manifestFile string, raw json.RawMessage, title string, config []ConfigField) (*ChannelSpec, []string, error) {
 	var in struct {
-		ID                  string   `json:"id"`
-		Entry               string   `json:"entry"`
-		Icon                string   `json:"icon"`
-		ContactPrefixes     []string `json:"contact_prefixes"`
-		MaxTextLength       int      `json:"max_text_length"`
-		MaxFileBytes        int64    `json:"max_file_bytes"`
-		StreamMinIntervalMS int      `json:"stream_min_interval_ms"`
-		GroupTriggerDefault string   `json:"group_trigger_default"`
-		Capabilities        []string `json:"capabilities"`
+		ID                  string          `json:"id"`
+		Entry               string          `json:"entry"`
+		Icon                string          `json:"icon"`
+		ContactPrefixes     []string        `json:"contact_prefixes"`
+		MaxTextLength       int             `json:"max_text_length"`
+		MaxFileBytes        int64           `json:"max_file_bytes"`
+		StreamMinIntervalMS int             `json:"stream_min_interval_ms"`
+		GroupTriggerDefault string          `json:"group_trigger_default"`
+		Capabilities        []string        `json:"capabilities"`
+		Login               json.RawMessage `json:"login"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, nil, fmt.Errorf("%s: channel must be an object: %w", manifestFile, err)
@@ -271,10 +358,16 @@ func parseManifestChannel(root, manifestFile string, raw json.RawMessage, title 
 		return nil, nil, fmt.Errorf("%s: channel.group_trigger_default %q must be strict, smart or talkative", manifestFile, in.GroupTriggerDefault)
 	}
 
+	login, err := parseManifestChannelLogin(manifestFile, in.Login, config)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	if title = strings.TrimSpace(title); title == "" {
 		title = id
 	}
 	return &ChannelSpec{
+		Login:               login,
 		ID:                  id,
 		Title:               title,
 		Entry:               entryRel,

@@ -1,0 +1,606 @@
+package plugins
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/secref"
+)
+
+const loginTestSecret = "tok_live_9f8e7d6c5b4a"
+
+// loginTestModule is a channel whose sign-in goes wait -> scanned -> need_code -> confirmed. What
+// it confirms with is chosen by the config field `confirm_with`, so a test can make it misbehave.
+const loginTestModule = `
+export async function run(host) {}
+export async function sendText(host, req) { return {}; }
+
+export function loginStart(host) {
+  const kind = String(host.config.confirm_with || "");
+  if (kind === "start_throws") throw new Error("the service is down");
+  if (kind === "start_empty") return { state: { step: 0 } };
+  if (kind === "start_bad_url") return { authUrl: "javascript:alert(1)", userCode: "AB-12" };
+  if (kind === "start_code") return { state: { step: 2, ticket: "ticket-internal-1" }, authUrl: "https://login.example/device", userCode: "AB-12", expiresInSec: 99999 };
+  return {
+    state: { step: 0, ticket: "ticket-internal-1" },
+    qrText: "https://login.example/qr/abc",
+    message: "Scan with the app",
+    expiresInSec: 120,
+  };
+}
+
+export function loginPoll(host, req) {
+  const kind = String(host.config.confirm_with || "");
+  const state = req.state || {};
+  if (state.ticket !== "ticket-internal-1") throw new Error("the state was lost");
+  const step = Number(state.step || 0);
+  if (step === 0) return { status: "wait", state: Object.assign({}, state, { step: 1 }) };
+  if (step === 1) return { status: "scanned", state: Object.assign({}, state, { step: 2 }) };
+  if (req.verifyCode !== "246810") return { status: "need_code", message: "Type the code from your phone" };
+  const secrets = { bot_token: "` + loginTestSecret + `" };
+  if (kind === "unknown_value") return { status: "confirmed", values: { nope: "x" }, secrets };
+  if (kind === "unknown_secret") return { status: "confirmed", secrets: Object.assign({ other_token: "zzz" }, secrets) };
+  if (kind === "secret_as_value") return { status: "confirmed", values: { bot_token: "` + loginTestSecret + `" } };
+  if (kind === "value_as_secret") return { status: "confirmed", secrets: Object.assign({ server_url: "https://x.example" }, secrets) };
+  if (kind === "secret_ref") return { status: "confirmed", secrets: { bot_token: "${HOME}" } };
+  if (kind === "no_secret") return { status: "confirmed", account: "bot-7" };
+  if (kind === "bad_value") return { status: "confirmed", values: { retries: "many" }, secrets };
+  if (kind === "odd_status") return { status: "done", secrets };
+  if (kind === "expired") return { status: "expired", message: "The code ran out" };
+  return {
+    status: "confirmed",
+    account: "bot-7",
+    message: "Signed in with ` + loginTestSecret + `",
+    values: { server_url: "https://chat.example", retries: 3 },
+    secrets,
+  };
+}
+
+export async function loginLogout(host) {
+  await host.storage.set("signed_out_with", String(host.config.bot_token || ""));
+  if (String(host.config.confirm_with || "") === "logout_throws") throw new Error("the service refused");
+}
+`
+
+const loginTestManifest = `{"name":"qr-chat","title":"QR Chat",
+  "channel":{"id":"qr_chat","entry":"channel.js","login":{"mode":"qr","account_key":"account","secret_key":"bot_token","title":"Sign in to QR Chat","description":"Scan the code with the QR Chat app."}},
+  "config":[
+    {"key":"bot_token","type":"secret"},
+    {"key":"account","type":"string"},
+    {"key":"server_url","type":"string"},
+    {"key":"retries","type":"number","integer":true},
+    {"key":"confirm_with","type":"string"}
+  ]}`
+
+func writeLoginPlugin(t *testing.T, manifest, module string) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, NativeManifest), manifest)
+	writeFile(t, filepath.Join(root, "channel.js"), module)
+	return root
+}
+
+type loginHarness struct {
+	t        *testing.T
+	state    string
+	store    *Store
+	keyring  *memoryOSStore
+	handler  *HTTPHandler
+	changes  int
+	lastBody string
+}
+
+func newLoginHarness(t *testing.T, manifest string) *loginHarness {
+	t.Helper()
+	h := &loginHarness{t: t, state: t.TempDir(), keyring: newMemoryOSStore()}
+	source := secref.NewDefaultSourceWithOSStore(secref.AWSSecretsManagerConfig{}, h.keyring)
+	h.handler = NewHTTPHandler(HTTPHandlerOptions{
+		StateDir:     h.state,
+		OSStore:      h.keyring,
+		SecretSource: source,
+		OnChange:     func() { h.changes++ },
+	})
+	h.store = h.handler.store
+	if _, err := h.store.Install(context.Background(), InstallOptions{Source: writeLoginPlugin(t, manifest, loginTestModule), FromPerson: true}); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// call posts body to one of the handler's routes and returns the status and the decoded answer.
+func (h *loginHarness) call(path string, body any) (int, map[string]any) {
+	h.t.Helper()
+	rec := httptest.NewRecorder()
+	method := http.MethodPost
+	if body == nil {
+		method = http.MethodGet
+	}
+	h.handler.Routes()[path](rec, httptest.NewRequest(method, path, strings.NewReader(mustJSON(body))))
+	h.lastBody = rec.Body.String()
+	if strings.Contains(h.lastBody, loginTestSecret) {
+		h.t.Fatalf("%s answered with the secret: %s", path, h.lastBody)
+	}
+	if strings.Contains(h.lastBody, "ticket-internal-1") {
+		h.t.Fatalf("%s answered with the login's state: %s", path, h.lastBody)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		h.t.Fatalf("%s: %v: %s", path, err, h.lastBody)
+	}
+	return rec.Code, out
+}
+
+func (h *loginHarness) set(key, value string) {
+	h.t.Helper()
+	if err := h.store.SetConfig(context.Background(), "qr-chat", ConfigUpdate{Values: map[string]any{key: value}}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *loginHarness) view() map[string]any {
+	h.t.Helper()
+	_, list := h.call("/settings/plugins", nil)
+	for _, item := range list["items"].([]any) {
+		if view := item.(map[string]any); view["name"] == "qr-chat" {
+			return view
+		}
+	}
+	h.t.Fatalf("qr-chat is not listed: %s", h.lastBody)
+	return nil
+}
+
+func (h *loginHarness) secretConfigured() bool {
+	secrets, _ := h.view()["config_secrets"].(map[string]any)
+	status, _ := secrets["bot_token"].(map[string]any)
+	return status["configured"] == true
+}
+
+// start begins a sign-in and returns its session.
+func (h *loginHarness) start() string {
+	h.t.Helper()
+	code, out := h.call("/settings/plugins/login/start", map[string]any{"name": "qr-chat"})
+	if code != http.StatusOK || out["ok"] != true {
+		h.t.Fatalf("start = %d %v", code, out)
+	}
+	return out["session_id"].(string)
+}
+
+// toCode polls a started sign-in up to the point where it asks for the code.
+func (h *loginHarness) toCode(session string) {
+	h.t.Helper()
+	for _, want := range []string{LoginStatusWait, LoginStatusScanned, LoginStatusNeedCode} {
+		code, out := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session})
+		if code != http.StatusOK || out["status"] != want || out["done"] != false || out["connected"] != false {
+			h.t.Fatalf("poll = %d %v, want status %s", code, out, want)
+		}
+	}
+}
+
+func TestManifestChannelLogin(t *testing.T) {
+	load := func(t *testing.T, login string) *Plugin {
+		t.Helper()
+		manifest := `{"name":"qr-chat","channel":{"id":"qr_chat","entry":"channel.js"` + login + `},
+  "config":[{"key":"bot_token","type":"secret"},{"key":"account","type":"string"},{"key":"retries","type":"number"}]}`
+		p, err := Load(writeLoginPlugin(t, manifest, loginTestModule), LoadOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	t.Run("without a login the channel is as before", func(t *testing.T) {
+		p := load(t, "")
+		if p.ChannelProblem != "" || p.Channel == nil || p.Channel.Login != nil {
+			t.Fatalf("channel = %+v, problem = %q", p.Channel, p.ChannelProblem)
+		}
+		if data, _ := json.Marshal(p.Channel); strings.Contains(string(data), "login") {
+			t.Errorf("the channel's JSON names a login: %s", data)
+		}
+	})
+
+	t.Run("a full login reads", func(t *testing.T) {
+		p := load(t, `,"login":{"mode":" QR ","account_key":"account","secret_key":"bot_token","title":" Sign in ","description":"Scan it."}`)
+		if p.ChannelProblem != "" || p.Channel == nil || p.Channel.Login == nil {
+			t.Fatalf("channel = %+v, problem = %q", p.Channel, p.ChannelProblem)
+		}
+		want := ChannelLoginSpec{Mode: "qr", AccountKey: "account", SecretKey: "bot_token", Title: "Sign in", Description: "Scan it."}
+		if *p.Channel.Login != want {
+			t.Errorf("login = %+v, want %+v", *p.Channel.Login, want)
+		}
+		data, _ := json.Marshal(p.Channel)
+		for _, key := range []string{`"login":{"mode":"qr"`, `"account_key":"account"`, `"secret_key":"bot_token"`} {
+			if !strings.Contains(string(data), key) {
+				t.Errorf("the channel's JSON lacks %s: %s", key, data)
+			}
+		}
+	})
+
+	t.Run("the keys are optional", func(t *testing.T) {
+		p := load(t, `,"login":{"mode":"code"}`)
+		if p.ChannelProblem != "" || p.Channel.Login == nil || p.Channel.Login.Mode != "code" {
+			t.Fatalf("channel = %+v, problem = %q", p.Channel, p.ChannelProblem)
+		}
+	})
+
+	for _, tc := range []struct{ name, login, want string }{
+		{"no mode", `{}`, "channel.login.mode is required"},
+		{"unknown mode", `{"mode":"password"}`, `channel.login.mode "password" must be qr or code`},
+		{"not an object", `"qr"`, "channel.login must be an object"},
+		{"unknown account key", `{"mode":"qr","account_key":"who"}`, "channel.login.account_key \"who\" is not a `string` field"},
+		{"account key of another type", `{"mode":"qr","account_key":"retries"}`, "channel.login.account_key \"retries\" is not a `string` field"},
+		{"secret account key", `{"mode":"qr","account_key":"bot_token"}`, "channel.login.account_key \"bot_token\" is not a `string` field"},
+		{"unknown secret key", `{"mode":"qr","secret_key":"token"}`, "channel.login.secret_key \"token\" is not a `secret` field"},
+		{"secret key that is no secret", `{"mode":"qr","secret_key":"account"}`, "channel.login.secret_key \"account\" is not a `secret` field"},
+		{"long title", `{"mode":"qr","title":"` + strings.Repeat("t", 81) + `"}`, "channel.login.title is longer than 80 characters"},
+		{"long description", `{"mode":"qr","description":"` + strings.Repeat("d", 401) + `"}`, "channel.login.description is longer than 400 characters"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := load(t, `,"login":`+tc.login)
+			if p.Channel != nil || !strings.Contains(p.ChannelProblem, tc.want) {
+				t.Errorf("channel = %+v, problem = %q, want %q", p.Channel, p.ChannelProblem, tc.want)
+			}
+		})
+	}
+}
+
+// The whole sign-in over the Console's routes: started, polled to the code, confirmed with it, the
+// secret saved in the keyring and never in an answer, and signed out again.
+func TestChannelLoginLifecycle(t *testing.T) {
+	h := newLoginHarness(t, loginTestManifest)
+
+	login, _ := h.view()["channel"].(map[string]any)["login"].(map[string]any)
+	if login["mode"] != "qr" || login["account_key"] != "account" || login["secret_key"] != "bot_token" ||
+		login["title"] != "Sign in to QR Chat" || login["description"] != "Scan the code with the QR Chat app." {
+		t.Fatalf("the list's login = %v", login)
+	}
+	if h.secretConfigured() {
+		t.Fatal("signed in before the sign-in")
+	}
+
+	code, started := h.call("/settings/plugins/login/start", map[string]any{"name": "qr-chat"})
+	if code != http.StatusOK {
+		t.Fatalf("start = %d %v", code, started)
+	}
+	session, _ := started["session_id"].(string)
+	if len(session) != 32 || started["mode"] != "qr" || started["qr_text"] != "https://login.example/qr/abc" ||
+		started["message"] != "Scan with the app" || started["expires_in_sec"] != float64(120) {
+		t.Fatalf("start = %v", started)
+	}
+	if _, has := started["state"]; has {
+		t.Fatalf("start answered with the state: %v", started)
+	}
+
+	h.toCode(session)
+	if !strings.Contains(h.lastBody, "Type the code from your phone") {
+		t.Errorf("need_code came without its message: %s", h.lastBody)
+	}
+	// A wrong code asks again and saves nothing.
+	if code, out := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session, "verify_code": "111111"}); code != http.StatusOK || out["status"] != LoginStatusNeedCode {
+		t.Fatalf("wrong code = %d %v", code, out)
+	}
+	if h.secretConfigured() || h.changes != 0 {
+		t.Fatalf("saved before the confirmation (changes = %d)", h.changes)
+	}
+
+	code, done := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session, "verify_code": " 246810 "})
+	if code != http.StatusOK || done["status"] != LoginStatusConfirmed || done["done"] != true || done["connected"] != true || done["account"] != "bot-7" {
+		t.Fatalf("confirmed = %d %v", code, done)
+	}
+	for _, key := range []string{"secrets", "values", "state"} {
+		if _, has := done[key]; has {
+			t.Errorf("the confirmation answered with %s: %v", key, done)
+		}
+	}
+	if message, _ := done["message"].(string); !strings.HasPrefix(message, "Signed in with ") {
+		t.Errorf("message = %q", message)
+	}
+	if h.changes != 1 {
+		t.Errorf("changes after the confirmation = %d, want 1", h.changes)
+	}
+
+	// Saved: the values as settings, the secret in the keyring with a reference in the file.
+	view := h.view()
+	config, _ := view["config"].(map[string]any)
+	if config["account"] != "bot-7" || config["server_url"] != "https://chat.example" || config["retries"] != float64(3) {
+		t.Errorf("config = %v", config)
+	}
+	if !h.secretConfigured() {
+		t.Fatal("the secret is not configured after the confirmation")
+	}
+	onDisk, err := os.ReadFile(h.store.ConfigPath("qr-chat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(onDisk), loginTestSecret) || !strings.Contains(string(onDisk), "${secret:") {
+		t.Errorf("the settings file = %s", onDisk)
+	}
+	if h.keyring.count() != 1 {
+		t.Errorf("keyring entries = %d, want 1", h.keyring.count())
+	}
+	p, err := h.store.loginPlugin("qr-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, _, _, err := h.store.ResolveRuntimeConfig(context.Background(), p)
+	if err != nil || values["bot_token"] != loginTestSecret {
+		t.Fatalf("the channel would run with bot_token = %v, %v", values["bot_token"], err)
+	}
+
+	// The session ended with the sign-in.
+	if code, out := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session}); code != http.StatusGone {
+		t.Fatalf("poll after the end = %d %v", code, out)
+	}
+
+	// Signed out: loginLogout ran with the token, then the secret and the account were cleared.
+	if code, out := h.call("/settings/plugins/login/logout", map[string]any{"name": "qr-chat"}); code != http.StatusOK || out["ok"] != true || len(out) != 1 {
+		t.Fatalf("logout = %d %v", code, out)
+	}
+	if h.changes != 2 {
+		t.Errorf("changes after the logout = %d, want 2", h.changes)
+	}
+	if h.secretConfigured() {
+		t.Error("still signed in after the logout")
+	}
+	config, _ = h.view()["config"].(map[string]any)
+	if _, has := config["account"]; has || config["server_url"] != "https://chat.example" {
+		t.Errorf("config after the logout = %v", config)
+	}
+	if h.keyring.count() != 0 {
+		t.Errorf("keyring entries after the logout = %d, want 0", h.keyring.count())
+	}
+	stored, err := os.ReadFile(filepath.Join(p.DataDir, channelLoginStateFile))
+	if err != nil || !strings.Contains(string(stored), loginTestSecret) {
+		t.Errorf("loginLogout did not run with the token: %s, %v", stored, err)
+	}
+	if _, err := os.Stat(filepath.Join(p.DataDir, "channel_state.json")); err == nil {
+		t.Error("a login function wrote the running channel's storage")
+	}
+}
+
+func TestChannelLoginRefusals(t *testing.T) {
+	for _, tc := range []struct{ kind, want string }{
+		{"unknown_value", `the value \"nope\", which is not a field`},
+		{"unknown_secret", `the secret \"other_token\", which is not a field`},
+		{"secret_as_value", `the secret \"bot_token\" among its values`},
+		{"value_as_secret", `\"server_url\" among its secrets`},
+		{"secret_ref", `a secret reference for \"bot_token\"`},
+		{"no_secret", `confirmed without the secret \"bot_token\"`},
+		{"bad_value", `a value for \"retries\" that must be a number`},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			h := newLoginHarness(t, loginTestManifest)
+			h.set("confirm_with", tc.kind)
+			session := h.start()
+			h.toCode(session)
+			code, out := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session, "verify_code": "246810"})
+			if code != http.StatusUnprocessableEntity || out["ok"] != false || !strings.Contains(h.lastBody, tc.want) {
+				t.Fatalf("poll = %d %s, want 422 with %s", code, h.lastBody, tc.want)
+			}
+			// Nothing of it was saved, and the sign-in is over.
+			config, _ := h.view()["config"].(map[string]any)
+			if h.secretConfigured() || h.keyring.count() != 0 || h.changes != 0 || config["server_url"] != nil || config["account"] != nil {
+				t.Errorf("saved after a refusal: config = %v, keyring = %d, changes = %d", config, h.keyring.count(), h.changes)
+			}
+			if code, _ := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session, "verify_code": "246810"}); code != http.StatusGone {
+				t.Errorf("poll after a refusal = %d, want 410", code)
+			}
+		})
+	}
+
+	t.Run("an unknown status ends as an error and saves nothing", func(t *testing.T) {
+		h := newLoginHarness(t, loginTestManifest)
+		h.set("confirm_with", "odd_status")
+		session := h.start()
+		h.toCode(session)
+		code, out := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session, "verify_code": "246810"})
+		if code != http.StatusOK || out["status"] != LoginStatusError || out["done"] != true || out["connected"] != false {
+			t.Fatalf("poll = %d %v", code, out)
+		}
+		if h.secretConfigured() || h.changes != 0 {
+			t.Error("saved after an unknown status")
+		}
+	})
+
+	t.Run("expired ends the sign-in", func(t *testing.T) {
+		h := newLoginHarness(t, loginTestManifest)
+		h.set("confirm_with", "expired")
+		session := h.start()
+		h.toCode(session)
+		code, out := h.call("/settings/plugins/login/poll", map[string]any{"name": "qr-chat", "session_id": session, "verify_code": "246810"})
+		if code != http.StatusOK || out["status"] != LoginStatusExpired || out["done"] != true || out["connected"] != false || out["message"] != "The code ran out" {
+			t.Fatalf("poll = %d %v", code, out)
+		}
+		if h.handler.logins.count() != 0 {
+			t.Error("the session outlived its end")
+		}
+	})
+
+	t.Run("what loginStart gives is checked", func(t *testing.T) {
+		h := newLoginHarness(t, loginTestManifest)
+		for kind, want := range map[string]string{
+			"start_throws":  "the service is down",
+			"start_empty":   "neither qrText nor authUrl",
+			"start_bad_url": "not an http(s) address",
+		} {
+			h.set("confirm_with", kind)
+			code, out := h.call("/settings/plugins/login/start", map[string]any{"name": "qr-chat"})
+			if code != http.StatusUnprocessableEntity || !strings.Contains(h.lastBody, want) {
+				t.Errorf("%s: start = %d %v, want 422 with %q", kind, code, out, want)
+			}
+		}
+		if h.handler.logins.count() != 0 {
+			t.Error("a refused start left a session")
+		}
+		// A link and a code; the time asked for is cut to ten minutes.
+		h.set("confirm_with", "start_code")
+		code, out := h.call("/settings/plugins/login/start", map[string]any{"name": "qr-chat"})
+		if code != http.StatusOK || out["auth_url"] != "https://login.example/device" || out["user_code"] != "AB-12" || out["expires_in_sec"] != float64(600) {
+			t.Errorf("start = %d %v", code, out)
+		}
+	})
+
+	t.Run("sessions", func(t *testing.T) {
+		h := newLoginHarness(t, loginTestManifest)
+		poll := func(name, session string) int {
+			code, _ := h.call("/settings/plugins/login/poll", map[string]any{"name": name, "session_id": session})
+			return code
+		}
+		if code := poll("qr-chat", "0123456789abcdef0123456789abcdef"); code != http.StatusGone {
+			t.Errorf("unknown session = %d, want 410", code)
+		}
+		first := h.start()
+		if code := poll("another", first); code != http.StatusGone {
+			t.Errorf("a session asked for under another plugin = %d, want 410", code)
+		}
+		// A second start of the same plugin replaces the first.
+		second := h.start()
+		if poll("qr-chat", first) != http.StatusGone || poll("qr-chat", second) != http.StatusOK {
+			t.Error("the second start did not replace the first")
+		}
+		// Past its time (120 seconds, as loginStart asked) it is gone.
+		now := time.Now()
+		h.handler.logins.now = func() time.Time { return now.Add(119 * time.Second) }
+		if code := poll("qr-chat", second); code != http.StatusOK {
+			t.Errorf("poll before the end of its time = %d", code)
+		}
+		h.handler.logins.now = func() time.Time { return now.Add(121 * time.Second) }
+		if code := poll("qr-chat", second); code != http.StatusGone {
+			t.Errorf("poll past its time = %d, want 410", code)
+		}
+		if h.handler.logins.count() != 0 {
+			t.Error("an expired session was kept")
+		}
+	})
+
+	t.Run("the store of sessions is capped", func(t *testing.T) {
+		sessions := newLoginSessions()
+		now := time.Now()
+		sessions.now = func() time.Time { return now }
+		var ids []string
+		for i := 0; i < maxLoginSessions+3; i++ {
+			now = now.Add(time.Second)
+			id, err := sessions.add("plugin-"+strings.Repeat("x", i+1), nil, time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		if sessions.count() != maxLoginSessions {
+			t.Errorf("sessions = %d, want %d", sessions.count(), maxLoginSessions)
+		}
+		if sessions.get(ids[0], "plugin-x") != nil || sessions.get(ids[len(ids)-1], "plugin-"+strings.Repeat("x", len(ids))) == nil {
+			t.Error("the oldest session was not the one that made room")
+		}
+		// An hour was asked for: ten minutes is what a session gets.
+		now = now.Add(MaxLoginSessionTTL)
+		if sessions.count() != 0 {
+			t.Errorf("sessions after ten minutes = %d", sessions.count())
+		}
+	})
+
+	t.Run("plugins and methods", func(t *testing.T) {
+		h := newLoginHarness(t, loginTestManifest)
+		plain := `{"name":"plain-chat","channel":{"id":"plain_chat","entry":"channel.js"},"config":[{"key":"bot_token","type":"secret"}]}`
+		if _, err := h.store.Install(context.Background(), InstallOptions{Source: writeLoginPlugin(t, plain, loginTestModule), FromPerson: true}); err != nil {
+			t.Fatal(err)
+		}
+		bare := `{"name":"bare-chat","channel":{"id":"bare_chat","entry":"channel.js","login":{"mode":"code"}}}`
+		if _, err := h.store.Install(context.Background(), InstallOptions{Source: writeLoginPlugin(t, bare, "export async function run(host) {}\nexport async function sendText(host, req) {}\n"), FromPerson: true}); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/settings/plugins/login/start", "/settings/plugins/login/poll", "/settings/plugins/login/logout"} {
+			rec := httptest.NewRecorder()
+			h.handler.Routes()[path](rec, httptest.NewRequest(http.MethodGet, path, nil))
+			if rec.Code != http.StatusMethodNotAllowed {
+				t.Errorf("GET %s = %d, want 405", path, rec.Code)
+			}
+		}
+		for _, tc := range []struct {
+			path, name string
+			status     int
+			want       string
+		}{
+			{"/settings/plugins/login/start", "missing", http.StatusNotFound, "is not installed"},
+			{"/settings/plugins/login/start", "", http.StatusBadRequest, "plugin name is required"},
+			{"/settings/plugins/login/start", "plain-chat", http.StatusUnprocessableEntity, "declares no channel login"},
+			{"/settings/plugins/login/start", "bare-chat", http.StatusUnprocessableEntity, "channel.js must export loginStart"},
+			{"/settings/plugins/login/logout", "missing", http.StatusNotFound, "is not installed"},
+			{"/settings/plugins/login/logout", "plain-chat", http.StatusUnprocessableEntity, "declares no channel login"},
+			// No loginLogout and no keys to clear: signed out all the same.
+			{"/settings/plugins/login/logout", "bare-chat", http.StatusOK, `"ok":true`},
+		} {
+			code, _ := h.call(tc.path, map[string]any{"name": tc.name})
+			if code != tc.status || !strings.Contains(h.lastBody, tc.want) {
+				t.Errorf("%s %q = %d %s, want %d with %q", tc.path, tc.name, code, h.lastBody, tc.status, tc.want)
+			}
+		}
+	})
+
+	t.Run("a loginLogout that fails still signs out", func(t *testing.T) {
+		h := newLoginHarness(t, loginTestManifest)
+		if err := h.store.SetConfig(context.Background(), "qr-chat", ConfigUpdate{
+			Values:  map[string]any{"confirm_with": "logout_throws", "account": "bot-7"},
+			Secrets: map[string]string{"bot_token": loginTestSecret},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code, out := h.call("/settings/plugins/login/logout", map[string]any{"name": "qr-chat"}); code != http.StatusOK {
+			t.Fatalf("logout = %d %v", code, out)
+		}
+		if h.secretConfigured() || h.keyring.count() != 0 {
+			t.Error("still signed in")
+		}
+	})
+
+	t.Run("switched off, nothing of a plugin runs", func(t *testing.T) {
+		h := newLoginHarness(t, loginTestManifest)
+		h.handler.active = func() bool { return false }
+		for _, path := range []string{"/settings/plugins/login/start", "/settings/plugins/login/poll"} {
+			if code, _ := h.call(path, map[string]any{"name": "qr-chat", "session_id": "x"}); code != http.StatusNotFound || !strings.Contains(h.lastBody, "switched off") {
+				t.Errorf("%s = %d %s", path, code, h.lastBody)
+			}
+		}
+	})
+}
+
+// The same sign-in without the routes, as `morph plugins login` runs it: the caller holds the state.
+func TestChannelLoginDirect(t *testing.T) {
+	h := newLoginHarness(t, loginTestManifest)
+	ctx := context.Background()
+	start, err := h.store.LoginStart(ctx, "qr-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if start.Mode != "qr" || start.QRText == "" || start.ExpiresInSec != 120 || !strings.Contains(string(start.State), "ticket-internal-1") {
+		t.Fatalf("start = %+v", start)
+	}
+	state := start.State
+	var last LoginPoll
+	for _, code := range []string{"", "", "", "246810"} {
+		if last, err = h.store.LoginPoll(ctx, "qr-chat", state, code); err != nil {
+			t.Fatal(err)
+		}
+		if last.State != nil {
+			state = last.State
+		}
+	}
+	if !last.Done || !last.Connected || last.Account != "bot-7" || strings.Contains(last.Message, loginTestSecret) {
+		t.Fatalf("last poll = %+v", last)
+	}
+	if !h.secretConfigured() {
+		t.Fatal("not signed in")
+	}
+	if err := h.store.LoginLogout(ctx, "qr-chat"); err != nil {
+		t.Fatal(err)
+	}
+	if h.secretConfigured() {
+		t.Fatal("still signed in")
+	}
+}

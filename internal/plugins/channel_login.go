@@ -1,0 +1,598 @@
+package plugins
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/quailyquaily/mistermorph/internal/pluginjs/jsvm"
+	"github.com/quailyquaily/mistermorph/internal/secref"
+)
+
+// The interactive sign-in of a channel plugin (the manifest's channel.login).
+//
+// The channel's module exports loginStart(host) and loginPoll(host, req), and may export
+// loginLogout(host). Each call runs in a short-lived JavaScript host with the plugin's saved
+// settings; nothing of the running channel is touched. What loginStart gives is shown to the
+// person (a QR code, or a link and a code); loginPoll is then asked again and again until it says
+// "confirmed", and the values and secrets it hands over are saved as the plugin's settings.
+//
+// The state a login carries between calls, and the secrets it ends with, stay on this side: the
+// Console's routes (http.go) keep the state in memory and answer with what is shown only, and
+// `morph plugins login` holds it in its own process.
+
+// What a loginPoll says the sign-in is at.
+const (
+	LoginStatusWait      = "wait"
+	LoginStatusScanned   = "scanned"
+	LoginStatusNeedCode  = "need_code"
+	LoginStatusConfirmed = "confirmed"
+	LoginStatusExpired   = "expired"
+	LoginStatusError     = "error"
+)
+
+const (
+	// MaxLoginSessionTTL is the longest a started sign-in is kept, whatever loginStart asks for.
+	MaxLoginSessionTTL = 10 * time.Minute
+	// maxLoginSessions is how many started sign-ins the Console's routes keep at a time.
+	maxLoginSessions = 64
+	// channelLoginStateFile is the host.storage of the login functions: their own file, so that a
+	// sign-in never writes over what the running channel keeps.
+	channelLoginStateFile = "channel_login_state.json"
+
+	maxLoginStateBytes   = 64 << 10
+	maxLoginQRTextBytes  = 2048
+	maxLoginURLBytes     = 2048
+	maxLoginUserCodeLen  = 64
+	maxLoginMessageChars = 500
+	maxLoginAccountChars = 200
+	maxLoginVerifyCode   = 128
+)
+
+// loginCallTimeout bounds one call of a login function; loginLogoutTimeout the sign-out one, whose
+// failure is not waited on for long because the credentials are cleared either way.
+var (
+	loginCallTimeout   = 60 * time.Second
+	loginLogoutTimeout = 20 * time.Second
+)
+
+// loginError is a refused login step, with the HTTP status it is answered with.
+type loginError struct {
+	status  int
+	message string
+	// final says the sign-in cannot go on: its session is dropped.
+	final bool
+}
+
+func (e *loginError) Error() string   { return e.message }
+func (e *loginError) HTTPStatus() int { return e.status }
+
+func loginRefusal(status int, format string, args ...any) *loginError {
+	return &loginError{status: status, message: fmt.Sprintf(format, args...)}
+}
+
+// LoginStart is what a started sign-in shows the person. State is what loginPoll is given back;
+// it is never sent to a browser.
+type LoginStart struct {
+	Mode         string          `json:"mode"`
+	QRText       string          `json:"qr_text,omitempty"`
+	AuthURL      string          `json:"auth_url,omitempty"`
+	UserCode     string          `json:"user_code,omitempty"`
+	Message      string          `json:"message,omitempty"`
+	ExpiresInSec int             `json:"expires_in_sec"`
+	State        json.RawMessage `json:"-"`
+}
+
+// LoginPoll is where a sign-in is after one loginPoll. Done says it ended, Connected that it ended
+// signed in, with the credentials saved. State, when not nil, replaces the state held so far.
+type LoginPoll struct {
+	Status    string          `json:"status"`
+	Done      bool            `json:"done"`
+	Connected bool            `json:"connected"`
+	Account   string          `json:"account,omitempty"`
+	Message   string          `json:"message,omitempty"`
+	State     json.RawMessage `json:"-"`
+}
+
+// loginPlugin is the installed plugin named name, when its channel declares a login.
+func (s *Store) loginPlugin(name string) (*Plugin, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, loginRefusal(http.StatusBadRequest, "plugin name is required")
+	}
+	records, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	idx, err := find(records, name)
+	if err != nil {
+		return nil, loginRefusal(http.StatusNotFound, "plugin %q is not installed", name)
+	}
+	p, err := s.Load(records[idx])
+	if err != nil {
+		return nil, loginRefusal(http.StatusUnprocessableEntity, "%s", err.Error())
+	}
+	if p.ChannelProblem != "" {
+		return nil, loginRefusal(http.StatusUnprocessableEntity, "this plugin's channel does not read: %s", p.ChannelProblem)
+	}
+	if p.Channel == nil || p.Channel.Login == nil {
+		return nil, loginRefusal(http.StatusUnprocessableEntity, "plugin %q declares no channel login", p.Name)
+	}
+	return p, nil
+}
+
+// runLoginHook calls one login function of p's channel module in a host of its own. exported is
+// false, with no error, when required is false and the module does not export the function.
+func (s *Store) runLoginHook(ctx context.Context, p *Plugin, hook string, arg any, required bool, timeout time.Duration) (raw []byte, secrets []string, exported bool, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	values, secrets, _, cfgErr := s.ResolveRuntimeConfig(runCtx, p)
+	if cfgErr != nil {
+		return nil, nil, false, loginRefusal(http.StatusUnprocessableEntity, "%s", cfgErr.Error())
+	}
+	refuse := func(err error, redact func(string) string) error {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return loginRefusal(http.StatusGatewayTimeout, "%s took more than %s", hook, timeout)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		reason := strings.TrimSpace(redact(err.Error()))
+		var jsThrow *jsvm.JSThrowError
+		if errors.As(err, &jsThrow) && strings.TrimSpace(jsThrow.Message) != "" {
+			reason = strings.TrimSpace(jsThrow.Message)
+		}
+		if reason == "" {
+			reason = hook + " failed"
+		}
+		return loginRefusal(http.StatusUnprocessableEntity, "%s", clipChars(reason, maxLoginMessageChars))
+	}
+
+	host, err := jsvm.Start(runCtx, jsvm.Options{
+		PluginName: p.Name,
+		PluginRoot: p.Root,
+		DataDir:    p.DataDir,
+		Channel: &jsvm.ChannelMeta{
+			ID:            p.Channel.ID,
+			Title:         p.Channel.Title,
+			MaxTextLength: p.Channel.MaxTextLength,
+			MaxFileBytes:  p.Channel.MaxFileBytes,
+			Capabilities:  p.Channel.Capabilities,
+		},
+		Entry:         p.Channel.Entry,
+		StateFile:     channelLoginStateFile,
+		Config:        values,
+		RedactSecrets: secrets,
+	})
+	if err != nil {
+		return nil, secrets, false, refuse(err, func(text string) string { return jsvm.RedactSecrets(secrets, text) })
+	}
+	defer host.Close()
+
+	if !host.HasHook(runCtx, hook) {
+		// HasHook answers false for a context that ended, too.
+		if runErr := runCtx.Err(); runErr != nil {
+			return nil, secrets, false, refuse(runErr, host.Redact)
+		}
+		if !required {
+			return nil, secrets, false, nil
+		}
+		return nil, secrets, false, loginRefusal(http.StatusUnprocessableEntity, "%s must export %s", p.Channel.Entry, hook)
+	}
+	raw, err = host.CallHookRaw(runCtx, hook, arg)
+	if err != nil {
+		return nil, secrets, true, refuse(err, host.Redact)
+	}
+	return raw, secrets, true, nil
+}
+
+// LoginStart runs loginStart of the installed plugin name and checks what it gives.
+func (s *Store) LoginStart(ctx context.Context, name string) (LoginStart, error) {
+	p, err := s.loginPlugin(name)
+	if err != nil {
+		return LoginStart{}, err
+	}
+	raw, secrets, _, err := s.runLoginHook(ctx, p, "loginStart", nil, true, loginCallTimeout)
+	if err != nil {
+		return LoginStart{}, err
+	}
+	return parseLoginStart(p.Channel.Login.Mode, raw, secrets)
+}
+
+func parseLoginStart(mode string, raw []byte, secrets []string) (LoginStart, error) {
+	if isJSONNothing(raw) {
+		return LoginStart{}, loginRefusal(http.StatusUnprocessableEntity, "loginStart returned nothing")
+	}
+	var out struct {
+		State        json.RawMessage `json:"state"`
+		QRText       string          `json:"qrText"`
+		AuthURL      string          `json:"authUrl"`
+		UserCode     string          `json:"userCode"`
+		Message      string          `json:"message"`
+		ExpiresInSec float64         `json:"expiresInSec"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return LoginStart{}, loginRefusal(http.StatusUnprocessableEntity, "loginStart returned a value that is not a LoginStartResult")
+	}
+	state, err := loginState("loginStart", out.State)
+	if err != nil {
+		return LoginStart{}, err
+	}
+	start := LoginStart{
+		Mode:     mode,
+		QRText:   strings.TrimSpace(out.QRText),
+		AuthURL:  strings.TrimSpace(out.AuthURL),
+		UserCode: strings.TrimSpace(out.UserCode),
+		Message:  clipChars(strings.TrimSpace(jsvm.RedactSecrets(secrets, out.Message)), maxLoginMessageChars),
+		State:    state,
+	}
+	switch {
+	case len(start.QRText) > maxLoginQRTextBytes:
+		return LoginStart{}, loginRefusal(http.StatusUnprocessableEntity, "loginStart returned a qrText longer than %d bytes", maxLoginQRTextBytes)
+	case len(start.AuthURL) > maxLoginURLBytes:
+		return LoginStart{}, loginRefusal(http.StatusUnprocessableEntity, "loginStart returned an authUrl longer than %d bytes", maxLoginURLBytes)
+	case utf8.RuneCountInString(start.UserCode) > maxLoginUserCodeLen:
+		return LoginStart{}, loginRefusal(http.StatusUnprocessableEntity, "loginStart returned a userCode longer than %d characters", maxLoginUserCodeLen)
+	}
+	if start.AuthURL != "" {
+		// The link is opened in the person's browser: a web address and nothing else.
+		u, err := url.Parse(start.AuthURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return LoginStart{}, loginRefusal(http.StatusUnprocessableEntity, "loginStart returned an authUrl that is not an http(s) address")
+		}
+	}
+	switch mode {
+	case ChannelLoginModeQR:
+		if start.QRText == "" && start.AuthURL == "" {
+			return LoginStart{}, loginRefusal(http.StatusUnprocessableEntity, "loginStart returned neither qrText nor authUrl")
+		}
+	default:
+		if start.AuthURL == "" && start.UserCode == "" {
+			return LoginStart{}, loginRefusal(http.StatusUnprocessableEntity, "loginStart returned neither authUrl nor userCode")
+		}
+	}
+	ttl := int(MaxLoginSessionTTL / time.Second)
+	if out.ExpiresInSec > 0 && !math.IsNaN(out.ExpiresInSec) && out.ExpiresInSec < float64(ttl) {
+		ttl = int(out.ExpiresInSec)
+		if ttl < 1 {
+			ttl = 1
+		}
+	}
+	start.ExpiresInSec = ttl
+	return start, nil
+}
+
+// loginState is the state a login function returned: a JSON object, or nil when it gave none.
+func loginState(hook string, raw json.RawMessage) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if isJSONNothing(trimmed) {
+		return nil, nil
+	}
+	if trimmed[0] != '{' {
+		return nil, loginRefusal(http.StatusUnprocessableEntity, "%s returned a state that is not an object", hook)
+	}
+	if len(trimmed) > maxLoginStateBytes {
+		return nil, loginRefusal(http.StatusUnprocessableEntity, "%s returned a state larger than %d bytes", hook, maxLoginStateBytes)
+	}
+	return append(json.RawMessage(nil), trimmed...), nil
+}
+
+func isJSONNothing(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("undefined"))
+}
+
+func clipChars(text string, max int) string {
+	if utf8.RuneCountInString(text) <= max {
+		return text
+	}
+	return string([]rune(text)[:max])
+}
+
+// LoginPoll runs loginPoll of the installed plugin name with the state the sign-in holds and, when
+// the person typed one, the verification code. When the function says "confirmed", the values and
+// secrets it gives are checked against the plugin's declared settings and saved in one change; a
+// sign-in that gives anything else is refused whole and nothing is saved.
+func (s *Store) LoginPoll(ctx context.Context, name string, state json.RawMessage, verifyCode string) (LoginPoll, error) {
+	return s.loginPoll(ctx, name, state, verifyCode, nil)
+}
+
+// loginPoll is LoginPoll; save, when given, runs the change of the settings (the Console's routes
+// hold their own lock around it).
+func (s *Store) loginPoll(ctx context.Context, name string, state json.RawMessage, verifyCode string, save func(func() error) error) (LoginPoll, error) {
+	p, err := s.loginPlugin(name)
+	if err != nil {
+		return LoginPoll{}, err
+	}
+	verifyCode = strings.TrimSpace(verifyCode)
+	if len(verifyCode) > maxLoginVerifyCode {
+		return LoginPoll{}, loginRefusal(http.StatusBadRequest, "the verification code is too long")
+	}
+	if isJSONNothing(state) {
+		state = json.RawMessage(`{}`)
+	}
+	req := map[string]any{"state": state}
+	if verifyCode != "" {
+		req["verifyCode"] = verifyCode
+	}
+	raw, secrets, _, err := s.runLoginHook(ctx, p, "loginPoll", req, true, loginCallTimeout)
+	if err != nil {
+		return LoginPoll{}, err
+	}
+	if isJSONNothing(raw) {
+		return LoginPoll{}, loginRefusal(http.StatusUnprocessableEntity, "loginPoll returned nothing")
+	}
+	var out struct {
+		Status  string            `json:"status"`
+		State   json.RawMessage   `json:"state"`
+		Message string            `json:"message"`
+		Account string            `json:"account"`
+		Values  map[string]any    `json:"values"`
+		Secrets map[string]string `json:"secrets"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
+		// The error of the decoder is not passed on: it may quote what was returned.
+		return LoginPoll{}, &loginError{status: http.StatusUnprocessableEntity, message: "loginPoll returned a value that is not a LoginPollResult", final: true}
+	}
+	// What the function says is shown to the person: the secrets it just gave are taken out of it,
+	// with the saved ones.
+	for _, secret := range out.Secrets {
+		if strings.TrimSpace(secret) != "" {
+			secrets = append(secrets, strings.TrimSpace(secret))
+		}
+	}
+	result := LoginPoll{
+		Status:  strings.ToLower(strings.TrimSpace(out.Status)),
+		Message: clipChars(strings.TrimSpace(jsvm.RedactSecrets(secrets, out.Message)), maxLoginMessageChars),
+	}
+	switch result.Status {
+	case LoginStatusWait, LoginStatusScanned, LoginStatusNeedCode:
+		if result.State, err = loginState("loginPoll", out.State); err != nil {
+			return LoginPoll{}, err
+		}
+		return result, nil
+	case LoginStatusExpired, LoginStatusError:
+		result.Done = true
+		return result, nil
+	case LoginStatusConfirmed:
+	default:
+		return LoginPoll{Status: LoginStatusError, Done: true, Message: "loginPoll returned an unknown status"}, nil
+	}
+
+	account := clipChars(strings.TrimSpace(jsvm.RedactSecrets(secrets, out.Account)), maxLoginAccountChars)
+	update, err := loginConfirmUpdate(p, account, out.Values, out.Secrets)
+	if err != nil {
+		return LoginPoll{}, err
+	}
+	if len(update.Values) > 0 || len(update.Secrets) > 0 {
+		change := func() error { return s.SetConfig(ctx, p.Name, update) }
+		if save != nil {
+			err = save(change)
+		} else {
+			err = change()
+		}
+		if err != nil {
+			return LoginPoll{}, &loginError{status: http.StatusUnprocessableEntity, message: "the sign-in was confirmed but its credentials were not saved: " + jsvm.RedactSecrets(secrets, err.Error()), final: true}
+		}
+	}
+	result.Done, result.Connected, result.Account = true, true, account
+	return result, nil
+}
+
+// loginConfirmUpdate is the change of settings a confirmed sign-in makes, or the reason it is
+// refused: every value names a declared setting that is not a secret, every secret a declared
+// secret, and the login's own secret is among them.
+func loginConfirmUpdate(p *Plugin, account string, values map[string]any, secrets map[string]string) (ConfigUpdate, error) {
+	refuse := func(format string, args ...any) (ConfigUpdate, error) {
+		return ConfigUpdate{}, &loginError{status: http.StatusUnprocessableEntity, message: "the sign-in was refused: " + fmt.Sprintf(format, args...), final: true}
+	}
+	fields := make(map[string]ConfigField, len(p.Config))
+	for _, field := range p.Config {
+		fields[field.Key] = field
+	}
+	update := ConfigUpdate{Values: map[string]any{}, Secrets: map[string]string{}}
+	valueKeys := make([]string, 0, len(values))
+	for key := range values {
+		valueKeys = append(valueKeys, key)
+	}
+	sort.Strings(valueKeys)
+	for _, key := range valueKeys {
+		field, ok := fields[key]
+		switch {
+		case !ok:
+			return refuse("loginPoll returned the value %q, which is not a field of this plugin's config", key)
+		case field.Type == ConfigTypeSecret:
+			return refuse("loginPoll returned the secret %q among its values", key)
+		}
+		if _, _, err := coerceNonSecretValue(field, values[key]); err != nil {
+			return refuse("loginPoll returned a value for %q that %s", key, err.Error())
+		}
+		update.Values[key] = values[key]
+	}
+	secretKeys := make([]string, 0, len(secrets))
+	for key := range secrets {
+		secretKeys = append(secretKeys, key)
+	}
+	sort.Strings(secretKeys)
+	for _, key := range secretKeys {
+		field, ok := fields[key]
+		switch {
+		case !ok:
+			return refuse("loginPoll returned the secret %q, which is not a field of this plugin's config", key)
+		case field.Type != ConfigTypeSecret:
+			return refuse("loginPoll returned %q among its secrets, which is not a secret field", key)
+		}
+		value := strings.TrimSpace(secrets[key])
+		// A sign-in gives the secret itself: a reference (${NAME}, ${secret:...}) would have this
+		// program read a secret of the plugin's choosing when the channel starts.
+		if _, isRef := secref.ParseSingleRef(value); isRef || strings.Contains(value, "${") {
+			return refuse("loginPoll returned a secret reference for %q", key)
+		}
+		update.Secrets[key] = value
+	}
+	login := p.Channel.Login
+	if login.SecretKey != "" && update.Secrets[login.SecretKey] == "" {
+		return refuse("loginPoll confirmed without the secret %q", login.SecretKey)
+	}
+	if login.AccountKey != "" && account != "" {
+		if _, given := update.Values[login.AccountKey]; !given {
+			update.Values[login.AccountKey] = account
+		}
+	}
+	return update, nil
+}
+
+// LoginLogout signs the channel of the installed plugin name out: loginLogout runs when the module
+// exports it (its failure is logged and nothing more), and the login's secret and account settings
+// are cleared in one change.
+func (s *Store) LoginLogout(ctx context.Context, name string) error {
+	return s.loginLogout(ctx, name, nil)
+}
+
+func (s *Store) loginLogout(ctx context.Context, name string, save func(func() error) error) error {
+	p, err := s.loginPlugin(name)
+	if err != nil {
+		return err
+	}
+	if _, _, _, hookErr := s.runLoginHook(ctx, p, "loginLogout", nil, false, loginLogoutTimeout); hookErr != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		slog.Default().Warn("plugin_login_logout_hook_failed", "plugin", p.Name, "error", hookErr.Error())
+	}
+	login := p.Channel.Login
+	update := ConfigUpdate{}
+	if login.SecretKey != "" {
+		update.Secrets = map[string]string{login.SecretKey: ""}
+	}
+	if login.AccountKey != "" {
+		update.Unset = []string{login.AccountKey}
+	}
+	if len(update.Secrets) == 0 && len(update.Unset) == 0 {
+		return nil
+	}
+	change := func() error { return s.SetConfig(ctx, p.Name, update) }
+	if save != nil {
+		return save(change)
+	}
+	return change()
+}
+
+// loginSession is one started sign-in the Console's routes hold.
+type loginSession struct {
+	id      string
+	plugin  string
+	created time.Time
+	expires time.Time
+	// run is held for a poll: the state is read, loginPoll runs, and the state it gives is kept.
+	run   sync.Mutex
+	state json.RawMessage
+}
+
+// loginSessions are the started sign-ins of one handler, in memory: a restart ends them.
+type loginSessions struct {
+	mu    sync.Mutex
+	items map[string]*loginSession
+	now   func() time.Time
+}
+
+func newLoginSessions() *loginSessions {
+	return &loginSessions{items: map[string]*loginSession{}, now: time.Now}
+}
+
+// pruneLocked drops the sessions past their time.
+func (l *loginSessions) pruneLocked() {
+	now := l.now()
+	for id, session := range l.items {
+		if !now.Before(session.expires) {
+			delete(l.items, id)
+		}
+	}
+}
+
+// add keeps a started sign-in and returns its id. A plugin has one sign-in at a time: an older one
+// of the same plugin is dropped. Past the cap, the oldest session makes room.
+func (l *loginSessions) add(plugin string, state json.RawMessage, ttl time.Duration) (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(buf)
+	if ttl <= 0 || ttl > MaxLoginSessionTTL {
+		ttl = MaxLoginSessionTTL
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pruneLocked()
+	for key, session := range l.items {
+		if strings.EqualFold(session.plugin, plugin) {
+			delete(l.items, key)
+		}
+	}
+	for len(l.items) >= maxLoginSessions {
+		oldest := ""
+		for key, session := range l.items {
+			if oldest == "" || session.created.Before(l.items[oldest].created) {
+				oldest = key
+			}
+		}
+		delete(l.items, oldest)
+	}
+	now := l.now()
+	l.items[id] = &loginSession{id: id, plugin: plugin, created: now, expires: now.Add(ttl), state: state}
+	return id, nil
+}
+
+// get is the live session id of plugin, or nil.
+func (l *loginSessions) get(id, plugin string) *loginSession {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pruneLocked()
+	session := l.items[strings.TrimSpace(id)]
+	if session == nil || !strings.EqualFold(session.plugin, strings.TrimSpace(plugin)) {
+		return nil
+	}
+	return session
+}
+
+func (l *loginSessions) drop(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.items, id)
+}
+
+func (l *loginSessions) dropPlugin(plugin string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for key, session := range l.items {
+		if strings.EqualFold(session.plugin, strings.TrimSpace(plugin)) {
+			delete(l.items, key)
+		}
+	}
+}
+
+func (l *loginSessions) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pruneLocked()
+	return len(l.items)
+}

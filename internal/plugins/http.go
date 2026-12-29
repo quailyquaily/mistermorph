@@ -46,6 +46,8 @@ type HTTPHandler struct {
 	start     CanvasTaskFunc
 	workspace CanvasWorkspaceFunc
 	onChange  func()
+	// logins are the channel sign-ins that were started and have not ended (channel_login.go).
+	logins *loginSessions
 	// One change at a time: each rewrites the index.
 	mu sync.Mutex
 }
@@ -62,6 +64,7 @@ func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
 		start:     opts.StartTask,
 		workspace: opts.Workspace,
 		onChange:  opts.OnChange,
+		logins:    newLoginSessions(),
 	}
 }
 
@@ -77,6 +80,9 @@ func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 		"/settings/plugins/remove":          h.Remove,
 		"/settings/plugins/enable":          h.Enable,
 		"/settings/plugins/config":          h.Config,
+		"/settings/plugins/login/start":     h.LoginStart,
+		"/settings/plugins/login/poll":      h.LoginPoll,
+		"/settings/plugins/login/logout":    h.LoginLogout,
 		"/settings/plugins/canvas":          h.Canvas,
 		"/settings/plugins/canvas/state":    h.CanvasState,
 		"/settings/plugins/canvas/context":  h.CanvasContext,
@@ -521,6 +527,148 @@ func (h *HTTPHandler) Config(w http.ResponseWriter, r *http.Request) {
 		h.onChange()
 	}
 	h.writeList(w, http.StatusOK)
+}
+
+// loginRequest reads the body of one POST route of a channel plugin's sign-in.
+func (h *HTTPHandler) loginRequest(w http.ResponseWriter, r *http.Request, req any) bool {
+	if r.Method != http.MethodPost {
+		writeHTTPError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return false
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(req); err != nil {
+		writeHTTPError(w, http.StatusBadRequest, "invalid json")
+		return false
+	}
+	return true
+}
+
+// lockedChange runs a change of a plugin's settings as the other routes do: one at a time.
+func (h *HTTPHandler) lockedChange(fn func() error) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return fn()
+}
+
+func writeLoginError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	var withStatus interface{ HTTPStatus() int }
+	if errors.As(err, &withStatus) {
+		status = withStatus.HTTPStatus()
+	}
+	writeHTTPError(w, status, err.Error())
+}
+
+// LoginStart serves POST /settings/plugins/login/start with {"name": "..."}: the channel module's
+// loginStart runs, and the answer is what the person is shown:
+// {"ok", "session_id", "mode", "qr_text"?, "auth_url"?, "user_code"?, "message"?, "expires_in_sec"}.
+// The state loginStart returned is kept here under the session and never sent.
+func (h *HTTPHandler) LoginStart(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !h.loginRequest(w, r, &req) {
+		return
+	}
+	if h.active != nil && !h.active() {
+		writeHTTPError(w, http.StatusNotFound, "plugins are switched off")
+		return
+	}
+	start, err := h.store.LoginStart(r.Context(), req.Name)
+	if err != nil {
+		writeLoginError(w, err)
+		return
+	}
+	id, err := h.logins.add(strings.TrimSpace(req.Name), start.State, time.Duration(start.ExpiresInSec)*time.Second)
+	if err != nil {
+		writeHTTPError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeHTTPJSON(w, http.StatusOK, struct {
+		OK        bool   `json:"ok"`
+		SessionID string `json:"session_id"`
+		LoginStart
+	}{true, id, start})
+}
+
+// LoginPoll serves POST /settings/plugins/login/poll with {"name", "session_id", "verify_code"?}:
+// the channel module's loginPoll runs with the session's state, and the answer is where the
+// sign-in is: {"ok", "status", "done", "connected", "account"?, "message"?}. A confirmed sign-in's
+// values and secrets are saved here as the plugin's settings and are not in the answer. A session
+// that is not there (never started, ended, or past its time) is a 410.
+func (h *HTTPHandler) LoginPoll(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name       string `json:"name"`
+		SessionID  string `json:"session_id"`
+		VerifyCode string `json:"verify_code"`
+	}
+	if !h.loginRequest(w, r, &req) {
+		return
+	}
+	if h.active != nil && !h.active() {
+		writeHTTPError(w, http.StatusNotFound, "plugins are switched off")
+		return
+	}
+	const gone = "this sign-in is no longer there: start again"
+	session := h.logins.get(req.SessionID, req.Name)
+	if session == nil {
+		writeHTTPError(w, http.StatusGone, gone)
+		return
+	}
+	session.run.Lock()
+	defer session.run.Unlock()
+	// It may have ended while this poll waited for another one.
+	if h.logins.get(session.id, session.plugin) != session {
+		writeHTTPError(w, http.StatusGone, gone)
+		return
+	}
+	result, err := h.store.loginPoll(r.Context(), session.plugin, session.state, req.VerifyCode, h.lockedChange)
+	if err != nil {
+		var refusal *loginError
+		if errors.As(err, &refusal) && refusal.final {
+			h.logins.drop(session.id)
+		}
+		writeLoginError(w, err)
+		return
+	}
+	if result.State != nil {
+		session.state = result.State
+	}
+	if result.Done {
+		h.logins.drop(session.id)
+	}
+	if result.Connected && h.onChange != nil {
+		h.onChange()
+	}
+	writeHTTPJSON(w, http.StatusOK, struct {
+		OK bool `json:"ok"`
+		LoginPoll
+	}{true, result})
+}
+
+// LoginLogout serves POST /settings/plugins/login/logout with {"name": "..."}: the channel
+// module's loginLogout runs when it has one, then the login's secret and account settings are
+// cleared, and the answer is {"ok": true}.
+func (h *HTTPHandler) LoginLogout(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !h.loginRequest(w, r, &req) {
+		return
+	}
+	h.logins.dropPlugin(req.Name)
+	if err := h.store.loginLogout(r.Context(), req.Name, h.lockedChange); err != nil {
+		var withStatus interface{ HTTPStatus() int }
+		if errors.As(err, &withStatus) {
+			writeLoginError(w, err)
+		} else {
+			writeHTTPError(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	if h.onChange != nil {
+		h.onChange()
+	}
+	writeHTTPJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // canvas runs one GET route of a plugin's canvas (?name=<plugin>).

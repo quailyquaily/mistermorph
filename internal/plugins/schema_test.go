@@ -124,6 +124,8 @@ func TestManifestSchemaMatchesTheLoader(t *testing.T) {
 		{"tools", sortedKeysOf(schemaAt(t, schema, "$defs", "tools", "properties")), jsonFields(reflect.TypeOf(ToolsSpec{}))},
 		{"service", sortedKeysOf(schemaAt(t, schema, "$defs", "service", "properties")), jsonFields(reflect.TypeOf(ServiceSpec{}))},
 		{"channel capability", schemaEnum(t, schema, "$defs", "channel", "properties", "capabilities", "items"), sortedKeysOf(boolsAsAny(validChannelCapabilities))},
+		{"channel login", sortedKeysOf(schemaAt(t, schema, "$defs", "channel", "properties", "login", "properties")), jsonFields(reflect.TypeOf(ChannelLoginSpec{}))},
+		{"channel login mode", schemaEnum(t, schema, "$defs", "channel", "properties", "login", "properties", "mode"), []string{ChannelLoginModeQR, ChannelLoginModeCode}},
 		{"canvas surface", schemaEnum(t, schema, "$defs", "canvas", "properties", "surface"), []string{CanvasSurfaceTopic, CanvasSurfaceNav, CanvasSurfaceBoth}},
 		{"job", sortedKeysOf(schemaAt(t, schema, "$defs", "job", "properties")), []string{"name", "title", "description", "cron", "tz", "content", "file", "enabled"}},
 	} {
@@ -296,6 +298,9 @@ func TestManifestExampleLoads(t *testing.T) {
 	if len(p.Skills) != 1 || len(p.Hooks) != 2 || len(p.Agents) != 1 || len(p.MCPServers) != 1 || len(p.Jobs) != 1 ||
 		p.Canvas == nil || p.Channel == nil || p.Memory == nil || p.Tools == nil || p.Service == nil || len(p.Capabilities) != 2 || len(p.Env) != 1 {
 		t.Errorf("the example loaded as %+v", p)
+	}
+	if login := p.Channel.Login; login == nil || login.Mode != ChannelLoginModeCode || login.AccountKey != "account" || login.SecretKey != "api_key" || login.Title == "" || login.Description == "" {
+		t.Errorf("the example's channel login = %+v", login)
 	}
 	types := map[string]any{}
 	for _, field := range p.Config {
