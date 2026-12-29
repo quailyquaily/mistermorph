@@ -72,3 +72,7 @@ notes:
 - [P2] internal/channelruntime/pluginchannel/webhook.go:185: an explicit {status: 0} from onWebhook is treated as omitted and returns 200; only an omitted status should default to 200, an explicitly provided status outside 200-599 should return the generic 500.
 - [P3] assets/schema/morph-plugin.example.json:100: the full manifest example was not updated to include "webhook"; the original request named this file. The schema enum and the JS channel example were updated.
 Test gate: test -z "$(gofmt -l .)" && go vet ./... && go test ./... passes (186 packages; exit 0), worktree left clean by the reviewer, no installs. Checked: Console auth boundary, path parsing (channelx prefix 404), 1 MiB cap incl. chunked and exactly-at-cap, binary bodyBase64/headers/query pass-through, timeout and JS-error 500s without leakage, registry register/unregister incl. duplicate registration, webhook-only lifecycle (online + wait, no busy loop), response defaults/framing header filtering, signed delivery with interactionToken round-trip and 401 on bad signature, --webhook-listen failure/shutdown, docs stating the daemon --server-listen server is not a surface and claiming no FT393 crypto helpers. Not checked: real platform signature cryptography (tests use a fixed header), a separate replyToken field, live end-to-end against a real messaging service.
+
+
+## factory · 2026-12-30 08:46
+Shipped: merged into master as deba44813 (merge commit), tagged v0.3.226, pushed to origin. No linked issue or PR to close. Branch left on origin (ship has no clean step).

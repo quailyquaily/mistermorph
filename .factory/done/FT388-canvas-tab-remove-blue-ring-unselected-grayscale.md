@@ -63,3 +63,7 @@ verdict: pass
 notes:
 - No P0/P1/P2/P3 findings. The ring-only circle drops `group-selected:border-blue` (and any `group-selected:*`/fill), keeps hover/press line and `group-focus-visible:border-blue`; `HEAD_TAB_CIRCLE_CLASS` is unchanged. `canvasTabLogoStyle` gives selected no filter at opacity 1 and unselected `grayscale(1)` at opacity 0.6, applied via `PluginLogo`'s new optional root `style` in both branches so image and puzzle fallback are quieted together; `CANVAS_TAB_LOGO_SIZE` stays 34 and other `PluginLogo` callers are unaffected.
 - Tests (reviewer, Codex): repo gate `gofmt`/`go vet`/`go test ./...` passes (186 Go packages); `nsh check` clean; `canvas-tab-logo.test.tsx` 5/5 and `plugin-canvas.test.tsx` 70/70 pass; full `scripts/test.sh` headless 277 files pass (first exit 1 was the reviewer's temp copy missing `vectors.json`; completed and rerun checks pass, no branch failure). Not checked: no visual pixel comparison or device look — grayscale is asserted via helper/rendered opacity, ring colours as class names. Installs: none non-pinned (project deps / pinned toolchain restored in temp HOME, since cleaned).
+
+
+## factory · 2026-12-30 08:46
+Shipped: merged into master as e564a3bc5 (merge commit), tagged v0.3.226, pushed to origin. No linked issue or PR to close. Branch left on origin (ship has no clean step).

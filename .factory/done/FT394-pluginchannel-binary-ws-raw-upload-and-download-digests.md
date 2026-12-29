@@ -85,3 +85,7 @@ verdict: pass
 notes:
 - [P2] internal/pluginjs/jsvm/host.go:2513: TrimRight(..., "=") strips any number of trailing padding, so sendBinary("====") sends an empty frame and sendBinary("YQ===") sends 0x61 instead of rejecting invalid base64; decode padded and unpadded forms separately and reject wrong padding while keeping a legitimately empty string valid. Inherited from the round-1 review; not a P0/P1 on a realistic path.
 - [P3] internal/pluginjs/jsvm/host.go:2387: the per-dial dialer copy unconditionally clears Subprotocols, so a caller that preset subprotocols in its own dialer and omits init.protocols negotiates none (base negotiated); no in-repo caller relies on this. Only clear/override when init.protocols is given.
+
+
+## factory · 2026-12-30 08:46
+Shipped: merged into master as b88118393 (merge commit), tagged v0.3.226, pushed to origin. No linked issue or PR to close. Branch left on origin (ship has no clean step).

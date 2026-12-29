@@ -74,3 +74,7 @@ notes:
 - [P2] internal/channelruntime/pluginchannel/example_module_test.go:200: first full test run read after=8 after restart vs expected after=9, a timing flake (test does not confirm the last cursor write before stopping the receive loop); single and full reruns pass (186 packages), so notes only, no causal link to the diff failure mode.
 - [P3] internal/channelruntime/pluginchannel/runtime.go:1747: a MIME explicitly not audio with no recognisable extension also falls back to audio/ogg; only missing/generic MIME should get that default so Transcribable filtering is preserved. Invariant: unsupported explicit MIME types must not be treated as audio/ogg.
 test: gofmt clean, go vet ./... clean, go test ./... passed on rerun (186 packages; first run hit the example_module flake above); tsc --noEmit on channel .d.ts/example clean; git diff --check clean, worktree clean. Installs: none (Go 1.27.5 toolchain/modules from existing cache). Not checked: no real messaging platform or transcription provider (stubs only); Console sources unchanged so nsh/UI not run. Outside dir: none new in /tmp (coder HOME under review tmp/).
+
+
+## factory · 2026-12-30 08:46
+Shipped: merged into master as f875c0cbc (merge commit), tagged v0.3.226, pushed to origin. No linked issue or PR to close. Branch left on origin (ship has no clean step).

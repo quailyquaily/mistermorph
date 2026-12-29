@@ -98,3 +98,7 @@ verdict: pass
 notes:
 - [P2] internal/pluginjs/jsvm/crypto.go:759: an absolute channel-directory symlink pointing inside the cache is rejected because `os.Root` refuses absolute symlink targets, while relative in-cache symlinks work; the compatibility with `filecache.ResolveFile` claimed for in-cache symlinks is therefore narrower. Cache containment remains intact. The invariant for any follow-up: cache-file output must stay inside the cache root (external targets stay refused) without claiming absolute in-cache symlinks are accepted.
 - [P3] docs/plugins.md:571: the webhook example computes `ok` but proceeds to download and decrypt even when verification fails; an example demonstrating signature verification should stop processing on mismatch.
+
+
+## factory · 2026-12-30 08:46
+Shipped: merged into master as bb2dd41b2 (merge commit), tagged v0.3.226, pushed to origin. No linked issue or PR to close. Branch left on origin (ship has no clean step).

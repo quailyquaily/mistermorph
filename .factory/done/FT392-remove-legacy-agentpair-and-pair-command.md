@@ -54,3 +54,7 @@ notes:
 - [P3] web/console-nsh/lib/core/config-options.js:58: extra blank line at EOF, so `git diff --check` fails.
 - Not checked: no live Telegram/Slack/Mixin run. First Console check failed only on a throwaway-HOME environment issue (missing Rust toolchain config) and passed with the existing toolchain; not a branch failure.
 Tests: `gofmt -l` clean, `go vet ./...` and `go test ./...` pass (185 packages); `nsh check` in web/console-nsh passes; `web/console-nsh/scripts/test.sh` passes (277 files, 0 failed). Manager spot-checks: no Go import of `internal/agentpair` remains; no pair-manager/`pairedAgent` wiring left in the Telegram, Slack or Mixin runtimes; worktree clean, head unchanged.
+
+
+## factory · 2026-12-30 08:46
+Shipped: merged into master as 2523ce155 (merge commit), tagged v0.3.226, pushed to origin. No linked issue or PR to close. Branch left on origin (ship has no clean step).

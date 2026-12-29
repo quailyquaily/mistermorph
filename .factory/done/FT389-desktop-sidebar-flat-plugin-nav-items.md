@@ -71,3 +71,7 @@ verdict: pass
 notes:
 - [P3] Go test first run: TestChannelExampleModule and TestJournalCompactWriteLockDoesNotScaleWithPayloadSize failed once, passed on rerun of the full repo test command; no causal link to this diff.
 - [P3] First console run in a throwaway HOME failed to find the Rust default toolchain; with the existing toolchain, nsh check and scripts/test.sh passed (277 files, 0 failed). Manager verified worktree clean, MobileBottomNav.tsx and never paths untouched, diff limited to the 8 planned files, branch merges cleanly with origin/master.
+
+
+## factory · 2026-12-30 08:46
+Shipped: merged into master as b184330a1 (merge commit), tagged v0.3.226, pushed to origin. No linked issue or PR to close. Branch left on origin (ship has no clean step).
