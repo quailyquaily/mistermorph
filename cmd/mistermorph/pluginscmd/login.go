@@ -164,7 +164,11 @@ func runLogin(ctx context.Context, store *plugins.Store, plugin *plugins.Plugin,
 				fmt.Fprintln(out, poll.Message)
 			}
 			fmt.Fprint(out, "Verification code: ")
-			line, readErr := reader.ReadString('\n')
+			line, readErr, waitErr := readLoginLine(ctx, reader, deadline)
+			if waitErr != nil {
+				fmt.Fprintln(out)
+				return waitErr
+			}
 			if code = strings.TrimSpace(line); code == "" {
 				fmt.Fprintln(out)
 				if readErr != nil {
@@ -193,6 +197,45 @@ func runLogin(ctx context.Context, store *plugins.Store, plugin *plugins.Plugin,
 			return ctx.Err()
 		case <-time.After(loginPollEvery):
 		}
+	}
+}
+
+// readLoginLine waits for one line of standard input, for no longer than the sign-in lasts: a code
+// typed after deadline is not sent, since the service's side of the sign-in is over and what a late
+// poll returned would be saved past it. The wait ends with ctx as well.
+//
+// The read runs on a goroutine of its own, because a read of a terminal cannot be called off. When
+// the wait ends first, that goroutine stays in its read until a line or the end of the input comes;
+// the command is ending with an error by then, and the process with it. The line it may still read
+// is left in its channel and used by no one.
+func readLoginLine(ctx context.Context, reader *bufio.Reader, deadline time.Time) (line string, readErr, waitErr error) {
+	expired := &exitError{code: 1, msg: "the sign-in expired before a verification code was typed: start again"}
+	left := time.Until(deadline)
+	if left <= 0 {
+		return "", nil, expired
+	}
+	type read struct {
+		line string
+		err  error
+	}
+	got := make(chan read, 1)
+	go func() {
+		line, err := reader.ReadString('\n')
+		got <- read{line, err}
+	}()
+	timer := time.NewTimer(left)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return "", nil, ctx.Err()
+	case <-timer.C:
+		return "", nil, expired
+	case r := <-got:
+		// The line and the deadline may come together: the deadline wins.
+		if !time.Now().Before(deadline) {
+			return "", nil, expired
+		}
+		return r.line, r.err, nil
 	}
 }
 

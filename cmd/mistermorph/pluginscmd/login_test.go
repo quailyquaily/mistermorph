@@ -3,6 +3,7 @@ package pluginscmd
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,7 +51,8 @@ const loginCLIModule = `
 export async function run(host) {}
 export async function sendText(host, req) { return {}; }
 export function loginStart(host) {
-  return { state: { step: 0 }, authUrl: "https://login.example/device", userCode: "AB-12", message: "Use the phone app.", expiresInSec: 60 };
+  const short = String(host.config.outcome || "") === "short";
+  return { state: { step: 0 }, authUrl: "https://login.example/device", userCode: "AB-12", message: "Use the phone app.", expiresInSec: short ? 1 : 60 };
 }
 export function loginPoll(host, req) {
   const outcome = String(host.config.outcome || "");
@@ -102,13 +104,34 @@ func setupLoginCLI(t *testing.T) (*plugins.Store, *loginKeyring) {
 	return store, keyring
 }
 
+// lateReader gives text once, after a wait.
+type lateReader struct {
+	after time.Duration
+	text  string
+	done  bool
+}
+
+func (r *lateReader) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	time.Sleep(r.after)
+	r.done = true
+	return copy(p, r.text), nil
+}
+
 func runLoginCLI(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
+	return runLoginCLIFrom(t, strings.NewReader(stdin), args...)
+}
+
+func runLoginCLIFrom(t *testing.T, stdin io.Reader, args ...string) (string, error) {
 	t.Helper()
 	cmd := New()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetIn(strings.NewReader(stdin))
+	cmd.SetIn(stdin)
 	cmd.SetArgs(append([]string{"login"}, args...))
 	err := cmd.Execute()
 	if strings.Contains(out.String(), loginCLISecret) {
@@ -189,6 +212,42 @@ func TestPluginsLogin(t *testing.T) {
 			}
 			if signedIn, _ := loginCLISignedIn(t, store); signedIn {
 				t.Error("signed in")
+			}
+		})
+	}
+
+	// The sign-in lasts one second here. The prompt for the code does not outlast it: a code that
+	// comes late, or never, is not polled with, and nothing is saved.
+	for name, stdin := range map[string]func(t *testing.T) io.Reader{
+		"nothing is typed": func(t *testing.T) io.Reader {
+			reader, writer := io.Pipe()
+			t.Cleanup(func() { writer.Close() })
+			return reader
+		},
+		"the code is typed late": func(t *testing.T) io.Reader {
+			return &lateReader{after: 1500 * time.Millisecond, text: "246810\n"}
+		},
+	} {
+		t.Run("the prompt for the code ends with the sign-in when "+name, func(t *testing.T) {
+			store, keyring := setupLoginCLI(t)
+			if err := store.SetConfig(context.Background(), "code-chat", plugins.ConfigUpdate{Values: map[string]any{"outcome": "short"}}); err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			out, err := runLoginCLIFrom(t, stdin(t), "code-chat")
+			if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "expired before a verification code was typed") {
+				t.Fatalf("err = %v\n%s", err, out)
+			}
+			if took := time.Since(began); took > 20*time.Second {
+				t.Errorf("the prompt waited %s past a sign-in of one second", took)
+			}
+			if !strings.Contains(out, "Verification code: ") {
+				t.Errorf("the code was not asked for:\n%s", out)
+			}
+			// Past the late reader's delay, so a poll with its code would have been made by now.
+			time.Sleep(700 * time.Millisecond)
+			if signedIn, _ := loginCLISignedIn(t, store); signedIn || len(keyring.entries) != 0 {
+				t.Errorf("signed in past the sign-in's time: keyring = %d", len(keyring.entries))
 			}
 		})
 	}
