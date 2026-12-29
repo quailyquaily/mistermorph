@@ -489,6 +489,12 @@ export default {
       wrongMd5RightSha: await failure(() => host.downloadToCache(url, { fileName: "e.bin", expectedSha256: req.sha, expectedMd5: req.wrongMd5 })),
       shortSha: await failure(() => host.downloadToCache(url, { fileName: "f.bin", expectedSha256: req.sha.slice(0, 40) })),
       notHexMd5: await failure(() => host.downloadToCache(url, { fileName: "g.bin", expectedMd5: "z".repeat(32) })),
+      emptySha: await failure(() => host.downloadToCache(url, { fileName: "h.bin", expectedSha256: "" })),
+      blankMd5: await failure(() => host.downloadToCache(url, { fileName: "i.bin", expectedMd5: "   " })),
+      emptyMd5RightSha: await failure(() => host.downloadToCache(url, { fileName: "j.bin", expectedSha256: req.sha, expectedMd5: "" })),
+      nullSha: await failure(() => host.downloadToCache(url, { fileName: "k.bin", expectedSha256: null })),
+      numberMd5: await failure(() => host.downloadToCache(url, { fileName: "l.bin", expectedMd5: 5 })),
+      undefinedBoth: await host.downloadToCache(url, { fileName: "m.bin", expectedSha256: undefined, expectedMd5: undefined }),
     };
   }
 };
@@ -503,13 +509,19 @@ export default {
 		WrongMD5RightSHA string          `json:"wrongMd5RightSha"`
 		ShortSHA         string          `json:"shortSha"`
 		NotHexMD5        string          `json:"notHexMd5"`
+		EmptySHA         string          `json:"emptySha"`
+		BlankMD5         string          `json:"blankMd5"`
+		EmptyMD5RightSHA string          `json:"emptyMd5RightSha"`
+		NullSHA          string          `json:"nullSha"`
+		NumberMD5        string          `json:"numberMd5"`
+		UndefinedBoth    DownloadedMedia `json:"undefinedBoth"`
 	}
 	req := map[string]any{"baseUrl": srv.URL, "sha": wantSHA, "md5": wantMD5, "wrongSha": wrongSHA, "wrongMd5": wrongMD5}
 	if err := host.CallHook(context.Background(), "exercise", req, &out); err != nil {
 		t.Fatalf("CallHook(exercise): %v", err)
 	}
 
-	for name, got := range map[string]DownloadedMedia{"with nothing expected": out.Plain, "with both digests expected": out.Matched} {
+	for name, got := range map[string]DownloadedMedia{"with nothing expected": out.Plain, "with both digests expected": out.Matched, "with both digests undefined": out.UndefinedBoth} {
 		if got.SHA256 != wantSHA || got.MD5 != wantMD5 || got.Size != int64(len(payload)) {
 			t.Errorf("a download %s = sha256 %q md5 %q size %d, want %q %q %d", name, got.SHA256, got.MD5, got.Size, wantSHA, wantMD5, len(payload))
 		}
@@ -538,7 +550,21 @@ export default {
 		t.Errorf("an md5 that is not hex failed with %q", out.NotHexMD5)
 	}
 
-	// Only the three downloads that passed are kept; a digest that cannot be one is not fetched.
+	// A digest that is given but empty, blank, null or not a string is no digest: it is refused
+	// like any other malformed one, and is not read as "nothing to check".
+	for name, c := range map[string][2]string{
+		"an empty sha256":                    {out.EmptySHA, "expectedSha256 must be 64 hex characters"},
+		"a blank md5":                        {out.BlankMD5, "expectedMd5 must be 32 hex characters"},
+		"an empty md5 beside a right sha256": {out.EmptyMD5RightSHA, "expectedMd5 must be 32 hex characters"},
+		"a null sha256":                      {out.NullSHA, "expectedSha256 must be 64 hex characters"},
+		"an md5 that is a number":            {out.NumberMD5, "expectedMd5 must be 32 hex characters"},
+	} {
+		if !strings.Contains(c[0], c[1]) {
+			t.Errorf("%s failed with %q, want %q", name, c[0], c[1])
+		}
+	}
+
+	// Only the four downloads that passed are kept; a digest that cannot be one is not fetched.
 	entries, err := os.ReadDir(filepath.Join(cacheDir, "test_transport"))
 	if err != nil {
 		t.Fatal(err)
@@ -548,13 +574,13 @@ export default {
 		_, name, _ := strings.Cut(e.Name(), "_")
 		kept = append(kept, name)
 	}
-	if got := strings.Join(kept, ","); len(kept) != 3 || !strings.Contains(got, "a.bin") || !strings.Contains(got, "b.bin") || !strings.Contains(got, "empty.bin") {
-		t.Errorf("the file cache keeps %v, want a.bin, b.bin and empty.bin only", kept)
+	if got := strings.Join(kept, ","); len(kept) != 4 || !strings.Contains(got, "a.bin") || !strings.Contains(got, "b.bin") || !strings.Contains(got, "empty.bin") || !strings.Contains(got, "m.bin") {
+		t.Errorf("the file cache keeps %v, want a.bin, b.bin, empty.bin and m.bin only", kept)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if requests != 6 {
-		t.Errorf("the server was asked %d times, want 6 (a malformed digest asks for nothing)", requests)
+	if requests != 7 {
+		t.Errorf("the server was asked %d times, want 7 (a malformed digest asks for nothing)", requests)
 	}
 }
 

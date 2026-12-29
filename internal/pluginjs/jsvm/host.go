@@ -2021,9 +2021,11 @@ func (h *Host) nativeDownloadToCache(_ *moejs.Realm, _ moejs.Value, args []moejs
 		Headers  map[string]string `json:"headers"`
 		FileName string            `json:"fileName"`
 		MaxBytes int64             `json:"maxBytes"`
-		// The digests the file must have, in hex of either case.
-		ExpectedSHA256 string `json:"expectedSha256"`
-		ExpectedMD5    string `json:"expectedMd5"`
+		// The digests the file must have, in hex of either case. They are kept as they were
+		// written, so that one left out is told from one given as "" or null: only the first
+		// asks for no check.
+		ExpectedSHA256 json.RawMessage `json:"expectedSha256"`
+		ExpectedMD5    json.RawMessage `json:"expectedMd5"`
 	}
 	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
 		return moejs.Value{}, err
@@ -2121,13 +2123,20 @@ func (h *Host) nativeDownloadToCache(_ *moejs.Realm, _ moejs.Value, args []moejs
 	}), nil
 }
 
-// expectedDigest reads a digest a module expects of a download: hex of either case, size bytes
-// long. It returns it in lower case, or "" when none was given.
-func expectedDigest(field, value string, size int) (string, error) {
-	value = strings.ToLower(strings.TrimSpace(value))
-	if value == "" {
+// expectedDigest reads a digest a module expects of a download, as the module's JSON has it: hex
+// of either case, size bytes long. It returns it in lower case, or "" when the module left the
+// field out. A field that is there has to be such a digest: an empty or blank string, null, or a
+// value that is not a string is an error, never "nothing to check", or a module whose digest came
+// out empty would keep a file nobody verified.
+func expectedDigest(field string, given json.RawMessage, size int) (string, error) {
+	if len(given) == 0 {
 		return "", nil
 	}
+	var value string
+	if err := json.Unmarshal(given, &value); err != nil || given[0] != '"' {
+		return "", fmt.Errorf("%s must be %d hex characters", field, size*2)
+	}
+	value = strings.ToLower(strings.TrimSpace(value))
 	if raw, err := hex.DecodeString(value); err != nil || len(raw) != size {
 		return "", fmt.Errorf("%s must be %d hex characters", field, size*2)
 	}

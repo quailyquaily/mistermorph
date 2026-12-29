@@ -354,7 +354,9 @@ export interface ChannelHost extends Host {
   /**
    * Downloads a file from the service into the agent's file cache, without holding it in memory,
    * and says what its SHA-256 and MD5 are. With `expectedSha256` or `expectedMd5`, a file whose
-   * digest is another is deleted and the download rejects.
+   * digest is another is deleted and the download rejects. An expected digest that is given but is
+   * not one (an empty or blank string and `null` too) rejects before anything is fetched; leave the
+   * field out, or `undefined`, to ask for no check.
    */
   downloadToCache(url: string, init?: DownloadInit): Promise<DownloadedMedia>;
 
