@@ -176,8 +176,8 @@ github.com/pelletier/go-toml/v2 v2.2.4/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8
 github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c h1:+mdjkGKdHQG3305AYmdv1U2eRNDiU2ErMBj1gwrq8eQ=
 github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c/go.mod h1:7rwL4CYBLnjLxUqIJNnCWiEdr3bn6IUYi15bNlnbCCU=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/quailyquaily/uniai v0.1.92 h1:wBddZoiZqgfN2he81RH8AeRLTnEJ8ro9ih6YnDHiJ90=
-github.com/quailyquaily/uniai v0.1.92/go.mod h1:8m5Ebp0jQsGyJm/u2S8iY/ok+qs8DjlhGZ+sBnsKDHk=
+github.com/quailyquaily/uniai v0.1.94 h1:u47i+NXg6v9fkmIqRTg9FLn8IaCxHOJdUckrCRBurNg=
+github.com/quailyquaily/uniai v0.1.94/go.mod h1:KknojwpXVSP/DTJ4ghoo2IkqzynKHaW9ze6g0XExMiM=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 h1:e3d0GqpC//2tTV8c43tVSNmUS/NaR0JUXyqigUuc6Co=

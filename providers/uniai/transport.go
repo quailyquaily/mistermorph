@@ -1,26 +1,17 @@
 package uniai
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	awsretry "github.com/aws/aws-sdk-go-v2/aws/retry"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/quailyquaily/mistermorph/llm"
 )
 
@@ -40,29 +31,14 @@ type chatAttemptState struct {
 	wireBody     []byte
 }
 
-var activeBedrockChatAttempts atomic.Int64
-
 func withChatAttemptState(ctx context.Context, provider string, dropped map[string]struct{}) (context.Context, context.CancelFunc, *chatAttemptState) {
 	upstreamCtx, cancel := context.WithCancel(ctx)
-	isBedrock := strings.EqualFold(strings.TrimSpace(provider), "bedrock")
-	if isBedrock {
-		activeBedrockChatAttempts.Add(1)
-	}
-	var releaseOnce sync.Once
-	release := func() {
-		releaseOnce.Do(func() {
-			if isBedrock {
-				activeBedrockChatAttempts.Add(-1)
-			}
-			cancel()
-		})
-	}
 	state := &chatAttemptState{
 		provider:    provider,
 		upstreamCtx: upstreamCtx,
 		dropped:     cloneParamSet(dropped),
 	}
-	return context.WithValue(upstreamCtx, chatAttemptKey{}, state), release, state
+	return context.WithValue(upstreamCtx, chatAttemptKey{}, state), cancel, state
 }
 
 func chatAttemptFromContext(ctx context.Context) *chatAttemptState {
@@ -183,370 +159,94 @@ func (s *chatAttemptState) getWireBody() []byte {
 	return s.wireBody
 }
 
-var (
-	transportHookMu           sync.Mutex
-	hookedStdTransport        *http.Transport
-	bedrockRetryHookInstalled bool
-)
+// uniaiRoundTripper is the transport of the http.Client each Client hands to uniai
+// (uniai.Config.HTTPClient). It is stateless and resolves http.DefaultTransport on every round
+// trip, so nothing process-wide is changed and a later replacement of http.DefaultTransport (the
+// macOS system proxy, a test transport) is picked up.
+//
+// A request of an active Chat attempt goes through executeAttemptRoundTrip. A WebSocket upgrade
+// goes over an HTTP/1.1-only copy of the default transport. Every other request goes to the
+// default transport as it is.
+type uniaiRoundTripper struct{}
 
-func init() {
-	prepareTransportForChat()
+func (*uniaiRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := http.DefaultTransport
+	if base == nil {
+		return nil, errors.New("uniai: http.DefaultTransport is nil")
+	}
+	if state := activeChatAttemptForIntercept(req.Context()); state != nil {
+		resp, err := executeAttemptRoundTrip(req, state, base)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 && resp.Body != nil {
+			resp.Body = &attemptBody{ReadCloser: resp.Body, state: state}
+		}
+		return resp, nil
+	}
+	if httpTr, ok := base.(*http.Transport); ok && httpTr != nil && isWebSocketUpgrade(req) {
+		cloned := http1OnlyTransport(httpTr)
+		// The upgraded connection belongs to the response body; only spare ones are closed.
+		defer cloned.CloseIdleConnections()
+		return cloned.RoundTrip(req)
+	}
+	return base.RoundTrip(req)
 }
 
-// prepareTransportForChat ensures http.DefaultTransport routes active providers/uniai Chat
-// attempts through executeAttemptRoundTrip on every request (including reused HTTP/1.1 keep-alive
-// and HTTP/2 TLS connections) while preserving *http.Transport as the concrete type of
-// http.DefaultTransport whenever the stdlib transport is installed, and ensures Bedrock AWS SDK
-// clients constructed by uniai execute a single attempt per outer Chat call.
-func prepareTransportForChat() {
-	transportHookMu.Lock()
-	defer transportHookMu.Unlock()
-	prepareBedrockSingleAttemptRetryerLocked()
-	switch dt := http.DefaultTransport.(type) {
-	case *http.Transport:
-		if dt != nil && dt != hookedStdTransport {
-			installOnStdTransportLocked(dt)
-		}
-	case *uniaiDirectRoundTripper:
-	default:
-		if dt != nil {
-			http.DefaultTransport = &uniaiDirectRoundTripper{next: dt}
-		}
-	}
+// attemptBody records a streaming Chat response that broke off mid-body on its attempt.
+type attemptBody struct {
+	io.ReadCloser
+	state *chatAttemptState
 }
 
-func prepareBedrockSingleAttemptRetryerLocked() {
-	if bedrockRetryHookInstalled {
-		return
+func (b *attemptBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		b.state.setTransportErr(err)
 	}
-	awsretry.DefaultRetryables = append(
-		[]awsretry.IsErrorRetryable{uniaiBedrockSingleAttemptRetryable{}},
-		awsretry.DefaultRetryables...,
-	)
-	bedrockRetryHookInstalled = true
+	return n, err
 }
 
-type uniaiBedrockSingleAttemptRetryable struct{}
-
-func (uniaiBedrockSingleAttemptRetryable) IsErrorRetryable(err error) aws.Ternary {
-	if err == nil {
-		return aws.UnknownTernary
-	}
-	var respErr *smithyhttp.ResponseError
-	if errors.As(err, &respErr) &&
-		respErr != nil &&
-		respErr.Response != nil &&
-		respErr.Response.Response != nil &&
-		respErr.Response.Request != nil {
-		if chatAttemptFromContext(respErr.Response.Request.Context()) != nil {
-			return aws.FalseTernary
-		}
-	}
-	if activeBedrockChatAttempts.Load() > 0 {
-		var sendErr *smithyhttp.RequestSendError
-		var urlErr *url.Error
-		if errors.As(err, &sendErr) && errors.As(err, &urlErr) && urlErr != nil && isBedrockInvokeURL(urlErr.URL) {
-			return aws.FalseTernary
-		}
-	}
-	return aws.UnknownTernary
-}
-
-func isBedrockInvokeURL(rawURL string) bool {
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || parsed == nil {
+func isWebSocketUpgrade(req *http.Request) bool {
+	if req == nil || !strings.EqualFold(strings.TrimSpace(req.Header.Get("Upgrade")), "websocket") {
 		return false
 	}
-	p := strings.ToLower(parsed.Path)
-	return strings.Contains(p, "/model/") &&
-		(strings.HasSuffix(p, "/invoke") || strings.HasSuffix(p, "/invoke-with-response-stream"))
-}
-
-func stdTransportAllowsHTTP2(dt *http.Transport) bool {
-	if dt == nil {
-		return false
-	}
-	if dt.Protocols != nil {
-		return dt.Protocols.HTTP2()
-	}
-	if dt.TLSNextProto != nil {
-		return dt.TLSNextProto["h2"] != nil
-	}
-	if dt.ForceAttemptHTTP2 {
-		return true
-	}
-	return dt.TLSClientConfig == nil &&
-		dt.Dial == nil &&
-		dt.DialContext == nil &&
-		dt.DialTLS == nil &&
-		dt.DialTLSContext == nil
-}
-
-func installOnStdTransportLocked(dt *http.Transport) {
-	origProxy := dt.Proxy
-	origDialContext := dt.DialContext
-	origDial := dt.Dial
-	origDialTLSContext := dt.DialTLSContext
-	origDialTLS := dt.DialTLS
-	allowsHTTP2 := stdTransportAllowsHTTP2(dt)
-
-	hooked := dt.Clone()
-	if allowsHTTP2 && hooked.Protocols == nil && hooked.TLSNextProto == nil {
-		hooked.ForceAttemptHTTP2 = true
-	}
-	hooked.Proxy = func(req *http.Request) (*url.URL, error) {
-		if req != nil && activeChatAttemptForIntercept(req.Context()) != nil {
-			if req.URL != nil && strings.EqualFold(req.URL.Scheme, "http") {
-				return &url.URL{Scheme: "http", Host: "uniai-intercept.invalid"}, nil
-			}
-			return nil, nil
-		}
-		if origProxy != nil {
-			return origProxy(req)
-		}
-		return nil, nil
-	}
-	hooked.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if state := activeChatAttemptForIntercept(ctx); state != nil {
-			return dialAttemptPipe(state, hooked, "http", addr), nil
-		}
-		if origDialContext != nil {
-			return origDialContext(ctx, network, addr)
-		}
-		if origDial != nil {
-			return origDial(network, addr)
-		}
-		var d net.Dialer
-		return d.DialContext(ctx, network, addr)
-	}
-	hooked.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if state := activeChatAttemptForIntercept(ctx); state != nil {
-			return dialAttemptPipe(state, hooked, "https", addr), nil
-		}
-		if origDialTLSContext != nil {
-			return origDialTLSContext(ctx, network, addr)
-		}
-		if origDialTLS != nil {
-			return origDialTLS(network, addr)
-		}
-		return dialStandardTLS(ctx, network, addr, origDialContext, origDial, hooked, allowsHTTP2)
-	}
-
-	// Register per-request protocol hooks before triggering nextProtoOnce via Clone(): alt is a
-	// pointer (*uniaiAltRoundTripper), so onceSetNextProtoDefaults still initializes bundled
-	// h2Transport while keeping alt as the primary per-request RoundTripper for http and https.
-	alt := &uniaiAltRoundTripper{transport: hooked}
-	hooked.RegisterProtocol("http", alt)
-	hooked.RegisterProtocol("https", alt)
-	_ = hooked.Clone()
-
-	hookedStdTransport = hooked
-	http.DefaultTransport = hooked
-}
-
-type uniaiAltRoundTripper struct {
-	transport *http.Transport
-}
-
-func (a *uniaiAltRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if state := activeChatAttemptForIntercept(req.Context()); state != nil {
-		return executeAttemptRoundTrip(req, state, a.transport)
-	}
-	return nil, http.ErrSkipAltProtocol
-}
-
-func dialStandardTLS(
-	ctx context.Context,
-	network, addr string,
-	origDialContext func(context.Context, string, string) (net.Conn, error),
-	origDial func(string, string) (net.Conn, error),
-	transport *http.Transport,
-	allowsHTTP2 bool,
-) (net.Conn, error) {
-	var rawConn net.Conn
-	var err error
-	switch {
-	case origDialContext != nil:
-		rawConn, err = origDialContext(ctx, network, addr)
-	case origDial != nil:
-		rawConn, err = origDial(network, addr)
-	default:
-		var d net.Dialer
-		rawConn, err = d.DialContext(ctx, network, addr)
-	}
-	if err != nil {
-		return nil, err
-	}
-	var tlsCfg *tls.Config
-	if transport != nil && transport.TLSClientConfig != nil {
-		tlsCfg = transport.TLSClientConfig.Clone()
-	} else {
-		tlsCfg = &tls.Config{}
-	}
-	if tlsCfg.ServerName == "" {
-		host := addr
-		if h, _, splitErr := net.SplitHostPort(addr); splitErr == nil {
-			host = h
-		}
-		tlsCfg.ServerName = host
-	}
-	if len(tlsCfg.NextProtos) == 0 {
-		if allowsHTTP2 {
-			tlsCfg.NextProtos = []string{"h2", "http/1.1"}
-		} else {
-			tlsCfg.NextProtos = []string{"http/1.1"}
-		}
-	}
-	tlsConn := tls.Client(rawConn, tlsCfg)
-	handshakeCtx := ctx
-	if transport != nil && transport.TLSHandshakeTimeout > 0 {
-		var cancel context.CancelFunc
-		handshakeCtx, cancel = context.WithTimeout(ctx, transport.TLSHandshakeTimeout)
-		defer cancel()
-	}
-	if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {
-		_ = rawConn.Close()
-		return nil, err
-	}
-	return tlsConn, nil
-}
-
-type uniaiDirectRoundTripper struct {
-	next http.RoundTripper
-}
-
-func (r *uniaiDirectRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	target := r.resolveNext()
-	if state := activeChatAttemptForIntercept(req.Context()); state != nil {
-		return executeAttemptRoundTrip(req, state, target)
-	}
-	return target.RoundTrip(req)
-}
-
-func (r *uniaiDirectRoundTripper) resolveNext() http.RoundTripper {
-	if r != nil && r.next != nil {
-		return r.next
-	}
-	transportHookMu.Lock()
-	defer transportHookMu.Unlock()
-	switch dt := http.DefaultTransport.(type) {
-	case *http.Transport:
-		if dt != hookedStdTransport && dt != nil {
-			installOnStdTransportLocked(dt)
-		}
-		if hookedStdTransport != nil {
-			return hookedStdTransport
-		}
-		return dt
-	case *uniaiDirectRoundTripper:
-		if dt.next != nil {
-			return dt.next
-		}
-	}
-	return http.DefaultTransport
-}
-
-func dialAttemptPipe(state *chatAttemptState, rt http.RoundTripper, defaultScheme, dialAddr string) net.Conn {
-	clientConn, serverConn := net.Pipe()
-	go serveAttemptPipeConn(serverConn, state, rt, defaultScheme, dialAddr)
-	return clientConn
-}
-
-func serveAttemptPipeConn(serverConn net.Conn, state *chatAttemptState, rt http.RoundTripper, defaultScheme, dialAddr string) {
-	defer serverConn.Close()
-
-	stopWatch := make(chan struct{})
-	defer close(stopWatch)
-	if state != nil && state.upstreamCtx != nil {
-		go func() {
-			select {
-			case <-state.upstreamCtx.Done():
-				_ = serverConn.Close()
-			case <-stopWatch:
-			}
-		}()
-	}
-
-	br := bufio.NewReader(serverConn)
-	inReq, err := http.ReadRequest(br)
-	if err != nil {
-		return
-	}
-	if strings.EqualFold(inReq.Header.Get("Expect"), "100-continue") {
-		_, _ = io.WriteString(serverConn, "HTTP/1.1 100 Continue\r\n\r\n")
-		inReq.Header.Del("Expect")
-	}
-	if inReq.URL.Scheme == "" {
-		inReq.URL.Scheme = defaultScheme
-	}
-	if inReq.URL.Host == "" {
-		inReq.URL.Host = firstNonEmpty(inReq.Host, dialAddr)
-	}
-	// Preserve explicit User-Agent suppression (Header["User-Agent"] = {""}): if the inner
-	// HTTP client wrote no User-Agent header at all, prevent outReq from re-adding Go's default.
-	if _, hasUA := inReq.Header["User-Agent"]; !hasUA {
-		inReq.Header.Set("User-Agent", "")
-	}
-	// If the inner transport added a default Accept-Encoding: gzip header, clear it so the
-	// real upstream transport manages compression and transparent decompression for 2xx and 4xx/5xx.
-	if strings.EqualFold(strings.TrimSpace(inReq.Header.Get("Accept-Encoding")), "gzip") {
-		inReq.Header.Del("Accept-Encoding")
-	}
-
-	resp, err := executeAttemptRoundTrip(inReq, state, rt)
-	if err != nil {
-		_, _ = io.WriteString(serverConn, "HTTP/1.1 502 Bad Gateway\r\nX-Should-Retry: false\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		resp.Proto = "HTTP/1.1"
-		resp.ProtoMajor = 1
-		resp.ProtoMinor = 1
-		resp.Close = true
-		resp.Header.Set("Connection", "close")
-		_ = resp.Write(serverConn)
-		return
-	}
-
-	statusText := http.StatusText(resp.StatusCode)
-	if statusText == "" {
-		statusText = "OK"
-	}
-	hdr := resp.Header.Clone()
-	hdr.Del("Content-Length")
-	hdr.Del("Transfer-Encoding")
-	hdr.Set("Transfer-Encoding", "chunked")
-	hdr.Set("Connection", "close")
-
-	var headBuf bytes.Buffer
-	fmt.Fprintf(&headBuf, "HTTP/1.1 %d %s\r\n", resp.StatusCode, statusText)
-	_ = hdr.Write(&headBuf)
-	headBuf.WriteString("\r\n")
-	if _, werr := serverConn.Write(headBuf.Bytes()); werr != nil {
-		return
-	}
-
-	cw := httputil.NewChunkedWriter(serverConn)
-	buf := make([]byte, 32*1024)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, werr := cw.Write(buf[:n]); werr != nil {
-				return
+	for _, value := range req.Header.Values("Connection") {
+		for _, token := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+				return true
 			}
 		}
-		if rerr != nil {
-			if rerr == io.EOF {
-				_ = cw.Close()
-				_, _ = io.WriteString(serverConn, "\r\n")
-			} else {
-				state.setTransportErr(rerr)
-			}
-			return
-		}
 	}
+	return false
+}
+
+// http1OnlyTransport returns a copy of tr that never negotiates HTTP/2: a WebSocket handshake
+// (RFC 6455) is an HTTP/1.1 Upgrade, which an h2 connection refuses with "http2: invalid Upgrade
+// request header". uniai makes such a copy itself only when the client's transport is an
+// *http.Transport, which uniaiRoundTripper is not. tr is left as it is.
+func http1OnlyTransport(tr *http.Transport) *http.Transport {
+	cloned := tr.Clone()
+	cloned.ForceAttemptHTTP2 = false
+	cloned.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	cloned.Protocols = &protocols
+	if cloned.TLSClientConfig != nil {
+		// Clone() already copied the TLS config; copy again so the edit never depends on that.
+		cloned.TLSClientConfig = cloned.TLSClientConfig.Clone()
+		nextProtos := make([]string, 0, len(cloned.TLSClientConfig.NextProtos))
+		for _, proto := range cloned.TLSClientConfig.NextProtos {
+			if !strings.EqualFold(strings.TrimSpace(proto), "h2") {
+				nextProtos = append(nextProtos, proto)
+			}
+		}
+		if len(nextProtos) == 0 {
+			nextProtos = []string{"http/1.1"}
+		}
+		cloned.TLSClientConfig.NextProtos = nextProtos
+	}
+	return cloned
 }
 
 func executeAttemptRoundTrip(inReq *http.Request, state *chatAttemptState, rt http.RoundTripper) (*http.Response, error) {

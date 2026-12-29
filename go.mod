@@ -29,7 +29,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/nickalie/go-webpbin v0.0.0-20260302110202-4584fd694f25
 	github.com/openai/openai-go/v3 v3.53.0
-	github.com/quailyquaily/uniai v0.1.92
+	github.com/quailyquaily/uniai v0.1.94
 	github.com/sergi/go-diff v1.4.5
 	github.com/spf13/cast v1.11.0
 	github.com/spf13/cobra v1.10.2

@@ -103,7 +103,6 @@ func resolveCacheBaseURL(provider string, cfg Config) string {
 }
 
 func New(cfg Config) (*Client, error) {
-	prepareTransportForChat()
 	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
 	pricing := cfg.Pricing
 	if pricing == nil {
@@ -130,34 +129,39 @@ func New(cfg Config) (*Client, error) {
 	geminiBase := strings.TrimSpace(cfg.Endpoint)
 	credentials := collectCredentials(cfg)
 
+	maxRetries := 0
 	uCfg := uniaiapi.Config{
-		TypeSafeAPIKey:         strings.TrimSpace(cfg.APIKey),
-		TypeSafeAPIBase:        strings.TrimSpace(cfg.Endpoint),
-		Provider:               provider,
-		OpenAIAPIKey:           openAIKey,
-		OpenAIAPIBase:          openAIBase,
-		OpenAIModel:            strings.TrimSpace(cfg.Model),
-		ChatHeaders:            cloneStringMap(cfg.Headers),
-		AzureOpenAIAPIKey:      strings.TrimSpace(azureAPIKey),
-		AzureOpenAIEndpoint:    strings.TrimSpace(azureEndpoint),
-		AzureOpenAIModel:       strings.TrimSpace(azureDeployment),
-		AnthropicAPIKey:        strings.TrimSpace(anthropicKey),
-		AnthropicAPIBase:       normalizeOpenAIBase(cfg.Endpoint),
-		AnthropicModel:         strings.TrimSpace(anthropicModel),
-		AwsKey:                 strings.TrimSpace(cfg.AwsKey),
-		AwsSecret:              strings.TrimSpace(cfg.AwsSecret),
-		AwsSessionToken:        strings.TrimSpace(cfg.AwsSessionToken),
-		AwsRegion:              strings.TrimSpace(cfg.AwsRegion),
-		AwsBedrockModelArn:     strings.TrimSpace(cfg.AwsBedrockModelArn),
-		CloudflareAccountID:    strings.TrimSpace(cfg.CloudflareAccountID),
-		CloudflareAPIToken:     strings.TrimSpace(cfg.CloudflareAPIToken),
-		CloudflareAPIBase:      strings.TrimSpace(cfg.CloudflareAPIBase),
-		GeminiAPIKey:           strings.TrimSpace(geminiKey),
-		GeminiAPIBase:          strings.TrimSpace(geminiBase),
-		CodexSubscription:      cfg.CodexSubscription,
-		XAISubscription:        cfg.XAISubscription,
-		SubscriptionHTTPClient: &http.Client{Transport: &uniaiDirectRoundTripper{}},
-		Pricing:                pricing,
+		TypeSafeAPIKey:      strings.TrimSpace(cfg.APIKey),
+		TypeSafeAPIBase:     strings.TrimSpace(cfg.Endpoint),
+		Provider:            provider,
+		OpenAIAPIKey:        openAIKey,
+		OpenAIAPIBase:       openAIBase,
+		OpenAIModel:         strings.TrimSpace(cfg.Model),
+		ChatHeaders:         cloneStringMap(cfg.Headers),
+		AzureOpenAIAPIKey:   strings.TrimSpace(azureAPIKey),
+		AzureOpenAIEndpoint: strings.TrimSpace(azureEndpoint),
+		AzureOpenAIModel:    strings.TrimSpace(azureDeployment),
+		AnthropicAPIKey:     strings.TrimSpace(anthropicKey),
+		AnthropicAPIBase:    normalizeOpenAIBase(cfg.Endpoint),
+		AnthropicModel:      strings.TrimSpace(anthropicModel),
+		AwsKey:              strings.TrimSpace(cfg.AwsKey),
+		AwsSecret:           strings.TrimSpace(cfg.AwsSecret),
+		AwsSessionToken:     strings.TrimSpace(cfg.AwsSessionToken),
+		AwsRegion:           strings.TrimSpace(cfg.AwsRegion),
+		AwsBedrockModelArn:  strings.TrimSpace(cfg.AwsBedrockModelArn),
+		CloudflareAccountID: strings.TrimSpace(cfg.CloudflareAccountID),
+		CloudflareAPIToken:  strings.TrimSpace(cfg.CloudflareAPIToken),
+		CloudflareAPIBase:   strings.TrimSpace(cfg.CloudflareAPIBase),
+		GeminiAPIKey:        strings.TrimSpace(geminiKey),
+		GeminiAPIBase:       strings.TrimSpace(geminiBase),
+		CodexSubscription:   cfg.CodexSubscription,
+		XAISubscription:     cfg.XAISubscription,
+		// One HTTP client per Client: Chat attempts are observed in its transport, and nothing
+		// process-wide is changed. Subscription-backed requests inherit it. The outer Chat loop
+		// owns retries, so the SDKs behind uniai make a single attempt.
+		HTTPClient: &http.Client{Transport: &uniaiRoundTripper{}},
+		MaxRetries: &maxRetries,
+		Pricing:    pricing,
 
 		// When credentials are configured, emit diagnostics only through the redacted DebugFn callback.
 		Debug: uniaiRawDebugEnabled(cfg.Debug, credentials),
@@ -194,7 +198,6 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (llm.Result, error) 
 	if c.evaluateOnly {
 		return llm.Result{}, fmt.Errorf("a decision-only profile supports Evaluate, not Chat")
 	}
-	prepareTransportForChat()
 	start := time.Now()
 	if timeout := max(c.requestTimeout, req.MinRequestTimeout); timeout > 0 {
 		var cancel context.CancelFunc
@@ -321,7 +324,6 @@ func (c *Client) CountTokens(ctx context.Context, req llm.Request) (int, error) 
 	if c == nil || c.client == nil || !c.client.SupportsCountTokens(c.provider) {
 		return 0, llm.ErrTokenCountUnsupported
 	}
-	prepareTransportForChat()
 	if c.requestTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.requestTimeout)
