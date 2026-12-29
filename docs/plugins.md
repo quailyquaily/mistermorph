@@ -26,6 +26,7 @@ morph plugins config <name>                    # view or edit plugin settings
 morph plugins jobs [<name>]                    # list scheduled jobs offered by plugins
 morph plugins jobs add <name> <job>            # add an offered job to the job store
 morph plugins validate [<folder>]              # validate a plugin folder without installing
+morph plugins login <name|channel-id>          # sign a channel plugin in (QR code or verification code); --logout signs out
 morph plugins remove <name>
 ```
 
@@ -534,6 +535,7 @@ A native manifest can declare a `channel` adapter backed by an ES module executi
   - Declaring `files`, `photos`, or `voice` and exporting `sendFile(host, req)` gives the agent the `send_file`, `send_photo`, or `send_voice` tool (each needs `max_file_bytes` and takes files under `file_cache_dir` only). All three call `sendFile`; `req.as` is `"file"`, `"photo"`, or `"voice"` (a module that reads no `as` sends a document).
   - Declaring `questions` and exporting `sendQuestion(host, req)` gives the agent the `ask_user` tool in direct messages with a person (never in groups, public mentions, or for a bot sender). See [Questions](#questions).
   - Declaring `webhook` and exporting `onWebhook(host, req)` gives the channel an HTTP address the messaging service can call, and makes `run(host)` optional (see [Inbound webhooks](#inbound-webhooks)).
+- **`login`**: Optional interactive sign-in for services whose credentials are not typed but obtained by scanning a QR code or entering a code (see [Interactive sign-in](#interactive-sign-in-channellogin)).
 
 #### Inbound events
 
@@ -612,6 +614,7 @@ const plain = await host.crypto.aesDecryptCacheFile({
   - `run(host)`: Main receive loop; may return `{ retryAfterMs }` for custom reconnect backoff. A channel that declares `webhook` and exports `onWebhook` may leave it out.
   - `sendText(host, req)`: Outbound text sender (required unless `mentions`-only with `replyMention`).
 - **Optional**: `editText`, `deleteMessage`, `sendFile`, `sendTyping`, `addReaction`, `fetchMedia`, `replyMention`, `sendProactive`, `notifyTargets`, `sendApproval`, `updateApproval`, `sendQuestion`, `updateQuestion`, `createPost`, and `onWebhook`.
+- **Optional, for an interactive sign-in**: `loginStart`, `loginPoll`, and `loginLogout` (see below).
 
 #### Inbound webhooks
 
@@ -643,6 +646,64 @@ export async function onWebhook(host, req) {
   // Returning nothing answers 200 with {}.
 }
 ```
+
+#### Interactive sign-in (`channel.login`)
+
+A channel whose service hands out its token after a QR scan, a verification code, or a device-code page declares a `login` object and exports up to three more functions. Settings and the CLI then run the sign-in for it: no per-channel endpoint or Console panel is needed.
+
+```json
+{
+  "channel": {
+    "id": "qr_chat",
+    "entry": "channel.js",
+    "login": {
+      "mode": "qr",
+      "secret_key": "bot_token",
+      "account_key": "account",
+      "title": "Sign in to QR Chat",
+      "description": "Scan the code with the QR Chat app."
+    }
+  },
+  "config": [
+    { "key": "bot_token", "type": "secret" },
+    { "key": "account", "type": "string" }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `mode` | Required. `"qr"` draws a QR code from the `qrText` that `loginStart` returns (from its `authUrl` when there is no `qrText`); `"code"` shows its `authUrl` and `userCode`. |
+| `secret_key` | Optional. The key of a `secret` field in `config`. The channel counts as signed in while it is set; a confirmed sign-in must return it, and sign-out clears it. |
+| `account_key` | Optional. The key of a `string` field in `config`. Shown as the bound account, filled from the `account` a confirmed sign-in returns (unless the sign-in sets it in `values`), and unset on sign-out. |
+| `title`, `description` | Optional guidance shown above the sign-in (at most 80 and 400 characters). |
+
+An invalid `login` (missing or unknown `mode`, a key that is not a `config` field of the right type, text that is too long) is a channel problem: the channel does not load, and `morph plugins validate` says why.
+
+The module exports:
+
+- **`loginStart(host)`** returns `{ state?, qrText?, authUrl?, userCode?, message?, expiresInSec? }`. `qr` mode needs `qrText` or `authUrl`; `code` mode needs `authUrl` or `userCode`. `authUrl` must be an `http(s)` address. `expiresInSec` defaults to, and is capped at, **600** (ten minutes).
+- **`loginPoll(host, { state, verifyCode? })`** returns `{ status, state?, message?, account?, values?, secrets? }` with `status` one of `wait`, `scanned`, `need_code`, `confirmed`, `expired`, `error`. It is called about every two seconds until it returns `confirmed`, `expired`, or `error`, and may itself wait on the service (a long poll): a call is stopped after 60 seconds, and should answer within about 15 seconds so that it also works when the Console forwards it to another agent (forwarded calls time out after 20 seconds). After `need_code` the next call carries the code the person typed as `verifyCode`. A returned `state` (a JSON object, at most 64 KiB) replaces the one kept so far. Any other status ends the sign-in as an error. A login function that throws (or whose `host.fetch` fails) fails the call with the error's message; before that message reaches the browser or the terminal, the plugin's secret settings, every string of the `state` the call was given, and the verification code are replaced by `[REDACTED]`, also where they stand URL-encoded inside an address. The same holds for the reason a confirmed sign-in is refused, and for what the functions return to be shown: the `message` and `account` of a `loginPoll` at every status (a module that catches a failed call and returns its words as the `message` of an `error` shows no more than one that throws), and the `message`, `qrText`, `authUrl` and `userCode` of a `loginStart`, which is given no state, so that only the plugin's secret settings are taken out of them. The secrets a `confirmed` result hands over are taken out of its `message` and `account` as well. Numbers in `state` are not replaced: keep a ticket that must stay private as a string, and keep what the person is meant to read (the account's name) out of `state`, since a string held there is replaced wherever it is shown.
+- **`loginLogout(host)`** (optional) signs out at the service before the credentials are cleared; `host.config` still holds them. Its failure is logged and the credentials are cleared all the same.
+
+Each call runs in a short-lived host of its own, not on the running channel, with the plugin's saved settings in `host.config`, plus `host.fetch`, `host.crypto`, and a `host.storage` that is the login's own (`<MORPH_PLUGIN_DATA>/channel_login_state.json`), separate from the running channel's `channel_state.json`. Nothing survives between calls except `state`.
+
+When `loginPoll` returns `confirmed`:
+
+- Every key in `values` must be a declared `config` field that is not a secret, and every key in `secrets` a declared `secret` field; with `secret_key` declared, `secrets` must hold a non-empty value for it. A secret that is a reference (`${...}`) is refused. Any violation refuses the whole sign-in: nothing is saved and the sign-in ends (the service-side confirmation is lost, so the person starts again).
+- `values` and `secrets` are saved in one change, exactly as **Settings** saves a plugin's configuration: secrets go to the system keyring (falling back to the `0600` config file where there is none).
+- Supervised runtimes are reloaded, so a channel that runs in Console restarts with the new credentials.
+
+The sign-in is offered in three places:
+
+- **Console**: a sign-in panel appears above the plugin's settings in **Settings › Channels** (the channel's drawer) and **Settings › Plugins** (the plugin's pane). Signed out it shows **Scan QR code** / **Sign in**; during a sign-in the QR code or the link and code, the live status, and a verification-code field when the service asks for one; signed in the bound account with **Rebind** and **Sign out**.
+- **HTTP** (authenticated like the other plugin routes, and proxied to other agents the same way):
+  - `POST /settings/plugins/login/start` `{ "name" }` → `{ "ok", "session_id", "mode", "qr_text"?, "auth_url"?, "user_code"?, "message"?, "expires_in_sec" }`
+  - `POST /settings/plugins/login/poll` `{ "name", "session_id", "verify_code"? }` → `{ "ok", "status", "done", "connected", "account"?, "message"? }`
+  - `POST /settings/plugins/login/logout` `{ "name" }` → `{ "ok": true }`
+
+  The login's `state` is kept in the server's memory under `session_id` and is never sent; a confirmed sign-in's `values` and `secrets` are saved by the server and are not in the answer. A session lasts as long as `expires_in_sec`, a plugin has one at a time (a new start replaces it), at most 64 are kept (the oldest makes room), and a restart ends them. Polling a session that is gone answers `410`. `GET /settings/plugins` lists the declaration as `channel.login` (`mode`, `account_key`, `secret_key`, `title`, `description`).
+- **CLI**: `morph plugins login <plugin-name | channel-id>` prints the link, the code, or the QR code's text, polls until the sign-in ends, asks for the verification code on standard input when the service wants one, and saves the credentials. The sign-in ends when `expiresInSec` has passed: no `loginPoll` is made after it, and a code typed after it is not sent. It exits with `1` when the sign-in expires or fails. `--logout` runs `loginLogout` and clears the credentials. With `plugins.enabled: false` a sign-in is refused, as in the Console, while `--logout` still clears the credentials. The plugin must be installed (a sign-in saves settings).
 
 #### Running and testing a channel plugin
 

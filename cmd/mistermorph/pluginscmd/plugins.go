@@ -36,7 +36,7 @@ func NewWithChannel(channelDeps ChannelDependencies) *cobra.Command {
 	}
 	cmd.AddCommand(newListCmd(), newInstallCmd(), newUpdateCmd(), newRemoveCmd(),
 		newEnableCmd(true), newEnableCmd(false), newConfigCmd(), newNotifyCmd(), newTopicCmd(), newFieldCmd(),
-		newValidateCmd(), newJobsCmd(), newChannelCmd(channelDeps))
+		newValidateCmd(), newJobsCmd(), newChannelCmd(channelDeps), newLoginCmd())
 	// A failed command says why; the usage text would bury that for the programs that call notify.
 	for _, sub := range cmd.Commands() {
 		sub.SilenceUsage = true

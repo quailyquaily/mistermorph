@@ -683,7 +683,7 @@ func Load(root string, opts LoadOptions) (*Plugin, error) {
 		}
 	}
 	if m.native && len(m.Channel) > 0 && strings.TrimSpace(string(m.Channel)) != "null" {
-		if ch, sources, err := parseManifestChannel(root, m.file, m.Channel, p.Title); err != nil {
+		if ch, sources, err := parseManifestChannel(root, m.file, m.Channel, p.Title, p.Config); err != nil {
 			p.ChannelProblem = err.Error()
 		} else {
 			p.Channel = ch

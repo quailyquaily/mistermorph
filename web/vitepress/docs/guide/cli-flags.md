@@ -107,6 +107,7 @@ Manage Claude Code and `.morph-plugin` extensions:
 - `morph plugins validate [folder]` (`--json`)
 - `morph plugins jobs [plugin]` (`--json`) / `jobs add <plugin> <job>` (`--chat-id`, `--tz`, `--cron`, `--workspace`, `--disabled`)
 - `morph plugins channel <plugin-name|channel-id|folder>` (`--set`, `--group-trigger-mode`, `--task-timeout`, `--max-concurrency`, `--serve-listen`, `--webhook-listen`, `--record-untriggered`, `--inspect-prompt`, `--inspect-request`)
+- `morph plugins login <plugin-name|channel-id>` (`--logout`)
 - `morph plugins field <name>` / `notify [text]` (helpers for hook scripts)
 
 ## `skills`

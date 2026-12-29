@@ -5,7 +5,7 @@
 //
 // Vue to nsh: `changed` is `onChanged()`; `request` is the same function (`endpointApiFetch`).
 import type { JSX } from "nsh";
-import { Canvas, cleanup, computed, signal, Text, token, untracked, View } from "nsh";
+import { Canvas, cleanup, computed, signal, Text, untracked, View } from "nsh";
 import { openExternal } from "../../lib/platform";
 import { create as createQRCode } from "../../lib/vendor/qrcode.js";
 import { Button, TextField } from "../ui";
@@ -34,21 +34,29 @@ function qrModules(text: string): { size: number; dark: (row: number, col: numbe
     const { size, data } = qr.modules;
     return { size, dark: (row, col) => Boolean(data[row * size + col]) };
   } catch (error) {
-    console.warn("could not draw the WeChat QR code:", (error as Error)?.message || error);
+    console.warn("could not draw the QR code:", (error as Error)?.message || error);
     return null;
   }
 }
 
-/** A QR code drawn dark on light in both themes, so a phone can read it. */
-function QRCode(props: { text: string; size?: number; label?: string }) {
+/**
+ * The two colours of a QR code. They are the same in every theme: a scanner looks for dark modules
+ * on a light ground, and a theme's own foreground on its own ground is light on dark in a dark one,
+ * which some scanners do not read.
+ */
+export const QR_DARK = "#000000";
+export const QR_LIGHT = "#ffffff";
+
+/** A QR code drawn dark on light in every theme, so a phone can read it. */
+export function QRCode(props: { text: string; size?: number; label?: string; testID?: string }) {
   const modules = computed(() => (props.text ? qrModules(props.text) : null));
   return (
     <View
-      class="items-center justify-center bg-primary-foreground p-2"
+      class="items-center justify-center p-2"
       accessibilityLabel={props.label}
       role="image"
-      testID="wechat-login-qr"
-      style={{ width: props.size ?? 196, height: props.size ?? 196 }}
+      testID={props.testID ?? "wechat-login-qr"}
+      style={{ width: props.size ?? 196, height: props.size ?? 196, backgroundColor: QR_LIGHT }}
     >
       <Canvas
         class="flex-1 self-stretch"
@@ -60,7 +68,7 @@ function QRCode(props: { text: string; size?: number; label?: string }) {
           const cell = Math.min(size.width, size.height) / cells;
           const left = (size.width - cell * cells) / 2;
           const top = (size.height - cell * cells) / 2;
-          cx.fillStyle = token("foreground") as string;
+          cx.fillStyle = QR_DARK;
           for (let row = 0; row < qr.size; row += 1) {
             for (let col = 0; col < qr.size; col += 1) {
               if (qr.dark(row, col)) {
@@ -76,7 +84,7 @@ function QRCode(props: { text: string; size?: number; label?: string }) {
 }
 
 /** The bound account row: its label and id, and the panel's actions. */
-function BoundRow(props: { label: string; id: string; children?: JSX.Element }) {
+export function BoundRow(props: { label: string; id: string; children?: JSX.Element }) {
   return (
     <View class={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 ${CARD_CORNERS} border border-line-faint py-1.5 pl-3 pr-1.5`}>
       <View class="shrink gap-0.5">
@@ -92,7 +100,7 @@ function BoundRow(props: { label: string; id: string; children?: JSX.Element }) 
   );
 }
 
-function Messages(props: { notice: string; error: string }) {
+export function Messages(props: { notice: string; error: string }) {
   return (
     <>
       <If when={props.notice}>
@@ -110,7 +118,7 @@ function Messages(props: { notice: string; error: string }) {
 }
 
 /** A second press within 4 seconds confirms (the panels' unbind and logout). */
-function useConfirmPress() {
+export function useConfirmPress() {
   const confirming = signal(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
   const clear = () => {

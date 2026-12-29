@@ -43,6 +43,7 @@ morph plugins config <name> [set <key>=<value>...]
 morph plugins jobs [<name>]
 morph plugins topic create|send|status|read|stop ...
 morph plugins validate [<folder>]
+morph plugins login <name|channel-id> [--logout]
 morph plugins remove <name>
 ```
 
@@ -376,6 +377,29 @@ A channel whose service calls an HTTP address declares the `"webhook"` capabilit
 - **Limits**: a body over 1 MiB is answered `413`; a channel that is not running, does not declare `"webhook"`, or does not export `onWebhook` is answered `404`; an `onWebhook` that throws or takes more than 30 seconds is answered `500`.
 - **Signatures**: nobody checks who sent the request. `onWebhook` must verify the service's signature over `bodyBase64` itself and answer `401` when it does not match.
 - **Webhook-only channels**: such a channel may leave `run(host)` out; it is then `online` for as long as it runs.
+
+### Interactive sign-in
+
+A channel whose service gives out its token after a QR scan, a verification code, or a device-code page declares `channel.login` and exports `loginStart` and `loginPoll` (and optionally `loginLogout`):
+
+```json
+{
+  "channel": {
+    "id": "qr_chat",
+    "entry": "channel.js",
+    "login": { "mode": "qr", "secret_key": "bot_token", "account_key": "account" }
+  },
+  "config": [
+    { "key": "bot_token", "type": "secret" },
+    { "key": "account", "type": "string" }
+  ]
+}
+```
+
+- `mode` is `"qr"` (a QR code drawn from the `qrText` that `loginStart` returns) or `"code"` (its `authUrl` and `userCode`).
+- `loginPoll` is called until it returns `confirmed`, `expired`, or `error`; `need_code` asks the person for a verification code. With `confirmed` it returns `values` and `secrets`, which are checked against the plugin's `config` fields and saved like settings typed in the Console: secrets go to the system keyring and never reach the browser. The `state` a sign-in carries between calls stays on the server too: when a login function fails, its strings and the plugin's secrets are taken out of the error that is shown.
+- Console shows the sign-in above the plugin's settings in **Settings › Channels** and **Settings › Plugins**, with **Rebind** and **Sign out** once signed in.
+- In a terminal: `morph plugins login <plugin-name | channel-id>` (and `--logout`). The sign-in ends when it expires: nothing is polled or saved after that, and the prompt for a verification code ends with it. With `plugins.enabled: false` a sign-in is refused; `--logout` still works.
 
 ## Config
 

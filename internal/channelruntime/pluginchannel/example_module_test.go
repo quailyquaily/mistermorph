@@ -21,6 +21,10 @@ import (
 var channelModuleFunctions = []string{"run", "sendText", "editText", "deleteMessage", "sendFile", "sendTyping", "addReaction",
 	"fetchMedia", "replyMention", "sendProactive", "notifyTargets", "sendApproval", "updateApproval", "sendQuestion", "updateQuestion", "createPost", "onWebhook"}
 
+// The functions of a channel's interactive sign-in (the manifest's channel.login). They are called
+// on a host of their own, by internal/plugins/channel_login.go, and not by the channel's runtime.
+var channelLoginFunctions = []string{"loginStart", "loginPoll", "loginLogout"}
+
 // The declaration file names every function the runtime calls and no other, and the module to
 // start from (morph-plugin-channel.example.js) runs as it is written: it hands over the messages
 // that come in, goes on after a restart from where it was, and sends.
@@ -37,8 +41,17 @@ func TestChannelExampleModule(t *testing.T) {
 			got = append(got, name)
 		}
 	}
-	if !reflect.DeepEqual(got, channelModuleFunctions) {
-		t.Errorf("the declaration file declares %v\nthe runtime calls %v", got, channelModuleFunctions)
+	if want := append(append([]string(nil), channelModuleFunctions...), channelLoginFunctions...); !reflect.DeepEqual(got, want) {
+		t.Errorf("the declaration file declares %v\nthe runtime calls %v", got, want)
+	}
+	loginSource, err := os.ReadFile(filepath.Join("..", "..", "plugins", "channel_login.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range channelLoginFunctions {
+		if !strings.Contains(string(loginSource), `"`+name+`"`) {
+			t.Errorf("the sign-in does not call %s", name)
+		}
 	}
 	runtimeSource, err := os.ReadFile("runtime.go")
 	if err != nil {
@@ -88,6 +101,14 @@ func TestChannelExampleModule(t *testing.T) {
 			_, _ = io.WriteString(w, `{"messages":[]}`)
 		case r.URL.Path == "/messages":
 			_, _ = io.WriteString(w, `{"id":"m1"}`)
+		case r.URL.Path == "/login/start":
+			_, _ = io.WriteString(w, `{"ticket":"t-1","url":"https://notes.example/device","code":"NOTE-42","expires_in":300}`)
+		case r.URL.Path == "/login/poll" && req.Body["ticket"] != "t-1":
+			_, _ = io.WriteString(w, `{"status":"failed","error":"no such ticket"}`)
+		case r.URL.Path == "/login/poll" && req.Body["code"] == nil:
+			_, _ = io.WriteString(w, `{"status":"code_required"}`)
+		case r.URL.Path == "/login/poll":
+			_, _ = io.WriteString(w, `{"status":"ok","name":"notes-bot","token":"nt_new"}`)
 		default:
 			_, _ = io.WriteString(w, `{}`)
 		}
@@ -210,6 +231,38 @@ func TestChannelExampleModule(t *testing.T) {
 	if ev := next(t, events); ev.MessageID != "9" || ev.ChatID != "c1" || ev.Text != "by webhook" {
 		t.Errorf("message by webhook = %+v", ev)
 	}
+
+	// The sign-in: a link and a code, then the code the service asks for, then the token.
+	for _, name := range channelLoginFunctions {
+		if !host.HasHook(ctx, name) {
+			t.Errorf("the example does not export %s", name)
+		}
+	}
+	var started struct {
+		State        map[string]any `json:"state"`
+		AuthURL      string         `json:"authUrl"`
+		UserCode     string         `json:"userCode"`
+		ExpiresInSec int            `json:"expiresInSec"`
+	}
+	if err := host.CallHook(ctx, "loginStart", nil, &started); err != nil || started.AuthURL != "https://notes.example/device" || started.UserCode != "NOTE-42" || started.ExpiresInSec != 300 || started.State["ticket"] != "t-1" {
+		t.Fatalf("loginStart = %+v, %v", started, err)
+	}
+	type polled struct {
+		Status  string            `json:"status"`
+		Account string            `json:"account"`
+		Secrets map[string]string `json:"secrets"`
+	}
+	var needCode, confirmed polled
+	if err := host.CallHook(ctx, "loginPoll", map[string]any{"state": started.State}, &needCode); err != nil || needCode.Status != "need_code" {
+		t.Fatalf("loginPoll = %+v, %v", needCode, err)
+	}
+	if err := host.CallHook(ctx, "loginPoll", map[string]any{"state": started.State, "verifyCode": "1234"}, &confirmed); err != nil ||
+		confirmed.Status != "confirmed" || confirmed.Account != "notes-bot" || confirmed.Secrets["bot_token"] != "nt_new" {
+		t.Fatalf("loginPoll with the code = %+v, %v", confirmed, err)
+	}
+	if err := host.CallHook(ctx, "loginLogout", nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	stopRun()
 	host.Close()
 	<-done
@@ -231,6 +284,13 @@ func TestChannelExampleModule(t *testing.T) {
 	mu.Unlock()
 	if len(notices) != 1 || notices[0].Body["chat"] != "c1" || notices[0].Body["text"] != "This question is closed." {
 		t.Errorf("notices = %+v", notices)
+	}
+	// The sign-in's four requests come after the five sends.
+	if len(sends) != 9 || sends[5].Path != "/login/start" || sends[6].Path != "/login/poll" || sends[7].Body["code"] != "1234" || sends[8].Path != "/logout" {
+		t.Errorf("sent = %+v", sends)
+	}
+	if len(sends) > 5 {
+		sends = sends[:5]
 	}
 	if len(sends) == 5 {
 		buttons, _ := sends[3].Body["buttons"].([]any)

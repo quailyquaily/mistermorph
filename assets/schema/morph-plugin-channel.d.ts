@@ -137,6 +137,36 @@ export function createPost(host: ChannelHost, req: PostRequest): MaybePromise<Po
  */
 export function onWebhook(host: ChannelHost, req: WebhookRequest): MaybePromise<WebhookResponse | void>;
 
+/**
+ * Optional (the manifest's `channel.login`). Starts an interactive sign-in and returns what the
+ * person is shown: with `"mode": "qr"` a `qrText` to draw as a QR code, with `"mode": "code"` an
+ * `authUrl` to open and a `userCode` to type there.
+ *
+ * The three login functions are not called on the running channel. Each call gets a short-lived
+ * host of its own, with the plugin's settings as they are saved (host.config), host.fetch,
+ * host.crypto, and a host.storage that is the login's own, apart from the running channel's.
+ * Nothing lives from one call to the next but the `state` the functions return, which the
+ * runtime keeps and never shows.
+ */
+export function loginStart(host: Host): MaybePromise<LoginStartResult>;
+
+/**
+ * Optional (required with loginStart). Asks the service where the sign-in is. It is called again
+ * and again, every two seconds or so, until it returns a status that ends the sign-in
+ * (`confirmed`, `expired` or `error`). It may wait on the service (a long poll): a call is stopped
+ * after a minute, and one that is to work through a Console that reaches another agent should
+ * answer within fifteen seconds.
+ * With `confirmed` it returns the credentials, which the runtime saves as the plugin's settings.
+ */
+export function loginPoll(host: Host, req: LoginPollRequest): MaybePromise<LoginPollResult>;
+
+/**
+ * Optional. Signs out at the service, before the runtime clears the settings the manifest's
+ * `login.secret_key` and `login.account_key` name. host.config still has the credentials. An
+ * error is logged and the settings are cleared all the same.
+ */
+export function loginLogout(host: Host): MaybePromise<void>;
+
 // ---------------------------------------------------------------------------------------------
 // Requests and results
 // ---------------------------------------------------------------------------------------------
@@ -335,6 +365,62 @@ export interface PostResult {
   postIds: string[];
   /** The address of the first one. */
   url?: string;
+}
+
+export interface LoginStartResult {
+  /** What loginPoll needs to go on (a ticket, a device code). Kept by the runtime; never shown. */
+  state?: Record<string, unknown>;
+  /** The text of the QR code to scan, usually a link. */
+  qrText?: string;
+  /** An http(s) address for the person to open. */
+  authUrl?: string;
+  /** The code to type at authUrl. */
+  userCode?: string;
+  /** A line shown with the code. A secret setting of the plugin it quotes is replaced by [REDACTED], as in qrText, authUrl and userCode. */
+  message?: string;
+  /** How long the sign-in can be finished, in seconds: ten minutes when left out, and at most. */
+  expiresInSec?: number;
+}
+
+export interface LoginPollRequest {
+  /** The state of the last call that returned one ({} when none did). */
+  state: Record<string, unknown>;
+  /** The verification code the person typed, after a `need_code`. */
+  verifyCode?: string;
+}
+
+export interface LoginPollResult {
+  /**
+   * `wait`: nothing yet. `scanned`: the code was scanned and waits to be confirmed. `need_code`:
+   * the person has to type a verification code; the next call brings it as `verifyCode`.
+   * `confirmed`: signed in. `expired` and `error` end the sign-in without one.
+   */
+  status: "wait" | "scanned" | "need_code" | "confirmed" | "expired" | "error";
+  /** Replaces the state kept so far (with `wait`, `scanned` and `need_code`). */
+  state?: Record<string, unknown>;
+  /**
+   * A line shown to the person. Every string of the `state` the call was given, the verification
+   * code and the plugin's secrets (the ones this result hands over too) are replaced by [REDACTED]
+   * in it, at every status, as they are in the message of an error the function throws.
+   */
+  message?: string;
+  /**
+   * With `confirmed`: the name of the account. Saved as the manifest's `login.account_key`. The
+   * same strings are replaced in it as in `message`: do not keep the account's name in `state`.
+   */
+  account?: string;
+  /**
+   * With `confirmed`: settings to save, by the key of a field of the manifest's `config` that is
+   * not a secret.
+   */
+  values?: Record<string, string | number | boolean>;
+  /**
+   * With `confirmed`: secrets to save, by the key of a `secret` field of the manifest's `config`;
+   * the manifest's `login.secret_key` has to be among them. They go to the system keyring like a
+   * secret typed in Settings, and are never sent to a browser. A key that is not declared, or of
+   * the wrong kind, refuses the whole sign-in.
+   */
+  secrets?: Record<string, string>;
 }
 
 // ---------------------------------------------------------------------------------------------
