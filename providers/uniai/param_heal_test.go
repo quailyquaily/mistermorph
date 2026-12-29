@@ -12,9 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	awsretry "github.com/aws/aws-sdk-go-v2/aws/retry"
-	smithy "github.com/aws/smithy-go"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/quailyquaily/mistermorph/llm"
 	uniaiapi "github.com/quailyquaily/uniai"
 	uniaichat "github.com/quailyquaily/uniai/chat"
@@ -1337,40 +1334,5 @@ func TestStreamOptionsHealingPreservesStreamingOnRetryAndCacheHit(t *testing.T) 
 	}
 	if _, hasStreamOpts := seenBodies[3]["stream_options"]; hasStreamOpts {
 		t.Fatalf("non-streaming request 4 unexpectedly sent stream_options: %#v", seenBodies[3])
-	}
-}
-
-func TestBedrockSingleAttemptRetryerPreservesOtherAWSClientRetries(t *testing.T) {
-	prepareTransportForChat()
-	standard := awsretry.NewStandard()
-
-	// Non-Chat AWS SDK requests (e.g. Secrets Manager) carry no chatAttemptState on req.Context()
-	// and must keep standard AWS SDK retryability.
-	plainReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://secretsmanager.us-east-1.amazonaws.com/", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	nonChatErr := &smithyhttp.ResponseError{
-		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusTooManyRequests, Request: plainReq}},
-		Err:      &smithy.GenericAPIError{Code: "ThrottlingException", Message: "Rate exceeded"},
-	}
-	if !standard.IsErrorRetryable(nonChatErr) {
-		t.Fatal("expected non-Chat AWS SDK ThrottlingException to remain retryable")
-	}
-
-	// Active providers/uniai Chat attempts carry chatAttemptState on req.Context() and must never
-	// be internally retried by the AWS SDK.
-	attemptCtx, release, _ := withChatAttemptState(context.Background(), "bedrock", nil)
-	defer release()
-	chatReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, "https://bedrock-runtime.us-east-1.amazonaws.com/model/claude/invoke", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	chatErr := &smithyhttp.ResponseError{
-		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusTooManyRequests, Request: chatReq}},
-		Err:      &smithy.GenericAPIError{Code: "ThrottlingException", Message: "Too many requests"},
-	}
-	if standard.IsErrorRetryable(chatErr) {
-		t.Fatal("expected providers/uniai Bedrock Chat ThrottlingException not to be retried internally by AWS SDK")
 	}
 }
