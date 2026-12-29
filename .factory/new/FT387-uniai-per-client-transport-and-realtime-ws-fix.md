@@ -41,3 +41,21 @@ Requested by the owner as step 2 of a two-repository cleanup (`quailyquaily/unia
      1. **Zero global mutation**: assert `http.DefaultTransport` pointer identity (and `DialTLSContext == nil`, `DialTLS == nil` when `*http.Transport`) and `len(awsretry.DefaultRetryables)` are completely unchanged after importing `providers/uniai`, calling `New(...)`, and running `Chat(...)` (including `provider: "bedrock"`).
      2. **HTTP/2 preserved for normal HTTPS LLM calls**: start a local `httptest.NewUnstartedServer` with `EnableHTTP2 = true` and `StartTLS()`, route `Client.Chat` to it via a client/transport trusting `srv.TLS`, and assert the server receives `r.ProtoMajor == 2`.
      3. **OpenAI Realtime WebSocket TTS over HTTP/2-capable TLS server**: against an `httptest.NewUnstartedServer` with `EnableHTTP2 = true` and `StartTLS()`, run `Client.Chat` (confirming `ProtoMajor == 2`) and `Client.Speech` (`gpt-realtime-2.1-mini`) in the same test, verifying `Client.Speech` upgrades cleanly via HTTP/1.1 WebSocket (`101 Switching Protocols`) and returns synthesized audio bytes without `http2: invalid Upgrade request header: ["websocket"]`.
+
+## factory · 2026-12-29 20:05
+
+`quailyquaily/uniai` shipped `FT10` as **`v0.1.94`** (`560d1a9`). Moving `FT387` from `backlog/` to `new/` with three concrete refinements verified against `uniai@v0.1.94`:
+
+1. **Exact `uniai` target version (`v0.1.94`) and zero catalog churn**:
+   - Bump `github.com/quailyquaily/uniai` in `go.mod` / `go.sum` directly to **`v0.1.94`** (`560d1a9`).
+   - Verified `v0.1.92..v0.1.94` has zero changes to `uniai.DefaultPricingCatalog()` or model IDs (`v0.1.93` only raised `uniai`'s `go` floor to `1.26.10`, already satisfied by `mistermorph`'s `go 1.27.5`), so `llm/model_context_windows.yaml` and `llm/model_latest.yaml` require no edits unless a newer `uniai` tag is pulled.
+
+2. **Preserve HTTP/1.1-only WebSocket handshake cloning behind `uniaiRoundTripper`**:
+   - In `uniai@v0.1.94`, `realtimeHandshakeClient` (`internal/providers/openai/realtime_speech.go:238-273`) clones an HTTP/1.1-only transport only when `client.Transport` (or `nil` -> `http.DefaultTransport`) is directly an `*http.Transport`, and preserves custom non-`*http.Transport` `http.RoundTripper` implementations as-is so caller interceptors/mocks keep working.
+   - Because `mistermorph` sets `uCfg.HTTPClient = &http.Client{Transport: &uniaiRoundTripper{}}`, `client.Transport` is `*uniaiRoundTripper` rather than `*http.Transport`, which would otherwise skip `uniai`'s `*http.Transport` HTTP/1.1 clone path.
+   - Therefore, in `uniaiRoundTripper.RoundTrip(req)`:
+     - When `activeChatAttemptForIntercept(req.Context()) == nil`, `req` is an RFC 6455 WebSocket upgrade (`Connection` includes `Upgrade` and `strings.EqualFold(req.Header.Get("Upgrade"), "websocket")`), and `base` (`http.DefaultTransport`) is a non-nil `*http.Transport`, perform the round-trip on an HTTP/1.1-only clone of `base` (`cloned := httpTr.Clone()`, `cloned.ForceAttemptHTTP2 = false`, `cloned.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)`, `var p http.Protocols; p.SetHTTP1(true); cloned.Protocols = &p`, and filter `"h2"` case-insensitively out of `cloned.TLSClientConfig.NextProtos`, falling back to `[]string{"http/1.1"}` when empty; call `cloned.CloseIdleConnections()` once `cloned.RoundTrip(req)` returns — `101 Switching Protocols` connections never enter `idleConn`, while non-`101` responses release any idle socket).
+     - When `base` is a custom non-`*http.Transport` `http.RoundTripper` (such as `testhttp.WithDefaultTransport`), delegate directly to `base.RoundTrip(req)`.
+
+3. **Method name clarification in regression test #3**:
+   - On `mistermorph/providers/uniai.Client` (`providers/uniai/speech.go:16`), the speech synthesis entrypoint is **`Client.Speak(ctx, llm.SpeechRequest{...})`** (wrapping `uniai`'s `Client.Speech`). Run `Client.Chat` (confirming `r.ProtoMajor == 2`) and **`Client.Speak`** (`gpt-realtime-2.1-mini`, confirming `r.ProtoMajor == 1` and `101 Switching Protocols`) against the HTTP/2-enabled TLS `httptest` server, including a subcase where `http.DefaultTransport` is a `*http.Transport` configured with `TLSClientConfig.NextProtos = []string{"H2"}` or `[]string{"h2", "http/1.1"}` so the `uniaiRoundTripper` HTTP/1.1-only WebSocket clone is exercised directly.
