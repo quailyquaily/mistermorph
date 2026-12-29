@@ -1,0 +1,208 @@
+package pluginscmd
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/secref"
+)
+
+// loginKeyring is a keyring in memory, so that a test never touches the machine's.
+type loginKeyring struct {
+	mu      sync.Mutex
+	entries map[string]string
+}
+
+func (k *loginKeyring) Get(_ context.Context, id string) ([]byte, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	v, ok := k.entries[id]
+	if !ok {
+		return nil, secref.ErrOSSecretNotFound
+	}
+	return []byte(v), nil
+}
+
+func (k *loginKeyring) Put(_ context.Context, id, _ string, value []byte) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.entries[id] = string(value)
+	return nil
+}
+
+func (k *loginKeyring) Delete(_ context.Context, id string) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.entries, id)
+	return nil
+}
+
+const loginCLISecret = "tok_cli_1a2b3c4d5e"
+
+const loginCLIModule = `
+export async function run(host) {}
+export async function sendText(host, req) { return {}; }
+export function loginStart(host) {
+  return { state: { step: 0 }, authUrl: "https://login.example/device", userCode: "AB-12", message: "Use the phone app.", expiresInSec: 60 };
+}
+export function loginPoll(host, req) {
+  const outcome = String(host.config.outcome || "");
+  const step = Number(req.state.step || 0);
+  if (step === 0) return { status: "wait", state: { step: 1 } };
+  if (step === 1) return { status: "scanned", state: { step: 2 } };
+  if (outcome === "expired") return { status: "expired" };
+  if (outcome === "error") return { status: "error", message: "The account is locked" };
+  if (req.verifyCode !== "246810") return { status: "need_code", message: "A code was sent to your phone." };
+  return { status: "confirmed", account: "bot-7", secrets: { bot_token: "` + loginCLISecret + `" } };
+}
+export async function loginLogout(host) {}
+`
+
+func setupLoginCLI(t *testing.T) (*plugins.Store, *loginKeyring) {
+	t.Helper()
+	state := t.TempDir()
+	keyring := &loginKeyring{entries: map[string]string{}}
+	open := func() *plugins.Store {
+		return plugins.NewStore(state).WithSecretStore(keyring, secref.NewDefaultSourceWithOSStore(secref.AWSSecretsManagerConfig{}, keyring))
+	}
+	previous, every := newLoginStore, loginPollEvery
+	newLoginStore, loginPollEvery = open, time.Millisecond
+	t.Cleanup(func() { newLoginStore, loginPollEvery = previous, every })
+
+	write := func(root, manifest, module string) {
+		for path, body := range map[string]string{filepath.Join(".morph-plugin", "plugin.json"): manifest, "channel.js": module} {
+			full := filepath.Join(root, path)
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	store := open()
+	for manifest, module := range map[string]string{
+		`{"name":"code-chat","title":"Code Chat","channel":{"id":"code_chat","entry":"channel.js","login":{"mode":"code","account_key":"account","secret_key":"bot_token","description":"Sign in with the Code Chat app."}},
+  "config":[{"key":"bot_token","type":"secret"},{"key":"account","type":"string"},{"key":"outcome","type":"string"}]}`: loginCLIModule,
+		`{"name":"plain-chat","channel":{"id":"plain_chat","entry":"channel.js"}}`: "export async function run(host) {}\nexport async function sendText(host, req) {}\n",
+	} {
+		root := t.TempDir()
+		write(root, manifest, module)
+		if _, err := store.Install(context.Background(), plugins.InstallOptions{Source: root, FromPerson: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return store, keyring
+}
+
+func runLoginCLI(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
+	cmd := New()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetIn(strings.NewReader(stdin))
+	cmd.SetArgs(append([]string{"login"}, args...))
+	err := cmd.Execute()
+	if strings.Contains(out.String(), loginCLISecret) {
+		t.Fatalf("the command printed the secret:\n%s", out.String())
+	}
+	return out.String(), err
+}
+
+func loginCLISignedIn(t *testing.T, store *plugins.Store) (bool, any) {
+	t.Helper()
+	records, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range records {
+		if rec.Name == "code-chat" {
+			p, err := store.Load(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap := store.ConfigSnapshotOf(p)
+			return snap.Secrets["bot_token"].Configured, snap.Values["account"]
+		}
+	}
+	t.Fatal("code-chat is not installed")
+	return false, nil
+}
+
+func TestPluginsLogin(t *testing.T) {
+	t.Run("signs in by the channel's ID, asks for the code, saves, and signs out", func(t *testing.T) {
+		store, keyring := setupLoginCLI(t)
+		out, err := runLoginCLI(t, "246810\n", "code_chat")
+		if err != nil {
+			t.Fatalf("login: %v\n%s", err, out)
+		}
+		for _, want := range []string{
+			"Sign in to Code Chat", "Sign in with the Code Chat app.", "Open: https://login.example/device", "Code: AB-12",
+			"Use the phone app.", "Scanned. Confirm the sign-in on your phone.", "A code was sent to your phone.",
+			"Verification code: ", "Signed in as bot-7.",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the output lacks %q:\n%s", want, out)
+			}
+		}
+		if signedIn, account := loginCLISignedIn(t, store); !signedIn || account != "bot-7" || len(keyring.entries) != 1 {
+			t.Fatalf("signed in = %v, account = %v, keyring = %d", signedIn, account, len(keyring.entries))
+		}
+
+		out, err = runLoginCLI(t, "", "code-chat", "--logout")
+		if err != nil || !strings.Contains(out, "Signed out of code-chat.") {
+			t.Fatalf("logout: %v\n%s", err, out)
+		}
+		if signedIn, account := loginCLISignedIn(t, store); signedIn || account != nil || len(keyring.entries) != 0 {
+			t.Fatalf("after the logout: signed in = %v, account = %v, keyring = %d", signedIn, account, len(keyring.entries))
+		}
+	})
+
+	t.Run("without a code on standard input it says so", func(t *testing.T) {
+		store, _ := setupLoginCLI(t)
+		out, err := runLoginCLI(t, "", "code-chat")
+		if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "needs a verification code") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+		if signedIn, _ := loginCLISignedIn(t, store); signedIn {
+			t.Error("signed in without the code")
+		}
+	})
+
+	for outcome, want := range map[string]string{"expired": "the sign-in expired: start again.", "error": "the sign-in failed: The account is locked"} {
+		t.Run("ends with 1 when the sign-in is "+outcome, func(t *testing.T) {
+			store, _ := setupLoginCLI(t)
+			if err := store.SetConfig(context.Background(), "code-chat", plugins.ConfigUpdate{Values: map[string]any{"outcome": outcome}}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := runLoginCLI(t, "246810\n", "code-chat")
+			if err == nil || ExitCode(err) != 1 || err.Error() != want {
+				t.Fatalf("err = %v, want %q\n%s", err, want, out)
+			}
+			if signedIn, _ := loginCLISignedIn(t, store); signedIn {
+				t.Error("signed in")
+			}
+		})
+	}
+
+	t.Run("targets without a login", func(t *testing.T) {
+		setupLoginCLI(t)
+		for target, want := range map[string]string{
+			"plain-chat": "declares no channel login",
+			"plain_chat": "declares no channel login",
+			"nobody":     `no installed plugin or channel matches "nobody"`,
+		} {
+			if out, err := runLoginCLI(t, "", target); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("login %s: err = %v, want %q\n%s", target, err, want, out)
+			}
+		}
+	})
+}

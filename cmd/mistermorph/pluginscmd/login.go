@@ -1,0 +1,205 @@
+package pluginscmd
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/spf13/cobra"
+)
+
+// loginPollEvery is the wait between two polls of a sign-in; newLoginStore the store a sign-in
+// saves to. Both are variables for the tests.
+var (
+	loginPollEvery = 2 * time.Second
+	newLoginStore  = func() *plugins.Store { return plugins.NewStore(stateDir()) }
+)
+
+func newLoginCmd() *cobra.Command {
+	var logout bool
+	cmd := &cobra.Command{
+		Use:   "login <plugin-name | channel-id>",
+		Short: "Sign a channel plugin in (QR code or verification code)",
+		Long: "Runs the interactive sign-in of an installed channel plugin whose manifest declares one\n" +
+			"(channel.login): prints the link, the code or the QR code's text the service gives, waits\n" +
+			"until the sign-in is confirmed, asks for a verification code when the service wants one, and\n" +
+			"saves the credentials as the plugin's settings (secrets go to the system keyring).\n\n" +
+			"  morph plugins login my-channel\n" +
+			"  morph plugins login my-channel --logout\n\n" +
+			"Exits with 1 when the sign-in expires or fails.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			store := newLoginStore()
+			plugin, err := loadLoginTarget(store, args[0])
+			if err != nil {
+				return err
+			}
+			if logout {
+				if err := store.LoginLogout(cmd.Context(), plugin.Name); err != nil {
+					return err
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "Signed out of %s.\n", plugin.Name)
+				return nil
+			}
+			return runLogin(cmd.Context(), store, plugin, cmd.InOrStdin(), cmd.OutOrStdout())
+		},
+	}
+	cmd.Flags().BoolVar(&logout, "logout", false, "Sign out: run the plugin's loginLogout and clear the saved credentials.")
+	return cmd
+}
+
+// loadLoginTarget is the installed plugin a sign-in is for: one by that name, or the enabled one
+// whose channel has that ID. A sign-in saves settings, so a folder that is not installed has none.
+func loadLoginTarget(store *plugins.Store, target string) (*plugins.Plugin, error) {
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" {
+		return nil, errors.New("plugin name or channel ID is required")
+	}
+	records, err := store.List()
+	if err != nil {
+		return nil, err
+	}
+	var found *plugins.Plugin
+	for _, rec := range records {
+		if strings.EqualFold(rec.Name, trimmed) {
+			if found, err = store.Load(rec); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	if found == nil {
+		for _, rec := range records {
+			if !rec.Enabled {
+				continue
+			}
+			p, loadErr := store.Load(rec)
+			if loadErr == nil && p.Channel != nil && strings.EqualFold(p.Channel.ID, trimmed) {
+				found = p
+				break
+			}
+		}
+	}
+	switch {
+	case found == nil:
+		return nil, fmt.Errorf("no installed plugin or channel matches %q", trimmed)
+	case found.ChannelProblem != "":
+		return nil, fmt.Errorf("plugin %q has an invalid channel specification: %s", found.Name, found.ChannelProblem)
+	case found.Channel == nil:
+		return nil, fmt.Errorf("plugin %q does not define a channel", found.Name)
+	case found.Channel.Login == nil:
+		return nil, fmt.Errorf("plugin %q declares no channel login (channel.login in its manifest)", found.Name)
+	}
+	return found, nil
+}
+
+// runLogin is one sign-in from loginStart to the status that ends it.
+func runLogin(ctx context.Context, store *plugins.Store, plugin *plugins.Plugin, in io.Reader, out io.Writer) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	login := plugin.Channel.Login
+	start, err := store.LoginStart(ctx, plugin.Name)
+	if err != nil {
+		return err
+	}
+	title := login.Title
+	if title == "" {
+		title = "Sign in to " + plugin.Channel.Title
+	}
+	fmt.Fprintln(out, title)
+	if login.Description != "" {
+		fmt.Fprintln(out, login.Description)
+	}
+	if start.QRText != "" {
+		fmt.Fprintf(out, "QR code text (make a QR code of it, or open it on the phone):\n  %s\n", start.QRText)
+	}
+	if start.AuthURL != "" {
+		fmt.Fprintf(out, "Open: %s\n", start.AuthURL)
+	}
+	if start.UserCode != "" {
+		fmt.Fprintf(out, "Code: %s\n", start.UserCode)
+	}
+	if start.Message != "" {
+		fmt.Fprintln(out, start.Message)
+	}
+	fmt.Fprintf(out, "Waiting for the sign-in (up to %s)...\n", (time.Duration(start.ExpiresInSec) * time.Second).String())
+
+	deadline := time.Now().Add(time.Duration(start.ExpiresInSec) * time.Second)
+	reader := bufio.NewReader(in)
+	state := start.State
+	code, lastSaid := "", ""
+	for {
+		poll, err := store.LoginPoll(ctx, plugin.Name, state, code)
+		if err != nil {
+			return err
+		}
+		code = ""
+		if poll.State != nil {
+			state = poll.State
+		}
+		said := poll.Status + "\x00" + poll.Message
+		switch poll.Status {
+		case plugins.LoginStatusConfirmed:
+			line := "Signed in."
+			if poll.Account != "" {
+				line = "Signed in as " + poll.Account + "."
+			}
+			fmt.Fprintln(out, line)
+			if poll.Message != "" {
+				fmt.Fprintln(out, poll.Message)
+			}
+			return nil
+		case plugins.LoginStatusExpired:
+			return &exitError{code: 1, msg: loginEnd("the sign-in expired: start again", poll.Message)}
+		case plugins.LoginStatusError:
+			return &exitError{code: 1, msg: loginEnd("the sign-in failed", poll.Message)}
+		case plugins.LoginStatusNeedCode:
+			if poll.Message != "" {
+				fmt.Fprintln(out, poll.Message)
+			}
+			fmt.Fprint(out, "Verification code: ")
+			line, readErr := reader.ReadString('\n')
+			if code = strings.TrimSpace(line); code == "" {
+				fmt.Fprintln(out)
+				if readErr != nil {
+					return &exitError{code: 1, msg: "the sign-in needs a verification code, and none was given on standard input"}
+				}
+				return &exitError{code: 1, msg: "the sign-in needs a verification code, and none was typed"}
+			}
+			// The code goes with the next poll at once.
+			lastSaid = ""
+			continue
+		case plugins.LoginStatusScanned:
+			if said != lastSaid {
+				fmt.Fprintln(out, loginEnd("Scanned. Confirm the sign-in on your phone", poll.Message))
+			}
+		default:
+			if said != lastSaid && poll.Message != "" {
+				fmt.Fprintln(out, poll.Message)
+			}
+		}
+		lastSaid = said
+		if !time.Now().Before(deadline) {
+			return &exitError{code: 1, msg: "the sign-in expired: start again"}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(loginPollEvery):
+		}
+	}
+}
+
+// loginEnd is what is said of a status, with the plugin's own words when it gave some.
+func loginEnd(what, message string) string {
+	if message = strings.TrimSpace(message); message != "" {
+		return what + ": " + message
+	}
+	return what + "."
+}
