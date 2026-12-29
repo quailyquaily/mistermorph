@@ -1,3 +1,7 @@
+---
+branch: factory/FT390-pluginchannel-voice-media-modes-questions-and-usernames
+round: 1
+---
 # Upgrade pluginchannel with voice transcription, photo/voice media tools, interactive questions, and sender usernames
 
 ## factory · 2026-12-30 00:22
@@ -50,3 +54,15 @@ Extend the JavaScript channel plugin host runtime (`internal/channelruntime/plug
   2. `send_photo` and `send_voice` tool registration and `SendFileRequest.as` values (`"photo"`, `"voice"`, `"file"`).
   3. `ask_user` end-to-end over a JS channel plugin: button answer via `host.deliverQuestion` (`answered: true`, then `answered: false` on repeat click + `updateQuestion` settle) and typed text answer via `SteerForReply`.
   4. `senderUsername` owner/contact resolution (`<proto>:@username` vs `<proto>:<id>`).
+
+## factory · plan · 2026-12-30 00:31
+Behaviour: voice/audio attachments download and transcribe (empty-caption voice still starts a turn with voiceinput.Note(transcript)); no transcription route logs once and keeps the attached-file note only; images/.webp stickers still go to imagePaths; media follow-ups are not text-only steered (SteerForReply only when len(ev.Media)==0); send_photo/send_voice register only with hasSendFile, the matching capability, !isMention, MaxFileBytes>0 and FileCacheDir set, and call sendFile with as photo/voice (send_file as file); ask_user only for !isMention DM non-bot sender with sendQuestion + questions capability, stale/cross-chat clicks answer false, typed text answers via SteerForReply; senderUsername resolves <proto>:<userID> first, then <proto>:@<lower_username> only when not bound to a different platform ID, preserving pre-configured Trust/Notes.
+Design: pluginchannel owns lazy transcription init and media routing and the question-to-chat map; internal/plugins owns capability validation (photos, voice, questions); contacts owns sender ID resolution invariants; taskruntime owns question lease/settle, pluginchannel adapts via sendQuestion/updateQuestion with editText fallback.
+Scope: Go runtime, schema/.d.ts/example, docs/plugins.md + vitepress guide, pluginchannel and contacts tests. Out: the Telegram channel.js itself, deploying, factory.toml/workflows/config/secrets.
+Decisions: empty voice MIME defaults to audio/ogg (coder refined: extension then audio/ogg, application/ogg treated as audio/ogg); SendFileRequest.as defaults to file; new contacts field plugin_user_id holds the platform binding since Contact had no such field (preserving Trust/Notes); ID contact always wins over a later @username contact.
+Checking: gofmt, go vet ./..., go test ./...; nsh only if Console sources change (they did not); hand-check no UI.
+
+## factory · 2026-12-30 00:56
+Built on factory/FT390-pluginchannel-voice-media-modes-questions-and-usernames at b83247b81. Voice/audio transcription with lazy client and media-not-steered guard; send_photo/send_voice with SendFileRequest.as (file/photo/voice) and photos/voice capabilities; questions capability with sendQuestion/updateQuestion/host.deliverQuestion, cross-chat guard, editText settle fallback, typed-text answers via SteerForReply; senderUsername/senderIsBot contact resolution with new plugin_user_id binding (ID first, @username second, reassigned username cannot hijack, Trust/Notes preserved); schema, .d.ts/example, docs/plugins.md and vitepress guide updated in the same commit. Tests added: contacts/plugin_channel_sender_test.go and pluginchannel/media_questions_test.go (voice empty-caption, no-route, media follow-up, send tool registration/as values, ask_user button+typed, group/bot exclusion) plus example_module coverage. Installs: none list-worthy (Go 1.27.5 toolchain/modules from existing cache into throwaway HOME). Test result: gofmt clean, go vet ./... clean, go test ./... 186 packages ok (coder full run EXIT=0; manager re-ran gofmt/vet and pluginchannel/plugins/pluginjs/contacts packages, all pass). Not checked: no Console sources changed so nsh check/Console suite not run and no UI looked at; .d.ts/example not run through tsc; nothing run against a real messaging service or transcription provider (stubs only); OpenAPI contact schema not extended with plugin_user_id (mirrors existing bluesky_user_id omission).
+Written outside dir: /tmp/tmp.ZZZeOlXOxI (throwaway HOME), /tmp/ft7-mergetree.txt, /tmp/ft7-old.md (delta during run, may be concurrent).
+
