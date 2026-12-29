@@ -57,3 +57,13 @@ Recovery note: this run removed the previous FT393 run's idle `tmp/` folder as f
 Tests: full gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (186 packages ok per coder; manager re-verified gofmt, `go vet` and `go test` on `internal/pluginjs/...` and `internal/channelruntime/pluginchannel/...`). No `never` path changed; outside `dir`: coder memory notes under `~/.claude/projects/.../memory/` (ft394 note + MEMORY.md line), two scratch dirs briefly in `/tmp` during the coder's first command (removed), and `/tmp/ft2none` appeared during the run (recorded in `outside`, not named after this item).
 
 Not checked: no real service run (Mixin Blaze, S3/Slack upload URLs, WhatsApp media); `.d.ts` not type-checked with `tsc` (Go tests match it by string); no mutation probes. UI: no Console UI changed.
+
+## factory · review · 2026-12-30 02:20
+head: d30c0c50f018197d5aaba42bd0b68be6070a21e6
+verdict: fix
+fix:
+- [P1] internal/pluginjs/jsvm/host.go:2128: passing expectedSha256: "" or expectedMd5: "   " explicitly is treated as no expected digest, so the download proceeds and keeps an unverified file; the plan and docs require a malformed expected digest to reject before any request, so absent must be distinguished from explicitly present-but-empty/blank and the reject must happen pre-fetch (invariant: an explicitly supplied expectedSha256/expectedMd5, once present, must either be valid hex of the right length or fail before any bytes are fetched or kept).
+notes:
+- [P2] internal/pluginjs/jsvm/host.go:2504: TrimRight(..., "=") strips any number of padding characters, so sendBinary("====") sends an empty frame and sendBinary("YQ===") sends 0x61; decode padded and unpadded forms separately and reject wrong padding while keeping a legitimately empty string valid.
+- [P3] internal/channelruntime/pluginchannel/transport_test.go:263: upload tests assert content/length/307 resend but cannot catch a regression to whole-file buffering; 308, timeout, response cap, and contentType-vs-header precedence have no direct assertions (review probes for the latter four passed).
+- [P3] internal/channelruntime/pluginchannel/transport_test.go:438: digest tests lack a maxBytes boundary assertion (review probe: 4-byte file passes at limit 4, rejects and cleans at limit 3).
