@@ -1,3 +1,7 @@
+---
+branch: factory/FT387-uniai-per-client-transport-and-realtime-ws-fix
+round: 1
+---
 # Replace global DefaultTransport/AWS monkey-patches with per-client uniai HTTPClient and fix Realtime WebSocket TTS
 
 ## factory · 2026-12-29 18:50
@@ -59,3 +63,46 @@ Requested by the owner as step 2 of a two-repository cleanup (`quailyquaily/unia
 
 3. **Method name clarification in regression test #3**:
    - On `mistermorph/providers/uniai.Client` (`providers/uniai/speech.go:16`), the speech synthesis entrypoint is **`Client.Speak(ctx, llm.SpeechRequest{...})`** (wrapping `uniai`'s `Client.Speech`). Run `Client.Chat` (confirming `r.ProtoMajor == 2`) and **`Client.Speak`** (`gpt-realtime-2.1-mini`, confirming `r.ProtoMajor == 1` and `101 Switching Protocols`) against the HTTP/2-enabled TLS `httptest` server, including a subcase where `http.DefaultTransport` is a `*http.Transport` configured with `TLSClientConfig.NextProtos = []string{"H2"}` or `[]string{"h2", "http/1.1"}` so the `uniaiRoundTripper` HTTP/1.1-only WebSocket clone is exercised directly.
+
+## factory · plan · 2026-12-29 20:27
+## Behaviour
+- Importing providers/uniai, calling New(), Chat() (incl. bedrock) must not change http.DefaultTransport identity / DialTLSContext / DialTLS, nor len(awsretry.DefaultRetryables).
+- Chat attempts: single upstream attempt per outer loop iteration (via uniai MaxRetries=0); mistermorph outer loop still does FT364 healing/Retry-After/bare-400 etc. Wire JSON param stripping still happens on Chat attempts.
+- Non-Chat calls (CountTokens, Evaluate, Image, Transcribe, Speech/Speak): delegate to http.DefaultTransport resolved at RoundTrip time, no body wrapping, preserving HTTP/2, systemproxy, testhttp.WithDefaultTransport overrides.
+- WebSocket upgrade to OpenAI Realtime (via Speak -> uniai Speech) must succeed even when DefaultTransport is HTTP/2-capable *http.Transport with h2 in TLS NextProtos: uniaiRoundTripper clones HTTP/1.1-only transport for that request only (see factory refinement 2026-12-29 20:05). Normal HTTPS Chat must keep HTTP/2 (ProtoMajor==2).
+- Mid-stream Read errors on 2xx streaming Chat responses are recorded via state.setTransportErr (non-EOF).
+
+## Design
+- Owner of state: chatAttemptState in context (unchanged). Per-client transport: uniaiRoundTripper{ } stateless, resolves base := http.DefaultTransport at RoundTrip time.
+- Branch: if state:=activeChatAttemptForIntercept(ctx); state!=nil -> executeAttemptRoundTrip(req,state,base), and wrap 2xx resp.Body to record mid-stream errors. Note executeAttemptRoundTrip itself calls base with upstream ctx (isUpstreamRoundTrip guard prevents recursion).
+- Else if websocket upgrade && base is *http.Transport -> HTTP/1.1-only clone per factory refinement (ForceAttemptHTTP2=false, TLSNextProto empty map, Protocols HTTP1 only, strip h2/H2 from NextProtos fallback ["http/1.1"], CloseIdleConnections after RoundTrip). Else base.RoundTrip(req) directly.
+- Delete globals: init(), prepareTransportForChat(), installOnStdTransportLocked, hookedStdTransport, transportHookMu, uniaiAltRoundTripper, dialStandardTLS, stdTransportAllowsHTTP2, dialAttemptPipe, serveAttemptPipeConn, prepareBedrockSingleAttemptRetryerLocked, bedrockRetryHookInstalled, uniaiBedrockSingleAttemptRetryable, activeBedrockChatAttempts, isBedrockInvokeURL, uniaiDirectRoundTripper (replace usages). Keep executeAttemptRoundTrip + strip helpers + recordWireSentParamsFromBody + chatAttemptState.
+- client.go New: uCfg.HTTPClient=&http.Client{Transport:&uniaiRoundTripper{}}, maxRetries:=0; uCfg.MaxRetries=&maxRetries ; set SubscriptionHTTPClient to same client (or remove if v0.1.94 inherits HTTPClient - check its config/client code after bump; item says removing separate field or letting uniai inherit). Remove prepareTransportForChat() calls in client.go (New, Chat, CountTokens) and evaluate.go.
+- Bump uniai to v0.1.94 exactly; verify catalog diff v0.1.92..v0.1.94 zero churn (factory section says so) - if catalog changes, follow AGENTS.md Model Catalogs. Update param_heal_test.go:1344 prepareTransportForChat() test helper usage - adapt test to new setup without weakening assertions (it likely ensured transport installed; replace with per-client setup or remove call if New() suffices).
+
+## Scope
+In: go.mod/go.sum, providers/uniai/{client.go,evaluate.go,transport.go}, affected tests, new regression tests.
+Out: uniai repo changes, global retry policy elsewhere, llm catalogs unless bump proves needed, Console.
+
+## Decisions
+- Exact v0.1.94 (factory 20:05 refinement, verified zero catalog churn).
+- WebSocket H1 clone lives in mistermorph uniaiRoundTripper because uniai v0.1.94 only clones when Transport is *http.Transport directly.
+- SubscriptionHTTPClient: point at same per-client HTTPClient so subscription providers also get MaxRetries=0/interception; verify against v0.1.94 source what fields exist (HTTPClient, MaxRetries) and whether Subscription inherits. Note decision in report.
+
+## Checking
+- gofmt, go vet ./..., go test ./... (factory test). Console unchanged so nsh not needed.
+- New tests: (1) zero global mutation incl bedrock Chat, (2) HTTP/2 preserved for Chat via EnableHTTP2 httptest TLS server rerouted to it, (3) Chat h2 + Speak websocket 101 in same test incl subcase DefaultTransport *http.Transport with NextProtos ["H2"] or ["h2","http/1.1"], assert Speak ProtoMajor==1.
+- Existing FT364 tests pass unmodified in behavior.
+
+## factory · 2026-12-29 20:27
+Built on factory/FT387-uniai-per-client-transport-and-realtime-ws-fix (from origin/master 9c95dcb63): 521396bf5 chore(deps): bump uniai to v0.1.94 (FT387); a0036e13c fix(uniai): per-client HTTP transport in place of global hooks; Realtime speech works again (FT387).
+
+What changed: providers/uniai/transport.go — deleted all global mutation and net.Pipe interception (init(), prepareTransportForChat(), HTTP/1.1/HTTP/2 TLS dial hooks, Bedrock awsretry.DefaultRetryables hook); new stateless uniaiRoundTripper resolves http.DefaultTransport at RoundTrip time, routes active Chat attempts through executeAttemptRoundTrip (wire-JSON param stripping, Retry-After/body capture preserved) and wraps 2xx bodies to record mid-stream Read errors, clones an HTTP/1.1-only transport for WebSocket upgrades on a *http.Transport base, otherwise delegates directly. providers/uniai/client.go — New() sets HTTPClient to the per-client transport and MaxRetries 0; SubscriptionHTTPClient omitted because uniai v0.1.94 falls back to HTTPClient for subscription routes (verified in its client.go/config.go). evaluate.go — removed prepareTransportForChat() call. go.mod/go.sum — uniai v0.1.92 to v0.1.94; verified zero pricing/model catalog churn, so llm/ catalogs untouched.
+
+Decisions: the HTTP/1.1 clone is kept per plan, but coder probing showed stock net/http already forces HTTP/1.1 for WebSocket upgrades — the actual TTS fix is removing FT364's DialTLSContext hook; clone retained as defense for h2-forcing NextProtos configs. Behaviour differences to review: (1) uniai returns a configured HTTPClient as-is, so its 120s no-deadline fallback timeout no longer applies on direct-HTTP routes when RequestTimeout is 0 and caller sets no deadline (default is 90s); restoring it would need body wrapping on non-Chat requests, ruled out by plan. (2) MaxRetries=0 is client-wide, so SDK-backed non-Chat calls (CountTokens, Evaluate via Chat emulation) also lose SDK internal retries.
+
+Installs: none unpinned (one mistaken go run goimports@latest -h had no effect on go.mod and was not used; GOTOOLCHAIN=go1.27.5 used as machine Go is 1.26.10).
+
+Tests: manager verified test -z "$(gofmt -l .)" && go vet ./... && go test ./... passes (exit 0, throwaway HOME in run tmp). New transport_test.go regression tests: zero global mutation incl. Bedrock, HTTP/2 preserved for Chat, full Client.Speak Realtime WebSocket against h2 TLS httptest server (101, HTTP/1.1, audio bytes; subcases for default, ["h2","http/1.1"], ["H2"] NextProtos); coder verified these tests fail on base code with http2: invalid Upgrade request header: ["websocket"]. Existing FT364 tests (param_heal, client, reasoning_stream, codex, xaioauth, consolecmd) pass.
+
+Not checked: live OpenAI Realtime endpoint and live Bedrock (no keys; fake servers only); macOS system-proxy interplay beyond delegation to current DefaultTransport. Written outside dir: /tmp/out.txt appeared during the run (listed in run outside); coder also wrote a memory note under ~/.claude/projects/.../memory/ (outside worktree/TMPDIR, not part of the change). UI unchanged.
