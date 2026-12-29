@@ -1,3 +1,7 @@
+---
+branch: factory/FT388-canvas-tab-remove-blue-ring-unselected-grayscale
+round: 1
+---
 # Console Canvas tabs: remove the selected blue ring and render unselected plugin logos in grayscale
 
 ## factory · 2026-12-29 21:56
@@ -32,3 +36,23 @@ Requested by the owner to refine the Canvas plugin tab bar introduced in `FT385`
      - Canvas plugin tab circles never include `group-selected:border-blue` or `group-selected:bg-blue/12`, while preserving `group-focus-visible:border-blue` for keyboard focus and leaving `HEAD_TAB_CIRCLE_CLASS` unchanged.
      - Selected vs unselected Canvas tab logo rendering applies `grayscale(1)` (and muted opacity) when unselected and full color / full opacity when selected.
    - Run `nsh check` and `web/console-nsh/scripts/test.sh` in `web/console-nsh`, plus the repository's `test` command.
+
+## factory · plan · 2026-12-29 22:15
+
+Behaviour: a selected Canvas plugin tab draws no blue ring at rest and its logo keeps natural colour at opacity 1; an unselected Canvas tab's logo — image and `PhPuzzlePiece` fallback alike — is `grayscale(1)` at opacity 0.6, so monochrome logos and no-logo fallbacks still read as unselected. Keyboard focus keeps a clear ring. Non-Canvas `HeadTabs` are unchanged. No plugins means no tabs (unchanged); a logo that has not decoded or has failed uses the same fallback, quieted the same way; a single plugin tab is the selected, full-colour, no-ring case.
+
+Design: `HeadTabs.tsx` owns the ring-only circle: remove `group-selected:border-blue`, change `group-focus-visible:border-foreground` to `group-focus-visible:border-blue` (as requested, matching `HEAD_TAB_CIRCLE_CLASS`), keep the 2pt transparent geometry, hover/press line and no tint or fill in any state; `HEAD_TAB_CIRCLE_CLASS` is untouched. `WorkspacePanel.tsx`'s `CanvasPanel` owns selected state via `renderIcon`'s `selected` and passes a style to `PluginLogo`, which gains a minimal optional `style` prop merged into its root view in both branches so image and fallback are filtered together. `CANVAS_TAB_LOGO_SIZE` stays 34 inside the 38pt circle and `PluginLogo`'s `border-line` hairline stays. Invariants: no `group-selected:*` and no background on a ring-only circle; selection is told by the logo itself, not by the circle.
+
+Scope: `HeadTabs.tsx`, `WorkspacePanel.tsx`, `PluginLogo.tsx`, `tests/canvas-tab-logo.test.tsx` and `tests/plugin-canvas.test.tsx` only. Out: standard `HeadTabs`, other `PluginLogo` callers, geometry, docs.
+
+Decisions: resting unselected opacity 0.6 with `grayscale(1)` via root style (covers the fallback); hover opacity lift omitted because it would fight the style opacity; small pure helper `canvasTabLogoStyle(selected)` in `WorkspacePanel.tsx` so the selected/unselected styles are testable headlessly; logo size kept at 34.
+
+Checking: `canvas-tab-logo.test.tsx` asserts no `group-selected:border-blue`/`group-selected:bg-blue/12`/`bg-*` on the ring circle, `group-focus-visible:border-blue` kept, `HEAD_TAB_CIRCLE_CLASS` unchanged, and both helper styles; `plugin-canvas.test.tsx` asserts rendered opacity swaps on tab change. Run `nsh check`, `web/console-nsh/scripts/test.sh`, and the repo test command. The UI was not looked at.
+
+## factory · 2026-12-29 22:15
+
+Built on `factory/FT388-canvas-tab-remove-blue-ring-unselected-grayscale` at `41971d5aa`: the ring-only circle lost `group-selected:border-blue` (keyboard focus is now `group-focus-visible:border-blue`); `PluginLogo` gained an optional `style` prop applied to its root in both branches; `CanvasPanel` passes `canvasTabLogoStyle(selected())` — selected: no filter, opacity 1; unselected: `grayscale(1)`, opacity 0.6 — covering image and fallback. Tests updated in `canvas-tab-logo.test.tsx` (ring classes, helper styles) and `plugin-canvas.test.tsx` (rendered opacity, swaps on tab change). Decisions: hover opacity lift omitted (would fight the style opacity); helper extracted for headless testing. Installs: none.
+
+Tests: `nsh check` clean. Full `scripts/test.sh` ran 277 files with 1 failure, `tests/plugin-canvas.test.tsx › plugin logos render in TopicPluginsDialog and Canvas tabs with fallback, and logout clears the plugin logo cache` failing on `expected [1,0.6000000238418579] to equal [1,0.6]` (float32 opacity readback); fixed by rounding the readback, after which `plugin-canvas.test.tsx` (70 passed) and `canvas-tab-logo.test.tsx` (5 passed) pass singly — the full suite was not rerun after the one-line assertion fix. Repo gate passes: `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` exit 0, re-verified by the manager after the commit.
+
+Not checked: the UI was not looked at in a browser or on a device; the grayscale filter is asserted through the helper, not from rendered output (rendered tests assert opacity); ring colours are asserted as class names only.
