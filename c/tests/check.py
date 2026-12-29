@@ -1,0 +1,278 @@
+"""Loopback-only HTTPS fixtures for the C CLI, embedding API and Go reference."""
+import json
+import os
+import re
+import resource
+from pathlib import Path
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, str(Path(sys.argv[1]).resolve() / "m0"))
+sys.dont_write_bytecode = True
+from check import certificates
+import mcp_fixture
+
+out = Path(sys.argv[2]).resolve()
+reference = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
+
+
+def replies(task, turn):
+    if task == "$mcp_local" and turn == 0:
+        return [("mcp_local__echo", {"value":"stdio"}), ("mcp_remote__echo", {"value":"http"})]
+    if task == "mcp" and turn == 0:
+        return [("mcp_local__echo", {"value": "hello"}), ("mcp_remote__echo", {"value": "structured"}),
+                ("mcp_local__echo", {"value": "failed"}), ("mcp_local__echo", {"value": "disconnect"}),
+                ("mcp_local__echo", {"value": "again"})]
+    if task == "mcp-cancel" and turn == 0:
+        return [("mcp_local__echo", {"value": "denied"}), ("mcp_local__echo", {"value": "hang"})]
+    if task in ("files", "multi", "compact", "overflow", "bad-summary"):
+        if turn == 0:
+            return [("read_file", {"path": "README"})]
+        if turn == 1 and task != "multi":
+            return [("write_file", {"path": "summary", "content": "sample"})]
+    if task == "repeat" and turn < 4:
+        return [("probe", {"value":"same"})]
+    if task == "child-approval" and turn == 1:
+        return [("tool_search", {"query": "tool"})]
+    if turn == 0:
+        if task == "plan":
+            return [("plan_create", {"steps":["Read"]}), ("plan_create", {"steps":["Write"]}),
+                    ("tool_search", {"query":"plan"})]
+        if task == "mixed":
+            return [("probe",v) for v in ["invalid", {"value":"denied"}, {"value":"good"}]]
+        if task in ("checkpoint", "tool-steer"):
+            return [("probe", {"value":"sensitive"})]
+        if task in ("approval", "reject", "parallel", "cancel", "truncated"):
+            values = ["slow", "fast"] if task == "parallel" else ["first", "before", "last"]
+            return [("probe", {"value": v}) for v in values]
+        if task in ("shell", "stop-shell", "timeout-shell"):
+            cmd = "printf hello; exit 7" if task == "shell" else "sleep 15 & echo $! > pid; wait"
+            return [("bash", {"command": cmd})]
+        if task == "links":
+            return [("write_file", {"path": p, "content": "bad"}) for p in ("link","../outside","sub/link")]
+        if task in ("worker","child-approval"):
+            return [("spawn", {"task": "child"})]
+        if task == "steer":
+            return "initial"
+    return json.dumps({"type":"final","output":"ok"})
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        assert self.headers.get("Connection","").lower() == "close" or self.server.reference
+        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        task = self.server.task
+        log = self.server.log
+        turn = len(log)
+        log.append(req)
+        msg = req["messages"][-1]["content"]
+        if task == "isolation":
+            time.sleep(.25 if msg == "second" else .45)
+        if task == "overflow" and turn == 2:
+            self.send_error(413)
+            return
+        if task == "bad-summary" and not req.get("stream"):
+            self.send_error(503)
+            return
+        if turn == 0 and task == "heal":
+            body = json.dumps({"error":{"message":"unsupported temperature"}}).encode()
+            self.send_response(400)
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if turn == 0 and task in ("retry", "fallback"):
+            self.send_error(429 if task == "retry" else 503)
+            return
+        answer = replies(task, turn)
+        self.send_response(200)
+        if not req.get("stream"):
+            self.send_header("Content-Type", "application/json")
+            body = json.dumps({"choices":[{"index":0,"message":{
+                "role":"assistant","content":"summary marker"},"finish_reason":"stop"}]}).encode()
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_header("Content-Type","text/event-stream")
+        self.end_headers()
+
+        def frame(delta, finish=None):
+            chunk = {"id":"fixture","model":"demo","object":"chat.completion.chunk",
+                     "choices":[{"index":0,"delta":delta,"finish_reason":finish}]}
+            return b"data: " + json.dumps(chunk).encode() + b"\n\n"
+
+        frames = frame({"role":"assistant"})
+        if isinstance(answer, str):
+            frames += frame({"content": answer}) + frame({}, "stop")
+        else:
+            for i, (name, args) in enumerate(answer):
+                arg = json.dumps(args)
+                frames += frame({"tool_calls":[{"type":"function","index":i,"id":f"id{turn}_{i}",
+                    "function":{"name":name,"arguments":arg[:4]}}]})
+                frames += frame({"tool_calls":[{"index":i,"function":{"arguments":arg[4:]}}]})
+            if task == "truncated":
+                self.wfile.write(frames)
+                return
+            frames += frame({}, "tool_calls")
+        if task == "parts":
+            frames += b'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":3}}}\n\n'
+        try:
+            self.wfile.write(frames + b"data: [DONE]\n\n")
+        except OSError:
+            pass
+
+
+def run(server, app, task, extra=()):
+    print(app.name,task,flush=True)
+    server.task = task
+    server.reference = app == reference
+    server.log = []
+    Path("summary").unlink(missing_ok=True)
+    cmd = [app,task] if app.name == "host" else [app,"run","--dir",".",*extra,task]
+    if task in ("stop-shell","timeout-shell"):
+        Path("pid").unlink(missing_ok=True)
+
+    env = os.environ.copy()
+    if task in ("direct","multi","files"):
+        env["MORPH_TIMING"] = "1"
+    if app != reference:
+        env.update(HTTPS_PROXY="http://127.0.0.1:1",NO_PROXY="")
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    start = time.monotonic()
+    child = subprocess.run(["/usr/bin/time","-o","rss","-f","%M",*cmd],
+                           env=env, capture_output=True, timeout=10)
+    stdout, stderr = child.stdout, child.stderr
+    elapsed = time.monotonic()-start
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    cpu = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+    assert bool(child.returncode) == (task == "cancel" and app.name == "reference"), (
+        child.returncode, stdout, stderr[-1000:], len(server.log))
+    if app.name != "host" and task != "cancel":
+        assert stdout.strip() == b"ok", stdout
+    log = server.log
+    messages = log[-1]["messages"]
+    obs = [m["content"] for m in messages if m["role"] == "tool"]
+    if task in ("direct","multi","files"):
+        assert len(log) == {"direct":1,"multi":2,"files":3}[task], len(log)
+        if task != "direct":
+            assert "sample" in obs[0], obs
+            assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == [
+                f"id{i}_0" for i in range(len(log)-1)]
+        first = re.search(rb"first_ms=([0-9.]+)", stderr)
+        assert first, stderr
+        rss = Path("rss").read_text().strip()
+        print(f"  {float(first[1]):.2f} ms first {elapsed*1000:.2f} ms wall "
+              f"{cpu*1000:.2f} ms CPU {rss} KiB")
+    if task in ("files","compact"):
+        assert Path("summary").read_text() == "sample"
+    if task in ("compact","overflow"):
+        assert "summary marker" in str(messages)
+    if task == "$mcp_local":
+        assert obs == ["stdio", "http"], obs
+    if task == "mcp":
+        tools = [t["function"] for t in log[0]["tools"] if t["function"]["name"].startswith("mcp_")]
+        assert [t["name"] for t in tools] == ["mcp_local__echo", "mcp_remote__echo"], tools
+        assert tools[0]["parameters"]["properties"]["value"]["type"] == "string"
+        assert obs[:3] == ["hello\nend", '{"value":42}', "MCP error: failed\nend"], obs
+        assert "outcome unknown" in obs[3] and obs[4] == "again\nend", obs
+        assert Path("calls").read_text().splitlines() == ["hello","structured","failed","disconnect","again"]
+    if task == "mcp-cancel":
+        assert Path("calls").read_text().splitlines() == ["hang"] and elapsed < 2
+    if task == "shell":
+        assert "hello\nexit=7" in obs[0]
+    if task in ("stop-shell","timeout-shell"):
+        assert elapsed < 2
+        stat = Path("/proc") / Path("pid").read_text().strip() / "stat"
+        assert not stat.exists() or stat.read_text().split()[2] == "Z"
+    if task == "links":
+        assert len(obs) == 3 and all("invalid" in v for v in obs)
+        assert Path("README").read_text() == "sample"
+    if task in ("approval","reject"):
+        assert "first" in obs[0] and "last" in obs[2]
+        assert ("updated" if task == "approval" else "denied") in obs[1]
+    if task == "steer":
+        assert len(log) == 2 and messages[-1]["content"] == "another turn"
+    if task == "parallel":
+        assert "slow" in obs[0] and "fast" in obs[1]
+    if task in ("worker","child-approval"):
+        assert len(log) == 3 and obs == (["ok"] if task=="worker" else ["child task incomplete"])
+        assert "spawn" not in [t["function"]["name"] for t in log[1]["tools"]]
+    if task == "plan":
+        assert obs == ["plan saved","plan saved",'["plan_create"]']
+    if task == "mixed":
+        assert "invalid" in obs[0] and "denied" in obs[1] and "good" in obs[2]
+    if task == "repeat":
+        assert len(obs) == 4 and obs[-1] == "repeat limit"
+    if task == "checkpoint":
+        assert len(log) == 3 and log[1] == log[2] and obs == ["[redacted]"]
+    if task == "tool-steer":
+        assert messages[-1]["content"] == "from tool" and obs == ["[redacted]"]
+    if task == "heal":
+        assert len(log) == 2 and "temperature" in log[0] and "temperature" not in log[1]
+    if task == "parts":
+        assert log[0]["prompt_cache_key"] == "fixture-session"
+        assert [m["content"][0]["text"] for m in messages[-3:]] == ["first","second","cached"]
+        assert "prompt_cache_breakpoint" in messages[-1]["content"][0]
+    if task in ("retry","fallback"):
+        assert len(log) == 2
+        if task == "fallback":
+            assert log[-1]["model"] == "second"
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    os.chdir(tmp)
+    certificates()
+    Path("README").write_text("sample")
+    Path("link").symlink_to("README")
+    Path("sub").symlink_to(".")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain("valid.pem","server.key")
+    with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+        server.socket = ctx.wrap_socket(server.socket,server_side=True)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        os.environ.update(OPENAI_BASE_URL=f"https://localhost:{server.server_port}/v1",
+                          SSL_CERT_FILE=str(Path("ca.pem").resolve()),OPENAI_API_KEY="local",
+                          MORPH_MODEL="demo",NO_PROXY="localhost,127.0.0.1")
+        for app in [out/"morph"] + ([reference] if reference else []):
+            for task in ("direct","multi","files"):
+                run(server,app,task)
+        if reference:
+            run(server,reference,"cancel")
+            sdk = reference.with_name("mcp-server")
+            with subprocess.Popen([sdk,"http"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as peer:
+                url = peer.stdout.readline().decode().strip()
+                cfg = {"servers":[{"name":"local","command":str(sdk),"on_demand":True},
+                                  {"name":"remote","type":"http","url":url}]}
+                Path("go.json").write_text(json.dumps(cfg))
+                run(server,out/"morph","$mcp_local",["--mcp","go.json"])
+        run(server,out/"morph","compact",["--context","50"])
+        run(server,out/"morph","overflow")
+        run(server,out/"morph","shell",["--bash"])
+        for task in ("retry","links","plan"):
+            run(server,out/"morph",task)
+        for task in ("approval","reject","steer","fallback","worker","parallel",
+                     "cancel","stop-shell","timeout-shell","isolation","parts","heal","checkpoint",
+                     "child-approval","tool-steer","mixed","repeat","bad-summary","truncated"):
+            run(server,out/"host",task)
+        for url in ("http://127.0.0.1:1/v1", "https://[::1]:1/v1"):
+            check = subprocess.run([out/"morph","run","--base-url",url,"test"],
+                                   capture_output=True,timeout=3)
+            assert check.returncode and b"model error 1 " in check.stderr
+        with ThreadingHTTPServer(("127.0.0.1", 0), mcp_fixture.HTTP) as mcp:
+            threading.Thread(target=mcp.serve_forever,daemon=True).start()
+            mcp_fixture.configure(mcp.server_port)
+            run(server,out/"morph","mcp",["--mcp","mcp.json"])
+            assert mcp.closed
+            Path("calls").unlink()
+            run(server,out/"host","mcp-cancel")
+            mcp.shutdown()
+        server.shutdown()

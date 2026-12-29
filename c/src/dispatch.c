@@ -1,0 +1,175 @@
+#include "internal.h"
+
+typedef struct {
+    morph_run *run;
+    morph_tool *tool;
+    J *call;
+    const char *args;
+    char *output;
+    bool skip;
+    pthread_t thread;
+    bool started;
+} job;
+
+bool visible(morph_run *r, morph_tool *tool) {
+    if (r->depth && !tool->child_visible) return false;
+    return !eq(tool->definition.name, "spawn") || r->depth < r->engine->cfg.max_depth;
+}
+
+static morph_tool *lookup(morph_run *r, const char *name) {
+    for (size_t i = 0; i < r->engine->n; i++) {
+        morph_tool *t = &r->engine->tools[i];
+        if (visible(r, t) && eq(name, t->definition.name)) return t;
+    }
+    return NULL;
+}
+
+// Normalize an empty argument list or a JSON-encoded object. Never infer
+// missing values for a tool with side effects.
+static char *arguments(const char *s) {
+    if (!s) return NULL;
+    if (!*s) s = "{}";
+    yyjson_doc *doc = yyjson_read(s, strlen(s), 0);
+    yyjson_val *v = yyjson_doc_get_root(doc);
+    if (yyjson_is_str(v)) {
+        yyjson_doc *nested = yyjson_read(yyjson_get_str(v), yyjson_get_len(v), 0);
+        yyjson_doc_free(doc);
+        doc = nested;
+        v = yyjson_doc_get_root(doc);
+    }
+    char *json = yyjson_is_obj(v) ? yyjson_write(doc, 0, NULL) : NULL;
+    yyjson_doc_free(doc);
+    return json;
+}
+
+static void *execute(void *ptr) {
+    job *j = ptr;
+    if (!j->skip && morph_remaining_ms(j->run)) j->output = j->tool->execute(j->run, j->args, j->tool->data);
+    return NULL;
+}
+
+static void observe(job *j) {
+    morph_run *r = j->run;
+    morph_config *cfg = &r->engine->cfg;
+    const char *s = j->output ? j->output : "tool failed";
+    char *safe = NULL;
+    if (cfg->redact) {
+        safe = cfg->redact(cfg->data, str(j->call, "name"), s);
+        s = safe ? safe : "output withheld";
+    }
+    J *m = message(r, "tool", s);
+    put(r, m, "id", str(j->call, "id"));
+    free(safe);
+    free(j->output);
+}
+
+static bool repeated(morph_run *r, J *c) {
+    unsigned n = 0;
+    size_t i, len, j, total;
+    J *m, *other;
+    each(r->history, i, len, m) {
+        each(get(m, "calls"), j, total, other) {
+            if (other == c) return n >= 3;
+            if (eq(str(other, "name"), str(c, "name")) && eq(str(other, "args"), str(c, "args"))) ++n;
+        }
+    }
+    return false;
+}
+
+static bool prepare(job *j, int decision) {
+    morph_run *r = j->run;
+    morph_config *cfg = &r->engine->cfg;
+    J *c = j->call;
+    const char *name = str(c, "name");
+    j->tool = lookup(r, name);
+    j->skip = true;
+
+    if (decision) {
+        if (!j->tool) decision = -1;
+        yyjson_mut_obj_remove_key(r->state, "pending");
+        j->args = str(c, "args");
+        j->skip = decision < 0;
+        if (decision < 0) j->output = strdup("permission denied");
+        return true;
+    }
+    if (!j->tool) {
+        j->output = strdup("unknown tool");
+        return true;
+    }
+    char *updated = cfg->rewrite ? cfg->rewrite(cfg->data, name, str(c, "args")) : NULL;
+    char *json = arguments(cfg->rewrite ? updated : str(c, "args"));
+    free(updated);
+    if (!json) {
+        j->output = strdup("invalid arguments");
+        return true;
+    }
+    put(r, c, "args", json);
+    free(json);
+    j->args = str(c, "args");
+    if (repeated(r, c)) {
+        j->output = strdup("repeat limit");
+        return true;
+    }
+    morph_decision d = cfg->guard ? cfg->guard(cfg->data, name, j->args) : MORPH_ALLOW;
+    if (d == MORPH_ALLOW) {
+        j->skip = false;
+        return true;
+    }
+    if (d == MORPH_ASK && r->depth) {
+        strcpy(r->error, "child requires approval");
+        return false;
+    }
+    if (d != MORPH_ASK || !cfg->claim) {
+        j->output = strdup("permission denied");
+        return true;
+    }
+    J *pending = yyjson_mut_obj_add_obj(r->doc, r->state, "pending");
+    number(r, pending, "run", yyjson_mut_get_uint(get(r->state, "id")));
+    number(r, pending, "step", yyjson_mut_get_uint(get(r->state, "steps")));
+    put(r, pending, "id", str(c, "id"));
+    put(r, pending, "name", name);
+    put(r, pending, "args", j->args);
+    r->waiting = true;
+    return false;
+}
+
+bool dispatch(morph_run *r, int decision) {
+    J *batch = at(r->history, yyjson_mut_get_uint(get(r->state, "batch")));
+    J *calls = get(batch, "calls");
+    size_t pos = yyjson_mut_get_uint(get(r->state, "index"));
+    if (pos >= count(calls)) {
+        strcpy(r->error, "invalid batch");
+        return false;
+    }
+    job *jobs = calloc(count(calls), sizeof(*jobs));
+    if (!jobs) return false;
+    size_t n = 0;
+    bool parallel = !decision;
+    for (; pos + n < count(calls) && morph_remaining_ms(r); n++) {
+        job *j = &jobs[n];
+        j->run = r;
+        j->call = at(calls, pos + n);
+        if (!prepare(j, decision)) break;
+        decision = 0;
+        if (!j->tool || !j->tool->parallel || j->output) parallel = false;
+    }
+    size_t width = parallel && !r->waiting && n > 1 ? 4 : 1;
+    for (size_t i = 0; i < n; i += width) {
+        size_t end = i + width < n ? i + width : n;
+        for (size_t k = i; k < end; k++) {
+            job *j = &jobs[k];
+            j->started = width > 1 && !pthread_create(&j->thread, NULL, execute, j);
+            if (!j->started) execute(j);
+        }
+        for (size_t k = i; k < end; k++) {
+            if (jobs[k].started) pthread_join(jobs[k].thread, NULL);
+        }
+        for (size_t k = i; k < end; k++) observe(&jobs[k]);
+    }
+    free(jobs);
+    number(r, r->state, "index", pos + n);
+    if (!morph_remaining_ms(r)) r->waiting = false;
+    if (r->waiting || pos + n != count(calls)) return false;
+    yyjson_mut_obj_remove_key(r->state, "batch");
+    return true;
+}
