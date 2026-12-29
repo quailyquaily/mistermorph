@@ -1,3 +1,7 @@
+---
+branch: factory/FT386-plugin-nav-collapsible-group-and-mobile-slot
+round: 1
+---
 # Console plugin navigation: collapsible Plugins group in the sidebar and dedicated Plugins slot on phones
 
 ## lyric · 2026-12-29 11:04
@@ -123,3 +127,35 @@ Out of scope, unchanged: Topic Canvas (`pages/chat/topicCanvas.ts`, `TopicPlugin
 - **Page motion**: `navPosition("/e/default/plugins/board")` returns `tab: 3.5, depth: 0, frame: "shell"`, existing `tests/nav-motion.test.tsx` indices `0..5` remain unchanged, and `classifyPageMotion` produces `tab-forward` / `tab-back` between built-in tabs and `/plugins/:plugin` as well as between two distinct `/plugins/:a` and `/plugins/:b` pages.
 - **Topic Canvas untouched**: `TopicPluginsDialog` and `WorkspacePanel` continue to offer `topic` and `both` plugins and exclude `nav`-only plugins (`tests/plugin-canvas.test.tsx` FT377 suite updated for the new nav placement and passing).
 - `nsh check` and `web/console-nsh/scripts/test.sh` pass.
+
+## factory · plan · 2026-12-29 12:01
+
+Built from `origin/master` `9dcee8b29` on `factory/FT386-plugin-nav-collapsible-group-and-mobile-slot`. The item is the full spec (no mockup); this plan follows it section by section.
+
+**Behaviour**
+- Desktop sidebar: built-in rows keep today's order and resting coordinates with zero enabled `nav|both` plugins (no Plugins header, rail button or extra separator). With plugins, a collapsible middle `Plugins` group sits between `Memories` and the `Usage`/`Settings` separator; `Settings` stays the bottom anchor. Collapsing the group hides plugin rows but, while a plugin page is active, the header shows that plugin's logo/monogram and title and carries the selection band. Folded to the 52pt rail, the group becomes one `nav-plugins-rail` button opening a `PopoverPicker` (options navigate to the plugin page; the footer action opens Settings → Plugins).
+- Phone: with plugins, the bottom capsule gains a dedicated 5th `Plugins` slot between Jobs and More opening a `Plugins` BottomSheet; More returns to Contacts/Memories/Usage/Settings only. With zero plugins the capsule keeps the exact 4 slots. While a plugin page is open, the Plugins slot carries the plugin's caption/logo and More stays "More".
+- No-logo plugins show an uppercase initial monogram plate (via `PluginLogo`'s existing `fallback` prop) instead of a bare puzzle icon. Plugin pages sit at nav tab 3.5 between Memories and Usage for page-motion ordering.
+- Empty/error/first-run: no enabled plugins → identical to today on both form factors; group collapse persists under `mistermorph.sidebarPluginsCollapsed` (default expanded).
+
+**Design** — `shell.ts` owns the split: `navItems` stays built-in-only, new `pluginNavItems` carries the enabled `nav|both` plugins for the current endpoint; `Sidebar.tsx` consumes primary/system slices plus the Plugins group/rail; `MobileBottomNav.tsx` consumes `pluginNavItems` for the slot/sheet and excludes plugins from `moreItems`. `CapsuleBar.face()` renders a captioned glyph slot's glyph above its caption (the uncaptained agent portrait is unchanged). Invariants: zero-plugin layouts byte-identical coordinates; opening More/Agents/Plugins closes the other two; the Plugins sheet closes on navigation, endpoint switch, overview, non-mobile, or zero plugins; `NAV_TAB_PATHS` indices 0–5 unchanged.
+
+**Scope** — in: `lib/shell.ts`, `components/frame/Sidebar.tsx`, `components/frame/MobileBottomNav.tsx`, `components/shared/CapsuleBar.tsx`, new `components/plugins/PluginNavLogo.tsx`, `lib/navMotion.ts`, `lib/i18n/index.js` (`nav_manage_plugins`, 7 locales), docs (`docs/plugins.md`, `web/vitepress/docs/guide/plugins.md`, `docs/console/mobile-bottom-nav.md`), tests. Out: Topic Canvas, plugin routing/`mobileBottomNav`, manifest schema, all Go code, `PluginLogo.tsx` itself.
+
+**Decisions** — where the spec's prop/test-id names differ from the real components, the coder maps to the real API (`placement`/`label`/`PickerItem.title`; popover test ids are `nav-plugins-popover-*` because `PopoverPicker` puts its testID on the trigger) and notes each mapping in the report below. Plugins are also name-sorted client-side so order does not depend on the server.
+
+**Checking** — `nsh check` in `web/console-nsh`; Console suite only via `web/console-nsh/scripts/test.sh`; Go gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`. New `tests/plugin-nav.test.tsx` covers the acceptance list; `tests/nav-motion.test.tsx` gains the plugin-tab case; the FT377 suite in `tests/plugin-canvas.test.tsx` is updated for the new placement; `tests/sidebar-edge-arcs.test.tsx` must pass unchanged.
+
+## factory · 2026-12-29 12:01
+
+Built and pushed `factory/FT386-plugin-nav-collapsible-group-and-mobile-slot` (`f5fb0764c` code+tests, `fbba9fa00` docs) on `origin/master` `9dcee8b29`. No `never` path changed; `PluginLogo.tsx` untouched (monogram plate is the new `PluginNavLogo.tsx` passed as `fallback`).
+
+Decisions taken where the spec left openings: rail trigger carries `nav-plugins-rail` and popover parts are `nav-plugins-popover-*` (the picker puts its testID on the trigger, so there is no bare `nav-plugins-popover` element); rail "selected" is the inner `nav-plugins-rail-face.current`/`.idle`; spec props `preferred`/`sectionLabel` map to the picker's `placement`/`label`, `PickerItem.label` is `title`; a 1pt invisible `sidebar-band-center` marker was added so tests can read the band position; the 18pt sidebar logo gets a −2pt side margin so plugin titles align with built-in titles; a captioned glyph slot keeps the press fill (only the bare portrait has none); plugins are name-sorted client-side too; the rail filter above eight plugins reuses existing filter/empty strings; both "Manage plugins" rows navigate with `{ tab: true }`; the group header uses `focus-visible` so it does not stay lit after a mouse press. Kept as specified even though, with an active plugin, `Rearview Mirror` truncates at 200pt width (label + count pill + logo + caret leave ~55pt for the title) — dropping the count pill in that state would free ~26pt; owner may want to look.
+Side effect for test authors: the header is a pressable labelled "Plugins", so `app.press("Plugins")` is ambiguous when nav plugins exist; the one affected test now presses `text:/^Plugins$/`.
+
+Installs: none beyond what the repo pins (`nsh check` fetched TypeScript 7.0.2 into a throwaway HOME).
+
+Tests: `nsh check` pass; `JOBS=12 web/console-nsh/scripts/test.sh` pass (276 files, 0 failed); Go gate pass (186 packages) — coder run, and manager re-run of gofmt+vet+`go test ./...` passes (one unreproduced `FAIL` line on the first combined run, gone on two clean re-runs; no failing package named). Manager's own `nsh check` could not run (throwaway HOME has no Rust toolchain for `nsh-extra`); the coder's pass on the committed tree stands.
+
+Not checked: real logo artwork (fixture and headless runs serve no decodable image; sizes verified by layout only — screenshots at 390/320pt were looked at), native GTK/GPUI/Android/iOS runtimes, hover/focus/tooltip behaviour, the 200ms fold animation, and whether a slide between two plugin pages is visible (motion classification returns the specified tab motion, but the page host keys both plugin pages as one instance). UI was looked at in Chrome screenshots, not in the native apps.
+Paths written outside the worktree/TMPDIR: coder session notes under `~/.claude/projects/…/memory/ft386-plugin-nav.md` (+ one `MEMORY.md` line); `tests/test.sh`'s own short `/tmp/nsh.XXXXXX` symlink (created and removed by the script). No new `/tmp` paths from the manager's verify run.
