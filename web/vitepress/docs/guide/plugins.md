@@ -367,9 +367,9 @@ A channel whose service gives out its token after a QR scan, a verification code
 ```
 
 - `mode` is `"qr"` (a QR code drawn from the `qrText` that `loginStart` returns) or `"code"` (its `authUrl` and `userCode`).
-- `loginPoll` is called until it returns `confirmed`, `expired`, or `error`; `need_code` asks the person for a verification code. With `confirmed` it returns `values` and `secrets`, which are checked against the plugin's `config` fields and saved like settings typed in the Console: secrets go to the system keyring and never reach the browser.
+- `loginPoll` is called until it returns `confirmed`, `expired`, or `error`; `need_code` asks the person for a verification code. With `confirmed` it returns `values` and `secrets`, which are checked against the plugin's `config` fields and saved like settings typed in the Console: secrets go to the system keyring and never reach the browser. The `state` a sign-in carries between calls stays on the server too: when a login function fails, its strings and the plugin's secrets are taken out of the error that is shown.
 - Console shows the sign-in above the plugin's settings in **Settings › Channels** and **Settings › Plugins**, with **Rebind** and **Sign out** once signed in.
-- In a terminal: `morph plugins login <plugin-name | channel-id>` (and `--logout`).
+- In a terminal: `morph plugins login <plugin-name | channel-id>` (and `--logout`). Its prompt for a verification code ends when the sign-in expires.
 
 ## Config
 

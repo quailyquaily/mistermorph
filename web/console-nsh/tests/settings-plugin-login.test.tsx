@@ -4,6 +4,7 @@
 import { expect, test } from "nsh/test";
 import { openFixture } from "./fixtures/integrations-harness";
 import { openConsole } from "./harness";
+import { QR_DARK, QR_LIGHT } from "../components/settings/ChannelLoginPanels";
 
 const START = "POST /settings/plugins/login/start";
 const POLL = "POST /settings/plugins/login/poll";
@@ -55,6 +56,41 @@ test("QR sign-in: shows the code, follows the statuses, asks for the verificatio
   expect(app.shows("id:plugin-login-qr")).toBe(false);
   expect(app.shows("id:plugin-login-start")).toBe(false);
 });
+
+test("the QR code is dark on light in a dark theme as in a light one", async () => {
+  // A scanner reads dark modules on a light ground: the code's two colours are fixed ones, and
+  // its ground does not follow the theme, as the page's own ground does.
+  expect([QR_DARK, QR_LIGHT]).toEqual(["#000000", "#ffffff"]);
+  const seen: Record<string, { ground: string; code: string }> = {};
+  for (const theme of ["aojashin", "midnight"]) {
+    const { app } = await openFixture({
+      view: "plugin-login",
+      params: { theme, pollMs: 500 },
+      api: {
+        [START]: { body: { ok: true, session_id: "s-1", mode: "qr", qr_text: "https://login.example/qr/abc", expires_in_sec: 120 } },
+        [POLL]: { body: { ok: true, status: "wait", done: false, connected: false } },
+      },
+    });
+    await app.press("Scan QR code");
+    await app.waitFor("id:plugin-login-qr");
+    seen[theme] = {
+      ground: String(app.viewStyle("id:fixture-ground")?.backgroundColor ?? ""),
+      code: String(app.viewStyle("id:plugin-login-qr")?.backgroundColor ?? ""),
+    };
+  }
+  expect(seen.midnight.ground).not.toBe(seen.aojashin.ground);
+  expect(seen.midnight.code).toBe(seen.aojashin.code);
+  expect(sameColor(seen.midnight.code, QR_LIGHT)).toBe(true);
+});
+
+/** Whether a mounted view's colour, in whatever notation it is reported, is the hex colour `hex`. */
+function sameColor(reported: string, hex: string): boolean {
+  const want = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  const text = reported.trim().toLowerCase();
+  if (text.startsWith("#")) return text.slice(0, 7) === hex.toLowerCase();
+  const parts = text.match(/[\d.]+/g)?.map(Number) ?? [];
+  return parts.length >= 3 && want.every((value, at) => Math.round(parts[at]) === value);
+}
 
 test("code sign-in: shows the code and the link, opens it, Cancel stops, and a failed start says why", async () => {
   let starts = 0;

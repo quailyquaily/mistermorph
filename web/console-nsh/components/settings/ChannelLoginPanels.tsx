@@ -5,7 +5,7 @@
 //
 // Vue to nsh: `changed` is `onChanged()`; `request` is the same function (`endpointApiFetch`).
 import type { JSX } from "nsh";
-import { Canvas, cleanup, computed, signal, Text, token, untracked, View } from "nsh";
+import { Canvas, cleanup, computed, signal, Text, untracked, View } from "nsh";
 import { openExternal } from "../../lib/platform";
 import { create as createQRCode } from "../../lib/vendor/qrcode.js";
 import { Button, TextField } from "../ui";
@@ -39,16 +39,24 @@ function qrModules(text: string): { size: number; dark: (row: number, col: numbe
   }
 }
 
-/** A QR code drawn dark on light in both themes, so a phone can read it. */
+/**
+ * The two colours of a QR code. They are the same in every theme: a scanner looks for dark modules
+ * on a light ground, and a theme's own foreground on its own ground is light on dark in a dark one,
+ * which some scanners do not read.
+ */
+export const QR_DARK = "#000000";
+export const QR_LIGHT = "#ffffff";
+
+/** A QR code drawn dark on light in every theme, so a phone can read it. */
 export function QRCode(props: { text: string; size?: number; label?: string; testID?: string }) {
   const modules = computed(() => (props.text ? qrModules(props.text) : null));
   return (
     <View
-      class="items-center justify-center bg-primary-foreground p-2"
+      class="items-center justify-center p-2"
       accessibilityLabel={props.label}
       role="image"
       testID={props.testID ?? "wechat-login-qr"}
-      style={{ width: props.size ?? 196, height: props.size ?? 196 }}
+      style={{ width: props.size ?? 196, height: props.size ?? 196, backgroundColor: QR_LIGHT }}
     >
       <Canvas
         class="flex-1 self-stretch"
@@ -60,7 +68,7 @@ export function QRCode(props: { text: string; size?: number; label?: string; tes
           const cell = Math.min(size.width, size.height) / cells;
           const left = (size.width - cell * cells) / 2;
           const top = (size.height - cell * cells) / 2;
-          cx.fillStyle = token("foreground") as string;
+          cx.fillStyle = QR_DARK;
           for (let row = 0; row < qr.size; row += 1) {
             for (let col = 0; col < qr.size; col += 1) {
               if (qr.dark(row, col)) {

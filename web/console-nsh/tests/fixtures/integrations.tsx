@@ -5,6 +5,7 @@ import type { JSX } from "nsh";
 import { effect, host, mount, signal, Text, untracked, View } from "nsh";
 import { authState, configureApiBase, endpointApiFetch, endpointState } from "../../lib/core/context.js";
 import { boot, hasFeature } from "../../lib/platform";
+import { themeState } from "../../lib/stores/themeStore.js";
 import { Button, ConfirmHost, NoticeHost } from "../../components/ui";
 import { CodexAuthDialog, useXAIAuthFlow, XAIAuthDialog } from "../../components/settings/AuthDialogs";
 import { WeChatLoginPanel } from "../../components/settings/ChannelLoginPanels";
@@ -424,7 +425,7 @@ function Fixture() {
   const Scenario = SCENARIOS[String(params.view || "")] ?? (() => <Text>unknown view</Text>);
   effect(() => untracked(() => report("ready")));
   return (
-    <View class="flex-1 bg-paper">
+    <View class="flex-1 bg-paper" testID="fixture-ground">
       <Scenario />
       <NoticeHost />
     </View>
@@ -433,6 +434,8 @@ function Fixture() {
 
 async function start() {
   await boot();
+  // `theme` shows the scenario in one of the console's themes (the default one without it).
+  if (params.theme) themeState.setTheme(String(params.theme));
   configureApiBase();
   authState.token = "token-1";
   mount(Fixture);
