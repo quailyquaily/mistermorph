@@ -60,6 +60,25 @@ export function setSidebarCollapsed(next: boolean) {
 export function loadSidebarCollapsed() {
   collapsed.set(localStore.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "1");
 }
+
+// The sidebar's Plugins group (components/frame/Sidebar.tsx) folds to its header, the plugins'
+// rows gone until it is opened again; the choice is remembered, as the sidebar's own fold is.
+const SIDEBAR_PLUGINS_COLLAPSED_STORAGE_KEY = "mistermorph.sidebarPluginsCollapsed";
+const pluginsCollapsed = signal(false);
+/** Whether the sidebar's Plugins group shows its header alone. */
+export const sidebarPluginsCollapsed = () => pluginsCollapsed();
+export function setSidebarPluginsCollapsed(next: boolean) {
+  // The rows under the group ease to their new place (as the sidebar's fold: 200 ms).
+  if (untracked(() => pluginsCollapsed()) !== Boolean(next) && !reduceMotion()) {
+    LayoutAnimation.configureNext({ duration: 200, update: { type: "easeInEaseOut" } });
+  }
+  pluginsCollapsed.set(Boolean(next));
+  localStore.setItem(SIDEBAR_PLUGINS_COLLAPSED_STORAGE_KEY, next ? "1" : "0");
+}
+export function loadSidebarPluginsCollapsed() {
+  pluginsCollapsed.set(localStore.getItem(SIDEBAR_PLUGINS_COLLAPSED_STORAGE_KEY) === "1");
+}
+
 let dragStartWidth = SIDEBAR_WIDTH;
 /** The edge drag began. */
 export function startSidebarDrag() {
@@ -82,10 +101,23 @@ export function endSidebarDrag() {
 const mobileMore = signal(false);
 export const mobileMoreOpen = () => mobileMore();
 export function setMobileMoreOpen(open: boolean) {
+  // One sheet at a time: More takes the Plugins sheet's place.
+  if (open) mobilePlugins.set(false);
   mobileMore.set(Boolean(open));
 }
 export function closeMobileMore() {
   mobileMore.set(false);
+}
+
+/** Whether the phone's Plugins menu is open; as More, it closes on any navigation. */
+const mobilePlugins = signal(false);
+export const mobilePluginsOpen = () => mobilePlugins();
+export function setMobilePluginsOpen(open: boolean) {
+  if (open) mobileMore.set(false);
+  mobilePlugins.set(Boolean(open));
+}
+export function closeMobilePlugins() {
+  mobilePlugins.set(false);
 }
 
 export const inShellless = () => route()?.meta.shellless === true;
@@ -349,6 +381,9 @@ function extractNavPlugins(payload: any): NavPluginEntry[] {
     const logoHash = String(item.logo_hash || "").trim() || undefined;
     items.push({ name, title, logoHash });
   }
+  // By name, as the runtime lists them (internal/plugins/store.go): the order the navigation shows
+  // them in, and the one their pages move in (lib/navMotion.ts).
+  items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return items;
 }
 
@@ -376,9 +411,13 @@ export async function refreshPluginNav(endpointRef = String(endpointState.select
   pluginNav.set({ endpointRef: ref, loaded: true, items: extractNavPlugins(payload) });
 }
 
+/**
+ * The navigation's own pages, in order, with the separator between its two groups: the workspace's
+ * pages before it, Usage and Settings after it. Plugins are not among them (`pluginNavItems`).
+ */
 export const navItems = computed<NavItem[]>(() => {
   const selectedRef = String(endpointState.selectedRef || "").trim();
-  const base: NavItem[] = NAV_ITEMS_META.map((item) =>
+  return NAV_ITEMS_META.map((item) =>
     "separator" in item
       ? { id: item.id, pagePath: "", title: "", icon: "", separator: true }
       : {
@@ -390,22 +429,35 @@ export const navItems = computed<NavItem[]>(() => {
           icon: item.id === "/chat" && chatModeState.mode === "solo" ? "PhUserCircle" : item.icon,
         },
   );
-  const dynamic = pluginNav();
-  if (selectedRef && dynamic.endpointRef === selectedRef && dynamic.items.length > 0) {
-    for (const entry of dynamic.items) {
-      const pagePath = `/plugins/${encodeURIComponent(entry.name)}`;
-      base.push({
-        id: endpointRoutePath(selectedRef, pagePath),
-        pagePath,
-        title: entry.title,
-        icon: "PhPuzzlePiece",
-        plugin: entry.name,
-        logoHash: entry.logoHash,
-      });
-    }
-  }
-  return base;
 });
+
+/**
+ * The selected agent's workbench plugins (enabled, `surface: "nav" | "both"`), by name as the
+ * runtime lists them: the sidebar's Plugins group and the phone's Plugins slot and sheet.
+ */
+export const pluginNavItems = computed<NavItem[]>(() => {
+  const selectedRef = String(endpointState.selectedRef || "").trim();
+  const dynamic = pluginNav();
+  if (!selectedRef || dynamic.endpointRef !== selectedRef) return [];
+  return dynamic.items.map((entry) => {
+    const pagePath = `/plugins/${encodeURIComponent(entry.name)}`;
+    return {
+      id: endpointRoutePath(selectedRef, pagePath),
+      pagePath,
+      title: entry.title,
+      icon: "PhPuzzlePiece",
+      plugin: entry.name,
+      logoHash: entry.logoHash,
+    };
+  });
+});
+
+/** The sidebar's two groups of `items` (`navItems`): the rows before its separator, and those after it. */
+export function splitNavItems(items: NavItem[]): { primary: NavItem[]; system: NavItem[] } {
+  const at = items.findIndex((item) => item.separator);
+  if (at < 0) return { primary: items, system: [] };
+  return { primary: items.slice(0, at), system: items.slice(at + 1).filter((item) => !item.separator) };
+}
 
 export interface EndpointItem {
   id: string;
@@ -467,6 +519,7 @@ export function goTo(item: NavItem, restoreChatTopic = true) {
   const next = navTargetPath(item, restoreChatTopic);
   if (!next) return;
   closeMobileMore();
+  closeMobilePlugins();
   if (untracked(() => route()?.path) !== next) {
     // The navigation's pages move in its order (lib/navMotion.ts).
     void navigate(next, { tab: true });
@@ -479,6 +532,7 @@ export function goTo(item: NavItem, restoreChatTopic = true) {
  */
 export function switchEndpoint(value: string) {
   closeMobileMore();
+  closeMobilePlugins();
   const targetRef = String(value || "").trim();
   const canSelect = visibleEndpoints(endpointState.items, { connectedOnly: true }).some(
     (endpoint: { endpoint_ref: string }) => endpoint.endpoint_ref === targetRef,
@@ -493,6 +547,7 @@ export function switchEndpoint(value: string) {
 /** Opens the overview of every agent. */
 export function goOverview() {
   closeMobileMore();
+  closeMobilePlugins();
   if (untracked(() => route()?.path) !== "/overview") void navigate("/overview");
 }
 
@@ -540,16 +595,22 @@ async function refreshEndpointsAndPreload() {
 /** Keeps the shared data fresh as the route and the endpoint change. Call once in the shell. */
 export function startShell() {
   loadSidebarCollapsed();
+  loadSidebarPluginsCollapsed();
   effect(() => {
     void route()?.fullPath;
     untracked(() => {
       closeMobileMore();
+      closeMobilePlugins();
       void refreshEndpointsAndPreload();
     });
   });
   // The More menu belongs to the phone layout.
   effect(() => {
     if (!isMobile()) untracked(closeMobileMore);
+  });
+  // So does the Plugins menu, which has nothing to list without a plugin.
+  effect(() => {
+    if (!isMobile() || pluginNavItems().length === 0) untracked(closeMobilePlugins);
   });
   effect(() => {
     void endpointState.selectedRef;

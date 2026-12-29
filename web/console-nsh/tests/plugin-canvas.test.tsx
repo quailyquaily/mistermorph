@@ -2724,7 +2724,7 @@ test("up to 8 confirm:false command actions run concurrently with echoed req_id 
   s.live.close();
 });
 
-test("workbench surface nav|both appears in sidebar and mobile More, watches 128 sessions with done/error/idle states, and navigates via open_session", async () => {
+test("workbench surface nav|both appears in the sidebar's Plugins group and the phone's Plugins sheet, watches 128 sessions with done/error/idle states, and navigates via open_session", async () => {
   expect(CANVAS_WATCH_SESSIONS_MAX).toBe(128);
   const keys128 = Array.from({ length: 128 }, (_, i) => `console:t_${i}`);
   expect(readCanvasMessage(JSON.stringify({ type: "watch", sessions: keys128 }), ACTIONS)).toEqual({
@@ -2821,6 +2821,12 @@ test("workbench surface nav|both appears in sidebar and mobile More, watches 128
   // Desktop sidebar lists enabled nav and both plugins, and omits topic-only and disabled plugins.
   await app.waitFor("id:nav-plugin-workbench");
   await app.waitFor("id:nav-plugin-hybrid");
+  // In the Plugins group (FT386): under Memories, over the line above Usage.
+  const navTop = (id: string) => app.layout(`id:${id}`)!.y;
+  expect(navTop("nav-plugins-group")).toBeGreaterThan(navTop("nav-memories"));
+  expect(navTop("nav-plugin-hybrid")).toBeGreaterThan(navTop("nav-plugins-group"));
+  expect(navTop("nav-plugin-workbench")).toBeLessThan(navTop("nav-separator"));
+  expect(navTop("nav-settings")).toBeGreaterThan(navTop("nav-plugin-workbench"));
   expect(app.shows("id:nav-plugin-notes")).toBe(false);
   expect(app.shows("id:nav-plugin-disabled_wb")).toBe(false);
   expect(app.shows("id:nav-plugin-workbench >> text:Ops Workbench")).toBe(true);
@@ -2828,21 +2834,27 @@ test("workbench surface nav|both appears in sidebar and mobile More, watches 128
   // Per-topic composer Plugins dialog includes topic and both, and excludes nav-only.
   await app.waitFor("id:chat-composer-add");
   await app.press("id:chat-composer-add");
-  await app.press("Plugins");
+  // By its text: the sidebar's Plugins group is named "Plugins" too (and reads "PLUGINS").
+  await app.press("text:/^Plugins$/");
   await app.waitFor("id:chat-topic-plugin-switch-notes");
   expect(app.shows("id:chat-topic-plugin-switch-hybrid")).toBe(true);
   expect(app.shows("id:chat-topic-plugin-switch-workbench")).toBe(false);
   await app.press("id:chat-topic-plugins-close");
   await app.waitFor("id:chat-topic-plugins", { state: "gone" });
 
-  // Mobile bottom navigation More menu also lists nav|both plugins cleanly.
+  // The phone's bottom navigation lists nav|both plugins on its Plugins sheet (FT386), not in More.
   await app.setViewport(390, 844);
   await app.host.send("morph.pop", { location: "/e/default/contacts" });
-  await app.waitFor("id:mobile-nav-more");
+  await app.waitFor("id:mobile-nav-plugins");
+  await app.press("id:mobile-nav-plugins");
+  await app.waitFor("id:mobile-plugins-plugin-workbench");
+  expect(app.shows("id:mobile-plugins-plugin-hybrid")).toBe(true);
+  expect(app.shows("id:mobile-plugins-plugin-notes")).toBe(false);
   await app.press("id:mobile-nav-more");
-  await app.waitFor("id:mobile-more-plugin-workbench");
-  expect(app.shows("id:mobile-more-plugin-hybrid")).toBe(true);
-  expect(app.shows("id:mobile-more-plugin-notes")).toBe(false);
+  await app.waitFor("id:mobile-more-settings");
+  expect(app.count("id:mobile-more-plugin-workbench")).toBe(0);
+  expect(app.count("id:mobile-more-plugin-hybrid")).toBe(0);
+  await app.press("id:mobile-nav-more");
   await app.setViewport(1400, 800);
 
   // Navigate to the standalone workbench route via the sidebar entry.

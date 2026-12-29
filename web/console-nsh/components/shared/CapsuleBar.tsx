@@ -52,7 +52,11 @@ export interface CapsuleNavSlot {
   label: string;
   /** Its glyph, filled and in the primary colour while it is the current slot. */
   icon?: IconName;
-  /** A glyph of its own in place of an icon (a portrait): nothing is added to it, pressed or current. */
+  /**
+   * A glyph of its own in place of an icon. Without a `caption` (a portrait) it is the whole slot:
+   * nothing is added to it, pressed or current. With one (a plugin's logo) it stands where the
+   * icon would, over the caption, and the slot takes its presses as the pages' do.
+   */
   glyph?: () => JSX.Element;
   /** Its test id; its icon's is `<testID>-icon.<tint>`. */
   testID: string;
@@ -151,14 +155,14 @@ export function CapsuleNav(props: {
   const icon = (slot: CapsuleNavSlot, selected: boolean) => (
     <Icon name={slot.icon as IconName} size={24} filled={selected} color={tint(selected)} testID={`${slot.testID}-icon.${tint(selected)}`} />
   );
-  // A slot's icon with its caption under it; the caption folds away (no height, faded out) in the
+  // A slot's icon (or its own glyph) with its caption under it; the caption folds away (no height, faded out) in the
   // compact capsule, leaving the icon centred. The slot's accessible name is the button's own, so
   // the caption is hidden from assistive technology (it would be read twice).
   const face = (slot: CapsuleNavSlot, selected: boolean) => {
     faceListener?.(slot.testID);
     return (
       <View class="items-center" style={{ width: geometry().slot }}>
-        {icon(slot, selected)}
+        {slot.glyph ? slot.glyph() : icon(slot, selected)}
         <View
           accessibilityElementsHidden
           class="self-stretch overflow-hidden"
@@ -212,6 +216,10 @@ export function CapsuleNav(props: {
       <Each of={props.slots} key={(slot) => slot.id}>
         {(slot) => {
           const selected = () => props.active === slot().id;
+          // Whether the slot shows a face: what it has (an icon, or a glyph of its own) over its caption.
+          const faced = () => captioned() && slot().caption !== undefined;
+          // A glyph that is the whole slot (the portrait).
+          const bare = () => Boolean(slot().glyph) && !faced();
           return (
             <TipButton
               selected={selected()}
@@ -220,11 +228,11 @@ export function CapsuleNav(props: {
               accessibilityLabel={slot().label}
               testID={slot().testID}
               tooltip={<Tip text={slot().label} />}
-              class={`items-center justify-center rounded-full ${slot().glyph ? "" : "active:bg-hover-soft transition-colors duration-160"}`}
+              class={`items-center justify-center rounded-full ${bare() ? "" : "active:bg-hover-soft transition-colors duration-160"}`}
               style={{ width: geometry().slot }}
               onLayout={report(slot().testID)}
             >
-              <If when={slot().glyph} else={captioned() && slot().caption !== undefined ? face(slot(), selected()) : icon(slot(), selected())}>
+              <If when={bare()} else={faced() ? face(slot(), selected()) : icon(slot(), selected())}>
                 {slot().glyph!()}
               </If>
             </TipButton>

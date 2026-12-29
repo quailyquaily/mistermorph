@@ -6,26 +6,35 @@
 // (lib/navScroll.ts, docs/console/mobile-bottom-nav.md). A lighter pill behind the active slot
 // slides to it, and its icon fills. Under Solo's conversation the same panel sinks and grows a top
 // that stays at the window's foot, once the page has come.
-// More and the agent open the same popup, over a scrim: the phone's floating paper
+// With a workbench plugin enabled (`pluginNavItems`), a Plugins slot stands between the pages and
+// More: it opens the plugins' sheet, and is the current slot, with the plugin's logo and title,
+// while one of them is the page shown. Without any there is no such slot.
+// More, Plugins and the agent open the same popup, over a scrim: the phone's floating paper
 // (design/mobile-popups.md, lib/mobilePopup.ts), which every other popup on phones follows: all
 // four corners round, a small gap in from the window's sides and above the bar, sliding up from
 // below the window's bottom edge; More's lists the other pages, the agent's the agents
 // (AgentSwitcher's `AgentList`, the sidebar switcher's rows). Escape, Android's Back or a press
 // outside closes either.
 import type { JSX, ViewRef } from "nsh";
-import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, reduceMotion, safeArea, Scroll, signal, untracked, View, windowSize } from "nsh";
-import { translate } from "../../lib/core/context.js";
+import { batch, cleanup, computed, createAnimatedValue, effect, keyboardFrame, keymap, LayoutAnimation, PanResponder, reduceMotion, safeArea, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { endpointState, translate } from "../../lib/core/context.js";
+import { endpointRoutePath } from "../../lib/core/endpoint-routes.js";
+import { navigate } from "../../lib/router";
 import {
   closeMobileMore,
+  closeMobilePlugins,
   currentPath,
   endpointItems,
   goOverview,
   goTo,
   isNavPathActive,
   mobileMoreOpen,
+  mobilePluginsOpen,
   navItems,
+  pluginNavItems,
   selectedEndpointItem,
   setMobileMoreOpen,
+  setMobilePluginsOpen,
   switchEndpoint,
   EDGE_TO_EDGE,
   mobileNavPeek,
@@ -41,7 +50,8 @@ import { bezier, easeProgress, MOTION_EASE, MOTION_EXIT_EASE, MOTION_SHEET_IN, M
 import defaultEndpointProfileImage from "../../assets/images/app_logo_current.svg";
 import { mobilePopupEntrance } from "../../lib/mobilePopup";
 import { CONTINUOUS } from "../corners";
-import { holdEscape, MENU_POPUP_STYLE, POPUP_RADIUS, POPUP_TITLE_HEIGHT, PopupTitle, trackOverlayLayer, type IconName } from "../ui";
+import { holdEscape, Icon, MENU_POPUP_STYLE, POPUP_RADIUS, POPUP_TITLE_HEIGHT, PopupTitle, trackOverlayLayer, type IconName } from "../ui";
+import { PluginNavLogo } from "../plugins/PluginNavLogo";
 import { AgentProfileImage, AgentList } from "./AgentSwitcher";
 import { usePersonaSummary } from "./personaSummary";
 import { NavList } from "./Sidebar";
@@ -94,11 +104,15 @@ const t = translate as (key: string, vars?: Record<string, unknown>) => string;
 // The pages with a slot of their own; the navigation's others (Contacts first) are in More.
 const PRIMARY_PAGE_PATHS = ["/chat", "/todo"];
 
-// The agents' sheet; More's state is lib/shell's (navigation closes it).
+// The agents' sheet; More's and the Plugins sheet's state is lib/shell's (navigation closes them).
+// One sheet at a time: opening any of the three closes the other two.
 const agentMenuOpen = signal(false);
 
 function setAgentMenuOpen(open: boolean) {
-  if (open) closeMobileMore();
+  if (open) {
+    closeMobileMore();
+    closeMobilePlugins();
+  }
   agentMenuOpen.set(open);
 }
 
@@ -115,20 +129,36 @@ function toggleMore() {
   setMobileMoreOpen(true);
 }
 
+function togglePlugins() {
+  if (mobilePluginsOpen()) {
+    closeMobilePlugins();
+    return;
+  }
+  agentMenuOpen.set(false);
+  setMobilePluginsOpen(true);
+}
+
 const primaryItems = computed(() =>
   PRIMARY_PAGE_PATHS.map((pagePath) => navItems().find((item) => item.pagePath === pagePath)).filter(
     (item): item is NavItem => Boolean(item),
   ),
 );
+// More's pages: the navigation's own that have no slot. A plugin is never one of them.
 const moreItems = computed(() =>
-  navItems().filter((item) => !item.separator && typeof item.pagePath === "string" && !PRIMARY_PAGE_PATHS.includes(item.pagePath)),
+  navItems().filter((item) => !item.separator && !item.plugin && typeof item.pagePath === "string" && !PRIMARY_PAGE_PATHS.includes(item.pagePath)),
 );
 const isActive = (item: NavItem) => isNavPathActive(item, currentPath());
+/** The plugin whose workbench is the page shown, if it is one the navigation lists. */
+const activePluginItem = () => pluginNavItems().find((item) => isActive(item)) || null;
+/** The Plugins slot's glyph while a plugin is the page shown: its logo in the icons' box. */
+const PLUGIN_SLOT_ICON_BOX = 24;
+const PLUGIN_SLOT_LOGO = 22;
 const moreCurrentItem = () => moreItems().find((item) => isActive(item)) || null;
 const moreActive = () => moreCurrentItem() !== null;
 
 function navigateTo(item: NavItem) {
   closeMobileMore();
+  closeMobilePlugins();
   agentMenuOpen.set(false);
   goTo(item, false);
 }
@@ -280,9 +310,9 @@ function SheetLayer(props: {
   );
 }
 
-/** The More and agent sheets over the page; put them last in the content area so they cover the
+/** The More, Plugins and agent sheets over the page; put them last in the content area so they cover the
  * page, not the strip. `onSheetLayout` hears each sheet's frame in the page ("mobile-more",
- * "mobile-agents"; tests/mobile-bottom-nav.test.tsx), `onSheetProgress` gets each sheet's progress
+ * "mobile-plugins", "mobile-agents"; tests/mobile-bottom-nav.test.tsx), `onSheetProgress` gets each sheet's progress
  * (0 out of sight below the page, 1 in its place: it is `from * (1 - progress)` below its place) each time it is told to open or close. */
 export function MobileBottomMenus(
   props: {
@@ -308,6 +338,43 @@ export function MobileBottomMenus(
                   {BottomLeft?.({ selectedEndpointItem: selectedEndpointItem(), currentPath: currentPath(), t })}
                 </View>
               </If>
+            </View>
+          </Scroll>
+        )}
+      </BottomSheet>
+      {/* The agent's workbench plugins, and a way to where they are installed and switched. */}
+      <BottomSheet
+        open={mobilePluginsOpen() && pluginNavItems().length > 0}
+        label={t("settings_plugins_title")}
+        onClose={closeMobilePlugins}
+        testID="mobile-plugins"
+        onFrame={(frame) => props.onSheetLayout?.("mobile-plugins", frame)}
+        onProgress={(progress, open) => props.onSheetProgress?.("mobile-plugins", progress, open)}
+      >
+        {(contentMax) => (
+          <Scroll class="shrink" style={{ maxHeight: contentMax }} testID="mobile-plugins-scroll">
+            <View class="overflow-hidden">
+              <NavList items={pluginNavItems()} mobile onNavigate={navigateTo} testPrefix="mobile-plugins" />
+              <View class="border-t border-line-soft py-1">
+                <View
+                  role="button"
+                  accessibilityLabel={t("nav_manage_plugins")}
+                  testID="mobile-plugins-manage"
+                  onPress={() => {
+                    closeMobilePlugins();
+                    void navigate(endpointRoutePath(String(endpointState.selectedRef || "").trim(), "/settings/plugins"), { tab: true });
+                  }}
+                  class="min-h-11 flex-row items-center gap-2.5 px-4 hover:bg-hover-soft focus-visible:bg-hover-soft active:bg-hover-soft"
+                >
+                  {/* On the rows' logos' column (20pt). */}
+                  <View class="w-5 items-center">
+                    <Icon name="PhGearSix" size={16} color="muted-foreground" />
+                  </View>
+                  <Text class="flex-1 text-sm text-(--text-sm) font-medium leading-(--leading-16-8) text-subtle" style={{ numberOfLines: 1 }}>
+                    {t("nav_manage_plugins")}
+                  </Text>
+                </View>
+              </View>
             </View>
           </Scroll>
         )}
@@ -431,6 +498,7 @@ export function MobileBottomNavHost(props: {
         }, delayMs);
       } else if (shown()) {
         closeMobileMore();
+        closeMobilePlugins();
         setAgentMenuOpen(false);
         const exitMs = canAnimate ? motionMs(NAV_EXIT_MS) : 0;
         if (exitMs <= 0) {
@@ -530,14 +598,6 @@ export function MobileBottomNav(
   cleanup(() => {
     glide += 1;
   });
-  const slotCount = () => primaryItems().length + 2;
-  const activeSlot = () => {
-    if (agentMenuOpen()) return slotCount() - 1;
-    if (mobileMoreOpen()) return primaryItems().length;
-    const primaryIndex = primaryItems().findIndex((item) => isActive(item));
-    if (primaryIndex >= 0) return primaryIndex;
-    return moreActive() ? primaryItems().length : -1;
-  };
   const moreIcon = (): IconName => (moreCurrentItem()?.icon as IconName) || "PhSquaresFour";
   const moreLabel = () =>
     moreActive() ? `${moreCurrentItem()?.title} · ${t("nav_more")}` : t("nav_more");
@@ -555,6 +615,34 @@ export function MobileBottomNav(
   const stripWidth = signal(0);
   const AGENT_SLOT = "agent";
   const MORE_SLOT = "more";
+  const PLUGINS_SLOT = "plugins";
+  const hasPlugins = () => pluginNavItems().length > 0;
+  // The slot's face: the plugin shown (its logo, or its monogram, and its title), else the puzzle
+  // piece and the group's name. Its accessible name says both, as More's does.
+  const pluginsSlot = (): CapsuleNavSlot => {
+    const item = activePluginItem();
+    if (!item) {
+      return { id: PLUGINS_SLOT, label: t("settings_plugins_title"), caption: t("settings_plugins_title"), icon: "PhPuzzlePiece", testID: slotTestID("mobile-nav-plugins") };
+    }
+    return {
+      id: PLUGINS_SLOT,
+      label: `${item.title} · ${t("settings_plugins_title")}`,
+      caption: item.title,
+      glyph: () => (
+        <View class="items-center justify-center" style={{ width: PLUGIN_SLOT_ICON_BOX, height: PLUGIN_SLOT_ICON_BOX }}>
+          <PluginNavLogo
+            endpointRef={String(endpointState.selectedRef || "")}
+            name={item.plugin}
+            title={item.title}
+            logoHash={item.logoHash}
+            size={PLUGIN_SLOT_LOGO}
+            testID={slotTestID("mobile-nav-plugins-logo")}
+          />
+        </View>
+      ),
+      testID: slotTestID("mobile-nav-plugins"),
+    };
+  };
   const isClosing = () => Boolean(props.closing);
   const slotTestID = (base: string) => (isClosing() ? `${base}-out` : base);
   const slots = computed<CapsuleNavSlot[]>(() => [
@@ -565,6 +653,8 @@ export function MobileBottomNav(
       icon: item.icon as IconName,
       testID: slotTestID(`mobile-nav-${item.pagePath.slice(1)}`),
     })),
+    // The plugins' slot, only while the agent has one to show.
+    ...(hasPlugins() ? [pluginsSlot()] : []),
     // More's caption names the page its icon shows (the accessible name says both).
     { id: MORE_SLOT, label: moreLabel(), caption: moreTitle(), icon: moreIcon(), testID: slotTestID("mobile-nav-more") },
     // The portrait alone, as Telegram's profile slot: selecting or pressing it adds nothing to it
@@ -578,13 +668,19 @@ export function MobileBottomNav(
       testID: slotTestID("mobile-nav-agent"),
     },
   ]);
+  // The current slot: an open sheet's, else the page's (a plugin's workbench is the Plugins slot's).
   const activeId = () => {
-    const at = activeSlot();
-    return at >= 0 ? (slots()[at]?.id ?? null) : null;
+    if (agentMenuOpen()) return AGENT_SLOT;
+    if (mobileMoreOpen()) return MORE_SLOT;
+    if (hasPlugins() && (mobilePluginsOpen() || activePluginItem() !== null)) return PLUGINS_SLOT;
+    const primary = primaryItems().find((item) => isActive(item));
+    if (primary) return primary.id;
+    return moreActive() ? MORE_SLOT : null;
   };
   const pressSlot = (id: string) => {
     if (id === AGENT_SLOT) return toggleAgents();
     if (id === MORE_SLOT) return toggleMore();
+    if (id === PLUGINS_SLOT) return togglePlugins();
     const item = primaryItems().find((entry) => entry.id === id);
     if (item) navigateTo(item);
   };
