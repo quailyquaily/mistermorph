@@ -1,3 +1,7 @@
+---
+branch: factory/FT401-builtin-channel-line-plugin-and-retire-go-runtime
+round: 1
+---
 # Replace native Go LINE runtime with built-in channel-line JS webhook plugin
 
 ## factory · 2026-12-30 09:40
@@ -44,3 +48,25 @@ Create `internal/plugins/builtin/channel-line` with `.morph-plugin/plugin.json`,
 
 ## factory · 2026-12-31 00:19
 Moved from backlog/ to new/ at the owner's request on 2026-12-31.
+
+## factory · plan · 2026-12-31 02:10
+Behaviour: plugin verifies bot via GET /v2/bot/info at startup (status online) and via onWebhook rejects non-POST (405) and bad X-Line-Signature (401, nothing delivered) before parsing events (200 {} on success, empty events -> 200, malformed JSON after a valid signature -> 400). Message events honour allowed_group_ids for groups/rooms, mentionedSelf from mention.mentionees, best-effort sender display names, replyToken as interactionToken; image/audio become MediaItems via downloadToCache. Postbacks ap:/aq: deliver approvals/questions. sendText replies with the token then falls back to push; sendTyping only for 1-1 user chats; sendProactive/notifyTargets use line:/line_user: push.
+
+Design: JS (channel.js over onWebhook, host.crypto.hmacSha256Base64, host.fetch, host.downloadToCache, host.storage) owns LINE HTTP and event mapping; Go owns webhook ingress, config and routing. The module exports both run(host) and onWebhook (FT395 rejects onWebhook-only). Signature verification precedes any delivery; the reply token is single-use per event context.
+
+Scope: builtin channel-line plugin, unreserve line/line_user, default plugin channels/protocols, legacy line.* fallback and line -> plugin:line normalize, morph line compat wrapper serving both paths, Console LINE settings migration, contacts_send livesend preference with push fallback, delete internal/channelruntime/line and LINE-only channelopts/prompt blocks, docs/config updates, offline tests. Out: FT402/FT403/FT405 and new LINE features beyond legacy parity.
+
+Decisions: capabilities exactly group/typing/approvals/questions/webhook; logo/icon generated offline (PIL green mark, no network asset); morph line is a thin wrapper running the plugin and serving both /webhooks/channel/line and --line-webhook-path; plugin config wins over legacy keys, env still wins over file; sticker/video/file/location inbound dropped, outbound files unsupported; approvals/questions cannot be edited on LINE so a deny/stale press is answered by reply token.
+
+Checking: offline pluginchannel tests (signature 401/200, reply+push fallback, image/audio, postbacks, proactive contacts_send); factory test gofmt+vet+go test ./...; Console nsh check + scripts/test.sh when Console sources change.
+
+## factory · built · 2026-12-31 02:10
+Built on factory/FT401-builtin-channel-line-plugin-and-retire-go-runtime in 3 commits (20a237b41, 598a9eb2d, 696ec4f06): the channel-line builtin plugin (plugin.json, channel.js with run+onWebhook, icon.svg, logo.png, README.md), legacy line.* fallback in internal/linelegacy, morph line compat wrapper serving both webhook paths, Console LINE settings moved to the plugin config section with a webhook-path hint, contacts_send preferring livesend with HTTP push fallback, and deletion of internal/channelruntime/line plus LINE-only channelopts/prompt blocks. 83 files, +3856/-5227.
+
+Decisions beyond legacy parity: approvals/questions are new (Template Buttons / Quick Reply render; no edit on LINE, deny/stale presses answered by reply token); reply token tried only if at most 10 minutes old, otherwise push; token attached as interactionToken only for DMs, mentions and / commands so strict group mode stays strict (otherwise kept internally by message id); malformed JSON after a valid signature -> 400, empty events -> 200; events delivered after the 200 answer, in order per chat. Logo/icon generated offline with PIL. integration/channel_bots.go never had a LINE bot, so nothing moved there; internal/bus/adapters/line stays for the HTTP push fallback.
+
+Installs: none.
+
+Tests: factory test passes (gofmt clean, go vet clean, go test ./... 184 packages ok) — verified by the coder twice and re-run by the manager. Console: nsh check clean; web/console-nsh/scripts/test.sh passed (278 files, 0 failed; tests/plugin-canvas.test.tsx passed only on the script's own retry). Not in test.sh, node --test lib/core/config-field-groups.test.mjs fails on console.away_recap.quiet_minutes; not investigated this run.
+
+Not checked: the real LINE API (no live channel, real signature or media download; all tests use a fake LINE API); desktop/Android/iOS Console builds; a browser look at the new webhook hint card (covered by an nsh test only).
