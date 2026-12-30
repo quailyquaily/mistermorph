@@ -528,3 +528,87 @@ test("Slack is a plugin channel: one tile, the plugin's fields, and a legacy run
   await app.waitUntil(() => (saved || []).includes("plugin:slack"));
   expect(saved).toEqual(["plugin:slack"]);
 });
+
+test("Mixin is a plugin channel: one tile, the plugin's fields, and a legacy runtime entry saved as plugin:mixin", async () => {
+  let saved: string[] | null = null;
+  const mixin = {
+    name: "channel-mixin",
+    source: "builtin",
+    builtin: true,
+    enabled: true,
+    version: "0.1.0",
+    description: "Mixin Messenger JS channel plugin.",
+    skills: [],
+    hooks: [],
+    channel: {
+      id: "mixin",
+      title: "Mixin",
+      entry: "channel.js",
+      contact_protocols: ["mixin"],
+      capabilities: ["dm", "group", "files"],
+    },
+    config_fields: [
+      { key: "keystore_json", label: "Keystore JSON", type: "secret", required: true },
+      { key: "group_trigger_mode", label: "Group Trigger Mode", type: "select", options: ["strict", "smart", "talkative"], default: "strict" },
+      { key: "allowed_conversation_ids", label: "Allowed Conversation IDs", type: "string" },
+      { key: "owner_user_ids", label: "Owner User IDs", type: "string" },
+      { key: "api_base_url", label: "API Base URL", type: "string" },
+      { key: "blaze_url", label: "Blaze URL", type: "string" },
+    ],
+    config: { allowed_conversation_ids: "c-1" },
+    // The keystore set before the plugin existed (mixin.keystore_file) still counts.
+    config_secrets: { keystore_json: { configured: true, source: "legacy" } },
+    config_missing: [],
+  };
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      // "mixin" is how the runtime was listed before it became a plugin; a `mixin` section an
+      // older runtime still sends is ignored.
+      "GET /settings/console": () => ({
+        body: { ...channelsConsolePayload(saved || ["mixin"]), mixin: { keystore_file: "/keys/mixin.json", allowed_conversation_ids: ["42"] } },
+      }),
+      "GET /settings/plugins": () => ({ body: { ok: true, active: true, items: [mixin] } }),
+      "PUT /settings/console": (req: any) => {
+        const body = req.json || (typeof req.body === "string" ? JSON.parse(req.body) : req.body);
+        saved = Array.isArray(body?.managed_runtimes) ? body.managed_runtimes : [];
+        expect("mixin" in body).toBe(false);
+        return { body: { ...channelsConsolePayload(saved || []), apply_mode: "runtime_restart" } };
+      },
+    },
+  });
+
+  await app.waitFor("id:settings-channel-plugin:mixin");
+  await app.waitFor("id:settings-channel-plugin:mixin-running");
+  // No tile of the Console's own beside the plugin's.
+  expect(app.shows("id:settings-channel-mixin")).toBe(false);
+
+  await app.press("id:settings-channel-plugin:mixin");
+  await app.waitFor("id:settings-channel-plugin-mixin");
+  for (const label of ["Keystore JSON", "Group Trigger Mode", "Allowed Conversation IDs", "Owner User IDs", "API Base URL", "Blaze URL"]) {
+    await app.waitFor(`text:${label}`);
+  }
+  // The Console's own Mixin fields are gone.
+  expect(app.shows("id:settings-mixin-keystore_file")).toBe(false);
+  expect(app.shows("id:settings-mixin-allowed_conversation_ids_text")).toBe(false);
+
+  // Turning it off and on again saves the plugin's own runtime name.
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => saved !== null);
+  expect(saved).toEqual([]);
+  await app.waitFor("id:settings-channel-plugin:mixin-running", { state: "gone" });
+
+  await app.press("id:settings-channel-plugin:mixin");
+  await app.waitFor("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => (saved || []).includes("plugin:mixin"));
+  expect(saved).toEqual(["plugin:mixin"]);
+});

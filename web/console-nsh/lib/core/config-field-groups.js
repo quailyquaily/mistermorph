@@ -281,7 +281,6 @@ function channelFields(channel, options = {}) {
 export const CHANNEL_CONFIG_GROUPS = [
   channelFields("line", { title: "LINE", baseURL: true, webhook: true }),
   channelFields("lark", { title: "Lark", baseURL: true }),
-  channelFields("mixin", { title: "Mixin", group: false }),
   channelFields("wechat", { title: "WeChat" }),
 ];
 

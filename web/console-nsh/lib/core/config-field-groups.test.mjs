@@ -15,7 +15,7 @@ const byPath = new Map(fields.map((field) => [field.path, field]));
 const source = fs.readFileSync(fileURLToPath(new URL("../../../../internal/configsettings/fields.go", import.meta.url)), "utf8");
 // `Path: "x"`, or `Path: channel + ".x"` in a loop over channels: matched by its end.
 const backendDurations = [...source.matchAll(/Path: (channel \+ )?"([^"]+)", Kind: KindDuration/g)].map((match) => ({ path: match[2], suffix: Boolean(match[1]) }));
-const CHANNELS = ["line", "lark", "mixin", "wechat"];
+const CHANNELS = ["line", "lark", "wechat"];
 
 const usesDurationEditor = (field) => field.editor === "duration" || (field.type === "select" && field.allowCustom === true && field.duration === true);
 
