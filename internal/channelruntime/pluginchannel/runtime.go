@@ -90,6 +90,17 @@ type pluginJob struct {
 	Audience         audience.Audience
 }
 
+// errApprovalNotRequester answers somebody else who tries to decide an approval: it stays open.
+var errApprovalNotRequester = daemonruntime.BadRequest("only the person who asked for the task can approve or deny it")
+
+// approvalRequester reports whether userID, a channel's senderId, is the sender of the message
+// the job's task came from. Only they decide the task's approvals in the chat: another member of
+// the same group does not, and neither does a press that does not say who pressed.
+func approvalRequester(j pluginJob, userID string) bool {
+	userID = strings.TrimSpace(userID)
+	return userID != "" && userID == strings.TrimSpace(j.SenderID)
+}
+
 func (j pluginJob) runtimeBundle() *runtimecore.ChannelRuntimeBundle {
 	if j.Generation == nil {
 		return nil
@@ -745,8 +756,13 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 					return err
 				}
 				if approvalID, approved, isApproval := parseApprovalTextCommand(text); isApproval {
+					notRequester := false
 					_, _, decErr := approvals.apply(deliverCtx, approvalID, approved, userProto+":"+ev.SenderID, func(j pluginJob) bool {
-						return j.ConversationKey == conversationKey
+						if j.ConversationKey != conversationKey {
+							return false
+						}
+						notRequester = !approvalRequester(j, ev.SenderID)
+						return !notRequester
 					})
 					msg := "Approved. Resuming task."
 					if !approved {
@@ -754,6 +770,9 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 					}
 					if decErr != nil {
 						msg = "Approval failed: " + strings.TrimSpace(decErr.Error())
+					}
+					if notRequester {
+						msg = "Approval failed: " + errApprovalNotRequester.Error()
 					}
 					_, err := sendSplitText(deliverCtx, ev.ChatID, msg, ev.MessageID, ev.InteractionToken)
 					return err
@@ -998,9 +1017,17 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 				break
 			}
 		}
+		notRequester := false
 		_, _, err := approvals.apply(clickCtx, ev.ApprovalID, ev.Approved, userProto+":"+strings.TrimSpace(ev.UserID), func(j pluginJob) bool {
-			return ev.ChatID == "" || j.ChatID == strings.TrimSpace(ev.ChatID)
+			if ev.ChatID != "" && j.ChatID != strings.TrimSpace(ev.ChatID) {
+				return false
+			}
+			notRequester = !approvalRequester(j, ev.UserID)
+			return !notRequester
 		})
+		if notRequester {
+			return errApprovalNotRequester
+		}
 		return err
 	}
 

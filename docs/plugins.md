@@ -572,6 +572,8 @@ Every exported hook `(host, req)` receives `host`:
 | State & crypto | `host.storage` (`get`, `set`, `delete`, `all` persisted atomically in `<MORPH_PLUGIN_DATA>/channel_state.json`), `host.canvas` (`readState()`, `writeState(value)` atomic bridge to `<MORPH_PLUGIN_DATA>/state.json` up to **1 MB**), and `host.crypto` (digests, HMAC, gzip, AES, Ed25519, and X25519; see [`host.crypto`](#hostcrypto)). |
 | Lifecycle & inbound delivery | `host.setStatus({ state, account, detail, extra })`, `host.deliver(inboundEvent)`, `host.deliverApproval({ approvalId, userId, chatId, approved })`, and `host.deliverQuestion({ questionId, optionIndex, userId, chatId })` (resolves to `{ answered }`). |
 
+An approval is decided only by the sender of the message its task came from: `host.deliverApproval` rejects, and leaves the approval open, when `userId` is not that sender's `senderId` (or is missing), or when `chatId` names another chat. The same holds for a typed `/approve <id>` or `/deny <id>`.
+
 Transport details:
 
 - **WebSocket subprotocols**: `host.openWebSocket(url, { headers, protocols: ["Mixin-Blaze-1"] })` offers the listed subprotocols in `Sec-WebSocket-Protocol`; `ws.protocol` is the one the server chose (`""` when none).
