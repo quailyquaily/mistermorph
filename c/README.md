@@ -148,7 +148,7 @@ build/ftlc/morph chat --config config.json --topic notes --state-dir state-c
 3. 显式指定 `--config` 时读取该文件的 `file_state_dir`。没有指定时，依次检查 `~/.morph/config.yaml` 和 `~/.morph/config.yaml.imported` 中的目录设置。
 4. `~/.morph`。
 
-C 版读取旧文件的目录设置，不自动导入或重命名旧文件。未指定 `--config` 时从 `agent.db` 读取配置。`morph config where` 可查看配置来源。命令行整份配置替换不支持含有 MCP、路由、认证或 Console 专用表的库。网页设置按字段更新。CLI 可以读取上述专用表，按列表下标查询端点和 MCP 服务，并可单独修改普通标量。CLI 的 `config get` 和 `config set` 支持单独读写默认及命名模型的 `provider`、`model`、`endpoint`、`api_key`、`inference_provider`、`context_window_tokens` 和 `request_timeout`，保留其他专用表。
+旧 YAML 和 Markdown 文件需用 state import 显式导入。未指定 `--config` 时从 `agent.db` 读取配置。`morph config where` 可查看配置来源。命令行整份配置替换不支持含有 MCP、路由、认证或 Console 专用表的库。网页设置按字段更新。CLI 可以读取上述专用表，按列表下标查询端点和 MCP 服务，并可单独修改普通标量。CLI 的 `config get` 和 `config set` 支持单独读写默认及命名模型的 `provider`、`model`、`endpoint`、`api_key`、`inference_provider`、`context_window_tokens` 和 `request_timeout`，保留其他专用表。
 
 本地聊天和 Console 默认保存话题。若 `tasks.persistence_targets` 显式设置为不包含 `console` 的列表，则关闭话题持久化。远程聊天使用服务端的存储。ACP 和 `WITH_SQLITE=0` 构建使用内存会话。
 
@@ -161,7 +161,7 @@ C 版读取旧文件的目录设置，不自动导入或重命名旧文件。未
 | `memory.db` | 加 `--memory` 后启用 `memory_search`、`memory_save`、`memory_forget`、`journal_search` 和 `journal_read`。调用者按所有者处理，能读取私有记忆和日志，仅供受信任的所有者使用。`console serve` 写入和删除需要审批。 |
 | `usage.db` | 记录成功的模型请求、用量、费用和耗时。 |
 
-[生成器](schema_gen.go) 从 Go 包读取迁移 SQL。每个库单独提交事务。遇到需要导入的旧 JSONL 文件时停止，需先用 Go 版导入。日志载荷使用原始 DEFLATE 格式。日志和记忆表用 SQLite FTS5 建立全文索引。trigram 按连续三个字符切分，记忆搜索对不足三个字符的词用子串匹配。C 版尚未提供日志搜索接口或 Go 版的记忆相关性排序。
+[生成器](schema_gen.go) 从 Go 包读取迁移 SQL。每个库单独提交事务。首次迁移会依文件名顺序导入旧日志和用量 JSONL，保留原文件。坏行写入拒绝记录，单行超过 32 MiB 或读取失败会回滚该库的迁移。日志载荷使用原始 DEFLATE 格式。日志和记忆表用 SQLite FTS5 建立全文索引。trigram 按连续三个字符切分，记忆搜索对不足三个字符的词用子串匹配。启用记忆工具后可搜索日志。记忆相关性排序尚未与 Go 版完全一致。
 
 宿主可通过 `morph_store` 提供加载、保存和事件回调。旧参数 `--db FILE` 仅用于 [C 版单文件会话](sqlite.c)，与 `--state-dir` 互斥。该文件包含工具参数和结果。
 

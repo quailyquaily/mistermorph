@@ -5,6 +5,7 @@ package parity
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -193,5 +194,120 @@ logging:
 				t.Fatalf("lost settings: %s", raw)
 			}
 		})
+	}
+}
+
+func TestCParityLegacySegments(t *testing.T) {
+	root := t.TempDir()
+	journal := filepath.Join(root, "journal")
+	stats := filepath.Join(root, "stats", "llm_usage")
+	for _, dir := range []string{journal, stats} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const stamp = "2026-01-02T03:04:05.987654321+09:00"
+	for i, id := range []string{"one", "two"} {
+		ev := domainjournal.Event{ID: id, Time: stamp, Domain: "task", Type: "task_upsert", SchemaVersion: 1, Trace: domainjournal.Trace{Target: "console", TopicID: "notes", TaskID: id}, Payload: JSON(t, map[string]any{"task": map[string]string{"id": id, "task": "silver " + id}})}
+		rec := llmstats.RequestRecord{TS: stamp, Provider: "OpenAI", APIBase: "https://example.invalid:8443/v1/?hidden=x", Model: "fixture", RunID: id, InputTokens: 11, OutputTokens: 3, CachedInputTokens: 5, CostCurrency: "usd", TotalCost: 0.25}
+		for name, data := range map[string][]byte{filepath.Join(journal, fmt.Sprintf("events.%018d.jsonl", i+1)): JSON(t, ev), filepath.Join(stats, fmt.Sprintf("since-2026-01-02-%04d.jsonl", i+1)): JSON(t, rec)} {
+			if err := os.WriteFile(name, append([]byte("malformed\n\n"), data...), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// A non-regular segment must not cause partial commits or advance the version.
+	blocked := filepath.Join(journal, "events.000000000000000003.jsonl")
+	if err := os.Symlink("events.000000000000000001.jsonl", blocked); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Getenv("MORPH_C_BIN"), "chat", "--model", "fixture", "--state-dir", root)
+	cmd.Dir = root
+	cmd.Env = []string{"HOME=" + root, "MISTER_MORPH_FILE_STATE_DIR=" + root}
+	if err := cmd.Run(); err == nil {
+		t.Fatal("accepted symlink")
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(journal, "journal.db")+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRow("pragma user_version").Scan(&version); err != nil || version != 0 {
+		t.Fatalf("rollback: %d %v", version, err)
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		runState(t, root, "chat", "--model", "fixture")
+	}
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM journal_import_rejects WHERE line=1").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("rejects: %d %v", count, err)
+	}
+	j, err := domainjournal.New(domainjournal.JournalOptions{Dir: journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	var ids []string
+	if err := j.Replay(func(r domainjournal.Record) error { ids = append(ids, r.Event.ID); return nil }); err != nil || strings.Join(ids, ",") != "one,two" {
+		t.Fatalf("replay %v %v", ids, err)
+	}
+	if hits, _, err := j.Search(domainjournal.SearchOptions{Query: "silver", AllAudiences: true}); err != nil || len(hits) != 2 {
+		t.Fatalf("search: %v %v", hits, err)
+	}
+	ctx := context.Background()
+	store, err := llmstats.OpenUsageStore(ctx, filepath.Join(root, "usage.db"), llmstats.UsageStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	rows, err := store.Records(ctx, 0)
+	if err != nil || len(rows) != 2 || rows[0].TotalTokens != 14 || rows[0].APIHost != "example.invalid" || rows[0].APIBase != "https://example.invalid:8443/v1" || rows[0].TotalCost != 0.25 {
+		t.Fatalf("usage: %+v %v", rows, err)
+	}
+	bad, err := store.ImportRejects(ctx)
+	if err != nil || bad.Count != 2 || len(bad.Rejects) != 2 {
+		t.Fatalf("rejects: %+v %v", bad, err)
+	}
+}
+
+func TestCParityStateFiles(t *testing.T) {
+	src := t.TempDir()
+	files := map[string]string{
+		"persona/identity.yaml": "name: Fixture\nname_alts: [Alice, Bob]\n",
+		"persona/soul.md":       "Example soul\n",
+		"HEARTBEAT.md":          "# Heartbeat Checklist\n\n## [off] Review\n\nRead notes\n",
+		"contacts/ACTIVE.md":    "# Active Contacts\n\n```yaml\ncontact_id: test_user\nnickname: Pat\n```\n",
+		"cron.yaml":             "version: 1\ntasks:\n  - id: daily\n    cron: '0 10 * * *'\n    content: Check inbox\n",
+	}
+	for name, body := range files {
+		path := filepath.Join(src, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for round := 0; round < 2; round++ {
+		root, dst := t.TempDir(), t.TempDir()
+		runState(t, root, "state", "import", src)
+		runState(t, root, "state", "export", dst)
+		for name, want := range map[string]string{"persona/identity.yaml": "Bob", "persona/soul.md": "Example soul", "HEARTBEAT.md": "[off] Review", "contacts/ACTIVE.md": "test_user", "cron.yaml": "Check inbox"} {
+			b, err := os.ReadFile(filepath.Join(dst, name))
+			if err != nil || strings.Count(string(b), want) < 1 {
+				t.Fatalf("round %d %s: %v %q", round, name, err, b)
+			}
+			if round > 0 {
+				prev, err := os.ReadFile(filepath.Join(src, name))
+				if err != nil || string(prev) != string(b) {
+					t.Fatalf("%s changed on reimport: %v %q -> %q", name, err, prev, b)
+				}
+			}
+		}
+		src = dst
 	}
 }

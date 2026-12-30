@@ -13,6 +13,7 @@ bool store_pairing_code(const char *root, char code[44], char rid[65], bool rota
 char *sqlite_topic_ids(sqlite3 *, const char *);
 int sql_scalar(sqlite3 *, const char *);
 bool replace_settings(sqlite3 *, J *);
+bool import_segments(sqlite3 *, const char *, bool);
 bool sql_exec(sqlite3 *, const char *);
 int64_t utc_now(char stamp[32]);
 bool record_id(char id[41], const char *);

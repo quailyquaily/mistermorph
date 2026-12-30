@@ -1,6 +1,5 @@
 #include "state.h"
 #include "schema.inc"
-#include <dirent.h>
 #include <errno.h>
 #include <sys/stat.h>
 
@@ -34,30 +33,6 @@ int sql_scalar(sqlite3 *db, const char *sql) {
     return result;
 }
 
-// Go steps with Apply callbacks import old files. Never stamp them complete
-// when an import is needed or the source directory cannot be inspected.
-static bool no_legacy(const char *root, bool journal) {
-    char *path;
-    if (asprintf(&path, "%s/%s", root, journal ? "journal" : "stats/llm_usage") < 0) return false;
-    DIR *d = opendir(path);
-    int err = errno;
-    free(path);
-    if (!d) return err == ENOENT;
-    bool clear = true;
-    struct dirent *item;
-    errno = 0;
-    while ((item = readdir(d))) {
-        const char *name = item->d_name;
-        if (*name != '.' && (!journal || !strncmp(name, "events.", 7))) {
-            clear = false;
-            break;
-        }
-    }
-    if (errno) clear = false;
-    closedir(d);
-    return clear;
-}
-
 static bool migrate(sqlite3 *db, const char *root, const char *const *steps, int count) {
     int version = sql_scalar(db, "PRAGMA user_version");
     if (version < 0 || version > count) return false;
@@ -66,10 +41,8 @@ static bool migrate(sqlite3 *db, const char *root, const char *const *steps, int
     for (int i = version; i < count; i++) {
         if (steps[i]) {
             if (!sql_exec(db, steps[i])) return false;
-        } else if (!no_legacy(root, steps == journal_steps)) {
-            fprintf(stderr, "state: import legacy JSONL with the Go runtime first\n");
+        } else if (!import_segments(db, root, steps == journal_steps))
             return false;
-        }
     }
     if (steps == usage_steps) {
         int have = sql_scalar(
