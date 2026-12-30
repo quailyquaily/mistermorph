@@ -1,0 +1,84 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "channel-lark",
+  "id": "com.mistermorph.channel-lark",
+  "title": "Lark / Feishu",
+  "description": "Lark / Feishu bot over the long-connection WebSocket for direct messages and group chats.",
+  "version": "0.1.0",
+  "logo": "logo.png",
+  "channel": {
+    "id": "lark",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["lark:", "lark_user:"],
+    "max_text_length": 4000,
+    "max_file_bytes": 20971520,
+    "stream_min_interval_ms": 900,
+    "group_trigger_default": "strict",
+    "capabilities": [
+      "group",
+      "stream",
+      "edit",
+      "delete",
+      "reactions",
+      "files",
+      "photos",
+      "voice",
+      "approvals",
+      "questions"
+    ]
+  },
+  "config": [
+    {
+      "key": "app_id",
+      "label": "App ID",
+      "type": "string",
+      "required": true,
+      "env": "LARK_APP_ID",
+      "placeholder": "cli_...",
+      "description": "App ID of the Lark / Feishu custom app."
+    },
+    {
+      "key": "app_secret",
+      "label": "App Secret",
+      "type": "secret",
+      "required": true,
+      "env": "LARK_APP_SECRET",
+      "description": "App Secret of the Lark / Feishu custom app."
+    },
+    {
+      "key": "group_trigger_mode",
+      "label": "Group Trigger Mode",
+      "type": "select",
+      "default": "strict",
+      "description": "Strict answers mentions and replies to the bot only. Smart and Talkative read every group message the app receives.",
+      "options": [
+        { "value": "strict", "label": "Strict (mentions and replies only)" },
+        { "value": "smart", "label": "Smart (LLM addressing)" },
+        { "value": "talkative", "label": "Talkative (LLM addressing + interjections)" }
+      ]
+    },
+    {
+      "key": "allowed_chat_ids",
+      "label": "Allowed Chat IDs",
+      "type": "string",
+      "placeholder": "oc_a1b2c3, oc_d4e5f6",
+      "description": "Chat IDs (oc_...), separated by commas or new lines. Leave empty to allow every chat the bot is in."
+    },
+    {
+      "key": "owner_user_ids",
+      "label": "Owner User IDs",
+      "type": "string",
+      "placeholder": "ou_a1b2c3",
+      "description": "Open IDs (ou_...) of the users who own this agent, separated by commas or new lines. Their direct messages are the owner's, and heartbeat notifications go to them."
+    },
+    {
+      "key": "base_url",
+      "label": "Open API Base URL",
+      "type": "string",
+      "default": "https://open.feishu.cn/open-apis",
+      "placeholder": "https://open.feishu.cn/open-apis",
+      "description": "https://open.feishu.cn/open-apis for Feishu, https://open.larksuite.com/open-apis for Lark."
+    }
+  ]
+}
