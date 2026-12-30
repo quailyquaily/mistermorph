@@ -19,7 +19,6 @@ import (
 	larktools "github.com/quailyquaily/mistermorph/tools/lark"
 	mixintools "github.com/quailyquaily/mistermorph/tools/mixin"
 	slacktools "github.com/quailyquaily/mistermorph/tools/slack"
-	telegramtools "github.com/quailyquaily/mistermorph/tools/telegram"
 )
 
 // Tool is one tool as the model sees it.
@@ -63,10 +62,10 @@ func Build() Catalog {
 	channels := map[string][]tools.Tool{
 		"console": {preview, install, pluginPreview, pluginInstall},
 		"telegram": {
-			telegramtools.NewSendFileTool(nil, 0, 0, "", 0),
-			telegramtools.NewSendPhotoTool(nil, 0, 0, "", 0),
-			telegramtools.NewSendVoiceTool(nil, 0, 0, "", 0, nil),
-			telegramtools.NewReactTool(nil, 0, 0, nil),
+			dmtools.NewSendFileTool("Telegram", nil, "", 20<<20),
+			pluginchannel.NewSendPhotoToolForSchema("Telegram"),
+			pluginchannel.NewSendVoiceToolForSchema("Telegram"),
+			pluginchannel.NewReactToolForSchema("Telegram"),
 		},
 		"slack": {
 			slacktools.NewSendFileTool(nil, "", "", nil, "", 0),

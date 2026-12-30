@@ -19,6 +19,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/workspace"
 	"github.com/spf13/viper"
@@ -102,8 +103,12 @@ func loadRuntimeSnapshotFromReader(v *viper.Viper) runtimeSnapshot {
 			ToolSearch:                 runtimeTools.ToolSearch,
 			CodeMode:                   runtimeTools.CodeMode,
 		},
-		Guard:               guardConfig,
-		Telegram:            channelopts.TelegramConfigFromReader(v),
+		Guard: guardConfig,
+		Telegram: telegramSnapshot{
+			Base:   channelopts.PluginChannelConfigFromReader(v),
+			Run:    telegramlegacy.RunSettingsFromReader(v),
+			Config: telegramlegacy.LegacyConfig(v),
+		},
 		Slack:               channelopts.SlackConfigFromReader(v),
 		Mixin:               channelopts.MixinConfigFromReader(v),
 		WeChat:              channelopts.WeChatConfigFromReader(v),

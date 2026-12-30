@@ -254,13 +254,16 @@ Shell defaults are platform-specific:
 
 ## Telegram
 
+Telegram is run by the built-in `channel-telegram` plugin, configured in Console **Settings › Channels › Telegram** or with `morph plugins config channel-telegram` (`bot_token`, `group_trigger_mode`, `allowed_chat_ids`, `owner_user_ids`, `poll_timeout_seconds`, `base_url`). The keys below are those of the Go runtime it replaced. They are still read: the first five as a fallback for a setting the plugin does not have saved, the rest as how the channel is run.
+
 - `telegram.bot_token`
 - `telegram.allowed_chat_ids`
-- `telegram.group_trigger_mode`
+- `telegram.group_trigger_mode` (unset means the plugin's default, `strict`)
 - `telegram.record_untriggered`
 - `telegram.addressing_confidence_threshold`
 - `telegram.addressing_interject_threshold`
 - `telegram.poll_timeout`
+- `telegram.base_url`
 - `telegram.task_timeout`
 - `telegram.max_concurrency`
 - `telegram.serve_listen`

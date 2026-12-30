@@ -184,3 +184,19 @@ func TestDiscordReferences(t *testing.T) {
 		t.Fatal("a channel reference was taken as a user")
 	}
 }
+
+// A forum topic's chat id is read in the form the Telegram channel gives it ("<chat>/<thread>")
+// and in the form the bus keys it ("<chat>_<thread>").
+func TestParseTelegramChatIDHintForumTopic(t *testing.T) {
+	for _, raw := range []string{"tg:-100123/77", "tg:-100123_77", " tg:-100123/77 "} {
+		chatID, hasHint, err := ParseTelegramChatIDHint(raw)
+		if err != nil || !hasHint || chatID != -100123 {
+			t.Fatalf("ParseTelegramChatIDHint(%q) = %d, %v, %v", raw, chatID, hasHint, err)
+		}
+	}
+	for _, raw := range []string{"tg:-100123/", "tg:-100123/0", "tg:-100123/-7", "tg:-100123/7/8", "tg:-100123/7_8", "tg:/77", "tg:-100123/abc"} {
+		if _, _, err := ParseTelegramChatIDHint(raw); err == nil {
+			t.Fatalf("ParseTelegramChatIDHint(%q) was accepted", raw)
+		}
+	}
+}

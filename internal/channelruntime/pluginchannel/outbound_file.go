@@ -1,0 +1,75 @@
+package pluginchannel
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/quailyquaily/mistermorph/internal/filecache"
+)
+
+// stageOutboundFile returns the path to hand a plugin's sendFile for a file the process itself
+// sends (livesend.SendFile: the caller has checked that the file may be sent). The host a plugin
+// runs in reads no file outside file_cache_dir, whatever path the plugin passes it; that rule
+// stays. A file already under the cache is passed as it is. Any other is copied to a folder of
+// its own under <cache>/<channel>/outbound, and discard removes the copy once the send is over.
+func stageOutboundFile(cacheDir, channelID, filePath, filename string, maxBytes int64) (path string, discard func(), err error) {
+	discard = func() {}
+	cacheDir = strings.TrimSpace(cacheDir)
+	filePath = strings.TrimSpace(filePath)
+	if cacheDir == "" || filePath == "" {
+		// The host says what is missing.
+		return filePath, discard, nil
+	}
+	if resolved, resolveErr := filecache.ResolveFile(cacheDir, filePath, 0); resolveErr == nil {
+		return resolved, discard, nil
+	}
+
+	src, err := os.Open(filePath)
+	if err != nil {
+		return "", discard, err
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return "", discard, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", discard, fmt.Errorf("path is not a regular file: %s", filePath)
+	}
+	if maxBytes > 0 && info.Size() > maxBytes {
+		return "", discard, fmt.Errorf("file too large to send (>%d bytes): %s", maxBytes, filePath)
+	}
+
+	parent := filepath.Join(cacheDir, channelID, "outbound")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", discard, err
+	}
+	dir, err := os.MkdirTemp(parent, "send-")
+	if err != nil {
+		return "", discard, err
+	}
+	discard = func() { _ = os.RemoveAll(dir) }
+	name := filecache.SanitizeFilename(firstNonEmpty(filename, filepath.Base(filePath)))
+	if name == "" {
+		name = "attachment"
+	}
+	staged := filepath.Join(dir, name)
+	dst, err := os.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		discard()
+		return "", func() {}, err
+	}
+	// The file may grow while it is read: no more than the size that was checked is copied.
+	_, copyErr := io.Copy(dst, io.LimitReader(src, info.Size()))
+	if closeErr := dst.Close(); copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr != nil {
+		discard()
+		return "", func() {}, copyErr
+	}
+	return staged, discard, nil
+}

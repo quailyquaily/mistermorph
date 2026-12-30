@@ -139,3 +139,21 @@ func TestWeComConversationKey(t *testing.T) {
 		t.Error("accepted a delimiter inside the installation key")
 	}
 }
+
+// A forum topic is read with either separator, and the thread id is kept.
+func TestParseTelegramConversationKeyForumTopic(t *testing.T) {
+	for _, key := range []string{"tg:-100123/77", "tg:-100123_77"} {
+		chatID, threadID, err := ParseTelegramConversationKey(key)
+		if err != nil || chatID != -100123 || threadID != 77 {
+			t.Fatalf("ParseTelegramConversationKey(%q) = %d, %d, %v", key, chatID, threadID, err)
+		}
+	}
+	if chatID, threadID, err := ParseTelegramConversationKey("tg:-100123"); err != nil || chatID != -100123 || threadID != 0 {
+		t.Fatalf("a chat alone = %d, %d, %v", chatID, threadID, err)
+	}
+	for _, key := range []string{"tg:-100123/", "tg:-100123/0", "tg:-100123/7/8", "tg:-100123_7/8", "tg:/77"} {
+		if _, _, err := ParseTelegramConversationKey(key); err == nil {
+			t.Fatalf("ParseTelegramConversationKey(%q) was accepted", key)
+		}
+	}
+}

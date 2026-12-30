@@ -137,3 +137,64 @@ func TestPluginChannelSenderIDWinsOverUsername(t *testing.T) {
 		t.Error("a sender of a channel that is no plugin channel was recorded")
 	}
 }
+
+// A Telegram sender's contact holds what the Go runtime recorded: the username "tg:@<name>" is
+// found by, the private chat a message to them goes to, and the groups they were met in. The
+// contacts of other plugin channels do not get them.
+func TestPluginChannelSenderRecordsTelegramChats(t *testing.T) {
+	defer RegisterPluginChannel(ChannelTelegram, []string{"tg:"})()
+	defer RegisterPluginChannel("notes", []string{"notes:", "notes_user:"})()
+	ctx := context.Background()
+	store, _ := newTestStore(t)
+	service := NewService(store)
+	now := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+
+	ann := InboundSender{Channel: ChannelTelegram, UserID: "5", Username: "Ann", ChatID: "5", ChatType: "dm"}
+	first, err := service.ObservePluginChannelSender(ctx, ann, KindHuman, "Ann Lee", now)
+	if err != nil || first.ContactID != "tg:5" || first.TGUsername != "Ann" || first.TGUserID != 5 || first.TGPrivateChatID != 5 || len(first.TGGroupChatIDs) != 0 {
+		t.Fatalf("after a private message: %+v, %v", first, err)
+	}
+	// contacts_send to tg:@ann finds her by that username, whatever its case.
+	if found, ok, err := service.resolveSendContact(ctx, "tg:@ann"); err != nil || !ok || found.ContactID != "tg:5" {
+		t.Fatalf("resolveSendContact(tg:@ann) = %+v, %v, %v", found, ok, err)
+	}
+
+	// Groups add up, a forum topic counts as its group, and the private chat stays.
+	for i, chat := range []string{"-100123", "-100123/77", "-100456/3"} {
+		ann.ChatID, ann.ChatType = chat, "group"
+		if _, err := service.ObservePluginChannelSender(ctx, ann, KindHuman, "Ann Lee", now.Add(time.Duration(i+1)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _, _ := store.GetContact(ctx, "tg:5")
+	if got.TGPrivateChatID != 5 || !reflect.DeepEqual(got.TGGroupChatIDs, []int64{-100456, -100123}) && !reflect.DeepEqual(got.TGGroupChatIDs, []int64{-100123, -100456}) {
+		t.Fatalf("after group messages: %+v", got)
+	}
+
+	// Someone met in a group only: the group is recorded (a user's private chat has the user's id,
+	// which the contact's own id gives), and a later private message adds the username.
+	bob := InboundSender{Channel: ChannelTelegram, UserID: "6", ChatID: "-100123/77", ChatType: "group"}
+	met, err := service.ObservePluginChannelSender(ctx, bob, KindHuman, "Bob", now)
+	if err != nil || met.TGUsername != "" || met.TGUserID != 6 || !reflect.DeepEqual(met.TGGroupChatIDs, []int64{-100123}) {
+		t.Fatalf("met in a group: %+v, %v", met, err)
+	}
+	bob.Username, bob.ChatID, bob.ChatType = "bob", "6", "dm"
+	met, err = service.ObservePluginChannelSender(ctx, bob, KindHuman, "Bob", now.Add(time.Minute))
+	if err != nil || met.TGUsername != "bob" || met.TGPrivateChatID != 6 || !reflect.DeepEqual(met.TGGroupChatIDs, []int64{-100123}) {
+		t.Fatalf("after his private message: %+v, %v", met, err)
+	}
+
+	// A contact written as tg:@cy before Cy wrote is his, and gets the same.
+	if _, err := service.UpsertContact(ctx, Contact{ContactID: "tg:@cy", Kind: KindHuman, Channel: ChannelTelegram, ContactNickname: "Cy (written)"}, now); err != nil {
+		t.Fatal(err)
+	}
+	cy, err := service.ObservePluginChannelSender(ctx, InboundSender{Channel: ChannelTelegram, UserID: "8", Username: "cy", ChatID: "8", ChatType: "dm"}, KindHuman, "Cy", now)
+	if err != nil || cy.ContactID != "tg:@cy" || cy.ContactNickname != "Cy (written)" || cy.TGUserID != 8 || cy.TGPrivateChatID != 8 || cy.TGUsername != "cy" {
+		t.Fatalf("the written contact: %+v, %v", cy, err)
+	}
+
+	other, err := service.ObservePluginChannelSender(ctx, InboundSender{Channel: "notes", UserID: "42", Username: "ada", ChatID: "42", ChatType: "dm"}, KindHuman, "Ada", now)
+	if err != nil || other.TGUsername != "" || other.TGUserID != 0 || other.TGPrivateChatID != 0 || len(other.TGGroupChatIDs) != 0 {
+		t.Fatalf("a sender of another channel: %+v, %v", other, err)
+	}
+}

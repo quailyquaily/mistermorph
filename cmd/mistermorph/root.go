@@ -144,6 +144,7 @@ func newRootRuntime() *rootRuntime {
 	cmd.RunE = chat.RunE
 	cmd.Flags().AddFlagSet(chat.Flags())
 
+	// `morph telegram` runs the built-in channel-telegram plugin, as `morph plugins channel telegram` does.
 	telegramRuntime := newChannelCommandRuntime()
 	cmd.AddCommand(telegramcmd.NewCommand(telegramcmd.Dependencies{
 		Dependencies:       telegramRuntime.Dependencies(registryResolver, guardResolver),

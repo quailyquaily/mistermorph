@@ -1,0 +1,86 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "channel-telegram",
+  "id": "com.mistermorph.channel-telegram",
+  "title": "Telegram",
+  "description": "Telegram bot for private chats, groups, and forum topics.",
+  "version": "0.1.0",
+  "logo": "logo.png",
+  "channel": {
+    "id": "telegram",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["tg:"],
+    "max_text_length": 4000,
+    "max_file_bytes": 20971520,
+    "stream_min_interval_ms": 900,
+    "group_trigger_default": "strict",
+    "capabilities": [
+      "dm",
+      "group",
+      "stream",
+      "edit",
+      "delete",
+      "typing",
+      "reactions",
+      "files",
+      "photos",
+      "voice",
+      "approvals",
+      "questions"
+    ]
+  },
+  "config": [
+    {
+      "key": "bot_token",
+      "label": "Bot Token",
+      "type": "secret",
+      "required": true,
+      "env": "TELEGRAM_BOT_TOKEN",
+      "placeholder": "Bot token from @BotFather"
+    },
+    {
+      "key": "group_trigger_mode",
+      "label": "Group Trigger Mode",
+      "type": "select",
+      "default": "strict",
+      "description": "Strict answers mentions and replies only. Smart and Talkative read every group message and need Bot Privacy Mode turned off in @BotFather.",
+      "options": [
+        { "value": "strict", "label": "Strict (mentions and replies only)" },
+        { "value": "smart", "label": "Smart (LLM addressing)" },
+        { "value": "talkative", "label": "Talkative (LLM addressing + interjections)" }
+      ]
+    },
+    {
+      "key": "allowed_chat_ids",
+      "label": "Allowed Chat IDs",
+      "type": "string",
+      "placeholder": "Comma-separated chat IDs",
+      "description": "Private chat, group, and supergroup IDs the bot answers in (send /id to the bot to see a chat's ID). Leave empty to allow every chat."
+    },
+    {
+      "key": "owner_user_ids",
+      "label": "Owner User IDs",
+      "type": "string",
+      "placeholder": "Comma-separated numeric user IDs",
+      "description": "Telegram users treated as the agent's owner in private chats."
+    },
+    {
+      "key": "poll_timeout_seconds",
+      "label": "Poll Timeout (seconds)",
+      "type": "number",
+      "default": 30,
+      "min": 1,
+      "max": 60,
+      "integer": true,
+      "description": "How long one getUpdates long poll waits for new messages."
+    },
+    {
+      "key": "base_url",
+      "label": "API Base URL",
+      "type": "string",
+      "placeholder": "https://api.telegram.org",
+      "description": "Leave empty for the default Telegram Bot API endpoint."
+    }
+  ]
+}

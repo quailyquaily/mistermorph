@@ -15,8 +15,8 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
-	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	whatsappruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/whatsapp"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
@@ -24,7 +24,9 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/mcphost"
 	"github.com/quailyquaily/mistermorph/internal/mixinapi"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -36,6 +38,8 @@ type BotRunner interface {
 	Close() error
 }
 
+// TelegramOptions runs a Telegram bot. The bot is the built-in channel-telegram plugin: a field
+// left zero takes the runtime's telegram.* config key, then the plugin's default.
 type TelegramOptions struct {
 	BotToken                      string
 	AllowedChatIDs                []int64
@@ -45,7 +49,9 @@ type TelegramOptions struct {
 	GroupTriggerMode              string
 	AddressingConfidenceThreshold float64
 	AddressingInterjectThreshold  float64
-	Hooks                         TelegramHooks
+	// Deprecated: Hooks are not called. They observed the Go Telegram runtime, which the
+	// channel-telegram plugin replaced.
+	Hooks TelegramHooks
 }
 
 type SlackOptions struct {
@@ -87,15 +93,43 @@ type WhatsAppOptions struct {
 	MaxConcurrency int
 }
 
+// TelegramHooks observed the Go Telegram runtime.
+//
+// Deprecated: the hooks are not called; see TelegramOptions.Hooks.
 type TelegramHooks struct {
 	OnInbound  func(TelegramInboundEvent)
 	OnOutbound func(TelegramOutboundEvent)
 	OnError    func(TelegramErrorEvent)
 }
 
-type TelegramInboundEvent = telegramruntime.InboundEvent
-type TelegramOutboundEvent = telegramruntime.OutboundEvent
-type TelegramErrorEvent = telegramruntime.ErrorEvent
+// Deprecated: see TelegramHooks.
+type TelegramInboundEvent struct {
+	ChatID          int64
+	MessageThreadID int64
+	MessageID       int64
+	ChatType        string
+	FromUserID      int64
+	Text            string
+	MentionUsers    []string
+}
+
+// Deprecated: see TelegramHooks.
+type TelegramOutboundEvent struct {
+	ChatID           int64
+	MessageThreadID  int64
+	ReplyToMessageID int64
+	Text             string
+	CorrelationID    string
+	Kind             string
+}
+
+// Deprecated: see TelegramHooks.
+type TelegramErrorEvent struct {
+	Stage     string
+	ChatID    int64
+	MessageID int64
+	Err       error
+}
 
 type SlackHooks struct {
 	OnInbound  func(SlackInboundEvent)
@@ -194,29 +228,99 @@ func (r *telegramBotRunner) Run(ctx context.Context) error {
 		defer func() {
 			runErr = errors.Join(runErr, cleanup())
 		}()
-		runOpts, err := channelopts.BuildTelegramRunOptions(snap.Telegram, channelopts.TelegramInput{
-			BotToken:                      strings.TrimSpace(r.opts.BotToken),
-			AllowedChatIDs:                append([]int64(nil), r.opts.AllowedChatIDs...),
-			GroupTriggerMode:              strings.TrimSpace(r.opts.GroupTriggerMode),
-			AddressingConfidenceThreshold: r.opts.AddressingConfidenceThreshold,
-			AddressingInterjectThreshold:  r.opts.AddressingInterjectThreshold,
-			PollTimeout:                   r.opts.PollTimeout,
-			TaskTimeout:                   r.opts.TaskTimeout,
-			MaxConcurrency:                r.opts.MaxConcurrency,
-			Hooks:                         r.runtimeHooks(),
-			InspectPrompt:                 r.rt.inspect.Prompt,
-			InspectRequest:                r.rt.inspect.Request,
-		})
-		if err != nil {
-			return err
+		if h := r.opts.Hooks; h.OnInbound != nil || h.OnOutbound != nil || h.OnError != nil {
+			logger := snap.Logger
+			if logger == nil {
+				logger = slog.Default()
+			}
+			logger.Warn("telegram_hooks_not_called", "reason", "Telegram runs as the channel-telegram plugin")
 		}
+		runOpts := r.runOptions(snap)
 		runOpts.EngineToolsConfig.SpawnEnabled = runOpts.EngineToolsConfig.SpawnEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinSpawn)
 		runOpts.EngineToolsConfig.CoderEnabled = runOpts.EngineToolsConfig.CoderEnabled && r.rt.isBuiltinToolSelected(toolsutil.BuiltinCoder)
-		runOpts.Server.Poke, runOpts.Server.CronRun, runOpts.JobTriggers = jobs.Poke, jobs.CronRun, jobs.Triggers
+		runOpts.Poke, runOpts.CronRun, runOpts.JobTriggers = jobs.Poke, jobs.CronRun, jobs.Triggers
 		deps := r.rt.telegramDependencies(snap)
 		deps.CommonDependencies = common
 		return r.rt.buildDeps.channels.telegram(runCtx, deps, runOpts)
 	})
+}
+
+// runOptions are the plugin channel's run options: the plugin's settings from the options, then
+// from the runtime's telegram.* keys.
+func (r *telegramBotRunner) runOptions(snap runtimeSnapshot) pluginchannel.RunOptions {
+	cfg := snap.Telegram
+	values := map[string]any{}
+	for key, value := range cfg.Config {
+		values[key] = value
+	}
+	token := strings.TrimSpace(r.opts.BotToken)
+	values["bot_token"] = token
+	if len(r.opts.AllowedChatIDs) > 0 {
+		ids := make([]string, 0, len(r.opts.AllowedChatIDs))
+		for _, id := range r.opts.AllowedChatIDs {
+			ids = append(ids, fmt.Sprint(id))
+		}
+		values["allowed_chat_ids"] = strings.Join(ids, ",")
+	}
+	if mode := strings.ToLower(strings.TrimSpace(r.opts.GroupTriggerMode)); mode != "" {
+		values["group_trigger_mode"] = mode
+	}
+	if seconds := int(r.opts.PollTimeout / time.Second); seconds > 0 {
+		values["poll_timeout_seconds"] = min(max(seconds, 1), 60)
+	}
+	mode, _ := values["group_trigger_mode"].(string)
+
+	first := func(candidates ...float64) float64 {
+		for _, v := range candidates {
+			if v > 0 {
+				return v
+			}
+		}
+		return 0
+	}
+	taskTimeout := r.opts.TaskTimeout
+	if taskTimeout <= 0 {
+		taskTimeout = cfg.Run.TaskTimeout
+	}
+	if taskTimeout <= 0 {
+		taskTimeout = cfg.Base.GlobalTaskTimeout
+	}
+	maxConcurrency := r.opts.MaxConcurrency
+	if maxConcurrency <= 0 {
+		maxConcurrency = cfg.Run.MaxConcurrency
+	}
+	if maxConcurrency <= 0 {
+		maxConcurrency = cfg.Base.MaxConcurrency
+	}
+	return pluginchannel.RunOptions{
+		Config:                        values,
+		RedactSecrets:                 []string{token},
+		GroupTriggerMode:              mode,
+		RecordUntriggered:             cfg.Run.RecordUntriggered,
+		AddressingConfidenceThreshold: first(r.opts.AddressingConfidenceThreshold, cfg.Run.AddressingConfidenceThreshold, cfg.Base.DefaultAddressingConfidenceThreshold),
+		AddressingInterjectThreshold:  first(r.opts.AddressingInterjectThreshold, cfg.Run.AddressingInterjectThreshold, cfg.Base.DefaultAddressingInterjectThreshold),
+		TaskTimeout:                   taskTimeout,
+		MaxConcurrency:                maxConcurrency,
+		FileCacheDir:                  cfg.Base.FileCacheDir,
+		ServerListen:                  cfg.Run.ServerListen,
+		ServerAuthToken:               cfg.Base.ServerAuthToken,
+		ServerMaxQueue:                cfg.Base.ServerMaxQueue,
+		BusMaxInFlight:                cfg.Base.BusMaxInFlight,
+		AgentLimits:                   cfg.Base.AgentLimits,
+		EngineToolsConfig:             cfg.Base.EngineToolsConfig,
+		InspectPrompt:                 r.rt.inspect.Prompt,
+		InspectRequest:                r.rt.inspect.Request,
+	}
+}
+
+// runTelegramPlugin runs the Telegram channel plugin of the runtime's state folder.
+func runTelegramPlugin(ctx context.Context, deps pluginchannel.Dependencies, opts pluginchannel.RunOptions) error {
+	plugin, err := telegramlegacy.LoadPlugin(plugins.NewStore(deps.RuntimePaths.StateDir))
+	if err != nil {
+		return err
+	}
+	opts.Plugin = plugin
+	return pluginchannel.Run(ctx, deps, opts)
 }
 
 func (r *telegramBotRunner) Close() error {
@@ -300,7 +404,7 @@ func runChannelLoop(ctx context.Context, state *runState, name string, rt *Runti
 
 // channelRunners start the channel runtimes; tests replace them with fakes.
 type channelRunners struct {
-	telegram func(context.Context, telegramruntime.Dependencies, telegramruntime.RunOptions) error
+	telegram func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
 	slack    func(context.Context, slackruntime.Dependencies, slackruntime.RunOptions) error
 	mixin    func(context.Context, mixinruntime.Dependencies, mixinruntime.RunOptions) error
 	wechat   func(context.Context, accountdm.Dependencies, wechatruntime.RunOptions) error
@@ -309,7 +413,7 @@ type channelRunners struct {
 
 func normalizeChannelRunners(in channelRunners) channelRunners {
 	if in.telegram == nil {
-		in.telegram = telegramruntime.Run
+		in.telegram = runTelegramPlugin
 	}
 	if in.slack == nil {
 		in.slack = slackruntime.Run
@@ -519,15 +623,6 @@ func mapRuntimeHook[T any](fn func(T)) func(context.Context, T) {
 	}
 }
 
-func (r *telegramBotRunner) runtimeHooks() telegramruntime.Hooks {
-	h := r.opts.Hooks
-	return telegramruntime.Hooks{
-		OnInbound:  mapRuntimeHook(h.OnInbound),
-		OnOutbound: mapRuntimeHook(h.OnOutbound),
-		OnError:    mapRuntimeHook(h.OnError),
-	}
-}
-
 func (r *slackBotRunner) runtimeHooks() slackruntime.Hooks {
 	h := r.opts.Hooks
 	return slackruntime.Hooks{
@@ -671,9 +766,9 @@ func (rt *Runtime) sharedDependencies(snap runtimeSnapshot) depsutil.CommonDepen
 	}
 }
 
-func (rt *Runtime) telegramDependencies(snap runtimeSnapshot) telegramruntime.Dependencies {
+func (rt *Runtime) telegramDependencies(snap runtimeSnapshot) pluginchannel.Dependencies {
 	base := rt.sharedDependencies(snap)
-	return telegramruntime.Dependencies{
+	return pluginchannel.Dependencies{
 		CommonDependencies: base,
 		HandleModelCommand: func(text string) (string, bool, error) {
 			return llmselect.ExecuteCommandText(snap.LLMValues, rt.selection, text)

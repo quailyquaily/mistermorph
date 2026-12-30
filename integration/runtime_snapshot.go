@@ -14,6 +14,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 )
 
@@ -28,7 +29,7 @@ type runtimeSnapshot struct {
 	StaticRegistry      toolsutil.StaticRegistryConfig
 	Registry            registrySnapshot
 	Guard               guard.Snapshot
-	Telegram            channelopts.TelegramConfig
+	Telegram            telegramSnapshot
 	Slack               channelopts.SlackConfig
 	Mixin               channelopts.MixinConfig
 	WeChat              channelopts.WeChatConfig
@@ -85,4 +86,12 @@ func cloneSkillsConfig(in skillsutil.SkillsConfig) skillsutil.SkillsConfig {
 	out.Roots = append([]string(nil), in.Roots...)
 	out.Requested = append([]string(nil), in.Requested...)
 	return out
+}
+
+// telegramSnapshot is what the runtime's config says about the Telegram bot: what every plugin
+// channel reads, how the legacy telegram.* keys run it, and the plugin's settings those keys give.
+type telegramSnapshot struct {
+	Base   channelopts.PluginChannelConfig
+	Run    telegramlegacy.RunSettings
+	Config map[string]any
 }

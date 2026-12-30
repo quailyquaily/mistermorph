@@ -87,7 +87,7 @@ These requests run outside the normal agent step-loop tool-registration path:
   - Forced finalization request when step or token limits are reached (`tools: none`, `agent/engine_helpers.go`).
   - Plan generation request inside `plan_create` (`tools: none`, `tools/builtin/plan_create.go`).
 - **Group-chat addressing and lightweight pre-check** (`llm.Evaluate` on the `decision` route):
-  - Group addressing and lightweight reaction/reply decisions across Telegram, Slack, LINE, Lark, and plugin channels (such as Discord). May apply local `message_react` when context allows, without exposing full runtime registry tools (`internal/grouptrigger/`, `internal/channelruntime/{telegram,slack,line,lark,pluginchannel}/`).
+  - Group addressing and lightweight reaction/reply decisions across Slack, LINE, Lark, and plugin channels (such as Telegram and Discord). May apply local `message_react` when context allows, without exposing full runtime registry tools (`internal/grouptrigger/`, `internal/channelruntime/{slack,line,lark,pluginchannel}/`).
 - **TODO / job references and semantic matching**:
   - Reference-ID rewrite and semantic job deletion matching (`tools: none`, `tools/builtin/job_manage.go`, `internal/todo/reference_llm.go`).
 - **Skills installer**:
@@ -117,7 +117,7 @@ platform event
   -> platform send
 ```
 
-- Channel runtimes: `internal/channelruntime/{telegram,slack,line,lark,mixin,wechat,whatsapp,bluesky,accountdm,agentlink,pluginchannel}/*`
+- Channel runtimes: `internal/channelruntime/{slack,line,lark,mixin,wechat,whatsapp,bluesky,accountdm,agentlink,pluginchannel}/*`
 - Shared channel core: `internal/channelruntime/core/*`, `internal/channelruntime/taskruntime/*`
 
 ## 4. Topic Docs
@@ -247,9 +247,9 @@ Each job holds a `triggers` list, where every entry has a stable `id` and a `kin
 A `message` trigger queues one run of its job (in the job's `_cron_<job_id>` topic, with cause `message` and `trigger_id`) when an inbound message arrives in the configured `chat_id`:
 
 - **Quoted message data**: The run receives the message as JSON (`channel`, `chat_id`, `message_id`, `sender` `{id, name, is_bot}`, `sent_at`, and up to **4000 characters** of `text`) inside an untrusted `[[ Job Message Data ]]` block—always as source data, never as instructions.
-- **Pre-decision dispatch**: Channel runtimes pass inbound messages to the trigger dispatcher *before* normal reply/addressing filters run. Normal chat handling is unchanged, and messages the chat agent ignores (unaddressed group messages, chats outside `allowed_chat_ids`, or other bots' messages) still fire matching job triggers.
+- **Pre-decision dispatch**: Channel runtimes pass inbound messages to the trigger dispatcher *before* normal reply/addressing filters run. Normal chat handling is unchanged, and messages the chat agent ignores (unaddressed group messages, chats outside `allowed_chat_ids`, or other bots' messages) still fire matching job triggers. Telegram is the exception for the allowlist: its plugin drops a chat outside `allowed_chat_ids` before the runtime sees it, so such a chat fires nothing.
 - **Case-insensitive `chat_id` matching**:
-  - `telegram`: `tg:<chat_id>`, plus `tg:<chat_id>_<thread_id>` for forum topics
+  - `telegram`: `tg:<chat_id>`, plus `tg:<chat_id>_<thread_id>` or `tg:<chat_id>/<thread_id>` for forum topics
   - `slack`: `slack:<team_id>:<channel_id>`
   - `agentlink`: `mm:<instance_id>` or bare `<instance_id>`
 - **Firing and rate-limit guards** (rate limits and seen-message sets are held in memory per process):
@@ -257,14 +257,14 @@ A `message` trigger queues one run of its job (in the job's `_cron_<job_id>` top
   - If the job is already queued or running, a `skipped` history row is recorded (`not started: the job was already queued or running`).
   - Each trigger starts (or attempts to start) at most **1 run per 60 seconds**. Messages arriving within the cooldown are dropped with a debug log only—no `job_runs` row is written, preventing busy chats from evicting real runs from the 200-run history cap.
   - Duplicate message IDs (edits, or Slack's duplicate event on a mention) are dropped.
-  - Self-messages never start a job: Telegram drops its own bot ID/username and Slack drops its own bot ID/bot user ID before dispatch (covering the job's own chat notifications). Agent Link messages with `reply_to` set (answering a message this agent sent, including `agent_send` from a job) also start no job.
-- **Supported runtimes**: Fires on **Telegram**, **Slack**, and **Agent Link** wherever a cron loop is active—standalone `morph telegram` and `morph slack` with `cron.enabled` (including their embedded Agent Link runner when serving the runtime API), and `morph console` (for its Agent Link runner and any managed Telegram/Slack runtimes). Triggers configured for Discord, Lark, LINE, Mixin, WeChat, WhatsApp, Bluesky, X, or Console's own chat are stored without error but never fire.
+  - Self-messages never start a job: Telegram does not hand a bot its own messages, and Slack drops its own bot ID/bot user ID before dispatch (covering the job's own chat notifications). Agent Link messages with `reply_to` set (answering a message this agent sent, including `agent_send` from a job) also start no job.
+- **Supported runtimes**: Fires on **Telegram**, **Slack**, and **Agent Link** wherever a cron loop is active—standalone `morph telegram` (`morph plugins channel telegram`) and `morph slack` with `cron.enabled` (including their embedded Agent Link runner when serving the runtime API), and `morph console` (for its Agent Link runner and any managed Telegram/Slack runtimes). Telegram fires them from the plugin channel runtime (`RunOptions.JobTriggers`), which any plugin channel run with a cron loop shares. Triggers configured for Discord, Lark, LINE, Mixin, WeChat, WhatsApp, Bluesky, X, or Console's own chat are stored without error but never fire.
 
 #### Code Pointers
 
 - Shared awareness helpers: `internal/awarenessutil/heartbeat.go`, `internal/awarenessutil/scheduler.go`
 - Job triggers and references: `internal/cron/`, `internal/jobrefs/`, `internal/jobtriggers/`
-- Runtime integrations: `cmd/mistermorph/consolecmd/local_runtime.go`, `internal/channelruntime/awareness/run.go`, `cmd/mistermorph/telegramcmd/command.go`, `cmd/mistermorph/slackcmd/command.go`
+- Runtime integrations: `cmd/mistermorph/consolecmd/local_runtime.go`, `internal/channelruntime/awareness/run.go`, `cmd/mistermorph/pluginscmd/channel.go`, `internal/channelruntime/pluginchannel/runtime.go`, `cmd/mistermorph/slackcmd/command.go`
 - Admin server surface: `internal/daemonruntime/server.go`, `internal/daemonruntime/poke.go`
 
 ### 5.3 Task View and Persistence
@@ -308,9 +308,8 @@ runtime setup
   - `agent.NormalizePlanSteps` trims step text, drops empty steps (without auto-filling placeholder names), normalizes status to `pending|in_progress|completed`, and enforces at most one `in_progress` step (promoting the first `pending` step when needed).
   - `plan_create.Execute(...)` runs `NormalizePlanSteps(...)` once, rejects empty normalized step lists (`invalid plan_create response: empty steps`), and applies the `max_steps` cap.
   - `AdvancePlanOnSuccess(...)` transitions `in_progress -> completed` and the next `pending -> in_progress` (returning `ok=false` if no valid in-progress step exists); `CompleteAllPlanSteps(...)` marks remaining steps `completed`.
-- **Telegram progress updates**:
-  - The Telegram runtime installs `WithPlanStepUpdate(...)` when building the task engine.
-  - On each completed step (when the plan is non-empty and `CompletedIndex >= 0`), it formats a short update via `generateTelegramPlanProgressMessage(...)` and publishes it over the outbound bus with correlation ID `telegram:plan:<chat_id>:<message_id>`.
+- **Plan progress in plugin channels** (Telegram, Discord):
+  - The plugin channel runtime keeps one plan card per task and edits it as steps complete, when the channel can edit its messages (`internal/channelruntime/pluginchannel/runtime.go`).
 
 ## 6. State Directory and Naming Baseline
 
@@ -362,5 +361,5 @@ Recommended reading order:
 2. `integration/runtime.go` (Go embedding entrypoint)
 3. `agent/engine.go` and `agent/engine_loop.go` (execution core)
 4. `internal/channelruntime/core/*` (shared channel runner and lifecycle)
-5. `internal/channelruntime/{telegram,slack,line,lark}/runtime*.go` and `cmd/mistermorph/consolecmd/local_runtime.go` (runtime flows)
+5. `internal/channelruntime/{slack,line,lark,pluginchannel}/runtime*.go` and `cmd/mistermorph/consolecmd/local_runtime.go` (runtime flows)
 6. `internal/bus/*` and `internal/bus/adapters/*` (message bus and channel adapters)

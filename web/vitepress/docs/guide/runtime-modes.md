@@ -46,7 +46,7 @@ morph relay serve --listen 0.0.0.0:9090
 
 ## Telegram Bot (`morph telegram`)
 
-Long-polling Telegram bot runtime for private chats, groups, and supergroup topics:
+Long-polling Telegram bot for private chats, groups, and supergroup topics, run by the built-in `channel-telegram` plugin (`morph telegram` is a short form of `morph plugins channel telegram`):
 
 ```bash
 morph telegram --log-level info

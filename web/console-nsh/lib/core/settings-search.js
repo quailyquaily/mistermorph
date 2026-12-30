@@ -65,7 +65,6 @@ const HAND_WRITTEN_FIELDS = {
 
 // Each channel pane's own fields, by i18n key.
 const CHANNEL_FIELDS = {
-  telegram: ["settings_console_telegram_bot_token_label", "settings_console_telegram_allowed_chat_ids_label", "settings_console_group_trigger_label"],
   slack: [
     "settings_console_slack_bot_token_label",
     "settings_console_slack_app_token_label",

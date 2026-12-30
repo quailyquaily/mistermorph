@@ -239,9 +239,9 @@ When `memories.enabled` is `true`, runs with an audience (the owner, a direct-me
 
 ### Channel Subcommands
 
-- **`morph telegram`:** `--telegram-bot-token`, `--telegram-allowed-chat-id` (repeatable), `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`.
+- **`morph telegram`** (runs the built-in `channel-telegram` plugin, like `morph plugins channel telegram`)**:** `--telegram-bot-token`, `--telegram-allowed-chat-id` (repeatable), `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`.
 - **`morph slack`:** `--slack-bot-token`, `--slack-app-token`, `--slack-allowed-team-id` (repeatable), `--slack-allowed-channel-id` (repeatable), `--slack-group-trigger-mode`, `--slack-addressing-confidence-threshold`, `--slack-addressing-interject-threshold`, `--slack-task-timeout`, `--slack-max-concurrency`.
-- **Other channel runtimes:** `morph line`, `morph lark`, `morph mixin`, `morph wechat`, `morph whatsapp`, `morph bluesky` (run `morph <channel> --help` for channel-specific flags), plus built-in JavaScript channel plugins via `morph plugins channel discord` and `morph plugins channel x`.
+- **Other channel runtimes:** `morph line`, `morph lark`, `morph mixin`, `morph wechat`, `morph whatsapp`, `morph bluesky` (run `morph <channel> --help` for channel-specific flags), plus built-in JavaScript channel plugins via `morph plugins channel discord`, `morph plugins channel telegram`, and `morph plugins channel x`.
 
 ### Administration Subcommands
 
@@ -259,7 +259,7 @@ When `memories.enabled` is `true`, runs with an audience (the owner, a direct-me
 - **Provider-specific examples:** `MISTER_MORPH_LLM_AZURE_DEPLOYMENT` (`llm.azure.deployment`), `MISTER_MORPH_LLM_BEDROCK_MODEL_ARN` (`llm.bedrock.model_arn`), `MISTER_MORPH_LLM_BEDROCK_AWS_PROFILE` (`llm.bedrock.aws_profile`), `MISTER_MORPH_LLM_BEDROCK_AWS_SESSION_TOKEN` (`llm.bedrock.aws_session_token`)
 - **Logging:** `MISTER_MORPH_LOGGING_LEVEL`, `MISTER_MORPH_LOGGING_FORMAT`
 - **Console, Server & Relay:** `MISTER_MORPH_SERVER_AUTH_TOKEN`, `MISTER_MORPH_CONSOLE_PASSWORD`, `MISTER_MORPH_CONSOLE_PASSWORD_HASH`, `MISTER_MORPH_RELAY_TOKEN`
-- **Channels:** `MISTER_MORPH_TELEGRAM_BOT_TOKEN`, `MISTER_MORPH_SLACK_BOT_TOKEN`, `MISTER_MORPH_SLACK_APP_TOKEN`
+- **Channels:** `MISTER_MORPH_TELEGRAM_BOT_TOKEN` (or `TELEGRAM_BOT_TOKEN`, the name the `channel-telegram` plugin reads), `MISTER_MORPH_SLACK_BOT_TOKEN`, `MISTER_MORPH_SLACK_APP_TOKEN`
 - **Paths & Chat:** `MISTER_MORPH_FILE_STATE_DIR`, `MISTER_MORPH_WORKSPACE_DIR`, `MISTER_MORPH_FILE_CACHE_DIR`, `MISTER_MORPH_CHAT_COMPACT_MODE`
 
 `llm.supports_image_parts` (`MISTER_MORPH_LLM_SUPPORTS_IMAGE_PARTS`) optionally overrides image-input capability detection for the top-level default `llm` profile (`true` or `false`; any other value is a config error). Leave it unset or empty to auto-detect from the model name; set it explicitly when `llm.model` is a gateway alias or custom model ID. Named profiles configure their own `llm.profiles.<name>.supports_image_parts`.

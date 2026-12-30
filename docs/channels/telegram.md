@@ -1,191 +1,113 @@
-# Telegram Setup and Runtime Policy
+# Telegram
 
-Mister Morph can run as a Telegram bot in private chats, groups, and supergroup forum topics. It polls updates via `getUpdates` (no public webhook required) and delivers replies through the Telegram Bot API.
+Mister Morph ships a built-in JavaScript (`moejs`) channel plugin for Telegram (`channel-telegram`, channel ID `telegram`). It reads updates from the Telegram Bot API by long polling (`getUpdates`) and sends replies through the same API—no webhook server is required. It works in private chats, groups, supergroups, and forum topics.
 
-## 1. Configuration and Quickstart
+The plugin replaces the Go Telegram runtime of earlier versions. A bot configured for that runtime keeps running: see [Settings from before the plugin](#settings-from-before-the-plugin).
 
-Create a bot with `@BotFather` in Telegram, copy its bot token, and supply it via `MISTER_MORPH_TELEGRAM_BOT_TOKEN` (or `telegram.bot_token` in config):
+## Create the bot
 
-```yaml
-telegram:
-  bot_token: ""                     # or MISTER_MORPH_TELEGRAM_BOT_TOKEN
-  allowed_chat_ids: []              # empty allows every chat
-  group_trigger_mode: "talkative"   # strict | smart | talkative
-  record_untriggered: true
-  addressing_confidence_threshold: 0.7
-  addressing_interject_threshold: 0.6
-  poll_timeout: "30s"
-  task_timeout: "0s"                # 0s uses the top-level timeout
-  max_concurrency: 8
-  serve_listen: ""                  # optional /runtime API address (protected by server.auth_token)
-```
+1. In Telegram, talk to `@BotFather`, create a bot, and copy its token.
+2. Keep the token out of version control. Save it in Console **Settings › Channels › Telegram** (stored encrypted in plugin config) or pass `TELEGRAM_BOT_TOKEN` in the environment.
+3. Only for `smart` and `talkative` trigger modes: turn **Group Privacy** off for the bot in `@BotFather`, so it receives every group message. The default `strict` mode works with privacy on.
 
-### Run Standalone (`morph telegram`)
+Turning Group Privacy off does **not** change groups the bot has already joined. Remove the bot from each such group and add it back, or make it a group administrator (see Telegram's [Privacy Mode](https://core.telegram.org/bots/features#privacy-mode) docs).
+
+## Plugin configuration
+
+Configure `channel-telegram` in Console (**Settings › Channels › Telegram**), with `morph plugins config channel-telegram set <key>=<value>`, or with `--set <key>=<value>` on `morph plugins channel telegram`:
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bot_token` | secret | `""` | Bot token from `@BotFather` (falls back to `TELEGRAM_BOT_TOKEN`). Required. |
+| `group_trigger_mode` | enum | `"strict"` | Group trigger policy: `strict`, `smart`, or `talkative`. |
+| `allowed_chat_ids` | string | `""` | Comma- or newline-separated chat IDs the bot answers in (empty allows every chat). |
+| `owner_user_ids` | string | `""` | Comma- or newline-separated user IDs treated as the agent's owner in private chats; heartbeat notifications go to them, or to the allowed chats when none is set. |
+| `poll_timeout_seconds` | int | `30` | Long polling timeout, 1 to 60 seconds. |
+| `base_url` | string | `""` | Bot API address, for a self-hosted Bot API server (defaults to `https://api.telegram.org`). |
+
+Send `/id` to the bot (`/id@bot_username` in a group) to read a chat's and your own ID.
+
+## Run inside Console
+
+In Console, open **Settings › Channels › Telegram**, save `bot_token` (and an optional allowlist), then turn on **Run in Console**, which adds `"plugin:telegram"` to `console.managed_runtimes`. The older name `"telegram"` in that list means the same.
+
+Only one process may poll a bot token. Do not run the same bot inside Console and as a separate `morph telegram` process at the same time: Telegram answers the second one `409 Conflict`, and the channel's status reads `conflict` until the other stops.
+
+## Run standalone from the CLI
 
 ```bash
-export MISTER_MORPH_TELEGRAM_BOT_TOKEN='123456:ABC-...'
-morph telegram
+TELEGRAM_BOT_TOKEN="123456:ABC-..." morph telegram
+# the same channel, by its plugin name
+morph plugins channel telegram
 ```
 
-Common CLI overrides: `--telegram-bot-token`, `--telegram-allowed-chat-id`, `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`, `--inspect-prompt`, and `--inspect-request`.
+`morph telegram` runs the built-in `channel-telegram` plugin—always the one the program carries, never a folder of that name in the current directory—as `morph plugins channel telegram` does, and keeps the flags of earlier versions: `--telegram-bot-token`, `--telegram-allowed-chat-id`, `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`, `--inspect-prompt`, and `--inspect-request`.
 
-### Run Inside Console
+With the plugin's own command, pass overrides and runtime flags directly:
 
-Add `"telegram"` to `console.managed_runtimes` (or toggle **Run in Console** under **Settings → Channels → Telegram**):
-
-```yaml
-console:
-  managed_runtimes: ["telegram"]
+```bash
+morph plugins channel telegram \
+  --set group_trigger_mode=smart \
+  --max-concurrency 8 \
+  --task-timeout 5m \
+  --serve-listen 127.0.0.1:8793
 ```
 
-Do not run the same bot token in both `morph telegram` and a Console-managed runtime at the same time; both processes would contend for the same `getUpdates` stream.
+## Private chats, groups, and topics
 
-### Group Delivery Prerequisite (BotFather Privacy Mode)
+Every private message from an allowed chat starts a task.
 
-Disabling Group Privacy in `@BotFather` does **not** update groups the bot has already joined. After turning privacy mode off, remove the bot from each existing group and add it back—or promote the bot to a group administrator (see Telegram's [Privacy Mode](https://core.telegram.org/bots/features#privacy-mode) docs).
+In groups, `group_trigger_mode` controls which messages start one:
 
-If private messages work while group `@mentions` produce no Morph logs at all, group privacy is still cached on that group. No Morph restart is needed after re-adding the bot:
+- `strict` (default): messages that mention `@bot_username`, reply to one of the bot's messages, or are a command for it.
+- `smart`: other group messages are judged by the addressing model, and answered when addressed to the bot.
+- `talkative`: other group messages are judged by the addressing model, and the bot may chime in when it helps.
 
-1. Send `/id@bot_username` in the group.
-2. Add the returned group ID to `telegram.allowed_chat_ids`, or leave `allowed_chat_ids` empty to allow every chat.
-3. Send `@bot_username ping` from a human account.
+Each chat has its own conversation, keyed `telegram:<chat_id>`. A forum topic is its own chat, `<chat_id>/<thread_id>`, so each topic has a separate history and replies stay in the topic. The bot's `@bot_username` is removed from the text the agent reads; a reply that says only `@bot_username` asks the agent about the message it replies to.
 
-### Contact Profile Photos
+If private messages work while group mentions produce no logs at all, the group still has privacy cached (see [Create the bot](#create-the-bot)), or the chat is not in `allowed_chat_ids`.
 
-When an authorized sender is observed, Morph asynchronously fetches their profile photo via `getUserProfilePhotos` and `getFile`, caching it locally for seven days without delaying message handling. Morph records the numeric sender ID as `tg_user_id` so active Contacts can also be prewarmed at startup. Bot-token file URLs are never written to Contact records or exposed to Console.
+## Commands, streaming, files, reactions, and approvals
 
----
+- **Commands**: registers `/help`, `/id`, `/models`, `/skills`, `/ctx`, `/workspace`, `/think`, `/clear`, and `/stop` on start. In groups, `/command@bot_username` addresses this bot; a command for another bot is ignored. `/pair` of earlier versions is not part of this channel.
+- **Replies**: the agent's Markdown is sent as Telegram HTML, and again as plain text when Telegram cannot parse the markup. Replies are streamed by editing the message (`stream` + `edit`), with a typing indicator while a task runs. Messages over 4,000 characters are split.
+- **Inbound media**: photos, static stickers, voice messages, audio, and documents are downloaded into `file_cache_dir` (Telegram serves a bot files of up to 20 MB). Voice messages are transcribed when `llm.routes.transcription` is set.
+- **Tools**: tasks in Telegram can call `message_react` (an emoji reaction, from the set Telegram accepts from bots), `send_file`, `send_photo`, `send_voice`, and `ask_user`.
+- **Approvals and questions**: a tool call that needs confirmation is posted with inline **Approve** and **Deny** buttons, and an `ask_user` question with one button per choice. A button of a question that is already answered replies "This question is closed."
 
-## 2. Inbound Decision Model and Flow
+- **Updates that cannot be handled**: an update the runtime could not take (a full conversation queue, a send that failed) is kept in the plugin's storage and tried again—after 1 s, 2 s, 4 s, up to once a minute—across restarts, for as long as the trouble lasts (never dropped for age). Later messages of the same chat wait behind it; other chats go on. The place in the bot's update queue moves past an update only once it is handled or kept this way. The plugin keeps up to 200 updates; with more, it stops moving its place and Telegram holds the rest.
 
-Handling an inbound Telegram message involves three independent decisions:
+## Contacts
 
-1. **Trigger decision**: should this group message enter the main agent run?
-2. **Reaction execution**: did `message_react` execute during pre-run or main run?
-3. **Text publish decision**: should the runtime send `final.output` as a text message?
+Telegram chats are stored as `tg:<chat_id>`, and public usernames can be addressed as `tg:@<username>`. `contacts_send` and heartbeat notifications reach `tg:<chat_id>`, `tg:<chat_id>/<thread_id>` (a forum topic; `tg:<chat_id>_<thread_id>` is read the same), or `tg:@<username>`. While the channel runs, they are sent through it; otherwise they go straight to the Bot API with the same token.
 
-```text
-Inbound Telegram message (group path shown)
-  -> prefilter (reply/mention guard)
-  -> addressing LLM + grouptrigger.Decide(...)
-     -> may call message_react in pre-run
-     -> decide trigger yes/no
-  -> if triggered: runTelegramTask (main run)
-     -> main run may call message_react again
-     -> final.is_lightweight decides whether text is published
-```
+A person who writes to the bot becomes the contact `tg:<user_id>`, with their username (so `tg:@<username>` finds them), their private chat, and the groups they wrote in.
 
-### 2.1 Runtime Delivery Path
+`contacts_send` can send a file from the workspace or from `file_cache_dir`. The channel plugin itself reads files under `file_cache_dir` only; a workspace file is handed to it as a copy under `<file_cache_dir>/telegram/outbound/`, removed once the send is over.
 
-```text
-                           +-------------------------+
-                           | Telegram inbound update |
-                           +------------+------------+
-                                        |
-                           +------------v------------+
-                           | prefilter + grouptrigger|
-                           +------+------------------+
-                                  |
-                     +------------+------------+
-                     | trigger no              | trigger yes
-                     |                         |
-             +-------v------+          +-------v------------------+
-             | ignore / end |          | runTelegramTask          |
-             +--------------+          | agent.Engine             |
-                                       +------------+-------------+
-                                                    |
-                                       +------------v-------------+
-                                       | final.is_lightweight?    |
-                                       | false -> outbound bus    |
-                                       +------------+-------------+
-                                                    |
-                                       +------------v-------------+
-                                       | telegram delivery        |
-                                       | adapter -> sendMessage   |
-                                       +--------------------------+
-```
+## Settings from before the plugin
 
-### 2.2 Group Reply Prefilter (`shouldSkipGroupReplyWithoutBodyMention`)
+A setting that is not saved in the plugin is read from the keys the Go runtime used:
 
-Before invoking the addressing LLM in a group chat, `shouldSkipGroupReplyWithoutBodyMention` (`internal/channelruntime/telegram/trigger.go`) skips messages where **all** of the following hold:
+| Plugin setting | Read from |
+| --- | --- |
+| `bot_token` | `telegram.bot_token` as the config holds it, then `MISTER_MORPH_TELEGRAM_BOT_TOKEN`, then `TELEGRAM_BOT_TOKEN` |
+| `allowed_chat_ids` | `telegram.allowed_chat_ids` |
+| `group_trigger_mode` | `telegram.group_trigger_mode` (when set) |
+| `poll_timeout_seconds` | `telegram.poll_timeout` (when set) |
+| `base_url` | `telegram.base_url` |
 
-- The sender is a human (not a bot).
-- `ReplyTo` is present (the message replies to an earlier message).
-- The reply target is **not** this bot.
-- The message body does not mention `@bot_username` (`groupBodyMentionReason(...) == false`).
+`telegram.task_timeout`, `telegram.max_concurrency`, `telegram.record_untriggered`, `telegram.addressing_confidence_threshold`, `telegram.addressing_interject_threshold`, and `telegram.serve_listen` still say how the channel is run.
 
-Topic and thread reply-shape edge cases in supergroups intersect here because forum topic messages often carry an implicit thread root in `ReplyTo`.
+What changes for a bot that moves over:
 
-Examples:
-- **Skipped by prefilter**: replying `"ok got it"` to Alice's message without mentioning `@bot_username`.
-- **Passed to `groupTriggerDecision(...)`**: a top-level message (`ReplyTo == nil`) such as `"@alice please grant me a few EC2 instances"`—not a reply, so in `smart` or `talkative` mode the addressing LLM still evaluates it.
+- **Group trigger mode**: the Go runtime's default was `talkative`; the plugin's is `strict`. A config that never set `telegram.group_trigger_mode` now answers mentions, replies, and commands only. Set `group_trigger_mode` to keep the old behavior.
+- **Conversation keys**: conversations are keyed `telegram:<chat_id>` (they were `tg:<chat_id>`), so a chat starts with an empty history, and `/id` prints the new key. Contacts keep their `tg:` IDs.
+- **Console settings**: Telegram is configured under its plugin in **Settings › Channels**. The Console no longer writes the `telegram.*` keys, and leaves the ones in a config file as they are. A setting that comes from those keys is shown as set; saving it in the pane stores it in the plugin from then on.
+- **`/pair`** is gone.
 
-## 3. Trigger Stage (Pre-Run)
+## Code pointers
 
-### 3.1 Group Trigger Modes and Explicit Signals
-
-`telegram.group_trigger_mode` controls group triggering:
-
-- `strict`: accepts only explicit triggers (reply to the bot, mention entity, body `@bot_username`, or command).
-- `smart`: accepts explicit triggers immediately; otherwise requires `confidence >= addressing_confidence_threshold` (how likely the message is addressed to the bot).
-- `talkative`: accepts explicit triggers immediately; otherwise requires `interject > addressing_interject_threshold` (how strongly the bot wants to join in).
-
-Reply format is classified alongside addressing via `reply` (`text` or `emoji`) and `emoji` (used when `reply` is `emoji`).
-
-### 3.2 Pre-Run `message_react` and Fallback
-
-During group addressing (`grouptrigger.DecideViaLLM(...)`), the runtime binds a temporary `ReactTool` to the inbound `chat_id` and `message_id`:
-
-- **Direct tool call**: If the addressing model calls `message_react`, the Telegram reaction is sent immediately (`telegram_group_addressing_reaction_applied`). A pre-run reaction does not stop the pipeline; if the trigger decision accepts the message, the main run still starts.
-- **JSON fallback**: If no `message_react` tool call ran during the addressing loop, the runtime checks the parsed addressing JSON and fires one fallback `message_react` call when `is_lightweight == true` and `reaction` is non-empty. If `is_lightweight == true` but `reaction` is empty (and the model emitted no tool call under `tool_choice=auto`), no pre-run reaction is sent.
-
-### 3.3 Lightweight Pre-Check (`decision` Route)
-
-When `llm.routes.decision` uses a different profile from the main loop (`ChannelRuntimeBundle.LightweightPrecheck`), messages already addressed to the bot (private chats and explicitly triggered group messages) run a fast pre-check (`grouptrigger.DecideLightweight`) before bus publication to choose `"text or which emoji"`:
-
-- **Emoji**: the runtime sends the reaction, records the inbound message and reaction in history, and skips the main run.
-- **Text**: the message is published with `LightweightDecided`, stripping lightweight-reaction rules from the main run's prompt so `final.is_lightweight` stays `false`.
-- **Error or failed reaction**: falls back to the normal main run with standard lightweight rules.
-
-The pre-check is skipped for slash commands, `/compact`, messages with files or images, and messages steered into a running task. Group messages already classified as `text` during addressing also carry `LightweightDecided` without a second check.
-
-### 3.4 Addressing Output Metadata
-
-`Decision.Addressing` records classification metadata (`confidence`, `interject`, `impulse`, `is_lightweight`, `reason`). `Decision.Addressing.is_lightweight` describes only the pre-run classification; it does not suppress final text delivery on its own.
-
-## 4. Main Run, Text Publishing, and Bus Boundary
-
-Inside `runTelegramTask(...)`, the runtime builds a fresh tool registry and registers a main-run `ReactTool` instance (when the API client and `message_id` are present):
-
-- **Main-run reaction tracking**: After `agent.Engine.Run(...)`, a non-nil `reactTool.LastReaction()` logs `message_reaction_applied` and appends an outbound reaction entry to history. Because pre-run and main-run use separate `ReactTool` instances, an inbound message can receive both a pre-run reaction and a main-run reaction when the `decision` route shares the main profile (whereas a separate `decision` profile suppresses main-run reaction-only replies via `LightweightDecided`).
-- **Text publish rule**: Final text delivery depends solely on `shouldPublishTelegramText(final) == !final.IsLightweight`:
-  - `final.is_lightweight == true`: text is not published.
-  - `final.is_lightweight == false`: final text is published over the outbound bus to the Telegram delivery adapter (`sendMessage`), alongside plan progress updates and error/file-download replies.
-- **Why draft streaming is disabled**: Telegram's `sendMessageDraft` behaves as transient preview UI rather than an in-place final message primitive, causing disappearing replies or duplicate shadow bubbles in private chats. The runtime therefore uses `typing` status tickers plus canonical final `sendMessage` delivery.
-
-## 5. Behavior Matrix
-
-| Pre-run reaction | Main-run reaction | `final.is_lightweight` | Outcome |
-| --- | --- | --- | --- |
-| Yes | No | `false` | Reaction + text reply |
-| Yes | Yes | `false` | Up to two reaction API calls + text reply |
-| Yes | No | `true` | Reaction only |
-| No | Yes | `true` | Reaction only |
-| No | No | *(main run skipped or `addressing.is_lightweight=true` with empty `reaction`)* | No reaction and no text (edge case when addressing omits `reaction` without calling `message_react`) |
-
-## 6. Debugging Logs and Code Pointers
-
-Key log events:
-- `telegram_group_ignored_reply_without_at_mention`
-- `telegram_group_ignored`
-- `telegram_group_trigger`
-- `telegram_group_addressing_reaction_applied`
-- `message_reaction_applied`
-
-Code locations:
-- `internal/channelruntime/telegram/runtime.go`
-- `internal/channelruntime/telegram/trigger.go`
-- `internal/channelruntime/telegram/runtime_task.go`
-- `tools/telegram/react_tool.go`
-- `internal/grouptrigger/decision.go`
-- `internal/grouptrigger/addressing_prompts.go`
+- `internal/plugins/builtin/channel-telegram/` — the plugin (`channel.js`, manifest, README).
+- `internal/channelruntime/pluginchannel/` — the runtime every JavaScript channel plugin runs in.
+- `internal/telegramlegacy/` — the fallback to the settings of earlier versions.

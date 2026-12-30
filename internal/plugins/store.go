@@ -177,6 +177,9 @@ func (s *Store) Load(r Record) (*Plugin, error) {
 		return nil, err
 	}
 	p.store = s
+	if !r.Builtin {
+		refuseBuiltinChannel(p)
+	}
 	s.populatePluginConfigEnv(p)
 	return p, nil
 }

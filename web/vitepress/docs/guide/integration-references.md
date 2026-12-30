@@ -323,7 +323,7 @@ If you mainly want to see how to configure `integration.Config`, use `PreparedRu
 | `GroupTriggerMode` | `string` | Group trigger mode. |
 | `AddressingConfidenceThreshold` | `float64` | Addressing hit threshold. |
 | `AddressingInterjectThreshold` | `float64` | Interject threshold. |
-| `Hooks` | `integration.TelegramHooks` | Event callbacks. |
+| `Hooks` | `integration.TelegramHooks` | Deprecated: not called (see `TelegramHooks`). |
 
 ### `type SlackOptions struct`
 
@@ -371,6 +371,8 @@ If you mainly want to see how to configure `integration.Config`, use `PreparedRu
 
 ### `type TelegramHooks struct`
 
+Deprecated. These hooks observed the Go Telegram runtime, which the built-in `channel-telegram` plugin replaced; they are kept so existing code compiles, and are not called.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `OnInbound` | `func(TelegramInboundEvent)` | Triggered when an inbound event is received. |
@@ -391,7 +393,7 @@ If you mainly want to see how to configure `integration.Config`, use `PreparedRu
 | --- | --- |
 | Parameters | `opts integration.TelegramOptions` |
 | Returns | `integration.BotRunner`, `error` |
-| Description | Builds a Telegram runner. Returns an error immediately if `BotToken` is empty. |
+| Description | Builds a Telegram runner that runs the built-in `channel-telegram` plugin. Returns an error immediately if `BotToken` is empty. |
 
 ### `(*Runtime).NewSlackBot(opts SlackOptions) (BotRunner, error)`
 

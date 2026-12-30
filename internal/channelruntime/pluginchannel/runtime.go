@@ -25,6 +25,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/grouptrigger"
+	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
@@ -619,13 +620,15 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			senderKind = contacts.KindAgent
 		}
 		ev.SenderUsername = contacts.NormalizePluginChannelUsername(ev.SenderUsername)
-		sender := contacts.InboundSender{Channel: channelID, UserID: ev.SenderID, Username: ev.SenderUsername}
+		sender := contacts.InboundSender{Channel: channelID, UserID: ev.SenderID, Username: ev.SenderUsername, ChatID: ev.ChatID, ChatType: ev.ChatType}
 		_, _ = contactsService.ObservePluginChannelSender(deliverCtx, sender, senderKind, firstNonEmpty(ev.SenderName, ev.SenderUsername, ev.SenderID), sentAt)
 
 		text := strings.TrimSpace(ev.Text)
 		conversationKey := channelID + ":" + ev.ChatID
 
 		if ev.Mode != "mention" {
+			// Jobs that watch this chat start here, before anything decides whether the agent answers.
+			opts.JobTriggers.HandleAsync(jobTriggerMessage(channelID, spec.ContactProtocols[0], userProto, ev, sentAt))
 			// Group addressing check before unsupported replies / commands / media downloads:
 			if ev.ChatType == "group" {
 				cmd, _ := chatcommands.ParseCommand(text)
@@ -1004,6 +1007,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	unregisterLive := livesend.Register(channelID, &pluginLiveSender{
 		channelID:        channelID,
 		host:             host,
+		fileCacheDir:     fileCacheDir,
+		maxFileBytes:     spec.MaxFileBytes,
 		hasSendProactive: hasSendProactive,
 		canSendFile:      hasSendFile && spec.HasCapability(plugins.ChannelCapFiles),
 		hasNotifyTargets: hasNotifyTargets,
@@ -1493,8 +1498,12 @@ func (s *pluginReplyStreamSink) Abort(_ context.Context, _ error) error {
 }
 
 type pluginLiveSender struct {
-	channelID        string
-	host             *jsHost
+	channelID string
+	host      *jsHost
+	// fileCacheDir is the only folder the plugin's host reads a file to upload from, and
+	// maxFileBytes the largest file the channel takes (0: no limit of its own).
+	fileCacheDir     string
+	maxFileBytes     int64
 	hasSendProactive bool
 	canSendFile      bool
 	hasNotifyTargets bool
@@ -1589,12 +1598,19 @@ func (l *pluginLiveSender) SendFile(ctx context.Context, target, filePath, filen
 	if chatID == "" {
 		chatID = peer
 	}
+	// The plugin's host uploads files of the file cache only. A file the caller checked that
+	// lies elsewhere (contacts_send takes one from the workspace) is handed over as a copy there.
+	sendPath, discard, err := stageOutboundFile(l.fileCacheDir, l.channelID, filePath, filename, l.maxFileBytes)
+	if err != nil {
+		return err
+	}
+	defer discard()
 	return l.host.CallHook(ctx, "sendFile", SendFileRequest{
 		ChatID:   chatID,
 		Target:   trimmedTarget,
 		Protocol: proto,
 		PeerID:   peer,
-		Path:     filePath,
+		Path:     sendPath,
 		Name:     filename,
 		Caption:  caption,
 		As:       SendAsFile,
@@ -1753,6 +1769,27 @@ func dispatchPluginCommand(
 		return strings.TrimSpace(result.Reply), true
 	}
 	return "", true
+}
+
+// jobTriggerMessage is a message as a job's message trigger sees it. The chat is named as a job's
+// chat_id names one: "<protocol>:<chat>". A chat within a chat ("<chat>/<thread>", a Telegram
+// forum topic) is also its parent, and the name it had before Telegram was a plugin channel
+// ("<chat>_<thread>").
+func jobTriggerMessage(channelID, chatProto, userProto string, ev InboundEvent, sentAt time.Time) jobtriggers.Message {
+	msg := jobtriggers.Message{
+		Channel:     channelID,
+		ChatIDs:     []string{chatProto + ":" + ev.ChatID},
+		MessageID:   ev.MessageID,
+		SenderID:    userProto + ":" + ev.SenderID,
+		SenderName:  firstNonEmpty(ev.SenderName, ev.SenderUsername),
+		SenderIsBot: ev.SenderIsBot,
+		SentAt:      sentAt,
+		Text:        strings.TrimSpace(ev.Text),
+	}
+	if parent, thread, ok := strings.Cut(ev.ChatID, "/"); ok && parent != "" && thread != "" {
+		msg.ChatIDs = append(msg.ChatIDs, chatProto+":"+parent, chatProto+":"+parent+"_"+thread)
+	}
+	return msg
 }
 
 // voiceMIMEType is the type to transcribe a voice message or audio file as: the one the download

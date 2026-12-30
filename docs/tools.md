@@ -63,7 +63,7 @@ Execution path split:
             v
          buildLLMTools(...) -> Engine exposes tool schemas to LLM
 
-  B) telegram / slack / line task runtimes
+  B) slack / line task runtimes
      clone/copy base registry (base registry required non-nil)
        `-- RegisterRuntimeTools(taskReg, runtimeCfg, llmClient, model)
               |-- RegisterImageTools(...)
@@ -72,7 +72,6 @@ Execution path split:
                     |
                     v
                SetTodoUpdateToolAddContext(...)
-               + Telegram runtime tools (telegram_*)
                + Slack runtime tool (`message_react`, when runtime context and emoji catalog are available)
                     |
                     v
@@ -89,7 +88,7 @@ LLM tool call -> registry.Get(name) -> tool.Execute(...)
 3. **Phase B (runtime dependencies):** construct `RuntimeToolsRegisterConfig` and inject runtime tools via `RegisterRuntimeTools`.
 4. **Phase C (per-task shaping):**
    - `morph run`, `serve`, and embedded `integration` engines inject runtime tools directly into the execution registry.
-   - `telegram`, `slack`, and `line` runtimes clone the non-nil base registry per task, re-register runtime tools on the task copy, and bind task-scoped context via `SetTodoUpdateToolAddContext`.
+   - `slack` and `line` runtimes clone the non-nil base registry per task, re-register runtime tools on the task copy, and bind task-scoped context via `SetTodoUpdateToolAddContext`.
    - Channel task registries attach their channel-specific tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo` and `send_voice` in Telegram, Lark, and Mixin; `message_react` in Console, Telegram, Slack, Lark, and Discord).
 
 Design invariants across all phases:

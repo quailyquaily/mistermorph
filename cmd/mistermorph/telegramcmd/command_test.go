@@ -2,152 +2,126 @@ package telegramcmd
 
 import (
 	"context"
+	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/quailyquaily/mistermorph/internal/channelopts"
-	awarenessruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
-	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
-	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
-	"github.com/quailyquaily/mistermorph/internal/chatinfo"
-	cronstore "github.com/quailyquaily/mistermorph/internal/cron"
-	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
-	"github.com/quailyquaily/mistermorph/internal/llmutil"
-	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
-	"github.com/quailyquaily/mistermorph/internal/toolsutil"
-	"github.com/quailyquaily/mistermorph/tools"
+	"github.com/quailyquaily/mistermorph/cmd/mistermorph/pluginscmd"
 	"github.com/spf13/viper"
 )
 
-func TestBuildAwarenessRuntimePropagatesInspectFlags(t *testing.T) {
-	base := dependencyCapabilitiesForTest()
-	awarenessDeps, hbOpts := buildAwarenessRuntime(
-		Dependencies{Dependencies: base},
-		channelopts.TelegramConfig{},
-		channelopts.HeartbeatConfig{Interval: time.Minute},
-		channelopts.CronConfig{Enabled: true},
-		"test-token",
-		nil,
-		2*time.Minute,
-		toolsutil.RuntimeToolsRegisterConfig{},
-		true,
-		true,
-		runtimepaths.Paths{},
-		chatinfo.NewFetcher(chatinfo.FetcherOptions{TelegramBotToken: "snapshot-token"}),
-	)
-	if !hbOpts.InspectPrompt {
-		t.Fatal("InspectPrompt = false, want true")
-	}
-	if !hbOpts.InspectRequest {
-		t.Fatal("InspectRequest = false, want true")
-	}
-	if hbOpts.ChatInfoRefresher == nil {
-		t.Fatal("ChatInfoRefresher = nil, want explicit snapshot dependency")
-	}
-	assertDependencyCapabilities(t, awarenessDeps)
-}
-
-func TestBuildTelegramRuntimeDepsPreservesCommonCapabilities(t *testing.T) {
-	t.Parallel()
-
-	base := dependencyCapabilitiesForTest()
-	reader := viper.New()
-	reader.Set("workspace_dir", "/srv/mistermorph-workspace")
-	got := buildTelegramRuntimeDeps(Dependencies{Dependencies: base}, toolsutil.RuntimeToolsRegisterConfig{}, reader).CommonDependencies
-	assertDependencyCapabilities(t, got)
-	if got.DefaultWorkspaceDir != "/srv/mistermorph-workspace" {
-		t.Fatalf("DefaultWorkspaceDir = %q, want /srv/mistermorph-workspace", got.DefaultWorkspaceDir)
-	}
-	if got.AgentSettingsOwner == nil {
-		t.Fatal("AgentSettingsOwner = nil, want writable owner")
-	}
-	if got.RuntimeConfigSource == nil {
-		t.Fatal("RuntimeConfigSource = nil, want explicit reload source")
-	}
-}
-
-func dependencyCapabilitiesForTest() depsutil.CommonDependencies {
-	return depsutil.CommonDependencies{
-		ResolveLLMRouteWithProfile: func(string, string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
-		AwarenessRegistry:          tools.NewRegistry,
-		ToolTriggers:               func(string) map[string]bool { return map[string]bool{"sentinel": true} },
-		RegisterTriggeredStaticTools: func(*tools.Registry, map[string]bool) {
-		},
-	}
-}
-
-func assertDependencyCapabilities(t *testing.T, got depsutil.CommonDependencies) {
+// runTelegram runs `morph telegram` with args and returns what it asked `plugins channel` for.
+func runTelegram(t *testing.T, runErr error, args ...string) (pluginscmd.ChannelRun, error) {
 	t.Helper()
-	if got.ResolveLLMRouteWithProfile == nil || got.AwarenessRegistry == nil || got.ToolTriggers == nil || got.RegisterTriggeredStaticTools == nil {
-		t.Fatalf("common dependency capability was dropped: %#v", got)
+	var got pluginscmd.ChannelRun
+	calls := 0
+	prev := runChannel
+	runChannel = func(_ context.Context, _ pluginscmd.ChannelDependencies, in pluginscmd.ChannelRun) error {
+		calls++
+		got = in
+		return runErr
+	}
+	t.Cleanup(func() { runChannel = prev })
+
+	cmd := NewCommand(Dependencies{})
+	cmd.SetArgs(args)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	err := cmd.Execute()
+	if calls != 1 {
+		t.Fatalf("the plugin channel was run %d times, want once", calls)
+	}
+	return got, err
+}
+
+// `morph telegram` runs the channel-telegram plugin. With no flags it asks for nothing of its
+// own: the plugin's settings and the telegram.* keys decide.
+func TestTelegramCommandRunsThePluginChannel(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+
+	got, err := runTelegram(t, nil)
+	if err != nil {
+		t.Fatalf("morph telegram: %v", err)
+	}
+	if got.Builtin != "channel-telegram" || got.Target != "" {
+		t.Fatalf("Builtin = %q, Target = %q: want the built-in plugin, and nothing looked up by name", got.Builtin, got.Target)
+	}
+	if len(got.Set) != 0 || got.GroupTriggerMode != "" || got.TaskTimeout != 0 || got.MaxConcurrency != 0 || got.ServerListen != "" {
+		t.Fatalf("with no flags the command asked for %+v", got)
 	}
 }
 
-func TestAttachTelegramAwarenessTriggersProvidesCronRunner(t *testing.T) {
-	store := daemonruntime.NewMemoryStore(4)
-	telegramOpts := telegramruntime.RunOptions{TaskStore: store}
-	awarenessOpts := awarenessruntime.RunOptions{CronEnabled: true}
-	attachTelegramAwarenessTriggers(&telegramOpts, &awarenessOpts)
+func TestTelegramCommandFlagsAndLegacyKeys(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	viper.Set("telegram.task_timeout", "90s")
+	viper.Set("telegram.max_concurrency", 3)
+	viper.Set("telegram.record_untriggered", true)
+	viper.Set("telegram.serve_listen", "127.0.0.1:8787")
+	viper.Set("telegram.addressing_confidence_threshold", 0.7)
+	viper.Set("telegram.addressing_interject_threshold", 0.8)
 
-	if telegramOpts.Server.Poke == nil {
-		t.Fatal("Server.Poke = nil, want non-nil")
-	}
-	if telegramOpts.Server.CronRun == nil {
-		t.Fatal("Server.CronRun = nil, want non-nil")
-	}
-	if awarenessOpts.PokeRequests == nil {
-		t.Fatal("awareness PokeRequests = nil, want non-nil")
-	}
-	if awarenessOpts.CronRequests == nil {
-		t.Fatal("awareness CronRequests = nil, want non-nil")
-	}
-	if awarenessOpts.TaskStore != store {
-		t.Fatal("awareness TaskStore does not share the Telegram task store")
-	}
-
-	errCh := make(chan error, 1)
-	task := cronstore.Task{
-		ID:      "manual-task",
-		Cron:    "0 10 * * *",
-		Content: "Run manually.",
-	}
-	go func() {
-		_, err := telegramOpts.Server.CronRun(context.Background(), cronstore.RunRequest{Task: task})
-		errCh <- err
-	}()
-
-	select {
-	case req := <-awarenessOpts.CronRequests:
-		if req.Task.ID != task.ID || req.Task.Content != task.Content {
-			t.Fatalf("cron request task = %#v, want %#v", req.Task, task)
-		}
-		req.Result <- nil
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for cron request")
-	}
-
-	select {
-	case err := <-errCh:
+	t.Run("the telegram keys say how the channel is run", func(t *testing.T) {
+		got, err := runTelegram(t, nil)
 		if err != nil {
-			t.Fatalf("CronRun() error = %v", err)
+			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for CronRun result")
-	}
+		want := pluginscmd.ChannelRun{
+			Builtin: "channel-telegram", RecordUntriggered: true, TaskTimeout: 90 * time.Second, MaxConcurrency: 3,
+			ServerListen: "127.0.0.1:8787", AddressingConfidenceThreshold: 0.7, AddressingInterjectThreshold: 0.8,
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("run = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("a flag comes before the plugin's setting and the key", func(t *testing.T) {
+		got, err := runTelegram(t, nil,
+			"--telegram-bot-token", " 1:flag-token ",
+			"--telegram-allowed-chat-id", "5", "--telegram-allowed-chat-id", "-100123",
+			"--telegram-poll-timeout", "5m",
+			"--telegram-group-trigger-mode", "smart",
+			"--telegram-task-timeout", "30s",
+			"--telegram-max-concurrency", "2",
+			"--telegram-addressing-confidence-threshold", "0.9",
+			"--inspect-prompt",
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSet := []string{"bot_token=1:flag-token", "allowed_chat_ids=5,-100123", "poll_timeout_seconds=60"}
+		if !reflect.DeepEqual(got.Set, wantSet) {
+			t.Fatalf("Set = %q, want %q", got.Set, wantSet)
+		}
+		if got.GroupTriggerMode != "smart" || got.TaskTimeout != 30*time.Second || got.MaxConcurrency != 2 {
+			t.Fatalf("run = %+v", got)
+		}
+		if got.AddressingConfidenceThreshold != 0.9 || got.AddressingInterjectThreshold != 0.8 {
+			t.Fatalf("thresholds = %v/%v, want the flag and the key", got.AddressingConfidenceThreshold, got.AddressingInterjectThreshold)
+		}
+		if !got.InspectPrompt || got.InspectRequest {
+			t.Fatalf("inspect flags = %v/%v", got.InspectPrompt, got.InspectRequest)
+		}
+	})
 }
 
-func TestAttachTelegramAwarenessTriggersLeavesCronRunnerDisabledWhenCronDisabled(t *testing.T) {
-	var telegramOpts telegramruntime.RunOptions
-	var awarenessOpts awarenessruntime.RunOptions
-	attachTelegramAwarenessTriggers(&telegramOpts, &awarenessOpts)
+func TestTelegramCommandSaysWhereTheTokenGoes(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
 
-	if telegramOpts.Server.Poke == nil {
-		t.Fatal("Server.Poke = nil, want non-nil")
+	_, err := runTelegram(t, fmt.Errorf("plugin %q is %w: bot_token", "channel-telegram", pluginscmd.ErrChannelNotConfigured))
+	if err == nil {
+		t.Fatal("a missing bot token did not fail")
 	}
-	if telegramOpts.Server.CronRun != nil {
-		t.Fatal("Server.CronRun = non-nil, want nil when cron is disabled")
+	for _, want := range []string{"missing Telegram bot token", "--telegram-bot-token", "telegram.bot_token", "MISTER_MORPH_TELEGRAM_BOT_TOKEN"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %q", err, want)
+		}
 	}
-	if awarenessOpts.CronRequests != nil {
-		t.Fatal("awareness CronRequests = non-nil, want nil when cron is disabled")
+	other := fmt.Errorf("plugin is disabled")
+	if _, err := runTelegram(t, other); err != other {
+		t.Fatalf("another failure was reworded: %v", err)
 	}
 }

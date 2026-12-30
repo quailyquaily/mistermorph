@@ -168,17 +168,21 @@ func TestSendTelegramFile(t *testing.T) {
 }
 
 func TestSendTelegramFileKeepsTopic(t *testing.T) {
-	platform := &fakePlatform{}
-	srv := platform.serve(t)
-	sender := newFileSender(t, SenderOptions{TelegramBotToken: "T", TelegramBaseURL: srv.URL})
-	contact := contacts.Contact{ContactID: "tg:@ann", Channel: contacts.ChannelTelegram, TGUsername: "ann", TGGroupChatIDs: []int64{-1001}}
-	decision := fileDecision(contact.ContactID, writeShareFile(t, "a"), "")
-	decision.ChatID = "tg:-1001_7"
-	if _, _, err := sender.Send(context.Background(), contact, decision); err != nil {
-		t.Fatalf("Send() error = %v", err)
-	}
-	if got := platform.requests[0].fields; got["chat_id"] != "-1001" || got["message_thread_id"] != "7" {
-		t.Fatalf("fields = %v", got)
+	for _, chatID := range []string{"tg:-1001/7", "tg:-1001_7"} {
+		t.Run(chatID, func(t *testing.T) {
+			platform := &fakePlatform{}
+			srv := platform.serve(t)
+			sender := newFileSender(t, SenderOptions{TelegramBotToken: "T", TelegramBaseURL: srv.URL})
+			contact := contacts.Contact{ContactID: "tg:@ann", Channel: contacts.ChannelTelegram, TGUsername: "ann", TGGroupChatIDs: []int64{-1001}}
+			decision := fileDecision(contact.ContactID, writeShareFile(t, "a"), "")
+			decision.ChatID = chatID
+			if _, _, err := sender.Send(context.Background(), contact, decision); err != nil {
+				t.Fatalf("Send() error = %v", err)
+			}
+			if got := platform.requests[0].fields; got["chat_id"] != "-1001" || got["message_thread_id"] != "7" {
+				t.Fatalf("fields = %v", got)
+			}
+		})
 	}
 }
 

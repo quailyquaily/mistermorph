@@ -281,25 +281,7 @@ tg, _ := rt.NewTelegramBot(integration.TelegramOptions{BotToken: os.Getenv("MIST
 _ = tg
 ```
 
-If you want to handle Telegram inbound, outbound, and error events in your host program, pass `TelegramHooks` through `TelegramOptions.Hooks`:
-
-```go
-tg, _ := rt.NewTelegramBot(integration.TelegramOptions{
-  BotToken: os.Getenv("MISTER_MORPH_TELEGRAM_BOT_TOKEN"),
-  Hooks: integration.TelegramHooks{
-    OnInbound: func(ev integration.TelegramInboundEvent) {
-      fmt.Printf("telegram inbound: %+v\n", ev)
-    },
-    OnOutbound: func(ev integration.TelegramOutboundEvent) {
-      fmt.Printf("telegram outbound: %+v\n", ev)
-    },
-    OnError: func(ev integration.TelegramErrorEvent) {
-      fmt.Printf("telegram error: %+v\n", ev)
-    },
-  },
-})
-_ = tg
-```
+The Telegram runner runs the built-in `channel-telegram` plugin, the same one `morph telegram` runs. `TelegramOptions.Hooks` is deprecated: the hooks observed the Go runtime that the plugin replaced, and are no longer called.
 
 ### Slack
 

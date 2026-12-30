@@ -19,6 +19,11 @@ type InboundSender struct {
 	Username string
 	// TeamID is the Slack workspace.
 	TeamID string
+	// ChatID and ChatType ("dm" or "group") are the chat the message came in, as a plugin channel
+	// names it. ObservePluginChannelSender records a Telegram sender's chats from them; a lookup
+	// does not read them.
+	ChatID   string
+	ChatType string
 }
 
 // SenderContactIDs are the contact IDs the inbound observer stores a sender under, primary first.
@@ -109,37 +114,69 @@ func (s *Service) ObservePluginChannelSender(ctx context.Context, sender Inbound
 	}
 	now = normalizeNow(now)
 	seen := now
-	if alias := PluginChannelUsernameContactID(sender.Channel, sender.Username); alias != "" {
-		_, hasID, err := s.GetContact(ctx, ids[0])
+	byID, hasID, err := s.GetContact(ctx, ids[0])
+	if err != nil {
+		return Contact{}, err
+	}
+	if alias := PluginChannelUsernameContactID(sender.Channel, sender.Username); alias != "" && !hasID {
+		written, ok, err := s.GetContact(ctx, alias)
 		if err != nil {
 			return Contact{}, err
 		}
-		if !hasID {
-			written, ok, err := s.GetContact(ctx, alias)
-			if err != nil {
-				return Contact{}, err
+		if ok && (written.PluginUserID == "" || written.PluginUserID == userID) && !namesOtherTelegramUser(written, userID) {
+			// Kind and nickname are left empty: the stored ones stay.
+			observed := Contact{
+				ContactID:         alias,
+				Channel:           sender.Channel,
+				PluginUserID:      userID,
+				LastInteractionAt: &seen,
 			}
-			if ok && (written.PluginUserID == "" || written.PluginUserID == userID) {
-				// Kind and nickname are left empty: the stored ones stay.
-				return s.UpsertContact(ctx, Contact{
-					ContactID:         alias,
-					Channel:           sender.Channel,
-					PluginUserID:      userID,
-					LastInteractionAt: &seen,
-				}, now)
-			}
+			observeTelegramSender(&observed, written, sender)
+			return s.UpsertContact(ctx, observed, now)
 		}
 	}
 	if strings.TrimSpace(nickname) == "" {
 		nickname = userID
 	}
-	return s.UpsertContact(ctx, Contact{
+	observed := Contact{
 		ContactID:         ids[0],
 		Kind:              kind,
 		Channel:           sender.Channel,
 		ContactNickname:   nickname,
 		LastInteractionAt: &seen,
-	}, now)
+	}
+	observeTelegramSender(&observed, byID, sender)
+	return s.UpsertContact(ctx, observed, now)
+}
+
+// observeTelegramSender puts on observed what a Telegram message tells of its sender beside the
+// ID: the username, by which "tg:@<username>" finds the contact, the private chat a message to
+// them goes to, and the groups they were met in. existing is the stored contact, if there is one.
+// The contact of a sender on another channel is left as it is.
+func observeTelegramSender(observed *Contact, existing Contact, sender InboundSender) {
+	if !strings.EqualFold(strings.TrimSpace(sender.Channel), ChannelTelegram) {
+		return
+	}
+	if username := normalizeTelegramUsername(sender.Username); username != "" {
+		observed.TGUsername = username
+	}
+	if userID, err := strconv.ParseInt(strings.TrimSpace(sender.UserID), 10, 64); err == nil && userID > 0 {
+		observed.TGUserID = userID
+	}
+	// A forum topic is "<chat>/<thread>": the chat is what the contact records.
+	chatText, _, _ := refid.SplitTelegramChatThread(sender.ChatID)
+	chatID, err := strconv.ParseInt(chatText, 10, 64)
+	if err != nil || chatID == 0 {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(sender.ChatType)) {
+	case "group":
+		observed.TGGroupChatIDs = mergeObservedTGGroupChatIDs(existing.TGGroupChatIDs, chatID)
+	case "dm":
+		if existing.TGPrivateChatID == 0 {
+			observed.TGPrivateChatID = chatID
+		}
+	}
 }
 
 func nonEmptyIDs(id string) []string {
@@ -154,4 +191,10 @@ func prefixedID(prefix, id string) []string {
 		return nil
 	}
 	return []string{prefix + id}
+}
+
+// namesOtherTelegramUser reports whether a contact written before Telegram was a plugin channel
+// records the ID of a user other than userID: its username has changed hands since.
+func namesOtherTelegramUser(contact Contact, userID string) bool {
+	return contact.TGUserID != 0 && strconv.FormatInt(contact.TGUserID, 10) != strings.TrimSpace(userID)
 }

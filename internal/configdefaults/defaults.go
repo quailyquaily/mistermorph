@@ -171,8 +171,9 @@ func Apply(v *viper.Viper) {
 	v.SetDefault("console.away_recap.enabled", DefaultConsoleAwayRecapEnabled)
 	v.SetDefault("console.away_recap.quiet_minutes", DefaultConsoleAwayRecapQuietMinutes)
 
-	v.SetDefault("telegram.poll_timeout", DefaultTelegramPollTimeout)
-	v.SetDefault("telegram.group_trigger_mode", DefaultGroupTriggerMode)
+	// Telegram is the channel-telegram plugin. The telegram.* keys are read for what the plugin's
+	// own settings leave out (internal/telegramlegacy): group_trigger_mode and poll_timeout have
+	// no default here, so that an unset key leaves the plugin's default alone.
 	v.SetDefault("telegram.record_untriggered", true)
 	v.SetDefault("telegram.addressing_confidence_threshold", DefaultAddressingThreshold)
 	v.SetDefault("telegram.addressing_interject_threshold", DefaultAddressingThreshold)

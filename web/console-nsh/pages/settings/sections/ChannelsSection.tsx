@@ -45,14 +45,6 @@ type Field =
 // Each channel's fields, in the Vue page's order. `key` is the i18n stem: `<stem>_label`,
 // `<stem>_placeholder`, `<stem>_note`.
 const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
-  telegram: {
-    metaKey: "settings_console_telegram_token_note",
-    fields: [
-      { kind: "secret", field: "bot_token", key: "settings_console_telegram_bot_token" },
-      { kind: "list", field: "allowed_chat_ids_text", key: "settings_console_telegram_allowed_chat_ids", rows: 4 },
-      { kind: "trigger" },
-    ],
-  },
   slack: {
     metaKey: "settings_console_slack_token_note",
     fields: [

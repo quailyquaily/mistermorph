@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/internal/filecache"
+	"github.com/quailyquaily/mistermorph/tools"
 )
 
 // ReactTool lets the agent add an emoji reaction in channels that declare "reactions" and export addReaction.
@@ -88,6 +89,16 @@ type sendMediaTool struct {
 	send        func(ctx context.Context, path, filename, caption string) error
 	cacheDir    string
 	maxBytes    int64
+}
+
+// NewSendPhotoToolForSchema and NewSendVoiceToolForSchema return inert send_photo and send_voice
+// tools for parameter schema inspection.
+func NewSendPhotoToolForSchema(platform string) tools.Tool {
+	return newSendPhotoTool(platform, nil, "", 0)
+}
+
+func NewSendVoiceToolForSchema(platform string) tools.Tool {
+	return newSendVoiceTool(platform, nil, "", 0)
 }
 
 func newSendPhotoTool(platform string, send func(context.Context, string, string, string) error, cacheDir string, maxBytes int64) *sendMediaTool {

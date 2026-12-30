@@ -20,8 +20,10 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chatinfo"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -34,18 +36,35 @@ type ChannelDependencies struct {
 	HandleSkillCommand pluginchannel.HandleSkillCommandFunc
 }
 
+// ErrChannelNotConfigured is the error of a channel that cannot start because a setting it
+// requires, such as a bot's token, is not set.
+var ErrChannelNotConfigured = errors.New("missing required configuration")
+
+// ChannelRun says which channel plugin to run and how: what the flags of `plugins channel` say.
+type ChannelRun struct {
+	// Target is an installed plugin's name, a channel ID, or a local plugin folder.
+	Target string
+	// Builtin, when set, is the built-in plugin to run in place of Target: the one this program
+	// carries, whatever folder or installed plugin has its name.
+	Builtin string
+	// Set overrides the plugin's settings for this run, as key=value.
+	Set               []string
+	GroupTriggerMode  string
+	RecordUntriggered bool
+	// TaskTimeout is the limit of one message's run; 0 uses the global timeout.
+	TaskTimeout    time.Duration
+	MaxConcurrency int
+	ServerListen   string
+	WebhookListen  string
+	InspectPrompt  bool
+	InspectRequest bool
+	// The addressing thresholds of a group's "smart" and "talkative" modes; 0 uses the default.
+	AddressingConfidenceThreshold float64
+	AddressingInterjectThreshold  float64
+}
+
 func newChannelCmd(d ChannelDependencies) *cobra.Command {
-	var (
-		kvOverrides       []string
-		groupTriggerMode  string
-		taskTimeout       time.Duration
-		maxConcurrency    int
-		serverListen      string
-		webhookListen     string
-		recordUntriggered bool
-		inspectPrompt     bool
-		inspectRequest    bool
-	)
+	var in ChannelRun
 
 	cmd := &cobra.Command{
 		Use:   "channel <plugin-name | channel-id | folder>",
@@ -55,169 +74,191 @@ func newChannelCmd(d ChannelDependencies) *cobra.Command {
 			"and proactive contacts_send delivery.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if d.Dependencies.ResolveLLMRoute == nil {
-				return errors.New("channel runtime dependencies are unavailable")
-			}
-			ctx := cmd.Context()
-			store := plugins.NewStore(stateDir())
-
-			plugin, err := loadChannelTarget(store, args[0])
-			if err != nil {
-				return err
-			}
-			if plugin.ChannelProblem != "" {
-				return fmt.Errorf("plugin %q has an invalid channel specification: %s", plugin.Name, plugin.ChannelProblem)
-			}
-			if plugin.Channel == nil {
-				return fmt.Errorf("plugin %q does not define a channel", plugin.Name)
-			}
-
-			values, secrets, _, err := store.ResolveRuntimeConfig(ctx, plugin)
-			if err != nil {
-				return err
-			}
-			if err := applyCLIConfigOverrides(plugin, values, &secrets, kvOverrides); err != nil {
-				return err
-			}
-			var missing []string
-			for _, field := range plugin.Config {
-				if !field.Required {
-					continue
-				}
-				v, ok := values[field.Key]
-				if !ok || v == nil || strings.TrimSpace(fmt.Sprint(v)) == "" {
-					hint := field.Key
-					if field.Env != "" {
-						hint += " (or $" + field.Env + ")"
-					}
-					missing = append(missing, hint)
-				}
-			}
-			if len(missing) > 0 {
-				return fmt.Errorf("plugin %q is missing required configuration: %s", plugin.Name, strings.Join(missing, ", "))
-			}
-
-			baseCfg := channelopts.PluginChannelConfigFromViper()
-			hbCfg := channelopts.HeartbeatConfigFromViper()
-			cronCfg := channelopts.CronConfigFromViper()
-			runtimeToolsConfig := toolsutil.LoadRuntimeToolsRegisterConfigFromViper()
-
-			deps := pluginchannel.Dependencies{
-				CommonDependencies: depsutil.ApplyRuntimeConfig(d.Dependencies, runtimeToolsConfig, viper.GetViper()),
-				HandleModelCommand: d.HandleModelCommand,
-				HandleSkillCommand: d.HandleSkillCommand,
-			}
-
-			effTimeout := taskTimeout
-			if effTimeout <= 0 {
-				effTimeout = baseCfg.GlobalTaskTimeout
-			}
-			effMode := strings.TrimSpace(groupTriggerMode)
-			if effMode == "" {
-				if s, ok := values["group_trigger_mode"].(string); ok && strings.TrimSpace(s) != "" {
-					effMode = strings.TrimSpace(s)
-				}
-			}
-
-			runOpts := pluginchannel.RunOptions{
-				Plugin:                        plugin,
-				Config:                        values,
-				RedactSecrets:                 secrets,
-				GroupTriggerMode:              effMode,
-				RecordUntriggered:             recordUntriggered,
-				AddressingConfidenceThreshold: baseCfg.DefaultAddressingConfidenceThreshold,
-				AddressingInterjectThreshold:  baseCfg.DefaultAddressingInterjectThreshold,
-				TaskTimeout:                   effTimeout,
-				MaxConcurrency:                maxConcurrency,
-				FileCacheDir:                  baseCfg.FileCacheDir,
-				ServerListen:                  strings.TrimSpace(serverListen),
-				ServerAuthToken:               baseCfg.ServerAuthToken,
-				ServerMaxQueue:                baseCfg.ServerMaxQueue,
-				BusMaxInFlight:                baseCfg.BusMaxInFlight,
-				AgentLimits:                   baseCfg.AgentLimits,
-				EngineToolsConfig:             baseCfg.EngineToolsConfig,
-				InspectPrompt:                 inspectPrompt,
-				InspectRequest:                inspectRequest,
-			}
-
-			if addr := strings.TrimSpace(webhookListen); addr != "" {
-				stopWebhooks, err := serveChannelWebhooks(addr)
-				if err != nil {
-					return err
-				}
-				defer stopWebhooks()
-			}
-
-			awarenessEnabled := (hbCfg.Enabled && hbCfg.Interval > 0) || cronCfg.Enabled
-			if !awarenessEnabled {
-				return pluginchannel.Run(ctx, deps, runOpts)
-			}
-
-			channelID := plugin.Channel.ID
-			taskStore, err := daemonruntime.NewTaskViewForTarget(channelID, runOpts.ServerMaxQueue, daemonruntime.TaskViewConfig{
-				PersistenceTargets: deps.TaskPersistenceTargets,
-				TasksDir:           deps.RuntimePaths.TasksDir,
-				JournalDir:         deps.RuntimePaths.JournalDir,
-			})
-			if err != nil {
-				return err
-			}
-			runOpts.TaskStore = taskStore
-
-			awarenessDeps := d.Dependencies
-			awarenessDeps.RuntimeToolsConfig = runtimeToolsConfig
-			awarenessDeps.RuntimePaths = deps.RuntimePaths
-			awarenessDeps.DefaultWorkspaceDir = deps.DefaultWorkspaceDir
-			awarenessOpts := awarenessruntime.RunOptions{
-				Interval:           hbCfg.Interval,
-				TaskTimeout:        runOpts.TaskTimeout,
-				RequestTimeout:     baseCfg.RequestTimeout,
-				AgentLimits:        baseCfg.AgentLimits,
-				EngineToolsConfig:  baseCfg.EngineToolsConfig,
-				Source:             channelID,
-				ChecklistPath:      deps.RuntimePaths.HeartbeatPath,
-				DisableHeartbeat:   !hbCfg.Enabled || hbCfg.Interval <= 0,
-				InspectPrompt:      runOpts.InspectPrompt,
-				InspectRequest:     runOpts.InspectRequest,
-				Notifier:           pluginLiveNotifier{channelID: channelID},
-				CronEnabled:        cronCfg.Enabled,
-				CronMaxConcurrency: cronCfg.MaxConcurrency,
-				CronPath:           deps.RuntimePaths.CronPath,
-				ChatInfoRefresher:  chatinfo.NewFetcher(chatinfo.FetcherOptionsFromReader(viper.GetViper())),
-				TaskStore:          taskStore,
-			}
-			triggers := awarenessruntime.AttachTriggers(&awarenessOpts)
-			runOpts.Poke = triggers.Poke
-			runOpts.CronRun = triggers.CronRun
-
-			runCtx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			errCh := make(chan error, 2)
-			go func() { errCh <- pluginchannel.Run(runCtx, deps, runOpts) }()
-			go func() { errCh <- awarenessruntime.Run(runCtx, awarenessDeps, awarenessOpts) }()
-			var firstErr error
-			for i := 0; i < 2; i++ {
-				rErr := <-errCh
-				if rErr != nil && !errors.Is(rErr, context.Canceled) && firstErr == nil {
-					firstErr = rErr
-				}
-				cancel()
-			}
-			return firstErr
+			in.Target = args[0]
+			return RunChannel(cmd.Context(), d, in)
 		},
 	}
 
-	cmd.Flags().StringArrayVar(&kvOverrides, "set", nil, "Override plugin config key=value for this run (repeatable).")
-	cmd.Flags().StringVar(&groupTriggerMode, "group-trigger-mode", "", "Group trigger mode override: strict|smart|talkative.")
-	cmd.Flags().BoolVar(&recordUntriggered, "record-untriggered", false, "Record untriggered group messages in conversation history.")
-	cmd.Flags().DurationVar(&taskTimeout, "task-timeout", 0, "Per-message agent timeout (0 uses global timeout).")
-	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", configdefaults.DefaultChannelMaxConcurrency, "Max conversations processed concurrently.")
-	cmd.Flags().StringVar(&serverListen, "server-listen", "", "Optional /runtime daemon HTTP listen address (e.g. 127.0.0.1:8787).")
-	cmd.Flags().StringVar(&webhookListen, "webhook-listen", "", "Optional HTTP listen address for the channel's webhook, served at /webhooks/channel/<id> (e.g. 127.0.0.1:8788).")
-	cmd.Flags().BoolVar(&inspectPrompt, "inspect-prompt", false, "Dump prompts (messages) to ./dump/.")
-	cmd.Flags().BoolVar(&inspectRequest, "inspect-request", false, "Dump LLM request/response payloads to ./dump/.")
+	cmd.Flags().StringArrayVar(&in.Set, "set", nil, "Override plugin config key=value for this run (repeatable).")
+	cmd.Flags().StringVar(&in.GroupTriggerMode, "group-trigger-mode", "", "Group trigger mode override: strict|smart|talkative.")
+	cmd.Flags().BoolVar(&in.RecordUntriggered, "record-untriggered", false, "Record untriggered group messages in conversation history.")
+	cmd.Flags().DurationVar(&in.TaskTimeout, "task-timeout", 0, "Per-message agent timeout (0 uses global timeout).")
+	cmd.Flags().IntVar(&in.MaxConcurrency, "max-concurrency", configdefaults.DefaultChannelMaxConcurrency, "Max conversations processed concurrently.")
+	cmd.Flags().StringVar(&in.ServerListen, "server-listen", "", "Optional /runtime daemon HTTP listen address (e.g. 127.0.0.1:8787).")
+	cmd.Flags().StringVar(&in.WebhookListen, "webhook-listen", "", "Optional HTTP listen address for the channel's webhook, served at /webhooks/channel/<id> (e.g. 127.0.0.1:8788).")
+	cmd.Flags().BoolVar(&in.InspectPrompt, "inspect-prompt", false, "Dump prompts (messages) to ./dump/.")
+	cmd.Flags().BoolVar(&in.InspectRequest, "inspect-request", false, "Dump LLM request/response payloads to ./dump/.")
 	return cmd
 }
+
+// RunChannel runs a channel plugin until ctx ends, with the heartbeat and scheduled jobs beside it
+// when they are on. It is `plugins channel`, and what a channel's own command (`morph telegram`)
+// runs.
+func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error {
+	if d.Dependencies.ResolveLLMRoute == nil {
+		return errors.New("channel runtime dependencies are unavailable")
+	}
+	store := plugins.NewStore(stateDir())
+
+	plugin, err := loadChannelPlugin(store, in)
+	if err != nil {
+		return err
+	}
+	if plugin.ChannelProblem != "" {
+		return fmt.Errorf("plugin %q has an invalid channel specification: %s", plugin.Name, plugin.ChannelProblem)
+	}
+	if plugin.Channel == nil {
+		return fmt.Errorf("plugin %q does not define a channel", plugin.Name)
+	}
+
+	// A Telegram bot set up before it was a plugin is found by its telegram.* keys.
+	values, secrets, _, err := telegramlegacy.ResolveRuntimeConfig(ctx, store, plugin, viper.GetViper())
+	if err != nil {
+		return err
+	}
+	if err := applyCLIConfigOverrides(plugin, values, &secrets, in.Set); err != nil {
+		return err
+	}
+	var missing []string
+	for _, field := range plugin.Config {
+		if !field.Required {
+			continue
+		}
+		v, ok := values[field.Key]
+		if !ok || v == nil || strings.TrimSpace(fmt.Sprint(v)) == "" {
+			hint := field.Key
+			if field.Env != "" {
+				hint += " (or $" + field.Env + ")"
+			}
+			missing = append(missing, hint)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("plugin %q is %w: %s", plugin.Name, ErrChannelNotConfigured, strings.Join(missing, ", "))
+	}
+
+	baseCfg := channelopts.PluginChannelConfigFromViper()
+	hbCfg := channelopts.HeartbeatConfigFromViper()
+	cronCfg := channelopts.CronConfigFromViper()
+	runtimeToolsConfig := toolsutil.LoadRuntimeToolsRegisterConfigFromViper()
+
+	deps := pluginchannel.Dependencies{
+		CommonDependencies: depsutil.ApplyRuntimeConfig(d.Dependencies, runtimeToolsConfig, viper.GetViper()),
+		HandleModelCommand: d.HandleModelCommand,
+		HandleSkillCommand: d.HandleSkillCommand,
+	}
+
+	effTimeout := in.TaskTimeout
+	if effTimeout <= 0 {
+		effTimeout = baseCfg.GlobalTaskTimeout
+	}
+	effMode := strings.TrimSpace(in.GroupTriggerMode)
+	if effMode == "" {
+		if s, ok := values["group_trigger_mode"].(string); ok && strings.TrimSpace(s) != "" {
+			effMode = strings.TrimSpace(s)
+		}
+	}
+	confidence, interject := in.AddressingConfidenceThreshold, in.AddressingInterjectThreshold
+	if confidence <= 0 {
+		confidence = baseCfg.DefaultAddressingConfidenceThreshold
+	}
+	if interject <= 0 {
+		interject = baseCfg.DefaultAddressingInterjectThreshold
+	}
+
+	runOpts := pluginchannel.RunOptions{
+		Plugin:                        plugin,
+		Config:                        values,
+		RedactSecrets:                 secrets,
+		GroupTriggerMode:              effMode,
+		RecordUntriggered:             in.RecordUntriggered,
+		AddressingConfidenceThreshold: confidence,
+		AddressingInterjectThreshold:  interject,
+		TaskTimeout:                   effTimeout,
+		MaxConcurrency:                in.MaxConcurrency,
+		FileCacheDir:                  baseCfg.FileCacheDir,
+		ServerListen:                  strings.TrimSpace(in.ServerListen),
+		ServerAuthToken:               baseCfg.ServerAuthToken,
+		ServerMaxQueue:                baseCfg.ServerMaxQueue,
+		BusMaxInFlight:                baseCfg.BusMaxInFlight,
+		AgentLimits:                   baseCfg.AgentLimits,
+		EngineToolsConfig:             baseCfg.EngineToolsConfig,
+		InspectPrompt:                 in.InspectPrompt,
+		InspectRequest:                in.InspectRequest,
+	}
+
+	if addr := strings.TrimSpace(in.WebhookListen); addr != "" {
+		stopWebhooks, err := serveChannelWebhooks(addr)
+		if err != nil {
+			return err
+		}
+		defer stopWebhooks()
+	}
+
+	awarenessEnabled := (hbCfg.Enabled && hbCfg.Interval > 0) || cronCfg.Enabled
+	if !awarenessEnabled {
+		return runPluginChannel(ctx, deps, runOpts)
+	}
+
+	channelID := plugin.Channel.ID
+	taskStore, err := daemonruntime.NewTaskViewForTarget(channelID, runOpts.ServerMaxQueue, daemonruntime.TaskViewConfig{
+		PersistenceTargets: deps.TaskPersistenceTargets,
+		TasksDir:           deps.RuntimePaths.TasksDir,
+		JournalDir:         deps.RuntimePaths.JournalDir,
+	})
+	if err != nil {
+		return err
+	}
+	runOpts.TaskStore = taskStore
+
+	awarenessDeps := d.Dependencies
+	awarenessDeps.RuntimeToolsConfig = runtimeToolsConfig
+	awarenessDeps.RuntimePaths = deps.RuntimePaths
+	awarenessDeps.DefaultWorkspaceDir = deps.DefaultWorkspaceDir
+	awarenessOpts := awarenessruntime.RunOptions{
+		Interval:           hbCfg.Interval,
+		TaskTimeout:        runOpts.TaskTimeout,
+		RequestTimeout:     baseCfg.RequestTimeout,
+		AgentLimits:        baseCfg.AgentLimits,
+		EngineToolsConfig:  baseCfg.EngineToolsConfig,
+		Source:             channelID,
+		ChecklistPath:      deps.RuntimePaths.HeartbeatPath,
+		DisableHeartbeat:   !hbCfg.Enabled || hbCfg.Interval <= 0,
+		InspectPrompt:      runOpts.InspectPrompt,
+		InspectRequest:     runOpts.InspectRequest,
+		Notifier:           pluginLiveNotifier{channelID: channelID},
+		CronEnabled:        cronCfg.Enabled,
+		CronMaxConcurrency: cronCfg.MaxConcurrency,
+		CronPath:           deps.RuntimePaths.CronPath,
+		ChatInfoRefresher:  chatinfo.NewFetcher(chatinfo.FetcherOptionsFromReader(viper.GetViper())),
+		TaskStore:          taskStore,
+	}
+	triggers := awarenessruntime.AttachTriggers(&awarenessOpts)
+	runOpts.Poke = triggers.Poke
+	runOpts.CronRun = triggers.CronRun
+	if triggers.CronRun != nil {
+		// The jobs whose message triggers watch a chat of this channel start through the same loop.
+		runOpts.JobTriggers = jobtriggers.New(awarenessOpts.CronPath, triggers.CronRun, slog.Default())
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errCh := make(chan error, 2)
+	go func() { errCh <- runPluginChannel(runCtx, deps, runOpts) }()
+	go func() { errCh <- awarenessruntime.Run(runCtx, awarenessDeps, awarenessOpts) }()
+	var firstErr error
+	for i := 0; i < 2; i++ {
+		rErr := <-errCh
+		if rErr != nil && !errors.Is(rErr, context.Canceled) && firstErr == nil {
+			firstErr = rErr
+		}
+		cancel()
+	}
+	return firstErr
+}
+
+// runPluginChannel runs the channel; a test puts its own in to see what a command asks for.
+var runPluginChannel = pluginchannel.Run
 
 // serveChannelWebhooks serves /webhooks/channel/<id> on addr for the channel this process runs:
 // requests reach the plugin's onWebhook once the channel is up, and are answered 404 before.
@@ -256,10 +297,31 @@ func (n pluginLiveNotifier) Notify(ctx context.Context, text string) error {
 	return err
 }
 
+// loadChannelPlugin loads the plugin a run asks for: the built-in plugin it names, from the store
+// and nowhere else, or else its target.
+func loadChannelPlugin(store *plugins.Store, in ChannelRun) (*plugins.Plugin, error) {
+	if in.Builtin != "" {
+		return store.LoadBuiltin(in.Builtin)
+	}
+	return loadChannelTarget(store, in.Target)
+}
+
+// loadChannelTarget loads the plugin a `plugins channel` argument names. A bare name is an
+// installed (or built-in) plugin's name or a channel ID first, and a folder of the current
+// directory only when the store has neither: a folder that happens to be called as an installed
+// plugin does not run in its place, with its settings. A folder is named with a path
+// (./name, or any path with a separator).
 func loadChannelTarget(store *plugins.Store, target string) (*plugins.Plugin, error) {
 	trimmed := strings.TrimSpace(target)
 	if trimmed == "" {
 		return nil, errors.New("plugin name or folder is required")
+	}
+	bare := trimmed != "." && trimmed != ".." && !strings.ContainsAny(trimmed, `/\`)
+	if bare {
+		p, found, err := loadInstalledChannel(store, trimmed)
+		if found || err != nil {
+			return p, err
+		}
 	}
 	if info, err := os.Stat(trimmed); err == nil && info.IsDir() {
 		absRoot, err := filepath.Abs(trimmed)
@@ -280,17 +342,29 @@ func loadChannelTarget(store *plugins.Store, target string) (*plugins.Plugin, er
 			StateDir: stateDir(),
 		})
 	}
+	if !bare {
+		p, found, err := loadInstalledChannel(store, trimmed)
+		if found || err != nil {
+			return p, err
+		}
+	}
+	return nil, fmt.Errorf("no installed plugin or local folder matches %q", trimmed)
+}
 
+// loadInstalledChannel loads the store's plugin of that name, else its enabled plugin that serves
+// the channel of that ID. found is false when the store has neither.
+func loadInstalledChannel(store *plugins.Store, name string) (p *plugins.Plugin, found bool, err error) {
 	records, err := store.List()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, rec := range records {
-		if strings.EqualFold(rec.Name, trimmed) {
+		if strings.EqualFold(rec.Name, name) {
 			if !rec.Enabled {
-				return nil, fmt.Errorf("plugin %q is disabled (enable it with `plugins enable %s`)", rec.Name, rec.Name)
+				return nil, true, fmt.Errorf("plugin %q is disabled (enable it with `plugins enable %s`)", rec.Name, rec.Name)
 			}
-			return store.Load(rec)
+			p, err := store.Load(rec)
+			return p, true, err
 		}
 	}
 	for _, rec := range records {
@@ -298,11 +372,11 @@ func loadChannelTarget(store *plugins.Store, target string) (*plugins.Plugin, er
 			continue
 		}
 		p, loadErr := store.Load(rec)
-		if loadErr == nil && p.Channel != nil && strings.EqualFold(p.Channel.ID, trimmed) {
-			return p, nil
+		if loadErr == nil && p.Channel != nil && strings.EqualFold(p.Channel.ID, name) {
+			return p, true, nil
 		}
 	}
-	return nil, fmt.Errorf("no installed plugin or local folder matches %q", trimmed)
+	return nil, false, nil
 }
 
 func applyCLIConfigOverrides(p *plugins.Plugin, values map[string]any, secrets *[]string, overrides []string) error {

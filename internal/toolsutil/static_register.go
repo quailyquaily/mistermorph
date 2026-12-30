@@ -15,6 +15,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/secrets"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/quailyquaily/mistermorph/tools/builtin"
@@ -231,6 +232,10 @@ func StaticRegistryConfigFromReader(reader StaticRegistryConfigReader) (StaticRe
 		}
 	}
 
+	// contacts_send calls the Telegram Bot API itself when no Telegram channel runs in this
+	// process, with the channel-telegram plugin's token or the legacy telegram.bot_token.
+	telegramToken, telegramBaseURL := telegramlegacy.Credentials(context.Background(), reader)
+
 	return StaticRegistryConfig{
 		Common: StaticCommonConfig{
 			UserAgent:                   strings.TrimSpace(reader.GetString("user_agent")),
@@ -292,8 +297,8 @@ func StaticRegistryConfigFromReader(reader StaticRegistryConfigReader) (StaticRe
 		ContactsSend: StaticContactsSendConfig{
 			Enabled:               reader.GetBool("tools.contacts_send.enabled"),
 			ContactsDir:           paths.ContactsDir,
-			TelegramBotToken:      strings.TrimSpace(reader.GetString("telegram.bot_token")),
-			TelegramBaseURL:       "https://api.telegram.org",
+			TelegramBotToken:      telegramToken,
+			TelegramBaseURL:       telegramBaseURL,
 			SlackBotToken:         strings.TrimSpace(reader.GetString("slack.bot_token")),
 			SlackBaseURL:          strings.TrimSpace(reader.GetString("slack.base_url")),
 			LineChannelToken:      strings.TrimSpace(reader.GetString("line.channel_access_token")),

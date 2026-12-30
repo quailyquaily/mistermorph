@@ -2025,7 +2025,15 @@ func (h *Host) nativeFetch(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (m
 		for k, v := range reqSpec.Headers {
 			req.Header.Set(k, v)
 		}
-		resp, err := h.httpClient.Do(req)
+		client := h.httpClient
+		if asked := time.Duration(reqSpec.TimeoutMS) * time.Millisecond; client.Timeout > 0 && asked > client.Timeout {
+			// A request that asks for longer than the client's own limit (a long poll) is given
+			// it: its context still ends it at timeoutMs.
+			longer := *client
+			longer.Timeout = 0
+			client = &longer
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			return nil, 0, err
 		}

@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -36,6 +38,16 @@ const BuiltinSource = "builtin"
 // test asks: this program is then a test binary, and a hook that calls it back
 // ($MISTERMORPH_BIN) would run that package's tests again.
 var builtinsInTests bool
+
+// BuiltinsForTest turns the built-in plugins on for the rest of a test in another package, which
+// are off under `go test` (builtinsInTests). The program's own path is hidden from plugins
+// meanwhile, so that none can run the test binary.
+func BuiltinsForTest(t testing.TB) {
+	t.Helper()
+	prevBuiltins, prevSelf := builtinsInTests, selfPath
+	builtinsInTests, selfPath = true, func() string { return "" }
+	t.Cleanup(func() { builtinsInTests, selfPath = prevBuiltins, prevSelf })
+}
 
 // builtinNames are the built-in plugins, by name.
 func builtinNames() []string {
@@ -77,6 +89,85 @@ func withBuiltins(records []Record) []Record {
 		}
 	}
 	return out
+}
+
+// builtinChannels are the channels the built-in plugins serve: for each channel ID and each
+// contact prefix, the built-in plugin that has it.
+func builtinChannels() (ids, prefixes map[string]string) {
+	ids, prefixes = map[string]string{}, map[string]string{}
+	for _, name := range builtinNames() {
+		data, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
+		if err != nil {
+			continue
+		}
+		var manifest struct {
+			Channel *struct {
+				ID              string   `json:"id"`
+				ContactPrefixes []string `json:"contact_prefixes"`
+			} `json:"channel"`
+		}
+		if json.Unmarshal(data, &manifest) != nil || manifest.Channel == nil {
+			continue
+		}
+		id := strings.TrimSpace(manifest.Channel.ID)
+		if id == "" {
+			continue
+		}
+		ids[id] = name
+		if len(manifest.Channel.ContactPrefixes) == 0 {
+			prefixes[id] = name
+		}
+		for _, prefix := range manifest.Channel.ContactPrefixes {
+			prefixes[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(prefix)), ":")] = name
+		}
+	}
+	return ids, prefixes
+}
+
+// refuseBuiltinChannel takes the channel from an installed plugin that names a channel ID or a
+// contact prefix a built-in plugin serves: the messages and the contacts of a built-in channel
+// (Telegram, Discord, X) are not another plugin's to take. A plugin installed under the built-in
+// plugin's own name replaces it, and keeps its channel.
+func refuseBuiltinChannel(p *Plugin) {
+	if p == nil || p.Channel == nil {
+		return
+	}
+	ids, prefixes := builtinChannels()
+	if owner, taken := ids[p.Channel.ID]; taken && owner != p.Name {
+		p.ChannelProblem = fmt.Sprintf("channel.id %q is served by the built-in plugin %q", p.Channel.ID, owner)
+		p.Channel = nil
+		return
+	}
+	for _, prefix := range p.Channel.ContactProtocols {
+		if owner, taken := prefixes[prefix]; taken && owner != p.Name {
+			p.ChannelProblem = fmt.Sprintf("channel contact prefix %q is served by the built-in plugin %q", prefix, owner)
+			p.Channel = nil
+			return
+		}
+	}
+}
+
+// LoadBuiltin loads the built-in plugin name as the program has it: the files this program
+// carries, written out under the store. It is not the plugin somebody installed under that name,
+// nor a folder of that name anywhere else, and it fails rather than load either.
+func (s *Store) LoadBuiltin(name string) (*Plugin, error) {
+	records, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range records {
+		if rec.Name != name {
+			continue
+		}
+		if !rec.Builtin {
+			return nil, fmt.Errorf("plugin %q is installed in place of the built-in one: run it with `plugins channel %s`, or uninstall it to have the built-in plugin back", name, name)
+		}
+		if !rec.Enabled {
+			return nil, fmt.Errorf("plugin %q is disabled (enable it with `plugins enable %s`)", name, name)
+		}
+		return s.Load(rec)
+	}
+	return nil, fmt.Errorf("this program has no built-in plugin %q", name)
 }
 
 func (s *Store) builtinDir() string { return filepath.Join(s.dir, ".builtin") }

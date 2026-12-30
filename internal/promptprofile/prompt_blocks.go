@@ -25,14 +25,8 @@ var insightBlockTemplateSource string
 //go:embed prompts/block_todo_workflow.md
 var todoWorkflowBlockTemplateSource string
 
-//go:embed prompts/block_telegram_group_usernames.md
-var groupUsernamesBlockTemplateSource string
-
 //go:embed prompts/block_slack_mention_users.md
 var slackMentionUsersBlockTemplateSource string
-
-//go:embed prompts/block_telegram.md
-var telegramRuntimePromptBlockTemplateSource string
 
 //go:embed prompts/block_slack.md
 var slackRuntimePromptBlockTemplateSource string
@@ -61,21 +55,9 @@ var blueskyRuntimePromptBlock string
 //go:embed prompts/block_social_post.md
 var socialPostRuntimePromptBlock string
 
-var groupUsernamesBlockTemplate = prompttmpl.MustParse(
-	"group_usernames_block",
-	groupUsernamesBlockTemplateSource,
-	template.FuncMap{},
-)
-
 var slackMentionUsersBlockTemplate = prompttmpl.MustParse(
 	"slack_mention_users_block",
 	slackMentionUsersBlockTemplateSource,
-	template.FuncMap{},
-)
-
-var telegramRuntimePromptBlockTemplate = prompttmpl.MustParse(
-	"telegram_runtime_block",
-	telegramRuntimePromptBlockTemplateSource,
 	template.FuncMap{},
 )
 
@@ -109,11 +91,6 @@ var mixinRuntimePromptBlockTemplate = prompttmpl.MustParse(
 	template.FuncMap{},
 )
 
-type telegramRuntimePromptBlockData struct {
-	IsGroup            bool
-	LightweightDecided bool
-}
-
 type slackRuntimePromptBlockData struct {
 	IsGroup            bool
 	LightweightDecided bool
@@ -135,10 +112,6 @@ type larkRuntimePromptBlockData struct {
 
 type mixinRuntimePromptBlockData struct {
 	IsGroup bool
-}
-
-type groupUsernamesPromptBlockData struct {
-	UsernamesText string
 }
 
 type slackMentionUsersPromptBlockData struct {
@@ -308,40 +281,6 @@ func jobStartLabel(text string) string {
 		text = string(runes[:120]) + "…"
 	}
 	return text
-}
-
-func AppendTelegramRuntimeBlocks(spec *agent.PromptSpec, isGroup bool, mentionUsers []string) {
-	content, err := prompttmpl.Render(telegramRuntimePromptBlockTemplate, telegramRuntimePromptBlockData{
-		IsGroup:            isGroup,
-		LightweightDecided: spec.LightweightDecided,
-	})
-	if err == nil {
-		content = strings.TrimSpace(content)
-		if content != "" {
-			spec.Blocks = append(spec.Blocks, agent.PromptBlock{
-				Content: content,
-			})
-		}
-	}
-
-	if !isGroup {
-		return
-	}
-	if len(mentionUsers) > 0 {
-		content, err := prompttmpl.Render(groupUsernamesBlockTemplate, groupUsernamesPromptBlockData{
-			UsernamesText: strings.Join(mentionUsers, "\n"),
-		})
-		if err != nil {
-			return
-		}
-		content = strings.TrimSpace(content)
-		if content == "" {
-			return
-		}
-		spec.Blocks = append(spec.Blocks, agent.PromptBlock{
-			Content: content,
-		})
-	}
 }
 
 func AppendSlackRuntimeBlocks(spec *agent.PromptSpec, isGroup bool, mentionUsers []string) {

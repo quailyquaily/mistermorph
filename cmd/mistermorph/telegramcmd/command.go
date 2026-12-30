@@ -1,190 +1,104 @@
+// Package telegramcmd is `morph telegram`: the command a Telegram bot was started with before
+// Telegram became the built-in channel-telegram plugin. It runs that plugin, as
+// `morph plugins channel telegram` does, and takes the flags and the telegram.* config keys of old.
 package telegramcmd
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/quailyquaily/mistermorph/internal/channelopts"
-	awarenessruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
-	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
-	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
-	"github.com/quailyquaily/mistermorph/internal/chatinfo"
+	"github.com/quailyquaily/mistermorph/cmd/mistermorph/pluginscmd"
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
-	"github.com/quailyquaily/mistermorph/internal/configutil"
-	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
-	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
-	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
-	"github.com/quailyquaily/mistermorph/internal/toolsutil"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
+
+// Dependencies are those of `plugins channel`.
+type Dependencies = pluginscmd.ChannelDependencies
+
+// runChannel runs the plugin; a test puts its own in to see what the command asks for.
+var runChannel = pluginscmd.RunChannel
 
 func NewCommand(d Dependencies) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "telegram",
 		Short: "Run a Telegram bot that chats with the agent",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			token := strings.TrimSpace(configutil.FlagOrViperString(cmd, "telegram-bot-token", "telegram.bot_token"))
-			if token == "" {
-				return fmt.Errorf("missing telegram.bot_token (set via --telegram-bot-token or MISTER_MORPH_TELEGRAM_BOT_TOKEN)")
+		Long: "Run the built-in Telegram channel plugin (the same as `morph plugins channel telegram`).\n" +
+			"The bot's settings are the plugin's (Console Settings > Channels); a setting that is not made\n" +
+			"there is read from the telegram.* config keys and MISTER_MORPH_TELEGRAM_BOT_TOKEN.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			err := runChannel(cmd.Context(), d, channelRun(cmd, viper.GetViper()))
+			if errors.Is(err, pluginscmd.ErrChannelNotConfigured) {
+				return fmt.Errorf("missing Telegram bot token: set it in Console Settings > Channels, or pass --telegram-bot-token, or set telegram.bot_token or MISTER_MORPH_TELEGRAM_BOT_TOKEN")
 			}
-
-			allowedIDsRaw := configutil.FlagOrViperStringArray(cmd, "telegram-allowed-chat-id", "telegram.allowed_chat_ids")
-			allowedIDs, err := channelopts.ParseTelegramAllowedChatIDs(allowedIDsRaw)
-			if err != nil {
-				return err
-			}
-
-			cfg := channelopts.TelegramConfigFromViper()
-			hbCfg := channelopts.HeartbeatConfigFromViper()
-			cronCfg := channelopts.CronConfigFromViper()
-			runtimeToolsConfig := toolsutil.LoadRuntimeToolsRegisterConfigFromViper()
-			runOpts, err := channelopts.BuildTelegramRunOptions(cfg, channelopts.TelegramInput{
-				BotToken:                      token,
-				AllowedChatIDs:                allowedIDs,
-				GroupTriggerMode:              strings.TrimSpace(configutil.FlagOrViperString(cmd, "telegram-group-trigger-mode", "telegram.group_trigger_mode")),
-				AddressingConfidenceThreshold: configutil.FlagOrViperFloat64(cmd, "telegram-addressing-confidence-threshold", "telegram.addressing_confidence_threshold"),
-				AddressingInterjectThreshold:  configutil.FlagOrViperFloat64(cmd, "telegram-addressing-interject-threshold", "telegram.addressing_interject_threshold"),
-				PollTimeout:                   configutil.FlagOrViperDuration(cmd, "telegram-poll-timeout", "telegram.poll_timeout"),
-				TaskTimeout:                   configutil.FlagOrViperDuration(cmd, "telegram-task-timeout", "telegram.task_timeout"),
-				MaxConcurrency:                configutil.FlagOrViperInt(cmd, "telegram-max-concurrency", "telegram.max_concurrency"),
-				InspectPrompt:                 configutil.FlagOrViperBool(cmd, "inspect-prompt", ""),
-				InspectRequest:                configutil.FlagOrViperBool(cmd, "inspect-request", ""),
-			})
-			if err != nil {
-				return err
-			}
-			deps := buildTelegramRuntimeDeps(d, runtimeToolsConfig, viper.GetViper())
-
-			awarenessDeps, awarenessOpts := buildAwarenessRuntime(d, cfg, hbCfg, cronCfg, token, runOpts.AllowedChatIDs, runOpts.TaskTimeout, runtimeToolsConfig, runOpts.InspectPrompt, runOpts.InspectRequest, deps.RuntimePaths, chatinfo.NewFetcher(chatinfo.FetcherOptionsFromReader(viper.GetViper())))
-			awarenessDeps.DefaultWorkspaceDir = deps.DefaultWorkspaceDir
-			return runTelegramWithOptionalAwareness(cmd.Context(), deps, runOpts, awarenessDeps, awarenessOpts, (hbCfg.Enabled && hbCfg.Interval > 0) || cronCfg.Enabled)
+			return err
 		},
 	}
 
 	cmd.Flags().String("telegram-bot-token", "", "Telegram bot token.")
 	cmd.Flags().StringArray("telegram-allowed-chat-id", nil, "Allowed chat id(s). If empty, allows all.")
-	cmd.Flags().String("telegram-group-trigger-mode", configdefaults.DefaultGroupTriggerMode, "Group trigger mode: strict|smart|talkative.")
+	cmd.Flags().String("telegram-group-trigger-mode", "", "Group trigger mode: strict|smart|talkative (default: the plugin's setting, else strict).")
 	cmd.Flags().Float64("telegram-addressing-confidence-threshold", configdefaults.DefaultAddressingThreshold, "Minimum confidence (0-1) required to accept an addressing LLM decision.")
 	cmd.Flags().Float64("telegram-addressing-interject-threshold", configdefaults.DefaultAddressingThreshold, "Minimum interject (0-1) allowed to accept an addressing LLM decision.")
-	cmd.Flags().Duration("telegram-poll-timeout", configdefaults.DefaultTelegramPollTimeout, "Long polling timeout for getUpdates.")
+	cmd.Flags().Duration("telegram-poll-timeout", configdefaults.DefaultTelegramPollTimeout, "Long polling timeout for getUpdates (1s to 60s).")
 	cmd.Flags().Duration("telegram-task-timeout", 0, "Per-message agent timeout (0 uses --timeout).")
 	cmd.Flags().Int("telegram-max-concurrency", configdefaults.DefaultChannelMaxConcurrency, "Max number of chats processed concurrently.")
-	cmd.Flags().Bool("inspect-prompt", false, "Dump prompts (messages) to ./dump/prompt_telegram_YYYYMMDD_HHmmss.md.")
-	cmd.Flags().Bool("inspect-request", false, "Dump LLM request/response payloads to ./dump/request_telegram_YYYYMMDD_HHmmss.md.")
+	cmd.Flags().Bool("inspect-prompt", false, "Dump prompts (messages) to ./dump/.")
+	cmd.Flags().Bool("inspect-request", false, "Dump LLM request/response payloads to ./dump/.")
 
 	return cmd
 }
 
-func buildAwarenessRuntime(
-	d Dependencies,
-	telegramCfg channelopts.TelegramConfig,
-	hbCfg channelopts.HeartbeatConfig,
-	cronCfg channelopts.CronConfig,
-	telegramToken string,
-	allowedChatIDs []int64,
-	taskTimeout time.Duration,
-	runtimeToolsConfig toolsutil.RuntimeToolsRegisterConfig,
-	inspectPrompt bool,
-	inspectRequest bool,
-	paths runtimepaths.Paths,
-	chatInfoRefresher chatinfo.Refresher,
-) (awarenessruntime.Dependencies, awarenessruntime.RunOptions) {
-	awarenessDeps := d.Dependencies
-	awarenessDeps.RuntimeToolsConfig = runtimeToolsConfig
-	awarenessDeps.RuntimePaths = paths
-	awarenessOpts := awarenessruntime.RunOptions{
-		Interval:          hbCfg.Interval,
-		TaskTimeout:       taskTimeout,
-		RequestTimeout:    telegramCfg.RequestTimeout,
-		AgentLimits:       telegramCfg.AgentLimits,
-		EngineToolsConfig: telegramCfg.EngineToolsConfig,
-		Source:            "telegram",
-		ChecklistPath:     paths.HeartbeatPath,
-		DisableHeartbeat:  !hbCfg.Enabled || hbCfg.Interval <= 0,
-		InspectPrompt:     inspectPrompt,
-		InspectRequest:    inspectRequest,
-		// Keep heartbeat alerts in logs only; avoid pushing failure alerts into chats.
-		Notifier:           nil,
-		CronEnabled:        cronCfg.Enabled,
-		CronMaxConcurrency: cronCfg.MaxConcurrency,
-		CronPath:           paths.CronPath,
-		ChatInfoRefresher:  chatInfoRefresher,
+// channelRun is the run the command's flags and the legacy telegram.* keys ask for. A flag that
+// was given comes before the plugin's own setting; a legacy key comes after it, which
+// telegramlegacy sees to when the plugin's settings are read.
+func channelRun(cmd *cobra.Command, r telegramlegacy.RunReader) pluginscmd.ChannelRun {
+	legacy := telegramlegacy.RunSettingsFromReader(r)
+	flags := cmd.Flags()
+	in := pluginscmd.ChannelRun{
+		// The plugin this program carries, and no folder or installed plugin of its name: the
+		// command hands it the bot's token.
+		Builtin:                       telegramlegacy.PluginName,
+		RecordUntriggered:             legacy.RecordUntriggered,
+		TaskTimeout:                   legacy.TaskTimeout,
+		MaxConcurrency:                legacy.MaxConcurrency,
+		ServerListen:                  legacy.ServerListen,
+		AddressingConfidenceThreshold: legacy.AddressingConfidenceThreshold,
+		AddressingInterjectThreshold:  legacy.AddressingInterjectThreshold,
 	}
-	return awarenessDeps, awarenessOpts
-}
-
-func buildTelegramRuntimeDeps(
-	d Dependencies,
-	runtimeToolsConfig toolsutil.RuntimeToolsRegisterConfig,
-	reader *viper.Viper,
-) telegramruntime.Dependencies {
-	return telegramruntime.Dependencies{
-		CommonDependencies: depsutil.ApplyRuntimeConfig(d.Dependencies, runtimeToolsConfig, reader),
-		HandleModelCommand: d.HandleModelCommand,
-		HandleSkillCommand: d.HandleSkillCommand,
+	if flags.Changed("telegram-bot-token") {
+		token, _ := flags.GetString("telegram-bot-token")
+		in.Set = append(in.Set, "bot_token="+strings.TrimSpace(token))
 	}
-}
-
-func runTelegramWithOptionalAwareness(
-	ctx context.Context,
-	telegramDeps telegramruntime.Dependencies,
-	telegramOpts telegramruntime.RunOptions,
-	awarenessDeps awarenessruntime.Dependencies,
-	awarenessOpts awarenessruntime.RunOptions,
-	awarenessEnabled bool,
-) error {
-	if !awarenessEnabled {
-		return telegramruntime.Run(ctx, telegramDeps, telegramOpts)
+	if flags.Changed("telegram-allowed-chat-id") {
+		ids, _ := flags.GetStringArray("telegram-allowed-chat-id")
+		in.Set = append(in.Set, "allowed_chat_ids="+strings.Join(ids, ","))
 	}
-	if telegramOpts.TaskStore == nil {
-		taskStore, err := daemonruntime.NewTaskViewForTarget("telegram", telegramOpts.Server.MaxQueue, daemonruntime.TaskViewConfig{
-			PersistenceTargets: telegramDeps.TaskPersistenceTargets,
-			TasksDir:           telegramDeps.RuntimePaths.TasksDir,
-			JournalDir:         telegramDeps.RuntimePaths.JournalDir,
-		})
-		if err != nil {
-			return err
-		}
-		telegramOpts.TaskStore = taskStore
+	if flags.Changed("telegram-poll-timeout") {
+		timeout, _ := flags.GetDuration("telegram-poll-timeout")
+		seconds := min(max(int(timeout/time.Second), 1), 60)
+		in.Set = append(in.Set, "poll_timeout_seconds="+strconv.Itoa(seconds))
 	}
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	attachTelegramAwarenessTriggers(&telegramOpts, &awarenessOpts)
-
-	errCh := make(chan error, 2)
-	go func() {
-		errCh <- telegramruntime.Run(runCtx, telegramDeps, telegramOpts)
-	}()
-	go func() {
-		errCh <- awarenessruntime.Run(runCtx, awarenessDeps, awarenessOpts)
-	}()
-
-	var firstErr error
-	for i := 0; i < 2; i++ {
-		err := <-errCh
-		if err != nil && !errors.Is(err, context.Canceled) && firstErr == nil {
-			firstErr = err
-		}
-		cancel()
+	if flags.Changed("telegram-group-trigger-mode") {
+		in.GroupTriggerMode, _ = flags.GetString("telegram-group-trigger-mode")
 	}
-	return firstErr
-}
-
-func attachTelegramAwarenessTriggers(telegramOpts *telegramruntime.RunOptions, awarenessOpts *awarenessruntime.RunOptions) {
-	if telegramOpts == nil || awarenessOpts == nil {
-		return
+	if flags.Changed("telegram-addressing-confidence-threshold") {
+		in.AddressingConfidenceThreshold, _ = flags.GetFloat64("telegram-addressing-confidence-threshold")
 	}
-	awarenessOpts.TaskStore = telegramOpts.TaskStore
-	triggers := awarenessruntime.AttachTriggers(awarenessOpts)
-	telegramOpts.Server.Poke = triggers.Poke
-	if triggers.CronRun != nil {
-		telegramOpts.Server.CronRun = triggers.CronRun
-		// The jobs whose message triggers watch a chat of this runtime start through the same loop.
-		telegramOpts.JobTriggers = jobtriggers.New(awarenessOpts.CronPath, telegramOpts.Server.CronRun, slog.Default())
+	if flags.Changed("telegram-addressing-interject-threshold") {
+		in.AddressingInterjectThreshold, _ = flags.GetFloat64("telegram-addressing-interject-threshold")
 	}
+	if flags.Changed("telegram-task-timeout") {
+		in.TaskTimeout, _ = flags.GetDuration("telegram-task-timeout")
+	}
+	if flags.Changed("telegram-max-concurrency") {
+		in.MaxConcurrency, _ = flags.GetInt("telegram-max-concurrency")
+	}
+	in.InspectPrompt, _ = flags.GetBool("inspect-prompt")
+	in.InspectRequest, _ = flags.GetBool("inspect-request")
+	return in
 }

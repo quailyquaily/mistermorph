@@ -8,7 +8,7 @@ This document tracks where prompts are defined, how they are composed at runtime
 
 - `DefaultPromptSpec()` constructs the base `PromptSpec`.
 - `BuildSystemPrompt(...)` renders the final system prompt string.
-- `PromptBlock` contains only `Content` (there is no `Title` field); write section headers directly inside block templates (for example, `[[ Telegram Policies ]]`).
+- `PromptBlock` contains only `Content` (there is no `Title` field); write section headers directly inside block templates (for example, `[[ Lark Policies ]]`).
 
 ### 2. Skill metadata
 
@@ -31,7 +31,6 @@ Runtime block appenders in `internal/promptprofile/`:
 
 - `AppendPlanCreateGuidanceBlock(...)`
 - `AppendTodoWorkflowBlock(...)`
-- `AppendTelegramRuntimeBlocks(...)`
 - `AppendSlackRuntimeBlocks(...)`
 - `AppendLineRuntimeBlocks(...)`
 - `AppendLarkRuntimeBlocks(...)`
@@ -39,7 +38,7 @@ Runtime block appenders in `internal/promptprofile/`:
 - `AppendConsoleRuntimeBlocks(...)`
 - Account and social channel blocks (`block_wechat.md`, `block_whatsapp.md`, `block_bluesky.md`, `block_social_post.md`)
 
-These appenders run across the main task execution flows: awareness tasks (`internal/channelruntime/awareness`), `runTelegramTask(...)`, `runSlackTask(...)`, `taskruntime` (`runOneTask(...)`), and CLI `morph run` (`runcmd.New(...)`).
+These appenders run across the main task execution flows: awareness tasks (`internal/channelruntime/awareness`), `runSlackTask(...)`, `taskruntime` (`runOneTask(...)`), and CLI `morph run` (`runcmd.New(...)`).
 
 ### 5. Tool search and Code Mode
 
@@ -56,7 +55,7 @@ These appenders run across the main task execution flows: awareness tasks (`inte
 
 ### Channel addressing hooks
 
-- **Telegram**: `groupTriggerDecision(...)` -> `addressingDecisionViaLLM(...)` using templates rendered by `renderTelegramAddressingPrompts(...)`; lightweight reactions can call `message_react`.
+- **Plugin channels** (Telegram, Discord): the addressing decision of `internal/channelruntime/pluginchannel/runtime.go`, through `internal/grouptrigger`; lightweight reactions can call `message_react`.
 - **Slack**: `decideSlackGroupTrigger(...)` -> `slackAddressingDecisionViaLLM(...)` (prompt assembled inline); lightweight reactions can call `message_react`.
 
 ### Lightweight rules in the main loop
@@ -64,21 +63,19 @@ These appenders run across the main task execution flows: awareness tasks (`inte
 When a `decision`-route pre-check has already chosen a text reply (`RunRequest.LightweightDecided`), `PromptSpec.LightweightDecided` is set on the run:
 
 - The base system prompt omits the `reaction` / `is_lightweight` final fields and lightweight-acknowledgment rules.
-- Channel blocks (`block_telegram.md`, `block_slack.md`, `block_lark.md`, `block_console.md`) omit their reaction-only rules.
+- Channel blocks (`block_slack.md`, `block_lark.md`, `block_console.md`) omit their reaction-only rules.
 - The output parser ignores any `is_lightweight` claim unless the run has already executed a reaction.
 
 ## Template Index
 
 - Main system prompt templates: `agent/prompts/`
 - Runtime block templates: `internal/promptprofile/prompts/`
-- Telegram addressing templates: `internal/channelruntime/telegram/prompts/` (legacy `cmd/mistermorph/telegramcmd/prompts/*` paths are obsolete)
 
 ## Sub-Prompts (Independent `llm.Request` Calls)
 
 LLM calls executed outside the main tool-using step loop:
 
 - Plan generation: `Execute(...)` (`tools/builtin/plan_create.go`)
-- Telegram addressing classification: `addressingDecisionViaLLM(...)`
 - Slack addressing classification: `slackAddressingDecisionViaLLM(...)`
 - Lightweight reply pre-check: `grouptrigger.DecideLightweight(...)` on the `decision` route, asking only "text or which emoji" for messages addressed to the agent, including `[identity.yaml]` without `[soul.md]` (runs only when the `decision` route uses a separate profile from the main loop)
 - TODO reference resolution and semantic deletion matching: `ResolveAddContent(...)` / `job_manage`
@@ -172,4 +169,4 @@ During compaction, the selected history and tool-exchange span collapses into a 
 - CLI and channel awareness tasks: `BuildAwarenessMeta(...)`
 - Scheduled cron jobs: `BuildCronMeta(...)`
 - Heartbeat (`__heartbeat__` in the cron loop): heartbeat awareness meta via `BuildAwarenessMeta(...)`
-- Channel task runtimes: `runTelegramTask(...)`, `runSlackTask(...)`, and channel `run*Task` wrappers
+- Channel task runtimes: `runSlackTask(...)`, and channel `run*Task` wrappers

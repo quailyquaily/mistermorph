@@ -14,6 +14,7 @@ import (
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
 	"github.com/quailyquaily/mistermorph/internal/larkapi"
 	"github.com/quailyquaily/mistermorph/internal/telegramapi"
+	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 )
 
 const (
@@ -44,8 +45,11 @@ func FetcherOptionsFromReader(reader FetcherOptionsReader) FetcherOptions {
 	if reader == nil {
 		return FetcherOptions{}
 	}
+	// The Telegram bot's token is the channel-telegram plugin's, else the legacy telegram.bot_token.
+	telegramToken, telegramBaseURL := telegramlegacy.Credentials(context.Background(), reader)
 	return FetcherOptions{
-		TelegramBotToken: strings.TrimSpace(reader.GetString("telegram.bot_token")),
+		TelegramBotToken: telegramToken,
+		TelegramBaseURL:  telegramBaseURL,
 		SlackBotToken:    strings.TrimSpace(reader.GetString("slack.bot_token")),
 		SlackBaseURL:     strings.TrimSpace(reader.GetString("slack.base_url")),
 		LineChannelToken: strings.TrimSpace(reader.GetString("line.channel_access_token")),

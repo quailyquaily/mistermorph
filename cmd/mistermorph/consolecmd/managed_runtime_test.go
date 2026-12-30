@@ -3,11 +3,13 @@ package consolecmd
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/spf13/viper"
 )
@@ -172,19 +174,23 @@ func TestManagedRuntimeSupervisorCloseWaitsForChildren(t *testing.T) {
 	}
 }
 
+// "telegram" in console.managed_runtimes is the Telegram plugin channel. Without a bot token, in
+// the plugin's settings or in the telegram.* keys, it is not started.
 func TestManagedRuntimeSupervisorReloadDisablesTelegramMissingToken(t *testing.T) {
 	local := &consoleLocalRuntime{managedRuntimeRunning: map[string]bool{}}
-	local.SetManagedRuntimeRunning("telegram", true)
+	local.SetManagedRuntimeRunning("plugin:telegram", true)
 	supervisor := newManagedRuntimeSupervisor(local, false, false)
 
 	current := viper.New()
+	current.Set("file_state_dir", t.TempDir())
 	current.Set("console.managed_runtimes", []string{"telegram"})
 	current.Set("telegram.bot_token", "old-token")
 	supervisor.parentCtx = context.Background()
 	supervisor.configReader = current
-	supervisor.kinds = []string{"telegram"}
+	supervisor.kinds = []string{"plugin:telegram"}
 
 	next := viper.New()
+	next.Set("file_state_dir", t.TempDir())
 	next.Set("console.managed_runtimes", []string{"telegram"})
 
 	err := supervisor.ReloadConfig(next)
@@ -200,7 +206,7 @@ func TestManagedRuntimeSupervisorReloadDisablesTelegramMissingToken(t *testing.T
 	if len(supervisor.kinds) != 0 {
 		t.Fatalf("kinds = %#v, want empty", supervisor.kinds)
 	}
-	if local.isManagedRuntimeRunning("telegram") {
+	if local.isManagedRuntimeRunning("plugin:telegram") {
 		t.Fatal("telegram running = true, want false")
 	}
 }
@@ -347,7 +353,8 @@ func TestManagedRuntimeKindsFromReaderAcceptsSupportedChannels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("managedRuntimeKindsFromReader() error = %v, want nil", err)
 	}
-	want := []string{"telegram", "lark", "mixin", "slack"}
+	// Telegram was a runtime of its own once; its name starts the plugin channel.
+	want := []string{"plugin:telegram", "lark", "mixin", "slack"}
 	if len(got) != len(want) {
 		t.Fatalf("managedRuntimeKindsFromReader() = %#v, want %#v", got, want)
 	}
@@ -395,17 +402,17 @@ func TestManagedRuntimeSupervisorRejectsMissingConfigReader(t *testing.T) {
 }
 
 func TestManagedRuntimePluginChannelKindAndTaskStore(t *testing.T) {
-	kinds, err := normalizeManagedRuntimeKinds([]string{"telegram", "plugin:discord", "plugin:x", "discord", "x"})
+	kinds, err := normalizeManagedRuntimeKinds([]string{"telegram", "plugin:discord", "plugin:x", "discord", "x", "plugin:telegram", " Telegram "})
 	if err != nil {
 		t.Fatalf("normalizeManagedRuntimeKinds() error = %v", err)
 	}
-	if len(kinds) != 3 || kinds[1] != "plugin:discord" || kinds[2] != "plugin:x" {
+	if len(kinds) != 3 || kinds[0] != "plugin:telegram" || kinds[1] != "plugin:discord" || kinds[2] != "plugin:x" {
 		t.Fatalf("kinds = %v", kinds)
 	}
 
 	// Reserved built-in channel IDs cannot be smuggled under plugin:<id>.
-	if _, err := normalizeManagedRuntimeKinds([]string{"plugin:telegram"}); err == nil {
-		t.Fatal("expected plugin:telegram to be rejected")
+	if _, err := normalizeManagedRuntimeKinds([]string{"plugin:slack"}); err == nil {
+		t.Fatal("expected plugin:slack to be rejected")
 	}
 
 	dir := t.TempDir()
@@ -430,5 +437,49 @@ func TestManagedRuntimePluginChannelKindAndTaskStore(t *testing.T) {
 	}
 	if len(prepared.children) != 0 {
 		t.Fatalf("expected 0 started children when plugin is not configured, got %d", len(prepared.children))
+	}
+}
+
+// "telegram" in console.managed_runtimes starts the channel-telegram plugin, and a bot that was
+// configured with the telegram.* keys is found by them.
+func TestManagedTelegramRuntimeReadsLegacyKeys(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	t.Setenv("MISTER_MORPH_TELEGRAM_BOT_TOKEN", "")
+	t.Setenv("TELEGRAM_BOT_TOKEN", "")
+
+	reader := viper.New()
+	reader.Set("file_state_dir", t.TempDir())
+	reader.Set("console.managed_runtimes", []string{"telegram"})
+	kinds, err := managedRuntimeKindsFromReader(reader)
+	if err != nil || len(kinds) != 1 || kinds[0] != "plugin:telegram" {
+		t.Fatalf("managedRuntimeKindsFromReader() = %v, %v", kinds, err)
+	}
+
+	plugin, _, _, missing, hint, err := resolveManagedPluginChannel(reader, "telegram")
+	if err != nil || plugin != nil || missing != "bot_token" || !strings.Contains(hint, "bot_token") {
+		t.Fatalf("without a token: plugin=%v missing=%q hint=%q err=%v", plugin, missing, hint, err)
+	}
+	if field, _, isMissing := managedRuntimeMissingCredential(kinds[0], reader); !isMissing || field != "bot_token" {
+		t.Fatalf("managedRuntimeMissingCredential() = %q, %v", field, isMissing)
+	}
+
+	reader.Set("telegram.bot_token", "legacy-token")
+	reader.Set("telegram.allowed_chat_ids", []string{"5", "-100123"})
+	reader.Set("telegram.group_trigger_mode", "talkative")
+	plugin, values, secrets, missing, _, err := resolveManagedPluginChannel(reader, "telegram")
+	if err != nil || plugin == nil || missing != "" {
+		t.Fatalf("with the legacy token: plugin=%v missing=%q err=%v", plugin, missing, err)
+	}
+	if plugin.Name != "channel-telegram" || plugin.Channel == nil || plugin.Channel.ID != "telegram" {
+		t.Fatalf("plugin = %q %+v", plugin.Name, plugin.Channel)
+	}
+	if values["bot_token"] != "legacy-token" || values["allowed_chat_ids"] != "5,-100123" || values["group_trigger_mode"] != "talkative" {
+		t.Fatalf("values = %#v", values)
+	}
+	if len(secrets) != 1 || secrets[0] != "legacy-token" {
+		t.Fatalf("secrets = %v", secrets)
+	}
+	if _, _, isMissing := managedRuntimeMissingCredential(kinds[0], reader); isMissing {
+		t.Fatal("a bot with a legacy token is reported as not configured")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/quailyquaily/mistermorph/internal/entryutil/refid"
 )
 
 func BuildConversationKey(channel Channel, id string) (string, error) {
@@ -42,6 +43,8 @@ func BuildTelegramTopicConversationKey(chatID string, messageThreadID int64) (st
 	return BuildTelegramChatConversationKey(chatID + "_" + strconv.FormatInt(messageThreadID, 10))
 }
 
+// ParseTelegramConversationKey reads the chat id and the forum topic's message thread id (0
+// without one) from "tg:<chat>", "tg:<chat>_<thread>" or "tg:<chat>/<thread>".
 func ParseTelegramConversationKey(conversationKey string) (int64, int64, error) {
 	const prefix = "tg:"
 	key := strings.TrimSpace(conversationKey)
@@ -52,21 +55,20 @@ func ParseTelegramConversationKey(conversationKey string) (int64, int64, error) 
 	if raw == "" {
 		return 0, 0, fmt.Errorf("telegram chat id is required")
 	}
-	parts := strings.Split(raw, "_")
-	if len(parts) > 2 {
-		return 0, 0, fmt.Errorf("telegram conversation key is invalid")
-	}
-	chatID, err := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
+	// A forum topic is "<chat>_<thread>" in a key this package builds, and "<chat>/<thread>" as the
+	// Telegram channel names it (the chat id a person or the agent copies from a conversation).
+	chatText, threadText, hasThread := refid.SplitTelegramChatThread(raw)
+	chatID, err := strconv.ParseInt(chatText, 10, 64)
 	if err != nil {
 		return 0, 0, fmt.Errorf("telegram chat id is invalid: %w", err)
 	}
 	if chatID == 0 {
 		return 0, 0, fmt.Errorf("telegram chat id is required")
 	}
-	if len(parts) == 1 {
+	if !hasThread {
 		return chatID, 0, nil
 	}
-	messageThreadID, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+	messageThreadID, err := strconv.ParseInt(threadText, 10, 64)
 	if err != nil {
 		return 0, 0, fmt.Errorf("telegram message thread id is invalid: %w", err)
 	}

@@ -120,15 +120,17 @@ result
 
 ## One Concrete Example
 
-Using Telegram as the example:
+Using Slack as the example:
 
-1. Telegram adapter logic receives a message.
+1. Slack adapter logic receives a message.
 2. Group trigger logic decides whether the bot should respond.
-3. If accepted, a `telegramJob` is enqueued into the conversation worker.
+3. If accepted, a `slackJob` is enqueued into the conversation worker.
 4. `runtimecore` runs that job in order for that chat.
-5. `runTelegramTask(...)` prepares Telegram-specific data.
+5. `runSlackTask(...)` prepares Slack-specific data.
 6. `taskruntime.Run(...)` executes the shared prompt/tool/engine path.
-7. Telegram runtime publishes output back to Telegram and updates history/state.
+7. Slack runtime publishes output back to Slack and updates history/state.
+
+Telegram and Discord follow the same steps inside the plugin channel runtime (`internal/channelruntime/pluginchannel/`), with the platform side written in JavaScript.
 
 This means:
 
@@ -166,5 +168,6 @@ When reading or changing code, use this rule:
 - `runtimecore`: `internal/channelruntime/core/`
 - `daemonruntime.TaskView`: `internal/daemonruntime/{store,console_store,file_store}.go`
 - `taskruntime`: `internal/channelruntime/taskruntime/`
-- Telegram group trigger decision: `internal/channelruntime/telegram/runtime.go`
-- Telegram task execution wrapper: `internal/channelruntime/telegram/runtime_task.go`
+- Slack group trigger decision: `internal/channelruntime/slack/runtime.go`
+- Slack task execution wrapper: `internal/channelruntime/slack/runtime_task.go`
+- Plugin channels (Telegram, Discord, X): `internal/channelruntime/pluginchannel/runtime.go`

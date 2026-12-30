@@ -15,7 +15,7 @@ type Frame = { x: number; y: number; width: number; height: number };
 /** The gap between tiles (`gap-3`) and the phone page's side padding (`px-3`). */
 const GAP = 12;
 const SIDE = 12;
-const CONFIGURED = ["telegram", "slack"];
+const CONFIGURED = ["slack", "lark"];
 const UNCONFIGURED = CHANNEL_ITEMS.map((item) => item.id).filter((id) => !CONFIGURED.includes(id));
 const THEME = { light: "aojashin", dark: "bunko" };
 
@@ -29,11 +29,11 @@ test("channel tiles and runtime rows have logos, with a distinct WeCom mark", ()
 function consoleSettings() {
   return {
     config_revision: "rev-1",
-    managed_runtimes: ["telegram"],
-    telegram: { bot_token: "", allowed_chat_ids: ["42"], group_trigger_mode: "smart" },
+    managed_runtimes: ["lark"],
+    lark: { app_id: "cli_1", allowed_chat_ids: ["42"], group_trigger_mode: "smart" },
     slack: {},
     secret_fields: {
-      telegram: { bot_token: { configured: true, editable: true } },
+      lark: { app_secret: { configured: true, editable: true } },
       slack: { bot_token: { configured: true, editable: true }, app_token: { configured: true, editable: true } },
     },
     env_managed: {},
@@ -53,7 +53,7 @@ async function openChannels(width: number, options: { scheme?: "light" | "dark";
     kv: { "mistermorph.theme": THEME[options.scheme ?? "light"], "mistermorph.fontSize": String(options.level ?? 2) },
     api: { "GET /settings/console": { body: consoleSettings() } },
   });
-  await app.waitFor("id:settings-channel-telegram");
+  await app.waitFor("id:settings-channel-lark");
   await app.waitFor("text:/^configured$/i");
   return app;
 }
@@ -130,14 +130,14 @@ function expectGrid(app: App, group: string, ids: string[], columns: number, win
 test("a phone: a tile opens its channel, and its unsaved dot sits in the tile's other corner", async () => {
   const app = await openChannels(360);
   await settled(app, 3);
-  await app.press("id:settings-channel-telegram");
+  await app.press("id:settings-channel-lark");
   await app.waitFor("id:settings-channel-pane");
-  await app.type("id:settings-telegram-allowed_chat_ids_text", "\n7");
+  await app.type("id:settings-lark-allowed_chat_ids_text", "\n7");
   await app.press("id:settings-channel-close");
-  await app.waitFor("id:settings-channel-telegram-dirty");
+  await app.waitFor("id:settings-channel-lark-dirty");
   await settled(app, 3);
-  const tile = frame(app, "settings-channel-telegram")!;
-  const dot = frame(app, "settings-channel-telegram-dirty")!;
+  const tile = frame(app, "settings-channel-lark")!;
+  const dot = frame(app, "settings-channel-lark-dirty")!;
   inside(dot, tile, "the unsaved dot");
   check(dot.x + dot.width < tile.x + tile.width / 2 && dot.y < tile.y + tile.height / 4, "the unsaved dot top left", { dot, tile });
   expectGrid(app, "unconfigured", UNCONFIGURED, 3, 360);
