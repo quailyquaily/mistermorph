@@ -1,6 +1,6 @@
 ---
 branch: factory/FT397-builtin-channel-bluesky-plugin-and-retire-go-runtime
-round: 2
+round: 3
 ---
 # Replace native Go Bluesky runtime with built-in channel-bluesky JS plugin
 
@@ -148,3 +148,17 @@ notes:
 - [P3] internal/channelruntime/pluginchannel/bluesky_plugin_test.go:293: the mock `listConvoRequests` returns all requests in one response, so request-list paging is not exercised; message and notification paging are covered.
 - Round-1 P1s 1, 2, 3, 5 and 6 are resolved (undelivered messages keep retry eligibility and never advance read positions; DM/mention backlogs page to the replay window; `morph bluesky` binds to the built-in via `LoadBuiltin`; a contact's DM hint naming a different DID is rejected; the session/retry tests wait for the asserted state and pass under repetition). P1 4 (public-mention `contacts_send` opt-in) is fixed for the current post but the thread-context path above reopens it. Manager verified the trigger path: `runtime.go:1199` prepends `ThreadContext` to `taskText`, `:1334` sends it as `Task` with no `ReferenceText`, and `taskruntime` reads `$contacts_send` triggers from `Task` when `ReferenceText` is unset; `origin/master` socialpost passed only the current post text. Reviewer reproduced with a Go overlay test (parent post contains `$contacts_send`, current mention does not): fails on HEAD, passes on `origin/master` implementation.
 - Tests: factory gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (184 packages ok, 20 no-test packages; reviewer run and manager targeted re-run `go test ./internal/channelruntime/pluginchannel/ -run Bluesky -count=6` ok). Bluesky plugin tests `-count=12` pass; contacts, contactsruntime, plugins, blueskylegacy, blueskycmd and pluginscmd packages pass individually. No installs. Console sources were not touched in round 2 and `nsh check` / `web/console-nsh/scripts/test.sh` were not re-run; live ATProto not checked.
+
+## factory · 2026-12-30 16:03
+Fix round 3 built on `factory/FT397-builtin-channel-bluesky-plugin-and-retire-go-runtime` (1 commit, head `7bc397fe9`, pushed). The one P1 from the round-2 review is fixed at its root cause; the plan held, no replan was needed.
+
+- Tool authorization now comes only from the post being answered (`internal/channelruntime/pluginchannel/runtime.go`, `executePluginTask`): after `/think` extraction the current post's own text is captured as `referenceText` before `ThreadContext` is prepended to `taskText`, and `ReferenceText: referenceText` is passed in the `RunRequest`. Thread context stays model-visible in `Task` and the current message, while `$contacts_send`, `$tool`, `$skill`, `$mcp_*` and job references in `taskruntime` are resolved only from the current mention's own text. An empty post-think task now fails early (`empty <channel> task`, matching slack/lark/accountdm) so `ReferenceText` can never fall back to the combined `Task`. When there is no thread context `referenceText` equals the task text, so direct and group chats are unchanged. `buildInboundHistoryItem` and `UserInputRaw` already used the post-think text without thread context.
+- Regression coverage (`bluesky_contacts_send_optin_test.go`): `TestBlueskyPublicMentionKeepsContactsSendOptIn` now runs with the plugin default `thread_context_depth` (6, asserted via `getPostThread` `parentHeight=6` and parent text reaching the model) in three sub-suites: benign parent (positive path still offers `contacts_send` from the first request when the mention itself names it), parent naming `$contacts_send` (not offered, not found by `tool_search`, call fails as unknown, nothing delivered), and a `/think` mention under such a parent (same guarantees).
+
+Decisions: `ReferenceText` is set unconditionally to the post-think own text (equals `Task` when no thread context, so no direct/group regression); the empty post-think guard was added rather than letting an empty `ReferenceText` fall back to the thread-context-bearing `Task`. Local `origin/master` was not ahead of the branch (0 behind at check; 0/8 after this commit), so no merge was needed; remote master was not fetched by the coder.
+
+Installs: none.
+
+Tests: mutation check — removing `ReferenceText` makes both parent-naming sub-suites fail (`request 0 offers contacts_send in a public thread without $contacts_send`), restoring it passes. Targeted: `go test -count=3 ./internal/channelruntime/pluginchannel -run 'TestBlueskyPublicMentionKeepsContactsSendOptIn|TestBlueskyPlugin'` pass; full `pluginchannel` package pass. Factory gate passes on the final tree, re-run by the manager after the coder returned — gofmt clean, `go vet ./...` clean, `go test ./...` exit 0 (184 packages ok). Console sources were not touched, so `nsh check` / `web/console-nsh/scripts/test.sh` were not re-run.
+
+Not checked: live ATProto behaviour and browser Console — covered only by the mock ATProto server and headless Go tests. Remote `origin/master` beyond the local ref was not fetched.
