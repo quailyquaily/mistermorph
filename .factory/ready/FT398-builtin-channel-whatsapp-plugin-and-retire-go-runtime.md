@@ -95,3 +95,14 @@ Tests: manager re-ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`
 Not checked: live WhatsApp Agent Platform traffic (offline tests only); Console not viewed in a browser.
 
 Written outside worktree/TMPDIR: coder wrote only standard Go caches and Antigravity conversation logs under `~/.gemini/antigravity-cli/brain/...` (outside paths recorded during the run).
+
+## factory · review · 2026-12-30 15:18
+head: aac2fc1a0de3a0854584b16c0c6238b1137a52e5
+verdict: pass
+notes:
+- [P2] cmd/mistermorph/pluginscmd/channel.go:180, internal/channelruntime/pluginchannel/runtime.go:1037: relay-only server (server.relay enabled, no listen address) still does not start the remote service on the plugin path; carried from the round-1 review at the same severity, not a regression from this fix round.
+- [P2] internal/plugins/builtin/channel-whatsapp/channel.js:683-696: send_photo still uploads a JPEG/PNG over the 5 MiB per-type limit (up to the 16 MiB manifest cap) as an image instead of downgrading to document as the old Go runtime did; carried from the round-1 review at the same severity.
+- [P3] docs/channels/whatsapp.md:53: documents `--serve-listen` but the registered flag is `--server-listen` (cmd/mistermorph/pluginscmd/channel.go:78), so following the doc errors on an unknown flag.
+- [P3] web/console-nsh/lib/core/config-field-groups.test.mjs:31: standalone node test fails identically on origin/master and this head (console.away_recap.quiet_minutes) — pre-existing base failure, no causal link to this diff.
+- Round-1 P1 verified resolved: morph whatsapp binds via LoadBuiltin/RunBuiltinChannel to the genuine built-in only, same-named local folders are checked via LoadDir and denied stored built-in secrets, a pre-upgrade installed non-built-in channel-whatsapp loses the whatsapp claim and LoadBuiltin refuses it, and whatsapplegacy.IsBuiltin (Builtin + name channel-whatsapp + channel whatsapp) gates legacy token for Apply/FallbackKeys/LoadPlugin and the managed-runtime limit check. Tests cover both paths.
+- Tests (coder, manager re-verified): gofmt clean, go vet pass, go test ./... 186 packages ok 0 fail (exit 0, GOTOOLCHAIN=auto go1.27.5); nsh check pass; settings-plugin-channels test file pass (full test.sh not run by reviewer due to TMPDIR path; round-2 build also did not re-run it as no console sources changed that round). No installs beyond pinned deps (isolated nsh-extra 0.10.1, TypeScript via nsh check). Not checked: live WhatsApp traffic, real relay tunnel, browser UI by hand.
