@@ -1,6 +1,6 @@
 ---
 branch: factory/FT397-builtin-channel-bluesky-plugin-and-retire-go-runtime
-round: 1
+round: 2
 ---
 # Replace native Go Bluesky runtime with built-in channel-bluesky JS plugin
 
@@ -117,3 +117,21 @@ notes:
 - [P2] internal/plugins/builtin/channel-bluesky/channel.js:965: prior public-post unsubscribe records are not migrated; users who unsubscribed may receive replies again after upgrade.
 - [P3] web/console-nsh/lib/core/config-field-groups.test.mjs:31: `console.away_recap.quiet_minutes` field-editor failure reproduces on `origin/master` (3 pass / 1 fail on both base and HEAD); not a branch regression.
 - Review ran the factory test gate: first full run 183 packages ok with the new read-marking test failing, second full run 184 ok; targeted packages pass; the two timing tests fail reproducibly under repetition (session 1/12, read-marking 4/25). `nsh check` passes; `web/console-nsh/scripts/test.sh` passes in a full temp copy (278 files, 0 failed). Live ATProto and browser Console not checked. No installs.
+
+## factory · 2026-12-30 14:12
+Fix round 2 built on `factory/FT397-builtin-channel-bluesky-plugin-and-retire-go-runtime` (3 commits, head `9d1a7b3fd`, pushed). All six P1 findings from the round-1 review are fixed at their root causes; the plan held, no replan was needed.
+
+- Undelivered messages are never skipped (`channel.js` rework): the give-up-after-three-failures counter is gone. A refused DM stops its own conversation (saved revision and `updateRead` stay before it); a refused mention is not marked seen and holds back only its own thread (`updateSeen` only up to notifications strictly before every owed one). Other conversations/threads continue; the poll then fails with the first delivery error so existing backoff applies.
+- Backlogs are read to their end: `getMessages` pages back to the last delivered revision or the 24h replay window, `listNotifications` pages back to the first read notification or the window, and `listConvos`/`listConvoRequests` are paged to the end (page size 100).
+- `morph bluesky` now binds explicitly to the built-in plugin via new `plugins.Store.LoadBuiltin` / `pluginscmd.BuiltinChannelRun`; no generic target resolution, so a local `bluesky` folder or an installed plugin claiming the channel cannot receive the legacy app password. A folder passed to `plugins channel` now goes through the same built-in claim check (`plugins.CheckBuiltinChannelClaim`).
+- `contacts_send` opt-in restored: `pluginchannel/runtime.go` sets `ContactsSendOptIn` for group chats and mentions; `runtimetest.CheckPublicThreadContactsSendOptIn` is back, driven by a real mention through the plugin under `Run` (fails with the flag removed).
+- A contact's DM cannot go to another DID: `contacts.ResolvePluginChannelTarget` rejects a `chat_id` hint naming a different user; on channels without the `group` capability every hint must be the contact's own. Channels register this via `PluginChannelOptions{DirectOnly}`; Bluesky and X are direct-only by default.
+- Flaky tests fixed: the session test waits for the saved `access-3`/`refresh-3` in the state file, the retry test waits for the final read mark; the mock now pages its list methods and `updateSeen` marks notifications read.
+
+Decisions: the opt-in covers all plugin-channel group chats, not just mentions (matches every native channel; also changes Discord group chats, which previously let tool search find `contacts_send`). The direct-only rule is derived from the `group` capability: a third-party DM-only plugin whose chat ids differ from user ids will have a mismatched `chat_id` hint refused (sending without `chat_id` still works). A permanently refused message blocks its conversation/thread until the runtime takes it or a restart finds it older than 24h; while stuck that poll mode backs off up to 5 minutes and shows disconnected. Read notifications are still skipped (unchanged). `LoadBuiltin` refuses when a same-named non-built-in record sits in the index. P2 notes (listHas same-handle/different-DID, DM conversation key, single-process lock, unsubscribe migration) left as notes.
+
+Installs: none beyond pinned/routine (Go 1.27.5 toolchain and module cache populated inside the throwaway test HOME).
+
+Tests: factory gate passes on the final tree, re-run by the manager after the coder returned — gofmt clean, `go vet ./...` clean, `go test ./...` exit 0 (184 packages ok). Coder also ran `go test ./internal/channelruntime/pluginchannel/ -run Bluesky -count=12` ok, `go test ./contacts/` ok, `internal/plugins` claim tests ok, `blueskycmd`/`pluginscmd` ok, and mutation checks confirmed the new tests fail when the opt-in, conversation stop, paging, or owed-mention `updateSeen` are broken. Console sources were not touched this round, so `nsh check` / `web/console-nsh/scripts/test.sh` were not re-run.
+
+Not checked: live ATProto behaviour (cursor semantics, 100-item limit, `isRead` vs `seenAt`) — exercised only against the mock. Console not viewed in a browser.
