@@ -3,6 +3,7 @@
 #include <mbedtls/base64.h>
 #include <mbedtls/pk.h>
 #include "src/internal.h"
+#include <mbedtls/platform_util.h>
 #include <sys/stat.h>
 #include <sys/random.h>
 #include <sys/socket.h>
@@ -105,8 +106,21 @@ static bool trust_key(const char *encoded, const char *id, V *login) {
     return valid;
 }
 
-static int devices(const cli_options *o, const char *password, session *current, bool post,
-                   const char *resource, const char *body, char **out) {
+// musl crypt_blowfish writes a 60-byte bcrypt string and its terminator.
+extern char *__crypt_blowfish(const char *, const char *, char *);
+static bool verify_password(const cli_options *o, const char *candidate) {
+    if (!candidate) return false;
+    if (!o->password_hash) return matches(candidate, o->password);
+    if (strlen(candidate) > 72) return false;
+    char data[64] = {0};
+    const char *computed = __crypt_blowfish(candidate, o->password_hash, data);
+    bool ok = matches(computed, o->password_hash);
+    mbedtls_platform_zeroize(data, sizeof data);
+    return ok;
+}
+
+static int devices(const cli_options *o, session *current, bool post, const char *resource, const char *body,
+                   char **out) {
     char *file = NULL;
     yyjson_mut_doc *d = console_registry(o, "console/devices.json", &file);
     J *rows = yyjson_mut_doc_get_root(d), *row;
@@ -132,7 +146,7 @@ static int devices(const cli_options *o, const char *password, session *current,
         goto done;
     }
     if (post && eq(resource, "auth/devices/trust")) {
-        if (!matches(json_string(input, "password"), password)) {
+        if (!verify_password(o, json_string(input, "password"))) {
             status = 403;
             goto done;
         }
@@ -305,12 +319,12 @@ int console_tick(morph_runtime *rt) {
 int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const char *token,
                 const char *bearer, bool post, char *resource, const char *body, char **out) {
     long now = now_ms();
-    const char *expected = o->password && *o->password ? o->password : token;
+    bool required = o->password || o->password_hash;
     if (post && eq(resource, "auth/trust/challenge")) return challenge_issue(o, body, out);
     bool trusted = post && eq(resource, "auth/trust/login");
     bool login = trusted || (post && eq(resource, "auth/login"));
     if (!post && eq(resource, "auth/config")) {
-        *out = strdup("{\"password_required\":true}");
+        *out = strdup(required ? "{\"password_required\":true}" : "{\"password_required\":false}");
         return 200;
     }
     session *current = NULL, *available = NULL;
@@ -327,8 +341,8 @@ int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const c
         memset(available, 0, sizeof(*available));
         yyjson_doc *d = yyjson_read(body, strlen(body), 0);
         const char *password = json_string(yyjson_doc_get_root(d), "password");
-        bool ok = trusted ? devices(o, expected, available, post, resource, body, out) == 200
-                          : matches(password, expected);
+        bool ok = trusted ? devices(o, available, post, resource, body, out) == 200
+                          : !required || verify_password(o, password);
         yyjson_doc_free(d);
         if (!ok) {
             if (++failures >= 5) {
@@ -365,7 +379,7 @@ int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const c
         return 200;
     }
     if (!strncmp(resource, "auth/devices", 12))
-        return current ? devices(o, expected, current, post, resource, body, out) : 401;
+        return current ? devices(o, current, post, resource, body, out) : 401;
     if (post && eq(resource, "stream/ticket")) return current ? stream_ticket(current, body, out) : 401;
     if (!post && eq(resource, "notifications/events")) {
         *out = morph_notifications_json(rt);

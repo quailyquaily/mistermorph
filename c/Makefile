@@ -44,7 +44,7 @@ $(OUT)/document.o: document.c cli.h $(YAML)/include/yaml.h $(wildcard include/*.
 $(OUT)/console.inc: console.html console_ui.js console_embed.py console_sw.js console.svg console.webmanifest ../web/console-nsh/lib/vendor/qrcode.js | $(OUT)
 	python3 console_embed.py > $@.tmp && mv $@.tmp $@
 CLI_FLAGS = -I$(OUT) -I$(CHACHA)/vendor/mbedtls/include -I$(CHACHA)/m0 -DMBEDTLS_CONFIG_FILE='"tls_config.h"'
-CLI = $(OUT)/document.o $(YOBJ) $(OUT)/console.inc admin.c log.c tui.c tui.h console.c console_admin.c relay.c pair.c e2e.c websocket.c files.c benchmark.c skills.c main.c config.c server.c remote.c cli.h $(OUT)/cli.o
+CLI = vendor/musl/crypt_blowfish.c $(OUT)/document.o $(YOBJ) $(OUT)/console.inc admin.c log.c tui.c tui.h console.c console_admin.c relay.c pair.c e2e.c websocket.c files.c benchmark.c skills.c main.c config.c server.c remote.c cli.h $(OUT)/cli.o
 ifeq ($(WITH_SQLITE),1)
 ZLIB ?= build/zlib-1.3.1
 build/zlib-1.3.1/zlib.h:
@@ -59,7 +59,6 @@ $(OUT)/store-%.o: storage/%.c storage/state.h $(OUT)/schema.inc $(ZLIB)/zlib.h $
 	$(CC) $(MORPH_CFLAGS) -Isrc -I$(OUT) -I$(SQLITE) -I$(ZLIB) -DZ_SOLO -c $< -o $@
 CLI += compact.c state_files.c snapshot.c settings.c sqlite.c $(STORAGE) $(ZOBJ) $(OUT)/sqlite-fts.o
 CLI_FLAGS += -DMORPH_SQLITE -Isrc -I$(SQLITE)
-CLI_LIBS = -lm
 
 $(OUT)/parity: tests/parity.c config.c files.c $(OUT)/document.o $(YOBJ) $(OUT)/cli.o $(STORAGE) $(ZOBJ) $(OUT)/sqlite-fts.o $(OUT)/libmorph.a $(SDK)
 	$(CC) $(MORPH_CFLAGS) -Istorage -Isrc -I$(SQLITE) $^ -lm -o $@
@@ -70,6 +69,7 @@ parity: $(OUT)/parity sqlite $(OUT)/morph
 else ifneq ($(WITH_SQLITE),0)
 $(error WITH_SQLITE must be 0 or 1)
 endif
+CLI_LIBS = -lm
 # Relink when CLI flags change.
 .PHONY: $(OUT)/morph
 $(OUT)/morph: pair.h websocket.h $(CLI) $(OUT)/libmorph.a $(SDK)

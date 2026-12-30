@@ -7,37 +7,89 @@
 static const char *fields[] = {
     "provider",       "model", "endpoint", "api_key", "inference_provider", "context_window_tokens",
     "request_timeout"};
-static bool read_profiles(sqlite3 *db, yyjson_mut_doc *d, J *root) {
-    sqlite3_stmt *q = NULL;
-    if (sqlite3_prepare_v2(db,
-                           "SELECT "
-                           "name,provider,model,endpoint,api_key,inference_provider,context_window_tokens,"
-                           "request_timeout FROM "
-                           "llm_profiles ORDER BY position",
-                           -1, &q, NULL))
-        return false;
-    J *llm = NULL, *profiles = NULL;
-    int rc;
-    while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
-        const char *name = (const char *)sqlite3_column_text(q, 0);
-        if (!llm) llm = yyjson_mut_obj_add_obj(d, root, "llm");
-        J *target = llm;
-        if (!eq(name, "default")) {
-            if (!profiles) profiles = yyjson_mut_obj_add_obj(d, llm, "profiles");
-            target = yyjson_mut_obj(d);
-            yyjson_mut_obj_add(profiles, yyjson_mut_strcpy(d, name), target);
+static bool apply_setting(yyjson_mut_doc *d, J *cfg, sqlite3_stmt *q) {
+    const char *path = (const char *)sqlite3_column_text(q, 0);
+    const char *raw = (const char *)sqlite3_column_text(q, 1);
+    if (!path || !raw) return false;
+    // Go stores untyped list fields under e.g. mcp.servers[local].timeout.
+    const char *open = strchr(path, '[');
+    if (open && (!strncmp(path, "mcp.servers[", 12) || !strncmp(path, "console.endpoints[", 18))) {
+        const char *end = strstr(open, "].");
+        if (!end) return false;
+        J *list = path[0] == 'm' ? get(get(cfg, "mcp"), "servers") : get(get(cfg, "console"), "endpoints");
+        size_t i, n;
+        J *entry;
+        cfg = NULL;
+        each(list, i, n, entry) {
+            const char *name = str(entry, "name");
+            if (strlen(name) == (size_t)(end - open - 1) && !memcmp(name, open + 1, strlen(name))) {
+                cfg = entry;
+                break;
+            }
         }
-        for (size_t i = 0; i < sizeof fields / sizeof *fields; i++) {
-            const char *s = (const char *)sqlite3_column_text(q, i + 1);
-            if (!s || !*s) continue;
-            if (i == 5)
-                yyjson_mut_obj_add_int(d, target, fields[i], sqlite3_column_int(q, i + 1));
-            else
-                yyjson_mut_obj_add_strcpy(d, target, fields[i], s);
-        }
+        if (!cfg) return false;
+        path = end + 2;
     }
-    sqlite3_finalize(q);
-    return rc == SQLITE_DONE;
+    yyjson_doc *item = yyjson_read(raw, strlen(raw), 0);
+    J *v = item ? yyjson_val_mut_copy(d, yyjson_doc_get_root(item)) : NULL;
+    bool ok = v && change_value(d, cfg, path, v, false, NULL);
+    yyjson_doc_free(item);
+    return ok;
+}
+
+// Rebuild the named collections before applying explicit values from settings.
+// An ordinary read never needs permission to replace these tables.
+static bool read_collections(sqlite3 *db, yyjson_mut_doc *d, J *cfg) {
+    static const char *queries[] = {
+        "SELECT CASE WHEN name='default' THEN 'llm' ELSE 'llm.profiles.'||name END,"
+        "json_patch(provider_options,json_object('description',nullif(description,''),"
+        "'abilities',json(nullif(abilities,'[]')),'inference_provider',nullif(inference_provider,''),"
+        "'provider',nullif(provider,''),'endpoint',nullif(endpoint,''),'api_key',nullif(api_key,''),"
+        "'model',nullif(model,''),'supports_image_parts',json(CASE supports_image_parts WHEN 0 THEN 'false' "
+        "WHEN 1 THEN 'true' END),"
+        "'context_window_tokens',context_window_tokens,'headers',json(nullif(headers,'{}')),"
+        "'cache_ttl',nullif(cache_ttl,''),'cache_key_prefix',nullif(cache_key_prefix,''),"
+        "'request_timeout',nullif(request_timeout,''),'tools_emulation_mode',nullif(tools_emulation_mode,''),"
+        "'temperature',temperature,'reasoning_effort',nullif(reasoning_effort,''),"
+        "'reasoning_budget_tokens',reasoning_budget_tokens)) FROM llm_profiles ORDER BY name='default' "
+        "DESC,position",
+        "SELECT 'llm.routes.'||purpose,CASE WHEN profile!='' AND fallback_profiles='[]' AND candidates='[]' "
+        "AND NOT EXISTS(SELECT 1 FROM settings WHERE path GLOB 'llm.routes.'||purpose||'.*') THEN "
+        "json_quote(profile) "
+        "ELSE "
+        "json_patch('{}',json_object('profile',nullif(profile,''),'fallback_profiles',json(nullif(fallback_"
+        "profiles,'[]')),"
+        "'candidates',json(nullif(candidates,'[]')))) END FROM "
+        "(SELECT r.*,(SELECT json_group_array(json_object('profile',profile,'weight',weight) ORDER BY "
+        "position) "
+        "FROM llm_route_candidates WHERE purpose=r.purpose) candidates FROM llm_routes r)",
+        "SELECT 'mcp.servers',json_group_array(json_patch('{}',json_object('name',name,"
+        "'enable',json(CASE WHEN NOT enabled THEN 'false' END),'on_demand',json(CASE WHEN on_demand THEN "
+        "'true' END),"
+        "'type',nullif(type,'stdio'),'description',nullif(description,''),'command',nullif(command,''),"
+        "'url',nullif(url,''),'args',json(nullif(args,'[]')),'env',json(nullif(env,'{}')),"
+        "'headers',json(nullif(headers,'{}')),'allowed_tools',json(nullif(allowed_tools,'[]')))) ORDER BY "
+        "position) "
+        "FROM mcp_servers HAVING count(*)>0",
+        "SELECT 'console.endpoints',json_group_array(json_patch('{}',json_object('name',name,'url',url,"
+        "'auth_token',nullif(auth_token,''))) ORDER BY position) FROM console_endpoints HAVING count(*)>0",
+        "SELECT 'auth_profiles.'||name,json_patch('{}',json_object('credential',json(CASE WHEN "
+        "credential_kind!='' OR "
+        "credential_secret!='' THEN "
+        "json_object('kind',nullif(credential_kind,''),'secret',nullif(credential_secret,'')) END),"
+        "'allow',json(nullif(allow,'{}')),'bindings',json(nullif(bindings,'{}')))) FROM auth_profiles",
+    };
+    for (size_t i = 0; i < sizeof queries / sizeof *queries; i++) {
+        sqlite3_stmt *q = NULL;
+        if (sqlite3_prepare_v2(db, queries[i], -1, &q, NULL)) return false;
+        int rc;
+        while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+            if (!apply_setting(d, cfg, q)) break;
+        }
+        sqlite3_finalize(q);
+        if (rc != SQLITE_DONE) return false;
+    }
+    return true;
 }
 
 static bool supported_settings(sqlite3 *db) {
@@ -61,23 +113,12 @@ yyjson_doc *load_settings(const char *root, bool *missing) {
     J *cfg = yyjson_mut_obj(d);
     yyjson_mut_doc_set_root(d, cfg);
     sqlite3_stmt *q = NULL;
-    // A partial read is only used for field-level updates, never for replacement.
-    bool partial = missing == NULL;
-    bool ok = sql_exec(db, "BEGIN") && (partial || supported_settings(db)) && read_profiles(db, d, cfg) &&
+    bool ok = sql_exec(db, "BEGIN") && read_collections(db, d, cfg) &&
               !sqlite3_prepare_v2(db, "SELECT path,value FROM settings ORDER BY path", -1, &q, NULL);
     while (ok) {
         int rc = sqlite3_step(q);
         if (rc == SQLITE_DONE) break;
-        if (rc != SQLITE_ROW) {
-            ok = false;
-            break;
-        }
-        const char *path = (const char *)sqlite3_column_text(q, 0);
-        const char *raw = (const char *)sqlite3_column_text(q, 1);
-        yyjson_doc *item = yyjson_read(raw, strlen(raw), 0);
-        ok = item &&
-             change_value(d, cfg, path, yyjson_val_mut_copy(d, yyjson_doc_get_root(item)), false, NULL);
-        yyjson_doc_free(item);
+        ok = rc == SQLITE_ROW && apply_setting(d, cfg, q);
     }
     sqlite3_finalize(q);
     sql_exec(db, "ROLLBACK");
@@ -304,17 +345,22 @@ bool patch_settings(const char *root, const char *profile, V *changes, const cha
             ok = !sqlite3_prepare_v2(db, "DELETE FROM settings WHERE path=?", -1, &q, NULL) &&
                  !sqlite3_bind_text(q, 1, path, -1, SQLITE_TRANSIENT);
         } else {
-            const char *kind = yyjson_is_bool(v) ? "bool" : yyjson_is_int(v) ? "int" : "string";
+            const char *kind = yyjson_is_bool(v)   ? "bool"
+                               : yyjson_is_int(v)  ? "int"
+                               : yyjson_is_real(v) ? "float"
+                               : yyjson_is_str(v)  ? "string"
+                                                   : "json";
             char *json = yyjson_val_write(v, 0, NULL);
             ok = json &&
                  !sqlite3_prepare_v2(db,
                                      "INSERT OR REPLACE INTO settings(path,kind,value,updated_at,updated_by) "
-                                     "VALUES(?,?,?,?,'console')",
+                                     "VALUES(?,?,?,?,?)",
                                      -1, &q, NULL) &&
                  !sqlite3_bind_text(q, 1, path, -1, SQLITE_TRANSIENT) &&
                  !sqlite3_bind_text(q, 2, kind, -1, SQLITE_STATIC) &&
                  !sqlite3_bind_text(q, 3, json, -1, SQLITE_TRANSIENT) &&
-                 !sqlite3_bind_text(q, 4, stamp, -1, SQLITE_STATIC);
+                 !sqlite3_bind_text(q, 4, stamp, -1, SQLITE_STATIC) &&
+                 !sqlite3_bind_text(q, 5, actor, -1, SQLITE_STATIC);
             free(json);
         }
         ok = ok && sqlite3_step(q) == SQLITE_DONE;

@@ -147,7 +147,7 @@ static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int f
     if (*resource == '/') resource++;
     if (!local && (strncmp(resource, "api/", 4) || !strncmp(resource, "api/pwa/", 8)))
         return post ? 404 : console_asset(fd, o, resource, *head);
-    const char *bearer = NULL, *ws_key = NULL;
+    const char *bearer = NULL, *ws_key = NULL, *authority = NULL, *origin = NULL;
     bool ws = false, version13 = false;
     bool seen = false;
     size_t len = 0;
@@ -156,7 +156,13 @@ static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int f
         if (!value) return 400;
         *value++ = 0;
         value += strspn(value, " \t");
-        if (!strcasecmp(line, "Authorization")) {
+        if (!strcasecmp(line, "Host")) {
+            if (authority) return 400;
+            authority = value;
+        } else if (!strcasecmp(line, "Origin")) {
+            if (origin) return 400;
+            origin = value;
+        } else if (!strcasecmp(line, "Authorization")) {
             if (bearer || strncmp(value, "Bearer ", 7)) return 401;
             bearer = value + 7;
         } else if (!strcasecmp(line, "Sec-WebSocket-Key"))
@@ -173,6 +179,14 @@ static int handle(morph_runtime *rt, endpoint *host, const cli_options *o, int f
             len = strtoul(value, NULL, 10);
             if (len > 1024 * 1024) return 413;
         }
+    }
+    // A passwordless browser session is only for the loopback Console.
+    if (!local && !o->password && !o->password_hash) {
+        char ip[48], name[48];
+        snprintf(ip, sizeof ip, "127.0.0.1:%d", o->port);
+        snprintf(name, sizeof name, "localhost:%d", o->port);
+        if (!authority || (strcasecmp(authority, ip) && strcasecmp(authority, name))) return 403;
+        if (origin && (strncasecmp(origin, "http://", 7) || strcasecmp(origin + 7, authority))) return 403;
     }
     if (local && (!bearer || strcmp(bearer, token))) return 401;
     size_t have = used - (size_t)(body - buf);

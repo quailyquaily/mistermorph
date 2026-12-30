@@ -147,7 +147,7 @@ build/ftlc/morph chat --config config.json --topic notes --state-dir state-c
 3. 显式指定 `--config` 时读取该文件的 `file_state_dir`。没有指定时，依次检查 `~/.morph/config.yaml` 和 `~/.morph/config.yaml.imported` 中的目录设置。
 4. `~/.morph`。
 
-C 版读取旧文件的目录设置，不自动导入或重命名旧文件。未指定 `--config` 时从 `agent.db` 读取配置。`morph config where` 可查看配置来源。命令行整份配置替换不支持含有 MCP、路由、认证或 Console 专用表的库。网页设置按字段更新。CLI 的 `config get` 和 `config set` 支持单独读写默认及命名模型的 `provider`、`model`、`endpoint`、`api_key`、`inference_provider`、`context_window_tokens` 和 `request_timeout`，保留其他专用表。
+C 版读取旧文件的目录设置，不自动导入或重命名旧文件。未指定 `--config` 时从 `agent.db` 读取配置。`morph config where` 可查看配置来源。命令行整份配置替换不支持含有 MCP、路由、认证或 Console 专用表的库。网页设置按字段更新。CLI 可以读取上述专用表，按列表下标查询端点和 MCP 服务，并可单独修改普通标量。CLI 的 `config get` 和 `config set` 支持单独读写默认及命名模型的 `provider`、`model`、`endpoint`、`api_key`、`inference_provider`、`context_window_tokens` 和 `request_timeout`，保留其他专用表。
 
 本地聊天和 Console 默认保存话题。若 `tasks.persistence_targets` 显式设置为不包含 `console` 的列表，则关闭话题持久化。远程聊天使用服务端的存储。ACP 和 `WITH_SQLITE=0` 构建使用内存会话。
 
@@ -179,7 +179,11 @@ C Relay 只提供健康检查和 `/v1/e2e/host`、`/v1/e2e/client` 两个 WebSoc
 
 ## 本机 Runtime API
 
-在浏览器打开监听地址即可使用内置网页。用 `--console-base-path` 指定路径，或用 `--console-static-dir` 提供自己的网页。登录使用 `MISTER_MORPH_CONSOLE_PASSWORD`，未设置密码时使用服务凭据。当前不支持 `console.password_hash`。
+在浏览器打开监听地址即可使用内置网页。用 `--console-base-path` 指定路径，或用 `--console-static-dir` 提供自己的网页。登录优先验证 `console.password_hash` 的 bcrypt 哈希，其次验证 `console.password`。也可以用环境变量 `MISTER_MORPH_CONSOLE_PASSWORD_HASH` 和 `MISTER_MORPH_CONSOLE_PASSWORD`。配置中的凭据引用无法解析时拒绝启动。密码校验使用 [musl 的 bcrypt 源码](vendor/musl/crypt_blowfish.c)。
+
+**未设置密码时，本机用户可以直接进入 Console。** 仅允许回环地址的 Host，浏览器请求还要通过同源检查。请勿把免密码的 Console 暴露到网络。独立的 `/runtime` 控制接口仍要求服务令牌。未载入配置文档的 ACP 等模式有显式服务令牌时继续用它登录。
+
+`morph config get console.password` 查询保存的配置。键不存在时提示 `console.password is not set`。只保存哈希时会提示已配置哈希，不会显示它。该命令不会打印环境变量覆盖值。
 
 先设置 `MISTER_MORPH_SERVER_AUTH_TOKEN`，在两个终端分别运行服务和客户端。
 

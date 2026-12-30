@@ -82,8 +82,7 @@ static int config_command(cli_options *o) {
     }
 #ifdef MORPH_SQLITE
     else
-        original =
-            load_settings(dbpath, eq(op, "get") || (eq(op, "set") && profile_field(arg)) ? NULL : &missing);
+        original = load_settings(dbpath, &missing);
 #endif
     yyjson_mut_doc *d = original ? yyjson_doc_mut_copy(original, NULL) : NULL;
     yyjson_doc_free(original);
@@ -94,10 +93,27 @@ static int config_command(cli_options *o) {
     J *root = yyjson_mut_doc_get_root(d);
     bool ok = false;
     char *text = NULL;
-    if (!root) goto done;
+    const char *error = NULL;
+    if (!root) {
+        error = missing ? "no saved configuration"
+                : path  ? "cannot read configuration file"
+                        : "cannot load configuration from agent.db";
+        goto done;
+    }
     if (eq(op, "get")) {
         J *v = NULL;
-        if (!change_value(d, root, arg, NULL, false, &v)) goto done;
+        if (!change_value(d, root, arg, NULL, false, &v)) {
+            fprintf(stderr, "%s is not set\n", arg);
+            if (eq(arg, "console.password")) {
+                J *hash = get(get(root, "console"), "password_hash");
+                if (yyjson_mut_is_str(hash) && yyjson_mut_get_len(hash))
+                    fprintf(
+                        stderr,
+                        "console.password_hash is configured. The original password is not stored here.\n");
+            }
+            error = "";
+            goto done;
+        }
         if (yyjson_mut_is_str(v)) {
             puts(yyjson_mut_get_str(v));
             ok = true;
@@ -106,23 +122,38 @@ static int config_command(cli_options *o) {
         root = v;
     } else if (eq(op, "set")) {
         J *existing = NULL;
-        if (o->unset && !change_value(d, root, arg, NULL, false, &existing)) {
+        bool found = change_value(d, root, arg, NULL, false, &existing);
+        if (o->unset && !found) {
             ok = true;
             goto done;
         }
         J *v = o->unset ? NULL : parse_value(d, o->args[1]);
+        if ((!o->unset && !v) || !change_value(d, root, arg, v, o->unset, NULL)) goto done;
 #ifdef MORPH_SQLITE
-        if (!path && profile_field(arg)) {
+        // Only patch standalone leaves. Array indices and collection keys do
+        // not correspond to a row with the same dotted path.
+        bool plain = strncmp(arg, "llm.", 4) && strncmp(arg, "mcp.", 4) &&
+                     strncmp(arg, "auth_profiles.", 14) && strncmp(arg, "console.endpoints", 17) &&
+                     !eq(arg, "file_state_dir") && !eq(arg, "llm") && !eq(arg, "mcp") &&
+                     !eq(arg, "auth_profiles") && !eq(arg, "console") && !yyjson_mut_is_ctn(existing) &&
+                     !yyjson_mut_is_ctn(v) && !yyjson_mut_is_null(v);
+        for (const char *p = arg; plain && *p; p++)
+            if (*p == '.' && isdigit((unsigned char)p[1])) plain = false;
+        if (!path && (profile_field(arg) || plain)) {
+            if (!validate_name(d, root)) goto done;
+            if (o->unset)
+                v = yyjson_mut_null(d);
+            else if (!change_value(d, root, arg, NULL, false, &v))
+                goto done;
             J *changes = yyjson_mut_obj(d);
-            if (o->unset) v = yyjson_mut_null(d);
-            if (!v || !yyjson_mut_obj_add(changes, yyjson_mut_str(d, arg), v)) goto done;
+            if (!v || !yyjson_mut_obj_add(changes, yyjson_mut_str(d, arg), yyjson_mut_val_mut_copy(d, v)))
+                goto done;
             yyjson_doc *patch = yyjson_mut_val_imut_copy(changes, NULL);
             ok = patch && patch_settings(dbpath, NULL, yyjson_doc_get_root(patch), "cli");
             yyjson_doc_free(patch);
             goto done;
         }
 #endif
-        if (!change_value(d, root, arg, v, o->unset, NULL)) goto done;
     } else if (eq(op, "oauth")) {
         J *llm = get(root, "llm");
         if (!o->set_default && llm &&
@@ -163,7 +194,8 @@ static int config_command(cli_options *o) {
     else
         ok = fputs(text, stdout) >= 0;
 done:
-    if (!ok) fprintf(stderr, "config %s failed: check the path, value or document\n", op);
+    if (!ok && (!error || *error))
+        fprintf(stderr, "config %s failed: %s\n", op, error ?: "check the path, value or document");
     yyjson_mut_doc_free(d);
     free(text);
     free(dbpath);

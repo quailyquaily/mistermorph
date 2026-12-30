@@ -76,6 +76,11 @@ func TestCParityStorage(t *testing.T) {
       model: mini
       temperature: 0.25
       request_timeout: 5s
+auth_profiles:
+  custom:
+    credential:
+      kind: api_key
+      secret: test-only
 console:
   password: local-fixture
   endpoints:
@@ -85,6 +90,8 @@ mcp:
   servers:
     - name: local
       command: fixture
+      enable: false
+      extra: test-value
 logging:
   level: ""
 `)); err != nil {
@@ -142,7 +149,16 @@ logging:
 				}
 			}
 			if first == "Go" {
-				for key, want := range map[string]string{"console.password": "local-fixture", "llm.model": "fixture", "llm.request_timeout": "17s", "llm.profiles.fast.request_timeout": "5s"} {
+				for key, want := range map[string]string{
+					"console.password":                     "local-fixture",
+					"console.endpoints.0.name":             "laptop",
+					"mcp.servers.0.name":                   "local",
+					"mcp.servers.0.enable":                 "false",
+					"mcp.servers.0.extra":                  "test-value",
+					"auth_profiles.custom.credential.kind": "api_key",
+					"llm.routes.main_loop":                 "fast",
+					"llm.profiles.fast.temperature":        "0.25",
+					"llm.model":                            "fixture", "llm.request_timeout": "17s", "llm.profiles.fast.request_timeout": "5s"} {
 					if got := runState(t, root, "config", "get", key); got != want {
 						t.Fatalf("%s=%q", key, got)
 					}
@@ -150,8 +166,12 @@ logging:
 			}
 			runState(t, root, "config", "set", "llm.request_timeout", "28s")
 			runState(t, root, "config", "set", "llm.profiles.fast.request_timeout", "8s")
-			if first != "Go" {
-				// Exercise the full config writer as well as single-column patches.
+			if first == "Go" {
+				runState(t, root, "config", "set", "console.password", "updated-test-value")
+				if got := runState(t, root, "config", "get", "console.password"); got != "updated-test-value" {
+					t.Fatal("password update failed")
+				}
+			} else {
 				runState(t, root, "config", "set", "max_steps", "23")
 			}
 			raw, err := configstore.ReadFile(path)

@@ -160,12 +160,25 @@ bool configure(cli_options *opts, yyjson_doc *doc) {
             opts->base_path = setting(console, "base_path", "MISTER_MORPH_CONSOLE_BASE_PATH");
         if (!opts->static_dir)
             opts->static_dir = setting(console, "static_dir", "MISTER_MORPH_CONSOLE_STATIC_DIR");
-        const char *hash = setting(console, "password_hash", "MISTER_MORPH_CONSOLE_PASSWORD_HASH");
-        if (hash && *hash) {
-            opts->config_error = "console.password_hash is unsupported";
+        const char *keys[] = {"password", "password_hash"};
+        const char *envs[] = {"MISTER_MORPH_CONSOLE_PASSWORD", "MISTER_MORPH_CONSOLE_PASSWORD_HASH"};
+        const char **values[] = {&opts->password, &opts->password_hash};
+        for (int i = 0; i < 2; i++) {
+            V *raw = yyjson_obj_get(console, keys[i]);
+            const char *v = setting(console, keys[i], envs[i]);
+            if (raw && !yyjson_is_null(raw) && (!v || (!*v && yyjson_get_len(raw)))) {
+                opts->config_error = "cannot resolve configured Console credential";
+                return false;
+            }
+            *values[i] = v && *v ? v : NULL;
+        }
+        const char *hash = opts->password_hash;
+        if (hash &&
+            (strlen(hash) != 60 || strncmp(hash, "$2", 2) || !strchr("aby", hash[2]) || hash[3] != '$')) {
+            opts->config_error = "console.password_hash requires a bcrypt hash";
             return false;
         }
-        opts->password = setting(console, "password", "MISTER_MORPH_CONSOLE_PASSWORD");
+        if (!doc && !opts->password && !hash) opts->password = opts->server_token;
         if (!opts->ttl) {
             const char *ttl = setting(console, "session_ttl", "MISTER_MORPH_CONSOLE_SESSION_TTL");
             opts->ttl = ttl ? duration_ms(ttl) : 604800000;

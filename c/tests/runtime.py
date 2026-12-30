@@ -96,7 +96,9 @@ def listener(binary, *args):
 
             assert b"Morph Console" in web("")
             web("api/auth/login", {"password": "wrong"}, status=401)
-            key = json.loads(web("api/auth/login", {"password": "local-fixture"}))["access_token"]
+            web("api/auth/login", {"password": "local-fixture"}, status=401)
+            assert json.loads(web("api/auth/config"))["password_required"]
+            key = json.loads(web("api/auth/login", {"password": "console-fixture"}))["access_token"]
             web("api/topics", token=key)
             web("api/auth/renew", {}, key)
             assert json.loads(web("api/pwa/manifest.webmanifest"))["display"] == "standalone"
@@ -119,7 +121,7 @@ def listener(binary, *args):
             admin("endpoints", {"endpoint_ref":"test","remove":True})
             private = subprocess.check_output(["openssl","genpkey","-algorithm","EC","-pkeyopt","ec_paramgen_curve:P-256"])
             public = subprocess.check_output(["openssl","pkey","-pubout","-outform","DER"],input=private)
-            trust = {"name":"test","password":"local-fixture","public_key":base64.b64encode(public).decode()}
+            trust = {"name":"test","password":"console-fixture","public_key":base64.b64encode(public).decode()}
             device = admin("auth/devices/trust",trust)
             assert "public_key" not in str(admin("auth/devices"))
             client = device["device_id"]
@@ -145,7 +147,7 @@ def listener(binary, *args):
                     assert stream.read(2)==b"\x88\x00"
             web("api/topics",token=second,status=401)
             web("api/auth/trust/login",proof,status=401)
-            key = json.loads(web("api/auth/login", {"password": "local-fixture"}))["access_token"]
+            key = json.loads(web("api/auth/login", {"password": "console-fixture"}))["access_token"]
             web("api/auth/logout", {}, key)
             web("api/topics", token=key, status=401)
         request.url = f"http://127.0.0.1:{port}/runtime"
@@ -170,6 +172,16 @@ def check_recovery(binary):
         env = {"PATH": os.environ["PATH"], "HOME": root, "MISTER_MORPH_FILE_STATE_DIR": root}
         config = [binary, "--state-dir", root, "config"]
         subprocess.run([*config, "set", "llm.model", "first"], check=True, env=env, timeout=10)
+        def missing_password():
+            result = subprocess.run([*config, "get", "console.password"], env=env,
+                                    capture_output=True, text=True, timeout=10)
+            assert result.returncode == 1 and not result.stdout
+            assert "console.password is not set" in result.stderr
+            return result.stderr
+        assert "password_hash" not in missing_password()
+        subprocess.run([*config, "set", "console.password_hash", "test-marker"], env=env, check=True)
+        message = missing_password()
+        assert "password_hash" in message and "test-marker" not in message
         db = Path(root, "agent.db")
         # Leave committed WAL frames and a second, unfinished write behind.
         writer = """
@@ -284,7 +296,24 @@ def check(binary, mock):
         assert subprocess.run(args, env=env, capture_output=True, timeout=5).returncode != 0
     Path("edit.txt").write_text("one two")
     # Go persists an empty logging.level for its default info level.
-    Path("console-test.json").write_text('{"llm":{"model":"demo"},"logging":{"level":"","format":"text"}}')
+    # No saved password. Only local browsers may obtain a session.
+    with listener(binary,"--config","config.json") as (api,_):
+        port=int(api.url.split(":")[-1].split("/")[0])
+        def auth(path,headers=None):
+            conn=HTTPConnection("127.0.0.1",port,timeout=3)
+            post=path=="login"
+            conn.request("POST" if post else "GET","/api/auth/"+path,"{}" if post else None,headers or {})
+            response=conn.getresponse()
+            body=response.read()
+            conn.close()
+            return response.status,body
+        assert json.loads(auth("config")[1])["password_required"] is False
+        assert auth("login",{"Origin":"https://example.invalid"})[0]==403
+        assert auth("login",{"Host":"example.invalid"})[0]==403
+        assert json.loads(auth("login")[1])["access_token"]
+    # bcrypt.GenerateFromPassword("console-fixture", bcrypt.MinCost)
+    Path("console-test.json").write_text(json.dumps({"llm":{"model":"demo"},"logging":{"level":"","format":"text"},
+        "console":{"password":"local-fixture","password_hash":"$2a$04$F524l32w8WX/i0hgGJm2HOO8vlkbR6OAmkc6.jVf8Y.ls4CITJ5lm"}}))
     with listener(binary, "--config","console-test.json","--console-base-path=/app", "--console-session-ttl=1h", "--dir", ".", "--fetch-origin", url, "--search-url", url+"/search") as (api, wait):
         job = api("tasks", {"task": "edit", "timeout": "5s"})
         pending = wait(job, "pending")

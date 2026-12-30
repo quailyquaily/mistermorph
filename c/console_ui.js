@@ -339,4 +339,7 @@ async function trustedLogin(){
  const raw=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,new TextEncoder().encode(text))
  if(!token)await signIn('auth/trust/login',{device:{id:device_id},challenge,signature:derSignature(new Uint8Array(raw))})
 }
-if(localStorage.getItem(deviceKey))trustedLogin().catch(report)
+api('auth/config').then(({password_required})=>{
+ if(password_required===false)return signIn('auth/login',{})
+ if(localStorage.getItem(deviceKey))return trustedLogin()
+}).catch(report)
