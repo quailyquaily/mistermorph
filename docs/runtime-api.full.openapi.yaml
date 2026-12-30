@@ -7679,8 +7679,6 @@ components:
           $ref: '#/components/schemas/ConsolecmdConsoleMixinSettingsUpdatePayload'
         discord:
           $ref: '#/components/schemas/ConsolecmdConsoleDiscordSettingsUpdatePayload'
-        whatsapp:
-          $ref: '#/components/schemas/ConsolecmdConsoleWhatsAppSettingsUpdatePayload'
         guard:
           $ref: '#/components/schemas/ConsolecmdConsoleGuardSettingsUpdatePayload'
         new_password:
@@ -7814,13 +7812,6 @@ components:
           type: string
           nullable: true
       x-source: cmd/mistermorph/consolecmd/console_settings.go:consoleDiscordSettingsUpdatePayload
-    ConsolecmdConsoleWhatsAppSettingsUpdatePayload:
-      type: object
-      properties:
-        api_token:
-          type: string
-          nullable: true
-      x-source: cmd/mistermorph/consolecmd/console_settings.go:consoleWhatsAppSettingsUpdatePayload
     ConsolecmdConsoleGuardSettingsUpdatePayload:
       type: object
       properties:
@@ -7957,8 +7948,6 @@ components:
           $ref: '#/components/schemas/ConsolecmdConsoleDiscordSettingsPayload'
         wechat:
           $ref: '#/components/schemas/ConsolecmdConsoleWeChatSettingsPayload'
-        whatsapp:
-          $ref: '#/components/schemas/ConsolecmdConsoleWhatsAppSettingsPayload'
         guard:
           $ref: '#/components/schemas/ConsolecmdConsoleGuardSettingsPayload'
         ok:
@@ -8008,7 +7997,6 @@ components:
       - mixin
       - discord
       - wechat
-      - whatsapp
       - guard
     ConsolecmdConsoleTelegramSettingsPayload:
       type: object
@@ -8147,14 +8135,6 @@ components:
       required:
       - bot_token
       - bot_id
-    ConsolecmdConsoleWhatsAppSettingsPayload:
-      type: object
-      properties:
-        api_token:
-          type: string
-      x-source: cmd/mistermorph/consolecmd/console_settings.go:consoleWhatsAppSettingsPayload
-      required:
-      - api_token
     ConsolecmdConsoleGuardSettingsPayload:
       type: object
       properties:

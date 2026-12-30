@@ -36,7 +36,7 @@ Runtime block appenders in `internal/promptprofile/`:
 - `AppendLarkRuntimeBlocks(...)`
 - `AppendMixinRuntimeBlocks(...)`
 - `AppendConsoleRuntimeBlocks(...)`
-- Account channel blocks (`block_wechat.md`, `block_whatsapp.md`)
+- Account channel blocks (`block_wechat.md`, `block_whatsapp.md` for the WhatsApp plugin)
 
 These appenders run across the main task execution flows: awareness tasks (`internal/channelruntime/awareness`), `runSlackTask(...)`, `taskruntime` (`runOneTask(...)`), and CLI `morph run` (`runcmd.New(...)`).
 

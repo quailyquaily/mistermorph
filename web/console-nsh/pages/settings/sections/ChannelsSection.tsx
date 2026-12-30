@@ -82,10 +82,6 @@ const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
   },
   wecom: { metaKey: "settings_wecom_note", fields: [{ kind: "wecom" }] },
   wechat: { metaKey: "settings_console_wechat_note", fields: [{ kind: "wechat" }] },
-  whatsapp: {
-    metaKey: "settings_console_whatsapp_note",
-    fields: [{ kind: "secret", field: "api_token", key: "settings_console_whatsapp_api_token", note: true }],
-  },
 };
 
 /**

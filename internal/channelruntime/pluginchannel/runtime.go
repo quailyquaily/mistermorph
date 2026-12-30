@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/contacts"
@@ -33,6 +34,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/personautil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/promptprofile"
 	"github.com/quailyquaily/mistermorph/internal/runtimecontrol"
 	"github.com/quailyquaily/mistermorph/internal/streaming"
 	"github.com/quailyquaily/mistermorph/internal/taskdomain"
@@ -1365,6 +1367,7 @@ func executePluginTask(
 				SpeakerUsername: j.userContactID(spec.ContactProtocols),
 				UserInputRaw:    j.Text,
 			})
+			promptprofile.AppendPluginChannelRuntimeBlocks(ps, j.ChannelID)
 			if j.Mode == "mention" {
 				ps.Blocks = append(ps.Blocks, agent.PromptBlock{
 					Content: "You are replying to a public social post that mentioned this account. Keep the reply concise and self-contained; never ask for tool approvals or interactive follow-up commands.",
@@ -1550,8 +1553,8 @@ func isConfiguredOwnerSender(cfg map[string]any, senderID string) bool {
 		if !ok || raw == nil {
 			continue
 		}
-		for _, part := range strings.Split(fmt.Sprint(raw), ",") {
-			if strings.TrimSpace(part) == senderID {
+		for _, part := range strings.FieldsFunc(fmt.Sprint(raw), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+			if part == senderID {
 				return true
 			}
 		}

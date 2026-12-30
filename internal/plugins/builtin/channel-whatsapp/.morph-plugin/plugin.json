@@ -1,0 +1,44 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "channel-whatsapp",
+  "id": "com.mistermorph.channel-whatsapp",
+  "title": "WhatsApp",
+  "description": "WhatsApp agent for a private chat with its creator, over the WhatsApp Agent Platform.",
+  "version": "0.1.0",
+  "logo": "logo.png",
+  "channel": {
+    "id": "whatsapp",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["whatsapp:", "whatsapp_user:"],
+    "max_text_length": 4096,
+    "max_file_bytes": 16777216,
+    "capabilities": ["dm", "files", "photos", "voice"]
+  },
+  "config": [
+    {
+      "key": "api_token",
+      "label": "API Key",
+      "type": "secret",
+      "required": true,
+      "env": "WHATSAPP_API_TOKEN",
+      "placeholder": "API key from the agent's Chat info in WhatsApp",
+      "description": "In WhatsApp, open the chat with your agent, then Chat info > API key."
+    },
+    {
+      "key": "owner_user_ids",
+      "label": "Owner User IDs",
+      "type": "string",
+      "placeholder": "Comma- or newline-separated WhatsApp user IDs",
+      "description": "These users are the agent's owner and get its notifications. Leave empty to notify whoever has written to the agent."
+    },
+    {
+      "key": "base_url",
+      "label": "API Base URL",
+      "type": "string",
+      "default": "https://api.whatsapp.com/agent/v1",
+      "placeholder": "https://api.whatsapp.com/agent/v1",
+      "description": "Leave as it is for the WhatsApp Agent Platform v1 endpoint."
+    }
+  ]
+}

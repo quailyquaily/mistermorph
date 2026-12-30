@@ -200,7 +200,6 @@ const EMPTY_CHANNELS = {
   // WeChat has nothing to edit: the bot comes from QR login (its token never reaches the browser),
   // and bot_id shows which bot is connected.
   wechat: () => ({ bot_id: "" }),
-  whatsapp: () => ({ api_token: "" }),
   mixin: () => ({ keystore_file: "", allowed_conversation_ids_text: "" }),
   guard: () => ({
     enabled: true,
@@ -479,7 +478,6 @@ export function createSettingsStore() {
     lark: reactiveRecord(EMPTY_CHANNELS.lark()) as Record<string, any>,
     mixin: reactiveRecord(EMPTY_CHANNELS.mixin()) as Record<string, any>,
     wechat: reactiveRecord(EMPTY_CHANNELS.wechat()) as Record<string, any>,
-    whatsapp: reactiveRecord(EMPTY_CHANNELS.whatsapp()) as Record<string, any>,
     guard: reactiveRecord(EMPTY_CHANNELS.guard()) as Record<string, any>,
   };
   // The Persona page's name sets: the subagents' (tools.agent_name_set, shared by spawn and coder)
@@ -490,7 +488,7 @@ export function createSettingsStore() {
   // False for a runtime too old to report a set: it would ignore one sent to it.
   const agentNameSetSupported = signal(true);
   const avatarNameSetSupported = signal(true);
-  type ChannelKind = "slack" | "line" | "lark" | "mixin" | "wechat" | "whatsapp" | "guard";
+  type ChannelKind = "slack" | "line" | "lark" | "mixin" | "wechat" | "guard";
   const channelState = (kind: string) => (state as any)[kind] as Record<string, any> | undefined;
 
   /* --- agent --- */
@@ -680,7 +678,7 @@ export function createSettingsStore() {
   const pluginChannelConfigError = signal("");
   const pluginChannelWorking = signal(false);
   const loadedConsole: Record<string, ReturnType<typeof signal<string>>> = {};
-  for (const scope of ["runtimes", "slack", "line", "lark", "mixin", "whatsapp", "guard"]) {
+  for (const scope of ["runtimes", "slack", "line", "lark", "mixin", "guard"]) {
     loadedConsole[scope] = signal("");
   }
 
@@ -909,7 +907,6 @@ export function createSettingsStore() {
         keystore_file: trimText(state.mixin.keystore_file),
         allowed_conversation_ids: parseConfigListText(state.mixin.allowed_conversation_ids_text),
       }),
-    whatsapp: () => JSON.stringify({ api_token: trimText(state.whatsapp.api_token) }),
     guard: () =>
       JSON.stringify({
         enabled: !!state.guard.enabled,
@@ -930,7 +927,6 @@ export function createSettingsStore() {
     slack: ["slack.bot_token", "slack.app_token"],
     line: ["line.channel_access_token", "line.channel_secret"],
     lark: ["lark.app_secret"],
-    whatsapp: ["whatsapp.api_token"],
   };
   const consoleDirtyOf: Record<string, () => boolean> = {};
   for (const scope of Object.keys(CONSOLE_SNAPSHOTS)) {
@@ -1210,7 +1206,6 @@ export function createSettingsStore() {
       ["line", "settings_console_line_title"],
       ["lark", "settings_console_lark_title"],
       ["mixin", "settings_console_mixin_title"],
-      ["whatsapp", "settings_console_whatsapp_title"],
       ["runtimes", "settings_channel_run_in_console"],
     ],
     security: [["guard", "settings_console_guard_title"]],
@@ -3013,7 +3008,6 @@ export function createSettingsStore() {
     { id: "line", slice: () => state.line },
     { id: "lark", slice: () => state.lark },
     { id: "mixin", slice: () => state.mixin },
-    { id: "whatsapp", slice: () => state.whatsapp },
     { id: "guard", slice: () => state.guard },
   ].map((scope) => ({ ...scope, dirty: () => untracked(consoleDirtyOf[scope.id]), sync: () => {} }));
 
@@ -3030,7 +3024,7 @@ export function createSettingsStore() {
     for (const entry of values) {
       if (typeof entry === "string" && isPluginChannelId(entry)) {
         nextPluginRuntimes[entry] = true;
-      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky") {
+      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp") {
         nextPluginRuntimes[`plugin:${entry}`] = true;
       }
     }
@@ -3039,7 +3033,6 @@ export function createSettingsStore() {
     const lark = obj(data?.lark);
     const mixin = obj(data?.mixin);
     const wechat = obj(data?.wechat);
-    const whatsapp = obj(data?.whatsapp);
     const guard = obj(data?.guard);
     const guardURLFetch = obj(obj(guard.network).url_fetch);
     const guardRedaction = obj(guard.redaction);
@@ -3075,7 +3068,6 @@ export function createSettingsStore() {
       state.mixin.keystore_file = str(mixin.keystore_file);
       state.mixin.allowed_conversation_ids_text = formatConfigList(mixin.allowed_conversation_ids);
       state.wechat.bot_id = str(wechat.bot_id);
-      state.whatsapp.api_token = str(whatsapp.api_token);
       state.guard.enabled = typeof guard.enabled === "boolean" ? guard.enabled : true;
       state.guard.url_fetch_allowed_url_prefixes_text = formatConfigList(guardURLFetch.allowed_url_prefixes);
       state.guard.deny_private_ips = typeof guardURLFetch.deny_private_ips === "boolean" ? guardURLFetch.deny_private_ips : true;
@@ -3542,8 +3534,6 @@ export function createSettingsStore() {
       keystore_file: consoleFieldRawValue(envOf("mixin"), "keystore_file") || trimText(state.mixin.keystore_file),
       allowed_conversation_ids: parseConfigListText(state.mixin.allowed_conversation_ids_text),
     };
-    const whatsapp: Record<string, any> = {};
-    whatsapp.api_token = secret("whatsapp", "api_token");
     const guard = {
       enabled: !!state.guard.enabled,
       network: {
@@ -3557,7 +3547,7 @@ export function createSettingsStore() {
       redaction: { enabled: !!state.guard.redaction_enabled },
       approvals: { enabled: !!state.guard.approvals_enabled },
     };
-    const all: Record<string, any> = { managed_runtimes, slack, line, lark, mixin, whatsapp, guard };
+    const all: Record<string, any> = { managed_runtimes, slack, line, lark, mixin, guard };
     if (target === "runtimes") return { managed_runtimes };
     if (target in all) return { [target]: all[target] };
     return all;
@@ -3567,7 +3557,7 @@ export function createSettingsStore() {
     target: string | string[] = "all",
     { notify = true, configUpdate = null as ConfigUpdate | null } = {},
   ) {
-    const known = ["runtimes", "slack", "line", "lark", "mixin", "whatsapp", "guard"];
+    const known = ["runtimes", "slack", "line", "lark", "mixin", "guard"];
     const requested = Array.isArray(target) ? target.map(String) : [String(target)];
     const targets = requested.includes("all") ? ["all"] : requested.filter((item) => known.includes(item));
     if (!untracked(selectedEndpointIsConsole) || targets.length === 0) return false;

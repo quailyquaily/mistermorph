@@ -322,6 +322,9 @@ func (s *Store) finishPreview(records []Record, now time.Time, id, staging, chec
 	if err != nil {
 		return Preview{}, err
 	}
+	if claim := builtinChannelClaim(p.Channel); claim != "" {
+		p.Channel, p.ChannelProblem = nil, claim
+	}
 	preview := PreviewOf(p)
 	preview.ID = id
 	preview.Source = PreviewSource{URL: record.Source, Commit: commit, Subdir: record.Subdir, Linked: record.Linked}

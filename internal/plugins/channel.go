@@ -101,23 +101,20 @@ var reservedBuiltInChannelIDs = map[string]bool{
 	"mixin":     true,
 	"wechat":    true,
 	"wecom":     true,
-	"whatsapp":  true,
 	"agentlink": true,
 }
 
 var reservedBuiltInProtocols = map[string]bool{
-	"slack":         true,
-	"line":          true,
-	"line_user":     true,
-	"lark":          true,
-	"lark_user":     true,
-	"mixin":         true,
-	"wechat":        true,
-	"wechat_user":   true,
-	"whatsapp":      true,
-	"whatsapp_user": true,
-	"wecom":         true,
-	"mm":            true,
+	"slack":       true,
+	"line":        true,
+	"line_user":   true,
+	"lark":        true,
+	"lark_user":   true,
+	"mixin":       true,
+	"wechat":      true,
+	"wechat_user": true,
+	"wecom":       true,
+	"mm":          true,
 }
 
 // ValidChannelID reports whether id is a valid non-reserved plugin channel identifier.
@@ -584,7 +581,7 @@ func (s *Store) ResolveRuntimeConfig(ctx context.Context, p *Plugin) (map[string
 	}
 	var stored storedPluginConfig
 	if s != nil {
-		stored, _ = s.readStoredConfig(p.Name)
+		stored, _ = s.readStoredConfigForPlugin(p)
 	}
 	var resolver *secref.Resolver
 	var secrets []string

@@ -18,6 +18,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
+	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 )
 
 func (s *server) configuredRuntimeAuthToken() string {
@@ -55,6 +56,9 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 		StateDir:  s.cfg.stateDir,
 		Active:    func() bool { return runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" },
 		StartTask: s.startPluginCanvasTask,
+		LegacyConfigKeys: func(p *plugins.Plugin) []string {
+			return whatsapplegacy.FallbackKeys(s.currentRuntimeConfigReader(), p)
+		},
 		Workspace: daemonruntime.PluginCanvasWorkspace(func(ctx context.Context, topicID string) (daemonruntime.WorkspaceResolution, error) {
 			if s.localRuntime == nil {
 				return daemonruntime.WorkspaceResolution{}, errors.New("the console runtime is not running")

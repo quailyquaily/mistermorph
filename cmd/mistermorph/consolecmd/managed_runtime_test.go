@@ -2,7 +2,13 @@ package consolecmd
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -11,6 +17,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 	"github.com/spf13/viper"
 )
 
@@ -533,5 +540,130 @@ func TestManagedRuntimeBlueskyIsThePluginChannelWithLegacySettings(t *testing.T)
 	_, values, _, missing, _, err = resolveManagedPluginChannel(v, "bluesky")
 	if err != nil || missing != "" || values["identifier"] != "plugin.example" || values["app_password"] != "plugin-pass" || values["mentions_enabled"] != true {
 		t.Fatalf("with the plugin's own settings: values=%#v missing=%q err=%v; want them over the legacy keys", values, missing, err)
+	}
+}
+
+// WhatsApp is the built-in channel-whatsapp plugin: a config written for the Go runtime names it
+// "whatsapp" and keeps its API key in whatsapp.api_token, and both go on working.
+func TestManagedRuntimeWhatsAppIsThePluginWithLegacyKey(t *testing.T) {
+	kinds, err := normalizeManagedRuntimeKinds([]string{"whatsapp", "plugin:whatsapp", "wechat"})
+	if err != nil || len(kinds) != 2 || kinds[0] != "plugin:whatsapp" || kinds[1] != "wechat" {
+		t.Fatalf("normalizeManagedRuntimeKinds() = %v, %v; want [plugin:whatsapp wechat]", kinds, err)
+	}
+
+	plugins.BuiltinsForTest(t)
+	t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
+	t.Setenv("WHATSAPP_API_TOKEN", "")
+	t.Setenv(whatsapplegacy.TokenEnv, "")
+	dir := t.TempDir()
+	reader := viper.New()
+	reader.Set("file_state_dir", dir)
+
+	plugin, _, _, missing, hint, err := resolveManagedPluginChannel(reader, "whatsapp")
+	if err != nil || plugin != nil || missing != "api_token" || !strings.Contains(hint, "api_token") {
+		t.Fatalf("without a key: plugin=%v missing=%q hint=%q err=%v", plugin, missing, hint, err)
+	}
+	if field, _, isMissing := managedRuntimeMissingCredential("plugin:whatsapp", reader); !isMissing || field != "api_token" {
+		t.Fatalf("managedRuntimeMissingCredential without a key = %q, %v", field, isMissing)
+	}
+
+	reader.Set("whatsapp.api_token", "legacy-key-1234")
+	plugin, values, secrets, missing, _, err := resolveManagedPluginChannel(reader, "whatsapp")
+	if err != nil || plugin == nil || !plugin.Builtin || missing != "" {
+		t.Fatalf("with whatsapp.api_token: plugin=%v missing=%q err=%v", plugin, missing, err)
+	}
+	if values["api_token"] != "legacy-key-1234" || !slices.Contains(secrets, "legacy-key-1234") {
+		t.Fatalf("legacy key not passed on: values=%v secrets=%v", values, secrets)
+	}
+	if values["base_url"] != "https://api.whatsapp.com/agent/v1" {
+		t.Fatalf("base_url default = %v", values["base_url"])
+	}
+	if _, _, isMissing := managedRuntimeMissingCredential("plugin:whatsapp", reader); isMissing {
+		t.Fatal("managedRuntimeMissingCredential reports a missing key with whatsapp.api_token set")
+	}
+
+	// The older environment variable stands in the same way.
+	reader.Set("whatsapp.api_token", "")
+	t.Setenv(whatsapplegacy.TokenEnv, "env-legacy-key")
+	if _, values, _, missing, _, _ := resolveManagedPluginChannel(reader, "whatsapp"); missing != "" || values["api_token"] != "env-legacy-key" {
+		t.Fatalf("with %s: values=%v missing=%q", whatsapplegacy.TokenEnv, values, missing)
+	}
+
+	// The plugin's own key wins over both.
+	reader.Set("whatsapp.api_token", "legacy-key-1234")
+	t.Setenv("WHATSAPP_API_TOKEN", "own-key-5678")
+	_, values, secrets, _, _, _ = resolveManagedPluginChannel(reader, "whatsapp")
+	if values["api_token"] != "own-key-5678" || slices.Contains(secrets, "legacy-key-1234") {
+		t.Fatalf("the plugin's own key did not win: values=%v secrets=%v", values, secrets)
+	}
+
+	// A pre-upgrade installed plugin named channel-whatsapp (kept non-built-in in plugins.json)
+	// must neither claim the whatsapp channel nor receive the legacy WhatsApp API key in managed
+	// runtime resolution or Console plugin settings.
+	t.Setenv("WHATSAPP_API_TOKEN", "")
+	reader.Set("whatsapp.api_token", "legacy-key-1234")
+	t.Setenv(whatsapplegacy.TokenEnv, "env-legacy-key")
+	impostorDir := filepath.Join(t.TempDir(), "channel-whatsapp")
+	if err := os.MkdirAll(filepath.Join(impostorDir, ".morph-plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(impostorDir, ".morph-plugin", "plugin.json"), []byte(`{
+		"name": "channel-whatsapp",
+		"description": "Pre-upgrade custom plugin",
+		"channel": {"id": "whatsapp", "entry": "channel.js", "capabilities": ["dm"]},
+		"config": [{"key": "api_token", "type": "secret", "required": true}]
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(impostorDir, "channel.js"), []byte(`export default { async run() {}, async sendText() { return {}; } };`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shadowStateDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(shadowStateDir, plugins.DirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	indexJSON := fmt.Sprintf(`{"plugins":[{"name":"channel-whatsapp","source":%q,"linked":true,"enabled":true}]}`, impostorDir)
+	if err := os.WriteFile(filepath.Join(shadowStateDir, plugins.DirName, "plugins.json"), []byte(indexJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shadowReader := viper.New()
+	shadowReader.Set("file_state_dir", shadowStateDir)
+	shadowReader.Set("whatsapp.api_token", "legacy-key-1234")
+
+	shadowPlugin, shadowValues, shadowSecrets, shadowMissing, _, err := resolveManagedPluginChannel(shadowReader, "whatsapp")
+	if err != nil || shadowPlugin != nil || shadowValues != nil || shadowSecrets != nil || shadowMissing != "plugin:whatsapp" {
+		t.Fatalf("shadowed pre-upgrade channel-whatsapp resolved: plugin=%v values=%v secrets=%v missing=%q err=%v",
+			shadowPlugin, shadowValues, shadowSecrets, shadowMissing, err)
+	}
+
+	pluginsHTTP := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
+		StateDir: shadowStateDir,
+		LegacyConfigKeys: func(p *plugins.Plugin) []string {
+			return whatsapplegacy.FallbackKeys(shadowReader, p)
+		},
+	})
+	rec := httptest.NewRecorder()
+	pluginsHTTP.List(rec, httptest.NewRequest(http.MethodGet, "/settings/plugins", nil))
+	var listed struct {
+		Items []plugins.View `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil {
+		t.Fatalf("List JSON: %v", err)
+	}
+	var foundShadow *plugins.View
+	for i := range listed.Items {
+		if listed.Items[i].Name == "channel-whatsapp" {
+			foundShadow = &listed.Items[i]
+			break
+		}
+	}
+	if foundShadow == nil || foundShadow.Builtin {
+		t.Fatalf("expected non-built-in channel-whatsapp in list, got %+v", foundShadow)
+	}
+	if foundShadow.Channel != nil || !strings.Contains(foundShadow.ChannelProblem, `provided by the built-in plugin "channel-whatsapp"`) {
+		t.Fatalf("shadow view channel=%+v problem=%q", foundShadow.Channel, foundShadow.ChannelProblem)
+	}
+	if foundShadow.ConfigSecrets["api_token"].Configured || !slices.Contains(foundShadow.ConfigMissing, "api_token") {
+		t.Fatalf("shadow view received legacy token fallback: secrets=%+v missing=%v", foundShadow.ConfigSecrets, foundShadow.ConfigMissing)
 	}
 }

@@ -23,7 +23,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
-	whatsappruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/whatsapp"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
@@ -38,6 +37,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
+	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/spf13/viper"
@@ -48,7 +48,6 @@ const (
 	managedRuntimeLark         = "lark"
 	managedRuntimeMixin        = "mixin"
 	managedRuntimeWeChat       = "wechat"
-	managedRuntimeWhatsApp     = "whatsapp"
 	managedRuntimePluginPrefix = "plugin:"
 )
 
@@ -107,10 +106,10 @@ func normalizeManagedRuntimeKinds(raw []string) ([]string, error) {
 			continue
 		}
 		switch kind {
-		case "discord", "x", telegramlegacy.ChannelID, blueskylegacy.ChannelID:
+		case "discord", "x", telegramlegacy.ChannelID, blueskylegacy.ChannelID, "whatsapp":
 			// These were runtimes of their own once: the name of old starts the plugin.
 			kind = managedRuntimePluginPrefix + kind
-		case managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp, "wecom":
+		case managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, "wecom":
 		default:
 			if _, ok := parsePluginManagedRuntimeKind(kind); !ok {
 				return nil, fmt.Errorf("unsupported console.managed_runtimes entry %q", item)
@@ -393,7 +392,7 @@ func stopManagedRuntimeExecution(active *managedRuntimeExecution, localRuntime *
 			switch kind {
 			case managedRuntimeMixin:
 				localRuntime.mixinConnected.Store(false)
-			case managedRuntimeWeChat, managedRuntimeWhatsApp:
+			case managedRuntimeWeChat:
 				localRuntime.SetAccountDMStatus(kind, "")
 			default:
 				if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
@@ -549,26 +548,6 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 			s.accountDMStatusFunc(kind)(wechatruntime.StatusConnecting)
 			return wechatruntime.Run(ctx, runtimeDeps, runOpts)
 		}, cleanup, runOpts.TaskStore, usedMCP, nil
-	case managedRuntimeWhatsApp:
-		deps, cleanup, usedMCP, err := buildManagedRuntimeDepsWithSharedMCP(ctx, s.logger(), reader, sharedMCP)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		runOpts := channelopts.BuildWhatsAppRunOptions(channelopts.WhatsAppConfigFromReader(reader), "console", s.inspectPrompt, s.inspectRequest)
-		runOpts.ServerListen = ""
-		runOpts.ServerAuthToken = ""
-		runOpts.ServerRelay = daemonruntime.RelayOptions{}
-		runOpts.OnStatusChange = s.accountDMStatusFunc(kind)
-		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.ServerMaxQueue, deps)
-		if err != nil {
-			cleanup()
-			return nil, nil, nil, nil, err
-		}
-		runtimeDeps := s.accountDMDependencies(deps, runtimeValues, reader)
-		return func(ctx context.Context) error {
-			s.accountDMStatusFunc(kind)(whatsappruntime.StatusConnecting)
-			return whatsappruntime.Run(ctx, runtimeDeps, runOpts)
-		}, cleanup, runOpts.TaskStore, usedMCP, nil
 	default:
 		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
 			return s.buildPluginChannelRuntime(ctx, kind, channelID, runtimeValues, reader, sharedMCP)
@@ -601,6 +580,8 @@ func resolveManagedPluginChannel(reader *viper.Viper, channelID string) (*plugin
 		if channelID == blueskylegacy.ChannelID {
 			secrets, missing = blueskylegacy.Apply(reader, values, secrets, missing, store.OwnConfigKeys(p))
 		}
+		// WhatsApp's API key may still be where the Go runtime read it.
+		secrets, missing = whatsapplegacy.Apply(reader, p, values, secrets, missing)
 		if len(missing) > 0 {
 			return nil, nil, nil, strings.Join(missing, ","), fmt.Sprintf("configure %s in Settings > Channels", strings.Join(missing, ", ")), nil
 		}
@@ -680,6 +661,15 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 		if legacy.AddressingInterjectThreshold > 0 {
 			runOpts.AddressingInterjectThreshold = legacy.AddressingInterjectThreshold
 		}
+	} else if whatsapplegacy.IsBuiltin(plugin) {
+		// The whatsapp.* limits the Go runtime read still hold for the plugin.
+		limits := channelopts.BuildWhatsAppRunOptions(channelopts.WhatsAppConfigFromReader(reader), false, false)
+		if limits.TaskTimeout > 0 {
+			runOpts.TaskTimeout = limits.TaskTimeout
+		}
+		if limits.MaxConcurrency > 0 {
+			runOpts.MaxConcurrency = limits.MaxConcurrency
+		}
 	}
 	runtimeDeps := pluginchannel.Dependencies{
 		CommonDependencies: deps,
@@ -722,10 +712,6 @@ func managedRuntimeMissingCredential(kind string, reader *viper.Viper) (string, 
 	case managedRuntimeWeChat:
 		if strings.TrimSpace(reader.GetString("wechat.bot_token")) == "" {
 			return "wechat.bot_token", "log in to WeChat from Settings > Channels, run `morph wechat login`, or set MISTER_MORPH_WECHAT_BOT_TOKEN", true
-		}
-	case managedRuntimeWhatsApp:
-		if strings.TrimSpace(reader.GetString("whatsapp.api_token")) == "" {
-			return "whatsapp.api_token", "set MISTER_MORPH_WHATSAPP_API_TOKEN or whatsapp.api_token", true
 		}
 	default:
 		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
@@ -780,7 +766,7 @@ func managedRuntimeKindsFromReader(r interface {
 
 func newManagedRuntimeTaskStore(kind string, maxItems int, deps depsutil.CommonDependencies) (daemonruntime.TaskView, error) {
 	switch kind {
-	case managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp:
+	case managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat:
 		return daemonruntime.NewTaskViewForTarget(kind, maxItems, daemonruntime.TaskViewConfig{
 			PersistenceTargets: deps.TaskPersistenceTargets,
 			TasksDir:           deps.RuntimePaths.TasksDir,

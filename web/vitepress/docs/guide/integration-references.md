@@ -425,7 +425,7 @@ Deprecated. These hooks observed the Go Telegram runtime, which the built-in `ch
 | --- | --- |
 | Parameters | `opts integration.WhatsAppOptions` |
 | Returns | `integration.BotRunner`, `error` |
-| Description | Builds a WhatsApp runner. Returns an error immediately if `APIToken` is empty. |
+| Description | Builds a WhatsApp runner, which runs the built-in `channel-whatsapp` plugin with this API key. Returns an error immediately if `APIToken` is empty. |
 
 ## Event Alias Types
 

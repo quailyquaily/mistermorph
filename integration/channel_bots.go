@@ -18,7 +18,6 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
-	whatsappruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/whatsapp"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
@@ -28,6 +27,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
+	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
 )
@@ -86,7 +86,8 @@ type WeChatOptions struct {
 	MaxConcurrency int
 }
 
-// WhatsAppOptions runs a WhatsApp agent (Agent Platform v1); APIToken is the agent's API key.
+// WhatsAppOptions runs a WhatsApp agent (Agent Platform v1) with the built-in channel-whatsapp
+// plugin; APIToken is the agent's API key.
 type WhatsAppOptions struct {
 	APIToken       string
 	TaskTimeout    time.Duration
@@ -408,7 +409,7 @@ type channelRunners struct {
 	slack    func(context.Context, slackruntime.Dependencies, slackruntime.RunOptions) error
 	mixin    func(context.Context, mixinruntime.Dependencies, mixinruntime.RunOptions) error
 	wechat   func(context.Context, accountdm.Dependencies, wechatruntime.RunOptions) error
-	whatsapp func(context.Context, accountdm.Dependencies, whatsappruntime.RunOptions) error
+	whatsapp func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
 }
 
 func normalizeChannelRunners(in channelRunners) channelRunners {
@@ -425,7 +426,7 @@ func normalizeChannelRunners(in channelRunners) channelRunners {
 		in.wechat = wechatruntime.Run
 	}
 	if in.whatsapp == nil {
-		in.whatsapp = whatsappruntime.Run
+		in.whatsapp = runWhatsAppPlugin
 	}
 	return in
 }
@@ -531,13 +532,43 @@ func (r *whatsappBotRunner) Run(ctx context.Context) error {
 		}
 		defer func() { runErr = errors.Join(runErr, cleanup()) }()
 		cfg := snap.WhatsApp
-		cfg.APIToken = strings.TrimSpace(r.opts.APIToken)
 		applyAccountDMLimits(&cfg.AccountDMConfig, r.opts.TaskTimeout, r.opts.MaxConcurrency)
-		runOpts := channelopts.BuildWhatsAppRunOptions(cfg, "integration", r.rt.inspect.Prompt, r.rt.inspect.Request)
+		runOpts := channelopts.BuildWhatsAppRunOptions(cfg, r.rt.inspect.Prompt, r.rt.inspect.Request)
+		token := strings.TrimSpace(r.opts.APIToken)
+		runOpts.Config = map[string]any{whatsapplegacy.TokenField: token}
+		runOpts.RedactSecrets = []string{token}
 		r.rt.gateEngineTools(&runOpts.EngineToolsConfig)
 		runOpts.Poke, runOpts.CronRun = jobs.Poke, jobs.CronRun
-		return r.rt.buildDeps.channels.whatsapp(runCtx, r.rt.accountDMDependencies(snap, common), runOpts)
+		return r.rt.buildDeps.channels.whatsapp(runCtx, pluginchannel.Dependencies{
+			CommonDependencies: common,
+			HandleModelCommand: func(text string) (string, bool, error) {
+				return llmselect.ExecuteCommandText(snap.LLMValues, r.rt.selection, text)
+			},
+			HandleSkillCommand: func(currentLoaded []string) (string, error) {
+				return skillsutil.RenderSkillStatus(snap.SkillsConfig, currentLoaded)
+			},
+		}, runOpts)
 	})
+}
+
+// runWhatsAppPlugin runs the built-in channel-whatsapp plugin of the runtime's state folder. The
+// settings opts.Config brings (the embedder's API key) go over the plugin's saved ones.
+func runWhatsAppPlugin(ctx context.Context, d pluginchannel.Dependencies, opts pluginchannel.RunOptions) error {
+	store := plugins.NewStore(d.RuntimePaths.StateDir)
+	plugin, err := whatsapplegacy.LoadPlugin(store)
+	if err != nil {
+		return err
+	}
+	values, secrets, _, err := store.ResolveRuntimeConfig(ctx, plugin)
+	if err != nil {
+		return err
+	}
+	for key, value := range opts.Config {
+		values[key] = value
+	}
+	opts.Plugin, opts.Config = plugin, values
+	opts.RedactSecrets = append(secrets, opts.RedactSecrets...)
+	return pluginchannel.Run(ctx, d, opts)
 }
 
 func (r *whatsappBotRunner) Close() error {

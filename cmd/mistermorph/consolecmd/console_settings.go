@@ -64,10 +64,6 @@ type consoleWeChatSettingsPayload struct {
 	BotID    string `json:"bot_id"`
 }
 
-type consoleWhatsAppSettingsPayload struct {
-	APIToken string `json:"api_token"`
-}
-
 type consoleGuardURLFetchSettingsPayload struct {
 	AllowedURLPrefixes []string `json:"allowed_url_prefixes"`
 	DenyPrivateIPs     bool     `json:"deny_private_ips"`
@@ -95,14 +91,13 @@ type consoleGuardSettingsPayload struct {
 }
 
 type consoleSettingsPayload struct {
-	ManagedRuntimes []string                       `json:"managed_runtimes"`
-	Slack           consoleSlackSettingsPayload    `json:"slack"`
-	Line            consoleLineSettingsPayload     `json:"line"`
-	Lark            consoleLarkSettingsPayload     `json:"lark"`
-	Mixin           consoleMixinSettingsPayload    `json:"mixin"`
-	WeChat          consoleWeChatSettingsPayload   `json:"wechat"`
-	WhatsApp        consoleWhatsAppSettingsPayload `json:"whatsapp"`
-	Guard           consoleGuardSettingsPayload    `json:"guard"`
+	ManagedRuntimes []string                     `json:"managed_runtimes"`
+	Slack           consoleSlackSettingsPayload  `json:"slack"`
+	Line            consoleLineSettingsPayload   `json:"line"`
+	Lark            consoleLarkSettingsPayload   `json:"lark"`
+	Mixin           consoleMixinSettingsPayload  `json:"mixin"`
+	WeChat          consoleWeChatSettingsPayload `json:"wechat"`
+	Guard           consoleGuardSettingsPayload  `json:"guard"`
 }
 
 type consoleSlackSettingsUpdatePayload struct {
@@ -132,10 +127,6 @@ type consoleMixinSettingsUpdatePayload struct {
 	AllowedConversationIDs *[]string `json:"allowed_conversation_ids,omitempty"`
 }
 
-type consoleWhatsAppSettingsUpdatePayload struct {
-	APIToken *string `json:"api_token,omitempty"`
-}
-
 type consoleGuardURLFetchSettingsUpdatePayload struct {
 	AllowedURLPrefixes *[]string `json:"allowed_url_prefixes,omitempty"`
 	DenyPrivateIPs     *bool     `json:"deny_private_ips,omitempty"`
@@ -163,37 +154,34 @@ type consoleGuardSettingsUpdatePayload struct {
 }
 
 type consoleSettingsUpdatePayload struct {
-	ConfigRevision  string                                `json:"config_revision,omitempty"`
-	ConfigChanges   map[string]json.RawMessage            `json:"config_changes,omitempty"`
-	Reset           []string                              `json:"reset,omitempty"`
-	ManagedRuntimes *[]string                             `json:"managed_runtimes,omitempty"`
-	Slack           *consoleSlackSettingsUpdatePayload    `json:"slack,omitempty"`
-	Line            *consoleLineSettingsUpdatePayload     `json:"line,omitempty"`
-	Lark            *consoleLarkSettingsUpdatePayload     `json:"lark,omitempty"`
-	Mixin           *consoleMixinSettingsUpdatePayload    `json:"mixin,omitempty"`
-	WhatsApp        *consoleWhatsAppSettingsUpdatePayload `json:"whatsapp,omitempty"`
-	Guard           *consoleGuardSettingsUpdatePayload    `json:"guard,omitempty"`
-	NewPassword     *string                               `json:"new_password,omitempty"`
-	ClearPassword   bool                                  `json:"clear_password,omitempty"`
-	Endpoints       *[]consoleEndpointSettingsPayload     `json:"endpoints,omitempty"`
-	AuthProfiles    *[]consoleAuthProfileSettingsPayload  `json:"auth_profiles,omitempty"`
+	ConfigRevision  string                               `json:"config_revision,omitempty"`
+	ConfigChanges   map[string]json.RawMessage           `json:"config_changes,omitempty"`
+	Reset           []string                             `json:"reset,omitempty"`
+	ManagedRuntimes *[]string                            `json:"managed_runtimes,omitempty"`
+	Slack           *consoleSlackSettingsUpdatePayload   `json:"slack,omitempty"`
+	Line            *consoleLineSettingsUpdatePayload    `json:"line,omitempty"`
+	Lark            *consoleLarkSettingsUpdatePayload    `json:"lark,omitempty"`
+	Mixin           *consoleMixinSettingsUpdatePayload   `json:"mixin,omitempty"`
+	Guard           *consoleGuardSettingsUpdatePayload   `json:"guard,omitempty"`
+	NewPassword     *string                              `json:"new_password,omitempty"`
+	ClearPassword   bool                                 `json:"clear_password,omitempty"`
+	Endpoints       *[]consoleEndpointSettingsPayload    `json:"endpoints,omitempty"`
+	AuthProfiles    *[]consoleAuthProfileSettingsPayload `json:"auth_profiles,omitempty"`
 }
 
 type consoleSettingsEnvManagedPayload struct {
-	Slack    map[string]agentsettings.EnvManagedField `json:"slack,omitempty"`
-	Line     map[string]agentsettings.EnvManagedField `json:"line,omitempty"`
-	Lark     map[string]agentsettings.EnvManagedField `json:"lark,omitempty"`
-	Mixin    map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
-	WeChat   map[string]agentsettings.EnvManagedField `json:"wechat,omitempty"`
-	WhatsApp map[string]agentsettings.EnvManagedField `json:"whatsapp,omitempty"`
+	Slack  map[string]agentsettings.EnvManagedField `json:"slack,omitempty"`
+	Line   map[string]agentsettings.EnvManagedField `json:"line,omitempty"`
+	Lark   map[string]agentsettings.EnvManagedField `json:"lark,omitempty"`
+	Mixin  map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
+	WeChat map[string]agentsettings.EnvManagedField `json:"wechat,omitempty"`
 }
 
 type consoleSettingsSecretFieldsPayload struct {
-	Slack    map[string]agentsettings.SecretFieldStatus `json:"slack,omitempty"`
-	Line     map[string]agentsettings.SecretFieldStatus `json:"line,omitempty"`
-	Lark     map[string]agentsettings.SecretFieldStatus `json:"lark,omitempty"`
-	WeChat   map[string]agentsettings.SecretFieldStatus `json:"wechat,omitempty"`
-	WhatsApp map[string]agentsettings.SecretFieldStatus `json:"whatsapp,omitempty"`
+	Slack  map[string]agentsettings.SecretFieldStatus `json:"slack,omitempty"`
+	Line   map[string]agentsettings.SecretFieldStatus `json:"line,omitempty"`
+	Lark   map[string]agentsettings.SecretFieldStatus `json:"lark,omitempty"`
+	WeChat map[string]agentsettings.SecretFieldStatus `json:"wechat,omitempty"`
 }
 
 func prepareConsoleSecretUpdates(ctx context.Context, req *consoleSettingsUpdatePayload, store secref.OSStore) ([]string, error) {
@@ -220,9 +208,6 @@ func prepareConsoleSecretUpdates(ctx context.Context, req *consoleSettingsUpdate
 	}
 	if req.Lark != nil {
 		fields = append(fields, secretField{name: "lark.app_secret", value: &req.Lark.AppSecret})
-	}
-	if req.WhatsApp != nil {
-		fields = append(fields, secretField{name: "whatsapp.api_token", value: &req.WhatsApp.APIToken})
 	}
 	type replacement struct {
 		field secretField
@@ -306,7 +291,6 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, r *http.Request
 		"lark":             settings.Lark,
 		"mixin":            settings.Mixin,
 		"wechat":           settings.WeChat,
-		"whatsapp":         settings.WhatsApp,
 		"guard":            settings.Guard,
 		"endpoints":        consoleEndpointSettingsFromDocument(doc),
 		"auth_profiles":    consoleAuthProfileSettingsFromDocument(doc),
@@ -423,7 +407,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	next := current
 	serialized := snapshot.Data
-	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Slack != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.WhatsApp != nil || req.Guard != nil
+	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Slack != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.Guard != nil
 	if hasLegacyUpdate {
 		next, err = normalizeConsoleSettingsUpdatePayload(current, req)
 		if err != nil {
@@ -578,7 +562,6 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		"lark":             next.Lark,
 		"mixin":            next.Mixin,
 		"wechat":           next.WeChat,
-		"whatsapp":         next.WhatsApp,
 		"guard":            next.Guard,
 		"endpoints":        consoleEndpointSettingsFromDocument(doc),
 		"auth_profiles":    consoleAuthProfileSettingsFromDocument(doc),
@@ -669,8 +652,6 @@ func writeConsoleSettings(configPath string, values consoleSettingsPayload) ([]b
 		configbootstrap.DeleteMappingKey(mixinNode, removedKey)
 	}
 
-	whatsappNode := configbootstrap.EnsureMappingValue(root, "whatsapp")
-	configbootstrap.SetOrDeleteMappingScalar(whatsappNode, "api_token", strings.TrimSpace(values.WhatsApp.APIToken))
 	guardNode := configbootstrap.EnsureMappingValue(root, "guard")
 	configbootstrap.SetMappingBoolValue(guardNode, "enabled", values.Guard.Enabled)
 	networkNode := configbootstrap.EnsureMappingValue(guardNode, "network")
@@ -725,9 +706,6 @@ func readConsoleSettingsFromReader(r interface {
 			BotToken: strings.TrimSpace(r.GetString("wechat.bot_token")),
 			BotID:    strings.TrimSpace(r.GetString("wechat.bot_id")),
 		},
-		WhatsApp: consoleWhatsAppSettingsPayload{
-			APIToken: strings.TrimSpace(r.GetString("whatsapp.api_token")),
-		},
 		Guard: consoleGuardSettingsPayload{
 			Enabled: r.GetBool("guard.enabled"),
 			Network: consoleGuardNetworkSettingsPayload{
@@ -781,9 +759,6 @@ func normalizeConsoleSettingsPayload(in consoleSettingsPayload) (consoleSettings
 		WeChat: consoleWeChatSettingsPayload{
 			BotToken: strings.TrimSpace(in.WeChat.BotToken),
 			BotID:    strings.TrimSpace(in.WeChat.BotID),
-		},
-		WhatsApp: consoleWhatsAppSettingsPayload{
-			APIToken: strings.TrimSpace(in.WhatsApp.APIToken),
 		},
 		Guard: consoleGuardSettingsPayload{
 			Enabled: in.Guard.Enabled,
@@ -869,9 +844,6 @@ func normalizeConsoleSettingsUpdatePayload(
 		if in.Mixin.AllowedConversationIDs != nil {
 			next.Mixin.AllowedConversationIDs = normalizeConsoleStringList(*in.Mixin.AllowedConversationIDs)
 		}
-	}
-	if in.WhatsApp != nil && in.WhatsApp.APIToken != nil {
-		next.WhatsApp.APIToken = strings.TrimSpace(*in.WhatsApp.APIToken)
 	}
 	if in.Guard != nil {
 		if in.Guard.Enabled != nil {
@@ -975,7 +947,6 @@ func buildConsoleSettingsResponseView(
 		envManaged.Mixin = nil
 	}
 	envManaged.WeChat = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "wechat"), envManaged.WeChat, "bot_token")
-	envManaged.WhatsApp = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "whatsapp"), envManaged.WhatsApp, "api_token")
 	secretFields := buildConsoleSettingsSecretFields(root, envManaged)
 	settings.Slack.BotToken = ""
 	settings.Slack.AppToken = ""
@@ -983,7 +954,6 @@ func buildConsoleSettingsResponseView(
 	settings.Line.ChannelSecret = ""
 	settings.Lark.AppSecret = ""
 	settings.WeChat.BotToken = ""
-	settings.WhatsApp.APIToken = ""
 	return settings, envManaged, secretFields
 }
 
@@ -1008,11 +978,6 @@ func buildConsoleSettingsSecretFields(root *yaml.Node, envManaged consoleSetting
 			configbootstrap.FindMappingValue(root, "wechat"),
 			envManaged.WeChat,
 			"bot_token",
-		),
-		WhatsApp: consoleSettingsSecretStatuses(
-			configbootstrap.FindMappingValue(root, "whatsapp"),
-			envManaged.WhatsApp,
-			"api_token",
 		),
 	}
 }
@@ -1242,9 +1207,6 @@ func currentConsoleSettingsEnvManaged() consoleSettingsEnvManagedPayload {
 	}
 	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_WECHAT_BOT_TOKEN"); ok {
 		out.WeChat = map[string]agentsettings.EnvManagedField{"bot_token": field}
-	}
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_WHATSAPP_API_TOKEN"); ok {
-		out.WhatsApp = map[string]agentsettings.EnvManagedField{"api_token": field}
 	}
 	return out
 }

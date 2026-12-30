@@ -101,12 +101,15 @@ func TestWeChatLoginFromConsoleSavesTheTokenServerSide(t *testing.T) {
 	}
 }
 
-func TestConsoleSettingsWeChatAndWhatsApp(t *testing.T) {
+// WhatsApp's API key is a setting of the built-in channel-whatsapp plugin now. A key that
+// whatsapp.api_token still holds is read by the runtime, so saving the Console's settings must
+// neither rewrite nor drop it, and the settings no longer take or return one.
+func TestConsoleSettingsKeepWeChatAndLegacyWhatsAppKey(t *testing.T) {
 	const tokenID = "b_LsX7HLzAR3OShG7YjRcw"
-	configPath := useConsoleTestConfig(t, "wechat:\n  bot_token: "+secref.OSSecretRef(tokenID)+"\n  bot_id: bot@im.bot\n")
+	configPath := useConsoleTestConfig(t, "wechat:\n  bot_token: "+secref.OSSecretRef(tokenID)+"\n  bot_id: bot@im.bot\nwhatsapp:\n  api_token: legacy-token\n")
 	store := &consoleSettingsTestOSStore{values: map[string]string{tokenID: "wechat-token"}}
 	srv := &server{secretStore: store}
-	body := `{"whatsapp":{"api_token":"wa-key"}}`
+	body := `{"lark":{"app_id":"cli_app","app_secret":"lark-secret"},"whatsapp":{"api_token":"ignored-token"}}`
 	rec := httptest.NewRecorder()
 	srv.handleConsoleSettings(rec, httptest.NewRequest(http.MethodPut, "/api/settings/console", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
@@ -117,21 +120,27 @@ func TestConsoleSettingsWeChatAndWhatsApp(t *testing.T) {
 	if !strings.Contains(text, secref.OSSecretRef(tokenID)) || !strings.Contains(text, "bot@im.bot") {
 		t.Fatalf("wechat settings not kept:\n%s", text)
 	}
-	if strings.Contains(text, "wa-key") || len(store.puts) != 1 || store.labels[store.puts[0]] != "whatsapp.api_token" {
-		t.Fatalf("whatsapp key not stored as an OS secret:\n%s", text)
+	if !strings.Contains(text, "api_token: legacy-token") || strings.Contains(text, "ignored-token") {
+		t.Fatalf("the older whatsapp.api_token was not left as it was:\n%s", text)
+	}
+	if strings.Contains(text, "lark-secret") || len(store.puts) != 1 || store.labels[store.puts[0]] != "lark.app_secret" {
+		t.Fatalf("lark secret not stored as the one OS secret (labels %v):\n%s", store.labels, text)
 	}
 	var payload struct {
 		WeChat       consoleWeChatSettingsPayload       `json:"wechat"`
-		WhatsApp     consoleWhatsAppSettingsPayload     `json:"whatsapp"`
+		WhatsApp     json.RawMessage                    `json:"whatsapp"`
 		SecretFields consoleSettingsSecretFieldsPayload `json:"secret_fields"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.WeChat.BotToken != "" || payload.WhatsApp.APIToken != "" || payload.WeChat.BotID != "bot@im.bot" {
+	if payload.WeChat.BotToken != "" || payload.WeChat.BotID != "bot@im.bot" || len(payload.WhatsApp) != 0 {
 		t.Fatalf("response = %+v", payload)
 	}
-	if !payload.SecretFields.WeChat["bot_token"].Configured || !payload.SecretFields.WhatsApp["api_token"].Configured {
+	if strings.Contains(rec.Body.String(), "legacy-token") {
+		t.Fatalf("response shows the older whatsapp key: %s", rec.Body.String())
+	}
+	if !payload.SecretFields.WeChat["bot_token"].Configured {
 		t.Fatalf("secret fields = %+v", payload.SecretFields)
 	}
 }

@@ -1,6 +1,6 @@
 # WhatsApp
 
-Mister Morph can run as a WhatsApp agent over WhatsApp's Agent Platform (v1). An agent created in WhatsApp chats privately with the person who created it; Morph long-polls the agent's updates and sends replies over HTTPS. There is no webhook to host.
+Mister Morph ships a built-in JavaScript (`moejs`) channel plugin for WhatsApp (`channel-whatsapp`, channel ID `whatsapp`). It speaks WhatsApp's Agent Platform (v1): an agent created in WhatsApp chats privately with the person who created it; the plugin long-polls the agent's updates and sends replies over HTTPS. There is no webhook to host.
 
 This is not the Cloud API for business numbers, and not a linked WhatsApp Web device: the agent has no phone number of its own and does not join groups.
 
@@ -8,27 +8,41 @@ This is not the Cloud API for business numbers, and not a linked WhatsApp Web de
 
 1. In WhatsApp, create an agent (Settings → Agents).
 2. Open the chat with the agent, then **Chat info → API key**, and copy the key.
-3. Keep the key out of the repository. Put it in Console (Settings → Channels → WhatsApp), where it is stored in the system keyring, or set `MISTER_MORPH_WHATSAPP_API_TOKEN`.
+3. Keep the key out of the repository. Save it in Console (**Settings › Channels › WhatsApp**, stored encrypted in plugin config) or pass `WHATSAPP_API_TOKEN` in the environment.
 
-## Configuration
+## Plugin configuration
 
-```yaml
-whatsapp:
-  api_token: ""   # or MISTER_MORPH_WHATSAPP_API_TOKEN
-  task_timeout: "0s"
-  max_concurrency: 8
-  serve_listen: ""
-```
+Configure `channel-whatsapp` in Console (**Settings › Channels › WhatsApp**), via `morph plugins config channel-whatsapp set <key>=<value>`, or via `--set <key>=<value>`:
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `api_token` | secret | `""` | The agent's API key (falls back to `WHATSAPP_API_TOKEN`). |
+| `owner_user_ids` | string | `""` | Comma- or newline-separated WhatsApp user IDs treated as the owner; heartbeat notifications go to them. Empty: notifications go to whoever has written to the agent. |
+| `base_url` | string | `https://api.whatsapp.com/agent/v1` | Agent Platform base URL. |
 
 There is no allowlist: the platform only delivers messages from the agent's creator.
 
-## Start the runtime
+### Settings from before the plugin
+
+WhatsApp used to be a Go runtime configured under `whatsapp.*`. Those settings keep working:
+
+- `whatsapp.api_token` and `MISTER_MORPH_WHATSAPP_API_TOKEN` are used when the plugin has no API key of its own. Console shows the key as set; saving a key in the WhatsApp pane stores it in the plugin's config, which then wins.
+- `whatsapp.task_timeout` and `whatsapp.max_concurrency` apply to `morph whatsapp` and to the Console runtime; `whatsapp.serve_listen` applies to `morph whatsapp`.
+- `"whatsapp"` in `console.managed_runtimes` is read as `"plugin:whatsapp"`.
+
+The conversation history of the Go runtime is not carried over (its conversations were keyed `whatsapp:<agent_id>:<user_id>`); contacts are.
+
+## Run inside Console
+
+In Console, open **Settings › Channels › WhatsApp**, save the API key, then turn on **Run in Console** (which adds `"plugin:whatsapp"` to `console.managed_runtimes`). The runtime shares the Console task store, and the Runtime page shows its connection status.
+
+## Run standalone from the CLI
 
 ```bash
-morph whatsapp
+WHATSAPP_API_TOKEN="..." morph whatsapp
 ```
 
-The main CLI overrides are:
+`morph whatsapp` runs the built-in plugin; `morph plugins channel whatsapp` is the same with the generic flags. `morph whatsapp` keeps its own:
 
 ```text
 --whatsapp-api-token
@@ -36,36 +50,27 @@ The main CLI overrides are:
 --whatsapp-max-concurrency
 ```
 
-Only one process may poll an agent at a time. A second `morph whatsapp` (or Console runtime) with the same key refuses to start, naming the process that holds it; the lock lives under `file_state_dir/locks`. If something outside Morph polls with the same key, WhatsApp hands the updates to the newer poller and the runtime stops with an error.
+To expose the standard remote Runtime API, set `whatsapp.serve_listen` (or `--serve-listen` on `morph plugins channel whatsapp`) and `server.auth_token`. The API base path is `/runtime`.
 
-To expose the standard remote Runtime API, set `whatsapp.serve_listen` and `server.auth_token`. The API base path is `/runtime`.
-
-## Run it inside Console
-
-```yaml
-console:
-  managed_runtimes: ["whatsapp"]
-```
-
-or turn on **Run in Console** in the WhatsApp pane. The runtime then shares the Console task store, and the Runtime page shows its connection status.
+Only one process may poll an agent at a time. Do not run the same agent inside Console and as a separate process: WhatsApp hands the updates to the newer poller, and the older one stops polling, reports `disconnected`, and tries again after a minute.
 
 ## Behavior
 
-- Every message starts a task; the final answer quotes the message it answers.
-- Answers use WhatsApp formatting (`*bold*`, `_italic_`, `~strikethrough~`, ```` ``` ```` for monospace), not Markdown. Answers longer than 4,096 characters are split at paragraphs and lines.
-- A planned task does not get a progress message, and messages are never edited; each finished step's note is sent as a message of its own before the final answer.
-- No "typing…" indicator: the platform only offers it together with a read receipt.
-- Images and stickers are downloaded (their SHA-256 checked) to `file_cache_dir/whatsapp/` and given to the model, with the caption as the message text. Documents, videos and audio, voice notes included, are saved there too and named in the message; voice notes are not transcribed. Reactions are ignored.
-- The agent can send a file under `file_cache_dir` with the `send_file` tool: as an image, video, audio or document by its type. Images are limited to 5 MB (a larger one goes as a document) and everything else to 16 MB.
+- Every message starts a task; the answer quotes the message it answers. The conversation is keyed `whatsapp:<user_id>`.
+- Answers use WhatsApp formatting (`*bold*`, `_italic_`, `~strikethrough~`, ```` ``` ```` for monospace), not Markdown. Answers longer than 4,096 characters are split.
+- Images and stickers are downloaded to `file_cache_dir/whatsapp/` and given to the model, with the caption as the message text. Voice notes and audio are transcribed when `llm.routes.transcription` is set. Documents and videos are saved there too and named in the message. Reactions are ignored; a message of a kind the plugin cannot read is answered with a short notice.
+- A media download is looked up with `GET /media/{id}`, limited by kind (5 MB for an image, 500 KB for a sticker, 16 MB otherwise) and checked against its SHA-256. The API key is sent only to the API's own host and to WhatsApp's media hosts (`whatsapp.com`, `whatsapp.net`, `fbsbx.com`, over HTTPS); a download anywhere else is refused.
+- The agent can send files under `file_cache_dir`: `send_file` as a document, `send_photo` as an image (JPEG or PNG; anything else goes as a document), `send_voice` as audio. Uploads are limited to 16 MB. A caption over 1,024 characters is sent first as a text message.
 - Commands work as typed text: `/help`, `/models`, `/skills`, `/clear`, `/stop`, `/id`, `/approve <id>`, `/deny <id>`.
+- No "typing…" indicator: the platform only offers it together with a read receipt.
 
-The platform allows about 12 sends a minute, and 12 calls a minute to each media method. Sends refused for rate or capacity are retried up to three times; a send whose outcome is unknown (a server error or timeout) is not retried, so a message is never sent twice.
+The platform allows about 15 polls, 12 sends, and 12 calls to each media method a minute; the plugin waits rather than exceed them. A send WhatsApp does not accept for delivery (error `131016`) or refuses for rate is tried up to three times and then fails where the caller sees it; a send whose outcome is unknown (a server error or timeout) is not retried, so a message is never sent twice.
 
 ## Restarts and a rejected key
 
-At start the runtime reads the updates WhatsApp still holds and answers those from the last 24 hours that it has not answered before; older ones are skipped. Each message is answered once.
+The plugin keeps the poll offset in its storage (`channel_state.json` in the plugin's data directory), so a restart goes on where the last run stopped. Messages older than 24 hours when the channel starts are skipped; they only move the offset on. A different API key starts from that agent's beginning.
 
-When WhatsApp rejects the key, the runtime stops polling, logs `reauth_needed`, and the Runtime page shows it. Copy a new key from Chat info, save it in Console (the Console runtime restarts with it) or update the environment and restart `morph whatsapp`.
+When WhatsApp rejects the key, the plugin stops polling and reports `reauth_needed`; the Runtime page shows it. Copy a new key from Chat info and save it in Console (the Console runtime restarts with it), or update the environment and restart `morph whatsapp`.
 
 ## Heartbeat, cron and contacts
 
@@ -73,12 +78,12 @@ Messages sent outside a reply go through the runtime in the same process (`morph
 
 - `contacts_send` to a `whatsapp_user:<user_id>` contact, or with `chat_id: whatsapp:<user_id>`, including files sent with its `path` parameter.
 - Cron tasks whose `chat_id` is `whatsapp:<user_id>`.
-- Heartbeat notifications: when heartbeat is enabled, `morph whatsapp` sends notifications to the agent's creator. Once the creator sends a message, the runtime records their identity in `file_state_dir/accountdm/` so notifications continue working across restarts.
+- Heartbeat notifications go to `owner_user_ids`, or, when that is empty, to whoever has written to the agent (remembered in the plugin's storage across restarts).
 
-WhatsApp users are stored as `whatsapp_user:<user_id>`; conversations are keyed `whatsapp:<agent_id>:<user_id>`. Send `/id` to see the IDs.
+WhatsApp users are stored as `whatsapp_user:<user_id>`. Send `/id` to see the IDs.
 
 ## Current limits
 
 - One private chat with the agent's creator; no groups.
-- Voice notes are saved but not transcribed.
 - No streaming: the answer is sent when it is complete.
+- Messages are never edited; reactions are neither read nor sent.

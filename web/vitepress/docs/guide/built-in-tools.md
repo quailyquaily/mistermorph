@@ -136,7 +136,7 @@ Registered when `memories.enabled: true` (default)—or when an enabled [memory 
 ## Channel & Interactive Tools
 
 - `send_file`: deferred tool (found via `tool_search`) that sends a local file to the current conversation in Console (up to 64 MiB from `workspace_dir` or `file_cache_dir`), Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp.
-- `send_photo` & `send_voice`: deferred tools (found via `tool_search`) that send inline photos or voice/audio messages in Telegram, Lark, and Mixin.
+- `send_photo` & `send_voice`: deferred tools (found via `tool_search`) that send inline photos or voice/audio messages in Telegram, Lark, Mixin, and WhatsApp.
 - `message_react`: attaches an emoji reaction to the triggering message in Console, Telegram, Slack, Lark, and Discord.
 - `ask_user`: presents structured single/multi-choice question cards in Console and interactive chat sessions.
 - `channel_post`: publishes a post or thread on channels with proactive posting capability (such as the built-in `x` channel plugin) during owner or scheduled runs.

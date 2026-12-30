@@ -11,6 +11,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 )
 
 func resolveRuntimePluginPaths(opts RoutesOptions) runtimepaths.Paths {
@@ -65,6 +66,12 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 		StateDir:  paths.StateDir,
 		Active:    func() bool { return strings.TrimSpace(currentPaths().PluginsDir) != "" },
 		Workspace: PluginCanvasWorkspace(workspaceGet),
+		LegacyConfigKeys: func(p *plugins.Plugin) []string {
+			if liveReader == nil {
+				return whatsapplegacy.FallbackKeys(nil, p)
+			}
+			return whatsapplegacy.FallbackKeys(liveReader, p)
+		},
 		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 			return StartPluginCanvasTask(ctx, submit, task)
 		},

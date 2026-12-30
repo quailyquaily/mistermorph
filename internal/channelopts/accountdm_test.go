@@ -19,8 +19,9 @@ func TestBuildPrivateChannelRunOptions(t *testing.T) {
 		wechat.TaskTimeout != time.Minute || !wechat.InspectRequest {
 		t.Fatalf("wechat = %+v", wechat)
 	}
-	whatsapp := BuildWhatsAppRunOptions(WhatsAppConfigFromReader(r), "", false, false)
-	if whatsapp.APIToken != "wa" || whatsapp.TaskTimeout != 2*time.Minute {
-		t.Fatalf("whatsapp = %+v", whatsapp)
+	whatsappCfg := WhatsAppConfigFromReader(r)
+	whatsapp := BuildWhatsAppRunOptions(whatsappCfg, true, false)
+	if whatsappCfg.APIToken != "wa" || whatsapp.TaskTimeout != 2*time.Minute || !whatsapp.InspectPrompt || whatsapp.Plugin != nil {
+		t.Fatalf("whatsapp = %+v (token %q)", whatsapp, whatsappCfg.APIToken)
 	}
 }

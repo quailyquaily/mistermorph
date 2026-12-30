@@ -68,6 +68,7 @@ Folders embedded under `internal/plugins/builtin/` unpack automatically to `file
 | `channel-bluesky` | `bluesky` | Embedded JavaScript (`moejs`) channel plugin implementing Bluesky (AT Protocol) direct messages, public mentions, and owner `channel_post`. |
 | `channel-discord` | `discord` | Embedded JavaScript (`moejs`) channel plugin implementing Discord Gateway v10 and REST API v10. |
 | `channel-telegram` | `telegram` | Embedded JavaScript (`moejs`) channel plugin implementing the Telegram Bot API by long polling (private chats, groups, forum topics). |
+| `channel-whatsapp` | `whatsapp` | Embedded JavaScript (`moejs`) channel plugin implementing the WhatsApp Agent Platform v1: long-polled updates, verified media downloads, and file, photo, and voice uploads. |
 | `channel-x` | `x` | Embedded JavaScript (`moejs`) channel plugin implementing X API v2 direct messages, public mentions, and owner `channel_post`. |
 
 Built-in plugins can be configured and enabled/disabled in **Settings › Channels** or **Settings › Plugins**, or run standalone via `morph plugins channel <id>`, but cannot be updated, replaced, or removed. A built-in channel's ID and contact prefixes are its own: an installed plugin that declares one of them (for example channel ID `bluesky` or the prefix `discord_user`) is refused.
@@ -725,7 +726,7 @@ morph plugins channel ./my-channel-plugin --webhook-listen 127.0.0.1:8788
 
 The interface is written down as a TypeScript declaration file, [`assets/schema/morph-plugin-channel.d.ts`](../assets/schema/morph-plugin-channel.d.ts): every function the runtime calls with its request and result, the events a module hands to `host.deliver`, and the channel's `host`, each with what it is for. [`assets/schema/morph-plugin-channel.example.js`](../assets/schema/morph-plugin-channel.example.js) beside it is a module to start from, against a made-up HTTP service; it shows how a module names the declaration file so that an editor checks it.
 
-Complete reference implementations live in `internal/plugins/builtin/channel-bluesky` (`bluesky`), `internal/plugins/builtin/channel-discord` (`discord`), `internal/plugins/builtin/channel-telegram` (`telegram`), and `internal/plugins/builtin/channel-x` (`x`).
+Complete reference implementations live in `internal/plugins/builtin/channel-bluesky` (`bluesky`), `internal/plugins/builtin/channel-discord` (`discord`), `internal/plugins/builtin/channel-telegram` (`telegram`), `internal/plugins/builtin/channel-whatsapp` (`whatsapp`), and `internal/plugins/builtin/channel-x` (`x`).
 
 ### Checking a plugin
 

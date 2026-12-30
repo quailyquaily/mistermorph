@@ -100,7 +100,7 @@ export const TOOL_CHANNELS: ToolChannel[] = [
   { id: "mixin", title: "Mixin", logo: mixinLogo, tools: ["send_file", "send_photo", "send_voice"] },
   { id: "discord", title: "Discord", logo: discordLogo, tools: ["send_file", "message_react"] },
   { id: "wechat", title: "WeChat", logo: wechatLogo, tools: ["send_file"] },
-  { id: "whatsapp", title: "WhatsApp", logo: whatsappLogo, tools: ["send_file"] },
+  { id: "whatsapp", title: "WhatsApp", logo: whatsappLogo, tools: ["send_file", "send_photo", "send_voice"] },
   { id: "x", title: "X", logo: xLogo, tools: ["channel_post"] },
 ];
 
@@ -133,7 +133,6 @@ export const MANAGED_RUNTIME_ITEMS = [
   { id: "mixin", titleKey: "settings_console_runtime_mixin", noteKey: "settings_console_runtime_note_mixin" },
   { id: "wecom", titleKey: "settings_wecom_title", noteKey: "settings_wecom_note" },
   { id: "wechat", titleKey: "settings_console_runtime_wechat", noteKey: "settings_console_runtime_note_wechat" },
-  { id: "whatsapp", titleKey: "settings_console_runtime_whatsapp", noteKey: "settings_console_runtime_note_whatsapp" },
 ];
 
 // The channels on the Channels page. A channel counts as configured when every credential it needs
@@ -142,7 +141,6 @@ export const CHANNEL_ITEMS = [
   { id: "slack", titleKey: "settings_console_slack_title", required: ["bot_token", "app_token"] },
   { id: "wecom", titleKey: "settings_wecom_title", required: ["bot_id", "bot_secret"] },
   { id: "wechat", titleKey: "settings_console_wechat_title", required: ["bot_token"] },
-  { id: "whatsapp", titleKey: "settings_console_whatsapp_title", required: ["api_token"] },
   { id: "lark", titleKey: "settings_console_lark_title", required: ["app_id", "app_secret"] },
   { id: "line", titleKey: "settings_console_line_title", required: ["channel_access_token", "channel_secret"] },
   { id: "mixin", titleKey: "settings_console_mixin_title", required: ["keystore_file"] },

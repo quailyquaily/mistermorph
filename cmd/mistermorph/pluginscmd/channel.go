@@ -26,6 +26,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
+	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -251,6 +252,7 @@ func resolveChannelRunConfig(ctx context.Context, store *plugins.Store, plugin *
 	if plugin.Channel.ID == blueskylegacy.ChannelID {
 		secrets, _ = blueskylegacy.Apply(viper.GetViper(), values, secrets, nil, store.OwnConfigKeys(plugin))
 	}
+	secrets, _ = whatsapplegacy.Apply(viper.GetViper(), plugin, values, secrets, nil)
 	if err := applyCLIConfigOverrides(plugin, values, &secrets, overrides); err != nil {
 		return nil, nil, err
 	}
@@ -350,19 +352,7 @@ func loadChannelTarget(store *plugins.Store, target string) (*plugins.Plugin, er
 		if report.Plugin != nil && report.Plugin.Name != "" {
 			name = report.Plugin.Name
 		}
-		p, err := plugins.Load(absRoot, plugins.LoadOptions{
-			Name:     name,
-			DataDir:  store.DataDir(name),
-			StateDir: stateDir(),
-		})
-		if err != nil {
-			return nil, err
-		}
-		// A folder is no way around what the store refuses: a channel of a built-in plugin.
-		if err := plugins.CheckBuiltinChannelClaim(p); err != nil {
-			return nil, err
-		}
-		return p, nil
+		return store.LoadDir(absRoot, name)
 	}
 	if !bare {
 		p, found, err := loadInstalledChannel(store, trimmed)

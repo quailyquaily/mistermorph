@@ -513,13 +513,36 @@ func (s *Store) configStamp() string {
 	return b.String()
 }
 
+func (s *Store) readStoredConfigForPlugin(p *Plugin) (storedPluginConfig, error) {
+	if s == nil || p == nil {
+		return storedPluginConfig{}, nil
+	}
+	if p.localDir {
+		records, err := s.List()
+		if err != nil {
+			return storedPluginConfig{}, err
+		}
+		matched := false
+		for _, rec := range records {
+			if strings.EqualFold(rec.Name, p.Name) {
+				matched = !rec.Builtin && filepath.Clean(s.Root(rec)) == filepath.Clean(p.Root)
+				break
+			}
+		}
+		if !matched {
+			return storedPluginConfig{}, nil
+		}
+	}
+	return s.readStoredConfig(p.Name)
+}
+
 // ConfigSnapshotOf computes the current non-secret values, secret storage tags, and missing
 // required keys for p.
 func (s *Store) ConfigSnapshotOf(p *Plugin) ConfigSnapshot {
 	if p == nil || len(p.Config) == 0 {
 		return ConfigSnapshot{}
 	}
-	stored, _ := s.readStoredConfig(p.Name)
+	stored, _ := s.readStoredConfigForPlugin(p)
 	snap := ConfigSnapshot{}
 	for _, field := range p.Config {
 		raw, hasStored := stored.Values[field.Key]
@@ -583,7 +606,7 @@ func (s *Store) OwnConfigKeys(p *Plugin) map[string]bool {
 	}
 	var stored storedPluginConfig
 	if s != nil {
-		stored, _ = s.readStoredConfig(p.Name)
+		stored, _ = s.readStoredConfigForPlugin(p)
 	}
 	for _, field := range p.Config {
 		raw, hasStored := stored.Values[field.Key]
@@ -626,7 +649,7 @@ func (s *Store) populatePluginConfigEnv(p *Plugin) {
 	if p == nil || len(p.Config) == 0 {
 		return
 	}
-	stored, _ := s.readStoredConfig(p.Name)
+	stored, _ := s.readStoredConfigForPlugin(p)
 	var resolver *secref.Resolver
 	for _, field := range p.Config {
 		raw, hasStored := stored.Values[field.Key]

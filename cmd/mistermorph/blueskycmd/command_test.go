@@ -106,7 +106,7 @@ func TestCommandIsBoundToTheBuiltinPlugin(t *testing.T) {
 
 	// The same folder as the target of `plugins channel` is refused, not run.
 	err = pluginscmd.RunChannel(context.Background(), deps, pluginscmd.ChannelRun{Target: "./bluesky"})
-	if err == nil || !strings.Contains(err.Error(), `channel id "bluesky" belongs to the built-in plugin "channel-bluesky"`) {
+	if err == nil || !strings.Contains(err.Error(), `channel.id "bluesky" is provided by the built-in plugin "channel-bluesky"`) {
 		t.Fatalf("plugins channel bluesky with a local folder claiming the channel = %v, want it refused", err)
 	}
 }

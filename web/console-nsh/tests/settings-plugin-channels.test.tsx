@@ -184,6 +184,80 @@ test("a JS channel plugin that is turned off has no entry on Settings › Channe
   expect(app.shows("id:settings-channel-plugin-enable")).toBe(false);
 });
 
+test("WhatsApp is a plugin channel: one tile, the plugin's fields, and a legacy runtime entry saved as plugin:whatsapp", async () => {
+  let saved: string[] | null = null;
+  const whatsapp = {
+    name: "channel-whatsapp",
+    source: "builtin",
+    builtin: true,
+    enabled: true,
+    version: "0.1.0",
+    description: "WhatsApp Agent Platform JS channel plugin.",
+    skills: [],
+    hooks: [],
+    channel: {
+      id: "whatsapp",
+      title: "WhatsApp",
+      entry: "channel.js",
+      contact_protocols: ["whatsapp", "whatsapp_user"],
+      capabilities: ["dm", "files", "photos", "voice"],
+    },
+    config_fields: [
+      { key: "api_token", label: "API Key", type: "secret", required: true },
+      { key: "owner_user_ids", label: "Owner User IDs", type: "string" },
+      { key: "base_url", label: "API Base URL", type: "string", default: "https://api.whatsapp.com/agent/v1" },
+    ],
+    config: {},
+    // The key set before the plugin existed (whatsapp.api_token) still counts.
+    config_secrets: { api_token: { configured: true, source: "legacy" } },
+    config_missing: [],
+  };
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      // "whatsapp" is how the runtime was listed before it became a plugin.
+      "GET /settings/console": () => ({ body: channelsConsolePayload(saved || ["whatsapp"]) }),
+      "GET /settings/plugins": () => ({ body: { ok: true, active: true, items: [whatsapp] } }),
+      "PUT /settings/console": (req: any) => {
+        const body = req.json || (typeof req.body === "string" ? JSON.parse(req.body) : req.body);
+        saved = Array.isArray(body?.managed_runtimes) ? body.managed_runtimes : [];
+        expect("whatsapp" in body).toBe(false);
+        return { body: { ...channelsConsolePayload(saved || []), apply_mode: "runtime_restart" } };
+      },
+    },
+  });
+
+  await app.waitFor("id:settings-channel-plugin:whatsapp");
+  await app.waitFor("id:settings-channel-plugin:whatsapp-running");
+  // No tile of the Console's own beside the plugin's.
+  expect(app.shows("id:settings-channel-whatsapp")).toBe(false);
+
+  await app.press("id:settings-channel-plugin:whatsapp");
+  await app.waitFor("id:settings-channel-plugin-whatsapp");
+  await app.waitFor("text:Owner User IDs");
+  await app.waitFor("text:API Base URL");
+
+  // Turning it off and on again saves the plugin's own runtime name.
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => saved !== null);
+  expect(saved).toEqual([]);
+  await app.waitFor("id:settings-channel-plugin:whatsapp-running", { state: "gone" });
+
+  await app.press("id:settings-channel-plugin:whatsapp");
+  await app.waitFor("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => (saved || []).includes("plugin:whatsapp"));
+  expect(saved).toEqual(["plugin:whatsapp"]);
+});
+
 test("a channel pane open on a plugin shuts when that plugin is turned off", async () => {
   let enabled = true;
   const { app } = await openConsole({

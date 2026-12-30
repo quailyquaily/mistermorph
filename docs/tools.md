@@ -25,7 +25,7 @@ Tools are grouped into three registration lifetimes:
   - [`job_manage`](#job_manage) (formerly `todo_update`): depends on the active LLM client/model, state folder, and contacts paths from runtime config. Deferred via `tool_search` when `tools.tool_search.enabled` is on (unless explicitly `$job_manage`-referenced).
   - [`plan_create`](#plan_create): depends on the active LLM client and model. Deferred via `tool_search` when `tools.tool_search.enabled` is on (unless explicitly `$plan_create`-referenced).
   - [`image_generate`](#image_generate), [`image_edit`](#image_edit): evaluated per task; depend on usable image LLM configuration, `file_cache_dir`, and image intent or session retention state.
-  - [`send_file`](#send_file-channel-and-console), [`send_photo`](#send_photo-telegram-lark-mixin), [`send_voice`](#send_voice-telegram-lark-mixin): channel media delivery tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo` and `send_voice` in Telegram, Lark, and Mixin). Deferred via `tool_search` when `tools.tool_search.enabled` is on.
+  - [`send_file`](#send_file-channel-and-console), [`send_photo`](#send_photo-telegram-lark-mixin-whatsapp), [`send_voice`](#send_voice-telegram-lark-mixin-whatsapp): channel media delivery tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo` and `send_voice` in Telegram, Lark, Mixin, and WhatsApp). Deferred via `tool_search` when `tools.tool_search.enabled` is on.
   - [`message_react`](#message_react-console-telegram-slack-lark-discord): emoji reaction tool in Console, Telegram, Slack, Lark, and Discord; parameters and target context differ by channel.
   - `ask_user`: structured question-card tool injected in Console and interactive chat runtimes (`internal/channelruntime/taskruntime`).
   - `channel_post`: proactive public timeline/thread posting tool for owner or scheduled runs on channels that declare posting capability (such as the built-in `x` channel plugin).
@@ -89,7 +89,7 @@ LLM tool call -> registry.Get(name) -> tool.Execute(...)
 4. **Phase C (per-task shaping):**
    - `morph run`, `serve`, and embedded `integration` engines inject runtime tools directly into the execution registry.
    - `slack` and `line` runtimes clone the non-nil base registry per task, re-register runtime tools on the task copy, and bind task-scoped context via `SetTodoUpdateToolAddContext`.
-   - Channel task registries attach their channel-specific tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo` and `send_voice` in Telegram, Lark, and Mixin; `message_react` in Console, Telegram, Slack, Lark, and Discord).
+   - Channel task registries attach their channel-specific tools (`send_file` in Console, Telegram, Slack, Lark, Discord, Mixin, WeChat, and WhatsApp; `send_photo` and `send_voice` in Telegram, Lark, Mixin, and WhatsApp; `message_react` in Console, Telegram, Slack, Lark, and Discord).
 
 Design invariants across all phases:
 
@@ -657,7 +657,8 @@ Pass `path` to deliver one local file per call along the contact's normal channe
 | Lark | File message to chat or user; max `20` MiB | Always sent as a separate follow-up message |
 | Discord | Channel attachment (opens DM when needed); max `10` MiB | Attached up to `2,000` chars; longer captions follow as a separate message |
 | Mixin | Data attachment in conversation; max `20` MiB | Always sent as a separate follow-up message |
-| WeChat, WhatsApp | Sent via the active in-process channel runtime (images/videos sent as media, matching `send_file`); fails if that runtime is not running in the same process | Handled natively by the channel's file transport |
+| WeChat | Sent via the active in-process channel runtime (images/videos sent as media, matching `send_file`); fails if that runtime is not running in the same process | Handled natively by the channel's file transport |
+| WhatsApp | Sent via the `channel-whatsapp` plugin running in the same process; fails if it is not running | Uploaded and sent as a document |
 | Agent Link (`mm:`) | Transferred over Agent Link into recipient's `file_cache_dir`; max `64` MiB when every hop supports `files_stream`, else `2` MiB | Delivered as the message text |
 | LINE | Not supported (call fails) | — |
 
@@ -1046,7 +1047,7 @@ Constraints:
 
 ---
 
-## `send_photo` (Telegram, Lark, Mixin)
+## `send_photo` (Telegram, Lark, Mixin, WhatsApp)
 
 Purpose: send a cached image into the active chat rendered inline as a photo. Deferred behind `tool_search` when `tools.tool_search.enabled` is on.
 
@@ -1056,12 +1057,12 @@ Purpose: send a cached image into the active chat rendered inline as a photo. De
 | `caption` | `string` | No | Empty | Optional photo caption. |
 
 Constraints:
-- Available in Telegram, Lark, and Mixin runtimes.
+- Available in Telegram, Lark, and Mixin runtimes, and in the WhatsApp plugin channel (JPEG or PNG; another type goes as a document).
 - Confined strictly to files under `file_cache_dir` (directories are rejected). Use `send_file` instead when the recipient needs the uncompressed original file as a document.
 
 ---
 
-## `send_voice` (Telegram, Lark, Mixin)
+## `send_voice` (Telegram, Lark, Mixin, WhatsApp)
 
 Purpose: send a local audio file (`.ogg`/Opus recommended) as an inline voice message. Deferred behind `tool_search` when `tools.tool_search.enabled` is on.
 
@@ -1072,7 +1073,7 @@ Purpose: send a local audio file (`.ogg`/Opus recommended) as an inline voice me
 | `filename` | `string` | No | `basename(path)` | Display filename (Telegram only). |
 
 Constraints:
-- Available in Telegram, Lark, and Mixin runtimes; confined to `file_cache_dir` and channel audio size limits.
+- Available in Telegram, Lark, and Mixin runtimes, and in the WhatsApp plugin channel; confined to `file_cache_dir` and channel audio size limits.
 
 ---
 

@@ -1676,6 +1676,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			discordPlugin, _, _, discordMissing, _, _ := resolveManagedPluginChannel(reader, "discord")
 			xPlugin, _, _, xMissing, _, _ := resolveManagedPluginChannel(reader, "x")
 			telegramPlugin, _, _, telegramMissing, _, _ := resolveManagedPluginChannel(reader, telegramlegacy.ChannelID)
+			whatsappPlugin, _, _, whatsappMissing, _, _ := resolveManagedPluginChannel(reader, "whatsapp")
 			blueskyPlugin, _, _, blueskyMissing, _, _ := resolveManagedPluginChannel(reader, "bluesky")
 			return map[string]any{
 				"llm": overviewLLMForGeneration(generation),
@@ -1689,7 +1690,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"mixin_configured":    strings.TrimSpace(reader.GetString("mixin.keystore_file")) != "",
 					"discord_configured":  discordPlugin != nil && discordMissing == "",
 					"wechat_configured":   strings.TrimSpace(reader.GetString("wechat.bot_token")) != "",
-					"whatsapp_configured": strings.TrimSpace(reader.GetString("whatsapp.api_token")) != "",
+					"whatsapp_configured": whatsappPlugin != nil && whatsappMissing == "",
 					"bluesky_configured":  blueskyPlugin != nil && blueskyMissing == "",
 					"x_configured":        xPlugin != nil && xMissing == "",
 					"running":             "console",
@@ -1706,7 +1707,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"wechat_running":      r.isManagedRuntimeRunning("wechat"),
 					"wechat_status":       r.accountDMStatusOf("wechat"),
 					"wechat_connected":    r.accountDMStatusOf("wechat") == "online",
-					"whatsapp_running":    r.isManagedRuntimeRunning("whatsapp"),
+					"whatsapp_running":    r.isManagedRuntimeRunning("plugin:whatsapp"),
 					"whatsapp_status":     r.accountDMStatusOf("whatsapp"),
 					"whatsapp_connected":  r.accountDMStatusOf("whatsapp") == "online",
 					"bluesky_running":     r.isManagedRuntimeRunning("plugin:bluesky"),

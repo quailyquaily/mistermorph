@@ -71,7 +71,7 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 ## WhatsApp
 
 - Command: `morph whatsapp`
-- Purpose: WhatsApp Agent Platform v1 long-polling runtime (private chat with the agent's creator).
+- Purpose: WhatsApp Agent Platform v1 long-polling runtime (private chat with the agent's creator), run by the built-in `channel-whatsapp` JavaScript channel plugin.
 - Docs: [channels/whatsapp.md](./channels/whatsapp.md)
 
 ## Bluesky

@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -66,108 +65,93 @@ func builtinNames() []string {
 	return names
 }
 
+func canonicalBuiltinName(name string) (string, bool) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "", false
+	}
+	for _, builtin := range builtinNames() {
+		if strings.EqualFold(builtin, trimmed) {
+			return builtin, true
+		}
+	}
+	return "", false
+}
+
 // withBuiltins is the index's records with the built-in plugins among them: one the index does
 // not have is on, one it has keeps its switch, and one the program no longer has is dropped. A
 // plugin somebody installed under a built-in's name stays theirs.
 func withBuiltins(records []Record) []Record {
 	names := builtinNames()
-	known := map[string]bool{}
+	known := make(map[string]string, len(names))
 	for _, name := range names {
-		known[name] = true
+		known[strings.ToLower(name)] = name
 	}
 	out := make([]Record, 0, len(records)+len(names))
 	taken := map[string]bool{}
 	for _, r := range records {
-		if r.Builtin && !known[r.Name] {
-			continue
+		lower := strings.ToLower(r.Name)
+		if r.Builtin {
+			canon, ok := known[lower]
+			if !ok {
+				continue
+			}
+			r = Record{Name: canon, Source: BuiltinSource, Builtin: true, Enabled: r.Enabled}
+			lower = strings.ToLower(canon)
 		}
-		taken[strings.ToLower(r.Name)] = true
+		taken[lower] = true
 		out = append(out, r)
 	}
 	for _, name := range names {
-		if !taken[name] {
+		if !taken[strings.ToLower(name)] {
 			out = append(out, Record{Name: name, Source: BuiltinSource, Builtin: true, Enabled: true})
 		}
 	}
 	return out
 }
 
-// builtinChannelClaim says which built-in plugin holds a channel id or a contact prefix among
-// those given, and which one it is. Built-in channels had Go runtimes
-// once: contacts, saved conversations and `console.managed_runtimes` name them by these ids, so
-// no installed plugin may answer for them.
-func builtinChannelClaim(channelID string, protocols []string) (owner, claim string) {
+// builtinChannelClaim says which built-in plugin holds a channel a non-built-in plugin declares:
+// the same channel id, or one of its contact prefixes. A built-in channel is always there, so a
+// second plugin under its id (even one installed or loaded from a folder of the built-in's own
+// name) would collide with it or take its contacts. The answer is "" when none does.
+func builtinChannelClaim(spec *ChannelSpec) string {
+	if spec == nil {
+		return ""
+	}
 	for _, name := range builtinNames() {
-		raw, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
+		data, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
 		if err != nil {
 			continue
 		}
 		var manifest struct {
 			Channel *struct {
-				ID              string   `json:"id"`
-				ContactPrefixes []string `json:"contact_prefixes"`
+				ID       string   `json:"id"`
+				Prefixes []string `json:"contact_prefixes"`
 			} `json:"channel"`
 		}
-		if json.Unmarshal(raw, &manifest) != nil || manifest.Channel == nil {
+		if json.Unmarshal(data, &manifest) != nil || manifest.Channel == nil {
 			continue
 		}
-		id := strings.TrimSpace(manifest.Channel.ID)
-		if id != "" && id == channelID {
-			return name, "channel id " + fmt.Sprintf("%q", id)
+		id := strings.ToLower(strings.TrimSpace(manifest.Channel.ID))
+		if id == "" {
+			continue
 		}
 		held := map[string]bool{id: true}
-		for _, prefix := range manifest.Channel.ContactPrefixes {
-			held[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(prefix)), ":")] = true
+		for _, prefix := range manifest.Channel.Prefixes {
+			if clean := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(prefix)), ":"); clean != "" {
+				held[clean] = true
+			}
 		}
-		delete(held, "")
-		for _, protocol := range protocols {
-			if held[protocol] {
-				return name, "contact prefix " + fmt.Sprintf("%q", protocol)
+		if strings.EqualFold(strings.TrimSpace(spec.ID), id) {
+			return fmt.Sprintf("channel.id %q is provided by the built-in plugin %q", spec.ID, name)
+		}
+		for _, protocol := range spec.ContactProtocols {
+			if held[strings.ToLower(strings.TrimSpace(protocol))] {
+				return fmt.Sprintf("channel contact prefix %q is held by the built-in plugin %q", protocol, name)
 			}
 		}
 	}
-	return "", ""
-}
-
-// CheckBuiltinChannelClaim refuses a plugin that is not built in and declares a channel id or a
-// contact prefix a built-in plugin holds. Store.Load checks every installed plugin so; a plugin
-// read from a folder outside the store (Load) is checked with this.
-func CheckBuiltinChannelClaim(p *Plugin) error {
-	if p == nil || p.Channel == nil {
-		return nil
-	}
-	if owner, claim := builtinChannelClaim(p.Channel.ID, p.Channel.ContactProtocols); owner != "" {
-		return fmt.Errorf("plugin %q: %s belongs to the built-in plugin %q", p.Name, claim, owner)
-	}
-	return nil
-}
-
-// LoadBuiltin loads the built-in plugin of that name as the program has it, whatever else is
-// installed: no installed plugin or folder can stand in for it. It fails when the program has no
-// such plugin, when the plugin is switched off, and when somebody installed a plugin of their own
-// under its name (the built-in is then not in use).
-func (s *Store) LoadBuiltin(name string) (*Plugin, error) {
-	name = strings.TrimSpace(name)
-	if !slices.Contains(builtinNames(), name) {
-		return nil, fmt.Errorf("this program has no built-in plugin %q", name)
-	}
-	records, err := s.List()
-	if err != nil {
-		return nil, err
-	}
-	for _, rec := range records {
-		if !strings.EqualFold(rec.Name, name) {
-			continue
-		}
-		if !rec.Builtin {
-			return nil, fmt.Errorf("an installed plugin named %q stands in the place of the built-in one: uninstall it (`plugins uninstall %s`)", rec.Name, rec.Name)
-		}
-		if !rec.Enabled {
-			return nil, fmt.Errorf("plugin %q is disabled (enable it with `plugins enable %s`)", rec.Name, rec.Name)
-		}
-		return s.Load(rec)
-	}
-	return nil, fmt.Errorf("this program has no built-in plugin %q", name)
+	return ""
 }
 
 func (s *Store) builtinDir() string { return filepath.Join(s.dir, ".builtin") }

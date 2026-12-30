@@ -375,9 +375,12 @@ func AppendWeChatRuntimeBlocks(spec *agent.PromptSpec) {
 	appendStaticBlock(spec, weChatRuntimePromptBlock)
 }
 
-// AppendWhatsAppRuntimeBlocks adds the WhatsApp channel's policies.
-func AppendWhatsAppRuntimeBlocks(spec *agent.PromptSpec) {
-	appendStaticBlock(spec, whatsAppRuntimePromptBlock)
+// AppendPluginChannelRuntimeBlocks adds the policies of a channel that runs as a built-in plugin
+// and has some of its own. WhatsApp has: its chats do not read Markdown.
+func AppendPluginChannelRuntimeBlocks(spec *agent.PromptSpec, channelID string) {
+	if strings.EqualFold(strings.TrimSpace(channelID), "whatsapp") {
+		appendStaticBlock(spec, whatsAppRuntimePromptBlock)
+	}
 }
 
 func appendStaticBlock(spec *agent.PromptSpec, content string) {
