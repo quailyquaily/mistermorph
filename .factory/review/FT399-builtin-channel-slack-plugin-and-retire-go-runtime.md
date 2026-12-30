@@ -1,6 +1,6 @@
 ---
 branch: factory/FT399-builtin-channel-slack-plugin-and-retire-go-runtime
-round: 2
+round: 3
 ---
 # Replace native Go Slack runtime with built-in channel-slack JS plugin
 
@@ -143,3 +143,14 @@ notes:
 - [P3] docs/channels/slack.md:91: docs say slack.serve_listen also applies to the Console managed runtime, but cmd/mistermorph/consolecmd/managed_runtime.go:692-709 does not pass it (same as native managed runtime). Fix the doc line.
 - Round-1 verification (Codex, manager spot-checked): P1-1 cross-workspace (all target shapes in JS + slackclient VerifyTeam, team-scoped DM cache, interactive handlers), P1-2 built-in config isolation under .config/.builtin/, P1-3 sender TeamID/bare UserID, P1-4 relay-only serving + regression test, P1-5 im:write in doctor + docs — all resolved. P2-a legacy group_trigger_mode per-field fallback, P2-b MentionUsers documented unsupported — resolved. P2-c six-failure regression test exists but flaky: see first fix finding.
 - Tests (reviewer Codex + manager): gofmt clean, go vet ./... pass. go test ./... — 183 packages pass, pluginchannel fails intermittently on the new six-failure test (manager: -count=10 reproduced (0,0,2) failures; single runs pass). No web/console-nsh changes in round 2 (5123b0f79..HEAD empty), so nsh check/test.sh skipped. Installs: none. Not checked: live Slack workspace (mocks/local HTTP mock only).
+
+## factory · 2026-12-30 18:25
+Fix round 3 built on `factory/FT399-builtin-channel-slack-plugin-and-retire-go-runtime` (head `c8f80d62a`), fixing the round-2 review P1 list at root cause (plan held, no replan):
+
+- Flaky six-failure delivery test made deterministic: delivery is gated (in the test route resolver) while the Socket Mode disconnect/reconnect completes behind the pending queue, and FIFO order is asserted directly from `Observer.OnReply` message IDs/text (exactly once, in inbound order) instead of scanning LLM request texts with firstIndex. Root cause beyond the timing race: with a lease open, the second message could steer-merge into the first's LLM prompt, so both matched index 0; oversized attachment metadata keeps each message its own queued turn with no download overhead on failed retries. Capped-backoff log assertions kept.
+- Standalone `morph slack` no longer waits 60s silently on a refused token: channel.js throws the Slack auth error after setting `offline` status, and the new `RunOptions.FailFastOffline` (set only in standalone `pluginscmd.RunChannel`, not managed runtime/integration) makes `pluginchannel.Run` return that error promptly when status is `offline`. Managed runtime keeps offline/reconnecting supervision; transient errors while `connecting` still back off. Regression tests: `TestSlackPluginRefusedTokenStandaloneVsManaged`, `TestMorphSlackFailsFastOnRefusedToken`, and the updated `TestSlackPluginNotConfiguredAndRefused` (refused bot and app tokens).
+
+Decisions: fail-fast is keyed on the `offline` status the plugin sets for auth refusals, not on all run errors, so transient network failures still reconnect on the standalone CLI.
+Installs: none.
+Tests: coder ran the reconnect test -count=25 twice (50/50), auth tests -count=15, slackcmd/pluginscmd -count=10, pluginchannel -count=10, then gofmt clean + go vet ./... + go test ./... pass. Manager re-ran the reconnect test -count=10 (pass), gofmt -l clean, go vet ./... pass, go test ./... pass. No console-nsh files changed, so nsh check/test not rerun.
+Not checked: live Slack workspace (Socket Mode, Block Kit callbacks, real uploads) — local mocks only. Console UI not looked at live (unchanged this round).
