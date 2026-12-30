@@ -76,6 +76,11 @@ func TestCParityStorage(t *testing.T) {
       model: mini
       temperature: 0.25
       request_timeout: 5s
+console:
+  password: local-fixture
+  endpoints:
+    - name: laptop
+      url: https://example.invalid
 mcp:
   servers:
     - name: local
@@ -137,7 +142,7 @@ logging:
 				}
 			}
 			if first == "Go" {
-				for key, want := range map[string]string{"llm.model": "fixture", "llm.request_timeout": "17s", "llm.profiles.fast.request_timeout": "5s"} {
+				for key, want := range map[string]string{"console.password": "local-fixture", "llm.model": "fixture", "llm.request_timeout": "17s", "llm.profiles.fast.request_timeout": "5s"} {
 					if got := runState(t, root, "config", "get", key); got != want {
 						t.Fatalf("%s=%q", key, got)
 					}

@@ -83,7 +83,7 @@ static int config_command(cli_options *o) {
 #ifdef MORPH_SQLITE
     else
         original =
-            load_settings(dbpath, (eq(op, "get") || eq(op, "set")) && profile_field(arg) ? NULL : &missing);
+            load_settings(dbpath, eq(op, "get") || (eq(op, "set") && profile_field(arg)) ? NULL : &missing);
 #endif
     yyjson_mut_doc *d = original ? yyjson_doc_mut_copy(original, NULL) : NULL;
     yyjson_doc_free(original);
