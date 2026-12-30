@@ -71,6 +71,9 @@ func TestBuiltinChannelsCannotBeClaimedByAnotherPlugin(t *testing.T) {
 		{name: "slack-its-own", channel: "slack_fine", prefixes: []string{"slack_fine:", "slack_fine_user:"}},
 		{name: "lark-same-id", channel: "lark", prefixes: []string{"lark_mine:"}, problem: `channel.id "lark" is provided by the built-in plugin "channel-lark"`},
 		{name: "lark-user-prefix", channel: "lark_other", prefixes: []string{"lark_other:", "lark_user:"}, problem: `channel contact prefix "lark_user" is held by the built-in plugin "channel-lark"`},
+		{name: "line-same-id", channel: "line", prefixes: []string{"line_mine:"}, problem: `channel.id "line" is provided by the built-in plugin "channel-line"`},
+		{name: "line-user-prefix", channel: "line_other", prefixes: []string{"line_other:", "line_user:"}, problem: `channel contact prefix "line_user" is held by the built-in plugin "channel-line"`},
+		{name: "line-its-own", channel: "line_fine", prefixes: []string{"line_fine:", "line_fine_user:"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeChannelPluginDir(t, root, "claim-"+tc.name, tc.channel, tc.prefixes, "")
@@ -115,7 +118,7 @@ func TestBuiltinChannelsCannotBeClaimedByAnotherPlugin(t *testing.T) {
 			}
 		}
 	}
-	for _, id := range []string{"slack", "whatsapp", "discord", "x", "slack_fine", "wa_fine"} {
+	for _, id := range []string{"slack", "whatsapp", "line", "discord", "x", "slack_fine", "wa_fine", "line_fine"} {
 		if channels[id] != 1 {
 			t.Fatalf("channel %q is provided by %d plugins, want 1 (all: %v)", id, channels[id], channels)
 		}

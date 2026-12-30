@@ -170,7 +170,28 @@ func (s *Service) ObservePluginChannelSender(ctx context.Context, sender Inbound
 		LastInteractionAt: &seen,
 	}
 	observeTelegramSender(&observed, byID, sender)
+	observeLineSender(&observed, byID, sender)
 	return s.UpsertContact(ctx, observed, now)
+}
+
+// observeLineSender puts on observed what a LINE message tells of its sender beside the ID: the
+// user ID a message to them is pushed to, and the chats (their own, groups and rooms) they were
+// met in, which a send with a chat_id may name. existing is the stored contact, if there is one.
+// The contact of a sender on another channel is left as it is.
+func observeLineSender(observed *Contact, existing Contact, sender InboundSender) {
+	if !strings.EqualFold(strings.TrimSpace(sender.Channel), ChannelLine) {
+		return
+	}
+	if userID := refid.NormalizeLineID(sender.UserID); userID != "" {
+		observed.LineUserID = userID
+	}
+	chatID := strings.TrimSpace(sender.ChatID)
+	if prefix, rest, ok := strings.Cut(chatID, ":"); ok && (strings.EqualFold(prefix, "line") || strings.EqualFold(prefix, "line_user")) {
+		chatID = strings.TrimSpace(rest)
+	}
+	if chatID = refid.NormalizeLineID(chatID); chatID != "" {
+		observed.LineChatIDs = mergeLineChatIDs(existing.LineChatIDs, chatID)
+	}
 }
 
 // observeTelegramSender puts on observed what a Telegram message tells of its sender beside the

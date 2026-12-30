@@ -81,20 +81,15 @@ test("Tools: a switch joins the save bar and Save sends the tools", async () => 
   await app.waitUntil(() => app.texts().some((text) => text.includes('"name": "bash"')));
 });
 
-const LINE = {
-  line: { allowed_group_ids: ["42"], group_trigger_mode: "smart" },
-  secret_fields: { line: { channel_access_token: { configured: true, editable: true }, channel_secret: { configured: true, editable: true } } },
-};
-
 test("Channels: tiles by state; a channel's pane edits its draft, and Save sends one request", async () => {
   let body: any = null;
   const { app } = await openConsole({
     location: "/e/default/settings/channels",
     api: {
-      "GET /settings/console": { body: consoleSettings(LINE) },
+      "GET /settings/console": { body: consoleSettings() },
       "PUT /settings/console": (request) => {
         body = request.json;
-        return { body: consoleSettings({ ...LINE, managed_runtimes: [] }) };
+        return { body: consoleSettings({ managed_runtimes: [] }) };
       },
     },
   });
@@ -111,20 +106,9 @@ test("Channels: tiles by state; a channel's pane edits its draft, and Save sends
   // Closing the pane keeps the draft; the tile says it is unsaved.
   await app.press("id:settings-channel-close");
   await app.waitFor("id:settings-channel-mixin-dirty");
-  // LINE has stored secrets; its list is edited too.
-  await app.press("id:settings-channel-line");
-  await app.waitFor("id:settings-line-allowed_group_ids_text");
-  expect(app.value("id:settings-line-allowed_group_ids_text")).toBe("42");
-  await app.type("id:settings-line-allowed_group_ids_text", "\n7");
-  await app.press("id:settings-channel-close");
-  await app.waitFor("id:settings-channel-line-dirty");
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => body !== null);
   expect(body.mixin.allowed_conversation_ids).toEqual(["42", "7"]);
-  expect(body.line.allowed_group_ids).toEqual(["42", "7"]);
-  expect(body.line.group_trigger_mode).toBe("smart");
-  // A stored secret that was not edited is not sent.
-  expect(body.line.channel_secret).toBeUndefined();
   expect(body.managed_runtimes).toEqual([]);
   await app.waitFor("id:settings-save-bar", { state: "gone" });
 });

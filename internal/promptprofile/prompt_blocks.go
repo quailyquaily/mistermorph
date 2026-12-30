@@ -28,9 +28,6 @@ var todoWorkflowBlockTemplateSource string
 //go:embed prompts/block_console.md
 var consoleRuntimePromptBlockTemplateSource string
 
-//go:embed prompts/block_line.md
-var lineRuntimePromptBlockTemplateSource string
-
 //go:embed prompts/block_mixin.md
 var mixinRuntimePromptBlockTemplateSource string
 
@@ -46,12 +43,6 @@ var consoleRuntimePromptBlockTemplate = prompttmpl.MustParse(
 	template.FuncMap{},
 )
 
-var lineRuntimePromptBlockTemplate = prompttmpl.MustParse(
-	"line_runtime_block",
-	lineRuntimePromptBlockTemplateSource,
-	template.FuncMap{},
-)
-
 var mixinRuntimePromptBlockTemplate = prompttmpl.MustParse(
 	"mixin_runtime_block",
 	mixinRuntimePromptBlockTemplateSource,
@@ -60,10 +51,6 @@ var mixinRuntimePromptBlockTemplate = prompttmpl.MustParse(
 
 type consoleRuntimePromptBlockData struct {
 	LightweightDecided bool
-}
-
-type lineRuntimePromptBlockData struct {
-	IsGroup bool
 }
 
 type mixinRuntimePromptBlockData struct {
@@ -238,22 +225,6 @@ func jobStartLabel(text string) string {
 func AppendConsoleRuntimeBlocks(spec *agent.PromptSpec) {
 	content, err := prompttmpl.Render(consoleRuntimePromptBlockTemplate, consoleRuntimePromptBlockData{
 		LightweightDecided: spec.LightweightDecided,
-	})
-	if err != nil {
-		return
-	}
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return
-	}
-	spec.Blocks = append(spec.Blocks, agent.PromptBlock{
-		Content: content,
-	})
-}
-
-func AppendLineRuntimeBlocks(spec *agent.PromptSpec, isGroup bool) {
-	content, err := prompttmpl.Render(lineRuntimePromptBlockTemplate, lineRuntimePromptBlockData{
-		IsGroup: isGroup,
 	})
 	if err != nil {
 		return

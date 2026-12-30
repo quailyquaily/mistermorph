@@ -58,86 +58,6 @@ func (s *consoleSettingsTestOSStore) Delete(_ context.Context, id string) error 
 	return nil
 }
 
-func TestHandleConsoleSettingsRotatesChannelSecretsIntoOSStore(t *testing.T) {
-	const oldID = "b_LsX7HLzAR3OShG7YjRcw"
-	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(configPath, []byte("line:\n  channel_access_token: "+secref.OSSecretRef(oldID)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	prevConfig, hadConfig := viper.Get("config"), viper.IsSet("config")
-	viper.Set("config", configPath)
-	t.Cleanup(func() {
-		if hadConfig {
-			viper.Set("config", prevConfig)
-		} else {
-			viper.Set("config", nil)
-		}
-	})
-	store := &consoleSettingsTestOSStore{values: map[string]string{oldID: "old-token"}}
-	srv := &server{secretStore: store}
-	req := httptest.NewRequest(http.MethodPut, "/api/settings/console", strings.NewReader(`{"line":{"channel_access_token":"new-token"}}`))
-	rec := httptest.NewRecorder()
-
-	srv.handleConsoleSettings(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-	}
-	if len(store.puts) != 1 || len(store.deletes) != 1 || store.deletes[0] != oldID {
-		t.Fatalf("store operations puts=%v deletes=%v", store.puts, store.deletes)
-	}
-	newID := store.puts[0]
-	if store.labels[newID] != "line.channel_access_token" {
-		t.Fatalf("stored config key = %q, want line.channel_access_token", store.labels[newID])
-	}
-	raw, _ := os.ReadFile(configPath)
-	if strings.Contains(string(raw), "new-token") || !strings.Contains(string(raw), secref.OSSecretRef(newID)) {
-		t.Fatalf("channel token was not stored as OS ref:\n%s", raw)
-	}
-	var payload struct {
-		Line         consoleLineSettingsPayload         `json:"line"`
-		SecretFields consoleSettingsSecretFieldsPayload `json:"secret_fields"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload.Line.ChannelAccessToken != "" {
-		t.Fatalf("response exposed channel access token %q", payload.Line.ChannelAccessToken)
-	}
-	status := payload.SecretFields.Line["channel_access_token"]
-	if !status.Configured || status.Source != "os" || !status.Editable {
-		t.Fatalf("channel access token status = %#v", status)
-	}
-}
-
-func TestHandleConsoleSettingsKeepsSharedOSSecret(t *testing.T) {
-	const sharedID = "b_LsX7HLzAR3OShG7YjRcw"
-	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	config := "line:\n  channel_secret: " + secref.OSSecretRef(sharedID) + "\nslack:\n  bot_token: " + secref.OSSecretRef(sharedID) + "\n"
-	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	prevConfig, hadConfig := viper.Get("config"), viper.IsSet("config")
-	viper.Set("config", configPath)
-	t.Cleanup(func() {
-		if hadConfig {
-			viper.Set("config", prevConfig)
-		} else {
-			viper.Set("config", nil)
-		}
-	})
-	store := &consoleSettingsTestOSStore{values: map[string]string{sharedID: "shared-secret"}}
-	req := httptest.NewRequest(http.MethodPut, "/api/settings/console", strings.NewReader(`{"line":{"channel_secret":""}}`))
-	rec := httptest.NewRecorder()
-
-	(&server{secretStore: store}).handleConsoleSettings(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-	}
-	if store.values[sharedID] != "shared-secret" {
-		t.Fatal("shared OS secret was deleted while Slack still referenced it")
-	}
-}
-
 func TestHandleConsoleSettingsReadsAndUpdatesEndpointsWithoutExposingSecrets(t *testing.T) {
 	remote := newConsoleEndpointTestRemote(t, "old-token")
 	remoteURL := remote.URL + "/runtime"
@@ -339,44 +259,12 @@ func TestHandleConsoleSettingsRejectsInvalidAuthProfile(t *testing.T) {
 	}
 }
 
-func TestHandleConsoleSettingsFallsBackToPlaintextWhenOSStoreWriteFails(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(configPath, []byte("console:\n  managed_runtimes: [slack]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	prevConfig, hadConfig := viper.Get("config"), viper.IsSet("config")
-	viper.Set("config", configPath)
-	t.Cleanup(func() {
-		if hadConfig {
-			viper.Set("config", prevConfig)
-		} else {
-			viper.Set("config", nil)
-		}
-	})
-	store := &consoleSettingsTestOSStore{putErr: secref.ErrOSStoreUnavailable}
-	req := httptest.NewRequest(http.MethodPut, "/api/settings/console", strings.NewReader(`{"line":{"channel_access_token":"plaintext-fallback"}}`))
-	rec := httptest.NewRecorder()
-
-	(&server{secretStore: store}).handleConsoleSettings(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-	}
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw), "channel_access_token: plaintext-fallback") || strings.Contains(string(raw), "${secret:") {
-		t.Fatalf("failed store write did not fall back to plaintext:\n%s", raw)
-	}
-}
-
 func TestReadConsoleSettings(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(
 		"console:\n  managed_runtimes: [telegram, slack]\n"+
 			"telegram:\n  bot_token: tg-token\n  allowed_chat_ids: [\"123\", \"456\"]\n  group_trigger_mode: talkative\n"+
 			"slack:\n  bot_token: xoxb-bot\n  app_token: xapp-app\n  allowed_team_ids: [\"T123\"]\n  allowed_channel_ids: [\"C123\"]\n  group_trigger_mode: strict\n"+
-			"line:\n  channel_access_token: line-token\n  channel_secret: line-secret\n  allowed_group_ids: [\"Cg123\", \"Cg456\"]\n  group_trigger_mode: strict\n"+
 			"lark:\n  app_id: cli_a123\n  app_secret: lark-secret\n  allowed_chat_ids: [\"oc_123\", \"oc_456\"]\n  group_trigger_mode: talkative\n"+
 			"guard:\n  enabled: false\n  network:\n    url_fetch:\n      allowed_url_prefixes: [\"https://api.openai.com\"]\n      deny_private_ips: false\n      follow_redirects: true\n      allow_proxy: true\n  redaction:\n    enabled: false\n  approvals:\n    enabled: true\n",
 	), 0o600); err != nil {
@@ -391,12 +279,6 @@ func TestReadConsoleSettings(t *testing.T) {
 	// the plugin's, not part of these.
 	if len(got.ManagedRuntimes) != 2 || got.ManagedRuntimes[0] != "plugin:telegram" || got.ManagedRuntimes[1] != "plugin:slack" {
 		t.Fatalf("got.ManagedRuntimes = %#v, want [plugin:telegram plugin:slack]", got.ManagedRuntimes)
-	}
-	if got.Line.ChannelAccessToken != "line-token" || got.Line.ChannelSecret != "line-secret" || got.Line.GroupTriggerMode != consoleGroupTriggerStrict {
-		t.Fatalf("line = %#v", got.Line)
-	}
-	if len(got.Line.AllowedGroupIDs) != 2 || got.Line.AllowedGroupIDs[0] != "Cg123" || got.Line.AllowedGroupIDs[1] != "Cg456" {
-		t.Fatalf("line allowed groups = %#v", got.Line.AllowedGroupIDs)
 	}
 	if got.Guard.Enabled {
 		t.Fatalf("guard.enabled = true, want false")
@@ -447,7 +329,7 @@ func TestHandleConsoleSettingsRejectsStaleConfigRevision(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(external), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"config_revision":` + fmt.Sprintf("%q", getPayload.ConfigRevision) + `,"line":{"group_trigger_mode":"strict"}}`
+	body := `{"config_revision":` + fmt.Sprintf("%q", getPayload.ConfigRevision) + `,"lark":{"group_trigger_mode":"strict"}}`
 	putRec := httptest.NewRecorder()
 	(&server{}).handleConsoleSettings(putRec, httptest.NewRequest(http.MethodPut, "/api/settings/console", strings.NewReader(body)))
 	if putRec.Code != http.StatusConflict {
@@ -586,12 +468,6 @@ func TestWriteConsoleSettingsPreservesOtherConfig(t *testing.T) {
 
 	serialized, err := writeConsoleSettings(configPath, consoleSettingsPayload{
 		ManagedRuntimes: []string{"plugin:telegram"},
-		Line: consoleLineSettingsPayload{
-			ChannelAccessToken: "line-token",
-			ChannelSecret:      "line-secret",
-			AllowedGroupIDs:    []string{"Cg123"},
-			GroupTriggerMode:   consoleGroupTriggerStrict,
-		},
 		Guard: consoleGuardSettingsPayload{
 			Enabled: true,
 			Network: consoleGuardNetworkSettingsPayload{
@@ -612,12 +488,6 @@ func TestWriteConsoleSettingsPreservesOtherConfig(t *testing.T) {
 	out := string(serialized)
 	if !strings.Contains(out, "listen: 127.0.0.1:9080") || !strings.Contains(out, "provider: openai") {
 		t.Fatalf("serialized config lost existing settings: %s", out)
-	}
-	if !strings.Contains(out, "channel_access_token: line-token") || !strings.Contains(out, "channel_secret: line-secret") {
-		t.Fatalf("serialized config missing line credentials: %s", out)
-	}
-	if !strings.Contains(out, "group_trigger_mode: strict") {
-		t.Fatalf("serialized config missing trigger modes: %s", out)
 	}
 	if !strings.Contains(out, "guard:\n") || !strings.Contains(out, "allowed_url_prefixes:\n") || !strings.Contains(out, "enabled: true") {
 		t.Fatalf("serialized config missing guard settings: %s", out)
@@ -740,7 +610,6 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 
 	body := bytes.NewBufferString(`{
 		"managed_runtimes":["slack","telegram","plugin:slack"],
-		"line":{"channel_access_token":"line-token","channel_secret":"line-secret","allowed_group_ids":["Cg123"],"group_trigger_mode":"strict"},
 		"guard":{"enabled":true,"network":{"url_fetch":{"allowed_url_prefixes":["https://api.openai.com","https://example.com"],"deny_private_ips":true,"follow_redirects":false,"allow_proxy":false}},"redaction":{"enabled":true},"approvals":{"enabled":true}}
 	}`)
 	req := httptest.NewRequest(http.MethodPut, "/api/settings/console", body)
@@ -759,16 +628,12 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 	if !strings.Contains(serialized, "- plugin:slack") || !strings.Contains(serialized, "- plugin:telegram") {
 		t.Fatalf("config missing managed runtime update: %s", serialized)
 	}
-	if !strings.Contains(serialized, "channel_access_token: line-token") {
-		t.Fatalf("config missing line update: %s", serialized)
-	}
 	if !strings.Contains(serialized, "allowed_url_prefixes:") || !strings.Contains(serialized, "https://api.openai.com") {
 		t.Fatalf("config missing guard update: %s", serialized)
 	}
 	var payload struct {
 		OK              bool                        `json:"ok"`
 		ManagedRuntimes []string                    `json:"managed_runtimes"`
-		Line            consoleLineSettingsPayload  `json:"line"`
 		Guard           consoleGuardSettingsPayload `json:"guard"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
@@ -780,22 +645,22 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 	if len(payload.ManagedRuntimes) != 2 || payload.ManagedRuntimes[0] != "plugin:slack" || payload.ManagedRuntimes[1] != "plugin:telegram" {
 		t.Fatalf("payload.ManagedRuntimes = %#v, want [plugin:slack plugin:telegram]", payload.ManagedRuntimes)
 	}
-	if payload.Line.ChannelAccessToken != "" || payload.Line.ChannelSecret != "" {
-		t.Fatalf("payload line secret redaction mismatch: line=%#v", payload.Line)
-	}
 	if !payload.Guard.Enabled || !payload.Guard.Redaction.Enabled || !payload.Guard.Approvals.Enabled {
 		t.Fatalf("payload guard not returned: %#v", payload.Guard)
 	}
 }
 
-// The telegram.* keys are no longer settings of this page, and a bot configured with them keeps
-// running (internal/telegramlegacy): an update leaves them as they are.
-func TestHandleConsoleSettingsPutPartialLineUpdatePreservesLegacyChannelKeys(t *testing.T) {
+// The telegram.*, slack.* and line.* keys are no longer settings of this page, and a bot
+// configured with them keeps running (internal/telegramlegacy, slacklegacy, linelegacy): an
+// update leaves them as they are.
+func TestHandleConsoleSettingsPutPartialMixinUpdatePreservesLegacyChannelKeys(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(
 		"console:\n  managed_runtimes: [telegram, slack]\n"+
 			"telegram:\n  bot_token: old-tg\n  allowed_chat_ids: [\"123\"]\n  group_trigger_mode: smart\n"+
-			"slack:\n  bot_token: old-bot\n  app_token: old-app\n  allowed_team_ids: [\"T123\"]\n  allowed_channel_ids: [\"C123\"]\n  group_trigger_mode: strict\n",
+			"slack:\n  bot_token: old-bot\n  app_token: old-app\n  allowed_team_ids: [\"T123\"]\n  allowed_channel_ids: [\"C123\"]\n  group_trigger_mode: strict\n"+
+			"line:\n  channel_access_token: old-line\n  channel_secret: old-line-secret\n  allowed_group_ids: [\"Cg123\"]\n"+
+			"lark:\n  app_id: old-lark\n  app_secret: old-lark-secret\n",
 	), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
@@ -812,7 +677,10 @@ func TestHandleConsoleSettingsPutPartialLineUpdatePreservesLegacyChannelKeys(t *
 
 	req := httptest.NewRequest(http.MethodPut, "/api/settings/console", bytes.NewBufferString(`{
 		"telegram":{"bot_token":"new-tg","allowed_chat_ids":["456"],"group_trigger_mode":"talkative"},
-		"slack":{"bot_token":"new-bot","group_trigger_mode":"talkative"}, "line":{"channel_secret":"new-secret"}
+		"slack":{"bot_token":"new-bot","group_trigger_mode":"talkative"},
+		"line":{"channel_access_token":"new-line","channel_secret":"new-line-secret"},
+		"lark":{"app_secret":"new-lark-secret"},
+		"mixin":{"keystore_file":"/new/keystore.json"}
 	}`))
 	rec := httptest.NewRecorder()
 
@@ -826,20 +694,20 @@ func TestHandleConsoleSettingsPutPartialLineUpdatePreservesLegacyChannelKeys(t *
 	if err != nil {
 		t.Fatalf("readConsoleSettings() error = %v", err)
 	}
-	if got.Line.ChannelSecret != "new-secret" {
-		t.Fatal("line secret not updated")
+	if got.Mixin.KeystoreFile != "/new/keystore.json" {
+		t.Fatal("mixin keystore file not updated")
 	}
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"bot_token: old-tg", "allowed_chat_ids: [\"123\"]", "group_trigger_mode: smart", "- plugin:telegram", "- plugin:slack", "bot_token: old-bot", "app_token: old-app"} {
+	for _, want := range []string{"bot_token: old-tg", "allowed_chat_ids: [\"123\"]", "group_trigger_mode: smart", "- plugin:telegram", "- plugin:slack", "bot_token: old-bot", "app_token: old-app", "channel_access_token: old-line", "channel_secret: old-line-secret", "allowed_group_ids: [\"Cg123\"]", "app_id: old-lark", "app_secret: old-lark-secret"} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("config lost %q:\n%s", want, raw)
 		}
 	}
-	if strings.Contains(string(raw), "new-tg") {
-		t.Fatalf("a telegram update in the request was written:\n%s", raw)
+	if strings.Contains(string(raw), "new-tg") || strings.Contains(string(raw), "new-line") || strings.Contains(string(raw), "new-lark") {
+		t.Fatalf("a telegram, line or lark update in the request was written:\n%s", raw)
 	}
 }
 
@@ -881,11 +749,9 @@ func TestHandleConsoleSettingsPutPartialGuardUpdatePreservesChannels(t *testing.
 	if err != nil {
 		t.Fatalf("readConsoleSettings() error = %v", err)
 	}
-	if raw, _ := os.ReadFile(configPath); !strings.Contains(string(raw), "bot_token: old-tg") || !strings.Contains(string(raw), "bot_token: old-bot") {
-		t.Fatalf("legacy telegram key should be preserved:\n%s", raw)
-	}
-	if got.Line.ChannelAccessToken != "old-line" || got.Line.ChannelSecret != "old-line-secret" {
-		t.Fatalf("line should be preserved, got line=%#v", got.Line)
+	if raw, _ := os.ReadFile(configPath); !strings.Contains(string(raw), "bot_token: old-tg") || !strings.Contains(string(raw), "bot_token: old-bot") ||
+		!strings.Contains(string(raw), "channel_access_token: old-line") || !strings.Contains(string(raw), "channel_secret: old-line-secret") {
+		t.Fatalf("legacy telegram, slack and line keys should be preserved:\n%s", raw)
 	}
 	if raw, _ := os.ReadFile(configPath); !strings.Contains(string(raw), "app_id: old-lark") || !strings.Contains(string(raw), "app_secret: old-lark-secret") {
 		t.Fatalf("legacy lark keys should be preserved:\n%s", raw)
@@ -901,13 +767,10 @@ func TestHandleConsoleSettingsPutPartialGuardUpdatePreservesChannels(t *testing.
 func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(
-		"line:\n  channel_access_token: ${MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN}\n  channel_secret: ${MISTER_MORPH_LINE_CHANNEL_SECRET}\n"+
-			"mixin:\n  keystore_file: ${MISTER_MORPH_MIXIN_KEYSTORE_FILE}\n",
+		"mixin:\n  keystore_file: ${MISTER_MORPH_MIXIN_KEYSTORE_FILE}\n",
 	), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	t.Setenv("MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN", "line-env")
-	t.Setenv("MISTER_MORPH_LINE_CHANNEL_SECRET", "line-secret-env")
 	t.Setenv("MISTER_MORPH_MIXIN_KEYSTORE_FILE", "/env/keystore.json")
 
 	prevConfig, hadConfig := viper.Get("config"), viper.IsSet("config")
@@ -929,10 +792,6 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 	}
 
 	var payload struct {
-		Line struct {
-			ChannelAccessToken string `json:"channel_access_token"`
-			ChannelSecret      string `json:"channel_secret"`
-		} `json:"line"`
 		Mixin struct {
 			KeystoreFile string `json:"keystore_file"`
 		} `json:"mixin"`
@@ -941,17 +800,8 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if payload.Line.ChannelAccessToken != "" || payload.Line.ChannelSecret != "" {
-		t.Fatalf("expected env-managed line secrets to be hidden, got line=%q/%q", payload.Line.ChannelAccessToken, payload.Line.ChannelSecret)
-	}
 	if payload.Mixin.KeystoreFile != "/env/keystore.json" {
 		t.Fatalf("expected env-managed mixin keystore value, got %q", payload.Mixin.KeystoreFile)
-	}
-	if got := payload.EnvManaged.Line["channel_access_token"].EnvName; got != "MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN" {
-		t.Fatalf("line token env = %q", got)
-	}
-	if got := payload.EnvManaged.Line["channel_secret"].EnvName; got != "MISTER_MORPH_LINE_CHANNEL_SECRET" {
-		t.Fatalf("line secret env = %q", got)
 	}
 	if got := payload.EnvManaged.Mixin["keystore_file"]; got.EnvName != "MISTER_MORPH_MIXIN_KEYSTORE_FILE" || got.Value != "/env/keystore.json" {
 		t.Fatalf("mixin keystore env = %#v", got)
@@ -959,7 +809,7 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 }
 
 func TestHandleConsoleSettingsPutRejectsInvalidRuntime(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPut, "/api/settings/console", bytes.NewBufferString(`{"managed_runtimes":["line"]}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/settings/console", bytes.NewBufferString(`{"managed_runtimes":["signal"]}`))
 	rec := httptest.NewRecorder()
 
 	(&server{}).handleConsoleSettings(rec, req)

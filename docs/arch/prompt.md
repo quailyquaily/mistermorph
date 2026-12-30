@@ -31,7 +31,6 @@ Runtime block appenders in `internal/promptprofile/`:
 
 - `AppendPlanCreateGuidanceBlock(...)`
 - `AppendTodoWorkflowBlock(...)`
-- `AppendLineRuntimeBlocks(...)`
 - `AppendMixinRuntimeBlocks(...)`
 - `AppendConsoleRuntimeBlocks(...)`
 - Account channel blocks (`block_wechat.md`, `block_whatsapp.md` for the WhatsApp plugin)

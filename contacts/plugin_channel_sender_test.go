@@ -247,3 +247,48 @@ func TestSlackPluginSenderPreservesLegacyContactIdentity(t *testing.T) {
 		t.Fatalf("created Slack contact = %+v", created)
 	}
 }
+
+// A LINE sender's contact holds what a later send needs: the user's ID, and every chat (their
+// own, a group, a room) they were met in. A contact the Go runtime wrote keeps what it had.
+func TestPluginChannelSenderRecordsLineUserAndChats(t *testing.T) {
+	ctx := context.Background()
+	store, _ := newTestStore(t)
+	service := NewService(store)
+	now := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+
+	if _, err := service.UpsertContact(ctx, Contact{
+		ContactID: "line_user:U100", Kind: KindHuman, Channel: ChannelLine, ContactNickname: "Ada", LineUserID: "U100", LineChatIDs: []string{"Cold"},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	for i, sender := range []InboundSender{
+		{Channel: "line", UserID: "U100", ChatID: "U100", ChatType: "dm"},
+		{Channel: "line", UserID: "U100", ChatID: "line:Cteam", ChatType: "group"},
+		{Channel: "line", UserID: "U100", ChatID: "Rroom", ChatType: "group"},
+		{Channel: "line", UserID: "U100", ChatID: "Cteam", ChatType: "group"},
+	} {
+		if _, err := service.ObservePluginChannelSender(ctx, sender, KindHuman, "Ada", now.Add(time.Duration(i+1)*time.Minute)); err != nil {
+			t.Fatalf("observe %+v: %v", sender, err)
+		}
+	}
+	got, ok, err := store.GetContact(ctx, "line_user:U100")
+	if err != nil || !ok || got.LineUserID != "U100" || got.Channel != ChannelLine {
+		t.Fatalf("contact = %+v, %v, %v", got, ok, err)
+	}
+	want := map[string]bool{"Cold": true, "U100": true, "Cteam": true, "Rroom": true}
+	if len(got.LineChatIDs) != len(want) {
+		t.Fatalf("line_chat_ids = %v, want %v", got.LineChatIDs, want)
+	}
+	for _, id := range got.LineChatIDs {
+		if !want[id] {
+			t.Fatalf("line_chat_ids = %v, want %v", got.LineChatIDs, want)
+		}
+	}
+
+	// A sender of another channel gets none of it.
+	defer RegisterPluginChannel("notes", []string{"notes:", "notes_user:"})()
+	other, err := service.ObservePluginChannelSender(ctx, InboundSender{Channel: "notes", UserID: "U100", ChatID: "Cteam"}, KindHuman, "Ada", now)
+	if err != nil || other.LineUserID != "" || len(other.LineChatIDs) != 0 {
+		t.Fatalf("a notes sender = %+v, %v", other, err)
+	}
+}

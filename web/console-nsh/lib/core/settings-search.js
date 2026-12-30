@@ -65,12 +65,6 @@ const HAND_WRITTEN_FIELDS = {
 
 // Each channel pane's own fields, by i18n key.
 const CHANNEL_FIELDS = {
-  line: [
-    "settings_console_line_channel_access_token_label",
-    "settings_console_line_channel_secret_label",
-    "settings_console_line_allowed_group_ids_label",
-    "settings_console_group_trigger_label",
-  ],
   mixin: ["settings_console_mixin_keystore_file_label", "settings_console_mixin_allowed_conversation_ids_label"],
   wechat: ["settings_console_wechat_account_label"],
 };

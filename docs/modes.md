@@ -34,8 +34,8 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 
 ## LINE
 
-- Command: `morph line`
-- Purpose: LINE Messaging API webhook runtime.
+- Command: `morph line` or `morph plugins channel line --webhook-listen <addr>` (or `plugin:line` in `console.managed_runtimes`)
+- Purpose: Built-in JavaScript (`moejs`) LINE Messaging API bot runtime, told of messages by a signed webhook at `/webhooks/channel/line`.
 - Docs: [channels/line.md](./channels/line.md)
 
 ## Lark
@@ -89,5 +89,5 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 ## JavaScript Channel Plugins
 
 - Command: `morph plugins channel <plugin-name|channel-id|folder>` (or `plugin:<id>` in `console.managed_runtimes`). A bare name is an installed or built-in plugin's name or a channel ID first, and a folder of the current directory only when no plugin matches; name a folder with a path (`./my-channel`).
-- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `bluesky`, `telegram`, `slack`, `lark`, `whatsapp`, `discord` and `x` under `internal/plugins/builtin/`).
+- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `bluesky`, `telegram`, `slack`, `lark`, `line`, `whatsapp`, `discord` and `x` under `internal/plugins/builtin/`).
 - Docs: [plugins.md](./plugins.md)

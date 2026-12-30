@@ -17,6 +17,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/contactsruntime"
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
 	"github.com/quailyquaily/mistermorph/internal/larklegacy"
+	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
@@ -230,9 +231,13 @@ func executeContactSendTool(ctx context.Context, params map[string]any, opts Con
 		},
 		LineChannelToken: strings.TrimSpace(opts.LineChannelToken),
 		LineBaseURL:      strings.TrimSpace(opts.LineBaseURL),
-		LarkAppID:        strings.TrimSpace(opts.LarkAppID),
-		LarkAppSecret:    strings.TrimSpace(opts.LarkAppSecret),
-		LarkBaseURL:      strings.TrimSpace(opts.LarkBaseURL),
+		// As with Slack: the LINE plugin's own token comes before the legacy one above.
+		LineCredentials: func() (string, string) {
+			return linelegacy.OwnSendCredentials(pathutil.ExpandHomePath(strings.TrimSpace(opts.StateDir)))
+		},
+		LarkAppID:     strings.TrimSpace(opts.LarkAppID),
+		LarkAppSecret: strings.TrimSpace(opts.LarkAppSecret),
+		LarkBaseURL:   strings.TrimSpace(opts.LarkBaseURL),
 		// The Lark plugin's own credentials come before the legacy ones above, as Slack's do.
 		LarkCredentials: func() (string, string, string) {
 			own := larklegacy.OwnSendCredentials(pathutil.ExpandHomePath(strings.TrimSpace(opts.StateDir)))

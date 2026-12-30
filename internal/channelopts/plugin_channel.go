@@ -59,7 +59,7 @@ func ApplyGroupTriggerSettings(o *pluginchannel.RunOptions, r ConfigReader) {
 	}
 	id := p.Channel.ID
 	switch id {
-	case "telegram", "slack", "discord", "lark":
+	case "telegram", "slack", "discord", "lark", "line":
 	default:
 		return
 	}

@@ -610,3 +610,99 @@ test("Lark is a plugin channel: one tile, the plugin's fields, and a legacy runt
   await app.waitUntil(() => (saved || []).includes("plugin:lark"));
   expect(saved).toEqual(["plugin:lark"]);
 });
+
+test("LINE is a plugin channel: one tile, the plugin's fields, where its webhook is, and a legacy runtime entry saved as plugin:line", async () => {
+  let saved: string[] | null = null;
+  const line = {
+    name: "channel-line",
+    source: "builtin",
+    builtin: true,
+    enabled: true,
+    version: "0.1.0",
+    description: "LINE Messaging API JS channel plugin.",
+    skills: [],
+    hooks: [],
+    channel: {
+      id: "line",
+      title: "LINE",
+      entry: "channel.js",
+      contact_protocols: ["line", "line_user"],
+      capabilities: ["group", "typing", "approvals", "questions", "webhook"],
+    },
+    config_fields: [
+      { key: "channel_access_token", label: "Channel Access Token", type: "secret", required: true },
+      { key: "channel_secret", label: "Channel Secret", type: "secret", required: true },
+      { key: "group_trigger_mode", label: "Group Trigger Mode", type: "select", options: ["strict", "smart", "talkative"], default: "strict" },
+      { key: "allowed_group_ids", label: "Allowed Group IDs", type: "string" },
+      { key: "owner_user_ids", label: "Owner User IDs", type: "string" },
+      { key: "base_url", label: "API Base URL", type: "string" },
+      { key: "data_base_url", label: "Content API Base URL", type: "string" },
+    ],
+    config: { allowed_group_ids: "C1", group_trigger_mode: "smart" },
+    // The credentials set before the plugin existed (line.channel_access_token, line.channel_secret) still count.
+    config_secrets: { channel_access_token: { configured: true, source: "legacy" }, channel_secret: { configured: true, source: "legacy" } },
+    config_missing: [],
+  };
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      // "line" is how the runtime was named before it became a plugin.
+      "GET /settings/console": () => ({ body: channelsConsolePayload(saved || ["line"]) }),
+      "GET /settings/plugins": () => ({ body: { ok: true, active: true, items: [line, channelPlugin("notes", "Notes", true)] } }),
+      "PUT /settings/console": (req: any) => {
+        const body = req.json || (typeof req.body === "string" ? JSON.parse(req.body) : req.body);
+        saved = Array.isArray(body?.managed_runtimes) ? body.managed_runtimes : [];
+        expect("line" in body).toBe(false);
+        return { body: { ...channelsConsolePayload(saved || []), apply_mode: "runtime_restart" } };
+      },
+    },
+  });
+
+  await app.waitFor("id:settings-channel-plugin:line");
+  await app.waitFor("id:settings-channel-plugin:line-running");
+  // No tile of the Console's own beside the plugin's.
+  expect(app.shows("id:settings-channel-line")).toBe(false);
+
+  await app.press("id:settings-channel-plugin:line");
+  await app.waitFor("id:settings-channel-plugin-line");
+  for (const label of ["Channel Access Token", "Channel Secret", "Group Trigger Mode", "Allowed Group IDs", "Owner User IDs", "API Base URL", "Content API Base URL"]) {
+    await app.waitFor(`text:${label}`);
+  }
+  // Where LINE is to send its webhook requests.
+  await app.waitFor("id:settings-channel-webhook");
+  expect(app.shows("id:settings-channel-webhook-path")).toBe(true);
+  expect(app.texts().includes("/webhooks/channel/line")).toBe(true);
+  expect(app.shows("id:settings-channel-webhook >> text:Webhook path")).toBe(true);
+  // The group trigger settings of the config still apply, under the mode the plugin is in.
+  await app.waitFor("id:setting-line.record_untriggered-switch");
+  await app.waitFor("id:setting-line.addressing_confidence_threshold");
+  expect(app.shows("id:setting-line.addressing_interject_threshold")).toBe(false);
+  // The Console's own LINE fields are gone.
+  expect(app.shows("id:settings-line-allowed_group_ids_text")).toBe(false);
+  expect(app.shows("id:settings-line-group-trigger")).toBe(false);
+
+  // Turning it off and on again saves the plugin's own runtime name.
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => saved !== null);
+  expect(saved).toEqual([]);
+  await app.waitFor("id:settings-channel-plugin:line-running", { state: "gone" });
+
+  await app.press("id:settings-channel-plugin:line");
+  await app.waitFor("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => (saved || []).includes("plugin:line"));
+  expect(saved).toEqual(["plugin:line"]);
+
+  // A channel that takes no webhook requests shows no such path.
+  await app.press("id:settings-channel-plugin:notes");
+  await app.waitFor("id:settings-channel-plugin-notes");
+  expect(app.shows("id:settings-channel-webhook")).toBe(false);
+});

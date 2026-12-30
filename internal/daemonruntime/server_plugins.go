@@ -8,6 +8,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/larklegacy"
+	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
@@ -78,6 +79,9 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 			}
 			if larklegacy.IsBuiltin(p) {
 				return larklegacy.FallbackKeys(larkLegacyReader(liveReader), plugins.NewStore(currentPaths().StateDir), p)
+			}
+			if linelegacy.IsBuiltin(p) {
+				return linelegacy.FallbackKeys(reader, plugins.NewStore(currentPaths().StateDir), p)
 			}
 			return slacklegacy.FallbackKeys(reader, plugins.NewStore(currentPaths().StateDir), p)
 		},

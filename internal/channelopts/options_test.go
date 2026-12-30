@@ -90,7 +90,6 @@ func TestConfigReadersKeepServeListenAsExplicitOverride(t *testing.T) {
 		name string
 		read func(ConfigReader) string
 	}{
-		{name: "line", read: func(r ConfigReader) string { return LineConfigFromReader(r).ServerListen }},
 		{name: "mixin", read: func(r ConfigReader) string { return MixinConfigFromReader(r).ServerListen }},
 	}
 	for _, tt := range tests {
@@ -102,19 +101,6 @@ func TestConfigReadersKeepServeListenAsExplicitOverride(t *testing.T) {
 				t.Fatalf("empty server listen = %q, want runtime normalizer to own the default", got)
 			}
 		})
-	}
-}
-
-func TestRecordUntriggeredConfigIsPerChannel(t *testing.T) {
-	// A plugin channel's key (Lark's, now) is not LINE's.
-	for key, want := range map[string]bool{"line.record_untriggered": true, "lark.record_untriggered": false} {
-		cfg := LineConfigFromReader(stubConfigReader{key: true})
-		if cfg.RecordUntriggered != want {
-			t.Fatalf("line enabled = %v for %s", cfg.RecordUntriggered, key)
-		}
-		if got := BuildLineRunOptions(cfg, LineInput{}).RecordUntriggered; got != want {
-			t.Fatalf("built line enabled = %v for %s", got, key)
-		}
 	}
 }
 
@@ -146,7 +132,6 @@ func TestConfigReadersShareEngineToolsConfig(t *testing.T) {
 	}
 	configs := []agent.EngineToolsConfig{
 		PluginChannelConfigFromReader(r).EngineToolsConfig,
-		LineConfigFromReader(r).EngineToolsConfig,
 		MixinConfigFromReader(r).EngineToolsConfig,
 	}
 	for i, got := range configs {
@@ -183,62 +168,6 @@ func TestPluginChannelConfigFromReaderToolsConfig(t *testing.T) {
 	}
 	if got := cfg.EngineToolsConfig.CoderEnv.PathExtra; len(got) != 1 || got[0] != "/opt/coder/bin" {
 		t.Fatalf("cfg.EngineToolsConfig.CoderEnv.PathExtra = %#v, want /opt/coder/bin", got)
-	}
-}
-
-func TestLineConfigFromReaderAllowedGroupIDs(t *testing.T) {
-	cfg := LineConfigFromReader(stubConfigReader{
-		"line.allowed_group_ids": []string{"g1", "g2"},
-	})
-	if len(cfg.AllowedGroupIDsRaw) != 2 {
-		t.Fatalf("AllowedGroupIDsRaw len = %d, want 2", len(cfg.AllowedGroupIDsRaw))
-	}
-}
-
-func TestBuildLineRunOptionsTaskTimeoutFallback(t *testing.T) {
-	opts := BuildLineRunOptions(
-		LineConfig{
-			AllowedGroupIDsRaw:                   []string{"groupA"},
-			TaskTimeout:                          0,
-			GlobalTaskTimeout:                    4 * time.Minute,
-			MaxConcurrency:                       3,
-			FileCacheDir:                         "/tmp/morph-cache",
-			DefaultGroupTriggerMode:              "smart",
-			DefaultAddressingConfidenceThreshold: 0.6,
-			DefaultAddressingInterjectThreshold:  0.6,
-			AgentLimits:                          agent.Limits{ToolRepeatLimit: 7},
-		},
-		LineInput{
-			ChannelAccessToken: "token",
-			ChannelSecret:      "secret",
-			TaskTimeout:        0,
-		},
-	)
-	if opts.TaskTimeout != 4*time.Minute {
-		t.Fatalf("task timeout = %v, want 4m", opts.TaskTimeout)
-	}
-	if len(opts.AllowedGroupIDs) != 1 || opts.AllowedGroupIDs[0] != "groupA" {
-		t.Fatalf("allowed groups = %#v, want [groupA]", opts.AllowedGroupIDs)
-	}
-	if opts.AgentLimits.ToolRepeatLimit != 7 {
-		t.Fatalf("agent tool repeat limit = %d, want 7", opts.AgentLimits.ToolRepeatLimit)
-	}
-	if opts.FileCacheDir != "/tmp/morph-cache" {
-		t.Fatalf("file cache dir = %q, want %q", opts.FileCacheDir, "/tmp/morph-cache")
-	}
-}
-
-func TestBuildLineRunOptionsInputOverridesAndDedupesGroups(t *testing.T) {
-	opts := BuildLineRunOptions(
-		LineConfig{
-			AllowedGroupIDsRaw: []string{"groupA"},
-		},
-		LineInput{
-			AllowedGroupIDs: []string{" groupB ", "groupB", "groupC"},
-		},
-	)
-	if len(opts.AllowedGroupIDs) != 2 || opts.AllowedGroupIDs[0] != "groupB" || opts.AllowedGroupIDs[1] != "groupC" {
-		t.Fatalf("allowed groups = %#v, want [groupB groupC]", opts.AllowedGroupIDs)
 	}
 }
 

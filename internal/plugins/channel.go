@@ -95,7 +95,6 @@ var validChannelCapabilities = map[string]bool{
 
 var reservedBuiltInChannelIDs = map[string]bool{
 	"console":   true,
-	"line":      true,
 	"mixin":     true,
 	"wechat":    true,
 	"wecom":     true,
@@ -103,8 +102,6 @@ var reservedBuiltInChannelIDs = map[string]bool{
 }
 
 var reservedBuiltInProtocols = map[string]bool{
-	"line":        true,
-	"line_user":   true,
 	"mixin":       true,
 	"wechat":      true,
 	"wechat_user": true,

@@ -866,7 +866,7 @@ console:
   # - they do not run their own heartbeat
   # Supported values today: mixin, wecom, wechat,
   # or "plugin:<channel_id>" for a built-in or installed JS channel plugin
-  # (e.g. "plugin:telegram", "plugin:lark", "plugin:discord", "plugin:x"). Legacy "slack", "lark", "telegram", "whatsapp" and "bluesky" select the corresponding plugin.
+  # (e.g. "plugin:telegram", "plugin:lark", "plugin:discord", "plugin:x"). Legacy "slack", "lark", "line", "telegram", "whatsapp" and "bluesky" select the corresponding plugin.
   managed_runtimes: [] # e.g. ["plugin:telegram", "plugin:slack", "plugin:lark", "plugin:discord", "plugin:x"]
   # Console always includes one built-in local runtime endpoint in-process.
   # Additional external runtime endpoints shown in Console endpoint selector.
@@ -962,24 +962,32 @@ discord:
   # Talkative mode joins above this interjection score.
   addressing_interject_threshold: 0.6
 
-# LINE bot mode (`morph line`, webhook, group + private in V1).
+# LINE legacy fallback & runtime settings (`morph line` / built-in `channel-line` plugin, webhook).
+# Prefer configuring the built-in `channel-line` plugin in Console (Settings > Channels > LINE),
+# via `morph plugins config channel-line`, or via LINE_CHANNEL_ACCESS_TOKEN / LINE_CHANNEL_SECRET.
+# When a `channel-line` plugin field is unset, these legacy `line.*` keys (and
+# MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN / MISTER_MORPH_LINE_CHANNEL_SECRET) still supply fallback
+# values, and the runtime keys below configure `morph line` and Console's `plugin:line` runner.
+# LINE sends its webhook requests to /webhooks/channel/line (on Console, or on `morph line`).
 line:
-  # LINE Messaging API base URL (override for mock/testing only).
+  # LINE Messaging API base URL fallback (override for mock/testing only). One that is not LINE's
+  # own is used for content downloads too.
   base_url: "https://api.line.me"
-  # Channel access token. Prefer env var: MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN
+  # Legacy channel access token fallback (`channel-line` `channel_access_token` / LINE_CHANNEL_ACCESS_TOKEN takes precedence).
   channel_access_token: ""
-  # Channel secret used to verify webhook signature. Prefer env var: MISTER_MORPH_LINE_CHANNEL_SECRET
+  # Legacy channel secret fallback, used to verify webhook signatures
+  # (`channel-line` `channel_secret` / LINE_CHANNEL_SECRET takes precedence).
   channel_secret: ""
-  # Webhook HTTP listen address.
+  # Webhook HTTP listen address of `morph line`.
   webhook_listen: "localhost:18080"
-  # Webhook path.
+  # A further webhook path `morph line` serves beside /webhooks/channel/line: the path of the Go
+  # runtime it replaced.
   webhook_path: "/line/webhook"
-  # Optional allowlist of group IDs. Empty means allow all groups.
+  # Legacy group and room allowlist fallback when plugin `allowed_group_ids` is unset. Empty allows all.
   allowed_group_ids: []
-  # Group trigger mode:
-  # - strict: only explicit triggers in groups.
-  # - smart: every group message goes through addressing LLM classification; `addressed=true` is required.
-  # - talkative: every group message goes through addressing LLM classification; does not require `addressed=true`.
+  # Legacy group trigger mode fallback (`strict` | `smart` | `talkative`).
+  # Applies when `channel-line` leaves `group_trigger_mode` unset and either runs on a legacy
+  # access token or explicitly sets `line.group_trigger_mode`.
   group_trigger_mode: "talkative"
   # Record every group message to the shared journal, also those that do not trigger a reply.
   record_untriggered: true
@@ -991,7 +999,7 @@ line:
   task_timeout: "0s"
   # Max number of conversations processed concurrently.
   max_concurrency: 8
-  # Runtime API listen address for LINE runtime (standard base path: `/runtime`).
+  # Runtime API listen address for `morph line` (standard base path: `/runtime`).
   # Protected by server.auth_token.
   serve_listen: ""
 

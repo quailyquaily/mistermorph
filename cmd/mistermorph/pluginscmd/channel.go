@@ -24,6 +24,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
+	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
@@ -61,6 +62,10 @@ type ChannelRun struct {
 	MaxConcurrency int
 	ServerListen   string
 	WebhookListen  string
+	// WebhookAliases are further paths the webhook address serves, each handed to the webhook of
+	// the channel it names as /webhooks/channel/<id> is: the path a service was told of before
+	// the channel was a plugin. A path is absolute; it and the paths below it are the alias.
+	WebhookAliases map[string]string
 	InspectPrompt  bool
 	InspectRequest bool
 	// The addressing thresholds of a group's "smart" and "talkative" modes; 0 uses the default.
@@ -170,7 +175,7 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 	}
 
 	if addr := strings.TrimSpace(in.WebhookListen); addr != "" {
-		stopWebhooks, err := serveChannelWebhooks(addr)
+		stopWebhooks, err := serveChannelWebhooks(addr, in.WebhookAliases)
 		if err != nil {
 			return err
 		}
@@ -207,6 +212,14 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 		chatInfoOptions.SlackStateDir = ""
 		if baseURL := configString(values, "base_url"); baseURL != "" {
 			chatInfoOptions.SlackBaseURL = baseURL
+		}
+	}
+	if linelegacy.IsBuiltin(plugin) {
+		// Group names are read with the token the channel runs with (a flag's, too).
+		chatInfoOptions.LineChannelToken = configString(values, linelegacy.AccessTokenField)
+		chatInfoOptions.LineStateDir = ""
+		if baseURL := configString(values, "base_url"); baseURL != "" {
+			chatInfoOptions.LineBaseURL = baseURL
 		}
 	}
 	awarenessOpts := awarenessruntime.RunOptions{
@@ -275,6 +288,7 @@ func resolveChannelRunConfig(ctx context.Context, store *plugins.Store, plugin *
 	secrets, _ = whatsapplegacy.Apply(viper.GetViper(), plugin, values, secrets, nil)
 	secrets, _ = slacklegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	secrets, _ = larklegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
+	secrets, _ = linelegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	if err := applyCLIConfigOverrides(plugin, values, &secrets, overrides); err != nil {
 		return nil, nil, err
 	}
@@ -298,16 +312,50 @@ func resolveChannelRunConfig(ctx context.Context, store *plugins.Store, plugin *
 	return values, secrets, nil
 }
 
-// serveChannelWebhooks serves /webhooks/channel/<id> on addr for the channel this process runs:
-// requests reach the plugin's onWebhook once the channel is up, and are answered 404 before.
-// The returned function stops the server.
-func serveChannelWebhooks(addr string) (stop func(), err error) {
+// webhookHandler serves /webhooks/channel/<id> for the channel this process runs, and each alias
+// path as the webhook of the channel it names: a request to an alias reaches onWebhook as one to
+// /webhooks/channel/<id> does, with what follows the alias as its path.
+func webhookHandler(aliases map[string]string) http.Handler {
+	webhooks := pluginchannel.WebhookHTTPHandler()
+	type alias struct{ path, channelID string }
+	var list []alias
+	for path, channelID := range aliases {
+		path = "/" + strings.Trim(strings.TrimSpace(path), "/")
+		channelID = strings.TrimSpace(channelID)
+		if path == "/" || channelID == "" || strings.HasPrefix(path+"/", pluginchannel.WebhookPathPrefix) {
+			continue
+		}
+		list = append(list, alias{path: path, channelID: channelID})
+	}
+	if len(list) == 0 {
+		return webhooks
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, a := range list {
+			rest, ok := strings.CutPrefix(r.URL.Path, a.path)
+			if !ok || (rest != "" && !strings.HasPrefix(rest, "/")) {
+				continue
+			}
+			aliased := r.Clone(r.Context())
+			aliased.URL.Path = pluginchannel.WebhookPathPrefix + a.channelID + strings.TrimRight(rest, "/")
+			aliased.URL.RawPath = ""
+			webhooks.ServeHTTP(w, aliased)
+			return
+		}
+		webhooks.ServeHTTP(w, r)
+	})
+}
+
+// serveChannelWebhooks serves /webhooks/channel/<id>, and the alias paths, on addr for the channel
+// this process runs: requests reach the plugin's onWebhook once the channel is up, and are
+// answered 404 before. The returned function stops the server.
+func serveChannelWebhooks(addr string, aliases map[string]string) (stop func(), err error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("--webhook-listen %s: %w", addr, err)
 	}
 	srv := &http.Server{
-		Handler:           pluginchannel.WebhookHTTPHandler(),
+		Handler:           webhookHandler(aliases),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       time.Minute,
 		IdleTimeout:       2 * time.Minute,
