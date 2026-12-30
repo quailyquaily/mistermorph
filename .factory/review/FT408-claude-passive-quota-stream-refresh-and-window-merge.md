@@ -1,3 +1,7 @@
+---
+branch: factory/FT408-claude-passive-quota-stream-refresh-and-window-merge
+round: 1
+---
 # Passive Claude quota stream refresh and non-destructive window merging
 
 ## factory · 2026-12-30 20:58
@@ -44,3 +48,20 @@ Refresh Claude subscription quota passively and immediately from `rate_limit_eve
   - Subsequent `SourceRead` replaces the full snapshot cleanly (removing windows no longer reported by `/usage`), while an older out-of-order `SourceRun` or `SourceRead` does not overwrite a newer saved snapshot.
 - Persistence tests in `internal/llmstats` / `internal/coderusage` verifying transactional `StoreQuota` / `Recorder.SaveQuota` merge behavior under sequential and concurrent updates.
 - Stream tests in `internal/codersessions` verifying Claude `rate_limit_event` invokes `Request.Quota` immediately mid-turn before `result` arrives and preserves the quota observation even if the turn context is canceled before completion.
+
+## factory · plan · 2026-12-30 21:01
+Behaviour: a long Claude turn emitting `rate_limit_event` mid-turn updates `usage.db` (`coder_quota`) immediately, merged non-destructively, before the turn ends; a cancelled turn keeps the live-saved quota; trailing `rate_limit_event` lines queued between tasks on a warm process are saved immediately and also drained when an idle warm process sleeps/resets/closes. A `SourceRead` refresh stays authoritative (full replace, unless older than the saved snapshot). Concurrent run-event and refresh saves serialize in one SQLite transaction; no lost Plan/Groups/windows.
+Design: `coderusage.MergeQuota` (pure) owns merge semantics — SourceRead sorted-replace unless strictly older; SourceRun preserves Plan/Groups and unmentioned `(Group,Kind)` windows, prunes retained windows whose `ResetsAt` is at/before the effective observation time, `Status = worse(incoming.Status, worstStatus(merged))`, grouped window order preserved. `llmstats` owns storage/transaction via generic `UpdateCoderQuota`/`CoderQuotaTransform` (IMMEDIATE transaction, no coderusage import); `coderusage.StoreQuota`/`Recorder.SaveQuota` supply the merge. `codersessions.Request.Quota` (wrapped like Report) owns immediate emission with back-to-back dedupe (Status/Plan/Windows, ignoring ObservedAt) from Claude `rateLimit` (line + between) and Codex `account/rateLimits/updated` (parsed via `ParseCodexRateLimits`, Source overridden to run). Runtime callers (agent coder tool, Console coder topics, awareness coder jobs, integration passthrough) persist on the callback; turn-end `Report` unchanged.
+Scope: `internal/coderusage`, `internal/llmstats`, `internal/codersessions`, `agent`, `internal/channelruntime/{taskruntime,awareness}`, `cmd/mistermorph/consolecmd/coder_topic.go`, `integration/coder_passthrough.go` and their tests. No config, Console UI, or never-path changes.
+Decisions: merged SourceRun keeps incoming Source/ObservedAt/Backend; expiry pruning applies only to retained (not incoming) windows; SourceRead keeps its own Status; between-task Claude lines stay queued while idle (drained on next turn or before idle close/sleep/reset) so the next task never sees them as its own.
+Checking: MergeQuota table tests; sequential+concurrent transactional persistence tests (-race); codersessions mid-turn/between/idle-close/cancellation stream tests; agent + integration end-to-end live usage.db merge tests; factory test command.
+
+## factory · 2026-12-30 21:25
+Built on `factory/FT408-claude-passive-quota-stream-refresh-and-window-merge` (2 commits: `52fe75793`, `ea3a49c70`).
+- `MergeQuota` plus transactional `UpdateCoderQuota` (UsageStore + UsageSink); `StoreQuota`/`SaveQuota` now merge inside one IMMEDIATE SQLite transaction. `PutCoderQuota` unchanged.
+- Immediate `Quota` callbacks: Claude `rate_limit_event` (mid-turn, between-task, and drained on idle sleep/reset/close) and Codex `account/rateLimits/updated`; dedupe on identical Status/Plan/Windows.
+- Live `SaveQuota` wiring in agent coder tool, Console direct coder topics, awareness coder jobs (turn-scoped lazy recorder under mutex), and integration passthrough.
+- Decisions: grouped quota window order preserved through merges; turn-end Report path unchanged.
+- Installs: none.
+- Tests: factory test command passes (`gofmt` clean, `go vet ./...`, `go test ./...` all pass, verified by manager); targeted -race quota tests passed in the build.
+- Not checked: opt-in live signed-in CLI integration tests (`MISTERMORPH_TEST_CLAUDE=1`, `MISTER_MORPH_CODER_SESSION_TEST=codex`) — need live CLI sessions and subscription quota; Codex notification shape was verified offline against the generated app-server schema.
