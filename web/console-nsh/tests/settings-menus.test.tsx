@@ -27,7 +27,6 @@ function consoleSettings() {
   return {
     config_revision: "rev-1",
     managed_runtimes: [],
-    telegram: { bot_token: "", allowed_chat_ids: [], group_trigger_mode: "smart" },
     slack: {},
     guard: { enabled: true },
     secret_fields: {},
@@ -116,8 +115,8 @@ test("Channels: a channel pane's top-right menu opens its advanced settings", as
     location: "/e/default/settings/channels",
     api: { "GET /settings/console": { body: consoleSettings() } },
   });
-  await app.waitFor("id:settings-channel-telegram");
-  await app.press("id:settings-channel-telegram");
+  await app.waitFor("id:settings-channel-slack");
+  await app.press("id:settings-channel-slack");
   await app.waitFor("id:settings-channel-pane");
   await app.press("id:settings-channel-menu");
   await app.waitFor("role:menuitem[Advanced settings]");

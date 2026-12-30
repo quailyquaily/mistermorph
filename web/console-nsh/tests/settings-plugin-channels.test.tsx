@@ -66,10 +66,10 @@ test("installed JS channel plugins appear on Settings › Channels, open their c
 
   const consolePayload = () => ({
     config_revision: "rev-1",
-    managed_runtimes: savedManagedRuntimes.length ? savedManagedRuntimes : ["telegram"],
-    telegram: { bot_token: "", allowed_chat_ids: ["42"], group_trigger_mode: "smart" },
+    managed_runtimes: savedManagedRuntimes.length ? savedManagedRuntimes : ["lark"],
+    lark: { app_id: "cli_1", allowed_chat_ids: ["42"], group_trigger_mode: "smart" },
     secret_fields: {
-      telegram: { bot_token: { configured: true, editable: true } },
+      lark: { app_secret: { configured: true, editable: true } },
     },
     env_managed: {},
     config_values: {},
@@ -115,7 +115,7 @@ test("installed JS channel plugins appear on Settings › Channels, open their c
   await app.waitFor("id:settings-save-bar-save");
   await app.press("id:settings-save-bar-save");
   await app.waitUntil(() => savedManagedRuntimes.includes("plugin:discord"));
-  expect(savedManagedRuntimes).toEqual(["telegram", "plugin:discord"]);
+  expect(savedManagedRuntimes).toEqual(["lark", "plugin:discord"]);
   await app.waitFor("id:settings-channel-plugin:discord-running");
 });
 
@@ -141,7 +141,6 @@ function channelsConsolePayload(managed: string[] = []) {
   return {
     config_revision: "rev-1",
     managed_runtimes: managed,
-    telegram: { bot_token: "", allowed_chat_ids: [], group_trigger_mode: "smart" },
     secret_fields: {},
     env_managed: {},
     config_values: {},
@@ -229,7 +228,63 @@ test("Settings › Channels without any channel plugin has no Add Plugin button"
     },
   });
 
-  await app.waitFor("id:settings-channel-telegram");
+  await app.waitFor("id:settings-channel-slack");
   expect(app.shows("id:settings-channels-add-plugin")).toBe(false);
   expect(app.shows("text:Add Plugin")).toBe(false);
+});
+
+test("Telegram is a built-in channel plugin: one tile, the plugin's own fields, and the old `telegram` runtime name still counts", async () => {
+  let saved: any = null;
+  const telegram = {
+    name: "channel-telegram",
+    source: "builtin",
+    builtin: true,
+    enabled: true,
+    version: "0.1.0",
+    description: "Telegram Bot API channel plugin.",
+    skills: [],
+    hooks: [],
+    channel: { id: "telegram", title: "Telegram", entry: "channel.js", contact_protocols: ["tg"], capabilities: ["dm", "group", "stream"] },
+    config_fields: [
+      { key: "bot_token", label: "Bot Token", type: "secret", required: true },
+      { key: "allowed_chat_ids", label: "Allowed Chat IDs", type: "string" },
+    ],
+    config: { allowed_chat_ids: "42" },
+    config_secrets: { bot_token: { configured: true, source: "file" } },
+    config_missing: [],
+  };
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      // A runtime list written before Telegram became a plugin.
+      "GET /settings/console": () => ({ body: channelsConsolePayload(["telegram"]) }),
+      "GET /settings/plugins": () => ({ body: { ok: true, active: true, items: [telegram] } }),
+      "PUT /settings/console": (req: any) => {
+        saved = req.json;
+        return { body: channelsConsolePayload(saved.managed_runtimes) };
+      },
+    },
+  });
+
+  await app.waitFor("id:settings-channel-plugin:telegram");
+  await app.waitFor("id:settings-channel-plugin:telegram-running");
+  // The native tile and its fields are gone.
+  expect(app.shows("id:settings-channel-telegram")).toBe(false);
+
+  await app.press("id:settings-channel-plugin:telegram");
+  await app.waitFor("id:settings-channel-plugin-telegram");
+  await app.waitFor("text:Allowed Chat IDs");
+  expect(app.shows("id:settings-telegram-allowed_chat_ids_text")).toBe(false);
+  expect(app.shows("id:settings-telegram-group-trigger")).toBe(false);
+
+  // Turning it off saves without the old name; the settings payload has no `telegram` part.
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => saved !== null);
+  expect(saved.managed_runtimes).toEqual([]);
+  expect(saved.telegram).toBeUndefined();
+  await app.waitUntil(() => !app.shows("id:settings-channel-plugin:telegram-running"));
 });

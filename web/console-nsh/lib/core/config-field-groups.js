@@ -270,7 +270,6 @@ function channelFields(channel, options = {}) {
       { path: `${channel}.webhook_path`, label: "Webhook path", type: "string" },
     );
   }
-  if (options.poll) fields.push({ path: `${channel}.poll_timeout`, label: "Poll timeout", type: "string", duration: true, editor: "duration" });
   fields.push(
     { path: `${channel}.task_timeout`, label: "Task timeout", type: "string", duration: true, editor: "duration", zeroLabel: "Same as run timeout" },
     { path: `${channel}.max_concurrency`, label: "Maximum concurrency", type: "int" },
@@ -280,7 +279,6 @@ function channelFields(channel, options = {}) {
 }
 
 export const CHANNEL_CONFIG_GROUPS = [
-  channelFields("telegram", { title: "Telegram", poll: true }),
   channelFields("slack", { title: "Slack", baseURL: true }),
   channelFields("line", { title: "LINE", baseURL: true, webhook: true }),
   channelFields("lark", { title: "Lark", baseURL: true }),
@@ -323,7 +321,6 @@ function channelTriggerFields(channel, title) {
 }
 
 export const CHANNEL_TRIGGER_CONFIG_GROUPS = [
-  channelTriggerFields("telegram", "Telegram"),
   channelTriggerFields("slack", "Slack"),
   channelTriggerFields("line", "LINE"),
   channelTriggerFields("lark", "Lark"),
