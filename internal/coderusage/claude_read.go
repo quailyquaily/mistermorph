@@ -42,8 +42,8 @@ func isClaudeTelemetryEnvKey(key string) bool {
 	return false
 }
 
-// ClaudeEnv returns a child environment for launching `claude` with telemetry and
-// nonessential background traffic disabled (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
+// ClaudeEnv returns a child environment for launching `claude` coding sessions with telemetry
+// and nonessential background traffic disabled (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
 // and `DISABLE_TELEMETRY=1`; `claude --help` exposes no telemetry flag). When env is nil,
 // os.Environ() is used as the base. Pre-existing definitions of those keys are stripped
 // before appending so the child sees a single unambiguous `=1` entry for each.
@@ -63,6 +63,25 @@ func ClaudeEnv(env []string) []string {
 		out = append(out, kv[0]+"="+kv[1])
 	}
 	return out
+}
+
+// ClaudeUsageEnv returns a child environment for `claude -p /usage` quota reads: telemetry is
+// disabled (`DISABLE_TELEMETRY=1`), while `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is stripped
+// rather than set because Claude Code treats `/api/oauth/usage` and its client-data bootstrap as
+// nonessential traffic and skips fetching live subscription limits when it is enabled.
+func ClaudeUsageEnv(env []string) []string {
+	base := env
+	if base == nil {
+		base = os.Environ()
+	}
+	out := make([]string, 0, len(base)+1)
+	for _, entry := range base {
+		if k, _, ok := strings.Cut(entry, "="); ok && isClaudeTelemetryEnvKey(k) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "DISABLE_TELEMETRY=1")
 }
 
 // ReadClaudeQuota asks Claude Code for its subscription usage (`claude -p /usage`), a local
@@ -96,7 +115,7 @@ func ReadClaudeQuota(ctx context.Context, command string, env []string) (Quota, 
 
 func runClaudeUsageCommand(ctx context.Context, command string, env []string, args ...string) (string, string, error) {
 	cmd := exec.CommandContext(ctx, command, args...)
-	cmd.Env = ClaudeEnv(env)
+	cmd.Env = ClaudeUsageEnv(env)
 	if home, err := os.UserHomeDir(); err == nil {
 		cmd.Dir = home
 	} else {
@@ -132,6 +151,7 @@ type claudeUsageReportLimit struct {
 	Percent  *float64        `json:"percent"`
 	ResetsAt string          `json:"resets_at"`
 	Scope    json.RawMessage `json:"scope"`
+	ScopeKey string          `json:"scope_key"`
 	Severity string          `json:"severity"`
 	IsActive *bool           `json:"is_active"`
 }
@@ -189,8 +209,8 @@ func ParseClaudeCommandOutput(raw string, now time.Time) (Quota, error) {
 		return Quota{}, fmt.Errorf("claude /usage: %s", firstLine(resultText))
 	}
 
-	// 1. Prefer structured usage_report.rate_limits whenever the CLI populated rate_limits.
-	if sawReport && report != nil && report.RateLimits != nil {
+	// 1. Prefer structured usage_report.rate_limits whenever the CLI populated rate_limits.limits.
+	if sawReport && report != nil && report.RateLimits != nil && report.RateLimits.Limits != nil {
 		q, err := parseClaudeRateLimitsReport(report.RateLimits, now)
 		if err == nil {
 			return q, nil
@@ -204,11 +224,25 @@ func ParseClaudeCommandOutput(raw string, now time.Time) (Quota, error) {
 		}
 	}
 
-	// 2. If usage_report was present with rate_limits == null, Claude Code explicitly could not
-	// fetch /api/oauth/usage (e.g. transient network/proxy/429 failure or missing profile scope).
-	if sawReport && (report == nil || report.RateLimits == nil) {
+	// 2. If usage_report was present with rate_limits == null or rate_limits.limits == null,
+	// Claude Code could not populate the structured rate-limit rows (e.g. transient network/429
+	// failure, skipped bootstrap, or missing profile scope). Prefer any rendered text meters,
+	// then active extra_usage spend, and otherwise report a transient fetch failure without
+	// clearing saved quota.
+	if sawReport && (report == nil || report.RateLimits == nil || report.RateLimits.Limits == nil) {
 		if textQuota, textErr := ParseClaudeUsage(resultText, now); textErr == nil && len(textQuota.Windows) > 0 {
 			return textQuota, nil
+		}
+		if report != nil && report.RateLimits != nil && report.RateLimits.ExtraUsage != nil && report.RateLimits.ExtraUsage.IsEnabled {
+			if w, ok := windowFromClaudeExtraUsage(report.RateLimits.ExtraUsage); ok {
+				return Quota{
+					Backend:    BackendClaude,
+					Status:     w.Status,
+					Windows:    []Window{w},
+					ObservedAt: now.UTC().Format(time.RFC3339),
+					Source:     SourceRead,
+				}, nil
+			}
 		}
 		if isClaudeSubscriptionBanner(resultText) {
 			return Quota{}, errors.New("claude /usage could not fetch current subscription limits")
@@ -219,7 +253,7 @@ func ParseClaudeCommandOutput(raw string, now time.Time) (Quota, error) {
 }
 
 func parseClaudeRateLimitsReport(rl *claudeUsageReportRateLimits, now time.Time) (Quota, error) {
-	if rl == nil {
+	if rl == nil || rl.Limits == nil {
 		return Quota{}, errors.New("claude /usage could not fetch current subscription limits")
 	}
 	q := Quota{
@@ -229,7 +263,7 @@ func parseClaudeRateLimitsReport(rl *claudeUsageReportRateLimits, now time.Time)
 	}
 	seenKinds := make(map[string]int, len(rl.Limits))
 	for _, lim := range rl.Limits {
-		kind, minutes := classifyClaudeReportLimitKind(lim.Kind, lim.Group, extractClaudeScopeLabel(lim.Scope))
+		kind, minutes := classifyClaudeReportLimitKind(lim.Kind, lim.Group, extractClaudeScopeLabel(lim.Scope, lim.ScopeKey))
 		if kind == "" {
 			continue
 		}
@@ -346,20 +380,45 @@ func classifyClaudeReportLimitKind(rawKind, rawGroup, scopeLabel string) (string
 	return slug, claudeKindMinutes(slug)
 }
 
-func extractClaudeScopeLabel(raw json.RawMessage) string {
+func extractClaudeScopeLabel(raw json.RawMessage, fallbackKey string) string {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return ""
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err == nil {
+			if s = strings.TrimSpace(s); s != "" {
+				return s
+			}
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(trimmed, &obj); err == nil {
+			// Claude Code's structured usage_report nests scoped dimensions under
+			// `{"model":{"display_name":"Fable"},"surface":null}` (or surface-scoped equivalents).
+			modelLabel := extractClaudeNamedEntityLabel(obj["model"])
+			surfaceLabel := extractClaudeNamedEntityLabel(obj["surface"])
+			switch {
+			case modelLabel != "" && surfaceLabel != "":
+				return modelLabel + " " + surfaceLabel
+			case modelLabel != "":
+				return modelLabel
+			case surfaceLabel != "":
+				return surfaceLabel
+			}
+			if direct := extractClaudeNamedEntityLabel(obj); direct != "" {
+				return direct
+			}
+		}
 	}
-	var s string
-	if err := json.Unmarshal(trimmed, &s); err == nil {
-		return strings.TrimSpace(s)
-	}
-	var obj map[string]any
-	if err := json.Unmarshal(trimmed, &obj); err == nil {
-		for _, key := range []string{"label", "display_label", "name", "model", "id"} {
-			if v, ok := obj[key].(string); ok && strings.TrimSpace(v) != "" {
-				return strings.TrimSpace(v)
+	return strings.TrimSpace(fallbackKey)
+}
+
+func extractClaudeNamedEntityLabel(v any) string {
+	switch val := v.(type) {
+	case string:
+		return strings.TrimSpace(val)
+	case map[string]any:
+		for _, key := range []string{"display_name", "label", "display_label", "name", "id"} {
+			if s, ok := val[key].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
 			}
 		}
 	}

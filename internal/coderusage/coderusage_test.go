@@ -441,14 +441,82 @@ func TestParseClaudeAccountsWithoutFiveHourLimit(t *testing.T) {
 		}
 	})
 
+	t.Run("stream-json usage_report with nested model/surface scope objects (Claude Code 2.1.358)", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"type":"system","subtype":"init","session_id":"s1"}`,
+			`{"type":"assistant","usage_report":{"session":{"total_cost_usd":0},"rate_limits":{"limits":[{"kind":"session","group":"session","percent":0,"resets_at":null,"scope":null,"severity":"normal","is_active":true},{"kind":"weekly_all","group":"weekly","percent":14,"resets_at":"2027-01-06T06:00:00+00:00","scope":null,"severity":"normal","is_active":false},{"kind":"weekly_scoped","group":"weekly","percent":35,"resets_at":"2027-01-06T06:00:00+00:00","scope":{"model":{"id":null,"display_name":"Fable"},"surface":null},"severity":"normal","is_active":false}],"extra_usage":{"is_enabled":false,"monthly_limit":4000,"used_credits":0,"utilization":0,"currency":"USD"}}}}`,
+			`{"type":"result","is_error":false,"result":"You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 0% used\nCurrent week (all models): 14% used · resets Jan 6, 2027, 3pm (Asia/Tokyo)\nCurrent week (Fable): 35% used · resets Jan 6, 2027, 3pm (Asia/Tokyo)"}`,
+		}, "\n")
+		q, err := ParseClaudeCommandOutput(stream, now)
+		if err != nil {
+			t.Fatalf("ParseClaudeCommandOutput error = %v", err)
+		}
+		if len(q.Windows) != 3 {
+			t.Fatalf("windows = %+v, want 3", q.Windows)
+		}
+		if q.Windows[0].Kind != "five_hour" || *q.Windows[0].UsedPercent != 0 || q.Windows[0].ResetsAt != "" {
+			t.Fatalf("window[0] = %+v", q.Windows[0])
+		}
+		if q.Windows[1].Kind != "seven_day" || WindowLabel(q.Windows[1]) != "7d" || *q.Windows[1].UsedPercent != 14 || q.Windows[1].ResetsAt != "2027-01-06T06:00:00Z" {
+			t.Fatalf("window[1] = %+v (%s)", q.Windows[1], WindowLabel(q.Windows[1]))
+		}
+		if q.Windows[2].Kind != "seven_day_fable" || WindowLabel(q.Windows[2]) != "7d fable" || *q.Windows[2].UsedPercent != 35 || q.Windows[2].ResetsAt != "2027-01-06T06:00:00Z" {
+			t.Fatalf("window[2] = %+v (%s)", q.Windows[2], WindowLabel(q.Windows[2]))
+		}
+
+		// Surface-scoped, combined model+surface, and scope_key fallback shapes.
+		surfaceStream := strings.Join([]string{
+			`{"type":"assistant","usage_report":{"rate_limits":{"limits":[` +
+				`{"kind":"weekly_scoped","group":"weekly","percent":10,"resets_at":"2027-01-06T06:00:00+00:00","scope":{"model":null,"surface":{"display_name":"Cowork"}},"severity":"normal"},` +
+				`{"kind":"weekly_scoped","group":"weekly","percent":20,"resets_at":"2027-01-06T06:00:00+00:00","scope":{"model":{"display_name":"Opus"},"surface":{"display_name":"Web"}},"severity":"normal"},` +
+				`{"kind":"weekly_scoped","group":"weekly","percent":30,"resets_at":"2027-01-06T06:00:00+00:00","scope":null,"scope_key":"mythos","severity":"normal"}` +
+				`]}}}`,
+			`{"type":"result","is_error":false,"result":"You are currently using your subscription to power your Claude Code usage"}`,
+		}, "\n")
+		sq, err := ParseClaudeCommandOutput(surfaceStream, now)
+		if err != nil || len(sq.Windows) != 3 {
+			t.Fatalf("ParseClaudeCommandOutput(surface/scope_key) = %+v, %v", sq, err)
+		}
+		wantKinds := []string{"seven_day_cowork", "seven_day_mythos", "seven_day_opus_web"}
+		for i, wk := range wantKinds {
+			if sq.Windows[i].Kind != wk {
+				t.Fatalf("sq.Windows[%d].Kind = %q, want %q", i, sq.Windows[i].Kind, wk)
+			}
+		}
+	})
+
 	t.Run("stream-json usage_report with null rate_limits reports transient fetch failure", func(t *testing.T) {
 		stream := strings.Join([]string{
 			`{"type":"assistant","usage_report":{"rate_limits":null}}`,
 			`{"type":"result","is_error":false,"result":"You are currently using your subscription to power your Claude Code usage"}`,
 		}, "\n")
 		_, err := ParseClaudeCommandOutput(stream, now)
-		if err == nil || IsQuotaNote(err) || strings.Contains(err.Error(), "reported no subscription limits") {
+		if err == nil || IsQuotaNote(err) || ShouldClearSavedQuota(err) || strings.Contains(err.Error(), "reported no subscription limits") {
 			t.Fatalf("err = %v, want non-note transient fetch error", err)
+		}
+	})
+
+	t.Run("stream-json usage_report with null rate_limits.limits does not report unmetered subscription", func(t *testing.T) {
+		// Regression: when rate_limits is populated with extra_usage metadata while limits is null
+		// (unfetched), it must never emit ErrClaudeNoSubscriptionLimits or clear saved quota.
+		noTextStream := strings.Join([]string{
+			`{"type":"assistant","usage_report":{"rate_limits":{"limits":null,"extra_usage":{"is_enabled":false,"monthly_limit":4000,"used_credits":0,"utilization":0,"currency":"USD"}}}}`,
+			`{"type":"result","is_error":false,"result":"You are currently using your subscription to power your Claude Code usage"}`,
+		}, "\n")
+		_, err := ParseClaudeCommandOutput(noTextStream, now)
+		if err == nil || IsQuotaNote(err) || ShouldClearSavedQuota(err) || strings.Contains(err.Error(), "reported no subscription limits") {
+			t.Fatalf("err = %v, want non-note transient fetch error", err)
+		}
+
+		// When limits is null (e.g. skipped bootstrap) but result text rendered from snapshot,
+		// text meters are used.
+		withTextStream := strings.Join([]string{
+			`{"type":"assistant","usage_report":{"rate_limits":{"limits":null,"extra_usage":{"is_enabled":false,"monthly_limit":4000,"used_credits":0,"utilization":0,"currency":"USD"}}}}`,
+			`{"type":"result","is_error":false,"result":"You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 0% used\nCurrent week (all models): 0% used · resets Jan 6, 2027, 3pm (Asia/Tokyo)\nCurrent week (Fable): 0% used · resets Jan 6, 2027, 3pm (Asia/Tokyo)"}`,
+		}, "\n")
+		q, err := ParseClaudeCommandOutput(withTextStream, now)
+		if err != nil || len(q.Windows) != 3 || q.Windows[2].Kind != "seven_day_fable" {
+			t.Fatalf("ParseClaudeCommandOutput(limits:null with text) = %+v, %v", q, err)
 		}
 	})
 }
@@ -593,11 +661,26 @@ func TestClaudeEnvAndReadClaudeQuotaTelemetryOptOut(t *testing.T) {
 		t.Fatalf("ClaudeEnv() = %v, want %v", got, want)
 	}
 
+	usageInput := []string{"PATH=/usr/bin", "DISABLE_TELEMETRY=0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "KEEP_ME=yes"}
+	origUsageInput := append([]string(nil), usageInput...)
+	gotUsage := ClaudeUsageEnv(usageInput)
+	if !reflect.DeepEqual(usageInput, origUsageInput) {
+		t.Fatalf("ClaudeUsageEnv mutated caller slice: %v", usageInput)
+	}
+	wantUsage := []string{
+		"PATH=/usr/bin",
+		"KEEP_ME=yes",
+		"DISABLE_TELEMETRY=1",
+	}
+	if !reflect.DeepEqual(gotUsage, wantUsage) {
+		t.Fatalf("ClaudeUsageEnv() = %v, want %v", gotUsage, wantUsage)
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script stand-in")
 	}
 	t.Setenv("DISABLE_TELEMETRY", "0")
-	t.Setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "0")
+	t.Setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
 	t.Setenv("HOST_SECRET_NOT_IN_CODER_ENV", "secret")
 
 	dir := t.TempDir()
@@ -605,9 +688,11 @@ func TestClaudeEnvAndReadClaudeQuotaTelemetryOptOut(t *testing.T) {
 	script := filepath.Join(dir, "claude")
 	usageText := `Current session: 42% used · resets Nov 14, 12:10am (UTC)`
 	payload, _ := json.Marshal(map[string]any{"result": usageText, "is_error": false})
+	// Stand-in rejects nonessential-traffic=1 (mirroring Claude Code skipping /api/oauth/usage)
+	// and requires DISABLE_TELEMETRY=1.
 	body := "#!/bin/sh\n" +
 		"[ \"$1\" = -p ] && [ \"$2\" = /usage ] && [ \"$3\" = --output-format ] && [ \"$4\" = json ] && [ \"$5\" = --no-session-persistence ] && [ $# = 5 ] || exit 2\n" +
-		"[ \"$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\" = 1 ] || exit 3\n" +
+		"[ -z \"$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC\" ] || exit 3\n" +
 		"[ \"$DISABLE_TELEMETRY\" = 1 ] || exit 4\n" +
 		"env > '" + envLog + "'\n" +
 		"printf '%s\\n' '" + string(payload) + "'\n"
@@ -615,7 +700,8 @@ func TestClaudeEnvAndReadClaudeQuotaTelemetryOptOut(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Case 1: whitelisted CoderEnv (production path) receives telemetry opt-out without host secret.
+	// Case 1: whitelisted CoderEnv (production path) receives DISABLE_TELEMETRY=1 without
+	// CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC or host secrets.
 	whitelisted := (shellenv.CoderEnv{DefaultDirs: func() []string { return nil }}).Env()
 	q, err := ReadClaudeQuota(context.Background(), script, whitelisted)
 	if err != nil || len(q.Windows) != 1 || *q.Windows[0].UsedPercent != 42 {
@@ -632,11 +718,11 @@ func TestClaudeEnvAndReadClaudeQuotaTelemetryOptOut(t *testing.T) {
 	if strings.Count(envText, "\nDISABLE_TELEMETRY=") != 1 || !strings.Contains(envText, "\nDISABLE_TELEMETRY=1\n") {
 		t.Fatalf("unexpected DISABLE_TELEMETRY entries:\n%s", envText)
 	}
-	if strings.Count(envText, "\nCLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=") != 1 || !strings.Contains(envText, "\nCLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n") {
-		t.Fatalf("unexpected CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC entries:\n%s", envText)
+	if strings.Contains(envText, "\nCLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=") {
+		t.Fatalf("unexpected CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC in /usage env:\n%s", envText)
 	}
 
-	// Case 2: nil env still overrides host =0 with =1.
+	// Case 2: nil env strips host CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 and forces DISABLE_TELEMETRY=1.
 	q, err = ReadClaudeQuota(context.Background(), script, nil)
 	if err != nil || len(q.Windows) != 1 || *q.Windows[0].UsedPercent != 42 {
 		t.Fatalf("ReadClaudeQuota(nil) = %+v, %v", q, err)
