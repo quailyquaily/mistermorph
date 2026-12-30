@@ -864,8 +864,9 @@ console:
   # Managed runtimes are merged into Console itself:
   # - they do not appear as separate endpoints
   # - they do not run their own heartbeat
-  # Supported values today: telegram, slack, lark, mixin, wecom, wechat, whatsapp, bluesky,
-  # or "plugin:<channel_id>" for a built-in or installed JS channel plugin (e.g. "plugin:discord", "plugin:x").
+  # Supported values today: telegram, slack, lark, mixin, wecom, wechat, bluesky,
+  # or "plugin:<channel_id>" for a built-in or installed JS channel plugin (e.g. "plugin:discord",
+  # "plugin:whatsapp", "plugin:x"). "whatsapp" is still read as "plugin:whatsapp".
   managed_runtimes: [] # e.g. ["telegram", "slack", "plugin:discord", "plugin:x"]
   # Console always includes one built-in local runtime endpoint in-process.
   # Additional external runtime endpoints shown in Console endpoint selector.
@@ -1048,9 +1049,12 @@ wechat:
   serve_listen: ""
 
 # WhatsApp agent mode (`morph whatsapp`, WhatsApp Agent Platform v1, a private chat with the agent's creator).
+# WhatsApp is the built-in `channel-whatsapp` JS channel plugin: set its API key in Console
+# (Settings > Channels > WhatsApp), with `morph plugins config channel-whatsapp set api_token=...`,
+# or in WHATSAPP_API_TOKEN. The keys below are from the Go runtime it replaced and are still read.
 whatsapp:
   # The agent's API key (WhatsApp > Settings > Agents, then Chat info > API key).
-  # Prefer env var: MISTER_MORPH_WHATSAPP_API_TOKEN
+  # Used when the plugin has no API key of its own. Env var: MISTER_MORPH_WHATSAPP_API_TOKEN
   api_token: ""
   # Per-message agent timeout (0 uses top-level timeout).
   task_timeout: "0s"

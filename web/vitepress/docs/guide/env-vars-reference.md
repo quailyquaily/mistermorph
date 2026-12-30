@@ -63,12 +63,13 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 - `MISTER_MORPH_WECHAT_BOT_TOKEN`
 - `MISTER_MORPH_WECOM_BOT_ID`
 - `MISTER_MORPH_WECOM_BOT_SECRET`
-- `MISTER_MORPH_WHATSAPP_API_TOKEN`
+- `MISTER_MORPH_WHATSAPP_API_TOKEN` (used by the built-in `channel-whatsapp` plugin when it has no API key of its own)
 - `MISTER_MORPH_BLUESKY_APP_PASSWORD`
 
-Built-in JavaScript channel plugins (`channel-discord` and `channel-x`) read their own declared environment variables when plugin config fields are left empty:
+Built-in JavaScript channel plugins (`channel-discord`, `channel-whatsapp`, and `channel-x`) read their own declared environment variables when plugin config fields are left empty:
 
 - `DISCORD_BOT_TOKEN`
+- `WHATSAPP_API_TOKEN`
 - `X_CLIENT_ID`
 - `X_CLIENT_SECRET`
 - `X_REFRESH_TOKEN`

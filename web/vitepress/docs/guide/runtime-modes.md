@@ -121,13 +121,13 @@ Paired private Enterprise WeChat (WeCom) assistant connecting outbound over TLS 
 
 ## WhatsApp Agent (`morph whatsapp`)
 
-WhatsApp Agent Platform v1 runtime for private chat with the agent's creator:
+WhatsApp Agent Platform v1 runtime for private chat with the agent's creator, run by the built-in `channel-whatsapp` JavaScript channel plugin (`morph plugins channel whatsapp` is the same):
 
 ```bash
 morph whatsapp --log-level info
 ```
 
-Set `whatsapp.api_token` (or `MISTER_MORPH_WHATSAPP_API_TOKEN`). See [`docs/channels/whatsapp.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/whatsapp.md).
+Configure the API key in Console (**Settings › Channels › WhatsApp**), via `morph plugins config channel-whatsapp set api_token=...`, or in `WHATSAPP_API_TOKEN`; `whatsapp.api_token` and `MISTER_MORPH_WHATSAPP_API_TOKEN` are still read. See [`docs/channels/whatsapp.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/whatsapp.md).
 
 ## Bluesky Account (`morph bluesky`)
 

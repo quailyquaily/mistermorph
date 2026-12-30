@@ -335,6 +335,8 @@ Shell defaults are platform-specific:
 
 ## WhatsApp
 
+WhatsApp is the built-in `channel-whatsapp` plugin; its API key is plugin config (`api_token`). These keys from the Go runtime it replaced are still read (`whatsapp.api_token` only when the plugin has no key of its own):
+
 - `whatsapp.api_token`
 - `whatsapp.task_timeout`
 - `whatsapp.max_concurrency`
@@ -359,7 +361,7 @@ Shell defaults are platform-specific:
 - `bluesky.max_concurrency`
 - `bluesky.serve_listen`
 
-> Discord (`channel-discord`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
+> Discord (`channel-discord`), WhatsApp (`channel-whatsapp`), and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
 
 ## Cron & Heartbeat
 

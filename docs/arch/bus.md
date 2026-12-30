@@ -75,7 +75,7 @@ Channel-specific formats and constructors:
 - Lark chat: `lark:<chat_id>`
 - Mixin conversation: `mixin:<conversation_id>` (`BuildMixinConversationKey`, `ParseMixinConversationKey`)
 - WeCom pairing: `wecom:<install_id>:<binding_id>`
-- Account channels (`wechat`, `whatsapp`, `bluesky`): `<prefix>:<account_id>:<peer_id>` (`BuildAccountConversationKey`, `ParseAccountConversationKey`)
+- Account channels (`wechat`, `bluesky`): `<prefix>:<account_id>:<peer_id>` (`BuildAccountConversationKey`, `ParseAccountConversationKey`)
 - JavaScript channel plugins (including built-in `discord` and `x`): `<prefix>:<chat_id>` (via `BuildConversationKey`)
 
 ## 3. Adapter Layer (`internal/bus/adapters/*`)
@@ -109,7 +109,7 @@ business output / proactive sender
 - `internal/bus/adapters/line` (`inbound.go`, `delivery.go` — `reply` token first, fallback `push`)
 - `internal/bus/adapters/lark` (`inbound.go`, `delivery.go`)
 - `internal/bus/adapters/mixin` (`inbound.go`, `delivery.go`)
-- `internal/bus/adapters/accountdm` (`accountdm.go` — shared inbound/delivery adapter for WeChat, WhatsApp, Bluesky, and WeCom)
+- `internal/bus/adapters/accountdm` (`accountdm.go` — shared inbound/delivery adapter for WeChat, Bluesky, and WeCom)
 
 ### Slack Thread Handling
 
@@ -122,7 +122,7 @@ Slack thread metadata travels in message payload/extensions rather than `convers
 
 `NewRoutingSender` initializes an internal `inproc` bus and routes proactive/contact messages across channels:
 - Bus delivery adapters for Telegram, Slack, LINE, and Mixin (`publishAndAwait` waits synchronously for the delivery outcome).
-- Direct/runtime senders for Lark, Agent Link (`mm:<instance_id>`), AccountDM channels (WeChat, WhatsApp, Bluesky, WeCom), and embedded JavaScript channel plugins (including built-in `discord` and `x`).
+- Direct/runtime senders for Lark, Agent Link (`mm:<instance_id>`), AccountDM channels (WeChat, Bluesky, WeCom), and embedded JavaScript channel plugins (including built-in `discord`, `whatsapp`, and `x`).
 - Fail-fast rule: missing `idempotency_key` returns an immediate error.
 
 ## 5. Inbox, Outbox, and Idempotency (`contacts` & `agent.db`)

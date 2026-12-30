@@ -139,9 +139,9 @@ All channel commands support `--inspect-prompt` and `--inspect-request`:
 - **`lark`**: `--lark-app-id`, `--lark-app-secret`, `--lark-base-url`, `--lark-allowed-chat-id` (repeatable), `--lark-group-trigger-mode`, `--lark-addressing-confidence-threshold`, `--lark-addressing-interject-threshold`, `--lark-task-timeout`, `--lark-max-concurrency`.
 - **`mixin`**: `--mixin-keystore-file`, `--mixin-allowed-conversation-id` (repeatable), `--mixin-task-timeout`, `--mixin-max-concurrency`.
 - **`wechat`**: `--wechat-bot-token`, `--wechat-task-timeout`, `--wechat-max-concurrency`; subcommands `wechat login` and `wechat logout`.
-- **`whatsapp`**: `--whatsapp-api-token`, `--whatsapp-task-timeout`, `--whatsapp-max-concurrency`.
+- **`whatsapp`**: runs the built-in `channel-whatsapp` plugin; `--whatsapp-api-token`, `--whatsapp-task-timeout`, `--whatsapp-max-concurrency`.
 - **`bluesky`**: `--bluesky-identifier`, `--bluesky-app-password`, `--bluesky-task-timeout`, `--bluesky-max-concurrency`.
-- **`plugins channel <name|id|folder>`**: runs built-in (`discord`, `x`) and installed JavaScript channel plugins (`--set key=value`, `--task-timeout`, `--max-concurrency`, `--serve-listen`, `--webhook-listen`).
+- **`plugins channel <name|id|folder>`**: runs built-in (`discord`, `whatsapp`, `x`) and installed JavaScript channel plugins (`--set key=value`, `--task-timeout`, `--max-concurrency`, `--serve-listen`, `--webhook-listen`).
 
 ## Utility Commands
 
