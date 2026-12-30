@@ -1,6 +1,6 @@
 ---
 branch: factory/FT391-builtin-channel-telegram-plugin-and-retire-go-runtime
-round: 1
+round: 2
 ---
 # Replace native Go Telegram runtime with built-in channel-telegram JS plugin
 
@@ -142,3 +142,23 @@ notes:
 - [P3] demo/embed-go/go.mod:51, demo/embed-console/go.mod:51: both demo modules still require go-webpbin/go-binwrapper; `go mod tidy -diff` confirms they can be dropped.
 
 Tests at `e9a06e1b3`: factory gate (`gofmt` clean, `go vet ./...`, `go test ./...`) passes — 184 packages ok, 21 without tests. `nsh check` clean; `web/console-nsh/scripts/test.sh` 278 files, 0 failed. `node --test lib/core/config-field-groups.test.mjs` fails 1/4 (`console.away_recap.quiet_minutes`) identically on origin/master — pre-existing base failure, not this branch (notes only). No `never` paths touched; native runtime/tools fully deleted; agentpair not restored. Not checked: live Telegram service, browser console.
+
+## factory · 2026-12-30 13:32
+Fix round 2 built on `factory/FT391-builtin-channel-telegram-plugin-and-retire-go-runtime` (5 commits on `e9a06e1b3`, head `5fdf83f1d`, pushed). All six P1 findings from the 2026-12-30 10:49 review are addressed; the earlier plan stands with no replan.
+
+1. Polling cursor reworked in `channel.js`: the give-up-after-5 path is gone. Unhandled updates are parked in plugin storage (tied to the token fingerprint) and retried with backoff (1s doubling to 60s), including after a restart; later updates of the same chat wait behind the parked one, other chats keep flowing; cursor advances past an update only once handled or durably saved (save before cursor); above 200 parked updates the cursor is held at the first that does not fit and handled updates beyond it are not run twice. A parked update failing for 24h is dropped and logged, matching Telegram's own retention.
+2. `morph telegram` now forces `ChannelRun.Builtin` via new `Store.LoadBuiltin`, never folder lookup; root fix in the resolver: a bare name resolves to installed/built-in before a cwd folder (explicit `./x` still loads a folder).
+3. Token precedence holds under Viper AutomaticEnv: `telegramlegacy.configToken` reads the config's own `telegram` section when the reader answer equals the env var, so plugin > legacy config > env; new test uses a real AutomaticEnv reader.
+4. Forum format `tg:<chat>/<thread>` accepted by `refid.ParseTelegramChatIDHint` and `bus.ParseTelegramConversationKey` alongside the old `_` format; tests feed the new format through planner, livesend, bus fallback, HTTP file fallback, and the real plugin end to end.
+5. `ObservePluginChannelSender` records `TGUsername`/`TGUserID`/`TGPrivateChatID`/`TGGroupChatIDs` for Telegram (other plugin channels untouched); `InboundSender` gained `ChatID`/`ChatType`.
+6. Workspace files: `pluginLiveSender.SendFile` stages files outside the file cache into `<cache>/<channel>/outbound/send-*/` and removes them after; host `ResolveFile` restriction unchanged — plugin itself still cannot upload outside the cache (test confirms). This shared live-sender staging applies to all plugin channels.
+
+Decisions: 24h parked-update expiry (above); strict `LoadBuiltin` refuses a non-built-in record under the built-in name (defensive; Install already refuses). Token edge case: if code ever `v.Set`s another `telegram.*` key while env equals the reader answer, the config-section read misses and env wins — nothing in repo does this today (untested). Single-recipient contacts_send with a chat_id the contact is not in is still not refused at planning time (existing behaviour, unchanged).
+
+Installs: none unpinned. Go toolchain/modules fetched into throwaway HOME caches only.
+
+Tests: manager re-ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` — exit 0, all packages ok. Mutation checks by coder: removing observer chat info and bypassing file staging each fail `TestTelegramPluginEndToEnd`. `web/console-nsh` untouched this round, so nsh check/test.sh not re-run (round 1 passed them). Known pre-existing `config-field-groups.test.mjs` failure on base not chased.
+
+Not checked: live Telegram Bot API (mock only); 24h expiry branch has no test (no clock seam); console not viewed in browser.
+
+Written outside worktree/TMPDIR: coder memory files under `~/.claude/projects/.../memory/ft391-builtin-channel-telegram.md` and `MEMORY.md`; harness background-task output under `/tmp/claude-995/...` (not written by coder). Stopped prior FT399 build left uncommitted changes in its worktree — untouched this run.
