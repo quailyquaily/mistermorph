@@ -74,15 +74,15 @@ morph line --log-level info
 
 See [`docs/channels/line.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/line.md).
 
-## Lark / Feishu Bot (`morph lark`)
+## Lark / Feishu Bot (`morph lark` / `morph plugins channel lark`)
 
-Lark / Feishu official SDK WebSocket long-connection runtime (no public webhook required):
+Built-in JavaScript (`moejs`) Lark / Feishu WebSocket long-connection runtime (`channel-lark`; no public webhook required):
 
 ```bash
-morph lark --log-level info
+LARK_APP_ID="cli_..." LARK_APP_SECRET="..." morph lark --log-level info
 ```
 
-See [`docs/channels/lark.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/lark.md).
+Configure in Console (**Settings › Channels › Lark / Feishu**), via `LARK_APP_ID` / `LARK_APP_SECRET`, or via legacy `lark.*` / `MISTER_MORPH_LARK_*` fallbacks. See [`docs/channels/lark.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/lark.md).
 
 ## Mixin Messenger Bot (`morph mixin`)
 
