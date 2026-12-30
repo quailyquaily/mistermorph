@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
-2 at your gates | 1 with the agent | 381 done | 112 sent back
-Drawn Dec 30, 22:01 | https://github.com/quailyquaily/mistermorph
+3 at your gates | 0 with the agent | 381 done | 112 sent back
+Drawn Dec 30, 22:07 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (10)                                never built
     FT351    4d  iOS share extension: verify nsh embedding and App Group handoff
@@ -28,26 +28,28 @@ BACKLOG (10)                                never built
 NEW (0)                                     avg stay 2h
     Nothing here
 
-REVIEW (1)                                  avg stay 31m
-    FT409    1m  Harden server-side Git execution and gate untrusted managed
-                 worktrees
+REVIEW (0)                                  avg stay 31m
+    Nothing here
 
-READY (2) [!]                               avg stay 5h
+READY (3) [!]                               avg stay 5h
   * FT404    1h  Remove goutils from provider options while preserving caller
                  data
                  > Check, then ship
-  * FT408   30m  Passive Claude quota stream refresh and non-destructive window
+  * FT408   36m  Passive Claude quota stream refresh and non-destructive window
                  merging
+                 > Check, then ship
+  * FT409    1m  Harden server-side Git execution and gate untrusted managed
+                 worktrees
                  > Check, then ship
 
 DONE (381)
-    FT391   50m  Replace native Go Telegram runtime with built-in
+    FT391   55m  Replace native Go Telegram runtime with built-in
                  channel-telegram JS plugin (round 3)
-    FT397   50m  Replace native Go Bluesky runtime with built-in channel-bluesky
+    FT397   55m  Replace native Go Bluesky runtime with built-in channel-bluesky
                  JS plugin (round 3)
-    FT398   50m  Replace native Go WhatsApp runtime with built-in
+    FT398   55m  Replace native Go WhatsApp runtime with built-in
                  channel-whatsapp JS plugin (round 2)
-    FT399   50m  Replace native Go Slack runtime with built-in channel-slack JS
+    FT399   55m  Replace native Go Slack runtime with built-in channel-slack JS
                  plugin (round 4)
     ... 377 more in .factory/done/
 
