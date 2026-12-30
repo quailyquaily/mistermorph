@@ -82,6 +82,11 @@ func TestCredentialPrecedenceUnderAutomaticEnv(t *testing.T) {
 		if joined := strings.Join(got.Secrets, ","); !strings.Contains(joined, "token-env") || !strings.Contains(joined, "secret-env") {
 			t.Fatalf("secrets to redact = %v", got.Secrets)
 		}
+		// The variables configure the plugin itself: its own default group mode, and not the
+		// talkative default of line.group_trigger_mode.
+		if got.Values["group_trigger_mode"] != "strict" {
+			t.Fatalf("group_trigger_mode = %v, want the plugin's strict", got.Values["group_trigger_mode"])
+		}
 		// LINE's own addresses: the API's, and for content the plugin's default.
 		if got.Values["base_url"] != DefaultBaseURL || got.Values["data_base_url"] != "https://api-data.line.me" {
 			t.Fatalf("addresses = %v, %v", got.Values["base_url"], got.Values["data_base_url"])
@@ -154,6 +159,91 @@ func TestCredentialPrecedenceUnderAutomaticEnv(t *testing.T) {
 		}
 		if got := resolve(t, rootViper(t, "line:\n  group_trigger_mode: smart\n"), store); got.Values["group_trigger_mode"] != "strict" {
 			t.Fatalf("group_trigger_mode = %v, want the plugin's own strict", got.Values["group_trigger_mode"])
+		}
+	})
+
+	// MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN / _SECRET are the plugin's credentials from the
+	// environment, and not a legacy bot: the group mode is the plugin's strict unless somebody
+	// wrote one.
+	t.Run("the environment variables alone leave the group mode to whoever wrote one", func(t *testing.T) {
+		t.Setenv(AccessTokenEnv, "token-env")
+		t.Setenv(SecretEnv, "secret-env")
+		mode := func(v *viper.Viper, store *plugins.Store) any {
+			t.Helper()
+			got := resolve(t, v, store)
+			if got.Values[AccessTokenField] != "token-env" || got.Values[SecretField] != "secret-env" || len(got.Missing) != 0 {
+				t.Fatalf("values = %v, missing = %v", got.Values, got.Missing)
+			}
+			return got.Values["group_trigger_mode"]
+		}
+		if got := mode(rootViper(t, ""), plugins.NewStore(t.TempDir())); got != "strict" {
+			t.Fatalf("group_trigger_mode = %v, want strict", got)
+		}
+		// Written in the config, also when it is the key's own default.
+		for _, written := range []string{"talkative", "smart"} {
+			if got := mode(rootViper(t, "line:\n  group_trigger_mode: "+written+"\n"), plugins.NewStore(t.TempDir())); got != written {
+				t.Fatalf("group_trigger_mode = %v, want the config's %s", got, written)
+			}
+		}
+		// Given by its variable.
+		t.Run("the mode's variable", func(t *testing.T) {
+			t.Setenv("MISTER_MORPH_LINE_GROUP_TRIGGER_MODE", "talkative")
+			if got := mode(rootViper(t, ""), plugins.NewStore(t.TempDir())); got != "talkative" {
+				t.Fatalf("group_trigger_mode = %v, want the variable's talkative", got)
+			}
+			// The plugin's own saved mode comes before the variable and the config.
+			store := plugins.NewStore(t.TempDir())
+			if err := store.SetConfig(context.Background(), PluginName, plugins.ConfigUpdate{Values: map[string]any{"group_trigger_mode": "smart"}}); err != nil {
+				t.Fatalf("SetConfig: %v", err)
+			}
+			if got := mode(rootViper(t, "line:\n  group_trigger_mode: talkative\n"), store); got != "smart" {
+				t.Fatalf("group_trigger_mode = %v, want the plugin's own smart", got)
+			}
+		})
+		// The program's own reading of a config file puts the variables in place of the keys:
+		// still the variables' credentials, and still strict.
+		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(cfgPath, []byte("line:\n  channel_access_token: token-file\n  channel_secret: secret-file\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		v := rootViper(t, "")
+		if err := configutil.ReadExpandedConfig(v, cfgPath, nil); err != nil {
+			t.Fatalf("ReadExpandedConfig: %v", err)
+		}
+		if got := mode(v, plugins.NewStore(t.TempDir())); got != "strict" {
+			t.Fatalf("group_trigger_mode = %v, want strict", got)
+		}
+		// The page that lists what is set, and a one-shot push, have the credentials too.
+		store := plugins.NewStore(t.TempDir())
+		p, err := store.LoadBuiltin(PluginName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if keys := FallbackKeys(rootViper(t, ""), store, p); strings.Join(keys, ",") != AccessTokenField+","+SecretField {
+			t.Fatalf("fallback keys = %v", keys)
+		}
+		if token, base := SendCredentials(rootViper(t, ""), t.TempDir()); token != "token-env" || base != DefaultBaseURL {
+			t.Fatalf("SendCredentials = %q, %q", token, base)
+		}
+	})
+
+	// A bot of the config's line.* keys is still applied as a unit, with the group mode those
+	// keys default to, as the Go runtime ran it.
+	t.Run("a legacy bot of the config keeps the legacy default group mode", func(t *testing.T) {
+		yaml := "line:\n  channel_access_token: token-file\n  channel_secret: secret-file\n"
+		if got := resolve(t, rootViper(t, yaml), plugins.NewStore(t.TempDir())); got.Values["group_trigger_mode"] != "talkative" || got.Values[AccessTokenField] != "token-file" {
+			t.Fatalf("values = %v, want the legacy talkative", got.Values)
+		}
+		v := rootViper(t, "")
+		v.Set("line.channel_access_token", "token-set")
+		v.Set("line.channel_secret", "secret-set")
+		if got := resolve(t, v, plugins.NewStore(t.TempDir())); got.Values["group_trigger_mode"] != "talkative" || got.Values[AccessTokenField] != "token-set" {
+			t.Fatalf("values = %v, want the legacy talkative", got.Values)
+		}
+		// Also beside a variable the config's token comes before.
+		t.Setenv(AccessTokenEnv, "token-env")
+		if got := resolve(t, rootViper(t, yaml), plugins.NewStore(t.TempDir())); got.Values["group_trigger_mode"] != "talkative" || got.Values[AccessTokenField] != "token-file" {
+			t.Fatalf("values = %v, want the legacy talkative", got.Values)
 		}
 	})
 

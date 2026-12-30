@@ -3,6 +3,9 @@
 // MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN and MISTER_MORPH_LINE_CHANNEL_SECRET environment
 // variables, fill each setting the plugin's own store leaves unset.
 //
+// The two variables configure the plugin directly: a bot given by them alone runs with the
+// plugin's defaults (group_trigger_mode strict), and not with the defaults of the line.* keys.
+//
 // The order is: the plugin's own value (saved in Settings > Channels or with `morph plugins
 // config`, or its LINE_CHANNEL_ACCESS_TOKEN / LINE_CHANNEL_SECRET variable), then the line.* key
 // as the config has it, then the MISTER_MORPH_LINE_* variable. Viper's automatic environment puts
@@ -166,11 +169,13 @@ func Apply(r Reader, store *plugins.Store, p *plugins.Plugin, values map[string]
 	}
 	own := store.OwnConfigKeys(p)
 	legacy, isSecret := legacyValues(r)
-	// line.group_trigger_mode always has a registered default, so when it was not explicitly
-	// configured it applies only to a LINE channel still running on a legacy access token. An
+	// line.group_trigger_mode always has a registered default (talkative), so when nobody wrote
+	// it, it applies only to a LINE channel still running on a legacy bot: an access token from
+	// the line.* config. A token from MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN configures the plugin
+	// directly, as the plugin's own does, and leaves the plugin its default (strict). An
 	// explicitly configured line.group_trigger_mode still applies unless the plugin sets
 	// group_trigger_mode itself.
-	if (own[AccessTokenField] || legacy[AccessTokenField] == "") && !explicitLegacyGroupMode(r, legacy["group_trigger_mode"]) {
+	if (own[AccessTokenField] || !legacyBotToken(legacy[AccessTokenField])) && !explicitLegacyGroupMode(r, legacy["group_trigger_mode"]) {
 		delete(legacy, "group_trigger_mode")
 	}
 	// A content address follows the API address it was derived from, not one the plugin was given.
@@ -194,6 +199,17 @@ func Apply(r Reader, store *plugins.Store, p *plugins.Plugin, values map[string]
 		still = append(still, key)
 	}
 	return secrets, still
+}
+
+// legacyBotToken reports whether token, the access token the legacy settings give, is one of a bot
+// the Go runtime was set up with in its config (the line.* keys), whose other settings apply with
+// it as a unit. The MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN variable is not that: it is how the
+// plugin itself is given its credentials from the environment (a plugin's manifest may not name a
+// MISTER_MORPH_* variable). A config that holds the variable's own value is the variable too: the
+// program puts the variable in place of the key when it reads its config file.
+func legacyBotToken(token string) bool {
+	token = strings.TrimSpace(token)
+	return token != "" && token != strings.TrimSpace(os.Getenv(AccessTokenEnv))
 }
 
 func explicitLegacyGroupMode(r Reader, mode string) bool {

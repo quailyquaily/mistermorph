@@ -50,7 +50,7 @@ LINE used to be a Go runtime configured under `line.*`. Those settings keep work
 
 - `line.channel_access_token` and `line.channel_secret`, and `MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN` and `MISTER_MORPH_LINE_CHANNEL_SECRET`, are used for each credential the plugin has none of its own for. Console shows them as set; saving a credential in the LINE pane stores it in the plugin's config, which then wins.
 - `line.allowed_group_ids` and `line.base_url` stand in for the plugin's `allowed_group_ids` and `base_url` when those are not set. A `line.base_url` other than LINE's own is used for content downloads too, as it was.
-- `line.group_trigger_mode` applies when the plugin's `group_trigger_mode` is not set and either the channel still runs on a `line.*` access token or the key is written in the config. A LINE channel set up in the plugin alone starts in `strict`.
+- `line.group_trigger_mode` applies when the plugin's `group_trigger_mode` is not set and either the channel still runs on the config's `line.channel_access_token` or the mode is written in the config (or given as `MISTER_MORPH_LINE_GROUP_TRIGGER_MODE`). A LINE channel set up in the plugin alone, or by `MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN` and `MISTER_MORPH_LINE_CHANNEL_SECRET` alone, starts in `strict`.
 - `line.task_timeout` and `line.max_concurrency` apply to `morph line` and to the Console runtime; `line.serve_listen`, `line.webhook_listen` and `line.webhook_path` apply to `morph line`.
 - `"line"` in `console.managed_runtimes` is read as `"plugin:line"`.
 
