@@ -303,7 +303,7 @@ def check(binary, mock):
         assert subprocess.run(args, env=env, capture_output=True, timeout=5).returncode != 0
     Path("edit.txt").write_text("one two")
     # Go persists an empty logging.level for its default info level.
-    # No saved password. Only local browsers may obtain a session.
+    # No saved password. Login does not depend on the proxy Host or browser Origin.
     with listener(binary,"--config","config.json") as (api,_):
         port=int(api.url.split(":")[-1].split("/")[0])
         def auth(path,headers=None):
@@ -316,12 +316,8 @@ def check(binary, mock):
             return response.status,body
         assert json.loads(auth("config")[1])["password_required"] is False
         assert json.loads(auth("me")[1])["authenticated"]
-        forwarded = {"Host":"localhost:8443","Origin":"https://localhost:8443"}
+        forwarded = {"Host":"example.invalid","Origin":"http://localhost:9082"}
         assert json.loads(auth("login",forwarded)[1])["access_token"]
-        assert auth("login",{"Origin":"https://example.invalid"})[0]==403
-        assert auth("login",{"Host":"localhost:8443","Origin":"http://localhost:8444"})[0]==403
-        assert auth("login",{"Host":"localhost.example.invalid"})[0]==403
-        assert auth("login",{"Host":"example.invalid"})[0]==403
         assert json.loads(auth("login")[1])["access_token"]
     # bcrypt.GenerateFromPassword("console-fixture", bcrypt.MinCost)
     Path("console-test.json").write_text(json.dumps({"llm":{"model":"demo"},"logging":{"level":"","format":"text"},

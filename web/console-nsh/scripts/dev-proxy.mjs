@@ -34,8 +34,7 @@ const server = http.createServer((req, res) => {
   // route, with a <base> so its relative files (./nsh.js, ./nsh-host.js) still load from /. The
   // address stays, and the Console opens the route from it.
   const page = to === app && isPageLoad(req);
-  // Passwordless Console login compares the browser's Origin with Host.
-  // Keep both intact on API requests, just as on WebSocket upgrades.
+  // Forward the browser's Host and Origin on API requests as on WebSocket upgrades.
   const headers = { ...req.headers };
   if (to === app) headers.host = `${to.host}:${to.port}`;
   if (page) delete headers["accept-encoding"];

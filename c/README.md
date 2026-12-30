@@ -182,7 +182,7 @@ C Relay 只提供健康检查和 `/v1/e2e/host`、`/v1/e2e/client` 两个 WebSoc
 
 在浏览器打开监听地址即可使用内置网页。用 `--console-base-path` 指定路径，或用 `--console-static-dir` 提供自己的网页。登录优先验证 `console.password_hash` 的 bcrypt 哈希，其次验证 `console.password`。也可以用环境变量 `MISTER_MORPH_CONSOLE_PASSWORD_HASH` 和 `MISTER_MORPH_CONSOLE_PASSWORD`。配置中的凭据引用无法解析时拒绝启动。密码校验使用 [musl 的 bcrypt 源码](vendor/musl/crypt_blowfish.c)。
 
-**未设置密码时，本机用户可以直接进入 Console。** 仅允许回环地址的 Host，浏览器请求还要通过同源检查。请勿把免密码的 Console 暴露到网络。独立的 `/runtime` 控制接口仍要求服务令牌。服务令牌不会作为 Console 的默认密码。通过本机端口转发访问时，代理应保留浏览器的 Host 和端口。
+**未设置密码时，本机用户可以直接进入 Console。** C 版不校验请求的 Host 和 Origin。即使只监听回环地址，其他网站也可能借浏览器触发免密操作。请勿将免密 Console 暴露到网络。独立的 `/runtime` 控制接口仍要求服务令牌。服务令牌不会作为 Console 的默认密码。
 
 `morph config get console.password` 查询保存的配置。键不存在时提示 `console.password is not set`。只保存哈希时会提示已配置哈希，不会显示它。该命令不会打印环境变量覆盖值。
 
