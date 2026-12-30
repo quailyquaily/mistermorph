@@ -29,6 +29,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/runtimetest"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/taskruntime"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
+	"github.com/quailyquaily/mistermorph/internal/domainjournal"
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
@@ -358,6 +359,23 @@ func (l *slackTestLLM) Chat(_ context.Context, req llm.Request) (llm.Result, err
 	return final(fmt.Sprintf("slack reply (images=%d)", images))
 }
 
+func (l *slackTestLLM) Evaluate(_ context.Context, req llm.EvaluateRequest) (*llm.EvaluateResult, error) {
+	if strings.Contains(fmt.Sprint(req.State), "1700000400.000200") {
+		score := 8.0
+		return &llm.EvaluateResult{
+			Model: req.Model,
+			Answers: map[string]llm.Answer{
+				"confidence": {Kind: llm.Score, ScoreValue: &score},
+				"interject":  {Kind: llm.Score, ScoreValue: &score},
+				"impulse":    {Kind: llm.Score, ScoreValue: &score},
+				"reply":      {Kind: llm.Choice, Selected: "emoji"},
+				"emoji":      {Kind: llm.Choice, Selected: "emoji_0"},
+			},
+		}, nil
+	}
+	return nil, llm.ErrEvaluateUnsupported
+}
+
 func (l *slackTestLLM) sawCount(containing string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -421,6 +439,11 @@ func loadSlackPlugin(t *testing.T) *plugins.Plugin {
 // the mock's address, and waits until it is online.
 func startSlack(t *testing.T, config map[string]any) *slackHarness {
 	t.Helper()
+	return startSlackWithRunOptions(t, config, nil)
+}
+
+func startSlackWithRunOptions(t *testing.T, config map[string]any, configure func(*RunOptions)) *slackHarness {
+	t.Helper()
 	plugin := loadSlackPlugin(t)
 	h := &slackHarness{t: t, mock: newSlackMock(t), cacheDir: t.TempDir(), stateDir: t.TempDir(), logs: &syncBuffer{}}
 	reportFile := filepath.Join(h.cacheDir, "report.txt")
@@ -475,25 +498,29 @@ func startSlack(t *testing.T, config map[string]any) *slackHarness {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() {
-		done <- Run(ctx, deps, RunOptions{
-			Plugin:        plugin,
-			Config:        cfg,
-			RedactSecrets: []string{slackTestBotToken, slackTestAppToken},
-			FileCacheDir:  h.cacheDir,
-			OnStatusChange: func(st StatusReport) {
+	runOpts := RunOptions{
+		Plugin:        plugin,
+		Config:        cfg,
+		RedactSecrets: []string{slackTestBotToken, slackTestAppToken},
+		FileCacheDir:  h.cacheDir,
+		OnStatusChange: func(st StatusReport) {
+			h.mu.Lock()
+			h.statuses = append(h.statuses, st)
+			h.mu.Unlock()
+		},
+		Observer: Observer{
+			OnReply: func(_ context.Context, ev ReplyEvent) {
 				h.mu.Lock()
-				h.statuses = append(h.statuses, st)
+				h.replies = append(h.replies, ev)
 				h.mu.Unlock()
 			},
-			Observer: Observer{
-				OnReply: func(_ context.Context, ev ReplyEvent) {
-					h.mu.Lock()
-					h.replies = append(h.replies, ev)
-					h.mu.Unlock()
-				},
-			},
-		})
+		},
+	}
+	if configure != nil {
+		configure(&runOpts)
+	}
+	go func() {
+		done <- Run(ctx, deps, runOpts)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -1845,4 +1872,124 @@ func TestSlackPluginSixDeliveryFailuresAndReconnectCapBackoffInOrder(t *testing.
 			t.Fatalf("logs missing capped backoff %q:\n%s", want, logs)
 		}
 	}
+}
+
+func TestSlackPluginRecordsUntriggeredGroupMessagesToJournal(t *testing.T) {
+	t.Run("enabled writes strict-ignored, attachment-only, and reacted-only group messages", func(t *testing.T) {
+		h := startSlackWithRunOptions(t, map[string]any{
+			"allowed_channel_ids": "C1",
+			"group_trigger_mode":  "smart",
+		}, func(opts *RunOptions) {
+			opts.GroupTriggerMode = "smart"
+			opts.RecordUntriggered = true
+		})
+		m := h.mock
+		journalDir := filepath.Join(h.stateDir, "journal")
+
+		type untriggeredRecord struct {
+			Runtime         string
+			Audience        string
+			Channel         string `json:"channel"`
+			ConversationKey string `json:"conversation_key"`
+			MessageID       string `json:"message_id"`
+			SenderID        string `json:"sender_id"`
+			Text            string `json:"text"`
+			HasAttachment   bool   `json:"has_attachment"`
+		}
+		readUntriggered := func() ([]untriggeredRecord, error) {
+			var records []untriggeredRecord
+			err := domainjournal.ReplayDir(journalDir, func(rec domainjournal.Record) error {
+				if rec.Event.Domain != "conversation" || rec.Event.Type != "untriggered_inbound" {
+					return nil
+				}
+				var item untriggeredRecord
+				if err := json.Unmarshal(rec.Event.Payload, &item); err != nil {
+					return err
+				}
+				item.Runtime = rec.Event.Trace.Runtime
+				item.Audience = rec.Event.Audience
+				records = append(records, item)
+				return nil
+			})
+			return records, err
+		}
+
+		// Unauthorized channel message must never reach the untriggered journal.
+		unauth := m.message("T1", "C99", "U9", "1700000400.000100", "secret from unallowed channel", nil)
+		h.wait("unauthorized envelope acked", func() bool { return m.acked(unauth) })
+
+		// 1) Smart-mode message that triggers an emoji reaction only (no reply task).
+		reactedEnv := m.message("T1", "C1", "U1", "1700000400.000200", "react-only-chatter", nil)
+		// 2) Attachment-only unaddressed message (addressing LLM returns non-JSON final -> rejected, HasAttachment=true).
+		attachEnv := m.message("T1", "C1", "U2", "1700000400.000300", "", map[string]any{
+			"subtype": "file_share",
+			"files": []map[string]any{{
+				"id":          "F401",
+				"name":        "diagram.png",
+				"mimetype":    "image/png",
+				"size":        512,
+				"url_private": m.srv.URL + "/files/F401.png",
+			}},
+		})
+		h.wait("both allowed group messages recorded in untriggered journal and emoji reaction sent", func() bool {
+			if !m.acked(reactedEnv) || !m.acked(attachEnv) || len(m.callsOf("reactions.add")) < 1 {
+				return false
+			}
+			got, err := readUntriggered()
+			return err == nil && len(got) == 2
+		})
+
+		records, err := readUntriggered()
+		if err != nil {
+			t.Fatalf("ReplayDir() error = %v", err)
+		}
+		if len(records) != 2 {
+			t.Fatalf("untriggered records = %+v, want 2", records)
+		}
+		if records[0].Runtime != "slack" || records[0].Channel != "slack" ||
+			records[0].ConversationKey != "slack:T1:C1" || records[0].Audience != "conversation:slack:T1:C1" ||
+			records[0].MessageID != "1700000400.000200" || records[0].SenderID != "U1" ||
+			records[0].Text != "react-only-chatter" || records[0].HasAttachment {
+			t.Fatalf("records[0] = %+v", records[0])
+		}
+		if records[1].ConversationKey != "slack:T1:C1" || records[1].MessageID != "1700000400.000300" ||
+			records[1].SenderID != "U2" || records[1].Text != "" || !records[1].HasAttachment {
+			t.Fatalf("records[1] = %+v", records[1])
+		}
+		if got := len(m.callsOf("reactions.add")); got != 1 {
+			t.Fatalf("reactions.add calls = %d, want 1", got)
+		}
+		if got := len(h.observedReplies()); got != 0 {
+			t.Fatalf("unexpected replies = %+v", h.observedReplies())
+		}
+	})
+
+	t.Run("disabled writes no untriggered journal events", func(t *testing.T) {
+		h := startSlackWithRunOptions(t, nil, func(opts *RunOptions) {
+			opts.GroupTriggerMode = "strict"
+			opts.RecordUntriggered = false
+		})
+		m := h.mock
+		unaddr := m.message("T1", "C1", "U1", "1700000401.000100", "unaddressed chatter", nil)
+		addr := m.message("T1", "C1", "U1", "1700000401.000200", "<@UBOT> ping", nil)
+		h.wait("addressed reply observed", func() bool {
+			return m.acked(unaddr) && m.acked(addr) && len(h.observedReplies()) == 1
+		})
+
+		journalDir := filepath.Join(h.stateDir, "journal")
+		count := 0
+		if _, statErr := os.Stat(journalDir); statErr == nil {
+			if err := domainjournal.ReplayDir(journalDir, func(rec domainjournal.Record) error {
+				if rec.Event.Domain == "conversation" && rec.Event.Type == "untriggered_inbound" {
+					count++
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("ReplayDir() error = %v", err)
+			}
+		}
+		if count != 0 {
+			t.Fatalf("untriggered journal count = %d, want 0 when RecordUntriggered=false", count)
+		}
+	})
 }

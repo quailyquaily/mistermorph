@@ -183,6 +183,21 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	unregisterContacts := contacts.RegisterPluginChannel(channelID, spec.ContactProtocols)
 	defer unregisterContacts()
 
+	var untriggeredRecorder *runtimecore.UntriggeredRecorder
+	if opts.RecordUntriggered {
+		journalDir := strings.TrimSpace(d.RuntimePaths.JournalDir)
+		if journalDir == "" && strings.TrimSpace(d.RuntimePaths.StateDir) != "" {
+			journalDir = filepath.Join(d.RuntimePaths.StateDir, "journal")
+		}
+		if journalDir != "" {
+			untriggeredRecorder, err = runtimecore.NewUntriggeredRecorder(journalDir)
+			if err != nil {
+				return fmt.Errorf("%s untriggered journal: %w", channelID, err)
+			}
+			defer untriggeredRecorder.Close()
+		}
+	}
+
 	daemonStore := opts.TaskStore
 	if daemonStore == nil {
 		daemonStore, err = daemonruntime.NewTaskViewForTarget(channelID, opts.ServerMaxQueue, daemonruntime.TaskViewConfig{
@@ -676,19 +691,38 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 						},
 					)
 					if reacted || !accepted {
-						if opts.RecordUntriggered && text != "" {
-							stateMu.Lock()
-							history[conversationKey] = chathistory.AppendStored(history[conversationKey], chathistory.ChatHistoryItem{
-								Channel:   channelID,
-								Kind:      chathistory.KindInboundUser,
-								ChatID:    conversationKey,
-								ChatType:  "group",
-								MessageID: ev.MessageID,
-								SentAt:    sentAt,
-								Sender:    chathistory.ChatHistorySender{UserID: ev.SenderID, Nickname: firstNonEmpty(ev.SenderName, ev.SenderID)},
-								Text:      text,
-							})
-							stateMu.Unlock()
+						if opts.RecordUntriggered {
+							if text != "" {
+								stateMu.Lock()
+								history[conversationKey] = chathistory.AppendStored(history[conversationKey], chathistory.ChatHistoryItem{
+									Channel:   channelID,
+									Kind:      chathistory.KindInboundUser,
+									ChatID:    conversationKey,
+									ChatType:  "group",
+									MessageID: ev.MessageID,
+									SentAt:    sentAt,
+									Sender:    chathistory.ChatHistorySender{UserID: ev.SenderID, Nickname: firstNonEmpty(ev.SenderName, ev.SenderID)},
+									Text:      text,
+								})
+								stateMu.Unlock()
+							}
+							if untriggeredRecorder != nil && !ev.SenderIsBot {
+								if recordErr := untriggeredRecorder.Record(runtimecore.UntriggeredMessage{
+									Channel:         channelID,
+									ConversationKey: conversationKey,
+									MessageID:       ev.MessageID,
+									SenderID:        firstNonEmpty(sender.UserID, ev.SenderID),
+									SentAt:          sentAt,
+									Text:            text,
+									HasAttachment:   len(ev.Media) > 0,
+								}); recordErr != nil {
+									logger.Error("plugin_channel_untriggered_journal_append_error",
+										"chat_id", ev.ChatID,
+										"message_id", ev.MessageID,
+										"error", recordErr.Error(),
+									)
+								}
+							}
 						}
 						return nil
 					}
@@ -1832,7 +1866,7 @@ func evaluatePluginGroupTrigger(
 	if err != nil {
 		return false, false
 	}
-	if !ok && strings.TrimSpace(decision.Addressing.Reaction) != "" {
+	if decision.ReactionHandled {
 		return false, true
 	}
 	return ok, false

@@ -148,3 +148,34 @@ func TestUntriggeredRecorderSkipsEmptyMessage(t *testing.T) {
 		t.Fatalf("event count = %d, want 0", count)
 	}
 }
+
+func TestUntriggeredRecorderSupportsPluginChannelsAndRejectsInvalidChannel(t *testing.T) {
+	dir := t.TempDir()
+	recorder, err := NewUntriggeredRecorder(dir)
+	if err != nil {
+		t.Fatalf("NewUntriggeredRecorder() error = %v", err)
+	}
+	t.Cleanup(func() { _ = recorder.Close() })
+
+	if err := recorder.Record(UntriggeredMessage{
+		Channel:         "discord",
+		ConversationKey: "discord:12345",
+		MessageID:       "99",
+		SenderID:        "777",
+		SentAt:          time.Date(2026, 8, 7, 3, 4, 4, 0, time.UTC),
+		Text:            "hello channel",
+	}); err != nil {
+		t.Fatalf("Record(discord) error = %v", err)
+	}
+	for _, bad := range []string{"", "UPPER", "bad/chan"} {
+		if err := recorder.Record(UntriggeredMessage{
+			Channel:         bad,
+			ConversationKey: "c:1",
+			MessageID:       "1",
+			SentAt:          time.Now(),
+			Text:            "x",
+		}); err == nil {
+			t.Fatalf("Record(%q) succeeded, want error", bad)
+		}
+	}
+}
