@@ -409,7 +409,7 @@ Deprecated. These hooks observed the Go Telegram runtime, which the built-in `ch
 | --- | --- |
 | Parameters | `opts integration.MixinOptions` |
 | Returns | `integration.BotRunner`, `error` |
-| Description | Builds a Mixin Messenger runner. Returns an error immediately if the client ID, session ID, or Ed25519 private key is invalid. |
+| Description | Builds a Mixin Messenger runner (the built-in `channel-mixin` plugin, run with these credentials). Returns an error immediately if the client ID, session ID, or Ed25519 private key is invalid. |
 
 ### `(*Runtime).NewWeChatBot(opts WeChatOptions) (BotRunner, error)`
 

@@ -59,7 +59,8 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 - `MISTER_MORPH_LINE_CHANNEL_SECRET`
 - `MISTER_MORPH_LARK_APP_ID`
 - `MISTER_MORPH_LARK_APP_SECRET`
-- `MISTER_MORPH_MIXIN_KEYSTORE_FILE`
+- `MIXIN_KEYSTORE_JSON` (the `channel-mixin` plugin's keystore, as JSON; a plugin variable may not start with `MISTER_MORPH_`)
+- `MISTER_MORPH_MIXIN_KEYSTORE_FILE`, `MISTER_MORPH_MIXIN_KEYSTORE_JSON` (legacy names of the Go runtime, read when the plugin has no keystore of its own)
 - `MISTER_MORPH_WECHAT_BOT_TOKEN`
 - `MISTER_MORPH_WECOM_BOT_ID`
 - `MISTER_MORPH_WECOM_BOT_SECRET`

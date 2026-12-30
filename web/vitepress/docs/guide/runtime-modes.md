@@ -86,13 +86,13 @@ See [`docs/channels/lark.md`](https://github.com/quailyquaily/mistermorph/blob/m
 
 ## Mixin Messenger Bot (`morph mixin`)
 
-Mixin Messenger Blaze WebSocket runtime:
+Mixin Messenger bot over the Blaze WebSocket, run by the built-in `channel-mixin` plugin:
 
 ```bash
 morph mixin --log-level info
 ```
 
-Set `mixin.keystore_file` to the Ed25519 keystore from Mixin Developer Dashboard. See [`docs/channels/mixin.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/mixin.md).
+Save the Ed25519 keystore from Mixin Developer Dashboard in **Settings › Channels › Mixin** (or set `MIXIN_KEYSTORE_JSON`); `mixin.keystore_file` and `--mixin-keystore-file` still work. See [`docs/channels/mixin.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/mixin.md).
 
 ## Discord Bot (`morph plugins channel discord`)
 

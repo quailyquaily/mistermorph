@@ -108,7 +108,7 @@ business output / proactive sender
 - `internal/bus/adapters/slack` (`inbound.go`, `delivery.go`)
 - `internal/bus/adapters/line` (`inbound.go`, `delivery.go` — `reply` token first, fallback `push`)
 - `internal/bus/adapters/lark` (`inbound.go`, `delivery.go`)
-- `internal/bus/adapters/mixin` (`inbound.go`, `delivery.go`)
+- `internal/bus/adapters/mixin` (`delivery.go` for `contacts_send` without a running Mixin channel; `inbound.go` has had no caller since Mixin became the `channel-mixin` plugin)
 - `internal/bus/adapters/accountdm` (`accountdm.go` — shared inbound/delivery adapter for WeChat and WeCom)
 
 ### Slack Thread Handling

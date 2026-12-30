@@ -47,7 +47,7 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 ## Mixin Messenger
 
 - Command: `morph mixin`
-- Purpose: Mixin Blaze WebSocket bot runtime.
+- Purpose: Mixin Messenger bot over the Blaze WebSocket (runs the built-in `channel-mixin` plugin; same as `morph plugins channel mixin`).
 - Docs: [channels/mixin.md](./channels/mixin.md)
 
 ## Discord

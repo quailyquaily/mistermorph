@@ -61,6 +61,6 @@ In addition to all common commands above, terminal chat provides topic managemen
 | Channel | Extra commands |
 |---|---|
 | Telegram | `/id` (chat ID & chat type), `/approve <id>`, `/deny <id>` |
-| Mixin Messenger | `/id` (Mixin conversation UUID & type), `/approve <id>`, `/deny <id>` |
+| Mixin Messenger | `/id` (Mixin conversation UUID & type), `/approve <id>`, `/deny <id>` (also sent by the approval buttons) |
 | Discord | `/id` (chat ID `discord:<channel_id>`, guild ID, type, user ref), `/approve <id>`, `/deny <id>` (plus interactive buttons) |
 | WeChat, WhatsApp, Bluesky DMs, X DMs | `/id` (`<channel>:<peer_id>`, user ref, bot account), `/approve <id>`, `/deny <id>` |

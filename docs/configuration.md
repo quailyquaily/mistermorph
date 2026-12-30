@@ -241,7 +241,7 @@ When `memories.enabled` is `true`, runs with an audience (the owner, a direct-me
 
 - **`morph telegram`** (runs the built-in `channel-telegram` plugin, like `morph plugins channel telegram`)**:** `--telegram-bot-token`, `--telegram-allowed-chat-id` (repeatable), `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`.
 - **`morph slack`:** `--slack-bot-token`, `--slack-app-token`, `--slack-allowed-team-id` (repeatable), `--slack-allowed-channel-id` (repeatable), `--slack-group-trigger-mode`, `--slack-addressing-confidence-threshold`, `--slack-addressing-interject-threshold`, `--slack-task-timeout`, `--slack-max-concurrency`.
-- **Other channel runtimes:** `morph line`, `morph lark`, `morph mixin`, `morph wechat` (run `morph <channel> --help` for channel-specific flags), plus built-in JavaScript channel plugins via `morph plugins channel bluesky` (also `morph bluesky`), `morph plugins channel discord`, `morph plugins channel telegram`, `morph plugins channel whatsapp` (also `morph whatsapp`) and `morph plugins channel x`.
+- **Other channel runtimes:** `morph line`, `morph lark`, `morph wechat` (run `morph <channel> --help` for channel-specific flags), plus built-in JavaScript channel plugins via `morph plugins channel bluesky` (also `morph bluesky`), `morph plugins channel discord`, `morph plugins channel mixin` (also `morph mixin`), `morph plugins channel telegram`, `morph plugins channel whatsapp` (also `morph whatsapp`) and `morph plugins channel x`.
 
 ### Administration Subcommands
 

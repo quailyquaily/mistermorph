@@ -67,6 +67,7 @@ Folders embedded under `internal/plugins/builtin/` unpack automatically to `file
 | --- | --- | --- |
 | `channel-bluesky` | `bluesky` | Embedded JavaScript (`moejs`) channel plugin implementing Bluesky (AT Protocol) direct messages, public mentions, and owner `channel_post`. |
 | `channel-discord` | `discord` | Embedded JavaScript (`moejs`) channel plugin implementing Discord Gateway v10 and REST API v10. |
+| `channel-mixin` | `mixin` | Embedded JavaScript (`moejs`) channel plugin implementing a Mixin Messenger bot over the Blaze WebSocket, with end-to-end encrypted messages. |
 | `channel-slack` | `slack` | Embedded JavaScript (`moejs`) channel plugin implementing Slack Socket Mode and Web API. |
 | `channel-telegram` | `telegram` | Embedded JavaScript (`moejs`) channel plugin implementing the Telegram Bot API by long polling (private chats, groups, forum topics). |
 | `channel-whatsapp` | `whatsapp` | Embedded JavaScript (`moejs`) channel plugin implementing the WhatsApp Agent Platform v1: long-polled updates, verified media downloads, and file, photo, and voice uploads. |
@@ -536,7 +537,7 @@ A native manifest can declare a `channel` adapter backed by an ES module executi
 - **`capabilities`**: Subset of `dm`, `group`, `files`, `photos`, `voice`, `typing`, `edit`, `delete`, `stream`, `reactions`, `approvals`, `questions`, `mentions`, `posts`, and `webhook`:
   - Declaring `stream` + `edit` enables kernel-side live reply streaming (`FinalOutputStreamer` drives `sendText`, throttled `editText`, and `deleteMessage` retraction on tool calls without passing raw token deltas into JS).
   - Declaring `posts` and exporting `createPost(host, req)` exposes the `channel_post` tool and `<prefix>:timeline` virtual delivery target exclusively to owner conversations and scheduled cron/heartbeat runs.
-  - Declaring `files`, `photos`, or `voice` and exporting `sendFile(host, req)` gives the agent the `send_file`, `send_photo`, or `send_voice` tool (each needs `max_file_bytes` and takes files under `file_cache_dir` only). All three call `sendFile`; `req.as` is `"file"`, `"photo"`, or `"voice"` (a module that reads no `as` sends a document).
+  - Declaring `files`, `photos`, or `voice` and exporting `sendFile(host, req)` gives the agent the `send_file`, `send_photo`, or `send_voice` tool (each needs `max_file_bytes` and takes files under `file_cache_dir` only). All three call `sendFile`; `req.as` is `"file"`, `"photo"`, or `"voice"` (a module that reads no `as` sends a document). With `as: "photo"`, `req.width` and `req.height` give the picture's size in pixels when the runtime could read it (a PNG, JPEG, or GIF); they are absent otherwise.
   - Declaring `questions` and exporting `sendQuestion(host, req)` gives the agent the `ask_user` tool in direct messages with a person (never in groups, public mentions, or for a bot sender). See [Questions](#questions).
   - Declaring `webhook` and exporting `onWebhook(host, req)` gives the channel an HTTP address the messaging service can call, and makes `run(host)` optional (see [Inbound webhooks](#inbound-webhooks)).
 - **`login`**: Optional interactive sign-in for services whose credentials are not typed but obtained by scanning a QR code or entering a code (see [Interactive sign-in](#interactive-sign-in-channellogin)).
@@ -727,7 +728,7 @@ morph plugins channel ./my-channel-plugin --webhook-listen 127.0.0.1:8788
 
 The interface is written down as a TypeScript declaration file, [`assets/schema/morph-plugin-channel.d.ts`](../assets/schema/morph-plugin-channel.d.ts): every function the runtime calls with its request and result, the events a module hands to `host.deliver`, and the channel's `host`, each with what it is for. [`assets/schema/morph-plugin-channel.example.js`](../assets/schema/morph-plugin-channel.example.js) beside it is a module to start from, against a made-up HTTP service; it shows how a module names the declaration file so that an editor checks it.
 
-Complete reference implementations live in `internal/plugins/builtin/channel-bluesky` (`bluesky`), `internal/plugins/builtin/channel-discord` (`discord`), `internal/plugins/builtin/channel-slack` (`slack`), `internal/plugins/builtin/channel-telegram` (`telegram`), `internal/plugins/builtin/channel-whatsapp` (`whatsapp`), and `internal/plugins/builtin/channel-x` (`x`).
+Complete reference implementations live in `internal/plugins/builtin/channel-bluesky` (`bluesky`), `internal/plugins/builtin/channel-discord` (`discord`), `internal/plugins/builtin/channel-mixin` (`mixin`), `internal/plugins/builtin/channel-slack` (`slack`), `internal/plugins/builtin/channel-telegram` (`telegram`), `internal/plugins/builtin/channel-whatsapp` (`whatsapp`), and `internal/plugins/builtin/channel-x` (`x`).
 
 ### Checking a plugin
 

@@ -656,7 +656,7 @@ Pass `path` to deliver one local file per call along the contact's normal channe
 | Slack | External upload shared into target channel; max `20` MiB | Sent as the upload's initial comment |
 | Lark | File message to chat or user; max `20` MiB | Always sent as a separate follow-up message |
 | Discord | Channel attachment (opens DM when needed); max `10` MiB | Attached up to `2,000` chars; longer captions follow as a separate message |
-| Mixin | Data attachment in conversation; max `20` MiB | Always sent as a separate follow-up message |
+| Mixin | Data attachment in conversation (through the `channel-mixin` plugin when it runs in the same process, else the Mixin API directly); max `20` MiB | Always sent as a separate follow-up message |
 | WeChat | Sent via the active in-process channel runtime (images/videos sent as media, matching `send_file`); fails if that runtime is not running in the same process | Handled natively by the channel's file transport |
 | WhatsApp | Sent via the `channel-whatsapp` plugin running in the same process; fails if it is not running | Uploaded and sent as a document |
 | Agent Link (`mm:`) | Transferred over Agent Link into recipient's `file_cache_dir`; max `64` MiB when every hop supports `files_stream`, else `2` MiB | Delivered as the message text |
@@ -1057,7 +1057,7 @@ Purpose: send a cached image into the active chat rendered inline as a photo. De
 | `caption` | `string` | No | Empty | Optional photo caption. |
 
 Constraints:
-- Available in Telegram, Lark, and Mixin runtimes, and in the WhatsApp plugin channel (JPEG or PNG; another type goes as a document).
+- Available in the Telegram and Lark runtimes, and in the Mixin (a PNG, JPEG or GIF; another type goes as a file) and WhatsApp (JPEG or PNG; another type goes as a document) plugin channels.
 - Confined strictly to files under `file_cache_dir` (directories are rejected). Use `send_file` instead when the recipient needs the uncompressed original file as a document.
 
 ---
@@ -1073,7 +1073,7 @@ Purpose: send a local audio file (`.ogg`/Opus recommended) as an inline voice me
 | `filename` | `string` | No | `basename(path)` | Display filename (Telegram only). |
 
 Constraints:
-- Available in Telegram, Lark, and Mixin runtimes, and in the WhatsApp plugin channel; confined to `file_cache_dir` and channel audio size limits.
+- Available in the Telegram and Lark runtimes, and in the Mixin and WhatsApp plugin channels; confined to `file_cache_dir` and channel audio size limits.
 
 ---
 
