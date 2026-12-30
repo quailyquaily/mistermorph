@@ -1,6 +1,6 @@
 ---
 branch: factory/FT391-builtin-channel-telegram-plugin-and-retire-go-runtime
-round: 2
+round: 3
 ---
 # Replace native Go Telegram runtime with built-in channel-telegram JS plugin
 
@@ -173,3 +173,18 @@ notes:
 - [P2] internal/plugins/builtin/channel-telegram/channel.js:1000: file captions over Telegram's 1024 UTF-16-unit limit are still silently truncated (known from the previous review).
 
 The other five P1 findings from 2026-12-30 10:49 are resolved: morph telegram loads the built-in via Store.LoadBuiltin (bare names resolve to installed/built-in before cwd folders); token precedence plugin > legacy config > env now holds under Viper AutomaticEnv with a real-reader test; tg:<chat>/<thread> is accepted by refid and bus conversation-key parsing alongside the old `_` form end to end; ObservePluginChannelSender records TGUsername/TGUserID/TGPrivateChatID/TGGroupChatIDs for Telegram; workspace files are staged into the file cache by the live sender with the host ResolveFile restriction unchanged. Tests at 5fdf83f1d: factory gate (gofmt clean, go vet ./..., go test ./...) passes, 184 packages ok (coder-run). No never paths touched; not checked: live Telegram service, browser console.
+
+## factory · 2026-12-30 15:33
+Fix round 3 built on `factory/FT391-builtin-channel-telegram-plugin-and-retire-go-runtime` (1 commit on `5fdf83f1d`, head `b1a1ebb0a`, pushed). The one P1 left from the 2026-12-30 13:39 review is addressed; the earlier plan stands with no replan.
+
+`PARK_MAX_AGE_MS` and the 24-hour drop in `createInbox.take()` are gone: once the plugin parks an unhandled update and advances the getUpdates offset past it, Telegram can never redeliver it, so age-based eviction lost the failing head update and any behind-head updates of the same chat that were never attempted. Parked updates now retry with backoff (1s doubling to 60s) for as long as the trouble lasts, including across restarts; later updates of the same chat wait behind the parked one, other chats keep flowing; above 200 parked updates the offset is held at the first that does not fit. Storage ordering was also hardened: in-memory `parked`/`offset` update only after `host.storage.set` succeeds, `saveOffset` enforces monotonic advance, loaded parked entries are sorted by update_id, and a lane resets its retry count to 1 when partial progress advances to a new head. The `{update, parkedAt}` storage schema is kept for compatibility/diagnostics; `parkedAt` no longer expires anything. Docs (`docs/channels/telegram.md`) updated to match.
+
+Decisions: retry indefinitely with capped backoff instead of a dead-letter queue — preserves per-chat ordering and guarantees no message loss across multi-day outages without manual replay. Test-only timing overrides (`_retry_base_ms`/`_retry_max_ms`) added inside channel.js, no manifest schema change.
+
+Installs: none.
+
+Tests: new test drives a parked update past 25h/72h (persisted `parkedAt` backdated) through a restart while its chat is still blocked, then unblocks and verifies every update arrives once, in order (32 on another chat, then 11, 12, 13); the earlier retry test now goes well past the old five-try boundary (>=8 failed tries before restart, >=6 after, hitting the backoff cap) with same-chat ordering held. Manager re-ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` — exit 0, 184 packages ok. Console untouched this round, so nsh check/test.sh not re-run (round 1 passed them).
+
+Not checked: live Telegram Bot API over a real multi-day outage (mock Bot API only); console not viewed in a browser.
+
+Written outside worktree/TMPDIR: coder-run harness logs under `~/.gemini/antigravity-cli/brain/...` (not written by the coder directly) and the manager's own verification log `/tmp/ft391-verify.log`.
