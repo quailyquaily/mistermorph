@@ -1195,6 +1195,12 @@ func executePluginTask(
 		routePurpose = llmutil.RoutePurposeThink
 		reasoningEffort = llmutil.ReasoningEffortXHigh
 	}
+	if taskText == "" {
+		return pluginTaskOutcome{}, fmt.Errorf("empty %s task", j.ChannelID)
+	}
+	// Tool, skill, MCP and job references come only from the post being answered, never from
+	// older posts prepended as thread context.
+	referenceText := taskText
 	if len(j.ThreadContext) > 0 {
 		taskText = "Thread context (earlier posts):\n" + strings.Join(j.ThreadContext, "\n---\n") + "\n\nPost to reply to:\n" + taskText
 	}
@@ -1332,6 +1338,7 @@ func executePluginTask(
 
 	req := taskruntime.RunRequest{
 		Task:                    taskText,
+		ReferenceText:           referenceText,
 		Model:                   strings.TrimSpace(mainRoute.ClientConfig.Model),
 		Route:                   &mainRoute,
 		RoutePurpose:            routePurpose,
