@@ -195,7 +195,6 @@ function buildEmptyLLMForm() {
 
 const EMPTY_CHANNELS = {
   telegram: () => ({ bot_token: "", allowed_chat_ids_text: "", group_trigger_mode: "talkative" }),
-  slack: () => ({ bot_token: "", app_token: "", allowed_team_ids_text: "", allowed_channel_ids_text: "", group_trigger_mode: "talkative" }),
   line: () => ({ channel_access_token: "", channel_secret: "", allowed_group_ids_text: "", group_trigger_mode: "talkative" }),
   lark: () => ({ app_id: "", app_secret: "", allowed_chat_ids_text: "", group_trigger_mode: "talkative" }),
   // WeChat has nothing to edit: the bot comes from QR login (its token never reaches the browser),
@@ -477,7 +476,6 @@ export function createSettingsStore() {
     mcp: reactiveRecord({ servers: [] as any[] }),
     managedRuntimes: reactiveRecord({ ...MANAGED_RUNTIME_DEFAULTS }) as unknown as Record<string, boolean>,
     telegram: reactiveRecord(EMPTY_CHANNELS.telegram()) as Record<string, any>,
-    slack: reactiveRecord(EMPTY_CHANNELS.slack()) as Record<string, any>,
     line: reactiveRecord(EMPTY_CHANNELS.line()) as Record<string, any>,
     lark: reactiveRecord(EMPTY_CHANNELS.lark()) as Record<string, any>,
     mixin: reactiveRecord(EMPTY_CHANNELS.mixin()) as Record<string, any>,
@@ -494,7 +492,7 @@ export function createSettingsStore() {
   // False for a runtime too old to report a set: it would ignore one sent to it.
   const agentNameSetSupported = signal(true);
   const avatarNameSetSupported = signal(true);
-  type ChannelKind = "telegram" | "slack" | "line" | "lark" | "mixin" | "wechat" | "whatsapp" | "bluesky" | "guard";
+  type ChannelKind = "telegram" | "line" | "lark" | "mixin" | "wechat" | "whatsapp" | "bluesky" | "guard";
   const channelState = (kind: string) => (state as any)[kind] as Record<string, any> | undefined;
 
   /* --- agent --- */
@@ -684,7 +682,7 @@ export function createSettingsStore() {
   const pluginChannelConfigError = signal("");
   const pluginChannelWorking = signal(false);
   const loadedConsole: Record<string, ReturnType<typeof signal<string>>> = {};
-  for (const scope of ["runtimes", "telegram", "slack", "line", "lark", "mixin", "whatsapp", "bluesky", "guard"]) {
+  for (const scope of ["runtimes", "telegram", "line", "lark", "mixin", "whatsapp", "bluesky", "guard"]) {
     loadedConsole[scope] = signal("");
   }
 
@@ -892,14 +890,6 @@ export function createSettingsStore() {
         allowed_chat_ids: parseConfigListText(state.telegram.allowed_chat_ids_text),
         group_trigger_mode: normalizeConsoleGroupTriggerMode(state.telegram.group_trigger_mode),
       }),
-    slack: () =>
-      JSON.stringify({
-        bot_token: trimText(state.slack.bot_token),
-        app_token: trimText(state.slack.app_token),
-        allowed_team_ids: parseConfigListText(state.slack.allowed_team_ids_text),
-        allowed_channel_ids: parseConfigListText(state.slack.allowed_channel_ids_text),
-        group_trigger_mode: normalizeConsoleGroupTriggerMode(state.slack.group_trigger_mode),
-      }),
     line: () =>
       JSON.stringify({
         channel_access_token: trimText(state.line.channel_access_token),
@@ -944,7 +934,6 @@ export function createSettingsStore() {
   // Secret fields whose edit alone makes a scope dirty (a stored secret shows no value to compare).
   const CONSOLE_SECRET_KEYS: Record<string, string[]> = {
     telegram: ["telegram.bot_token"],
-    slack: ["slack.bot_token", "slack.app_token"],
     line: ["line.channel_access_token", "line.channel_secret"],
     lark: ["lark.app_secret"],
     whatsapp: ["whatsapp.api_token"],
@@ -1225,7 +1214,6 @@ export function createSettingsStore() {
   const CONSOLE_SECTION_TARGETS: Record<string, [string, string][]> = {
     channels: [
       ["telegram", "settings_console_telegram_title"],
-      ["slack", "settings_console_slack_title"],
       ["line", "settings_console_line_title"],
       ["lark", "settings_console_lark_title"],
       ["mixin", "settings_console_mixin_title"],
@@ -3030,7 +3018,6 @@ export function createSettingsStore() {
   const CONSOLE_DRAFT_SCOPES = [
     { id: "runtimes", slice: () => state.managedRuntimes },
     { id: "telegram", slice: () => state.telegram },
-    { id: "slack", slice: () => state.slack },
     { id: "line", slice: () => state.line },
     { id: "lark", slice: () => state.lark },
     { id: "mixin", slice: () => state.mixin },
@@ -3052,12 +3039,11 @@ export function createSettingsStore() {
     for (const entry of values) {
       if (typeof entry === "string" && isPluginChannelId(entry)) {
         nextPluginRuntimes[entry] = true;
-      } else if (entry === "discord" || entry === "x") {
+      } else if (entry === "discord" || entry === "x" || entry === "slack") {
         nextPluginRuntimes[`plugin:${entry}`] = true;
       }
     }
     const telegram = obj(data?.telegram);
-    const slack = obj(data?.slack);
     const line = obj(data?.line);
     const lark = obj(data?.lark);
     const mixin = obj(data?.mixin);
@@ -3086,11 +3072,6 @@ export function createSettingsStore() {
       state.telegram.bot_token = str(telegram.bot_token);
       state.telegram.allowed_chat_ids_text = formatConfigList(telegram.allowed_chat_ids);
       state.telegram.group_trigger_mode = normalizeConsoleGroupTriggerMode(telegram.group_trigger_mode);
-      state.slack.bot_token = str(slack.bot_token);
-      state.slack.app_token = str(slack.app_token);
-      state.slack.allowed_team_ids_text = formatConfigList(slack.allowed_team_ids);
-      state.slack.allowed_channel_ids_text = formatConfigList(slack.allowed_channel_ids);
-      state.slack.group_trigger_mode = normalizeConsoleGroupTriggerMode(slack.group_trigger_mode);
       state.line.channel_access_token = str(line.channel_access_token);
       state.line.channel_secret = str(line.channel_secret);
       state.line.allowed_group_ids_text = formatConfigList(line.allowed_group_ids);
@@ -3554,13 +3535,6 @@ export function createSettingsStore() {
       group_trigger_mode: normalizeConsoleGroupTriggerMode(state.telegram.group_trigger_mode),
     };
     telegram.bot_token = secret("telegram", "bot_token");
-    const slack: Record<string, any> = {
-      allowed_team_ids: parseConfigListText(state.slack.allowed_team_ids_text),
-      allowed_channel_ids: parseConfigListText(state.slack.allowed_channel_ids_text),
-      group_trigger_mode: normalizeConsoleGroupTriggerMode(state.slack.group_trigger_mode),
-    };
-    slack.bot_token = secret("slack", "bot_token");
-    slack.app_token = secret("slack", "app_token");
     const line: Record<string, any> = {
       allowed_group_ids: parseConfigListText(state.line.allowed_group_ids_text),
       group_trigger_mode: normalizeConsoleGroupTriggerMode(state.line.group_trigger_mode),
@@ -3597,7 +3571,7 @@ export function createSettingsStore() {
       redaction: { enabled: !!state.guard.redaction_enabled },
       approvals: { enabled: !!state.guard.approvals_enabled },
     };
-    const all: Record<string, any> = { managed_runtimes, telegram, slack, line, lark, mixin, whatsapp, bluesky, guard };
+    const all: Record<string, any> = { managed_runtimes, telegram, line, lark, mixin, whatsapp, bluesky, guard };
     if (target === "runtimes") return { managed_runtimes };
     if (target in all) return { [target]: all[target] };
     return all;
@@ -3607,7 +3581,7 @@ export function createSettingsStore() {
     target: string | string[] = "all",
     { notify = true, configUpdate = null as ConfigUpdate | null } = {},
   ) {
-    const known = ["runtimes", "telegram", "slack", "line", "lark", "mixin", "whatsapp", "bluesky", "guard"];
+    const known = ["runtimes", "telegram", "line", "lark", "mixin", "whatsapp", "bluesky", "guard"];
     const requested = Array.isArray(target) ? target.map(String) : [String(target)];
     const targets = requested.includes("all") ? ["all"] : requested.filter((item) => known.includes(item));
     if (!untracked(selectedEndpointIsConsole) || targets.length === 0) return false;

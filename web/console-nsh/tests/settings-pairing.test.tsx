@@ -65,7 +65,6 @@ function consolePayload(overrides: Record<string, unknown> = {}) {
     config_revision: "rev-1",
     managed_runtimes: [],
     telegram: {},
-    slack: {},
     guard: { enabled: true, network: { url_fetch: { allowed_url_prefixes: ["https://"] } } },
     secret_fields: {},
     env_managed: {},

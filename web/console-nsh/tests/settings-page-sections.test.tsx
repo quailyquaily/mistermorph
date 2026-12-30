@@ -39,7 +39,6 @@ function consoleSettings(overrides: Record<string, unknown> = {}) {
     config_revision: "rev-1",
     managed_runtimes: ["telegram"],
     telegram: { bot_token: "", allowed_chat_ids: ["42"], group_trigger_mode: "smart" },
-    slack: {},
     guard: { enabled: true, network: { url_fetch: { allowed_url_prefixes: ["https://"] } } },
     secret_fields: { telegram: { bot_token: { configured: true, editable: true } } },
     env_managed: {},
