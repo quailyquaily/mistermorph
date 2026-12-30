@@ -37,14 +37,6 @@ type consoleTelegramSettingsPayload struct {
 	GroupTriggerMode string   `json:"group_trigger_mode"`
 }
 
-type consoleSlackSettingsPayload struct {
-	BotToken          string   `json:"bot_token"`
-	AppToken          string   `json:"app_token"`
-	AllowedTeamIDs    []string `json:"allowed_team_ids"`
-	AllowedChannelIDs []string `json:"allowed_channel_ids"`
-	GroupTriggerMode  string   `json:"group_trigger_mode"`
-}
-
 type consoleLineSettingsPayload struct {
 	ChannelAccessToken string   `json:"channel_access_token"`
 	ChannelSecret      string   `json:"channel_secret"`
@@ -110,7 +102,6 @@ type consoleGuardSettingsPayload struct {
 type consoleSettingsPayload struct {
 	ManagedRuntimes []string                       `json:"managed_runtimes"`
 	Telegram        consoleTelegramSettingsPayload `json:"telegram"`
-	Slack           consoleSlackSettingsPayload    `json:"slack"`
 	Line            consoleLineSettingsPayload     `json:"line"`
 	Lark            consoleLarkSettingsPayload     `json:"lark"`
 	Mixin           consoleMixinSettingsPayload    `json:"mixin"`
@@ -124,14 +115,6 @@ type consoleTelegramSettingsUpdatePayload struct {
 	BotToken         *string   `json:"bot_token,omitempty"`
 	AllowedChatIDs   *[]string `json:"allowed_chat_ids,omitempty"`
 	GroupTriggerMode *string   `json:"group_trigger_mode,omitempty"`
-}
-
-type consoleSlackSettingsUpdatePayload struct {
-	BotToken          *string   `json:"bot_token,omitempty"`
-	AppToken          *string   `json:"app_token,omitempty"`
-	AllowedTeamIDs    *[]string `json:"allowed_team_ids,omitempty"`
-	AllowedChannelIDs *[]string `json:"allowed_channel_ids,omitempty"`
-	GroupTriggerMode  *string   `json:"group_trigger_mode,omitempty"`
 }
 
 type consoleLineSettingsUpdatePayload struct {
@@ -195,7 +178,6 @@ type consoleSettingsUpdatePayload struct {
 	Reset           []string                              `json:"reset,omitempty"`
 	ManagedRuntimes *[]string                             `json:"managed_runtimes,omitempty"`
 	Telegram        *consoleTelegramSettingsUpdatePayload `json:"telegram,omitempty"`
-	Slack           *consoleSlackSettingsUpdatePayload    `json:"slack,omitempty"`
 	Line            *consoleLineSettingsUpdatePayload     `json:"line,omitempty"`
 	Lark            *consoleLarkSettingsUpdatePayload     `json:"lark,omitempty"`
 	Mixin           *consoleMixinSettingsUpdatePayload    `json:"mixin,omitempty"`
@@ -210,7 +192,6 @@ type consoleSettingsUpdatePayload struct {
 
 type consoleSettingsEnvManagedPayload struct {
 	Telegram map[string]agentsettings.EnvManagedField `json:"telegram,omitempty"`
-	Slack    map[string]agentsettings.EnvManagedField `json:"slack,omitempty"`
 	Line     map[string]agentsettings.EnvManagedField `json:"line,omitempty"`
 	Lark     map[string]agentsettings.EnvManagedField `json:"lark,omitempty"`
 	Mixin    map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
@@ -221,7 +202,6 @@ type consoleSettingsEnvManagedPayload struct {
 
 type consoleSettingsSecretFieldsPayload struct {
 	Telegram map[string]agentsettings.SecretFieldStatus `json:"telegram,omitempty"`
-	Slack    map[string]agentsettings.SecretFieldStatus `json:"slack,omitempty"`
 	Line     map[string]agentsettings.SecretFieldStatus `json:"line,omitempty"`
 	Lark     map[string]agentsettings.SecretFieldStatus `json:"lark,omitempty"`
 	WeChat   map[string]agentsettings.SecretFieldStatus `json:"wechat,omitempty"`
@@ -241,12 +221,6 @@ func prepareConsoleSecretUpdates(ctx context.Context, req *consoleSettingsUpdate
 	fields := make([]secretField, 0, 6)
 	if req.Telegram != nil {
 		fields = append(fields, secretField{name: "telegram.bot_token", value: &req.Telegram.BotToken})
-	}
-	if req.Slack != nil {
-		fields = append(fields,
-			secretField{name: "slack.bot_token", value: &req.Slack.BotToken},
-			secretField{name: "slack.app_token", value: &req.Slack.AppToken},
-		)
 	}
 	if req.Line != nil {
 		fields = append(fields,
@@ -341,7 +315,6 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{
 		"managed_runtimes": settings.ManagedRuntimes,
 		"telegram":         settings.Telegram,
-		"slack":            settings.Slack,
 		"line":             settings.Line,
 		"lark":             settings.Lark,
 		"mixin":            settings.Mixin,
@@ -464,7 +437,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	next := current
 	serialized := snapshot.Data
-	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Telegram != nil || req.Slack != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.WhatsApp != nil || req.Bluesky != nil || req.Guard != nil
+	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Telegram != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.WhatsApp != nil || req.Bluesky != nil || req.Guard != nil
 	if hasLegacyUpdate {
 		next, err = normalizeConsoleSettingsUpdatePayload(current, req)
 		if err != nil {
@@ -615,7 +588,6 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		"ok":               true,
 		"managed_runtimes": next.ManagedRuntimes,
 		"telegram":         next.Telegram,
-		"slack":            next.Slack,
 		"line":             next.Line,
 		"lark":             next.Lark,
 		"mixin":            next.Mixin,
@@ -686,13 +658,6 @@ func writeConsoleSettings(configPath string, values consoleSettingsPayload) ([]b
 	setMappingOrderedStringList(telegramNode, "allowed_chat_ids", normalizeConsoleStringList(values.Telegram.AllowedChatIDs))
 	configbootstrap.SetOrDeleteMappingScalar(telegramNode, "group_trigger_mode", strings.TrimSpace(values.Telegram.GroupTriggerMode))
 
-	slackNode := configbootstrap.EnsureMappingValue(root, "slack")
-	configbootstrap.SetOrDeleteMappingScalar(slackNode, "bot_token", strings.TrimSpace(values.Slack.BotToken))
-	configbootstrap.SetOrDeleteMappingScalar(slackNode, "app_token", strings.TrimSpace(values.Slack.AppToken))
-	setMappingOrderedStringList(slackNode, "allowed_team_ids", normalizeConsoleStringList(values.Slack.AllowedTeamIDs))
-	setMappingOrderedStringList(slackNode, "allowed_channel_ids", normalizeConsoleStringList(values.Slack.AllowedChannelIDs))
-	configbootstrap.SetOrDeleteMappingScalar(slackNode, "group_trigger_mode", strings.TrimSpace(values.Slack.GroupTriggerMode))
-
 	lineNode := configbootstrap.EnsureMappingValue(root, "line")
 	configbootstrap.SetOrDeleteMappingScalar(lineNode, "channel_access_token", strings.TrimSpace(values.Line.ChannelAccessToken))
 	configbootstrap.SetOrDeleteMappingScalar(lineNode, "channel_secret", strings.TrimSpace(values.Line.ChannelSecret))
@@ -757,13 +722,6 @@ func readConsoleSettingsFromReader(r interface {
 			AllowedChatIDs:   normalizeConsoleStringList(r.GetStringSlice("telegram.allowed_chat_ids")),
 			GroupTriggerMode: normalizeConsoleGroupTriggerMode(strings.TrimSpace(r.GetString("telegram.group_trigger_mode"))),
 		},
-		Slack: consoleSlackSettingsPayload{
-			BotToken:          strings.TrimSpace(r.GetString("slack.bot_token")),
-			AppToken:          strings.TrimSpace(r.GetString("slack.app_token")),
-			AllowedTeamIDs:    normalizeConsoleStringList(r.GetStringSlice("slack.allowed_team_ids")),
-			AllowedChannelIDs: normalizeConsoleStringList(r.GetStringSlice("slack.allowed_channel_ids")),
-			GroupTriggerMode:  normalizeConsoleGroupTriggerMode(strings.TrimSpace(r.GetString("slack.group_trigger_mode"))),
-		},
 		Line: consoleLineSettingsPayload{
 			ChannelAccessToken: strings.TrimSpace(r.GetString("line.channel_access_token")),
 			ChannelSecret:      strings.TrimSpace(r.GetString("line.channel_secret")),
@@ -827,13 +785,6 @@ func normalizeConsoleSettingsPayload(in consoleSettingsPayload) (consoleSettings
 			BotToken:         strings.TrimSpace(in.Telegram.BotToken),
 			AllowedChatIDs:   telegramAllowed,
 			GroupTriggerMode: normalizeConsoleGroupTriggerMode(strings.TrimSpace(in.Telegram.GroupTriggerMode)),
-		},
-		Slack: consoleSlackSettingsPayload{
-			BotToken:          strings.TrimSpace(in.Slack.BotToken),
-			AppToken:          strings.TrimSpace(in.Slack.AppToken),
-			AllowedTeamIDs:    normalizeConsoleStringList(in.Slack.AllowedTeamIDs),
-			AllowedChannelIDs: normalizeConsoleStringList(in.Slack.AllowedChannelIDs),
-			GroupTriggerMode:  normalizeConsoleGroupTriggerMode(strings.TrimSpace(in.Slack.GroupTriggerMode)),
 		},
 		Line: consoleLineSettingsPayload{
 			ChannelAccessToken: strings.TrimSpace(in.Line.ChannelAccessToken),
@@ -904,23 +855,6 @@ func normalizeConsoleSettingsUpdatePayload(
 		}
 		if in.Telegram.GroupTriggerMode != nil {
 			next.Telegram.GroupTriggerMode = normalizeConsoleGroupTriggerMode(*in.Telegram.GroupTriggerMode)
-		}
-	}
-	if in.Slack != nil {
-		if in.Slack.BotToken != nil {
-			next.Slack.BotToken = strings.TrimSpace(*in.Slack.BotToken)
-		}
-		if in.Slack.AppToken != nil {
-			next.Slack.AppToken = strings.TrimSpace(*in.Slack.AppToken)
-		}
-		if in.Slack.AllowedTeamIDs != nil {
-			next.Slack.AllowedTeamIDs = normalizeConsoleStringList(*in.Slack.AllowedTeamIDs)
-		}
-		if in.Slack.AllowedChannelIDs != nil {
-			next.Slack.AllowedChannelIDs = normalizeConsoleStringList(*in.Slack.AllowedChannelIDs)
-		}
-		if in.Slack.GroupTriggerMode != nil {
-			next.Slack.GroupTriggerMode = normalizeConsoleGroupTriggerMode(*in.Slack.GroupTriggerMode)
 		}
 	}
 	if in.Line != nil {
@@ -1047,11 +981,6 @@ func buildConsoleSettingsResponseView(
 		configbootstrap.FindMappingValue(root, "telegram"),
 		envManaged.Telegram,
 	)
-	settings.Slack, envManaged.Slack = buildConsoleSlackSettingsResponseView(
-		settings.Slack,
-		configbootstrap.FindMappingValue(root, "slack"),
-		envManaged.Slack,
-	)
 	settings.Line, envManaged.Line = buildConsoleLineSettingsResponseView(
 		settings.Line,
 		configbootstrap.FindMappingValue(root, "line"),
@@ -1070,9 +999,6 @@ func buildConsoleSettingsResponseView(
 	if len(envManaged.Telegram) == 0 {
 		envManaged.Telegram = nil
 	}
-	if len(envManaged.Slack) == 0 {
-		envManaged.Slack = nil
-	}
 	if len(envManaged.Line) == 0 {
 		envManaged.Line = nil
 	}
@@ -1087,8 +1013,6 @@ func buildConsoleSettingsResponseView(
 	envManaged.Bluesky = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "bluesky"), envManaged.Bluesky, "app_password")
 	secretFields := buildConsoleSettingsSecretFields(root, envManaged)
 	settings.Telegram.BotToken = ""
-	settings.Slack.BotToken = ""
-	settings.Slack.AppToken = ""
 	settings.Line.ChannelAccessToken = ""
 	settings.Line.ChannelSecret = ""
 	settings.Lark.AppSecret = ""
@@ -1104,11 +1028,6 @@ func buildConsoleSettingsSecretFields(root *yaml.Node, envManaged consoleSetting
 			configbootstrap.FindMappingValue(root, "telegram"),
 			envManaged.Telegram,
 			"bot_token",
-		),
-		Slack: consoleSettingsSecretStatuses(
-			configbootstrap.FindMappingValue(root, "slack"),
-			envManaged.Slack,
-			"bot_token", "app_token",
 		),
 		Line: consoleSettingsSecretStatuses(
 			configbootstrap.FindMappingValue(root, "line"),
@@ -1197,24 +1116,6 @@ func consoleSettingsEnvManagedFields(node *yaml.Node, envManaged map[string]agen
 		return nil
 	}
 	return envManaged
-}
-
-func buildConsoleSlackSettingsResponseView(
-	settings consoleSlackSettingsPayload,
-	node *yaml.Node,
-	envManaged map[string]agentsettings.EnvManagedField,
-) (consoleSlackSettingsPayload, map[string]agentsettings.EnvManagedField) {
-	envManaged = applyConsoleSettingsYAMLEnvManaged(node, envManaged, "bot_token", "app_token")
-	if _, ok := envManaged["bot_token"]; ok && consoleSettingsShouldHideSensitiveField(node, "bot_token") {
-		settings.BotToken = ""
-	}
-	if _, ok := envManaged["app_token"]; ok && consoleSettingsShouldHideSensitiveField(node, "app_token") {
-		settings.AppToken = ""
-	}
-	if len(envManaged) == 0 {
-		return settings, nil
-	}
-	return settings, envManaged
 }
 
 func buildConsoleLineSettingsResponseView(
@@ -1345,18 +1246,6 @@ func currentConsoleSettingsEnvManaged() consoleSettingsEnvManagedPayload {
 	var out consoleSettingsEnvManagedPayload
 	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_TELEGRAM_BOT_TOKEN"); ok {
 		out.Telegram = map[string]agentsettings.EnvManagedField{"bot_token": field}
-	}
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_SLACK_BOT_TOKEN"); ok {
-		if out.Slack == nil {
-			out.Slack = map[string]agentsettings.EnvManagedField{}
-		}
-		out.Slack["bot_token"] = field
-	}
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_SLACK_APP_TOKEN"); ok {
-		if out.Slack == nil {
-			out.Slack = map[string]agentsettings.EnvManagedField{}
-		}
-		out.Slack["app_token"] = field
 	}
 	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN"); ok {
 		out.Line = map[string]agentsettings.EnvManagedField{"channel_access_token": field}

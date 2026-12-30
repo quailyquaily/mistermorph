@@ -60,7 +60,7 @@ func TestConsoleOverviewRunningTasks(t *testing.T) {
 	// there but Lark has stopped; Discord runs and is idle.
 	rt.SetManagedRuntimeTasks("telegram", newChannelTaskStore(t, "telegram", 2))
 	rt.SetManagedRuntimeRunning("telegram", true)
-	rt.SetManagedRuntimeRunning("slack", true)
+	rt.SetManagedRuntimeRunning("plugin:slack", true)
 	rt.SetManagedRuntimeTasks("lark", newChannelTaskStore(t, "lark", 1))
 	rt.SetManagedRuntimeRunning("lark", true)
 	rt.SetManagedRuntimeRunning("lark", false)

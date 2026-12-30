@@ -205,7 +205,15 @@ func TestManagedRuntimeSupervisorReloadDisablesTelegramMissingToken(t *testing.T
 	}
 }
 
+func clearSlackTestEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "MISTER_MORPH_SLACK_BOT_TOKEN", "MISTER_MORPH_SLACK_APP_TOKEN"} {
+		t.Setenv(name, "")
+	}
+}
+
 func TestManagedRuntimeSupervisorReloadDisablesSlackMissingTokens(t *testing.T) {
+	clearSlackTestEnv(t)
 	cases := []struct {
 		name    string
 		setNext func(*viper.Viper)
@@ -222,13 +230,14 @@ func TestManagedRuntimeSupervisorReloadDisablesSlackMissingTokens(t *testing.T) 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			local := &consoleLocalRuntime{managedRuntimeRunning: map[string]bool{}}
-			local.SetManagedRuntimeRunning("slack", true)
+			local.SetManagedRuntimeRunning("plugin:slack", true)
 			supervisor := newManagedRuntimeSupervisor(local, false, false)
 			supervisor.parentCtx = context.Background()
 			supervisor.configReader = viper.New()
-			supervisor.kinds = []string{"slack"}
+			supervisor.kinds = []string{"plugin:slack"}
 
 			next := viper.New()
+			next.Set("file_state_dir", t.TempDir())
 			next.Set("console.managed_runtimes", []string{"slack"})
 			if tc.setNext != nil {
 				tc.setNext(next)
@@ -244,7 +253,7 @@ func TestManagedRuntimeSupervisorReloadDisablesSlackMissingTokens(t *testing.T) 
 			if len(supervisor.kinds) != 0 {
 				t.Fatalf("kinds = %#v, want empty", supervisor.kinds)
 			}
-			if local.isManagedRuntimeRunning("slack") {
+			if local.isManagedRuntimeRunning("plugin:slack") {
 				t.Fatal("slack running = true, want false")
 			}
 		})
@@ -252,6 +261,7 @@ func TestManagedRuntimeSupervisorReloadDisablesSlackMissingTokens(t *testing.T) 
 }
 
 func TestManagedRuntimeSupervisorPrepareSkipsSlackMissingTokens(t *testing.T) {
+	clearSlackTestEnv(t)
 	cases := []struct {
 		name    string
 		setNext func(*viper.Viper)
@@ -269,6 +279,7 @@ func TestManagedRuntimeSupervisorPrepareSkipsSlackMissingTokens(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			supervisor := newManagedRuntimeSupervisor(nil, false, false)
 			reader := viper.New()
+			reader.Set("file_state_dir", t.TempDir())
 			reader.Set("console.managed_runtimes", []string{"slack"})
 			if tc.setNext != nil {
 				tc.setNext(reader)
@@ -347,7 +358,7 @@ func TestManagedRuntimeKindsFromReaderAcceptsSupportedChannels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("managedRuntimeKindsFromReader() error = %v, want nil", err)
 	}
-	want := []string{"telegram", "lark", "mixin", "slack"}
+	want := []string{"telegram", "lark", "mixin", "plugin:slack"}
 	if len(got) != len(want) {
 		t.Fatalf("managedRuntimeKindsFromReader() = %#v, want %#v", got, want)
 	}
@@ -395,11 +406,11 @@ func TestManagedRuntimeSupervisorRejectsMissingConfigReader(t *testing.T) {
 }
 
 func TestManagedRuntimePluginChannelKindAndTaskStore(t *testing.T) {
-	kinds, err := normalizeManagedRuntimeKinds([]string{"telegram", "plugin:discord", "plugin:x", "discord", "x"})
+	kinds, err := normalizeManagedRuntimeKinds([]string{"telegram", "plugin:discord", "plugin:x", "plugin:slack", "discord", "x", "slack"})
 	if err != nil {
 		t.Fatalf("normalizeManagedRuntimeKinds() error = %v", err)
 	}
-	if len(kinds) != 3 || kinds[1] != "plugin:discord" || kinds[2] != "plugin:x" {
+	if len(kinds) != 4 || kinds[1] != "plugin:discord" || kinds[2] != "plugin:x" || kinds[3] != "plugin:slack" {
 		t.Fatalf("kinds = %v", kinds)
 	}
 

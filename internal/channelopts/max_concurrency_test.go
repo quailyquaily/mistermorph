@@ -14,7 +14,6 @@ import (
 func TestTaskRunnerMaxConcurrencyFromReader(t *testing.T) {
 	readers := map[string]func(ConfigReader) int{
 		"telegram": func(r ConfigReader) int { return TelegramConfigFromReader(r).MaxConcurrency },
-		"slack":    func(r ConfigReader) int { return SlackConfigFromReader(r).MaxConcurrency },
 		"line":     func(r ConfigReader) int { return LineConfigFromReader(r).MaxConcurrency },
 		"lark":     func(r ConfigReader) int { return LarkConfigFromReader(r).MaxConcurrency },
 		"mixin":    func(r ConfigReader) int { return MixinConfigFromReader(r).MaxConcurrency },

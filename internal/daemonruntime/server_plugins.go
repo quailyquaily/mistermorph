@@ -11,6 +11,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 )
 
 func resolveRuntimePluginPaths(opts RoutesOptions) runtimepaths.Paths {
@@ -62,8 +63,15 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 		return paths
 	}
 	handler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
-		StateDir:  paths.StateDir,
-		Active:    func() bool { return strings.TrimSpace(currentPaths().PluginsDir) != "" },
+		StateDir: paths.StateDir,
+		Active:   func() bool { return strings.TrimSpace(currentPaths().PluginsDir) != "" },
+		ConfigFallback: func(p *plugins.Plugin) []string {
+			var reader slacklegacy.TokenReader
+			if liveReader != nil {
+				reader = agentsettings.NewReaderSnapshot(liveReader)
+			}
+			return slacklegacy.FallbackKeys(reader, plugins.NewStore(currentPaths().StateDir), p)
+		},
 		Workspace: PluginCanvasWorkspace(workspaceGet),
 		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 			return StartPluginCanvasTask(ctx, submit, task)

@@ -14,6 +14,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
 	"github.com/quailyquaily/mistermorph/internal/skillsutil"
+	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 )
 
@@ -29,7 +30,8 @@ type runtimeSnapshot struct {
 	Registry            registrySnapshot
 	Guard               guard.Snapshot
 	Telegram            channelopts.TelegramConfig
-	Slack               channelopts.SlackConfig
+	Slack               slacklegacy.Settings
+	PluginChannel       channelopts.PluginChannelConfig
 	Mixin               channelopts.MixinConfig
 	WeChat              channelopts.WeChatConfig
 	WhatsApp            channelopts.WhatsAppConfig

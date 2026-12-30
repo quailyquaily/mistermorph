@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/spf13/viper"
 )
 
@@ -73,6 +74,45 @@ func TestFetcherRefreshTelegramGetChat(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), "avatar_ref") {
 		t.Fatalf("chat profile should not expose avatar_ref: %s", encoded)
+	}
+}
+
+func TestFetcherRefreshSlackPrefersBuiltinPluginCredentials(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	var gotAuth, gotChannel string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotChannel = r.URL.Query().Get("channel")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": true,
+			"channel": map[string]any{
+				"id":         "C999",
+				"name":       "plugin-room",
+				"is_channel": true,
+			},
+		})
+	}))
+	defer server.Close()
+
+	stateDir := t.TempDir()
+	if err := plugins.NewStore(stateDir).SetConfig(context.Background(), "channel-slack", plugins.ConfigUpdate{
+		Values:  map[string]any{"base_url": server.URL},
+		Secrets: map[string]string{"bot_token": "xoxb-from-plugin"},
+	}); err != nil {
+		t.Fatalf("SetConfig() error = %v", err)
+	}
+
+	fetcher := NewFetcher(FetcherOptions{
+		SlackBotToken: "xoxb-legacy",
+		SlackBaseURL:  "http://127.0.0.1:1/unused",
+		SlackStateDir: stateDir,
+	})
+	info, err := fetcher.RefreshChatInfo(context.Background(), "slack:T111:C999/1700000000.000100")
+	if err != nil {
+		t.Fatalf("RefreshChatInfo() error = %v", err)
+	}
+	if gotAuth != "Bearer xoxb-from-plugin" || gotChannel != "C999" || info.Name != "plugin-room" {
+		t.Fatalf("auth=%q channel=%q info=%#v", gotAuth, gotChannel, info)
 	}
 }
 

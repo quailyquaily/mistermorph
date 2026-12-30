@@ -128,6 +128,50 @@ func (c *Client) postMessage(ctx context.Context, channelID, text, threadTS stri
 	return ref, nil
 }
 
+// OpenDirectMessage opens the direct message with userID (conversations.open) and returns its
+// channel ID. Opening one that is open already gives the same channel.
+func (c *Client) OpenDirectMessage(ctx context.Context, userID string) (string, error) {
+	if c == nil || c.http == nil {
+		return "", fmt.Errorf("slack client is not initialized")
+	}
+	if c.botToken == "" {
+		return "", fmt.Errorf("slack token is required")
+	}
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return "", fmt.Errorf("user_id is required")
+	}
+	body, status, err := c.postJSONWithRetry(ctx, "/conversations.open", map[string]string{"users": userID})
+	if err != nil {
+		return "", err
+	}
+	if status < 200 || status >= 300 {
+		return "", fmt.Errorf("slack conversations.open http %d", status)
+	}
+	var out struct {
+		OK      bool   `json:"ok"`
+		Error   string `json:"error,omitempty"`
+		Channel struct {
+			ID string `json:"id"`
+		} `json:"channel"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return "", err
+	}
+	if !out.OK {
+		code := strings.TrimSpace(out.Error)
+		if code == "" {
+			code = "unknown_error"
+		}
+		return "", fmt.Errorf("slack conversations.open failed: %s", code)
+	}
+	channelID := strings.TrimSpace(out.Channel.ID)
+	if channelID == "" {
+		return "", fmt.Errorf("slack conversations.open returned no channel")
+	}
+	return channelID, nil
+}
+
 func (c *Client) UpdateMessage(ctx context.Context, channelID, messageTS, text string) error {
 	return c.updateMessage(ctx, channelID, messageTS, text, nil)
 }

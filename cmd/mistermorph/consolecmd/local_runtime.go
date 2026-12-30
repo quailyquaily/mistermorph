@@ -1672,16 +1672,15 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			generation.acquire()
 			defer generation.release()
 			reader := generation.reader
-			stateDir := reader.GetString("file_state_dir")
-			discordPlugin, _, _, discordMissing, _, _ := resolveManagedPluginChannel(stateDir, "discord")
-			xPlugin, _, _, xMissing, _, _ := resolveManagedPluginChannel(stateDir, "x")
+			discordPlugin, _, _, discordMissing, _, _ := resolveManagedPluginChannel(reader, "discord")
+			xPlugin, _, _, xMissing, _, _ := resolveManagedPluginChannel(reader, "x")
+			slackPlugin, _, _, slackMissing, _, _ := resolveManagedPluginChannel(reader, "slack")
 			return map[string]any{
 				"llm": overviewLLMForGeneration(generation),
 				"channel": map[string]any{
 					"configured":          true,
 					"telegram_configured": strings.TrimSpace(reader.GetString("telegram.bot_token")) != "",
-					"slack_configured": strings.TrimSpace(reader.GetString("slack.bot_token")) != "" &&
-						strings.TrimSpace(reader.GetString("slack.app_token")) != "",
+					"slack_configured":    slackPlugin != nil && slackMissing == "",
 					"lark_configured": strings.TrimSpace(reader.GetString("lark.app_id")) != "" &&
 						strings.TrimSpace(reader.GetString("lark.app_secret")) != "",
 					"mixin_configured":    strings.TrimSpace(reader.GetString("mixin.keystore_file")) != "",
@@ -1693,7 +1692,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"x_configured":       xPlugin != nil && xMissing == "",
 					"running":            "console",
 					"telegram_running":   r.isManagedRuntimeRunning("telegram"),
-					"slack_running":      r.isManagedRuntimeRunning("slack"),
+					"slack_running":      r.isManagedRuntimeRunning("plugin:slack"),
+					"slack_status":       r.accountDMStatusOf("slack"),
+					"slack_connected":    r.accountDMStatusOf("slack") == "online",
 					"lark_running":       r.isManagedRuntimeRunning("lark"),
 					"mixin_running":      r.isManagedRuntimeRunning("mixin"),
 					"mixin_connected":    r.mixinConnected.Load(),

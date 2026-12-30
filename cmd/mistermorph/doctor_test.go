@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/testhttp"
 )
 
@@ -105,7 +106,15 @@ func TestRunDoctorReportsMissingAndInvalidConfigErrors(t *testing.T) {
 	}
 }
 
+func clearDoctorSlackEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "MISTER_MORPH_SLACK_BOT_TOKEN", "MISTER_MORPH_SLACK_APP_TOKEN"} {
+		t.Setenv(name, "")
+	}
+}
+
 func TestRunDoctorChecksManagedSlackCredentialsAndScopes(t *testing.T) {
+	clearDoctorSlackEnv(t)
 	const (
 		botToken = "xoxb-doctor-secret"
 		appToken = "xapp-doctor-secret"
@@ -147,15 +156,17 @@ func TestRunDoctorChecksManagedSlackCredentialsAndScopes(t *testing.T) {
 		}
 	}))
 
+	stateDir := t.TempDir()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	body := fmt.Sprintf(`
+file_state_dir: %q
 console:
   managed_runtimes: [slack]
 slack:
   base_url: %q
   bot_token: "${DOCTOR_SLACK_BOT_TOKEN}"
   app_token: "${DOCTOR_SLACK_APP_TOKEN}"
-`, server.URL)
+`, stateDir, server.URL)
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
@@ -194,6 +205,7 @@ slack:
 }
 
 func TestRunDoctorReportsMissingSlackConfigAndBotScopes(t *testing.T) {
+	clearDoctorSlackEnv(t)
 	const botToken = "xoxb-doctor-secret"
 
 	server := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -218,14 +230,16 @@ func TestRunDoctorReportsMissingSlackConfigAndBotScopes(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"ok":true}`)
 	}))
 
+	stateDir := t.TempDir()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	body := fmt.Sprintf(`
+file_state_dir: %q
 console:
   managed_runtimes: [slack]
 slack:
   base_url: %q
   bot_token: %q
-`, server.URL, botToken)
+`, stateDir, server.URL, botToken)
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
@@ -267,6 +281,7 @@ slack:
 }
 
 func TestRunDoctorChecksSlackWhenTokensAreConfigured(t *testing.T) {
+	clearDoctorSlackEnv(t)
 	server := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/auth.test":
@@ -279,13 +294,15 @@ func TestRunDoctorChecksSlackWhenTokensAreConfigured(t *testing.T) {
 		}
 	}))
 
+	stateDir := t.TempDir()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	body := fmt.Sprintf(`
+file_state_dir: %q
 slack:
   base_url: %q
   bot_token: xoxb-configured
   app_token: xapp-configured
-`, server.URL)
+`, stateDir, server.URL)
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
@@ -296,6 +313,55 @@ slack:
 	}
 	if got := out.String(); !strings.Contains(got, "enabled (configured)") {
 		t.Fatalf("doctor did not check configured Slack runtime:\n%s", got)
+	}
+}
+
+func TestRunDoctorChecksBuiltinChannelSlackPluginConfig(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	clearDoctorSlackEnv(t)
+	const (
+		botToken = "xoxb-plugin-secret"
+		appToken = "xapp-plugin-secret"
+	)
+	server := testhttp.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth.test":
+			if got := r.Header.Get("Authorization"); got != "Bearer "+botToken {
+				t.Errorf("auth.test Authorization = %q", got)
+			}
+			w.Header().Set("X-OAuth-Scopes", strings.Join(requiredSlackBotScopes, ","))
+			_, _ = fmt.Fprint(w, `{"ok":true}`)
+		case "/apps.connections.open":
+			if got := r.Header.Get("Authorization"); got != "Bearer "+appToken {
+				t.Errorf("apps.connections.open Authorization = %q", got)
+			}
+			_, _ = fmt.Fprint(w, `{"ok":true,"url":"wss://example.invalid/socket"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+
+	stateDir := t.TempDir()
+	store := plugins.NewStore(stateDir)
+	if err := store.SetConfig(t.Context(), "channel-slack", plugins.ConfigUpdate{
+		Values:  map[string]any{"base_url": server.URL},
+		Secrets: map[string]string{"bot_token": botToken, "app_token": appToken},
+	}); err != nil {
+		t.Fatalf("SetConfig() error = %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := fmt.Sprintf("file_state_dir: %q\nconsole:\n  managed_runtimes: [plugin:slack]\n", stateDir)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := runDoctor(&out, path, server.Client); err != nil {
+		t.Fatalf("runDoctor() error = %v\n%s", err, out.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, "enabled (managed)") || strings.Contains(got, botToken) || strings.Contains(got, appToken) {
+		t.Fatalf("unexpected doctor output:\n%s", got)
 	}
 }
 

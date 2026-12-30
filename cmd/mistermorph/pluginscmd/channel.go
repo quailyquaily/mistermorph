@@ -221,6 +221,7 @@ func RunChannel(ctx context.Context, d ChannelDependencies, o ChannelRunOptions)
 	if slacklegacy.IsBuiltin(plugin) {
 		// Chat names are read with the token the channel runs with.
 		chatInfoOptions.SlackBotToken = configString(values, slacklegacy.BotTokenField)
+		chatInfoOptions.SlackStateDir = ""
 		if baseURL := configString(values, "base_url"); baseURL != "" {
 			chatInfoOptions.SlackBaseURL = baseURL
 		}

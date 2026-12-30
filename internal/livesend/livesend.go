@@ -120,6 +120,12 @@ func lookup(channel string) (Sender, error) {
 	return list[len(list)-1].sender, nil
 }
 
+// Running reports whether a runtime of the channel runs in this process.
+func Running(channel string) bool {
+	_, err := lookup(channel)
+	return err == nil
+}
+
 // Send sends text to peerID through the channel's running runtime.
 func Send(ctx context.Context, channel, peerID, text string) error {
 	sender, err := lookup(channel)

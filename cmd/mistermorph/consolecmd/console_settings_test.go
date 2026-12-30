@@ -387,17 +387,14 @@ func TestReadConsoleSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readConsoleSettings() error = %v", err)
 	}
-	if len(got.ManagedRuntimes) != 2 || got.ManagedRuntimes[0] != "telegram" || got.ManagedRuntimes[1] != "slack" {
-		t.Fatalf("got.ManagedRuntimes = %#v, want [telegram slack]", got.ManagedRuntimes)
+	if len(got.ManagedRuntimes) != 2 || got.ManagedRuntimes[0] != "telegram" || got.ManagedRuntimes[1] != "plugin:slack" {
+		t.Fatalf("got.ManagedRuntimes = %#v, want [telegram plugin:slack]", got.ManagedRuntimes)
 	}
 	if got.Telegram.BotToken != "tg-token" || got.Telegram.GroupTriggerMode != consoleGroupTriggerTalkative {
 		t.Fatalf("telegram = %#v", got.Telegram)
 	}
 	if len(got.Telegram.AllowedChatIDs) != 2 || got.Telegram.AllowedChatIDs[0] != "123" || got.Telegram.AllowedChatIDs[1] != "456" {
 		t.Fatalf("telegram allowed chats = %#v", got.Telegram.AllowedChatIDs)
-	}
-	if got.Slack.BotToken != "xoxb-bot" || got.Slack.AppToken != "xapp-app" || got.Slack.GroupTriggerMode != consoleGroupTriggerStrict {
-		t.Fatalf("slack = %#v", got.Slack)
 	}
 	if got.Line.ChannelAccessToken != "line-token" || got.Line.ChannelSecret != "line-secret" || got.Line.GroupTriggerMode != consoleGroupTriggerStrict {
 		t.Fatalf("line = %#v", got.Line)
@@ -604,13 +601,6 @@ func TestWriteConsoleSettingsPreservesOtherConfig(t *testing.T) {
 			AllowedChatIDs:   []string{"123", "456"},
 			GroupTriggerMode: consoleGroupTriggerTalkative,
 		},
-		Slack: consoleSlackSettingsPayload{
-			BotToken:          "xoxb-bot",
-			AppToken:          "xapp-app",
-			AllowedTeamIDs:    []string{"T123"},
-			AllowedChannelIDs: []string{"C123"},
-			GroupTriggerMode:  consoleGroupTriggerStrict,
-		},
 		Line: consoleLineSettingsPayload{
 			ChannelAccessToken: "line-token",
 			ChannelSecret:      "line-secret",
@@ -644,7 +634,7 @@ func TestWriteConsoleSettingsPreservesOtherConfig(t *testing.T) {
 	if !strings.Contains(out, "listen: 127.0.0.1:9080") || !strings.Contains(out, "provider: openai") {
 		t.Fatalf("serialized config lost existing settings: %s", out)
 	}
-	if !strings.Contains(out, "bot_token: tg-token") || !strings.Contains(out, "app_token: xapp-app") {
+	if !strings.Contains(out, "bot_token: tg-token") {
 		t.Fatalf("serialized config missing channel tokens: %s", out)
 	}
 	if !strings.Contains(out, "channel_access_token: line-token") || !strings.Contains(out, "channel_secret: line-secret") {
@@ -788,9 +778,8 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 	})
 
 	body := bytes.NewBufferString(`{
-		"managed_runtimes":["slack","telegram","slack"],
+		"managed_runtimes":["slack","telegram","plugin:slack"],
 		"telegram":{"bot_token":"tg-token","allowed_chat_ids":["123","456"],"group_trigger_mode":"talkative"},
-		"slack":{"bot_token":"xoxb-bot","app_token":"xapp-app","allowed_team_ids":["T123"],"allowed_channel_ids":["C123"],"group_trigger_mode":"strict"},
 		"line":{"channel_access_token":"line-token","channel_secret":"line-secret","allowed_group_ids":["Cg123"],"group_trigger_mode":"strict"},
 		"lark":{"app_id":"cli_a123","app_secret":"lark-secret","allowed_chat_ids":["oc_123"],"group_trigger_mode":"talkative"},
 		"guard":{"enabled":true,"network":{"url_fetch":{"allowed_url_prefixes":["https://api.openai.com","https://example.com"],"deny_private_ips":true,"follow_redirects":false,"allow_proxy":false}},"redaction":{"enabled":true},"approvals":{"enabled":true}}
@@ -808,10 +797,10 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
 	serialized := string(raw)
-	if !strings.Contains(serialized, "- slack") || !strings.Contains(serialized, "- telegram") {
+	if !strings.Contains(serialized, "- plugin:slack") || !strings.Contains(serialized, "- telegram") {
 		t.Fatalf("config missing managed runtime update: %s", serialized)
 	}
-	if !strings.Contains(serialized, "bot_token: tg-token") || !strings.Contains(serialized, "app_token: xapp-app") {
+	if !strings.Contains(serialized, "bot_token: tg-token") {
 		t.Fatalf("config missing channel token update: %s", serialized)
 	}
 	if !strings.Contains(serialized, "channel_access_token: line-token") || !strings.Contains(serialized, "app_id: cli_a123") {
@@ -824,7 +813,6 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 		OK              bool                           `json:"ok"`
 		ManagedRuntimes []string                       `json:"managed_runtimes"`
 		Telegram        consoleTelegramSettingsPayload `json:"telegram"`
-		Slack           consoleSlackSettingsPayload    `json:"slack"`
 		Line            consoleLineSettingsPayload     `json:"line"`
 		Lark            consoleLarkSettingsPayload     `json:"lark"`
 		Guard           consoleGuardSettingsPayload    `json:"guard"`
@@ -835,11 +823,11 @@ func TestHandleConsoleSettingsPut(t *testing.T) {
 	if !payload.OK {
 		t.Fatalf("payload.OK = false, want true")
 	}
-	if len(payload.ManagedRuntimes) != 2 || payload.ManagedRuntimes[0] != "slack" || payload.ManagedRuntimes[1] != "telegram" {
-		t.Fatalf("payload.ManagedRuntimes = %#v, want [slack telegram]", payload.ManagedRuntimes)
+	if len(payload.ManagedRuntimes) != 2 || payload.ManagedRuntimes[0] != "plugin:slack" || payload.ManagedRuntimes[1] != "telegram" {
+		t.Fatalf("payload.ManagedRuntimes = %#v, want [plugin:slack telegram]", payload.ManagedRuntimes)
 	}
-	if payload.Telegram.BotToken != "" || payload.Slack.BotToken != "" || payload.Slack.AppToken != "" {
-		t.Fatalf("payload exposed channel tokens: telegram=%#v slack=%#v", payload.Telegram, payload.Slack)
+	if payload.Telegram.BotToken != "" {
+		t.Fatalf("payload exposed channel tokens: telegram=%#v", payload.Telegram)
 	}
 	if payload.Line.ChannelAccessToken != "" || payload.Line.ChannelSecret != "" || payload.Lark.AppSecret != "" || payload.Lark.AppID != "cli_a123" {
 		t.Fatalf("payload line/lark secret redaction mismatch: line=%#v lark=%#v", payload.Line, payload.Lark)
@@ -887,8 +875,12 @@ func TestHandleConsoleSettingsPutPartialTelegramUpdatePreservesSlack(t *testing.
 	if got.Telegram.BotToken != "new-tg" || got.Telegram.GroupTriggerMode != consoleGroupTriggerTalkative {
 		t.Fatalf("telegram = %#v", got.Telegram)
 	}
-	if got.Slack.BotToken != "old-bot" || got.Slack.AppToken != "old-app" || got.Slack.GroupTriggerMode != consoleGroupTriggerStrict {
-		t.Fatalf("slack should be preserved, got %#v", got.Slack)
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if !strings.Contains(string(raw), "bot_token: old-bot") || !strings.Contains(string(raw), "app_token: old-app") {
+		t.Fatalf("legacy slack section should be preserved in YAML, got:\n%s", raw)
 	}
 }
 
@@ -930,8 +922,15 @@ func TestHandleConsoleSettingsPutPartialGuardUpdatePreservesChannels(t *testing.
 	if err != nil {
 		t.Fatalf("readConsoleSettings() error = %v", err)
 	}
-	if got.Telegram.BotToken != "old-tg" || got.Slack.BotToken != "old-bot" || got.Slack.AppToken != "old-app" {
-		t.Fatalf("channels should be preserved, got telegram=%#v slack=%#v", got.Telegram, got.Slack)
+	if got.Telegram.BotToken != "old-tg" {
+		t.Fatalf("channels should be preserved, got telegram=%#v", got.Telegram)
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if !strings.Contains(string(raw), "bot_token: old-bot") || !strings.Contains(string(raw), "app_token: old-app") {
+		t.Fatalf("legacy slack section should be preserved in YAML, got:\n%s", raw)
 	}
 	if got.Line.ChannelAccessToken != "old-line" || got.Line.ChannelSecret != "old-line-secret" || got.Lark.AppID != "old-lark" || got.Lark.AppSecret != "old-lark-secret" {
 		t.Fatalf("line/lark should be preserved, got line=%#v lark=%#v", got.Line, got.Lark)
@@ -948,15 +947,12 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(configPath, []byte(
 		"telegram:\n  bot_token: ${MISTER_MORPH_TELEGRAM_BOT_TOKEN}\n"+
-			"slack:\n  bot_token: ${MISTER_MORPH_SLACK_BOT_TOKEN}\n  app_token: ${MISTER_MORPH_SLACK_APP_TOKEN}\n"+
 			"line:\n  channel_access_token: ${MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN}\n  channel_secret: ${MISTER_MORPH_LINE_CHANNEL_SECRET}\n"+
 			"lark:\n  app_id: ${MISTER_MORPH_LARK_APP_ID}\n  app_secret: ${MISTER_MORPH_LARK_APP_SECRET}\n",
 	), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 	t.Setenv("MISTER_MORPH_TELEGRAM_BOT_TOKEN", "tg-env")
-	t.Setenv("MISTER_MORPH_SLACK_BOT_TOKEN", "xoxb-env")
-	t.Setenv("MISTER_MORPH_SLACK_APP_TOKEN", "xapp-env")
 	t.Setenv("MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN", "line-env")
 	t.Setenv("MISTER_MORPH_LINE_CHANNEL_SECRET", "line-secret-env")
 	t.Setenv("MISTER_MORPH_LARK_APP_ID", "cli_env")
@@ -984,10 +980,6 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 		Telegram struct {
 			BotToken string `json:"bot_token"`
 		} `json:"telegram"`
-		Slack struct {
-			BotToken string `json:"bot_token"`
-			AppToken string `json:"app_token"`
-		} `json:"slack"`
 		Line struct {
 			ChannelAccessToken string `json:"channel_access_token"`
 			ChannelSecret      string `json:"channel_secret"`
@@ -1001,8 +993,8 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if payload.Telegram.BotToken != "" || payload.Slack.BotToken != "" || payload.Slack.AppToken != "" {
-		t.Fatalf("expected env-managed tokens to be hidden, got telegram=%q slack=%q/%q", payload.Telegram.BotToken, payload.Slack.BotToken, payload.Slack.AppToken)
+	if payload.Telegram.BotToken != "" {
+		t.Fatalf("expected env-managed tokens to be hidden, got telegram=%q", payload.Telegram.BotToken)
 	}
 	if payload.Line.ChannelAccessToken != "" || payload.Line.ChannelSecret != "" || payload.Lark.AppSecret != "" {
 		t.Fatalf("expected env-managed line/lark secrets to be hidden, got line=%q/%q lark_secret=%q", payload.Line.ChannelAccessToken, payload.Line.ChannelSecret, payload.Lark.AppSecret)
@@ -1012,12 +1004,6 @@ func TestHandleConsoleSettingsGetMarksEnvManagedTokens(t *testing.T) {
 	}
 	if got := payload.EnvManaged.Telegram["bot_token"].EnvName; got != "MISTER_MORPH_TELEGRAM_BOT_TOKEN" {
 		t.Fatalf("telegram env = %q", got)
-	}
-	if got := payload.EnvManaged.Slack["bot_token"].EnvName; got != "MISTER_MORPH_SLACK_BOT_TOKEN" {
-		t.Fatalf("slack bot env = %q", got)
-	}
-	if got := payload.EnvManaged.Slack["app_token"].EnvName; got != "MISTER_MORPH_SLACK_APP_TOKEN" {
-		t.Fatalf("slack app env = %q", got)
 	}
 	if got := payload.EnvManaged.Telegram["bot_token"].RawValue; got != "${MISTER_MORPH_TELEGRAM_BOT_TOKEN}" {
 		t.Fatalf("telegram raw value = %q", got)

@@ -102,7 +102,6 @@ func TestConfigReadersKeepServeListenAsExplicitOverride(t *testing.T) {
 		read func(ConfigReader) string
 	}{
 		{name: "telegram", read: func(r ConfigReader) string { return TelegramConfigFromReader(r).ServerListen }},
-		{name: "slack", read: func(r ConfigReader) string { return SlackConfigFromReader(r).ServerListen }},
 		{name: "line", read: func(r ConfigReader) string { return LineConfigFromReader(r).ServerListen }},
 		{name: "lark", read: func(r ConfigReader) string { return LarkConfigFromReader(r).ServerListen }},
 		{name: "mixin", read: func(r ConfigReader) string { return MixinConfigFromReader(r).ServerListen }},
@@ -125,7 +124,6 @@ func TestRecordUntriggeredConfigIsPerChannel(t *testing.T) {
 		key  string
 	}{
 		{name: "telegram", key: "telegram.record_untriggered"},
-		{name: "slack", key: "slack.record_untriggered"},
 		{name: "line", key: "line.record_untriggered"},
 		{name: "lark", key: "lark.record_untriggered"},
 	}
@@ -133,12 +131,10 @@ func TestRecordUntriggeredConfigIsPerChannel(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := stubConfigReader{tt.key: true}
 			telegramCfg := TelegramConfigFromReader(r)
-			slackCfg := SlackConfigFromReader(r)
 			lineCfg := LineConfigFromReader(r)
 			larkCfg := LarkConfigFromReader(r)
 			got := map[string]bool{
 				"telegram": telegramCfg.RecordUntriggered,
-				"slack":    slackCfg.RecordUntriggered,
 				"line":     lineCfg.RecordUntriggered,
 				"lark":     larkCfg.RecordUntriggered,
 			}
@@ -154,7 +150,6 @@ func TestRecordUntriggeredConfigIsPerChannel(t *testing.T) {
 			}
 			built := map[string]bool{
 				"telegram": telegramOpts.RecordUntriggered,
-				"slack":    BuildSlackRunOptions(slackCfg, SlackInput{}).RecordUntriggered,
 				"line":     BuildLineRunOptions(lineCfg, LineInput{}).RecordUntriggered,
 				"lark":     BuildLarkRunOptions(larkCfg, LarkInput{}).RecordUntriggered,
 			}
@@ -195,7 +190,7 @@ func TestConfigReadersShareEngineToolsConfig(t *testing.T) {
 	}
 	configs := []agent.EngineToolsConfig{
 		TelegramConfigFromReader(r).EngineToolsConfig,
-		SlackConfigFromReader(r).EngineToolsConfig,
+		PluginChannelConfigFromReader(r).EngineToolsConfig,
 		LineConfigFromReader(r).EngineToolsConfig,
 		LarkConfigFromReader(r).EngineToolsConfig,
 		MixinConfigFromReader(r).EngineToolsConfig,
@@ -246,39 +241,6 @@ func TestBuildTelegramRunOptionsTaskTimeoutFallback(t *testing.T) {
 	}
 	if opts.EngineToolsConfig.SpawnEnabled {
 		t.Fatalf("spawn tool should remain disabled")
-	}
-}
-
-func TestBuildSlackRunOptionsTaskTimeoutFallback(t *testing.T) {
-	opts := BuildSlackRunOptions(
-		SlackConfig{
-			TaskTimeout:                          0,
-			GlobalTaskTimeout:                    3 * time.Minute,
-			MaxConcurrency:                       3,
-			FileCacheDir:                         "/tmp/morph-cache",
-			AgentLimits:                          agent.Limits{ToolRepeatLimit: 11},
-			EngineToolsConfig:                    agent.EngineToolsConfig{SpawnEnabled: true},
-			DefaultGroupTriggerMode:              "smart",
-			DefaultAddressingConfidenceThreshold: 0.6,
-			DefaultAddressingInterjectThreshold:  0.6,
-		},
-		SlackInput{
-			BotToken:    "xoxb-1",
-			AppToken:    "xapp-1",
-			TaskTimeout: 0,
-		},
-	)
-	if opts.TaskTimeout != 3*time.Minute {
-		t.Fatalf("task timeout = %v, want 3m", opts.TaskTimeout)
-	}
-	if opts.AgentLimits.ToolRepeatLimit != 11 {
-		t.Fatalf("agent tool repeat limit = %d, want 11", opts.AgentLimits.ToolRepeatLimit)
-	}
-	if opts.FileCacheDir != "/tmp/morph-cache" {
-		t.Fatalf("file cache dir = %q, want %q", opts.FileCacheDir, "/tmp/morph-cache")
-	}
-	if !opts.EngineToolsConfig.SpawnEnabled {
-		t.Fatalf("spawn tool should remain enabled")
 	}
 }
 

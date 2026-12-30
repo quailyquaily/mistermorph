@@ -13,6 +13,9 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
 	"github.com/quailyquaily/mistermorph/internal/configstore"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
+	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -144,14 +147,14 @@ func runDoctor(out io.Writer, configPath string, httpClient *http.Client) error 
 }
 
 func checkDoctorSlack(out io.Writer, settings *viper.Viper, httpClient *http.Client) int {
-	botToken := strings.TrimSpace(settings.GetString("slack.bot_token"))
-	appToken := strings.TrimSpace(settings.GetString("slack.app_token"))
+	botToken, appToken, baseURL := doctorSlackSettings(settings)
 	managed := false
 	for _, item := range settings.GetStringSlice("console.managed_runtimes") {
 		for _, name := range strings.FieldsFunc(item, func(r rune) bool {
 			return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
 		}) {
-			if strings.EqualFold(strings.TrimSpace(name), "slack") {
+			// "slack" is how a list written before Slack was a plugin names it.
+			if name = strings.TrimSpace(name); strings.EqualFold(name, "slack") || strings.EqualFold(name, "plugin:slack") {
 				managed = true
 				break
 			}
@@ -170,7 +173,6 @@ func checkDoctorSlack(out io.Writer, settings *viper.Viper, httpClient *http.Cli
 	_, _ = fmt.Fprintln(out, "Slack")
 	_, _ = fmt.Fprintf(out, "  Status\tenabled (%s)\n", enabledBy)
 	problems := 0
-	baseURL := strings.TrimRight(strings.TrimSpace(settings.GetString("slack.base_url")), "/")
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
@@ -220,6 +222,26 @@ func checkDoctorSlack(out io.Writer, settings *viper.Viper, httpClient *http.Cli
 	}
 
 	return problems
+}
+
+// doctorSlackSettings are the tokens and the Web API address the Slack channel runs with: the
+// built-in channel-slack plugin's own settings, then the slack.* keys and MISTER_MORPH_SLACK_*
+// variables of the Go runtime it replaced (internal/slacklegacy).
+func doctorSlackSettings(settings *viper.Viper) (botToken, appToken, baseURL string) {
+	botToken, appToken = slacklegacy.BotToken(settings), slacklegacy.AppToken(settings)
+	baseURL = strings.TrimSpace(settings.GetString("slack.base_url"))
+	store := plugins.NewStore(pathutil.ResolveStateDir(settings.GetString("file_state_dir")))
+	if resolved, err := slacklegacy.Resolve(settings, store); err == nil {
+		text := func(key string) string {
+			value, _ := resolved.Values[key].(string)
+			return strings.TrimSpace(value)
+		}
+		botToken, appToken = text(slacklegacy.BotTokenField), text(slacklegacy.AppTokenField)
+		if own := text("base_url"); own != "" {
+			baseURL = own
+		}
+	}
+	return botToken, appToken, strings.TrimRight(baseURL, "/")
 }
 
 func missingSlackBotScopes(header string) ([]string, bool) {

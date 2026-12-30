@@ -51,11 +51,8 @@ func BuiltinsForTest(t testing.TB) {
 	t.Cleanup(func() { builtinsInTests, selfPath = prevBuiltins, prevSelf })
 }
 
-// builtinNames are the built-in plugins, by name.
-func builtinNames() []string {
-	if testing.Testing() && !builtinsInTests {
-		return nil
-	}
+// embeddedBuiltinNames are the built-in plugins inside builtinFS, by name.
+func embeddedBuiltinNames() []string {
 	entries, _ := fs.ReadDir(builtinFS, "builtin")
 	var names []string
 	for _, entry := range entries {
@@ -65,6 +62,14 @@ func builtinNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// builtinNames are the built-in plugins listed by default, by name.
+func builtinNames() []string {
+	if testing.Testing() && !builtinsInTests {
+		return nil
+	}
+	return embeddedBuiltinNames()
 }
 
 // withBuiltins is the index's records with the built-in plugins among them: one the index does
@@ -147,7 +152,7 @@ func builtinChannelClaim(spec *ChannelSpec) string {
 func (s *Store) LoadBuiltin(name string) (*Plugin, error) {
 	name = strings.TrimSpace(name)
 	known := false
-	for _, builtin := range builtinNames() {
+	for _, builtin := range embeddedBuiltinNames() {
 		if builtin == name {
 			known = true
 			break
@@ -171,7 +176,7 @@ func (s *Store) LoadBuiltin(name string) (*Plugin, error) {
 // BuiltinChannelPlugin is the name of the built-in plugin that provides channelID, or "".
 func BuiltinChannelPlugin(channelID string) string {
 	channelID = strings.ToLower(strings.TrimSpace(channelID))
-	for _, name := range builtinNames() {
+	for _, name := range embeddedBuiltinNames() {
 		data, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
 		if err != nil {
 			continue

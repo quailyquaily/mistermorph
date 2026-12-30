@@ -1,6 +1,9 @@
 package pluginchannel
 
 import (
+	"context"
+	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
@@ -49,6 +52,75 @@ type RunOptions struct {
 	// JobTriggers, when set, starts the jobs whose message triggers watch a chat of this channel.
 	JobTriggers    *jobtriggers.Dispatcher
 	OnStatusChange func(StatusReport)
+	// Observer, when set, is told of the messages that pass through the channel: what a program
+	// that embeds the runtime watches a bot with.
+	Observer Observer
+}
+
+// Observer is told of the messages that pass through a running channel. Each function may be nil,
+// is called on the goroutine that handles the message, and must not block; a panic in one is
+// logged and goes no further.
+type Observer struct {
+	// OnInbound is called for each message the plugin hands over, before anything decides whether
+	// it is answered.
+	OnInbound func(context.Context, InboundEvent)
+	// OnReply is called when the answer to a message has been sent.
+	OnReply func(context.Context, ReplyEvent)
+	// OnError is called when a message's task fails, when its answer cannot be sent, and when the
+	// plugin's run function stops with an error (ChatID is "" then).
+	OnError func(context.Context, ErrorEvent)
+}
+
+// ReplyEvent is an answer the channel sent.
+type ReplyEvent struct {
+	ChatID string
+	// MessageID is the message that was answered.
+	MessageID string
+	TaskID    string
+	Text      string
+}
+
+// The stages an ErrorEvent names.
+const (
+	ErrorStageRunTask   = "run_task"
+	ErrorStageSendReply = "send_reply"
+	ErrorStageConnect   = "connect"
+)
+
+// ErrorEvent is a failure of the channel.
+type ErrorEvent struct {
+	Stage     string
+	ChatID    string
+	MessageID string
+	TaskID    string
+	Err       error
+}
+
+func (o Observer) inbound(ctx context.Context, logger *slog.Logger, ev InboundEvent) {
+	if o.OnInbound != nil {
+		observe(logger, "on_inbound", func() { o.OnInbound(ctx, ev) })
+	}
+}
+
+func (o Observer) reply(ctx context.Context, logger *slog.Logger, ev ReplyEvent) {
+	if o.OnReply != nil {
+		observe(logger, "on_reply", func() { o.OnReply(ctx, ev) })
+	}
+}
+
+func (o Observer) failure(ctx context.Context, logger *slog.Logger, ev ErrorEvent) {
+	if o.OnError != nil && ev.Err != nil {
+		observe(logger, "on_error", func() { o.OnError(ctx, ev) })
+	}
+}
+
+func observe(logger *slog.Logger, name string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil && logger != nil {
+			logger.Warn("plugin_channel_observer_panic", "observer", name, "panic", fmt.Sprint(r))
+		}
+	}()
+	fn()
 }
 
 type SendTextRequest struct {

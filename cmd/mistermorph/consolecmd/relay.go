@@ -17,6 +17,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 )
 
 func (s *server) configuredRuntimeAuthToken() string {
@@ -51,8 +52,11 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 		SetDefault: s.setCodexAsDefaultLLM,
 	})
 	pluginsHandler := plugins.NewHTTPHandler(plugins.HTTPHandlerOptions{
-		StateDir:  s.cfg.stateDir,
-		Active:    func() bool { return runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" },
+		StateDir: s.cfg.stateDir,
+		Active:   func() bool { return runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" },
+		ConfigFallback: func(p *plugins.Plugin) []string {
+			return slacklegacy.FallbackKeys(s.currentRuntimeConfigReader(), plugins.NewStore(s.cfg.stateDir), p)
+		},
 		StartTask: s.startPluginCanvasTask,
 		Workspace: daemonruntime.PluginCanvasWorkspace(func(ctx context.Context, topicID string) (daemonruntime.WorkspaceResolution, error) {
 			if s.localRuntime == nil {

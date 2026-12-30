@@ -11,54 +11,6 @@ import (
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
-func TestAppendSlackRuntimeBlocks_Group(t *testing.T) {
-	spec := agent.PromptSpec{}
-	mentions := []string{"U111", "U222"}
-
-	AppendSlackRuntimeBlocks(&spec, true, mentions)
-
-	if len(spec.Blocks) != 2 {
-		t.Fatalf("blocks len = %d, want 2", len(spec.Blocks))
-	}
-	if !strings.Contains(spec.Blocks[0].Content, "[[ Slack Policies ]]") {
-		t.Fatalf("slack policy heading missing: %q", spec.Blocks[0].Content)
-	}
-	if !strings.Contains(spec.Blocks[0].Content, "[[ Slack Group Policies ]]") {
-		t.Fatalf("group policy block missing marker: %q", spec.Blocks[0].Content)
-	}
-	if strings.Contains(spec.Blocks[0].Content, "Use only these emoji names for `message_react`:") {
-		t.Fatalf("slack emoji allow list should not be injected: %q", spec.Blocks[0].Content)
-	}
-	if !strings.Contains(spec.Blocks[1].Content, "U111") || !strings.Contains(spec.Blocks[1].Content, "U222") {
-		t.Fatalf("mention block missing expected user ids: %q", spec.Blocks[1].Content)
-	}
-	if strings.TrimSpace(spec.Blocks[1].Content) == "" {
-		t.Fatalf("mention block should not be empty")
-	}
-}
-
-func TestAppendSlackRuntimeBlocks_DM(t *testing.T) {
-	spec := agent.PromptSpec{}
-
-	AppendSlackRuntimeBlocks(&spec, false, []string{"U111"})
-
-	if len(spec.Blocks) != 1 {
-		t.Fatalf("blocks len = %d, want 1", len(spec.Blocks))
-	}
-	if !strings.Contains(spec.Blocks[0].Content, "[[ Slack Policies ]]") {
-		t.Fatalf("slack policy heading missing: %q", spec.Blocks[0].Content)
-	}
-	if strings.Contains(spec.Blocks[0].Content, "[[ Slack Group Policies ]]") {
-		t.Fatalf("group policy block should be omitted in dm: %q", spec.Blocks[0].Content)
-	}
-	if !strings.Contains(spec.Blocks[0].Content, "Be direct and actionable.") {
-		t.Fatalf("dm policy text missing: %q", spec.Blocks[0].Content)
-	}
-	if strings.Contains(spec.Blocks[0].Content, "Use only these emoji names for `message_react`:") {
-		t.Fatalf("emoji list line should be omitted when list is empty: %q", spec.Blocks[0].Content)
-	}
-}
-
 func TestAppendTelegramRuntimeBlocksDoesNotInjectEmojiAllowList(t *testing.T) {
 	spec := agent.PromptSpec{}
 
@@ -293,7 +245,6 @@ func TestRuntimeBlocksOmitLightweightRulesWhenDecided(t *testing.T) {
 	}
 	channels := map[string]func(*agent.PromptSpec, bool){
 		"telegram": func(spec *agent.PromptSpec, isGroup bool) { AppendTelegramRuntimeBlocks(spec, isGroup, nil) },
-		"slack":    func(spec *agent.PromptSpec, isGroup bool) { AppendSlackRuntimeBlocks(spec, isGroup, nil) },
 		"lark":     func(spec *agent.PromptSpec, isGroup bool) { AppendLarkRuntimeBlocks(spec, isGroup, "THUMBSUP,OK") },
 		"console":  func(spec *agent.PromptSpec, _ bool) { AppendConsoleRuntimeBlocks(spec) },
 	}
@@ -315,10 +266,6 @@ func TestRuntimeBlocksOmitLightweightRulesWhenDecided(t *testing.T) {
 		}
 	}
 
-	slack := render(true, false, func(spec *agent.PromptSpec, isGroup bool) { AppendSlackRuntimeBlocks(spec, isGroup, nil) })
-	if !strings.Contains(slack, "pass Slack emoji `name` format") {
-		t.Fatalf("decided Slack block dropped the reaction format note:\n%s", slack)
-	}
 	lark := render(true, false, func(spec *agent.PromptSpec, isGroup bool) { AppendLarkRuntimeBlocks(spec, isGroup, "THUMBSUP,OK") })
 	if !strings.Contains(lark, "THUMBSUP,OK") {
 		t.Fatalf("decided Lark block dropped the emoji types:\n%s", lark)

@@ -18,6 +18,7 @@ import (
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
 	"github.com/quailyquaily/mistermorph/internal/pathroots"
 	"github.com/quailyquaily/mistermorph/internal/pathutil"
+	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 )
 
 const (
@@ -25,10 +26,12 @@ const (
 )
 
 type ContactsSendToolOptions struct {
-	Enabled           bool
-	ContactsDir       string
-	TelegramBotToken  string
-	TelegramBaseURL   string
+	Enabled          bool
+	ContactsDir      string
+	TelegramBotToken string
+	TelegramBaseURL  string
+	// SlackBotToken and SlackBaseURL are the legacy slack.* settings, used for a send when no Slack
+	// channel runs in this process and the built-in Slack plugin has no token of its own.
 	SlackBotToken     string
 	SlackBaseURL      string
 	LineChannelToken  string
@@ -213,10 +216,15 @@ func executeContactSendTool(ctx context.Context, params map[string]any, opts Con
 	}
 
 	sender, err := contactsruntime.NewRoutingSender(ctx, contactsruntime.SenderOptions{
-		TelegramBotToken:  strings.TrimSpace(opts.TelegramBotToken),
-		TelegramBaseURL:   strings.TrimSpace(opts.TelegramBaseURL),
-		SlackBotToken:     strings.TrimSpace(opts.SlackBotToken),
-		SlackBaseURL:      strings.TrimSpace(opts.SlackBaseURL),
+		TelegramBotToken: strings.TrimSpace(opts.TelegramBotToken),
+		TelegramBaseURL:  strings.TrimSpace(opts.TelegramBaseURL),
+		SlackBotToken:    strings.TrimSpace(opts.SlackBotToken),
+		SlackBaseURL:     strings.TrimSpace(opts.SlackBaseURL),
+		// The Slack plugin's own token comes before the legacy one above. It is read when a Slack
+		// message is sent without a running Slack channel, and not before.
+		SlackCredentials: func() (string, string) {
+			return slacklegacy.OwnSendCredentials(pathutil.ExpandHomePath(strings.TrimSpace(opts.StateDir)))
+		},
 		LineChannelToken:  strings.TrimSpace(opts.LineChannelToken),
 		LineBaseURL:       strings.TrimSpace(opts.LineBaseURL),
 		LarkAppID:         strings.TrimSpace(opts.LarkAppID),

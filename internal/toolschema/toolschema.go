@@ -18,7 +18,6 @@ import (
 	"github.com/quailyquaily/mistermorph/tools/builtin"
 	larktools "github.com/quailyquaily/mistermorph/tools/lark"
 	mixintools "github.com/quailyquaily/mistermorph/tools/mixin"
-	slacktools "github.com/quailyquaily/mistermorph/tools/slack"
 	telegramtools "github.com/quailyquaily/mistermorph/tools/telegram"
 )
 
@@ -69,8 +68,8 @@ func Build() Catalog {
 			telegramtools.NewReactTool(nil, 0, 0, nil),
 		},
 		"slack": {
-			slacktools.NewSendFileTool(nil, "", "", nil, "", 0),
-			slacktools.NewReactTool(nil, "", "", nil, nil),
+			dmtools.NewSendFileTool("Slack", nil, "", 20<<20),
+			pluginchannel.NewReactToolForSchema("Slack"),
 		},
 		"lark": {
 			larktools.NewSendFileTool(nil, "", "", 0),

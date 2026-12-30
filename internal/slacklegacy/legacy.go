@@ -52,10 +52,16 @@ type Reader interface {
 	GetDuration(key string) time.Duration
 }
 
+// TokenReader is the part of the config a legacy token is read from.
+type TokenReader interface {
+	Get(key string) any
+	GetString(key string) string
+}
+
 // configValue is slack.<key> as the config itself has it (its file, or a value set on it), and
 // not as an environment variable stands in for it: the "slack" map is read whole, which the
 // automatic environment does not reach into.
-func configValue(r Reader, key string) string {
+func configValue(r TokenReader, key string) string {
 	if r == nil {
 		return ""
 	}
@@ -72,7 +78,7 @@ func configValue(r Reader, key string) string {
 // secret is a token of the Go runtime: slack.<key> from the config, then the environment
 // variable. A reader that no longer tells the two apart (a snapshot of the settings) gives
 // whichever it kept.
-func secret(r Reader, key, env string) string {
+func secret(r TokenReader, key, env string) string {
 	if value := configValue(r, key); value != "" {
 		return value
 	}
@@ -86,10 +92,10 @@ func secret(r Reader, key, env string) string {
 }
 
 // BotToken is the bot token as the Go runtime was given it; "" when it has none.
-func BotToken(r Reader) string { return secret(r, BotTokenField, BotTokenEnv) }
+func BotToken(r TokenReader) string { return secret(r, BotTokenField, BotTokenEnv) }
 
 // AppToken is the app-level token as the Go runtime was given it; "" when it has none.
-func AppToken(r Reader) string { return secret(r, AppTokenField, AppTokenEnv) }
+func AppToken(r TokenReader) string { return secret(r, AppTokenField, AppTokenEnv) }
 
 // IsBuiltin reports whether p is the built-in Slack plugin, the only one the legacy settings are
 // for.
@@ -168,7 +174,7 @@ func Apply(r Reader, store *plugins.Store, p *plugins.Plugin, values map[string]
 
 // FallbackKeys are the plugin's settings a legacy key or variable stands in for, for a page that
 // lists which settings are set (plugins.HTTPHandlerOptions.ConfigFallback).
-func FallbackKeys(r Reader, store *plugins.Store, p *plugins.Plugin) []string {
+func FallbackKeys(r TokenReader, store *plugins.Store, p *plugins.Plugin) []string {
 	if !IsBuiltin(p) {
 		return nil
 	}
@@ -236,6 +242,47 @@ func SendCredentials(r Reader, stateDir string) (botToken, baseURL string) {
 		baseURL = strings.TrimSpace(base)
 	}
 	return botToken, baseURL
+}
+
+// Settings are the slack.* keys as a program that embeds the runtime reads them: the plugin
+// settings they stand for, by the plugin's key (the tokens among them), and the run's.
+type Settings struct {
+	Values map[string]string
+	Run    RunSettings
+}
+
+// SettingsFrom reads the slack.* keys of r.
+func SettingsFrom(r Reader) Settings {
+	values, _ := legacyValues(r)
+	return Settings{Values: values, Run: RunSettingsFrom(r)}
+}
+
+// OwnSendCredentials are the bot token and Web API address the built-in plugin is set up with
+// itself (saved in its settings, or its SLACK_BOT_TOKEN variable), each "" when it has none: what
+// comes before the legacy slack.* keys for a send made long after the config was read, when the
+// plugin's settings may have been saved since.
+func OwnSendCredentials(stateDir string) (botToken, baseURL string) {
+	if strings.TrimSpace(stateDir) == "" {
+		return "", ""
+	}
+	store := plugins.NewStore(stateDir)
+	p, err := store.LoadBuiltin(PluginName)
+	if err != nil || !IsBuiltin(p) || p.ChannelProblem != "" {
+		return "", ""
+	}
+	values, _, _, err := store.ResolveRuntimeConfig(context.Background(), p)
+	if err != nil {
+		return "", ""
+	}
+	own := store.OwnConfigKeys(p)
+	text := func(key string) string {
+		if !own[key] {
+			return ""
+		}
+		value, _ := values[key].(string)
+		return strings.TrimSpace(value)
+	}
+	return text(BotTokenField), text("base_url")
 }
 
 // RunSettings are the legacy keys that configure the run and not the plugin: a zero value means

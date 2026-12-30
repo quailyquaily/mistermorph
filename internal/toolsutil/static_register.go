@@ -15,6 +15,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/shellenv"
+	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"github.com/quailyquaily/mistermorph/secrets"
 	"github.com/quailyquaily/mistermorph/tools"
 	"github.com/quailyquaily/mistermorph/tools/builtin"
@@ -290,11 +291,12 @@ func StaticRegistryConfigFromReader(reader StaticRegistryConfigReader) (StaticRe
 			BaseURL:    strings.TrimSpace(reader.GetString("tools.web_search.base_url")),
 		},
 		ContactsSend: StaticContactsSendConfig{
-			Enabled:               reader.GetBool("tools.contacts_send.enabled"),
-			ContactsDir:           paths.ContactsDir,
-			TelegramBotToken:      strings.TrimSpace(reader.GetString("telegram.bot_token")),
-			TelegramBaseURL:       "https://api.telegram.org",
-			SlackBotToken:         strings.TrimSpace(reader.GetString("slack.bot_token")),
+			Enabled:          reader.GetBool("tools.contacts_send.enabled"),
+			ContactsDir:      paths.ContactsDir,
+			TelegramBotToken: strings.TrimSpace(reader.GetString("telegram.bot_token")),
+			TelegramBaseURL:  "https://api.telegram.org",
+			// The legacy token; the Slack plugin's own comes before it when the tool sends.
+			SlackBotToken:         slacklegacy.BotToken(reader),
 			SlackBaseURL:          strings.TrimSpace(reader.GetString("slack.base_url")),
 			LineChannelToken:      strings.TrimSpace(reader.GetString("line.channel_access_token")),
 			LineBaseURL:           strings.TrimSpace(reader.GetString("line.base_url")),

@@ -1098,3 +1098,180 @@ func TestConfiguredOwnerSenderLists(t *testing.T) {
 		}
 	}
 }
+
+type slackStreamingTestLLM struct {
+	mu      sync.Mutex
+	prompts []string
+}
+
+func (l *slackStreamingTestLLM) recordPrompt(req llm.Request) string {
+	var all strings.Builder
+	var lastUser string
+	for _, msg := range req.Messages {
+		all.WriteString(msg.Content)
+		all.WriteByte('\n')
+		if msg.Role == "user" {
+			lastUser = msg.Content
+		}
+	}
+	l.mu.Lock()
+	l.prompts = append(l.prompts, all.String())
+	l.mu.Unlock()
+	return lastUser
+}
+
+func (l *slackStreamingTestLLM) Chat(_ context.Context, req llm.Request) (llm.Result, error) {
+	_ = l.recordPrompt(req)
+	first := `{"type":"final","output":"**Streaming** part 1`
+	second := ` and part 2"}`
+	if req.OnStream != nil {
+		_ = req.OnStream(llm.StreamEvent{Delta: first})
+		time.Sleep(30 * time.Millisecond)
+		_ = req.OnStream(llm.StreamEvent{Delta: second})
+		_ = req.OnStream(llm.StreamEvent{Done: true})
+	}
+	return llm.Result{Text: first + second}, nil
+}
+
+// Streaming replies edit their message with chat.update in mrkdwn, voice/document attachments are
+// downloaded to the file cache with the bot token, and replies under a message the bot posted
+// itself are answered in strict mode even without parent_user_id.
+func TestSlackPluginStreamingVoiceMediaAndSentThreadReply(t *testing.T) {
+	plugin := loadSlackPlugin(t)
+	// Shorten stream throttle so multiple stream chunks flush promptly in tests.
+	plugin.Channel.StreamMinIntervalMS = 10
+	m := newSlackMock(t)
+	cacheDir, stateDir := t.TempDir(), t.TempDir()
+	streamLLM := &slackStreamingTestLLM{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	deps := Dependencies{CommonDependencies: depsutil.CommonDependencies{
+		Logger:          func() (*slog.Logger, error) { return logger, nil },
+		LogOptions:      func() agent.LogOptions { return agent.LogOptions{} },
+		ResolveLLMRoute: func(string) (llmutil.ResolvedRoute, error) { return llmutil.ResolvedRoute{}, nil },
+		CreateLLMClient: func(llmutil.ResolvedRoute) (llm.Client, error) { return streamLLM, nil },
+		Registry:        tools.NewRegistry,
+		PromptSpec: func(context.Context, *slog.Logger, agent.LogOptions, string, llm.Client, string, []string) (agent.PromptSpec, []string, error) {
+			return agent.DefaultPromptSpec(), nil, nil
+		},
+		RuntimePaths: runtimepaths.FromReader(mapReader{"file_state_dir": stateDir, "file_cache_dir": cacheDir}),
+	}}
+
+	var statusMu sync.Mutex
+	var last StatusReport
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, deps, RunOptions{
+			Plugin:        plugin,
+			Config:        map[string]any{"bot_token": slackTestBotToken, "app_token": slackTestAppToken, "base_url": m.apiURL()},
+			RedactSecrets: []string{slackTestBotToken, slackTestAppToken},
+			FileCacheDir:  cacheDir,
+			OnStatusChange: func(st StatusReport) {
+				statusMu.Lock()
+				last = st
+				statusMu.Unlock()
+			},
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		statusMu.Lock()
+		online := last.State == "online"
+		statusMu.Unlock()
+		if online && m.connectionCount() >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// 1. Streaming in a channel creates a message via chat.postMessage and updates it via chat.update.
+	m.message("T1", "C1", "U1", "1700000100.000100", "<@UBOT> stream answer", nil)
+	var botPostTS string
+	waitUntil := func(desc string, cond func() bool) {
+		t.Helper()
+		end := time.Now().Add(10 * time.Second)
+		for time.Now().Before(end) {
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+	waitUntil("streamed chat.update", func() bool {
+		posts := m.callsOf("chat.postMessage")
+		updates := m.callsOf("chat.update")
+		if len(posts) == 0 || len(updates) == 0 {
+			return false
+		}
+		botPostTS = asStr(posts[0].Args["ts"])
+		lastUpdate := updates[len(updates)-1]
+		return asStr(lastUpdate.Args["channel"]) == "C1" && strings.Contains(asStr(lastUpdate.Args["text"]), "*Streaming* part 1 and part 2")
+	})
+	posts := m.callsOf("chat.postMessage")
+	botPostTS = "1800000000.000003"
+	for _, c := range posts {
+		if asStr(c.Args["channel"]) == "C1" {
+			// Find the ts returned by serveAPI (auth.test=1, connections.open=2, users.info=3, postMessage=4).
+			for _, u := range m.callsOf("chat.update") {
+				if asStr(u.Args["channel"]) == "C1" {
+					botPostTS = asStr(u.Args["ts"])
+				}
+			}
+		}
+	}
+
+	// 2. A thread reply under the bot's own posted message (without parent_user_id) sets repliedToSelf
+	// and is answered in strict mode without mentioning <@UBOT>.
+	m.message("T1", "C1", "U1", "1700000101.000200", "follow up without parent_user_id", map[string]any{
+		"thread_ts": botPostTS,
+	})
+	waitUntil("reply in thread started by bot", func() bool {
+		for _, u := range m.callsOf("chat.update") {
+			if asStr(u.Args["channel"]) == "C1" && strings.Contains(asStr(u.Args["text"]), "*Streaming* part 1 and part 2") {
+				// Second streamed reply creates a second postMessage with thread_ts = botPostTS.
+				for _, p := range m.callsOf("chat.postMessage") {
+					if asStr(p.Args["channel"]) == "C1" && asStr(p.Args["thread_ts"]) == botPostTS {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
+
+	// 3. Voice (slack_audio) and document attachments are downloaded with Bearer bot_token into cacheDir.
+	m.message("T1", "D1", "U1", "1700000102.000100", "", map[string]any{
+		"subtype": "file_share",
+		"files": []map[string]any{
+			{
+				"id": "FVOICE", "name": "clip.webm", "mimetype": "audio/webm", "subtype": "slack_audio", "size": 18,
+				"url_private_download": m.srv.URL + "/files/clip.webm",
+			},
+			{
+				"id": "FDOC", "name": "spec.pdf", "mimetype": "application/pdf", "size": 18,
+				"url_private": m.srv.URL + "/files/spec.pdf",
+			},
+		},
+	})
+	waitUntil("voice and document download", func() bool {
+		m.mu.Lock()
+		n := len(m.downloads)
+		m.mu.Unlock()
+		return n >= 2
+	})
+	waitUntil("prompt containing downloaded voice and file paths", func() bool {
+		streamLLM.mu.Lock()
+		defer streamLLM.mu.Unlock()
+		for _, p := range streamLLM.prompts {
+			if strings.Contains(p, "clip.webm") && strings.Contains(p, "spec.pdf") {
+				return true
+			}
+		}
+		return false
+	})
+}

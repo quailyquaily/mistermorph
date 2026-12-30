@@ -515,6 +515,9 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 				displayErr = "stopped by user"
 			}
 			markPluginTaskFailed(daemonStore, j.TaskID, displayErr, userStopped)
+			if !userStopped {
+				opts.Observer.failure(workerCtx, logger, ErrorEvent{Stage: ErrorStageRunTask, ChatID: j.ChatID, MessageID: j.MessageID, TaskID: j.TaskID, Err: runErr})
+			}
 			if !isMention && !userStopped && workerCtx.Err() == nil {
 				_, _ = sendSplitText(workerCtx, j.ChatID, "error: "+displayErr, j.MessageID, j.InteractionToken)
 			}
@@ -548,6 +551,9 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		}
 
 		output := strings.TrimSpace(outputfmt.FormatFinalOutput(result.Final))
+		replyFailed := func(err error) {
+			opts.Observer.failure(workerCtx, logger, ErrorEvent{Stage: ErrorStageSendReply, ChatID: j.ChatID, MessageID: j.MessageID, TaskID: j.TaskID, Err: err})
+		}
 		if output != "" {
 			if isMention && hasReplyMention {
 				if err := host.CallHook(workerCtx, "replyMention", MentionReplyRequest{
@@ -556,19 +562,23 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 					Text:    output,
 				}, nil); err != nil {
 					markPluginTaskFailed(daemonStore, j.TaskID, "reply mention: "+err.Error(), false)
+					replyFailed(err)
 					return
 				}
 			} else if streamSink != nil && streamSink.started() {
 				if err := streamSink.Finalize(workerCtx, output); err != nil {
 					markPluginTaskFailed(daemonStore, j.TaskID, "finalize stream: "+err.Error(), false)
+					replyFailed(err)
 					return
 				}
 			} else {
 				if _, err := sendSplitText(workerCtx, j.ChatID, output, j.MessageID, j.InteractionToken); err != nil {
 					markPluginTaskFailed(daemonStore, j.TaskID, "send response: "+err.Error(), false)
+					replyFailed(err)
 					return
 				}
 			}
+			opts.Observer.reply(workerCtx, logger, ReplyEvent{ChatID: j.ChatID, MessageID: j.MessageID, TaskID: j.TaskID, Text: output})
 		}
 		_ = runtimecore.MarkTaskDone(daemonStore, j.TaskID, output)
 
@@ -604,6 +614,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 	approvals.runner = runner
 
 	processInbound := func(deliverCtx context.Context, ev InboundEvent) error {
+		opts.Observer.inbound(deliverCtx, logger, ev)
 		sentAt := time.Now().UTC()
 		if strings.TrimSpace(ev.SentAt) != "" {
 			if parsed, pErr := time.Parse(time.RFC3339, strings.TrimSpace(ev.SentAt)); pErr == nil {
@@ -1137,6 +1148,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		}
 		if runErr != nil {
 			logger.Warn("plugin_channel_run_stopped", "retry_in", wait, "error", runErr.Error())
+			opts.Observer.failure(ctx, logger, ErrorEvent{Stage: ErrorStageConnect, Err: runErr})
 			statusMu.RLock()
 			cur := currentStatus
 			statusMu.RUnlock()

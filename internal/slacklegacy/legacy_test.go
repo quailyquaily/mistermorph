@@ -2,10 +2,13 @@ package slacklegacy
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/quailyquaily/mistermorph/internal/configdefaults"
+	"github.com/quailyquaily/mistermorph/internal/configutil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/spf13/viper"
 )
@@ -142,6 +145,27 @@ func TestTokenPrecedenceUnderAutomaticEnv(t *testing.T) {
 			if got.Values[key] != value {
 				t.Errorf("%s = %v, want %v", key, got.Values[key], value)
 			}
+		}
+	})
+
+	t.Run("ReadExpandedConfig preserves config key precedence over MISTER_MORPH_SLACK_* env", func(t *testing.T) {
+		t.Setenv(BotTokenEnv, "xoxb-env")
+		t.Setenv(AppTokenEnv, "xapp-env")
+		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(cfgPath, []byte(legacyConfig), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		v := viper.New()
+		configdefaults.Apply(v)
+		v.SetEnvPrefix("MISTER_MORPH")
+		v.SetEnvKeyReplacer(strings.NewReplacer("-", "_", ".", "_"))
+		v.AutomaticEnv()
+		if err := configutil.ReadExpandedConfig(v, cfgPath, nil); err != nil {
+			t.Fatalf("ReadExpandedConfig: %v", err)
+		}
+		got := resolve(t, v, plugins.NewStore(t.TempDir()))
+		if got.Values[BotTokenField] != "xoxb-file" || got.Values[AppTokenField] != "xapp-file" {
+			t.Fatalf("values = %v, want config file tokens over MISTER_MORPH_SLACK_* env", got.Values)
 		}
 	})
 
