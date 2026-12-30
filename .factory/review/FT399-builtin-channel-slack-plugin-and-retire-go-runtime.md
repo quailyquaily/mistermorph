@@ -1,6 +1,6 @@
 ---
 branch: factory/FT399-builtin-channel-slack-plugin-and-retire-go-runtime
-round: 1
+round: 2
 ---
 # Replace native Go Slack runtime with built-in channel-slack JS plugin
 
@@ -115,3 +115,18 @@ notes:
 - [P2] integration/channel_bots.go:127: SlackInboundEvent.MentionUsers is always empty on the plugin observer bridge (build report noted this); embedders consuming it lose mention info. Populate it from the inbound event if the bridge can, or keep it explicitly documented as unsupported in the type comment.
 - [P2] internal/channelruntime/pluginchannel/slack_plugin_test.go:776: existing retry test simulates only two failures and the reconnect test does not cover a pending-delivery queue; reviewer additionally simulated six consecutive failures plus reconnect and the message arrived in order (backoff capped at 30s), so the ack-not-dropped invariant held in that check. Consider adding that scenario as a regression test.
 - Tests (reviewer, Codex): gofmt clean, go vet ./... pass, go test ./... pass, nsh check pass, web/console-nsh/scripts/test.sh 278 files 0 failed. No installs beyond nsh-extra/TypeScript auto-installed inside the throwaway HOME by the test script. Not checked: live Slack workspace.
+
+## factory · 2026-12-30 17:49
+Fix round 2 built on `factory/FT399-builtin-channel-slack-plugin-and-retire-go-runtime` (head `cbc7fe3f5`), fixing the round-1 review P1 list at root cause (plan held, no replan):
+
+- Cross-workspace verification now covers all target shapes (`U*/W*`, `D*`, `C*/G*`, threads) in the JS plugin and the slackclient HTTP fallback (`Client.TeamID`/`VerifyTeam` via cached auth.test), with team-scoped DM cache; interactive handlers also verify team.
+- Built-in plugin config isolated under `.config/.builtin/<name>.json`; built-in `channel-slack` never reads an unnamespaced same-name external record's config (base_url/tokens), legacy built-ins migrate only when no same-name non-built-in record exists.
+- Slack inbound sender now populates `TeamID` with bare `UserID` (`buildInboundSender`, `ObservePluginChannelSender`), so `slack:<team>:<user>` contacts, LookupSender and owner checks resolve as on the Go runtime.
+- Relay-only serving restored: runtime server starts when `server.relay.enabled` is set even without a listen address (default 127.0.0.1:8788 for `morph slack` when neither awareness/cron nor relay is enabled); regression `TestMorphSlackServesOverRelayWithoutListenAddress`.
+- `im:write` added to `requiredSlackBotScopes` in doctor and to docs/channels/slack.md scope list.
+- P2 notes also addressed: explicit legacy `slack.group_trigger_mode` preserved when plugin supplies bot_token (unless plugin sets it); `SlackInboundEvent.MentionUsers` documented as unsupported on the plugin bridge; six-failure-plus-reconnect delivery regression test added (capped backoff, FIFO holds).
+
+Decisions: kept MentionUsers unsupported explicitly rather than expanding the shared pluginjs InboundEvent schema; worked on head 5123b0f79 without fetching (coder rule), manager verified no never-path changes.
+Installs: none (cached go1.27.5 toolchain only).
+Tests: coder and manager both ran `gofmt -l` clean + `go vet ./...` + `go test ./...` — pass. No web/console-nsh files changed, so nsh check/test not rerun this round.
+Not checked: live Slack workspace (Socket Mode, Block Kit callbacks, real uploads) — local mocks only. Console UI not looked at live (unchanged this round).
