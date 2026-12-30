@@ -359,6 +359,17 @@ def check(binary, mock):
         api("approvals/"+approval+"/deny", {})
         wait(denied)
         assert "permission denied" in str(mock.log[-1])
+        for method in ("HEAD","POST","PUT","PATCH","DELETE"):
+            mock.entries = []
+            request = api("tasks", {"task":"web-method "+method})
+            if method != "HEAD":
+                approval = wait(request, "pending")["approval_request_id"]
+                assert not mock.entries and api("approvals/"+approval)["tool_params"]["method"] == method
+                api("approvals/"+approval+"/approve", {})
+            wait(request)
+            observations = [m["content"] for m in mock.log[-1]["messages"] if m["role"] == "tool"]
+            expected = "X-Test: fixture" if method == "HEAD" else method
+            assert mock.entries == [method] and expected in observations[0] and "not allowed" in observations[1], (mock.entries, observations)
         remote = subprocess.run([binary, "chat", "--runtime-url", api.url, "--topic", "chat-test"],
             env=dict(env, MISTERMORPH_RUNTIME_TOKEN="local-fixture"), input="first\nnext\n/exit\n",
             text=True, capture_output=True, timeout=8)

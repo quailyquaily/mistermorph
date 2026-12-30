@@ -145,10 +145,10 @@ static void daily_file(log_options *l, time_t now) {
 }
 
 static bool secret(const log_options *l, const char *key) {
-    static const char *fields[] = {"api_key",      "apikey",      "api-key",      "authorization",
-                                   "bearer",       "cookie",      "set-cookie",   "password",
-                                   "secret",       "token",       "access_token", "refresh_token",
-                                   "connect_code", "pairing_uri", "private_key",  "headers"};
+    static const char *fields[] = {
+        "api_key",      "apikey",      "api-key",     "authorization", "bearer",       "cookie",
+        "set-cookie",   "password",    "secret",      "token",         "access_token", "refresh_token",
+        "connect_code", "pairing_uri", "private_key", "headers",       "body"};
     for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); i++)
         if (!strcasecmp(key, fields[i])) return true;
     for (size_t i = 0; i < l->nredact; i++)

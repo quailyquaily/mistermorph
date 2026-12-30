@@ -211,10 +211,16 @@ bool install_tools(morph_engine *e) {
          NULL,
          true,
          true},
-        {{"url_fetch", "GET text from the allowed HTTPS origin", ONE("url"), NULL, NULL},
+        {{"url_fetch", "Fetch text from the allowed HTTPS origin. Writes require an approval handler.",
+          "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},"
+          "\"method\":{\"type\":\"string\",\"enum\":[\"GET\",\"HEAD\",\"POST\",\"PUT\",\"PATCH\",\"DELETE\"]}"
+          ","
+          "\"headers\":{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"}},"
+          "\"body\":{}},\"required\":[\"url\"]}",
+          NULL, NULL},
          web_tool,
          NULL,
-         true,
+         false,
          false},
         {{"web_search", "Search the configured web endpoint", ONE("query"), NULL, NULL},
          web_tool,

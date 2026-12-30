@@ -85,7 +85,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(self.path.encode())
 
+    def entry(self):
+        assert self.path == "/entry"
+        if self.command in ("POST","PUT","PATCH"):
+            assert self.headers["Content-Type"] == "application/json"
+            assert self.headers["If-Match"] == "fixture"
+            assert json.loads(self.rfile.read(int(self.headers["Content-Length"]))) == {"value":42}
+        self.server.entries.append(self.command)
+        self.send_response(200)
+        self.send_header("Content-Length",str(len(self.command)))
+        self.send_header("X-Test","fixture")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(self.command.encode())
+
+    do_HEAD = do_PATCH = do_PUT = do_DELETE = entry
+
     def do_POST(self):
+        if self.path == "/entry":
+            return self.entry()
         assert self.headers.get("Connection","").lower() == "close" or self.server.reference
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         task = self.server.task
@@ -112,6 +130,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(429 if task == "retry" else 503)
             return
         answer = replies(task, turn)
+        if task == "runtime" and msg.startswith("web-method "):
+            url = f"https://localhost:{self.server.server_port}/entry"
+            params = {"url":url,"method":msg.split()[1]}
+            if params["method"] in ("POST","PUT","PATCH"):
+                params.update(body={"value":42},headers={"If-Match":"fixture"})
+            answer = [("url_fetch",params),("url_fetch",{"url":url,"headers":{"Host":"example.invalid"}})]
         if task == "runtime" and msg == "edit":
             url = f"https://localhost:{self.server.server_port}"
             answer = [("edit_file", {"path":"edit.txt","old_text":"two","new_text":"three"}),

@@ -134,6 +134,18 @@ char *read_line(channel *s, limit l, bool *eof) {
 }
 
 // Feed curl config on stdin to keep headers and tool arguments out of argv.
+bool curl_header(channel *io, limit l, const char *key, const char *val) {
+    if (!key || !*key ||
+        key[strspn(key, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_|`~")] ||
+        !val)
+        return false;
+    char *pair;
+    if (asprintf(&pair, "%s: %s", key, val) < 0) return false;
+    bool ok = curl_option(io, l, "header = ", pair);
+    free(pair);
+    return ok;
+}
+
 bool curl_option(channel *s, limit l, const char *key, const char *value) {
     if (!value || strpbrk(value, "\r\n")) return false;
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
@@ -162,7 +174,7 @@ char *curl_response(channel *io, limit l, size_t max_bytes) {
         child = waitpid(io->pid, &status, 0);
     } while (child < 0 && errno == EINTR);
     io->pid = 0;
-    if (child > 0 && status == 0) return out;
+    if (child > 0 && status == 0) return out ?: strdup("");
 failed:
     free(out);
     return NULL;

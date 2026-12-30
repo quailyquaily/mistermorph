@@ -233,7 +233,7 @@ MISTERMORPH_RUNTIME_TOKEN="$MISTER_MORPH_SERVER_AUTH_TOKEN" build/ftlc/morph cha
 ## 文件和网络工具
 
 - `--workspace` 同时开启 `edit_file` 和 `search_files`。编辑要求 `old_text` 在不超过 64 KiB 的文本中恰好出现一次，然后用 `new_text` 替换。写入为原地修改。搜索按相对路径子串匹配，最多 100 项，忽略隐藏项和链接，最多进入 32 层目录。
-- `--fetch-origin https://docs.example.org` 授权 `url_fetch` 对指定来源执行 GET。来源只能包含协议、域名和可选端口。禁止重定向。
+- `--fetch-origin https://docs.example.org` 允许 `url_fetch` 向指定来源发送 GET 和 HEAD。Console 中 POST、PUT、PATCH 和 DELETE 需逐次审批。来源只能包含协议、域名和可选端口。禁止重定向。请求头限于 `Accept`、`Accept-Language`、`Content-Type`、`If-Match`、`If-None-Match` 和 `If-Modified-Since`。POST、PUT、PATCH 支持单行文本和 JSON。请求体和响应各限 64 KiB。尚不支持认证配置和文件下载。
 - `--search-url https://search.example.org/search` 开启 `web_search`。向可信搜索服务发送 GET 查询参数 `q`，将响应文本返回模型。两个网络工具均使用系统 curl，限制响应为 64 KiB。请只指定可信地址，网页内容按不可信输入处理。
 
 ## ACP 编码会话

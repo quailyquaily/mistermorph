@@ -1,5 +1,6 @@
 #include "tui.h"
 #include <locale.h>
+#include <strings.h>
 #include "src/transport.h"
 #include <fcntl.h>
 #ifdef MORPH_SQLITE
@@ -26,7 +27,15 @@ static int timing(void *data, const chacha_event *ev) {
 
 static morph_decision approval(void *data, const char *name, const char *args) {
     (void)data;
-    (void)args;
+    if (eq(name, "url_fetch")) {
+        yyjson_doc *doc = yyjson_read(args, strlen(args), 0);
+        V *root = yyjson_doc_get_root(doc);
+        const char *method = json_string(root, "method");
+        bool read = !yyjson_obj_get(root, "method") ||
+                    (method && (!strcasecmp(method, "GET") || !strcasecmp(method, "HEAD")));
+        yyjson_doc_free(doc);
+        return read ? MORPH_ALLOW : MORPH_ASK;
+    }
     return eq(name, "write_file") || eq(name, "edit_file") || eq(name, "bash") || eq(name, "memory_save") ||
                    eq(name, "memory_forget") || !strncmp(name, "mcp_", 4)
                ? MORPH_ASK

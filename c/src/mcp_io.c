@@ -4,15 +4,6 @@
 #include <sys/wait.h>
 #include <strings.h>
 
-static bool header(server *s, limit l, const char *key, const char *val) {
-    if (!key || !*key || strpbrk(key, ":\r\n \t") || !val) return false;
-    char *pair;
-    if (asprintf(&pair, "%s: %s", key, val) < 0) return false;
-    bool ok = curl_option(&s->io, l, "header = ", pair);
-    free(pair);
-    return ok;
-}
-
 bool mcp_send(server *s, limit l, const char *json) {
     if (!s->url) return send_text(&s->io, l, json) && send_text(&s->io, l, "\n");
     channel_stop(&s->io);
@@ -37,15 +28,16 @@ bool mcp_send(server *s, limit l, const char *json) {
     if (!channel_launch(&s->io, argv, NULL) || !curl_option(&s->io, l, "url = ", s->url)) return false;
     if (json ? !curl_option(&s->io, l, "data-raw = ", json) : !send_text(&s->io, l, "request = DELETE\n"))
         return false;
-    if (*s->version && !header(s, l, "MCP-Protocol-Version", s->version)) return false;
-    if (*s->session && !header(s, l, "Mcp-Session-Id", s->session)) return false;
+    if (*s->version && !curl_header(&s->io, l, "MCP-Protocol-Version", s->version)) return false;
+    if (*s->session && !curl_header(&s->io, l, "Mcp-Session-Id", s->session)) return false;
     V *headers = yyjson_obj_get(s->config, "headers");
     if (headers && !yyjson_is_obj(headers)) return false;
     size_t i, n;
     V *k, *v;
     yyjson_obj_foreach(headers, i, n, k, v) {
         const char *val = yyjson_get_str(v);
-        if (!val || strlen(val) != yyjson_get_len(v)) return false;
+        if (strlen(yyjson_get_str(k)) != yyjson_get_len(k) || !val || strlen(val) != yyjson_get_len(v))
+            return false;
         const char *ref = strstr(val, "${");
         char *expanded = NULL;
         if (ref) {
@@ -58,7 +50,7 @@ bool mcp_send(server *s, limit l, const char *json) {
                 return false;
             val = expanded;
         }
-        bool ok = header(s, l, yyjson_get_str(k), val);
+        bool ok = curl_header(&s->io, l, yyjson_get_str(k), val);
         free(expanded);
         if (!ok) return false;
     }
