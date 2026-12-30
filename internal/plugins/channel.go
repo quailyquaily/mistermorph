@@ -95,7 +95,6 @@ var validChannelCapabilities = map[string]bool{
 
 var reservedBuiltInChannelIDs = map[string]bool{
 	"console":   true,
-	"telegram":  true,
 	"slack":     true,
 	"line":      true,
 	"lark":      true,
@@ -108,7 +107,6 @@ var reservedBuiltInChannelIDs = map[string]bool{
 }
 
 var reservedBuiltInProtocols = map[string]bool{
-	"tg":            true,
 	"slack":         true,
 	"line":          true,
 	"line_user":     true,
@@ -528,6 +526,52 @@ func validateSVGIcon(raw []byte) error {
 		return errors.New("does not contain an <svg> root")
 	}
 	return nil
+}
+
+// StoredConfig is what the owner has saved for the plugin called name, by setting key: the values
+// as they are stored, with those named in secretKeys resolved from their references. A setting
+// that is unset, or saved empty, is left out. The plugin does not have to be loaded, or enabled.
+func (s *Store) StoredConfig(ctx context.Context, name string, secretKeys ...string) (map[string]any, error) {
+	out := map[string]any{}
+	if s == nil {
+		return out, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stored, _ := s.readStoredConfig(name)
+	secret := map[string]bool{}
+	for _, key := range secretKeys {
+		secret[key] = true
+	}
+	var resolver *secref.Resolver
+	for key, raw := range stored.Values {
+		if raw == nil {
+			continue
+		}
+		str, isString := raw.(string)
+		if isString && strings.TrimSpace(str) == "" {
+			continue
+		}
+		if !secret[key] {
+			out[key] = raw
+			continue
+		}
+		if !isString {
+			continue
+		}
+		if resolver == nil {
+			resolver = secref.NewResolver(s.effectiveSecretSource())
+		}
+		res, err := resolver.ResolveString(ctx, strings.TrimSpace(str), secref.Options{EnvMissing: secref.EnvMissingWarn})
+		if err != nil {
+			return nil, fmt.Errorf("resolve secret %q: %w", key, err)
+		}
+		if value := strings.TrimSpace(res.Value); value != "" {
+			out[key] = value
+		}
+	}
+	return out, nil
 }
 
 // ResolveRuntimeConfig returns p's effective runtime config map (with decrypted secret values and

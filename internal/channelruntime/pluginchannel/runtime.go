@@ -25,6 +25,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/chathistory"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/grouptrigger"
+	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
 	"github.com/quailyquaily/mistermorph/internal/livesend"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
 	"github.com/quailyquaily/mistermorph/internal/llmutil"
@@ -626,6 +627,8 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		conversationKey := channelID + ":" + ev.ChatID
 
 		if ev.Mode != "mention" {
+			// Jobs that watch this chat start here, before anything decides whether the agent answers.
+			opts.JobTriggers.HandleAsync(jobTriggerMessage(channelID, spec.ContactProtocols[0], userProto, ev, sentAt))
 			// Group addressing check before unsupported replies / commands / media downloads:
 			if ev.ChatType == "group" {
 				cmd, _ := chatcommands.ParseCommand(text)
@@ -1753,6 +1756,27 @@ func dispatchPluginCommand(
 		return strings.TrimSpace(result.Reply), true
 	}
 	return "", true
+}
+
+// jobTriggerMessage is a message as a job's message trigger sees it. The chat is named as a job's
+// chat_id names one: "<protocol>:<chat>". A chat within a chat ("<chat>/<thread>", a Telegram
+// forum topic) is also its parent, and the name it had before Telegram was a plugin channel
+// ("<chat>_<thread>").
+func jobTriggerMessage(channelID, chatProto, userProto string, ev InboundEvent, sentAt time.Time) jobtriggers.Message {
+	msg := jobtriggers.Message{
+		Channel:     channelID,
+		ChatIDs:     []string{chatProto + ":" + ev.ChatID},
+		MessageID:   ev.MessageID,
+		SenderID:    userProto + ":" + ev.SenderID,
+		SenderName:  firstNonEmpty(ev.SenderName, ev.SenderUsername),
+		SenderIsBot: ev.SenderIsBot,
+		SentAt:      sentAt,
+		Text:        strings.TrimSpace(ev.Text),
+	}
+	if parent, thread, ok := strings.Cut(ev.ChatID, "/"); ok && parent != "" && thread != "" {
+		msg.ChatIDs = append(msg.ChatIDs, chatProto+":"+parent, chatProto+":"+parent+"_"+thread)
+	}
+	return msg
 }
 
 // voiceMIMEType is the type to transcribe a voice message or audio file as: the one the download

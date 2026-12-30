@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -210,7 +211,7 @@ func TestChannelIconValidationAndHTTPView(t *testing.T) {
 	})
 }
 
-func TestBuiltinChannelPluginsDiscordAndX(t *testing.T) {
+func TestBuiltinChannelPlugins(t *testing.T) {
 	prev := builtinsInTests
 	builtinsInTests = true
 	t.Cleanup(func() { builtinsInTests = prev })
@@ -232,6 +233,7 @@ func TestBuiltinChannelPluginsDiscordAndX(t *testing.T) {
 		protocols []string
 	}{
 		{name: "channel-discord", channelID: "discord", protocols: []string{"discord", "discord_user"}},
+		{name: "channel-telegram", channelID: "telegram", protocols: []string{"tg"}},
 		{name: "channel-x", channelID: "x", protocols: []string{"x", "x_user"}},
 	} {
 		rec, ok := byName[tc.name]
@@ -258,4 +260,140 @@ func TestBuiltinChannelPluginsDiscordAndX(t *testing.T) {
 			t.Fatalf("%s expected config fields with placeholder, got %+v", tc.name, p.Config)
 		}
 	}
+}
+
+// writeChannelPlugin writes a plugin that serves a channel into a new folder.
+func writeChannelPlugin(t *testing.T, name, channelID string, prefixes ...string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), name)
+	if err := os.MkdirAll(filepath.Join(dir, ".morph-plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal(map[string]any{
+		"name":        name,
+		"description": "A channel.",
+		"channel": map[string]any{
+			"id":               channelID,
+			"entry":            "channel.js",
+			"contact_prefixes": prefixes,
+			"capabilities":     []string{"dm"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, NativeManifest), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "channel.js"), []byte(`export default { async run(h) {}, async sendText(h, r) { return {}; } };`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// Telegram is a channel a plugin serves, so "telegram" and "tg" are names a manifest may use: the
+// built-in plugin's does. An installed plugin still cannot take the channel, or its contacts.
+func TestTelegramChannelBelongsToTheBuiltinPlugin(t *testing.T) {
+	if !ValidChannelID("telegram") {
+		t.Fatal(`ValidChannelID("telegram") = false: the built-in plugin could not serve it`)
+	}
+	for _, id := range []string{"slack", "lark", "console"} {
+		if ValidChannelID(id) {
+			t.Fatalf("ValidChannelID(%q) = true, want it reserved", id)
+		}
+	}
+
+	prev := builtinsInTests
+	builtinsInTests = true
+	t.Cleanup(func() { builtinsInTests = prev })
+	withoutSelfCallback(t)
+
+	for _, tc := range []struct {
+		name, channelID string
+		prefixes        []string
+		wantProblem     string
+	}{
+		{name: "takes-id", channelID: "telegram", prefixes: []string{"mine:"}, wantProblem: `channel.id "telegram" is served by the built-in plugin "channel-telegram"`},
+		{name: "takes-prefix", channelID: "mine", prefixes: []string{"mine:", "tg:"}, wantProblem: `channel contact prefix "tg" is served by the built-in plugin "channel-telegram"`},
+		{name: "takes-discord", channelID: "discord", wantProblem: `channel.id "discord" is served by the built-in plugin "channel-discord"`},
+		{name: "own-channel", channelID: "mine", prefixes: []string{"mine:"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := NewStore(t.TempDir())
+			rec, err := store.Install(context.Background(), InstallOptions{Source: writeChannelPlugin(t, tc.name, tc.channelID, tc.prefixes...), FromPerson: true})
+			if err != nil {
+				t.Fatalf("Install() error = %v", err)
+			}
+			p, err := store.Load(rec)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if tc.wantProblem == "" {
+				if p.Channel == nil || p.ChannelProblem != "" {
+					t.Fatalf("channel = %+v, problem = %q; want the plugin's own channel", p.Channel, p.ChannelProblem)
+				}
+				return
+			}
+			if p.Channel != nil || p.ChannelProblem != tc.wantProblem {
+				t.Fatalf("channel = %+v, problem = %q; want no channel and %q", p.Channel, p.ChannelProblem, tc.wantProblem)
+			}
+
+			// The built-in plugin still serves it.
+			records, err := store.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			served := ""
+			for _, r := range records {
+				if loaded, err := store.Load(r); err == nil && loaded.Channel != nil && loaded.Channel.ID == "telegram" {
+					served = loaded.Name
+				}
+			}
+			if served != "channel-telegram" {
+				t.Fatalf("telegram is served by %q, want channel-telegram", served)
+			}
+		})
+	}
+}
+
+// StoredConfig is what the owner saved, and nothing the manifest or the environment would add.
+func TestStoredConfig(t *testing.T) {
+	prev := builtinsInTests
+	builtinsInTests = true
+	t.Cleanup(func() { builtinsInTests = prev })
+	withoutSelfCallback(t)
+	t.Setenv("TELEGRAM_BOT_TOKEN", "token-from-env")
+
+	store := NewStore(t.TempDir())
+	ctx := context.Background()
+	if got, err := store.StoredConfig(ctx, "channel-telegram", "bot_token"); err != nil || len(got) != 0 {
+		t.Fatalf("StoredConfig() before any save = %#v, %v; want empty", got, err)
+	}
+	if err := store.SetConfig(ctx, "channel-telegram", ConfigUpdate{
+		Values:  map[string]any{"allowed_chat_ids": "1,2", "base_url": "  ", "poll_timeout_seconds": 20},
+		Secrets: map[string]string{"bot_token": "saved-token"},
+	}); err != nil {
+		t.Fatalf("SetConfig() error = %v", err)
+	}
+	got, err := store.StoredConfig(ctx, "channel-telegram", "bot_token")
+	if err != nil {
+		t.Fatalf("StoredConfig() error = %v", err)
+	}
+	if got["bot_token"] != "saved-token" || got["allowed_chat_ids"] != "1,2" {
+		t.Fatalf("StoredConfig() = %#v", got)
+	}
+	if _, ok := got["base_url"]; ok {
+		t.Fatalf("an empty saved value was returned: %#v", got)
+	}
+	if _, ok := got["group_trigger_mode"]; ok {
+		t.Fatalf("a manifest default was returned: %#v", got)
+	}
+	if seconds, ok := got["poll_timeout_seconds"]; !ok || !strings.HasPrefix(strings.TrimSpace(fmtAny(seconds)), "20") {
+		t.Fatalf("poll_timeout_seconds = %#v", seconds)
+	}
+}
+
+func fmtAny(v any) string {
+	data, _ := json.Marshal(v)
+	return string(data)
 }

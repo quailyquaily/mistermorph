@@ -235,7 +235,10 @@ export interface FetchInit {
   headers?: Record<string, string>;
   /** The request's body, as text. Send JSON with JSON.stringify. */
   body?: string;
-  /** How long the request may take, in milliseconds. */
+  /**
+   * How long the request may take, in milliseconds. Without it a request is given 45 seconds; a
+   * long poll that waits longer says so here.
+   */
   timeoutMs?: number;
 }
 

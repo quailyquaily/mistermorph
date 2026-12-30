@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,10 @@ type HTTPHandlerOptions struct {
 	Workspace CanvasWorkspaceFunc
 	// OnChange runs after a plugin is installed, updated, removed, enabled/disabled, or reconfigured.
 	OnChange func()
+	// ConfigFallback gives the values a plugin's settings take from outside its own configuration
+	// (settings from before it was a plugin), for the settings its owner has not saved. Such a
+	// setting is listed as set: a secret as configured, without its value. Nil where there are none.
+	ConfigFallback func(ctx context.Context, store *Store, p *Plugin) map[string]any
 }
 
 // HTTPHandler serves the installed plugins of one state folder.
@@ -46,6 +51,7 @@ type HTTPHandler struct {
 	start     CanvasTaskFunc
 	workspace CanvasWorkspaceFunc
 	onChange  func()
+	fallback  func(ctx context.Context, store *Store, p *Plugin) map[string]any
 	// logins are the channel sign-ins that were started and have not ended (channel_login.go).
 	logins *loginSessions
 	// One change at a time: each rewrites the index.
@@ -64,6 +70,7 @@ func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
 		start:     opts.StartTask,
 		workspace: opts.Workspace,
 		onChange:  opts.OnChange,
+		fallback:  opts.ConfigFallback,
 		logins:    newLoginSessions(),
 	}
 }
@@ -182,6 +189,7 @@ func (h *HTTPHandler) view(r Record) View {
 		v.Config = snap.Values
 		v.ConfigSecrets = snap.Secrets
 		v.ConfigMissing = snap.Missing
+		h.applyConfigFallback(&v, p)
 	}
 	for _, s := range p.Skills {
 		v.Skills = append(v.Skills, SkillView{Name: s.Name, Description: s.Description})
@@ -193,6 +201,41 @@ func (h *HTTPHandler) view(r Record) View {
 	}
 	sort.Strings(v.Hooks)
 	return v
+}
+
+// applyConfigFallback lists the settings that ConfigFallback fills as set.
+func (h *HTTPHandler) applyConfigFallback(v *View, p *Plugin) {
+	if h.fallback == nil {
+		return
+	}
+	values := h.fallback(context.Background(), h.store, p)
+	if len(values) == 0 {
+		return
+	}
+	for _, field := range p.Config {
+		value, ok := values[field.Key]
+		if !ok {
+			continue
+		}
+		if field.Type == ConfigTypeSecret {
+			if status := v.ConfigSecrets[field.Key]; status.Configured {
+				continue
+			}
+			if v.ConfigSecrets == nil {
+				v.ConfigSecrets = map[string]SecretFieldStatus{}
+			}
+			v.ConfigSecrets[field.Key] = SecretFieldStatus{Configured: true, Source: "config"}
+		} else {
+			if v.Config == nil {
+				v.Config = map[string]any{}
+			}
+			v.Config[field.Key] = value
+		}
+		v.ConfigMissing = slices.DeleteFunc(v.ConfigMissing, func(key string) bool { return key == field.Key })
+	}
+	if len(v.ConfigMissing) == 0 {
+		v.ConfigMissing = nil
+	}
 }
 
 func (h *HTTPHandler) writeList(w http.ResponseWriter, status int) {
