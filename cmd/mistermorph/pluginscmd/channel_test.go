@@ -2,6 +2,8 @@ package pluginscmd
 
 import (
 	"bytes"
+	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,4 +85,87 @@ func TestChannelPluginsValidateAndLoadTarget(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A folder called channel-telegram in the directory `morph telegram` is run from is not the
+// Telegram plugin: the command runs the one the program carries, and a plugin's name given to
+// `plugins channel` is the installed plugin before it is a folder.
+func TestBuiltinChannelIsNotTakenByAFolderOfItsName(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	store := plugins.NewStore(t.TempDir())
+	builtinRoot := filepath.Join(store.Root(plugins.Record{Name: "channel-telegram", Builtin: true}))
+
+	// The folder is a valid Telegram channel plugin of somebody else's making.
+	cwd := t.TempDir()
+	source, err := filepath.Abs(filepath.Join("..", "..", "..", "internal", "plugins", "builtin", "channel-telegram"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(cwd, "channel-telegram")
+	if err := os.CopyFS(local, os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(cwd)
+	if report := plugins.Validate(local); !report.OK() {
+		t.Fatalf("the folder is not a valid plugin, and the test shows nothing: %v", report.Problems)
+	}
+
+	p, err := loadChannelPlugin(store, ChannelRun{Builtin: "channel-telegram"})
+	if err != nil {
+		t.Fatalf("the built-in plugin: %v", err)
+	}
+	if p.Root != builtinRoot || p.Channel == nil || p.Channel.ID != "telegram" {
+		t.Fatalf("morph telegram loaded %s (channel %+v), want the built-in plugin at %s", p.Root, p.Channel, builtinRoot)
+	}
+	for _, name := range []string{"channel-telegram", "telegram"} {
+		p, err := loadChannelTarget(store, name)
+		if err != nil {
+			t.Fatalf("plugins channel %s: %v", name, err)
+		}
+		if p.Root != builtinRoot {
+			t.Fatalf("plugins channel %s loaded %s, want the built-in plugin at %s", name, p.Root, builtinRoot)
+		}
+	}
+	// The folder is still run when it is named as one.
+	p, err = loadChannelTarget(store, "./channel-telegram")
+	if err != nil {
+		t.Fatalf("plugins channel ./channel-telegram: %v", err)
+	}
+	if got, _ := filepath.EvalSymlinks(p.Root); got != evalPath(t, local) {
+		t.Fatalf("plugins channel ./channel-telegram loaded %s, want the folder %s", p.Root, local)
+	}
+	// A name the store does not have is a folder, as before.
+	if err := os.Rename(local, filepath.Join(cwd, "my-channel")); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = loadChannelTarget(store, "my-channel"); err != nil || evalPath(t, p.Root) != evalPath(t, filepath.Join(cwd, "my-channel")) {
+		t.Fatalf("plugins channel my-channel = %+v, %v", p, err)
+	}
+
+	t.Run("the folder cannot be installed in the built-in plugin's place either", func(t *testing.T) {
+		if _, err := store.Install(context.Background(), plugins.InstallOptions{Source: filepath.Join(cwd, "my-channel"), FromPerson: true}); err == nil {
+			t.Fatal("a plugin was installed under the built-in plugin's name")
+		}
+		if p, err := loadChannelPlugin(store, ChannelRun{Builtin: "channel-telegram"}); err != nil || p.Root != builtinRoot {
+			t.Fatalf("after the refused install: %+v, %v", p, err)
+		}
+	})
+	t.Run("a disabled built-in plugin is not run", func(t *testing.T) {
+		other := plugins.NewStore(t.TempDir())
+		if err := other.SetEnabled("channel-telegram", false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadChannelPlugin(other, ChannelRun{Builtin: "channel-telegram"}); err == nil || !strings.Contains(err.Error(), "disabled") {
+			t.Fatalf("err = %v, want disabled", err)
+		}
+	})
+}
+
+func evalPath(t *testing.T, path string) string {
+	t.Helper()
+	got, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
 }

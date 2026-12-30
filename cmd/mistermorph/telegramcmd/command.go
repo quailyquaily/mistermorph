@@ -60,7 +60,9 @@ func channelRun(cmd *cobra.Command, r telegramlegacy.RunReader) pluginscmd.Chann
 	legacy := telegramlegacy.RunSettingsFromReader(r)
 	flags := cmd.Flags()
 	in := pluginscmd.ChannelRun{
-		Target:                        telegramlegacy.PluginName,
+		// The plugin this program carries, and no folder or installed plugin of its name: the
+		// command hands it the bot's token.
+		Builtin:                       telegramlegacy.PluginName,
 		RecordUntriggered:             legacy.RecordUntriggered,
 		TaskTimeout:                   legacy.TaskTimeout,
 		MaxConcurrency:                legacy.MaxConcurrency,

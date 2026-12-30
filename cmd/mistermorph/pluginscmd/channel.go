@@ -44,6 +44,9 @@ var ErrChannelNotConfigured = errors.New("missing required configuration")
 type ChannelRun struct {
 	// Target is an installed plugin's name, a channel ID, or a local plugin folder.
 	Target string
+	// Builtin, when set, is the built-in plugin to run in place of Target: the one this program
+	// carries, whatever folder or installed plugin has its name.
+	Builtin string
 	// Set overrides the plugin's settings for this run, as key=value.
 	Set               []string
 	GroupTriggerMode  string
@@ -97,7 +100,7 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 	}
 	store := plugins.NewStore(stateDir())
 
-	plugin, err := loadChannelTarget(store, in.Target)
+	plugin, err := loadChannelPlugin(store, in)
 	if err != nil {
 		return err
 	}
@@ -294,10 +297,31 @@ func (n pluginLiveNotifier) Notify(ctx context.Context, text string) error {
 	return err
 }
 
+// loadChannelPlugin loads the plugin a run asks for: the built-in plugin it names, from the store
+// and nowhere else, or else its target.
+func loadChannelPlugin(store *plugins.Store, in ChannelRun) (*plugins.Plugin, error) {
+	if in.Builtin != "" {
+		return store.LoadBuiltin(in.Builtin)
+	}
+	return loadChannelTarget(store, in.Target)
+}
+
+// loadChannelTarget loads the plugin a `plugins channel` argument names. A bare name is an
+// installed (or built-in) plugin's name or a channel ID first, and a folder of the current
+// directory only when the store has neither: a folder that happens to be called as an installed
+// plugin does not run in its place, with its settings. A folder is named with a path
+// (./name, or any path with a separator).
 func loadChannelTarget(store *plugins.Store, target string) (*plugins.Plugin, error) {
 	trimmed := strings.TrimSpace(target)
 	if trimmed == "" {
 		return nil, errors.New("plugin name or folder is required")
+	}
+	bare := trimmed != "." && trimmed != ".." && !strings.ContainsAny(trimmed, `/\`)
+	if bare {
+		p, found, err := loadInstalledChannel(store, trimmed)
+		if found || err != nil {
+			return p, err
+		}
 	}
 	if info, err := os.Stat(trimmed); err == nil && info.IsDir() {
 		absRoot, err := filepath.Abs(trimmed)
@@ -318,17 +342,29 @@ func loadChannelTarget(store *plugins.Store, target string) (*plugins.Plugin, er
 			StateDir: stateDir(),
 		})
 	}
+	if !bare {
+		p, found, err := loadInstalledChannel(store, trimmed)
+		if found || err != nil {
+			return p, err
+		}
+	}
+	return nil, fmt.Errorf("no installed plugin or local folder matches %q", trimmed)
+}
 
+// loadInstalledChannel loads the store's plugin of that name, else its enabled plugin that serves
+// the channel of that ID. found is false when the store has neither.
+func loadInstalledChannel(store *plugins.Store, name string) (p *plugins.Plugin, found bool, err error) {
 	records, err := store.List()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, rec := range records {
-		if strings.EqualFold(rec.Name, trimmed) {
+		if strings.EqualFold(rec.Name, name) {
 			if !rec.Enabled {
-				return nil, fmt.Errorf("plugin %q is disabled (enable it with `plugins enable %s`)", rec.Name, rec.Name)
+				return nil, true, fmt.Errorf("plugin %q is disabled (enable it with `plugins enable %s`)", rec.Name, rec.Name)
 			}
-			return store.Load(rec)
+			p, err := store.Load(rec)
+			return p, true, err
 		}
 	}
 	for _, rec := range records {
@@ -336,11 +372,11 @@ func loadChannelTarget(store *plugins.Store, target string) (*plugins.Plugin, er
 			continue
 		}
 		p, loadErr := store.Load(rec)
-		if loadErr == nil && p.Channel != nil && strings.EqualFold(p.Channel.ID, trimmed) {
-			return p, nil
+		if loadErr == nil && p.Channel != nil && strings.EqualFold(p.Channel.ID, name) {
+			return p, true, nil
 		}
 	}
-	return nil, fmt.Errorf("no installed plugin or local folder matches %q", trimmed)
+	return nil, false, nil
 }
 
 func applyCLIConfigOverrides(p *plugins.Plugin, values map[string]any, secrets *[]string, overrides []string) error {

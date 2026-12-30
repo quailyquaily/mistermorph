@@ -45,8 +45,8 @@ func TestTelegramCommandRunsThePluginChannel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("morph telegram: %v", err)
 	}
-	if got.Target != "channel-telegram" {
-		t.Fatalf("Target = %q, want the built-in plugin", got.Target)
+	if got.Builtin != "channel-telegram" || got.Target != "" {
+		t.Fatalf("Builtin = %q, Target = %q: want the built-in plugin, and nothing looked up by name", got.Builtin, got.Target)
 	}
 	if len(got.Set) != 0 || got.GroupTriggerMode != "" || got.TaskTimeout != 0 || got.MaxConcurrency != 0 || got.ServerListen != "" {
 		t.Fatalf("with no flags the command asked for %+v", got)
@@ -69,7 +69,7 @@ func TestTelegramCommandFlagsAndLegacyKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := pluginscmd.ChannelRun{
-			Target: "channel-telegram", RecordUntriggered: true, TaskTimeout: 90 * time.Second, MaxConcurrency: 3,
+			Builtin: "channel-telegram", RecordUntriggered: true, TaskTimeout: 90 * time.Second, MaxConcurrency: 3,
 			ServerListen: "127.0.0.1:8787", AddressingConfidenceThreshold: 0.7, AddressingInterjectThreshold: 0.8,
 		}
 		if !reflect.DeepEqual(got, want) {

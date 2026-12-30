@@ -147,6 +147,29 @@ func refuseBuiltinChannel(p *Plugin) {
 	}
 }
 
+// LoadBuiltin loads the built-in plugin name as the program has it: the files this program
+// carries, written out under the store. It is not the plugin somebody installed under that name,
+// nor a folder of that name anywhere else, and it fails rather than load either.
+func (s *Store) LoadBuiltin(name string) (*Plugin, error) {
+	records, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range records {
+		if rec.Name != name {
+			continue
+		}
+		if !rec.Builtin {
+			return nil, fmt.Errorf("plugin %q is installed in place of the built-in one: run it with `plugins channel %s`, or uninstall it to have the built-in plugin back", name, name)
+		}
+		if !rec.Enabled {
+			return nil, fmt.Errorf("plugin %q is disabled (enable it with `plugins enable %s`)", name, name)
+		}
+		return s.Load(rec)
+	}
+	return nil, fmt.Errorf("this program has no built-in plugin %q", name)
+}
+
 func (s *Store) builtinDir() string { return filepath.Join(s.dir, ".builtin") }
 
 // unpackBuiltin writes a built-in plugin's files under the store, unless they are there already
