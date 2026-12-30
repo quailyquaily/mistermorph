@@ -1,57 +1,48 @@
 mistermorph - factory board
 ===========================
-3 at your gates | 0 with the agent | 381 done | 112 sent back
-Drawn Dec 30, 22:07 | https://github.com/quailyquaily/mistermorph
+Nothing at your gates | 5 with the agent | 384 done | 112 sent back
+Drawn Dec 31, 00:19 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (10)                                never built
-    FT351    4d  iOS share extension: verify nsh embedding and App Group handoff
+BACKLOG (5)                                 never built
+    FT351    5d  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
-    FT352    4d  iOS share extension: receive URLs and text into a new topic or
+    FT352    5d  iOS share extension: receive URLs and text into a new topic or
                  Solo
     FT359    4d  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
-    FT400   12h  Replace native Go Lark/Feishu runtime with built-in
-                 channel-lark JS plugin and drop oapi-sdk-go
-    FT401   12h  Replace native Go LINE runtime with built-in channel-line JS
-                 webhook plugin
-    FT402   12h  Replace native Go WeChat runtime and login endpoints with
-                 built-in channel-wechat JS plugin
-    FT403   12h  Replace native Go Mixin runtime with built-in channel-mixin JS
-                 plugin
-    FT405    1h  Remove stale WebP wrapper dependencies from Go demos after
-                 FT391
-    FT406    1h  Recheck YAML and WebSocket dependencies after upstream uniai
+    FT406    4h  Recheck YAML and WebSocket dependencies after upstream uniai
                  changes
-    FT407    1h  Evaluate optional terminal syntax highlighting for headless
+    FT407    4h  Evaluate optional terminal syntax highlighting for headless
                  builds
 
-NEW (0)                                     avg stay 2h
-    Nothing here
+NEW (5)                                     avg stay 2h
+    FT400    1m  Replace native Go Lark/Feishu runtime with built-in
+                 channel-lark JS plugin and drop oapi-sdk-go
+    FT401    1m  Replace native Go LINE runtime with built-in channel-line JS
+                 webhook plugin
+    FT402    1m  Replace native Go WeChat runtime and login endpoints with
+                 built-in channel-wechat JS plugin
+    FT403    1m  Replace native Go Mixin runtime with built-in channel-mixin JS
+                 plugin
+    FT405    1m  Remove stale WebP wrapper dependencies from Go demos after
+                 FT391
 
 REVIEW (0)                                  avg stay 31m
     Nothing here
 
-READY (3) [!]                               avg stay 5h
-  * FT404    1h  Remove goutils from provider options while preserving caller
-                 data
-                 > Check, then ship
-  * FT408   36m  Passive Claude quota stream refresh and non-destructive window
-                 merging
-                 > Check, then ship
-  * FT409    1m  Harden server-side Git execution and gate untrusted managed
-                 worktrees
-                 > Check, then ship
+READY (0)                                   avg stay 5h
+    Nothing here
 
-DONE (381)
-    FT391   55m  Replace native Go Telegram runtime with built-in
+DONE (384)
+    FT404    2h  Remove goutils from provider options while preserving caller
+                 data
+    FT408    2h  Passive Claude quota stream refresh and non-destructive window
+                 merging
+    FT409    2h  Harden server-side Git execution and gate untrusted managed
+                 worktrees
+    FT391    3h  Replace native Go Telegram runtime with built-in
                  channel-telegram JS plugin (round 3)
-    FT397   55m  Replace native Go Bluesky runtime with built-in channel-bluesky
-                 JS plugin (round 3)
-    FT398   55m  Replace native Go WhatsApp runtime with built-in
-                 channel-whatsapp JS plugin (round 2)
-    FT399   55m  Replace native Go Slack runtime with built-in channel-slack JS
-                 plugin (round 4)
-    ... 377 more in .factory/done/
+    ... 380 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
