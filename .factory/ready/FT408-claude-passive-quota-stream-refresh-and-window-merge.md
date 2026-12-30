@@ -65,3 +65,16 @@ Built on `factory/FT408-claude-passive-quota-stream-refresh-and-window-merge` (2
 - Installs: none.
 - Tests: factory test command passes (`gofmt` clean, `go vet ./...`, `go test ./...` all pass, verified by manager); targeted -race quota tests passed in the build.
 - Not checked: opt-in live signed-in CLI integration tests (`MISTERMORPH_TEST_CLAUDE=1`, `MISTER_MORPH_CODER_SESSION_TEST=codex`) — need live CLI sessions and subscription quota; Codex notification shape was verified offline against the generated app-server schema.
+
+## factory · review · 2026-12-30 21:31
+head: ea3a49c70f7cb7bc565b3e44e4e032e2ca164932
+verdict: pass
+notes:
+- [P2] internal/codersessions/claude.go:686: `between()` stamps a queued trailing `rate_limit_event` with `time.Now()` when it is finally parsed (same at :724 in the idle-close drain), so waiting in the queue changes its observation time; a stale tail event drained after a newer refresh can be written back with the drain time and pass MergeQuota's older-snapshot check, regressing the window. The observation time must be the event's own time, not when it leaves the queue.
+- [P2] internal/codersessions/sessions.go:381: the deferred cleanup closes `toClose`/`extraClose` RPCs without draining remaining Claude messages, so a CLI that exits right after `result` plus a trailing quota event can lose that already-queued event when exit is already detected, unlike the idle sleep/reset/close drain. A valid quota already in the message queue must not depend on process-exit timing for whether `onQuota` fires.
+- [P3] internal/codersessions/sessions.go:354: `s.onQuota` is only updated when the new request's `Quota` is non-nil, so a later request without one on the same session can still invoke the previous request's callback when the warm process is later drained on sleep, and the closure (with its task context) is retained after sleep. The callback's lifetime must match the process/request that produced the events.
+
+Reviewed `origin/master...HEAD` (both commits, all 19 changed files) with Codex against the request and latest plan. No P0/P1 findings. MergeQuota semantics (SourceRead replace unless strictly older; SourceRun Plan/Groups/window preservation, retained-only expiry pruning, Status recompute, grouped order), the IMMEDIATE-transaction read-merge-write in `StoreQuota`/`Recorder.SaveQuota` (no production `PutCoderQuota` bypass found), Codex/Claude immediate callbacks and dedupe, and callers holding no `Sessions.mu` during the callback were checked. No `never` path changed; the branch merges cleanly with `origin/master`.
+Validation: factory test `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (exit 0, 185 packages), plus targeted `-race` tests for coderusage, llmstats, codersessions, agent and integration (8 tests). Installs: none. Worktree clean, head unchanged.
+Not checked: opt-in live signed-in CLI tests (`MISTERMORPH_TEST_CLAUDE=1`, `MISTER_MORPH_CODER_SESSION_TEST=codex`); no dynamic reproduction of the queued-event/refresh interleaving or exit-with-tail-event cases above (source-traced); Console and awareness lack dedicated immediate-write tests, relying on shared code paths and existing tests.
+Moved review/ → ready/.
