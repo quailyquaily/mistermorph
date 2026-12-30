@@ -36,15 +36,17 @@ const SOURCE_MAP: &str = include_str!(concat!(env!("OUT_DIR"), "/app/bundle.js.m
 const CAPABILITIES: &str = include_str!(concat!(env!("OUT_DIR"), "/app/capabilities.json"));
 const NSH_APP_ID: &str = "com.mistermorph.console";
 #[cfg(any(target_os = "linux", test))]
-const WEBKIT_DISABLE_DMABUF_ENV: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+const WEBKIT_FORCE_SHM_ENV: &str = "WEBKIT_DMABUF_RENDERER_FORCE_SHM";
 
-/// Default `WEBKIT_DISABLE_DMABUF_RENDERER` value for the Linux GTK shell when the caller did not
-/// set the variable explicitly. WebKitGTK 6.0's DMA-BUF backing store can fail GBM/EGL buffer
-/// presentation under GTK 4's Vulkan renderer and Wayland compositors (e.g. Hyprland), leaving
-/// `<WebView>` plugin canvases blank white without emitting an error signal.
+/// Keep WebKitGTK's compositor active when a canvas loads before GTK maps it.
+/// Disabling the renderer entirely can leave a transparent frame after the view
+/// becomes visible. Shared memory avoids importing GBM buffers into GTK.
 #[cfg(any(target_os = "linux", test))]
-fn linux_webkit_dmabuf_default(inherited: Option<&std::ffi::OsStr>) -> Option<&'static str> {
-    if inherited.is_none() { Some("1") } else { None }
+fn linux_webkit_force_shm(
+    disable: Option<&std::ffi::OsStr>,
+    force_shm: Option<&std::ffi::OsStr>,
+) -> bool {
+    disable.is_none() && force_shm.is_none()
 }
 
 mod embedded {
@@ -61,8 +63,11 @@ fn main() -> ExitCode {
     unsafe {
         launch.apply_process_env();
         #[cfg(target_os = "linux")]
-        if let Some(val) = linux_webkit_dmabuf_default(std::env::var_os(WEBKIT_DISABLE_DMABUF_ENV).as_deref()) {
-            std::env::set_var(WEBKIT_DISABLE_DMABUF_ENV, val);
+        if linux_webkit_force_shm(
+            std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").as_deref(),
+            std::env::var_os(WEBKIT_FORCE_SHM_ENV).as_deref(),
+        ) {
+            std::env::set_var(WEBKIT_FORCE_SHM_ENV, "1");
         }
     }
 
@@ -240,14 +245,15 @@ fn extract_assets(log: &desktop_log::DesktopLog) -> Option<PathBuf> {
 mod tests {
     use std::ffi::OsStr;
 
-    use super::{WEBKIT_DISABLE_DMABUF_ENV, linux_webkit_dmabuf_default};
+    use super::{WEBKIT_FORCE_SHM_ENV, linux_webkit_force_shm};
 
     #[test]
-    fn linux_webkit_disables_dmabuf_unless_caller_set_it() {
-        assert_eq!(WEBKIT_DISABLE_DMABUF_ENV, "WEBKIT_DISABLE_DMABUF_RENDERER");
-        assert_eq!(linux_webkit_dmabuf_default(None), Some("1"));
-        assert_eq!(linux_webkit_dmabuf_default(Some(OsStr::new("0"))), None);
-        assert_eq!(linux_webkit_dmabuf_default(Some(OsStr::new("1"))), None);
-        assert_eq!(linux_webkit_dmabuf_default(Some(OsStr::new(""))), None);
+    fn linux_webkit_uses_shm_unless_caller_chose_a_renderer() {
+        assert_eq!(WEBKIT_FORCE_SHM_ENV, "WEBKIT_DMABUF_RENDERER_FORCE_SHM");
+        assert!(linux_webkit_force_shm(None, None));
+        for val in ["0", "1", ""] {
+            assert!(!linux_webkit_force_shm(Some(OsStr::new(val)), None));
+            assert!(!linux_webkit_force_shm(None, Some(OsStr::new(val))));
+        }
     }
 }
