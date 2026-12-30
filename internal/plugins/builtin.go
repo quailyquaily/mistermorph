@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -77,6 +79,53 @@ func withBuiltins(records []Record) []Record {
 		}
 	}
 	return out
+}
+
+// builtinChannelClaim says which built-in plugin holds a channel a plugin of another name declares:
+// the same channel id, or one of its contact prefixes. A built-in channel is always there, so a
+// second plugin under its id would be picked or passed over by the order of a list, and one under
+// its contact prefix would take the built-in's contacts. The answer is "" when none does.
+func builtinChannelClaim(pluginName string, spec *ChannelSpec) string {
+	if spec == nil {
+		return ""
+	}
+	for _, name := range builtinNames() {
+		if strings.EqualFold(name, pluginName) {
+			continue
+		}
+		data, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
+		if err != nil {
+			continue
+		}
+		var manifest struct {
+			Channel *struct {
+				ID       string   `json:"id"`
+				Prefixes []string `json:"contact_prefixes"`
+			} `json:"channel"`
+		}
+		if json.Unmarshal(data, &manifest) != nil || manifest.Channel == nil {
+			continue
+		}
+		id := strings.ToLower(strings.TrimSpace(manifest.Channel.ID))
+		if id == "" {
+			continue
+		}
+		held := map[string]bool{id: true}
+		for _, prefix := range manifest.Channel.Prefixes {
+			if clean := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(prefix)), ":"); clean != "" {
+				held[clean] = true
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(spec.ID), id) {
+			return fmt.Sprintf("channel.id %q is provided by the built-in plugin %q", spec.ID, name)
+		}
+		for _, protocol := range spec.ContactProtocols {
+			if held[strings.ToLower(strings.TrimSpace(protocol))] {
+				return fmt.Sprintf("channel contact prefix %q is held by the built-in plugin %q", protocol, name)
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Store) builtinDir() string { return filepath.Join(s.dir, ".builtin") }

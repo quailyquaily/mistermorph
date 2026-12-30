@@ -71,10 +71,6 @@ type consoleWeChatSettingsPayload struct {
 	BotID    string `json:"bot_id"`
 }
 
-type consoleWhatsAppSettingsPayload struct {
-	APIToken string `json:"api_token"`
-}
-
 type consoleBlueskySettingsPayload struct {
 	ServiceURL  string `json:"service_url"`
 	Identifier  string `json:"identifier"`
@@ -115,7 +111,6 @@ type consoleSettingsPayload struct {
 	Lark            consoleLarkSettingsPayload     `json:"lark"`
 	Mixin           consoleMixinSettingsPayload    `json:"mixin"`
 	WeChat          consoleWeChatSettingsPayload   `json:"wechat"`
-	WhatsApp        consoleWhatsAppSettingsPayload `json:"whatsapp"`
 	Bluesky         consoleBlueskySettingsPayload  `json:"bluesky"`
 	Guard           consoleGuardSettingsPayload    `json:"guard"`
 }
@@ -151,10 +146,6 @@ type consoleLarkSettingsUpdatePayload struct {
 type consoleMixinSettingsUpdatePayload struct {
 	KeystoreFile           *string   `json:"keystore_file,omitempty"`
 	AllowedConversationIDs *[]string `json:"allowed_conversation_ids,omitempty"`
-}
-
-type consoleWhatsAppSettingsUpdatePayload struct {
-	APIToken *string `json:"api_token,omitempty"`
 }
 
 type consoleBlueskySettingsUpdatePayload struct {
@@ -199,7 +190,6 @@ type consoleSettingsUpdatePayload struct {
 	Line            *consoleLineSettingsUpdatePayload     `json:"line,omitempty"`
 	Lark            *consoleLarkSettingsUpdatePayload     `json:"lark,omitempty"`
 	Mixin           *consoleMixinSettingsUpdatePayload    `json:"mixin,omitempty"`
-	WhatsApp        *consoleWhatsAppSettingsUpdatePayload `json:"whatsapp,omitempty"`
 	Bluesky         *consoleBlueskySettingsUpdatePayload  `json:"bluesky,omitempty"`
 	Guard           *consoleGuardSettingsUpdatePayload    `json:"guard,omitempty"`
 	NewPassword     *string                               `json:"new_password,omitempty"`
@@ -215,7 +205,6 @@ type consoleSettingsEnvManagedPayload struct {
 	Lark     map[string]agentsettings.EnvManagedField `json:"lark,omitempty"`
 	Mixin    map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
 	WeChat   map[string]agentsettings.EnvManagedField `json:"wechat,omitempty"`
-	WhatsApp map[string]agentsettings.EnvManagedField `json:"whatsapp,omitempty"`
 	Bluesky  map[string]agentsettings.EnvManagedField `json:"bluesky,omitempty"`
 }
 
@@ -225,7 +214,6 @@ type consoleSettingsSecretFieldsPayload struct {
 	Line     map[string]agentsettings.SecretFieldStatus `json:"line,omitempty"`
 	Lark     map[string]agentsettings.SecretFieldStatus `json:"lark,omitempty"`
 	WeChat   map[string]agentsettings.SecretFieldStatus `json:"wechat,omitempty"`
-	WhatsApp map[string]agentsettings.SecretFieldStatus `json:"whatsapp,omitempty"`
 	Bluesky  map[string]agentsettings.SecretFieldStatus `json:"bluesky,omitempty"`
 }
 
@@ -256,9 +244,6 @@ func prepareConsoleSecretUpdates(ctx context.Context, req *consoleSettingsUpdate
 	}
 	if req.Lark != nil {
 		fields = append(fields, secretField{name: "lark.app_secret", value: &req.Lark.AppSecret})
-	}
-	if req.WhatsApp != nil {
-		fields = append(fields, secretField{name: "whatsapp.api_token", value: &req.WhatsApp.APIToken})
 	}
 	if req.Bluesky != nil {
 		fields = append(fields, secretField{name: "bluesky.app_password", value: &req.Bluesky.AppPassword})
@@ -346,7 +331,6 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, r *http.Request
 		"lark":             settings.Lark,
 		"mixin":            settings.Mixin,
 		"wechat":           settings.WeChat,
-		"whatsapp":         settings.WhatsApp,
 		"bluesky":          settings.Bluesky,
 		"guard":            settings.Guard,
 		"endpoints":        consoleEndpointSettingsFromDocument(doc),
@@ -464,7 +448,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	next := current
 	serialized := snapshot.Data
-	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Telegram != nil || req.Slack != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.WhatsApp != nil || req.Bluesky != nil || req.Guard != nil
+	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Telegram != nil || req.Slack != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.Bluesky != nil || req.Guard != nil
 	if hasLegacyUpdate {
 		next, err = normalizeConsoleSettingsUpdatePayload(current, req)
 		if err != nil {
@@ -620,7 +604,6 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		"lark":             next.Lark,
 		"mixin":            next.Mixin,
 		"wechat":           next.WeChat,
-		"whatsapp":         next.WhatsApp,
 		"bluesky":          next.Bluesky,
 		"guard":            next.Guard,
 		"endpoints":        consoleEndpointSettingsFromDocument(doc),
@@ -717,9 +700,6 @@ func writeConsoleSettings(configPath string, values consoleSettingsPayload) ([]b
 		configbootstrap.DeleteMappingKey(mixinNode, removedKey)
 	}
 
-	whatsappNode := configbootstrap.EnsureMappingValue(root, "whatsapp")
-	configbootstrap.SetOrDeleteMappingScalar(whatsappNode, "api_token", strings.TrimSpace(values.WhatsApp.APIToken))
-
 	blueskyNode := configbootstrap.EnsureMappingValue(root, "bluesky")
 	configbootstrap.SetOrDeleteMappingScalar(blueskyNode, "service_url", strings.TrimSpace(values.Bluesky.ServiceURL))
 	configbootstrap.SetOrDeleteMappingScalar(blueskyNode, "identifier", strings.TrimSpace(values.Bluesky.Identifier))
@@ -783,9 +763,6 @@ func readConsoleSettingsFromReader(r interface {
 		WeChat: consoleWeChatSettingsPayload{
 			BotToken: strings.TrimSpace(r.GetString("wechat.bot_token")),
 			BotID:    strings.TrimSpace(r.GetString("wechat.bot_id")),
-		},
-		WhatsApp: consoleWhatsAppSettingsPayload{
-			APIToken: strings.TrimSpace(r.GetString("whatsapp.api_token")),
 		},
 		Bluesky: consoleBlueskySettingsPayload{
 			ServiceURL:  strings.TrimSpace(r.GetString("bluesky.service_url")),
@@ -854,9 +831,6 @@ func normalizeConsoleSettingsPayload(in consoleSettingsPayload) (consoleSettings
 		WeChat: consoleWeChatSettingsPayload{
 			BotToken: strings.TrimSpace(in.WeChat.BotToken),
 			BotID:    strings.TrimSpace(in.WeChat.BotID),
-		},
-		WhatsApp: consoleWhatsAppSettingsPayload{
-			APIToken: strings.TrimSpace(in.WhatsApp.APIToken),
 		},
 		Bluesky: consoleBlueskySettingsPayload{
 			ServiceURL:  strings.TrimSpace(in.Bluesky.ServiceURL),
@@ -958,9 +932,6 @@ func normalizeConsoleSettingsUpdatePayload(
 		if in.Mixin.AllowedConversationIDs != nil {
 			next.Mixin.AllowedConversationIDs = normalizeConsoleStringList(*in.Mixin.AllowedConversationIDs)
 		}
-	}
-	if in.WhatsApp != nil && in.WhatsApp.APIToken != nil {
-		next.WhatsApp.APIToken = strings.TrimSpace(*in.WhatsApp.APIToken)
 	}
 	if in.Bluesky != nil {
 		if in.Bluesky.ServiceURL != nil {
@@ -1083,7 +1054,6 @@ func buildConsoleSettingsResponseView(
 		envManaged.Mixin = nil
 	}
 	envManaged.WeChat = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "wechat"), envManaged.WeChat, "bot_token")
-	envManaged.WhatsApp = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "whatsapp"), envManaged.WhatsApp, "api_token")
 	envManaged.Bluesky = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "bluesky"), envManaged.Bluesky, "app_password")
 	secretFields := buildConsoleSettingsSecretFields(root, envManaged)
 	settings.Telegram.BotToken = ""
@@ -1093,7 +1063,6 @@ func buildConsoleSettingsResponseView(
 	settings.Line.ChannelSecret = ""
 	settings.Lark.AppSecret = ""
 	settings.WeChat.BotToken = ""
-	settings.WhatsApp.APIToken = ""
 	settings.Bluesky.AppPassword = ""
 	return settings, envManaged, secretFields
 }
@@ -1124,11 +1093,6 @@ func buildConsoleSettingsSecretFields(root *yaml.Node, envManaged consoleSetting
 			configbootstrap.FindMappingValue(root, "wechat"),
 			envManaged.WeChat,
 			"bot_token",
-		),
-		WhatsApp: consoleSettingsSecretStatuses(
-			configbootstrap.FindMappingValue(root, "whatsapp"),
-			envManaged.WhatsApp,
-			"api_token",
 		),
 		Bluesky: consoleSettingsSecretStatuses(
 			configbootstrap.FindMappingValue(root, "bluesky"),
@@ -1381,9 +1345,6 @@ func currentConsoleSettingsEnvManaged() consoleSettingsEnvManagedPayload {
 	}
 	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_WECHAT_BOT_TOKEN"); ok {
 		out.WeChat = map[string]agentsettings.EnvManagedField{"bot_token": field}
-	}
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_WHATSAPP_API_TOKEN"); ok {
-		out.WhatsApp = map[string]agentsettings.EnvManagedField{"api_token": field}
 	}
 	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_BLUESKY_APP_PASSWORD"); ok {
 		out.Bluesky = map[string]agentsettings.EnvManagedField{"app_password": field}

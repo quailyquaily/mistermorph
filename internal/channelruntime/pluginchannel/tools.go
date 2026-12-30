@@ -90,6 +90,16 @@ type sendMediaTool struct {
 	maxBytes    int64
 }
 
+// NewSendPhotoToolForSchema and NewSendVoiceToolForSchema return inert send_photo and send_voice
+// tools for parameter schema inspection.
+func NewSendPhotoToolForSchema(platform string, maxBytes int64) *sendMediaTool {
+	return newSendPhotoTool(platform, nil, "", maxBytes)
+}
+
+func NewSendVoiceToolForSchema(platform string, maxBytes int64) *sendMediaTool {
+	return newSendVoiceTool(platform, nil, "", maxBytes)
+}
+
 func newSendPhotoTool(platform string, send func(context.Context, string, string, string) error, cacheDir string, maxBytes int64) *sendMediaTool {
 	return &sendMediaTool{
 		name:        "send_photo",

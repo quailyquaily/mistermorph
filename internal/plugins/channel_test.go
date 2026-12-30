@@ -232,6 +232,7 @@ func TestBuiltinChannelPluginsDiscordAndX(t *testing.T) {
 		protocols []string
 	}{
 		{name: "channel-discord", channelID: "discord", protocols: []string{"discord", "discord_user"}},
+		{name: "channel-whatsapp", channelID: "whatsapp", protocols: []string{"whatsapp", "whatsapp_user"}},
 		{name: "channel-x", channelID: "x", protocols: []string{"x", "x_user"}},
 	} {
 		rec, ok := byName[tc.name]

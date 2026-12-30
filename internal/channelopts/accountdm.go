@@ -7,8 +7,8 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
 	blueskyruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/bluesky"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
-	whatsappruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/whatsapp"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/spf13/viper"
 )
@@ -101,6 +101,8 @@ func BuildWeChatRunOptions(cfg WeChatConfig, runtimeLabel string, inspectPrompt,
 	}
 }
 
+// WhatsAppConfig is what the whatsapp.* config keys say. WhatsApp is the built-in
+// channel-whatsapp plugin; the keys are from the Go runtime it replaced, and are still read.
 type WhatsAppConfig struct {
 	AccountDMConfig
 	APIToken string
@@ -118,11 +120,25 @@ func WhatsAppConfigFromReader(r ConfigReader) WhatsAppConfig {
 
 func WhatsAppConfigFromViper() WhatsAppConfig { return WhatsAppConfigFromReader(viper.GetViper()) }
 
-func BuildWhatsAppRunOptions(cfg WhatsAppConfig, runtimeLabel string, inspectPrompt, inspectRequest bool) whatsappruntime.RunOptions {
-	return whatsappruntime.RunOptions{
-		Options:      cfg.engineOptions(inspectPrompt, inspectRequest),
-		APIToken:     cfg.APIToken,
-		RuntimeLabel: runtimeLabel,
+// BuildWhatsAppRunOptions are the limits a run of the built-in channel-whatsapp plugin takes from
+// the whatsapp.* config keys. The caller adds the plugin and its settings.
+func BuildWhatsAppRunOptions(cfg WhatsAppConfig, inspectPrompt, inspectRequest bool) pluginchannel.RunOptions {
+	taskTimeout := cfg.TaskTimeout
+	if taskTimeout <= 0 {
+		taskTimeout = cfg.GlobalTaskTimeout
+	}
+	return pluginchannel.RunOptions{
+		TaskTimeout:       taskTimeout,
+		MaxConcurrency:    cfg.MaxConcurrency,
+		FileCacheDir:      cfg.FileCacheDir,
+		ServerListen:      cfg.ServerListen,
+		ServerAuthToken:   cfg.ServerAuthToken,
+		ServerMaxQueue:    cfg.ServerMaxQueue,
+		BusMaxInFlight:    cfg.BusMaxInFlight,
+		AgentLimits:       cfg.AgentLimits,
+		EngineToolsConfig: cfg.EngineToolsConfig,
+		InspectPrompt:     inspectPrompt,
+		InspectRequest:    inspectRequest,
 	}
 }
 

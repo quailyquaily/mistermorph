@@ -1672,9 +1672,9 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			generation.acquire()
 			defer generation.release()
 			reader := generation.reader
-			stateDir := reader.GetString("file_state_dir")
-			discordPlugin, _, _, discordMissing, _, _ := resolveManagedPluginChannel(stateDir, "discord")
-			xPlugin, _, _, xMissing, _, _ := resolveManagedPluginChannel(stateDir, "x")
+			discordPlugin, _, _, discordMissing, _, _ := resolveManagedPluginChannel(reader, "discord")
+			whatsappPlugin, _, _, whatsappMissing, _, _ := resolveManagedPluginChannel(reader, "whatsapp")
+			xPlugin, _, _, xMissing, _, _ := resolveManagedPluginChannel(reader, "x")
 			return map[string]any{
 				"llm": overviewLLMForGeneration(generation),
 				"channel": map[string]any{
@@ -1687,7 +1687,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"mixin_configured":    strings.TrimSpace(reader.GetString("mixin.keystore_file")) != "",
 					"discord_configured":  discordPlugin != nil && discordMissing == "",
 					"wechat_configured":   strings.TrimSpace(reader.GetString("wechat.bot_token")) != "",
-					"whatsapp_configured": strings.TrimSpace(reader.GetString("whatsapp.api_token")) != "",
+					"whatsapp_configured": whatsappPlugin != nil && whatsappMissing == "",
 					"bluesky_configured": strings.TrimSpace(reader.GetString("bluesky.identifier")) != "" &&
 						strings.TrimSpace(reader.GetString("bluesky.app_password")) != "",
 					"x_configured":       xPlugin != nil && xMissing == "",
@@ -1703,7 +1703,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"wechat_running":     r.isManagedRuntimeRunning("wechat"),
 					"wechat_status":      r.accountDMStatusOf("wechat"),
 					"wechat_connected":   r.accountDMStatusOf("wechat") == "online",
-					"whatsapp_running":   r.isManagedRuntimeRunning("whatsapp"),
+					"whatsapp_running":   r.isManagedRuntimeRunning("plugin:whatsapp"),
 					"whatsapp_status":    r.accountDMStatusOf("whatsapp"),
 					"whatsapp_connected": r.accountDMStatusOf("whatsapp") == "online",
 					"bluesky_running":    r.isManagedRuntimeRunning("bluesky"),

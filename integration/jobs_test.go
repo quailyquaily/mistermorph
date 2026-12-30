@@ -15,10 +15,10 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
+	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
 	slackruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/slack"
 	telegramruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/telegram"
 	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
-	whatsappruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/whatsapp"
 	cronstore "github.com/quailyquaily/mistermorph/internal/cron"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/jobtriggers"
@@ -97,7 +97,7 @@ func newJobsHarness(t *testing.T, cfg Config) *jobsHarness {
 			wechat: func(ctx context.Context, _ accountdm.Dependencies, opts wechatruntime.RunOptions) error {
 				return h.fakeBot(ctx, "wechat", jobHooks{Poke: opts.Poke, CronRun: opts.CronRun})
 			},
-			whatsapp: func(ctx context.Context, _ accountdm.Dependencies, opts whatsappruntime.RunOptions) error {
+			whatsapp: func(ctx context.Context, _ pluginchannel.Dependencies, opts pluginchannel.RunOptions) error {
 				return h.fakeBot(ctx, "whatsapp", jobHooks{Poke: opts.Poke, CronRun: opts.CronRun})
 			},
 		},

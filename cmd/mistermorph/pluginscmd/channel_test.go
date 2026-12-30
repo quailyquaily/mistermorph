@@ -31,6 +31,15 @@ func TestChannelPluginsValidateAndLoadTarget(t *testing.T) {
 			secretLen: 1,
 		},
 		{
+			relDir:    filepath.Join("..", "..", "..", "internal", "plugins", "builtin", "channel-whatsapp"),
+			wantName:  "channel-whatsapp",
+			wantChan:  "whatsapp",
+			setArgs:   []string{"api_token=secret-whatsapp-key", "owner_user_ids=509,510"},
+			wantKey:   "owner_user_ids",
+			wantVal:   "509,510",
+			secretLen: 1,
+		},
+		{
 			relDir:    filepath.Join("..", "..", "..", "internal", "plugins", "builtin", "channel-x"),
 			wantName:  "channel-x",
 			wantChan:  "x",
