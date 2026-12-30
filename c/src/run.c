@@ -56,7 +56,7 @@ morph_engine *morph_new(const morph_config *cfg) {
     if (e->cfg.timeout_ms <= 0) e->cfg.timeout_ms = 120000;
     if (e->cfg.steps <= 0) e->cfg.steps = 16;
     if (e->cfg.max_depth <= 0) e->cfg.max_depth = 1;
-    if (cfg->files || cfg->shell) {
+    if (cfg->files || cfg->shell || cfg->powershell || cfg->coder) {
         if (!cfg->directory || (e->dir = open(cfg->directory, O_DIRECTORY | O_RDONLY | O_CLOEXEC)) < 0)
             goto fail;
     }

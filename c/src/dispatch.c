@@ -14,10 +14,18 @@ typedef struct {
 
 bool visible(morph_run *r, morph_tool *tool) {
     if (r->depth && !tool->child_visible) return false;
+    if (r->allowed_tools) {
+        V *item;
+        size_t i, n;
+        bool found = false;
+        yyjson_arr_foreach(r->allowed_tools, i, n, item) if (yyjson_equals_str(item, tool->definition.name))
+            found = true;
+        if (!found) return false;
+    }
     return !eq(tool->definition.name, "spawn") || r->depth < r->engine->cfg.max_depth;
 }
 
-static morph_tool *lookup(morph_run *r, const char *name) {
+morph_tool *lookup_tool(morph_run *r, const char *name) {
     morph_engine *e = r->engine;
     size_t *index = map_slot(&e->tool_index, name, "", false);
     if (!index) return NULL;
@@ -76,7 +84,7 @@ static bool prepare(job *j, int decision) {
     J *c = j->call;
     const char *name = str(c, "name");
     j->start_ms = now_ms();
-    j->tool = lookup(r, name);
+    j->tool = lookup_tool(r, name);
     j->skip = true;
 
     if (decision) {

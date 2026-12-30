@@ -129,15 +129,9 @@ static char *memory_forget(morph_run *r, const char *args, void *data) {
 }
 
 bool morph_state_install_memory(morph_engine *e, morph_state *s) {
-#define MORPH_MEMORY_TOOLS
-    static const morph_tool catalog[] = {
-#include "schema.inc"
-    };
-#undef MORPH_MEMORY_TOOLS
-    for (size_t i = 0; i < sizeof catalog / sizeof *catalog; i++) {
-        morph_tool tool = catalog[i];
-        tool.data = s;
-        if (!morph_register(e, tool)) return false;
-    }
-    return true;
+    return register_builtin(e, "memory_save", memory_save, s, false, false) &&
+           register_builtin(e, "memory_forget", memory_forget, s, false, false) &&
+           register_builtin(e, "memory_search", memory_search, s, false, false) &&
+           register_builtin(e, "journal_read", journal_read, s, false, false) &&
+           register_builtin(e, "journal_search", journal_search, s, false, false);
 }

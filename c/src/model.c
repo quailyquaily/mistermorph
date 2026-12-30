@@ -183,9 +183,11 @@ done:
     return result;
 }
 
-chacha_result *summarize(morph_run *r, J *history) {
+chacha_result *auxiliary_request(morph_run *r, J *history, const char *model) {
     chacha_error err = {0};
-    return request(r, r->engine->cfg.model, history, true, NULL, &err);
+    chacha_config profile = r->selected.model ? r->selected : r->engine->cfg.model;
+    if (model && *model) profile.model = model;
+    return request(r, profile, history, true, NULL, &err);
 }
 
 static bool accept(morph_run *r, chacha_result *result) {
@@ -247,8 +249,8 @@ static bool accept(morph_run *r, chacha_result *result) {
 bool ask_model(morph_run *r) {
     morph_config *cfg = &r->engine->cfg;
     bool recovered = false;
-    for (int p = 0; p <= (cfg->fallback.model != NULL); ++p) {
-        chacha_config profile = p ? cfg->fallback : cfg->model;
+    for (int p = 0; p <= (!r->selected.model && cfg->fallback.model != NULL); ++p) {
+        chacha_config profile = p ? cfg->fallback : r->selected.model ? r->selected : cfg->model;
         if (p) RUN_LOG(r, MORPH_WARN, "llm_fallback", .model = profile.model);
         for (int i = 0; morph_remaining_ms(r); ++i) {
             stream_state stream = {.run = r};

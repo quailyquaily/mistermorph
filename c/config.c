@@ -277,3 +277,9 @@ bool configure(cli_options *opts, yyjson_doc *doc) {
     }
     return true;
 }
+
+void bind_profiles(morph_engine *e, cli_options *opts) {
+    e->settings = opts->settings;
+    e->profiles = yyjson_obj_get(yyjson_obj_get(opts->settings, "llm"), "profiles");
+    e->load_profile = model;
+}

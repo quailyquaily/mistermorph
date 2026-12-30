@@ -20,6 +20,7 @@ typedef struct {
 
 typedef struct {
     morph_config cfg;
+    yyjson_val *settings;
     struct morph_state *state;
     const char *command, *config_error, *config, *state_dir, *db, *mcp, *topic, *profile, *remote;
     char *task, *token_file;
@@ -75,6 +76,11 @@ int console_update_check(char *, char **);
 int console_logs(const cli_options *, char *, char **);
 int console_proxy(int, morph_runtime *, const cli_options *, const char *, char *, const char *, size_t,
                   char **);
+void bind_profiles(morph_engine *, cli_options *);
+bool install_skill_tools(morph_engine *);
+bool install_image_tools(morph_engine *, cli_options *);
+bool install_state_tools(morph_engine *, cli_options *);
+char *run_code(morph_run *, const char *, void *);
 int console_state(const cli_options *, const char *, char *, const char *, char **);
 bool console_hash_password(const char *, char[64]);
 int endpoint_preferences(const cli_options *, yyjson_mut_doc *, yyjson_mut_val *, yyjson_val *, int);

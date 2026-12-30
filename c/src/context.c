@@ -78,7 +78,7 @@ bool compact(morph_run *r, bool force) {
     put(r, prompt, "text",
         "Summarize task progress, decisions, files and unfinished work. Do not use tools.");
     yyjson_mut_arr_append(prefix, prompt);
-    chacha_result *res = summarize(r, prefix);
+    chacha_result *res = auxiliary_request(r,prefix,NULL);
     if (!res || !res->text || !*res->text || (res->finish_reason && eq(res->finish_reason, "length"))) {
         chacha_result_free(res);
         strcpy(r->error, "summary failed");

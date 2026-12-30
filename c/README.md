@@ -1,12 +1,12 @@
 # Morph C 内核
 
-Linux x86-64 上的独立 Agent 库和 CLI。当前实现覆盖 [M0 至 M6、MCP、ACP 和 M8 控制接口子集](../docs/arch/c-agent-plan.md)。独立构建使用 C 内核。组合构建只为渠道命令调用 Go。
+Linux x86-64 上的独立 Agent 库和 CLI。当前实现覆盖 [M0 至 M6、MCP、ACP 和 M8 控制接口子集](../docs/arch/c-agent-plan.md)。独立构建使用 C 内核。组合构建中的渠道命令和消息发送由 Go 服务处理。
 
 ## 构建
 
-默认生成一个带 SQLite 的 `morph`。首次构建缺少 libyaml、SQLite 或 zlib 源码时，Make 调用 curl 下载固定版本的源码，校验 SHA-256 后解压。离线构建可用 `YAML`、`SQLITE` 和 `ZLIB` 指定已有的源码目录。`make WITH_SQLITE=0` 将精简版写入独立目录（默认 `build/ftlc-lite/morph`），不需要 SQLite 或 zlib 源码，运行时不支持数据库操作。两个版本可以同时保留。`libmorph.a` 始终独立于 SQLite。
+默认生成一个带 SQLite 的 `morph`。首次构建缺少 QuickJS、libyaml、SQLite 或 zlib 源码时，Make 调用 curl 下载固定版本的源码，校验 SHA-256 后解压。离线构建可用 `JS`、`YAML`、`SQLITE` 和 `ZLIB` 指定已有的源码目录。`make WITH_SQLITE=0` 将精简版写入独立目录（默认 `build/ftlc-lite/morph`），不需要 SQLite 或 zlib 源码，运行时不支持数据库操作。两个版本可以同时保留。`libmorph.a` 始终独立于 SQLite。
 
-在本目录运行。需要 FTLC 0.5.4 或支持 GNU C23 的 GCC、GNU Make、ar、Python 3、PyYAML 和 Go。构建时用 Go 生成提示词片段、数据库迁移 SQL 和命令行定义。C 已实现的命令运行时无需 Go。默认从 Morph 同级的 chacha 仓库读取源码，已验证版本为 `c16eb69`，包含 pthread 保护和自定义输出目录支持。其他位置可通过 Make 变量 `CHACHA` 指定。
+在本目录运行。需要 FTLC 0.5.4 或支持 GNU C23 的 GCC、GNU Make、ar、Python 3、PyYAML 和 Go。构建时用 Go 生成提示词片段、数据库迁移 SQL、工具参数和命令行定义。C 已实现的命令运行时无需 Go。默认从 Morph 同级的 chacha 仓库读取源码，已验证版本为 `c16eb69`，包含 pthread 保护和自定义输出目录支持。其他位置可通过 Make 变量 `CHACHA` 指定。
 
 ```sh
 make
@@ -80,7 +80,7 @@ morph run --log-include-tool-params=false --log-include-thoughts=false "检查�
 
 在 `c/` 运行 `make full`，得到同一目录下的 `build/ftlc/full/morph` 与 `morph-services`。部署时保留这两个文件。只有 Telegram、Slack、LINE、Lark、Mixin、Bluesky、微信和 WhatsApp 命令交给同目录的 Go 程序执行，参数和退出码保持不变。独立构建也可用 `MORPH_GO_BIN` 指定可信 Go 程序的绝对路径来运行这些渠道。
 
-两个构建都不执行插件命令。其他命令只运行 C 代码。共享帮助列出 Go 版的选项，部分选项尚未实现。
+组合构建的 Console 在批准 `contacts_send` 或 `agent_send` 后，通过标准输入将调用交给同目录的 `morph-services`。两个构建都不执行插件命令。共享帮助列出 Go 版的选项，部分选项尚未实现。
 
 ```sh
 make full
@@ -234,11 +234,22 @@ NSH 网页的 `workspace/browse`、`workspace/tree`、`workspace/directory` 和 
 
 网页用 `stream/ticket` 获取绑定登录会话、有效期 30 秒的一次性票据。`stream/ws` 推送变化后的任务快照，`notifications/ws` 推送最近 20 个任务的简要状态。连接不可用或选择远程端点时，任务状态改用 HTTP 轮询。
 
-## 文件和网络工具
+## 内置工具
+
+[工具定义生成器](tool_gen.go) 从 Go 的工具目录生成名称、说明和 JSON Schema。`settings/tools/schemas` 返回定义目录，模型请求只携带本次运行可用的工具。可用性取决于构建选项、配置、工作区和子任务权限。
+
+- `codemode` 在每次调用时创建独立的 QuickJS 运行时。脚本可用 `await tools.read_file({path:"README"})` 等只读调用，结果为字符串。用 `text`、`console.log` 和 `return` 输出。默认超时 120 秒，最多调用 256 次，JS 堆限 64 MiB，输出限 64 KiB。可用 `tools.codemode.enabled: false` 关闭。脚本没有系统模块，不能直接写文件或执行命令。原生工具分配的内存不计入 JS 堆上限。
+- `list_model_profiles` 只返回名称、模型、描述和当前选择。`spawn` 支持工具白名单、命名模型和 JSON 输出。指定 `output_schema` 时检查结果能否解析为 JSON，不校验自定义模式。`plan_create` 用单独的模型请求生成步骤。
+- `tools.powershell.enabled` 和 `tools.coder.enabled` 需要显式开启并指定工作区。PowerShell 需要本机的 `pwsh`。编码工具调用本机已有的 CLI，具有当前用户的系统权限。Console 会请求审批。
+- `contacts_list`、`job_list` 和 `job_manage` 使用状态目录中的 SQLite 数据。任务修改检查版本号，查询只显示环境变量名。C 版可以保存日程，暂不负责定时执行。
+- `llm.routes.image` 指定图片模型配置。生成和编辑使用 OpenAI 格式的 HTTPS 接口，结果保存在工作区，拒绝覆盖已有文件。编辑可引用本轮上一次生成的图片。
+- 有技能目录时，Console 支持预览、审批和安装 HTTPS 单文件 `SKILL.md`。预览有效期十分钟。审批后重新下载，核对来源、名称和内容摘要，安装后重启生效。预览内容来自第三方，应先审核。
+
+### 文件和网络工具
 
 - `--workspace` 同时开启 `edit_file` 和 `search_files`。编辑要求 `old_text` 在不超过 64 KiB 的文本中恰好出现一次，然后用 `new_text` 替换。写入为原地修改。搜索按相对路径子串匹配，最多 100 项，忽略隐藏项和链接，最多进入 32 层目录。
-- `--fetch-origin https://docs.example.org` 允许 `url_fetch` 向指定来源发送 GET 和 HEAD。Console 中 POST、PUT、PATCH 和 DELETE 需逐次审批。来源只能包含协议、域名和可选端口。禁止重定向。请求头限于 `Accept`、`Accept-Language`、`Content-Type`、`If-Match`、`If-None-Match` 和 `If-Modified-Since`。POST、PUT、PATCH 支持单行文本和 JSON。请求体和响应各限 64 KiB。尚不支持认证配置和文件下载。
-- `--search-url https://search.example.org/search` 开启 `web_search`。向可信搜索服务发送 GET 查询参数 `q`，将响应文本返回模型。两个网络工具均使用系统 curl，限制响应为 64 KiB。请只指定可信地址，网页内容按不可信输入处理。
+- `--fetch-origin https://docs.example.org` 允许 `url_fetch` 向指定来源发送 GET 和 HEAD。Console 中 POST、PUT、PATCH 和 DELETE 需逐次审批。来源只能包含协议、域名和可选端口。禁止重定向。请求头限于 `Accept`、`Accept-Language`、`Content-Type`、`If-Match`、`If-None-Match` 和 `If-Modified-Since`。POST、PUT、PATCH 支持单行文本和 JSON。请求体上限 64 KiB。响应默认 64 KiB，`max_bytes` 最多 1 MiB。Console 可审批下载到工作区新文件，或审批使用 `secrets.allow_profiles` 中的认证配置。认证只支持环境变量提供的 raw 或 bearer 请求头，默认只允许公网 IPv4，不能与下载合用。
+- `--search-url https://search.example.org/search` 开启 `web_search`。向可信搜索服务发送 GET 查询参数 `q`，从 DuckDuckGo HTML 提取标题和链接，纯文本响应原样返回。两个网络工具均使用系统 curl。请只指定可信地址，网页内容按不可信输入处理。
 
 ## ACP 编码会话
 
@@ -349,7 +360,11 @@ make sanitize
 
 真实模型验证单独运行 `make live`，可能计费。设置 `MORPH_MODEL`、`MORPH_API_KEY`，可选 `MORPH_PROVIDER` 和 `MORPH_BASE_URL`。[验证脚本](tests/live.py) 在临时目录生成随机角色名和技能文档，检查模型能否读出文档中的随机值、写入指定文件，并用角色名回答。
 
-SQLite 和 QuickJS 探针独立于库和 CLI。已有源码时用 `SQLITE`、`JS` 指定解压目录。以下第一条命令从官网获取固定版本源码并核对 SHA-256。
+GCC 常规构建显式开启栈保护、栈冲突防护、`_FORTIFY_SOURCE=3`、PIE、完整 RELRO 和不可执行栈。FTLC 的静态程序使用固定主程序地址，不能假设 GCC 的保护选项同样生效。两者的工具进程都需要独立的操作系统隔离。
+
+`make sanitize` 使用独立目录，给 Morph、chacha 和 QuickJS 加上 ASan 和 UBSan。ASan 检查越界和释放后访问，UBSan 检查整数移位、对齐等未定义行为。检查只覆盖实际执行的路径。QuickJS 的 M4 宏在构建副本中用无符号整数左移高字节，再转回可变参数要求的 int。
+
+SQLite 和 QuickJS 都提供独立探针。已有源码时用 `SQLITE`、`JS` 指定解压目录。以下第一条命令从官网获取固定版本源码并核对 SHA-256。
 
 ```sh
 sh probes/sources.sh

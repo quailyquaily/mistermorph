@@ -121,6 +121,32 @@ static bool receive(client *c, limit l, char **output) {
     return false;
 }
 
+static bool initialize(client *c, limit l, const char *cwd) {
+    return request(c, l, "initialize", NULL) && receive(c, l, NULL) && request(c, l, "session/new", cwd) &&
+           receive(c, l, NULL);
+}
+
+char *acp_coder(morph_run *r, const char *backend, const char *task, int dir) {
+    char *grok[] = {"grok", "agent", "stdio", NULL},
+         *copilot[] = {"copilot", "--acp", "--disable-builtin-mcps", NULL};
+    char path[64], *output = NULL;
+    snprintf(path, sizeof path, "/proc/self/fd/%d", dir);
+    char *cwd = realpath(path, NULL);
+    limit l = {r, r->deadline};
+    client *c = calloc(1, sizeof *c);
+    if (c) {
+        c->io.fd = -1;
+        if (!cwd || !channel_launch(&c->io, eq(backend, "grok") ? grok : copilot, NULL) ||
+            !initialize(c, l, cwd) || !request(c, l, "session/prompt", task) || !receive(c, l, &output)) {
+            free(output);
+            output = NULL;
+        }
+        acp_close(c);
+    }
+    free(cwd);
+    return output;
+}
+
 bool acp_prompt(morph_run *r) {
     client *c = r->acp ? *r->acp : NULL;
     limit l = {r, r->deadline};
@@ -131,9 +157,8 @@ bool acp_prompt(morph_run *r) {
         if (!c) return false;
         c->io.fd = -1;
         char *cwd = realpath(r->engine->cfg.directory ?: ".", NULL);
-        bool started = cwd && channel_start(&c->io, yyjson_doc_get_root(r->engine->acp_config)) &&
-                       request(c, l, "initialize", NULL) && receive(c, l, NULL) &&
-                       request(c, l, "session/new", cwd) && receive(c, l, NULL);
+        bool started =
+            cwd && channel_start(&c->io, yyjson_doc_get_root(r->engine->acp_config)) && initialize(c, l, cwd);
         free(cwd);
         if (!started) goto done;
     }

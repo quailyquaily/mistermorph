@@ -44,12 +44,8 @@ static bool confirm(const cli_options *o, const char *name) {
     return fgets(answer, sizeof(answer), stdin) && tolower((unsigned char)answer[0]) == 'y';
 }
 
-static int remote_skill(cli_options *o, const char *dest) {
-    if (o->dest && strcmp(o->dest, dest)) return 1;
-    char *text = download_text(o->args[0], o->cfg.timeout_ms ?: 20000, o->max_bytes ?: 524288);
-    if (!text) return 1;
+static J *skill_meta(yyjson_mut_doc *doc, char *text) {
     char *end = strstr(text, "\n---\n");
-    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     J *meta = NULL;
     if (!strncmp(text, "---\n", 4) && end && end > text + 4) {
         *end = 0;
@@ -57,10 +53,20 @@ static int remote_skill(cli_options *o, const char *dest) {
         *end = '\n';
     }
     const char *name = str(meta, "name");
-    bool ok = false;
     if (!*name || strlen(name) > 100 ||
         name[strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")])
-        goto done;
+        return NULL;
+    return meta;
+}
+
+static int remote_skill(cli_options *o, const char *dest) {
+    if (o->dest && strcmp(o->dest, dest)) return 1;
+    char *text = download_text(o->args[0], o->cfg.timeout_ms ?: 20000, o->max_bytes ?: 524288);
+    if (!text) return 1;
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    const char *name = str(skill_meta(doc, text), "name");
+    bool ok = false;
+    if (!*name) goto done;
     fprintf(stderr, "Remote instruction file from %s. Review before enabling it.\n", o->args[0]);
     if (!o->yes)
         for (const unsigned char *p = (unsigned char *)text; *p; p++)
@@ -166,6 +172,87 @@ static void skill_revision(const char *text, char revision[65]) {
     unsigned char digest[32];
     mbedtls_sha256((const unsigned char *)text, strlen(text), digest, 0);
     for (size_t j = 0; j < 32; j++) snprintf(revision + 2 * j, 3, "%02x", digest[j]);
+}
+
+// A preview belongs to one run. Re-fetch only the recorded source and
+// compare its digest before replacing any instructions.
+static char *skill_tool(morph_run *r, const char *args, void *install) {
+    yyjson_doc *input = yyjson_read(args, strlen(args), 0);
+    V *v = yyjson_doc_get_root(input);
+    const char *url = json_string(v, install ? "source" : "link");
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    char *text = NULL, *out = NULL;
+    char hash[65], id[65];
+    int root = -1, dir = -1;
+    if (!url || !web_endpoint(url, false) || yyjson_obj_get(v, "store_id")) goto done;
+    if (install && (!yyjson_equals_str(yyjson_obj_get(v, "preview_id"), str(r->state, "skill_preview")) ||
+                    !eq(url, str(r->state, "skill_source")) || *(json_string(v, "commit") ?: "") ||
+                    (uint64_t)time(NULL) >= yyjson_mut_get_uint(get(r->state, "skill_expires"))))
+        goto done;
+    int ms = morph_remaining_ms(r);
+    if (!ms) goto done;
+    text = download_text(url, ms < 20000 ? ms : 20000, 524288);
+    if (!text) goto done;
+    J *meta = skill_meta(d, text);
+    if (!meta) goto done;
+    const char *name = str(meta, "name");
+    skill_revision(text, hash);
+    J *reply = yyjson_mut_obj(d);
+    if (!install) {
+        if (!random_hex_32(id)) goto done;
+        time_t expiry = time(NULL) + 600;
+        put(r, r->state, "skill_preview", id);
+        put(r, r->state, "skill_hash", hash);
+        put(r, r->state, "skill_source", url);
+        number(r, r->state, "skill_expires", expiry);
+        J *preview = yyjson_mut_obj_add_obj(d, reply, "preview"),
+          *source = yyjson_mut_obj_add_obj(d, preview, "source");
+        yyjson_mut_obj_add_str(d, preview, "preview_id", id);
+        yyjson_mut_obj_add_str(d, preview, "name", name);
+        yyjson_mut_obj_add_str(d, preview, "skill_id", name);
+        yyjson_mut_obj_add_str(d, preview, "description", str(meta, "description"));
+        yyjson_mut_obj_add_str(d, preview, "content", text);
+        yyjson_mut_obj_add_uint(d, preview, "total_bytes", strlen(text));
+        yyjson_mut_obj_add_str(d, source, "kind", "url");
+        yyjson_mut_obj_add_str(d, source, "url", url);
+        yyjson_mut_obj_add_str(d, source, "commit", "");
+        char stamp[32];
+        struct tm utc;
+        gmtime_r(&expiry, &utc);
+        strftime(stamp, sizeof stamp, "%FT%TZ", &utc);
+        yyjson_mut_obj_add_strcpy(d, preview, "expires_at", stamp);
+        yyjson_mut_obj_add_str(d, reply, "next_step",
+                               "Review the untrusted SKILL.md content. Installation requires approval.");
+    } else {
+        if (!yyjson_equals_str(yyjson_obj_get(v, "name"), name) || !eq(hash, str(r->state, "skill_hash")) ||
+            !morph_remaining_ms(r))
+            goto done;
+        const char *base = r->engine->cfg.skill_roots[0];
+        if (!ensure_directory(base)) goto done;
+        root = open(base, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC);
+        if (root < 0) goto done;
+        if (mkdirat(root, name, 0700) && (errno != EEXIST || !yyjson_is_true(yyjson_obj_get(v, "replace"))))
+            goto done;
+        dir = workspace_open(root, name, O_RDONLY | O_DIRECTORY);
+        if (dir < 0 || !write_atomic_at(dir, "SKILL.md", text, 0600)) goto done;
+        number(r, r->state, "skill_expires", 0);
+        yyjson_mut_obj_add_bool(d, reply, "installed", true);
+        yyjson_mut_obj_add_str(d, reply, "name", name);
+        yyjson_mut_obj_add_bool(d, reply, "restart_required", true);
+    }
+    out = yyjson_mut_val_write(reply, 0, NULL);
+done:
+    if (dir >= 0) close(dir);
+    if (root >= 0) close(root);
+    free(text);
+    yyjson_doc_free(input);
+    yyjson_mut_doc_free(d);
+    return out ?: strdup("invalid, changed or expired skill preview, or inaccessible SKILL.md");
+}
+
+bool install_skill_tools(morph_engine *e) {
+    return register_builtin(e, "skill_install_preview", skill_tool, NULL, false, false) &&
+           register_builtin(e, "skill_install", skill_tool, "install", false, false);
 }
 
 int console_skills(const morph_config *cfg, bool post, const char *action, char *query, const char *body,

@@ -102,16 +102,7 @@ int runtime_route(morph_runtime *rt, bool post, char *resource, const char *body
         J *root = yyjson_mut_obj(d);
         morph_engine *e = rt->engine;
         if (eq(resource, "settings/tools/schemas")) {
-            J *tools = yyjson_mut_obj_add_obj(d, root, "tools");
-            yyjson_mut_obj_add_obj(d, root, "channels");
-            for (size_t i = 0; i < e->n; i++) {
-                morph_tool *t = e->tools + i;
-                J *row = yyjson_mut_obj_add_obj(d, tools, t->definition.name);
-                yyjson_mut_obj_add_str(d, row, "name", t->definition.name);
-                yyjson_mut_obj_add_str(d, row, "description", t->definition.description ?: "");
-                yyjson_mut_obj_add_val(d, row, "parameters",
-                                       yyjson_mut_raw(d, t->definition.parameters_json ?: "{}"));
-            }
+            tool_schemas(d,root);
         } else {
             yyjson_mut_obj_add_str(d, root, "health", "ok");
             yyjson_mut_obj_add_str(d, root, "mode", "console");

@@ -156,28 +156,41 @@ bool curl_option(channel *s, limit l, const char *key, const char *value) {
     return ok;
 }
 
-char *curl_response(channel *io, limit l, size_t max_bytes) {
-    char *out = NULL;
+char *curl_bytes(channel *io, limit l, size_t max_bytes, size_t *size) {
+    if (max_bytes > 16 * 1024 * 1024) return NULL;
+    char *out = malloc(max_bytes + 1);
+    if (!out) return NULL;
     size_t len = 0;
-    bool eof = false;
-    while (!eof) {
-        char *line = read_line(io, l, &eof);
-        if (!line && eof) break;
-        bool ok = line && len + strlen(line) + !eof <= max_bytes &&
-                  append_text(&out, &len, line, strlen(line)) && (eof || append_text(&out, &len, "\n", 1));
-        free(line);
-        if (!ok) goto failed;
+    for (;;) {
+        if (!ready(io, l, POLLIN)) goto failed;
+        ssize_t n = recv(io->fd, out + len, max_bytes + 1 - len, MSG_DONTWAIT);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (n < 0 || (size_t)n > max_bytes - len) goto failed;
+        if (!n) break;
+        len += n;
     }
+    out[len] = 0;
+    *size = len;
     int status;
     pid_t child;
     do {
         child = waitpid(io->pid, &status, 0);
     } while (child < 0 && errno == EINTR);
     io->pid = 0;
-    if (child > 0 && status == 0) return out ?: strdup("");
+    if (child > 0 && status == 0) return out;
 failed:
     free(out);
     return NULL;
+}
+
+char *curl_response(channel *io, limit l, size_t max_bytes) {
+    size_t len;
+    char *out = curl_bytes(io, l, max_bytes, &len);
+    if (out && memchr(out, 0, len)) {
+        free(out);
+        return NULL;
+    }
+    return out;
 }
 
 char *download_text(const char *url, int timeout, int max_bytes) {

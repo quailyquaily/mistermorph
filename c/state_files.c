@@ -243,6 +243,7 @@ static J *read_rows(sqlite3 *db, yyjson_mut_doc *d, int kind, const char *sql) {
         for (int i = 0; ok && i < sqlite3_column_count(q); i++) {
             const char *name = sqlite3_column_name(q, i), *text = (const char *)sqlite3_column_text(q, i);
             if (!text || !*text) continue;
+            if ((kind == ACTIVE || kind == INACTIVE) && eq(name, "status")) continue;
             if (eq(name, "owner") || eq(name, "paired") || eq(name, "enabled"))
                 ok = yyjson_mut_obj_add(v, yyjson_mut_strcpy(d, name),
                                         yyjson_mut_bool(d, sqlite3_column_int(q, i) != 0));
@@ -278,7 +279,7 @@ static const char jobs_sql[] =
     "bash_env,triggers,uses,join_mode AS \"join\" FROM jobs ORDER BY position";
 
 #define CONTACT_ROWS                                                                                         \
-    "SELECT c.contact_id,nickname,kind,channel,paired,owner,cooldown_until,last_interaction_at,"             \
+    "SELECT c.contact_id,nickname,kind,channel,status,paired,owner,cooldown_until,last_interaction_at,"      \
     "(SELECT json_group_object(field,json(vals)) FROM (SELECT field,json_group_array(value ORDER BY "        \
     "position) AS vals FROM contact_handles h "                                                              \
     "WHERE h.contact_id=c.contact_id GROUP BY field)) AS extra FROM contacts c WHERE "
@@ -556,6 +557,265 @@ done:
     return status;
 }
 
+static char *contacts_tool(morph_run *run, const char *args, void *data) {
+    (void)run;
+    cli_options *o = data;
+    yyjson_doc *doc = yyjson_read(args, strlen(args), 0);
+    V *v = yyjson_doc_get_root(doc);
+    const char *status = json_string(v, "status") ?: "active", *kind = json_string(v, "kind") ?: "",
+               *channel = json_string(v, "channel") ?: "";
+    uint64_t limit = yyjson_get_uint(yyjson_obj_get(v, "limit")) ?: 50;
+    if (limit > 200) limit = 200;
+    if (!*status) status = "active";
+    if ((strcasecmp(status, "active") && strcasecmp(status, "inactive") && strcasecmp(status, "all")) ||
+        (*kind && strcasecmp(kind, "agent") && strcasecmp(kind, "human"))) {
+        yyjson_doc_free(doc);
+        return strdup("invalid contact status or kind");
+    }
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *root = yyjson_mut_obj(d);
+    char *sql =
+        sqlite3_mprintf(CONTACT_ROWS "(lower(%Q)='all' OR status=lower(%Q)) AND (%Q='' OR kind=lower(%Q)) "
+                                     "AND (%Q='' OR channel=lower(%Q)) ORDER BY c.contact_id",
+                        status, status, kind, kind, channel, channel);
+    morph_state *state = o->state;
+    J *rows = sql ? read_rows(state->agent, d, -1, sql) : NULL;
+    sqlite3_free(sql);
+    size_t total = count(rows);
+    if (total > limit) yyjson_mut_arr_remove_range(rows, limit, total - limit);
+    yyjson_mut_obj_add_uint(d, root, "count", count(rows));
+    yyjson_mut_obj_add_uint(d, root, "total", total);
+    yyjson_mut_obj_add_bool(d, root, "truncated", total > limit);
+    yyjson_mut_obj_add_val(d, root, "contacts", rows);
+    char *out = rows ? yyjson_mut_val_write(root, 0, NULL) : NULL;
+    yyjson_mut_doc_free(d);
+    yyjson_doc_free(doc);
+    return out;
+}
+
+static void redact_job(yyjson_mut_doc *d, J *job) {
+    J *env = yyjson_mut_obj_remove_key(job, "bash_env"), *entry;
+    if (!count(env)) return;
+    J *names = yyjson_mut_obj_add_arr(d, job, "bash_env_names");
+    size_t i, n;
+    each(env, i, n, entry) if (*str(entry, "name")) yyjson_mut_arr_add_str(d, names, str(entry, "name"));
+}
+
+static bool patch_job(yyjson_mut_doc *d, J *job, V *v, J *fields) {
+    const char *keys[] = {"at",    "cron", "title",    "content", "tz", "chat_id", "workspace_dir",
+                          "coder", "join", "bash_env", "uses"};
+    V *people = yyjson_obj_get(v, "people");
+    if (people && (!yyjson_is_arr(people) || yyjson_arr_size(people))) return false;
+    if (yyjson_arr_size(yyjson_obj_get(v, "uses")) > 8) return false;
+    const char *join = json_string(v, "join"), *coder = json_string(v, "coder"),
+               *cwd = json_string(v, "workspace_dir");
+    if (join && *join && !eq(join, "all") && !eq(join, "any")) return false;
+    if (coder && *coder && !eq(coder, "codex") && !eq(coder, "claude") && !eq(coder, "agy") &&
+        !eq(coder, "grok") && !eq(coder, "copilot"))
+        return false;
+    if (cwd && *cwd && *cwd != '/' && strncmp(cwd, "~/", 2)) return false;
+    for (size_t k = 0; k < sizeof keys / sizeof *keys; k++) {
+        const char *key = keys[k];
+        V *val = yyjson_obj_get(v, key);
+        if (!val) continue;
+        if (eq(key, "bash_env") || eq(key, "uses")) {
+            if (!yyjson_is_arr(val)) return false;
+            size_t i, n;
+            V *item;
+            yyjson_arr_foreach(val, i, n, item) {
+                if (eq(key, "uses")) {
+                    const char *id = json_string(item, "job_id");
+                    if (!id || !*id || eq(id, str(job, "id"))) return false;
+                } else {
+                    const char *name = json_string(item, "name");
+                    if (!name || !*name || (*name >= '0' && *name <= '9') ||
+                        name[strspn(name,
+                                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")] ||
+                        !json_string(item, "value"))
+                        return false;
+                }
+            }
+        } else if (!json_string(v, key))
+            return false;
+        yyjson_mut_obj_remove_key(job, key);
+        yyjson_mut_obj_add_val(d, job, key, yyjson_val_mut_copy(d, val));
+        yyjson_mut_arr_add_str(d, fields, key);
+    }
+    V *add = yyjson_obj_get(v, "add_triggers"), *remove = yyjson_obj_get(v, "remove_triggers"), *item;
+    if ((add && !yyjson_is_arr(add)) || (remove && !yyjson_is_arr(remove))) return false;
+    J *triggers = get(job, "triggers");
+    if (!triggers) triggers = yyjson_mut_obj_add_arr(d, job, "triggers");
+    size_t i, n;
+    yyjson_arr_foreach(remove, i, n, item) {
+        size_t j, m;
+        J *row;
+        each(triggers, j, m, row) if (yyjson_equals_str(item, str(row, "id"))) break;
+        if (j == m) return false;
+        yyjson_mut_arr_remove(triggers, j);
+    }
+    yyjson_arr_foreach(add, i, n, item) {
+        const char *kind = json_string(item, "kind") ?: "";
+        if (!eq(kind, "schedule") && !eq(kind, "poke") && !eq(kind, "message")) return false;
+        if (yyjson_obj_get(item, "id")) return false;
+        J *row = yyjson_val_mut_copy(d, item);
+        char id[65];
+        if (!random_hex_32(id)) return false;
+        memcpy(id, "trg-", 4);
+        id[16] = 0;
+        yyjson_mut_obj_add_strcpy(d, row, "id", id);
+        yyjson_mut_arr_append(triggers, row);
+    }
+    if (add || remove) yyjson_mut_arr_add_str(d, fields, "triggers");
+    if (*str(job, "at") && *str(job, "cron")) {
+        if (yyjson_obj_get(v, "at") && yyjson_obj_get(v, "cron")) return false;
+        yyjson_mut_obj_remove_key(job, yyjson_obj_get(v, "at") ? "cron" : "at");
+    }
+    if (!count(fields) || !*str(job, "content")) return false;
+    // Go uses the first schedule trigger for at, cron and tz. Keep both
+    // representations consistent when editing a task created by either CLI.
+    J *row, *schedule = NULL;
+    unsigned pokes = 0;
+    each(triggers, i, n, row) {
+        if (eq(str(row, "kind"), "schedule") && !schedule) schedule = row;
+        if (eq(str(row, "kind"), "poke") && ++pokes > 1) return false;
+    }
+    bool changed = yyjson_obj_get(v, "at") || yyjson_obj_get(v, "cron") || yyjson_obj_get(v, "tz");
+    if (!schedule && (*str(job, "at") || *str(job, "cron")) && (changed || !remove)) {
+        schedule = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_str(d, schedule, "kind", "schedule");
+        yyjson_mut_obj_add_str(d, schedule, "id", "trg-schedule");
+        yyjson_mut_arr_prepend(triggers, schedule);
+        changed = true;
+    }
+    if (count(triggers) > 16) return false;
+    const char *parts[] = {"at", "cron", "tz"};
+    for (size_t k = 0; k < 3; k++) {
+        const char *key = parts[k];
+        J *src = changed ? job : schedule, *dst = changed ? schedule : job;
+        if (!dst) continue;
+        yyjson_mut_obj_remove_key(dst, key);
+        if (*str(src, key)) yyjson_mut_obj_add_str(d, dst, key, str(src, key));
+    }
+    each(triggers, i, n, row) if (eq(str(row, "kind"), "schedule")) {
+        const char *when = str(row, "at"), *expr = str(row, "cron");
+        if ((!*when) == (!*expr)) return false;
+        if (*expr && *expr != '@') {
+            size_t parts = 0;
+            while (*expr) {
+                expr += strspn(expr, " \t");
+                if (!*expr) break;
+                size_t width = strcspn(expr, " \t");
+                if (width >
+                    strspn(expr, "0123456789*/,-?abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+                    return false;
+                expr += width;
+                parts++;
+            }
+            if (parts != 5) return false;
+        }
+    }
+    return true;
+}
+
+static char *list_jobs_tool(morph_run *run, const char *args, void *data) {
+    (void)run;
+    (void)args;
+    morph_state *s = data;
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *root = yyjson_mut_obj(d),
+      *tasks = read_rows(s->agent, d, CRON,
+                         "SELECT "
+                         "id,title,enabled,at,cron,tz,content,chat_id,workspace_dir,bash_env,last_run_at,"
+                         "last_run_status FROM jobs ORDER BY position"),
+      *row;
+    size_t i, n;
+    each(tasks, i, n, row) {
+        redact_job(d, row);
+        if (!get(row, "title")) yyjson_mut_obj_add_str(d, row, "title", "");
+    }
+    yyjson_mut_obj_add_uint(d, root, "count", count(tasks));
+    yyjson_mut_obj_add_val(d, root, "tasks", tasks);
+    char *out = tasks ? yyjson_mut_val_write(root, 0, NULL) : NULL;
+    yyjson_mut_doc_free(d);
+    return out;
+}
+
+static char *jobs_tool(morph_run *run, const char *args, void *data) {
+    (void)run;
+    cli_options *o = data;
+    morph_state *state = o->state;
+    sqlite3 *db = state->agent;
+    yyjson_doc *doc = yyjson_read(args, strlen(args), 0);
+    V *v = yyjson_doc_get_root(doc);
+    const char *action = json_string(v, "action"), *id = json_string(v, "id");
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *root = yyjson_mut_obj(d), *job = NULL, *row;
+    char *out = NULL;
+    int revision = sql_scalar(db, jobs_revision);
+    J *tasks = read_rows(db, d, CRON, jobs_sql);
+    size_t i, n;
+    if (!tasks || revision < 0 || !action) goto done;
+    bool del = eq(action, "delete"), add = eq(action, "add_once") || eq(action, "add_recurring");
+    if (add) {
+        char hex[65], key[48];
+        if (!random_hex_32(hex)) goto done;
+        snprintf(key, sizeof key, "job-%.8s-%.4s-4%.3s-a%.3s-%.12s", hex, hex + 8, hex + 12, hex + 15,
+                 hex + 18);
+        job = yyjson_mut_arr_add_obj(d, tasks);
+        yyjson_mut_obj_add_strcpy(d, job, "id", key);
+        yyjson_mut_obj_add_bool(d, job, "enabled", true);
+        if (eq(o->command, "console") && !yyjson_obj_get(v, "chat_id"))
+            yyjson_mut_obj_add_str(d, job, "chat_id", "console:user");
+    } else {
+        if (!id || !*id) goto done;
+        each(tasks, i, n, row) if (eq(str(row, "id"), id)) {
+            job = row;
+            break;
+        }
+        if (!job) {
+            out = strdup("job not found");
+            goto done;
+        }
+        if (del) yyjson_mut_arr_remove(tasks, i);
+    }
+    if (add || eq(action, "update")) {
+        if (!patch_job(d, job, v, yyjson_mut_obj_add_arr(d, root, "fields"))) goto done;
+        if (add && !*str(job, eq(action, "add_once") ? "at" : "cron") && !count(get(job, "triggers")))
+            goto done;
+    } else if (!del && !eq(action, "get"))
+        goto done;
+    if (!eq(action, "get")) {
+        J *save = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_int(d, save, "revision", revision);
+        yyjson_mut_obj_add_val(d, save, "tasks", tasks);
+        char *body = yyjson_mut_val_write(save, 0, NULL);
+        int status = body ? save_workflows(o, CRON, body) : 500;
+        free(body);
+        if (status != 200) {
+            out = strdup(status == 409 ? "job revision conflict" : "job save failed");
+            goto done;
+        }
+    }
+    redact_job(d, job);
+    yyjson_mut_obj_add_bool(d, root, "ok", true);
+    yyjson_mut_obj_add_str(d, root, "action", action);
+    yyjson_mut_obj_add_uint(d, root, "task_count", count(tasks));
+    yyjson_mut_obj_add_val(d, root, del ? "deleted" : "task", yyjson_mut_val_mut_copy(d, job));
+    out = yyjson_mut_val_write(root, 0, NULL);
+done:
+    yyjson_mut_doc_free(d);
+    yyjson_doc_free(doc);
+    return out ?: strdup("invalid job or state unavailable");
+}
+
+bool install_state_tools(morph_engine *e, cli_options *o) {
+    V *tools = yyjson_obj_get(o->settings, "tools");
+    bool manage = !yyjson_is_false(yyjson_obj_get(yyjson_obj_get(tools, "job_manage"), "enabled"));
+    return register_builtin(e, "contacts_list", contacts_tool, o, false, true) &&
+           register_builtin(e, "job_list", list_jobs_tool, o->state, false, true) &&
+           (!manage || register_builtin(e, "job_manage", jobs_tool, o, false, false));
+}
+
 #define MEMORY_ROW                                                                                           \
     "json_object('id',id,'subject',subject,'name',name,'type',type,'description',description,'body',body,'"  \
     "visibility',visibility,'learned_in',learned_in,'told_by',told_by,'source_events',json(source_events),'" \
@@ -801,8 +1061,8 @@ int console_state(const cli_options *o, const char *method, char *path, const ch
     }
     if (read && eq(path, "todo/tasks")) {
         yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-        J *root = yyjson_mut_obj(d), *jobs = read_rows(db, d, CRON, jobs_sql);
         int revision = sql_scalar(db, jobs_revision);
+        J *root = yyjson_mut_obj(d), *jobs = read_rows(db, d, CRON, jobs_sql);
         if (jobs && revision >= 0) {
             yyjson_mut_obj_add_int(d, root, "version", 1);
             yyjson_mut_obj_add_bool(d, root, "exists", true);

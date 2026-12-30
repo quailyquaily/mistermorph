@@ -51,7 +51,7 @@ def listener(binary, *args, secondary=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    env = dict(os.environ, MISTER_MORPH_SERVER_AUTH_TOKEN="local-fixture", MISTER_MORPH_FILE_STATE_DIR=str(Path.cwd()))
+    env = dict(os.environ, FIXTURE_KEY="fixture-key", MISTER_MORPH_SERVER_AUTH_TOKEN="local-fixture", MISTER_MORPH_FILE_STATE_DIR=str(Path.cwd()))
     process = subprocess.Popen([binary, "console", "serve", "--console-listen", f"127.0.0.1:{port}", *args], env=env)
 
     def request(path, data=None, status=200, auth=True, method=None):
@@ -122,7 +122,10 @@ def listener(binary, *args, secondary=False):
             assert proxy("/topics/layout",layout,"PUT") == proxy("/topics/layout") == layout
             assert proxy("/models/library")["models"]
             assert proxy("/llm/profiles")["default"]["model"] == "demo"
-            assert "tools" in admin("settings/tools/schemas")
+            schemas=admin("settings/tools/schemas")
+            assert schemas["tools"]["bash"]["parameters"]["required"]==["cmd"]
+            assert schemas["tools"]["spawn"]["parameters"]["required"]==["task","tools"]
+            assert {t["name"] for t in schemas["channels"]["console"]}=={"skill_install","skill_install_preview"}
             for provider in ("codex","xai"):
                 assert not admin("auth/"+provider+"/status")["logged_in"]
                 admin("auth/"+provider+"/login/poll",{"session_id":"missing"},404)
@@ -207,7 +210,7 @@ def listener(binary, *args, secondary=False):
             conn.request("POST","/app/api/proxy?endpoint=ep_console_local&uri=%2Ffiles%2Fupload",form,
                          {"Authorization":"Bearer "+key,"Content-Type":"multipart/form-data; boundary=fixture"})
             reply = conn.getresponse()
-            assert reply.status == 200, reply.read()
+            assert reply.status == 200, (reply.status, reply.read())
             attachment = json.loads(reply.read())["files"][0]
             conn.close()
             assert Path(attachment["path"]).read_bytes() == b"a\0b"
@@ -434,6 +437,10 @@ def check(binary, mock):
         assert json.loads(auth("login")[1])["access_token"]
     # bcrypt.GenerateFromPassword("console-fixture", bcrypt.MinCost)
     Path("console-test.json").write_text(json.dumps({"llm":{"model":"demo"},"logging":{"level":"","format":"text"},
+        "secrets":{"allow_profiles":["fixture"]},
+        "auth_profiles":{"fixture":{"credential":{"kind":"api_key","secret":"${FIXTURE_KEY}"},
+            "allow":{"url_prefixes":[url+"/private"],"methods":["GET"],"deny_private_ips":False},
+            "bindings":{"url_fetch":{"inject":{"location":"header","name":"Authorization","format":"bearer"}}}}},
         "console":{"password":"local-fixture","password_hash":"$2a$04$F524l32w8WX/i0hgGJm2HOO8vlkbR6OAmkc6.jVf8Y.ls4CITJ5lm"}}))
     Path("test-skills/sample").mkdir(parents=True)
     Path("test-skills/sample/SKILL.md").write_text("Example")
@@ -467,6 +474,7 @@ def check(binary, mock):
         observations = [m["content"] for m in messages if m["role"] == "tool"]
         assert observations[:2] == ["written", '["edit.txt"]'], observations
         assert "page" in observations[2] and "search" in observations[3] and "not allowed" in observations[4], observations
+        assert json.loads(observations[3])["results"]==[{"title":"search result","url":"https://example.org"}]
         replacement = api("tasks/"+job["id"]+"/replace", {"topic_id":job["topic_id"],"task":"revised"})
         assert replacement["removed_task_ids"] == [extra["id"],queued["id"],job["id"]]
         wait(replacement)
@@ -478,6 +486,17 @@ def check(binary, mock):
         api("approvals/"+approval+"/deny", {})
         wait(denied)
         assert "permission denied" in str(mock.log[-1])
+        for action in ("download","auth-profile","new-skill"):
+            request=api("tasks",{"task":action})
+            approval=wait(request,"pending")["approval_request_id"]
+            if action=="new-skill":
+                assert not Path("test-skills/fresh").exists()
+            api("approvals/"+approval+"/approve",{})
+            wait(request)
+            if action=="auth-profile":
+                assert "fixture-key" not in str(mock.log[-1]) and "authorized" in str(mock.log[-1]["messages"])
+        assert Path("download.bin").read_bytes()==b"a\0b"
+        assert Path("test-skills/fresh/SKILL.md").read_text().endswith("hello")
         for method in ("HEAD","POST","PUT","PATCH","DELETE"):
             mock.entries = []
             request = api("tasks", {"task":"web-method "+method})

@@ -27,19 +27,57 @@ static int timing(void *data, const chacha_event *ev) {
 
 static morph_decision approval(void *data, const char *name, const char *args) {
     (void)data;
+    if (eq(name, "job_manage")) {
+        yyjson_doc *doc = yyjson_read(args, strlen(args), 0);
+        bool read = yyjson_equals_str(yyjson_obj_get(yyjson_doc_get_root(doc), "action"), "get");
+        yyjson_doc_free(doc);
+        return read ? MORPH_ALLOW : MORPH_ASK;
+    }
     if (eq(name, "url_fetch")) {
         yyjson_doc *doc = yyjson_read(args, strlen(args), 0);
         V *root = yyjson_doc_get_root(doc);
         const char *method = json_string(root, "method");
         bool read = !yyjson_obj_get(root, "method") ||
                     (method && (!strcasecmp(method, "GET") || !strcasecmp(method, "HEAD")));
+        if (yyjson_obj_get(root, "download_path") || yyjson_obj_get(root, "auth_profile")) read = false;
         yyjson_doc_free(doc);
         return read ? MORPH_ALLOW : MORPH_ASK;
     }
-    return eq(name, "write_file") || eq(name, "edit_file") || eq(name, "bash") || eq(name, "memory_save") ||
-                   eq(name, "memory_forget") || !strncmp(name, "mcp_", 4)
+    return eq(name, "write_file") || eq(name, "edit_file") || eq(name, "bash") || eq(name, "powershell") ||
+                   eq(name, "contacts_send") || eq(name, "agent_send") || eq(name, "skill_install") ||
+                   eq(name, "coder") || eq(name, "image_generate") || eq(name, "image_edit") ||
+                   eq(name, "memory_save") || eq(name, "memory_forget") || !strncmp(name, "mcp_", 4)
                ? MORPH_ASK
                : MORPH_ALLOW;
+}
+
+static char *list_profiles(morph_run *r, const char *args, void *data) {
+    (void)args;
+    cli_options *o = data;
+    V *llm = yyjson_obj_get(o->settings, "llm"), *profiles = yyjson_obj_get(llm, "profiles"), *k, *p;
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *root = yyjson_mut_obj(d), *rows = yyjson_mut_obj_add_arr(d, root, "profiles");
+    const char *selected = r->profile_name ?: o->profile ?: "default";
+    size_t i, n;
+    if (!yyjson_obj_get(profiles, "default") && (json_string(llm, "model") || eq(selected, "default"))) {
+        J *row = yyjson_mut_arr_add_obj(d, rows);
+        yyjson_mut_obj_add_str(d, row, "name", "default");
+        yyjson_mut_obj_add_str(
+            d, row, "model", eq(selected, "default") ? o->cfg.model.model ?: "" : json_string(llm, "model"));
+        yyjson_mut_obj_add_str(d, row, "description", json_string(llm, "description") ?: "");
+        if (eq(selected, "default")) yyjson_mut_obj_add_bool(d, row, "current", true);
+    }
+    yyjson_obj_foreach(profiles, i, n, k, p) {
+        const char *name = yyjson_get_str(k);
+        J *row = yyjson_mut_arr_add_obj(d, rows);
+        yyjson_mut_obj_add_str(d, row, "name", name);
+        yyjson_mut_obj_add_str(d, row, "model", json_string(p, "model") ?: "");
+        yyjson_mut_obj_add_str(d, row, "description", json_string(p, "description") ?: "");
+        if (eq(selected, name)) yyjson_mut_obj_add_bool(d, row, "current", true);
+    }
+    char *out = yyjson_mut_val_write(root, 0, NULL);
+    yyjson_mut_doc_free(d);
+    return out;
 }
 
 static volatile sig_atomic_t interrupted;
@@ -287,6 +325,56 @@ static int chat(morph_runtime *rt, cli_options *opts) {
     return status;
 }
 
+#ifdef MORPH_SERVICES
+#include <sys/socket.h>
+
+static bool service_path(char path[4096]) {
+    ssize_t n = readlink("/proc/self/exe", path, 4096 - sizeof("/morph-services"));
+    if (n <= 0 || (size_t)n >= 4096 - sizeof("/morph-services")) return false;
+    path[n] = 0;
+    char *slash = strrchr(path, '/');
+    if (!slash) return false;
+    strcpy(slash, "/morph-services");
+    return true;
+}
+
+typedef struct {
+    cli_options *opts;
+    char *name;
+} channel_route;
+
+static char *channel_send(morph_run *r, const char *args, void *data) {
+    channel_route *route = data;
+    cli_options *o = route->opts;
+    char path[4096], dir[64];
+    if (!service_path(path)) return NULL;
+    char *argv[] = {path,
+                    "channel-tool",
+                    route->name,
+                    "--state-dir",
+                    (char *)o->state_dir,
+                    o->config ? "--config" : NULL,
+                    (char *)o->config,
+                    NULL};
+    snprintf(dir, sizeof dir, "/proc/self/fd/%d", r->engine->dir);
+    char *workspace = realpath(dir, NULL);
+    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    J *obj = yyjson_mut_obj(d);
+    yyjson_mut_obj_add_str(d, obj, "workspace", workspace ?: "");
+    yyjson_mut_obj_add_val(d, obj, "params", yyjson_mut_raw(d, args));
+    char *body = yyjson_mut_val_write(obj, 0, NULL), *out = NULL;
+    channel io = {.fd = -1};
+    limit l = {r, r->deadline};
+    if (body && channel_launch(&io, argv, NULL) && send_text(&io, l, body) && !shutdown(io.fd, SHUT_WR))
+        out = curl_response(&io, l, 1048576);
+    channel_stop(&io);
+    free(body);
+    free(workspace);
+    yyjson_mut_doc_free(d);
+    return out ?: strdup("channel unavailable or delivery failed");
+}
+#endif
+
 int main(int argc, char **argv) {
     setlocale(LC_CTYPE, "C.UTF-8");
     cli_options opts = {0};
@@ -296,20 +384,11 @@ int main(int argc, char **argv) {
     int status = parse_cli(&opts, argc, argv);
     if (status == CLI_GO) {
 #ifdef MORPH_SERVICES
-        // Resolve beside this executable, never through the caller's working directory or PATH.
         char path[4096];
-        ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - sizeof("/morph-services"));
-        if (n <= 0 || (size_t)n >= sizeof(path) - sizeof("/morph-services")) {
+        if (!service_path(path)) {
             status = 1;
             goto cleanup;
         }
-        path[n] = 0;
-        char *slash = strrchr(path, '/');
-        if (!slash) {
-            status = 1;
-            goto cleanup;
-        }
-        strcpy(slash, "/morph-services");
         execv(path, argv);
         perror("cannot execute morph-services");
         status = 1;
@@ -481,8 +560,44 @@ int main(int argc, char **argv) {
     if (!tools)
         CLI_LOG(&opts, opts.verbose ? MORPH_INFO : MORPH_DEBUG, "config_loaded", .source = source,
                 .provider = opts.cfg.model.provider, .model = opts.cfg.model.model);
+    opts.settings = yyjson_doc_get_root(doc);
+    V *tool_config = yyjson_obj_get(opts.settings, "tools");
+    V *code = yyjson_obj_get(tool_config, "codemode");
+    opts.cfg.powershell =
+        opts.cfg.directory &&
+        yyjson_is_true(yyjson_obj_get(yyjson_obj_get(tool_config, "powershell"), "enabled"));
+    opts.cfg.coder =
+        opts.cfg.directory && yyjson_is_true(yyjson_obj_get(yyjson_obj_get(tool_config, "coder"), "enabled"));
+    if (yyjson_is_false(yyjson_obj_get(yyjson_obj_get(tool_config, "bash"), "enabled")))
+        opts.cfg.shell = false;
+    if (yyjson_is_false(yyjson_obj_get(yyjson_obj_get(tool_config, "plan_create"), "enabled")))
+        opts.cfg.plan = false;
+    if (yyjson_is_false(yyjson_obj_get(yyjson_obj_get(tool_config, "spawn"), "enabled")))
+        opts.cfg.workers = false;
+    if (yyjson_is_false(yyjson_obj_get(yyjson_obj_get(tool_config, "url_fetch"), "enabled")))
+        opts.cfg.fetch_origin = NULL;
+    if (yyjson_is_false(yyjson_obj_get(yyjson_obj_get(tool_config, "web_search"), "enabled")))
+        opts.cfg.search_url = NULL;
     e = morph_new(&opts.cfg);
+    if (e) bind_profiles(e, &opts);
+    if (e && server && opts.cfg.skill_root_count && !install_skill_tools(e)) goto done;
+    if (e && opts.cfg.files && !install_image_tools(e, &opts)) goto done;
+    if (e && !register_builtin(e, "list_model_profiles", list_profiles, &opts, true, true)) goto done;
+    if (e && !yyjson_is_false(yyjson_obj_get(code, "enabled")) &&
+        !register_builtin(e, "codemode", run_code, code, false, true))
+        goto done;
 #ifdef MORPH_SQLITE
+    if (e && opts.state && !install_state_tools(e, &opts)) goto done;
+#ifdef MORPH_SERVICES
+    channel_route routes[] = {{&opts, "contacts_send"}, {&opts, "agent_send"}};
+    if (e && server && opts.state && (!opts.config || !eq(opts.config, "-"))) {
+        for (size_t i = 0; i < 2; i++) {
+            if (yyjson_is_false(yyjson_obj_get(yyjson_obj_get(tool_config, routes[i].name), "enabled")))
+                continue;
+            if (!register_builtin(e, routes[i].name, channel_send, routes + i, false, false)) goto done;
+        }
+    }
+#endif
     if (e && opts.memory && !morph_state_install_memory(e, state)) goto done;
 #endif
     if (!e) {

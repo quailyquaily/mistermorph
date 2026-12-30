@@ -257,20 +257,7 @@ static int save_upload(int dir, const char *name, const void *data, size_t len, 
     char salt[65];
     if (!random_hex_32(salt)) return 500;
     snprintf(path, 256, "upload-%.16s-%s", salt, name);
-    int fd = workspace_open(dir, path, O_WRONLY | O_CREAT | O_EXCL);
-    if (fd < 0) return 500;
-    size_t at = 0;
-    while (at < len) {
-        ssize_t n = write(fd, (const char *)data + at, len - at);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        at += n;
-    }
-    if (close(fd) || at != len) {
-        unlinkat(dir, path, 0);
-        return 500;
-    }
-    return 200;
+    return workspace_create(dir,path,data,len)?200:500;
 }
 
 // NSH sends one file per multipart request. Bound each part before reading

@@ -15,6 +15,7 @@
 typedef yyjson_mut_val J;
 typedef yyjson_val V;
 const char *json_string(V *, const char *);
+bool workspace_create(int, const char *, const void *, size_t);
 int workspace_open(int, const char *, int);
 bool change_value(yyjson_mut_doc *, yyjson_mut_val *, const char *, yyjson_mut_val *, bool,
                   yyjson_mut_val **);
@@ -44,6 +45,9 @@ struct morph_engine {
     struct mcp_server *servers;
     yyjson_doc *mcp_config;
     yyjson_doc *acp_config;
+    V *profiles, *settings;
+    const char *image_profile;
+    bool (*load_profile)(chacha_config *, V *, bool);
 };
 typedef struct {
     uint64_t input;
@@ -66,6 +70,9 @@ struct morph_run {
     pthread_mutex_t lock;
     char *steer;
     const char *task_id, *topic;
+    chacha_config selected;
+    const char *profile_name;
+    V *allowed_tools; // Borrowed for synchronous spawn only.
     bool finished, waiting, managed;
     morph_status status;
     char error[256];
@@ -106,7 +113,7 @@ char *web_tool(morph_run *, const char *, void *);
 bool install_tools(morph_engine *);
 bool visible(morph_run *, morph_tool *);
 bool dispatch(morph_run *, int decision);
-chacha_result *summarize(morph_run *, J *history);
+chacha_result *auxiliary_request(morph_run *, J *history, const char *model);
 int context_window(int, const char *, const char *);
 bool compact(morph_run *, bool force);
 bool ask_model(morph_run *);
@@ -117,5 +124,12 @@ bool mcp_load_doc(morph_engine *, yyjson_doc *, const char *, char *, size_t);
 void mcp_close_all(morph_engine *e);
 pid_t start_process(int dir, char **argv, char **env, int input, int output, bool merge_err);
 int stop_process(pid_t pid, bool reaped, int status);
-char *run_shell(morph_run *, const char *);
+char *acp_coder(morph_run *, const char *, const char *, int);
+char *subtask_result(const char *, const char *, const char *, bool);
+char *run_shell(morph_run *, const char *, V *);
+void tool_schemas(yyjson_mut_doc *, J *);
+bool register_builtin(morph_engine *, const char *, char *(*)(morph_run *, const char *, void *), void *,
+                      bool, bool);
+morph_tool *lookup_tool(morph_run *, const char *);
+char *create_plan(morph_run *, V *);
 #endif

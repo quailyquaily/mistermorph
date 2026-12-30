@@ -290,6 +290,11 @@ char *system_prompt(morph_run *r, const char *task) {
     if (!f) goto done;
     fprintf(f, persona_format, persona ?: identity_default);
     bool ok = skills_prompt(r, f, task);
+    if (lookup_tool(r, "codemode"))
+        fputs("\nCode Mode: use await tools.read_file({path: ...}) or other visible read-only tools. "
+              "Tool results are strings. Use text(value), console.log or return to report results. "
+              "Call tools that need approval directly.\n",
+              f);
     fputs(prompt_tail, f);
     if (fclose(f) || !ok) {
         free(out);

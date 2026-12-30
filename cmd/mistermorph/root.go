@@ -73,6 +73,8 @@ func ExecuteContext(ctx context.Context) (err error) {
 	return runtime.command.ExecuteContext(ctx)
 }
 
+var channelCommand *cobra.Command
+
 func newRootRuntime() *rootRuntime {
 	cmd := &cobra.Command{
 		Use:               "morph",
@@ -202,6 +204,9 @@ func newRootRuntime() *rootRuntime {
 		HandleSkillCommand: blueskyRuntime.HandleSkillCommand,
 	}))
 	cmd.AddCommand(newToolsCmd(registryResolver.Registry))
+	if channelCommand != nil {
+		cmd.AddCommand(channelCommand)
+	}
 	cmd.AddCommand(newAuthCmd())
 	cmd.AddCommand(newBenchmarkCmd())
 	cmd.AddCommand(newDoctorCmd())

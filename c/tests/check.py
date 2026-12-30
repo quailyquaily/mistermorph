@@ -1,4 +1,5 @@
 """Loopback-only HTTPS fixtures for the C CLI, embedding API and Go reference."""
+import base64
 import json
 import os
 import re
@@ -36,6 +37,25 @@ def replies(task, turn):
                 ("mcp_local__echo", {"value": "again"})]
     if task == "mcp-cancel" and turn == 0:
         return [("mcp_local__echo", {"value": "denied"}), ("mcp_local__echo", {"value": "hang"})]
+    if task=="script-limit" and turn==0:
+        return [("codemode",{"code":"for (;;) {}"}),("codemode",{"code":"return 42"})]
+    if task == "planner" and turn == 0:
+        return [("plan_create", {"task":"Read", "max_steps":1})]
+    if task == "native-agents" and turn == 0:
+        return [("spawn", {"task":"child","tools":["read_file"],"model_profile":"other"}),
+                ("powershell", {"cmd":"hello world"}), ("coder", {"coder":"codex","task":"check file"})]
+    if task == "$image_generate" and turn == 0:
+        return [("image_generate", {"prompt":"sample","output_path":"sample.png"}),
+                ("image_edit", {"prompt":"sample","output_path":"edit.png","use_active_image":True})]
+    if task == "native" and turn == 0:
+        return [("codemode", {"code":'text(await tools.read_file({path:"README"})); return JSON.parse(await tools.list_model_profiles()).profiles[0].model'}),
+                ("codemode", {"code":'await tools.write_file({path:"denied",content:"x"})'}),
+                ("write_file", {"path":"summary","content":"one\n"}),
+                ("write_file", {"path":"summary","content":"two","mode":"append"}),
+                ("read_file", {"path":"summary","start_line":2,"end_line":2})]
+    if task == "job-tools" and turn == 0:
+        return [("contacts_list",{}),("job_manage",{"action":"add_recurring","content":"test","cron":"0 9 * * *","bash_env":[{"name":"TOKEN","value":"private-value"}]}),
+                ("job_list",{"action":"delete"})]
     if task == "logging" and turn == 0:
         return [("read_file", {"path":"README","nested":[{"API_KEY":"forbidden","other":"forbidden","value":"中文输入"}]})]
     if task in ("files", "multi", "compact", "overflow", "bad-summary"):
@@ -79,6 +99,16 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path in ("/file","/private","/SKILL.md") or self.path.startswith("/search?"):
+            if self.path=="/private":
+                assert self.headers["Authorization"]=="Bearer fixture-key"
+            data={"/file":b"a\0b","/private":b"authorized","/SKILL.md":b"---\nname: fresh\ndescription: sample\n---\nhello"}.get(
+                self.path,b'<a class="result__a" href="/l/?uddg=https%3A%2F%2Fexample.org">search <b>result</b></a>')
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path == "/v1/models":
             data = b'{"data":[{"id":"test-list-model"}]}'
             self.send_response(200)
@@ -109,6 +139,18 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_PATCH = do_PUT = do_DELETE = entry
 
     def do_POST(self):
+        if self.path.startswith("/v1/images/"):
+            body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert body["model"]=="test-image" and self.headers["Authorization"]=="Bearer fixture"
+            fixture=base64.b64encode(b"\x89PNG\r\n\x1a\nfixture").decode()
+            if self.path.endswith("edits"):
+                assert body["images"][0]["image_url"]=="data:image/png;base64,"+fixture
+            payload=json.dumps({"data":[{"b64_json":fixture}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if self.path == "/entry":
             return self.entry()
         assert self.headers.get("Connection","").lower() == "close" or self.server.reference
@@ -137,22 +179,35 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(429 if task == "retry" else 503)
             return
         answer = replies(task, turn)
+        if task=="job-tools" and turn==1:
+            job=json.loads(msg)["tasks"][0]["id"]
+            answer=[("job_manage",{"id":job,"action":"update","cron":"0 10 * * *"}),
+                    ("job_manage",{"id":job,"action":"get"}),("job_manage",{"id":job,"action":"delete"}),("job_list",{})]
         if task == "runtime" and msg.startswith("web-method "):
             url = f"https://localhost:{self.server.server_port}/entry"
             params = {"url":url,"method":msg.split()[1]}
             if params["method"] in ("POST","PUT","PATCH"):
                 params.update(body={"value":42},headers={"If-Match":"fixture"})
             answer = [("url_fetch",params),("url_fetch",{"url":url,"headers":{"Host":"example.invalid"}})]
+        if task == "runtime" and msg in ("download","auth-profile","new-skill"):
+            site=f"https://localhost:{self.server.server_port}"
+            answer={"download":[("url_fetch",{"url":site+"/file","download_path":"download.bin"})],
+                    "auth-profile":[("url_fetch",{"url":site+"/private","auth_profile":"fixture"})],
+                    "new-skill":[("skill_install_preview",{"link":site+"/SKILL.md"})]}[msg]
+        if task=="runtime" and req["messages"][-1]["role"]=="tool" and '"preview_id"' in msg:
+            preview=json.loads(msg)["preview"]
+            answer=[("skill_install",{"preview_id":preview["preview_id"],"name":preview["name"],"source":preview["source"]["url"]})]
         if task == "runtime" and msg == "edit":
             url = f"https://localhost:{self.server.server_port}"
             answer = [("edit_file", {"path":"edit.txt","old_text":"two","new_text":"three"}),
                       ("search_files", {"query":"edit.txt"}), ("url_fetch", {"url":url+"/page"}),
-                      ("web_search", {"query":"a b"}), ("url_fetch", {"url":url+"@example.invalid/"})]
+                      ("web_search", {"q":"a b","max_results":1}), ("url_fetch", {"url":url+"@example.invalid/"})]
         self.send_response(200)
         if not req.get("stream"):
             self.send_header("Content-Type", "application/json")
+            text=json.dumps({"plan":{"steps":[{"step":"Read"},{"step":"Write"}]}}) if task=="planner" else "summary marker"
             body = json.dumps({"choices":[{"index":0,"message":{
-                "role":"assistant","content":"summary marker"},"finish_reason":"stop"}]}).encode()
+                "role":"assistant","content":text},"finish_reason":"stop"}]}).encode()
             self.send_header("Content-Length",str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -208,6 +263,8 @@ def run(server, app, task, extra=()):
         env["MORPH_TIMING"] = "1"
     if app != reference:
         env.update(HTTPS_PROXY="http://127.0.0.1:1",NO_PROXY="")
+    if task=="native-agents":
+        env["PATH"]=str(Path("fake-bin").resolve())+":"+env["PATH"]
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.monotonic()
     child = subprocess.run(["/usr/bin/time","-o","rss","-f","%M",*cmd],
@@ -223,6 +280,27 @@ def run(server, app, task, extra=()):
     log = server.log
     messages = log[-1]["messages"]
     obs = [m["content"] for m in messages if m["role"] == "tool"]
+    if task=="script-limit":
+        assert json.loads(obs[0])["status"]=="timed_out" and json.loads(obs[1])["output"]==["42"],obs
+    if task == "planner":
+        assert json.loads(obs[0])["plan"]["steps"] == [{"step":"Read","status":"in_progress"}], obs
+    if task == "native-agents":
+        assert log[1]["model"]=="secondary" and [t["function"]["name"] for t in log[1]["tools"]]==["read_file"]
+        assert json.loads(obs[0])["output"]=="ok" and "hello world" in obs[1]
+        assert "check file" in json.loads(obs[2])["output"],obs
+    if task == "$image_generate":
+        assert json.loads(obs[1])["image"]["mime_type"]=="image/png" and Path("edit.png").read_bytes()==Path("sample.png").read_bytes()
+    if task == "native":
+        assert json.loads(obs[0])["output"] == ["sample","demo"], obs
+        assert json.loads(obs[1])["status"] == "failed" and not Path("denied").exists()
+        assert json.loads(obs[3])["mode"] == "append" and Path("summary").read_text()=="one\ntwo"
+        assert "2\ttwo" in obs[4] and "one" not in obs[4], obs
+    if task == "job-tools":
+        assert json.loads(obs[0])["contacts"] == [] and "private-value" not in str(obs), obs
+        assert json.loads(obs[4])["task"]["triggers"][0]["cron"]=="0 10 * * *"
+        assert json.loads(obs[6])["count"]==0 and b"private-value" not in stderr
+        job=json.loads(obs[1])["task"]
+        assert job["bash_env_names"] == ["TOKEN"] and json.loads(obs[2])["tasks"][0]["id"]==job["id"]
     if task == "logging":
         records = [json.loads(line) for line in stderr.splitlines()]
         params = next(r["params"] for r in records if r["msg"] == "tool_call")
@@ -291,7 +369,8 @@ def run(server, app, task, extra=()):
         assert len(log) == 3 and obs == (["ok"] if task=="worker" else ["child task incomplete"])
         assert "spawn" not in [t["function"]["name"] for t in log[1]["tools"]]
     if task == "plan":
-        assert obs == ["plan saved","plan saved",'["plan_create"]']
+        assert obs[:2] == ["plan saved","plan saved"]
+        assert any(t["name"]=="plan_create" and t["already_visible"] for t in json.loads(obs[2])["tools"])
     if task == "mixed":
         assert "invalid" in obs[0] and "denied" in obs[1] and "good" in obs[2]
     if task == "compact-repeat":
@@ -371,6 +450,21 @@ with tempfile.TemporaryDirectory() as tmp:
         run(server,out/"morph","compact",["--context","50"])
         run(server,out/"morph","compact-repeat",["--context","50"])
         run(server,out/"morph","overflow")
+        run(server,out/"morph","native")
+        run(server,out/"morph","planner")
+        Path("limits.json").write_text(json.dumps({"tools":{"codemode":{"timeout":"50ms"}}}))
+        run(server,out/"morph","script-limit",["--config","limits.json"])
+        Path("fake-bin").mkdir()
+        for name in ("codex","pwsh"):
+            fake=Path("fake-bin")/name
+            fake.write_text('#!/bin/sh\nfor arg do echo "$arg"; done\n')
+            fake.chmod(0o700)
+        profile={"model":"secondary","endpoint":os.environ["OPENAI_BASE_URL"],"api_key":"fixture","inference_provider":"openai"}
+        Path("native.json").write_text(json.dumps({"llm":{"profiles":{"other":profile,"painter":dict(profile,model="test-image")},"routes":{"image":"painter"}},"tools":{"powershell":{"enabled":True},"coder":{"enabled":True}}}))
+        run(server,out/"morph","native-agents",["--config","native.json","--workers"])
+        run(server,out/"morph","$image_generate",["--config","native.json"])
+        if not out.name.endswith("-lite"):
+            run(server,out/"morph","job-tools",["--state-dir","job-state"])
         run(server,out/"morph","shell",["--bash"])
         for task in ("retry","links","plan"):
             run(server,out/"morph",task)

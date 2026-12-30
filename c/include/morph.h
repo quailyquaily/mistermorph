@@ -71,7 +71,7 @@ typedef struct {
     void *report_data;
     int steps, timeout_ms, retries, context_tokens, max_depth;
     int parse_retries, token_budget, repeat_limit;
-    bool files, shell, workers, plan;
+    bool files, shell, workers, plan, powershell, coder;
     void *data;
     int (*stream)(void *, const chacha_event *);
     char *(*rewrite)(void *, const char *name, const char *arguments);

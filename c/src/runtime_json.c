@@ -129,7 +129,7 @@ int morph_change_topic(morph_runtime *rt, const char *id, const char *title, cha
     if (!rt->store.topic || !rt->store.event) return 503;
     char normalized[72 * 4 + 1];
     if (title) {
-        int n = 0, runes = 0;
+        size_t n = 0, runes = 0;
         bool space = false;
         for (const unsigned char *s = (const unsigned char *)title; *s; s++) {
             if (*s == ' ' || (*s >= 9 && *s <= 13)) {
