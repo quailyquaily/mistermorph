@@ -57,3 +57,13 @@ Built on factory/FT409-server-git-hardening-and-untrusted-worktree-gate (09677d8
 Decisions: per-invocation semaphore slot with priority propagated via context (no held outer slot, no re-entrant deadlock); child inherits parent UntrustedSource or worktree:<parentID> fallback; trust fills missing entries inside existing real directories without clobbering. Toolchain: GOTOOLCHAIN=auto used (cached go1.27.5; user GOENV pinned older).
 Installs: none (non-pinned).
 Not checked: Windows/macOS COW/filesystem paths on this Linux host. No UI changed.
+
+## factory · review · 2026-12-30 22:07
+head: 349d3b41b1bbc2631783cc846c811213e5c0ff91
+verdict: pass
+notes:
+- [P2] internal/workspace/cow.go:627: when merging into an existing directory, the check for a new symlink is lexical only; an existing intermediate symlink in the target pointing outside can land the new link outside the intended tree. Copied inner links must stay within the target directory.
+- [P2] internal/workspace/worktree.go:396: Trust materialises .worktreeinclude files before the DB update; if that update fails or the request is cancelled, the files stay while the DB still marks the worktree untrusted. Not blocking (explicit trust already happened, a repeat call retries), but file state and DB state can diverge on failure.
+- [P2] internal/workspace/worktree.go:1512: the previous production calls forced GIT_CONFIG_NOSYSTEM=1; the default env no longer guarantees it, so system-level Git config may again affect worktree operations. Test helpers still set the old value.
+- [P3] internal/workspace/worktree.go:509: branch^0, branch~0 and branch^{commit} do not return a symbolic branch name, so branch-based trust inheritance is not triggered for them. The ticket scopes inheritance to the branch, so noted only.
+Tests: coder review ran `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` at this head (GOTOOLCHAIN=auto, go1.27.5, throwaway HOME) — all pass, exit 0. Installs: none. Not checked: Windows/macOS filesystem, COW and case-insensitive paths; DB write-failure injection.
