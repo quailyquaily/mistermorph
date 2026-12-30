@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
@@ -93,6 +94,10 @@ func isUsernameContactID(contactID string) bool {
 	return ok && strings.HasPrefix(id, "@")
 }
 
+// observePluginChannelSenderMu makes ObservePluginChannelSender's read and write of a contact one
+// step in this process.
+var observePluginChannelSenderMu sync.Mutex
+
 // ObservePluginChannelSender records who sent a message on a plugin channel, so that the agent can
 // write to them later, and returns the contact.
 //
@@ -105,6 +110,10 @@ func (s *Service) ObservePluginChannelSender(ctx context.Context, sender Inbound
 	if s == nil || !s.ready() {
 		return Contact{}, fmt.Errorf("nil contacts service")
 	}
+	// The stored contact is read, added to and written back. Two messages of one sender, in two
+	// chats at once, would otherwise each write the chats it read, and one chat would be lost.
+	observePluginChannelSenderMu.Lock()
+	defer observePluginChannelSenderMu.Unlock()
 	userID := strings.TrimSpace(sender.UserID)
 	if strings.EqualFold(strings.TrimSpace(sender.Channel), ChannelSlack) {
 		teamID := strings.TrimSpace(sender.TeamID)
