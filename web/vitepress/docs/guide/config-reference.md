@@ -325,6 +325,8 @@ Slack runs as the built-in `channel-slack` JavaScript channel plugin (configured
 
 ## WeChat
 
+WeChat is the built-in `channel-wechat` plugin; its bot is plugin config (`bot_token`, `bot_id`, `base_url`, written by the QR sign-in). These keys from the Go runtime it replaced are still read (`wechat.bot_token`, `wechat.bot_id` and `wechat.base_url` only while the plugin has no bot token of its own):
+
 - `wechat.bot_token`
 - `wechat.bot_id`
 - `wechat.base_url`
@@ -368,7 +370,7 @@ Bluesky is the built-in `channel-bluesky` plugin. These keys of the retired Go r
 - `bluesky.max_concurrency`
 - `bluesky.serve_listen`
 
-> Bluesky (`channel-bluesky`), Discord (`channel-discord`), Slack (`channel-slack`), Telegram (`channel-telegram`), WhatsApp (`channel-whatsapp`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
+> Bluesky (`channel-bluesky`), Discord (`channel-discord`), Slack (`channel-slack`), Telegram (`channel-telegram`), WeChat (`channel-wechat`), WhatsApp (`channel-whatsapp`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
 
 ## Cron & Heartbeat
 

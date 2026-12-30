@@ -27,6 +27,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
+	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -273,6 +274,7 @@ func resolveChannelRunConfig(ctx context.Context, store *plugins.Store, plugin *
 	}
 	secrets, _ = whatsapplegacy.Apply(viper.GetViper(), plugin, values, secrets, nil)
 	secrets, _ = slacklegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
+	secrets, _ = wechatlegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	if err := applyCLIConfigOverrides(plugin, values, &secrets, overrides); err != nil {
 		return nil, nil, err
 	}

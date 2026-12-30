@@ -359,10 +359,8 @@ func (s *RoutingSender) Send(ctx context.Context, contact contacts.Contact, deci
 		if resolveErr != nil {
 			return false, false, resolveErr
 		}
-		if channel == contacts.ChannelWhatsApp {
-			// WhatsApp runs as a channel plugin, which is given the target with its prefix.
-			peerID = "whatsapp:" + peerID
-		}
+		// Both run as channel plugins, which are given the target with its prefix.
+		peerID = channel + ":" + peerID
 		if decision.File != nil {
 			return s.sendAccountDMFile(ctx, channel, peerID, decision)
 		}

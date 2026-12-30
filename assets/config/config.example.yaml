@@ -864,9 +864,9 @@ console:
   # Managed runtimes are merged into Console itself:
   # - they do not appear as separate endpoints
   # - they do not run their own heartbeat
-  # Supported values today: lark, mixin, wecom, wechat,
+  # Supported values today: lark, mixin, wecom,
   # or "plugin:<channel_id>" for a built-in or installed JS channel plugin
-  # (e.g. "plugin:telegram", "plugin:discord", "plugin:x"). Legacy "slack", "telegram", "whatsapp" and "bluesky" select the corresponding plugin.
+  # (e.g. "plugin:telegram", "plugin:discord", "plugin:wechat", "plugin:x"). Legacy "slack", "telegram", "wechat", "whatsapp" and "bluesky" select the corresponding plugin.
   managed_runtimes: [] # e.g. ["plugin:telegram", "plugin:slack", "plugin:discord", "plugin:x"]
   # Console always includes one built-in local runtime endpoint in-process.
   # Additional external runtime endpoints shown in Console endpoint selector.
@@ -1054,18 +1054,22 @@ wecom:
   confirmed_chat: false
 
 # WeChat bot mode (`morph wechat`, Tencent iLink protocol, private chats only).
-# Run `morph wechat login` (or connect in Console) to scan the QR code; it fills these in.
+# WeChat is the built-in `channel-wechat` JS channel plugin: run `morph wechat login` (or connect in
+# Console, Settings > Channels > WeChat) to scan the QR code; the bot is saved as the plugin's
+# settings (bot_token, bot_id, base_url), or give its token in WECHAT_BOT_TOKEN.
+# The keys below are from the Go runtime it replaced and are still read.
 wechat:
-  # Bot token from the QR login. Prefer env var: MISTER_MORPH_WECHAT_BOT_TOKEN
+  # Bot token an older version's QR login saved. Used, with bot_id and base_url below, while the
+  # plugin has no bot token of its own. Env var: MISTER_MORPH_WECHAT_BOT_TOKEN
   bot_token: ""
-  # The bot's ID and API host, written by the QR login. Not secrets.
+  # The older bot's ID and API host. Not secrets. A sign-out removes all three.
   bot_id: ""
   base_url: ""
   # Per-message agent timeout (0 uses top-level timeout).
   task_timeout: "0s"
   # Max number of conversations processed concurrently.
   max_concurrency: 8
-  # Runtime API listen address for WeChat runtime (standard base path: `/runtime`).
+  # Runtime API listen address for `morph wechat` (standard base path: `/runtime`).
   # Protected by server.auth_token.
   serve_listen: ""
 

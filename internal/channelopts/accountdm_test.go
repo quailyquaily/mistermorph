@@ -14,10 +14,11 @@ func TestBuildPrivateChannelRunOptions(t *testing.T) {
 		"whatsapp.task_timeout":  2 * time.Minute,
 		"timeout":                time.Minute,
 	}
-	wechat := BuildWeChatRunOptions(WeChatConfigFromReader(r), "console", false, true)
-	if wechat.BotToken != "tok" || wechat.BotID != "bot@im.bot" || wechat.RuntimeLabel != "console" || wechat.MaxConcurrency != 4 ||
-		wechat.TaskTimeout != time.Minute || !wechat.InspectRequest {
-		t.Fatalf("wechat = %+v", wechat)
+	wechatCfg := WeChatConfigFromReader(r)
+	wechat := BuildWeChatRunOptions(wechatCfg, false, true)
+	if wechatCfg.BotToken != "tok" || wechatCfg.BotID != "bot@im.bot" || wechat.MaxConcurrency != 4 ||
+		wechat.TaskTimeout != time.Minute || !wechat.InspectRequest || wechat.Plugin != nil {
+		t.Fatalf("wechat = %+v (config %+v)", wechat, wechatCfg)
 	}
 	whatsappCfg := WhatsAppConfigFromReader(r)
 	whatsapp := BuildWhatsAppRunOptions(whatsappCfg, true, false)

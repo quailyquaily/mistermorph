@@ -1678,6 +1678,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 			xPlugin, _, _, xMissing, _, _ := resolveManagedPluginChannel(reader, "x")
 			telegramPlugin, _, _, telegramMissing, _, _ := resolveManagedPluginChannel(reader, telegramlegacy.ChannelID)
 			whatsappPlugin, _, _, whatsappMissing, _, _ := resolveManagedPluginChannel(reader, "whatsapp")
+			wechatPlugin, _, _, wechatMissing, _, _ := resolveManagedPluginChannel(reader, "wechat")
 			slackPlugin, _, _, slackMissing, _, _ := resolveManagedPluginChannel(reader, "slack")
 			blueskyPlugin, _, _, blueskyMissing, _, _ := resolveManagedPluginChannel(reader, "bluesky")
 			return map[string]any{
@@ -1690,7 +1691,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 						strings.TrimSpace(reader.GetString("lark.app_secret")) != "",
 					"mixin_configured":    strings.TrimSpace(reader.GetString("mixin.keystore_file")) != "",
 					"discord_configured":  discordPlugin != nil && discordMissing == "",
-					"wechat_configured":   strings.TrimSpace(reader.GetString("wechat.bot_token")) != "",
+					"wechat_configured":   wechatPlugin != nil && wechatMissing == "",
 					"whatsapp_configured": whatsappPlugin != nil && whatsappMissing == "",
 					"bluesky_configured":  blueskyPlugin != nil && blueskyMissing == "",
 					"x_configured":        xPlugin != nil && xMissing == "",
@@ -1707,7 +1708,7 @@ func (r *consoleLocalRuntime) routesOptions(authToken string) daemonruntime.Rout
 					"discord_running":     r.isManagedRuntimeRunning("plugin:discord"),
 					"discord_status":      r.accountDMStatusOf("discord"),
 					"discord_connected":   r.accountDMStatusOf("discord") == "online",
-					"wechat_running":      r.isManagedRuntimeRunning("wechat"),
+					"wechat_running":      r.isManagedRuntimeRunning("plugin:wechat"),
 					"wechat_status":       r.accountDMStatusOf("wechat"),
 					"wechat_connected":    r.accountDMStatusOf("wechat") == "online",
 					"whatsapp_running":    r.isManagedRuntimeRunning("plugin:whatsapp"),
@@ -1805,7 +1806,7 @@ func (r *consoleLocalRuntime) runningTaskCounts() map[string]any {
 	return out
 }
 
-// SetAccountDMStatus records a WeChat or WhatsApp runtime's connection status; "" clears it.
+// SetAccountDMStatus records a channel plugin runtime's connection status; "" clears it.
 func (r *consoleLocalRuntime) SetAccountDMStatus(kind string, status string) {
 	if r == nil {
 		return

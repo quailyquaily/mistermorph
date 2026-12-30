@@ -96,7 +96,7 @@ func TestBuildListsEveryToolOnTheToolsPage(t *testing.T) {
 		"slack":    {"send_file", "message_react"},
 		"lark":     {"send_file", "send_photo", "send_voice", "message_react"},
 		"mixin":    {"send_file", "send_photo", "send_voice"},
-		"wechat":   {"send_file"},
+		"wechat":   {"send_file", "send_photo"},
 		"whatsapp": {"send_file", "send_photo", "send_voice"},
 		"discord":  {"send_file", "message_react"},
 		"x":        {"channel_post"},

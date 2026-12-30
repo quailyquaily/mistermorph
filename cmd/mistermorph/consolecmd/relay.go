@@ -19,6 +19,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/relaytunnel"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
+	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 )
 
@@ -70,8 +71,12 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 			return s.localRuntime.workspaceForTopic(ctx, topicID, s.currentRuntimeConfigReader().GetString("workspace_dir"))
 		}),
 		ConfigFallback: func(ctx context.Context, store *plugins.Store, p *plugins.Plugin) map[string]any {
+			if wechatlegacy.IsBuiltin(p) {
+				return wechatlegacy.ConfigFallback(s.currentRuntimeConfigReader(), store, p)
+			}
 			return telegramlegacy.ConfigFallback(ctx, store, p, s.currentRuntimeConfigReader())
 		},
+		AfterLogout: s.clearLegacyChannelLogin,
 		OnChange: func() {
 			if stateDir := strings.TrimSpace(s.cfg.stateDir); stateDir != "" {
 				if runtimepaths.FromReader(s.currentRuntimeConfigReader()).PluginsDir != "" {
@@ -114,9 +119,6 @@ func (s *server) registerConsoleOwnedSettingsRoutes(
 	}
 	register("/settings/console", s.handleConsoleSettings)
 	register("/settings/console/relay-status", s.handleConsoleRelayStatus)
-	register("/settings/wechat/login/start", s.handleWeChatLoginStart)
-	register("/settings/wechat/login/poll", s.handleWeChatLoginPoll)
-	register("/settings/wechat/logout", s.handleWeChatLogout)
 	register("/settings/system", s.handleSystemSettings)
 	register("/settings/auto-update", s.handleAutoUpdateSettings)
 	register("/settings/auto-update/check", s.handleAutoUpdateCheck)
@@ -349,6 +351,31 @@ func (s *server) handleConsoleRelayStatus(w http.ResponseWriter, r *http.Request
 	}
 	configsettings.ApplyRuntimeOverrides(&configView, s.cfg.runtimeOverrides)
 	writeJSON(w, http.StatusOK, s.relayStatusFromConfigView(configView))
+}
+
+// clearLegacyChannelLogin runs after a channel plugin's sign-out. WeChat's bot may be one an older
+// version's QR login left in the config file (wechat.bot_token, wechat.bot_id, wechat.base_url),
+// which would stand in for the plugin's cleared token: it is removed too, and the config read
+// again at once, so that the page and the runtimes see the bot gone.
+func (s *server) clearLegacyChannelLogin(ctx context.Context, p *plugins.Plugin) error {
+	if !wechatlegacy.IsBuiltin(p) {
+		return nil
+	}
+	configPath, err := resolveConsoleConfigPath()
+	if err != nil {
+		return err
+	}
+	s.settingsWriteMu.Lock()
+	changed, err := wechatlegacy.ClearConfig(ctx, configPath, s.secretStore)
+	s.settingsWriteMu.Unlock()
+	if err != nil || !changed {
+		return err
+	}
+	if err := s.reloadRuntimeConfig(); err != nil {
+		// The config poller reads the file again on its next tick.
+		s.logger().Warn("console_reload_after_wechat_logout_failed", "error", err.Error())
+	}
+	return nil
 }
 
 // reloadManagedRuntimesForLogin restarts the managed runtimes after a login or plugin configuration

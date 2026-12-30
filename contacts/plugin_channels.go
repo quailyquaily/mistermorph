@@ -32,6 +32,7 @@ var (
 	defaultPluginChannels = map[string]*pluginChannelEntry{
 		"slack":    {channelID: "slack", protocols: []string{"slack"}},
 		"whatsapp": {channelID: "whatsapp", protocols: []string{"whatsapp", "whatsapp_user"}},
+		"wechat":   {channelID: "wechat", protocols: []string{"wechat", "wechat_user"}},
 		"discord":  {channelID: "discord", protocols: []string{"discord", "discord_user"}},
 		"x":        {channelID: "x", protocols: []string{"x", "x_user"}, directOnly: true},
 		"telegram": {channelID: "telegram", protocols: []string{"tg"}},
@@ -41,6 +42,8 @@ var (
 		"slack":         "slack",
 		"whatsapp":      "whatsapp",
 		"whatsapp_user": "whatsapp",
+		"wechat":        "wechat",
+		"wechat_user":   "wechat",
 		"discord":       "discord",
 		"discord_user":  "discord",
 		"x":             "x",

@@ -263,3 +263,47 @@ func loginEnd(what, message string) string {
 	}
 	return what + "."
 }
+
+// loadBuiltinLoginTarget is the built-in channel plugin name with its sign-in: the one this
+// program carries, whatever plugin is installed under its name.
+func loadBuiltinLoginTarget(store *plugins.Store, name string) (*plugins.Plugin, error) {
+	plugin, err := store.LoadBuiltin(name)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case plugin.ChannelProblem != "":
+		return nil, fmt.Errorf("plugin %q has an invalid channel specification: %s", plugin.Name, plugin.ChannelProblem)
+	case plugin.Channel == nil:
+		return nil, fmt.Errorf("plugin %q does not define a channel", plugin.Name)
+	case plugin.Channel.Login == nil:
+		return nil, fmt.Errorf("plugin %q declares no channel login (channel.login in its manifest)", plugin.Name)
+	}
+	return plugin, nil
+}
+
+// LoginBuiltin runs the interactive sign-in of the built-in channel plugin name, as
+// `morph plugins login <name>` does. It is what a channel's own command (`morph wechat login`)
+// runs.
+func LoginBuiltin(ctx context.Context, name string, in io.Reader, out io.Writer) error {
+	store := newLoginStore()
+	plugin, err := loadBuiltinLoginTarget(store, name)
+	if err != nil {
+		return err
+	}
+	if pluginsSwitchedOff() {
+		return errors.New("plugins are switched off (plugins.enabled is false): switch them on to sign a channel plugin in")
+	}
+	return runLogin(ctx, store, plugin, in, out)
+}
+
+// LogoutBuiltin signs the built-in channel plugin name out, as `morph plugins login <name>
+// --logout` does: the plugin's loginLogout runs and the saved credentials are cleared.
+func LogoutBuiltin(ctx context.Context, name string) error {
+	store := newLoginStore()
+	plugin, err := loadBuiltinLoginTarget(store, name)
+	if err != nil {
+		return err
+	}
+	return store.LoginLogout(ctx, plugin.Name)
+}

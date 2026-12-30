@@ -8,7 +8,6 @@ import { boot, hasFeature } from "../../lib/platform";
 import { themeState } from "../../lib/stores/themeStore.js";
 import { Button, ConfirmHost, NoticeHost } from "../../components/ui";
 import { CodexAuthDialog, useXAIAuthFlow, XAIAuthDialog } from "../../components/settings/AuthDialogs";
-import { WeChatLoginPanel } from "../../components/settings/ChannelLoginPanels";
 import { PluginLoginPanel } from "../../components/settings/PluginLoginPanel";
 import { MCPSettingsPanel, type MCPServer } from "../../components/settings/MCPSettingsPanel";
 import { PluginsPanel } from "../../components/settings/PluginsPanel";
@@ -75,24 +74,6 @@ function AuthScenario() {
         status={{ logged_in: true, account_id: "acct-42", file_mode_ok: false, file_mode_warning: "auth.json is world-readable" }}
         summary="Signed in"
         onLogout={() => report("codex.logout")}
-      />
-    </View>
-  );
-}
-
-function ChannelsScenario() {
-  const configured = signal(option("configured", false));
-  return (
-    <View class="gap-6 p-4">
-      <WeChatLoginPanel
-        request={endpointApiFetch}
-        endpointRef={LOCAL}
-        configured={configured()}
-        botId={configured() ? "bot-7" : ""}
-        onChanged={() => {
-          report("wechat.changed");
-          configured.set(!untracked(configured));
-        }}
       />
     </View>
   );
@@ -383,7 +364,6 @@ const SCENARIOS: Record<string, () => JSX.Element> = {
     </WithPaneSaves>
   ),
   auth: AuthScenario,
-  channels: ChannelsScenario,
   "plugin-login": PluginLoginScenario,
   mcp: () => (
     <WithPaneSaves>

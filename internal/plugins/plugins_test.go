@@ -1029,7 +1029,7 @@ func TestBuiltinPlugin(t *testing.T) {
 			for _, rec := range records {
 				names = append(names, rec.Name)
 			}
-			want := []string{"channel-bluesky", "channel-discord", "channel-slack", "channel-telegram", "channel-whatsapp", "channel-x"}
+			want := []string{"channel-bluesky", "channel-discord", "channel-slack", "channel-telegram", "channel-wechat", "channel-whatsapp", "channel-x"}
 			if !reflect.DeepEqual(names, want) {
 				t.Fatalf("default built-in List = %v, want %v", names, want)
 			}

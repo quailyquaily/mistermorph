@@ -196,9 +196,6 @@ function buildEmptyLLMForm() {
 const EMPTY_CHANNELS = {
   line: () => ({ channel_access_token: "", channel_secret: "", allowed_group_ids_text: "", group_trigger_mode: "talkative" }),
   lark: () => ({ app_id: "", app_secret: "", allowed_chat_ids_text: "", group_trigger_mode: "talkative" }),
-  // WeChat has nothing to edit: the bot comes from QR login (its token never reaches the browser),
-  // and bot_id shows which bot is connected.
-  wechat: () => ({ bot_id: "" }),
   mixin: () => ({ keystore_file: "", allowed_conversation_ids_text: "" }),
   guard: () => ({
     enabled: true,
@@ -475,7 +472,6 @@ export function createSettingsStore() {
     line: reactiveRecord(EMPTY_CHANNELS.line()) as Record<string, any>,
     lark: reactiveRecord(EMPTY_CHANNELS.lark()) as Record<string, any>,
     mixin: reactiveRecord(EMPTY_CHANNELS.mixin()) as Record<string, any>,
-    wechat: reactiveRecord(EMPTY_CHANNELS.wechat()) as Record<string, any>,
     guard: reactiveRecord(EMPTY_CHANNELS.guard()) as Record<string, any>,
   };
   // The Persona page's name sets: the subagents' (tools.agent_name_set, shared by spawn and coder)
@@ -486,7 +482,7 @@ export function createSettingsStore() {
   // False for a runtime too old to report a set: it would ignore one sent to it.
   const agentNameSetSupported = signal(true);
   const avatarNameSetSupported = signal(true);
-  type ChannelKind = "line" | "lark" | "mixin" | "wechat" | "guard";
+  type ChannelKind = "line" | "lark" | "mixin" | "guard";
   const channelState = (kind: string) => (state as any)[kind] as Record<string, any> | undefined;
 
   /* --- agent --- */
@@ -3015,14 +3011,13 @@ export function createSettingsStore() {
     for (const entry of values) {
       if (typeof entry === "string" && isPluginChannelId(entry)) {
         nextPluginRuntimes[entry] = true;
-      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp" || entry === "slack") {
+      } else if (entry === "discord" || entry === "x" || entry === "telegram" || entry === "bluesky" || entry === "whatsapp" || entry === "slack" || entry === "wechat") {
         nextPluginRuntimes[`plugin:${entry}`] = true;
       }
     }
     const line = obj(data?.line);
     const lark = obj(data?.lark);
     const mixin = obj(data?.mixin);
-    const wechat = obj(data?.wechat);
     const guard = obj(data?.guard);
     const guardURLFetch = obj(obj(guard.network).url_fetch);
     const guardRedaction = obj(guard.redaction);
@@ -3052,7 +3047,6 @@ export function createSettingsStore() {
       state.lark.group_trigger_mode = normalizeConsoleGroupTriggerMode(lark.group_trigger_mode);
       state.mixin.keystore_file = str(mixin.keystore_file);
       state.mixin.allowed_conversation_ids_text = formatConfigList(mixin.allowed_conversation_ids);
-      state.wechat.bot_id = str(wechat.bot_id);
       state.guard.enabled = typeof guard.enabled === "boolean" ? guard.enabled : true;
       state.guard.url_fetch_allowed_url_prefixes_text = formatConfigList(guardURLFetch.allowed_url_prefixes);
       state.guard.deny_private_ips = typeof guardURLFetch.deny_private_ips === "boolean" ? guardURLFetch.deny_private_ips : true;
@@ -3576,7 +3570,7 @@ export function createSettingsStore() {
     }
   }
 
-  // WeChat and X login write config on the server. Reload it, keeping unsaved drafts.
+  // A login that writes config on the server. Reload it, keeping unsaved drafts.
   async function reloadConsoleSettingsAfterLogin() {
     const target = currentRef();
     try {

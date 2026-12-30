@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 	"unicode/utf8"
 
@@ -383,6 +384,20 @@ func loginArgStrings(arg any) ([]string, error) {
 	return out, nil
 }
 
+// loginHTTPClient is what a login function's host.fetch sends with; nil is the host's own client.
+// A test puts its own in (LoginHTTPClientForTest).
+var loginHTTPClient *http.Client
+
+// LoginHTTPClientForTest makes the login functions of every plugin send their requests with client
+// for the rest of a test: a sign-in that starts at a service's fixed address is answered by the
+// test's stand-in then.
+func LoginHTTPClientForTest(t testing.TB, client *http.Client) {
+	t.Helper()
+	prev := loginHTTPClient
+	loginHTTPClient = client
+	t.Cleanup(func() { loginHTTPClient = prev })
+}
+
 // runLoginHook calls one login function of p's channel module in a host of its own. exported is
 // false, with no error, when required is false and the module does not export the function.
 //
@@ -442,6 +457,7 @@ func (s *Store) runLoginHook(ctx context.Context, p *Plugin, hook string, arg an
 		StateFile:     channelLoginStateFile,
 		Config:        values,
 		RedactSecrets: secrets,
+		HTTPClient:    loginHTTPClient,
 	})
 	if err != nil {
 		return nil, secrets, false, refuse(err)

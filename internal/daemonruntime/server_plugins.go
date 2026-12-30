@@ -12,6 +12,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugintools"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
+	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 )
 
@@ -76,6 +77,13 @@ func registerRuntimePluginRoutes(mux *http.ServeMux, authToken string, paths run
 				return whatsapplegacy.FallbackKeys(reader, p)
 			}
 			return slacklegacy.FallbackKeys(reader, plugins.NewStore(currentPaths().StateDir), p)
+		},
+		// WeChat's bot may still be where the Go runtime's QR login saved it (wechat.*).
+		ConfigFallback: func(_ context.Context, store *plugins.Store, p *plugins.Plugin) map[string]any {
+			if liveReader == nil || !wechatlegacy.IsBuiltin(p) {
+				return nil
+			}
+			return wechatlegacy.ConfigFallback(agentsettings.NewReaderSnapshot(liveReader), store, p)
 		},
 		StartTask: func(ctx context.Context, task plugins.CanvasTask) (plugins.CanvasTaskResult, error) {
 			return StartPluginCanvasTask(ctx, submit, task)

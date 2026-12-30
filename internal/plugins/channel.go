@@ -98,21 +98,18 @@ var reservedBuiltInChannelIDs = map[string]bool{
 	"line":      true,
 	"lark":      true,
 	"mixin":     true,
-	"wechat":    true,
 	"wecom":     true,
 	"agentlink": true,
 }
 
 var reservedBuiltInProtocols = map[string]bool{
-	"line":        true,
-	"line_user":   true,
-	"lark":        true,
-	"lark_user":   true,
-	"mixin":       true,
-	"wechat":      true,
-	"wechat_user": true,
-	"wecom":       true,
-	"mm":          true,
+	"line":      true,
+	"line_user": true,
+	"lark":      true,
+	"lark_user": true,
+	"mixin":     true,
+	"wecom":     true,
+	"mm":        true,
 }
 
 // ValidChannelID reports whether id is a valid non-reserved plugin channel identifier.

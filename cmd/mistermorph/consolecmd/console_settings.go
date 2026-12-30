@@ -49,13 +49,6 @@ type consoleMixinSettingsPayload struct {
 	AllowedConversationIDs []string `json:"allowed_conversation_ids"`
 }
 
-// consoleWeChatSettingsPayload is read-only: the bot comes from QR login (or the environment), and
-// only the person who scanned can use it, so there is nothing to edit.
-type consoleWeChatSettingsPayload struct {
-	BotToken string `json:"bot_token"`
-	BotID    string `json:"bot_id"`
-}
-
 type consoleGuardURLFetchSettingsPayload struct {
 	AllowedURLPrefixes []string `json:"allowed_url_prefixes"`
 	DenyPrivateIPs     bool     `json:"deny_private_ips"`
@@ -83,12 +76,11 @@ type consoleGuardSettingsPayload struct {
 }
 
 type consoleSettingsPayload struct {
-	ManagedRuntimes []string                     `json:"managed_runtimes"`
-	Line            consoleLineSettingsPayload   `json:"line"`
-	Lark            consoleLarkSettingsPayload   `json:"lark"`
-	Mixin           consoleMixinSettingsPayload  `json:"mixin"`
-	WeChat          consoleWeChatSettingsPayload `json:"wechat"`
-	Guard           consoleGuardSettingsPayload  `json:"guard"`
+	ManagedRuntimes []string                    `json:"managed_runtimes"`
+	Line            consoleLineSettingsPayload  `json:"line"`
+	Lark            consoleLarkSettingsPayload  `json:"lark"`
+	Mixin           consoleMixinSettingsPayload `json:"mixin"`
+	Guard           consoleGuardSettingsPayload `json:"guard"`
 }
 
 type consoleLineSettingsUpdatePayload struct {
@@ -152,16 +144,14 @@ type consoleSettingsUpdatePayload struct {
 }
 
 type consoleSettingsEnvManagedPayload struct {
-	Line   map[string]agentsettings.EnvManagedField `json:"line,omitempty"`
-	Lark   map[string]agentsettings.EnvManagedField `json:"lark,omitempty"`
-	Mixin  map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
-	WeChat map[string]agentsettings.EnvManagedField `json:"wechat,omitempty"`
+	Line  map[string]agentsettings.EnvManagedField `json:"line,omitempty"`
+	Lark  map[string]agentsettings.EnvManagedField `json:"lark,omitempty"`
+	Mixin map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
 }
 
 type consoleSettingsSecretFieldsPayload struct {
-	Line   map[string]agentsettings.SecretFieldStatus `json:"line,omitempty"`
-	Lark   map[string]agentsettings.SecretFieldStatus `json:"lark,omitempty"`
-	WeChat map[string]agentsettings.SecretFieldStatus `json:"wechat,omitempty"`
+	Line map[string]agentsettings.SecretFieldStatus `json:"line,omitempty"`
+	Lark map[string]agentsettings.SecretFieldStatus `json:"lark,omitempty"`
 }
 
 func prepareConsoleSecretUpdates(ctx context.Context, req *consoleSettingsUpdatePayload, store secref.OSStore) ([]string, error) {
@@ -263,7 +253,6 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, r *http.Request
 		"line":             settings.Line,
 		"lark":             settings.Lark,
 		"mixin":            settings.Mixin,
-		"wechat":           settings.WeChat,
 		"guard":            settings.Guard,
 		"endpoints":        consoleEndpointSettingsFromDocument(doc),
 		"auth_profiles":    consoleAuthProfileSettingsFromDocument(doc),
@@ -533,7 +522,6 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		"line":             next.Line,
 		"lark":             next.Lark,
 		"mixin":            next.Mixin,
-		"wechat":           next.WeChat,
 		"guard":            next.Guard,
 		"endpoints":        consoleEndpointSettingsFromDocument(doc),
 		"auth_profiles":    consoleAuthProfileSettingsFromDocument(doc),
@@ -660,10 +648,6 @@ func readConsoleSettingsFromReader(r interface {
 			KeystoreFile:           strings.TrimSpace(r.GetString("mixin.keystore_file")),
 			AllowedConversationIDs: normalizeConsoleStringList(r.GetStringSlice("mixin.allowed_conversation_ids")),
 		},
-		WeChat: consoleWeChatSettingsPayload{
-			BotToken: strings.TrimSpace(r.GetString("wechat.bot_token")),
-			BotID:    strings.TrimSpace(r.GetString("wechat.bot_id")),
-		},
 		Guard: consoleGuardSettingsPayload{
 			Enabled: r.GetBool("guard.enabled"),
 			Network: consoleGuardNetworkSettingsPayload{
@@ -706,10 +690,6 @@ func normalizeConsoleSettingsPayload(in consoleSettingsPayload) (consoleSettings
 		Mixin: consoleMixinSettingsPayload{
 			KeystoreFile:           strings.TrimSpace(in.Mixin.KeystoreFile),
 			AllowedConversationIDs: normalizeConsoleStringList(in.Mixin.AllowedConversationIDs),
-		},
-		WeChat: consoleWeChatSettingsPayload{
-			BotToken: strings.TrimSpace(in.WeChat.BotToken),
-			BotID:    strings.TrimSpace(in.WeChat.BotID),
 		},
 		Guard: consoleGuardSettingsPayload{
 			Enabled: in.Guard.Enabled,
@@ -872,12 +852,10 @@ func buildConsoleSettingsResponseView(
 	if len(envManaged.Mixin) == 0 {
 		envManaged.Mixin = nil
 	}
-	envManaged.WeChat = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "wechat"), envManaged.WeChat, "bot_token")
 	secretFields := buildConsoleSettingsSecretFields(root, envManaged)
 	settings.Line.ChannelAccessToken = ""
 	settings.Line.ChannelSecret = ""
 	settings.Lark.AppSecret = ""
-	settings.WeChat.BotToken = ""
 	return settings, envManaged, secretFields
 }
 
@@ -892,11 +870,6 @@ func buildConsoleSettingsSecretFields(root *yaml.Node, envManaged consoleSetting
 			configbootstrap.FindMappingValue(root, "lark"),
 			envManaged.Lark,
 			"app_secret",
-		),
-		WeChat: consoleSettingsSecretStatuses(
-			configbootstrap.FindMappingValue(root, "wechat"),
-			envManaged.WeChat,
-			"bot_token",
 		),
 	}
 }
@@ -1093,9 +1066,6 @@ func currentConsoleSettingsEnvManaged() consoleSettingsEnvManagedPayload {
 	}
 	if field, ok := agentsettings.ManagedEnvField(false, "MISTER_MORPH_MIXIN_KEYSTORE_FILE"); ok {
 		out.Mixin = map[string]agentsettings.EnvManagedField{"keystore_file": field}
-	}
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_WECHAT_BOT_TOKEN"); ok {
-		out.WeChat = map[string]agentsettings.EnvManagedField{"bot_token": field}
 	}
 	return out
 }

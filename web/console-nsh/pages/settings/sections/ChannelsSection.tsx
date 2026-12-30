@@ -21,7 +21,6 @@ import { PluginConfigSection } from "../../../components/settings/PluginConfigSe
 import { PluginLoginPanel } from "../../../components/settings/PluginLoginPanel";
 import { InSidePane } from "../../../components/settings/SettingFields";
 import { SecretInput } from "../../../components/settings/SecretInput";
-import { WeChatLoginPanel } from "../../../components/settings/ChannelLoginPanels";
 import { WorkspaceDirPickerDialog } from "../../../components/shared/WorkspaceDirPickerDialog";
 import { DirtyDot, PaneHead, SettingField, SettingsCard, SettingToggleRow } from "../../../components/settings-page/parts";
 import { copyText } from "../../../lib/platform";
@@ -39,8 +38,7 @@ type Field =
   | { kind: "envText"; field: string; key: string; note?: boolean }
   | { kind: "list"; field: string; key: string; rows: number; placeholderKey?: string }
   | { kind: "trigger" }
-  | { kind: "wecom" }
-  | { kind: "wechat" };
+  | { kind: "wecom" };
 
 // Each channel's fields, in the Vue page's order. `key` is the i18n stem: `<stem>_label`,
 // `<stem>_placeholder`, `<stem>_note`.
@@ -71,7 +69,6 @@ const CHANNEL_FIELDS: Record<string, { metaKey: string; fields: Field[] }> = {
     ],
   },
   wecom: { metaKey: "settings_wecom_note", fields: [{ kind: "wecom" }] },
-  wechat: { metaKey: "settings_console_wechat_note", fields: [{ kind: "wechat" }] },
 };
 
 /**
@@ -282,26 +279,6 @@ function ChannelField(props: { s: SettingsStore; channel: string; field: Field }
     }
     case "wecom":
       return <WeComPanel s={s} />;
-    case "wechat":
-      return (
-        <SettingField label={t("settings_console_wechat_account_label")}>
-          <If
-            when={s.consoleFieldEnvManaged("wechat", "bot_token")}
-            else={
-              <WeChatLoginPanel
-                request={endpointApiFetch as any}
-                endpointRef={s.settingsEndpointRef()}
-                configured={s.consoleSecretField("wechat", "bot_token")?.configured === true}
-                botId={s.state.wechat.bot_id}
-                disabled={busy()}
-                onChanged={() => void s.reloadConsoleSettingsAfterLogin()}
-              />
-            }
-          >
-            <EnvManagedField name={s.consoleFieldManagedHeadline("wechat", "bot_token")} />
-          </If>
-        </SettingField>
-      );
   }
 }
 

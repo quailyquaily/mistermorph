@@ -300,7 +300,7 @@ func TestSendAccountDMFile(t *testing.T) {
 	if _, _, err := sender.Send(context.Background(), contact, decision); err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
-	if len(live.sent) != 1 || live.sent[0] != "u1@im.wechat|file:"+file.Path+"|weekly-report.pdf|report" {
+	if len(live.sent) != 1 || live.sent[0] != "wechat:u1@im.wechat|file:"+file.Path+"|weekly-report.pdf|report" {
 		t.Fatalf("sent %q", live.sent)
 	}
 }

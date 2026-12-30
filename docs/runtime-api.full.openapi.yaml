@@ -4315,178 +4315,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/JSONError'
-  /settings/wechat/login/start:
-    post:
-      operationId: startWeChatLogin
-      tags:
-      - Authentication
-      summary: Start WeChat QR login
-      description: Console only. No request body.
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  ok:
-                    type: boolean
-                  session_id:
-                    type: string
-                  qr_url:
-                    type: string
-                required:
-                - ok
-                - session_id
-                - qr_url
-        '401':
-          description: Missing or invalid runtime token.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '405':
-          description: Unsupported method or read-only settings.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '500':
-          description: Storage or internal failure.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '502':
-          description: Remote provider or endpoint request failed.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-  /settings/wechat/login/poll:
-    post:
-      operationId: pollWeChatLogin
-      tags:
-      - Authentication
-      summary: Poll WeChat QR login
-      description: Console only. Long poll up to about 35 seconds. Supply verify_code when requested by
-        the login flow. Confirmed credentials are saved; a running managed WeChat runtime is restarted
-        by config polling. done does not alone mean connected. JSON body limit is 64 KiB.
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  ok:
-                    type: boolean
-                  status:
-                    type: string
-                  message:
-                    type: string
-                  done:
-                    type: boolean
-                  connected:
-                    type: boolean
-                  bot_id:
-                    type: string
-                  user_id:
-                    type: string
-                required:
-                - ok
-                - status
-                - message
-                - done
-        '400':
-          description: Invalid request or configuration.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '401':
-          description: Missing or invalid runtime token.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '404':
-          description: Resource, session or optional route not found.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '405':
-          description: Unsupported method or read-only settings.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '500':
-          description: Storage or internal failure.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '502':
-          description: Remote provider or endpoint request failed.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '503':
-          description: Runtime, settings writer or secret store unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                session_id:
-                  type: string
-                verify_code:
-                  type: string
-              required:
-              - session_id
-  /settings/wechat/logout:
-    post:
-      operationId: logoutWeChat
-      tags:
-      - Authentication
-      summary: Remove WeChat credentials
-      description: Console only. No request body. Removes credentials from config and the secret store.
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OK'
-        '401':
-          description: Missing or invalid runtime token.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '405':
-          description: Unsupported method or read-only settings.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
-        '500':
-          description: Storage or internal failure.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JSONError'
   /setup/integrity:
     get:
       operationId: getSetupIntegrity
@@ -7699,8 +7527,7 @@ components:
       x-source: cmd/mistermorph/consolecmd/console_settings.go:consoleSettingsUpdatePayload
       description: Partial update. Send config_revision from GET for optimistic concurrency. new_password
         and clear_password are mutually exclusive. Endpoint changes can test remote connections before
-        saving. Read apply_mode and restart_targets to determine when changes take effect. WeChat credentials
-        are managed by the login routes, not this request.
+        saving. Read apply_mode and restart_targets to determine when changes take effect.
     ConsolecmdConsoleTelegramSettingsUpdatePayload:
       type: object
       properties:
@@ -7946,8 +7773,6 @@ components:
           $ref: '#/components/schemas/ConsolecmdConsoleMixinSettingsPayload'
         discord:
           $ref: '#/components/schemas/ConsolecmdConsoleDiscordSettingsPayload'
-        wechat:
-          $ref: '#/components/schemas/ConsolecmdConsoleWeChatSettingsPayload'
         guard:
           $ref: '#/components/schemas/ConsolecmdConsoleGuardSettingsPayload'
         ok:
@@ -7996,7 +7821,6 @@ components:
       - lark
       - mixin
       - discord
-      - wechat
       - guard
     ConsolecmdConsoleTelegramSettingsPayload:
       type: object
@@ -8124,17 +7948,6 @@ components:
       - allowed_channel_ids
       - allowed_user_ids
       - group_trigger_mode
-    ConsolecmdConsoleWeChatSettingsPayload:
-      type: object
-      properties:
-        bot_token:
-          type: string
-        bot_id:
-          type: string
-      x-source: cmd/mistermorph/consolecmd/console_settings.go:consoleWeChatSettingsPayload
-      required:
-      - bot_token
-      - bot_id
     ConsolecmdConsoleGuardSettingsPayload:
       type: object
       properties:

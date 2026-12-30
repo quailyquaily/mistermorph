@@ -17,12 +17,10 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
 	"github.com/quailyquaily/mistermorph/internal/blueskylegacy"
 	"github.com/quailyquaily/mistermorph/internal/channelopts"
-	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	larkruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/lark"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
-	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/quailyquaily/mistermorph/internal/llmconfig"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
@@ -37,6 +35,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
 	"github.com/quailyquaily/mistermorph/internal/topiccontext"
+	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -46,7 +45,6 @@ import (
 const (
 	managedRuntimeLark         = "lark"
 	managedRuntimeMixin        = "mixin"
-	managedRuntimeWeChat       = "wechat"
 	managedRuntimePluginPrefix = "plugin:"
 )
 
@@ -105,10 +103,10 @@ func normalizeManagedRuntimeKinds(raw []string) ([]string, error) {
 			continue
 		}
 		switch kind {
-		case "discord", "x", telegramlegacy.ChannelID, blueskylegacy.ChannelID, "whatsapp", slacklegacy.ChannelID:
+		case "discord", "x", telegramlegacy.ChannelID, blueskylegacy.ChannelID, "whatsapp", slacklegacy.ChannelID, wechatlegacy.ChannelID:
 			// These were runtimes of their own once: the name of old starts the plugin.
 			kind = managedRuntimePluginPrefix + kind
-		case managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, "wecom":
+		case managedRuntimeLark, managedRuntimeMixin, "wecom":
 		default:
 			if _, ok := parsePluginManagedRuntimeKind(kind); !ok {
 				return nil, fmt.Errorf("unsupported console.managed_runtimes entry %q", item)
@@ -391,8 +389,6 @@ func stopManagedRuntimeExecution(active *managedRuntimeExecution, localRuntime *
 			switch kind {
 			case managedRuntimeMixin:
 				localRuntime.mixinConnected.Store(false)
-			case managedRuntimeWeChat:
-				localRuntime.SetAccountDMStatus(kind, "")
 			default:
 				if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
 					localRuntime.SetAccountDMStatus(channelID, "")
@@ -490,26 +486,6 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 		return func(ctx context.Context) error {
 			return mixinruntime.Run(ctx, runtimeDeps, runOpts)
 		}, cleanup, runOpts.TaskStore, usedMCP, nil
-	case managedRuntimeWeChat:
-		deps, cleanup, usedMCP, err := buildManagedRuntimeDepsWithSharedMCP(ctx, s.logger(), reader, sharedMCP)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		runOpts := channelopts.BuildWeChatRunOptions(channelopts.WeChatConfigFromReader(reader), "console", s.inspectPrompt, s.inspectRequest)
-		runOpts.ServerListen = ""
-		runOpts.ServerAuthToken = ""
-		runOpts.ServerRelay = daemonruntime.RelayOptions{}
-		runOpts.OnStatusChange = s.accountDMStatusFunc(kind)
-		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.ServerMaxQueue, deps)
-		if err != nil {
-			cleanup()
-			return nil, nil, nil, nil, err
-		}
-		runtimeDeps := s.accountDMDependencies(deps, runtimeValues, reader)
-		return func(ctx context.Context) error {
-			s.accountDMStatusFunc(kind)(wechatruntime.StatusConnecting)
-			return wechatruntime.Run(ctx, runtimeDeps, runOpts)
-		}, cleanup, runOpts.TaskStore, usedMCP, nil
 	default:
 		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
 			return s.buildPluginChannelRuntime(ctx, kind, channelID, runtimeValues, reader, sharedMCP)
@@ -535,7 +511,12 @@ func resolveManagedPluginChannel(reader *viper.Viper, channelID string) (*plugin
 		secrets, missing = whatsapplegacy.Apply(reader, p, values, secrets, missing)
 		// Slack's tokens and allowlists may still be where the Go runtime read them.
 		secrets, missing = slacklegacy.Apply(reader, store, p, values, secrets, missing)
+		// WeChat's bot may still be where the Go runtime's QR login saved it.
+		secrets, missing = wechatlegacy.Apply(reader, store, p, values, secrets, missing)
 		if len(missing) > 0 {
+			if wechatlegacy.IsBuiltin(p) {
+				return nil, nil, nil, strings.Join(missing, ","), "log in to WeChat from Settings > Channels, or run `morph wechat login`", nil
+			}
 			return nil, nil, nil, strings.Join(missing, ","), fmt.Sprintf("configure %s in Settings > Channels", strings.Join(missing, ", ")), nil
 		}
 		return p, values, secrets, "", "", nil
@@ -642,6 +623,15 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 		if limits.MaxConcurrency > 0 {
 			runOpts.MaxConcurrency = limits.MaxConcurrency
 		}
+	} else if wechatlegacy.IsBuiltin(plugin) {
+		// The wechat.* limits the Go runtime read still hold for the plugin.
+		limits := channelopts.BuildWeChatRunOptions(channelopts.WeChatConfigFromReader(reader), false, false)
+		if limits.TaskTimeout > 0 {
+			runOpts.TaskTimeout = limits.TaskTimeout
+		}
+		if limits.MaxConcurrency > 0 {
+			runOpts.MaxConcurrency = limits.MaxConcurrency
+		}
 	} else if slacklegacy.IsBuiltin(plugin) {
 		// The slack.* keys that configure the run and not the plugin are still read.
 		legacy := slacklegacy.RunSettingsFrom(reader)
@@ -683,10 +673,6 @@ func managedRuntimeMissingCredential(kind string, reader *viper.Viper) (string, 
 		if strings.TrimSpace(reader.GetString("mixin.keystore_file")) == "" {
 			return "mixin.keystore_file", "set MISTER_MORPH_MIXIN_KEYSTORE_FILE or mixin.keystore_file", true
 		}
-	case managedRuntimeWeChat:
-		if strings.TrimSpace(reader.GetString("wechat.bot_token")) == "" {
-			return "wechat.bot_token", "log in to WeChat from Settings > Channels, run `morph wechat login`, or set MISTER_MORPH_WECHAT_BOT_TOKEN", true
-		}
 	default:
 		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
 			plugin, _, _, field, hint, err := resolveManagedPluginChannel(reader, channelID)
@@ -710,18 +696,6 @@ func (s *managedRuntimeSupervisor) accountDMStatusFunc(kind string) func(string)
 	}
 }
 
-func (s *managedRuntimeSupervisor) accountDMDependencies(deps depsutil.CommonDependencies, runtimeValues llmutil.RuntimeValues, reader *viper.Viper) accountdm.Dependencies {
-	return accountdm.Dependencies{
-		CommonDependencies: deps,
-		HandleModelCommand: func(text string) (string, bool, error) {
-			return llmselect.ExecuteCommandText(runtimeValues, llmselect.ProcessStore(), text)
-		},
-		HandleSkillCommand: func(currentLoaded []string) (string, error) {
-			return skillsutil.RenderSkillStatus(skillsutil.SkillsConfigFromReader(reader), currentLoaded)
-		},
-	}
-}
-
 func (s *managedRuntimeSupervisor) logger() *slog.Logger {
 	if s != nil && s.localRuntime != nil {
 		return s.localRuntime.currentLogger()
@@ -740,7 +714,7 @@ func managedRuntimeKindsFromReader(r interface {
 
 func newManagedRuntimeTaskStore(kind string, maxItems int, deps depsutil.CommonDependencies) (daemonruntime.TaskView, error) {
 	switch kind {
-	case managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat:
+	case managedRuntimeLark, managedRuntimeMixin:
 		return daemonruntime.NewTaskViewForTarget(kind, maxItems, daemonruntime.TaskViewConfig{
 			PersistenceTargets: deps.TaskPersistenceTargets,
 			TasksDir:           deps.RuntimePaths.TasksDir,

@@ -195,7 +195,6 @@ Full includes all shared `/runtime` operations, root `/` liveness (Control uses 
 | `GET /settings/tools/schemas` | Console only; [tool schemas](../cmd/mistermorph/consolecmd/tool_schemas.go). |
 | `POST /system/restart` | Console only; [process restart](../cmd/mistermorph/consolecmd/system_restart.go). |
 | `GET, PUT /settings/auto-update`; `POST /settings/auto-update/check` | Console only; [update settings](../cmd/mistermorph/consolecmd/auto_update_settings.go). |
-| `POST /settings/wechat/login/start`, `/settings/wechat/login/poll`, `/settings/wechat/logout` | Console only; [WeChat login](../cmd/mistermorph/consolecmd/wechat_login.go). |
 | `GET /setup/integrity`; `GET, PUT /setup/file`; `PUT, DELETE /setup/secret` | Console only; [setup repair](../cmd/mistermorph/consolecmd/setup_repair.go). |
 
 Browser login sessions, endpoint switching, `/api/proxy`, push notifications, and artifact tickets live under `/api` and are documented in [Console](console.md).
