@@ -1,0 +1,300 @@
+"""Local runtime contract checks. Also acts as a stdio ACP peer."""
+import base64
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from http.client import HTTPConnection
+
+
+def peer():
+    def send(**fields):
+        print(json.dumps(dict(jsonrpc="2.0", **fields)), flush=True)
+
+    turns = 0
+    for line in sys.stdin:
+        msg = json.loads(line)
+        method = msg["method"]
+        params = msg["params"]
+        if method == "initialize":
+            assert params["protocolVersion"] == 1 and "OPENAI_API_KEY" not in os.environ
+            send(id=msg["id"], result={"protocolVersion": 1})
+        elif method == "session/new":
+            assert Path(params["cwd"]).is_absolute()
+            send(id=msg["id"], result={"sessionId": "session"})
+        elif method == "session/cancel":
+            Path("cancelled").write_text(params["sessionId"])
+            return
+        else:
+            assert method == "session/prompt" and params["sessionId"] == "session"
+            text = params["prompt"][0]["text"]
+            if text == "wait":
+                Path("waiting").touch()
+                continue
+            turns += 1
+            send(id=78, method="session/request_permission", params={"sessionId": "session"})
+            reply = json.loads(sys.stdin.readline())
+            assert reply["result"]["outcome"]["outcome"] == "cancelled"
+            for chunk in (str(turns), text):
+                send(method="session/update", params={"sessionId": "session", "update": {
+                    "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": chunk}}})
+            send(id=msg["id"], result={"stopReason": "end_turn"})
+
+
+@contextmanager
+def listener(binary, *args):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = dict(os.environ, MISTER_MORPH_SERVER_AUTH_TOKEN="local-fixture", MISTER_MORPH_FILE_STATE_DIR=str(Path.cwd()))
+    process = subprocess.Popen([binary, "console", "serve", "--console-listen", f"127.0.0.1:{port}", *args], env=env)
+
+    def request(path, data=None, status=200, auth=True):
+        conn = HTTPConnection("127.0.0.1", port, timeout=3)
+        headers = {"Authorization": "Bearer local-fixture"} if auth else {}
+        body = None if data is None else json.dumps(data)
+        conn.request("GET" if body is None else "POST", "/runtime/" + path, body, headers)
+        response = conn.getresponse()
+        result = json.loads(response.read())
+        conn.close()
+        assert response.status == status, (path, result, response.status)
+        return result
+
+    def wait(task, expected="done"):
+        for _ in range(200):
+            info = request("tasks/" + task["id"])
+            if info["status"] == expected:
+                return info
+            assert info["status"] in ("queued", "running", "pending"), info
+            time.sleep(.02)
+        raise AssertionError(info)
+
+    try:
+        for _ in range(100):
+            assert process.poll() is None
+            try:
+                assert request("health", auth=False)["submit_enabled"]
+                break
+            except ConnectionRefusedError:
+                time.sleep(.02)
+        request("tasks/missing", status=401, auth=False)
+        if "--console-base-path=/app" in args:
+            def web(path, data=None, token="", status=200):
+                conn = HTTPConnection("127.0.0.1", port, timeout=3)
+                conn.request("GET" if data is None else "POST", "/app/" + path,
+                             None if data is None else json.dumps(data),
+                             {"Authorization": "Bearer " + token} if token else {})
+                response = conn.getresponse()
+                body = response.read()
+                conn.close()
+                assert response.status == status, (path, response.status, body)
+                return body
+
+            assert b"Morph Console" in web("")
+            web("api/auth/login", {"password": "wrong"}, status=401)
+            key = json.loads(web("api/auth/login", {"password": "local-fixture"}))["access_token"]
+            web("api/topics", token=key)
+            web("api/auth/renew", {}, key)
+            assert json.loads(web("api/pwa/manifest.webmanifest"))["display"] == "standalone"
+            assert b"serviceWorker" in web("") and b"fetch" in web("console_sw.js")
+            def admin(path, data=None, status=200):
+                return json.loads(web("api/"+path, data, key, status))
+            admin("settings/config", {"changes":{"max_steps":23,"llm.api_key":"fixture-secret"}})
+            assert "fixture-secret" not in str(admin("settings/config"))
+            assert json.loads(Path("console-test.json").read_text())["max_steps"] == 23
+            admin("settings/config", {"changes":{"max_steps":-1}}, 400)
+            Path("uploads").mkdir()
+            admin("workspace", {"path":"uploads"})
+            file = admin("attachments", {"path":"sample.txt","data":"SGk="})
+            assert admin("artifacts/preview", {"path":file["path"]})["data"]=="SGk="
+            admin("artifacts/preview", {"path":"../console-test.json"}, 404)
+            admin("workspace", {"path":"."})
+            ref = {"endpoint_ref":"test","url":"https://example.invalid","code":"A"*43}
+            assert ref["code"] not in str(admin("endpoints",ref))
+            admin("proxy", {"endpoint_ref":"test","path":"shutdown"}, 400)
+            admin("endpoints", {"endpoint_ref":"test","remove":True})
+            private = subprocess.check_output(["openssl","genpkey","-algorithm","EC","-pkeyopt","ec_paramgen_curve:P-256"])
+            public = subprocess.check_output(["openssl","pkey","-pubout","-outform","DER"],input=private)
+            trust = {"name":"test","password":"local-fixture","public_key":base64.b64encode(public).decode()}
+            device = admin("auth/devices/trust",trust)
+            assert "public_key" not in str(admin("auth/devices"))
+            client = device["device_id"]
+            challenge = json.loads(web("api/auth/trust/challenge",{"device_id":client}))
+            assert challenge["server_id"]==device["server_id"]
+            message = "\n".join(["mistermorph-console-device-trust-v1",device["server_id"],client,challenge["challenge"]])
+            Path("challenge").write_text(message)
+            signature = subprocess.check_output(["openssl","dgst","-sha256","-sign","/dev/stdin","challenge"],input=private)
+            proof = {"device":{"id":client},"challenge":challenge["challenge"],"signature":base64.b64encode(signature).decode()}
+            second = json.loads(web("api/auth/trust/login",proof))["access_token"]
+            web("api/auth/trust/login",proof,status=401)
+            ticket = admin("stream/ticket",{})["ticket"]
+            with socket.create_connection(("127.0.0.1",port),timeout=3) as sock:
+                sock.sendall((f"GET /app/api/notifications/ws?ticket={ticket} HTTP/1.1\r\n"
+                              "Host: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
+                              "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").encode())
+                with sock.makefile("rb") as stream:
+                    assert b"101 Switching" in stream.readline()
+                    while stream.readline().strip(): pass
+                    header=stream.read(2)
+                    assert header[0]==129 and json.loads(stream.read(header[1]))["items"]==[]
+                    admin("auth/devices/revoke", {"id":client})
+                    assert stream.read(2)==b"\x88\x00"
+            web("api/topics",token=second,status=401)
+            web("api/auth/trust/login",proof,status=401)
+            key = json.loads(web("api/auth/login", {"password": "local-fixture"}))["access_token"]
+            web("api/auth/logout", {}, key)
+            web("api/topics", token=key, status=401)
+        request.url = f"http://127.0.0.1:{port}/runtime"
+        yield request, wait
+        subprocess.run([binary,"console","stop"],env=env,check=True,timeout=6)
+        assert process.wait(5)==0 and not Path("console/runtime.json").exists()
+    finally:
+        process.terminate()
+        try:
+            assert process.wait(5) == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+
+def check(binary, mock):
+    print("runtime chat, tools, approvals, queue and ACP", flush=True)
+    mock.task, mock.log = "runtime", []
+    url = f"https://localhost:{mock.server_port}"
+    Path("config.json").write_text(json.dumps({"llm": {"routes":{"main_loop":"fixture"},
+        "profiles":{"fixture":{"model":"configured","endpoint":url+"/v1","api_key":"${OPENAI_API_KEY}"}}}}))
+    env = os.environ.copy()
+    for key in ("MORPH_MODEL", "MORPH_API_KEY", "OPENAI_BASE_URL"):
+        env.pop(key, None)
+    p = subprocess.run([binary, "--config", "config.json", "--topic=notes"], env=env, input="one\ntwo\n/exit\n",
+                       text=True, stdout=subprocess.PIPE, timeout=6, check=True)
+    assert p.stdout == "ok\nok\n" and mock.log[-1]["model"] == "configured"
+    assert [m["content"] for m in mock.log[-1]["messages"][1:]] == ["one", "ok", "two"]
+    p = subprocess.run([binary, "run", "--model=cli-test", "--endpoint", url+"/v1",
+                        "--api-key", "local", "--timeout=1m0.5s", "--llm-request-timeout=3s",
+                        "--max-steps", "1", "--inspect-request", "--inspect-prompt", "--no-workspace", "--skills-enabled=false"],
+                       env=env, input="  from stdin\nsecond line  \n", text=True, capture_output=True, timeout=6)
+    assert p.returncode == 0 and p.stdout == "ok\n", p
+    assert mock.log[-1]["model"] == "cli-test"
+    assert mock.log[-1]["messages"][-1]["content"] == "from stdin\nsecond line"
+    request = next(Path("dump").glob("request_*.md"))
+    assert "from stdin" in request.read_text() and not request.stat().st_mode & 0o077
+    assert "### system" in next(Path("dump").glob("prompt_*.md")).read_text()
+    # The optional executable receives the original argument vector, without shell parsing.
+    helper = Path("print-args").resolve()
+    helper.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 17\n')
+    helper.chmod(0o700)
+    args = ["--config=custom.yaml", "telegram", "--invalid-test-option"]
+    p = subprocess.run([binary, *args], env=dict(env, MORPH_GO_BIN=str(helper)),
+                       text=True, capture_output=True, timeout=5)
+    assert p.returncode == 17 and p.stdout.splitlines() == args, p
+    # Use a fresh state root for each file-only command. No agent.db is needed.
+    admin = [binary, "--state-dir", "local-state"]
+    def output(*args):
+        return subprocess.check_output([*admin, *args], env=env, text=True, timeout=5)
+    assert "not logged in" in output("auth", "codex", "status")
+    assert "not logged in" in output("auth", "xai", "status")
+    assert "Would install" in output("skills", "install", "--dry-run")
+    assert not Path("local-state").exists()
+    output("skills", "install", "-y")
+    assert "google-maps-parse" in output("skills", "list")
+    assert not Path("local-state/agent.db").exists()
+    assert "--max-steps" in subprocess.check_output(
+        [binary, "__complete", "run", "--max-st"], env=env, text=True, timeout=5)
+    Path("test.yaml").write_text("llm:\n  model: test\nmax_steps: 1\ntimeout: 1m\n")
+    assert output("--config", "test.yaml", "config", "get", "llm.model").strip() == "test"
+    output("--config", "test.yaml", "config", "export", "export.json")
+    assert json.loads(Path("export.json").read_text())["timeout"] == "1m"
+    if os.getenv("WITH_SQLITE") != "0":
+        assert "compacted local-state" in output("state", "compact", "--cold-snapshot-days=0")
+        assert not Path("local-state/agent.db").exists()
+        for value in ("-0.1", "NaN", "1.5"):
+            assert subprocess.run([*admin, "state", "compact", "--vacuum-min-free-ratio", value],
+                                  env=env, capture_output=True, timeout=5).returncode != 0
+        # Snapshot the file tree only. Placeholder DBs and sidecars must never be read.
+        state = Path("snapshot-source")
+        (state/"journal").mkdir(parents=True)
+        for name in ("journal/journal.db", "usage.db", "memory.db", "agent.db", "agent.db-wal", "memory.db-shm", "usage.db-journal"):
+            (state/name).write_bytes(b"placeholder")
+        (state/"data").write_bytes(b"file\0data")
+        (state/"link").symlink_to("data")
+        dest = state/"snapshot"
+        args = [binary, "--state-dir", state, "state", "snapshot", dest,
+                "--skip=journal,usage", "--skip", "memory,agent"]
+        subprocess.run(args, env=env, check=True, timeout=5)
+        assert sorted(p.name for p in dest.iterdir()) == ["data", "journal", "link"]
+        assert not list((dest/"journal").iterdir())
+        assert (dest/"link").is_symlink() and (dest/"link").read_bytes() == b"file\0data"
+        assert subprocess.run(args, env=env, capture_output=True, timeout=5).returncode != 0
+    Path("edit.txt").write_text("one two")
+    # Go persists an empty logging.level for its default info level.
+    Path("console-test.json").write_text('{"llm":{"model":"demo"},"logging":{"level":"","format":"text"}}')
+    with listener(binary, "--config","console-test.json","--console-base-path=/app", "--console-session-ttl=1h", "--dir", ".", "--fetch-origin", url, "--search-url", url+"/search") as (api, wait):
+        job = api("tasks", {"task": "edit", "timeout": "5s"})
+        pending = wait(job, "pending")
+        approval = pending["approval_request_id"]
+        unrelated = api("tasks", {"task": "other"})
+        queued = api("tasks", {"task": "second", "topic_id": job["topic_id"]})
+        extra = api("tasks", {"task": "cancel", "topic_id": job["topic_id"]})
+        assert api("tasks/"+extra["id"]+"/stop", {})["found"]
+        wait(extra, "canceled")
+        assert wait(unrelated)["result"]["final"]["output"] == "ok"
+        assert api("tasks/"+queued["id"])["status"] == "queued"
+        assert api("approvals")["items"][0]["tool_name"] == "edit_file"
+        assert api("approvals/"+approval)["tool_params"]["path"] == "edit.txt"
+        assert api("approvals/"+approval+"/approve", {})["resumed"]
+        api("approvals/"+approval+"/approve", {}, status=404)
+        wait(job)
+        wait(queued)
+        page = api("tasks?limit=1&topic_id="+job["topic_id"])
+        assert page["items"][0]["id"] == extra["id"] and page["has_next"]
+        page = api("tasks?topic_id="+job["topic_id"]+"&cursor="+page["next_cursor"])
+        assert [t["id"] for t in page["items"]] == [queued["id"], job["id"]]
+        assert api("topics/"+job["topic_id"])["id"] == job["topic_id"]
+        assert len(api("topics")["items"]) == 2
+        assert Path("edit.txt").read_text() == "one three"
+        messages = mock.log[-1]["messages"]
+        assert [m["content"] for m in messages if m["role"] == "user"] == ["edit", "second"]
+        observations = [m["content"] for m in messages if m["role"] == "tool"]
+        assert observations[:2] == ["written", '["edit.txt"]'], observations
+        assert "page" in observations[2] and "search" in observations[3] and "not allowed" in observations[4], observations
+        replacement = api("tasks/"+job["id"]+"/replace", {"topic_id":job["topic_id"],"task":"revised"})
+        assert replacement["removed_task_ids"] == [extra["id"],queued["id"],job["id"]]
+        wait(replacement)
+        assert [m["content"] for m in mock.log[-1]["messages"][1:]] == ["revised"]
+        api("tasks/"+queued["id"],status=404)
+        assert api("tasks/"+unrelated["id"])["status"]=="done"
+        denied = api("tasks", {"task": "edit"})
+        approval = wait(denied, "pending")["approval_request_id"]
+        api("approvals/"+approval+"/deny", {})
+        wait(denied)
+        assert "permission denied" in str(mock.log[-1])
+        remote = subprocess.run([binary, "chat", "--runtime-url", api.url, "--topic", "chat-test"],
+            env=dict(env, MISTERMORPH_RUNTIME_TOKEN="local-fixture"), input="first\nnext\n/exit\n",
+            text=True, capture_output=True, timeout=8)
+        assert remote.returncode == 0 and remote.stdout == "ok\nok\n", remote
+        assert [m["content"] for m in mock.log[-1]["messages"][1:]] == ["first", "ok", "next"]
+    Path("acp.json").write_text(json.dumps({"command": sys.executable, "args": [str(Path(__file__).resolve())]}))
+    with listener(binary, "--acp", "acp.json", "--concurrency", "2") as (api, wait):
+        first = api("tasks", {"task": "wait"})
+        for _ in range(200):
+            if Path("waiting").exists():
+                break
+            time.sleep(.01)
+        assert Path("waiting").exists()
+        second = api("tasks", {"task": "A"})
+        assert wait(second)["result"]["final"]["output"] == "1A"
+        more = api("tasks", {"task": "B", "topic_id": second["topic_id"]})
+        assert wait(more)["result"]["final"]["output"] == "2B"
+        api("tasks/"+first["id"]+"/stop", {})
+        wait(first, "canceled")
+        assert Path("cancelled").read_text() == "session"
+
+
+if __name__ == "__main__":
+    peer()

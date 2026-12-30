@@ -8,6 +8,12 @@ long now_ms(void) {
     return t.tv_sec * 1000L + t.tv_nsec / 1000000;
 }
 
+const char *json_string(V *obj, const char *key) {
+    V *v = yyjson_obj_get(obj, key);
+    const char *p = yyjson_get_str(v);
+    return p && strlen(p) == yyjson_get_len(v) ? p : NULL;
+}
+
 const char *str(J *obj, const char *key) {
     const char *p = yyjson_mut_get_str(get(obj, key));
     return p ? p : "";
@@ -31,17 +37,18 @@ J *message(morph_run *r, const char *role, const char *text) {
 
 bool morph_register(morph_engine *e, morph_tool t) {
     if (!e || !t.definition.name || !*t.definition.name || !t.execute) return false;
-    for (size_t i = 0; i < e->n; ++i)
-        if (eq(e->tools[i].definition.name, t.definition.name)) return false;
-    morph_tool *tools = realloc(e->tools, (e->n + 1) * sizeof(t));
+    morph_tool *tools = array_grow(e->tools, e->n, &e->tool_capacity, sizeof(t));
     if (!tools) return false;
     e->tools = tools;
+    size_t *index = map_slot(&e->tool_index, t.definition.name, "", true);
+    if (!index || *index) return false;
     tools[e->n++] = t;
+    *index = e->n;
     return true;
 }
 
 morph_engine *morph_new(const morph_config *cfg) {
-    if (!cfg || !cfg->model.model || !*cfg->model.model) return NULL;
+    if (!cfg || (!cfg->acp_config && (!cfg->model.model || !*cfg->model.model))) return NULL;
     morph_engine *e = calloc(1, sizeof(*e));
     if (!e) return NULL;
     e->cfg = *cfg;
@@ -53,7 +60,13 @@ morph_engine *morph_new(const morph_config *cfg) {
         if (!cfg->directory || (e->dir = open(cfg->directory, O_DIRECTORY | O_RDONLY | O_CLOEXEC)) < 0)
             goto fail;
     }
-    if (install_tools(e)) return e;
+    if (cfg->acp_config) {
+        e->cfg.model.model = "acp";
+        e->acp_config = yyjson_read_file(cfg->acp_config, 0, NULL, NULL);
+        if (!json_string(yyjson_doc_get_root(e->acp_config), "command")) goto fail;
+        return e;
+    }
+    if (discover_skills(e) && install_tools(e)) return e;
 fail:
     morph_free(e);
     return NULL;
@@ -61,8 +74,11 @@ fail:
 
 void morph_free(morph_engine *e) {
     if (!e) return;
+    yyjson_doc_free(e->acp_config);
+    free_skills(e);
     mcp_close_all(e);
     if (e->dir >= 0) close(e->dir);
+    free(e->tool_index.entries);
     free(e->tools);
     free(e);
 }
@@ -91,7 +107,13 @@ morph_run *morph_start(morph_engine *e, const char *task) {
     number(r, r->state, "version", 1);
     number(r, r->state, "id", id);
     r->history = yyjson_mut_obj_add_arr(r->doc, r->state, "messages");
-    message(r, "system", e->cfg.system ? e->cfg.system : "Use tools when needed. Report results accurately.");
+    char *prompt = system_prompt(r, task);
+    if (!prompt) {
+        morph_run_free(r);
+        return NULL;
+    }
+    message(r, "system", prompt);
+    free(prompt);
     message(r, "user", task);
     return r;
 }
@@ -101,6 +123,7 @@ void morph_run_free(morph_run *r) {
     close(r->wake[0]);
     close(r->wake[1]);
     pthread_mutex_destroy(&r->lock);
+    free(r->preview);
     free(r->steer);
     yyjson_mut_doc_free(r->doc);
     free(r);
@@ -117,16 +140,41 @@ int morph_remaining_ms(morph_run *r) {
     return left > 0 && poll(&fd, 1, 0) == 0 ? (int)left : 0;
 }
 
+void preview_text(morph_run *r, const char *text, size_t n) {
+    if (!r->managed) return;
+    pthread_mutex_lock(&r->lock);
+    if (!text)
+        r->preview_len = 0;
+    else if (n && n <= 262144 - r->preview_len) {
+        size_t needed = r->preview_len + n + 3;
+        if (needed > r->preview_cap) {
+            size_t cap = needed * 2;
+            char *p = realloc(r->preview, cap);
+            if (p) {
+                r->preview = p;
+                r->preview_cap = cap;
+            }
+        }
+        if (needed <= r->preview_cap) {
+            memcpy(r->preview + r->preview_len, text, n);
+            r->preview_len += n;
+            r->preview[r->preview_len] = 0;
+        }
+    }
+    pthread_mutex_unlock(&r->lock);
+}
+
 bool morph_steer(morph_run *r, const char *s) {
     if (!s || !*s) return false;
     pthread_mutex_lock(&r->lock);
     bool ok = !r->finished;
     if (ok) {
         size_t n = r->steer ? strlen(r->steer) : 0;
-        char *p = realloc(r->steer, n + strlen(s) + 2);
+        size_t len = strlen(s);
+        char *p = n < 1048576 && len <= 1048576 - n - !!n ? realloc(r->steer, n + len + 2) : NULL;
         if (p) {
             if (n) p[n++] = '\n';
-            strcpy(p + n, s);
+            memcpy(p + n, s, len + 1);
             r->steer = p;
         } else
             ok = false;
@@ -142,6 +190,7 @@ bool drain_steer(morph_run *r, bool finish) {
     if (!s && finish) r->finished = true;
     pthread_mutex_unlock(&r->lock);
     if (!s) return false;
+    yyjson_mut_obj_remove_key(r->state, "loop");
     message(r, "user", s);
     free(s);
     return true;
@@ -190,9 +239,20 @@ char *morph_pending(morph_run *r) {
     return r->waiting ? yyjson_mut_val_write(get(r->state, "pending"), 0, NULL) : NULL;
 }
 
-static morph_status drive(morph_run *r, int decision) {
+static morph_status run_steps(morph_run *r, int decision) {
     const morph_config *cfg = &r->engine->cfg;
     r->status = MORPH_ERROR;
+    if (r->engine->acp_config) {
+        bool ok;
+        do {
+            preview_text(r, NULL, 0);
+            ok = acp_prompt(r);
+        } while (ok && morph_remaining_ms(r) && drain_steer(r, true));
+        pthread_mutex_lock(&r->lock);
+        r->finished = true;
+        pthread_mutex_unlock(&r->lock);
+        return r->status = !morph_remaining_ms(r) ? MORPH_CANCELLED : ok ? MORPH_DONE : MORPH_ERROR;
+    }
     while (morph_remaining_ms(r)) {
         if (get(r->state, "batch")) {
             if (!dispatch(r, decision)) {
@@ -217,6 +277,7 @@ static morph_status drive(morph_run *r, int decision) {
         }
         number(r, r->state, "steps", steps + 1);
         if (!compact(r, false) || !ask_model(r)) break;
+        if (cfg->after_step && !r->depth) cfg->after_step(cfg->observer, r, steps + 1);
         if (!morph_remaining_ms(r)) break;
         if (!get(r->state, "batch") && !drain_steer(r, true)) return r->status = MORPH_DONE;
     }
@@ -229,6 +290,19 @@ static morph_status drive(morph_run *r, int decision) {
     r->finished = true;
     pthread_mutex_unlock(&r->lock);
     return r->status;
+}
+
+static morph_status drive(morph_run *r, int decision) {
+    long start = now_ms();
+    const chacha_config *m = &r->engine->cfg.model;
+    RUN_LOG(r, MORPH_INFO, decision ? "run_resume" : "run_start", .model = m->model, .provider = m->provider);
+    morph_status status = run_steps(r, decision);
+    static const char *names[] = {"final", "approval_pending", "run_error", "run_cancelled", "run_limit"};
+    morph_level level = status == MORPH_ERROR       ? MORPH_ERR
+                        : status >= MORPH_CANCELLED ? MORPH_WARN
+                                                    : MORPH_INFO;
+    RUN_LOG(r, level, names[status], .duration_ms = now_ms() - start, .tokens = morph_tokens(r));
+    return status;
 }
 
 morph_status morph_execute(morph_run *r) {
@@ -249,7 +323,7 @@ morph_status morph_resume(morph_run *r, bool approve) {
         yyjson_mut_get_uint(get(bound, "step")) != yyjson_mut_get_uint(get(r->state, "steps")))
         return MORPH_ERROR;
     char *pending = morph_pending(r);
-    bool ok = pending && cfg->claim && cfg->claim(cfg->data, pending);
+    bool ok = pending && (cfg->claim ? cfg->claim(cfg->data, pending) : r->managed);
     free(pending);
     if (!ok) return MORPH_ERROR;
     r->waiting = false;

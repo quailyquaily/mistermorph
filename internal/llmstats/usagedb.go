@@ -64,13 +64,13 @@ const (
 	repriceBatch = 500
 )
 
-// pricingPartsColumnSQL adds the column that keeps the upstream requests a row sums
+// PricingPartsColumnSQL adds the column that keeps the upstream requests a row sums
 // (RequestRecord.PricingParts), as JSON; empty for a row that is one request. Like coder_quota it
 // is not a migration step, so an older build still opens the file: that build names the columns
 // it writes and leaves this one at its default.
-const pricingPartsColumnSQL = `ALTER TABLE llm_requests ADD COLUMN pricing_parts TEXT NOT NULL DEFAULT ''`
+const PricingPartsColumnSQL = `ALTER TABLE llm_requests ADD COLUMN pricing_parts TEXT NOT NULL DEFAULT ''`
 
-const runIDIndexSQL = `CREATE INDEX IF NOT EXISTS llm_requests_by_run_id ON llm_requests (run_id) WHERE run_id != ''`
+const RunIDIndexSQL = `CREATE INDEX IF NOT EXISTS llm_requests_by_run_id ON llm_requests (run_id) WHERE run_id != ''`
 
 // ensurePricingPartsColumn adds the column when the table has none yet.
 func ensurePricingPartsColumn(ctx context.Context, db *sql.DB) error {
@@ -82,7 +82,7 @@ func ensurePricingPartsColumn(ctx context.Context, db *sql.DB) error {
 	if have > 0 {
 		return nil
 	}
-	if _, err := db.ExecContext(ctx, pricingPartsColumnSQL); err != nil {
+	if _, err := db.ExecContext(ctx, PricingPartsColumnSQL); err != nil {
 		// Another process may have added it between the two statements.
 		if again := db.QueryRowContext(ctx, query).Scan(&have); again == nil && have > 0 {
 			return nil
@@ -98,7 +98,7 @@ var LegacyUsageJournalDir = filepath.Join("stats", "llm_usage")
 // LegacyUsageProjectionPath is the derived projection file the database replaces.
 var LegacyUsageProjectionPath = filepath.Join("stats", "llm_usage_projection.json")
 
-func usageMigrations(stateDir string, pricing func() (*uniaiapi.PricingCatalog, string, error)) []sqlitedb.Migration {
+func UsageMigrations(stateDir string, pricing func() (*uniaiapi.PricingCatalog, string, error)) []sqlitedb.Migration {
 	return []sqlitedb.Migration{
 		{Name: "create llm usage", SQL: usageSchemaSQL + stateimport.MetaTableSQL},
 		{Name: "import JSONL usage journal", Apply: func(ctx context.Context, tx *sql.Tx) error {
@@ -164,15 +164,15 @@ func OpenUsageStore(ctx context.Context, path string, opts UsageStoreOptions) (*
 	}
 	stateDir := filepath.Dir(path)
 	db, release, err := sharedUsageDBs.Acquire(path, func() (*sql.DB, error) {
-		db, err := sqlitedb.Open(ctx, path, usageMigrations(stateDir, pricingSource))
+		db, err := sqlitedb.Open(ctx, path, UsageMigrations(stateDir, pricingSource))
 		if err != nil {
 			return nil, fmt.Errorf("open usage database: %w", err)
 		}
-		if _, err := db.ExecContext(ctx, coderQuotaSchemaSQL); err != nil {
+		if _, err := db.ExecContext(ctx, CoderQuotaSchemaSQL); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("open usage database: create coder quota: %w", err)
 		}
-		if _, err := db.ExecContext(ctx, runIDIndexSQL); err != nil {
+		if _, err := db.ExecContext(ctx, RunIDIndexSQL); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("open usage database: create run_id index: %w", err)
 		}

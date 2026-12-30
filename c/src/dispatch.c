@@ -6,6 +6,7 @@ typedef struct {
     J *call;
     const char *args;
     char *output;
+    long start_ms;
     bool skip;
     pthread_t thread;
     bool started;
@@ -17,11 +18,11 @@ bool visible(morph_run *r, morph_tool *tool) {
 }
 
 static morph_tool *lookup(morph_run *r, const char *name) {
-    for (size_t i = 0; i < r->engine->n; i++) {
-        morph_tool *t = &r->engine->tools[i];
-        if (visible(r, t) && eq(name, t->definition.name)) return t;
-    }
-    return NULL;
+    morph_engine *e = r->engine;
+    size_t *index = map_slot(&e->tool_index, name, "", false);
+    if (!index) return NULL;
+    morph_tool *tool = &e->tools[*index - 1];
+    return visible(r, tool) ? tool : NULL;
 }
 
 // Normalize an empty argument list or a JSON-encoded object. Never infer
@@ -51,29 +52,22 @@ static void *execute(void *ptr) {
 static void observe(job *j) {
     morph_run *r = j->run;
     morph_config *cfg = &r->engine->cfg;
+    RUN_LOG(r, j->skip || !j->output ? MORPH_WARN : MORPH_INFO,
+            j->skip     ? "tool_rejected"
+            : j->output ? "tool_done"
+                        : "tool_error",
+            .tool = str(j->call, "name"), .duration_ms = now_ms() - j->start_ms);
     const char *s = j->output ? j->output : "tool failed";
     char *safe = NULL;
     if (cfg->redact) {
         safe = cfg->redact(cfg->data, str(j->call, "name"), s);
         s = safe ? safe : "output withheld";
     }
+    if (!j->skip && j->output) loop_observe(r, str(j->call, "name"), j->args, s);
     J *m = message(r, "tool", s);
     put(r, m, "id", str(j->call, "id"));
     free(safe);
     free(j->output);
-}
-
-static bool repeated(morph_run *r, J *c) {
-    unsigned n = 0;
-    size_t i, len, j, total;
-    J *m, *other;
-    each(r->history, i, len, m) {
-        each(get(m, "calls"), j, total, other) {
-            if (other == c) return n >= 3;
-            if (eq(str(other, "name"), str(c, "name")) && eq(str(other, "args"), str(c, "args"))) ++n;
-        }
-    }
-    return false;
 }
 
 static bool prepare(job *j, int decision) {
@@ -81,6 +75,7 @@ static bool prepare(job *j, int decision) {
     morph_config *cfg = &r->engine->cfg;
     J *c = j->call;
     const char *name = str(c, "name");
+    j->start_ms = now_ms();
     j->tool = lookup(r, name);
     j->skip = true;
 
@@ -106,7 +101,8 @@ static bool prepare(job *j, int decision) {
     put(r, c, "args", json);
     free(json);
     j->args = str(c, "args");
-    if (repeated(r, c)) {
+    RUN_LOG(r, MORPH_INFO, "tool_call", .tool = name, .params = j->args);
+    if (loop_blocked(r, name, j->args)) {
         j->output = strdup("repeat limit");
         return true;
     }
@@ -119,7 +115,7 @@ static bool prepare(job *j, int decision) {
         strcpy(r->error, "child requires approval");
         return false;
     }
-    if (d != MORPH_ASK || !cfg->claim) {
+    if (d != MORPH_ASK || (!cfg->claim && !r->managed)) {
         j->output = strdup("permission denied");
         return true;
     }
@@ -137,21 +133,26 @@ bool dispatch(morph_run *r, int decision) {
     J *batch = at(r->history, yyjson_mut_get_uint(get(r->state, "batch")));
     J *calls = get(batch, "calls");
     size_t pos = yyjson_mut_get_uint(get(r->state, "index"));
-    if (pos >= count(calls)) {
+    size_t total = count(calls);
+    if (pos >= total) {
         strcpy(r->error, "invalid batch");
         return false;
     }
-    job *jobs = calloc(count(calls), sizeof(*jobs));
+    job *jobs = calloc(total - pos, sizeof(*jobs));
     if (!jobs) return false;
-    size_t n = 0;
+    size_t n = 0, index, len;
+    J *call;
     bool parallel = !decision;
-    for (; pos + n < count(calls) && morph_remaining_ms(r); n++) {
+    each(calls, index, len, call) {
+        if (index < pos) continue;
+        if (!morph_remaining_ms(r)) break;
         job *j = &jobs[n];
         j->run = r;
-        j->call = at(calls, pos + n);
+        j->call = call;
         if (!prepare(j, decision)) break;
         decision = 0;
         if (!j->tool || !j->tool->parallel || j->output) parallel = false;
+        n++;
     }
     size_t width = parallel && !r->waiting && n > 1 ? 4 : 1;
     for (size_t i = 0; i < n; i += width) {
@@ -169,7 +170,7 @@ bool dispatch(morph_run *r, int decision) {
     free(jobs);
     number(r, r->state, "index", pos + n);
     if (!morph_remaining_ms(r)) r->waiting = false;
-    if (r->waiting || pos + n != count(calls)) return false;
+    if (r->waiting || pos + n != total) return false;
     yyjson_mut_obj_remove_key(r->state, "batch");
     return true;
 }

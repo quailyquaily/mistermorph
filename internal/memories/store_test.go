@@ -104,39 +104,41 @@ func TestVisibilityMatrix(t *testing.T) {
 	}
 }
 
+var writeRuleCases = []struct {
+	name           string
+	from           audience.Audience
+	draft          Draft
+	wantErr        string
+	wantVisibility Visibility
+	wantToldBy     string
+	wantNote       bool
+}{
+	{name: "owner writes general feedback", from: owner, draft: draft("general", "x", TypeFeedback, ""), wantVisibility: VisibilityPrivate},
+	{name: "owner writes public", from: owner, draft: draft("owner", "x", TypePerson, VisibilityPublic), wantVisibility: VisibilityPublic},
+	{name: "contact writes about self", from: aliceDM, draft: draft("contact:tg:@alice", "x", TypePerson, ""), wantVisibility: VisibilityPrivate, wantToldBy: "tg:@alice"},
+	{name: "contact sets own feedback", from: aliceDM, draft: draft("contact:tg:@alice", "x", TypeFeedback, ""), wantVisibility: VisibilityPrivate, wantToldBy: "tg:@alice"},
+	{name: "contact claim about other is narrowed", from: aliceDM, draft: draft("contact:tg:@bob", "x", TypePerson, VisibilityPublic), wantVisibility: VisibilityPrivate, wantToldBy: "tg:@alice", wantNote: true},
+	{name: "contact cannot write general", from: aliceDM, draft: draft("general", "x", TypeContext, ""), wantErr: "direct message"},
+	{name: "contact cannot write owner", from: aliceDM, draft: draft("owner", "x", TypePerson, ""), wantErr: "direct message"},
+	{name: "contact cannot set feedback for another", from: aliceDM, draft: draft("contact:tg:@bob", "x", TypeFeedback, ""), wantErr: "only say how to work with them"},
+	{name: "group fact", from: groupG, draft: draft("conversation:tg:-100", "x", TypeContext, ""), wantVisibility: VisibilityConversation, wantToldBy: "tg:@alice"},
+	{name: "group cannot go public", from: groupG, draft: draft("conversation:tg:-100", "x", TypeContext, VisibilityPublic), wantVisibility: VisibilityConversation, wantToldBy: "tg:@alice", wantNote: true},
+	{name: "group rule needs the owner", from: groupG, draft: draft("conversation:tg:-100", "x", TypeFeedback, ""), wantErr: "only the owner can set a rule"},
+	{name: "owner sets group rule", from: ownerInG, draft: draft("conversation:tg:-100", "x", TypeFeedback, ""), wantVisibility: VisibilityConversation, wantToldBy: "tg:@owner"},
+	{name: "group cannot write another group", from: groupG, draft: draft("conversation:tg:-200", "x", TypeContext, ""), wantErr: "in a group"},
+	{name: "group cannot write general", from: groupG, draft: draft("general", "x", TypeContext, ""), wantErr: "in a group"},
+	{name: "no audience", from: noOne, draft: draft("owner", "x", TypePerson, ""), wantErr: "no audience"},
+	{name: "bad name", from: owner, draft: draft("owner", "Not A Slug", TypePerson, ""), wantErr: "kebab-case"},
+	{name: "bad type", from: owner, draft: draft("owner", "x", "opinion", ""), wantErr: "type must be"},
+	{name: "bad subject", from: owner, draft: draft("team:x", "x", TypePerson, ""), wantErr: "subject must be"},
+	{name: "bad visibility", from: owner, draft: draft("owner", "x", TypePerson, "secret"), wantErr: "visibility must be"},
+	{name: "multi-line description", from: owner, draft: Draft{Subject: "owner", Name: "x", Type: TypePerson, Description: "a\nb", Body: "b"}, wantErr: "one line"},
+	{name: "empty body", from: owner, draft: Draft{Subject: "owner", Name: "x", Type: TypePerson, Description: "d"}, wantErr: "body"},
+	{name: "body too long", from: owner, draft: Draft{Subject: "owner", Name: "x", Type: TypePerson, Description: "d", Body: strings.Repeat("x", maxBodyBytes+1)}, wantErr: "body"},
+}
+
 func TestWriteRules(t *testing.T) {
-	for _, tc := range []struct {
-		name           string
-		from           audience.Audience
-		draft          Draft
-		wantErr        string
-		wantVisibility Visibility
-		wantToldBy     string
-		wantNote       bool
-	}{
-		{name: "owner writes general feedback", from: owner, draft: draft("general", "x", TypeFeedback, ""), wantVisibility: VisibilityPrivate},
-		{name: "owner writes public", from: owner, draft: draft("owner", "x", TypePerson, VisibilityPublic), wantVisibility: VisibilityPublic},
-		{name: "contact writes about self", from: aliceDM, draft: draft("contact:tg:@alice", "x", TypePerson, ""), wantVisibility: VisibilityPrivate, wantToldBy: "tg:@alice"},
-		{name: "contact sets own feedback", from: aliceDM, draft: draft("contact:tg:@alice", "x", TypeFeedback, ""), wantVisibility: VisibilityPrivate, wantToldBy: "tg:@alice"},
-		{name: "contact claim about other is narrowed", from: aliceDM, draft: draft("contact:tg:@bob", "x", TypePerson, VisibilityPublic), wantVisibility: VisibilityPrivate, wantToldBy: "tg:@alice", wantNote: true},
-		{name: "contact cannot write general", from: aliceDM, draft: draft("general", "x", TypeContext, ""), wantErr: "direct message"},
-		{name: "contact cannot write owner", from: aliceDM, draft: draft("owner", "x", TypePerson, ""), wantErr: "direct message"},
-		{name: "contact cannot set feedback for another", from: aliceDM, draft: draft("contact:tg:@bob", "x", TypeFeedback, ""), wantErr: "only say how to work with them"},
-		{name: "group fact", from: groupG, draft: draft("conversation:tg:-100", "x", TypeContext, ""), wantVisibility: VisibilityConversation, wantToldBy: "tg:@alice"},
-		{name: "group cannot go public", from: groupG, draft: draft("conversation:tg:-100", "x", TypeContext, VisibilityPublic), wantVisibility: VisibilityConversation, wantToldBy: "tg:@alice", wantNote: true},
-		{name: "group rule needs the owner", from: groupG, draft: draft("conversation:tg:-100", "x", TypeFeedback, ""), wantErr: "only the owner can set a rule"},
-		{name: "owner sets group rule", from: ownerInG, draft: draft("conversation:tg:-100", "x", TypeFeedback, ""), wantVisibility: VisibilityConversation, wantToldBy: "tg:@owner"},
-		{name: "group cannot write another group", from: groupG, draft: draft("conversation:tg:-200", "x", TypeContext, ""), wantErr: "in a group"},
-		{name: "group cannot write general", from: groupG, draft: draft("general", "x", TypeContext, ""), wantErr: "in a group"},
-		{name: "no audience", from: noOne, draft: draft("owner", "x", TypePerson, ""), wantErr: "no audience"},
-		{name: "bad name", from: owner, draft: draft("owner", "Not A Slug", TypePerson, ""), wantErr: "kebab-case"},
-		{name: "bad type", from: owner, draft: draft("owner", "x", "opinion", ""), wantErr: "type must be"},
-		{name: "bad subject", from: owner, draft: draft("team:x", "x", TypePerson, ""), wantErr: "subject must be"},
-		{name: "bad visibility", from: owner, draft: draft("owner", "x", TypePerson, "secret"), wantErr: "visibility must be"},
-		{name: "multi-line description", from: owner, draft: Draft{Subject: "owner", Name: "x", Type: TypePerson, Description: "a\nb", Body: "b"}, wantErr: "one line"},
-		{name: "empty body", from: owner, draft: Draft{Subject: "owner", Name: "x", Type: TypePerson, Description: "d"}, wantErr: "body"},
-		{name: "body too long", from: owner, draft: Draft{Subject: "owner", Name: "x", Type: TypePerson, Description: "d", Body: strings.Repeat("x", maxBodyBytes+1)}, wantErr: "body"},
-	} {
+	for _, tc := range writeRuleCases {
 		t.Run(tc.name, func(t *testing.T) {
 			res, err := openTestStore(t).Save(context.Background(), tc.from, tc.draft)
 			if tc.wantErr != "" {

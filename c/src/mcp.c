@@ -73,10 +73,10 @@ static yyjson_doc *rpc(server *s, limit l, const char *method, const char *name,
 
 static bool initialize(server *s, limit l) {
     s->version[0] = s->session[0] = 0;
-    if (!mcp_start(s)) return false;
+    if (!s->url && !channel_start(&s->io, s->config)) return false;
     yyjson_doc *doc = rpc(s, l, "initialize", NULL, NULL);
     V *res = result(doc);
-    const char *v = mcp_string(res, "protocolVersion");
+    const char *v = json_string(res, "protocolVersion");
     bool ok = v &&
               (eq(v, "2025-11-25") || eq(v, "2025-06-18") || eq(v, "2025-03-26") ||
                (!s->url && eq(v, "2024-11-05"))) &&
@@ -95,29 +95,24 @@ static char *format(yyjson_doc *doc) {
     bool failed = error || yyjson_is_true(yyjson_obj_get(res, "isError"));
     char *out = NULL;
     if (error)
-        out = strdup(mcp_string(error, "message") ?: "JSON-RPC error");
+        out = strdup(json_string(error, "message") ?: "JSON-RPC error");
     else if (structured && (yyjson_obj_size(structured) || !yyjson_arr_size(items)))
         out = yyjson_val_write(structured, 0, NULL);
     else {
         size_t i, n, used = 0;
         V *v;
         yyjson_arr_foreach(items, i, n, v) {
-            const char *text = mcp_string(v, "text");
-            if (!text) text = mcp_string(yyjson_obj_get(v, "resource"), "text");
+            const char *text = json_string(v, "text");
+            if (!text) text = json_string(yyjson_obj_get(v, "resource"), "text");
             char *other = text ? NULL : yyjson_val_write(v, 0, NULL);
             if (!text) text = other;
-            size_t len = text ? strlen(text) : 0;
-            char *p = realloc(out, used + len + 2);
-            if (!p || !text) {
-                free(p ? p : out);
-                free(other);
+            bool ok = text && (!used || append_text(&out, &used, "\n", 1)) &&
+                      append_text(&out, &used, text, strlen(text));
+            free(other);
+            if (!ok) {
+                free(out);
                 return NULL;
             }
-            out = p;
-            if (used) out[used++] = '\n';
-            memcpy(out + used, text, len + 1);
-            used += len;
-            free(other);
         }
     }
     if (failed) {
@@ -142,7 +137,7 @@ static char *call(morph_run *r, const char *args, void *data) {
         doc = rpc(s, l, "tools/call", t->remote, args);
     // A lost response does not prove that the operation failed. Reconnect
     // on the next invocation only. Never automatically replay this call.
-    if (!doc || s->url) mcp_stop(s);
+    if (!doc || s->url) channel_stop(&s->io);
     if (!doc) s->version[0] = 0;
     pthread_mutex_unlock(&s->lock);
     char *out = doc ? format(doc) : strdup("MCP transport failed; outcome unknown, do not repeat");
@@ -151,7 +146,7 @@ static char *call(morph_run *r, const char *args, void *data) {
 }
 
 static bool add_tool(morph_engine *e, server *s, V *spec, V *allowed) {
-    const char *name = mcp_string(spec, "name");
+    const char *name = json_string(spec, "name");
     if (!name || !*name) return false;
     if (yyjson_arr_size(allowed)) {
         bool found = false;
@@ -168,7 +163,7 @@ static bool add_tool(morph_engine *e, server *s, V *spec, V *allowed) {
     t->next = s->tools;
     s->tools = t;
     if (asprintf(&t->name, "mcp_%s__%s", s->name, name) < 0 ||
-        asprintf(&t->description, "[mcp:%s] %s", s->name, mcp_string(spec, "description") ?: "") < 0)
+        asprintf(&t->description, "[mcp:%s] %s", s->name, json_string(spec, "description") ?: "") < 0)
         return false;
     t->remote = strdup(name);
     t->schema = yyjson_val_write(schema, 0, NULL);
@@ -196,7 +191,7 @@ static bool discover(morph_engine *e, server *s, limit l) {
                 break;
             }
         }
-        const char *next = mcp_string(res, "nextCursor");
+        const char *next = json_string(res, "nextCursor");
         if (cursor && next && eq(cursor, next)) ok = false;
         free(cursor);
         cursor = ok && next && *next ? strdup(next) : NULL;
@@ -204,57 +199,51 @@ static bool discover(morph_engine *e, server *s, limit l) {
         yyjson_doc_free(doc);
         if (!ok) return false;
     } while (cursor);
-    if (s->url) mcp_stop(s);
+    if (s->url) channel_stop(&s->io);
     return true;
 }
 
-static bool selected(const char *task, const char *name) {
-    size_t n = strlen(name);
-    for (const char *p = task; p && *p; p++) {
-        if (strncasecmp(p, "$mcp_", 5) || strncasecmp(p + 5, name, n)) continue;
-        unsigned char c = p[5 + n];
-        if (!isalnum(c) && c != '_' && c != '-') return true;
-    }
-    return false;
-}
-
 bool morph_mcp_load(morph_engine *e, const char *file, const char *task, char *err, size_t cap) {
-    if (!e || !file || e->mcp_config) {
+    return mcp_load_doc(e, file ? yyjson_read_file(file, 0, NULL, NULL) : NULL, task, err, cap);
+}
+bool mcp_load_doc(morph_engine *e, yyjson_doc *doc, const char *task, char *err, size_t cap) {
+    if (!e || !doc || e->mcp_config) {
+        yyjson_doc_free(doc);
         snprintf(err, cap, "MCP: provide one configuration per engine");
         return false;
     }
     size_t start = e->n;
-    yyjson_doc *doc = yyjson_read_file(file, 0, NULL, NULL);
+
     e->mcp_config = doc;
     V *cfg = yyjson_doc_get_root(doc);
     if (yyjson_obj_get(cfg, "mcp")) cfg = yyjson_obj_get(cfg, "mcp");
     V *items = yyjson_obj_get(cfg, "servers"), *item;
     bool ok = false;
     size_t i, n;
-    snprintf(err, cap, "MCP: expected a JSON configuration with servers");
+    snprintf(err, cap, "MCP: expected a configuration with servers");
     if (!yyjson_is_arr(items)) goto done;
     yyjson_arr_foreach(items, i, n, item) {
-        const char *name = mcp_string(item, "name"), *type = mcp_string(item, "type");
+        const char *name = json_string(item, "name"), *type = json_string(item, "type");
         snprintf(err, cap, "MCP: invalid server at index %zu", i);
         if (!name || !isalpha((unsigned char)*name) ||
             strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != strlen(name))
             goto done;
         V *enabled = yyjson_obj_get(item, "enable"), *demand = yyjson_obj_get(item, "on_demand");
         if ((enabled && !yyjson_is_bool(enabled)) || (demand && !yyjson_is_bool(demand))) goto done;
-        if (yyjson_is_false(enabled) || (yyjson_is_true(demand) && !selected(task, name))) continue;
+        if (yyjson_is_false(enabled) || (yyjson_is_true(demand) && !task_ref(task, "mcp_", name))) continue;
         for (server *p = e->servers; p; p = p->next)
             if (!strcasecmp(p->name, name)) goto done;
         server *s = calloc(1, sizeof(*s));
         if (!s) goto done;
         pthread_mutex_init(&s->lock, NULL);
-        s->fd = -1;
+        s->io.fd = -1;
         s->next = e->servers;
         e->servers = s;
         s->config = item;
         s->name = name;
         if (!type && yyjson_obj_get(item, "type")) goto done;
         if (type && eq(type, "http")) {
-            s->url = mcp_string(item, "url");
+            s->url = json_string(item, "url");
             if (!s->url || (strncmp(s->url, "https://", 8) && strncmp(s->url, "http://", 7))) goto done;
         } else if (type && !eq(type, "stdio"))
             goto done;
@@ -265,7 +254,13 @@ bool morph_mcp_load(morph_engine *e, const char *file, const char *task, char *e
     ok = true;
 done:
     if (!ok) {
-        e->n = start;
+        // The existing table already fits all surviving names.
+        if (e->n != start) {
+            e->n = start;
+            map_clear(&e->tool_index);
+            for (size_t i = 0; i < start; i++)
+                *map_slot(&e->tool_index, e->tools[i].definition.name, "", true) = i + 1;
+        }
         mcp_close_all(e);
     }
     return ok;
@@ -276,7 +271,7 @@ void mcp_close_all(morph_engine *e) {
         server *s = e->servers;
         e->servers = s->next;
         if (s->url && *s->session && *s->version) mcp_send(s, (limit){NULL, now_ms() + 500}, NULL);
-        mcp_stop(s);
+        channel_stop(&s->io);
         while (s->tools) {
             mcp_tool *t = s->tools;
             s->tools = t->next;

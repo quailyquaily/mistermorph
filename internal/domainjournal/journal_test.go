@@ -270,10 +270,14 @@ func TestJournalImportWithConcurrentOpens(t *testing.T) {
 	}
 }
 
+func compressionPayload() json.RawMessage {
+	return json.RawMessage(`{"trace":"` + strings.Repeat("tool output ", 2000) + `"}`)
+}
+
 func TestJournalCompressesPayload(t *testing.T) {
 	j := openTestJournal(t, t.TempDir())
 	event := baseEvent("evt_big", "task", "task_update")
-	event.Payload = json.RawMessage(`{"trace":"` + strings.Repeat("tool output ", 2000) + `"}`)
+	event.Payload = compressionPayload()
 	if _, err := j.Append(event); err != nil {
 		t.Fatalf("Append() error = %v", err)
 	}

@@ -38,7 +38,7 @@ func newServeCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Start a relay server that tunnels /e/<endpoint_id>/runtime/* to connected Morph runtimes",
+		Short: "Start a relay server for end-to-end encrypted Morph connections",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			logger, err := logutil.LoggerFromViper()
 			if err != nil {

@@ -1,41 +1,112 @@
 #include "internal.h"
 #include <sys/stat.h>
-#include <errno.h>
+#include <dirent.h>
+#include <sys/file.h>
 
-static const char *field(yyjson_val *v, const char *name) {
-    yyjson_val *item = yyjson_obj_get(v, name);
-    const char *s = yyjson_get_str(item);
-    return s && strlen(s) == yyjson_get_len(item) ? s : NULL;
+static void search_dir(morph_run *r, int fd, const char *prefix, const char *query, yyjson_mut_doc *doc,
+                       J *list, int depth) {
+    DIR *dir = fdopendir(fd);
+    if (!dir) {
+        close(fd);
+        return;
+    }
+    struct dirent *entry;
+    while (count(list) < 100 && morph_remaining_ms(r) && (entry = readdir(dir))) {
+        const char *name = entry->d_name;
+        if (*name == '.') continue;
+        struct stat st;
+        if (fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW)) continue;
+        char path[1024];
+        if (snprintf(path, sizeof(path), "%s%s%s", prefix, *prefix ? "/" : "", name) >= (int)sizeof(path))
+            continue;
+        if (S_ISDIR(st.st_mode) && depth < DIRECTORY_DEPTH) {
+            int child = openat(fd, name, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            if (child >= 0) search_dir(r, child, path, query, doc, list, depth + 1);
+        } else if (S_ISREG(st.st_mode) && st.st_nlink == 1 && strstr(path, query))
+            yyjson_mut_arr_add_strcpy(doc, list, path);
+    }
+    closedir(dir);
+}
+
+static char *search_files(morph_run *r, const char *args, void *data) {
+    (void)data;
+    yyjson_doc *input = yyjson_read(args, strlen(args), 0);
+    const char *query = json_string(yyjson_doc_get_root(input), "query");
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    J *list = yyjson_mut_arr(doc);
+    int fd = openat(r->engine->dir, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) search_dir(r, fd, "", query ?: "", doc, list, 0);
+    char *out = yyjson_mut_val_write(list, 0, NULL);
+    yyjson_doc_free(input);
+    yyjson_mut_doc_free(doc);
+    return out;
+}
+
+static char *replacement(int fd, off_t size, V *args) {
+    const char *old = json_string(args, "old_text"), *next = json_string(args, "new_text");
+    if (!old || !*old || !next || size < 1 || size > 65536) return NULL;
+    char *text = malloc(size + 1), *out = NULL;
+    if (!text) return NULL;
+    if (pread(fd, text, size, 0) == size && !memchr(text, 0, size)) {
+        text[size] = 0;
+        char *match = strstr(text, old);
+        if (match && !strstr(match + 1, old)) {
+            *match = 0;
+            if (asprintf(&out, "%s%s%s", text, next, match + strlen(old)) < 0) out = NULL;
+        }
+    }
+    free(text);
+    return out;
 }
 
 // Resolve every directory relative to an open descriptor. Never follow links.
+int workspace_open(int root, const char *path, int flags) {
+    if (root < 0 || !path || !*path || *path == '/') return -1;
+    char *copy = strdup(path), *rest = copy, *part;
+    if (!copy) return -1;
+    int dir = root, fd = -1;
+    while ((part = strsep(&rest, "/"))) {
+        if (!*part || eq(part, "..") || eq(part, ".")) break;
+        int next = openat(
+            dir, part, O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (rest ? O_DIRECTORY | O_RDONLY : flags), 0600);
+        if (next < 0 || !rest) {
+            fd = next;
+            break;
+        }
+        if (dir != root) close(dir);
+        dir = next;
+    }
+    if (dir != root) close(dir);
+    free(copy);
+    return fd;
+}
+
 static char *file_tool(morph_run *r, const char *args, void *write_mode) {
     yyjson_doc *d = yyjson_read(args, strlen(args), 0);
     yyjson_val *v = yyjson_doc_get_root(d);
-    const char *path = field(v, "path"), *content = field(v, "content");
-    char *copy = NULL, *out = NULL;
-    int dir = -1, fd = -1;
-    if (!path || !*path || *path == '/' || (write_mode && !content)) goto done;
-    copy = strdup(path);
-    if (!copy) goto done;
-    dir = fcntl(r->engine->dir, F_DUPFD_CLOEXEC, 3);
-    char *part = copy;
-    while (dir >= 0) {
-        char *slash = strchr(part, '/');
-        if (slash) *slash = 0;
-        if (!*part || eq(part, "..") || eq(part, ".")) goto done;
-        if (!slash) break;
-        int next = openat(dir, part, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
-        close(dir);
-        dir = next;
-        part = slash + 1;
+    const char *path = json_string(v, "path"), *content = json_string(v, "content");
+    bool edit = write_mode && eq((char *)write_mode, "edit");
+    char *out = NULL, *changed = NULL;
+    int fd = -1;
+    if (!path || !*path || *path == '/' || (write_mode && !edit && !content)) goto done;
+    if (!strncmp(path, SKILL_ROOT, sizeof(SKILL_ROOT) - 1)) {
+        if (!write_mode) out = skill_read(r, path);
+        goto done;
     }
-    if (dir < 0) goto done;
-    int flags = O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
-    fd = openat(dir, part, flags | (write_mode ? O_WRONLY | O_CREAT : O_RDONLY), 0600);
+    if (!r->engine->cfg.files) goto done;
+    fd = workspace_open(r->engine->dir, path, edit ? O_RDWR : write_mode ? O_WRONLY | O_CREAT : O_RDONLY);
     struct stat info;
     if (fd < 0 || fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_nlink != 1) goto done;
     if (write_mode) {
+        if (flock(fd, LOCK_EX | LOCK_NB)) goto done;
+        if (edit) {
+            changed = replacement(fd, info.st_size, v);
+            if (!changed) {
+                out = strdup("edit requires a unique match in a text file up to 64 KiB");
+                goto done;
+            }
+            content = changed;
+        }
         if (ftruncate(fd, 0)) goto done;
         size_t left = strlen(content);
         while (left) {
@@ -57,8 +128,7 @@ static char *file_tool(morph_run *r, const char *args, void *write_mode) {
     }
 done:
     if (fd >= 0) close(fd);
-    if (dir >= 0) close(dir);
-    free(copy);
+    free(changed);
     yyjson_doc_free(d);
     return out ? out : strdup("file unavailable or invalid path");
 }
@@ -67,6 +137,7 @@ static char *child_task(morph_run *parent, const char *task) {
     morph_run *child = morph_start(parent->engine, task);
     if (!child) return NULL;
     child->depth = parent->depth + 1;
+    child->task_id = parent->task_id;
     child->deadline = parent->deadline;
     close(child->wake[0]);
     close(child->wake[1]);
@@ -88,10 +159,10 @@ static char *builtin(morph_run *r, const char *args, void *data) {
     yyjson_val *v = yyjson_doc_get_root(doc);
     char *out = NULL;
     if (eq(name, "bash")) {
-        const char *cmd = field(v, "command");
+        const char *cmd = json_string(v, "command");
         if (cmd && *cmd) out = run_shell(r, cmd);
     } else if (eq(name, "spawn")) {
-        out = child_task(r, field(v, "task"));
+        out = child_task(r, json_string(v, "task"));
     } else if (eq(name, "plan_create")) {
         yyjson_val *steps = yyjson_obj_get(v, "steps"), *step;
         bool valid = yyjson_arr_size(steps) > 0;
@@ -104,7 +175,7 @@ static char *builtin(morph_run *r, const char *args, void *data) {
             out = strdup("plan saved");
         }
     } else {
-        const char *q = field(v, "query");
+        const char *q = json_string(v, "query");
         yyjson_mut_doc *list = yyjson_mut_doc_new(NULL);
         J *names = yyjson_mut_arr(list);
         for (size_t i = 0; q && i < r->engine->n; i++) {
@@ -122,7 +193,34 @@ static char *builtin(morph_run *r, const char *args, void *data) {
 #define ONE(k)                                                                                               \
     "{\"type\":\"object\",\"properties\":{\"" k "\":{\"type\":\"string\"}},\"required\":[\"" k "\"]}"
 bool install_tools(morph_engine *e) {
+    if ((e->cfg.fetch_origin && !web_endpoint(e->cfg.fetch_origin, true)) ||
+        (e->cfg.search_url && !web_endpoint(e->cfg.search_url, false)))
+        return false;
     static const morph_tool tools[] = {
+        {{"edit_file", "Replace one unique occurrence in a relative text file",
+          "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old_text\":{\"type\":"
+          "\"string\"},"
+          "\"new_text\":{\"type\":\"string\"}},\"required\":[\"path\",\"old_text\",\"new_text\"]}",
+          NULL, NULL},
+         file_tool,
+         "edit",
+         false,
+         false},
+        {{"search_files", "Find up to 100 relative file paths containing query", ONE("query"), NULL, NULL},
+         search_files,
+         NULL,
+         true,
+         true},
+        {{"url_fetch", "GET text from the allowed HTTPS origin", ONE("url"), NULL, NULL},
+         web_tool,
+         NULL,
+         true,
+         false},
+        {{"web_search", "Search the configured web endpoint", ONE("query"), NULL, NULL},
+         web_tool,
+         "search",
+         true,
+         false},
         {{"read_file", "Read a relative text file", ONE("path"), NULL, NULL}, file_tool, NULL, true, true},
         {{"write_file", "Write a relative text file",
           "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":"
@@ -147,7 +245,16 @@ bool install_tools(morph_engine *e) {
          "tool_search",
          true,
          true}};
-    const bool enabled[] = {e->cfg.files, e->cfg.files, e->cfg.shell, e->cfg.workers, e->cfg.plan, true};
+    const bool enabled[] = {e->cfg.files,
+                            e->cfg.files,
+                            e->cfg.fetch_origin != NULL,
+                            e->cfg.search_url != NULL,
+                            e->cfg.files || e->skill_count,
+                            e->cfg.files,
+                            e->cfg.shell,
+                            e->cfg.workers,
+                            e->cfg.plan,
+                            true};
     for (size_t i = 0; i < sizeof(enabled) / sizeof(*enabled); i++)
         if (enabled[i] && !morph_register(e, tools[i])) return false;
     return true;

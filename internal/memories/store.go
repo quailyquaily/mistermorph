@@ -73,7 +73,7 @@ CREATE TABLE memory_review (
 );
 `
 
-func migrations() []sqlitedb.Migration {
+func Migrations() []sqlitedb.Migration {
 	return []sqlitedb.Migration{
 		{Name: "create memories", SQL: schemaSQL},
 		{Name: "create memory meta", SQL: `CREATE TABLE memory_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`},
@@ -99,7 +99,7 @@ var sharedStores = sqlitedb.NewShared()
 // the same file share one connection pool; Close each handle once done with it.
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, release, err := sharedStores.Acquire(path, func() (*sql.DB, error) {
-		return sqlitedb.Open(ctx, path, migrations())
+		return sqlitedb.Open(ctx, path, Migrations())
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open memories: %w", err)

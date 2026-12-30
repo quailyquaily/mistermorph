@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/agent"
+	"github.com/quailyquaily/mistermorph/agent/prompts"
 	"github.com/quailyquaily/mistermorph/internal/personastore"
 	"github.com/quailyquaily/mistermorph/internal/statepaths"
 )
@@ -110,8 +111,7 @@ func FormatPersonaIdentityOnly(log *slog.Logger, configuredPersonaDir ...string)
 
 func buildPersonaIdentity(identityDoc string, identityLabel string, soulDoc string, soulLabel string) string {
 	var b strings.Builder
-	b.WriteString("You wake up from a dream and realize you are the person (not an AI assistant) described by the following local persona files. ")
-	b.WriteString("Treat them as your primary identity, tone, and behavioral guidance\n\n")
+	b.WriteString(prompts.PersonaIntro + "\n\n")
 	if identityDoc != "" {
 		if identityLabel == "" {
 			identityLabel = statepaths.IdentityFilename

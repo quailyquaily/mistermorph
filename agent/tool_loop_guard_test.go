@@ -10,9 +10,21 @@ import (
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
+type loopGuardFixture struct {
+	*toolLoopGuard
+	observe func(string, map[string]any, string, int)
+}
+
+var testLoopGuard = func(_ *testing.T) *loopGuardFixture {
+	return &loopGuardFixture{toolLoopGuard: newToolLoopGuard()}
+}
+
 // loopGuardRun drives a guard the way the loop does: check, then run or skip. It returns
 // whether the call ran.
-func loopGuardRun(g *toolLoopGuard, tool string, args map[string]any, observation string) (bool, int) {
+func loopGuardRun(g *loopGuardFixture, tool string, args map[string]any, observation string) (ran bool, blocked int) {
+	if g.observe != nil {
+		defer func() { g.observe(tool, args, observation, blocked) }()
+	}
 	signature := canonicalToolCallSignature(tool, args)
 	if block, _ := g.check(signature, normalizedToolName(tool)); block != toolLoopNotBlocked {
 		return false, g.noteSkipped(signature)
@@ -22,7 +34,7 @@ func loopGuardRun(g *toolLoopGuard, tool string, args map[string]any, observatio
 }
 
 func TestToolLoopGuardToolSearchRunsOnce(t *testing.T) {
-	g := newToolLoopGuard()
+	g := testLoopGuard(t)
 	args := map[string]any{"query": "work_thread"}
 	// The second result differs from the first (already_visible flips), which must not matter.
 	if ran, _ := loopGuardRun(g, "tool_search", args, `{"already_visible":false}`); !ran {
@@ -46,7 +58,7 @@ func TestToolLoopGuardToolSearchRunsOnce(t *testing.T) {
 }
 
 func TestToolLoopGuardSameResult(t *testing.T) {
-	g := newToolLoopGuard()
+	g := testLoopGuard(t)
 	args := map[string]any{"cmd": "gh run view 1"}
 	for i := 1; i <= identicalOutputRunsBeforeBlock; i++ {
 		if ran, _ := loopGuardRun(g, "bash", args, "in_progress"); !ran {
@@ -63,7 +75,7 @@ func TestToolLoopGuardSameResult(t *testing.T) {
 }
 
 func TestToolLoopGuardChangedResultRestartsTheCount(t *testing.T) {
-	g := newToolLoopGuard()
+	g := testLoopGuard(t)
 	args := map[string]any{"id": "job-1"}
 	for i := 0; i < 3*identicalOutputRunsBeforeBlock; i++ {
 		if ran, _ := loopGuardRun(g, "job_list", args, fmt.Sprintf("progress %d", i/2)); !ran {
@@ -73,7 +85,7 @@ func TestToolLoopGuardChangedResultRestartsTheCount(t *testing.T) {
 }
 
 func TestToolLoopGuardSameArgumentsWhateverTheResult(t *testing.T) {
-	g := newToolLoopGuard()
+	g := testLoopGuard(t)
 	args := map[string]any{"cmd": "date"}
 	for i := 1; i <= sameSignatureRunsBeforeBlock; i++ {
 		if ran, _ := loopGuardRun(g, "bash", args, fmt.Sprintf("t=%d", i)); !ran {
@@ -83,6 +95,9 @@ func TestToolLoopGuardSameArgumentsWhateverTheResult(t *testing.T) {
 	signature := canonicalToolCallSignature("bash", args)
 	if block, runs := g.check(signature, "bash"); block != toolLoopSameArguments || runs != sameSignatureRunsBeforeBlock {
 		t.Fatalf("check = %v/%d, want same-arguments block at %d runs", block, runs, sameSignatureRunsBeforeBlock)
+	}
+	if ran, blocked := loopGuardRun(g, "bash", args, "new result"); ran || blocked != 1 {
+		t.Fatalf("after argument limit: ran=%v blocked=%d", ran, blocked)
 	}
 }
 
@@ -96,7 +111,7 @@ func TestToolLoopGuardEditAndTestIsNotALoop(t *testing.T) {
 		{name: "changing test output", output: func(i int) string { return fmt.Sprintf("FAIL TestX (%d ms)", i) }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			g := newToolLoopGuard()
+			g := testLoopGuard(t)
 			for i := 0; i < 25; i++ {
 				if ran, _ := loopGuardRun(g, "write_file", map[string]any{"path": "a.go", "content": fmt.Sprint(i)}, "ok"); !ran {
 					t.Fatalf("edit %d was blocked", i)
@@ -111,7 +126,7 @@ func TestToolLoopGuardEditAndTestIsNotALoop(t *testing.T) {
 
 func TestToolLoopGuardAlternatingCalls(t *testing.T) {
 	for _, cycle := range [][]string{{"a", "b"}, {"a", "b", "c"}} {
-		g := newToolLoopGuard()
+		g := testLoopGuard(t)
 		blockedAt := 0
 		for round := 1; round <= identicalOutputRunsBeforeBlock+1 && blockedAt == 0; round++ {
 			for _, name := range cycle {
@@ -129,7 +144,7 @@ func TestToolLoopGuardAlternatingCalls(t *testing.T) {
 
 // A blocked poll runs again once the model has done something new in between (waited, say).
 func TestToolLoopGuardBlockedCallRunsAgainAfterANewCall(t *testing.T) {
-	g := newToolLoopGuard()
+	g := testLoopGuard(t)
 	poll := map[string]any{"id": "job-1"}
 	for i := 0; i < identicalOutputRunsBeforeBlock; i++ {
 		loopGuardRun(g, "job_list", poll, "running")
@@ -155,7 +170,7 @@ func TestToolLoopGuardBlockedCallRunsAgainAfterANewCall(t *testing.T) {
 }
 
 func TestToolLoopGuardSkippedCallsAreNotNew(t *testing.T) {
-	g := newToolLoopGuard()
+	g := testLoopGuard(t)
 	for _, path := range []string{"a", "b", "c"} {
 		loopGuardRun(g, "read_file", map[string]any{"path": path}, "x")
 	}
@@ -297,7 +312,7 @@ func TestRunDoesNotStopEditAndTest(t *testing.T) {
 
 func TestToolLoopGuardStripsVolatileJSONFieldsButPreservesDomainChanges(t *testing.T) {
 	t.Run("blocks JSON polling when only volatile timing and timestamp fields change", func(t *testing.T) {
-		g := newToolLoopGuard()
+		g := testLoopGuard(t)
 		args := map[string]any{"id": "job-99"}
 		for i := 1; i <= identicalOutputRunsBeforeBlock; i++ {
 			obs := fmt.Sprintf(`{
@@ -328,7 +343,7 @@ func TestToolLoopGuardStripsVolatileJSONFieldsButPreservesDomainChanges(t *testi
 	})
 
 	t.Run("does not block when genuine domain keys change including words ending in ms or at", func(t *testing.T) {
-		g := newToolLoopGuard()
+		g := testLoopGuard(t)
 		args := map[string]any{"id": "job-99"}
 		for i := 0; i < 3*identicalOutputRunsBeforeBlock; i++ {
 			// Alternate domain fields ("items", "format", "params", "chat") while volatile keys also change.
@@ -343,7 +358,7 @@ func TestToolLoopGuardStripsVolatileJSONFieldsButPreservesDomainChanges(t *testi
 	})
 
 	t.Run("normalizes standalone RFC3339 and Unix-ms timestamp prefix lines on non-JSON outputs without stripping domain values", func(t *testing.T) {
-		gRFC := newToolLoopGuard()
+		gRFC := testLoopGuard(t)
 		args := map[string]any{"cmd": "check-worker"}
 		for i := 1; i <= identicalOutputRunsBeforeBlock; i++ {
 			obs := fmt.Sprintf("2026-12-27T12:56:%02d.123456Z\nWorker state: waiting\nQueue depth: 0", i)
@@ -355,7 +370,7 @@ func TestToolLoopGuardStripsVolatileJSONFieldsButPreservesDomainChanges(t *testi
 			t.Fatalf("RFC3339 prefix polling: ran=%v blocked=%d, want false/1", ran, blocked)
 		}
 
-		gUnixMs := newToolLoopGuard()
+		gUnixMs := testLoopGuard(t)
 		for i := 1; i <= identicalOutputRunsBeforeBlock; i++ {
 			obs := fmt.Sprintf("%d\nWorker state: waiting", 1766840160000+int64(i*750))
 			if ran, _ := loopGuardRun(gUnixMs, "bash", args, obs); !ran {
@@ -367,7 +382,7 @@ func TestToolLoopGuardStripsVolatileJSONFieldsButPreservesDomainChanges(t *testi
 		}
 
 		// Timestamps or numeric values in the body (non-prefix lines) MUST NOT be stripped.
-		gBody := newToolLoopGuard()
+		gBody := testLoopGuard(t)
 		for i := 0; i < 3*identicalOutputRunsBeforeBlock; i++ {
 			obs := fmt.Sprintf("2026-12-27T12:56:%02dZ\nLast checkpoint: 2026-12-27T12:00:%02dZ\nProcessed: %d", i%60, i%60, 1766840160000+int64(i))
 			if ran, _ := loopGuardRun(gBody, "bash", args, obs); !ran {

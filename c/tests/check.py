@@ -16,12 +16,18 @@ sys.path.insert(0, str(Path(sys.argv[1]).resolve() / "m0"))
 sys.dont_write_bytecode = True
 from check import certificates
 import mcp_fixture
+import runtime
+import tui
 
 out = Path(sys.argv[2]).resolve()
 reference = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 
 
 def replies(task, turn):
+    if task in ("use $LABEL.", "restore $label") and turn == 0:
+        return [("read_file", {"path":p}) for p in (
+            "file_state_dir/skills/group/pack/SKILL.md", "file_state_dir/skills/unused/SKILL.md",
+            "README", "file_state_dir/skills/group/pack/../SKILL.md")]
     if task == "$mcp_local" and turn == 0:
         return [("mcp_local__echo", {"value":"stdio"}), ("mcp_remote__echo", {"value":"http"})]
     if task == "mcp" and turn == 0:
@@ -30,12 +36,16 @@ def replies(task, turn):
                 ("mcp_local__echo", {"value": "again"})]
     if task == "mcp-cancel" and turn == 0:
         return [("mcp_local__echo", {"value": "denied"}), ("mcp_local__echo", {"value": "hang"})]
+    if task == "logging" and turn == 0:
+        return [("read_file", {"path":"README","nested":[{"API_KEY":"forbidden","other":"forbidden","value":"中文输入"}]})]
     if task in ("files", "multi", "compact", "overflow", "bad-summary"):
         if turn == 0:
             return [("read_file", {"path": "README"})]
         if turn == 1 and task != "multi":
             return [("write_file", {"path": "summary", "content": "sample"})]
-    if task == "repeat" and turn < 4:
+    if task == "compact-repeat" and turn in (0, 1, 3):
+        return [("tool_search", {"query":"plan"})] * (3 if turn == 3 else 1)
+    if task == "repeat" and turn < 5:
         return [("probe", {"value":"same"})]
     if task == "child-approval" and turn == 1:
         return [("tool_search", {"query": "tool"})]
@@ -43,12 +53,14 @@ def replies(task, turn):
         if task == "plan":
             return [("plan_create", {"steps":["Read"]}), ("plan_create", {"steps":["Write"]}),
                     ("tool_search", {"query":"plan"})]
+        if task == "duplicate-id":
+            return [("probe", {})] * 2
         if task == "mixed":
             return [("probe",v) for v in ["invalid", {"value":"denied"}, {"value":"good"}]]
         if task in ("checkpoint", "tool-steer"):
             return [("probe", {"value":"sensitive"})]
         if task in ("approval", "reject", "parallel", "cancel", "truncated"):
-            values = ["slow", "fast"] if task == "parallel" else ["first", "before", "last"]
+            values = ["slow", "fast"] if task == "parallel" else ["first", "before", "last", "first", "first", "first"]
             return [("probe", {"value": v}) for v in values]
         if task in ("shell", "stop-shell", "timeout-shell"):
             cmd = "printf hello; exit 7" if task == "shell" else "sleep 15 & echo $! > pid; wait"
@@ -65,6 +77,13 @@ def replies(task, turn):
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def do_GET(self):
+        assert self.path in ("/page","/search?q=a+b","/search?q=a%20b"), self.path
+        self.send_response(200)
+        self.send_header("Content-Length",str(len(self.path)))
+        self.end_headers()
+        self.wfile.write(self.path.encode())
 
     def do_POST(self):
         assert self.headers.get("Connection","").lower() == "close" or self.server.reference
@@ -93,6 +112,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(429 if task == "retry" else 503)
             return
         answer = replies(task, turn)
+        if task == "runtime" and msg == "edit":
+            url = f"https://localhost:{self.server.server_port}"
+            answer = [("edit_file", {"path":"edit.txt","old_text":"two","new_text":"three"}),
+                      ("search_files", {"query":"edit.txt"}), ("url_fetch", {"url":url+"/page"}),
+                      ("web_search", {"query":"a b"}), ("url_fetch", {"url":url+"@example.invalid/"})]
         self.send_response(200)
         if not req.get("stream"):
             self.send_header("Content-Type", "application/json")
@@ -111,19 +135,25 @@ class Handler(BaseHTTPRequestHandler):
             return b"data: " + json.dumps(chunk).encode() + b"\n\n"
 
         frames = frame({"role":"assistant"})
-        if isinstance(answer, str):
+        if task == "live-chat" and turn == 0:
+            self.wfile.write(frames + frame({"content":'{"type":"final","thought":"private-field","output":"partial'}))
+            self.wfile.flush()
+            self.server.resume.wait(4)
+            frames = frame({"content":' answer"}'}) + frame({}, "stop")
+        elif isinstance(answer, str):
             frames += frame({"content": answer}) + frame({}, "stop")
         else:
             for i, (name, args) in enumerate(answer):
                 arg = json.dumps(args)
-                frames += frame({"tool_calls":[{"type":"function","index":i,"id":f"id{turn}_{i}",
+                call_id = "duplicate" if task == "duplicate-id" else f"id{turn}_{i}"
+                frames += frame({"tool_calls":[{"type":"function","index":i,"id":call_id,
                     "function":{"name":name,"arguments":arg[:4]}}]})
                 frames += frame({"tool_calls":[{"index":i,"function":{"arguments":arg[4:]}}]})
             if task == "truncated":
                 self.wfile.write(frames)
                 return
             frames += frame({}, "tool_calls")
-        if task == "parts":
+        if task in ("parts","live-chat"):
             frames += b'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":3}}}\n\n'
         try:
             self.wfile.write(frames + b"data: [DONE]\n\n")
@@ -137,7 +167,8 @@ def run(server, app, task, extra=()):
     server.reference = app == reference
     server.log = []
     Path("summary").unlink(missing_ok=True)
-    cmd = [app,task] if app.name == "host" else [app,"run","--dir",".",*extra,task]
+    workspace = [] if "--skills-dir" in extra else ["--workspace","."]
+    cmd = [app,task] if app.name == "host" else [app,"run",*workspace,*extra,task]
     if task in ("stop-shell","timeout-shell"):
         Path("pid").unlink(missing_ok=True)
 
@@ -155,12 +186,20 @@ def run(server, app, task, extra=()):
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
     assert bool(child.returncode) == (task == "cancel" and app.name == "reference"), (
-        child.returncode, stdout, stderr[-1000:], len(server.log))
+        child.returncode, stdout, stderr[:2000], len(server.log))
     if app.name != "host" and task != "cancel":
         assert stdout.strip() == b"ok", stdout
     log = server.log
     messages = log[-1]["messages"]
     obs = [m["content"] for m in messages if m["role"] == "tool"]
+    if task == "logging":
+        records = [json.loads(line) for line in stderr.splitlines()]
+        params = next(r["params"] for r in records if r["msg"] == "tool_call")
+        assert params["nested"][0]["value"] == "中文"
+        assert b"forbidden" not in stderr and all("source" in r for r in records)
+        assert records[-1]["msg"] == "final"
+        log_file = next(Path("test-state/logs").glob("mistermorph-*.jsonl"))
+        assert b"forbidden" not in log_file.read_bytes() and not (log_file.stat().st_mode & 0o077)
     if task in ("direct","multi","files"):
         assert len(log) == {"direct":1,"multi":2,"files":3}[task], len(log)
         if task != "direct":
@@ -176,6 +215,19 @@ def run(server, app, task, extra=()):
         assert Path("summary").read_text() == "sample"
     if task in ("compact","overflow"):
         assert "summary marker" in str(messages)
+    if task in ("use $LABEL.", "restore $label"):
+        prompt = messages[0]["content"]
+        assert "[identity.yaml]\nname: Iris" in prompt and "[soul.md]\nSpeak softly" in prompt
+        assert "available label" in prompt and "auth_profiles: first, second" in prompt, prompt
+        assert "unused" not in prompt and "private body" not in prompt
+        assert "private body" in obs[0] and all("unavailable" in x for x in obs[1:]), obs
+        assert "write_file" not in [t["function"]["name"] for t in log[0]["tools"]]
+    if task == "explicit":
+        prompt = messages[0]["content"]
+        assert "unused/SKILL.md" in prompt and "group/pack" not in prompt
+    if task == "all":
+        prompt = messages[0]["content"]
+        assert "group/pack/SKILL.md" in prompt and "unused/SKILL.md" in prompt
     if task == "$mcp_local":
         assert obs == ["stdio", "http"], obs
     if task == "mcp":
@@ -198,6 +250,7 @@ def run(server, app, task, extra=()):
         assert Path("README").read_text() == "sample"
     if task in ("approval","reject"):
         assert "first" in obs[0] and "last" in obs[2]
+        assert "first" in obs[4] and "first" in obs[5]
         assert ("updated" if task == "approval" else "denied") in obs[1]
     if task == "steer":
         assert len(log) == 2 and messages[-1]["content"] == "another turn"
@@ -210,14 +263,18 @@ def run(server, app, task, extra=()):
         assert obs == ["plan saved","plan saved",'["plan_create"]']
     if task == "mixed":
         assert "invalid" in obs[0] and "denied" in obs[1] and "good" in obs[2]
+    if task == "compact-repeat":
+        assert obs == ["repeat limit"] * 3, obs
     if task == "repeat":
-        assert len(obs) == 4 and obs[-1] == "repeat limit"
+        assert len(obs) == 5 and obs[-1] == "repeat limit"
     if task == "checkpoint":
         assert len(log) == 3 and log[1] == log[2] and obs == ["[redacted]"]
     if task == "tool-steer":
         assert messages[-1]["content"] == "from tool" and obs == ["[redacted]"]
     if task == "heal":
         assert len(log) == 2 and "temperature" in log[0] and "temperature" not in log[1]
+    if task == "store":
+        assert [m["content"] for m in messages[1:]] == ["earlier","ok","later"]
     if task == "parts":
         assert log[0]["prompt_cache_key"] == "fixture-session"
         assert [m["content"][0]["text"] for m in messages[-3:]] == ["first","second","cached"]
@@ -230,6 +287,10 @@ def run(server, app, task, extra=()):
 
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
+    for key in list(os.environ):
+        if key.startswith(("MISTER_MORPH_LLM_", "MISTER_MORPH_SERVER_", "MISTER_MORPH_CONSOLE_")) or key in ("MORPH_GO_BIN", "MISTER_MORPH_CONNECT_CODE"):
+            os.environ.pop(key)
+    os.environ["MISTER_MORPH_FILE_STATE_DIR"]=str(Path("test-state").resolve())
     certificates()
     Path("README").write_text("sample")
     Path("link").symlink_to("README")
@@ -239,9 +300,11 @@ with tempfile.TemporaryDirectory() as tmp:
     with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
         server.socket = ctx.wrap_socket(server.socket,server_side=True)
         threading.Thread(target=server.serve_forever,daemon=True).start()
+        os.environ.pop("MORPH_BASE_URL", None)
+        os.environ.pop("MORPH_PROVIDER", None)
         os.environ.update(OPENAI_BASE_URL=f"https://localhost:{server.server_port}/v1",
                           SSL_CERT_FILE=str(Path("ca.pem").resolve()),OPENAI_API_KEY="local",
-                          MORPH_MODEL="demo",NO_PROXY="localhost,127.0.0.1")
+                          MORPH_API_KEY="local",MORPH_MODEL="demo",NO_PROXY="localhost,127.0.0.1")
         for app in [out/"morph"] + ([reference] if reference else []):
             for task in ("direct","multi","files"):
                 run(server,app,task)
@@ -254,17 +317,38 @@ with tempfile.TemporaryDirectory() as tmp:
                                   {"name":"remote","type":"http","url":url}]}
                 Path("go.json").write_text(json.dumps(cfg))
                 run(server,out/"morph","$mcp_local",["--mcp","go.json"])
+        run(server,out/"morph","logging",["--log-level","debug","--log-format=json","--log-add-source",
+            "--log-redact-key=other","--log-max-string-value-chars=2"])
+        Path("persona").mkdir()
+        Path("persona/identity.yaml").write_text("name: Iris\n")
+        Path("persona/soul.md").write_text("Speak softly\n")
+        Path("skills/group/pack").mkdir(parents=True)
+        Path("skills/unused").mkdir()
+        Path("skills/unused/SKILL.md").write_text("unselected")
+        Path("skills/group/pack/SKILL.md").write_text(
+            "---\nname: label\ndescription: >-\n  available\n  label\nauth_profiles:\n  - first\n  - second\n---\nprivate body")
+        run(server,out/"morph","use $LABEL.",["--skills-dir","skills","--persona-dir","persona"])
+        Path("other/group/pack").mkdir(parents=True)
+        Path("other/group/pack/SKILL.md").write_text("shadowed")
+        for i in range(40):
+            folder = Path("other", f"alias{i}")
+            folder.mkdir()
+            (folder/"SKILL.md").write_text("---\nname: label\n---\nshadowed")
+        run(server,out/"host","restore $label")
+        run(server,out/"morph","explicit",["--skills-dir","skills","--skill","unused"])
+        run(server,out/"morph","all",["--skills-dir","skills"])
         run(server,out/"morph","compact",["--context","50"])
+        run(server,out/"morph","compact-repeat",["--context","50"])
         run(server,out/"morph","overflow")
         run(server,out/"morph","shell",["--bash"])
         for task in ("retry","links","plan"):
             run(server,out/"morph",task)
         for task in ("approval","reject","steer","fallback","worker","parallel",
                      "cancel","stop-shell","timeout-shell","isolation","parts","heal","checkpoint",
-                     "child-approval","tool-steer","mixed","repeat","bad-summary","truncated"):
+                     "child-approval","tool-steer","mixed","repeat","store","duplicate-id","bad-summary","truncated"):
             run(server,out/"host",task)
         for url in ("http://127.0.0.1:1/v1", "https://[::1]:1/v1"):
-            check = subprocess.run([out/"morph","run","--base-url",url,"test"],
+            check = subprocess.run([out/"morph","run","--endpoint",url,"test"],
                                    capture_output=True,timeout=3)
             assert check.returncode and b"model error 1 " in check.stderr
         with ThreadingHTTPServer(("127.0.0.1", 0), mcp_fixture.HTTP) as mcp:
@@ -273,6 +357,15 @@ with tempfile.TemporaryDirectory() as tmp:
             run(server,out/"morph","mcp",["--mcp","mcp.json"])
             assert mcp.closed
             Path("calls").unlink()
+            local = json.loads(Path("mcp.json").read_text())["mcp"]["servers"][0]
+            Path("broken.json").write_text(json.dumps({"servers":[local, local]}))
             run(server,out/"host","mcp-cancel")
             mcp.shutdown()
+        runtime.check(out/"morph",server)
+        tui.check(out/"morph")
+        server.resume=threading.Event()
+        Path("live-chat.json").write_text(json.dumps({"llm":{"model":"demo","context_window_tokens":100000}}))
+        tui.live_chat(out/"morph",server)
+        with runtime.listener(out/"morph","--config","live-chat.json") as (api,_):
+            tui.live_chat(out/"morph",server,api.url)
         server.shutdown()

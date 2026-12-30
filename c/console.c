@@ -1,0 +1,467 @@
+#include "websocket.h"
+#include <mbedtls/sha256.h>
+#include <mbedtls/base64.h>
+#include <mbedtls/pk.h>
+#include "src/internal.h"
+#include <sys/stat.h>
+#include <sys/random.h>
+#include <sys/socket.h>
+#include <mbedtls/constant_time.h>
+
+#include "console.inc"
+
+typedef struct {
+    char key[65], device[65];
+    long expires;
+} session;
+static session sessions[64];
+static long blocked_until;
+static unsigned failures;
+
+bool console_secret(char out[65]) {
+    unsigned char bytes[32];
+    if (getrandom(bytes, sizeof(bytes), 0) != sizeof(bytes)) return false;
+    for (size_t i = 0; i < sizeof(bytes); i++) snprintf(out + i * 2, 3, "%02x", bytes[i]);
+    return true;
+}
+
+static bool matches(const char *actual, const char *expected) {
+    return actual && expected && *expected && strlen(actual) == strlen(expected) &&
+           !mbedtls_ct_memcmp(actual, expected, strlen(expected));
+}
+
+typedef struct {
+    char id[65], nonce[65];
+    long expires;
+} challenge;
+static challenge challenges[128];
+static char server_id[65];
+
+static bool trust_identity(const cli_options *o) {
+    if (!*server_id) {
+        char *file = state_path(o, "console/trust-id");
+        char *saved = file ? read_document(file) : NULL;
+        char key[65];
+        bool valid = saved && strlen(saved) == 64 && strspn(saved, "0123456789abcdef") == 64;
+        if (valid)
+            strcpy(server_id, saved);
+        else if (file && access(file, F_OK) && console_secret(key) && write_atomic(file, key, 0600))
+            strcpy(server_id, key);
+        free(saved);
+        free(file);
+    }
+    return *server_id != 0;
+}
+
+static int challenge_issue(const cli_options *o, const char *body, char **out) {
+    yyjson_doc *doc = yyjson_read(body, strlen(body), 0);
+    const char *id = json_string(yyjson_doc_get_root(doc), "device_id");
+    int status = 400;
+    if (!id || !*id || strlen(id) > 64 || strpbrk(id, "\r\n")) goto done;
+    status = 500;
+    if (!trust_identity(o)) goto done;
+    challenge *c = challenges;
+    for (size_t i = 1; i < 128; i++)
+        if (challenges[i].expires < c->expires) c = challenges + i;
+    if (!console_secret(c->nonce)) goto done;
+    strcpy(c->id, id);
+    c->expires = now_ms() + 120000;
+    if (asprintf(out, "{\"challenge\":\"%s\",\"server_id\":\"%s\"}", c->nonce, server_id) < 0) *out = NULL;
+    status = *out ? 200 : 500;
+done:
+    yyjson_doc_free(doc);
+    return status;
+}
+
+static bool trust_key(const char *encoded, const char *id, V *login) {
+    unsigned char der[384], sig[80], hash[32];
+    size_t n;
+    if (!encoded || strlen(encoded) > 512 ||
+        mbedtls_base64_decode(der, sizeof der, &n, (const unsigned char *)encoded, strlen(encoded)))
+        return false;
+    mbedtls_pk_context key;
+    mbedtls_pk_init(&key);
+    bool valid = !mbedtls_pk_parse_public_key(&key, der, n) && mbedtls_pk_can_do(&key, MBEDTLS_PK_ECDSA) &&
+                 mbedtls_ecp_keypair_get_group_id(mbedtls_pk_ec(key)) == MBEDTLS_ECP_DP_SECP256R1;
+    if (valid && login) {
+        valid = false;
+        const char *nonce = json_string(login, "challenge"), *signature = json_string(login, "signature");
+        for (size_t i = 0; i < 128; i++) {
+            challenge *c = challenges + i;
+            if (c->expires <= now_ms() || !matches(nonce, c->nonce) || !eq(id, c->id)) continue;
+            c->expires = 0;
+            char message[256];
+            int len = snprintf(message, sizeof message, "mistermorph-console-device-trust-v1\n%s\n%s\n%s",
+                               server_id, id, nonce);
+            valid = len > 0 && len < (int)sizeof message && signature && strlen(signature) <= 112 &&
+                    !mbedtls_base64_decode(sig, sizeof sig, &n, (const unsigned char *)signature,
+                                           strlen(signature)) &&
+                    n && !mbedtls_sha256((unsigned char *)message, len, hash, 0) &&
+                    !mbedtls_pk_verify(&key, MBEDTLS_MD_SHA256, hash, sizeof hash, sig, n);
+            break;
+        }
+    }
+    mbedtls_pk_free(&key);
+    return valid;
+}
+
+static int devices(const cli_options *o, const char *password, session *current, bool post,
+                   const char *resource, const char *body, char **out) {
+    char *file = NULL;
+    yyjson_mut_doc *d = console_registry(o, "console/devices.json", &file);
+    J *rows = yyjson_mut_doc_get_root(d), *row;
+    yyjson_doc *doc = post ? yyjson_read(body, strlen(body), 0) : NULL;
+    V *input = yyjson_doc_get_root(doc);
+    const char *id = json_string(input, "id") ?: "";
+    int status = 500;
+    if (!rows) goto done;
+    J *result = yyjson_mut_obj(d);
+    size_t n, i;
+    time_t now = time(NULL);
+    char key[65];
+    if (eq(resource, "auth/trust/login")) {
+        status = 401;
+        id = json_string(yyjson_obj_get(input, "device"), "id") ?: "";
+        each(rows, i, n, row) if (eq(id, str(row, "id")) &&
+                                  yyjson_mut_get_sint(get(row, "expires_at")) > now && strlen(id) == 64 &&
+                                  trust_key(str(row, "public_key"), id, input)) {
+            strcpy(current->device, id);
+            status = 200;
+            break;
+        }
+        goto done;
+    }
+    if (post && eq(resource, "auth/devices/trust")) {
+        if (!matches(json_string(input, "password"), password)) {
+            status = 403;
+            goto done;
+        }
+        const char *public_key = json_string(input, "public_key");
+        if (!trust_key(public_key, NULL, NULL)) {
+            status = 400;
+            goto done;
+        }
+        const char *name = json_string(input, "name") ?: "Browser";
+        if (!name || !*name || strlen(name) > 96) {
+            status = 400;
+            goto done;
+        }
+        if (*current->device) {
+            status = 409;
+            goto done;
+        }
+        for (i = count(rows); i; i--)
+            if (yyjson_mut_get_sint(get(at(rows, i - 1), "expires_at")) <= now)
+                yyjson_mut_arr_remove(rows, i - 1);
+        if (count(rows) >= 64 || !trust_identity(o) || !console_secret(key)) goto done;
+        row = yyjson_mut_arr_add_obj(d, rows);
+        yyjson_mut_obj_add_str(d, row, "name", name);
+        yyjson_mut_obj_add_str(d, row, "id", key);
+        yyjson_mut_obj_add_str(d, row, "public_key", public_key);
+        yyjson_mut_obj_add_int(d, row, "expires_at", now + 90 * 86400);
+        if (!console_save(file, rows)) goto done;
+        strcpy(current->device, key);
+        yyjson_mut_obj_add_str(d, result, "device_id", key);
+        yyjson_mut_obj_add_bool(d, result, "trusted", true);
+        yyjson_mut_obj_add_str(d, result, "server_id", server_id);
+    } else if (post && eq(resource, "auth/devices/revoke")) {
+        if (!*id) {
+            status = 400;
+            goto done;
+        }
+        each(rows, i, n, row) if (eq(str(row, "id"), id)) break;
+        if (i >= count(rows)) {
+            status = 404;
+            goto done;
+        }
+        yyjson_mut_arr_remove(rows, i);
+        if (!console_save(file, rows)) goto done;
+        for (i = 0; i < 64; i++)
+            if (eq(sessions[i].device, id)) memset(&sessions[i], 0, sizeof(session));
+        yyjson_mut_obj_add_bool(d, result, "ok", true);
+    } else if (!post && eq(resource, "auth/devices")) {
+        J *items = yyjson_mut_obj_add_arr(d, result, "items");
+        each(rows, i, n, row) {
+            yyjson_mut_obj_remove_key(row, "public_key");
+            yyjson_mut_obj_add_bool(d, row, "current", eq(current->device, str(row, "id")));
+            yyjson_mut_arr_append(items, yyjson_mut_val_mut_copy(d, row));
+        }
+    } else {
+        status = 404;
+        goto done;
+    }
+    *out = yyjson_mut_val_write(result, 0, NULL);
+    status = *out ? 200 : 500;
+done:
+    free(file);
+    yyjson_doc_free(doc);
+    yyjson_mut_doc_free(d);
+    return status;
+}
+
+// Each ticket is single-use and bound to the issuing login session.
+// The listener owns the sockets. A slow reader reconnects by HTTP.
+typedef struct {
+    session *owner;
+    char key[65], ticket[65], task[32], *previous;
+    long deadline, next;
+    int fd;
+} stream;
+static stream streams[64];
+
+static int stream_ticket(session *owner, const char *body, char **out) {
+    yyjson_doc *d = yyjson_read(body, strlen(body), 0);
+    V *v = yyjson_doc_get_root(d);
+    const char *id = json_string(v, "task_id");
+    int status = 400;
+    if (!yyjson_is_obj(v) || (yyjson_obj_get(v, "task_id") && (!id || !*id || strlen(id) >= 32))) goto done;
+    status = 503;
+    for (size_t i = 0; i < 64; i++) {
+        stream *s = streams + i;
+        if (s->owner) continue;
+        if (!console_secret(s->ticket)) break;
+        s->owner = owner;
+        s->deadline = now_ms() + 30000;
+        s->fd = -1;
+        strcpy(s->key, owner->key);
+        strcpy(s->task, id ?: "");
+        if (asprintf(out, "{\"ticket\":\"%s\",\"expires_in\":30}", s->ticket) < 0) *out = NULL;
+        status = *out ? 200 : 500;
+        break;
+    }
+done:
+    yyjson_doc_free(d);
+    return status;
+}
+
+int console_upgrade(int fd, const char *resource, const char *key) {
+    char accept[32];
+    if (!ws_accept(accept, key)) return 400;
+    const char *query = strchr(resource, '?');
+    if (!query || strncmp(query, "?ticket=", 8)) return 401;
+    long now = now_ms();
+    for (size_t i = 0; i < 64; i++) {
+        stream *s = streams + i;
+        if (!s->owner || s->fd >= 0 || s->deadline <= now || !matches(query + 8, s->ticket) ||
+            s->owner->expires <= now || !matches(s->key, s->owner->key))
+            continue;
+        if ((*s->task && strncmp(resource, "stream/ws?", 10)) ||
+            (!*s->task && strncmp(resource, "notifications/ws?", 17)))
+            return 403;
+        char header[256];
+        int n = snprintf(header, sizeof header,
+                         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: "
+                         "Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+                         accept);
+        if (!send_all(fd, header, n)) return 0;
+        s->fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+        s->ticket[0] = 0;
+        return 0;
+    }
+    return 401;
+}
+
+static bool stream_update(stream *s, morph_runtime *rt, long now) {
+    if (!rt || s->owner->expires <= now || !matches(s->key, s->owner->key)) return false;
+    if (s->fd < 0) return now < s->deadline;
+    if (now < s->next) return true;
+    struct pollfd poller = {s->fd, POLLIN, 0};
+    if (poll(&poller, 1, 0) > 0) return false;
+    s->next = now + (*s->task ? 80 : 1000);
+    char *json = *s->task ? morph_task_json(rt, s->task, false) : morph_notifications_json(rt);
+    if (!json) return false;
+    if (s->previous && eq(json, s->previous)) {
+        free(json);
+        return true;
+    }
+    free(s->previous);
+    s->previous = json;
+    unsigned char header[10];
+    size_t n = strlen(json), k = ws_header(header, 1, n);
+    struct iovec vec[] = {{header, k}, {json, n}};
+    struct msghdr msg = {.msg_iov = vec, .msg_iovlen = 2};
+    return sendmsg(s->fd, &msg, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)(k + n);
+}
+
+int console_tick(morph_runtime *rt) {
+    long now = now_ms();
+    int timeout = 250;
+    for (size_t i = 0; i < 64; i++) {
+        stream *s = streams + i;
+        if (!s->owner) continue;
+        if (!stream_update(s, rt, now)) {
+            if (s->fd >= 0) {
+                send(s->fd, "\x88\x00", 2, MSG_DONTWAIT | MSG_NOSIGNAL);
+                close(s->fd);
+            }
+            free(s->previous);
+            *s = (stream){0};
+        } else if (s->fd >= 0 && *s->task)
+            timeout = 80;
+    }
+    return timeout;
+}
+
+int console_api(morph_runtime *rt, endpoint *host, const cli_options *o, const char *token,
+                const char *bearer, bool post, char *resource, const char *body, char **out) {
+    long now = now_ms();
+    const char *expected = o->password && *o->password ? o->password : token;
+    if (post && eq(resource, "auth/trust/challenge")) return challenge_issue(o, body, out);
+    bool trusted = post && eq(resource, "auth/trust/login");
+    bool login = trusted || (post && eq(resource, "auth/login"));
+    if (!post && eq(resource, "auth/config")) {
+        *out = strdup("{\"password_required\":true}");
+        return 200;
+    }
+    session *current = NULL, *available = NULL;
+    for (size_t i = 0; i < sizeof(sessions) / sizeof(*sessions); i++) {
+        session *s = sessions + i;
+        if (s->expires <= now)
+            available = s;
+        else if (matches(bearer, s->key))
+            current = s;
+    }
+    if (login) {
+        if (now < blocked_until) return 429;
+        if (!available) return 503;
+        memset(available, 0, sizeof(*available));
+        yyjson_doc *d = yyjson_read(body, strlen(body), 0);
+        const char *password = json_string(yyjson_doc_get_root(d), "password");
+        bool ok = trusted ? devices(o, expected, available, post, resource, body, out) == 200
+                          : matches(password, expected);
+        yyjson_doc_free(d);
+        if (!ok) {
+            if (++failures >= 5) {
+                blocked_until = now + 30000;
+                failures = 0;
+            }
+            return 401;
+        }
+        failures = 0;
+        if (!available || !console_secret(available->key)) return 503;
+        current = available;
+    }
+    if (!current && !matches(bearer, token)) return 401;
+    if (login || (post && eq(resource, "auth/renew"))) {
+        if (!current) return 401;
+        current->expires = now + o->ttl;
+        time_t when = time(NULL) + o->ttl / 1000;
+        char stamp[32];
+        struct tm utc;
+        gmtime_r(&when, &utc);
+        strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+        if (asprintf(out,
+                     "{\"ok\":true,\"authenticated\":true,\"access_token\":\"%s\",\"token_type\":\"Bearer\","
+                     "\"expires_at\":\"%s\"}",
+                     current->key, stamp) < 0) {
+            *out = NULL;
+            return 500;
+        }
+        return 200;
+    }
+    if (post && eq(resource, "auth/logout")) {
+        if (current) memset(current, 0, sizeof(*current));
+        *out = strdup("{\"ok\":true}");
+        return 200;
+    }
+    if (!strncmp(resource, "auth/devices", 12))
+        return current ? devices(o, expected, current, post, resource, body, out) : 401;
+    if (post && eq(resource, "stream/ticket")) return current ? stream_ticket(current, body, out) : 401;
+    if (!post && eq(resource, "notifications/events")) {
+        *out = morph_notifications_json(rt);
+        return *out ? 200 : 500;
+    }
+    if (!strncmp(resource, "settings/console/pairing", 24) || eq(resource, "pairing/reconnect"))
+        return pairing_api(host, post, resource, out);
+    if (!strncmp(resource, "shutdown", 8)) return 403;
+    return console_admin(rt, o, post, resource, body, out);
+}
+
+bool send_all(int fd, const void *data, size_t n) {
+    const char *s = data;
+    while (n) {
+        ssize_t sent = send(fd, s, n, MSG_NOSIGNAL);
+        if (sent <= 0) return false;
+        s += sent;
+        n -= sent;
+    }
+    return true;
+}
+
+static const char *mime(const char *file) {
+    const char *ext = strrchr(file, '.');
+    if (!ext) return NULL;
+    if (eq(ext, ".html")) return "text/html; charset=utf-8";
+    if (eq(ext, ".js") || eq(ext, ".mjs")) return "text/javascript";
+    if (eq(ext, ".css")) return "text/css";
+    if (eq(ext, ".woff2")) return "font/woff2";
+    if (eq(ext, ".ico")) return "image/x-icon";
+    if (eq(ext, ".svg")) return "image/svg+xml";
+    if (eq(ext, ".png")) return "image/png";
+    if (eq(ext, ".wasm")) return "application/wasm";
+    if (eq(ext, ".json")) return "application/json";
+    return NULL;
+}
+
+// Static requests never follow links and never expose the state directory by default.
+int console_asset(int fd, const cli_options *o, char *path, bool head) {
+    path[strcspn(path, "?#")] = 0;
+    if (strpbrk(path, "%\\") || *path == '.' || strstr(path, "/.")) return 404;
+    const char *file = *path && strchr(path, '.') ? path : "index.html";
+    const char *type = mime(file), *content = console_page;
+    if (eq(path, "api/pwa/manifest.webmanifest")) {
+        type = "application/manifest+json";
+        content = console_manifest;
+    } else if (eq(path, "api/pwa/icon")) {
+        type = "image/svg+xml";
+        content = console_icon;
+    } else if (eq(path, "console_sw.js"))
+        content = console_worker;
+    if (!type) return 404;
+    int input = -1;
+    size_t n = strlen(content);
+    if (o->static_dir && *o->static_dir) {
+        input = open(o->static_dir, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
+        if (input < 0) return 404;
+        char copy[1024];
+        if (strlen(file) >= sizeof(copy)) {
+            close(input);
+            return 404;
+        }
+        strcpy(copy, file);
+        char *rest = copy, *part;
+        while ((part = strsep(&rest, "/"))) {
+            int next = openat(input, part,
+                              O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (rest ? O_DIRECTORY : 0));
+            close(input);
+            if (next < 0) return 404;
+            input = next;
+        }
+        struct stat st;
+        if (fstat(input, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+            close(input);
+            return 404;
+        }
+        n = st.st_size;
+    } else if (content == console_page && !eq(file, "index.html"))
+        return 404;
+    char header[512];
+    int len = snprintf(
+        header, sizeof(header),
+        "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: "
+        "no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
+        type, n);
+    if (send_all(fd, header, len) && !head) {
+        if (input < 0)
+            send_all(fd, content, n);
+        else
+            while (n) {
+                char buf[16384];
+                ssize_t got = read(input, buf, n < sizeof(buf) ? n : sizeof(buf));
+                if (got <= 0 || !send_all(fd, buf, got)) break;
+                n -= got;
+            }
+    }
+    if (input >= 0) close(input);
+    return 0;
+}

@@ -88,7 +88,7 @@ var sharedJournals = sqlitedb.NewShared()
 func acquire(dir string) (*sql.DB, func(), error) {
 	path := filepath.Join(dir, DBFilename)
 	db, release, err := sharedJournals.Acquire(path, func() (*sql.DB, error) {
-		return sqlitedb.OpenWithOptions(context.Background(), path, migrations(dir), sqlitedb.Options{Durable: true})
+		return sqlitedb.OpenWithOptions(context.Background(), path, Migrations(dir), sqlitedb.Options{Durable: true})
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("open journal: %w", err)

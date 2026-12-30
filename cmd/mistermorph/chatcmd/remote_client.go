@@ -118,7 +118,7 @@ func (c *remoteClient) connect(ctx context.Context) error {
 	if err := c.request(ctx, "GET", "/health", nil, &h); err != nil {
 		return err
 	}
-	if h.Mode != "console" {
+	if h.Mode != "console" && h.Mode != "morph-c" {
 		return errors.New("endpoint is not a Console runtime")
 	}
 	var p pagination.Page[taskdomain.TopicInfo]

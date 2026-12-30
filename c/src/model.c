@@ -1,4 +1,36 @@
 #include "internal.h"
+#include <chacha/subscription.h>
+#include <sys/random.h>
+#include <limits.h>
+
+// Select once when the engine loads. The returned name belongs to route.
+const char *main_profile(V *route) {
+    if (!route) return "default";
+    if (yyjson_is_str(route)) return yyjson_get_str(route);
+    if (!yyjson_is_obj(route)) return NULL;
+    const char *name = json_string(route, "profile");
+    V *list = yyjson_obj_get(route, "candidates"), *item;
+    if (list && !yyjson_is_arr(list)) return NULL;
+    if (!yyjson_arr_size(list)) return name && *name ? name : "default";
+    if (name && *name) return NULL;
+    size_t i, n;
+    uint64_t total = 0;
+    yyjson_arr_foreach(list, i, n, item) {
+        uint64_t weight = yyjson_get_uint(yyjson_obj_get(item, "weight"));
+        const char *profile = json_string(item, "profile");
+        if (!weight || weight > INT_MAX || !profile || !*profile || total > UINT64_MAX - weight) return NULL;
+        total += weight;
+    }
+    uint64_t pick;
+    if (getrandom(&pick, sizeof pick, 0) != sizeof pick) return NULL;
+    pick %= total;
+    yyjson_arr_foreach(list, i, n, item) {
+        uint64_t weight = yyjson_get_uint(yyjson_obj_get(item, "weight"));
+        if (pick < weight) return json_string(item, "profile");
+        pick -= weight;
+    }
+    return NULL;
+}
 
 typedef struct {
     morph_run *run;
@@ -9,6 +41,7 @@ static int forward(void *data, const chacha_event *event) {
     stream_state *s = data;
     morph_config *cfg = &s->run->engine->cfg;
     if (!morph_remaining_ms(s->run)) return 1;
+    if (event->text && event->text_len) preview_text(s->run, event->text, event->text_len);
     if (!cfg->stream || s->run->depth) return 0;
     s->emitted = true;
     if (!cfg->stream(cfg->data, event)) return 0;
@@ -56,7 +89,7 @@ static chacha_result *request(morph_run *r, chacha_config profile, J *history, b
         }
     }
     size_t nt = 0;
-    if (!summary)
+    if (!summary && !get(r->state, "conclude"))
         for (i = 0; i < r->engine->n; i++) {
             morph_tool *t = &r->engine->tools[i];
             if (visible(r, t)) tools[nt++] = t->definition;
@@ -64,8 +97,11 @@ static chacha_result *request(morph_run *r, chacha_config profile, J *history, b
     int left = morph_remaining_ms(r);
     if (!left) goto done;
     if (!profile.timeout_ms || profile.timeout_ms > left) profile.timeout_ms = left;
-    chacha_client *client = chacha_client_new(&profile, err);
-    if (!client) goto done;
+    const morph_config *cfg = &r->engine->cfg;
+    bool subscription = cfg->subscription_token && profile.provider &&
+                        (eq(profile.provider, "openai_codex") || eq(profile.provider, "xai_oauth"));
+    chacha_client *client = subscription ? NULL : chacha_client_new(&profile, err);
+    if (!subscription && !client) goto done;
     chacha_request req = {.model = profile.model,
                           .messages = messages,
                           .message_count = n,
@@ -75,7 +111,6 @@ static chacha_result *request(morph_run *r, chacha_config profile, J *history, b
                           .options.discard_raw = true,
                           .on_stream = summary ? NULL : forward,
                           .context = stream};
-    const morph_config *cfg = &r->engine->cfg;
     char *raw = NULL;
     if (cfg->cache_key && !get(r->state, "omit_cache")) {
         yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
@@ -86,7 +121,56 @@ static chacha_result *request(morph_run *r, chacha_config profile, J *history, b
         req.options.raw_json = raw;
     }
     if (!get(r->state, "omit_temperature")) req.options.temperature = cfg->temperature;
-    result = chacha_chat(client, &req, err);
+    int window = context_window(cfg->context_tokens, profile.provider, profile.model);
+    if (!summary && r->managed) {
+        preview_text(r, NULL, 0);
+        size_t bytes = r->history_bytes;
+        if (!bytes) {
+            char *json = yyjson_mut_val_write(history, 0, &bytes);
+            free(json);
+        }
+        for (size_t k = 0; k < nt; k++)
+            if (tools[k].parameters_json) bytes += strlen(tools[k].parameters_json);
+        pthread_mutex_lock(&r->lock);
+        r->usage = (context_usage){.input = (bytes + 3) / 4, .window = window, .estimated = true};
+        pthread_mutex_unlock(&r->lock);
+    }
+    if (cfg->inspect) cfg->inspect(cfg->observer, &req, summary);
+    RUN_LOG(r, MORPH_DEBUG, summary ? "summary_start" : "llm_call_start", .model = profile.model,
+            .provider = profile.provider, .messages = n);
+    long started = now_ms();
+    chacha_config_view view;
+    if (subscription) {
+        chacha_subscription sub = {.backend = eq(profile.provider, "xai_oauth") ? "xai" : "codex",
+                                   .ca_file = profile.ca_file,
+                                   .token_file = cfg->subscription_token,
+                                   .timeout_ms = profile.timeout_ms,
+                                   .cancel_fd = &r->wake[0]};
+        result = chacha_subscription_chat(&sub, &req, err);
+        view = (chacha_config_view){.provider = profile.provider, .model = profile.model};
+    } else {
+        result = chacha_chat(client, &req, err);
+        view = chacha_get_config(client);
+    }
+    if (result)
+        RUN_LOG(r, MORPH_DEBUG, summary ? "summary_done" : "llm_call_done", .model = profile.model,
+                .duration_ms = now_ms() - started, .tokens = result->usage.total_tokens);
+    if (!summary && result && result->usage.prompt_tokens && r->managed) {
+        pthread_mutex_lock(&r->lock);
+        r->usage = (context_usage){.input = result->usage.prompt_tokens, .window = window};
+        pthread_mutex_unlock(&r->lock);
+    }
+    if (result && cfg->report) {
+        morph_request_info info = {.profile = view,
+                                   .usage = &result->usage,
+                                   .task_id = r->task_id,
+                                   .topic = r->depth ? NULL : r->topic,
+                                   .run_id = yyjson_mut_get_uint(get(r->state, "id")),
+                                   .duration_ms = now_ms() - started,
+                                   .window = window,
+                                   .summary = summary};
+        cfg->report(cfg->report_data, &info);
+    }
     free(raw);
     if (result && cfg->usage) cfg->usage(cfg->data, profile.model, &result->usage);
     chacha_client_free(client);
@@ -113,12 +197,17 @@ static bool accept(morph_run *r, chacha_result *result) {
     if (!choice->tool_call_count &&
         (!choice->text || !*choice->text || !choice->text[strspn(choice->text, " \t\n\r")]))
         return false;
+    strmap ids = {0};
     for (size_t i = 0; i < choice->tool_call_count; i++) {
         chacha_tool_call *t = &choice->tool_calls[i];
-        if (!t->name || !*t->name || !t->id || !*t->id) return false;
-        for (size_t j = 0; j < i; j++)
-            if (eq(t->id, choice->tool_calls[j].id)) return false;
+        if (!t->name || !*t->name || !t->id || !*t->id ||
+            (choice->tool_call_count > 1 && !map_slot(&ids, t->id, "", true))) {
+            free(ids.entries);
+            return false;
+        }
     }
+    free(ids.entries);
+    if (choice->tool_call_count > 1 && ids.used != choice->tool_call_count) return false;
     J *m = message(r, "assistant", choice->text ? choice->text : "");
     put(r, m, "reasoning", choice->reasoning_content);
     put(r, m, "encrypted", choice->encrypted_content);
@@ -134,6 +223,8 @@ static bool accept(morph_run *r, chacha_result *result) {
                 yyjson_mut_arr_remove_last(r->history);
                 return false;
             }
+            const char *thought = json_string(root, "thought");
+            if (thought) RUN_LOG(r, MORPH_INFO, "final_thought", .thought = thought);
             put(r, m, "text", output);
         }
         yyjson_doc_free(doc);
@@ -158,11 +249,24 @@ bool ask_model(morph_run *r) {
     bool recovered = false;
     for (int p = 0; p <= (cfg->fallback.model != NULL); ++p) {
         chacha_config profile = p ? cfg->fallback : cfg->model;
+        if (p) RUN_LOG(r, MORPH_WARN, "llm_fallback", .model = profile.model);
         for (int i = 0; morph_remaining_ms(r); ++i) {
             stream_state stream = {.run = r};
             chacha_error err = {0};
             chacha_result *result = request(r, profile, r->history, false, &stream, &err);
             if (result) {
+                if (cfg->token_budget > 0 && morph_tokens(r) > (uint64_t)cfg->token_budget &&
+                    result->choice_count && result->choices[0].tool_call_count) {
+                    chacha_result_free(result);
+                    if (get(r->state, "conclude")) {
+                        strcpy(r->error, "token budget exceeded");
+                        return false;
+                    }
+                    number(r, r->state, "conclude", 1);
+                    message(r, "user",
+                            "The token budget is exhausted. Give a final answer without using tools.");
+                    continue;
+                }
                 bool valid = accept(r, result);
                 chacha_result_free(result);
                 if (valid) {
@@ -172,6 +276,8 @@ bool ask_model(morph_run *r) {
                 err.code = CHACHA_PROTOCOL;
             }
             snprintf(r->error, sizeof(r->error), "model error %d (HTTP %d)", err.code, err.http_status);
+            RUN_LOG(r, MORPH_WARN, "llm_call_error", .model = profile.model, .attempt = i + 1,
+                    .http_status = err.http_status, .error = r->error);
             if (stream.emitted || err.code == CHACHA_CANCELLED || err.code == CHACHA_CALLBACK) return false;
             if (err.http_status == 400 &&
                 (strstr(err.message, "unsupported") || strstr(err.message, "not supported") ||
@@ -192,7 +298,9 @@ bool ask_model(morph_run *r) {
                 if (!compact(r, true)) return false;
                 continue;
             }
-            if (i >= cfg->retries ||
+            int retries =
+                err.code == CHACHA_PROTOCOL && cfg->parse_retries > 0 ? cfg->parse_retries : cfg->retries;
+            if (i >= retries ||
                 !(err.http_status == 429 || err.http_status >= 500 || err.code == CHACHA_TIMEOUT ||
                   err.code == CHACHA_NETWORK || err.code == CHACHA_PROTOCOL))
                 break;

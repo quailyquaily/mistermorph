@@ -22,37 +22,47 @@ bool morph_append(morph_run *r, const chacha_message *s) {
     return true;
 }
 
+int context_window(int configured, const char *provider, const char *model) {
+    if (configured || !model) return configured;
+    if (!provider) provider = "openai";
+    for (size_t i = 0; i < sizeof(windows) / sizeof(*windows); i++)
+        if (eq(provider, windows[i].provider) && eq(model, windows[i].model)) return windows[i].tokens;
+    return 0;
+}
+
 // Keep the original task and the most recent complete interaction. Never cut
 // between an assistant tool call and the corresponding tool observations.
 bool compact(morph_run *r, bool force) {
     morph_config *cfg = &r->engine->cfg;
-    int budget = cfg->context_tokens;
-    if (!budget) {
-        const char *provider = cfg->model.provider ? cfg->model.provider : "openai";
-        for (size_t i = 0; i < sizeof(windows) / sizeof(*windows); ++i) {
-            if (eq(provider, windows[i].provider) && eq(cfg->model.model, windows[i].model)) {
-                budget = windows[i].tokens;
-                break;
-            }
-        }
-    }
+    int budget = context_window(cfg->context_tokens, cfg->model.provider, cfg->model.model);
+    r->history_bytes = 0;
     if (!budget && !force) return true;
     size_t bytes = 0;
     char *json = yyjson_mut_val_write(r->history, 0, &bytes);
     if (!json) return false;
     free(json);
+    r->history_bytes = bytes;
     size_t reserve = cfg->output_reserve > 0 ? (size_t)cfg->output_reserve : (size_t)budget / 4;
     for (size_t i = 0; i < r->engine->n; i++) {
         const char *schema = r->engine->tools[i].definition.parameters_json;
         if (schema) bytes += strlen(schema);
     }
     if (!force && bytes / 4 + reserve < (size_t)budget) return true;
-    size_t cut = count(r->history) - 1;
-    while (cut > 2 && eq(str(at(r->history, cut), "role"), "tool")) --cut;
+    // Mutable yyjson arrays are linked. Repeated indexing would be quadratic.
+    size_t cut = 0, i, len;
+    J *item;
+    each(r->history, i, len, item) {
+        if (!eq(str(item, "role"), "tool")) cut = i;
+    }
+    size_t turn = yyjson_mut_get_uint(get(r->state, "turn"));
+    // Summarize previous turns first. During later tool loops keep the current
+    // user's request verbatim beside the summary and last complete interaction.
+    J *current = turn && cut > turn ? at(r->history, turn) : NULL;
     if (cut <= 2) return !force;
     J *prefix = yyjson_mut_arr(r->doc);
-    for (size_t i = 0; i < cut; i++) {
-        J *m = yyjson_mut_val_mut_copy(r->doc, at(r->history, i));
+    each(r->history, i, len, item) {
+        if (i >= cut) break;
+        J *m = yyjson_mut_val_mut_copy(r->doc, item);
         if (eq(str(m, "role"), "tool") && strlen(str(m, "text")) > 4096)
             put(r, m, "text", "[older large tool output omitted]");
         if (get(m, "url") || get(m, "base64")) {
@@ -80,6 +90,8 @@ bool compact(morph_run *r, bool force) {
     chacha_result_free(res);
     yyjson_mut_arr_remove_range(r->history, 2, cut - 2);
     yyjson_mut_arr_insert(r->history, summary, 2);
+    if (current) yyjson_mut_arr_insert(r->history, current, 3);
+    if (turn) number(r, r->state, "turn", 3);
     // Reclaim discarded tool output and temporary summary input.
     yyjson_mut_doc *next = yyjson_mut_doc_mut_copy(r->doc, NULL);
     if (!next) return false;
@@ -87,5 +99,6 @@ bool compact(morph_run *r, bool force) {
     r->doc = next;
     r->state = yyjson_mut_doc_get_root(next);
     r->history = get(r->state, "messages");
+    r->history_bytes = 0;
     return true;
 }

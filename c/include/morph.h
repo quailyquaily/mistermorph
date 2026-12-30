@@ -25,13 +25,52 @@ typedef struct {
 bool morph_estimate(const char *provider, const char *model, const chacha_usage *, morph_cost *);
 
 typedef struct {
+    chacha_config_view profile;
+    const chacha_usage *usage;
+    const char *task_id, *topic;
+    uint64_t run_id;
+    long duration_ms;
+    int window;
+    bool summary;
+} morph_request_info;
+
+// Optional lifecycle observer. Fields are borrowed for the duration of the call.
+// The observer may run concurrently. Treat tool arguments and skill text as private.
+typedef enum { MORPH_DEBUG, MORPH_INFO, MORPH_WARN, MORPH_ERR } morph_level;
+typedef struct {
+    morph_level level;
+    const char *event, *file;
+    int line;
+    const char *task_id, *model, *provider, *tool, *params, *skill, *content, *thought, *error, *source,
+        *listen;
+    uint64_t run_id, step, tokens;
+    long duration_ms;
+    size_t messages;
+    int http_status, attempt;
+} morph_event;
+
+typedef struct {
     chacha_config model, fallback;
+    void (*log)(void *, const morph_event *);
+    void *log_data;
     const char *system, *directory, *cache_key;
+    const char *fetch_origin, *search_url;
+    const char *acp_config, *subscription_token;
+    // system overrides the entire generated prompt. The other fields configure its inputs.
+    const char *persona_dir, *identity, *soul;
+    const char *const *skill_roots, *const *skills;
+    size_t skill_root_count, skill_count;
     const double *temperature;
     int output_reserve;
+    void *observer;
+    void (*after_step)(void *, morph_run *, uint64_t step);
+    void (*inspect)(void *, const chacha_request *, bool summary);
     void (*checkpoint)(void *, const char *snapshot);
     void (*usage)(void *, const char *model, const chacha_usage *);
+    void (*report)(void *, const morph_request_info *);
+    void *report_data;
     int steps, timeout_ms, retries, context_tokens, max_depth;
+    int parse_retries, token_budget, repeat_limit;
     bool files, shell, workers, plan;
     void *data;
     int (*stream)(void *, const chacha_event *);

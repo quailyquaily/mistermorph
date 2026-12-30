@@ -37,26 +37,28 @@ func TestRunFlagDefaultsMatchConfigDefaults(t *testing.T) {
 	}
 }
 
+var positionalTaskCases = []struct {
+	name      string
+	args      []string
+	want      string
+	wantError string
+}{
+	{name: "quoted", args: []string{"整理今天的日志"}, want: "整理今天的日志"},
+	{name: "words", args: []string{"summarize", "today's", "logs"}, want: "summarize today's logs"},
+	{name: "with flags", args: []string{"summarize logs", "--model", "test-model"}, want: "summarize logs"},
+	{name: "legacy flag", args: []string{"--task", "summarize logs"}, want: "summarize logs"},
+	{name: "dash prefix", args: []string{"--", "--explain this"}, want: "--explain this"},
+	{name: "preserve formatting", args: []string{"  line one\n  line two  "}, want: "line one\n  line two"},
+	{name: "config fallback", args: []string{}, want: "configured task"},
+	{name: "two task sources", args: []string{"--task", "first", "second"}, wantError: "--task"},
+	{name: "empty flag conflict", args: []string{"--task=", "second"}, wantError: "--task"},
+	{name: "heartbeat conflict", args: []string{"--heartbeat", "custom task"}, wantError: "--heartbeat"},
+	{name: "heartbeat false", args: []string{"--heartbeat=false", "custom task"}, want: "custom task"},
+	{name: "blank task", args: []string{" \n "}, wantError: "empty"},
+}
+
 func TestRunPositionalTask(t *testing.T) {
-	for _, tt := range []struct {
-		name      string
-		args      []string
-		want      string
-		wantError string
-	}{
-		{name: "quoted", args: []string{"整理今天的日志"}, want: "整理今天的日志"},
-		{name: "words", args: []string{"summarize", "today's", "logs"}, want: "summarize today's logs"},
-		{name: "with flags", args: []string{"summarize logs", "--model", "test-model"}, want: "summarize logs"},
-		{name: "legacy flag", args: []string{"--task", "summarize logs"}, want: "summarize logs"},
-		{name: "dash prefix", args: []string{"--", "--explain this"}, want: "--explain this"},
-		{name: "preserve formatting", args: []string{"  line one\n  line two  "}, want: "line one\n  line two"},
-		{name: "config fallback", args: []string{}, want: "configured task"},
-		{name: "two task sources", args: []string{"--task", "first", "second"}, wantError: "--task"},
-		{name: "empty flag conflict", args: []string{"--task=", "second"}, wantError: "--task"},
-		{name: "heartbeat conflict", args: []string{"--heartbeat", "custom task"}, wantError: "--heartbeat"},
-		{name: "heartbeat false", args: []string{"--heartbeat=false", "custom task"}, want: "custom task"},
-		{name: "blank task", args: []string{" \n "}, wantError: "empty"},
-	} {
+	for _, tt := range positionalTaskCases {
 		t.Run(tt.name, func(t *testing.T) {
 			viper.Reset()
 			t.Cleanup(viper.Reset)

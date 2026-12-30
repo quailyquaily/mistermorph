@@ -1,22 +1,16 @@
 package agent
 
 import (
-	_ "embed"
 	"sort"
 	"strings"
 
+	"github.com/quailyquaily/mistermorph/agent/prompts"
 	"github.com/quailyquaily/mistermorph/internal/prompttmpl"
 	"github.com/quailyquaily/mistermorph/internal/replyrule"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
-//go:embed prompts/system.md
-var systemPromptTemplateSource string
-
-//go:embed prompts/block_self_observation.md
-var selfObservationBlockSource string
-
-var systemPromptTemplate = prompttmpl.MustParse("agent_system_prompt", systemPromptTemplateSource, nil)
+var systemPromptTemplate = prompttmpl.MustParse("agent_system_prompt", prompts.System, nil)
 
 type systemPromptTemplateBlock struct {
 	Content string
@@ -30,6 +24,7 @@ type systemPromptTemplateSkill struct {
 }
 
 type systemPromptTemplateData struct {
+	Standalone           bool
 	Identity             string
 	Skills               []systemPromptTemplateSkill
 	Blocks               []systemPromptTemplateBlock

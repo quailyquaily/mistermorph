@@ -22,10 +22,9 @@ func taskEvent(id, typ, at, audience string, task map[string]any) Event {
 	}
 }
 
-func TestSearchTextIndexesEachPieceOnce(t *testing.T) {
-	j := openTestJournal(t, t.TempDir())
+func searchTextEvents() []Event {
 	at := "2026-10-01T10:00:00Z"
-	events := []Event{
+	return []Event{
 		taskEvent("e1", "task_upsert", at, "", map[string]any{"id": "t1", "status": "queued", "task": "Where are the release notes?"}),
 		taskEvent("e2", "task_update", at, "", map[string]any{"id": "t1", "status": "running", "task": "Where are the release notes?",
 			"result": map[string]any{"trace": "fetched https://example.com/secret-tool-output"}}),
@@ -37,7 +36,11 @@ func TestSearchTextIndexesEachPieceOnce(t *testing.T) {
 		{ID: "e6", Time: at, Domain: "contacts", Type: "agent_pair_requested", SchemaVersion: 1,
 			Payload: json.RawMessage(`{"note":"release notes"}`)},
 	}
-	for _, event := range events {
+}
+
+func TestSearchTextIndexesEachPieceOnce(t *testing.T) {
+	j := openTestJournal(t, t.TempDir())
+	for _, event := range searchTextEvents() {
 		if _, err := j.Append(event); err != nil {
 			t.Fatalf("Append(%s) error = %v", event.ID, err)
 		}

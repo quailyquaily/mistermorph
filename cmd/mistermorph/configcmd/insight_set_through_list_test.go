@@ -73,37 +73,41 @@ func TestInsight_ConfigSetThroughScalarKeepsTheScalar(t *testing.T) {
 	}
 }
 
+const listConfigBefore = "mcp:\n  servers:\n    - name: alpha\n      args: [one, two]\n    - name: beta\nllm:\n  model: gpt-test\n  routes:\nlogging: info\n"
+
+var listConfigCases = []struct {
+	name    string
+	args    []string
+	unset   bool
+	wantErr bool
+	// want is what the config holds afterwards; "" means it is as it was before.
+	want string
+}{
+	{name: "a whole entry", args: []string{"mcp.servers.1", "{name: gamma}"},
+		want: "mcp:\n  servers:\n    - name: alpha\n      args: [one, two]\n    - {name: gamma}\nllm:\n  model: gpt-test\n  routes:\nlogging: info\n"},
+	{name: "an entry of a list in an entry", args: []string{"mcp.servers.0.args.1", "three"},
+		want: "mcp:\n  servers:\n    - name: alpha\n      args: [one, three]\n    - name: beta\nllm:\n  model: gpt-test\n  routes:\nlogging: info\n"},
+	{name: "an index past the end is refused", args: []string{"mcp.servers.2", "{name: gamma}"}, wantErr: true},
+	{name: "an index past the end on the way is refused", args: []string{"mcp.servers.2.name", "gamma"}, wantErr: true},
+	{name: "a negative index is refused", args: []string{"mcp.servers.-1.name", "gamma"}, wantErr: true},
+	{name: "a key of a list is refused", args: []string{"mcp.servers.name", "gamma"}, wantErr: true},
+	{name: "a key under a scalar deeper down is refused", args: []string{"mcp.servers.0.name.first", "a"}, wantErr: true},
+	{name: "a key under a top-level scalar is refused", args: []string{"logging.level", "debug"}, wantErr: true},
+	{name: "a section set to nothing is made", args: []string{"llm.routes.fast", "cheap"},
+		want: "mcp:\n  servers:\n    - name: alpha\n      args: [one, two]\n    - name: beta\nllm:\n  model: gpt-test\n  routes:\n    fast: cheap\nlogging: info\n"},
+	{name: "a section that is not set is made", args: []string{"tools.bash.enabled", "false"},
+		want: listConfigBefore + "tools:\n  bash:\n    enabled: false\n"},
+	{name: "unset removes an entry", args: []string{"mcp.servers.0"}, unset: true,
+		want: "mcp:\n  servers:\n    - name: beta\nllm:\n  model: gpt-test\n  routes:\nlogging: info\n"},
+	{name: "unset removes a key of an entry", args: []string{"mcp.servers.0.args"}, unset: true,
+		want: "mcp:\n  servers:\n    - name: alpha\n    - name: beta\nllm:\n  model: gpt-test\n  routes:\nlogging: info\n"},
+	{name: "unset of an index past the end changes nothing", args: []string{"mcp.servers.5"}, unset: true},
+	{name: "unset under a scalar changes nothing", args: []string{"llm.model.name"}, unset: true},
+}
+
 func TestConfigSetWalksListsByIndex(t *testing.T) {
-	const before = "mcp:\n  servers:\n    - name: alpha\n      args: [one, two]\n    - name: beta\nllm:\n  model: gpt-test\n  routes:\nlogging: info\n"
-	for _, tc := range []struct {
-		name    string
-		args    []string
-		unset   bool
-		wantErr bool
-		// want is what the config holds afterwards; "" means it is as it was before.
-		want string
-	}{
-		{name: "a whole entry", args: []string{"mcp.servers.1", "{name: gamma}"},
-			want: "mcp:\n  servers:\n    - name: alpha\n      args: [one, two]\n    - {name: gamma}\nllm:\n  model: gpt-test\n  routes:\nlogging: info\n"},
-		{name: "an entry of a list in an entry", args: []string{"mcp.servers.0.args.1", "three"},
-			want: "mcp:\n  servers:\n    - name: alpha\n      args: [one, three]\n    - name: beta\nllm:\n  model: gpt-test\n  routes:\nlogging: info\n"},
-		{name: "an index past the end is refused", args: []string{"mcp.servers.2", "{name: gamma}"}, wantErr: true},
-		{name: "an index past the end on the way is refused", args: []string{"mcp.servers.2.name", "gamma"}, wantErr: true},
-		{name: "a negative index is refused", args: []string{"mcp.servers.-1.name", "gamma"}, wantErr: true},
-		{name: "a key of a list is refused", args: []string{"mcp.servers.name", "gamma"}, wantErr: true},
-		{name: "a key under a scalar deeper down is refused", args: []string{"mcp.servers.0.name.first", "a"}, wantErr: true},
-		{name: "a key under a top-level scalar is refused", args: []string{"logging.level", "debug"}, wantErr: true},
-		{name: "a section set to nothing is made", args: []string{"llm.routes.fast", "cheap"},
-			want: "mcp:\n  servers:\n    - name: alpha\n      args: [one, two]\n    - name: beta\nllm:\n  model: gpt-test\n  routes:\n    fast: cheap\nlogging: info\n"},
-		{name: "a section that is not set is made", args: []string{"tools.bash.enabled", "false"},
-			want: before + "tools:\n  bash:\n    enabled: false\n"},
-		{name: "unset removes an entry", args: []string{"mcp.servers.0"}, unset: true,
-			want: "mcp:\n  servers:\n    - name: beta\nllm:\n  model: gpt-test\n  routes:\nlogging: info\n"},
-		{name: "unset removes a key of an entry", args: []string{"mcp.servers.0.args"}, unset: true,
-			want: "mcp:\n  servers:\n    - name: alpha\n    - name: beta\nllm:\n  model: gpt-test\n  routes:\nlogging: info\n"},
-		{name: "unset of an index past the end changes nothing", args: []string{"mcp.servers.5"}, unset: true},
-		{name: "unset under a scalar changes nothing", args: []string{"llm.model.name"}, unset: true},
-	} {
+	const before = listConfigBefore
+	for _, tc := range listConfigCases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.yaml")
 			if err := os.WriteFile(path, []byte(before), 0o600); err != nil {

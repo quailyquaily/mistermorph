@@ -1,4 +1,4 @@
-#include <morph.h>
+#include <morph_runtime.h>
 #include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -81,6 +81,22 @@ static void *run_second(void *ptr) {
     return NULL;
 }
 
+static bool load_history(void *data, const char *topic, char **out) {
+    assert(!strcmp(topic, "store"));
+    char *saved = *(char **)data;
+    *out = saved ? strdup(saved) : NULL;
+    return true;
+}
+
+static char *stored_topics(void *data) { return strdup(*(char **)data ? "[\"store\"]" : "[]"); }
+
+static bool save_history(void *data, const char *topic, const char *json) {
+    char **saved = data;
+    free(*saved);
+    *saved = strdup(json);
+    return *saved != NULL;
+}
+
 int main(int argc, char **argv) {
     task = argv[1];
     morph_config cfg = {.model = {.model = "demo",
@@ -113,6 +129,13 @@ int main(int argc, char **argv) {
         cfg.context_tokens = 50;
         cfg.files = true;
     }
+    const char *roots[] = {"skills", "other"};
+    if (!strcmp(task, "restore $label")) {
+        cfg.skill_roots = roots;
+        cfg.skill_root_count = 2;
+        cfg.identity = "name: Iris";
+        cfg.soul = "Speak softly";
+    }
     cfg.redact = redact;
     morph_engine *e = morph_new(&cfg);
     assert(e && morph_register(e, (morph_tool){.definition = {.name = "probe",
@@ -120,11 +143,49 @@ int main(int argc, char **argv) {
                                                               .parameters_json = "{\"type\":\"object\"}"},
                                                .execute = probe,
                                                .parallel = true}));
+    if (!strcmp(task, "store")) {
+        char *history = NULL;
+        morph_store store = {
+            .data = &history, .load = load_history, .save = save_history, .topics = stored_topics};
+        for (int i = 0; i < 2; i++) {
+            morph_runtime *rt = morph_runtime_new(e, &store, 1);
+            if (i) {
+                char *topics = morph_page_json(rt, true, NULL, NULL, 10, NULL);
+                char *tasks = morph_page_json(rt, false, "store", NULL, 10, NULL);
+                assert(topics && strstr(topics, "store") && tasks && strstr(tasks, "earlier") &&
+                       strstr(tasks, "archived"));
+                free(topics);
+                free(tasks);
+            }
+            char *id = morph_submit(rt, "store", i ? "later" : "earlier", 0);
+            char *result = morph_task_json(rt, id, true);
+            assert(result && strstr(result, "\"status\":\"done\""));
+            free(result);
+            free(id);
+            morph_runtime_free(rt);
+        }
+        assert(history && !strstr(history, "\"system\""));
+        free(history);
+        morph_free(e);
+        return 0;
+    }
     bool mcp = !strcmp(task, "mcp-cancel");
     char error[256];
-    if (mcp) assert(morph_mcp_load(e, "mcp.json", task, error, sizeof(error)));
+    if (mcp) {
+        assert(!morph_mcp_load(e, "broken.json", task, error, sizeof(error)));
+        assert(!morph_register(e, (morph_tool){.definition.name = "probe", .execute = probe}));
+        assert(morph_mcp_load(e, "mcp.json", task, error, sizeof(error)));
+    }
     current = morph_start(e, task);
     assert(current);
+    if (!strcmp(task, "restore $label")) {
+        char *snapshot = morph_snapshot(current);
+        assert(snapshot && !strstr(snapshot, "private body"));
+        morph_run_free(current);
+        current = morph_restore(e, snapshot);
+        free(snapshot);
+        assert(current);
+    }
     if (!strcmp(task, "parts")) {
         assert(morph_append(current,
                             &(chacha_message){.content = "first", .image_url = "https://example.invalid/a"}));
@@ -170,7 +231,7 @@ int main(int argc, char **argv) {
         s = morph_resume(current, allow);
         morph_run *again = morph_restore(e, snapshot);
         assert(morph_resume(again, true) == MORPH_ERROR);
-        assert(calls == (allow ? 3 : 2));
+        assert(calls == (allow ? 6 : 5));
         morph_run_free(again);
         free(snapshot);
     }
@@ -194,7 +255,7 @@ int main(int argc, char **argv) {
     if (!strcmp(task, "parallel")) assert(calls == 2 && overlap);
     if (stop || !strcmp(task, "cancel") || !strcmp(task, "timeout-shell"))
         assert(s == MORPH_CANCELLED && !calls);
-    else if (!strcmp(task, "truncated"))
+    else if (!strcmp(task, "truncated") || !strcmp(task, "duplicate-id"))
         assert(s == MORPH_ERROR && calls == 0);
     else if (s != MORPH_DONE || strcmp(morph_output(current), "ok")) {
         fprintf(stderr, "status=%d, %s\n", s, morph_output(current));
