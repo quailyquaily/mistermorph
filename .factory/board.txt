@@ -1,58 +1,52 @@
 mistermorph - factory board
 ===========================
-8 at your gates | 0 with the agent | 369 done | 104 sent back
-Drawn Dec 30, 05:05 | https://github.com/quailyquaily/mistermorph
+3 at your gates | 1 with the agent | 377 done | 109 sent back
+Drawn Dec 30, 17:05 | https://github.com/quailyquaily/mistermorph
 
-BACKLOG (4)                                 never built
+BACKLOG (7)                                 never built
     FT351    4d  iOS share extension: verify nsh embedding and App Group handoff
                  (spike)
     FT352    4d  iOS share extension: receive URLs and text into a new topic or
                  Solo
     FT359    3d  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
-    FT391    4h  Replace native Go Telegram runtime with built-in
-                 channel-telegram JS plugin
+    FT400    7h  Replace native Go Lark/Feishu runtime with built-in
+                 channel-lark JS plugin and drop oapi-sdk-go
+    FT401    7h  Replace native Go LINE runtime with built-in channel-line JS
+                 webhook plugin
+    FT402    7h  Replace native Go WeChat runtime and login endpoints with
+                 built-in channel-wechat JS plugin
+    FT403    7h  Replace native Go Mixin runtime with built-in channel-mixin JS
+                 plugin
 
-NEW (0)                                     avg stay 2h
+NEW (1)                                     avg stay 2h
+    FT399    1m  Replace native Go Slack runtime with built-in channel-slack JS
+                 plugin
+
+REVIEW (0)                                  avg stay 31m
     Nothing here
 
-REVIEW (1) [!]                              avg stay 31m
-  * FT396    1m  Add generic interactive QR and verification-code login flow for
-                 channel plugins (round 3)
-                 > Decide: fix or take it
+READY (3) [!]                               avg stay 5h
+  * FT398    1h  Replace native Go WhatsApp runtime with built-in
+                 channel-whatsapp JS plugin (round 2)
+                 > Check, then ship
+  * FT391    1h  Replace native Go Telegram runtime with built-in
+                 channel-telegram JS plugin (round 3)
+                 > Check, then ship
+  * FT397   46m  Replace native Go Bluesky runtime with built-in channel-bluesky
+                 JS plugin (round 3)
+                 > Check, then ship
 
-READY (7) [!]                               avg stay 5h
-  * FT388    6h  Console Canvas tabs: remove the selected blue ring and render
+DONE (377)
+    FT388    8h  Console Canvas tabs: remove the selected blue ring and render
                  unselected plugin logos in grayscale
-                 > Check, then ship
-  * FT389    4h  Console desktop sidebar: render plugin nav items flat without a
+    FT389    8h  Console desktop sidebar: render plugin nav items flat without a
                  Plugins header or collapse
-                 > Check, then ship
-  * FT390    4h  Upgrade pluginchannel with voice transcription, photo/voice
+    FT390    8h  Upgrade pluginchannel with voice transcription, photo/voice
                  media tools, interactive questions, and sender usernames
-                 > Check, then ship
-  * FT392    3h  Remove legacy /pair command, admins pairing config, and
+    FT392    8h  Remove legacy /pair command, admins pairing config, and
                  internal/agentpair
-                 > Check, then ship
-  * FT395    2h  Add inbound HTTP webhook ingress for JavaScript channel plugins
-                 > Check, then ship
-  * FT393    1h  Extend pluginjs host.crypto with HMAC, digests, bounded Gzip,
-                 AES buffer/cache-file ciphers, Ed25519, and X25519 (round 2)
-                 > Check, then ship
-  * FT394    1h  Add binary WebSocket frames, subprotocols, streaming raw
-                 uploadFile, and downloadToCache digests to ChannelHost
-                 (round 2)
-                 > Check, then ship
-
-DONE (369)
-    FT387    8h  Replace global DefaultTransport/AWS monkey-patches with
-                 per-client uniai HTTPClient and fix Realtime WebSocket TTS
-    FT385   16h  Console Canvas tabs: a plugin's logo fills the tab's circle
-    FT386   16h  Console plugin navigation: collapsible Plugins group in the
-                 sidebar and dedicated Plugins slot on phones
-    FT378    1d  Plugin (`plugins/rearview`): zero-privacy closed-vocabulary
-                 diagnostic ledger and freeze Canvas (round 2)
-    ... 365 more in .factory/done/
+    ... 373 more in .factory/done/
 
 * waits for you. [!] a stage that holds one.
 Each item's thread is its file in .factory/<folder>/.
