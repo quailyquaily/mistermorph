@@ -68,3 +68,6 @@ Create `internal/plugins/builtin/channel-telegram` with `.morph-plugin/plugin.js
 
 ## factory · 2026-12-30 00:49
 Update on `internal/agentpair`: `FT392` removes `/pair` and deletes `internal/agentpair` across `telegram`, `slack`, and `mixin`. Once `FT392` is merged into `master`, `internal/agentpair` will already be gone; do not preserve or restore it when building `FT391`.
+
+## factory · 2026-12-30 09:20
+Moved from `backlog/` to `new/`: `FT390` and `FT392`–`FT396` are now merged into `master` (`v0.3.226`).
