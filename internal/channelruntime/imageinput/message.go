@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,11 @@ func BuildUserMessage(content string, model string, imagePaths []string, opts Me
 			continue
 		}
 		mimeType := imagemime.FromPath(path)
+		// What the bytes are comes before what the file is called: a channel may save every
+		// picture under one name (WeChat's are "image.jpg", whatever they are).
+		if sniffed := imagemime.Normalize(http.DetectContentType(raw)); imagemime.SupportedUpload(sniffed) {
+			mimeType = sniffed
+		}
 		if !imagemime.SupportedUpload(mimeType) {
 			logWarn(opts, "image_part_skip_unsupported_format", "path", path, "mime_type", mimeType)
 			continue
