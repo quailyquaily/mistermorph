@@ -9,8 +9,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -101,6 +103,7 @@ type bskyMock struct {
 	membersAsked []string
 	chatNoProxy  []string
 	threadAsked  []string
+	pagesAsked   []string // nsid?cursor=<cursor>, of the list methods that are read in pages
 }
 
 func newBskyMock(t *testing.T) *bskyMock {
@@ -178,6 +181,28 @@ func bskyThreadNode(uri, cid string, author map[string]any, text string, parent 
 		node["parent"] = parent
 	}
 	return node
+}
+
+// bskyPage is the part of a list the query's limit and cursor ask for, and the cursor of the part
+// after it ("" at the end). ok is false when the limit is not one the service takes.
+func bskyPage(query url.Values, list []map[string]any) (page []map[string]any, cursor string, ok bool) {
+	limit := 50
+	if raw := query.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			return nil, "", false
+		}
+		limit = n
+	}
+	start, _ := strconv.Atoi(query.Get("cursor"))
+	if start > len(list) {
+		start = len(list)
+	}
+	end := min(start+limit, len(list))
+	if end < len(list) {
+		cursor = strconv.Itoa(end)
+	}
+	return list[start:end], cursor, true
 }
 
 func (m *bskyMock) writeJSON(w http.ResponseWriter, status int, v any) {
@@ -258,7 +283,12 @@ func (m *bskyMock) serve(w http.ResponseWriter, r *http.Request) {
 				unread = append(unread, convo)
 			}
 		}
-		m.writeJSON(w, http.StatusOK, map[string]any{"convos": unread})
+		page, cursor, ok := bskyPage(query, unread)
+		if !ok {
+			m.xrpcError(w, http.StatusBadRequest, "InvalidRequest", "limit must be between 1 and 100")
+			return
+		}
+		m.writeJSON(w, http.StatusOK, map[string]any{"convos": page, "cursor": cursor})
 
 	case "chat.bsky.convo.listConvoRequests":
 		m.writeJSON(w, http.StatusOK, map[string]any{"requests": m.requests})
@@ -277,7 +307,13 @@ func (m *bskyMock) serve(w http.ResponseWriter, r *http.Request) {
 		m.writeJSON(w, http.StatusOK, map[string]any{})
 
 	case "chat.bsky.convo.getMessages":
-		m.writeJSON(w, http.StatusOK, map[string]any{"messages": m.messages[query.Get("convoId")]})
+		page, cursor, ok := bskyPage(query, m.messages[query.Get("convoId")])
+		if !ok {
+			m.xrpcError(w, http.StatusBadRequest, "InvalidRequest", "limit must be between 1 and 100")
+			return
+		}
+		m.pagesAsked = append(m.pagesAsked, nsid+"?cursor="+query.Get("cursor"))
+		m.writeJSON(w, http.StatusOK, map[string]any{"messages": page, "cursor": cursor})
 
 	case "chat.bsky.convo.updateRead":
 		var body struct{ ConvoID, MessageID string }
@@ -318,12 +354,27 @@ func (m *bskyMock) serve(w http.ResponseWriter, r *http.Request) {
 		m.writeJSON(w, http.StatusOK, map[string]any{"id": fmt.Sprintf("out-%d", len(m.sent)), "rev": "rz", "text": body.Message.Text})
 
 	case "app.bsky.notification.listNotifications":
-		m.writeJSON(w, http.StatusOK, map[string]any{"notifications": m.notifications})
+		page, cursor, ok := bskyPage(query, m.notifications)
+		if !ok {
+			m.xrpcError(w, http.StatusBadRequest, "InvalidRequest", "limit must be between 1 and 100")
+			return
+		}
+		m.pagesAsked = append(m.pagesAsked, nsid+"?cursor="+query.Get("cursor"))
+		m.writeJSON(w, http.StatusOK, map[string]any{"notifications": page, "cursor": cursor})
 
 	case "app.bsky.notification.updateSeen":
 		var body struct{ SeenAt string }
 		_ = json.Unmarshal(raw, &body)
 		m.seenAt = append(m.seenAt, body.SeenAt)
+		// Everything indexed up to that time is read, and nothing after it.
+		if seenAt, err := time.Parse(time.RFC3339Nano, body.SeenAt); err == nil {
+			for _, n := range m.notifications {
+				indexed, _ := n["indexedAt"].(string)
+				if at, err := time.Parse(time.RFC3339Nano, indexed); err == nil && !at.After(seenAt) {
+					n["isRead"] = true
+				}
+			}
+		}
 		m.writeJSON(w, http.StatusOK, map[string]any{})
 
 	case "app.bsky.feed.getPostThread":
@@ -547,11 +598,20 @@ func TestBlueskyPluginSessionRefreshAndLoginFallback(t *testing.T) {
 	if _, refreshes := mock.counts(); refreshes != 1 {
 		t.Fatalf("refreshes = %d, want 1: the revoked refresh token is not a refresh", refreshes)
 	}
-	bskyWait(t, "the channel to be online again", func() bool { return h.lastStatus().State == "online" })
+	// The mock counts the login when it answers it; the module saves the session after that. The
+	// status says nothing here (it was "online" all along), so the saved session itself is awaited.
+	statePath := filepath.Join(dataDir, "channel_state.json")
+	bskyWait(t, "the new session to be saved", func() bool {
+		state, _ := os.ReadFile(statePath)
+		return strings.Contains(string(state), `"access-3"`) && strings.Contains(string(state), `"refresh-3"`)
+	})
+	if st := h.lastStatus(); st.State != "online" {
+		t.Fatalf("status = %+v after the new login, want online", st)
+	}
 	stop()
 	h.host.Close()
 
-	state, err := os.ReadFile(filepath.Join(dataDir, "channel_state.json"))
+	state, err := os.ReadFile(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,22 +782,50 @@ func TestBlueskyPluginDirectMessages(t *testing.T) {
 	}
 }
 
-// A message the runtime refuses is not skipped: nothing is marked read past it and the next
-// poll delivers it again. A server fault backs off and polling resumes.
+// bskyState is the plugin's saved state, without spaces.
+func bskyState(dataDir string) string {
+	state, _ := os.ReadFile(filepath.Join(dataDir, "channel_state.json"))
+	return strings.ReplaceAll(string(state), " ", "")
+}
+
+func (h *bskyHost) deliveredIDs() []string {
+	var ids []string
+	for _, ev := range h.delivered() {
+		ids = append(ids, ev.MessageID)
+	}
+	return ids
+}
+
+func (m *bskyMock) readMarks() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.read...)
+}
+
+// A message the runtime refuses is never skipped, however often it is refused: neither the read
+// position nor the saved revision moves past it, the messages after it wait, and it is delivered
+// once the runtime takes it. Other conversations go on meanwhile. A server fault backs off and
+// polling resumes.
 func TestBlueskyPluginRetriesUndeliveredMessageAndServerFaults(t *testing.T) {
 	mock := newBskyMock(t)
 	now := time.Now()
 	mock.failListConvos = 2
-	mock.convos = []map[string]any{bskyConvo("convo-alice", 2, bskyProfile("did:plc:alice", "alice.test", "Alice"))}
+	mock.convos = []map[string]any{
+		bskyConvo("convo-alice", 3, bskyProfile("did:plc:alice", "alice.test", "Alice")),
+		bskyConvo("convo-bob", 1, bskyProfile("did:plc:bob", "bob.test", "Bob")),
+	}
 	mock.messages["convo-alice"] = []map[string]any{
+		bskyMessage("m3", "rev3", "did:plc:alice", "third", now),
 		bskyMessage("m2", "rev2", "did:plc:alice", "second", now),
 		bskyMessage("m1", "rev1", "did:plc:alice", "first", now),
 	}
-	plugin, _ := loadBlueskyPlugin(t)
+	mock.messages["convo-bob"] = []map[string]any{bskyMessage("b1", "rev1", "did:plc:bob", "from bob", now)}
+	plugin, dataDir := loadBlueskyPlugin(t)
 	h := startBlueskyHost(t, plugin, bskyConfig(mock, map[string]any{"mentions_enabled": false}))
-	refused := 0
+	// Both are read and written under h.mu, which OnDeliver holds while it asks refuse.
+	hold, refused := true, 0
 	h.refuse = func(ev InboundEvent) error {
-		if ev.MessageID == "m2" && refused < 1 {
+		if ev.MessageID == "m2" && hold {
 			refused++
 			return fmt.Errorf("the conversation's queue is full")
 		}
@@ -746,18 +834,89 @@ func TestBlueskyPluginRetriesUndeliveredMessageAndServerFaults(t *testing.T) {
 	h.run()
 
 	bskyWait(t, "the status to show the server fault", func() bool { return h.sawStatus("disconnected") })
-	bskyWait(t, "both messages", func() bool { return len(h.delivered()) >= 2 })
-	events := h.delivered()
-	if events[0].MessageID != "m1" || events[1].MessageID != "m2" {
-		t.Fatalf("delivered %q then %q, want m1 then m2", events[0].MessageID, events[1].MessageID)
+	// Refused more often than any number of tries a message could be given up after.
+	bskyWait(t, "m2 to be refused five times, with m1 and b1 delivered", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return refused >= 5 && len(h.events) >= 2
+	})
+	if got := strings.Join(h.deliveredIDs(), ","); got != "m1,b1" {
+		t.Fatalf("delivered %q while m2 is refused, want m1 and, from the other conversation, b1", got)
 	}
-	mock.mu.Lock()
-	read := append([]string(nil), mock.read...)
-	mock.mu.Unlock()
-	if len(read) < 2 || read[0] != "convo-alice/m1" || read[len(read)-1] != "convo-alice/m2" {
-		t.Fatalf("marked read = %v, want m1 after the refused delivery and m2 after the retry", read)
+	read := strings.Join(mock.readMarks(), ",")
+	if !strings.Contains(read, "convo-alice/m1") || !strings.Contains(read, "convo-bob/b1") {
+		t.Fatalf("marked read = %q, want alice's conversation up to m1 and bob's up to b1", read)
+	}
+	if strings.Contains(read, "convo-alice/m2") || strings.Contains(read, "convo-alice/m3") {
+		t.Fatalf("marked read = %q: the read position moved past the undelivered m2", read)
+	}
+	if state := bskyState(dataDir); !strings.Contains(state, `"convo-alice":"rev1"`) {
+		t.Fatalf("channel_state.json does not keep alice's conversation at rev1, before the undelivered m2: %s", state)
+	}
+
+	h.mu.Lock()
+	hold = false
+	h.mu.Unlock()
+	// The read mark is the last thing a round does for the conversation: that is what is awaited.
+	bskyWait(t, "alice's conversation to be marked read up to m3", func() bool {
+		marks := mock.readMarks()
+		return len(marks) > 0 && marks[len(marks)-1] == "convo-alice/m3"
+	})
+	if got := strings.Join(h.deliveredIDs(), ","); got != "m1,b1,m2,m3" {
+		t.Fatalf("delivered %q, want m2 and then m3 once m2 is taken, and nothing twice", got)
+	}
+	if state := bskyState(dataDir); !strings.Contains(state, `"convo-alice":"rev3"`) {
+		t.Fatalf("channel_state.json does not have alice's conversation at rev3: %s", state)
 	}
 	bskyWait(t, "the status to recover", func() bool { return h.lastStatus().State == "online" })
+}
+
+// A backlog longer than one page of messages is read to its end before the conversation is
+// marked read: every message of the last day is delivered, oldest first, and older ones are not.
+func TestBlueskyPluginDirectMessageBacklogOverOnePage(t *testing.T) {
+	mock := newBskyMock(t)
+	now := time.Now()
+	const backlog = 130
+	var messages []map[string]any
+	var want []string
+	for i := backlog; i >= 1; i-- { // newest first, as the service lists them
+		id := fmt.Sprintf("m%03d", i)
+		messages = append(messages, bskyMessage(id, fmt.Sprintf("rev%03d", i), "did:plc:alice", "message "+id, now.Add(-time.Duration(backlog-i)*time.Minute)))
+		want = append([]string{id}, want...)
+	}
+	// Beyond the last day: the pages end here, and these are only marked read.
+	for i := 0; i < 150; i++ {
+		id := fmt.Sprintf("old%03d", 150-i)
+		messages = append(messages, bskyMessage(id, fmt.Sprintf("old%03d", 150-i), "did:plc:alice", "long ago", now.Add(-48*time.Hour-time.Duration(i)*time.Minute)))
+	}
+	mock.convos = []map[string]any{bskyConvo("convo-alice", backlog, bskyProfile("did:plc:alice", "alice.test", "Alice"))}
+	mock.messages["convo-alice"] = messages
+
+	plugin, dataDir := loadBlueskyPlugin(t)
+	h := startBlueskyHost(t, plugin, bskyConfig(mock, map[string]any{"mentions_enabled": false}))
+	h.run()
+
+	bskyWait(t, "the conversation to be marked read", func() bool { return len(mock.readMarks()) > 0 })
+	if got := h.deliveredIDs(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("delivered %d messages %v, want all %d of the backlog, oldest first", len(got), got, backlog)
+	}
+	if marks := mock.readMarks(); marks[0] != fmt.Sprintf("convo-alice/m%03d", backlog) {
+		t.Fatalf("marked read = %v, want the conversation read up to its newest message", marks)
+	}
+	if state := bskyState(dataDir); !strings.Contains(state, fmt.Sprintf(`"convo-alice":"rev%03d"`, backlog)) {
+		t.Fatalf("channel_state.json does not have the conversation at its newest revision: %s", state)
+	}
+	mock.mu.Lock()
+	pages := strings.Join(mock.pagesAsked, " ")
+	mock.mu.Unlock()
+	// Two pages hold the backlog and reach the old messages; the third is not needed.
+	if pages != "chat.bsky.convo.getMessages?cursor= chat.bsky.convo.getMessages?cursor=100" {
+		t.Fatalf("pages read = %q, want the first two pages of the conversation and no more", pages)
+	}
+	time.Sleep(200 * time.Millisecond) // more polls: nothing is delivered twice
+	if n := len(h.delivered()); n != backlog {
+		t.Fatalf("%d messages delivered after more polls, want %d", n, backlog)
+	}
 }
 
 // The allow list admits only its users, by DID or by handle, and a list whose handle cannot be
@@ -912,6 +1071,147 @@ func TestBlueskyPluginMentionsAndReplyChain(t *testing.T) {
 	}
 	if !strings.HasSuffix(records[2].Text, "…") {
 		t.Fatalf("the last post does not say the answer was cut: %q", records[2].Text)
+	}
+}
+
+// A backlog longer than one page of notifications is read to its end before the service is told
+// what was seen: every unread mention of the last day is delivered, oldest first.
+func TestBlueskyPluginMentionBacklogOverOnePage(t *testing.T) {
+	mock := newBskyMock(t)
+	now := time.Now()
+	alice := bskyProfile("did:plc:alice", "alice.test", "Alice")
+	const backlog = 120
+	var want []string
+	for i := backlog; i >= 1; i-- { // newest first, as the service lists them
+		uri := fmt.Sprintf("at://did:plc:alice/app.bsky.feed.post/p%03d", i)
+		mock.notifications = append(mock.notifications, bskyNotification("mention", uri, fmt.Sprintf("cid-%03d", i), alice,
+			map[string]any{"text": fmt.Sprintf("@morph.test question %d", i)}, now.Add(-time.Duration(backlog-i)*time.Minute)))
+		want = append([]string{uri}, want...)
+	}
+	// Read already: the pages end here.
+	for i := 0; i < 150; i++ {
+		n := bskyNotification("mention", fmt.Sprintf("at://did:plc:alice/app.bsky.feed.post/read%03d", i), "cid-read", alice,
+			map[string]any{"text": "@morph.test answered before"}, now.Add(-5*time.Hour-time.Duration(i)*time.Minute))
+		n["isRead"] = true
+		mock.notifications = append(mock.notifications, n)
+	}
+	newest := now.UTC().Format(time.RFC3339Nano)
+
+	plugin, _ := loadBlueskyPlugin(t)
+	h := startBlueskyHost(t, plugin, bskyConfig(mock, map[string]any{"dm_enabled": false, "thread_context_depth": 0}))
+	h.run()
+
+	seenAt := func() []string {
+		mock.mu.Lock()
+		defer mock.mu.Unlock()
+		return append([]string(nil), mock.seenAt...)
+	}
+	bskyWait(t, "the notifications to be marked seen", func() bool { return len(seenAt()) > 0 })
+	if got := h.deliveredIDs(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("delivered %d mentions %v, want all %d of the backlog, oldest first", len(got), got, backlog)
+	}
+	if got := seenAt(); got[0] != newest {
+		t.Fatalf("updateSeen = %v, want the newest notification's time %s", got, newest)
+	}
+	mock.mu.Lock()
+	pages := strings.Join(mock.pagesAsked[:2], " ")
+	mock.mu.Unlock()
+	if pages != "app.bsky.notification.listNotifications?cursor= app.bsky.notification.listNotifications?cursor=100" {
+		t.Fatalf("pages read = %q, want the first two pages", pages)
+	}
+	time.Sleep(200 * time.Millisecond) // more polls: nothing is delivered twice, no page but the first is read
+	if n := len(h.delivered()); n != backlog {
+		t.Fatalf("%d mentions delivered after more polls, want %d", n, backlog)
+	}
+	mock.mu.Lock()
+	later := append([]string(nil), mock.pagesAsked[2:]...)
+	mock.mu.Unlock()
+	for _, page := range later {
+		if page != "app.bsky.notification.listNotifications?cursor=" {
+			t.Fatalf("a later poll read %q: with everything seen, the first page is enough", page)
+		}
+	}
+}
+
+// A mention the runtime refuses is never skipped, however often it is refused: it is not marked
+// seen, the service is told that notifications were seen only up to the one before it, and the
+// later posts of its thread wait for it. Other threads go on meanwhile.
+func TestBlueskyPluginUndeliveredMentionIsNotMarkedSeen(t *testing.T) {
+	mock := newBskyMock(t)
+	now := time.Now()
+	alice := bskyProfile("did:plc:alice", "alice.test", "Alice")
+	uri := func(rkey string) string { return "at://did:plc:alice/app.bsky.feed.post/" + rkey }
+	at := func(seconds int) time.Time { return now.Add(time.Duration(seconds-10) * time.Second) }
+	stamp := func(seconds int) string { return at(seconds).UTC().Format(time.RFC3339Nano) }
+	inThread := map[string]any{
+		"root":   map[string]any{"uri": uri("stuck"), "cid": "cid-stuck"},
+		"parent": map[string]any{"uri": uri("stuck"), "cid": "cid-stuck"},
+	}
+	mock.notifications = []map[string]any{
+		// Newest first, as the service lists them.
+		bskyNotification("mention", uri("after"), "cid-after", alice, map[string]any{"text": "@morph.test and in the same thread", "reply": inThread}, at(5)),
+		bskyNotification("mention", uri("other"), "cid-other", alice, map[string]any{"text": "@morph.test another thread"}, at(4)),
+		bskyNotification("mention", uri("stuck"), "cid-stuck", alice, map[string]any{"text": "@morph.test the one that is refused"}, at(3)),
+		bskyNotification("mention", uri("second"), "cid-second", alice, map[string]any{"text": "@morph.test second"}, at(2)),
+		bskyNotification("mention", uri("first"), "cid-first", alice, map[string]any{"text": "@morph.test first"}, at(1)),
+	}
+	plugin, dataDir := loadBlueskyPlugin(t)
+	h := startBlueskyHost(t, plugin, bskyConfig(mock, map[string]any{"dm_enabled": false, "thread_context_depth": 0}))
+	// Both are read and written under h.mu, which OnDeliver holds while it asks refuse.
+	hold, refused := true, 0
+	h.refuse = func(ev InboundEvent) error {
+		if ev.MessageID == uri("stuck") && hold {
+			refused++
+			return fmt.Errorf("the conversation's queue is full")
+		}
+		return nil
+	}
+	h.run()
+	seenAt := func() []string {
+		mock.mu.Lock()
+		defer mock.mu.Unlock()
+		return append([]string(nil), mock.seenAt...)
+	}
+
+	// Refused more often than any number of tries a mention could be given up after.
+	bskyWait(t, "the mention to be refused five times", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return refused >= 5
+	})
+	if got, want := strings.Join(h.deliveredIDs(), ","), strings.Join([]string{uri("first"), uri("second"), uri("other")}, ","); got != want {
+		t.Fatalf("delivered %q while a mention is refused, want the ones before it and the other thread's: %q", got, want)
+	}
+	if got := seenAt(); len(got) == 0 {
+		t.Fatal("updateSeen was not sent for the notifications before the refused mention")
+	} else {
+		for _, value := range got {
+			if value != stamp(2) {
+				t.Fatalf("updateSeen = %v, want only %s: the time of the notification before the refused mention", got, stamp(2))
+			}
+		}
+	}
+	var saved struct {
+		Seen []string `json:"mentions_seen"`
+	}
+	if err := json.Unmarshal([]byte(bskyState(dataDir)), &saved); err != nil {
+		t.Fatalf("channel_state.json: %v", err)
+	}
+	if got, want := strings.Join(saved.Seen, ","), strings.Join([]string{uri("first"), uri("second"), uri("other")}, ","); got != want {
+		t.Fatalf("mentions_seen = %q, want %q: neither the refused mention nor the one waiting for it", got, want)
+	}
+
+	h.mu.Lock()
+	hold = false
+	h.mu.Unlock()
+	// updateSeen is the last thing a round does: that is what is awaited.
+	bskyWait(t, "the notifications to be marked seen up to the newest", func() bool {
+		got := seenAt()
+		return len(got) > 0 && got[len(got)-1] == stamp(5)
+	})
+	want := strings.Join([]string{uri("first"), uri("second"), uri("other"), uri("stuck"), uri("after")}, ",")
+	if got := strings.Join(h.deliveredIDs(), ","); got != want {
+		t.Fatalf("delivered %q, want the refused mention and then its thread's next post, and nothing twice: %q", got, want)
 	}
 }
 
@@ -1283,6 +1583,47 @@ func TestBlueskyPluginEndToEnd(t *testing.T) {
 	mock.mu.Unlock()
 	if last.ConvoID != "convo-eve" || last.Text != "a proactive hello" || last.ReplyTo != "" {
 		t.Fatalf("proactive message = %+v, want it in eve's conversation", last)
+	}
+
+	// A message for eve is not sent to another user's chat, whatever chat_id says; her own is fine.
+	mock.mu.Lock()
+	sentBefore := len(mock.sent)
+	mock.mu.Unlock()
+	for _, chatID := range []string{"bluesky:did.plc.alice", "bluesky_user:did.plc.alice"} {
+		outcome, err = contactsSvc.SendDecision(ctx, time.Now().UTC(), contacts.ShareDecision{
+			ContactID:      "bluesky_user:did.plc.eve",
+			ChatID:         chatID,
+			ItemID:         "bsky-misaddressed-" + chatID,
+			ContentType:    "application/json",
+			PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(`{"text":"for eve only"}`)),
+			IdempotencyKey: "idem-bsky-misaddressed-" + chatID,
+		}, sender)
+		if outcome.Accepted || !strings.Contains(fmt.Sprint(err)+" "+outcome.Error, "is not this contact's") {
+			t.Fatalf("contacts_send to eve with chat_id %s: outcome=%+v err=%v; want it refused", chatID, outcome, err)
+		}
+	}
+	mock.mu.Lock()
+	sentAfter := len(mock.sent)
+	mock.mu.Unlock()
+	if sentAfter != sentBefore {
+		t.Fatalf("a message for eve with another user's chat_id was sent: %+v", mock.sent[sentBefore:])
+	}
+	outcome, err = contactsSvc.SendDecision(ctx, time.Now().UTC(), contacts.ShareDecision{
+		ContactID:      "bluesky_user:did.plc.eve",
+		ChatID:         "bluesky:did.plc.eve",
+		ItemID:         "bsky-own-chat",
+		ContentType:    "application/json",
+		PayloadBase64:  base64.RawURLEncoding.EncodeToString([]byte(`{"text":"to her own chat"}`)),
+		IdempotencyKey: "idem-bsky-own-chat",
+	}, sender)
+	if err != nil || !outcome.Accepted {
+		t.Fatalf("contacts_send to eve with her own chat_id: outcome=%+v err=%v", outcome, err)
+	}
+	mock.mu.Lock()
+	last = mock.sent[len(mock.sent)-1]
+	mock.mu.Unlock()
+	if last.ConvoID != "convo-eve" || last.Text != "to her own chat" {
+		t.Fatalf("message with eve's own chat_id = %+v, want it in eve's conversation", last)
 	}
 }
 

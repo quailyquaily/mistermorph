@@ -15,7 +15,8 @@ const REAUTH_PAUSE_MS = 15 * 60 * 1000;
 const MAX_RETRY_WAIT_MS = 60 * 1000;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_HOSTS = ["cdn.bsky.app", "video.bsky.app"];
-const MAX_DELIVERY_FAILURES = 3;
+// The most a list method gives in one page.
+const PAGE_SIZE = 100;
 const SEEN_MENTIONS_KEPT = 500;
 const POST_REFS_KEPT = 200;
 
@@ -558,30 +559,53 @@ function admitsDM(peerLists, other) {
   return true;
 }
 
-// Counts a failed delivery. It answers true while the item is to be tried again, and false once
-// it failed so often that it is skipped.
-async function retryDelivery(host, key, id, err) {
-  const failures = (await host.storage.get(key)) || {};
-  const count = Number(failures[id] || 0) + 1;
-  if (count >= MAX_DELIVERY_FAILURES) {
-    console.warn(`bluesky: skipping ${id} after ${count} failed deliveries:`, String((err && err.message) || err));
-    delete failures[id];
-    await host.storage.set(key, failures);
-    return false;
+// Reads a chat list (conversations, requests) to its last page.
+async function listAll(host, nsid, params, field) {
+  const items = [];
+  let cursor = "";
+  while (true) {
+    const out = await chat(host, "GET", nsid, { ...params, limit: PAGE_SIZE, cursor });
+    const page = Array.isArray(out[field]) ? out[field] : [];
+    items.push(...page);
+    const next = String(out.cursor || "");
+    if (page.length === 0 || !next || next === cursor) return items;
+    cursor = next;
   }
-  failures[id] = count;
-  await host.storage.set(key, failures);
-  return true;
 }
 
-async function deliverConvo(host, peerLists, convo, other, startedAt) {
-  const limit = Math.min(Math.max(Number(convo.unreadCount || 0), 1) + 5, 50);
-  const out = await chat(host, "GET", "getMessages", { convoId: convo.id, limit });
-  const messages = (Array.isArray(out.messages) ? out.messages : [])
+// The conversation's messages that may still be owed, oldest first. The service lists them newest
+// first, a page at a time: pages are read back to the message that was delivered last (seenRev),
+// or to the first one too old to be answered, so a backlog longer than a page loses nothing.
+async function pendingMessages(host, convoId, seenRev, startedAt) {
+  const messages = [];
+  let cursor = "";
+  while (true) {
+    const out = await chat(host, "GET", "getMessages", { convoId, limit: PAGE_SIZE, cursor });
+    const page = (Array.isArray(out.messages) ? out.messages : []).filter(Boolean);
+    messages.push(...page);
+    const reached = page.some((msg) => {
+      const rev = String(msg.rev || "");
+      if (seenRev && rev && rev <= seenRev) return true;
+      const sentMs = parseTime(msg.sentAt);
+      return sentMs > 0 && startedAt - sentMs > REPLAY_WINDOW_MS;
+    });
+    const next = String(out.cursor || "");
+    if (reached || page.length === 0 || !next || next === cursor) break;
+    cursor = next;
+  }
+  return messages
     .filter(isMessageView)
     .sort((a, b) => (String(a.rev || "") < String(b.rev || "") ? -1 : String(a.rev || "") > String(b.rev || "") ? 1 : 0));
+}
+
+// Delivers the conversation's new messages, oldest first, and marks it read up to the last one
+// that is dealt with. A message the runtime does not take ends the round for this conversation:
+// neither the seen mark nor the read position moves past it, so the next poll starts from it,
+// however often it fails. It answers that failure, or null.
+async function deliverConvo(host, peerLists, convo, other, startedAt) {
   const seen = (await host.storage.get("dm_seen")) || {};
   const seenRev = String(seen[convo.id] || "");
+  const messages = await pendingMessages(host, convo.id, seenRev, startedAt);
   const peer = peerId(other.did);
   const handle = cleanHandle(other.handle);
   let last = "";
@@ -614,10 +638,9 @@ async function deliverConvo(host, peerLists, convo, other, startedAt) {
           unsupported: text.trim() === "",
         });
       } catch (err) {
-        if (await retryDelivery(host, "dm_failures", String(msg.id), err)) {
-          failed = err;
-          break;
-        }
+        console.warn(`bluesky: message ${msg.id} was not delivered and is tried again:`, String((err && err.message) || err));
+        failed = err || new Error(`Bluesky message ${msg.id} was not delivered`);
+        break;
       }
     }
     last = msg.id;
@@ -634,23 +657,22 @@ async function deliverConvo(host, peerLists, convo, other, startedAt) {
       console.warn(`bluesky: conversation ${convo.id} could not be marked read:`, String((err && err.message) || err));
     }
   }
-  // Nothing is marked past a message that was not delivered: the next poll starts from it.
-  if (failed) throw failed;
+  return failed;
 }
 
 // Polls unread conversations and requests, delivering each message from the other member that
-// is new, then marks the conversation read.
+// is new, then marks the conversation read. A message that could not be delivered holds back its
+// own conversation only; the poll fails with it once the others are served.
 async function pollDMs(host, startedAt) {
   const peerLists = await ensureLists(host);
-  const convos = await chat(host, "GET", "listConvos", { limit: 50, kind: "direct", readState: "unread" });
-  const requests = await chat(host, "GET", "listConvoRequests", { limit: 50 });
-  const all = (Array.isArray(convos.convos) ? convos.convos : []).concat(
-    (Array.isArray(requests.requests) ? requests.requests : []).filter(
-      (item) => item && item.id && (!item.$type || String(item.$type).endsWith("#convoView"))
-    )
+  const convos = await listAll(host, "listConvos", { kind: "direct", readState: "unread" }, "convos");
+  const requests = await listAll(host, "listConvoRequests", {}, "requests");
+  const all = convos.concat(
+    requests.filter((item) => item && item.id && (!item.$type || String(item.$type).endsWith("#convoView")))
   );
   const known = (await host.storage.get("dm_convos")) || {};
   let knownChanged = false;
+  let failed = null;
 
   for (const convo of all) {
     if (!convo || !convo.id || isGroupConvo(convo)) continue;
@@ -676,9 +698,10 @@ async function pollDMs(host, startedAt) {
       await host.storage.set("dm_convos", known);
       knownChanged = false;
     }
-    await deliverConvo(host, peerLists, convo, other, startedAt);
+    failed = (await deliverConvo(host, peerLists, convo, other, startedAt)) || failed;
   }
   if (knownChanged) await host.storage.set("dm_convos", known);
+  if (failed) throw failed;
 }
 
 function targetDid(raw) {
@@ -913,14 +936,38 @@ function optOutCommand(text) {
   return "";
 }
 
-// Polls the account's mentions, replies and quotes, delivering each new one, oldest first.
+// The account's mentions, replies and quotes that may still be owed. The service lists them
+// newest first, a page at a time: pages are read back to the first notification that is read
+// (updateSeen is only ever sent for what was dealt with) or too old to be answered, so a backlog
+// longer than a page loses nothing.
+async function pendingNotifications(host, startedAt) {
+  const notifications = [];
+  let cursor = "";
+  while (true) {
+    const out = await xrpc(host, "GET", "app.bsky.notification.listNotifications", {
+      limit: PAGE_SIZE,
+      reasons: ["mention", "reply", "quote"],
+      cursor,
+    });
+    const page = (Array.isArray(out.notifications) ? out.notifications : []).filter(Boolean);
+    notifications.push(...page);
+    const reached = page.some((n) => {
+      const indexed = parseTime(n.indexedAt);
+      return n.isRead || (indexed > 0 && startedAt - indexed > REPLAY_WINDOW_MS);
+    });
+    const next = String(out.cursor || "");
+    if (reached || page.length === 0 || !next || next === cursor) return notifications;
+    cursor = next;
+  }
+}
+
+// Polls the account's mentions, replies and quotes, delivering each new one, oldest first. A
+// mention the runtime does not take is not marked seen, however often it fails: it holds back
+// the rest of its own thread, and the service is told that notifications were seen only up to
+// the one before it.
 async function pollMentions(host, startedAt) {
   const peerLists = await ensureLists(host);
-  const out = await xrpc(host, "GET", "app.bsky.notification.listNotifications", {
-    limit: 50,
-    reasons: ["mention", "reply", "quote"],
-  });
-  const notifications = Array.isArray(out.notifications) ? out.notifications : [];
+  const notifications = await pendingNotifications(host, startedAt);
   let seen = (await host.storage.get("mentions_seen")) || [];
   if (!Array.isArray(seen)) seen = [];
   const seenSet = new Set(seen);
@@ -932,16 +979,8 @@ async function pollMentions(host, startedAt) {
     await host.storage.set("mentions_seen", seen);
   };
 
-  let latest = 0;
-  let latestRaw = "";
   const fresh = [];
   for (const n of notifications) {
-    if (!n) continue;
-    const indexed = parseTime(n.indexedAt);
-    if (indexed > latest) {
-      latest = indexed;
-      latestRaw = String(n.indexedAt);
-    }
     if (n.isRead || !n.uri || seenSet.has(n.uri)) continue;
     if (startedAt - notificationTime(n) > REPLAY_WINDOW_MS) continue;
     fresh.push(n);
@@ -951,6 +990,9 @@ async function pollMentions(host, startedAt) {
 
   const depth = Math.floor(configNumber(host, "thread_context_depth", 6, 0, 20));
   let failed = null;
+  // The notifications that stay owed, and the threads they hold back.
+  const owed = [];
+  const heldThreads = new Set();
   for (const n of fresh) {
     const record = n.record;
     const author = n.author || {};
@@ -979,6 +1021,11 @@ async function pollMentions(host, startedAt) {
       record.reply && record.reply.root && record.reply.root.uri
         ? { uri: String(record.reply.root.uri), cid: String(record.reply.root.cid || "") }
         : self;
+    const chatId = threadChatId(root.uri);
+    if (heldThreads.has(chatId)) {
+      owed.push(n);
+      continue;
+    }
     await rememberRef(host, self.uri, { post: self, root });
 
     const media = [];
@@ -990,7 +1037,7 @@ async function pollMentions(host, startedAt) {
       await host.deliver({
         mode: "mention",
         chatType: "group",
-        chatId: threadChatId(root.uri),
+        chatId,
         messageId: self.uri,
         senderId: who,
         senderUsername: cleanHandle(author.handle),
@@ -1004,23 +1051,32 @@ async function pollMentions(host, startedAt) {
         media,
       });
     } catch (err) {
-      if (await retryDelivery(host, "mention_failures", self.uri, err)) {
-        failed = err;
-        break;
-      }
+      console.warn(`bluesky: mention ${self.uri} was not delivered and is tried again:`, String((err && err.message) || err));
+      failed = failed || err || new Error(`Bluesky mention ${self.uri} was not delivered`);
+      owed.push(n);
+      heldThreads.add(chatId);
+      continue;
     }
     await markSeen(self.uri);
   }
 
-  // Nothing is marked seen past a mention that was not delivered: the next poll starts from it.
-  if (failed) throw failed;
-  if (latest > 0) {
+  // The service marks as read everything up to the time it is given, so that time stays before
+  // every notification that is still owed.
+  let before = Infinity;
+  for (const n of owed) before = Math.min(before, parseTime(n.indexedAt));
+  let newest = null;
+  for (const n of notifications) {
+    const indexed = parseTime(n.indexedAt);
+    if (indexed > 0 && indexed < before && (!newest || indexed > parseTime(newest.indexedAt))) newest = n;
+  }
+  if (newest && !newest.isRead) {
     try {
-      await xrpc(host, "POST", "app.bsky.notification.updateSeen", null, { seenAt: latestRaw });
+      await xrpc(host, "POST", "app.bsky.notification.updateSeen", null, { seenAt: String(newest.indexedAt) });
     } catch (err) {
       console.warn("bluesky: notifications could not be marked seen:", String((err && err.message) || err));
     }
   }
+  if (failed) throw failed;
 }
 
 function postLink(uri) {

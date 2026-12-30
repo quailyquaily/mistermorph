@@ -46,7 +46,7 @@ In Console, open **Settings › Channels › Bluesky**, fill in `identifier` and
 BLUESKY_IDENTIFIER="agent.bsky.social" BLUESKY_APP_PASSWORD="..." morph plugins channel bluesky
 ```
 
-`morph bluesky` runs the same plugin under the old command, with the flags it had: `--bluesky-identifier`, `--bluesky-app-password`, `--bluesky-task-timeout`, `--bluesky-max-concurrency`, `--inspect-prompt` and `--inspect-request`. To expose the standard Runtime API, pass `--server-listen` to `morph plugins channel bluesky` and set `server.auth_token`.
+`morph bluesky` runs the built-in plugin under the old command (always the plugin the program carries: a folder or an installed plugin called `bluesky` is not taken for it), with the flags it had: `--bluesky-identifier`, `--bluesky-app-password`, `--bluesky-task-timeout`, `--bluesky-max-concurrency`, `--inspect-prompt` and `--inspect-request`. To expose the standard Runtime API, pass `--server-listen` to `morph plugins channel bluesky` and set `server.auth_token`.
 
 Run one process per account. The session (access and refresh tokens, never the app password) is kept in the plugin's storage, `channel_state.json` under the plugin's data folder, and refreshed there; when the refresh token is refused, the plugin logs in again with the app password.
 
@@ -55,7 +55,7 @@ Run one process per account. The session (access and refresh tokens, never the a
 - Unread conversations and message requests are polled every `dm_poll_interval_sec`. A request is accepted only from someone allowed to message the agent; the conversation is then marked read.
 - Each message starts a task, with the same commands, approvals, plan step messages and history as the other private-chat channels.
 - Messages are plain text up to 1,000 characters; longer answers are split. Links and @mentions in the answer become links. Files cannot be sent.
-- At start, unread messages from the last 24 hours are answered; older ones are only marked read. Each message is answered once. A message the runtime could not take is tried again on the next polls and never skipped by a later one (after three failures it is logged and left).
+- At start, unread messages from the last 24 hours are answered; older ones are only marked read. Each message is answered once. A message the runtime could not take is tried again on every following poll and is never skipped: the conversation is marked read only up to the message before it, and the messages after it wait. Other conversations go on. The same holds for mentions, where an undelivered one holds back only its own thread.
 
 ## Public mentions
 
@@ -67,7 +67,8 @@ Run one process per account. The session (access and refresh tokens, never the a
 ## Posts, heartbeat, cron and contacts
 
 - **Posts (`channel_post`)**: the plugin declares the `posts` capability, so owner conversations and scheduled cron/heartbeat runs can publish a post, a thread, a reply (`reply_to_post_id`) or a quote (`quote_post_id`, an `at://` URI or a `bsky.app` link) while `posts_enabled` is on; scheduled runs can also deliver to `bluesky:timeline`. A text over 300 characters becomes a thread; a thread longer than `max_reply_posts` is refused, not cut.
-- People who message the agent become contacts `bluesky_user:<did>`, with the DID's colons written as dots (`bluesky_user:did.plc.abc123`). `contacts_send` and `agent_send` to them send a direct message.
+- People who message the agent become contacts `bluesky_user:<did>`, with the DID's colons written as dots (`bluesky_user:did.plc.abc123`). `contacts_send` and `agent_send` to them send a direct message. A `chat_id` given with a contact must be that contact's own (`bluesky:<did>` or `bluesky_user:<did>` with the contact's DID): a message for one person is never sent to another's conversation.
+- A mention is a public thread: like a group chat, it gets `contacts_send` only when the post says `$contacts_send`, also with tool search on, and never as a text to the post's author.
 - Cron tasks may target `chat_id: bluesky:<did>` (either form of the DID, or a handle).
 - Heartbeat notifications go to `owner_user_ids` by direct message.
 
