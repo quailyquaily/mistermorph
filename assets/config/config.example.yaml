@@ -794,10 +794,7 @@ server:
   listen: "" # e.g. "127.0.0.1:8790"
   # Max queued tasks (in-memory).
   max_queue: 100
-  # The C endpoint uses E2E only. Enable console.pairing and use Pair device
-  # in the local Console. The C endpoint ignores endpoint_id. A paired client
-  # can read conversations, submit tasks and approve tools without a server token.
-  # Go outbound relay tunnel: exposes this Morph's /runtime API through a self-hosted `morph relay serve`
+  # Outbound relay tunnel: exposes this Morph's /runtime API through a self-hosted `morph relay serve`
   # instance at <url>/e/<endpoint_id>/runtime without opening an inbound port. Requires server.auth_token.
   relay:
     enabled: false

@@ -70,7 +70,7 @@ const targetTopicIndexSQL = `
 CREATE INDEX journal_events_target_topic ON journal_events (target, topic_id) WHERE topic_id != '';
 `
 
-func Migrations(dir string) []sqlitedb.Migration {
+func migrations(dir string) []sqlitedb.Migration {
 	return []sqlitedb.Migration{
 		{Name: "create journal", SQL: schemaSQL},
 		{Name: "import JSONL segments", Apply: func(ctx context.Context, tx *sql.Tx) error {

@@ -19,7 +19,7 @@ func TestCoderQuotaKeepsSchemaVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.db")
 
 	// A usage.db an older build made: its migrations, no coder_quota table.
-	db, err := sqlitedb.Open(ctx, path, UsageMigrations(filepath.Dir(path), DefaultPricing))
+	db, err := sqlitedb.Open(ctx, path, usageMigrations(filepath.Dir(path), DefaultPricing))
 	if err != nil {
 		t.Fatalf("open as an older build: %v", err)
 	}
@@ -37,7 +37,7 @@ func TestCoderQuotaKeepsSchemaVersion(t *testing.T) {
 	if err := store.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatalf("user_version: %v", err)
 	}
-	if want := len(UsageMigrations("", DefaultPricing)); version != want {
+	if want := len(usageMigrations("", DefaultPricing)); version != want {
 		t.Fatalf("user_version = %d, want %d", version, want)
 	}
 	_ = store.Close()

@@ -360,7 +360,7 @@ func TestJournalCompactMigratesExistingV2DatabaseAndSyncsFTS(t *testing.T) {
 	dbPath := dir + "/" + DBFilename
 
 	// Create a v2 journal database (first two migrations only, without the FTS delete trigger).
-	v2Migrations := Migrations(dir)[:2]
+	v2Migrations := migrations(dir)[:2]
 	rawDB, err := sqlitedb.Open(context.Background(), dbPath, v2Migrations)
 	if err != nil {
 		t.Fatalf("open v2 journal db: %v", err)

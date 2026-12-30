@@ -3,7 +3,6 @@ package agent
 import (
 	"strings"
 
-	"github.com/quailyquaily/mistermorph/agent/prompts"
 	"github.com/quailyquaily/mistermorph/tools"
 )
 
@@ -31,9 +30,9 @@ type PromptSkill struct {
 
 func DefaultPromptSpec() PromptSpec {
 	spec := PromptSpec{
-		Identity: prompts.DefaultIdentity,
+		Identity: "You are MisterMorph, a general-purpose AI agent that can use tools to complete tasks.",
 	}
-	if content := strings.TrimSpace(prompts.SelfObservation); content != "" {
+	if content := strings.TrimSpace(selfObservationBlockSource); content != "" {
 		spec.Blocks = append(spec.Blocks, PromptBlock{Content: content})
 	}
 	return spec

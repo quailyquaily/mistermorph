@@ -1,5 +1,3 @@
-//go:build !morph_cli_schema
-
 package main
 
 import (

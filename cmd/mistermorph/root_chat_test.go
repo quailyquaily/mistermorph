@@ -60,31 +60,29 @@ func TestChatPreparesLocalToolsUnlessRemoteIsExplicit(t *testing.T) {
 	}
 }
 
-var rootDispatchCases = []struct {
-	name       string
-	args       []string
-	wantRun    string
-	wantModel  string
-	wantConfig string
-	wantError  string
-	wantHelp   bool
-}{
-	{name: "bare", args: []string{}, wantRun: "morph"},
-	{name: "global flag", args: []string{"--config", "custom.yaml"}, wantRun: "morph", wantConfig: "custom.yaml"},
-	{name: "chat flags", args: []string{"--model", "test-model", "--no-workspace"}, wantRun: "morph", wantModel: "test-model"},
-	{name: "command as flag value", args: []string{"--model", "version"}, wantRun: "morph", wantModel: "version"},
-	{name: "explicit chat", args: []string{"--config", "custom.yaml", "chat", "--model", "test-model"}, wantRun: "morph chat", wantModel: "test-model", wantConfig: "custom.yaml"},
-	{name: "other command", args: []string{"version"}, wantRun: "morph version"},
-	{name: "help", args: []string{"--help"}, wantHelp: true},
-	{name: "short help", args: []string{"-h"}, wantHelp: true},
-	{name: "help command", args: []string{"help"}, wantHelp: true},
-	{name: "unknown command", args: []string{"caht"}, wantError: "unknown command"},
-	{name: "unknown flag", args: []string{"--unknown"}, wantError: "unknown flag"},
-	{name: "missing flag value", args: []string{"--model"}, wantError: "flag needs an argument"},
-}
-
 func TestRootDefaultChatDispatch(t *testing.T) {
-	for _, tt := range rootDispatchCases {
+	for _, tt := range []struct {
+		name       string
+		args       []string
+		wantRun    string
+		wantModel  string
+		wantConfig string
+		wantError  string
+		wantHelp   bool
+	}{
+		{name: "bare", args: []string{}, wantRun: "morph"},
+		{name: "global flag", args: []string{"--config", "custom.yaml"}, wantRun: "morph", wantConfig: "custom.yaml"},
+		{name: "chat flags", args: []string{"--model", "test-model", "--no-workspace"}, wantRun: "morph", wantModel: "test-model"},
+		{name: "command as flag value", args: []string{"--model", "version"}, wantRun: "morph", wantModel: "version"},
+		{name: "explicit chat", args: []string{"--config", "custom.yaml", "chat", "--model", "test-model"}, wantRun: "morph chat", wantModel: "test-model", wantConfig: "custom.yaml"},
+		{name: "other command", args: []string{"version"}, wantRun: "morph version"},
+		{name: "help", args: []string{"--help"}, wantHelp: true},
+		{name: "short help", args: []string{"-h"}, wantHelp: true},
+		{name: "help command", args: []string{"help"}, wantHelp: true},
+		{name: "unknown command", args: []string{"caht"}, wantError: "unknown command"},
+		{name: "unknown flag", args: []string{"--unknown"}, wantError: "unknown flag"},
+		{name: "missing flag value", args: []string{"--model"}, wantError: "flag needs an argument"},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			resetRootConfigForTest(t)
 			root := rootCommandForTest(t)

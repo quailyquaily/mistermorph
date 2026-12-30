@@ -17,7 +17,13 @@ import (
 )
 
 func TestRelayE2EZeroKnowledgeConcurrentClientsRetiredCodeAnd4000StandDown(t *testing.T) {
-	baseURL := startTestRelay(t, "relay-reg-secret")
+	relay, err := NewServer(ServerOptions{Token: "relay-reg-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = relay.Close() })
+	relayHTTP := httptest.NewServer(relay.Handler())
+	t.Cleanup(relayHTTP.Close)
 
 	activeCode, err := relaye2e.GenerateConnectCode()
 	if err != nil {
@@ -55,7 +61,7 @@ func TestRelayE2EZeroKnowledgeConcurrentClientsRetiredCodeAnd4000StandDown(t *te
 	}
 
 	// 1. Offline client request returns 503 without needing relay_token.
-	clientURL, err := E2EClientWebSocketURL(baseURL, activeRID)
+	clientURL, err := E2EClientWebSocketURL(relayHTTP.URL, activeRID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +84,7 @@ func TestRelayE2EZeroKnowledgeConcurrentClientsRetiredCodeAnd4000StandDown(t *te
 	t.Cleanup(host1.Close)
 	host1.Update(E2EHostConfig{
 		Enabled:           true,
-		RelayURL:          baseURL,
+		RelayURL:          relayHTTP.URL,
 		RelayToken:        "relay-reg-secret",
 		ActiveRoutingID:   activeRID,
 		RetiredRoutingIDs: []string{retiredRID},
@@ -128,7 +134,7 @@ func TestRelayE2EZeroKnowledgeConcurrentClientsRetiredCodeAnd4000StandDown(t *te
 	}
 
 	// 4. Phone dialing retired routingID over the relay receives verified HMAC pairing-replaced proof!
-	retiredClientURL, _ := E2EClientWebSocketURL(baseURL, retiredRID)
+	retiredClientURL, _ := E2EClientWebSocketURL(relayHTTP.URL, retiredRID)
 	// Wait briefly if retired listener goroutine is still finishing handshake.
 	var retiredDialWS *websocket.Conn
 	deadline := time.Now().Add(3 * time.Second)
@@ -158,7 +164,7 @@ func TestRelayE2EZeroKnowledgeConcurrentClientsRetiredCodeAnd4000StandDown(t *te
 	t.Cleanup(host2.Close)
 	host2.Update(E2EHostConfig{
 		Enabled:         true,
-		RelayURL:        baseURL,
+		RelayURL:        relayHTTP.URL,
 		RelayToken:      "relay-reg-secret",
 		ActiveRoutingID: activeRID,
 	})
@@ -240,16 +246,4 @@ func waitForE2EHostState(t *testing.T, sup *E2EHostSupervisor, want string) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-}
-
-var startTestRelay = func(t *testing.T, token string) string {
-	t.Helper()
-	relay, err := NewServer(ServerOptions{Token: token})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = relay.Close() })
-	srv := httptest.NewServer(relay.Handler())
-	t.Cleanup(srv.Close)
-	return srv.URL
 }
