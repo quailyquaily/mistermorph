@@ -145,7 +145,7 @@ static int settings(const cli_options *o, bool post, V *input, const char *resou
         }
 #ifdef MORPH_SQLITE
         else
-            ok = patch_settings(dir, profile, changes);
+            ok = patch_settings(dir, profile, changes, "console");
 #endif
         if (!ok) {
             status = 500;

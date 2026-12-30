@@ -162,6 +162,56 @@ def listener(binary, *args):
                 process.wait()
 
 
+def check_recovery(binary):
+    import sqlite3
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as root:
+        env = {"PATH": os.environ["PATH"], "HOME": root, "MISTER_MORPH_FILE_STATE_DIR": root}
+        config = [binary, "--state-dir", root, "config"]
+        subprocess.run([*config, "set", "llm.model", "first"], check=True, env=env, timeout=10)
+        db = Path(root, "agent.db")
+        # Leave committed WAL frames and a second, unfinished write behind.
+        writer = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+db.execute("PRAGMA wal_autocheckpoint=0")
+db.execute("UPDATE llm_profiles SET model='committed'")
+db.execute("BEGIN IMMEDIATE")
+db.execute("UPDATE llm_profiles SET model='unfinished'")
+print("locked", flush=True)
+sys.stdin.read()
+"""
+        with subprocess.Popen([sys.executable, "-c", writer, db], env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as holder:
+            try:
+                assert holder.stdout.readline() == b"locked\n"
+                with subprocess.Popen([*config, "set", "llm.request_timeout", "31s"], env=env) as cli:
+                    try:
+                        cli.wait(timeout=0.15)
+                        raise AssertionError("config set exited while the write lock was held")
+                    except subprocess.TimeoutExpired:
+                        holder.kill()
+                        holder.wait(timeout=5)
+                    assert cli.wait(timeout=10) == 0
+            finally:
+                if holder.poll() is None:
+                    holder.kill()
+        for key, value in [("llm.model", "committed"), ("llm.request_timeout", "31s")]:
+            assert subprocess.check_output([*config, "get", key], env=env, text=True, timeout=10).strip() == value
+        conn = sqlite3.connect(db)
+        try:
+            assert conn.execute("PRAGMA quick_check").fetchone() == ("ok",)
+            conn.execute("PRAGMA user_version=9999")
+            p = subprocess.run([*config, "set", "llm.model", "bad"], env=env, capture_output=True, timeout=10)
+            assert p.returncode > 0
+            assert conn.execute("PRAGMA user_version").fetchone() == (9999,)
+            assert conn.execute("SELECT model FROM llm_profiles").fetchone() == ("committed",)
+        finally:
+            conn.close()
+
+
 def check(binary, mock):
     print("runtime chat, tools, approvals, queue and ACP", flush=True)
     mock.task, mock.log = "runtime", []
@@ -211,6 +261,7 @@ def check(binary, mock):
     output("--config", "test.yaml", "config", "export", "export.json")
     assert json.loads(Path("export.json").read_text())["timeout"] == "1m"
     if os.getenv("WITH_SQLITE") != "0":
+        check_recovery(binary)
         assert "compacted local-state" in output("state", "compact", "--cold-snapshot-days=0")
         assert not Path("local-state/agent.db").exists()
         for value in ("-0.1", "NaN", "1.5"):

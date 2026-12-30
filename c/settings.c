@@ -7,7 +7,7 @@
 static const char *fields[] = {
     "provider",       "model", "endpoint", "api_key", "inference_provider", "context_window_tokens",
     "request_timeout"};
-static bool read_profiles(sqlite3 *db, yyjson_mut_doc *d, J *root, bool partial) {
+static bool read_profiles(sqlite3 *db, yyjson_mut_doc *d, J *root) {
     sqlite3_stmt *q = NULL;
     if (sqlite3_prepare_v2(db,
                            "SELECT "
@@ -27,7 +27,7 @@ static bool read_profiles(sqlite3 *db, yyjson_mut_doc *d, J *root, bool partial)
             target = yyjson_mut_obj(d);
             yyjson_mut_obj_add(profiles, yyjson_mut_strcpy(d, name), target);
         }
-        for (int i = 0; i < (partial ? 7 : 6); i++) {
+        for (size_t i = 0; i < sizeof fields / sizeof *fields; i++) {
             const char *s = (const char *)sqlite3_column_text(q, i + 1);
             if (!s || !*s) continue;
             if (i == 5)
@@ -63,8 +63,7 @@ yyjson_doc *load_settings(const char *root, bool *missing) {
     sqlite3_stmt *q = NULL;
     // A partial read is only used for field-level updates, never for replacement.
     bool partial = missing == NULL;
-    bool ok = sql_exec(db, "BEGIN") && (partial || supported_settings(db)) &&
-              read_profiles(db, d, cfg, partial) &&
+    bool ok = sql_exec(db, "BEGIN") && (partial || supported_settings(db)) && read_profiles(db, d, cfg) &&
               !sqlite3_prepare_v2(db, "SELECT path,value FROM settings ORDER BY path", -1, &q, NULL);
     while (ok) {
         int rc = sqlite3_step(q);
@@ -93,25 +92,26 @@ static bool save_profile(sqlite3 *db, const char *name, J *v, int pos, const cha
     if (!yyjson_mut_is_obj(v)) return false;
     const char *sql = "INSERT INTO "
                       "llm_profiles(name,position,provider,model,endpoint,api_key,inference_provider,context_"
-                      "window_tokens,updated_at,updated_by) "
-                      "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'cli') ON CONFLICT(name) DO UPDATE SET "
+                      "window_tokens,request_timeout,updated_at,updated_by) "
+                      "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'cli') ON CONFLICT(name) DO UPDATE SET "
                       "position=?2,provider=?3,model=?4,endpoint=?5,api_key=?6,inference_provider=?7,context_"
-                      "window_tokens=?8,updated_at=?9,updated_by='cli'";
+                      "window_tokens=?8,request_timeout=?9,updated_at=?10,updated_by='cli'";
     sqlite3_stmt *q = NULL;
     bool ok = !sqlite3_prepare_v2(db, sql, -1, &q, NULL) &&
               !sqlite3_bind_text(q, 1, name, -1, SQLITE_STATIC) && !sqlite3_bind_int(q, 2, pos);
-    for (int i = 0; ok && i < 5; i++) {
+    for (size_t i = 0; ok && i < sizeof fields / sizeof *fields; i++) {
         J *val = get(v, fields[i]);
-        ok = (!val || yyjson_mut_is_str(val)) &&
-             !sqlite3_bind_text(q, 3 + i, str(v, fields[i]), -1, SQLITE_STATIC);
+        if (eq(fields[i], "context_window_tokens")) {
+            if (val) ok = yyjson_mut_is_int(val) && !sqlite3_bind_int64(q, 3 + i, yyjson_mut_get_sint(val));
+        } else {
+            ok = (!val || yyjson_mut_is_str(val)) &&
+                 !sqlite3_bind_text(q, 3 + i, str(v, fields[i]), -1, SQLITE_STATIC);
+        }
     }
-    J *window = get(v, fields[5]);
-    if (ok && window)
-        ok = yyjson_mut_is_int(window) && !sqlite3_bind_int64(q, 8, yyjson_mut_get_sint(window));
-    ok = ok && !sqlite3_bind_text(q, 9, stamp, -1, SQLITE_STATIC) && sqlite3_step(q) == SQLITE_DONE;
+    ok = ok && !sqlite3_bind_text(q, 10, stamp, -1, SQLITE_STATIC) && sqlite3_step(q) == SQLITE_DONE;
     sqlite3_finalize(q);
     if (ok)
-        for (int i = 0; i < 6; i++) yyjson_mut_obj_remove_key(v, fields[i]);
+        for (size_t i = 0; i < sizeof fields / sizeof *fields; i++) yyjson_mut_obj_remove_key(v, fields[i]);
     return ok;
 }
 
@@ -232,9 +232,23 @@ bool install_state(const char *root, const char *soul) {
     return ok;
 }
 
+// Only allow known column names in dynamically constructed SQL.
+const char *profile_field(const char *path) {
+    if (strncmp(path, "llm.", 4)) return NULL;
+    const char *key = path + 4;
+    if (!strncmp(key, "profiles.", 9)) {
+        const char *name = key + 9, *dot = strchr(name, '.');
+        if (!dot || dot == name || !strncmp(name, "default.", 8)) return NULL;
+        key = dot + 1;
+    }
+    for (size_t j = 0; j < sizeof fields / sizeof *fields; j++)
+        if (eq(fields[j], key)) return fields[j];
+    return NULL;
+}
+
 // Update only the submitted leaves. A Console edit must not replace routes,
 // endpoint rows, MCP definitions or provider options it does not understand.
-bool patch_settings(const char *root, const char *profile, V *changes) {
+bool patch_settings(const char *root, const char *profile, V *changes, const char *actor) {
     sqlite3 *db = open_agent_config(root);
     if (!db) return false;
     bool ok = sql_exec(db, "BEGIN IMMEDIATE");
@@ -247,23 +261,42 @@ bool patch_settings(const char *root, const char *profile, V *changes) {
         const char *path = yyjson_get_str(k);
         sqlite3_stmt *q = NULL;
         if (!strncmp(path, "llm.", 4)) {
-            const char *column = NULL;
-            for (size_t j = 0; j < sizeof fields / sizeof *fields; j++)
-                if (eq(fields[j], path + 4)) column = fields[j];
-            if (!column) {
+            const char *column = profile_field(path);
+            bool window = column && eq(column, "context_window_tokens");
+            if (!column || (profile && !eq(column, path + 4)) ||
+                (!yyjson_is_null(v) && !(window ? yyjson_is_int(v) : yyjson_is_str(v)))) {
                 ok = false;
                 break;
             }
+            const char *name = profile && *profile ? profile : "default";
+            int len = -1;
+            if (!eq(column, path + 4)) {
+                name = path + strlen("llm.profiles.");
+                len = (int)(strchr(name, '.') - name);
+            }
+            // An explicit default or a legacy CLI value may shadow the typed column.
+            ok = !sqlite3_prepare_v2(db,
+                                     "DELETE FROM settings WHERE path=CASE WHEN ?1='default' THEN ?2 "
+                                     "ELSE 'llm.profiles.'||?1||'.'||?3 END",
+                                     -1, &q, NULL) &&
+                 !sqlite3_bind_text(q, 1, name, len, SQLITE_TRANSIENT) &&
+                 !sqlite3_bind_text(q, 2, path, -1, SQLITE_TRANSIENT) &&
+                 !sqlite3_bind_text(q, 3, column, -1, SQLITE_STATIC) && sqlite3_step(q) == SQLITE_DONE;
+            sqlite3_finalize(q);
+            q = NULL;
+            if (!ok) break;
             char sql[512];
             snprintf(sql, sizeof sql,
                      "INSERT INTO llm_profiles(name,position,%s,updated_at,updated_by) "
-                     "VALUES(?1,(SELECT coalesce(max(position),-1)+1 FROM llm_profiles),?2,?3,'console') "
-                     "ON CONFLICT(name) DO UPDATE SET %s=?2,updated_at=?3,updated_by='console'",
+                     "VALUES(?1,CASE WHEN ?1='default' THEN 0 ELSE "
+                     "(SELECT coalesce(max(position),0)+1 FROM llm_profiles) END,?2,?3,?4) "
+                     "ON CONFLICT(name) DO UPDATE SET %s=?2,updated_at=?3,updated_by=?4",
                      column, column);
             ok = !sqlite3_prepare_v2(db, sql, -1, &q, NULL) &&
-                 !sqlite3_bind_text(q, 1, profile && *profile ? profile : "default", -1, SQLITE_TRANSIENT) &&
+                 !sqlite3_bind_text(q, 1, name, len, SQLITE_TRANSIENT) &&
+                 !sqlite3_bind_text(q, 4, actor, -1, SQLITE_STATIC) &&
                  !sqlite3_bind_text(q, 3, stamp, -1, SQLITE_STATIC);
-            if (ok && eq(column, "context_window_tokens")) {
+            if (ok && window) {
                 if (!yyjson_is_null(v)) ok = !sqlite3_bind_int64(q, 2, yyjson_get_sint(v));
             } else if (ok)
                 ok = !sqlite3_bind_text(q, 2, yyjson_get_str(v) ?: "", -1, SQLITE_TRANSIENT);

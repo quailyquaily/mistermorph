@@ -147,11 +147,11 @@ build/ftlc/morph chat --config config.json --topic notes --state-dir state-c
 3. 显式指定 `--config` 时读取该文件的 `file_state_dir`。没有指定时，依次检查 `~/.morph/config.yaml` 和 `~/.morph/config.yaml.imported` 中的目录设置。
 4. `~/.morph`。
 
-C 版读取旧文件的目录设置，不自动导入或重命名旧文件。未指定 `--config` 时从 `agent.db` 读取配置。`morph config where` 可查看配置来源。命令行整份配置替换不支持含有 MCP、路由、认证或 Console 专用表的库。网页设置按字段更新。
+C 版读取旧文件的目录设置，不自动导入或重命名旧文件。未指定 `--config` 时从 `agent.db` 读取配置。`morph config where` 可查看配置来源。命令行整份配置替换不支持含有 MCP、路由、认证或 Console 专用表的库。网页设置按字段更新。CLI 的 `config get` 和 `config set` 支持单独读写默认及命名模型的 `provider`、`model`、`endpoint`、`api_key`、`inference_provider`、`context_window_tokens` 和 `request_timeout`，保留其他专用表。
 
 本地聊天和 Console 默认保存话题。若 `tasks.persistence_targets` 显式设置为不包含 `console` 的列表，则关闭话题持久化。远程聊天使用服务端的存储。ACP 和 `WITH_SQLITE=0` 构建使用内存会话。
 
-**注意** 使用与 Go 版相同的目录会读写已有数据。尚未实测迁移和跨版本读写。可用 `--state-dir` 指定独立目录进行隔离。
+**注意** 使用与 Go 版相同的目录会读写已有数据。临时库已验证前一版本升级和部分配置互读。历史数据和旧版本的覆盖范围见 [对齐计划](../docs/arch/c-parity.md)。可用 `--state-dir` 指定独立目录进行隔离。
 
 | 文件 | C 版使用范围 |
 | --- | --- |
@@ -329,9 +329,11 @@ make compare
 make sanitize
 ```
 
-`make parity` 用 `morph_c` 构建标签将 Go 测试输入传给 [C 测试程序](tests/parity.c)，比较根命令分派、任务参数、配置列表修改、各级命令的帮助输出、工具循环、记忆写入的允许与可见性、日志索引文本、对话恢复和双向压缩。默认的 `make compare` 和 `make sanitize` 包含这组测试。Relay 测试用 Go 客户端访问 C endpoint，并用 C 客户端访问 Go 模拟服务，覆盖并发请求、配对码轮换、旧会话关闭和旧路径拒绝。伪终端测试使用本地 ACP 模拟程序检查中文编辑、历史和取消。测试不打开数据库，不覆盖 SQL 执行、文件迁移或全文检索结果。
+`make parity` 用 `morph_c` 构建标签将 Go 测试输入传给 [C 测试程序](tests/parity.c)，比较根命令分派、任务参数、配置列表修改、各级命令的帮助输出、工具循环、记忆写入的允许与可见性、日志索引文本、对话恢复和双向压缩。默认的 `make compare` 和 `make sanitize` 包含这组测试。Relay 测试用 Go 客户端访问 C endpoint，并用 C 客户端访问 Go 模拟服务，覆盖并发请求、配对码轮换、旧会话关闭和旧路径拒绝。伪终端测试使用本地 ACP 模拟程序检查中文编辑、历史和取消。
 
-`make check-services` 用非法参数比较组合入口和 Go 服务的错误输出与退出码，命令在实际启动前退出。快照的文件测试跳过四个数据库。
+[存储测试](parity/storage_test.go) 在临时目录中验证四库初始化、相邻版本升级、快照和 Go/C 配置读写。`make test` 还会检查写锁等待、持锁进程异常退出后的 WAL 恢复及高版本库拒写。
+
+`make check-services` 用非法参数比较组合入口和 Go 服务的错误输出与退出码，命令在实际启动前退出。另有文件测试验证快照显式跳过四个数据库的行为。
 
 测试使用 Python、OpenSSL、curl 和 GNU time，只连接本机回环服务。compare 另需已安装的 Go 模块，使用 [Go MCP SDK 服务](tests/mcp_server.go) 验证两种传输。[模拟服务](tests/mcp_fixture.py) 另覆盖分页、白名单、工具错误、断线重连和取消。测试复用 Chacha 的临时证书生成函数。文件操作和 Shell 测试在临时目录运行。sanitize 使用 GCC 的 ASan 和 UBSan 重编内核和依赖。
 
@@ -345,7 +347,7 @@ make sqlite js
 make CC=gcc sqlite js
 ```
 
-FTLC 与 GCC 均编译、链接并执行了两个探针。SQLite 3.50.4 返回匹配的版本，threadsafe 和 ENABLE_FTS5 均为 1，未打开数据库。QuickJS 2025-09-13 调用宿主函数返回 42，4 MiB 限制下分配 8 MiB 触发内存异常，无限循环被中断。FTLC 编译 QuickJS 有 offsetof 重定义警告，GCC 编译第三方源码有 const 限定警告。尚未验证 SQLite 文件锁、数据库读写或 moejs 插件兼容性。
+FTLC 与 GCC 均编译、链接并执行了两个探针。SQLite 3.50.4 返回匹配的版本，threadsafe 和 ENABLE_FTS5 均为 1，未打开数据库。QuickJS 2025-09-13 调用宿主函数返回 42，4 MiB 限制下分配 8 MiB 触发内存异常，无限循环被中断。FTLC 编译 QuickJS 有 offsetof 重定义警告，GCC 编译第三方源码有 const 限定警告。moejs 插件兼容性未验证。
 
 ### M6 本地对照样本（接入 MCP 前）
 

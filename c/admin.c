@@ -82,7 +82,8 @@ static int config_command(cli_options *o) {
     }
 #ifdef MORPH_SQLITE
     else
-        original = load_settings(dbpath, &missing);
+        original =
+            load_settings(dbpath, (eq(op, "get") || eq(op, "set")) && profile_field(arg) ? NULL : &missing);
 #endif
     yyjson_mut_doc *d = original ? yyjson_doc_mut_copy(original, NULL) : NULL;
     yyjson_doc_free(original);
@@ -110,6 +111,17 @@ static int config_command(cli_options *o) {
             goto done;
         }
         J *v = o->unset ? NULL : parse_value(d, o->args[1]);
+#ifdef MORPH_SQLITE
+        if (!path && profile_field(arg)) {
+            J *changes = yyjson_mut_obj(d);
+            if (o->unset) v = yyjson_mut_null(d);
+            if (!v || !yyjson_mut_obj_add(changes, yyjson_mut_str(d, arg), v)) goto done;
+            yyjson_doc *patch = yyjson_mut_val_imut_copy(changes, NULL);
+            ok = patch && patch_settings(dbpath, NULL, yyjson_doc_get_root(patch), "cli");
+            yyjson_doc_free(patch);
+            goto done;
+        }
+#endif
         if (!change_value(d, root, arg, v, o->unset, NULL)) goto done;
     } else if (eq(op, "oauth")) {
         J *llm = get(root, "llm");

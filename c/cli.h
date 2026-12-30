@@ -93,7 +93,8 @@ bool ensure_directory(const char *);
 bool write_atomic(const char *, const char *, int);
 char *resolve_state_root(const cli_options *, yyjson_doc *);
 yyjson_doc *load_settings(const char *, bool *);
-bool patch_settings(const char *, const char *, yyjson_val *);
+const char *profile_field(const char *path);
+bool patch_settings(const char *, const char *, yyjson_val *, const char *actor);
 bool save_settings(const char *, yyjson_mut_val *);
 typedef struct {
     const char *name, *data;

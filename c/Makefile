@@ -66,7 +66,7 @@ $(OUT)/parity: tests/parity.c config.c files.c $(OUT)/document.o $(YOBJ) $(OUT)/
 .PHONY: parity
 compare: parity
 parity: $(OUT)/parity sqlite $(OUT)/morph
-	MORPH_C_BIN=$(abspath $(OUT)/morph) MORPH_C_CHECK=$(abspath $<) go test -count=1 -tags=morph_c -run '^TestCParity|^TestRelayE2E|^TestToolLoopGuard|^Test(ConfigSetWalksListsByIndex|RootDefaultChatDispatch|RunPositionalTask|RunFlagDefaultsMatchConfigDefaults|ChatFlagDefaultsMatchConfigDefaults)$$' ../internal/domainjournal ../internal/memories ../agent ../cmd/mistermorph ../cmd/mistermorph/runcmd ../cmd/mistermorph/chatcmd ../cmd/mistermorph/configcmd ../internal/relaytunnel
+	MORPH_C_BIN=$(abspath $(OUT)/morph) MORPH_C_CHECK=$(abspath $<) go test -count=1 -tags=morph_c -run '^TestCParity|^TestRelayE2E|^TestToolLoopGuard|^Test(ConfigSetWalksListsByIndex|RootDefaultChatDispatch|RunPositionalTask|RunFlagDefaultsMatchConfigDefaults|ChatFlagDefaultsMatchConfigDefaults)$$' ./parity ../internal/domainjournal ../internal/memories ../agent ../cmd/mistermorph ../cmd/mistermorph/runcmd ../cmd/mistermorph/chatcmd ../cmd/mistermorph/configcmd ../internal/relaytunnel
 else ifneq ($(WITH_SQLITE),0)
 $(error WITH_SQLITE must be 0 or 1)
 endif
