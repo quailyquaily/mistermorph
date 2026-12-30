@@ -338,7 +338,7 @@ With `"voice"` in `capabilities` and a chat beside it, the page can drive push-t
 
 ## JavaScript Channel Plugins
 
-A `.morph-plugin/plugin.json` manifest can declare `"channel"` pointing to an embedded QuickJS (`moejs`) channel script (with its own icon, config fields, streaming/approval capabilities, and optional `"posts"` capability for owner `channel_post` timelines). Bluesky (`channel-bluesky`, ID `bluesky`), Discord (`channel-discord`, ID `discord`), Slack (`channel-slack`, ID `slack`), Telegram (`channel-telegram`, ID `telegram`), WhatsApp (`channel-whatsapp`, ID `whatsapp`) and X (`channel-x`, ID `x`) ship built-in; `plugins/showcase` also includes an offline loopback channel (`showcase`). Run any channel plugin standalone or inside Console:
+A `.morph-plugin/plugin.json` manifest can declare `"channel"` pointing to an embedded QuickJS (`moejs`) channel script (with its own icon, config fields, streaming/approval capabilities, and optional `"posts"` capability for owner `channel_post` timelines). Bluesky (`channel-bluesky`, ID `bluesky`), Discord (`channel-discord`, ID `discord`), LINE (`channel-line`, ID `line`), Slack (`channel-slack`, ID `slack`), Telegram (`channel-telegram`, ID `telegram`), WhatsApp (`channel-whatsapp`, ID `whatsapp`) and X (`channel-x`, ID `x`) ship built-in; `plugins/showcase` also includes an offline loopback channel (`showcase`). Run any channel plugin standalone or inside Console:
 
 ```bash
 morph plugins channel discord

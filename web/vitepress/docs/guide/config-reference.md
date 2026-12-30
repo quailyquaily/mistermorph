@@ -285,7 +285,9 @@ Slack runs as the built-in `channel-slack` JavaScript channel plugin (configured
 - `slack.max_concurrency`
 - `slack.serve_listen`
 
-## LINE
+## LINE (Legacy Fallback & Runtime Settings)
+
+LINE runs as the built-in `channel-line` JavaScript channel plugin (configured in Console **Settings › Channels › LINE**, `morph plugins config channel-line`, or `LINE_CHANNEL_ACCESS_TOKEN` / `LINE_CHANNEL_SECRET`). LINE sends its webhook requests to `/webhooks/channel/line`. The `line.*` keys below remain supported as legacy fallbacks when plugin fields are unset and for runtime tuning; `line.webhook_listen` and `line.webhook_path` apply to `morph line`:
 
 - `line.base_url`
 - `line.channel_access_token`
@@ -368,7 +370,7 @@ Bluesky is the built-in `channel-bluesky` plugin. These keys of the retired Go r
 - `bluesky.max_concurrency`
 - `bluesky.serve_listen`
 
-> Bluesky (`channel-bluesky`), Discord (`channel-discord`), Slack (`channel-slack`), Telegram (`channel-telegram`), WhatsApp (`channel-whatsapp`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
+> Bluesky (`channel-bluesky`), Discord (`channel-discord`), LINE (`channel-line`), Slack (`channel-slack`), Telegram (`channel-telegram`), WhatsApp (`channel-whatsapp`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
 
 ## Cron & Heartbeat
 

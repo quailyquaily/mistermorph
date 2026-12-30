@@ -55,8 +55,8 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 - `MISTER_MORPH_TELEGRAM_BOT_TOKEN` (also `TELEGRAM_BOT_TOKEN`, the name the `channel-telegram` plugin reads)
 - `MISTER_MORPH_SLACK_BOT_TOKEN` (legacy fallback when `channel-slack` `bot_token` / `SLACK_BOT_TOKEN` is unset)
 - `MISTER_MORPH_SLACK_APP_TOKEN` (legacy fallback when `channel-slack` `app_token` / `SLACK_APP_TOKEN` is unset)
-- `MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN`
-- `MISTER_MORPH_LINE_CHANNEL_SECRET`
+- `MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN` (legacy fallback when `channel-line` `channel_access_token` / `LINE_CHANNEL_ACCESS_TOKEN` is unset)
+- `MISTER_MORPH_LINE_CHANNEL_SECRET` (legacy fallback when `channel-line` `channel_secret` / `LINE_CHANNEL_SECRET` is unset)
 - `MISTER_MORPH_LARK_APP_ID`
 - `MISTER_MORPH_LARK_APP_SECRET`
 - `MISTER_MORPH_MIXIN_KEYSTORE_FILE`
@@ -66,12 +66,14 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 - `MISTER_MORPH_WHATSAPP_API_TOKEN` (used by the built-in `channel-whatsapp` plugin when it has no API key of its own)
 - `MISTER_MORPH_BLUESKY_APP_PASSWORD` (legacy; used when the `channel-bluesky` plugin has no app password of its own)
 
-Built-in JavaScript channel plugins (`channel-bluesky`, `channel-discord`, `channel-slack`, `channel-telegram`, `channel-whatsapp` and `channel-x`) read their own declared environment variables when plugin config fields are left empty:
+Built-in JavaScript channel plugins (`channel-bluesky`, `channel-discord`, `channel-line`, `channel-slack`, `channel-telegram`, `channel-whatsapp` and `channel-x`) read their own declared environment variables when plugin config fields are left empty:
 
 - `BLUESKY_IDENTIFIER`
 - `BLUESKY_APP_PASSWORD`
 - `BLUESKY_OWNER_USER_IDS`
 - `DISCORD_BOT_TOKEN`
+- `LINE_CHANNEL_ACCESS_TOKEN`
+- `LINE_CHANNEL_SECRET`
 - `SLACK_BOT_TOKEN`
 - `SLACK_APP_TOKEN`
 - `WHATSAPP_API_TOKEN`

@@ -31,7 +31,6 @@ Runtime block appenders in `internal/promptprofile/`:
 
 - `AppendPlanCreateGuidanceBlock(...)`
 - `AppendTodoWorkflowBlock(...)`
-- `AppendLineRuntimeBlocks(...)`
 - `AppendLarkRuntimeBlocks(...)`
 - `AppendMixinRuntimeBlocks(...)`
 - `AppendConsoleRuntimeBlocks(...)`

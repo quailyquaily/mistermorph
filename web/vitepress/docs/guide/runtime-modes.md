@@ -64,15 +64,15 @@ SLACK_BOT_TOKEN="xoxb-..." SLACK_APP_TOKEN="xapp-..." morph slack --log-level in
 
 Configure in Console (**Settings › Channels › Slack**), via `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN`, or via legacy `slack.*` / `MISTER_MORPH_SLACK_*` fallbacks. See [`docs/channels/slack.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/slack.md).
 
-## LINE Bot (`morph line`)
+## LINE Bot (`morph line` / `morph plugins channel line`)
 
-LINE Messaging API webhook runtime for private and group chats:
+Built-in JavaScript (`moejs`) LINE Messaging API runtime (`channel-line`) for chats with one user, groups and rooms. LINE sends its webhook requests to `/webhooks/channel/line`:
 
 ```bash
-morph line --log-level info
+LINE_CHANNEL_ACCESS_TOKEN="..." LINE_CHANNEL_SECRET="..." morph line --log-level info
 ```
 
-See [`docs/channels/line.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/line.md).
+Configure in Console (**Settings › Channels › LINE**), via `LINE_CHANNEL_ACCESS_TOKEN` / `LINE_CHANNEL_SECRET`, or via legacy `line.*` / `MISTER_MORPH_LINE_*` fallbacks. `morph line` also serves the webhook at `--line-webhook-path` (default `/line/webhook`). See [`docs/channels/line.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/line.md).
 
 ## Lark / Feishu Bot (`morph lark`)
 
