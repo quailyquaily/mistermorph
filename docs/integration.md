@@ -89,7 +89,7 @@ The first owner starts the loop; running multiple bots on the same `Runtime` nev
 
 ### Runtime behavior and multi-process locking
 
-- **Channel triggers:** Telegram and Slack bots fire `message` triggers watching their chats. Discord, WeChat, and WhatsApp bots do not fire message triggers (and Mixin supports no triggers), though all of them keep the job loop alive while running.
+- **Channel triggers:** Telegram and Slack bots fire `message` triggers watching their chats. (`NewTelegramBot` runs the built-in `channel-telegram` plugin; `TelegramOptions.Hooks` is deprecated and no longer called.) Discord, WeChat, and WhatsApp bots do not fire message triggers (and Mixin supports no triggers), though all of them keep the job loop alive while running.
 - **HTTP poke triggers:** `ServeRuntimeAPI` and per-bot daemon listeners (`<channel>.serve_listen`) trigger jobs via `POST /poke/{job_id}` and wake awareness via `POST /poke`.
 - **Task storage:** Job runs record under the `integration` task target (`<tasks dir>/integration`), each in its own topic (`_cron_<job id>`), visible via `ServeRuntimeAPI` and readable by downstream dependent jobs.
 - **Heartbeat & fatal errors:** Heartbeat runs follow `heartbeat.enabled` and `heartbeat.interval` (logging alerts only). If the loop encounters a fatal startup/configuration error (such as an unresolvable route model), all active owners stop and return that error.

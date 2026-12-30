@@ -18,9 +18,3 @@ llm:
   model: "gemini-2.5-pro"
   api_key: "${GEMINI_API_KEY}"
 ```
-
-## 3. Telegram supergroup topics: messages skipped without `@bot`
-
-- **Symptoms**: In Telegram supergroup topic/thread chats, incoming messages carry `reply_to_message` metadata even when the sender did not explicitly reply to a message, causing group messages without an `@bot` mention to be filtered out before `groupTriggerDecision` runs.
-- **Status**: Known prefilter limitation—the current reply prefilter treats `reply_to_message` as explicit reply context.
-- **Workaround**: Mention the bot explicitly in the message body (e.g. `@your_bot`), or use standard non-topic Telegram groups.

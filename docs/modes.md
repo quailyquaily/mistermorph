@@ -22,8 +22,8 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 
 ## Telegram
 
-- Command: `morph telegram`
-- Purpose: long-polling Telegram bot runtime (private chats, groups, supergroup topics).
+- Command: `morph telegram` (a short form of `morph plugins channel telegram`)
+- Purpose: long-polling Telegram bot (private chats, groups, supergroup topics), run by the built-in `channel-telegram` plugin.
 - Docs: [channels/telegram.md](./channels/telegram.md)
 
 ## Slack
