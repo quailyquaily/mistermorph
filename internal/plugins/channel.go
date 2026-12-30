@@ -96,17 +96,14 @@ var validChannelCapabilities = map[string]bool{
 var reservedBuiltInChannelIDs = map[string]bool{
 	"console":   true,
 	"mixin":     true,
-	"wechat":    true,
 	"wecom":     true,
 	"agentlink": true,
 }
 
 var reservedBuiltInProtocols = map[string]bool{
-	"mixin":       true,
-	"wechat":      true,
-	"wechat_user": true,
-	"wecom":       true,
-	"mm":          true,
+	"mixin": true,
+	"wecom": true,
+	"mm":    true,
 }
 
 // ValidChannelID reports whether id is a valid non-reserved plugin channel identifier.

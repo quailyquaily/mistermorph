@@ -18,6 +18,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/linelegacy"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 	"github.com/spf13/viper"
 )
@@ -600,9 +601,9 @@ func TestManagedRuntimeBlueskyIsThePluginChannelWithLegacySettings(t *testing.T)
 // WhatsApp is the built-in channel-whatsapp plugin: a config written for the Go runtime names it
 // "whatsapp" and keeps its API key in whatsapp.api_token, and both go on working.
 func TestManagedRuntimeWhatsAppIsThePluginWithLegacyKey(t *testing.T) {
-	kinds, err := normalizeManagedRuntimeKinds([]string{"whatsapp", "plugin:whatsapp", "wechat"})
-	if err != nil || len(kinds) != 2 || kinds[0] != "plugin:whatsapp" || kinds[1] != "wechat" {
-		t.Fatalf("normalizeManagedRuntimeKinds() = %v, %v; want [plugin:whatsapp wechat]", kinds, err)
+	kinds, err := normalizeManagedRuntimeKinds([]string{"whatsapp", "plugin:whatsapp", "mixin"})
+	if err != nil || len(kinds) != 2 || kinds[0] != "plugin:whatsapp" || kinds[1] != "mixin" {
+		t.Fatalf("normalizeManagedRuntimeKinds() = %v, %v; want [plugin:whatsapp mixin]", kinds, err)
 	}
 
 	plugins.BuiltinsForTest(t)
@@ -784,5 +785,113 @@ func TestManagedRuntimeLineIsThePluginWithLegacyKeys(t *testing.T) {
 	t.Setenv(linelegacy.SecretEnv, "env-secret")
 	if _, values, _, missing, _, _ := resolveManagedPluginChannel(reader, "line"); missing != "" || values[linelegacy.AccessTokenField] != "env-token" || values[linelegacy.SecretField] != "env-secret" {
 		t.Fatalf("with the %s variables: values=%v missing=%q", "MISTER_MORPH_LINE_*", values, missing)
+	}
+}
+
+// WeChat is the built-in channel-wechat plugin: a config written for the Go runtime names it
+// "wechat" and keeps the bot its QR login saved in wechat.*, and both go on working. A sign-out
+// from the Console removes that bot from the config file too.
+func TestManagedRuntimeWeChatIsThePluginWithLegacyBot(t *testing.T) {
+	kinds, err := normalizeManagedRuntimeKinds([]string{"wechat", "plugin:wechat", "WeChat"})
+	if err != nil || !slices.Equal(kinds, []string{"plugin:wechat"}) {
+		t.Fatalf("normalizeManagedRuntimeKinds() = %v, %v; want [plugin:wechat]", kinds, err)
+	}
+
+	plugins.BuiltinsForTest(t)
+	t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
+	t.Setenv("WECHAT_BOT_TOKEN", "")
+	t.Setenv(wechatlegacy.TokenEnv, "")
+	dir := t.TempDir()
+	reader := viper.New()
+	reader.Set("file_state_dir", dir)
+
+	plugin, _, _, missing, hint, err := resolveManagedPluginChannel(reader, "wechat")
+	if err != nil || plugin != nil || missing != "bot_token" || !strings.Contains(hint, "morph wechat login") {
+		t.Fatalf("without a bot: plugin=%v missing=%q hint=%q err=%v", plugin, missing, hint, err)
+	}
+	if field, _, isMissing := managedRuntimeMissingCredential("plugin:wechat", reader); !isMissing || field != "bot_token" {
+		t.Fatalf("managedRuntimeMissingCredential without a bot = %q, %v", field, isMissing)
+	}
+
+	reader.Set("wechat.bot_token", "legacy-token-1234")
+	reader.Set("wechat.bot_id", "older@im.bot")
+	reader.Set("wechat.base_url", "https://older.example.test")
+	plugin, values, secrets, missing, _, err := resolveManagedPluginChannel(reader, "wechat")
+	if err != nil || plugin == nil || !plugin.Builtin || missing != "" {
+		t.Fatalf("with wechat.bot_token: plugin=%v missing=%q err=%v", plugin, missing, err)
+	}
+	if values["bot_token"] != "legacy-token-1234" || values["bot_id"] != "older@im.bot" || values["base_url"] != "https://older.example.test" ||
+		!slices.Contains(secrets, "legacy-token-1234") {
+		t.Fatalf("the older bot was not passed on: values=%v secrets=%v", values, secrets)
+	}
+	if _, _, isMissing := managedRuntimeMissingCredential("plugin:wechat", reader); isMissing {
+		t.Fatal("managedRuntimeMissingCredential reports a missing token with wechat.bot_token set")
+	}
+	// The Go runtime's kind is no runtime any more.
+	if _, err := newManagedRuntimeTaskStore("wechat", 4, depsutil.CommonDependencies{}); err == nil || !strings.Contains(err.Error(), "unsupported managed runtime") {
+		t.Fatalf("newManagedRuntimeTaskStore(wechat) = %v", err)
+	}
+
+	// The plugin's own bot wins as a whole.
+	t.Setenv("WECHAT_BOT_TOKEN", "own-token-5678")
+	_, values, secrets, _, _, _ = resolveManagedPluginChannel(reader, "wechat")
+	if values["bot_token"] != "own-token-5678" || values["base_url"] != wechatlegacy.DefaultBaseURL || slices.Contains(secrets, "legacy-token-1234") {
+		t.Fatalf("the plugin's own bot did not win: values=%v secrets=%v", values, secrets)
+	}
+	if id, _ := values["bot_id"].(string); id != "" {
+		t.Fatalf("the older bot's ID was mixed in: %v", values)
+	}
+}
+
+// A sign-out of the WeChat plugin from the Console removes the bot an older version's QR login
+// left in the config file, so that it does not stand in for the cleared token; a sign-out of any
+// other plugin leaves the config alone.
+func TestWeChatLogoutClearsTheOlderBotFromTheConfig(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
+	t.Setenv("WECHAT_BOT_TOKEN", "")
+	t.Setenv(wechatlegacy.TokenEnv, "")
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	const older = "file_state_dir: " + "STATE" + "\nwechat:\n  bot_token: older-token\n  bot_id: older@im.bot\n  base_url: https://older.example.test\n  max_concurrency: 3\n"
+	if err := os.WriteFile(configPath, []byte(strings.Replace(older, "STATE", dir, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	viper.Set("config", configPath)
+	s := &server{}
+	s.cfg.configPath = configPath
+	s.cfg.stateDir = dir
+
+	store := plugins.NewStore(dir)
+	other, err := store.LoadBuiltin("channel-whatsapp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.clearLegacyChannelLogin(context.Background(), other); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(configPath); !strings.Contains(string(raw), "older-token") {
+		t.Fatalf("another plugin's sign-out changed the config:\n%s", raw)
+	}
+
+	wechat, err := wechatlegacy.LoadPlugin(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.clearLegacyChannelLogin(context.Background(), wechat); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(configPath)
+	if strings.Contains(string(raw), "older-token") || strings.Contains(string(raw), "older@im.bot") || !strings.Contains(string(raw), "max_concurrency: 3") {
+		t.Fatalf("config after the sign-out:\n%s", raw)
+	}
+	reader, err := loadConsoleRuntimeConfig(configPath, s.cfg.runtimeOverrides)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plugin, _, _, missing, _, _ := resolveManagedPluginChannel(reader, "wechat"); plugin != nil || missing != "bot_token" {
+		t.Fatalf("after the sign-out the channel still has a bot: plugin=%v missing=%q", plugin, missing)
 	}
 }

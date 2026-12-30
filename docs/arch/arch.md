@@ -117,7 +117,7 @@ platform event
   -> platform send
 ```
 
-- Channel runtimes: `internal/channelruntime/{mixin,wechat,accountdm,agentlink,pluginchannel}/*`
+- Channel runtimes: `internal/channelruntime/{mixin,agentlink,pluginchannel}/*`
 - Shared channel core: `internal/channelruntime/core/*`, `internal/channelruntime/taskruntime/*`
 
 ## 4. Topic Docs

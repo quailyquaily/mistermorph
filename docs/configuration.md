@@ -34,7 +34,7 @@ Interactive setup and Console Settings store new local credentials in **macOS Ke
 - **Startup check:** At runtime startup, MisterMorph checks whether the system store is reachable and logs a warning if it is not.
 - **Write fallback:** If a Settings save cannot write a submitted secret to the system store, it logs a warning and writes the plain value to the `0600` YAML file. Headless services should prefer environment variables or AWS Secrets Manager.
 - **Strict resolution:** If an existing `${secret:...}` reference is missing or unavailable, config loading stops; reference resolution never falls back to another source.
-- **Disabling the keyring (`MISTER_MORPH_DISABLE_KEYRING=1`):** Skips the startup check, never reads or writes the system store, and stores submitted secrets as plain text in the config (`agent.db` config tables or the `--config` YAML file, both created with mode `0600`). Any existing `${secret:...}` reference fails to load, and WeChat login (which never writes its token as plain text) becomes unavailable.
+- **Disabling the keyring (`MISTER_MORPH_DISABLE_KEYRING=1`):** Skips the startup check, never reads or writes the system store, and stores submitted secrets as plain text in the config (`agent.db` config tables or the `--config` YAML file, both created with mode `0600`). Any existing `${secret:...}` reference fails to load. A channel plugin's sign-in (WeChat's QR login, say) then keeps its token in the plugin's `0600` config file.
 
 ## Where the Config Is
 
@@ -241,7 +241,7 @@ When `memories.enabled` is `true`, runs with an audience (the owner, a direct-me
 
 - **`morph telegram`** (runs the built-in `channel-telegram` plugin, like `morph plugins channel telegram`)**:** `--telegram-bot-token`, `--telegram-allowed-chat-id` (repeatable), `--telegram-group-trigger-mode`, `--telegram-addressing-confidence-threshold`, `--telegram-addressing-interject-threshold`, `--telegram-poll-timeout`, `--telegram-task-timeout`, `--telegram-max-concurrency`.
 - **`morph slack`:** `--slack-bot-token`, `--slack-app-token`, `--slack-allowed-team-id` (repeatable), `--slack-allowed-channel-id` (repeatable), `--slack-group-trigger-mode`, `--slack-addressing-confidence-threshold`, `--slack-addressing-interject-threshold`, `--slack-task-timeout`, `--slack-max-concurrency`.
-- **Other channel runtimes:** `morph line`, `morph lark`, `morph mixin`, `morph wechat` (run `morph <channel> --help` for channel-specific flags), plus built-in JavaScript channel plugins via `morph plugins channel bluesky` (also `morph bluesky`), `morph plugins channel discord`, `morph plugins channel telegram`, `morph plugins channel whatsapp` (also `morph whatsapp`) and `morph plugins channel x`.
+- **Other channel runtimes:** `morph line`, `morph lark`, `morph mixin` (run `morph <channel> --help` for channel-specific flags), plus built-in JavaScript channel plugins via `morph plugins channel bluesky` (also `morph bluesky`), `morph plugins channel discord`, `morph plugins channel telegram`, `morph plugins channel wechat` (also `morph wechat`), `morph plugins channel whatsapp` (also `morph whatsapp`) and `morph plugins channel x`.
 
 ### Administration Subcommands
 

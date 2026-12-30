@@ -48,7 +48,7 @@ func TestSendToWeChatGoesThroughTheRunningRuntime(t *testing.T) {
 	live := &liveRecorder{}
 	defer livesend.Register("wechat", live)()
 	accepted, _, err := sender.Send(context.Background(), contact, decision)
-	if err != nil || !accepted || len(live.sent) != 1 || live.sent[0] != "o9u@im.wechat|the report is ready" {
+	if err != nil || !accepted || len(live.sent) != 1 || live.sent[0] != "wechat:o9u@im.wechat|the report is ready" {
 		t.Fatalf("Send() = %v, %v; sent %q", accepted, err, live.sent)
 	}
 	decision.ChatID = "wechat:someone-else@im.wechat"

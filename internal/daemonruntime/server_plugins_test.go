@@ -17,6 +17,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/pluginservice"
 	"github.com/quailyquaily/mistermorph/internal/runtimepaths"
+	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/spf13/viper"
 )
 
@@ -251,4 +252,109 @@ export async function run(host, signal) {
 	if err != nil || !strings.Contains(string(storageBytes), `"stopped_cleanly": true`) {
 		t.Fatalf("service_state.json after daemon shutdown = %q, %v", string(storageBytes), err)
 	}
+}
+
+// A runtime's own sign-out route (POST /settings/plugins/login/logout) signs WeChat out for good:
+// the bot an older version left in the config file is removed with the plugin's own, or it would
+// be the plugin's again at the next start. A bot token the environment gives is not passed over
+// as a sign-out done, and another plugin's sign-out leaves the config as it is.
+func TestRuntimePluginLogoutOfWeChatClearsTheOlderBot(t *testing.T) {
+	const older = "llm:\n  provider: openai\nwechat:\n  bot_token: older-token\n  bot_id: older@im.bot\n  base_url: https://older.example.test\n  max_concurrency: 3\n"
+	setup := func(t *testing.T, knownConfig bool) (http.Handler, string) {
+		t.Helper()
+		plugins.BuiltinsForTest(t)
+		t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
+		t.Setenv(wechatlegacy.PluginTokenEnv, "")
+		t.Setenv(wechatlegacy.TokenEnv, "")
+		stateDir := t.TempDir()
+		configPath := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(configPath, []byte(older), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reader := viper.New()
+		if knownConfig {
+			reader.SetConfigFile(configPath)
+			if err := reader.ReadInConfig(); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			// The settings were given to the runtime without the file they came from.
+			reader.SetConfigType("yaml")
+			if err := reader.ReadConfig(strings.NewReader(older)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reader.Set("file_state_dir", stateDir)
+		handler := NewHandler(RoutesOptions{
+			Mode:                "wechat",
+			AuthToken:           "token",
+			AgentSettingsReader: reader,
+			RuntimePaths:        runtimepaths.Paths{StateDir: stateDir, PluginsDir: filepath.Join(stateDir, plugins.DirName)},
+		})
+		return handler, configPath
+	}
+	logout := func(t *testing.T, handler http.Handler, name string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/settings/plugins/login/logout", strings.NewReader(`{"name":"`+name+`"}`))
+		req.Header.Set("Authorization", "Bearer token")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	cleared := func(t *testing.T, configPath string) bool {
+		t.Helper()
+		raw, err := os.ReadFile(configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		if !strings.Contains(text, "max_concurrency: 3") || !strings.Contains(text, "provider: openai") {
+			t.Fatalf("the sign-out took more than the bot:\n%s", text)
+		}
+		return !strings.Contains(text, "older-token") && !strings.Contains(text, "older@im.bot") && !strings.Contains(text, "older.example.test")
+	}
+
+	t.Run("the older bot is removed", func(t *testing.T) {
+		handler, configPath := setup(t, true)
+		if code, body := logout(t, handler, wechatlegacy.PluginName); code != http.StatusOK || !strings.Contains(body, `"ok":true`) {
+			t.Fatalf("logout = %d %s", code, body)
+		}
+		if !cleared(t, configPath) {
+			t.Fatal("the older bot is still in the config after the sign-out")
+		}
+	})
+
+	t.Run("a token of the environment is said", func(t *testing.T) {
+		handler, configPath := setup(t, true)
+		t.Setenv(wechatlegacy.PluginTokenEnv, "env-token")
+		code, body := logout(t, handler, wechatlegacy.PluginName)
+		if code == http.StatusOK || !strings.Contains(body, "WECHAT_BOT_TOKEN is still set in the environment") {
+			t.Fatalf("logout = %d %s", code, body)
+		}
+		if !cleared(t, configPath) {
+			t.Fatal("the older bot is still in the config after the sign-out")
+		}
+	})
+
+	t.Run("a config that is not known is an error while it holds the bot", func(t *testing.T) {
+		handler, configPath := setup(t, false)
+		code, body := logout(t, handler, wechatlegacy.PluginName)
+		if code == http.StatusOK || !strings.Contains(body, "wechat.bot_token") {
+			t.Fatalf("logout = %d %s", code, body)
+		}
+		if cleared(t, configPath) {
+			t.Fatal("a config the runtime does not know was written")
+		}
+	})
+
+	t.Run("another plugin's sign-out leaves the config", func(t *testing.T) {
+		handler, configPath := setup(t, true)
+		t.Setenv(wechatlegacy.TokenEnv, "env-token")
+		if code, body := logout(t, handler, "channel-whatsapp"); code != http.StatusOK && !strings.Contains(body, "login") {
+			t.Fatalf("logout = %d %s", code, body)
+		}
+		if raw, _ := os.ReadFile(configPath); string(raw) != older {
+			t.Fatalf("another plugin's sign-out changed the config:\n%s", raw)
+		}
+	})
 }

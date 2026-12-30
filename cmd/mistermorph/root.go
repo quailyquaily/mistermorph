@@ -182,10 +182,12 @@ func newRootRuntime() *rootRuntime {
 
 	wechatRuntime := newChannelCommandRuntime()
 	cmd.AddCommand(wechatcmd.NewCommand(wechatcmd.Dependencies{
-		Dependencies:       wechatRuntime.Dependencies(registryResolver, guardResolver),
-		HandleModelCommand: wechatRuntime.HandleModelCommand,
-		HandleSkillCommand: wechatRuntime.HandleSkillCommand,
-		ConfigPath:         authLoginConfigPath,
+		ChannelDependencies: pluginscmd.ChannelDependencies{
+			Dependencies:       wechatRuntime.Dependencies(registryResolver, guardResolver),
+			HandleModelCommand: wechatRuntime.HandleModelCommand,
+			HandleSkillCommand: wechatRuntime.HandleSkillCommand,
+			ConfigPath:         authLoginConfigPath,
+		},
 	}))
 
 	whatsappRuntime := newChannelCommandRuntime()
@@ -212,6 +214,7 @@ func newRootRuntime() *rootRuntime {
 		Dependencies:       pluginChannelRuntime.Dependencies(registryResolver, guardResolver),
 		HandleModelCommand: pluginChannelRuntime.HandleModelCommand,
 		HandleSkillCommand: pluginChannelRuntime.HandleSkillCommand,
+		ConfigPath:         authLoginConfigPath,
 	}))
 	cmd.AddCommand(consolecmd.New(version))
 	cmd.AddCommand(relaycmd.New())

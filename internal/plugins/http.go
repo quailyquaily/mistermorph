@@ -46,6 +46,10 @@ type HTTPHandlerOptions struct {
 	// (settings from before it was a plugin), for the settings its owner has not saved. Such a
 	// setting is listed as set: a secret as configured, without its value. Nil where there are none.
 	ConfigFallback func(ctx context.Context, store *Store, p *Plugin) map[string]any
+	// AfterLogout runs when a channel plugin's sign-out has cleared its settings, before OnChange:
+	// for a channel whose older config keys would otherwise stand in for the cleared ones
+	// (ConfigFallback). Its error fails the request. Nil where there is nothing more to clear.
+	AfterLogout func(ctx context.Context, p *Plugin) error
 }
 
 // HTTPHandler serves the installed plugins of one state folder.
@@ -58,6 +62,7 @@ type HTTPHandler struct {
 	fallback  func(ctx context.Context, store *Store, p *Plugin) map[string]any
 	// legacyConfigKeys names a plugin's settings that are set outside its own config.
 	legacyConfigKeys func(p *Plugin) []string
+	afterLogout      func(ctx context.Context, p *Plugin) error
 	// logins are the channel sign-ins that were started and have not ended (channel_login.go).
 	logins *loginSessions
 	// One change at a time: each rewrites the index.
@@ -78,6 +83,7 @@ func NewHTTPHandler(opts HTTPHandlerOptions) *HTTPHandler {
 		onChange:         opts.OnChange,
 		fallback:         opts.ConfigFallback,
 		legacyConfigKeys: opts.LegacyConfigKeys,
+		afterLogout:      opts.AfterLogout,
 		logins:           newLoginSessions(),
 	}
 }
@@ -726,8 +732,19 @@ func (h *HTTPHandler) LoginLogout(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	var afterErr error
+	if h.afterLogout != nil {
+		if p, err := h.store.loginPlugin(req.Name); err == nil {
+			afterErr = h.afterLogout(r.Context(), p)
+		}
+	}
+	// The plugin's own settings are cleared whatever came of AfterLogout.
 	if h.onChange != nil {
 		h.onChange()
+	}
+	if afterErr != nil {
+		writeHTTPError(w, http.StatusInternalServerError, afterErr.Error())
+		return
 	}
 	writeHTTPJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

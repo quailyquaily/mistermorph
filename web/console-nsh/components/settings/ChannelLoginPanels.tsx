@@ -1,31 +1,12 @@
-// WeChat QR login (the Vue console's WeChatLoginPanel).
-//
-// The server runs every step and saves the token itself, so no token reaches the app: WeChat's
-// login only draws the QR code from the link WeChat returns.
-//
-// Vue to nsh: `changed` is `onChanged()`; `request` is the same function (`endpointApiFetch`).
+// The parts a channel's sign-in panel is made of (PluginLoginPanel.tsx): the QR code, the row of
+// the bound account, the notice and error lines, and the press-twice confirmation.
 import type { JSX } from "nsh";
 import { Canvas, cleanup, computed, signal, Text, untracked, View } from "nsh";
-import { openExternal } from "../../lib/platform";
 import { create as createQRCode } from "../../lib/vendor/qrcode.js";
-import { Button, TextField } from "../ui";
-import { t } from "./DialogShell";
 import { CARD_CORNERS } from "../corners";
 
 /** How the panels reach the runtime: `endpointApiFetch` from lib/core/context.js. */
 export type ChannelRequest = (endpointRef: string, path: string, options?: { method?: string; body?: unknown }) => Promise<any>;
-
-const STATUS_KEYS: Record<string, string> = {
-  wait: "settings_wechat_login_status_wait",
-  scaned: "settings_wechat_login_status_scanned",
-  need_verifycode: "settings_wechat_login_status_need_code",
-  expired: "settings_wechat_login_status_expired",
-  verify_code_blocked: "settings_wechat_login_status_code_blocked",
-  binded_redirect: "settings_wechat_login_status_already_bound",
-  confirmed: "settings_wechat_login_status_confirmed",
-};
-
-const errorText = (error: unknown, key: string) => (error as Error)?.message || t(key);
 
 /** The QR modules of `text` (error correction M), or null when it cannot be encoded. */
 function qrModules(text: string): { size: number; dark: (row: number, col: number) => boolean } | null {
@@ -55,7 +36,7 @@ export function QRCode(props: { text: string; size?: number; label?: string; tes
       class="items-center justify-center p-2"
       accessibilityLabel={props.label}
       role="image"
-      testID={props.testID ?? "wechat-login-qr"}
+      testID={props.testID ?? "channel-login-qr"}
       style={{ width: props.size ?? 196, height: props.size ?? 196, backgroundColor: QR_LIGHT }}
     >
       <Canvas
@@ -141,211 +122,4 @@ export function useConfirmPress() {
       return true;
     },
   };
-}
-
-export interface WeChatLoginPanelProps {
-  request: ChannelRequest;
-  endpointRef?: string;
-  /** A bot token is saved. */
-  configured?: boolean;
-  botId?: string;
-  disabled?: boolean;
-  /** A login or an unbind changed the saved settings: reload them. */
-  onChanged?: () => void;
-}
-
-export function WeChatLoginPanel(props: WeChatLoginPanelProps) {
-  const sessionID = signal("");
-  const qrURL = signal("");
-  const status = signal("");
-  const verifyCode = signal("");
-  const error = signal("");
-  const notice = signal("");
-  const busy = signal(false);
-  const unbindConfirm = useConfirmPress();
-  // Bumped to abandon a login: a poll that returns for an older generation is ignored.
-  let generation = 0;
-  cleanup(() => {
-    generation += 1;
-  });
-
-  const statusText = () => t(STATUS_KEYS[status()] || STATUS_KEYS.wait);
-  const needsCode = () => status() === "need_verifycode";
-  const endpointRef = () => untracked(() => props.endpointRef || "");
-
-  function stop() {
-    generation += 1;
-    sessionID.set("");
-    qrURL.set("");
-    status.set("");
-    verifyCode.set("");
-  }
-
-  async function start() {
-    if (untracked(busy) || untracked(() => props.disabled)) return;
-    stop();
-    const current = generation;
-    busy.set(true);
-    error.set("");
-    notice.set("");
-    try {
-      const payload = await props.request(endpointRef(), "/settings/wechat/login/start", { method: "POST" });
-      if (current !== generation) return;
-      sessionID.set(String(payload?.session_id || ""));
-      qrURL.set(String(payload?.qr_url || ""));
-      status.set("wait");
-      void poll(current, "");
-    } catch (e) {
-      if (current === generation) {
-        error.set(errorText(e, "msg_load_failed"));
-        stop();
-      }
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  // Each poll is a long poll on the server; the next one starts when it returns.
-  async function poll(current: number, code: string) {
-    while (current === generation && untracked(sessionID)) {
-      let payload: any;
-      try {
-        payload = await props.request(endpointRef(), "/settings/wechat/login/poll", {
-          method: "POST",
-          body: { session_id: untracked(sessionID), verify_code: code },
-        });
-      } catch (e) {
-        if (current === generation) {
-          error.set(errorText(e, "msg_load_failed"));
-          stop();
-        }
-        return;
-      }
-      code = "";
-      if (current !== generation) return;
-      status.set(String(payload?.status || "wait"));
-      if (payload?.done !== true) {
-        if (untracked(needsCode)) return; // resumes when the code is submitted
-        continue;
-      }
-      if (payload?.connected === true) {
-        const scanner = String(payload?.user_id || "").trim();
-        notice.set(
-          scanner
-            ? t("settings_wechat_login_connected_by", { bot: payload?.bot_id || "", user: scanner })
-            : t("settings_wechat_login_connected", { bot: payload?.bot_id || "" }),
-        );
-        stop();
-        props.onChanged?.();
-      } else {
-        error.set(untracked(statusText));
-        stop();
-      }
-      return;
-    }
-  }
-
-  function submitCode() {
-    const code = untracked(verifyCode).trim();
-    if (!code || !untracked(sessionID)) return;
-    status.set("scaned");
-    verifyCode.set("");
-    void poll(generation, code);
-  }
-
-  function cancel() {
-    stop();
-    error.set("");
-  }
-
-  async function unbind() {
-    if (!unbindConfirm.press()) return;
-    busy.set(true);
-    error.set("");
-    notice.set("");
-    try {
-      await props.request(endpointRef(), "/settings/wechat/logout", { method: "POST" });
-      props.onChanged?.();
-    } catch (e) {
-      error.set(errorText(e, "msg_delete_failed"));
-    } finally {
-      busy.set(false);
-    }
-  }
-
-  return (
-    <View class="gap-2.5" testID="wechat-login">
-      <If
-        when={sessionID()}
-        else={
-          <If
-            when={props.configured}
-            else={
-              <Button
-                variant="primary"
-                label={t("settings_wechat_login_connect")}
-                loading={busy()}
-                disabled={props.disabled || busy()}
-                onPress={() => void start()}
-                testID="wechat-login-start"
-              />
-            }
-          >
-            <BoundRow label={t("settings_wechat_login_bound")} id={props.botId || ""}>
-              <Button
-                variant="plain"
-                size="xs"
-                label={t("settings_wechat_login_reconnect")}
-                loading={busy()}
-                disabled={props.disabled || busy()}
-                onPress={() => void start()}
-              />
-              <Button
-                variant="ghost-danger"
-                size="xs"
-                label={unbindConfirm.confirming() ? t("settings_wechat_login_unbind_confirm") : t("settings_wechat_login_unbind")}
-                disabled={props.disabled || busy()}
-                onPress={() => void unbind()}
-              />
-            </BoundRow>
-          </If>
-        }
-      >
-        <View class={`items-center gap-2.5 ${CARD_CORNERS} border border-line-faint p-4`}>
-          <If when={qrURL()}>
-            <QRCode text={qrURL()} label={t("settings_wechat_login_qr_alt")} />
-          </If>
-          <Text class="text-center text-xs text-(--text-xs) text-foreground" testID="wechat-login-status">
-            {statusText()}
-          </Text>
-          <If when={needsCode()}>
-            <View class="w-full max-w-72 flex-row items-start gap-2">
-              <TextField
-                class="flex-1"
-                value={verifyCode()}
-                clearable={Boolean(verifyCode())}
-                placeholder={t("settings_wechat_login_code_placeholder")}
-                onChange={(value) => verifyCode.set(value)}
-                onSubmit={submitCode}
-                testID="wechat-login-code"
-              />
-              <Button
-                variant="primary"
-                label={t("settings_wechat_login_code_submit")}
-                disabled={!verifyCode().trim()}
-                onPress={submitCode}
-              />
-            </View>
-          </If>
-          <View class="flex-row flex-wrap gap-1">
-            <If when={qrURL()}>
-              <Button variant="plain" size="xs" label={t("settings_wechat_login_open_link")} onPress={() => openExternal(untracked(qrURL))} />
-            </If>
-            <Button variant="plain" size="xs" label={t("action_cancel")} onPress={cancel} />
-          </View>
-        </View>
-      </If>
-      <Messages notice={notice()} error={error()} />
-    </View>
-  );
 }

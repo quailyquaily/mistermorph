@@ -21,7 +21,7 @@ import (
 
 func TestWeComConsoleRegistrationAndWriteOnlySecret(t *testing.T) {
 	got, err := normalizeManagedRuntimeKinds([]string{"wecom", "wechat", "WECOM"})
-	if err != nil || !slices.Equal(got, []string{"wecom", "wechat"}) {
+	if err != nil || !slices.Equal(got, []string{"wecom", "plugin:wechat"}) {
 		t.Fatalf("managed channels = %v, %v", got, err)
 	}
 	view, err := configsettings.View([]byte("wecom:\n  bot_id: fixture\n  bot_secret: placeholder-sensitive-value\n"), configsettings.ConsoleFields())

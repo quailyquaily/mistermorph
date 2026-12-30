@@ -9,7 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/pathutil"
 	"github.com/quailyquaily/mistermorph/internal/plugins"
+	"github.com/quailyquaily/mistermorph/internal/secref"
+	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -19,6 +22,9 @@ import (
 var (
 	loginPollEvery = 2 * time.Second
 	newLoginStore  = func() *plugins.Store { return plugins.NewStore(stateDir()) }
+	// newLegacySecretStore is the system keyring a sign-out deletes a config file's ${secret:...}
+	// token from.
+	newLegacySecretStore = func() secref.OSStore { return secref.NewOSStore() }
 )
 
 // pluginsSwitchedOff says the plugins.enabled setting is false: no run uses a plugin then, and the
@@ -27,7 +33,41 @@ func pluginsSwitchedOff() bool {
 	return strings.EqualFold(strings.TrimSpace(viper.GetString("plugins.enabled")), "false")
 }
 
-func newLoginCmd() *cobra.Command {
+// signOut signs the channel of plugin out as the command line does it: the plugin's own sign-out,
+// then, for the built-in WeChat plugin, the bot an older version left in the config file, which
+// would be the plugin's again at the next start (wechatlegacy.SignOut). configPath names that
+// file; nil takes the one this run read. It returns what is still to be said: the bot tokens the
+// environment gives, which no sign-out clears.
+func signOut(ctx context.Context, store *plugins.Store, plugin *plugins.Plugin, configPath func() (string, error)) (string, error) {
+	if err := store.LoginLogout(ctx, plugin.Name); err != nil {
+		return "", err
+	}
+	if !wechatlegacy.IsBuiltin(plugin) {
+		return "", nil
+	}
+	if configPath == nil {
+		configPath = readConfigPath
+	}
+	path, err := configPath()
+	if err != nil {
+		return "", err
+	}
+	if _, err := wechatlegacy.SignOut(ctx, plugin, viper.GetViper(), path, newLegacySecretStore()); err != nil {
+		return "", err
+	}
+	return wechatlegacy.EnvNotice(), nil
+}
+
+// readConfigPath is the config file this run was given (--config) or read; "" when it has none.
+func readConfigPath() (string, error) {
+	path := strings.TrimSpace(viper.GetString("config"))
+	if path == "" {
+		path = strings.TrimSpace(viper.ConfigFileUsed())
+	}
+	return pathutil.ExpandHomePath(path), nil
+}
+
+func newLoginCmd(configPath func() (string, error)) *cobra.Command {
 	var logout bool
 	cmd := &cobra.Command{
 		Use:   "login <plugin-name | channel-id>",
@@ -35,7 +75,9 @@ func newLoginCmd() *cobra.Command {
 		Long: "Runs the interactive sign-in of an installed channel plugin whose manifest declares one\n" +
 			"(channel.login): prints the link, the code or the QR code's text the service gives, waits\n" +
 			"until the sign-in is confirmed, asks for a verification code when the service wants one, and\n" +
-			"saves the credentials as the plugin's settings (secrets go to the system keyring).\n\n" +
+			"saves the credentials as the plugin's settings (secrets go to the system keyring).\n" +
+			"--logout clears them; for channel-wechat it also removes the bot an older version left in\n" +
+			"the config file (wechat.bot_token, wechat.bot_id, wechat.base_url).\n\n" +
 			"  morph plugins login my-channel\n" +
 			"  morph plugins login my-channel --logout\n\n" +
 			"Exits with 1 when the sign-in expires or fails.",
@@ -47,10 +89,14 @@ func newLoginCmd() *cobra.Command {
 				return err
 			}
 			if logout {
-				if err := store.LoginLogout(cmd.Context(), plugin.Name); err != nil {
+				notice, err := signOut(cmd.Context(), store, plugin, configPath)
+				if err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "Signed out of %s.\n", plugin.Name)
+				if notice != "" {
+					fmt.Fprintln(cmd.OutOrStdout(), notice)
+				}
 				return nil
 			}
 			// As the Console's routes do: with plugins off a sign-in neither starts nor goes on,
@@ -262,4 +308,50 @@ func loginEnd(what, message string) string {
 		return what + ": " + message
 	}
 	return what + "."
+}
+
+// loadBuiltinLoginTarget is the built-in channel plugin name with its sign-in: the one this
+// program carries, whatever plugin is installed under its name.
+func loadBuiltinLoginTarget(store *plugins.Store, name string) (*plugins.Plugin, error) {
+	plugin, err := store.LoadBuiltin(name)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case plugin.ChannelProblem != "":
+		return nil, fmt.Errorf("plugin %q has an invalid channel specification: %s", plugin.Name, plugin.ChannelProblem)
+	case plugin.Channel == nil:
+		return nil, fmt.Errorf("plugin %q does not define a channel", plugin.Name)
+	case plugin.Channel.Login == nil:
+		return nil, fmt.Errorf("plugin %q declares no channel login (channel.login in its manifest)", plugin.Name)
+	}
+	return plugin, nil
+}
+
+// LoginBuiltin runs the interactive sign-in of the built-in channel plugin name, as
+// `morph plugins login <name>` does. It is what a channel's own command (`morph wechat login`)
+// runs.
+func LoginBuiltin(ctx context.Context, name string, in io.Reader, out io.Writer) error {
+	store := newLoginStore()
+	plugin, err := loadBuiltinLoginTarget(store, name)
+	if err != nil {
+		return err
+	}
+	if pluginsSwitchedOff() {
+		return errors.New("plugins are switched off (plugins.enabled is false): switch them on to sign a channel plugin in")
+	}
+	return runLogin(ctx, store, plugin, in, out)
+}
+
+// LogoutBuiltin signs the built-in channel plugin name out, as `morph plugins login <name>
+// --logout` does: the plugin's loginLogout runs and the saved credentials are cleared, and with
+// them what else would sign the channel in again (WeChat's bot of an older version in the config
+// file configPath names). It returns what is still to be said to the person: "" or one line.
+func LogoutBuiltin(ctx context.Context, name string, configPath func() (string, error)) (string, error) {
+	store := newLoginStore()
+	plugin, err := loadBuiltinLoginTarget(store, name)
+	if err != nil {
+		return "", err
+	}
+	return signOut(ctx, store, plugin, configPath)
 }

@@ -137,7 +137,6 @@ type server struct {
 	artifactPreviews            *artifactPreviewStore
 	limiter                     *loginLimiter
 	xaiLogins                   *xaiLoginStore
-	wechatLogins                *wechatLoginStore
 	xaiOAuth                    xaiauth.OAuthConfig
 	endpoints                   []runtimeEndpoint
 	endpointByRef               map[string]runtimeEndpoint
@@ -550,7 +549,6 @@ func newServerWithContext(ctx context.Context, cfg serveConfig) (*server, error)
 		artifactPreviews: newArtifactPreviewStore(),
 		limiter:          newLoginLimiter(),
 		xaiLogins:        newXAILoginStore(),
-		wechatLogins:     newWeChatLoginStore(),
 		xaiOAuth:         xaiauth.OAuthConfig{},
 		endpoints:        endpoints,
 		endpointByRef:    endpointByRef,

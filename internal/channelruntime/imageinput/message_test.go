@@ -121,3 +121,27 @@ func TestBuildUserMessageTranscode(t *testing.T) {
 		t.Fatalf("image data mismatch")
 	}
 }
+
+// A picture is sent as what its bytes are, not as what its file is called.
+func TestBuildUserMessageTypesAnImageByItsContent(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "image.jpg")
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	if err := os.WriteFile(path, png, 0o600); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	// Bytes that are no picture a model takes keep the type of the name.
+	named := filepath.Join(dir, "named.jpg")
+	if err := os.WriteFile(named, []byte("jpeg-data"), 0o600); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	msg, err := BuildUserMessage("hello", "gpt-5.2", []string{path, named}, MessageOptions{MaxImages: 3, MaxBytes: 1024})
+	if err != nil {
+		t.Fatalf("BuildUserMessage() error = %v", err)
+	}
+	if len(msg.Parts) != 3 || msg.Parts[1].MIMEType != "image/png" || msg.Parts[2].MIMEType != "image/jpeg" {
+		t.Fatalf("parts = %+v", msg.Parts)
+	}
+}

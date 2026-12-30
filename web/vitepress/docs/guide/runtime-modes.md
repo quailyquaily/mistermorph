@@ -106,14 +106,14 @@ Configure in Console (**Settings › Channels › Discord**) or via `DISCORD_BOT
 
 ## WeChat Bot (`morph wechat`)
 
-WeChat iLink long-polling runtime for private chats. Pair once via QR code:
+WeChat iLink long-polling runtime for private chats, run by the built-in `channel-wechat` JavaScript channel plugin (`morph plugins channel wechat` is the same). Pair once via QR code:
 
 ```bash
 morph wechat login
 morph wechat --log-level info
 ```
 
-See [`docs/channels/wechat.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/wechat.md).
+The sign-in (also in Console, **Settings › Channels › WeChat**) saves the bot as the plugin's settings; `wechat.bot_token` and `MISTER_MORPH_WECHAT_BOT_TOKEN` are still read. See [`docs/channels/wechat.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/wechat.md).
 
 ## WeCom Assistant (Console-managed)
 

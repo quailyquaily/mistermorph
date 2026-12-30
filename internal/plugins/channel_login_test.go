@@ -1237,3 +1237,30 @@ func TestChannelLoginDirect(t *testing.T) {
 		t.Fatal("still signed in")
 	}
 }
+
+// AfterLogout runs once the sign-out has cleared the plugin's settings, with the plugin, before
+// OnChange. Its error fails the request, but the change is still announced: the settings are gone.
+func TestLoginLogoutRunsAfterLogout(t *testing.T) {
+	h := newLoginHarness(t, loginTestManifest)
+	var calls []string
+	var fail error
+	h.handler.afterLogout = func(_ context.Context, p *Plugin) error {
+		calls = append(calls, fmt.Sprintf("%s changes=%d", p.Name, h.changes))
+		return fail
+	}
+	if code, out := h.call("/settings/plugins/login/logout", map[string]any{"name": "qr-chat"}); code != http.StatusOK || out["ok"] != true {
+		t.Fatalf("logout = %d %v", code, out)
+	}
+	if len(calls) != 1 || calls[0] != "qr-chat changes=0" || h.changes != 1 {
+		t.Fatalf("AfterLogout calls = %v, changes = %d", calls, h.changes)
+	}
+	fail = errors.New("the config file could not be written")
+	code, _ := h.call("/settings/plugins/login/logout", map[string]any{"name": "qr-chat"})
+	if code != http.StatusInternalServerError || !strings.Contains(h.lastBody, "could not be written") || h.changes != 2 {
+		t.Fatalf("logout with a failing AfterLogout = %d %s (changes = %d)", code, h.lastBody, h.changes)
+	}
+	// A plugin that is not installed never reaches it.
+	if code, _ := h.call("/settings/plugins/login/logout", map[string]any{"name": "missing"}); code != http.StatusNotFound || len(calls) != 2 {
+		t.Fatalf("logout of a missing plugin = %d, calls = %v", code, calls)
+	}
+}

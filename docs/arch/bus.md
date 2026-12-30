@@ -75,8 +75,7 @@ Channel-specific formats and constructors:
 - Lark chat: `lark:<chat_id>`
 - Mixin conversation: `mixin:<conversation_id>` (`BuildMixinConversationKey`, `ParseMixinConversationKey`)
 - WeCom pairing: `wecom:<install_id>:<binding_id>`
-- Account channels (`wechat`): `<prefix>:<account_id>:<peer_id>` (`BuildAccountConversationKey`, `ParseAccountConversationKey`)
-- JavaScript channel plugins (including built-in `discord` and `x`): `<prefix>:<chat_id>` (via `BuildConversationKey`)
+- JavaScript channel plugins (including built-in `discord`, `wechat` and `x`): `<prefix>:<chat_id>` (via `BuildConversationKey`)
 
 ## 3. Adapter Layer (`internal/bus/adapters/*`)
 
@@ -108,7 +107,6 @@ business output / proactive sender
 - `internal/bus/adapters/slack` (`inbound.go`, `delivery.go`)
 - `internal/bus/adapters/line` (`inbound.go`, `delivery.go` — `reply` token first, fallback `push`)
 - `internal/bus/adapters/mixin` (`inbound.go`, `delivery.go`)
-- `internal/bus/adapters/accountdm` (`accountdm.go` — shared inbound/delivery adapter for WeChat and WeCom)
 
 ### Slack Thread Handling
 
@@ -121,7 +119,7 @@ Slack thread metadata travels in message payload/extensions rather than `convers
 
 `NewRoutingSender` initializes an internal `inproc` bus and routes proactive/contact messages across channels:
 - Bus delivery adapters for Telegram, Slack, LINE, and Mixin (`publishAndAwait` waits synchronously for the delivery outcome).
-- Direct/runtime senders for Agent Link (`mm:<instance_id>`), AccountDM channels (WeChat and WeCom), and embedded JavaScript channel plugins (including built-in `bluesky`, `discord`, `lark`, `telegram`, `whatsapp` and `x`).
+- Direct/runtime senders for Agent Link (`mm:<instance_id>`), WeCom, and embedded JavaScript channel plugins (including built-in `bluesky`, `discord`, `lark`, `telegram`, `wechat`, `whatsapp` and `x`).
 - Fail-fast rule: missing `idempotency_key` returns an immediate error.
 
 ## 5. Inbox, Outbox, and Idempotency (`contacts` & `agent.db`)

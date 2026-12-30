@@ -355,7 +355,7 @@ If you mainly want to see how to configure `integration.Config`, use `PreparedRu
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `BotToken` | `string` | WeChat bot token, as `morph wechat login` saves it. |
+| `BotToken` | `string` | WeChat bot token, as the QR sign-in (`morph wechat login`) gives it. |
 | `BotID` | `string` | The bound bot's id, from the same login. |
 | `BaseURL` | `string` | iLink API host from the login; empty uses the default. |
 | `TaskTimeout` | `time.Duration` | Per-task run timeout. |
@@ -417,7 +417,7 @@ Deprecated. These hooks observed the Go Telegram runtime, which the built-in `ch
 | --- | --- |
 | Parameters | `opts integration.WeChatOptions` |
 | Returns | `integration.BotRunner`, `error` |
-| Description | Builds a WeChat runner. Returns an error immediately if `BotToken` is empty. |
+| Description | Builds a WeChat runner that runs the built-in `channel-wechat` plugin with the given bot. Returns an error immediately if `BotToken` is empty. |
 
 ### `(*Runtime).NewWhatsAppBot(opts WhatsAppOptions) (BotRunner, error)`
 

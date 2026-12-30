@@ -259,6 +259,97 @@ test("WhatsApp is a plugin channel: one tile, the plugin's fields, and a legacy 
   expect(saved).toEqual(["plugin:whatsapp"]);
 });
 
+test("WeChat is a plugin channel: one tile, the QR sign-in above the plugin's fields, and a legacy runtime entry saved as plugin:wechat", async () => {
+  let saved: string[] | null = null;
+  let bound = false;
+  const wechat = () => ({
+    name: "channel-wechat",
+    source: "builtin",
+    builtin: true,
+    enabled: true,
+    version: "0.1.0",
+    description: "WeChat iLink JS channel plugin.",
+    skills: [],
+    hooks: [],
+    channel: {
+      id: "wechat",
+      title: "WeChat",
+      entry: "channel.js",
+      contact_protocols: ["wechat", "wechat_user"],
+      capabilities: ["dm", "typing", "files", "photos"],
+      login: { mode: "qr", account_key: "bot_id", secret_key: "bot_token" },
+    },
+    config_fields: [
+      { key: "bot_token", label: "Bot Token", type: "secret", required: true },
+      { key: "bot_id", label: "Bot ID", type: "string" },
+      { key: "base_url", label: "API Base URL", type: "string" },
+      { key: "cdn_base_url", label: "CDN Base URL", type: "string" },
+      { key: "owner_user_ids", label: "Owner User IDs", type: "string" },
+    ],
+    config: bound ? { bot_id: "bot-9@im.bot", base_url: "https://ilinkai.weixin.qq.com" } : {},
+    config_secrets: { bot_token: { configured: bound, source: bound ? "os" : "" } },
+    config_missing: bound ? [] : ["bot_token"],
+  });
+  const { app, calls } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      // "wechat" is how the runtime was listed before it became a plugin.
+      "GET /settings/console": () => ({ body: channelsConsolePayload(saved || ["wechat"]) }),
+      "GET /settings/plugins": () => ({ body: { ok: true, active: true, items: [wechat()] } }),
+      "POST /settings/plugins/login/start": { body: { ok: true, session_id: "w-1", mode: "qr", qr_text: "https://weixin.example/qr/abc", expires_in_sec: 120 } },
+      "POST /settings/plugins/login/poll": () => {
+        bound = true;
+        return { body: { ok: true, status: "confirmed", done: true, connected: true, account: "bot-9@im.bot" } };
+      },
+      "PUT /settings/console": (req: any) => {
+        const body = req.json || (typeof req.body === "string" ? JSON.parse(req.body) : req.body);
+        saved = Array.isArray(body?.managed_runtimes) ? body.managed_runtimes : [];
+        expect("wechat" in body).toBe(false);
+        return { body: { ...channelsConsolePayload(saved || []), apply_mode: "runtime_restart" } };
+      },
+    },
+  });
+
+  await app.waitFor("id:settings-channel-plugin:wechat");
+  // No tile of the Console's own beside the plugin's.
+  expect(app.shows("id:settings-channel-wechat")).toBe(false);
+
+  await app.press("id:settings-channel-plugin:wechat");
+  await app.waitFor("id:settings-channel-plugin-wechat");
+  await app.waitFor("id:plugin-login-start");
+  await app.waitFor("text:Owner User IDs");
+  expect(app.shows("id:plugin-login-bound")).toBe(false);
+
+  // The sign-in is the plugin's own: the agent's generic login routes, and none of WeChat's.
+  await app.press("id:plugin-login-start");
+  await app.waitFor("id:plugin-login-bound");
+  await app.waitFor("text:bot-9@im.bot");
+  expect(calls.some((call) => call.path === "/settings/plugins/login/start" && call.json?.name === "channel-wechat")).toBe(true);
+  expect(calls.some((call) => call.path.startsWith("/settings/wechat/"))).toBe(false);
+  // Signed in, it is set up, and the legacy "wechat" entry counts as the plugin running.
+  await app.waitFor("id:settings-channel-plugin:wechat-running");
+
+  // Turning it off and on again saves the plugin's own runtime name.
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => saved !== null);
+  expect(saved).toEqual([]);
+  await app.waitFor("id:settings-channel-plugin:wechat-running", { state: "gone" });
+
+  await app.press("id:settings-channel-plugin:wechat");
+  await app.waitFor("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => (saved || []).includes("plugin:wechat"));
+  expect(saved).toEqual(["plugin:wechat"]);
+});
+
 test("a channel pane open on a plugin shuts when that plugin is turned off", async () => {
   let enabled = true;
   const { app } = await openConsole({

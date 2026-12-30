@@ -80,7 +80,10 @@ func Build() Catalog {
 			mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentPhoto),
 			mixintools.NewSendAttachmentTool(nil, "", "", "", 0, mixintools.AttachmentAudio),
 		},
-		"wechat": {dmtools.NewSendFileTool("WeChat", nil, "", 0)},
+		"wechat": {
+			dmtools.NewSendFileTool("WeChat", nil, "", 50<<20),
+			pluginchannel.NewSendPhotoToolForSchema("WeChat", 50<<20),
+		},
 		"whatsapp": {
 			dmtools.NewSendFileTool("WhatsApp", nil, "", 16<<20),
 			pluginchannel.NewSendPhotoToolForSchema("WhatsApp", 16<<20),

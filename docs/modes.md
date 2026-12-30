@@ -58,8 +58,8 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 
 ## WeChat
 
-- Command: `morph wechat` (`morph wechat login` to pair via QR code)
-- Purpose: WeChat iLink long-polling bot runtime (private chats).
+- Command: `morph wechat` (`morph wechat login` to pair via QR code; or `plugin:wechat` in `console.managed_runtimes`)
+- Purpose: WeChat iLink long-polling bot runtime (private chats), run by the built-in `channel-wechat` JavaScript channel plugin.
 - Docs: [channels/wechat.md](./channels/wechat.md)
 
 ## WeCom
@@ -89,5 +89,5 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 ## JavaScript Channel Plugins
 
 - Command: `morph plugins channel <plugin-name|channel-id|folder>` (or `plugin:<id>` in `console.managed_runtimes`). A bare name is an installed or built-in plugin's name or a channel ID first, and a folder of the current directory only when no plugin matches; name a folder with a path (`./my-channel`).
-- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `bluesky`, `telegram`, `slack`, `lark`, `line`, `whatsapp`, `discord` and `x` under `internal/plugins/builtin/`).
+- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `bluesky`, `telegram`, `slack`, `lark`, `line`, `wechat`, `whatsapp`, `discord` and `x` under `internal/plugins/builtin/`).
 - Docs: [plugins.md](./plugins.md)

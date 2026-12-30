@@ -100,7 +100,7 @@ export const TOOL_CHANNELS: ToolChannel[] = [
   { id: "lark", title: "Lark", logo: larkLogo, tools: ["send_file", "send_photo", "send_voice", "message_react", "ask_user"] },
   { id: "mixin", title: "Mixin", logo: mixinLogo, tools: ["send_file", "send_photo", "send_voice"] },
   { id: "discord", title: "Discord", logo: discordLogo, tools: ["send_file", "message_react"] },
-  { id: "wechat", title: "WeChat", logo: wechatLogo, tools: ["send_file"] },
+  { id: "wechat", title: "WeChat", logo: wechatLogo, tools: ["send_file", "send_photo"] },
   { id: "whatsapp", title: "WhatsApp", logo: whatsappLogo, tools: ["send_file", "send_photo", "send_voice"] },
   { id: "x", title: "X", logo: xLogo, tools: ["channel_post"] },
 ];
@@ -131,14 +131,12 @@ export const TOOL_CONSOLE_ITEMS: ReadonlyToolItem[] = [
 export const MANAGED_RUNTIME_ITEMS = [
   { id: "mixin", titleKey: "settings_console_runtime_mixin", noteKey: "settings_console_runtime_note_mixin" },
   { id: "wecom", titleKey: "settings_wecom_title", noteKey: "settings_wecom_note" },
-  { id: "wechat", titleKey: "settings_console_runtime_wechat", noteKey: "settings_console_runtime_note_wechat" },
 ];
 
 // The channels on the Channels page. A channel counts as configured when every credential it needs
 // is set, in config or by an environment variable.
 export const CHANNEL_ITEMS = [
   { id: "wecom", titleKey: "settings_wecom_title", required: ["bot_id", "bot_secret"] },
-  { id: "wechat", titleKey: "settings_console_wechat_title", required: ["bot_token"] },
   { id: "mixin", titleKey: "settings_console_mixin_title", required: ["keystore_file"] },
 ];
 

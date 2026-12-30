@@ -1,0 +1,66 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "channel-wechat",
+  "id": "com.mistermorph.channel-wechat",
+  "title": "WeChat",
+  "description": "WeChat bot for private chats, over Tencent's iLink protocol, signed in by scanning a QR code.",
+  "version": "0.1.0",
+  "logo": "logo.png",
+  "channel": {
+    "id": "wechat",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["wechat:", "wechat_user:"],
+    "max_text_length": 4000,
+    "max_file_bytes": 52428800,
+    "capabilities": ["dm", "typing", "files", "photos"],
+    "login": {
+      "mode": "qr",
+      "account_key": "bot_id",
+      "secret_key": "bot_token",
+      "title": "Connect WeChat",
+      "description": "Scan the QR code with WeChat on your phone and confirm there. The bot answers the WeChat user who scanned it."
+    }
+  },
+  "config": [
+    {
+      "key": "bot_token",
+      "label": "Bot Token",
+      "type": "secret",
+      "required": true,
+      "env": "WECHAT_BOT_TOKEN",
+      "placeholder": "Written by the QR sign-in",
+      "description": "The bot's iLink token. Signing in with the QR code saves it; it is not typed by hand."
+    },
+    {
+      "key": "bot_id",
+      "label": "Bot ID",
+      "type": "string",
+      "placeholder": "Written by the QR sign-in",
+      "description": "The ID of the bot the sign-in bound."
+    },
+    {
+      "key": "base_url",
+      "label": "API Base URL",
+      "type": "string",
+      "default": "https://ilinkai.weixin.qq.com",
+      "placeholder": "https://ilinkai.weixin.qq.com",
+      "description": "The iLink API host the bot talks to. The QR sign-in writes the host WeChat names; leave it as it is otherwise."
+    },
+    {
+      "key": "cdn_base_url",
+      "label": "CDN Base URL",
+      "type": "string",
+      "default": "https://novac2c.cdn.weixin.qq.com/c2c",
+      "placeholder": "https://novac2c.cdn.weixin.qq.com/c2c",
+      "description": "Where pictures and files are downloaded from and uploaded to. Leave it as it is for WeChat's own CDN."
+    },
+    {
+      "key": "owner_user_ids",
+      "label": "Owner User IDs",
+      "type": "string",
+      "placeholder": "Comma- or newline-separated WeChat user IDs (…@im.wechat)",
+      "description": "These users are the agent's owner and get its notifications. Leave empty to notify whoever has written to the bot."
+    }
+  ]
+}

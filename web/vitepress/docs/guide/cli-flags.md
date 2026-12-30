@@ -138,10 +138,10 @@ All channel commands support `--inspect-prompt` and `--inspect-request`:
 - **`line`**: `--line-channel-access-token`, `--line-channel-secret`, `--line-base-url`, `--line-webhook-listen`, `--line-webhook-path`, `--line-allowed-group-id` (repeatable), `--line-group-trigger-mode`, `--line-addressing-confidence-threshold`, `--line-addressing-interject-threshold`, `--line-task-timeout`, `--line-max-concurrency`.
 - **`lark`**: `--lark-app-id`, `--lark-app-secret`, `--lark-base-url`, `--lark-allowed-chat-id` (repeatable), `--lark-group-trigger-mode`, `--lark-addressing-confidence-threshold`, `--lark-addressing-interject-threshold`, `--lark-task-timeout`, `--lark-max-concurrency`.
 - **`mixin`**: `--mixin-keystore-file`, `--mixin-allowed-conversation-id` (repeatable), `--mixin-task-timeout`, `--mixin-max-concurrency`.
-- **`wechat`**: `--wechat-bot-token`, `--wechat-task-timeout`, `--wechat-max-concurrency`; subcommands `wechat login` and `wechat logout`.
+- **`wechat`**: runs the built-in `channel-wechat` plugin; `--wechat-bot-token`, `--wechat-task-timeout`, `--wechat-max-concurrency`; subcommands `wechat login` and `wechat logout` (the plugin's QR sign-in and sign-out).
 - **`whatsapp`**: runs the built-in `channel-whatsapp` plugin; `--whatsapp-api-token`, `--whatsapp-task-timeout`, `--whatsapp-max-concurrency`.
 - **`bluesky`** (runs the built-in `channel-bluesky` plugin, like `plugins channel bluesky`): `--bluesky-identifier`, `--bluesky-app-password`, `--bluesky-task-timeout`, `--bluesky-max-concurrency`.
-- **`plugins channel <name|id|folder>`**: runs built-in (`bluesky`, `discord`, `telegram`, `whatsapp`, `x`) and installed JavaScript channel plugins (`--set key=value`, `--task-timeout`, `--max-concurrency`, `--serve-listen`, `--webhook-listen`).
+- **`plugins channel <name|id|folder>`**: runs built-in (`bluesky`, `discord`, `telegram`, `wechat`, `whatsapp`, `x`) and installed JavaScript channel plugins (`--set key=value`, `--task-timeout`, `--max-concurrency`, `--serve-listen`, `--webhook-listen`).
 
 ## Utility Commands
 

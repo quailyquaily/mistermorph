@@ -12,11 +12,9 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/channelopts"
-	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
-	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	refid "github.com/quailyquaily/mistermorph/internal/entryutil/refid"
 	"github.com/quailyquaily/mistermorph/internal/llmselect"
 	"github.com/quailyquaily/mistermorph/internal/llmstats"
@@ -28,6 +26,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/slacklegacy"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
+	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 	"github.com/quailyquaily/mistermorph/llm"
 	"github.com/quailyquaily/mistermorph/tools"
@@ -79,8 +78,9 @@ type MixinOptions struct {
 	MaxConcurrency         int
 }
 
-// WeChatOptions runs a WeChat bot (private chats, over Tencent's iLink protocol). BotToken, BotID
-// and BaseURL are what `morph wechat login` saves; an empty BaseURL uses the default host.
+// WeChatOptions runs a WeChat bot (private chats, over Tencent's iLink protocol) with the built-in
+// channel-wechat plugin. BotToken, BotID and BaseURL are what a QR sign-in gives (`morph wechat
+// login`); an empty BaseURL uses the default host.
 type WeChatOptions struct {
 	BotToken       string
 	BotID          string
@@ -538,7 +538,7 @@ type channelRunners struct {
 	telegram func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
 	slack    func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
 	mixin    func(context.Context, mixinruntime.Dependencies, mixinruntime.RunOptions) error
-	wechat   func(context.Context, accountdm.Dependencies, wechatruntime.RunOptions) error
+	wechat   func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
 	whatsapp func(context.Context, pluginchannel.Dependencies, pluginchannel.RunOptions) error
 }
 
@@ -553,7 +553,7 @@ func normalizeChannelRunners(in channelRunners) channelRunners {
 		in.mixin = mixinruntime.Run
 	}
 	if in.wechat == nil {
-		in.wechat = wechatruntime.Run
+		in.wechat = runWeChatPlugin
 	}
 	if in.whatsapp == nil {
 		in.whatsapp = runWhatsAppPlugin
@@ -626,16 +626,45 @@ func (r *wechatBotRunner) Run(ctx context.Context) error {
 		}
 		defer func() { runErr = errors.Join(runErr, cleanup()) }()
 		cfg := snap.WeChat
-		cfg.BotToken, cfg.BotID = strings.TrimSpace(r.opts.BotToken), strings.TrimSpace(r.opts.BotID)
-		if base := strings.TrimSpace(r.opts.BaseURL); base != "" {
-			cfg.BaseURL = base
-		}
 		applyAccountDMLimits(&cfg.AccountDMConfig, r.opts.TaskTimeout, r.opts.MaxConcurrency)
-		runOpts := channelopts.BuildWeChatRunOptions(cfg, "integration", r.rt.inspect.Prompt, r.rt.inspect.Request)
+		runOpts := channelopts.BuildWeChatRunOptions(cfg, r.rt.inspect.Prompt, r.rt.inspect.Request)
+		// The embedder's bot as a whole: its ID and API host are never those of a bot the plugin
+		// was signed in to.
+		token := strings.TrimSpace(r.opts.BotToken)
+		baseURL := strings.TrimSpace(r.opts.BaseURL)
+		if baseURL == "" {
+			baseURL = wechatlegacy.DefaultBaseURL
+		}
+		runOpts.Config = map[string]any{
+			wechatlegacy.TokenField:   token,
+			wechatlegacy.BotIDField:   strings.TrimSpace(r.opts.BotID),
+			wechatlegacy.BaseURLField: baseURL,
+		}
+		runOpts.RedactSecrets = []string{token}
 		r.rt.gateEngineTools(&runOpts.EngineToolsConfig)
 		runOpts.Poke, runOpts.CronRun = jobs.Poke, jobs.CronRun
-		return r.rt.buildDeps.channels.wechat(runCtx, r.rt.accountDMDependencies(snap, common), runOpts)
+		return r.rt.buildDeps.channels.wechat(runCtx, r.rt.pluginChannelDependencies(snap, common), runOpts)
 	})
+}
+
+// runWeChatPlugin runs the built-in channel-wechat plugin of the runtime's state folder. The
+// settings opts.Config brings (the embedder's bot) go over the plugin's saved ones.
+func runWeChatPlugin(ctx context.Context, d pluginchannel.Dependencies, opts pluginchannel.RunOptions) error {
+	store := plugins.NewStore(d.RuntimePaths.StateDir)
+	plugin, err := wechatlegacy.LoadPlugin(store)
+	if err != nil {
+		return err
+	}
+	values, secrets, _, err := store.ResolveRuntimeConfig(ctx, plugin)
+	if err != nil {
+		return err
+	}
+	for key, value := range opts.Config {
+		values[key] = value
+	}
+	opts.Plugin, opts.Config = plugin, values
+	opts.RedactSecrets = append(secrets, opts.RedactSecrets...)
+	return pluginchannel.Run(ctx, d, opts)
 }
 
 func (r *wechatBotRunner) Close() error {
@@ -669,15 +698,7 @@ func (r *whatsappBotRunner) Run(ctx context.Context) error {
 		runOpts.RedactSecrets = []string{token}
 		r.rt.gateEngineTools(&runOpts.EngineToolsConfig)
 		runOpts.Poke, runOpts.CronRun = jobs.Poke, jobs.CronRun
-		return r.rt.buildDeps.channels.whatsapp(runCtx, pluginchannel.Dependencies{
-			CommonDependencies: common,
-			HandleModelCommand: func(text string) (string, bool, error) {
-				return llmselect.ExecuteCommandText(snap.LLMValues, r.rt.selection, text)
-			},
-			HandleSkillCommand: func(currentLoaded []string) (string, error) {
-				return skillsutil.RenderSkillStatus(snap.SkillsConfig, currentLoaded)
-			},
-		}, runOpts)
+		return r.rt.buildDeps.channels.whatsapp(runCtx, r.rt.pluginChannelDependencies(snap, common), runOpts)
 	})
 }
 
@@ -723,8 +744,9 @@ func (rt *Runtime) gateEngineTools(cfg *agent.EngineToolsConfig) {
 	cfg.CoderEnabled = cfg.CoderEnabled && rt.isBuiltinToolSelected(toolsutil.BuiltinCoder)
 }
 
-func (rt *Runtime) accountDMDependencies(snap runtimeSnapshot, common depsutil.CommonDependencies) accountdm.Dependencies {
-	return accountdm.Dependencies{
+// pluginChannelDependencies are what a built-in channel plugin's run takes of the runtime.
+func (rt *Runtime) pluginChannelDependencies(snap runtimeSnapshot, common depsutil.CommonDependencies) pluginchannel.Dependencies {
+	return pluginchannel.Dependencies{
 		CommonDependencies: common,
 		HandleModelCommand: func(text string) (string, bool, error) {
 			return llmselect.ExecuteCommandText(snap.LLMValues, rt.selection, text)

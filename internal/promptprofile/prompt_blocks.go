@@ -249,16 +249,14 @@ func AppendMixinRuntimeBlocks(spec *agent.PromptSpec, isGroup bool) {
 	}
 }
 
-// AppendWeChatRuntimeBlocks adds the WeChat channel's policies.
-func AppendWeChatRuntimeBlocks(spec *agent.PromptSpec) {
-	appendStaticBlock(spec, weChatRuntimePromptBlock)
-}
-
 // AppendPluginChannelRuntimeBlocks adds the policies of a channel that runs as a built-in plugin
-// and has some of its own. WhatsApp has: its chats do not read Markdown.
+// and has some of its own. WhatsApp and WeChat have: their chats do not read Markdown.
 func AppendPluginChannelRuntimeBlocks(spec *agent.PromptSpec, channelID string) {
-	if strings.EqualFold(strings.TrimSpace(channelID), "whatsapp") {
+	switch strings.ToLower(strings.TrimSpace(channelID)) {
+	case "whatsapp":
 		appendStaticBlock(spec, whatsAppRuntimePromptBlock)
+	case "wechat":
+		appendStaticBlock(spec, weChatRuntimePromptBlock)
 	}
 }
 

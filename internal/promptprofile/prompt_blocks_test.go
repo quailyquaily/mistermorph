@@ -133,7 +133,7 @@ func (t *testTool) Execute(context.Context, map[string]any) (string, error) {
 
 func TestAppendPrivateChannelRuntimeBlocks(t *testing.T) {
 	for name, appendBlocks := range map[string]func(*agent.PromptSpec){
-		"[[ WeChat Policies ]]":   AppendWeChatRuntimeBlocks,
+		"[[ WeChat Policies ]]":   func(spec *agent.PromptSpec) { AppendPluginChannelRuntimeBlocks(spec, "wechat") },
 		"[[ WhatsApp Policies ]]": func(spec *agent.PromptSpec) { AppendPluginChannelRuntimeBlocks(spec, "whatsapp") },
 	} {
 		spec := agent.PromptSpec{}

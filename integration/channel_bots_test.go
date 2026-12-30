@@ -340,3 +340,56 @@ func TestRunTelegramPluginLoadsThePluginOfTheStateFolder(t *testing.T) {
 		t.Fatalf("runTelegramPlugin() with the plugin turned off = %v", err)
 	}
 }
+
+// The WeChat bot is the built-in channel-wechat plugin, run with the embedder's bot as a whole:
+// its token, its ID and its API host, the default one when none is given.
+func TestWeChatBotRunsThePluginWithTheEmbeddersBot(t *testing.T) {
+	cfg := jobsTestConfig(t)
+	cfg.Set("wechat.max_concurrency", 7)
+	h := newJobsHarness(t, cfg)
+	got := make(chan pluginchannel.RunOptions, 1)
+	h.rt.buildDeps.channels.wechat = func(ctx context.Context, _ pluginchannel.Dependencies, opts pluginchannel.RunOptions) error {
+		got <- opts
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	runner, err := h.rt.NewWeChatBot(WeChatOptions{BotToken: " tok ", BotID: "bot@im.bot", TaskTimeout: 90 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = runner.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	select {
+	case opts := <-got:
+		if opts.Config["bot_token"] != "tok" || opts.Config["bot_id"] != "bot@im.bot" || opts.Config["base_url"] != "https://ilinkai.weixin.qq.com" ||
+			len(opts.RedactSecrets) != 1 || opts.RedactSecrets[0] != "tok" || opts.TaskTimeout != 90*time.Second || opts.MaxConcurrency != 7 {
+			t.Fatalf("run options = %+v", opts)
+		}
+	case <-time.After(jobsTestWait):
+		t.Fatal("the WeChat bot did not start")
+	}
+}
+
+// The plugin is the built-in one of the runtime's state folder: one its owner turned off is not
+// run, and the embedder's settings go over the saved ones.
+func TestRunWeChatPluginLoadsTheBuiltinPlugin(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	stateDir := t.TempDir()
+	if err := plugins.NewStore(stateDir).SetEnabled("channel-wechat", false); err != nil {
+		t.Fatal(err)
+	}
+	deps := pluginchannel.Dependencies{}
+	deps.RuntimePaths.StateDir = stateDir
+	err := runWeChatPlugin(context.Background(), deps, pluginchannel.RunOptions{Config: map[string]any{"bot_token": "embedder-secret"}})
+	if err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("runWeChatPlugin() with the plugin turned off = %v", err)
+	}
+}

@@ -5,15 +5,13 @@ import (
 	"time"
 
 	"github.com/quailyquaily/mistermorph/agent"
-	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/pluginchannel"
-	wechatruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/wechat"
 	"github.com/quailyquaily/mistermorph/internal/daemonruntime"
 	"github.com/spf13/viper"
 )
 
-// AccountDMConfig is what the account channels (WeChat, WhatsApp) read from config,
-// besides their credentials.
+// AccountDMConfig is what the account channels (WeChat, WhatsApp) read from the config keys of
+// their Go runtimes, besides their credentials.
 type AccountDMConfig struct {
 	TaskTimeout       time.Duration
 	GlobalTaskTimeout time.Duration
@@ -48,19 +46,20 @@ func accountDMConfigFromReader(r ConfigReader, channel string) AccountDMConfig {
 	return cfg
 }
 
-func (cfg AccountDMConfig) engineOptions(inspectPrompt, inspectRequest bool) accountdm.Options {
+// pluginRunOptions are the limits a run of a built-in channel plugin takes from the config keys
+// of the Go runtime it replaced. The caller adds the plugin and its settings.
+func (cfg AccountDMConfig) pluginRunOptions(inspectPrompt, inspectRequest bool) pluginchannel.RunOptions {
 	taskTimeout := cfg.TaskTimeout
 	if taskTimeout <= 0 {
 		taskTimeout = cfg.GlobalTaskTimeout
 	}
-	return accountdm.Options{
+	return pluginchannel.RunOptions{
 		TaskTimeout:       taskTimeout,
 		MaxConcurrency:    cfg.MaxConcurrency,
 		FileCacheDir:      cfg.FileCacheDir,
 		ServerListen:      cfg.ServerListen,
 		ServerAuthToken:   cfg.ServerAuthToken,
 		ServerMaxQueue:    cfg.ServerMaxQueue,
-		ServerRelay:       cfg.ServerRelay,
 		BusMaxInFlight:    cfg.BusMaxInFlight,
 		AgentLimits:       cfg.AgentLimits,
 		EngineToolsConfig: cfg.EngineToolsConfig,
@@ -69,6 +68,8 @@ func (cfg AccountDMConfig) engineOptions(inspectPrompt, inspectRequest bool) acc
 	}
 }
 
+// WeChatConfig is what the wechat.* config keys say. WeChat is the built-in channel-wechat
+// plugin; the keys are from the Go runtime it replaced, and are still read.
 type WeChatConfig struct {
 	AccountDMConfig
 	BotToken string
@@ -90,14 +91,13 @@ func WeChatConfigFromReader(r ConfigReader) WeChatConfig {
 
 func WeChatConfigFromViper() WeChatConfig { return WeChatConfigFromReader(viper.GetViper()) }
 
-func BuildWeChatRunOptions(cfg WeChatConfig, runtimeLabel string, inspectPrompt, inspectRequest bool) wechatruntime.RunOptions {
-	return wechatruntime.RunOptions{
-		Options:      cfg.engineOptions(inspectPrompt, inspectRequest),
-		BotToken:     cfg.BotToken,
-		BotID:        cfg.BotID,
-		BaseURL:      cfg.BaseURL,
-		RuntimeLabel: runtimeLabel,
-	}
+// BuildWeChatRunOptions are the limits a run of the built-in channel-wechat plugin takes from the
+// wechat.* config keys. The caller adds the plugin and its settings.
+func BuildWeChatRunOptions(cfg WeChatConfig, inspectPrompt, inspectRequest bool) pluginchannel.RunOptions {
+	opts := cfg.pluginRunOptions(inspectPrompt, inspectRequest)
+	// As the Go runtime did, the run's /runtime API can be reached over the relay.
+	opts.ServerRelay = cfg.ServerRelay
+	return opts
 }
 
 // WhatsAppConfig is what the whatsapp.* config keys say. WhatsApp is the built-in
@@ -122,21 +122,5 @@ func WhatsAppConfigFromViper() WhatsAppConfig { return WhatsAppConfigFromReader(
 // BuildWhatsAppRunOptions are the limits a run of the built-in channel-whatsapp plugin takes from
 // the whatsapp.* config keys. The caller adds the plugin and its settings.
 func BuildWhatsAppRunOptions(cfg WhatsAppConfig, inspectPrompt, inspectRequest bool) pluginchannel.RunOptions {
-	taskTimeout := cfg.TaskTimeout
-	if taskTimeout <= 0 {
-		taskTimeout = cfg.GlobalTaskTimeout
-	}
-	return pluginchannel.RunOptions{
-		TaskTimeout:       taskTimeout,
-		MaxConcurrency:    cfg.MaxConcurrency,
-		FileCacheDir:      cfg.FileCacheDir,
-		ServerListen:      cfg.ServerListen,
-		ServerAuthToken:   cfg.ServerAuthToken,
-		ServerMaxQueue:    cfg.ServerMaxQueue,
-		BusMaxInFlight:    cfg.BusMaxInFlight,
-		AgentLimits:       cfg.AgentLimits,
-		EngineToolsConfig: cfg.EngineToolsConfig,
-		InspectPrompt:     inspectPrompt,
-		InspectRequest:    inspectRequest,
-	}
+	return cfg.pluginRunOptions(inspectPrompt, inspectRequest)
 }

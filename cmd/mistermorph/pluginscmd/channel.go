@@ -29,6 +29,7 @@ import (
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/telegramlegacy"
 	"github.com/quailyquaily/mistermorph/internal/toolsutil"
+	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/quailyquaily/mistermorph/internal/whatsapplegacy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -39,6 +40,9 @@ type ChannelDependencies struct {
 	Dependencies       depsutil.CommonDependencies
 	HandleModelCommand pluginchannel.HandleModelCommandFunc
 	HandleSkillCommand pluginchannel.HandleSkillCommandFunc
+	// ConfigPath is the config file `plugins login --logout` clears what an older version saved
+	// from (WeChat's wechat.bot_token); nil takes the one the run read.
+	ConfigPath func() (string, error)
 }
 
 // ErrChannelNotConfigured is the error of a channel that cannot start because a setting it
@@ -289,6 +293,7 @@ func resolveChannelRunConfig(ctx context.Context, store *plugins.Store, plugin *
 	secrets, _ = slacklegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	secrets, _ = larklegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	secrets, _ = linelegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
+	secrets, _ = wechatlegacy.Apply(viper.GetViper(), store, plugin, values, secrets, nil)
 	if err := applyCLIConfigOverrides(plugin, values, &secrets, overrides); err != nil {
 		return nil, nil, err
 	}
