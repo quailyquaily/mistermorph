@@ -64,10 +64,13 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 - `MISTER_MORPH_WECOM_BOT_ID`
 - `MISTER_MORPH_WECOM_BOT_SECRET`
 - `MISTER_MORPH_WHATSAPP_API_TOKEN`
-- `MISTER_MORPH_BLUESKY_APP_PASSWORD`
+- `MISTER_MORPH_BLUESKY_APP_PASSWORD` (legacy; used when the `channel-bluesky` plugin has no app password of its own)
 
-Built-in JavaScript channel plugins (`channel-discord` and `channel-x`) read their own declared environment variables when plugin config fields are left empty:
+Built-in JavaScript channel plugins (`channel-bluesky`, `channel-discord` and `channel-x`) read their own declared environment variables when plugin config fields are left empty:
 
+- `BLUESKY_IDENTIFIER`
+- `BLUESKY_APP_PASSWORD`
+- `BLUESKY_OWNER_USER_IDS`
 - `DISCORD_BOT_TOKEN`
 - `X_CLIENT_ID`
 - `X_CLIENT_SECRET`

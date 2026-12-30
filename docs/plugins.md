@@ -65,10 +65,11 @@ Folders embedded under `internal/plugins/builtin/` unpack automatically to `file
 
 | Plugin | Channel ID | Description |
 | --- | --- | --- |
+| `channel-bluesky` | `bluesky` | Embedded JavaScript (`moejs`) channel plugin implementing Bluesky (AT Protocol) direct messages, public mentions, and owner `channel_post`. |
 | `channel-discord` | `discord` | Embedded JavaScript (`moejs`) channel plugin implementing Discord Gateway v10 and REST API v10. |
 | `channel-x` | `x` | Embedded JavaScript (`moejs`) channel plugin implementing X API v2 direct messages, public mentions, and owner `channel_post`. |
 
-Built-in plugins can be configured and enabled/disabled in **Settings › Channels** or **Settings › Plugins**, or run standalone via `morph plugins channel <id>`, but cannot be updated, replaced, or removed.
+Built-in plugins can be configured and enabled/disabled in **Settings › Channels** or **Settings › Plugins**, or run standalone via `morph plugins channel <id>`, but cannot be updated, replaced, or removed. A built-in channel's ID and contact prefixes are its own: an installed plugin that declares one of them (for example channel ID `bluesky` or the prefix `discord_user`) is refused.
 
 ### Plugins in this repository
 
@@ -543,6 +544,7 @@ A native manifest can declare a `channel` adapter backed by an ES module executi
 
 - **`senderUsername`**: The sender's username on the service, with or without `@`. The sender is recorded as the contact `<user prefix>:<senderId>`. A contact the owner wrote beforehand as `<user prefix>:@<username>` (lower case) is taken for the sender the first time they write, provided no contact has their ID yet: it records the ID (`plugin_user_id`) and keeps its kind, nickname, and owner mark. From then on only that ID matches it, so a username that changes hands does not reach another person's contact. A contact with the sender's ID always wins over one with their username.
 - **`senderIsBot`**: Records the sender as an agent contact instead of a human one, and keeps `ask_user` away from it.
+- **`senderIsOwner`**: Marks a direct message as the owner's. The runtime already does so when `senderId` is listed in the plugin's `owner_user_ids` setting; a channel sets this when its owners are written in another form than `senderId` (Bluesky handles, which the module resolves to DIDs). It is ignored in groups and public mentions.
 - **`media[].kind`**: `"image"` attachments (and any download with an `image/*` type, such as a `.webp` sticker) are given to the model as pictures. `"voice"` and `"audio"` attachments are saved as files and, when `llm.routes.transcription` is configured, transcribed: the transcript is added to the message, so a voice message with no text is answered too. Without that route a warning is logged once and the message carries the attached file alone. `"file"` (the default) is saved and its path given to the agent.
 
 A text message that arrives while a run of the same conversation is working steers that run. A message with attachments is queued as a turn of its own, so the attachments are not lost.
@@ -722,7 +724,7 @@ morph plugins channel ./my-channel-plugin --webhook-listen 127.0.0.1:8788
 
 The interface is written down as a TypeScript declaration file, [`assets/schema/morph-plugin-channel.d.ts`](../assets/schema/morph-plugin-channel.d.ts): every function the runtime calls with its request and result, the events a module hands to `host.deliver`, and the channel's `host`, each with what it is for. [`assets/schema/morph-plugin-channel.example.js`](../assets/schema/morph-plugin-channel.example.js) beside it is a module to start from, against a made-up HTTP service; it shows how a module names the declaration file so that an editor checks it.
 
-Complete reference implementations live in `internal/plugins/builtin/channel-discord` (`discord`) and `internal/plugins/builtin/channel-x` (`x`).
+Complete reference implementations live in `internal/plugins/builtin/channel-bluesky` (`bluesky`), `internal/plugins/builtin/channel-discord` (`discord`) and `internal/plugins/builtin/channel-x` (`x`).
 
 ### Checking a plugin
 

@@ -864,8 +864,8 @@ console:
   # Managed runtimes are merged into Console itself:
   # - they do not appear as separate endpoints
   # - they do not run their own heartbeat
-  # Supported values today: telegram, slack, lark, mixin, wecom, wechat, whatsapp, bluesky,
-  # or "plugin:<channel_id>" for a built-in or installed JS channel plugin (e.g. "plugin:discord", "plugin:x").
+  # Supported values today: telegram, slack, lark, mixin, wecom, wechat, whatsapp,
+  # or "plugin:<channel_id>" for a built-in or installed JS channel plugin (e.g. "plugin:bluesky", "plugin:discord", "plugin:x").
   managed_runtimes: [] # e.g. ["telegram", "slack", "plugin:discord", "plugin:x"]
   # Console always includes one built-in local runtime endpoint in-process.
   # Additional external runtime endpoints shown in Console endpoint selector.
@@ -1060,7 +1060,12 @@ whatsapp:
   # Protected by server.auth_token.
   serve_listen: ""
 
-# Bluesky account mode (`morph bluesky`): direct messages, and replies to public mentions.
+# Bluesky account: direct messages, and replies to public mentions.
+# LEGACY: Bluesky is the built-in `channel-bluesky` plugin now (`morph plugins channel bluesky`, or
+# `morph bluesky`). Configure it in Console (Settings > Channels > Bluesky) or with
+# `morph plugins config channel-bluesky set <key>=<value>`. The keys below are those of the retired
+# Go runtime: each one still fills the plugin setting that has no value of its own, and a value
+# saved for the plugin always wins. See docs/channels/bluesky.md.
 # Use an account made for the agent, with the "bot" self-label on its profile.
 bluesky:
   # The PDS that hosts the account.
@@ -1093,8 +1098,8 @@ bluesky:
   task_timeout: "0s"
   # Max number of conversations processed concurrently.
   max_concurrency: 8
-  # Runtime API listen address for the Bluesky runtime (standard base path: `/runtime`).
-  # Protected by server.auth_token. Served when dm.enabled is on.
+  # Runtime API listen address for `morph bluesky` (standard base path: `/runtime`).
+  # Protected by server.auth_token.
   serve_listen: ""
 
 # Heartbeat (periodic awareness/checkpoint).

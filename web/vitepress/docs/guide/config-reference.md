@@ -340,7 +340,9 @@ Shell defaults are platform-specific:
 - `whatsapp.max_concurrency`
 - `whatsapp.serve_listen`
 
-## Bluesky
+## Bluesky (legacy)
+
+Bluesky is the built-in `channel-bluesky` plugin. These keys of the retired Go runtime fill plugin settings that have no value of their own; a value saved for the plugin always wins. See [`docs/channels/bluesky.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/bluesky.md).
 
 - `bluesky.service_url`
 - `bluesky.identifier`
@@ -359,7 +361,7 @@ Shell defaults are platform-specific:
 - `bluesky.max_concurrency`
 - `bluesky.serve_listen`
 
-> Discord (`channel-discord`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
+> Bluesky (`channel-bluesky`), Discord (`channel-discord`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
 
 ## Cron & Heartbeat
 

@@ -129,15 +129,15 @@ morph whatsapp --log-level info
 
 Set `whatsapp.api_token` (or `MISTER_MORPH_WHATSAPP_API_TOKEN`). See [`docs/channels/whatsapp.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/whatsapp.md).
 
-## Bluesky Account (`morph bluesky`)
+## Bluesky Account (`morph plugins channel bluesky`)
 
-Polls a Bluesky account's direct messages and public mentions/replies over HTTPS:
+Runs the built-in `channel-bluesky` plugin, which polls a Bluesky account's direct messages and public mentions/replies over HTTPS (`morph bluesky` runs the same plugin):
 
 ```bash
-morph bluesky --log-level info
+morph plugins channel bluesky --log-level info
 ```
 
-Set `bluesky.identifier` and `bluesky.app_password` (or `MISTER_MORPH_BLUESKY_APP_PASSWORD`). See [`docs/channels/bluesky.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/bluesky.md).
+Configure in Console (**Settings › Channels › Bluesky**), via `morph plugins config channel-bluesky set ...`, or with `BLUESKY_IDENTIFIER` and `BLUESKY_APP_PASSWORD`; the legacy `bluesky.*` keys still fill settings left unset. See [`docs/channels/bluesky.md`](https://github.com/quailyquaily/mistermorph/blob/master/docs/channels/bluesky.md).
 
 ## X Account (`morph plugins channel x`)
 
