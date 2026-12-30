@@ -11,6 +11,17 @@ import (
 type pluginChannelEntry struct {
 	channelID string
 	protocols []string
+	// directOnly: see PluginChannelOptions.DirectOnly.
+	directOnly bool
+}
+
+// PluginChannelOptions say what a plugin channel is like, beyond its protocols.
+type PluginChannelOptions struct {
+	// DirectOnly says the channel has no group chats (it does not declare the "group"
+	// capability): a chat one can write to is the conversation with one user, and its ID is that
+	// user's. A message for a contact is then never sent to a chat with another ID
+	// (ResolvePluginChannelTarget).
+	DirectOnly bool
 }
 
 var (
@@ -20,8 +31,9 @@ var (
 
 	defaultPluginChannels = map[string]*pluginChannelEntry{
 		"discord":  {channelID: "discord", protocols: []string{"discord", "discord_user"}},
-		"x":        {channelID: "x", protocols: []string{"x", "x_user"}},
+		"x":        {channelID: "x", protocols: []string{"x", "x_user"}, directOnly: true},
 		"telegram": {channelID: "telegram", protocols: []string{"tg"}},
+		"bluesky":  {channelID: "bluesky", protocols: []string{"bluesky", "bluesky_user"}, directOnly: true},
 	}
 	defaultPluginProtocols = map[string]string{
 		"discord":      "discord",
@@ -29,12 +41,19 @@ var (
 		"x":            "x",
 		"x_user":       "x",
 		"tg":           "telegram",
+		"bluesky":      "bluesky",
+		"bluesky_user": "bluesky",
 	}
 )
 
 // RegisterPluginChannel registers a running or installed plugin channel and its contact/chat ID
 // protocols (e.g. "discord", "discord_user"). Calling the returned function unregisters it.
 func RegisterPluginChannel(channelID string, protocols []string) func() {
+	return RegisterPluginChannelWith(channelID, protocols, PluginChannelOptions{})
+}
+
+// RegisterPluginChannelWith is RegisterPluginChannel for a channel described by opts.
+func RegisterPluginChannelWith(channelID string, protocols []string, opts PluginChannelOptions) func() {
 	channelID = strings.ToLower(strings.TrimSpace(channelID))
 	if channelID == "" {
 		return func() {}
@@ -53,7 +72,7 @@ func RegisterPluginChannel(channelID string, protocols []string) func() {
 		cleaned = []string{channelID}
 	}
 
-	entry := &pluginChannelEntry{channelID: channelID, protocols: cleaned}
+	entry := &pluginChannelEntry{channelID: channelID, protocols: cleaned, directOnly: opts.DirectOnly}
 	pluginChannelsMu.Lock()
 	pluginChannels[channelID] = entry
 	for _, p := range cleaned {
@@ -118,10 +137,16 @@ func HasPluginChannelTarget(channelID string, contact Contact) bool {
 }
 
 // ResolvePluginChannelTarget returns the full "<protocol>:<id>" target to hand to a plugin channel's
-// live sender, keeping the protocol prefix so the plugin can tell channel IDs from user IDs.
+// live sender, keeping the protocol prefix so the plugin can tell channel IDs from user IDs: the
+// chat_id hint when given, else the contact.
+//
+// A message for a saved contact does not go to somebody else. A hint that names a user must name
+// this contact; and on a channel without group chats, where a chat is the conversation with one
+// user, so must every hint. (On a channel with group chats a chat's ID is not a user's, and the
+// hint is the group to write in.)
 func ResolvePluginChannelTarget(channelID string, contact Contact, chatIDHint, contactIDHint string) (string, error) {
 	channelID = strings.ToLower(strings.TrimSpace(channelID))
-	for _, candidate := range []string{chatIDHint, contactIDHint, contact.ContactID} {
+	for i, candidate := range []string{chatIDHint, contactIDHint, contact.ContactID} {
 		trimmed := strings.TrimSpace(candidate)
 		if trimmed == "" {
 			continue
@@ -134,9 +159,44 @@ func ResolvePluginChannelTarget(channelID string, contact Contact, chatIDHint, c
 		if !exists || ch != channelID {
 			return "", fmt.Errorf("target %q does not belong to channel %s", trimmed, channelID)
 		}
-		return protocol + ":" + strings.TrimSpace(id), nil
+		id = strings.TrimSpace(id)
+		if isHint := i == 0; isHint && !contact.Synthetic && !pluginChatIsContacts(channelID, contact, protocol, id) {
+			return "", fmt.Errorf("%s chat_id %q is not this contact's (%s)", channelID, trimmed, strings.TrimSpace(contact.ContactID))
+		}
+		return protocol + ":" + id, nil
 	}
 	return "", fmt.Errorf("%s target is unavailable for contact_id=%s", channelID, contact.ContactID)
+}
+
+// pluginChatIsContacts reports whether the chat "<protocol>:<id>" of a plugin channel may be
+// written to for contact: it is not known to be somebody else's.
+func pluginChatIsContacts(channelID string, contact Contact, protocol, id string) bool {
+	namesUser := strings.HasSuffix(protocol, "_user") && protocol == PluginChannelUserProtocol(channelID)
+	if !namesUser && !pluginChannelDirectOnly(channelID) {
+		return true
+	}
+	contactProtocol, contactID, ok := refid.Parse(strings.TrimSpace(contact.ContactID))
+	if ch, exists := LookupPluginChannelByProtocol(contactProtocol); !ok || !exists || ch != channelID {
+		// Not a contact of this channel: nothing says whose chat it is.
+		return true
+	}
+	contactID = strings.TrimSpace(contactID)
+	if id == contactID || (contact.PluginUserID != "" && id == strings.TrimSpace(contact.PluginUserID)) {
+		return true
+	}
+	// A contact written by username ("<protocol>:@<username>") is also named without the "@".
+	return strings.HasPrefix(contactID, "@") && NormalizePluginChannelUsername(id) == NormalizePluginChannelUsername(contactID)
+}
+
+// pluginChannelDirectOnly reports whether the channel is registered without group chats.
+func pluginChannelDirectOnly(channelID string) bool {
+	pluginChannelsMu.RLock()
+	defer pluginChannelsMu.RUnlock()
+	entry := pluginChannels[channelID]
+	if entry == nil {
+		entry = defaultPluginChannels[channelID]
+	}
+	return entry != nil && entry.directOnly
 }
 
 // pluginChannelProtocols returns the contact protocols of a plugin channel, as registered.

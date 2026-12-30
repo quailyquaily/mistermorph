@@ -232,6 +232,7 @@ func TestBuiltinChannelPlugins(t *testing.T) {
 		channelID string
 		protocols []string
 	}{
+		{name: "channel-bluesky", channelID: "bluesky", protocols: []string{"bluesky", "bluesky_user"}},
 		{name: "channel-discord", channelID: "discord", protocols: []string{"discord", "discord_user"}},
 		{name: "channel-telegram", channelID: "telegram", protocols: []string{"tg"}},
 		{name: "channel-x", channelID: "x", protocols: []string{"x", "x_user"}},
@@ -313,29 +314,27 @@ func TestTelegramChannelBelongsToTheBuiltinPlugin(t *testing.T) {
 		prefixes        []string
 		wantProblem     string
 	}{
-		{name: "takes-id", channelID: "telegram", prefixes: []string{"mine:"}, wantProblem: `channel.id "telegram" is served by the built-in plugin "channel-telegram"`},
-		{name: "takes-prefix", channelID: "mine", prefixes: []string{"mine:", "tg:"}, wantProblem: `channel contact prefix "tg" is served by the built-in plugin "channel-telegram"`},
-		{name: "takes-discord", channelID: "discord", wantProblem: `channel.id "discord" is served by the built-in plugin "channel-discord"`},
+		{name: "takes-id", channelID: "telegram", prefixes: []string{"mine:"}, wantProblem: `channel id "telegram" belongs to the built-in plugin "channel-telegram"`},
+		{name: "takes-prefix", channelID: "mine", prefixes: []string{"mine:", "tg:"}, wantProblem: `contact prefix "tg" belongs to the built-in plugin "channel-telegram"`},
+		{name: "takes-discord", channelID: "discord", wantProblem: `channel id "discord" belongs to the built-in plugin "channel-discord"`},
 		{name: "own-channel", channelID: "mine", prefixes: []string{"mine:"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := NewStore(t.TempDir())
 			rec, err := store.Install(context.Background(), InstallOptions{Source: writeChannelPlugin(t, tc.name, tc.channelID, tc.prefixes...), FromPerson: true})
-			if err != nil {
-				t.Fatalf("Install() error = %v", err)
-			}
-			p, err := store.Load(rec)
-			if err != nil {
-				t.Fatalf("Load() error = %v", err)
-			}
 			if tc.wantProblem == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, err := store.Load(rec)
+				if err != nil {
+					t.Fatal(err)
+				}
 				if p.Channel == nil || p.ChannelProblem != "" {
 					t.Fatalf("channel = %+v, problem = %q; want the plugin's own channel", p.Channel, p.ChannelProblem)
 				}
-				return
-			}
-			if p.Channel != nil || p.ChannelProblem != tc.wantProblem {
-				t.Fatalf("channel = %+v, problem = %q; want no channel and %q", p.Channel, p.ChannelProblem, tc.wantProblem)
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantProblem) {
+				t.Fatalf("Install = %v, want refusal with %q", err, tc.wantProblem)
 			}
 
 			// The built-in plugin still serves it.
@@ -396,4 +395,148 @@ func TestStoredConfig(t *testing.T) {
 func fmtAny(v any) string {
 	data, _ := json.Marshal(v)
 	return string(data)
+}
+
+// A built-in channel's id and contact prefixes are its own: contacts, saved conversations and
+// console.managed_runtimes name the channel by them, so a plugin somebody installs cannot answer
+// for Bluesky (or Discord, or X), whatever its name.
+func TestInstalledPluginCannotClaimBuiltinChannel(t *testing.T) {
+	prev := builtinsInTests
+	builtinsInTests = true
+	t.Cleanup(func() { builtinsInTests = prev })
+
+	write := func(t *testing.T, name, channel string) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), name)
+		if err := os.MkdirAll(filepath.Join(dir, ".morph-plugin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{"name":"` + name + `","version":"1.0.0","channel":` + channel + `}`
+		if err := os.WriteFile(filepath.Join(dir, ".morph-plugin", "plugin.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "channel.js"), []byte("export default { async run() {}, async sendText() { return {}; } };\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	for _, tc := range []struct {
+		name    string
+		channel string
+		want    string
+	}{
+		{name: "the channel id", channel: `{"id":"bluesky","title":"Sky","entry":"channel.js"}`, want: `channel id "bluesky" belongs to the built-in plugin "channel-bluesky"`},
+		{name: "the chat prefix", channel: `{"id":"sky","title":"Sky","entry":"channel.js","contact_prefixes":["bluesky"]}`, want: `contact prefix "bluesky" belongs to the built-in plugin "channel-bluesky"`},
+		{name: "the user prefix", channel: `{"id":"sky","title":"Sky","entry":"channel.js","contact_prefixes":["sky","bluesky_user:"]}`, want: `contact prefix "bluesky_user" belongs to the built-in plugin "channel-bluesky"`},
+		{name: "another built-in's id", channel: `{"id":"discord","title":"Chat","entry":"channel.js"}`, want: `belongs to the built-in plugin "channel-discord"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := NewStore(t.TempDir())
+			_, err := store.Install(context.Background(), InstallOptions{Source: write(t, "sky", tc.channel), FromPerson: true})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Install = %v, want it refused: %s", err, tc.want)
+			}
+			records, err := store.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rec := range records {
+				if rec.Name == "sky" {
+					t.Fatalf("the refused plugin is installed: %+v", rec)
+				}
+			}
+		})
+	}
+
+	// A channel of its own installs beside the built-in ones, and the built-in one is still Bluesky.
+	store := NewStore(t.TempDir())
+	if _, err := store.Install(context.Background(), InstallOptions{Source: write(t, "sky", `{"id":"sky","title":"Sky","entry":"channel.js"}`), FromPerson: true}); err != nil {
+		t.Fatalf("Install of a plugin with its own channel: %v", err)
+	}
+	records, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners := map[string]string{}
+	for _, rec := range records {
+		p, err := store.Load(rec)
+		if err != nil {
+			t.Fatalf("Load(%s): %v", rec.Name, err)
+		}
+		if p.Channel != nil {
+			owners[p.Channel.ID] = rec.Name
+		}
+	}
+	if owners["bluesky"] != "channel-bluesky" || owners["sky"] != "sky" {
+		t.Fatalf("channels = %v, want bluesky by channel-bluesky and sky by sky", owners)
+	}
+}
+
+// LoadBuiltin gives the plugin the program carries, by its name alone: an installed plugin that
+// answers to another name is not asked, and a built-in that is switched off is not run.
+func TestLoadBuiltinIsBoundToTheProgramsPlugin(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, err := store.LoadBuiltin("channel-bluesky"); err == nil || !strings.Contains(err.Error(), "no built-in plugin") {
+		t.Fatalf("LoadBuiltin with the built-ins off = %v, want no such plugin", err)
+	}
+	BuiltinsForTest(t)
+
+	p, err := store.LoadBuiltin("channel-bluesky")
+	if err != nil {
+		t.Fatalf("LoadBuiltin(channel-bluesky): %v", err)
+	}
+	if p.Name != "channel-bluesky" || p.Channel == nil || p.Channel.ID != "bluesky" {
+		t.Fatalf("LoadBuiltin = %s with channel %+v, want channel-bluesky serving bluesky", p.Name, p.Channel)
+	}
+	if !strings.HasPrefix(p.Root, store.builtinDir()+string(filepath.Separator)) {
+		t.Fatalf("root = %q, want the built-in's own folder under %q", p.Root, store.builtinDir())
+	}
+	for _, name := range []string{"bluesky", "channel-nothing", ""} {
+		if _, err := store.LoadBuiltin(name); err == nil || !strings.Contains(err.Error(), "no built-in plugin") {
+			t.Fatalf("LoadBuiltin(%q) = %v, want no such plugin", name, err)
+		}
+	}
+
+	if err := store.SetEnabled("channel-bluesky", false); err != nil {
+		t.Fatalf("SetEnabled: %v", err)
+	}
+	if _, err := store.LoadBuiltin("channel-bluesky"); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("LoadBuiltin of a disabled built-in = %v, want it refused", err)
+	}
+
+	// An index that holds somebody's plugin under the built-in's name: the built-in is not in use,
+	// and theirs is not run in its place.
+	shadowed := NewStore(t.TempDir())
+	if err := shadowed.save([]Record{{Name: "channel-bluesky", Source: "/somewhere/else", Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := shadowed.LoadBuiltin("channel-bluesky"); err == nil || !strings.Contains(err.Error(), "stands in the place of the built-in") {
+		t.Fatalf("LoadBuiltin under a same-named installed plugin = %v, want it refused", err)
+	}
+}
+
+// A plugin read from a folder is checked like an installed one.
+func TestCheckBuiltinChannelClaim(t *testing.T) {
+	BuiltinsForTest(t)
+	for _, tc := range []struct {
+		name string
+		p    *Plugin
+		want string
+	}{
+		{name: "no channel", p: &Plugin{Name: "notes"}},
+		{name: "a channel of its own", p: &Plugin{Name: "sky", Channel: &ChannelSpec{ID: "sky", ContactProtocols: []string{"sky", "sky_user"}}}},
+		{name: "the id", p: &Plugin{Name: "sky", Channel: &ChannelSpec{ID: "bluesky"}}, want: `plugin "sky": channel id "bluesky" belongs to the built-in plugin "channel-bluesky"`},
+		{name: "a prefix", p: &Plugin{Name: "sky", Channel: &ChannelSpec{ID: "sky", ContactProtocols: []string{"bluesky_user"}}}, want: `contact prefix "bluesky_user" belongs to the built-in plugin "channel-bluesky"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckBuiltinChannelClaim(tc.p)
+			if tc.want == "" && err != nil {
+				t.Fatalf("CheckBuiltinChannelClaim = %v, want it allowed", err)
+			}
+			if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("CheckBuiltinChannelClaim = %v, want %s", err, tc.want)
+			}
+		})
+	}
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quailyquaily/mistermorph/internal/blueskylegacy"
 	"github.com/quailyquaily/mistermorph/internal/channelopts"
 	awarenessruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/awareness"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
@@ -104,37 +105,9 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 	if err != nil {
 		return err
 	}
-	if plugin.ChannelProblem != "" {
-		return fmt.Errorf("plugin %q has an invalid channel specification: %s", plugin.Name, plugin.ChannelProblem)
-	}
-	if plugin.Channel == nil {
-		return fmt.Errorf("plugin %q does not define a channel", plugin.Name)
-	}
-
-	// A Telegram bot set up before it was a plugin is found by its telegram.* keys.
-	values, secrets, _, err := telegramlegacy.ResolveRuntimeConfig(ctx, store, plugin, viper.GetViper())
+	values, secrets, err := resolveChannelRunConfig(ctx, store, plugin, in.Set)
 	if err != nil {
 		return err
-	}
-	if err := applyCLIConfigOverrides(plugin, values, &secrets, in.Set); err != nil {
-		return err
-	}
-	var missing []string
-	for _, field := range plugin.Config {
-		if !field.Required {
-			continue
-		}
-		v, ok := values[field.Key]
-		if !ok || v == nil || strings.TrimSpace(fmt.Sprint(v)) == "" {
-			hint := field.Key
-			if field.Env != "" {
-				hint += " (or $" + field.Env + ")"
-			}
-			missing = append(missing, hint)
-		}
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("plugin %q is %w: %s", plugin.Name, ErrChannelNotConfigured, strings.Join(missing, ", "))
 	}
 
 	baseCfg := channelopts.PluginChannelConfigFromViper()
@@ -260,6 +233,47 @@ func RunChannel(ctx context.Context, d ChannelDependencies, in ChannelRun) error
 // runPluginChannel runs the channel; a test puts its own in to see what a command asks for.
 var runPluginChannel = pluginchannel.Run
 
+// resolveChannelRunConfig gives the settings a channel plugin runs with: the ones saved for it,
+// the legacy config keys of a channel that had a Go runtime, and the --set overrides on top. It
+// fails when a required setting has no value.
+func resolveChannelRunConfig(ctx context.Context, store *plugins.Store, plugin *plugins.Plugin, overrides []string) (map[string]any, []string, error) {
+	if plugin.ChannelProblem != "" {
+		return nil, nil, fmt.Errorf("plugin %q has an invalid channel specification: %s", plugin.Name, plugin.ChannelProblem)
+	}
+	if plugin.Channel == nil {
+		return nil, nil, fmt.Errorf("plugin %q does not define a channel", plugin.Name)
+	}
+
+	values, secrets, _, err := telegramlegacy.ResolveRuntimeConfig(ctx, store, plugin, viper.GetViper())
+	if err != nil {
+		return nil, nil, err
+	}
+	if plugin.Channel.ID == blueskylegacy.ChannelID {
+		secrets, _ = blueskylegacy.Apply(viper.GetViper(), values, secrets, nil, store.OwnConfigKeys(plugin))
+	}
+	if err := applyCLIConfigOverrides(plugin, values, &secrets, overrides); err != nil {
+		return nil, nil, err
+	}
+	var missing []string
+	for _, field := range plugin.Config {
+		if !field.Required {
+			continue
+		}
+		v, ok := values[field.Key]
+		if !ok || v == nil || strings.TrimSpace(fmt.Sprint(v)) == "" {
+			hint := field.Key
+			if field.Env != "" {
+				hint += " (or $" + field.Env + ")"
+			}
+			missing = append(missing, hint)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, nil, fmt.Errorf("plugin %q is %w: %s", plugin.Name, ErrChannelNotConfigured, strings.Join(missing, ", "))
+	}
+	return values, secrets, nil
+}
+
 // serveChannelWebhooks serves /webhooks/channel/<id> on addr for the channel this process runs:
 // requests reach the plugin's onWebhook once the channel is up, and are answered 404 before.
 // The returned function stops the server.
@@ -336,11 +350,19 @@ func loadChannelTarget(store *plugins.Store, target string) (*plugins.Plugin, er
 		if report.Plugin != nil && report.Plugin.Name != "" {
 			name = report.Plugin.Name
 		}
-		return plugins.Load(absRoot, plugins.LoadOptions{
+		p, err := plugins.Load(absRoot, plugins.LoadOptions{
 			Name:     name,
 			DataDir:  store.DataDir(name),
 			StateDir: stateDir(),
 		})
+		if err != nil {
+			return nil, err
+		}
+		// A folder is no way around what the store refuses: a channel of a built-in plugin.
+		if err := plugins.CheckBuiltinChannelClaim(p); err != nil {
+			return nil, err
+		}
+		return p, nil
 	}
 	if !bare {
 		p, found, err := loadInstalledChannel(store, trimmed)

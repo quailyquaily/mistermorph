@@ -27,7 +27,6 @@ const (
 	ChannelWeChat   Channel = Channel(channels.WeChat)
 	ChannelWeCom    Channel = Channel(channels.WeCom)
 	ChannelWhatsApp Channel = Channel(channels.WhatsApp)
-	ChannelBluesky  Channel = Channel(channels.Bluesky)
 )
 
 type MessageExtensions struct {

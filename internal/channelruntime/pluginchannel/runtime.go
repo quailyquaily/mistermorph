@@ -176,7 +176,9 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 		fileCacheDir = d.RuntimePaths.CacheDir
 	}
 
-	unregisterContacts := contacts.RegisterPluginChannel(channelID, spec.ContactProtocols)
+	unregisterContacts := contacts.RegisterPluginChannelWith(channelID, spec.ContactProtocols, contacts.PluginChannelOptions{
+		DirectOnly: !spec.HasCapability(plugins.ChannelCapGroup),
+	})
 	defer unregisterContacts()
 
 	daemonStore := opts.TaskStore
@@ -828,7 +830,7 @@ func runWithHooks(ctx context.Context, d Dependencies, opts RunOptions, httpClie
 			Group:           ev.ChatType == "group" || ev.Mode == "mention",
 			Sender:          sender,
 		})
-		if ev.ChatType != "group" && ev.Mode != "mention" && isConfiguredOwnerSender(opts.Config, ev.SenderID) {
+		if ev.ChatType != "group" && ev.Mode != "mention" && (ev.SenderIsOwner || isConfiguredOwnerSender(opts.Config, ev.SenderID)) {
 			taskAud = audience.Owner()
 		}
 		chatKind := "private"
@@ -1198,6 +1200,12 @@ func executePluginTask(
 		routePurpose = llmutil.RoutePurposeThink
 		reasoningEffort = llmutil.ReasoningEffortXHigh
 	}
+	if taskText == "" {
+		return pluginTaskOutcome{}, fmt.Errorf("empty %s task", j.ChannelID)
+	}
+	// Tool, skill, MCP and job references come only from the post being answered, never from
+	// older posts prepended as thread context.
+	referenceText := taskText
 	if len(j.ThreadContext) > 0 {
 		taskText = "Thread context (earlier posts):\n" + strings.Join(j.ThreadContext, "\n---\n") + "\n\nPost to reply to:\n" + taskText
 	}
@@ -1335,6 +1343,7 @@ func executePluginTask(
 
 	req := taskruntime.RunRequest{
 		Task:                    taskText,
+		ReferenceText:           referenceText,
 		Model:                   strings.TrimSpace(mainRoute.ClientConfig.Model),
 		Route:                   &mainRoute,
 		RoutePurpose:            routePurpose,
@@ -1369,6 +1378,10 @@ func executePluginTask(
 		ContextCheckpointStore: checkpoint.Store,
 		HistoryBoundaries:      checkpoint.HistoryBoundaries,
 		CurrentMessageBoundary: checkpoint.CurrentMessageBoundary,
+		// A group chat and a public thread get contacts_send only from $contacts_send, as on every
+		// other channel: tool search does not offer it to anyone who writes in the group or
+		// mentions the account.
+		ContactsSendOptIn: chatKind == "group",
 	}
 
 	var res taskruntime.RunResult

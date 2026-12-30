@@ -14,9 +14,9 @@ import (
 	"github.com/quailyquaily/mistermorph/agent"
 	"github.com/quailyquaily/mistermorph/guard"
 	"github.com/quailyquaily/mistermorph/internal/agentsettings"
+	"github.com/quailyquaily/mistermorph/internal/blueskylegacy"
 	"github.com/quailyquaily/mistermorph/internal/channelopts"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/accountdm"
-	blueskyruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/bluesky"
 	"github.com/quailyquaily/mistermorph/internal/channelruntime/depsutil"
 	larkruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/lark"
 	mixinruntime "github.com/quailyquaily/mistermorph/internal/channelruntime/mixin"
@@ -49,7 +49,6 @@ const (
 	managedRuntimeMixin        = "mixin"
 	managedRuntimeWeChat       = "wechat"
 	managedRuntimeWhatsApp     = "whatsapp"
-	managedRuntimeBluesky      = "bluesky"
 	managedRuntimePluginPrefix = "plugin:"
 )
 
@@ -108,10 +107,10 @@ func normalizeManagedRuntimeKinds(raw []string) ([]string, error) {
 			continue
 		}
 		switch kind {
-		case "discord", "x", telegramlegacy.ChannelID:
+		case "discord", "x", telegramlegacy.ChannelID, blueskylegacy.ChannelID:
 			// These were runtimes of their own once: the name of old starts the plugin.
 			kind = managedRuntimePluginPrefix + kind
-		case managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky, "wecom":
+		case managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp, "wecom":
 		default:
 			if _, ok := parsePluginManagedRuntimeKind(kind); !ok {
 				return nil, fmt.Errorf("unsupported console.managed_runtimes entry %q", item)
@@ -394,7 +393,7 @@ func stopManagedRuntimeExecution(active *managedRuntimeExecution, localRuntime *
 			switch kind {
 			case managedRuntimeMixin:
 				localRuntime.mixinConnected.Store(false)
-			case managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky:
+			case managedRuntimeWeChat, managedRuntimeWhatsApp:
 				localRuntime.SetAccountDMStatus(kind, "")
 			default:
 				if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
@@ -570,26 +569,6 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 			s.accountDMStatusFunc(kind)(whatsappruntime.StatusConnecting)
 			return whatsappruntime.Run(ctx, runtimeDeps, runOpts)
 		}, cleanup, runOpts.TaskStore, usedMCP, nil
-	case managedRuntimeBluesky:
-		deps, cleanup, usedMCP, err := buildManagedRuntimeDepsWithSharedMCP(ctx, s.logger(), reader, sharedMCP)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		runOpts := channelopts.BuildBlueskyRunOptions(channelopts.BlueskyConfigFromReader(reader), "console", s.inspectPrompt, s.inspectRequest)
-		runOpts.ServerListen = ""
-		runOpts.ServerAuthToken = ""
-		runOpts.ServerRelay = daemonruntime.RelayOptions{}
-		runOpts.OnStatusChange = s.accountDMStatusFunc(kind)
-		runOpts.TaskStore, err = newManagedRuntimeTaskStore(kind, runOpts.ServerMaxQueue, deps)
-		if err != nil {
-			cleanup()
-			return nil, nil, nil, nil, err
-		}
-		runtimeDeps := s.accountDMDependencies(deps, runtimeValues, reader)
-		return func(ctx context.Context) error {
-			s.accountDMStatusFunc(kind)(blueskyruntime.StatusConnecting)
-			return blueskyruntime.Run(ctx, runtimeDeps, runOpts)
-		}, cleanup, runOpts.TaskStore, usedMCP, nil
 	default:
 		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
 			return s.buildPluginChannelRuntime(ctx, kind, channelID, runtimeValues, reader, sharedMCP)
@@ -598,10 +577,10 @@ func (s *managedRuntimeSupervisor) buildRuntime(ctx context.Context, kind string
 	}
 }
 
-// resolveManagedPluginChannel finds the enabled plugin that serves channelID in the state folder
-// reader names, with its settings. A setting the Telegram plugin lacks is read from reader's
-// legacy telegram.* keys.
-func resolveManagedPluginChannel(reader telegramlegacy.Reader, channelID string) (*plugins.Plugin, map[string]any, []string, string, string, error) {
+// resolveManagedPluginChannel finds the enabled plugin that serves channelID and the settings it
+// runs with. A channel that had a Go runtime takes the settings its plugin leaves unset from its
+// legacy config keys in reader.
+func resolveManagedPluginChannel(reader *viper.Viper, channelID string) (*plugins.Plugin, map[string]any, []string, string, string, error) {
 	store := plugins.NewStore(pathutil.ResolveStateDir(reader.GetString("file_state_dir")))
 	records, err := store.List()
 	if err != nil {
@@ -618,6 +597,9 @@ func resolveManagedPluginChannel(reader telegramlegacy.Reader, channelID string)
 		values, secrets, missing, cfgErr := telegramlegacy.ResolveRuntimeConfig(context.Background(), store, p, reader)
 		if cfgErr != nil {
 			return nil, nil, nil, "plugin config", cfgErr.Error(), cfgErr
+		}
+		if channelID == blueskylegacy.ChannelID {
+			secrets, missing = blueskylegacy.Apply(reader, values, secrets, missing, store.OwnConfigKeys(p))
 		}
 		if len(missing) > 0 {
 			return nil, nil, nil, strings.Join(missing, ","), fmt.Sprintf("configure %s in Settings > Channels", strings.Join(missing, ", ")), nil
@@ -672,7 +654,17 @@ func (s *managedRuntimeSupervisor) buildPluginChannelRuntime(ctx context.Context
 			statusFn(st.State)
 		},
 	}
-	if channelID == telegramlegacy.ChannelID {
+	if channelID == blueskylegacy.ChannelID {
+		// The run keys of the retired Go runtime (bluesky.task_timeout, bluesky.max_concurrency).
+		legacy := blueskylegacy.RunSettingsFrom(reader)
+
+		if legacy.TaskTimeout > 0 {
+			runOpts.TaskTimeout = legacy.TaskTimeout
+		}
+		if legacy.MaxConcurrency > 0 {
+			runOpts.MaxConcurrency = legacy.MaxConcurrency
+		}
+	} else if channelID == telegramlegacy.ChannelID {
 		// The telegram.* keys that say how the channel runs still hold.
 		legacy := telegramlegacy.RunSettingsFromReader(reader)
 		runOpts.RecordUntriggered = legacy.RecordUntriggered
@@ -735,13 +727,6 @@ func managedRuntimeMissingCredential(kind string, reader *viper.Viper) (string, 
 		if strings.TrimSpace(reader.GetString("whatsapp.api_token")) == "" {
 			return "whatsapp.api_token", "set MISTER_MORPH_WHATSAPP_API_TOKEN or whatsapp.api_token", true
 		}
-	case managedRuntimeBluesky:
-		if strings.TrimSpace(reader.GetString("bluesky.identifier")) == "" {
-			return "bluesky.identifier", "set bluesky.identifier to the agent account's handle", true
-		}
-		if strings.TrimSpace(reader.GetString("bluesky.app_password")) == "" {
-			return "bluesky.app_password", "set MISTER_MORPH_BLUESKY_APP_PASSWORD or bluesky.app_password", true
-		}
 	default:
 		if channelID, ok := parsePluginManagedRuntimeKind(kind); ok {
 			plugin, _, _, field, hint, err := resolveManagedPluginChannel(reader, channelID)
@@ -795,7 +780,7 @@ func managedRuntimeKindsFromReader(r interface {
 
 func newManagedRuntimeTaskStore(kind string, maxItems int, deps depsutil.CommonDependencies) (daemonruntime.TaskView, error) {
 	switch kind {
-	case managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp, managedRuntimeBluesky:
+	case managedRuntimeSlack, managedRuntimeLark, managedRuntimeMixin, managedRuntimeWeChat, managedRuntimeWhatsApp:
 		return daemonruntime.NewTaskViewForTarget(kind, maxItems, daemonruntime.TaskViewConfig{
 			PersistenceTargets: deps.TaskPersistenceTargets,
 			TasksDir:           deps.RuntimePaths.TasksDir,

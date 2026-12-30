@@ -1011,24 +1011,34 @@ func withSyntheticBuiltin(t *testing.T) {
 }
 
 func TestBuiltinPlugin(t *testing.T) {
-	// By default the program ships built-in channel plugins (channel-discord, channel-telegram, channel-x), and retired
-	// built-in records (such as earlier built-in achievements records) drop out cleanly so the user
-	// can install plugins/achievements.
+	// The built-in channel plugins ship by default. A retired built-in record drops out,
+	// allowing the user to install plugins/achievements.
 	func() {
 		old := builtinsInTests
 		builtinsInTests = true
 		defer func() { builtinsInTests = old }()
 
 		defaultStore := NewStore(t.TempDir())
-		if records, err := defaultStore.List(); err != nil || len(records) != 3 || records[0].Name != "channel-discord" || records[1].Name != "channel-telegram" || records[2].Name != "channel-x" {
-			t.Fatalf("default built-in List = %+v, %v; want [channel-discord, channel-telegram, channel-x]", records, err)
+		checkNames := func() {
+			t.Helper()
+			records, err := defaultStore.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, rec := range records {
+				names = append(names, rec.Name)
+			}
+			want := []string{"channel-bluesky", "channel-discord", "channel-telegram", "channel-x"}
+			if !reflect.DeepEqual(names, want) {
+				t.Fatalf("default built-in List = %v, want %v", names, want)
+			}
 		}
+		checkNames()
 		if err := defaultStore.save([]Record{{Name: "achievements", Source: BuiltinSource, Builtin: true, Enabled: true}}); err != nil {
 			t.Fatal(err)
 		}
-		if records, err := defaultStore.List(); err != nil || len(records) != 3 || records[0].Name != "channel-discord" || records[1].Name != "channel-telegram" || records[2].Name != "channel-x" {
-			t.Fatalf("List with retired built-in achievements = %+v, %v; want [channel-discord, channel-telegram, channel-x]", records, err)
-		}
+		checkNames()
 		rec, err := defaultStore.Install(context.Background(), InstallOptions{Source: achievementsDir(t), FromPerson: true})
 		if err != nil || rec.Builtin || !rec.Linked {
 			t.Fatalf("installing plugins/achievements over retired built-in = %+v, %v", rec, err)

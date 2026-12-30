@@ -76,8 +76,8 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 
 ## Bluesky
 
-- Command: `morph bluesky`
-- Purpose: Bluesky account runtime polling direct messages and public mentions/replies.
+- Command: `morph plugins channel bluesky` or `morph bluesky` (or `plugin:bluesky` in `console.managed_runtimes`)
+- Purpose: Built-in JavaScript (`moejs`) Bluesky (AT Protocol) runtime polling direct messages and public mentions/replies, plus owner `channel_post`.
 - Docs: [channels/bluesky.md](./channels/bluesky.md)
 
 ## X
@@ -89,5 +89,5 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 ## JavaScript Channel Plugins
 
 - Command: `morph plugins channel <plugin-name|channel-id|folder>` (or `plugin:<id>` in `console.managed_runtimes`). A bare name is an installed or built-in plugin's name or a channel ID first, and a folder of the current directory only when no plugin matches; name a folder with a path (`./my-channel`).
-- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `discord` and `x` under `internal/plugins/builtin/`).
+- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `bluesky`, `telegram`, `discord` and `x` under `internal/plugins/builtin/`).
 - Docs: [plugins.md](./plugins.md)

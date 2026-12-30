@@ -288,3 +288,78 @@ test("Telegram is a built-in channel plugin: one tile, the plugin's own fields, 
   expect(saved.telegram).toBeUndefined();
   await app.waitUntil(() => !app.shows("id:settings-channel-plugin:telegram-running"));
 });
+
+test("Bluesky is a plugin channel: its fields come from the manifest, and a legacy runtime entry counts as running", async () => {
+  const saved: Record<string, any>[] = [];
+  let managed = ["telegram", "bluesky"];
+  const bluesky = {
+    name: "channel-bluesky",
+    source: "builtin",
+    builtin: true,
+    enabled: true,
+    version: "0.1.0",
+    description: "Bluesky JS channel plugin.",
+    skills: [],
+    hooks: [],
+    channel: {
+      id: "bluesky",
+      title: "Bluesky",
+      entry: "channel.js",
+      contact_protocols: ["bluesky", "bluesky_user"],
+      capabilities: ["dm", "posts"],
+    },
+    config_fields: [
+      { key: "identifier", label: "Handle", type: "string", required: true, placeholder: "agent.bsky.social" },
+      { key: "app_password", label: "App Password", type: "secret", required: true },
+      { key: "service_url", label: "PDS", type: "string", placeholder: "https://bsky.social" },
+      { key: "dm_enabled", label: "Answer direct messages", type: "boolean", default: true },
+    ],
+    config: { identifier: "agent.bsky.social" },
+    config_secrets: { app_password: { configured: true, source: "file" } },
+    config_missing: [],
+  };
+
+  const { app } = await openConsole({
+    location: "/e/default/settings/channels",
+    width: 1100,
+    height: 820,
+    api: {
+      "GET /settings/console": () => ({ body: channelsConsolePayload(managed) }),
+      "GET /settings/plugins": () => ({ body: { ok: true, active: true, items: [bluesky, channelPlugin("on_js", "On JS", true)] } }),
+      "PUT /settings/console": (req: any) => {
+        const body = req.json || (typeof req.body === "string" ? JSON.parse(req.body) : req.body);
+        saved.push(body);
+        managed = Array.isArray(body?.managed_runtimes) ? body.managed_runtimes : [];
+        return { body: { ...channelsConsolePayload(managed), apply_mode: "runtime_restart" } };
+      },
+    },
+  });
+
+  // One Bluesky tile, the plugin's; a saved "bluesky" runtime is read as "plugin:bluesky".
+  await app.waitFor("id:settings-channel-plugin:bluesky");
+  await app.waitFor("id:settings-channel-plugin:bluesky-running");
+  expect(app.shows("id:settings-channel-bluesky")).toBe(false);
+
+  // Its pane is the plugin's config, not a form of the Console's own.
+  await app.press("id:settings-channel-plugin:bluesky");
+  await app.waitFor("id:settings-channel-plugin-bluesky");
+  await app.waitFor("id:plugin-config-identifier");
+  await app.waitFor("id:plugin-config-app_password");
+  await app.waitFor("id:plugin-config-service_url");
+  await app.waitFor("id:plugin-config-dm_enabled-switch");
+  expect(app.shows("id:settings-bluesky-identifier")).toBe(false);
+  expect(app.shows("id:settings-bluesky-app_password")).toBe(false);
+  await app.press("id:settings-channel-close");
+
+  // Saving the runtimes writes the plugin kind and sends no "bluesky" settings.
+  await app.press("id:settings-channel-plugin:on_js");
+  await app.waitFor("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-run-in-console-switch");
+  await app.press("id:settings-channel-close");
+  await app.waitFor("id:settings-save-bar-save");
+  await app.press("id:settings-save-bar-save");
+  await app.waitUntil(() => saved.length > 0);
+  expect([...managed].sort()).toEqual(["plugin:bluesky", "plugin:on_js", "telegram"]);
+  for (const body of saved) expect("bluesky" in body).toBe(false);
+  await app.waitFor("id:settings-channel-plugin:bluesky-running");
+});

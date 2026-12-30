@@ -68,12 +68,6 @@ type consoleWhatsAppSettingsPayload struct {
 	APIToken string `json:"api_token"`
 }
 
-type consoleBlueskySettingsPayload struct {
-	ServiceURL  string `json:"service_url"`
-	Identifier  string `json:"identifier"`
-	AppPassword string `json:"app_password"`
-}
-
 type consoleGuardURLFetchSettingsPayload struct {
 	AllowedURLPrefixes []string `json:"allowed_url_prefixes"`
 	DenyPrivateIPs     bool     `json:"deny_private_ips"`
@@ -108,7 +102,6 @@ type consoleSettingsPayload struct {
 	Mixin           consoleMixinSettingsPayload    `json:"mixin"`
 	WeChat          consoleWeChatSettingsPayload   `json:"wechat"`
 	WhatsApp        consoleWhatsAppSettingsPayload `json:"whatsapp"`
-	Bluesky         consoleBlueskySettingsPayload  `json:"bluesky"`
 	Guard           consoleGuardSettingsPayload    `json:"guard"`
 }
 
@@ -141,12 +134,6 @@ type consoleMixinSettingsUpdatePayload struct {
 
 type consoleWhatsAppSettingsUpdatePayload struct {
 	APIToken *string `json:"api_token,omitempty"`
-}
-
-type consoleBlueskySettingsUpdatePayload struct {
-	ServiceURL  *string `json:"service_url,omitempty"`
-	Identifier  *string `json:"identifier,omitempty"`
-	AppPassword *string `json:"app_password,omitempty"`
 }
 
 type consoleGuardURLFetchSettingsUpdatePayload struct {
@@ -185,7 +172,6 @@ type consoleSettingsUpdatePayload struct {
 	Lark            *consoleLarkSettingsUpdatePayload     `json:"lark,omitempty"`
 	Mixin           *consoleMixinSettingsUpdatePayload    `json:"mixin,omitempty"`
 	WhatsApp        *consoleWhatsAppSettingsUpdatePayload `json:"whatsapp,omitempty"`
-	Bluesky         *consoleBlueskySettingsUpdatePayload  `json:"bluesky,omitempty"`
 	Guard           *consoleGuardSettingsUpdatePayload    `json:"guard,omitempty"`
 	NewPassword     *string                               `json:"new_password,omitempty"`
 	ClearPassword   bool                                  `json:"clear_password,omitempty"`
@@ -200,7 +186,6 @@ type consoleSettingsEnvManagedPayload struct {
 	Mixin    map[string]agentsettings.EnvManagedField `json:"mixin,omitempty"`
 	WeChat   map[string]agentsettings.EnvManagedField `json:"wechat,omitempty"`
 	WhatsApp map[string]agentsettings.EnvManagedField `json:"whatsapp,omitempty"`
-	Bluesky  map[string]agentsettings.EnvManagedField `json:"bluesky,omitempty"`
 }
 
 type consoleSettingsSecretFieldsPayload struct {
@@ -209,7 +194,6 @@ type consoleSettingsSecretFieldsPayload struct {
 	Lark     map[string]agentsettings.SecretFieldStatus `json:"lark,omitempty"`
 	WeChat   map[string]agentsettings.SecretFieldStatus `json:"wechat,omitempty"`
 	WhatsApp map[string]agentsettings.SecretFieldStatus `json:"whatsapp,omitempty"`
-	Bluesky  map[string]agentsettings.SecretFieldStatus `json:"bluesky,omitempty"`
 }
 
 func prepareConsoleSecretUpdates(ctx context.Context, req *consoleSettingsUpdatePayload, store secref.OSStore) ([]string, error) {
@@ -239,9 +223,6 @@ func prepareConsoleSecretUpdates(ctx context.Context, req *consoleSettingsUpdate
 	}
 	if req.WhatsApp != nil {
 		fields = append(fields, secretField{name: "whatsapp.api_token", value: &req.WhatsApp.APIToken})
-	}
-	if req.Bluesky != nil {
-		fields = append(fields, secretField{name: "bluesky.app_password", value: &req.Bluesky.AppPassword})
 	}
 	type replacement struct {
 		field secretField
@@ -326,7 +307,6 @@ func (s *server) handleConsoleSettingsGet(w http.ResponseWriter, r *http.Request
 		"mixin":            settings.Mixin,
 		"wechat":           settings.WeChat,
 		"whatsapp":         settings.WhatsApp,
-		"bluesky":          settings.Bluesky,
 		"guard":            settings.Guard,
 		"endpoints":        consoleEndpointSettingsFromDocument(doc),
 		"auth_profiles":    consoleAuthProfileSettingsFromDocument(doc),
@@ -443,7 +423,7 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 	}
 	next := current
 	serialized := snapshot.Data
-	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Slack != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.WhatsApp != nil || req.Bluesky != nil || req.Guard != nil
+	hasLegacyUpdate := req.ManagedRuntimes != nil || req.Slack != nil || req.Line != nil || req.Lark != nil || req.Mixin != nil || req.WhatsApp != nil || req.Guard != nil
 	if hasLegacyUpdate {
 		next, err = normalizeConsoleSettingsUpdatePayload(current, req)
 		if err != nil {
@@ -599,7 +579,6 @@ func (s *server) handleConsoleSettingsPut(w http.ResponseWriter, r *http.Request
 		"mixin":            next.Mixin,
 		"wechat":           next.WeChat,
 		"whatsapp":         next.WhatsApp,
-		"bluesky":          next.Bluesky,
 		"guard":            next.Guard,
 		"endpoints":        consoleEndpointSettingsFromDocument(doc),
 		"auth_profiles":    consoleAuthProfileSettingsFromDocument(doc),
@@ -692,12 +671,6 @@ func writeConsoleSettings(configPath string, values consoleSettingsPayload) ([]b
 
 	whatsappNode := configbootstrap.EnsureMappingValue(root, "whatsapp")
 	configbootstrap.SetOrDeleteMappingScalar(whatsappNode, "api_token", strings.TrimSpace(values.WhatsApp.APIToken))
-
-	blueskyNode := configbootstrap.EnsureMappingValue(root, "bluesky")
-	configbootstrap.SetOrDeleteMappingScalar(blueskyNode, "service_url", strings.TrimSpace(values.Bluesky.ServiceURL))
-	configbootstrap.SetOrDeleteMappingScalar(blueskyNode, "identifier", strings.TrimSpace(values.Bluesky.Identifier))
-	configbootstrap.SetOrDeleteMappingScalar(blueskyNode, "app_password", strings.TrimSpace(values.Bluesky.AppPassword))
-
 	guardNode := configbootstrap.EnsureMappingValue(root, "guard")
 	configbootstrap.SetMappingBoolValue(guardNode, "enabled", values.Guard.Enabled)
 	networkNode := configbootstrap.EnsureMappingValue(guardNode, "network")
@@ -755,11 +728,6 @@ func readConsoleSettingsFromReader(r interface {
 		WhatsApp: consoleWhatsAppSettingsPayload{
 			APIToken: strings.TrimSpace(r.GetString("whatsapp.api_token")),
 		},
-		Bluesky: consoleBlueskySettingsPayload{
-			ServiceURL:  strings.TrimSpace(r.GetString("bluesky.service_url")),
-			Identifier:  strings.TrimSpace(r.GetString("bluesky.identifier")),
-			AppPassword: strings.TrimSpace(r.GetString("bluesky.app_password")),
-		},
 		Guard: consoleGuardSettingsPayload{
 			Enabled: r.GetBool("guard.enabled"),
 			Network: consoleGuardNetworkSettingsPayload{
@@ -816,11 +784,6 @@ func normalizeConsoleSettingsPayload(in consoleSettingsPayload) (consoleSettings
 		},
 		WhatsApp: consoleWhatsAppSettingsPayload{
 			APIToken: strings.TrimSpace(in.WhatsApp.APIToken),
-		},
-		Bluesky: consoleBlueskySettingsPayload{
-			ServiceURL:  strings.TrimSpace(in.Bluesky.ServiceURL),
-			Identifier:  strings.TrimPrefix(strings.TrimSpace(in.Bluesky.Identifier), "@"),
-			AppPassword: strings.TrimSpace(in.Bluesky.AppPassword),
 		},
 		Guard: consoleGuardSettingsPayload{
 			Enabled: in.Guard.Enabled,
@@ -909,17 +872,6 @@ func normalizeConsoleSettingsUpdatePayload(
 	}
 	if in.WhatsApp != nil && in.WhatsApp.APIToken != nil {
 		next.WhatsApp.APIToken = strings.TrimSpace(*in.WhatsApp.APIToken)
-	}
-	if in.Bluesky != nil {
-		if in.Bluesky.ServiceURL != nil {
-			next.Bluesky.ServiceURL = strings.TrimSpace(*in.Bluesky.ServiceURL)
-		}
-		if in.Bluesky.Identifier != nil {
-			next.Bluesky.Identifier = strings.TrimPrefix(strings.TrimSpace(*in.Bluesky.Identifier), "@")
-		}
-		if in.Bluesky.AppPassword != nil {
-			next.Bluesky.AppPassword = strings.TrimSpace(*in.Bluesky.AppPassword)
-		}
 	}
 	if in.Guard != nil {
 		if in.Guard.Enabled != nil {
@@ -1024,7 +976,6 @@ func buildConsoleSettingsResponseView(
 	}
 	envManaged.WeChat = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "wechat"), envManaged.WeChat, "bot_token")
 	envManaged.WhatsApp = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "whatsapp"), envManaged.WhatsApp, "api_token")
-	envManaged.Bluesky = consoleSettingsEnvManagedFields(configbootstrap.FindMappingValue(root, "bluesky"), envManaged.Bluesky, "app_password")
 	secretFields := buildConsoleSettingsSecretFields(root, envManaged)
 	settings.Slack.BotToken = ""
 	settings.Slack.AppToken = ""
@@ -1033,7 +984,6 @@ func buildConsoleSettingsResponseView(
 	settings.Lark.AppSecret = ""
 	settings.WeChat.BotToken = ""
 	settings.WhatsApp.APIToken = ""
-	settings.Bluesky.AppPassword = ""
 	return settings, envManaged, secretFields
 }
 
@@ -1063,11 +1013,6 @@ func buildConsoleSettingsSecretFields(root *yaml.Node, envManaged consoleSetting
 			configbootstrap.FindMappingValue(root, "whatsapp"),
 			envManaged.WhatsApp,
 			"api_token",
-		),
-		Bluesky: consoleSettingsSecretStatuses(
-			configbootstrap.FindMappingValue(root, "bluesky"),
-			envManaged.Bluesky,
-			"app_password",
 		),
 	}
 }
@@ -1300,9 +1245,6 @@ func currentConsoleSettingsEnvManaged() consoleSettingsEnvManagedPayload {
 	}
 	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_WHATSAPP_API_TOKEN"); ok {
 		out.WhatsApp = map[string]agentsettings.EnvManagedField{"api_token": field}
-	}
-	if field, ok := agentsettings.ManagedEnvField(true, "MISTER_MORPH_BLUESKY_APP_PASSWORD"); ok {
-		out.Bluesky = map[string]agentsettings.EnvManagedField{"app_password": field}
 	}
 	return out
 }

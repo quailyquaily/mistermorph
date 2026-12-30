@@ -53,8 +53,6 @@ func SenderContactIDs(sender InboundSender) []string {
 		return prefixedID("wechat_user:", refid.NormalizeWeChatID(userID))
 	case ChannelWhatsApp:
 		return prefixedID("whatsapp_user:", refid.NormalizeWhatsAppID(userID))
-	case ChannelBluesky:
-		return prefixedID("bluesky_user:", refid.NormalizeBlueskyID(userID))
 	default:
 		return PluginChannelSenderContactIDs(sender.Channel, userID, sender.Username)
 	}

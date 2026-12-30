@@ -1,5 +1,5 @@
-// Package accountdm adapts private messages of channels with one bound account (WeChat, WhatsApp,
-// Bluesky, X) to and from the in-process bus. A conversation is "<channel>:<account>:<peer>", so
+// Package accountdm adapts private messages of channels with one bound account (WeChat,
+// WhatsApp) to and from the in-process bus. A conversation is "<channel>:<account>:<peer>", so
 // rebinding to another account never mixes histories, and dedupe is per channel, account and
 // message ID.
 package accountdm
@@ -20,7 +20,7 @@ import (
 // IsAccountDMChannel reports a private account channel. WeCom uses a scoped runtime.
 func IsAccountDMChannel(channel busruntime.Channel) bool {
 	switch channel {
-	case busruntime.ChannelWeChat, busruntime.ChannelWhatsApp, busruntime.ChannelBluesky, busruntime.ChannelWeCom:
+	case busruntime.ChannelWeChat, busruntime.ChannelWhatsApp, busruntime.ChannelWeCom:
 		return true
 	}
 	return false

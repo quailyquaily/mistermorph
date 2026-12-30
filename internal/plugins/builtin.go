@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -91,12 +92,13 @@ func withBuiltins(records []Record) []Record {
 	return out
 }
 
-// builtinChannels are the channels the built-in plugins serve: for each channel ID and each
-// contact prefix, the built-in plugin that has it.
-func builtinChannels() (ids, prefixes map[string]string) {
-	ids, prefixes = map[string]string{}, map[string]string{}
+// builtinChannelClaim says which built-in plugin holds a channel id or a contact prefix among
+// those given, and which one it is. Built-in channels had Go runtimes
+// once: contacts, saved conversations and `console.managed_runtimes` name them by these ids, so
+// no installed plugin may answer for them.
+func builtinChannelClaim(channelID string, protocols []string) (owner, claim string) {
 	for _, name := range builtinNames() {
-		data, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
+		raw, err := fs.ReadFile(builtinFS, path.Join("builtin", name, NativeManifest))
 		if err != nil {
 			continue
 		}
@@ -106,64 +108,62 @@ func builtinChannels() (ids, prefixes map[string]string) {
 				ContactPrefixes []string `json:"contact_prefixes"`
 			} `json:"channel"`
 		}
-		if json.Unmarshal(data, &manifest) != nil || manifest.Channel == nil {
+		if json.Unmarshal(raw, &manifest) != nil || manifest.Channel == nil {
 			continue
 		}
 		id := strings.TrimSpace(manifest.Channel.ID)
-		if id == "" {
-			continue
+		if id != "" && id == channelID {
+			return name, "channel id " + fmt.Sprintf("%q", id)
 		}
-		ids[id] = name
-		if len(manifest.Channel.ContactPrefixes) == 0 {
-			prefixes[id] = name
-		}
+		held := map[string]bool{id: true}
 		for _, prefix := range manifest.Channel.ContactPrefixes {
-			prefixes[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(prefix)), ":")] = name
+			held[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(prefix)), ":")] = true
+		}
+		delete(held, "")
+		for _, protocol := range protocols {
+			if held[protocol] {
+				return name, "contact prefix " + fmt.Sprintf("%q", protocol)
+			}
 		}
 	}
-	return ids, prefixes
+	return "", ""
 }
 
-// refuseBuiltinChannel takes the channel from an installed plugin that names a channel ID or a
-// contact prefix a built-in plugin serves: the messages and the contacts of a built-in channel
-// (Telegram, Discord, X) are not another plugin's to take. A plugin installed under the built-in
-// plugin's own name replaces it, and keeps its channel.
-func refuseBuiltinChannel(p *Plugin) {
+// CheckBuiltinChannelClaim refuses a plugin that is not built in and declares a channel id or a
+// contact prefix a built-in plugin holds. Store.Load checks every installed plugin so; a plugin
+// read from a folder outside the store (Load) is checked with this.
+func CheckBuiltinChannelClaim(p *Plugin) error {
 	if p == nil || p.Channel == nil {
-		return
+		return nil
 	}
-	ids, prefixes := builtinChannels()
-	if owner, taken := ids[p.Channel.ID]; taken && owner != p.Name {
-		p.ChannelProblem = fmt.Sprintf("channel.id %q is served by the built-in plugin %q", p.Channel.ID, owner)
-		p.Channel = nil
-		return
+	if owner, claim := builtinChannelClaim(p.Channel.ID, p.Channel.ContactProtocols); owner != "" {
+		return fmt.Errorf("plugin %q: %s belongs to the built-in plugin %q", p.Name, claim, owner)
 	}
-	for _, prefix := range p.Channel.ContactProtocols {
-		if owner, taken := prefixes[prefix]; taken && owner != p.Name {
-			p.ChannelProblem = fmt.Sprintf("channel contact prefix %q is served by the built-in plugin %q", prefix, owner)
-			p.Channel = nil
-			return
-		}
-	}
+	return nil
 }
 
-// LoadBuiltin loads the built-in plugin name as the program has it: the files this program
-// carries, written out under the store. It is not the plugin somebody installed under that name,
-// nor a folder of that name anywhere else, and it fails rather than load either.
+// LoadBuiltin loads the built-in plugin of that name as the program has it, whatever else is
+// installed: no installed plugin or folder can stand in for it. It fails when the program has no
+// such plugin, when the plugin is switched off, and when somebody installed a plugin of their own
+// under its name (the built-in is then not in use).
 func (s *Store) LoadBuiltin(name string) (*Plugin, error) {
+	name = strings.TrimSpace(name)
+	if !slices.Contains(builtinNames(), name) {
+		return nil, fmt.Errorf("this program has no built-in plugin %q", name)
+	}
 	records, err := s.List()
 	if err != nil {
 		return nil, err
 	}
 	for _, rec := range records {
-		if rec.Name != name {
+		if !strings.EqualFold(rec.Name, name) {
 			continue
 		}
 		if !rec.Builtin {
-			return nil, fmt.Errorf("plugin %q is installed in place of the built-in one: run it with `plugins channel %s`, or uninstall it to have the built-in plugin back", name, name)
+			return nil, fmt.Errorf("an installed plugin named %q stands in the place of the built-in one: uninstall it (`plugins uninstall %s`)", rec.Name, rec.Name)
 		}
 		if !rec.Enabled {
-			return nil, fmt.Errorf("plugin %q is disabled (enable it with `plugins enable %s`)", name, name)
+			return nil, fmt.Errorf("plugin %q is disabled (enable it with `plugins enable %s`)", rec.Name, rec.Name)
 		}
 		return s.Load(rec)
 	}

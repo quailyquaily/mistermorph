@@ -29,7 +29,6 @@ const (
 	ChannelMixin     = channels.Mixin
 	ChannelWeChat    = channels.WeChat
 	ChannelWhatsApp  = channels.WhatsApp
-	ChannelBluesky   = channels.Bluesky
 	ChannelAgentLink = channels.AgentLink
 	ShareTopic       = "chat.message"
 )
@@ -57,7 +56,6 @@ type Contact struct {
 	MixinChatIDs        []string `json:"mixin_chat_ids,omitempty"`
 	WeChatUserID        string   `json:"wechat_user_id,omitempty"`
 	WhatsAppUserID      string   `json:"whatsapp_user_id,omitempty"`
-	BlueskyUserID       string   `json:"bluesky_user_id,omitempty"`
 	// PluginUserID is, on a plugin channel's "<protocol>:@<username>" contact, the service's ID of
 	// the user who holds that username: set when the user first writes, and from then on only that
 	// user is this contact (LookupSender).

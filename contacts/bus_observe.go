@@ -31,7 +31,6 @@ type observedContactCandidate struct {
 	MixinChatIDs        []string
 	WeChatUserID        string
 	WhatsAppUserID      string
-	BlueskyUserID       string
 	SlackTeamID         string
 	SlackUserID         string
 	SlackDMChannelID    string
@@ -75,7 +74,7 @@ func (s *Service) ObserveInboundBusMessageWithResult(ctx context.Context, msg bu
 		return ObserveInboundResult{}, s.observeLarkInboundBusMessage(ctx, msg, now)
 	case busruntime.ChannelMixin:
 		return ObserveInboundResult{}, s.observeMixinInboundBusMessage(ctx, msg, now)
-	case busruntime.ChannelWeChat, busruntime.ChannelWhatsApp, busruntime.ChannelBluesky:
+	case busruntime.ChannelWeChat, busruntime.ChannelWhatsApp:
 		return ObserveInboundResult{}, s.observeAccountDMInboundBusMessage(ctx, msg, now)
 	default:
 		return ObserveInboundResult{}, nil
@@ -344,7 +343,7 @@ func (s *Service) observeMixinInboundBusMessage(ctx context.Context, msg busrunt
 }
 
 // observeAccountDMInboundBusMessage records the sender of a private message on an account channel
-// as <channel>_user:<id> (wechat_user, whatsapp_user, bluesky_user). These conversations
+// as <channel>_user:<id> (wechat_user, whatsapp_user). These conversations
 // are private chats of one bound account, so the peer in the conversation key is the sender.
 func (s *Service) observeAccountDMInboundBusMessage(ctx context.Context, msg busruntime.BusMessage, now time.Time) error {
 	_, peerID, err := busruntime.ParseAccountConversationKey(msg.Channel, msg.ConversationKey)
@@ -369,12 +368,6 @@ func (s *Service) observeAccountDMInboundBusMessage(ctx context.Context, msg bus
 			return nil
 		}
 		candidate.PrimaryContactID, candidate.Channel, candidate.WhatsAppUserID = "whatsapp_user:"+id, ChannelWhatsApp, id
-	case busruntime.ChannelBluesky:
-		id := refid.NormalizeBlueskyID(peerID)
-		if id == "" {
-			return nil
-		}
-		candidate.PrimaryContactID, candidate.Channel, candidate.BlueskyUserID = "bluesky_user:"+id, ChannelBluesky, id
 	default:
 		return nil
 	}
@@ -517,7 +510,6 @@ func (s *Service) upsertObservedCandidate(ctx context.Context, candidate observe
 		MixinChatIDs:        normalizeMixinIDs(candidate.MixinChatIDs),
 		WeChatUserID:        refid.NormalizeWeChatID(candidate.WeChatUserID),
 		WhatsAppUserID:      refid.NormalizeWhatsAppID(candidate.WhatsAppUserID),
-		BlueskyUserID:       refid.NormalizeBlueskyID(candidate.BlueskyUserID),
 		SlackTeamID:         strings.TrimSpace(candidate.SlackTeamID),
 		SlackUserID:         strings.TrimSpace(candidate.SlackUserID),
 		SlackDMChannelID:    strings.TrimSpace(candidate.SlackDMChannelID),
@@ -661,9 +653,6 @@ func applyObservedAccountDMMerge(contact *Contact, candidate observedContactCand
 	}
 	if id := refid.NormalizeWhatsAppID(candidate.WhatsAppUserID); id != "" && contact.WhatsAppUserID == "" {
 		contact.WhatsAppUserID = id
-	}
-	if id := refid.NormalizeBlueskyID(candidate.BlueskyUserID); id != "" && contact.BlueskyUserID == "" {
-		contact.BlueskyUserID = id
 	}
 }
 

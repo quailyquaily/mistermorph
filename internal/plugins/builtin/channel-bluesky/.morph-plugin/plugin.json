@@ -1,0 +1,128 @@
+{
+  "$schema": "https://raw.githubusercontent.com/quailyquaily/mistermorph/master/assets/schema/morph-plugin.schema.json",
+  "name": "channel-bluesky",
+  "id": "com.mistermorph.channel-bluesky",
+  "title": "Bluesky",
+  "description": "Bluesky account for direct messages, mentions, and public posts.",
+  "version": "0.1.0",
+  "logo": "logo.png",
+  "channel": {
+    "id": "bluesky",
+    "entry": "channel.js",
+    "icon": "icon.svg",
+    "contact_prefixes": ["bluesky:", "bluesky_user:"],
+    "max_text_length": 1000,
+    "max_file_bytes": 5242880,
+    "capabilities": ["dm", "mentions", "posts"]
+  },
+  "config": [
+    {
+      "key": "identifier",
+      "label": "Handle or DID",
+      "type": "string",
+      "required": true,
+      "env": "BLUESKY_IDENTIFIER",
+      "placeholder": "agent.bsky.social",
+      "description": "The agent's own Bluesky account."
+    },
+    {
+      "key": "app_password",
+      "label": "App Password",
+      "type": "secret",
+      "required": true,
+      "env": "BLUESKY_APP_PASSWORD",
+      "placeholder": "xxxx-xxxx-xxxx-xxxx",
+      "description": "Create it with \"Allow access to your direct messages\" ticked. Never the account password."
+    },
+    {
+      "key": "service_url",
+      "label": "Service URL",
+      "type": "string",
+      "default": "https://bsky.social",
+      "placeholder": "https://bsky.social",
+      "description": "The account's PDS. Change it only for a self-hosted one."
+    },
+    {
+      "key": "owner_user_ids",
+      "label": "Owner Handles or DIDs",
+      "type": "string",
+      "env": "BLUESKY_OWNER_USER_IDS",
+      "placeholder": "Comma-separated handles or DIDs",
+      "description": "Accounts treated as the owner in DMs, sent heartbeat notifications, and authorized to publish public posts."
+    },
+    {
+      "key": "dm_enabled",
+      "label": "Enable Direct Messages",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "key": "dm_poll_interval_sec",
+      "label": "DM Poll Interval (seconds)",
+      "type": "number",
+      "default": 10,
+      "min": 5
+    },
+    {
+      "key": "dm_allowed_user_ids",
+      "label": "Allowed DM Handles or DIDs",
+      "type": "string",
+      "placeholder": "Comma-separated handles or DIDs",
+      "description": "Leave empty to allow DMs from anyone. Set this on public accounts."
+    },
+    {
+      "key": "mentions_enabled",
+      "label": "Enable Public Mentions",
+      "type": "boolean",
+      "default": true,
+      "description": "Answer posts that mention, reply to, or quote the account. Replies are public."
+    },
+    {
+      "key": "mentions_poll_interval_sec",
+      "label": "Mentions Poll Interval (seconds)",
+      "type": "number",
+      "default": 30,
+      "min": 10
+    },
+    {
+      "key": "mentions_allowed_user_ids",
+      "label": "Allowed Mention Handles or DIDs",
+      "type": "string",
+      "placeholder": "Comma-separated handles or DIDs",
+      "description": "Leave empty to answer anyone."
+    },
+    {
+      "key": "mentions_blocked_user_ids",
+      "label": "Blocked Mention Handles or DIDs",
+      "type": "string",
+      "placeholder": "Comma-separated handles or DIDs"
+    },
+    {
+      "key": "thread_context_depth",
+      "label": "Thread Context Depth",
+      "type": "number",
+      "default": 6,
+      "min": 0,
+      "max": 20,
+      "integer": true,
+      "description": "How many posts above a mention the agent reads."
+    },
+    {
+      "key": "max_reply_posts",
+      "label": "Max Posts Per Reply or Thread",
+      "type": "number",
+      "default": 3,
+      "min": 1,
+      "max": 10,
+      "integer": true,
+      "description": "A longer answer is cut to this many 300-character posts."
+    },
+    {
+      "key": "posts_enabled",
+      "label": "Enable Proactive Public Posts",
+      "type": "boolean",
+      "default": true,
+      "description": "Allow owner conversations and scheduled cron/heartbeat jobs to publish public posts and threads."
+    }
+  ]
+}
