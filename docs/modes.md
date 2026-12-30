@@ -28,8 +28,8 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 
 ## Slack
 
-- Command: `morph slack`
-- Purpose: Slack Socket Mode bot runtime (DMs, channels, threads).
+- Command: `morph slack` or `morph plugins channel slack` (or `plugin:slack` in `console.managed_runtimes`)
+- Purpose: Built-in JavaScript (`moejs`) Slack Socket Mode bot runtime (DMs, channels, threads).
 - Docs: [channels/slack.md](./channels/slack.md)
 
 ## LINE
@@ -89,5 +89,5 @@ This page collects the runtime entrypoints beyond one-shot `morph run` and the d
 ## JavaScript Channel Plugins
 
 - Command: `morph plugins channel <plugin-name|channel-id|folder>` (or `plugin:<id>` in `console.managed_runtimes`)
-- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `discord` and `x` under `internal/plugins/builtin/`).
+- Purpose: run an embedded JavaScript (`moejs`) channel adapter packaged as a `.morph-plugin` (including built-in `discord`, `slack`, and `x` under `internal/plugins/builtin/`).
 - Docs: [plugins.md](./plugins.md)

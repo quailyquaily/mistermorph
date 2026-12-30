@@ -53,8 +53,8 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 - `MISTER_MORPH_CONSOLE_PASSWORD`
 - `MISTER_MORPH_CONSOLE_PASSWORD_HASH`
 - `MISTER_MORPH_TELEGRAM_BOT_TOKEN`
-- `MISTER_MORPH_SLACK_BOT_TOKEN`
-- `MISTER_MORPH_SLACK_APP_TOKEN`
+- `MISTER_MORPH_SLACK_BOT_TOKEN` (legacy fallback when `channel-slack` `bot_token` / `SLACK_BOT_TOKEN` is unset)
+- `MISTER_MORPH_SLACK_APP_TOKEN` (legacy fallback when `channel-slack` `app_token` / `SLACK_APP_TOKEN` is unset)
 - `MISTER_MORPH_LINE_CHANNEL_ACCESS_TOKEN`
 - `MISTER_MORPH_LINE_CHANNEL_SECRET`
 - `MISTER_MORPH_LARK_APP_ID`
@@ -66,9 +66,11 @@ So all fields listed in [Config Fields](/guide/config-reference) are supported a
 - `MISTER_MORPH_WHATSAPP_API_TOKEN`
 - `MISTER_MORPH_BLUESKY_APP_PASSWORD`
 
-Built-in JavaScript channel plugins (`channel-discord` and `channel-x`) read their own declared environment variables when plugin config fields are left empty:
+Built-in JavaScript channel plugins (`channel-discord`, `channel-slack`, and `channel-x`) read their own declared environment variables when plugin config fields are left empty:
 
 - `DISCORD_BOT_TOKEN`
+- `SLACK_BOT_TOKEN`
+- `SLACK_APP_TOKEN`
 - `X_CLIENT_ID`
 - `X_CLIENT_SECRET`
 - `X_REFRESH_TOKEN`

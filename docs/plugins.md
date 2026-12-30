@@ -66,6 +66,7 @@ Folders embedded under `internal/plugins/builtin/` unpack automatically to `file
 | Plugin | Channel ID | Description |
 | --- | --- | --- |
 | `channel-discord` | `discord` | Embedded JavaScript (`moejs`) channel plugin implementing Discord Gateway v10 and REST API v10. |
+| `channel-slack` | `slack` | Embedded JavaScript (`moejs`) channel plugin implementing Slack Socket Mode and Web API. |
 | `channel-x` | `x` | Embedded JavaScript (`moejs`) channel plugin implementing X API v2 direct messages, public mentions, and owner `channel_post`. |
 
 Built-in plugins can be configured and enabled/disabled in **Settings › Channels** or **Settings › Plugins**, or run standalone via `morph plugins channel <id>`, but cannot be updated, replaced, or removed.
@@ -722,7 +723,7 @@ morph plugins channel ./my-channel-plugin --webhook-listen 127.0.0.1:8788
 
 The interface is written down as a TypeScript declaration file, [`assets/schema/morph-plugin-channel.d.ts`](../assets/schema/morph-plugin-channel.d.ts): every function the runtime calls with its request and result, the events a module hands to `host.deliver`, and the channel's `host`, each with what it is for. [`assets/schema/morph-plugin-channel.example.js`](../assets/schema/morph-plugin-channel.example.js) beside it is a module to start from, against a made-up HTTP service; it shows how a module names the declaration file so that an editor checks it.
 
-Complete reference implementations live in `internal/plugins/builtin/channel-discord` (`discord`) and `internal/plugins/builtin/channel-x` (`x`).
+Complete reference implementations live in `internal/plugins/builtin/channel-discord` (`discord`), `internal/plugins/builtin/channel-slack` (`slack`), and `internal/plugins/builtin/channel-x` (`x`).
 
 ### Checking a plugin
 

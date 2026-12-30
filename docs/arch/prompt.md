@@ -32,14 +32,13 @@ Runtime block appenders in `internal/promptprofile/`:
 - `AppendPlanCreateGuidanceBlock(...)`
 - `AppendTodoWorkflowBlock(...)`
 - `AppendTelegramRuntimeBlocks(...)`
-- `AppendSlackRuntimeBlocks(...)`
 - `AppendLineRuntimeBlocks(...)`
 - `AppendLarkRuntimeBlocks(...)`
 - `AppendMixinRuntimeBlocks(...)`
 - `AppendConsoleRuntimeBlocks(...)`
 - Account and social channel blocks (`block_wechat.md`, `block_whatsapp.md`, `block_bluesky.md`, `block_social_post.md`)
 
-These appenders run across the main task execution flows: awareness tasks (`internal/channelruntime/awareness`), `runTelegramTask(...)`, `runSlackTask(...)`, `taskruntime` (`runOneTask(...)`), and CLI `morph run` (`runcmd.New(...)`).
+These appenders run across the main task execution flows: awareness tasks (`internal/channelruntime/awareness`), `runTelegramTask(...)`, `taskruntime` (`runOneTask(...)`), and CLI `morph run` (`runcmd.New(...)`).
 
 ### 5. Tool search and Code Mode
 
@@ -57,14 +56,14 @@ These appenders run across the main task execution flows: awareness tasks (`inte
 ### Channel addressing hooks
 
 - **Telegram**: `groupTriggerDecision(...)` -> `addressingDecisionViaLLM(...)` using templates rendered by `renderTelegramAddressingPrompts(...)`; lightweight reactions can call `message_react`.
-- **Slack**: `decideSlackGroupTrigger(...)` -> `slackAddressingDecisionViaLLM(...)` (prompt assembled inline); lightweight reactions can call `message_react`.
+- **Plugin channels** (`slack`, `discord`, etc.): `pluginchannel` evaluates group addressing via `grouptrigger.Decide(...)` / `grouptrigger.RenderAddressingPrompts(...)`; lightweight reactions can call `message_react` when the plugin declares `"reactions"`.
 
 ### Lightweight rules in the main loop
 
 When a `decision`-route pre-check has already chosen a text reply (`RunRequest.LightweightDecided`), `PromptSpec.LightweightDecided` is set on the run:
 
 - The base system prompt omits the `reaction` / `is_lightweight` final fields and lightweight-acknowledgment rules.
-- Channel blocks (`block_telegram.md`, `block_slack.md`, `block_lark.md`, `block_console.md`) omit their reaction-only rules.
+- Channel blocks (`block_telegram.md`, `block_lark.md`, `block_console.md`) omit their reaction-only rules.
 - The output parser ignores any `is_lightweight` claim unless the run has already executed a reaction.
 
 ## Template Index
@@ -78,8 +77,7 @@ When a `decision`-route pre-check has already chosen a text reply (`RunRequest.L
 LLM calls executed outside the main tool-using step loop:
 
 - Plan generation: `Execute(...)` (`tools/builtin/plan_create.go`)
-- Telegram addressing classification: `addressingDecisionViaLLM(...)`
-- Slack addressing classification: `slackAddressingDecisionViaLLM(...)`
+- Telegram and plugin-channel addressing classification: `addressingDecisionViaLLM(...)` / `grouptrigger.DecideViaLLM(...)`
 - Lightweight reply pre-check: `grouptrigger.DecideLightweight(...)` on the `decision` route, asking only "text or which emoji" for messages addressed to the agent, including `[identity.yaml]` without `[soul.md]` (runs only when the `decision` route uses a separate profile from the main loop)
 - TODO reference resolution and semantic deletion matching: `ResolveAddContent(...)` / `job_manage`
 
@@ -172,4 +170,4 @@ During compaction, the selected history and tool-exchange span collapses into a 
 - CLI and channel awareness tasks: `BuildAwarenessMeta(...)`
 - Scheduled cron jobs: `BuildCronMeta(...)`
 - Heartbeat (`__heartbeat__` in the cron loop): heartbeat awareness meta via `BuildAwarenessMeta(...)`
-- Channel task runtimes: `runTelegramTask(...)`, `runSlackTask(...)`, and channel `run*Task` wrappers
+- Channel task runtimes: `runTelegramTask(...)`, `pluginchannel` (`executePluginTask(...)`), and channel `run*Task` wrappers

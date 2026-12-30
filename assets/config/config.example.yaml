@@ -864,9 +864,10 @@ console:
   # Managed runtimes are merged into Console itself:
   # - they do not appear as separate endpoints
   # - they do not run their own heartbeat
-  # Supported values today: telegram, slack, lark, mixin, wecom, wechat, whatsapp, bluesky,
-  # or "plugin:<channel_id>" for a built-in or installed JS channel plugin (e.g. "plugin:discord", "plugin:x").
-  managed_runtimes: [] # e.g. ["telegram", "slack", "plugin:discord", "plugin:x"]
+  # Supported values today: telegram, lark, mixin, wecom, wechat, whatsapp, bluesky,
+  # or "plugin:<channel_id>" for a built-in or installed JS channel plugin (e.g. "plugin:slack", "plugin:discord", "plugin:x";
+  # legacy "slack", "discord", and "x" entries normalize automatically to "plugin:<id>").
+  managed_runtimes: [] # e.g. ["telegram", "plugin:slack", "plugin:discord", "plugin:x"]
   # Console always includes one built-in local runtime endpoint in-process.
   # Additional external runtime endpoints shown in Console endpoint selector.
   # Use ${ENV_VAR} syntax in auth_token to reference environment variables.
@@ -907,24 +908,26 @@ telegram:
   serve_listen: ""
   # Note: file handling is always enabled; files are downloaded under file_cache_dir/telegram/ (max size is hardcoded).
 
-# Slack bot mode (`morph slack`, Socket Mode only).
+# Slack legacy fallback & runtime settings (`morph slack` / built-in `channel-slack` plugin, Socket Mode).
+# Prefer configuring the built-in `channel-slack` plugin in Console (Settings > Channels > Slack),
+# via `morph plugins config channel-slack`, or via SLACK_BOT_TOKEN / SLACK_APP_TOKEN.
+# When a `channel-slack` plugin field is unset, these legacy `slack.*` keys (and
+# MISTER_MORPH_SLACK_BOT_TOKEN / MISTER_MORPH_SLACK_APP_TOKEN) still supply fallback values,
+# and the runtime keys below configure `morph slack` and Console's `plugin:slack` runner.
 slack:
-  # Slack Web API base URL (override for mock/testing only).
+  # Slack Web API base URL fallback (override for mock/testing only).
   base_url: "https://slack.com/api"
-  # Bot token with chat:write + history scopes. Add files:read for Slack image input.
-  # Prefer env var: MISTER_MORPH_SLACK_BOT_TOKEN
+  # Legacy bot token fallback (`channel-slack` `bot_token` / SLACK_BOT_TOKEN takes precedence).
   bot_token: ""
-  # App-level token for Socket Mode. Prefer env var: MISTER_MORPH_SLACK_APP_TOKEN
+  # Legacy app-level token fallback (`channel-slack` `app_token` / SLACK_APP_TOKEN takes precedence).
   app_token: ""
-  # Optional allowlist of workspace IDs. Empty means allow the bot home workspace.
+  # Legacy workspace allowlist fallback when plugin `allowed_team_ids` is unset. Empty allows all workspaces.
   allowed_team_ids: []
-  # Optional allowlist of channel IDs. Empty means allow all channels in allowed teams.
-  # Also used as heartbeat notification targets in `morph slack`.
+  # Legacy channel allowlist fallback when plugin `allowed_channel_ids` is unset.
+  # Also used as heartbeat notification targets when `owner_user_ids` is unset on `channel-slack`.
   allowed_channel_ids: []
-  # Group trigger mode:
-  # - strict: only explicit triggers (app_mention/@bot mention) in groups.
-  # - smart: every group message goes through addressing LLM classification; `addressed=true` is required.
-  # - talkative: every group message goes through addressing LLM classification; does not require `addressed=true`.
+  # Legacy group trigger mode fallback when running on legacy `slack.bot_token` (`strict` | `smart` | `talkative`).
+  # When configured directly on `channel-slack`, the plugin's own `group_trigger_mode` (default "strict") is used.
   group_trigger_mode: "talkative"
   # Record every group message to the shared journal, also those that do not trigger a reply.
   record_untriggered: true

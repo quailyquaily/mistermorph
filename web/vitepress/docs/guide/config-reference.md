@@ -265,7 +265,9 @@ Shell defaults are platform-specific:
 - `telegram.max_concurrency`
 - `telegram.serve_listen`
 
-## Slack
+## Slack (Legacy Fallback & Runtime Settings)
+
+Slack runs as the built-in `channel-slack` JavaScript channel plugin (configured in Console **Settings › Channels › Slack**, `morph plugins config channel-slack`, or `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN`). The `slack.*` keys below remain supported as legacy fallbacks when plugin fields are unset and for runtime concurrency/timeout tuning:
 
 - `slack.base_url`
 - `slack.bot_token`
@@ -359,7 +361,7 @@ Shell defaults are platform-specific:
 - `bluesky.max_concurrency`
 - `bluesky.serve_listen`
 
-> Discord (`channel-discord`) and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
+> Discord (`channel-discord`), Slack (`channel-slack`), and X (`channel-x`) are configured as built-in JavaScript channel plugins via Console **Settings › Channels** or `morph plugins config`.
 
 ## Cron & Heartbeat
 
