@@ -10,7 +10,7 @@ Built-in JavaScript channel plugin implementing WeChat's iLink Bot protocol on `
 - `send_file` and `send_photo`: the file is encrypted on disk with a new key, `getuploadurl` is given the plain and encrypted sizes and the plain MD5, the ciphertext is streamed to the CDN, and the message names it
 - Typing sign through `getconfig` (ticket) and `sendtyping`, renewed while a run works
 - Proactive messages (`wechat:<user_id>` / `wechat_user:<user_id>`) and heartbeat notifications to `owner_user_ids`, or to whoever has written to the bot
-- `reauth_needed` when the session ended (`ret` or `errcode` -14) or no bot is connected; `disconnected` while polling fails
+- `reauth_needed` when the session ended (`ret` or `errcode` -14) or no bot is connected; `disconnected` while polling fails. A token whose session ended is remembered by its hash (`ended_session` in the plugin's storage) and no call is made with it again, by a later `run` or after a restart, until a sign-in saves another token
 
 ## Quick Run
 

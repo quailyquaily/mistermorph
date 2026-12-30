@@ -366,16 +366,16 @@ func (s *server) clearLegacyChannelLogin(ctx context.Context, p *plugins.Plugin)
 		return err
 	}
 	s.settingsWriteMu.Lock()
-	changed, err := wechatlegacy.ClearConfig(ctx, configPath, s.secretStore)
+	changed, err := wechatlegacy.SignOutOverHTTP(ctx, p, nil, configPath, s.secretStore)
 	s.settingsWriteMu.Unlock()
-	if err != nil || !changed {
-		return err
+	if changed {
+		if reloadErr := s.reloadRuntimeConfig(); reloadErr != nil {
+			// The config poller reads the file again on its next tick.
+			s.logger().Warn("console_reload_after_wechat_logout_failed", "error", reloadErr.Error())
+		}
 	}
-	if err := s.reloadRuntimeConfig(); err != nil {
-		// The config poller reads the file again on its next tick.
-		s.logger().Warn("console_reload_after_wechat_logout_failed", "error", err.Error())
-	}
-	return nil
+	// A bot token the environment still gives is said, not passed over as a sign-out done.
+	return err
 }
 
 // reloadManagedRuntimesForLogin restarts the managed runtimes after a login or plugin configuration

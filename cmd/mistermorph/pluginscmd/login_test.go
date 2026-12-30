@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/quailyquaily/mistermorph/internal/plugins"
 	"github.com/quailyquaily/mistermorph/internal/secref"
+	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/spf13/viper"
 )
 
@@ -351,6 +353,126 @@ func TestPluginsLogin(t *testing.T) {
 			if out, err := runLoginCLI(t, "", target); err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("login %s: err = %v, want %q\n%s", target, err, want, out)
 			}
+		}
+	})
+}
+
+// `morph plugins login channel-wechat --logout` signs WeChat out as `morph wechat logout` does: the
+// bot an older version left in the config file goes too, or it would be the plugin's again at the
+// next start, and a bot token of the environment is named. Another plugin's sign-out leaves the
+// config as it is.
+func TestPluginsLoginLogoutOfWeChatClearsTheOlderBot(t *testing.T) {
+	const older = "llm:\n  provider: openai\nwechat:\n  bot_token: older-token\n  bot_id: older@im.bot\n  base_url: https://older.example.test\n  max_concurrency: 3\n"
+	setup := func(t *testing.T) (*plugins.Store, string) {
+		t.Helper()
+		plugins.BuiltinsForTest(t)
+		t.Setenv("MISTER_MORPH_DISABLE_KEYRING", "1")
+		t.Setenv(wechatlegacy.PluginTokenEnv, "")
+		t.Setenv(wechatlegacy.TokenEnv, "")
+		viper.Reset()
+		t.Cleanup(viper.Reset)
+		store, _ := setupLoginCLI(t)
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(older), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return store, path
+	}
+	run := func(t *testing.T, configPath func() (string, error), args ...string) (string, error) {
+		t.Helper()
+		cmd := NewWithChannel(ChannelDependencies{ConfigPath: configPath})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"login"}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+	// standsIn says whether the older bot is still the plugin's: what the next start would run.
+	standsIn := func(t *testing.T, store *plugins.Store, path string) bool {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := viper.New()
+		v.SetConfigType("yaml")
+		if err := v.ReadConfig(bytes.NewReader(raw)); err != nil {
+			t.Fatal(err)
+		}
+		p, err := wechatlegacy.LoadPlugin(store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		values, _, missing, err := store.ResolveRuntimeConfig(context.Background(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, missing = wechatlegacy.Apply(v, store, p, values, nil, missing)
+		return len(missing) == 0
+	}
+
+	for _, target := range []string{"channel-wechat", "wechat"} {
+		t.Run("by "+target, func(t *testing.T) {
+			store, path := setup(t)
+			if !standsIn(t, store, path) {
+				t.Fatal("the older bot does not stand in before the sign-out")
+			}
+			out, err := run(t, func() (string, error) { return path, nil }, target, "--logout")
+			if err != nil || !strings.Contains(out, "Signed out of channel-wechat.") || strings.Contains(out, "still set") {
+				t.Fatalf("logout: %v\n%s", err, out)
+			}
+			raw, _ := os.ReadFile(path)
+			if strings.Contains(string(raw), "older-token") || strings.Contains(string(raw), "older@im.bot") || !strings.Contains(string(raw), "max_concurrency: 3") || !strings.Contains(string(raw), "provider: openai") {
+				t.Fatalf("config after the sign-out:\n%s", raw)
+			}
+			if standsIn(t, store, path) {
+				t.Fatal("the older bot still stands in after the sign-out")
+			}
+		})
+	}
+
+	t.Run("the config the run read, when no other is named", func(t *testing.T) {
+		store, path := setup(t)
+		viper.Set("config", path)
+		if out, err := run(t, nil, "channel-wechat", "--logout"); err != nil {
+			t.Fatalf("logout: %v\n%s", err, out)
+		}
+		if standsIn(t, store, path) {
+			t.Fatal("the older bot still stands in after the sign-out")
+		}
+	})
+
+	t.Run("a token of the environment is named", func(t *testing.T) {
+		_, path := setup(t)
+		t.Setenv(wechatlegacy.PluginTokenEnv, "env-token")
+		t.Setenv(wechatlegacy.TokenEnv, "env-token")
+		out, err := run(t, func() (string, error) { return path, nil }, "channel-wechat", "--logout")
+		if err != nil || !strings.Contains(out, "WECHAT_BOT_TOKEN and MISTER_MORPH_WECHAT_BOT_TOKEN are still set in the environment") {
+			t.Fatalf("logout: %v\n%s", err, out)
+		}
+		if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "older-token") {
+			t.Fatalf("config after the sign-out:\n%s", raw)
+		}
+	})
+
+	t.Run("a config that cannot be found is an error", func(t *testing.T) {
+		setup(t)
+		out, err := run(t, func() (string, error) { return "", errors.New("no config here") }, "channel-wechat", "--logout")
+		if err == nil || !strings.Contains(err.Error(), "no config here") || strings.Contains(out, "Signed out") {
+			t.Fatalf("logout: %v\n%s", err, out)
+		}
+	})
+
+	t.Run("another plugin's sign-out leaves the config", func(t *testing.T) {
+		_, path := setup(t)
+		t.Setenv(wechatlegacy.TokenEnv, "env-token")
+		out, err := run(t, func() (string, error) { return path, nil }, "code-chat", "--logout")
+		if err != nil || !strings.Contains(out, "Signed out of code-chat.") || strings.Contains(out, "still set") {
+			t.Fatalf("logout: %v\n%s", err, out)
+		}
+		if raw, _ := os.ReadFile(path); string(raw) != older {
+			t.Fatalf("another plugin's sign-out changed the config:\n%s", raw)
 		}
 	})
 }

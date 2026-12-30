@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -199,20 +201,30 @@ func TestLoginAsksForTheVerificationCodeAndLogoutClears(t *testing.T) {
 		t.Fatalf("saved settings = %v, missing %v, err %v", values, missing, err)
 	}
 
-	cleared := ""
-	previous := clearLegacy
-	clearLegacy = func(_ context.Context, configPath string) error {
-		cleared = configPath
-		return nil
+	// The sign-out clears the older bot from the config file too, and names every bot token the
+	// environment still gives: the plugin's own variable as well as the Go runtime's.
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte("wechat:\n  bot_token: older-token\n  bot_id: older@im.bot\n  max_concurrency: 3\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { clearLegacy = previous })
+	logout := Dependencies{ChannelDependencies: pluginscmd.ChannelDependencies{ConfigPath: func() (string, error) { return configPath, nil }}}
+	t.Setenv("WECHAT_BOT_TOKEN", "still-here")
+	out, err = execute(t, logout, "", "logout")
+	if err != nil || !strings.Contains(out, "Disconnected.") || !strings.Contains(out, "WECHAT_BOT_TOKEN is still set in the environment") || strings.Contains(out, "MISTER_MORPH_WECHAT_BOT_TOKEN") {
+		t.Fatalf("logout with WECHAT_BOT_TOKEN = %v; output: %s", err, out)
+	}
+	if raw, _ := os.ReadFile(configPath); strings.Contains(string(raw), "older-token") || strings.Contains(string(raw), "older@im.bot") || !strings.Contains(string(raw), "max_concurrency: 3") {
+		t.Fatalf("config after the logout:\n%s", raw)
+	}
 	t.Setenv(wechatlegacy.TokenEnv, "still-here")
-	out, err = execute(t, Dependencies{ConfigPath: func() (string, error) { return "/somewhere/config.yaml", nil }}, "", "logout")
-	if err != nil || !strings.Contains(out, "Disconnected.") || !strings.Contains(out, "MISTER_MORPH_WECHAT_BOT_TOKEN is still set") {
-		t.Fatalf("logout = %v; output: %s", err, out)
+	out, err = execute(t, logout, "", "logout")
+	if err != nil || !strings.Contains(out, "WECHAT_BOT_TOKEN and MISTER_MORPH_WECHAT_BOT_TOKEN are still set in the environment") {
+		t.Fatalf("logout with both variables = %v; output: %s", err, out)
 	}
-	if cleared != "/somewhere/config.yaml" {
-		t.Fatalf("the older bot was cleared from %q", cleared)
+	t.Setenv("WECHAT_BOT_TOKEN", "")
+	out, err = execute(t, logout, "", "logout")
+	if err != nil || !strings.Contains(out, "MISTER_MORPH_WECHAT_BOT_TOKEN is still set in the environment") {
+		t.Fatalf("logout with MISTER_MORPH_WECHAT_BOT_TOKEN = %v; output: %s", err, out)
 	}
 	t.Setenv(wechatlegacy.TokenEnv, "")
 	plugin, err = wechatlegacy.LoadPlugin(store)

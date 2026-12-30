@@ -38,6 +38,9 @@ type ChannelDependencies struct {
 	Dependencies       depsutil.CommonDependencies
 	HandleModelCommand pluginchannel.HandleModelCommandFunc
 	HandleSkillCommand pluginchannel.HandleSkillCommandFunc
+	// ConfigPath is the config file `plugins login --logout` clears what an older version saved
+	// from (WeChat's wechat.bot_token); nil takes the one the run read.
+	ConfigPath func() (string, error)
 }
 
 // ErrChannelNotConfigured is the error of a channel that cannot start because a setting it

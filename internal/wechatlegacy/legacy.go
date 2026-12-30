@@ -14,6 +14,7 @@ package wechatlegacy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,6 +39,9 @@ const (
 
 	// TokenEnv is the variable the Go runtime read the bot token from.
 	TokenEnv = "MISTER_MORPH_WECHAT_BOT_TOKEN"
+
+	// PluginTokenEnv is the variable the plugin's manifest reads the bot token from.
+	PluginTokenEnv = "WECHAT_BOT_TOKEN"
 
 	// DefaultBaseURL is the iLink API host a bot uses when its sign-in named none.
 	DefaultBaseURL = "https://ilinkai.weixin.qq.com"
@@ -85,9 +89,72 @@ func BotToken(r Reader) string {
 	return strings.TrimSpace(os.Getenv(TokenEnv))
 }
 
-// EnvToken is the bot token MISTER_MORPH_WECHAT_BOT_TOKEN gives, which no sign-out can clear.
-func EnvToken() string {
-	return strings.TrimSpace(os.Getenv(TokenEnv))
+// EnvTokens are the environment variables that give a bot token now, the plugin's
+// (WECHAT_BOT_TOKEN) and the Go runtime's (MISTER_MORPH_WECHAT_BOT_TOKEN): a sign-out cannot clear
+// them, and the bot they name is the channel's again at its next start.
+func EnvTokens() []string {
+	var set []string
+	for _, name := range []string{PluginTokenEnv, TokenEnv} {
+		if strings.TrimSpace(os.Getenv(name)) != "" {
+			set = append(set, name)
+		}
+	}
+	return set
+}
+
+// EnvNotice is what a sign-out says of the bot tokens the environment still gives; "" when it
+// gives none.
+func EnvNotice() string {
+	set := EnvTokens()
+	switch len(set) {
+	case 0:
+		return ""
+	case 1:
+		return set[0] + " is still set in the environment: unset it to keep the bot disconnected."
+	}
+	return strings.Join(set, " and ") + " are still set in the environment: unset them to keep the bot disconnected."
+}
+
+// ErrEnvToken is the error of a sign-out that cleared what is saved while the environment still
+// gives a bot token.
+var ErrEnvToken = errors.New("the WeChat bot is not disconnected")
+
+// SignOut finishes a sign-out of the plugin p, once the plugin's own settings are cleared
+// (plugins.Store.LoginLogout): for the built-in WeChat plugin it removes the older bot from the
+// config file at configPath too (ClearConfig), which would otherwise be the plugin's again at the
+// next start. Every way of signing WeChat out runs it: `morph wechat logout`, `morph plugins login
+// channel-wechat --logout`, and the sign-out routes of the Console and of a runtime. It reports
+// whether the config was written; any other plugin is left as it is.
+//
+// r is the config as it was read, or nil. With no config file known (configPath "") there is
+// nothing to remove, unless r still has a wechat.bot_token: then the sign-out is an error that
+// says so, not one that only looks done.
+func SignOut(ctx context.Context, p *plugins.Plugin, r Reader, configPath string, store secref.OSStore) (bool, error) {
+	if !IsBuiltin(p) {
+		return false, nil
+	}
+	if strings.TrimSpace(configPath) == "" {
+		if configValue(r, TokenField) != "" {
+			return false, fmt.Errorf("the plugin's own bot token was cleared, but the config file is not known: remove %s.%s from the config to keep the bot disconnected", ChannelID, TokenField)
+		}
+		return false, nil
+	}
+	return ClearConfig(ctx, configPath, store)
+}
+
+// SignOutOverHTTP is SignOut for a sign-out that can only answer done or failed (the Console's
+// route, a runtime's): a bot token the environment still gives makes it an ErrEnvToken that names
+// the variables, since "signed out" would not be true of the next start. The config is cleared
+// all the same.
+func SignOutOverHTTP(ctx context.Context, p *plugins.Plugin, r Reader, configPath string, store secref.OSStore) (bool, error) {
+	changed, err := SignOut(ctx, p, r, configPath, store)
+	if err != nil || !IsBuiltin(p) {
+		return changed, err
+	}
+	if notice := EnvNotice(); notice != "" {
+		return changed, fmt.Errorf("%w: the saved bot was removed, but %s", ErrEnvToken, notice)
+	}
+	return changed, nil
 }
 
 // IsBuiltin reports whether p is the built-in WeChat plugin, the only one the legacy settings are
@@ -193,7 +260,7 @@ func LoadPlugin(store *plugins.Store) (*plugins.Plugin, error) {
 // wechat.bot_id and wechat.base_url, and the token a ${secret:...} reference there kept in the
 // system keyring. A sign-out runs it, so that the bot an older version bound does not come back
 // as the plugin's once the plugin's own token is cleared. It reports whether the config was
-// written: one that has none of the keys is not. MISTER_MORPH_WECHAT_BOT_TOKEN is the
+// written: one that has none of the keys is not. A token the environment gives (EnvTokens) is the
 // environment's to unset.
 func ClearConfig(ctx context.Context, configPath string, store secref.OSStore) (bool, error) {
 	configPath = strings.TrimSpace(configPath)

@@ -5,25 +5,21 @@
 package wechatcmd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/quailyquaily/mistermorph/cmd/mistermorph/pluginscmd"
 	"github.com/quailyquaily/mistermorph/internal/configutil"
-	"github.com/quailyquaily/mistermorph/internal/secref"
 	"github.com/quailyquaily/mistermorph/internal/wechatlegacy"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
-// Dependencies are those of `morph plugins channel`, and the config file a sign-out clears the
-// bot of an older version from.
+// Dependencies are those of `morph plugins channel`: its ConfigPath is the config file a sign-out
+// clears the bot of an older version from (wechat.bot_token).
 type Dependencies struct {
 	pluginscmd.ChannelDependencies
-	// ConfigPath is the config file that may hold wechat.bot_token of an older version.
-	ConfigPath func() (string, error)
 }
 
 // The plugin's sign-in and sign-out, and the run; a test puts its own in.
@@ -31,10 +27,6 @@ var (
 	runChannel    = pluginscmd.RunChannel
 	loginBuiltin  = pluginscmd.LoginBuiltin
 	logoutBuiltin = pluginscmd.LogoutBuiltin
-	clearLegacy   = func(ctx context.Context, configPath string) error {
-		_, err := wechatlegacy.ClearConfig(ctx, configPath, secref.NewOSStore())
-		return err
-	}
 )
 
 func NewCommand(d Dependencies) *cobra.Command {
@@ -110,22 +102,16 @@ func newLogoutCommand(d Dependencies) *cobra.Command {
 			"version left in the config file (wechat.bot_token, wechat.bot_id, wechat.base_url).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := logoutBuiltin(cmd.Context(), wechatlegacy.PluginName); err != nil {
+			// The sign-out `morph plugins login channel-wechat --logout` runs: the plugin's own bot
+			// and the older one, which would otherwise stand in for it again.
+			notice, err := logoutBuiltin(cmd.Context(), wechatlegacy.PluginName, d.ConfigPath)
+			if err != nil {
 				return err
 			}
-			// The older bot would otherwise stand in for the plugin's own again.
-			if d.ConfigPath != nil {
-				configPath, err := d.ConfigPath()
-				if err != nil {
-					return err
-				}
-				if err := clearLegacy(cmd.Context(), configPath); err != nil {
-					return err
-				}
-			}
 			fmt.Fprintln(cmd.OutOrStdout(), "Disconnected. Removed the WeChat bot.")
-			if strings.TrimSpace(wechatlegacy.EnvToken()) != "" {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s is still set in the environment: unset it to keep the bot disconnected.\n", wechatlegacy.TokenEnv)
+			// WECHAT_BOT_TOKEN or MISTER_MORPH_WECHAT_BOT_TOKEN, when the environment gives one.
+			if notice != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), notice)
 			}
 			return nil
 		},

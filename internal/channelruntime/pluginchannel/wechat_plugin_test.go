@@ -880,6 +880,31 @@ func TestWeChatPluginSessionExpiredAndNoToken(t *testing.T) {
 	}
 	run.stop()
 
+	// The host calls run again, and a process is started again: neither polls with the token whose
+	// session ended, nor makes any other call with it.
+	mock.mu.Lock()
+	mock.expired = false
+	calls := len(mock.calls)
+	mock.mu.Unlock()
+	again := startWeChat(t, mock, wxRunOptions{dataDir: run.dataDir, stateDir: run.stateDir})
+	again.wait("reauth_needed after a restart", func() bool { return again.status().State == "reauth_needed" })
+	time.Sleep(300 * time.Millisecond)
+	mock.mu.Lock()
+	after := len(mock.calls)
+	mock.mu.Unlock()
+	if after != calls {
+		t.Fatalf("a restart with the ended session's token made %d calls", after-calls)
+	}
+	if st := again.status(); !strings.Contains(st.Detail, "morph wechat login") {
+		t.Fatalf("status after a restart = %+v", st)
+	}
+	again.stop()
+
+	// A sign-in saves another token, and that one is polled with.
+	signedIn := startWeChat(t, mock, wxRunOptions{dataDir: run.dataDir, stateDir: run.stateDir, config: map[string]any{"bot_token": wxToken + "-new"}})
+	signedIn.wait("a poll with the new token", func() bool { return len(mock.callsTo("/ilink/bot/getupdates")) > 1 })
+	signedIn.stop()
+
 	bare := newWXMock(t)
 	none := startWeChat(t, bare, wxRunOptions{config: map[string]any{"bot_token": "", "bot_id": ""}})
 	none.wait("reauth_needed without a token", func() bool { return none.status().State == "reauth_needed" })
@@ -887,10 +912,10 @@ func TestWeChatPluginSessionExpiredAndNoToken(t *testing.T) {
 		t.Fatalf("status = %+v", st)
 	}
 	bare.mu.Lock()
-	calls := len(bare.calls)
+	bareCalls := len(bare.calls)
 	bare.mu.Unlock()
-	if calls != 0 {
-		t.Fatalf("a channel without a token made %d calls", calls)
+	if bareCalls != 0 {
+		t.Fatalf("a channel without a token made %d calls", bareCalls)
 	}
 }
 

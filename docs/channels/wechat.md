@@ -27,7 +27,7 @@ To disconnect and delete the token:
 morph wechat logout
 ```
 
-or **Disconnect** in the Console pane. Both also remove a bot that an older version left in the config file (see below).
+or **Disconnect** in the Console pane, or `morph plugins login channel-wechat --logout`, or the sign-out route of a running `morph wechat` (`POST /settings/plugins/login/logout`). Every one of them also removes a bot that an older version left in the config file (see below).
 
 ## Plugin configuration
 
@@ -50,7 +50,7 @@ WeChat used to be a Go runtime configured under `wechat.*`. Those settings keep 
 - `wechat.bot_token` (or `MISTER_MORPH_WECHAT_BOT_TOKEN`), with `wechat.bot_id` and `wechat.base_url` beside it, are used while the plugin has no bot token of its own. The three belong to one bot and are taken together; Console shows the token as set, and the bot ID and API host with their values. A new sign-in saves the bot in the plugin's config, which then wins.
 - `wechat.task_timeout` and `wechat.max_concurrency` apply to `morph wechat` and to the Console runtime; `wechat.serve_listen` applies to `morph wechat`.
 - `"wechat"` in `console.managed_runtimes` is read as `"plugin:wechat"`.
-- A sign-out removes `wechat.bot_token`, `wechat.bot_id` and `wechat.base_url` from the config file, and the token from the keyring, so that the older bot does not come back. `MISTER_MORPH_WECHAT_BOT_TOKEN` is yours to unset.
+- A sign-out removes `wechat.bot_token`, `wechat.bot_id` and `wechat.base_url` from the config file, and the token from the keyring, so that the older bot does not come back. A bot token in the environment (`WECHAT_BOT_TOKEN`, `MISTER_MORPH_WECHAT_BOT_TOKEN`) is yours to unset: the commands say so when one is still set, and a sign-out from the Console or a runtime's route removes what is saved and answers with an error that names the variable.
 
 The conversation history of the Go runtime is not carried over (its conversations were keyed `wechat:<bot_id>:<user_id>`); contacts are.
 
@@ -90,7 +90,7 @@ Only one process should poll a bot at a time. Do not run the same bot inside Con
 
 ## Session expiry
 
-When WeChat ends the bot's session, the plugin stops polling and reports `reauth_needed`; the Runtime page shows it. Sign in again (`morph wechat login`, or **Reconnect** in Console); a Console runtime picks up the new token by itself, a `morph wechat` process needs a restart.
+When WeChat ends the bot's session, the plugin stops polling and reports `reauth_needed`; the Runtime page shows it. It remembers the token whose session ended (by a hash, in its storage) and makes no call with it again, not after a restart either: only a new sign-in, which saves another token, starts polling. Sign in again (`morph wechat login`, or **Reconnect** in Console); a Console runtime picks up the new token by itself, a `morph wechat` process needs a restart.
 
 The plugin keeps the poll cursor in its storage (`channel_state.json` in the plugin's data directory), so a restart goes on where the last run stopped. A different bot starts from its own beginning.
 

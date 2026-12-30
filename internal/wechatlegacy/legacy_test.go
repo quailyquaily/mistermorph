@@ -2,6 +2,7 @@ package wechatlegacy
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,7 +206,7 @@ func TestOnlyTheBuiltinPluginIsGivenTheOlderBot(t *testing.T) {
 			t.Fatalf("%s: values=%v secrets=%v missing=%v", name, values, secrets, missing)
 		}
 	}
-	if BotToken(nil) != "env-token" || EnvToken() != "env-token" {
+	if BotToken(nil) != "env-token" || !slices.Equal(EnvTokens(), []string{TokenEnv}) {
 		t.Fatalf("BotToken(nil) = %q", BotToken(nil))
 	}
 }
@@ -303,4 +304,124 @@ telegram:
 	if raw, _ := os.ReadFile(plain); strings.Contains(string(raw), "plain-token") {
 		t.Fatalf("plain config = %s", raw)
 	}
+}
+
+// The plugin's manifest reads the bot token from the variable a sign-out names.
+func TestPluginTokenEnvIsTheManifests(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	p, err := LoadPlugin(plugins.NewStore(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range p.Config {
+		if field.Key == TokenField {
+			if field.Env != PluginTokenEnv {
+				t.Fatalf("the manifest reads %s from $%s, want $%s", TokenField, field.Env, PluginTokenEnv)
+			}
+			return
+		}
+	}
+	t.Fatalf("the manifest has no %s setting", TokenField)
+}
+
+// Every way of signing WeChat out ends in SignOut: the older bot leaves the config file, a config
+// that cannot be cleared is an error, and the tokens the environment still gives are named.
+func TestSignOut(t *testing.T) {
+	plugins.BuiltinsForTest(t)
+	ctx := context.Background()
+	wechat, err := LoadPlugin(plugins.NewStore(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := func(t *testing.T) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(olderBot+"  max_concurrency: 3\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	holds := func(t *testing.T, path string) bool {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(string(raw), "older-token")
+	}
+
+	t.Run("the older bot is removed", func(t *testing.T) {
+		clearEnv(t)
+		path := config(t)
+		for _, signOut := range []func(context.Context, *plugins.Plugin, Reader, string, secref.OSStore) (bool, error){SignOut, SignOutOverHTTP} {
+			if err := os.WriteFile(path, []byte(olderBot), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			changed, err := signOut(ctx, wechat, nil, path, nil)
+			if err != nil || !changed || holds(t, path) {
+				t.Fatalf("sign-out = %v, %v; token still there: %v", changed, err, holds(t, path))
+			}
+		}
+		if EnvNotice() != "" || len(EnvTokens()) != 0 {
+			t.Fatalf("EnvNotice() = %q", EnvNotice())
+		}
+	})
+
+	t.Run("another plugin's sign-out leaves the config", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv(PluginTokenEnv, "env-token")
+		path := config(t)
+		for name, p := range map[string]*plugins.Plugin{
+			"installed under the same name": {Name: PluginName, Channel: &plugins.ChannelSpec{ID: ChannelID}},
+			"another built-in channel":      {Name: "channel-discord", Builtin: true, Channel: &plugins.ChannelSpec{ID: "discord"}},
+		} {
+			if changed, err := SignOutOverHTTP(ctx, p, nil, path, nil); err != nil || changed || !holds(t, path) {
+				t.Fatalf("%s: sign-out = %v, %v", name, changed, err)
+			}
+		}
+	})
+
+	t.Run("a config that is not known is an error while it holds a token", func(t *testing.T) {
+		clearEnv(t)
+		if _, err := SignOut(ctx, wechat, rootViper(t, olderBot), "", nil); err == nil || !strings.Contains(err.Error(), "wechat.bot_token") {
+			t.Fatalf("SignOut() without a config path = %v", err)
+		}
+		// The variable of the Go runtime is not the config's token.
+		t.Setenv(TokenEnv, "env-token")
+		for name, r := range map[string]Reader{"no reader": nil, "a config without the bot": rootViper(t, "")} {
+			if changed, err := SignOut(ctx, wechat, r, "", nil); err != nil || changed {
+				t.Fatalf("%s: SignOut() = %v, %v", name, changed, err)
+			}
+		}
+	})
+
+	t.Run("a token of the environment is named", func(t *testing.T) {
+		for _, tc := range []struct {
+			set  []string
+			want string
+		}{
+			{[]string{PluginTokenEnv}, "WECHAT_BOT_TOKEN is still set in the environment: unset it to keep the bot disconnected."},
+			{[]string{TokenEnv}, "MISTER_MORPH_WECHAT_BOT_TOKEN is still set in the environment: unset it to keep the bot disconnected."},
+			{[]string{PluginTokenEnv, TokenEnv}, "WECHAT_BOT_TOKEN and MISTER_MORPH_WECHAT_BOT_TOKEN are still set in the environment: unset them to keep the bot disconnected."},
+		} {
+			clearEnv(t)
+			for _, name := range tc.set {
+				t.Setenv(name, "env-token")
+			}
+			if got := EnvNotice(); got != tc.want || !slices.Equal(EnvTokens(), tc.set) {
+				t.Fatalf("%v: EnvNotice() = %q, EnvTokens() = %v", tc.set, got, EnvTokens())
+			}
+			path := config(t)
+			// On the command line the sign-out is done and the notice printed beside it.
+			if changed, err := SignOut(ctx, wechat, nil, path, nil); err != nil || !changed {
+				t.Fatalf("%v: SignOut() = %v, %v", tc.set, changed, err)
+			}
+			// Over HTTP it is an error that names the variables; the config is cleared all the same.
+			path = config(t)
+			changed, err := SignOutOverHTTP(ctx, wechat, nil, path, nil)
+			if !errors.Is(err, ErrEnvToken) || !strings.Contains(err.Error(), tc.want) || !changed || holds(t, path) {
+				t.Fatalf("%v: SignOutOverHTTP() = %v, %v", tc.set, changed, err)
+			}
+		}
+	})
 }

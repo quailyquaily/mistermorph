@@ -54,6 +54,8 @@ const tickets = new Map();
 let peers = null;
 let lastState = "";
 let lastAccount = "";
+// The fingerprint of the token whose session WeChat ended; "" while none did.
+let endedSession = "";
 let sendChain = Promise.resolve();
 
 // ---------------------------------------------------------------------------------------------
@@ -284,9 +286,25 @@ function report(host, state, detail) {
   host.setStatus(status);
 }
 
+function tokenFingerprint(host) {
+  return host.crypto.sha256Base64URL(botToken(host));
+}
+
 function needsReauth(host, err) {
+  // Remembered by the token: run does not poll with it again (sessionEnded).
+  endedSession = tokenFingerprint(host);
   report(host, "reauth_needed", "The WeChat session ended. Scan a new QR code in Settings > Channels > WeChat, or run `morph wechat login`.");
   return err;
+}
+
+/**
+ * Whether WeChat ended the session of the token in use. Such a token is not polled with again,
+ * by this run or one after a restart: only a sign-in, which saves another token, starts polling.
+ */
+async function sessionEnded(host) {
+  const fingerprint = tokenFingerprint(host);
+  if (endedSession === fingerprint) return true;
+  return (await host.storage.get("ended_session")) === fingerprint;
 }
 
 async function loadPeers(host) {
@@ -309,7 +327,7 @@ async function rememberPeer(host, id) {
  * cursor and the users known are another bot's, and are dropped.
  */
 async function loadCursor(host) {
-  const fingerprint = host.crypto.sha256Base64URL(botToken(host));
+  const fingerprint = tokenFingerprint(host);
   const stored = await host.storage.get("token_fingerprint");
   if (stored !== fingerprint) {
     peers = [];
@@ -318,6 +336,7 @@ async function loadCursor(host) {
     await host.storage.set("get_updates_buf", "");
     await host.storage.set("peers", peers);
     await host.storage.set("token_fingerprint", fingerprint);
+    await host.storage.set("ended_session", "");
     return "";
   }
   return String((await host.storage.get("get_updates_buf")) || "");
@@ -480,6 +499,11 @@ async function run(host) {
     report(host, "reauth_needed", "No WeChat bot is connected. Scan the QR code in Settings > Channels > WeChat, or run `morph wechat login`.");
     return { retryAfterMs: REAUTH_RETRY_MS };
   }
+  if (await sessionEnded(host)) {
+    // WeChat ended this token's session: no call is made with it until a sign-in saves another.
+    needsReauth(host);
+    return { retryAfterMs: REAUTH_RETRY_MS };
+  }
   apiBase(host);
   cdnBase(host);
   await loadPeers(host);
@@ -499,8 +523,10 @@ async function run(host) {
       updates = await getUpdates(host, cursor, pollMs);
     } catch (err) {
       if (isSessionExpired(err)) {
-        // Polling again cannot help until the user scans a new code.
+        // Polling again cannot help until the user scans a new code: the token is marked, and
+        // the runs the host starts after this one make no call with it (sessionEnded).
         needsReauth(host, err);
+        await host.storage.set("ended_session", endedSession);
         return { retryAfterMs: REAUTH_RETRY_MS };
       }
       failures++;
