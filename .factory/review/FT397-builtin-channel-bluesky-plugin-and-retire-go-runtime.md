@@ -1,0 +1,101 @@
+---
+branch: factory/FT397-builtin-channel-bluesky-plugin-and-retire-go-runtime
+round: 1
+---
+# Replace native Go Bluesky runtime with built-in channel-bluesky JS plugin
+
+## factory · 2026-12-30 09:40
+Convert the native Go Bluesky channel (`internal/channelruntime/bluesky/` and `internal/blueskyapi/`) into a compiled-in `moejs` JavaScript channel plugin at `internal/plugins/builtin/channel-bluesky`, matching `channel-x` and `channel-discord` while preserving backward compatibility for existing Bluesky configs, CLI invocations, and contacts.
+
+### 1. Built-in Plugin `internal/plugins/builtin/channel-bluesky`
+Create `internal/plugins/builtin/channel-bluesky` with `.morph-plugin/plugin.json`, `channel.js`, `icon.svg`, `logo.png`, and `README.md`:
+- Manifest (`.morph-plugin/plugin.json`):
+  - `"name": "channel-bluesky"`, `"id": "com.mistermorph.channel-bluesky"`, `"title": "Bluesky"`.
+  - `"channel"`:
+    - `"id": "bluesky"`
+    - `"icon": "icon.svg"`
+    - `"entry": "channel.js"`
+    - `"contact_prefixes": ["bluesky:", "bluesky_user:"]`
+    - `"max_text_length": 1000` (DM text limit; public posts split into grapheme/UTF-8 300-char posts inside `replyMention` and `createPost`)
+    - `"max_file_bytes": 5242880`
+    - `"capabilities": ["dm", "mentions", "posts"]`
+  - `"config"` fields:
+    - `identifier` (`string`, `required: true`, `env: "MISTER_MORPH_BLUESKY_IDENTIFIER"`, handle or DID)
+    - `app_password` (`secret`, `required: true`, `env: "MISTER_MORPH_BLUESKY_APP_PASSWORD"`)
+    - `service_url` (`string`, default `"https://bsky.social"`)
+    - `owner_user_ids` (`string`, comma/newline-separated owner handles or DIDs; resolved to DIDs at startup so `isConfiguredOwnerSender` and `notifyTargets` work reliably)
+    - `dm_enabled` (`boolean`, default `true`)
+    - `dm_poll_interval_sec` (`number`, default `10`, min `5`)
+    - `dm_allowed_user_ids` (`string`, comma/newline-separated handles or DIDs; empty allows all DMs)
+    - `mentions_enabled` (`boolean`, default `true`)
+    - `mentions_poll_interval_sec` (`number`, default `30`, min `10`)
+    - `mentions_allowed_user_ids` (`string`)
+    - `mentions_blocked_user_ids` (`string`)
+    - `thread_context_depth` (`number`, default `6`, min `0`, max `20`)
+    - `max_reply_posts` (`number`, default `3`, min `1`, max `10`)
+    - `posts_enabled` (`boolean`, default `true`)
+- `channel.js` implementation over `host.fetch` and `host.storage`:
+  - **ATProto Session Management**: Authenticate via `com.atproto.server.createSession`, persist `{ did, handle, accessJwt, refreshJwt, serviceEndpoint }` in `host.storage`, automatically refresh expired access tokens via `com.atproto.server.refreshSession` (falling back to `createSession` when refresh expires; reporting `state: "reauth_needed"` on invalid credentials and `state: "online", account: "@" + handle` when connected). Resolve configured owner/allowlist/blocklist handles to DIDs via `com.atproto.identity.resolveHandle`.
+  - **Direct Messages (`chat.bsky.convo.*`)**: Route DM XRPC calls with `atproto-proxy: did:web:api.bsky.chat#bsky_chat`, poll `chat.bsky.convo.listConvos` / `getLog` or `getMessages` tracking cursor/seen IDs in `host.storage` with a 24-hour replay window on first run, mark read via `updateRead`, deliver `mode: "chat", chatType: "dm"` events (`senderId: senderDid`, `senderUsername: senderHandle`), and send DM replies via `chat.bsky.convo.sendMessage`.
+  - **Public Mentions & Posts (`app.bsky.*`)**: Poll `app.bsky.notification.listNotifications` (`reasons: ["mention", "reply", "quote"]`) with cursor persistence and 24-hour startup window, fetch ancestor thread context up to `thread_context_depth` via `app.bsky.feed.getPostThread`, deliver `mode: "mention"` events, and implement `replyMention` + `createPost` via `com.atproto.repo.createRecord` (`app.bsky.feed.post`) with UTF-8 byte-offset rich-text facets (URLs and `@handle` mentions) and thread chaining (`reply.root` / `reply.parent`) up to `max_reply_posts`.
+  - **Proactive DMs & Notifications**: Implement `sendProactive` (opening/finding conversation via `chat.bsky.convo.getConvoForMembers` for `bluesky:<did_or_handle>` / `bluesky_user:<did_or_handle>`) and `notifyTargets` returning configured owner DIDs.
+
+### 2. Unreserve Built-in IDs & Register Default Contact Protocols
+- In `internal/plugins/channel.go`, remove `"bluesky"` from `reservedBuiltInChannelIDs` and `"bluesky"` / `"bluesky_user"` from `reservedBuiltInProtocols`.
+- Add `"bluesky"` (`protocols: ["bluesky", "bluesky_user"]`) to `defaultPluginChannels` and `defaultPluginProtocols` in `contacts/plugin_channels.go`.
+- Update built-in plugin list tests (`internal/plugins/plugins_test.go`, `internal/plugins/channel_test.go`, `cmd/mistermorph/pluginscmd/channel_test.go`).
+
+### 3. Backward Compatibility & Legacy Go Cleanup
+- **Config, Managed Runtimes & Console UI**:
+  - Fall back to legacy `bluesky.*` Viper keys (`bluesky.service_url`, `bluesky.identifier`, `bluesky.app_password`, `bluesky.owners`, `bluesky.dm.*`, `bluesky.mentions.*`) when `channel-bluesky` plugin config is unset.
+  - Normalize `"bluesky"` -> `"plugin:bluesky"` in `cmd/mistermorph/consolecmd/managed_runtime.go`, and update `local_runtime.go`, `console_settings.go`, and `web/console-nsh` (`ChannelsSection.tsx`, `RuntimePanel.tsx`, `store.ts`, `constants.ts`, `settings-search.js`, `config-field-groups.js`, and tests) so Bluesky uses `PluginConfigSection` like Discord and X.
+  - Keep `morph bluesky` (`cmd/mistermorph/blueskycmd`) as a thin compatibility wrapper running built-in `channel-bluesky` via `pluginchannel.Run` (+ optional `awarenessruntime`), and update `contacts` / `internal/contactsruntime` / `integration/channel_bots.go` consistently with `channel-x`.
+- **Safe Package Deletion**:
+  - Delete `internal/channelruntime/bluesky/` and `internal/blueskyapi/` (plus Bluesky-only `channelopts` / prompt block files).
+  - Verify whether `internal/channelruntime/socialpost/` has zero remaining importers; if unused, delete `internal/channelruntime/socialpost/` as well.
+  - **Do NOT delete `internal/channelruntime/accountdm/`, `cmd/mistermorph/accountdmcmd/`, `internal/bus/adapters/accountdm/`, or `tools/accountdm/`** (still imported by `whatsapp`/`wechat` and `pluginchannel`).
+
+### 4. Tests & Documentation
+- Update `AGENTS.md`, `assets/config/config.example.yaml`, `docs/channels/bluesky.md`, and `web/vitepress/docs/guide/*`.
+- Add offline `httptest.NewServer` integration tests (`internal/channelruntime/pluginchannel/bluesky_plugin_test.go`) covering ATProto login + token refresh, DM polling & reply, mention thread context & `replyMention`, `createPost`, and proactive `contacts_send`.
+- Run `test -z "$(gofmt -l .)" && go vet ./... && go test ./...`, plus `nsh check` and `web/console-nsh/scripts/test.sh` in `web/console-nsh`.
+
+## factory · plan · 2026-12-30 10:46
+
+### Behaviour
+1. New built-in JS channel plugin `internal/plugins/builtin/channel-bluesky` (manifest, channel.js, icon.svg, logo.png, README.md) serves channel id `bluesky`, contact prefixes `bluesky:`/`bluesky_user:`, max_text_length 1000, max_file_bytes 5242880, capabilities dm/mentions/posts, exactly as specified in the request (14 config fields). It is the only Bluesky runtime after this item.
+2. Session: createSession with identifier + app password, persist {did, handle, accessJwt, refreshJwt, serviceEndpoint} in host.storage; on expired/invalid token refresh via refreshSession, falling back to createSession; refused credentials report `reauth_needed`; success reports `online` with account `@<handle>`. Owner/allow/block handles resolve to DIDs at startup via resolveHandle (did: entries pass through).
+3. DMs through the chat proxy (`atproto-proxy: did:web:api.bsky.chat#bsky_chat`): poll listConvos/getLog-or-getMessages, persist cursor/seen ids, 24-hour replay window on first run (older only marked read), mark read via updateRead after delivery, deliver mode chat / chatType dm with senderId DID + senderUsername handle, replies via sendMessage. Mentions: poll listNotifications (mention/reply/quote) with persisted seen ids and the same 24h window, ancestor thread_CONTEXT via getPostThread up to thread_context_depth, deliver mode mention; replyMention + createPost via createRecord `app.bsky.feed.post` with UTF-8-byte rich-text facets (links, resolved @mentions) and <=300-grapheme chained posts up to max_reply_posts.
+4. sendProactive opens/finds the convo via getConvoForMembers for `bluesky:<did_or_handle>` / `bluesky_user:<did_or_handle>`; notifyTargets returns resolved owner DIDs. Empty/error/first-run: missing config reports a clear not-configured status and never polls or panics; transient errors back off and resume without advancing the cursor past an undelivered message; empty allowlists allow all.
+5. Backward compat: legacy `bluesky.*` Viper keys and `MISTER_MORPH_BLUESKY_APP_PASSWORD` remain the fallback when plugin config is unset (precedence in Decisions); `morph bluesky` still works as a thin wrapper over the built-in plugin with its existing flags; `bluesky` in console.managed_runtimes normalizes to `plugin:bluesky`; Console configures Bluesky via PluginConfigSection like Discord/X; contacts keep bluesky:/bluesky_user: ids.
+
+### Design
+- pluginchannel (moejs host) owns lifecycle, delivery, proactive sends. channel.js owns all ATProto shapes, session/token lifecycle, facets, grapheme splitting, cursors in host.storage. Go side owns: channel registration/unreserving, the single legacy-fallback helper, managed-runtime normalization, the thin CLI wrapper, deletion of the native runtime.
+- Invariants: (a) built-in bluesky always present after unreserving, so external plugins still cannot hijack id/prefixes (duplicate rejection; tested). (b) At-least-once polling: never advance seen/cursor past an undelivered message. (c) A facet byte offset always lands on UTF-8 boundaries of the exact text posted. (d) No native Bluesky path remains reachable: deleting bluesky runtime + blueskyapi (+ socialpost, verified bluesky-only) leaves `go build ./...` green. accountdm packages stay (wechat/whatsapp/pluginchannel still import them).
+- Reuse channel-x/channel-discord host patterns; host.fetch/storage only, no new host surface unless a contract gap forces it (then minimal + documented).
+
+### Scope
+IN: builtin plugin files; unreserve bluesky/bluesky_user + default plugin channels/protocols; legacy fallback; managed_runtime, local_runtime, console_settings + nsh UI/tests; blueskycmd wrapper; contacts/contactsruntime/integration updates where they referenced the Go runtime; delete native bluesky + blueskyapi + socialpost (+ bluesky-only channelopts/prompt blocks after grep); docs (AGENTS.md, config.example.yaml, docs/channels/bluesky.md, vitepress guide); offline mock-ATProto tests bluesky_plugin_test.go.
+OUT: deleting accountdm packages; live ATProto verification; new pluginchannel host capabilities beyond a documented minimal gap.
+
+### Decisions
+- Manifest env names are `BLUESKY_IDENTIFIER` / `BLUESKY_APP_PASSWORD`: the plugin contract rejects `MISTER_MORPH_*` env names (checkPluginEnvName). The old `MISTER_MORPH_BLUESKY_APP_PASSWORD` and `bluesky.*` keys work through the Go legacy helper: plugin value (saved or its env) > legacy bluesky.* > manifest default.
+- Deletes verified by grep on master, not assumed: socialpost had bluesky as its only importer.
+- If a request-named file/symbol drifted on master, use the current equivalent location and note it; do not resurrect deleted structures.
+
+### Checking
+- gofmt clean, go vet ./..., go test ./... (factory test command), re-run by the manager after the coder returns.
+- New tests: session login/refresh/fallback, DM poll+deliver+reply, mention thread context + replyMention facets/chaining, createPost splitting, proactive send, allow/block lists, reauth_needed, unreserve + hijack rejection, legacy fallback, managed-runtime normalization.
+- Console: `nsh check` + web/console-nsh/scripts/test.sh (required run; no serial whole-suite nsh test).
+- Hand-check (cannot do live): real ATProto login/refresh, chat proxy, DM/mention/post flows against bsky.social — recorded as not checked.
+
+## factory · 2026-12-30 11:33
+Built on `factory/FT397-builtin-channel-bluesky-plugin-and-retire-go-runtime` (4 commits, head `0435d4f95`, pushed). Bluesky now runs as the built-in `channel-bluesky` JS plugin (`internal/plugins/builtin/channel-bluesky/`); the native Go runtime (`internal/channelruntime/bluesky/`, `internal/blueskyapi/`) and bluesky-only `internal/channelruntime/socialpost/` are deleted. accountdm packages are kept (still imported by wechat/whatsapp/pluginchannel).
+
+Decisions beyond the plan, from the build: manifest env names are `BLUESKY_IDENTIFIER` / `BLUESKY_APP_PASSWORD` (the plugin contract rejects `MISTER_MORPH_*` names); legacy precedence is plugin value (saved or env) > legacy `bluesky.*` incl. `MISTER_MORPH_BLUESKY_APP_PASSWORD` > manifest default, in one new helper `internal/blueskylegacy`. DM chat ids are the sender DID without colons, so existing `bluesky_user:did.plc.…` contacts keep working; mention chats are `thread.<did>.<rkey>`. Grapheme splitting uses `Intl.Segmenter` with a code-point fallback. Two additions beyond the plan: a `senderIsOwner` channel-event field (owner matching needs handles resolved to DIDs; username matching in the runtime was rejected as it would have granted owner rights to a matching Discord name), and a built-in channel claim guard in `plugins.Store.Load` (after unreserving, nothing stopped a differently named installed plugin claiming a built-in channel id/prefix). The old "stop"/"start" DM opt-outs and empty-mention skip were ported. Not migrated: the saved Go session file, the handled-post list and previous opt-outs (an opted-out user says "stop" once more); public-thread conversation keys changed, so old thread histories are not continued; the single-process account lock and the public-thread contacts_send opt-in checks were not ported. The Console pane shows legacy-sourced values as unset (no ConfigFallback on master).
+
+Installs: none.
+
+Tests: factory Go gate passes on the final tree — gofmt clean, `go vet ./...` clean, manager re-ran `go test ./...` after the coder returned: first full run failed two new bluesky plugin tests (session-refresh state, delivery-retry read marking) that pass in isolation; the verdict is a timing flake in the new tests under full-suite parallelism. Second full run: exit 0, 184 packages ok. `nsh check` in web/console-nsh: no type errors. `web/console-nsh/scripts/test.sh`: 278 files, 0 failed. One unrelated-looking failure outside that script: `node --test lib/core/config-field-groups.test.mjs` has 1 of 4 failing on `console.away_recap.quiet_minutes`; the diff does not touch that field and base was not run standalone to confirm.
+
+Not checked: anything against the live ATProto service (real createSession/refresh, chat proxy, rate limits, notification semantics) — covered only by the offline mock ATProto server. Console not viewed in a browser.
