@@ -1,7 +1,7 @@
 mistermorph - factory board
 ===========================
 Nothing at your gates | 5 with the agent | 384 done | 112 sent back
-Drawn Dec 31, 00:19 | https://github.com/quailyquaily/mistermorph
+Drawn Dec 31, 04:00 | https://github.com/quailyquaily/mistermorph
 
 BACKLOG (5)                                 never built
     FT351    5d  iOS share extension: verify nsh embedding and App Group handoff
@@ -10,22 +10,22 @@ BACKLOG (5)                                 never built
                  Solo
     FT359    4d  Coder: Antigravity CLI (`agy`) headless `stream-json` (`-p`)
                  execution path
-    FT406    4h  Recheck YAML and WebSocket dependencies after upstream uniai
+    FT406    7h  Recheck YAML and WebSocket dependencies after upstream uniai
                  changes
-    FT407    4h  Evaluate optional terminal syntax highlighting for headless
+    FT407    7h  Evaluate optional terminal syntax highlighting for headless
                  builds
 
 NEW (5)                                     avg stay 2h
-    FT400    1m  Replace native Go Lark/Feishu runtime with built-in
+    FT405    3h  Remove stale WebP wrapper dependencies from Go demos after
+                 FT391
+    FT400    2h  Replace native Go Lark/Feishu runtime with built-in
                  channel-lark JS plugin and drop oapi-sdk-go
-    FT401    1m  Replace native Go LINE runtime with built-in channel-line JS
+    FT401    1h  Replace native Go LINE runtime with built-in channel-line JS
                  webhook plugin
-    FT402    1m  Replace native Go WeChat runtime and login endpoints with
+    FT402   43m  Replace native Go WeChat runtime and login endpoints with
                  built-in channel-wechat JS plugin
     FT403    1m  Replace native Go Mixin runtime with built-in channel-mixin JS
                  plugin
-    FT405    1m  Remove stale WebP wrapper dependencies from Go demos after
-                 FT391
 
 REVIEW (0)                                  avg stay 31m
     Nothing here
@@ -34,13 +34,13 @@ READY (0)                                   avg stay 5h
     Nothing here
 
 DONE (384)
-    FT404    2h  Remove goutils from provider options while preserving caller
+    FT404    5h  Remove goutils from provider options while preserving caller
                  data
-    FT408    2h  Passive Claude quota stream refresh and non-destructive window
+    FT408    5h  Passive Claude quota stream refresh and non-destructive window
                  merging
-    FT409    2h  Harden server-side Git execution and gate untrusted managed
+    FT409    5h  Harden server-side Git execution and gate untrusted managed
                  worktrees
-    FT391    3h  Replace native Go Telegram runtime with built-in
+    FT391    6h  Replace native Go Telegram runtime with built-in
                  channel-telegram JS plugin (round 3)
     ... 380 more in .factory/done/
 
