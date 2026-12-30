@@ -26,3 +26,9 @@ Installs: none beyond restoring pinned modules / the go1.27.5 toolchain already 
 Tests: `go mod tidy -diff` clean in root, demo/embed-go, demo/embed-console and demo/embed-cli; `go build ./...` passes in demo/embed-go and demo/embed-console; `go list -deps ./cmd/mistermorph` contains no nickalie wrapper. Full gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` passes (gofmt clean, vet ok, go test ./... exit 0).
 Not checked: running the demos (they need a provider/network and were not run); no encoder was downloaded or run, per the item.
 Outside dir: none recorded for this item.
+
+## factory · review · 2026-12-31 04:15
+head: a4a3b7265651e4a210ed79fa54d6ff342c2d7acb
+verdict: pass
+notes:
+- Independent review (Codex) reran the full gate `test -z "$(gofmt -l .)" && go vet ./... && go test ./...` (exit 0), `go mod tidy -diff` clean in root, demo/embed-go, demo/embed-console and demo/embed-cli, `go mod graph` / `go list -deps ./cmd/mistermorph` / grep over go.mod/go.sum show no nickalie/go-webpbin/go-binwrapper anywhere, and both affected demos build. Diff is exactly the 4 in-scope files (12 deletions, tidy-only); root, demo/embed-cli, internal/telegramlegacy and all `never` paths untouched; no encoder downloaded or run. No P0/P1/P2/P3 findings; installs: none; outside dir: none.
